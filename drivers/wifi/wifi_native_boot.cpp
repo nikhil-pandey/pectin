@@ -708,25 +708,27 @@ ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
     using TxRing = ControlLink::TxRing;
     auto &endpoint = station.endpoint;
     if (!endpoint.tx) return TxRing::Idle;
+    // Without a connection, sending drops the packets, whatever the flow control says.
+    const auto blocked = [&](AccessCategory category) {
+        return station.radio.station() == ControlLink::Station::Connected && station.radio.blocked(category);
+    };
     bool more = false;
     for (unsigned n = 0; n < 64; ++n) {
-        IOSkywalkPacket *packet = nullptr;
+        auto category = AccessCategory::BestEffort;
         kpi_IOLockLock(endpoint.lock);
-        if (endpoint.tx_head != endpoint.tx_tail) packet = endpoint.tx_ring[endpoint.tx_head];
+        auto *packet = endpoint.tx_rings.next(blocked, category);
+        more = endpoint.tx_rings.waiting();
         kpi_IOLockUnlock(endpoint.lock);
-        if (!packet) break;
-        const auto tx = transmit_skywalk_packet(station.radio, *endpoint.tx, *packet);
+        if (!packet) return more ? TxRing::Retry : TxRing::Idle;
+        const auto tx = transmit_skywalk_packet(station.radio, *endpoint.tx, *packet, category);
         if (tx == PacketTransmission::Retry) return TxRing::Retry;
         if (tx == PacketTransmission::Sent) {
             ++station.tx_ok;
             endpoint.tx_packets = station.tx_ok;
         }
         kpi_IOLockLock(endpoint.lock);
-        if (endpoint.tx_head != endpoint.tx_tail && endpoint.tx_ring[endpoint.tx_head] == packet) {
-            endpoint.tx_ring[endpoint.tx_head] = nullptr;
-            endpoint.tx_head = (endpoint.tx_head + 1u) % StationEndpoint::kTxRingSize;
-        }
-        more = (endpoint.tx_head != endpoint.tx_tail);
+        endpoint.tx_rings[category].pop();
+        more = endpoint.tx_rings.waiting();
         kpi_IOLockUnlock(endpoint.lock);
     }
     return more ? TxRing::More : TxRing::Idle;

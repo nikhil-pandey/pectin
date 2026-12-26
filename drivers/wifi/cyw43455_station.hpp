@@ -259,11 +259,31 @@ constexpr void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid
     if (bssid) for (unsigned i = 0; i < 6; ++i) out[156 + i] = bssid[i];
 }
 
-constexpr void pack_station_data(uint8_t *frame, uint16_t size, uint8_t sequence) noexcept {
+// Wi-Fi Multimedia access categories, in the order of macOS's queues.
+enum class AccessCategory : uint8_t { BestEffort, Background, Video, Voice };
+inline constexpr unsigned kAccessCategories = 4;
+inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
+    AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
+
+// The 802.1D priority tells the firmware which category a frame belongs to.
+constexpr uint8_t user_priority(AccessCategory category) noexcept {
+    constexpr uint8_t priorities[kAccessCategories]{0, 1, 5, 6};
+    return priorities[static_cast<unsigned>(category)];
+}
+
+// Bits of the firmware's flow control. See brcmf_map_prio_to_prec in Linux:
+// https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+constexpr bool flow_stopped(uint8_t flow, AccessCategory category) noexcept {
+    constexpr uint8_t precedences[kAccessCategories]{2, 0, 5, 6};
+    return flow & (1u << precedences[static_cast<unsigned>(category)]);
+}
+
+constexpr void pack_station_data(uint8_t *frame, uint16_t size, uint8_t sequence,
+                                 AccessCategory category) noexcept {
     pack_sdpcm_control(frame, size, sequence);
     frame[5] = 2;  // SDPCM data.
     frame[12] = 0x20; // BDC version 2, no checksum offload.
-    frame[13] = 0;
+    frame[13] = user_priority(category);
     frame[14] = 0;
     frame[15] = 0;
 }

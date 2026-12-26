@@ -192,10 +192,45 @@ void test_transmit() {
     assert(queue.count == 2 && state.called == 2);
 }
 
+void test_transmit_order() {
+    IOSkywalkPacket voice[2]{}, video{}, normal{}, background{};
+    PacketRings rings{};
+    const auto open = [](AccessCategory) { return false; };
+    AccessCategory category{};
+    assert(!rings.waiting() && !rings.next(open, category));
+    rings[AccessCategory::Background].push(&background);
+    rings[AccessCategory::BestEffort].push(&normal);
+    rings[AccessCategory::Video].push(&video);
+    rings[AccessCategory::Voice].push(&voice[0]);
+    rings[AccessCategory::Voice].push(&voice[1]);
+    IOSkywalkPacket *const expected[]{&voice[0], &voice[1], &video, &normal, &background};
+    for (auto *packet : expected) {
+        assert(rings.next(open, category) == packet);
+        rings[category].pop();
+    }
+    assert(!rings.waiting());
+
+    // A blocked category lets the others pass, and its packet stays.
+    rings[AccessCategory::Voice].push(&voice[0]);
+    rings[AccessCategory::BestEffort].push(&normal);
+    const auto voice_blocked = [](AccessCategory candidate) { return candidate == AccessCategory::Voice; };
+    assert(rings.next(voice_blocked, category) == &normal && category == AccessCategory::BestEffort);
+    rings[category].pop();
+    assert(!rings.next(voice_blocked, category) && rings.waiting());
+    assert(rings.next(open, category) == &voice[0]);
+
+    // A full category refuses packets and leaves room in the others.
+    unsigned accepted = 0;
+    while (rings[AccessCategory::Background].push(&background)) ++accepted;
+    assert(accepted == PacketRing::kSize - 1);
+    assert(rings[AccessCategory::Video].push(&video));
+}
+
 } // namespace
 
 int main() {
     test_receive();
     test_transmit();
-    std::puts("PASS: Skywalk RX transfer and cleanup, TX fragment offsets and backpressure");
+    test_transmit_order();
+    std::puts("PASS: Skywalk RX transfer and cleanup, TX fragment offsets and backpressure, and call and video priority");
 }

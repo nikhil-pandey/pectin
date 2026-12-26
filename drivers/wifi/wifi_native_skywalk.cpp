@@ -1,5 +1,4 @@
 #include "wifi_native_skywalk.hpp"
-#include "cyw43455_station.hpp"
 
 struct IOSkywalkNetworkPacket;
 struct IOSkywalkPacketQueue;

@@ -2,14 +2,10 @@
 
 #include "cyw43455_link.hpp"
 #include "wifi_native_channels.hpp"
+#include "wifi_native_skywalk.hpp"
 #include "wifi_native_wcl_join.hpp"
 #include "wifi_native_wcl_kernel.hpp"
 #include "wifi_native_wcl_scan.hpp"
-
-struct IOSkywalkPacket;
-struct IOSkywalkPacketBufferPool;
-struct IOSkywalkRxCompletionQueue;
-struct IOSkywalkTxCompletionQueue;
 
 namespace pectin::wifi::native {
 
@@ -24,7 +20,6 @@ struct PendingCipherKey {
 
 struct StationEndpoint {
     static constexpr unsigned kKeyRingSize = 8;
-    static constexpr unsigned kTxRingSize = 128;
 
     ControlLink *radio;
     IOLock *lock;
@@ -73,9 +68,7 @@ struct StationEndpoint {
     IOSkywalkPacketBufferPool *pool;
     IOSkywalkRxCompletionQueue *rx;
     IOSkywalkTxCompletionQueue *tx;
-    IOSkywalkPacket *tx_ring[kTxRingSize];
-    unsigned tx_head;
-    unsigned tx_tail;
+    PacketRings tx_rings;
     void (*wake_worker)(void *) noexcept;
     void *wake_context;
 

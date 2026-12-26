@@ -82,7 +82,8 @@ IOSkywalkRxCompletionQueue *native_RxCompletion_create(IOSkywalkPacketBufferPool
 IOSkywalkTxCompletionQueue *native_TxCompletion_create(IOSkywalkPacketBufferPool *, unsigned, unsigned,
                                                        OSObject *, CompletionAction, void *, unsigned);
 IOSkywalkTxSubmissionQueue *native_TxSubmission_create(IOSkywalkPacketBufferPool *, unsigned, unsigned,
-                                                       OSObject *, SubmissionAction, void *, unsigned);
+                                                       OSObject *, void *, SubmissionAction, void *, unsigned,
+                                                       uint32_t);
 }
 
 constexpr char kFamily[] = "com.apple.iokit.IO80211Family";
@@ -100,7 +101,12 @@ constexpr size_t kRegistrationActiveMedia = 0x24;
 constexpr size_t kRegistrationCurrentMedia = 0x28;
 constexpr unsigned kQueueCapacity = 128;
 constexpr uint32_t kAppleUnsupported = 0xe082280f;
-constexpr unsigned kQueueCount = 4;
+constexpr unsigned kQueueCount = kAccessCategories;
+// macOS enables Wi-Fi Multimedia only with one queue for each of these xnu service classes:
+// MBUF_SC_BE, MBUF_SC_BK, MBUF_SC_VI and MBUF_SC_VO.
+constexpr uint32_t kServiceClass[kQueueCount]{0, 0x100080, 0x380100, 0x400180};
+// Room for every queue and ring to be full while frames still arrive.
+constexpr unsigned kPoolPackets = 256 + kQueueCount * (kQueueCapacity + PacketRing::kSize);
 
 struct Registry {
     CustomMetaClass controller_meta, station_meta;
@@ -148,19 +154,18 @@ IOSkywalkTxSubmissionQueue *tx_submission(const void *, unsigned category) noexc
     return category < kQueueCount ? registry.submission[category] : nullptr;
 }
 
-unsigned submit_tx_packets(OSObject *, IOSkywalkTxSubmissionQueue *, IOSkywalkPacket *const *packets,
+unsigned submit_tx_packets(OSObject *, IOSkywalkTxSubmissionQueue *queue, IOSkywalkPacket *const *packets,
                            unsigned count, void *) noexcept {
     if (!registry.endpoint || !packets || !count) return 0;
     auto &station = *registry.endpoint;
+    unsigned category = 0;
+    while (category < kQueueCount && registry.submission[category] != queue) ++category;
+    if (category == kQueueCount) return 0;
+    auto &ring = station.tx_rings.categories[category];
     unsigned accepted = 0;
     kpi_IOLockLock(station.lock);
     if (station.accepting) {
-        while (accepted < count) {
-            const unsigned next = (station.tx_tail + 1u) % StationEndpoint::kTxRingSize;
-            if (next == station.tx_head) break;
-            station.tx_ring[station.tx_tail] = packets[accepted++];
-            station.tx_tail = next;
-        }
+        while (accepted < count && ring.push(packets[accepted])) ++accepted;
     }
     kpi_IOLockUnlock(station.lock);
     if (accepted) station.wake();
@@ -827,7 +832,7 @@ IOReturn publish_availability_gated(OSObject *, void *argument, void *, void *, 
 
 [[gnu::cold, clang::minsize]] bool register_skywalk(StationEndpoint &station) noexcept {
     auto *owner = reinterpret_cast<OSObject *>(registry.station);
-    const PoolOptions options{512, 512, 2048, 1, 16384, 0, nullptr};
+    const PoolOptions options{kPoolPackets, kPoolPackets, 2048, 1, 16384, 0, nullptr};
     station.pool = native_NetworkPool_create("CYW43455", owner, 1, &options);
     klog("[pectin:wifi] native Skywalk packet pool created=%u\n", station.pool != nullptr);
     if (!station.pool) return false;
@@ -841,7 +846,8 @@ IOReturn publish_availability_gated(OSObject *, void *argument, void *, void *, 
     IOSkywalkPacketQueue *queues[kQueueCount + 2]{};
     for (unsigned category = 0; category < kQueueCount; ++category) {
         registry.submission[category] = native_TxSubmission_create(station.pool, kQueueCapacity, category,
-                                                                   owner, submit_tx_packets, nullptr, 0);
+                                                                   owner, nullptr, submit_tx_packets, nullptr, 0,
+                                                                   kServiceClass[category]);
         klog("[pectin:wifi] native Skywalk TX submission queue category=%u created=%u\n", category,
              registry.submission[category] != nullptr);
         if (!registry.submission[category]) return false;

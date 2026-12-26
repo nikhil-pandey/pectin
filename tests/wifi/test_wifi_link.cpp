@@ -45,6 +45,8 @@ struct Firmware {
     bool halt_report = false;
     unsigned joins = 0;
     unsigned data_frames = 0;
+    uint8_t flow = 0; // Stopped priorities.
+    uint8_t last_priority = 0;
 
     bool alive() const { return test_clock_us < deadline; }
     bool ready() const { return !frames.empty() && frames.front().at <= test_clock_us; }
@@ -53,6 +55,7 @@ struct Firmware {
         std::vector<uint8_t> frame(kSdpcmHeader + body.size());
         pack_sdpcm_control(frame.data(), static_cast<uint16_t>(frame.size()), 0);
         frame[5] = channel;
+        frame[8] = flow;
         frame[9] = credit;
         std::copy(body.begin(), body.end(), frame.begin() + kSdpcmHeader);
         const auto later = std::find_if(frames.begin(), frames.end(),
@@ -117,7 +120,10 @@ struct Firmware {
 
     void command(const uint8_t *frame) {
         credit = static_cast<uint8_t>(frame[4] + 9);
-        if (frame[5] == kSdpcmDataChannel) return data();
+        if (frame[5] == kSdpcmDataChannel) {
+            last_priority = frame[13];
+            return data();
+        }
         const uint8_t *bcdc = frame + kSdpcmHeader, *data = bcdc + kBcdcHeader;
         std::vector<uint8_t> reply(kBcdcHeader + 1500);
         std::copy(bcdc, bcdc + kBcdcHeader, reply.begin());
@@ -381,6 +387,35 @@ void test_scans_share_one_interrupt() {
     CHECK(radio.scans.size() == scans && registrations == 1);
 }
 
+void test_priority_flow_control() {
+    Firmware radio;
+    radio.visible_from_scan = 1;
+    firmware = &radio;
+    sdio::Bcm2712Host host;
+    Backplane bus(host);
+    ControlLink link(bus);
+    host.begin_firmware_probe();
+    (void)link.ready(0);
+    host.begin_firmware_probe();
+    const auto receive = [](void *, ByteView) {};
+    CHECK(link.prepare_station(receive, nullptr, nullptr, nullptr));
+    StationBss selected;
+    CHECK(link.join_native({kSsid, sizeof(kSsid)}, {}, kAnyBssid, selected, false, true, nullptr, 0, false));
+    CHECK(link.service() && link.station() == ControlLink::Station::Connected);
+    const uint8_t frame[100]{};
+    CHECK(link.send_data({frame, sizeof(frame)}) == ControlLink::Tx::Sent && !radio.last_priority);
+    CHECK(link.send_data({frame, sizeof(frame)}, AccessCategory::Video) == ControlLink::Tx::Sent);
+    CHECK(radio.last_priority == 5);
+
+    radio.flow = 1u << 2; // The firmware stops best effort.
+    int16_t rssi = 0;
+    (void)link.read_rssi(rssi); // Its answer carries the change.
+    CHECK(link.send_data({frame, sizeof(frame)}) == ControlLink::Tx::Blocked);
+    CHECK(link.blocked(AccessCategory::BestEffort) && !link.blocked(AccessCategory::Background));
+    CHECK(link.send_data({frame, sizeof(frame)}, AccessCategory::Voice) == ControlLink::Tx::Sent);
+    CHECK(radio.last_priority == 6);
+}
+
 } // namespace
 
 int main() {
@@ -389,6 +424,7 @@ int main() {
     test_hidden_network();
     test_data_during_scan();
     test_scans_share_one_interrupt();
+    test_priority_flow_control();
     test_halt_seen_by_command();
     std::puts("native Wi-Fi link tests passed");
 }

@@ -56,7 +56,7 @@ BINDINGS = {
     "TxCompletion_create": "__ZN26IOSkywalkTxCompletionQueue8withPoolEP25IOSkywalkPacketBufferPooljjP8OSObject"
                            "PFjS3_PS_PP15IOSkywalkPacketjPvES8_j",
     "TxSubmission_create": "__ZN26IOSkywalkTxSubmissionQueue8withPoolEP25IOSkywalkPacketBufferPooljjP8OSObject"
-                           "PFjS3_PS_PKP15IOSkywalkPacketjPvES9_j",
+                           "PFjS3_PS_PjEPFjS3_S4_PKP15IOSkywalkPacketjPvESC_jj",
 }
 
 SLOTS = {

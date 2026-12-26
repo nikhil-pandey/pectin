@@ -881,18 +881,21 @@ bool ControlLink::service() noexcept {
     return true;
 }
 
-ControlLink::Tx ControlLink::send_data(ByteView packet) noexcept {
+bool ControlLink::blocked(AccessCategory category) const noexcept {
+    const auto credit = static_cast<uint8_t>(credit_ - sequence_);
+    return !credit || credit >= 0x80u || global_flow_ || flow_stopped(priority_flow_, category);
+}
+
+ControlLink::Tx ControlLink::send_data(ByteView packet, AccessCategory category) noexcept {
     const bool eapol_ok = (station_ == Station::Joining || station_ == Station::Associated) && eapol_frame(packet);
     if ((station_ != Station::Connected && !eapol_ok) ||
         packet.count < 14 || packet.count > kStationFrameMax)
         return Tx::Failed;
-    const auto credit = static_cast<uint8_t>(credit_ - sequence_);
-    if (!credit || credit >= 0x80u || global_flow_ || (priority_flow_ & (1u << 2)))
-        return Tx::Blocked; // Priority zero maps to best-effort precedence two.
+    if (blocked(category)) return Tx::Blocked;
     uint8_t frame[sdpcm_round_block(kStationFrameHead + kStationFrameMax)];
     const unsigned size = static_cast<unsigned>(kStationFrameHead + packet.count);
     const unsigned padded = size > kSdioF2Block ? sdpcm_round_block(size) : (size + 3u) & ~3u;
-    pack_station_data(frame, static_cast<uint16_t>(size), sequence_);
+    pack_station_data(frame, static_cast<uint16_t>(size), sequence_, category);
     mem_copy(frame + kStationFrameHead, packet.bytes, packet.count);
     mem_zero(frame + size, padded - size);
     if (!bus_.fifo(Direction::Write, frame, padded)) return Tx::Failed;

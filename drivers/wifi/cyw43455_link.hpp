@@ -72,7 +72,9 @@ public:
     bool disconnect() noexcept;
     bool service() noexcept;
     bool has_rx_pending() const noexcept { return drain_; }
-    Tx send_data(ByteView packet) noexcept;
+    Tx send_data(ByteView packet, AccessCategory category = AccessCategory::BestEffort) noexcept;
+    // The firmware takes no frame of this category for now.
+    bool blocked(AccessCategory category) const noexcept;
     Station station() const noexcept { return station_; }
     bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
         return exchange(command, command == kSetIovar, name, data, bytes, allow_short);

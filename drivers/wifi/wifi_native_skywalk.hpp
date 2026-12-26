@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cyw43455_scan.hpp"
+#include "cyw43455_station.hpp"
 
 struct IOSkywalkPacket;
 struct IOSkywalkPacketBufferPool;
@@ -26,6 +26,50 @@ bool receive_skywalk_frame(IOSkywalkPacketBufferPool &pool, IOSkywalkRxCompletio
 PacketTransmission transmit_skywalk_packet(IOSkywalkTxCompletionQueue &queue, IOSkywalkPacket &packet,
                                            SendFrame send, void *context) noexcept;
 PacketTransmission transmit_skywalk_packet(ControlLink &radio, IOSkywalkTxCompletionQueue &queue,
-                                           IOSkywalkPacket &packet) noexcept;
+                                           IOSkywalkPacket &packet, AccessCategory category) noexcept;
+
+class PacketRing {
+public:
+    static constexpr unsigned kSize = 128;
+
+    bool push(IOSkywalkPacket *packet) noexcept {
+        const unsigned next = (tail_ + 1u) % kSize;
+        if (next == head_) return false;
+        packets_[tail_] = packet;
+        tail_ = next;
+        return true;
+    }
+    IOSkywalkPacket *front() const noexcept { return head_ == tail_ ? nullptr : packets_[head_]; }
+    void pop() noexcept {
+        if (head_ == tail_) return;
+        packets_[head_] = nullptr;
+        head_ = (head_ + 1u) % kSize;
+    }
+
+private:
+    IOSkywalkPacket *packets_[kSize];
+    unsigned head_, tail_;
+};
+
+struct PacketRings {
+    PacketRing categories[kAccessCategories];
+
+    PacketRing &operator[](AccessCategory category) noexcept { return categories[static_cast<unsigned>(category)]; }
+    bool waiting() const noexcept {
+        for (const auto &ring : categories) if (ring.front()) return true;
+        return false;
+    }
+    // The first packet of the most urgent category that isn't blocked.
+    template <typename Blocked>
+    IOSkywalkPacket *next(Blocked blocked, AccessCategory &category) noexcept {
+        for (const auto candidate : kTransmitOrder) {
+            auto *packet = (*this)[candidate].front();
+            if (!packet || blocked(candidate)) continue;
+            category = candidate;
+            return packet;
+        }
+        return nullptr;
+    }
+};
 
 } // namespace pectin::wifi::native

@@ -158,7 +158,7 @@ void station_frames() {
     CHECK(!station_join_chanspec(bss));
 
     uint8_t packet[kStationFrameHead + 14]{};
-    pack_station_data(packet, sizeof(packet), 255);
+    pack_station_data(packet, sizeof(packet), 255, AccessCategory::BestEffort);
     SdpcmHeader header{};
     CHECK(parse_sdpcm_header(packet, sizeof(packet), header));
     CHECK(header.size == sizeof(packet) && header.channel == 2 && header.offset == kSdpcmHeader);
@@ -166,6 +166,18 @@ void station_frames() {
     BdcFrame data{};
     CHECK(parse_bdc({packet + header.offset, sizeof(packet) - header.offset}, data));
     CHECK(data.interface == 0 && data.ethernet.count == 14 && data.ethernet.bytes == packet + kStationFrameHead);
+    CHECK(packet[13] == 0);
+    pack_station_data(packet, sizeof(packet), 0, AccessCategory::Background);
+    CHECK(packet[13] == 1);
+    pack_station_data(packet, sizeof(packet), 0, AccessCategory::Video);
+    CHECK(packet[13] == 5);
+    pack_station_data(packet, sizeof(packet), 0, AccessCategory::Voice);
+    CHECK(packet[13] == 6);
+    for (const auto stopped : kTransmitOrder) {
+        constexpr uint8_t bits[]{1u << 2, 1u << 0, 1u << 5, 1u << 6};
+        for (const auto category : kTransmitOrder)
+            CHECK(flow_stopped(bits[static_cast<unsigned>(stopped)], category) == (stopped == category));
+    }
 
     uint8_t rsn[]{48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
                   1, 0, 0, 15, 172, 2, 0, 0};
