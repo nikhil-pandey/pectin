@@ -2,11 +2,12 @@
 """Build and inject the C++20 Raspberry Pi 5 (BCM2712) hardware driver
 suite (`pi5_kext`) into macOS 27.2.1 `vma2_arm64_e.img`.
 
-Memory placement inside dead FairPlayIOKit cipher regions (zero live symbol overlap):
-  - RO (.rodata)        : 0xfffffe0008d00000 .. 0xfffffe0008d6f000 (444 KiB max)
-  - Add-on slot         : 0xfffffe0008d6f000 .. 0xfffffe0008d7f000 ( 64 KiB, addon_slot.h)
-  - RX (.text)          : 0xfffffe0008d84000 .. 0xfffffe0008df6f00 (459 KiB max)
-  - RW (.data + .bss)   : 0xfffffe000ad1e000 .. 0xfffffe000ad242f0 ( 24 KiB max)
+Memory placement inside Apple's Xsan file system (acfs), which host_kext.py puts out of service:
+  - RX (.text)          : 0xfffffe0009a50000 .. 0xfffffe0009ae1830 (582 KiB max, up to acfs's start function)
+  - EL1 support         : 0xfffffe0009ae4000 .. 0xfffffe0009ae8000 ( 16 KiB, translation/el1.py)
+  - Add-on slot         : 0xfffffe0009ae8000 .. 0xfffffe0009af8000 ( 64 KiB, addon_slot.h)
+  - RO (.rodata)        : 0xfffffe0009af8000 .. 0xfffffe0009b20774 (161 KiB max, up to acfs's import stubs)
+  - RW (.data + .bss)   : 0xfffffe000adfc000 .. 0xfffffe000ae0d404 ( 69 KiB max, acfs's zeroed data)
 
 Single-instruction hook in bsd_init:
   - 0xfffffe000a474e8c: `bl _IOFindBSDRoot` -> `bl pectin_find_bsd_root`
@@ -24,23 +25,25 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kernel.interfaces import apple_usb, bindings, gen_pwrbtn_kpi
-from kernel.translation.el1 import VIRT_BASE, branch
+from kernel.interfaces import apple_usb, bindings, gen_pwrbtn_kpi, host_kext
+from kernel.translation.el1 import KEPT_SITES_VA, SHIM_REGION, SHIM_VA, VIRT_BASE, branch
 
-KEXT_RO_VA = 0xfffffe0008d00000
-KEXT_RO_MAX = 0x6f000
-KEXT_RX_VA = 0xfffffe0008d84000
-KEXT_RX_MAX = 0x72f00  # up to FairPlay's import stubs, which its constructors still call
-KEXT_RW_VA = 0xfffffe000ad1e000
-KEXT_RW_MAX = 0x62f0  # up to the end of the dead region's __common
+# Page aligned, so that no section's alignment moves its start.
+KEXT_RX_VA = 0xfffffe0009a50000
+KEXT_RX_MAX = 0x91830  # up to acfs's start function, which XNU still calls
+KEXT_RO_VA = 0xfffffe0009af8000
+KEXT_RO_MAX = 0x28774  # up to acfs's import stubs
+KEXT_RW_VA = KEPT_SITES_VA
+KEXT_RW_MAX = 0x11404  # up to the end of acfs's __bss
 HOOK_BL_VA = 0xfffffe000a474e8c
 HOOK_EXPECTED_INSN = 0x940d1847  # bl 0xfffffe000a7bafa8 (_IOFindBSDRoot)
 VMM_HOOK_VA = 0xfffffe000a58961c
 VMM_HOOK_EXPECTED_INSN = 0xd503237f  # pacibsp at sysctl_hv_vmm_present
 
-# The end of the driver data region holds the add-on slot (addon_slot.h), empty as built.
+# The add-on slot (addon_slot.h), empty as built, between the EL1 support and the constants.
 ADDON_SLOT_BYTES = 0x10000
-ADDON_SLOT_VA = KEXT_RO_VA + KEXT_RO_MAX
+ADDON_SLOT_VA = SHIM_VA + SHIM_REGION
+assert KEXT_RX_VA + KEXT_RX_MAX <= SHIM_VA and ADDON_SLOT_VA + ADDON_SLOT_BYTES == KEXT_RO_VA
 
 
 def empty_addon_slot() -> bytes:
@@ -401,7 +404,7 @@ def main() -> None:
         subprocess.run([*cflags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
         objs.append(obj)
 
-    # 3. Link into exact RX (FairPlayIOKit __TEXT_EXEC) and RW (FairPlayIOKit __DATA) addresses
+    # 3. Link at the exact addresses inside acfs, in ascending order
     ld_path = build / "pi5_kext.ld"
     native_link = "".join(
         f'INCLUDE "{build / f"wifi_native_{name}_addrs.ld"}"\n' for name in ("boot", "wcl")
@@ -417,19 +420,19 @@ EXTERN({" ".join(sorted(usb_hooks))})
 ENTRY(pectin_find_bsd_root)
 pectin_addon_slot = {ADDON_SLOT_VA:#x};
 SECTIONS {{
-  . = {KEXT_RO_VA:#x};
-  .rodata : ALIGN(16) {{
-    KEEP(*(.rodata.apple_usb_msi_frame))
-    *(.rodata*)
-  }}
-  _ro_end = .;
-
   . = {KEXT_RX_VA:#x};
   .text : ALIGN(16) {{
     *(.text.startup*)
     *(.text*)
   }}
   _rx_end = .;
+
+  . = {KEXT_RO_VA:#x};
+  .rodata : ALIGN(16) {{
+    KEEP(*(.rodata.apple_usb_msi_frame))
+    *(.rodata*)
+  }}
+  _ro_end = .;
 
   . = {KEXT_RW_VA:#x};
   .data : ALIGN(16) {{
@@ -515,6 +518,7 @@ SECTIONS {{
 
     # 5. Inject RO+RX payloads, zero+write RW payload, and patch bsd_init BL -> entry
     kc = bytearray(args.kc_in.read_bytes())
+    host_kext.retire(kc)
 
     ro_off = KEXT_RO_VA - VIRT_BASE
     if ro_bytes:

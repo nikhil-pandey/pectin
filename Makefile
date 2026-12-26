@@ -63,6 +63,7 @@ test-fileset:
 	python3 -B -m unittest discover -s tests -p test_bindings.py
 	python3 -B -m unittest discover -s tests -p test_tree.py
 	python3 -B -m unittest discover -s tests -p test_apple_usb.py
+	python3 -B -m unittest discover -s tests -p test_host_kext.py
 
 .PHONY: test-graphics test-hevc
 test-graphics:

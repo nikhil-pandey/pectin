@@ -39,6 +39,10 @@ extern "C" int kpi_IOFindBSDRoot(char *buffer, unsigned size, uint32_t *device, 
     record("lookup");
     return result;
 }
+extern "C" int kpi_OSKextLoadKextWithIdentifier(const char *id) {
+    assert(strcmp(id, "com.apple.filesystems.acfs") == 0);
+    return record("host") ? 0 : static_cast<int>(0xdc008001);
+}
 extern "C" void pectin_darwin_iolog_tramp(const char *, const uint64_t *, size_t) {}
 extern "C" { pectin::IORecursiveLock *kpi_OSKext_sKextLock; }
 extern "C" { uint64_t *volatile pectin_kept_sites; }
@@ -147,7 +151,7 @@ int main(int argc, char **argv) {
     result = 17;
     assert(pectin::pectin_find_bsd_root(name, sizeof(name), &dev, &flags) == result);
     if (scenario == "normal" || scenario == "unavailable") {
-        vector<string_view> once{"check", "tree", "console", "rp1", "mac", "sync", "keystore", "aes", "mailbox",
+        vector<string_view> once{"check", "host", "tree", "console", "rp1", "mac", "sync", "keystore", "aes", "mailbox",
                                  "board", "store", "led", "rtc", "nvram", "sd", "nvme"};
 #ifdef FILLED_SLOT
         once.push_back("add-on");

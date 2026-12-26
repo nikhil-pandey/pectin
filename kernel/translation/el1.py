@@ -15,12 +15,12 @@ sys.path.insert(0, str(SRC.parents[1] / "tools"))
 from freestanding import build_archive, verify_code
 
 VIRT_BASE = 0xFFFFFE0007004000
-SHIM_VA = 0xFFFFFE0008D80000
-SHIM_REGION = 0x4000  # 16 KiB inside FairPlayIOKit dead cipher body; pi5 kext RX starts right after
+SHIM_VA = 0xFFFFFE0009AE4000
+SHIM_REGION = 0x4000  # 16 KiB in Apple's Xsan code, see interfaces/build.py
 HOOK_VA = 0xFFFFFE000A0A450C  # sleh_synchronous, ESR_EC == 0 callout (10 instruction slots)
 RET_OK_VA = 0xFFFFFE000A0A4C7C
 FALL_VA = 0xFFFFFE000A0A4534
-KEPT_SITES_VA = 0xFFFFFE000AD1E000  # first word of the driver's data, see interfaces/build.py
+KEPT_SITES_VA = 0xFFFFFE000ADFC000  # first word of the driver's data, see interfaces/build.py
 
 # XNU's direct map: eight {physical, virtual, length} ranges, then one range for all of memory
 PTOV_TABLE = 0xFFFFFE00078A5110

@@ -74,6 +74,13 @@ void start_flag_sites() {
     __atomic_store_n(&pectin_kept_sites, sites, __ATOMIC_RELEASE);
 }
 
+// The drivers lie in Apple's acfs kext (interfaces/host_kext.py). XNU charges memory to the loaded kext that
+// contains the caller.
+void load_host_kext() {
+    if (const int error = kpi_OSKextLoadKextWithIdentifier("com.apple.filesystems.acfs"))
+        klog("[pectin:platform] host kext did not load: %#x\n", error);
+}
+
 // Matching can block before the rest of the board is ready. Get en0 into
 // TimeSync's discovery window and satisfy the AES service wait first.
 void unblock_matching() {
@@ -151,6 +158,7 @@ void finish_search(bool selected) {
 extern "C" int pectin_find_bsd_root(char *name, unsigned capacity,
                                              uint32_t *device, uint32_t *flags) {
     if (begin_discovery()) {
+        load_host_kext();
         unblock_matching();
         discover_board();
         connect_peripherals();
