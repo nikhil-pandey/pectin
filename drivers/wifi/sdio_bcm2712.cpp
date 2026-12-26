@@ -7,7 +7,12 @@ constexpr uint64_t kHostPa = 0x1001100000ULL;
 constexpr uint64_t kPinsPa = 0x107d504100ULL;
 constexpr uint64_t kGpioPa = 0x107d508500ULL;
 constexpr uint32_t kWlOn = 1u << 28;
+constexpr uint32_t kPresentState = 0x24;
+constexpr uint32_t kDat0High = 1u << 20;
 constexpr uint32_t kClock = 0x2c;
+constexpr uint32_t kHostControl2 = 0x3e;
+constexpr uint16_t kSignaling1v8 = 1u << 3;
+constexpr uint32_t kIdentificationHz = 400000u;
 constexpr uint32_t kIntStatus = 0x30;
 constexpr uint32_t kStatusEnable = 0x34;
 constexpr uint32_t kSignalEnable = 0x38;
@@ -28,10 +33,12 @@ constexpr unsigned kRespBusy = kRespShort | 1u;
 constexpr uint64_t kCommandTimeoutUs = 100000u;
 constexpr uint64_t kProbeTimeoutUs = 3000000u;
 
+constexpr uint32_t kCccrRevision = 0x00;
 constexpr uint32_t kIoEnable = 0x02;
 constexpr uint32_t kIoReady = 0x03;
 constexpr uint32_t kBusInterface = 0x07;
 constexpr uint32_t kBusSpeed = 0x13;
+constexpr uint32_t kUhsSupport = 0x14;
 
 struct PinSetting { uint32_t offset, mask, value; };
 
@@ -162,9 +169,9 @@ bool Bcm2712Host::command(unsigned index, uint32_t argument, unsigned flags,
                           uint32_t &response, uint16_t transfer_flags) noexcept {
     const uint32_t inhibit = (flags == kRespBusy || (flags & 0x20u)) ? 3u : 1u;
     const auto start = now_usec();
-    while (host_.rd32(0x24) & inhibit) {
+    while (host_.rd32(kPresentState) & inhibit) {
         if (now_usec() - start >= kCommandTimeoutUs || now_usec() >= deadline_us_) {
-            klog("[pectin:wifi] CMD%u inhibited (PSTATE=%08x)\n", index, host_.rd32(0x24));
+            klog("[pectin:wifi] CMD%u inhibited (PSTATE=%08x)\n", index, host_.rd32(kPresentState));
             return false;
         }
         udelay(2);
@@ -304,6 +311,23 @@ bool Bcm2712Host::enable_function(unsigned function) noexcept {
     return false;
 }
 
+// The voltage switch of the SD specification, with the delays Linux uses. The card holds DAT0 low
+// from its CMD11 response until it has the clock back at the new level.
+// See Linux: https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/mmc/core/core.c
+bool Bcm2712Host::switch_to_1v8() noexcept {
+    uint32_t response = 0;
+    if (!command(11, 0, kRespShort, response) || (response & (1u << 19))) return false;
+    kpi_IOSleep(1);
+    if (host_.rd32(kPresentState) & kDat0High) return false;
+    host_.wr32(kClock, 0);
+    host_.wr16(kHostControl2, host_.rd16(kHostControl2) | kSignaling1v8);
+    if (!(host_.rd16(kHostControl2) & kSignaling1v8)) return false;
+    kpi_IOSleep(10);
+    if (!clock(kIdentificationHz)) return false;
+    kpi_IOSleep(1);
+    return (host_.rd32(kPresentState) & kDat0High) != 0;
+}
+
 bool Bcm2712Host::initialize(bool is_d0) noexcept {
     deadline_us_ = now_usec() + kProbeTimeoutUs;
     is_d0_ = is_d0;
@@ -347,8 +371,8 @@ bool Bcm2712Host::bring_up() noexcept {
     host_.wr32(kSignalEnable, 0);
     host_.wr32(kStatusEnable, kErrors | kCommandDone | kTransferDone | kBufferReadReady | kBufferWriteReady);
     host_.wr16(0x28, 0x0f00u); // 3.3 V, one-bit bus
-    host_.wr16(0x3e, 0);
-    if (!clock(400000u)) {
+    host_.wr16(kHostControl2, 0);
+    if (!clock(kIdentificationHz)) {
         klog("[pectin:wifi] SDIO2 identification clock unstable (base=%u MHz)\n", base_mhz);
         return false;
     }
@@ -365,7 +389,7 @@ bool Bcm2712Host::bring_up() noexcept {
          response, cmd5_function_count(response), voltage);
     const auto ocr_start = now_usec();
     do {
-        if (!command(5, voltage, 2u, response)) return false;
+        if (!command(5, voltage | (use_uhs_ ? kSignal1v8 : 0u), 2u, response)) return false;
         if (response & (1u << 31)) break;
         kpi_IOSleep(10);
     } while (now_usec() - ocr_start < 1000000u);
@@ -374,6 +398,13 @@ bool Bcm2712Host::bring_up() noexcept {
         return false;
     }
     const uint32_t ocr = response;
+    if (use_uhs_ && (ocr & kSignal1v8) && !switch_to_1v8()) {
+        // CMD11 leaves the card unusable until it loses power.
+        klog("[pectin:wifi] SDIO2 1.8 V switch failed (PSTATE=%08x), staying at high speed\n",
+             host_.rd32(kPresentState));
+        use_uhs_ = false;
+        return restart();
+    }
     if (!command(3, 0, kRespShort, response) || (response & 0xe000u) || !(response >> 16)) return false;
     const uint32_t rca = response & 0xffff0000u;
     if (!command(7, rca, kRespBusy, response) || (response & 0xfdffe008u)) return false;
@@ -385,14 +416,22 @@ bool Bcm2712Host::bring_up() noexcept {
         klog("[pectin:wifi] SDIO2 high-speed capability unavailable (CCCR SPEED=%02x CAP=%08x)\n", speed, cap);
         return false;
     }
-    if (!write(0, kBusInterface, (width & ~3u) | 2u) || !write(0, kBusSpeed, (speed & ~0x0eu) | 2u)) return false;
+    // DDR50 is the one UHS mode that Raspberry Pi's device trees allow on this link:
+    // https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+    uint8_t revision = 0, uhs = 0;
+    if (!read(0, kCccrRevision, revision) || !read(0, kUhsSupport, uhs)) return false;
+    const bool ddr50 = use_uhs_ && cccr_ddr50(revision, uhs);
+    if (!write(0, kBusInterface, (width & ~3u) | 2u) ||
+        !write(0, kBusSpeed, (speed & ~0x0eu) | (ddr50 ? 4u << 1 : 1u << 1))) return false;
+    host_.wr32(kClock, 0); // The timing mode may change only while the clock is off.
     host_.wr16(0x28, 0x0f06u);
-    host_.wr16(0x3e, 1u); // High Speed/SDR25 PHY timing, no 1.8 V switch
+    host_.wr16(kHostControl2, (host_.rd16(kHostControl2) & kSignaling1v8) | (ddr50 ? 4u : 1u)); // DDR50 or SDR25
     if (!clock(50000000u)) {
         klog("[pectin:wifi] SDIO2 high-speed clock unstable\n");
         return false;
     }
-    klog("[pectin:wifi] SDIO2 four-bit high speed (target=50 MHz)\n");
+    klog("[pectin:wifi] SDIO2 four-bit %s (target=50 MHz CCCR=%02x UHS=%02x 1.8 V switch=%u)\n",
+         ddr50 ? "DDR50" : "high speed", revision, uhs, (ocr & kSignal1v8) != 0);
 
     CisInfo info[3]{};
     for (unsigned function = 0; function < 3; ++function) {

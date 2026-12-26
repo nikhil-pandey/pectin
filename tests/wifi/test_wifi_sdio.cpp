@@ -300,6 +300,13 @@ void cmd5_ocr() {
     CHECK(cmd5_wlan_voltage(0x30040000u) == 0); // No 3.3 V overlap
 }
 
+void ddr50_support() {
+    CHECK(cccr_ddr50(0x43, 0x04)); // SDIO 3.00, CCCR 3.00
+    CHECK(cccr_ddr50(0x43, 0x07));
+    CHECK(!cccr_ddr50(0x43, 0x03)); // SDR50 and SDR104 only
+    CHECK(!cccr_ddr50(0x32, 0x04)); // The UHS register is reserved before CCCR 3.00.
+}
+
 void command_fields() {
     uint32_t arg = 0;
     CHECK(direct_arg(Direction::Write, 1, 0x1000a, 0x80, true, arg));
@@ -696,6 +703,7 @@ void nvram(const char *path) {
 
 int main(int argc, char **argv) {
     cmd5_ocr();
+    ddr50_support();
     command_fields();
     cis_tuples();
     cyw43455_identity();
@@ -709,5 +717,5 @@ int main(int argc, char **argv) {
     CHECK(argc >= 3);
     nvram(argv[1]);
     for (int i = 2; i < argc; ++i) board_mac(argv[i]);
-    std::puts("PASS: CMD5/52/53, CIS bounds and identity, radio descriptors and CRC32, AI EROM, SDPCM/BCDC and BDC, firmware events and escan, FDT MAC, NVRAM, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
+    std::puts("PASS: CMD5/52/53, DDR50 support, CIS bounds and identity, radio descriptors and CRC32, AI EROM, SDPCM/BCDC and BDC, firmware events and escan, FDT MAC, NVRAM, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
 }

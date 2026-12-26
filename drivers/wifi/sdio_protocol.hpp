@@ -22,6 +22,14 @@ constexpr uint32_t cmd5_wlan_voltage(uint32_t r4) noexcept {
     return r4 & 0x00300000u; // 3.2–3.4 V OCR ranges
 }
 
+// CMD5 argument: the host accepts 1.8 V signaling (S18R). R4: the card asks to switch to it (S18A).
+inline constexpr uint32_t kSignal1v8 = 1u << 24;
+
+constexpr bool cccr_ddr50(uint8_t revision, uint8_t uhs_support) noexcept {
+    // UHS bus speeds came with CCCR version 3.00.
+    return (revision & 0x0fu) == 3u && (uhs_support & 4u);
+}
+
 constexpr bool direct_arg(Direction direction, unsigned function, uint32_t address,
                           uint8_t value, bool read_after_write, uint32_t &out) noexcept {
     if (function > 7 || address > kMaxAddress ||

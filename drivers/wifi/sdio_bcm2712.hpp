@@ -33,6 +33,7 @@ private:
     bool clock(uint32_t hz) noexcept;
     bool command(unsigned index, uint32_t argument, unsigned flags, uint32_t &response,
                  uint16_t transfer_flags = 0) noexcept;
+    bool switch_to_1v8() noexcept;
     bool wait_irq(uint32_t completion, uint64_t timeout_us) noexcept;
     bool cis(unsigned function, CisInfo &info) noexcept;
     bool block_size(unsigned function, unsigned size) noexcept;
@@ -59,6 +60,7 @@ private:
     bool host_configured_ = false;
     bool is_d0_ = false;
     bool firmware_probe_ = false;
+    bool use_uhs_ = true;
 };
 
 }  // namespace pectin::sdio
