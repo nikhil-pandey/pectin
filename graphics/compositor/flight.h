@@ -51,6 +51,38 @@ uint32_t pectin_start_wait(struct pectin_flights *, int index);
 uint64_t pectin_latest_submission(const struct pectin_flights *, bool dead, bool held);
 struct pectin_timing pectin_job_time(struct pectin_timing, uint64_t start, uint64_t end, bool waiting);
 
+/* The closed command list and output wrappers live through publication.
+ * Device, receipt and wait callbacks run under g_lock. No callback retains
+ * a borrowed Rust pointer. Only a successful encode supplies outputs. */
+struct pectin_order;
+struct pectin_closed { bool discard, big, clear, failed; };
+struct pectin_outputs {
+   struct mf_bo target;
+   uint64_t sync_bytes;
+   uint32_t twin;
+   bool copy_only, user_sync;
+};
+enum { PECTIN_OVERFLOW, PECTIN_FAILED_SYNC, PECTIN_FAILED_ASYNC };
+struct pectin_finish {
+   const struct pectin_order *order;
+   const struct pectin_wait_ops *waits;
+   const struct pectin_foreign *sources;
+   struct pectin_history *synced;
+   const uint32_t *target;
+   bool (*remember)(void);
+   bool (*encode)(void *);
+   void (*destroy)(void *);
+   bool (*submit)(const struct mf_submit_cl *);
+   uint64_t (*submit_async)(struct mf_iokit *, const struct mf_submit_cl *, bool *);
+   void (*failed)(uint32_t fault);
+   struct pectin_outputs (*outputs)(void *);
+   void (*note_write)(uint32_t handle, uint64_t sequence);
+   bool (*tracing)(void);
+   void (*trace)(void *, int slot, uint64_t elapsed_us);
+};
+void pectin_finish_batch(const struct pectin_finish *, void *context, void *client,
+                         const struct mf_submit_cl *, struct pectin_closed);
+
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
@@ -102,6 +134,34 @@ CHECK_FIELD(pectin_wait_ops, latency, 48);
 CHECK_FIELD(pectin_wait_ops, record_sync, 56);
 CHECK_FIELD(pectin_wait_ops, sync, 64);
 CHECK_FIELD(pectin_wait_ops, failed, 72);
+_Static_assert(MF_PART_DONE == 1, "synchronous receipt");
+CHECK_LAYOUT(pectin_closed, 4, 1);
+CHECK_FIELD(pectin_closed, discard, 0);
+CHECK_FIELD(pectin_closed, big, 1);
+CHECK_FIELD(pectin_closed, clear, 2);
+CHECK_FIELD(pectin_closed, failed, 3);
+CHECK_LAYOUT(pectin_outputs, 88, 8);
+CHECK_FIELD(pectin_outputs, target, 0);
+CHECK_FIELD(pectin_outputs, sync_bytes, 72);
+CHECK_FIELD(pectin_outputs, twin, 80);
+CHECK_FIELD(pectin_outputs, copy_only, 84);
+CHECK_FIELD(pectin_outputs, user_sync, 85);
+CHECK_LAYOUT(pectin_finish, 120, 8);
+CHECK_FIELD(pectin_finish, order, 0);
+CHECK_FIELD(pectin_finish, waits, 8);
+CHECK_FIELD(pectin_finish, sources, 16);
+CHECK_FIELD(pectin_finish, synced, 24);
+CHECK_FIELD(pectin_finish, target, 32);
+CHECK_FIELD(pectin_finish, remember, 40);
+CHECK_FIELD(pectin_finish, encode, 48);
+CHECK_FIELD(pectin_finish, destroy, 56);
+CHECK_FIELD(pectin_finish, submit, 64);
+CHECK_FIELD(pectin_finish, submit_async, 72);
+CHECK_FIELD(pectin_finish, failed, 80);
+CHECK_FIELD(pectin_finish, outputs, 88);
+CHECK_FIELD(pectin_finish, note_write, 96);
+CHECK_FIELD(pectin_finish, tracing, 104);
+CHECK_FIELD(pectin_finish, trace, 112);
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

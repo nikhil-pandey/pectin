@@ -3,7 +3,7 @@
 
 use crate::flight::Timing;
 use crate::schedule::{HeldClear, Status};
-use crate::submission::Recovery;
+use crate::submission::{Recovery, SLOTS, Slots};
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 
@@ -32,6 +32,44 @@ pub fn force_backend() {
 
 pub fn backend_ready(ready: bool) {
     DEAD.store(!ready, Release);
+}
+
+#[repr(u32)]
+pub enum Startup {
+    DeviceFailed,
+    BuffersFailed,
+    Ready,
+}
+
+// The native entry point publishes its initialized flag before opening the
+// log. A failed first attempt stays disabled until a backend is installed.
+pub fn initialize(
+    slots: &mut Slots,
+    device: impl FnOnce() -> bool,
+    cache: impl FnOnce() -> bool,
+    mut allocate: impl FnMut(i32) -> bool,
+    report: Option<impl FnOnce(Startup)>,
+) -> bool {
+    let status = if !device() || !cache() {
+        Startup::DeviceFailed
+    } else if !(0..SLOTS).all(&mut allocate) {
+        Startup::BuffersFailed
+    } else {
+        slots.initialize();
+        Startup::Ready
+    };
+    let ready = matches!(status, Startup::Ready);
+    if let Some(report) = report {
+        report(status);
+        if !ready {
+            backend_ready(false);
+        }
+    } else {
+        // Unlike the first IOKit connection, a replacement test backend
+        // explicitly resets availability on success as well as on failure.
+        backend_ready(ready);
+    }
+    ready
 }
 
 fn expired(clock: impl FnOnce() -> u64) -> Option<u64> {

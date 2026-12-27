@@ -3,6 +3,7 @@
 #![allow(unsafe_code, reason = "Export the compositor flight.h ABI")]
 
 use crate::flight::{self, Completions, Device, Publication, Queue, Timing, Wait};
+use crate::order::Jobs;
 use crate::storage::{Buffer, Foreign};
 use core::ffi::c_void;
 use core::ptr::null;
@@ -185,4 +186,171 @@ const _: () = {
     assert!(offset_of!(Operations, wait) == 32 && offset_of!(Operations, now_ns) == 40);
     assert!(offset_of!(Operations, latency) == 48 && offset_of!(Operations, record_sync) == 56);
     assert!(offset_of!(Operations, sync) == 64 && offset_of!(Operations, failed) == 72);
+};
+
+type Context = *mut c_void;
+
+#[repr(C)]
+struct Finish<'a> {
+    order: &'a crate::order_ffi::Native,
+    waits: &'a Operations,
+    sources: *const Foreign,
+    synced: *mut crate::batch::SyncHistory,
+    target: *const u32,
+    remember: unsafe extern "C" fn() -> bool,
+    encode: unsafe extern "C" fn(Context) -> bool,
+    destroy: unsafe extern "C" fn(Context),
+    submit: unsafe extern "C" fn(Submission) -> bool,
+    submit_async: unsafe extern "C" fn(Client, Submission, &mut bool) -> u64,
+    failed: unsafe extern "C" fn(flight::Fault),
+    outputs: unsafe extern "C" fn(Context) -> flight::Outputs,
+    note_write: unsafe extern "C" fn(u32, u64),
+    tracing: unsafe extern "C" fn() -> bool,
+    trace: unsafe extern "C" fn(Context, i32, u64),
+}
+
+// Created only by the locked entry point. The native job retains ownership
+// of the command list and all borrowed BOs through publication.
+struct Batch<'a> {
+    ops: &'a Finish<'a>,
+    context: Context,
+    client: Client,
+    list: Submission,
+}
+
+impl flight::Commands for Batch<'_> {
+    fn remember(&self) -> bool {
+        // SAFETY: Only eligible clear jobs reach the native color and hash inputs.
+        unsafe { (self.ops.remember)() }
+    }
+
+    fn encode(&self) -> bool {
+        // SAFETY: The native recording is live and the output list is writable.
+        unsafe { (self.ops.encode)(self.context) }
+    }
+
+    fn destroy(&self) {
+        // SAFETY: Release the recording once, without freeing slot storage.
+        unsafe { (self.ops.destroy)(self.context) }
+    }
+
+    fn asynchronous(&self) -> bool {
+        // SAFETY: The read-only query runs under g_lock with no state borrow.
+        unsafe { self.ops.order.driver() }.asynchronous()
+    }
+
+    fn dependencies(&self) -> bool {
+        // SAFETY: Successful encoding initialized the command list. Waits can
+        // recover the queue and invalidate shared passes before submission.
+        unsafe { pectin_wait_dependencies(self.ops.waits, self.client, self.list) }
+    }
+
+    fn now_us(&self) -> u64 {
+        // SAFETY: Native monotonic clock, no access to compositor storage.
+        unsafe { (self.ops.waits.now_us)() }
+    }
+
+    fn submit(&self) -> bool {
+        // SAFETY: The backend consumes the encoded list synchronously.
+        unsafe { (self.ops.submit)(self.list) }
+    }
+
+    fn submit_async(&self, post: &mut bool) -> u64 {
+        // SAFETY: The client owns this list's resources. The post flag is
+        // initialized and writable only during this call.
+        unsafe { (self.ops.submit_async)(self.client, self.list, post) }
+    }
+
+    fn failed(&self, fault: flight::Fault) {
+        // SAFETY: Diagnostics and recovery run with no outstanding state loan.
+        unsafe { (self.ops.failed)(fault) }
+    }
+
+    fn publish(&self, sequence: u64) {
+        // SAFETY: Native submission succeeded. Disjoint recording, target and
+        // source storage are live and the passes retain their aligned receipts.
+        unsafe {
+            crate::recording_ffi::pectin_publish_recording(
+                self.ops.order,
+                &*self.ops.sources,
+                &mut *self.ops.synced,
+                *self.ops.target,
+                sequence,
+            )
+        }
+    }
+
+    fn outputs(&self) -> flight::Outputs {
+        // SAFETY: The native caller projects initialized fields after encoding.
+        unsafe { (self.ops.outputs)(self.context) }
+    }
+
+    fn sources(&self) -> &Foreign {
+        // SAFETY: The locked source wrappers remain stable through publication.
+        unsafe { &*self.ops.sources }
+    }
+
+    fn note_write(&self, handle: u32, sequence: u64) {
+        // SAFETY: Both scalars belong to the accepted asynchronous job.
+        unsafe { (self.ops.note_write)(handle, sequence) }
+    }
+
+    fn tracing(&self) -> bool {
+        // SAFETY: Read-only diagnostic query under the compositor lock.
+        unsafe { (self.ops.tracing)() }
+    }
+
+    fn wait_traced(&self) {
+        // SAFETY: The queue now owns the submitted job. No borrow survives
+        // recovery or the traced drain.
+        unsafe { pectin_wait_all(self.ops.waits, self.client, true) }
+    }
+
+    fn trace(&self, slot: i32, elapsed_us: u64) {
+        assert!((0..crate::submission::SLOTS).contains(&slot));
+        // SAFETY: The locked slot still contains the completed job's fields.
+        unsafe { (self.ops.trace)(self.context, slot, elapsed_us) }
+    }
+}
+
+/// # Safety
+/// Supply flight.h's operations under g_lock for the closed recording.
+/// The native context contains the writable command list. Keep the backend,
+/// wrappers and slot-owned BOs live for their jobs and each shared receipt
+/// until its release store. Callbacks must return synchronously and never unwind.
+// SAFETY: Unique definition matching flight.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_finish_batch(
+    ops: &Finish<'_>,
+    context: Context,
+    client: Client,
+    list: Submission,
+    closed: flight::Closed,
+) {
+    // SAFETY: The native lock grants exclusive access between callbacks.
+    let mut jobs = unsafe { ops.order.driver() };
+    flight::finish(
+        &mut jobs,
+        &Batch {
+            ops,
+            context,
+            client,
+            list,
+        },
+        closed,
+    );
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    type Ops = Finish<'static>;
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, waits) == 8);
+    assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
+    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, remember) == 40);
+    assert!(offset_of!(Ops, encode) == 48 && offset_of!(Ops, destroy) == 56);
+    assert!(offset_of!(Ops, submit) == 64 && offset_of!(Ops, submit_async) == 72);
+    assert!(offset_of!(Ops, failed) == 80 && offset_of!(Ops, outputs) == 88);
+    assert!(offset_of!(Ops, note_write) == 96 && offset_of!(Ops, tracing) == 104);
+    assert!(offset_of!(Ops, trace) == 112);
 };

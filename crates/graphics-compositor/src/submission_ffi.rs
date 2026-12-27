@@ -95,12 +95,12 @@ unsafe extern "C" fn pectin_dispatch_batch(context: Context, ops: Dispatch) {
         // SAFETY: Recording storage is released once, after the encoding attempt.
         || unsafe { (ops.destroy)(context) },
         // SAFETY: Runs only after successful encoding with the list still live.
-        || unsafe { (ops.wait)(context) },
+        || unsafe { (ops.wait)(context) }.then_some(()),
         // SAFETY: All required dependencies were checked immediately before submission.
-        || unsafe { (ops.submit)(context) },
+        |()| (unsafe { (ops.submit)(context) }, false),
         // SAFETY: Receipts are published only for a successful submission.
-        |receipt| unsafe { (ops.publish)(context, receipt) },
+        |(), receipt, _| unsafe { (ops.publish)(context, receipt) },
         // SAFETY: The context identifies the failed operation under the caller's lock.
-        |overflow| unsafe { (ops.fail)(context, overflow) },
+        |route| unsafe { (ops.fail)(context, route.is_none()) },
     );
 }

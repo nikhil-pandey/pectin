@@ -5,12 +5,61 @@
     reason = "Compositor runtime state and native I/O callbacks"
 )]
 
-use crate::runtime::{self, Failure, Path, Statistics, Switches};
+use crate::runtime::{self, Failure, Path, Startup, Statistics, Switches};
 use crate::schedule::{HeldClear, Status};
-use crate::submission::Recovery;
-use core::ffi::{CStr, c_char};
+use crate::submission::{Recovery, Slots};
+use core::ffi::{CStr, c_char, c_void};
 
 type Clock = unsafe extern "C" fn() -> u64;
+
+type Device = *mut c_void;
+
+#[repr(C)]
+struct Setup {
+    device: Device,
+    initialize: unsafe extern "C" fn(Device, *const c_void, *mut c_void) -> bool,
+    cache: unsafe extern "C" fn(Device, *const c_char) -> bool,
+    allocate: unsafe extern "C" fn(i32) -> bool,
+    report: Option<unsafe extern "C" fn(Startup)>,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Setup>() == 40 && align_of::<Setup>() == 8);
+    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, initialize) == 8);
+    assert!(offset_of!(Setup, cache) == 16 && offset_of!(Setup, allocate) == 24);
+    assert!(offset_of!(Setup, report) == 32);
+};
+
+/// # Safety
+/// Supply the locked runtime.h setup, initialized slot indices and a live
+/// native backend. The optional cache path is a NUL-terminated string.
+/// The synchronous callbacks leave the indices exclusively on loan.
+// SAFETY: Unique runtime.h definition. Native device storage stays opaque.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_initialize(
+    setup: Setup,
+    slots: &mut Slots,
+    attached: bool,
+    ops: *const c_void,
+    backend: *mut c_void,
+    directory: *const c_char,
+) -> bool {
+    runtime::initialize(
+        slots,
+        // SAFETY: Device and backend match mf_device_init upon attachment.
+        || attached && unsafe { (setup.initialize)(setup.device, ops, backend) },
+        // SAFETY: Cache configuration runs only on a live device. The
+        // production adapter accepts null to select the user's cache.
+        || unsafe { (setup.cache)(setup.device, directory) },
+        // SAFETY: initialize visits each native submission slot at most once.
+        |slot| unsafe { (setup.allocate)(slot) },
+        setup.report.map(|report| {
+            // SAFETY: A production diagnostic consumes only the result code.
+            move |status| unsafe { report(status) }
+        }),
+    )
+}
 
 /// # Safety
 /// Supply synchronous callbacks that return the first environment byte

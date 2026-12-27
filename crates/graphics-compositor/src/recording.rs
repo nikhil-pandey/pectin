@@ -7,8 +7,9 @@ use crate::display::Target;
 use crate::draw_plan::Progress;
 use crate::order::Jobs;
 use crate::picture::{self, Drawn};
+use crate::runtime::{self, Failure};
 use crate::storage::{Foreign, Snapshot};
-use crate::submission::Slots;
+use crate::submission::{Recovery, Slots};
 use core::ptr::NonNull;
 
 const MAX_PARTS: usize = 12;
@@ -169,6 +170,26 @@ pub fn lost(
         parked.active = false;
         slots.parked = -1;
     }
+}
+
+// Release affected AIR passes and invalidate the picture cache before
+// sampling the failure clock. Only a pause also invalidates a held clear.
+pub fn failed(
+    jobs: &mut impl Jobs,
+    history: &mut [Drawn; 256],
+    recovery: &mut Recovery,
+    fail: impl FnMut(Receipt),
+) -> Failure {
+    let state = jobs.state();
+    lost(
+        state.open,
+        state.parked,
+        &mut state.queue.slots,
+        history,
+        fail,
+    );
+    let now = jobs.clock();
+    runtime::failure(recovery, jobs.state().held, now)
 }
 
 const _: () = {

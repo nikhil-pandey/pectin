@@ -371,7 +371,8 @@ flowchart TD
     Waits --> Runtime[GPU availability, recovery and diagnostics]
     Flight --> Order[Park, restore and replay deferred clears]
     Order --> Pool[Job slots, secondary targets and shared pass retries]
-    Pool --> Submit[Batch submission and receipts]
+    Pool --> BatchFinish[Startup, recovery and batch completion]
+    BatchFinish --> Submit[Batch submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
@@ -414,7 +415,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -1016,6 +1017,10 @@ batch lifetime and submission.
   matched. An injected failure starting a hardware clear retained the original draw path and reacquired
   the lock. That trace matched three submissions, three waits, two syncs, five draws and three hardware clears.
   The offline renderer, failure recovery and 131 shared jobs passed. Both Darwin objects call Rust.
+- [x] Move startup, closed-batch scheduling, failure recovery and receipt accounting from `203d427` into
+  Rust. The direct comparison matched 2,336 startup and 16,384 batch sequences, including 72 allocation
+  failure positions, 1,240 asynchronous submissions and 1,984 synchronous submissions. Both Darwin objects
+  import the new operations. Offline rendering, failure recovery, seven traces and 131 shared jobs passed.
 - [x] Port upload pool allocation and reuse, plane comparisons and copies, sync and receipt publication
   from `d285b7e`. Direct checks matched 4,096 allocation sequences, 7,616 plane operations and 256 history
   updates including failed allocation, retry and failed synchronization. Both Darwin objects call Rust.
@@ -1132,6 +1137,10 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Compositor initialization flag (open).** At `203d427`, some callers read `g_inited` before acquiring
+`g_lock` while setup writes it under that lock. The publication point remains native and unchanged. Check
+whether the callers can actually overlap during startup before changing synchronization.
 
 **Deferred pipeline name diagnostic (open).** At `6fa0bb5`, a function name of 128 bytes or more short-circuits
 the descriptor allocation. The null descriptor then selects the out-of-memory message. This was identified by

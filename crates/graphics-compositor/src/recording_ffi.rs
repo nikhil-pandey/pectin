@@ -10,8 +10,9 @@ use crate::display::Target;
 use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::{self, MAX_UPLOADS, Receipt, Recording};
+use crate::runtime::Failure;
 use crate::storage::{Foreign, Snapshot};
-use crate::submission::Slots;
+use crate::submission::{Recovery, Slots};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -99,7 +100,7 @@ unsafe extern "C" fn pectin_publish_parts(state: &mut Recording, value: u64) {
 /// controller state and remain untouched during the diagnostic query.
 // SAFETY: Unique recording.h definition.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_publish_recording(
+pub(crate) unsafe extern "C" fn pectin_publish_recording(
     order: &Native,
     sources: &Foreign,
     synced: &mut SyncHistory,
@@ -129,6 +130,24 @@ unsafe extern "C" fn pectin_lose_recordings(
         // SAFETY: Only the owning copy retains the pending receipt.
         unsafe { deliver(receipt, u64::MAX) }
     });
+}
+
+/// # Safety
+/// Hold g_lock, lend the order.h state, recovery and history disjointly,
+/// and retain all pending AIR receipts until their final release stores.
+// SAFETY: Unique runtime.h definition. MF_PART_FAILED is UINT64_MAX.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_failed_job(
+    order: &Native,
+    history: &mut [Drawn; 256],
+    recovery: &mut Recovery,
+) -> Failure {
+    // SAFETY: The native lock grants exclusive access between callbacks.
+    let mut jobs = unsafe { order.driver() };
+    recording::failed(&mut jobs, history, recovery, |address| {
+        // SAFETY: Only the owning recording retains a pending receipt.
+        unsafe { deliver(address, u64::MAX) }
+    })
 }
 
 /// # Safety

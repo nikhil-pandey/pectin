@@ -13,6 +13,12 @@ pub struct Slots {
 }
 
 impl Slots {
+    // Preserve last and parked when the offline backend is installed again.
+    pub(crate) fn initialize(&mut self) {
+        self.current = 0;
+        self.next = 1;
+    }
+
     fn advance(&mut self) {
         self.current = self.next;
         self.next = (self.next + 1) % SLOTS;
@@ -117,29 +123,29 @@ impl Closing {
 
 // Encoding consumes the native job even on overflow. Keep its command list
 // on the caller's stack until submission and receipt publication finish.
-pub fn dispatch(
+pub fn dispatch<Route: Copy>(
     encode: impl FnOnce() -> bool,
     destroy: impl FnOnce(),
-    wait_dependencies: impl FnOnce() -> bool,
-    submit: impl FnOnce() -> u64,
-    publish: impl FnOnce(u64),
-    fail: impl FnOnce(bool),
+    wait_dependencies: impl FnOnce() -> Option<Route>,
+    submit: impl FnOnce(Route) -> (u64, bool),
+    publish: impl FnOnce(Route, u64, bool),
+    fail: impl FnOnce(Option<Route>),
 ) {
     let encoded = encode();
     destroy();
     if !encoded {
-        fail(true);
+        fail(None);
         return;
     }
     // A failed wait can return the parts to their owners. Their buffers
     // are no longer available even if the GPU has already recovered.
-    if !wait_dependencies() {
+    let Some(route) = wait_dependencies() else {
         return;
-    }
-    let receipt = submit();
+    };
+    let (receipt, post) = submit(route);
     if receipt == 0 {
-        fail(false);
+        fail(Some(route));
     } else {
-        publish(receipt);
+        publish(route, receipt, post);
     }
 }

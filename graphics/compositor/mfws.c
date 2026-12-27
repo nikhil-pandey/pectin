@@ -169,18 +169,32 @@ mfws_enabled(void)
 }
 
 static bool
-init_slots(void)
+init_slot(int i)
 {
-   for (int i = 0; i < NSUB; i++) {
-      g_slots[i].compact = mf_bo_create(&g_dev, COMPACT_BYTES, "draw_streams");
-      g_slots[i].vb = mf_bo_create(&g_dev, VB_SIZE, "mfws_vb");
-      g_slots[i].params = mf_bo_create(&g_dev, PARAM_SIZE, "mfws_params");
-      if (!g_slots[i].compact || !g_slots[i].vb || !g_slots[i].params)
-         return false;
-   }
-   g_queue.slots.current = 0;
-   g_queue.slots.next = 1;
+   g_slots[i].compact = mf_bo_create(&g_dev, COMPACT_BYTES, "draw_streams");
+   g_slots[i].vb = mf_bo_create(&g_dev, VB_SIZE, "mfws_vb");
+   g_slots[i].params = mf_bo_create(&g_dev, PARAM_SIZE, "mfws_params");
+   return g_slots[i].compact && g_slots[i].vb && g_slots[i].params;
+}
+
+static bool
+user_cache(struct mf_device *dev, const char *directory)
+{
+   (void)directory;
+   logf_("mfws: disk cache %s", mf_device_use_user_cache(dev) ? "enabled" : "unavailable");
    return true;
+}
+
+static void
+log_setup(uint32_t status)
+{
+   if (status == PECTIN_WS_DEVICE_FAILED)
+      logf_("mfws: device init failed - GPU path off");
+   else if (status == PECTIN_WS_BUFFERS_FAILED)
+      logf_("mfws: BO allocation failed - GPU path off");
+   else
+      logf_("mfws: ready, V3D %u.%u, %u QPUs, uAPI %s", g_kio.info.ver / 10, g_kio.info.ver % 10,
+            g_kio.info.total_qpus, g_kio.has_v2 ? "v2-async" : "v1-sync");
 }
 
 static bool
@@ -191,20 +205,15 @@ init_locked(uint32_t conn)
    g_inited = true;
    g_log = fopen("/private/tmp/mfws.log", "a");
    logf_("mfws: init (conn 0x%x)", conn);
-   if (!mf_iokit_attach(&g_kio, conn, g_log) || !mf_device_init(&g_dev, &mf_iokit_ops, &g_kio)) {
-      logf_("mfws: device init failed - GPU path off");
-      pectin_ws_backend_ready(false);
-      return false;
-   }
-   logf_("mfws: disk cache %s", mf_device_use_user_cache(&g_dev) ? "enabled" : "unavailable");
-   if (!init_slots()) {
-      logf_("mfws: BO allocation failed - GPU path off");
-      pectin_ws_backend_ready(false);
-      return false;
-   }
-   logf_("mfws: ready, V3D %u.%u, %u QPUs, uAPI %s", g_kio.info.ver / 10, g_kio.info.ver % 10,
-         g_kio.info.total_qpus, g_kio.has_v2 ? "v2-async" : "v1-sync");
-   return true;
+   const bool attached = mf_iokit_attach(&g_kio, conn, g_log);
+   const struct pectin_setup setup = {&g_dev, mf_device_init, user_cache, init_slot, log_setup};
+   return pectin_ws_initialize(setup, &g_queue.slots, attached, &mf_iokit_ops, &g_kio, NULL);
+}
+
+static bool
+test_cache(struct mf_device *dev, const char *directory)
+{
+   return !directory || mf_device_set_shader_cache_dir(dev, directory);
 }
 
 /* Tests: use any libmfv3d backend instead of attaching to a connection. */
@@ -216,12 +225,8 @@ mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *l
    g_inited = true;
    pectin_ws_force_backend();
    g_log = log_path ? fopen(log_path, "w") : NULL;
-   bool ok = mf_device_init(&g_dev, ops, backend);
-   if (ok && cache_dir)
-      ok = mf_device_set_shader_cache_dir(&g_dev, cache_dir);
-   if (ok)
-      ok = init_slots();
-   pectin_ws_backend_ready(ok);
+   const struct pectin_setup setup = {&g_dev, mf_device_init, test_cache, init_slot, NULL};
+   const bool ok = pectin_ws_initialize(setup, &g_queue.slots, true, ops, backend, cache_dir);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
@@ -253,11 +258,12 @@ mfws_off(const char *word)
    return pectin_ws_off(&switches, mf_perf_now_ns(), word, read_switches);
 }
 
+static const struct pectin_order g_order;
+
 static void
 go_dead(const char *why)
 {
-   pectin_lose_recordings(&g_batch.record, &g_parked.record, &g_queue.slots, g_drawn);
-   const struct pectin_ws_failure failure = pectin_ws_failure(&g_recovery, &g_pclear, mf_perf_now_ns());
+   const struct pectin_ws_failure failure = pectin_ws_failed_job(&g_order, g_drawn, &g_recovery);
    if (!failure.seconds) {
       logf_("mfws: %s (failure #%llu, continuing after GPU reset)", why, (unsigned long long)failure.number);
       return;
@@ -404,7 +410,6 @@ wait_all_locked(void)
  * dispatch, present and texture release goes through mfws_flush), or a second held clear. */
 static struct mfws_surface g_clear_dst; /* native surface for replay while g_pclear.active */
 
-static const struct pectin_order g_order;
 static bool begin_locked(const struct mfws_surface *dst, const float clear[4]);
 
 static bool
@@ -510,9 +515,6 @@ hash_bytes(uint64_t h, const void *data, size_t n)
 static bool
 same_picture_locked(void)
 {
-   if (!pectin_repeat_candidate(&g_batch.record, g_batch.job.load == MF_LOAD_CLEAR, g_batch.job.failed) ||
-       mfws_off("samepic"))
-      return false;
    const struct mfws_surface *t = &g_batch.dst;
    const bool same = pectin_remember_picture(&g_batch.record, g_drawn, g_batch.job.clear_color, hash_bytes);
    if (mf_perf_tracing())
@@ -524,10 +526,9 @@ same_picture_locked(void)
  * recording job can be destroyed immediately after the encoding attempt. */
 struct batch_dispatch {
    struct mf_submit_cl sub;
-   struct mf_iokit *client;
    uint64_t render_px;
    int load;
-   bool used_big, need_post;
+   bool used_big;
 };
 
 static bool
@@ -558,40 +559,22 @@ destroy_recording(void *context)
 }
 
 static bool
-wait_dependencies(void *context)
+submit_commands(const struct mf_submit_cl *commands)
 {
-   struct batch_dispatch *job = context;
-   job->client = has_async_v2() ? g_dev.backend : NULL;
-   return !job->client || pectin_wait_dependencies(&g_wait, job->client, &job->sub);
-}
-
-static uint64_t
-submit_commands(void *context)
-{
-   struct batch_dispatch *job = context;
-   const uint64_t start = now_us();
-   uint64_t receipt;
-   if (job->client) {
-      job->need_post = false;
-      receipt = mf_iokit_submit_cl_async(job->client, &job->sub, &job->need_post);
-   } else {
-      receipt = g_dev.ops->submit_cl(g_dev.backend, &job->sub) ? MF_PART_DONE : 0;
-   }
-   pectin_ws_elapsed(start, now_us(), false);
-   return receipt;
+   return g_dev.ops->submit_cl(g_dev.backend, commands);
 }
 
 static void
-submission_failed(void *context, bool overflow)
+submission_failed(uint32_t fault)
 {
-   if (overflow) {
+   if (fault == PECTIN_OVERFLOW) {
       go_dead("job encoding overflowed");
       return;
    }
-   const struct batch_dispatch *job = context;
+   const bool async = fault == PECTIN_FAILED_ASYNC;
    char why[96];
    snprintf(why, sizeof(why), "%s failed (kr 0x%x, %u draws, target %ux%u)",
-            job->client ? "SUBMIT_CL2" : "SUBMIT_CL", mfws_last_kr(job->client ? job->client : &g_kio),
+            async ? "SUBMIT_CL2" : "SUBMIT_CL", mfws_last_kr(async ? g_dev.backend : &g_kio),
             g_batch.record.progress.draws, g_batch.dst.width, g_batch.dst.height);
    go_dead(why);
 }
@@ -606,50 +589,45 @@ submission_failed(void *context, bool overflow)
  * freshly imported BO has a new handle, so neither can match a stale entry. */
 static struct pectin_history g_synced;
 
-static void
-publish_submission(void *context, uint64_t seq)
+static struct pectin_outputs
+submission_outputs(void *context)
 {
    const struct batch_dispatch *job = context;
-   pectin_publish_recording(&g_order, &g_batch.foreign, &g_synced, g_batch.dst_bo.handle, seq);
-   if (!job->client)
-      return;
-   if (!g_batch.job.copy_only)
-      mf_iokit_note_write(g_batch.dst_bo.handle, seq);
-   if (g_batch.twin_bo.handle)
-      mf_iokit_note_write(g_batch.twin_bo.handle, seq);
-   const struct pectin_publication submission = {
-      .sequence = seq, .submitted = mf_perf_now_ns(), .sync_bytes = g_batch.job.perf_sync_bytes,
-      .draws = g_batch.record.progress.draws, .width = g_batch.dst.width, .height = g_batch.dst.height,
-      .ops = g_batch.record.progress.ops, .small = g_batch.record.small, .large = g_batch.record.large,
-      .post = job->need_post, .user_sync = job->sub.prefer_userspace_sync, .big = job->used_big,
+   return (struct pectin_outputs){
+      .target = g_batch.dst_bo, .sync_bytes = g_batch.job.perf_sync_bytes,
+      .twin = g_batch.twin_bo.handle, .copy_only = g_batch.job.copy_only,
+      .user_sync = job->sub.prefer_userspace_sync,
    };
-   const int idx = pectin_publish_submission(&g_queue, g_batch.dst_bo, &g_batch.foreign, submission);
-   if (mf_perf_tracing()) {
-      /* traced frame: the job runs alone, so the wait is its GPU time */
-      pectin_wait_all(&g_wait, job->client, true);
-      const uint64_t tw = mf_perf_now_ns();
-      const struct pectin_flight *sl = &g_queue.jobs[idx];
-      mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,
-                    sl->target.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
-                    sl->textures, sl->texture_kib, sl->upload_kib, job->used_big ? "B" : "", sl->sync_kib,
-                    sl->user_sync ? 'U' : 'K', g_batch.blur,
-                    (unsigned long long)((tw - sl->submitted) / 1000u));
-   }
+}
+
+static void
+trace_submission(void *context, int idx, uint64_t elapsed_us)
+{
+   const struct batch_dispatch *job = context;
+   const struct pectin_flight *sl = &g_queue.jobs[idx];
+   mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,
+                 sl->target.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
+                 sl->textures, sl->texture_kib, sl->upload_kib, job->used_big ? "B" : "", sl->sync_kib,
+                 sl->user_sync ? 'U' : 'K', g_batch.blur, (unsigned long long)elapsed_us);
 }
 
 static void
 finish_batch(bool discard, bool used_cache)
 {
-   if (discard || same_picture_locked()) {
-      mf_job_destroy(&g_batch.job);
-      return;
-   }
+   static const struct pectin_finish ops = {
+      .order = &g_order, .waits = &g_wait, .sources = &g_batch.foreign, .synced = &g_synced,
+      .target = &g_batch.dst_bo.handle, .remember = same_picture_locked,
+      .encode = encode_batch, .destroy = destroy_recording, .submit = submit_commands,
+      .submit_async = mf_iokit_submit_cl_async, .failed = submission_failed, .outputs = submission_outputs,
+      .note_write = mf_iokit_note_write, .tracing = mf_perf_tracing, .trace = trace_submission,
+   };
    struct batch_dispatch job;
    job.used_big = used_cache;
-   pectin_dispatch_batch(&job, (struct pectin_dispatch){
-      .encode = encode_batch, .destroy = destroy_recording, .wait = wait_dependencies,
-      .submit = submit_commands, .publish = publish_submission, .fail = submission_failed,
-   });
+   const struct pectin_closed closed = {
+      .discard = discard, .big = used_cache,
+      .clear = !discard && g_batch.job.load == MF_LOAD_CLEAR, .failed = !discard && g_batch.job.failed,
+   };
+   pectin_finish_batch(&ops, &job, g_dev.backend, &job.sub, closed);
 }
 
 static const struct pectin_order g_order = {
