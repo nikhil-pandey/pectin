@@ -2,6 +2,7 @@
 #![allow(unsafe_code, reason = "C vertex arrays and libSystem math functions")]
 
 use crate::geometry::{self, MAX_TRIANGLES, Point, Rect};
+use core::mem::MaybeUninit;
 
 // SAFETY: math.h functions on both targets, defined for every float input.
 unsafe extern "C" {
@@ -23,6 +24,25 @@ const _: () = {
     assert!(size_of::<Vertex>() == 40 && align_of::<Vertex>() == 4);
     assert!(offset_of!(Vertex, xy) == 0 && offset_of!(Vertex, uv) == 8);
 };
+
+/// # Safety
+/// Both fields must come from a live draw. A nonzero handle requires an
+/// initialized mip mix. A mix that is not positive also requires a count.
+// SAFETY: Unique definition matching geometry.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_tracks_read(
+    handle: u32,
+    next_mix: &MaybeUninit<f32>,
+    count: &MaybeUninit<u32>,
+) -> bool {
+    geometry::tracks_read(
+        handle,
+        // SAFETY: Only read the mix for a texture with a handle.
+        || unsafe { next_mix.assume_init() },
+        // SAFETY: Only a base-level read requests the vertex count.
+        || unsafe { count.assume_init() },
+    )
+}
 
 /// # Safety
 /// Supply count stable vertices and optionally count validity bytes. All
@@ -186,10 +206,16 @@ unsafe extern "C" fn pectin_vertices(
     written as u32
 }
 
-// SAFETY: Unique geometry.h export with checked by-value arguments.
+/// # Safety
+/// The synchronous, locked switch reader accepts a static C string.
+// SAFETY: Unique geometry.h export with a checked by-value source.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_blur_source(source: geometry::BlurSource) -> bool {
-    source.eligible()
+unsafe extern "C" fn pectin_blur_source(
+    source: geometry::BlurSource,
+    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
+) -> bool {
+    // SAFETY: The literal is NUL-terminated and valid throughout the call.
+    source.eligible(|| unsafe { off(c"blurtmu".as_ptr()) })
 }
 
 /// # Safety

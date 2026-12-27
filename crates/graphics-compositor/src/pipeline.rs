@@ -1,7 +1,7 @@
 //! Stable pipeline keys, compiler selection and compositor cache lookup.
 #![forbid(unsafe_code)]
 
-use crate::compositor::{RGBA16F, XR10, XR10_1P, XR10_2P};
+use crate::compositor::{RGBA16F, RGBA16F_RAW, XR10, XR10_1P, XR10_2P};
 use crate::stage::{BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, VBLUR};
 
 #[repr(C)]
@@ -137,6 +137,10 @@ pub(crate) fn programs(table: &[u32; 31], key: u64) -> [u32; 2] {
     [0, 1].map(|slot| program_index(key, slot).map_or(0, |index| table[index]))
 }
 
+pub(crate) fn copy_trim(op: i32, edge: u32, format: i32, disabled: impl FnOnce() -> bool) -> bool {
+    op == COPY_CLAMP && edge & 7 == 1 && format == RGBA16F_RAW && !disabled()
+}
+
 // Only the two-plane linear filter assumes a plain Y′CbCr conversion
 // matrix. Inspect its active coefficients and diagnostic switch lazily.
 pub(crate) fn video_texels(
@@ -158,20 +162,39 @@ pub(crate) fn video_texels(
         || disabled()
 }
 
-pub fn texture_key(
-    table: &mut [u32; 31],
-    second: bool,
+#[repr(C)]
+pub(crate) struct Texture {
     program: u32,
+    next_mix: f32,
     clamp: bool,
     texels: bool,
-    mip: bool,
-) -> u64 {
-    let id = program_id(table, program);
-    let t = u32::from(second);
-    (id << (47 + 5 * t))
-        | u64::from(id != 0 && clamp) << (57 + t)
-        | u64::from(texels) << 59
-        | u64::from(mip) << (61 + t)
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Texture>() == 12 && align_of::<Texture>() == 4);
+    assert!(offset_of!(Texture, program) == 0 && offset_of!(Texture, next_mix) == 4);
+    assert!(offset_of!(Texture, clamp) == 8 && offset_of!(Texture, texels) == 9);
+};
+
+pub(crate) fn texture_keys(
+    table: &mut [u32; 31],
+    stages: &crate::drawing::Stages,
+    source: impl Fn(usize, i32) -> Texture,
+) -> (u64, u32) {
+    let mut key = 0;
+    let mut blocks = 0;
+    for (slot, format) in stages.textures() {
+        let texture = source(slot, format);
+        let id = program_id(table, texture.program);
+        // A full table drops the program and its parameter block together.
+        blocks += u32::from(id != 0);
+        key |= (id << (47 + 5 * slot))
+            | u64::from(id != 0 && texture.clamp) << (57 + slot)
+            | u64::from(texture.texels) << 59
+            | u64::from(texture.next_mix > 0.0) << (61 + slot);
+    }
+    (key, blocks)
 }
 
 pub(crate) const ONEPASS: u64 = 1 << 60;

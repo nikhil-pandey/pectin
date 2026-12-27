@@ -6,7 +6,7 @@
 )]
 
 use crate::display::{self, Conversion, Displays, Output, Scanout, Target};
-use crate::draw_plan::{Bindings, Room};
+use crate::draw_plan::{BCL_BYTES, Bindings, INDIRECT_BYTES, Room};
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::scanout::{self, Request};
@@ -28,7 +28,7 @@ struct Operations<'a> {
     scanout: unsafe extern "C" fn(Client) -> Scanout,
     begin: unsafe extern "C" fn(Client) -> bool,
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
-    room: unsafe extern "C" fn(&mut *const Handle) -> Room,
+    room: unsafe extern "C" fn(&mut *const Handle, u32, u32) -> Room,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
     encode: unsafe extern "C" fn(&Bindings, &Quad) -> bool,
     store: unsafe extern "C" fn(*const Rect, u32),
@@ -84,7 +84,7 @@ impl Request for Call<'_> {
     fn conversion(&self) -> Conversion {
         let mut buffers = ptr::null();
         // SAFETY: Snapshot the live job's streams and initialized BO prefix.
-        let room = unsafe { (self.ops.room)(&mut buffers) };
+        let room = unsafe { (self.ops.room)(&mut buffers, BCL_BYTES, INDIRECT_BYTES) };
         let bos = if room.active && room.count != 0 {
             // SAFETY: The count and pointer came from the same job. This
             // temporary borrow ends before the next native operation.

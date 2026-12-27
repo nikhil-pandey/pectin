@@ -55,6 +55,12 @@ impl Stages {
         (0..=8).contains(&blend()).then_some(stages)
     }
 
+    pub(crate) fn textures(&self) -> impl Iterator<Item = (usize, i32)> + '_ {
+        self.slots()
+            .take_while(|&slot| (slot as i32) < self.count)
+            .map(|slot| (slot, self.formats[slot]))
+    }
+
     fn slots(&self) -> impl Iterator<Item = usize> + '_ {
         (0..2).filter(|&slot| self.used[slot])
     }

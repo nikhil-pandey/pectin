@@ -6,10 +6,21 @@
     (uint64_t)(f16) << 40 | (uint64_t)(xr2p) << 41 | (uint64_t)(xr1p) << 42)
 #define KEY_CPROG(k, s) ((unsigned)(((k) >> ((s) ? 52 : 47)) & 31u))
 static uint32_t g_cprogs[31], g_ncprogs; /* opcode lists seen, under g_lock */
+/* Opcode validation from graphics/compositor/mfws.h at 4f4654f. */
+static int reference_cprog_ok(uint32_t prog)
+{
+   for (int k = 0; k < MFWS_CPROG_OPS; k++) {
+      const unsigned op = (prog >> (5 * k)) & 31u;
+      if (!(op <= 6 || (op >= 13 && op <= 17) || op == 20))
+         return 0;
+   }
+   return 1;
+}
+
 static unsigned
 cprog_id(uint32_t prog)
 {
-   if (!prog || !mfws_cprog_ok(prog))
+   if (!prog || !reference_cprog_ok(prog))
       return 0;
    for (uint32_t i = 0; i < g_ncprogs; i++)
       if (g_cprogs[i] == prog)

@@ -20,6 +20,7 @@ _Static_assert(sizeof(struct pectin_coverage) == 8 && _Alignof(struct pectin_cov
                offsetof(struct pectin_coverage, touched) == 0 && offsetof(struct pectin_coverage, full) == 4,
                "coverage counts");
 
+bool pectin_tracks_read(uint32_t handle, const float *next_mix, const uint32_t *count);
 bool pectin_footprint(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count,
                       const float *offsets, uint32_t taps, uint32_t width, uint32_t height, bool normalized,
                       float (*pad)(float, float, float), struct mf_rect *rect);
@@ -31,7 +32,7 @@ static void
 read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
 {
    const struct mfws_surface *s = &d->tex[0];
-   if (!s->handle || s->next_mix > 0.0f || !d->count)
+   if (!pectin_tracks_read(s->handle, &s->next_mix, &d->count))
       return;
    if (pectin_footprint(d->verts, NULL, d->count, d->blur_off, blur ? d->blur_taps : 0,
                         s->width, s->height, s->normalized, NULL, &a->rect))
@@ -75,7 +76,7 @@ _Static_assert(sizeof(struct blur_region) == 20 && _Alignof(struct blur_region) 
                offsetof(struct blur_region, w) == 8 && offsetof(struct blur_region, h) == 12 &&
                offsetof(struct blur_region, size) == 16, "blur crop");
 
-bool pectin_blur_source(struct pectin_blur_source);
+bool pectin_blur_source(struct pectin_blur_source, bool (*off)(const char *));
 bool pectin_measure_blur(struct blur_region *, struct mf_rect, uint32_t (*size)(uint32_t, uint32_t));
 
 static uint32_t
@@ -94,7 +95,7 @@ blur_region(const struct mfws_draw *d, struct blur_region *r)
       .offset = s->handle ? s->bo_offset : 0, .format = s->fmt, .clean = s->handle && s->gpu_clean,
       .normalized = s->normalized, .linear = s->linear,
    };
-   if (!pectin_blur_source(source) || mfws_off("blurtmu"))
+   if (!pectin_blur_source(source, mfws_off))
       return false;
    struct mf_rect rect;
    if (!pectin_footprint(d->verts, d->vok, d->count, d->blur_off, d->blur_taps, s->width, s->height,

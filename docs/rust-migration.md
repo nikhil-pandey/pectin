@@ -379,6 +379,7 @@ flowchart TD
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> StageSelection[Stage formats, blend range and YCC filters]
+    StageSelection --> TextureKeys[Color programs, texture keys, read tracking and blur eligibility]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
     VertexShader --> Shader
     Pipeline --> Sampling[Texture sampling and conversion]
@@ -419,7 +420,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -966,6 +967,12 @@ with the same serializer exception described above. Direct control-flow translat
 370 diagnostics, and the original 13,644 pointer walks passed again.
 
 ### Compositor verification evidence
+
+The compositor header port from `4f4654f` matched 1,048,576 color, trim and texture cases, 131,072 read areas
+and 65,536 blur gates. C, Objective-C, C++ and Objective-C++ callers linked the color validator. The shader
+fixture independently checks the opcode set in every slot. All 2,571 shader comparisons, desktop and failure
+workloads, diagnostic traces and 131 shared jobs passed offline. Both Darwin objects use Rust texture keys
+and blur selection. The early native clear guard still protects inactive fields.
 
 The command stream from `10a5fc7` runs in `libpectin_graphics_compositor.a`. Native locks, thread creation,
 priority and dispatch use `stream_abi.c`. The same stream test ran against C and Rust on Linux ARM64 using

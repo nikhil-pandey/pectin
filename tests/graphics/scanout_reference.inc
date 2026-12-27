@@ -46,7 +46,7 @@ reference_present(int n)
       if (off("onepass"))
          return false;
       struct mf_bo *const *bos;
-      const struct pectin_draw_room available = room(&bos);
+      const struct pectin_draw_room available = room(&bos, 1024, 4096);
       const struct pectin_conversion conversion = pectin_conversion(&available, bos);
       if (!conversion.key)
          return false;

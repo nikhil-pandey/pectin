@@ -14,7 +14,7 @@ struct pectin_scanout_ops {
    struct pectin_scanout (*scanout)(const struct mfws_surface *);
    bool (*begin)(const struct mfws_surface *);
    bool (*copy)(const struct pectin_scanout *, const struct mf_rect *, uint32_t count, bool standalone);
-   struct pectin_draw_room (*room)(struct mf_bo *const **bos);
+   struct pectin_draw_room (*room)(struct mf_bo *const **bos, uint32_t bcl_bytes, uint32_t indirect_bytes);
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
    bool (*encode)(const struct pectin_draw_bindings *, const struct pectin_quad *);
    void (*store)(const struct mf_rect *, uint32_t count);

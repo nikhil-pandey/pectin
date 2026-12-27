@@ -15,6 +15,9 @@ use core::ffi::CStr;
 use core::mem::MaybeUninit;
 
 pub(crate) const VERTEX_BYTES: u32 = 40;
+// Space required for either an ordinary draw or the scanout conversion.
+pub(crate) const BCL_BYTES: u32 = 1024;
+pub(crate) const INDIRECT_BYTES: u32 = 4096;
 const BLUR_BIT: u32 = 1 << stage::BLUR;
 
 #[repr(C)]

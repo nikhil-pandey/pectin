@@ -12,22 +12,45 @@ extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {
     settings.key()
 }
 
+// SAFETY: Unique mfws.h entry point shared with the Objective-C stand-in.
+#[unsafe(no_mangle)]
+extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
+    i32::from(crate::color::program_supported(program))
+}
+
+type Off = unsafe extern "C" fn(*const core::ffi::c_char) -> bool;
+
 /// # Safety
-/// The caller holds g_lock and lends exclusive access to the 31 initialized
-/// entries of g_cprogs until return. It validates opcodes with mfws_cprog_ok.
+/// Supply the synchronous switch reader, accepting a static C string.
+// SAFETY: Unique definition of the pipeline.h export.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_copy_trim(op: i32, edge: u32, format: i32, off: Off) -> bool {
+    // SAFETY: The switch name is immutable and lives for the whole call.
+    pipeline::copy_trim(op, edge, format, || unsafe { off(c"copytrim".as_ptr()) })
+}
+
+type Draw = *const core::ffi::c_void;
+
+/// # Safety
+/// Lend the initialized program table exclusively under g_lock, disjoint
+/// from the normalized stages, live draw and output. The synchronous native
+/// projection reads only the requested texture and never accesses the table.
 // SAFETY: Unique export matching pipeline.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texture_key(
-    programs: *mut [u32; 31],
-    second: bool,
-    program: u32,
-    clamp: bool,
-    texels: bool,
-    mip: bool,
+unsafe extern "C" fn pectin_texture_keys(
+    programs: &mut [u32; 31],
+    stages: &crate::drawing::Stages,
+    draw: Draw,
+    texture: unsafe extern "C" fn(Draw, u32, i32) -> pipeline::Texture,
+    blocks: *mut u32,
 ) -> u64 {
-    // SAFETY: The table is static, aligned and exclusively lent under g_lock.
-    let table = unsafe { &mut *programs };
-    pipeline::texture_key(table, second, program, clamp, texels, mip)
+    let (key, count) = pipeline::texture_keys(programs, stages, |slot, format| {
+        // SAFETY: The stage selector requests only used slots 0 and 1.
+        unsafe { texture(draw, slot as u32, format) }
+    });
+    // SAFETY: The caller lends a writable, disjoint block count.
+    unsafe { blocks.write(count) };
+    key
 }
 
 /// # Safety
@@ -43,7 +66,7 @@ unsafe extern "C" fn pectin_video_texels(
     chroma_height: u32,
     pitch: u32,
     matrix: &[core::mem::MaybeUninit<f32>; 12],
-    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
+    off: Off,
 ) -> bool {
     pipeline::video_texels(
         [width, height],

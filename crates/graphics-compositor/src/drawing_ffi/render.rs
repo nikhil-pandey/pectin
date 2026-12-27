@@ -4,7 +4,7 @@
 use super::{Draw, Native, Operations, SourceDraw, Status};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
-use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room};
+use crate::draw_plan::{Action, BCL_BYTES, Bindings, INDIRECT_BYTES, Inputs, Plan, Room};
 use crate::drawing::render::{self, Renderer};
 use crate::drawing::{BlurCopy, Bound, Failure, Stages};
 use crate::geometry::{Crop, Rect};
@@ -27,7 +27,7 @@ struct Commands<'a> {
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
-    room: unsafe extern "C" fn(&mut *const Handle) -> Room,
+    room: unsafe extern "C" fn(&mut *const Handle, u32, u32) -> Room,
     streams: unsafe extern "C" fn() -> StreamBuffers,
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
     capacity: unsafe extern "C" fn() -> u32,
@@ -96,7 +96,7 @@ impl Renderer for Encoder<'_> {
     fn action(&self, plan: &Plan, inputs: &Inputs, readers: &Pending) -> Action {
         let mut buffers = null();
         // SAFETY: Snapshot the locked job and its BO prefix together.
-        let room = unsafe { (self.ops.room)(&mut buffers) };
+        let room = unsafe { (self.ops.room)(&mut buffers, BCL_BYTES, INDIRECT_BYTES) };
         // SAFETY: Room and its initialized BO list came from this same job.
         unsafe { super::admission(plan, inputs, &room, buffers, readers) }
     }

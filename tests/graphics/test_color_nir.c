@@ -354,10 +354,19 @@ main(void)
 {
    glsl_type_singleton_init_or_ref();
    compare((struct probe){PROGRAM, 0});
-   for (unsigned op = 1; op < 32; op++)
-      if (mfws_cprog_ok(op))
-         for (unsigned i = 0; i < MFWS_CPROG_OPS; i++)
-            programs(op << (5 * i));
+   /* Keep the opcode set independent of the Rust selector, including in release builds. */
+   for (unsigned op = 0; op < 32; op++) {
+      const bool supported = op <= 6 || (op >= 13 && op <= 17) || op == 20;
+      for (unsigned i = 0; i < MFWS_CPROG_OPS; i++) {
+         const uint32_t program = op << (5 * i);
+         if (mfws_cprog_ok(program) != supported) {
+            fprintf(stderr, "unexpected color opcode selection for %u at slot %u\n", op, i);
+            return 1;
+         }
+         if (op && supported)
+            programs(program);
+      }
+   }
    programs(5u | (1u << 5) | (6u << 10));
    programs(15u | (1u << 5) | (17u << 10) | (20u << 15) | (1u << 20) | (16u << 25));
    compare((struct probe){MATRIX});

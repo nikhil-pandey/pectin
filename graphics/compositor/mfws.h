@@ -293,15 +293,7 @@ static inline void mfws_display_colors(struct mfws_surface *tex, float white, co
    tex->cparams = params;
 }
 /* Can mfws run this colour program? The opcodes that read curves or cubes from textures are not done. */
-static inline int mfws_cprog_ok(uint32_t prog)
-{
-   for (int k = 0; k < MFWS_CPROG_OPS; k++) {
-      const unsigned op = (prog >> (5 * k)) & 31u;
-      if (!(op <= 6 || (op >= 13 && op <= 17) || op == 20))
-         return 0;
-   }
-   return 1;
-}
+int mfws_cprog_ok(uint32_t prog);
 
 /* Would a stage input read texture s? */
 static inline int mfws_in_textured(int in)

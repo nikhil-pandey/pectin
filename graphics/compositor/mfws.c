@@ -826,7 +826,7 @@ decline(const char *why, const struct mfws_draw *d)
 #include "geometry.h"
 
 static struct pectin_draw_room
-draw_room(struct mf_bo *const **buffers)
+draw_room(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes)
 {
    *buffers = g_batch.job.bos;
    struct pectin_draw_room room = {.active = g_batch.record.active, .cache_used = g_big_cache.used_in_batch};
@@ -837,7 +837,7 @@ draw_room(struct mf_bo *const **buffers)
       room.foreign = g_batch.foreign.count;
       room.second_store = g_batch.job.color1_store;
       room.copy = g_batch.job.has_copy;
-      room.commands_fit = mf_job_has_room(&g_batch.job, 1024, 4096);
+      room.commands_fit = mf_job_has_room(&g_batch.job, bcl_bytes, indirect_bytes);
    }
    return room;
 }

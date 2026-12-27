@@ -129,6 +129,20 @@ pub fn cover(
     Some((nt, nf))
 }
 
+// A client-memory texture, a draw sampling another mip level or an empty
+// draw cannot supply a single tracked read. Preserve the original positive
+// comparison so a NaN mix still tracks the base level.
+pub(crate) fn tracks_read(
+    handle: u32,
+    next_mix: impl FnOnce() -> f32,
+    count: impl FnOnce() -> u32,
+) -> bool {
+    if handle == 0 || next_mix() > 0.0 {
+        return false;
+    }
+    count() != 0
+}
+
 pub fn footprint(
     coordinates: impl Iterator<Item = Point>,
     offsets: &[Point],
@@ -237,7 +251,7 @@ pub struct BlurSource {
 }
 
 impl BlurSource {
-    pub fn eligible(&self) -> bool {
+    pub fn eligible(&self, disabled: impl FnOnce() -> bool) -> bool {
         self.taps == 4
             && self.symmetry == 2
             && self.dst_width == 64
@@ -250,6 +264,7 @@ impl BlurSource {
             && (self.pitch | self.offset) & 63 == 0
             && (1..=8192).contains(&self.width)
             && (1..=8192).contains(&self.height)
+            && !disabled()
     }
 }
 

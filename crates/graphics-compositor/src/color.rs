@@ -8,6 +8,13 @@ use core::f64::consts::{LN_2, LOG2_E};
 
 const LOG_FLOOR: f32 = f32::from_bits(0x1f80_0000); // 2^-64
 
+const PROGRAM_OPS: u32 = 6;
+
+// The compositor has no texture-backed curve or cube instructions.
+pub(crate) fn program_supported(program: u32) -> bool {
+    (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20))
+}
+
 impl<'a> Builder<'a> {
     fn max3(self, rgb: Def<'a>) -> Def<'a> {
         let b = self;
@@ -166,7 +173,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn opcodes(self, mut rgb: Def<'a>, program: u32, block: u32) -> Def<'a> {
-        for i in 0..6 {
+        for i in 0..PROGRAM_OPS {
             let op = (program >> (5 * i)) & 31;
             rgb = self.opcode(op, rgb, block + i * 7 * 16);
         }

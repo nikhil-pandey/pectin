@@ -14,7 +14,7 @@ struct pectin_render_ops {
    bool (*crop)(const struct mfws_draw *, struct blur_region *);
    uint64_t (*keys)(void *, uint32_t *blocks, bool *unbounded);
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
-   struct pectin_draw_room (*room)(struct mf_bo *const **buffers);
+   struct pectin_draw_room (*room)(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes);
    struct pectin_stream_buffers (*streams)(void);
    uint32_t (*emit)(void *, const struct pectin_raster *, const struct pectin_bound *,
                     const struct pectin_selected *, uint32_t bytes, uint64_t key, struct mf_rect *clip);
