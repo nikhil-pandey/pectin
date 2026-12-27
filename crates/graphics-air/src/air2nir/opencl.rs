@@ -1,0 +1,76 @@
+//! OpenCL work-item and image metadata queries.
+
+use crate::nir::{Builder, Def, texture::Call};
+
+// Checked against air2nir.h by the caller in air2nir.c.
+const RANGE: i32 = 0;
+const IMAGES: i32 = 2;
+const PARAMS: i32 = 31;
+const GRID_OFFSET: i32 = 0;
+
+pub(crate) enum Error {
+    Other,
+    MissingDimension,
+    InvalidTexture,
+}
+
+pub(crate) fn query<'a>(
+    b: Builder<'a>,
+    call: &mut Call<'a>,
+    buffer_mask: &mut u32,
+) -> Result<Def<'a>, Error> {
+    // Only the buffers supplied by Apple's OpenCL count as kernel bindings.
+    // Their offset precedes the buffer index in the original instruction stream.
+    let mut words = |buffer: i32, width, offset: u32| {
+        let offset = b.imm_int(offset as i32);
+        *buffer_mask |= 1 << buffer;
+        b.load_ubo32(width, b.imm_int(buffer), offset, 4)
+    };
+    let name = call.inst.callee_name();
+    let (vector, size) = match name {
+        b"air.get_work_dim.i32" => return Ok(words(RANGE, 1, 12)),
+        b"air.get_global_id.i32" | b"air.get_global_offset.i32" => {
+            let offset = words(RANGE, 3, 0);
+            let value = if name == b"air.get_global_id.i32" {
+                b.iadd(b.global_invocation_id(), offset)
+            } else {
+                offset
+            };
+            (value, false)
+        }
+        b"air.get_local_id.i32" => (b.local_invocation_id(), false),
+        b"air.get_group_id.i32" => (b.workgroup_id(), false),
+        b"air.get_global_size.i32" => (
+            b.load_ubo32(3, b.imm_int(PARAMS), b.imm_int(GRID_OFFSET), 16),
+            true,
+        ),
+        b"air.get_local_size.i32" => (b.workgroup_size(), true),
+        b"air.get_num_groups.i32" => (b.num_workgroups(), true),
+        _ => {
+            let order = name.starts_with(b"air.get_channel_order_");
+            if !order && !name.starts_with(b"air.get_channel_data_type_") {
+                return Err(Error::Other);
+            }
+            let slot = match call.count {
+                0 => None,
+                _ => call.resource(0).and_then(|resource| resource.texture()),
+            }
+            .filter(|&slot| slot != u32::MAX)
+            .ok_or(Error::InvalidTexture)?;
+            // Each image's channel type is followed by its channel order.
+            let offset = slot.wrapping_mul(8) + if order { 4 } else { 0 };
+            return Ok(words(IMAGES, 1, offset));
+        }
+    };
+
+    // Resolve the dimension after loading the vector, even for malformed calls.
+    if call.count != 1 {
+        return Err(Error::MissingDimension);
+    }
+    let dimension = call
+        .arg(0)
+        .and_then(|arg| call.resolve(arg))
+        .ok_or(Error::MissingDimension)?;
+    // Dimensions past Z return one for sizes and counts, zero for IDs and offsets.
+    Ok(b.opencl_component(vector, dimension, size))
+}

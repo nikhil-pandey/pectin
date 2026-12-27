@@ -11,6 +11,7 @@ pub(crate) mod flow;
 pub(crate) mod imageblock;
 pub(crate) mod instruction;
 pub(crate) mod intrinsic;
+pub(crate) mod opencl;
 pub(crate) mod pointer;
 pub(crate) mod simd;
 pub(crate) mod specialize;

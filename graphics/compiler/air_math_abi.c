@@ -330,6 +330,22 @@ void pectin_nir_after_def(nir_builder *b, value x, nir_cursor *saved)
 }
 void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cursor = *saved; }
 
+/* OpenCL queries in nir/opencl.rs. */
+OP(global_invocation_id)(nir_builder *b) { return nir_load_global_invocation_id(b, 32); }
+OP(local_invocation_id)(nir_builder *b) { return nir_load_local_invocation_id(b); }
+OP(num_workgroups)(nir_builder *b) { return nir_load_num_workgroups(b); }
+/* Keep Mesa's own dimension handling, including the clamp before extraction. */
+OP(opencl_component)(nir_builder *b, value v, value d, bool size)
+{
+   return nir_bcsel(b, nir_ult_imm(b, d, 3), nir_vector_extract(b, v, nir_umin(b, d, nir_imm_int(b, 2))),
+                    nir_imm_int(b, size));
+}
+OP(load_ubo32)(nir_builder *b, uint32_t width, value slot, value offset, uint32_t alignment)
+{
+   return nir_load_ubo(b, width, 32, slot, offset, .align_mul = alignment, .align_offset = 0,
+                       .range_base = 0, .range = ~0u);
+}
+
 /* Imageblock intrinsics in nir/imageblock.rs. */
 OP(workgroup_id)(nir_builder *b) { return nir_load_workgroup_id(b); }
 OP(workgroup_size)(nir_builder *b) { return nir_load_workgroup_size(b); }

@@ -267,6 +267,7 @@ flowchart TD
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
+    AIR --> WorkItems[OpenCL grid dimensions and image channel queries]
     AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
@@ -456,7 +457,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred,BindingTrace,Query,CacheState integrated
+    class Deferred,BindingTrace,Query,CacheState,WorkItems integrated
     class Compiler,AIR active
 ```
 
@@ -1053,6 +1054,11 @@ The SIMD group port from `934fb84` matched the corrected C in 13,098 calls, incl
 The comparison checked serialized instructions, subgroup flags, scratch storage and publication counts.
 The native suite now compares 26 subgroup operations in six modes. The existing 19,780 lowering cases and
 V3D optimizer checks passed. Verify lane behavior and barriers on hardware.
+
+OpenCL queries from `8501d09` matched 8,352 bytes of serialized NIR and buffer mask for a temporary kernel
+covering all seven grid vectors, constant and dynamic indices, work dimensions and both channel queries.
+The final clamp and extraction use the original Mesa expression. Both Darwin objects reference Rust.
+OpenCL, grid, partial groups, texture reads, arithmetic and 131 shared jobs passed on Linux ARM64.
 
 The arithmetic call dispatcher from `802c3b6` matched 7,056 generated and SIMD cases, including OpenCL
 precedence, secondary stores, diagnostics and name normalization. The native fixture checks 150 calls.

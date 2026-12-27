@@ -96,6 +96,21 @@ typedef struct mf_air_texture_operand (*mf_air_texture_lookup)(void *data, LLVMV
 bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
                          void *data, mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
 
+/* Work-item and channel queries. A recognized call with a missing dimension
+ * still contributes any buffer mask bits from loading the grid vector. */
+struct mf_air_opencl_result {
+   nir_def *value;
+   uint32_t buffer_mask;
+   bool handled, invalid_texture;
+};
+_Static_assert(sizeof(struct mf_air_opencl_result) == 16 && _Alignof(struct mf_air_opencl_result) == 8 &&
+               offsetof(struct mf_air_opencl_result, buffer_mask) == 8 &&
+               offsetof(struct mf_air_opencl_result, handled) == 12 &&
+               offsetof(struct mf_air_opencl_result, invalid_texture) == 13, "AIR OpenCL query result");
+
+struct mf_air_opencl_result mf_air_opencl_query(nir_builder *b, LLVMValueRef inst, uint32_t nargs,
+                                                void *data, mf_air_texture_lookup lookup);
+
 /* Imageblock argument metadata belongs to the translator. The optional
  * size and base definitions and all results belong to the current shader. */
 struct mf_air_imageblock {

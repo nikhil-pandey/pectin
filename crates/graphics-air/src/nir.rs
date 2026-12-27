@@ -102,6 +102,8 @@ mod instruction;
 #[cfg(not(test))]
 mod math;
 #[cfg(not(test))]
+mod opencl;
+#[cfg(not(test))]
 mod pointer;
 #[cfg(not(test))]
 pub(crate) mod simd;

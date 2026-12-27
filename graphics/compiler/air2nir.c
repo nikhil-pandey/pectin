@@ -1712,15 +1712,6 @@ atomic_swap(nir_builder *b, const struct aval *p, nir_def *expected, nir_def *de
                                .atomic_op = nir_atomic_op_cmpxchg);
 }
 
-/* A 32-bit word of one of the buffers Apple's OpenCL binds next to the kernel's arguments. */
-static nir_def *
-opencl_word(struct ctx *c, unsigned buffer, unsigned n, nir_def *offset)
-{
-   c->info->buffer_mask |= 1u << buffer;
-   return nir_load_ubo(&c->b, n, 32, nir_imm_int(&c->b, (int)buffer), offset, .align_mul = 4, .align_offset = 0,
-                       .range_base = 0, .range = ~0u);
-}
-
 /* A device, threadgroup, thread-private or constant pointer moved by 'bytes', 'count' values of 'n' x 'bits' bits
  * read there. The pieces are at most four components. */
 static nir_def *
@@ -1862,55 +1853,31 @@ emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned 
    return false;
 }
 
-/* get_global_id(d) and the other work-item functions of OpenCL C. A dimension past the third reads 1 for
- * sizes and 0 for the rest. */
+_Static_assert(MF_AIR_CL_RANGE == 0 && MF_AIR_CL_IMAGES == 2 &&
+               MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_GRID_PARAM_OFF == 0, "OpenCL buffers in air2nir/opencl.rs");
+
+static struct mf_air_texture_operand
+opencl_operand(void *data, LLVMValueRef value, bool plain)
+{
+   /* A failed dimension lookup still supplies getd's undefined value. */
+   if (plain)
+      return (struct mf_air_texture_operand){ .def = getd(data, value) };
+   return texture_operand(data, value, false);
+}
+
 static bool
 emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
 {
    nir_builder *b = &c->b;
    if (!c->opencl)
       return false;
-   if (!strcmp(name, "air.get_work_dim.i32")) {
-      set_def(c, inst, opencl_word(c, MF_AIR_CL_RANGE, 1, nir_imm_int(b, 12)));
-      return true;
-   }
-   nir_def *v = NULL;
-   bool size = false;
-   if (!strcmp(name, "air.get_global_id.i32") || !strcmp(name, "air.get_global_offset.i32")) {
-      v = opencl_word(c, MF_AIR_CL_RANGE, 3, nir_imm_int(b, 0));
-      if (name[15] == 'i')
-         v = nir_iadd(b, nir_load_global_invocation_id(b, 32), v);
-   } else if (!strcmp(name, "air.get_local_id.i32")) {
-      v = nir_load_local_invocation_id(b);
-   } else if (!strcmp(name, "air.get_group_id.i32")) {
-      v = nir_load_workgroup_id(b);
-   } else if (!strcmp(name, "air.get_global_size.i32")) {
-      v = nir_load_ubo(b, 3, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO), nir_imm_int(b, MF_AIR_GRID_PARAM_OFF),
-                       .align_mul = 16, .align_offset = 0, .range_base = 0, .range = ~0u);
-      size = true;
-   } else if (!strcmp(name, "air.get_local_size.i32")) {
-      v = nir_load_workgroup_size(b);
-      size = true;
-   } else if (!strcmp(name, "air.get_num_groups.i32")) {
-      v = nir_load_num_workgroups(b);
-      size = true;
-   }
-   if (v) {
-      nir_def *d = nargs == 1 ? getd(c, LLVMGetOperand(inst, 0)) : NULL;
-      if (!d)
-         return true;
-      set_def(c, inst, nir_bcsel(b, nir_ult_imm(b, d, 3), nir_vector_extract(b, v, nir_umin(b, d, nir_imm_int(b, 2))),
-                                 nir_imm_int(b, size)));
-      return true;
-   }
-   if (starts(name, "air.get_channel_order_") || starts(name, "air.get_channel_data_type_")) {
-      struct aval *tex = nargs ? get(c, LLVMGetOperand(inst, 0)) : NULL;
-      if (!tex || tex->kind != AV_TEXTURE || tex->res == ~0u) {
+   struct mf_air_opencl_result query = mf_air_opencl_query(b, inst, nargs, c, opencl_operand);
+   if (query.handled) {
+      c->info->buffer_mask |= query.buffer_mask;
+      if (query.invalid_texture)
          fail(c, "%s of a texture that is not an argument", name);
-         return true;
-      }
-      const bool order = name[16] == 'o';
-      set_def(c, inst, opencl_word(c, MF_AIR_CL_IMAGES, 1, nir_imm_int(b, 8 * tex->res + (order ? 4 : 0))));
+      else if (query.value)
+         set_def(c, inst, query.value);
       return true;
    }
    if (!strcmp(name, "printf")) {
