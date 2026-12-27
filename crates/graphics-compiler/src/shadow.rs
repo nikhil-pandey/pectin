@@ -218,6 +218,7 @@ impl Key {
 }
 
 #[repr(u8)]
+#[derive(PartialEq)]
 enum Layout {
     Cached,
     Single,
@@ -231,6 +232,24 @@ pub(crate) struct Acquisition {
     layout: Layout,
     deferred: bool,
     hit: bool,
+}
+
+#[repr(u8)]
+pub(crate) enum AcquireStep {
+    Miss,
+    LayoutChain,
+    LayoutError,
+    Wrap,
+    BindError,
+    Prepare,
+    Allocate,
+    MemoryError,
+    Fill,
+    Invalidate,
+    Recycle,
+    Pin,
+    Hit,
+    Insert,
 }
 
 impl Acquisition {
@@ -256,6 +275,47 @@ impl Acquisition {
             deferred,
             hit: cached && !deferred,
         }
+    }
+
+    pub(crate) fn execute(&self, mut perform: impl FnMut(AcquireStep) -> bool) -> bool {
+        use AcquireStep::*;
+
+        let cached = self.layout == Layout::Cached;
+        if !cached {
+            perform(Miss);
+            if self.layout == Layout::Invalid
+                || (self.layout == Layout::Chain && !perform(LayoutChain))
+            {
+                perform(LayoutError);
+                return false;
+            }
+        }
+
+        let wrapped = !self.deferred || perform(Wrap);
+        if cached && !wrapped {
+            perform(BindError);
+            return false;
+        }
+        // Even a failed wrap on a miss prepares the cache, including
+        // evictions, before reporting the destination allocation failure.
+        let cacheable = !cached && perform(Prepare);
+        if !cached && (!wrapped || !perform(Allocate)) {
+            perform(MemoryError);
+            return false;
+        }
+
+        if self.copy_now != 0 && !perform(Fill) {
+            perform(if cached { Invalidate } else { Recycle });
+            return false;
+        }
+        if cached {
+            perform(Pin);
+            perform(if self.hit { Hit } else { Miss });
+        } else if cacheable {
+            // Failed insertion leaves the caller owning an uncached buffer.
+            perform(Insert);
+        }
+        true
     }
 }
 

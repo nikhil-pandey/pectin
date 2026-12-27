@@ -358,6 +358,7 @@ flowchart TD
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> CacheState[Texture reuse, mip stores, pinning and eviction]
     Shadow --> AcquireTexture[Texture keys, layout and refresh timing]
+    AcquireTexture --> ShadowOrder[Acquire, fill and release texture copies]
     Shadow --> Transfers[Mip copy order and synchronization]
     Transfers --> CopyShadows[Deferred copies, earlier readers and cache publication]
     Shadow --> JobViews[In-job texture copy reuse and capacity]
@@ -478,7 +479,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout integrated
+    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
     class Compiler,AIR active
 ```
 
@@ -1027,6 +1028,11 @@ Shared sampler binding from `ac33de7` matched 131,072 paired render and compute 
 13,963 supported bindings. The comparisons checked active texture and buffer aliases, sampler state,
 level selection and write ownership. Both Darwin objects call Rust. Offline tests matched 2,245 TMU
 and 4,403 texel shaders and passed grid, partial groups, reads, OpenCL, mip cache and 131 shared jobs.
+
+The texture acquisition sequence from `8445fe2` matched 12,096 traces against `13f869d` in a temporary
+native sanitizer comparison. A miss still prepares the cache when wrapping fails. A failed copy invalidates
+a cached entry or recycles the uncached buffer. Native code retains the compiler lock and owns the GPU
+objects throughout. Both Darwin architectures compiled the Rust callback interface.
 
 Texture cache transitions from `45e7643` passed a temporary check across 8,192 tables of zero to 64 entries.
 It compared selection with the scalar lookup and checked compaction, generation changes, pinning, failed

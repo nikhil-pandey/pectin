@@ -70,6 +70,25 @@ extern "C" fn pectin_shadow_acquire(levels: u32, dirty: u32, render: bool) -> sh
     shadow::Acquisition::plan(levels, dirty, render)
 }
 
+/// # Safety
+/// Hold the compiler lock. Lend the immutable plan from pectin_shadow_select
+/// and a live matching context for the call. The synchronous, non-unwinding
+/// callback must implement the operations in mfcs_shadow.h and retain the
+/// selected entry, if any, until acquisition returns.
+// SAFETY: Sole implementation of pectin_shadow_execute in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_execute(
+    plan: &shadow::Acquisition,
+    context: *mut core::ffi::c_void,
+    perform: unsafe extern "C" fn(*mut core::ffi::c_void, shadow::AcquireStep) -> bool,
+) -> bool {
+    plan.execute(|step| {
+        // SAFETY: Only the plan is borrowed across callbacks. The locked
+        // native context owns the resources used by each ordered step.
+        unsafe { perform(context, step) }
+    })
+}
+
 // SAFETY: Unique value-only implementation of pectin_shadow_dirty in mfcs_shadow.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_shadow_dirty(dirty: u32, levels: u32) -> u32 {

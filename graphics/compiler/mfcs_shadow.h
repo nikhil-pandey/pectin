@@ -90,6 +90,18 @@ _Static_assert(sizeof(struct pectin_shadow_acquisition) == 8 && _Alignof(struct 
 /* Supply the lookup result, including UINT32_MAX on a miss. */
 struct pectin_shadow_acquisition pectin_shadow_acquire(uint32_t levels, uint32_t dirty, bool render);
 
+/* Execute a selection under g_lock with its native source and destination.
+ * Layout, wrap, allocate and fill return success. Prepare evicts as needed
+ * and returns whether to try insertion. All other results are ignored.
+ * The callback retains no borrowed data after the call. */
+enum {
+   SHADOW_MISS, SHADOW_LAYOUT_CHAIN, SHADOW_LAYOUT_ERROR, SHADOW_WRAP, SHADOW_BIND_ERROR,
+   SHADOW_PREPARE, SHADOW_ALLOCATE, SHADOW_MEMORY_ERROR, SHADOW_FILL, SHADOW_INVALIDATE,
+   SHADOW_RECYCLE, SHADOW_PIN, SHADOW_HIT, SHADOW_INSERT,
+};
+typedef bool (*pectin_shadow_step)(void *context, uint8_t step);
+bool pectin_shadow_execute(const struct pectin_shadow_acquisition *plan, void *context, pectin_shadow_step perform);
+
 struct pectin_mip_store {
    uint64_t next_gen;
    uint32_t offset, stride, width, height, layers, is_2d, raster;
