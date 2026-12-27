@@ -1,6 +1,7 @@
 /* mfcs.c - Metal compute pipelines from AIR on V3D 7.1 (CSD). See mfcs.h. */
 #include "mfcs.h"
 #include "mfcs_dispatch.h"
+#include "mfcs_pass.h"
 #include "mfcs_render.h"
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
@@ -4316,21 +4317,12 @@ static uint32_t
 tex_byte_span(const struct mfcs_texture *bt)
 {
    const struct fmt_desc *fmt = fmt_lookup(bt->pixel_format);
-   const uint32_t side = !fmt ? 1 : fmt->id == F_BC || fmt->id == F_ETC ? 4 : fmt->id == F_ASTC ? mf_format_block(fmt->tmu).height : 1;
-   const uint32_t ly0 = bt->layers > 1 ? bt->layers : 1;
-   /* a 4x multisample texture has twice as many rows as pixels (V3D's sample layout) */
-   uint32_t span = bt->pitch * ((bt->height + side - 1) / side) * ly0 * (bt->kind == MFCS_TEX_2D_MS ? 2 : 1);
-   const uint32_t lvls = bt->levels > 1 ? (bt->levels < MFCS_MAX_LEVELS ? bt->levels : MFCS_MAX_LEVELS) : 1;
-   for (uint32_t l = 1; l < lvls; l++) {
-      const uint32_t lh = bt->height >> l ? bt->height >> l : 1;
-      const uint32_t ly = bt->kind == MFCS_TEX_3D ? (ly0 >> l ? ly0 >> l : 1) : ly0;
-      if (bt->level_offset[l] >= bt->offset) {
-         uint32_t end = (bt->level_offset[l] - bt->offset) + bt->level_pitch[l] * ((lh + side - 1) / side) * ly;
-         if (end > span)
-            span = end;
-      }
-   }
-   return span;
+   uint32_t block_height = 1;
+   if (fmt && (fmt->id == F_BC || fmt->id == F_ETC))
+      block_height = 4;
+   else if (fmt && fmt->id == F_ASTC)
+      block_height = mf_format_block(fmt->tmu).height;
+   return pectin_pass_texture_span(bt, block_height);
 }
 
 static int shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
@@ -8064,42 +8056,22 @@ mfrp_finish(struct mfrp_ticket *ticket)
    return !__atomic_load_n(&ticket->failed, __ATOMIC_ACQUIRE);
 }
 
-static enum mf_format
-rp_zs_format(uint32_t depth_fmt, uint32_t stencil_fmt)
-{
-   if (depth_fmt == 250)
-      return MF_FORMAT_D16;
-   if (depth_fmt == 252 || depth_fmt == 260)
-      return MF_FORMAT_D32F;
-   (void)stencil_fmt;
-   return MF_FORMAT_D24S8;   /* Depth24Unorm_Stencil8, Stencil8 */
-}
+static const struct pectin_pass_formats rp_formats = {
+   .cpp = mf_format_cpp,
+   .resolvable = mf_format_tlb_resolvable,
+   .uif_size = mf_surface_uif_size_fmt,
+};
 
-/* Depth32Float_Stencil8 has no packed V3D load/store format. Within
- * each driver-owned image the first half holds D32F rows and the second
- * holds UIF S8. Raster S8 loads can stall on a narrow final tile. Keep
- * both halves 64-byte aligned and fit a full UIF block row even at 1x1. */
 uint32_t
 mfrp_zs_pitch(uint32_t width, uint32_t height)
 {
-   if (!width || !height)
-      return 0;
-   const uint32_t size = mf_surface_uif_size_fmt(width, height, MF_FORMAT_S8);
-   const uint32_t row = (size + height - 1) / height;
-   return 2 * (((row > width * 4 ? row : width * 4) + 63) & ~63u);
+   return pectin_pass_pitch(&rp_formats, width, height, true);
 }
 
-/* Raster S8 loads and stores fail in passes with a narrow last tile: wrong
- * pixels or a render-list timeout. Stencil8 is UIF S8 as well. The pitch is
- * wide enough that 'height' rows hold the padded image. */
 uint32_t
 mfrp_s8_pitch(uint32_t width, uint32_t height)
 {
-   if (!width || !height)
-      return 0;
-   const uint32_t size = mf_surface_uif_size_fmt(width, height, MF_FORMAT_S8);
-   const uint32_t row = (size + height - 1) / height;
-   return ((row > width ? row : width) + 63) & ~63u;
+   return pectin_pass_pitch(&rp_formats, width, height, false);
 }
 
 void
@@ -8117,75 +8089,39 @@ mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t 
       v3d_store_tiled_image(image, s.stride, rows, pitch, tiling, 1, padded, &box);
 }
 
-void
-mfcs_bind_depth_plane(struct mfcs_texture *tex)
+static bool
+rp_attachment_valid(const struct pectin_pass_target *target, const struct mfrp_attachment *a,
+                    unsigned index, char *err, size_t err_size)
 {
-   /* Each mip starts with D32F. Preserve its offset past all preceding
-    * planes. Array slices need a separate image stride to skip stencil. */
-   if (tex->pixel_format != 260 || !tex->owned_bo || tex->kind != MFCS_TEX_2D || tex->layers > 1 ||
-       tex->levels > MFCS_MAX_LEVELS)
-      return;
-   tex->pixel_format = 252;
-   tex->pitch /= 2;
-   for (unsigned l = 0; l < tex->levels; ++l)
-      tex->level_pitch[l] /= 2;
-}
-
-void
-mfcs_bind_stencil_plane(struct mfcs_texture *tex, int combined)
-{
-   if (tex->kind != MFCS_TEX_2D && tex->kind != MFCS_TEX_2D_MS) {
-      tex->handle = 0;
-      return;
-   }
-   if (combined)
-      tex->offset += tex->pitch * tex->height * (tex->kind == MFCS_TEX_2D_MS ? 2 : 1) / 2;
-   tex->pixel_format = 253;
-   tex->levels = 1;
+   if (target->status == PECTIN_PASS_READY || target->status == PECTIN_PASS_UNUSED)
+      return true;
+   const struct pectin_pass_diagnostic error = pectin_pass_diagnostic(target, a, index);
+   snprintf(err, err_size, "%s", error.text);
+   return false;
 }
 
 static bool
-rp_zs_attachment(struct mfrp_pass *ps, const struct mfrp_attachment *a, bool stencil,
-                 char *err, size_t err_size)
+rp_zs_attachment(struct mfrp_pass *ps, const struct pectin_pass *plan, const struct mfrp_attachment *a,
+                 bool stencil, char *err, size_t err_size)
 {
-   if (!a->pixel_format || (a->load != 1 && !a->store))
+   const struct pectin_pass_target target = pectin_pass_depth_stencil(&rp_formats, plan, a, stencil);
+   if (target.status == PECTIN_PASS_UNUSED)
       return true;
-   const char *name = stencil ? "stencil" : "depth";
-   const bool combined = a->pixel_format == 260;
-   const enum mf_format fmt = stencil ? MF_FORMAT_S8 : a->pixel_format == 250 ? MF_FORMAT_D16 : MF_FORMAT_D32F;
-   if (!combined && a->pixel_format != (stencil ? 253 : fmt == MF_FORMAT_D16 ? 250 : 252)) {
-      snprintf(err, err_size, "%s attachment format %u does not support load/store", name, a->pixel_format);
+   if (!rp_attachment_valid(&target, a, stencil, err, err_size))
       return false;
-   }
-   const unsigned f = ps->samples == 4 ? 2 : 1;
-   const uint32_t pitch = combined ? a->pitch / 2 : a->pitch;
-   const uint64_t image = (uint64_t)a->pitch * a->height * f;
-   const uint64_t end = a->offset + image + (uint64_t)(ps->layers - 1) * a->layer_stride;
-   if (!a->handle || !a->va || a->width < ps->width || a->height < ps->height ||
-       a->offset % 16 || pitch % 16 ||
-       (combined && (a->pitch % 128 || a->offset % 64 || a->layer_stride % 64 ||
-                     a->pitch < mfrp_zs_pitch(a->width * f, a->height * f))) ||
-       (stencil && !combined &&
-        (a->offset % 64 || a->layer_stride % 64 || a->pitch < mfrp_s8_pitch(a->width * f, a->height * f))) ||
-       pitch < (uint64_t)f * a->width * mf_format_cpp(combined ? MF_FORMAT_D32F : fmt) ||
-       end > UINT32_MAX || end > (uint64_t)UINT32_MAX + 1 - a->va ||
-       (ps->layers > 1 && (a->layer_stride % 16 || a->layer_stride < image))) {
-      snprintf(err, err_size, "%s attachment has invalid GPU memory or layout", name);
-      return false;
-   }
-   struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va, (uint32_t)end, a->gpu_clean, a->no_post_sync, false);
+   struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va, target.bytes, a->gpu_clean, a->no_post_sync, false);
    if (!bo) {
       snprintf(err, err_size, "out of memory");
       return false;
    }
    struct mf_zs_target *t = &ps->zs[stencil];
    if (stencil)
-      mf_surface_init_uif(&t->surf, bo, a->offset + (combined ? image / 2 : 0), a->width * f, a->height * f, fmt);
+      mf_surface_init_uif(&t->surf, bo, target.offset, target.width, target.height, target.format);
    else
-      mf_surface_init_raster(&t->surf, bo, a->offset, a->width, a->height, pitch, fmt);
-   t->load = a->load == 1;
-   t->store = a->store != 0;
-   t->layer_stride = a->layer_stride;
+      mf_surface_init_raster(&t->surf, bo, target.offset, target.width, target.height, target.pitch, target.format);
+   t->load = target.load;
+   t->store = target.store;
+   t->layer_stride = target.layer_stride;
    return true;
 }
 
@@ -8432,16 +8368,15 @@ rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size
             continue;
          struct mf_zs_target *t = &ps->zs[i];
          if (!t->surf.bo) {
-            const unsigned f = ps->samples == 4 ? 2 : 1;
-            const enum mf_format fmt = i ? MF_FORMAT_S8 : ps->zs_fmt;
-            const uint32_t size = (mf_surface_uif_size_fmt(f * ps->width, f * ps->height, fmt) + 4095u) & ~4095u;
-            if (!size || ps->layers > UINT32_MAX / size ||
-                !(ps->zs_scratch[i] = rp_bo_take_locked(size * ps->layers, false, "mfrp_zs"))) {
+            const struct pectin_pass_target scratch =
+               pectin_pass_scratch(&rp_formats, ps->width, ps->height, ps->samples, ps->layers,
+                                   i ? MF_FORMAT_S8 : ps->zs_fmt);
+            if (!scratch.bytes || !(ps->zs_scratch[i] = rp_bo_take_locked(scratch.bytes, false, "mfrp_zs"))) {
                snprintf(err, err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
                return 0;
             }
-            t->layer_stride = ps->layers > 1 ? size : 0;
-            mf_surface_init_uif(&t->surf, ps->zs_scratch[i], 0, f * ps->width, f * ps->height, fmt);
+            t->layer_stride = scratch.layer_stride;
+            mf_surface_init_uif(&t->surf, ps->zs_scratch[i], 0, scratch.width, scratch.height, scratch.format);
          }
          intermediate[i] = *t;
          intermediate[i].store = true;
@@ -8503,16 +8438,16 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
-   if (d->samples > 1 && d->samples != 4) {
+   const struct pectin_pass plan = pectin_pass_plan(d->width, d->height, d->samples, d->layers,
+                                                    d->depth.pixel_format, d->stencil.pixel_format);
+   if (plan.status == PECTIN_PASS_SAMPLES) {
       snprintf(err, err_size, "attachments with %u samples: V3D's tile buffer holds 1 or 4", d->samples);
       return NULL;
    }
-   const uint32_t samples = d->samples == 4 ? 4 : 1, sf = samples == 4 ? 2 : 1;
-   const uint32_t layers = d->layers > 1 ? d->layers : 1;
-   if (layers > MF_MAX_LAYERS || (layers > 1 && samples != 1)) {
-      snprintf(err, err_size, layers > MF_MAX_LAYERS ? "%u layers: V3D's binner takes at most %u"
-                                                     : "%u layers of multisampled attachments (no 2D multisample "
-                                                       "array textures)", layers, MF_MAX_LAYERS);
+   if (plan.status == PECTIN_PASS_LAYERS || plan.status == PECTIN_PASS_MULTISAMPLE_ARRAY) {
+      snprintf(err, err_size, plan.status == PECTIN_PASS_LAYERS ? "%u layers: V3D's binner takes at most %u"
+                                                               : "%u layers of multisampled attachments (no 2D "
+                                                                 "multisample array textures)", plan.layers, MF_MAX_LAYERS);
       return NULL;
    }
    struct mfrp_pass *ps = calloc(1, sizeof(*ps));
@@ -8520,8 +8455,8 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
       snprintf(err, err_size, "out of memory");
       return NULL;
    }
-   ps->samples = samples;
-   ps->layers = layers;
+   ps->samples = plan.samples;
+   ps->layers = plan.layers;
    struct mf_rt_target rts[MFRP_MAX_RTS];
    memset(rts, 0, sizeof(rts));
    uint32_t nrt = 0;
@@ -8529,70 +8464,35 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    if (in_flight_count == rp_in_flight_limit()) rp_retire_locked();
    for (unsigned i = 0; i < MFRP_MAX_RTS; i++) {
       const struct mfrp_attachment *a = &d->color[i];
-      if (!a->pixel_format)
+      const struct pectin_pass_target color = pectin_pass_color(&rp_formats, &plan, a, i);
+      if (color.status == PECTIN_PASS_UNUSED)
          continue;
-      bool ok;
-      const enum mf_format f = rp_rt_format(a->pixel_format, &ok);
-      if (f == MF_FORMAT_BGR10_XR && (i || samples != 1)) {
-         snprintf(err, err_size, "BGR10_XR requires single-sample colour 0");
+      if (!rp_attachment_valid(&color, a, i, err, err_size))
          goto fail;
-      }
-      if (!ok || !a->handle || !a->va) {
-         snprintf(err, err_size, ok ? "colour attachment %u has no GPU memory"
-                                    : "colour attachment %u: pixel format %u is not supported", i, a->pixel_format);
-         goto fail;
-      }
-      const uint32_t cpp = mf_format_cpp(f);
-      if (a->pitch % 16 || a->offset % 16 || a->pitch < sf * a->width * cpp) {
-         snprintf(err, err_size, "colour attachment %u is misaligned for the tile buffer (offset %u, pitch %u)", i,
-                  a->offset, a->pitch);
-         goto fail;
-      }
-      if (layers > 1 && (a->layer_stride % 16 || a->layer_stride < a->pitch * a->height)) {
-         snprintf(err, err_size, "colour attachment %u: slices %u bytes apart, misaligned for the tile buffer", i,
-                  a->layer_stride);
-         goto fail;
-      }
-      /* 4x: the samples, twice as many rows of twice the pixels (struct mf_rt_target) */
-      struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va,
-                                    a->pitch * a->height * sf + (layers - 1) * (layers > 1 ? a->layer_stride : 0),
-                                    a->gpu_clean != 0, a->no_post_sync != 0, false);
+      struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va, color.bytes, a->gpu_clean, a->no_post_sync, false);
       if (!bo) {
          snprintf(err, err_size, "out of memory");
          goto fail;
       }
-      mf_surface_init_raster(&rts[i].surf, bo, a->offset, a->width, a->height, a->pitch, f);
-      rts[i].layer_stride = layers > 1 ? a->layer_stride : 0;
-      if (a->resolve_handle) {
-         if (samples != 4) {
-            snprintf(err, err_size, "colour attachment %u: a resolve texture for a single-sampled attachment", i);
-            goto fail;
-         }
-         if (!mf_format_tlb_resolvable(f)) {
-            snprintf(err, err_size, "colour attachment %u: pixel format %u cannot be resolved (V3D's tile buffer "
-                     "averages 8-bit and 16-bit float formats only)", i, a->pixel_format);
-            goto fail;
-         }
-         if (!a->resolve_va || a->resolve_pitch % 16 || a->resolve_offset % 16 || a->resolve_pitch < a->width * cpp) {
-            snprintf(err, err_size, "colour attachment %u: resolve texture misaligned for the tile buffer (offset %u, "
-                     "pitch %u)", i, a->resolve_offset, a->resolve_pitch);
-            goto fail;
-         }
-         struct mf_bo *rbo = rp_wrap_ex(ps, a->resolve_handle, a->resolve_va, a->resolve_pitch * a->height,
-                                        a->resolve_gpu_clean != 0, a->resolve_no_post_sync != 0, false);
+      mf_surface_init_raster(&rts[i].surf, bo, color.offset, color.width, color.height, color.pitch, color.format);
+      rts[i].layer_stride = color.layer_stride;
+      const struct pectin_pass_target resolve = pectin_pass_resolve(&rp_formats, &plan, a, color.format);
+      if (!rp_attachment_valid(&resolve, a, i, err, err_size))
+         goto fail;
+      if (resolve.status == PECTIN_PASS_READY) {
+         struct mf_bo *rbo = rp_wrap_ex(ps, a->resolve_handle, a->resolve_va, resolve.bytes,
+                                        a->resolve_gpu_clean, a->resolve_no_post_sync, false);
          if (!rbo) {
             snprintf(err, err_size, "out of memory");
             goto fail;
          }
-         mf_surface_init_raster(&ps->resolve_surf[i], rbo, a->resolve_offset, a->width, a->height, a->resolve_pitch, f);
-         if (a->resolve)
+         mf_surface_init_raster(&ps->resolve_surf[i], rbo, resolve.offset, resolve.width, resolve.height,
+                                resolve.pitch, resolve.format);
+         if (resolve.store)
             rts[i].resolve = ps->resolve_surf[i];
-      } else if (a->resolve) {
-         snprintf(err, err_size, "colour attachment %u: multisample resolve without a resolve texture", i);
-         goto fail;
       }
-      rts[i].load = a->load == 1 ? MF_LOAD_LOAD : a->load == 2 ? MF_LOAD_CLEAR : MF_LOAD_DONT_CARE;
-      rts[i].store = a->store != 0;
+      rts[i].load = color.load;
+      rts[i].store = color.store;
       for (int c = 0; c < 4; c++)
          rts[i].clear[c] = a->clear[c];
       nrt = i + 1;
@@ -8610,15 +8510,15 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    }
    memcpy(ps->rts, rts, sizeof(rts));
    ps->nrt = nrt;
-   ps->has_depth = d->depth.pixel_format && d->depth.pixel_format != 253;
-   ps->has_stencil = d->stencil.pixel_format != 0;
-   if (d->depth.pixel_format || d->stencil.pixel_format) {
+   ps->has_depth = plan.has_depth;
+   ps->has_stencil = plan.has_stencil;
+   if (plan.zs_on) {
       ps->zs_on = true;
-      ps->zs_fmt = rp_zs_format(d->depth.pixel_format, d->stencil.pixel_format);
+      ps->zs_fmt = plan.zs_format;
       ps->zs_clear_depth = d->depth.pixel_format ? (float)d->depth.clear[0] : 1.0f;
       ps->zs_clear_stencil = d->stencil.pixel_format ? (uint8_t)d->stencil.clear[1] : 0;
-      if (!rp_zs_attachment(ps, &d->depth, false, err, err_size) ||
-          !rp_zs_attachment(ps, &d->stencil, true, err, err_size))
+      if (!rp_zs_attachment(ps, &plan, &d->depth, false, err, err_size) ||
+          !rp_zs_attachment(ps, &plan, &d->stencil, true, err, err_size))
          goto fail;
    }
    if (!rp_job_begin(ps)) {

@@ -273,7 +273,8 @@ flowchart TD
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal vertex, primitive and blend state]
-    RenderState --> V3D
+    RenderState --> Attachments[Render passes and attachments]
+    Attachments --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
@@ -334,7 +335,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -525,6 +526,11 @@ The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 3
 pipeline descriptors, including 268 rejections. The target, clip, argument buffer, mip cache, depth/stencil
 and open-pass tests matched C. Both Darwin architectures compiled and linked the parity harness. The
 configuration test requires Mach thread priority information.
+
+The pass planner from `3c9b1d9` matched 2,717 plans including independent depth and stencil formats,
+23,618 target records, 18,416 diagnostics and 13,056 texture views. Replaying 6,132 pass descriptions
+with offline V3D geometry matched all 411,869 bytes, covering 567 accepted passes and 5,565 rejections.
+The native adapter retains the GPU resources, geometry queries and tiled copies.
 
 The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The

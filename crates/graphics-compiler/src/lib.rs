@@ -6,6 +6,8 @@
 
 mod compiler;
 mod compiler_ffi;
+mod pass;
+mod pass_ffi;
 mod render;
 mod render_ffi;
 mod shadow;

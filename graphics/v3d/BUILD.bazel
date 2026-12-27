@@ -10,6 +10,7 @@ cc_library(
     strip_include_prefix = ".",
     visibility = [
         "//tests/graphics:__pkg__",
+        "//tests/graphics/pass:__pkg__",
         "//tests/graphics/render:__pkg__",
         "//tests/graphics/shadow:__pkg__",
         "//tests/graphics/texture:__pkg__",

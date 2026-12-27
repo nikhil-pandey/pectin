@@ -1,0 +1,567 @@
+//! Render pass layout and the memory occupied by its attachment and texture views.
+//! The caller retains every buffer and creates the V3D surfaces in pass order.
+#![forbid(unsafe_code)]
+
+use crate::texture::format::{self, Native};
+use core::mem::offset_of;
+
+const DEPTH16: u32 = 250;
+const DEPTH32: u32 = 252;
+const STENCIL8: u32 = 253;
+const DEPTH32_STENCIL8: u32 = 260;
+const MAX_LAYERS: u32 = 256;
+const MAX_LEVELS: usize = 15;
+
+// Value-only geometry queries from mfv3d.h. The compiler uses the job
+// encoder's format table and UIF padding rules for allocations as well.
+#[repr(C)]
+pub struct Formats {
+    cpp: extern "C" fn(u32) -> u32,
+    resolvable: extern "C" fn(u32) -> bool,
+    uif_size: extern "C" fn(u32, u32, u32) -> u32,
+}
+
+#[repr(u8)]
+#[derive(Default)]
+pub enum Status {
+    #[default]
+    Ready,
+    Unused,
+    Samples,
+    Layers,
+    MultisampleArray,
+    Xr,
+    Unsupported,
+    NoMemory,
+    Alignment,
+    LayerStride,
+    MissingResolve,
+    SingleSampleResolve,
+    Unresolvable,
+    ResolveAlignment,
+    DepthStencilFormat,
+    DepthStencilMemory,
+}
+
+#[repr(C)]
+pub struct Pass {
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    zs_format: u8,
+    has_depth: bool,
+    has_stencil: bool,
+    zs_on: bool,
+    status: Status,
+}
+
+impl Pass {
+    pub fn new(
+        width: u32,
+        height: u32,
+        samples: u32,
+        layers: u32,
+        depth: u32,
+        stencil: u32,
+    ) -> Self {
+        let status = if samples > 1 && samples != 4 {
+            Status::Samples
+        } else if layers > MAX_LAYERS {
+            Status::Layers
+        } else if layers > 1 && samples == 4 {
+            Status::MultisampleArray
+        } else {
+            Status::Ready
+        };
+        let zs_format = match depth {
+            DEPTH16 => Native::D16,
+            DEPTH32 | DEPTH32_STENCIL8 => Native::D32F,
+            _ => Native::D24S8,
+        };
+        Self {
+            width,
+            height,
+            samples: if samples == 4 { 4 } else { 1 },
+            layers: layers.max(1),
+            zs_format: zs_format as u8,
+            has_depth: depth != 0 && depth != STENCIL8,
+            has_stencil: stencil != 0,
+            zs_on: depth != 0 || stencil != 0,
+            status,
+        }
+    }
+}
+
+// The native mfrp_attachment is shared by color, resolve, depth and stencil.
+#[repr(C)]
+pub struct Attachment {
+    pixel_format: u32,
+    handle: u32,
+    va: u32,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    load: u8,
+    store: u8,
+    resolve_handle: u32,
+    resolve_va: u32,
+    resolve_offset: u32,
+    resolve_pitch: u32,
+    resolve: u8,
+    resolve_gpu_clean: u8,
+    resolve_no_post_sync: u8,
+    clear: [f64; 4],
+    gpu_clean: u8,
+    no_post_sync: u8,
+    layer_stride: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Target {
+    bytes: u32,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    layer_stride: u32,
+    format: u8,
+    load: u8,
+    store: bool,
+    status: Status,
+}
+
+impl Target {
+    fn skipped(status: Status) -> Self {
+        Self {
+            status,
+            ..Self::default()
+        }
+    }
+}
+
+// Return a NUL-terminated diagnostic only on the rejection path. The
+// native adapter still applies the caller's snprintf truncation limit.
+#[repr(C)]
+pub struct Diagnostic {
+    text: [u8; 192],
+}
+
+impl Target {
+    pub fn diagnostic(&self, a: &Attachment, index: u32) -> Diagnostic {
+        use std::io::Write;
+        let mut text = [0; 192];
+        let mut dst = &mut text[..191];
+        let aspect = if index == 0 { "depth" } else { "stencil" };
+        let _ = match self.status {
+            Status::Xr => write!(dst, "BGR10_XR requires single-sample colour 0"),
+            Status::Unsupported => write!(
+                dst,
+                "colour attachment {index}: pixel format {} is not supported",
+                a.pixel_format
+            ),
+            Status::NoMemory => write!(dst, "colour attachment {index} has no GPU memory"),
+            Status::Alignment => write!(
+                dst,
+                "colour attachment {index} is misaligned for the tile buffer (offset {}, pitch {})",
+                a.offset, a.pitch
+            ),
+            Status::LayerStride => write!(
+                dst,
+                "colour attachment {index}: slices {} bytes apart, misaligned for the tile buffer",
+                a.layer_stride
+            ),
+            Status::MissingResolve => write!(
+                dst,
+                "colour attachment {index}: multisample resolve without a resolve texture"
+            ),
+            Status::SingleSampleResolve => write!(
+                dst,
+                "colour attachment {index}: a resolve texture for a single-sampled attachment"
+            ),
+            Status::Unresolvable => write!(
+                dst,
+                "colour attachment {index}: pixel format {} cannot be resolved (V3D's tile buffer averages 8-bit and 16-bit float formats only)",
+                a.pixel_format
+            ),
+            Status::ResolveAlignment => write!(
+                dst,
+                "colour attachment {index}: resolve texture misaligned for the tile buffer (offset {}, pitch {})",
+                a.resolve_offset, a.resolve_pitch
+            ),
+            Status::DepthStencilFormat => write!(
+                dst,
+                "{aspect} attachment format {} does not support load/store",
+                a.pixel_format
+            ),
+            Status::DepthStencilMemory => {
+                write!(dst, "{aspect} attachment has invalid GPU memory or layout")
+            }
+            Status::Ready
+            | Status::Unused
+            | Status::Samples
+            | Status::Layers
+            | Status::MultisampleArray => Ok(()),
+        };
+        Diagnostic { text }
+    }
+}
+
+// Four samples occupy a 2 x 2 group in the stored image.
+fn sample_scale(samples: u32) -> u32 {
+    if samples == 4 { 2 } else { 1 }
+}
+
+impl Attachment {
+    pub fn color(&self, pass: &Pass, index: u32, formats: &Formats) -> Target {
+        if self.pixel_format == 0 {
+            return Target::skipped(Status::Unused);
+        }
+        let Some(format) = format::target(self.pixel_format) else {
+            return Target::skipped(Status::Unsupported);
+        };
+        if format == Native::Bgr10Xr as u8 && (index != 0 || pass.samples != 1) {
+            return Target::skipped(Status::Xr);
+        }
+        if self.handle == 0 || self.va == 0 {
+            return Target::skipped(Status::NoMemory);
+        }
+        let scale = sample_scale(pass.samples);
+        let cpp = (formats.cpp)(format.into());
+        // Preserve the unsigned 32-bit products used for color surfaces. The
+        // separate depth/stencil path checks its end address in 64 bits.
+        if !self.pitch.is_multiple_of(16)
+            || !self.offset.is_multiple_of(16)
+            || self.pitch < scale.wrapping_mul(self.width).wrapping_mul(cpp)
+        {
+            return Target::skipped(Status::Alignment);
+        }
+        let image = self.pitch.wrapping_mul(self.height);
+        let layer_stride = if pass.layers > 1 {
+            if !self.layer_stride.is_multiple_of(16) || self.layer_stride < image {
+                return Target::skipped(Status::LayerStride);
+            }
+            self.layer_stride
+        } else {
+            0
+        };
+        Target {
+            bytes: image
+                .wrapping_mul(scale)
+                .wrapping_add(pass.layers.wrapping_sub(1).wrapping_mul(layer_stride)),
+            offset: self.offset,
+            width: self.width,
+            height: self.height,
+            pitch: self.pitch,
+            layer_stride,
+            format,
+            load: match self.load {
+                1 | 2 => self.load,
+                _ => 0,
+            },
+            store: self.store != 0,
+            status: Status::Ready,
+        }
+    }
+
+    // Resolve validation follows the allocation of the primary surface.
+    // A supplied resolve texture remains available for a late store action.
+    pub fn resolve(&self, pass: &Pass, format: u8, formats: &Formats) -> Target {
+        if self.resolve_handle == 0 {
+            return Target::skipped(if self.resolve != 0 {
+                Status::MissingResolve
+            } else {
+                Status::Unused
+            });
+        }
+        if pass.samples != 4 {
+            return Target::skipped(Status::SingleSampleResolve);
+        }
+        if !(formats.resolvable)(format.into()) {
+            return Target::skipped(Status::Unresolvable);
+        }
+        if self.resolve_va == 0
+            || !self.resolve_pitch.is_multiple_of(16)
+            || !self.resolve_offset.is_multiple_of(16)
+            || self.resolve_pitch < self.width.wrapping_mul((formats.cpp)(format.into()))
+        {
+            return Target::skipped(Status::ResolveAlignment);
+        }
+        Target {
+            bytes: self.resolve_pitch.wrapping_mul(self.height),
+            offset: self.resolve_offset,
+            width: self.width,
+            height: self.height,
+            pitch: self.resolve_pitch,
+            format,
+            store: self.resolve != 0,
+            ..Target::default()
+        }
+    }
+
+    pub fn depth_stencil(&self, pass: &Pass, stencil: bool, formats: &Formats) -> Target {
+        if self.pixel_format == 0 || (self.load != 1 && self.store == 0) {
+            return Target::skipped(Status::Unused);
+        }
+        let format = match (stencil, self.pixel_format) {
+            (true, STENCIL8 | DEPTH32_STENCIL8) => Native::S8,
+            (false, DEPTH16) => Native::D16,
+            (false, DEPTH32 | DEPTH32_STENCIL8) => Native::D32F,
+            _ => return Target::skipped(Status::DepthStencilFormat),
+        };
+        let combined = self.pixel_format == DEPTH32_STENCIL8;
+        let scale = sample_scale(pass.samples);
+        let pitch = if combined { self.pitch / 2 } else { self.pitch };
+        let image = (u64::from(self.pitch) * u64::from(self.height)).wrapping_mul(scale.into());
+        let end = image
+            .wrapping_add(self.offset.into())
+            .wrapping_add(u64::from(pass.layers.wrapping_sub(1)) * u64::from(self.layer_stride));
+        let width = self.width.wrapping_mul(scale);
+        let height = self.height.wrapping_mul(scale);
+        let storage = if combined { Native::D32F } else { format };
+        if self.handle == 0
+            || self.va == 0
+            || self.width < pass.width
+            || self.height < pass.height
+            || !self.offset.is_multiple_of(16)
+            || !pitch.is_multiple_of(16)
+            || (combined && !self.pitch.is_multiple_of(128))
+            || ((stencil || combined)
+                && (!self.offset.is_multiple_of(64)
+                    || !self.layer_stride.is_multiple_of(64)
+                    || self.pitch < formats.stencil_pitch(width, height, combined)))
+            || u64::from(pitch)
+                < (u64::from(scale) * u64::from(self.width))
+                    .wrapping_mul(u64::from((formats.cpp)(storage as u32)))
+            || end > u64::from(u32::MAX)
+            || end > (1u64 << 32) - u64::from(self.va)
+            || (pass.layers > 1
+                && (!self.layer_stride.is_multiple_of(16) || u64::from(self.layer_stride) < image))
+        {
+            return Target::skipped(Status::DepthStencilMemory);
+        }
+        // Depth is raster and keeps pixel dimensions. Stencil is UIF and
+        // starts after the D32F half of a combined image.
+        Target {
+            bytes: end as u32,
+            offset: if stencil && combined {
+                self.offset.wrapping_add((image / 2) as u32)
+            } else {
+                self.offset
+            },
+            width: if stencil { width } else { self.width },
+            height: if stencil { height } else { self.height },
+            pitch,
+            layer_stride: self.layer_stride,
+            format: format as u8,
+            load: u8::from(self.load == 1),
+            store: self.store != 0,
+            status: Status::Ready,
+        }
+    }
+}
+
+impl Formats {
+    // Raster S8 loads can stall on a narrow last tile. Each image holds
+    // a full padded UIF S8 plane, even at 1x1. Combined images have two
+    // equal 64-byte-aligned halves for D32F and S8.
+    pub fn stencil_pitch(&self, width: u32, height: u32, combined: bool) -> u32 {
+        if width == 0 || height == 0 {
+            return 0;
+        }
+        let size = (self.uif_size)(width, height, Native::S8 as u32);
+        let row = size.wrapping_add(height - 1) / height;
+        let minimum = if combined {
+            width.wrapping_mul(4)
+        } else {
+            width
+        };
+        let pitch = row.max(minimum).wrapping_add(63) & !63;
+        if combined {
+            pitch.wrapping_mul(2)
+        } else {
+            pitch
+        }
+    }
+
+    pub fn scratch(
+        &self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        layers: u32,
+        format: u8,
+    ) -> Target {
+        let scale = sample_scale(samples);
+        let width = width.wrapping_mul(scale);
+        let height = height.wrapping_mul(scale);
+        let image = (self.uif_size)(width, height, format.into()).wrapping_add(4095) & !4095;
+        Target {
+            bytes: image.checked_mul(layers).unwrap_or(0),
+            width,
+            height,
+            layer_stride: if layers > 1 { image } else { 0 },
+            format,
+            ..Target::default()
+        }
+    }
+}
+
+const TEX_2D: u8 = 0;
+const TEX_3D: u8 = 4;
+const TEX_2D_MS: u8 = 6;
+
+#[repr(C)]
+pub struct Texture {
+    handle: u32,
+    va: u32,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    pixel_format: u32,
+    swizzle: u32,
+    kind: u8,
+    layers: u32,
+    levels: u32,
+    level_offset: [u32; MAX_LEVELS],
+    level_pitch: [u32; MAX_LEVELS],
+    generation: u64,
+    gpu_clean: u8,
+    no_post_sync: u8,
+    owned_bo: u8,
+    surface_id: u32,
+}
+
+impl Texture {
+    pub fn bind_depth(&mut self) {
+        // Each mip starts with D32F. Preserve its offset past all previous
+        // planes. Arrays need a separate image stride to skip stencil.
+        if self.pixel_format != DEPTH32_STENCIL8
+            || self.owned_bo == 0
+            || self.kind != TEX_2D
+            || self.layers > 1
+            || self.levels > MAX_LEVELS as u32
+        {
+            return;
+        }
+        self.pixel_format = DEPTH32;
+        self.pitch /= 2;
+        for pitch in &mut self.level_pitch[..self.levels as usize] {
+            *pitch /= 2;
+        }
+    }
+
+    pub fn bind_stencil(&mut self, combined: bool) {
+        if !matches!(self.kind, TEX_2D | TEX_2D_MS) {
+            self.handle = 0;
+            return;
+        }
+        if combined {
+            let scale = if self.kind == TEX_2D_MS { 2 } else { 1 };
+            let image = self.pitch.wrapping_mul(self.height).wrapping_mul(scale);
+            self.offset = self.offset.wrapping_add(image / 2);
+        }
+        self.pixel_format = STENCIL8;
+        self.levels = 1;
+    }
+
+    pub fn byte_span(&self, block_height: u32) -> u32 {
+        let side = block_height.max(1);
+        let rows = |height: u32| height.wrapping_add(side - 1) / side;
+        let layers = self.layers.max(1);
+        let scale = if self.kind == TEX_2D_MS { 2 } else { 1 };
+        let mut span = self
+            .pitch
+            .wrapping_mul(rows(self.height))
+            .wrapping_mul(layers)
+            .wrapping_mul(scale);
+        for level in 1..(self.levels as usize).min(MAX_LEVELS) {
+            let height = (self.height >> level).max(1);
+            let images = if self.kind == TEX_3D {
+                (layers >> level).max(1)
+            } else {
+                layers
+            };
+            if let Some(offset) = self.level_offset[level].checked_sub(self.offset) {
+                let bytes = self.level_pitch[level]
+                    .wrapping_mul(rows(height))
+                    .wrapping_mul(images);
+                span = span.max(offset.wrapping_add(bytes));
+            }
+        }
+        span
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Diagnostic>() == 192 && align_of::<Diagnostic>() == 1);
+    assert!(offset_of!(Diagnostic, text) == 0);
+    assert!(size_of::<Formats>() == 24 && align_of::<Formats>() == 8);
+    assert!(offset_of!(Formats, cpp) == 0);
+    assert!(offset_of!(Formats, resolvable) == 8);
+    assert!(offset_of!(Formats, uif_size) == 16);
+    assert!(size_of::<Pass>() == 24 && align_of::<Pass>() == 4);
+    assert!(offset_of!(Pass, width) == 0);
+    assert!(offset_of!(Pass, height) == 4);
+    assert!(offset_of!(Pass, samples) == 8);
+    assert!(offset_of!(Pass, layers) == 12);
+    assert!(offset_of!(Pass, zs_format) == 16);
+    assert!(offset_of!(Pass, has_depth) == 17);
+    assert!(offset_of!(Pass, has_stencil) == 18);
+    assert!(offset_of!(Pass, zs_on) == 19);
+    assert!(offset_of!(Pass, status) == 20);
+    assert!(size_of::<Target>() == 28 && align_of::<Target>() == 4);
+    assert!(offset_of!(Target, bytes) == 0);
+    assert!(offset_of!(Target, offset) == 4);
+    assert!(offset_of!(Target, width) == 8);
+    assert!(offset_of!(Target, height) == 12);
+    assert!(offset_of!(Target, pitch) == 16);
+    assert!(offset_of!(Target, layer_stride) == 20);
+    assert!(offset_of!(Target, format) == 24);
+    assert!(offset_of!(Target, load) == 25);
+    assert!(offset_of!(Target, store) == 26);
+    assert!(offset_of!(Target, status) == 27);
+    assert!(size_of::<Attachment>() == 96 && align_of::<Attachment>() == 8);
+    assert!(offset_of!(Attachment, pixel_format) == 0);
+    assert!(offset_of!(Attachment, handle) == 4);
+    assert!(offset_of!(Attachment, va) == 8);
+    assert!(offset_of!(Attachment, offset) == 12);
+    assert!(offset_of!(Attachment, width) == 16);
+    assert!(offset_of!(Attachment, height) == 20);
+    assert!(offset_of!(Attachment, pitch) == 24);
+    assert!(offset_of!(Attachment, load) == 28);
+    assert!(offset_of!(Attachment, store) == 29);
+    assert!(offset_of!(Attachment, resolve_handle) == 32);
+    assert!(offset_of!(Attachment, resolve_va) == 36);
+    assert!(offset_of!(Attachment, resolve_offset) == 40);
+    assert!(offset_of!(Attachment, resolve_pitch) == 44);
+    assert!(offset_of!(Attachment, resolve) == 48);
+    assert!(offset_of!(Attachment, resolve_gpu_clean) == 49);
+    assert!(offset_of!(Attachment, resolve_no_post_sync) == 50);
+    assert!(offset_of!(Attachment, clear) == 56);
+    assert!(offset_of!(Attachment, gpu_clean) == 88);
+    assert!(offset_of!(Attachment, no_post_sync) == 89);
+    assert!(offset_of!(Attachment, layer_stride) == 92);
+    assert!(size_of::<Texture>() == 184 && align_of::<Texture>() == 8);
+    assert!(offset_of!(Texture, handle) == 0);
+    assert!(offset_of!(Texture, va) == 4);
+    assert!(offset_of!(Texture, offset) == 8);
+    assert!(offset_of!(Texture, width) == 12);
+    assert!(offset_of!(Texture, height) == 16);
+    assert!(offset_of!(Texture, pitch) == 20);
+    assert!(offset_of!(Texture, pixel_format) == 24);
+    assert!(offset_of!(Texture, swizzle) == 28);
+    assert!(offset_of!(Texture, kind) == 32);
+    assert!(offset_of!(Texture, layers) == 36);
+    assert!(offset_of!(Texture, levels) == 40);
+    assert!(offset_of!(Texture, level_offset) == 44);
+    assert!(offset_of!(Texture, level_pitch) == 104);
+    assert!(offset_of!(Texture, generation) == 168);
+    assert!(offset_of!(Texture, gpu_clean) == 176);
+    assert!(offset_of!(Texture, no_post_sync) == 177);
+    assert!(offset_of!(Texture, owned_bo) == 178);
+    assert!(offset_of!(Texture, surface_id) == 180);
+};

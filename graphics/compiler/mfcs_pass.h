@@ -1,0 +1,122 @@
+/* Private layout decisions for Metal passes. The caller owns the buffers. */
+#ifndef PECTIN_MFCS_PASS_H
+#define PECTIN_MFCS_PASS_H
+
+#include "mfcs.h"
+#include "mfv3d.h"
+
+struct pectin_pass_formats {
+   uint32_t (*cpp)(enum mf_format);
+   bool (*resolvable)(enum mf_format);
+   uint32_t (*uif_size)(uint32_t width, uint32_t height, enum mf_format);
+};
+
+enum {
+   PECTIN_PASS_READY,
+   PECTIN_PASS_UNUSED,
+   PECTIN_PASS_SAMPLES,
+   PECTIN_PASS_LAYERS,
+   PECTIN_PASS_MULTISAMPLE_ARRAY,
+   PECTIN_PASS_XR,
+   PECTIN_PASS_UNSUPPORTED,
+   PECTIN_PASS_NO_MEMORY,
+   PECTIN_PASS_ALIGNMENT,
+   PECTIN_PASS_LAYER_STRIDE,
+   PECTIN_PASS_MISSING_RESOLVE,
+   PECTIN_PASS_SINGLE_SAMPLE_RESOLVE,
+   PECTIN_PASS_UNRESOLVABLE,
+   PECTIN_PASS_RESOLVE_ALIGNMENT,
+   PECTIN_PASS_ZS_FORMAT,
+   PECTIN_PASS_ZS_MEMORY,
+};
+
+struct pectin_pass {
+   uint32_t width, height, samples, layers;
+   uint8_t zs_format;
+   bool has_depth, has_stencil, zs_on;
+   uint8_t status;
+};
+
+struct pectin_pass_target {
+   uint32_t bytes, offset, width, height, pitch, layer_stride;
+   uint8_t format, load;
+   bool store;
+   uint8_t status;
+};
+
+struct pectin_pass_diagnostic {
+   char text[192];
+};
+
+/* All inputs are initialized, immutable and live through the call.
+ * Supply the three native format queries and use unmodified pass plans. */
+struct pectin_pass_diagnostic pectin_pass_diagnostic(const struct pectin_pass_target *target,
+                                                       const struct mfrp_attachment *attachment, uint32_t index);
+struct pectin_pass pectin_pass_plan(uint32_t width, uint32_t height, uint32_t samples, uint32_t layers,
+                                     uint32_t depth, uint32_t stencil);
+struct pectin_pass_target pectin_pass_color(const struct pectin_pass_formats *formats,
+                                             const struct pectin_pass *pass,
+                                             const struct mfrp_attachment *attachment, uint32_t index);
+struct pectin_pass_target pectin_pass_resolve(const struct pectin_pass_formats *formats,
+                                               const struct pectin_pass *pass,
+                                               const struct mfrp_attachment *attachment, uint8_t format);
+struct pectin_pass_target pectin_pass_depth_stencil(const struct pectin_pass_formats *formats,
+                                                     const struct pectin_pass *pass,
+                                                     const struct mfrp_attachment *attachment, bool stencil);
+uint32_t pectin_pass_pitch(const struct pectin_pass_formats *formats, uint32_t width, uint32_t height, bool combined);
+struct pectin_pass_target pectin_pass_scratch(const struct pectin_pass_formats *formats, uint32_t width,
+                                               uint32_t height, uint32_t samples, uint32_t layers, uint8_t format);
+uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
+
+_Static_assert(sizeof(struct pectin_pass_diagnostic) == 192 && _Alignof(struct pectin_pass_diagnostic) == 1 &&
+               offsetof(struct pectin_pass_diagnostic, text) == 0, "pass diagnostic");
+_Static_assert(sizeof(enum mf_format) == 4 && MF_MAX_LAYERS == 256 && MFCS_MAX_LEVELS == 15, "pass limits");
+_Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_3D == 4 && MFCS_TEX_2D_MS == 6, "texture types");
+_Static_assert(MF_LOAD_DONT_CARE == 0 && MF_LOAD_LOAD == 1 && MF_LOAD_CLEAR == 2, "load actions");
+_Static_assert(sizeof(struct pectin_pass_formats) == 24 && _Alignof(struct pectin_pass_formats) == 8 &&
+               offsetof(struct pectin_pass_formats, cpp) == 0 && offsetof(struct pectin_pass_formats, resolvable) == 8 &&
+               offsetof(struct pectin_pass_formats, uif_size) == 16,
+               "pectin_pass_formats");
+_Static_assert(sizeof(struct pectin_pass) == 24 && _Alignof(struct pectin_pass) == 4 &&
+               offsetof(struct pectin_pass, width) == 0 && offsetof(struct pectin_pass, height) == 4 &&
+               offsetof(struct pectin_pass, samples) == 8 && offsetof(struct pectin_pass, layers) == 12 &&
+               offsetof(struct pectin_pass, zs_format) == 16 && offsetof(struct pectin_pass, has_depth) == 17 &&
+               offsetof(struct pectin_pass, has_stencil) == 18 && offsetof(struct pectin_pass, zs_on) == 19 &&
+               offsetof(struct pectin_pass, status) == 20,
+               "pectin_pass");
+_Static_assert(sizeof(struct pectin_pass_target) == 28 && _Alignof(struct pectin_pass_target) == 4 &&
+               offsetof(struct pectin_pass_target, bytes) == 0 && offsetof(struct pectin_pass_target, offset) == 4 &&
+               offsetof(struct pectin_pass_target, width) == 8 && offsetof(struct pectin_pass_target, height) == 12 &&
+               offsetof(struct pectin_pass_target, pitch) == 16 &&
+               offsetof(struct pectin_pass_target, layer_stride) == 20 &&
+               offsetof(struct pectin_pass_target, format) == 24 && offsetof(struct pectin_pass_target, load) == 25 &&
+               offsetof(struct pectin_pass_target, store) == 26 && offsetof(struct pectin_pass_target, status) == 27,
+               "pectin_pass_target");
+_Static_assert(sizeof(struct mfrp_attachment) == 96 && _Alignof(struct mfrp_attachment) == 8 &&
+               offsetof(struct mfrp_attachment, pixel_format) == 0 && offsetof(struct mfrp_attachment, handle) == 4 &&
+               offsetof(struct mfrp_attachment, va) == 8 && offsetof(struct mfrp_attachment, offset) == 12 &&
+               offsetof(struct mfrp_attachment, width) == 16 && offsetof(struct mfrp_attachment, height) == 20 &&
+               offsetof(struct mfrp_attachment, pitch) == 24 && offsetof(struct mfrp_attachment, load) == 28 &&
+               offsetof(struct mfrp_attachment, store) == 29 && offsetof(struct mfrp_attachment, resolve_handle) == 32 &&
+               offsetof(struct mfrp_attachment, resolve_va) == 36 &&
+               offsetof(struct mfrp_attachment, resolve_offset) == 40 &&
+               offsetof(struct mfrp_attachment, resolve_pitch) == 44 && offsetof(struct mfrp_attachment, resolve) == 48 &&
+               offsetof(struct mfrp_attachment, resolve_gpu_clean) == 49 &&
+               offsetof(struct mfrp_attachment, resolve_no_post_sync) == 50 &&
+               offsetof(struct mfrp_attachment, clear) == 56 && offsetof(struct mfrp_attachment, gpu_clean) == 88 &&
+               offsetof(struct mfrp_attachment, no_post_sync) == 89 &&
+               offsetof(struct mfrp_attachment, layer_stride) == 92,
+               "mfrp_attachment");
+_Static_assert(sizeof(struct mfcs_texture) == 184 && _Alignof(struct mfcs_texture) == 8 &&
+               offsetof(struct mfcs_texture, handle) == 0 && offsetof(struct mfcs_texture, va) == 4 &&
+               offsetof(struct mfcs_texture, offset) == 8 && offsetof(struct mfcs_texture, width) == 12 &&
+               offsetof(struct mfcs_texture, height) == 16 && offsetof(struct mfcs_texture, pitch) == 20 &&
+               offsetof(struct mfcs_texture, pixel_format) == 24 && offsetof(struct mfcs_texture, swizzle) == 28 &&
+               offsetof(struct mfcs_texture, kind) == 32 && offsetof(struct mfcs_texture, layers) == 36 &&
+               offsetof(struct mfcs_texture, levels) == 40 && offsetof(struct mfcs_texture, level_offset) == 44 &&
+               offsetof(struct mfcs_texture, level_pitch) == 104 && offsetof(struct mfcs_texture, gen) == 168 &&
+               offsetof(struct mfcs_texture, gpu_clean) == 176 && offsetof(struct mfcs_texture, no_post_sync) == 177 &&
+               offsetof(struct mfcs_texture, owned_bo) == 178 && offsetof(struct mfcs_texture, surface_id) == 180,
+               "mfcs_texture");
+
+#endif

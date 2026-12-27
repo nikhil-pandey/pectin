@@ -1,0 +1,132 @@
+//! Pass and texture exports in graphics/compiler/mfcs_pass.h and mfcs.h.
+#![allow(
+    unsafe_code,
+    reason = "Native Metal pass descriptors and texture bindings"
+)]
+
+use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
+use core::ffi::c_int;
+
+// SAFETY: Unique implementation of pectin_pass_plan, with scalar inputs.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_plan(
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    depth: u32,
+    stencil: u32,
+) -> Pass {
+    Pass::new(width, height, samples, layers, depth, stencil)
+}
+
+/// # Safety
+/// Lend the immutable, initialized attachment and its unmodified target
+/// returned by one of the three attachment queries, aligned for the call.
+// SAFETY: Unique implementation of pectin_pass_diagnostic in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_diagnostic(
+    target: &Target,
+    attachment: &Attachment,
+    index: u32,
+) -> Diagnostic {
+    target.diagnostic(attachment, index)
+}
+
+/// # Safety
+/// Lend aligned, initialized, immutable records for the call. The pass must
+/// come from pectin_pass_plan. The three format queries must be live
+/// non-null, non-unwinding mfv3d.h functions with the declared scalar ABI.
+// SAFETY: Unique implementation of pectin_pass_color in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_color(
+    formats: &Formats,
+    pass: &Pass,
+    attachment: &Attachment,
+    index: u32,
+) -> Target {
+    attachment.color(pass, index, formats)
+}
+
+/// # Safety
+/// The same borrow and callback requirements as pectin_pass_color apply.
+/// Supply the native format returned for this attachment's color target.
+// SAFETY: Unique implementation of pectin_pass_resolve in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_resolve(
+    formats: &Formats,
+    pass: &Pass,
+    attachment: &Attachment,
+    format: u8,
+) -> Target {
+    attachment.resolve(pass, format, formats)
+}
+
+/// # Safety
+/// The same borrow and callback requirements as pectin_pass_color apply.
+// SAFETY: Unique implementation of pectin_pass_depth_stencil in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_depth_stencil(
+    formats: &Formats,
+    pass: &Pass,
+    attachment: &Attachment,
+    stencil: bool,
+) -> Target {
+    attachment.depth_stencil(pass, stencil, formats)
+}
+
+/// # Safety
+/// Lend the immutable, initialized format callbacks described by pectin_pass_color.
+// SAFETY: Unique implementation of pectin_pass_pitch in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_pitch(
+    formats: &Formats,
+    width: u32,
+    height: u32,
+    combined: bool,
+) -> u32 {
+    formats.stencil_pitch(width, height, combined)
+}
+
+/// # Safety
+/// Lend the immutable, initialized format callbacks described by pectin_pass_color.
+/// Supply a native depth or stencil format supported by the UIF size query.
+// SAFETY: Unique implementation of pectin_pass_scratch in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_scratch(
+    formats: &Formats,
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    format: u8,
+) -> Target {
+    formats.scratch(width, height, samples, layers, format)
+}
+
+/// # Safety
+/// The texture descriptor must be live, initialized, aligned and immutable
+/// for the call. None of the described GPU memory is accessed.
+// SAFETY: Unique implementation of pectin_pass_texture_span in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_texture_span(texture: &Texture, block_height: u32) -> u32 {
+    texture.byte_span(block_height)
+}
+
+/// # Safety
+/// The caller lends one aligned, initialized mfcs_texture exclusively for
+/// the call. No reference to the descriptor or its backing memory is retained.
+// SAFETY: Unique implementation of mfcs_bind_depth_plane in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_bind_depth_plane(texture: &mut Texture) {
+    texture.bind_depth();
+}
+
+/// # Safety
+/// The caller lends one aligned, initialized mfcs_texture exclusively for
+/// the call. No reference to the descriptor or its backing memory is retained.
+// SAFETY: Unique implementation of mfcs_bind_stencil_plane in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_int) {
+    texture.bind_stencil(combined != 0);
+}

@@ -1,0 +1,219 @@
+/* Compare pass and view calculations using the same format answers for
+ * both implementations. The native depth/stencil test decodes the actual
+ * V3D transfers with the driver's full format and UIF implementation. */
+#include "graphics/compiler/mfcs_pass.h"
+#include <assert.h>
+#include <string.h>
+
+static uint8_t
+reference_target(uint32_t metal)
+{
+   switch (metal) {
+   case 10: return MF_FORMAT_R8_UNORM;
+   case 55: return MF_FORMAT_R32F;
+   case 70: return MF_FORMAT_RGBA8_UNORM;
+   case 115: return MF_FORMAT_RGBA16F;
+   case 554: return MF_FORMAT_BGR10_XR;
+   default: return UINT8_MAX;
+   }
+}
+
+uint32_t
+mf_format_cpp(enum mf_format format)
+{
+   switch (format) {
+   case MF_FORMAT_S8: case MF_FORMAT_R8_UNORM: return 1;
+   case MF_FORMAT_D16: return 2;
+   case MF_FORMAT_RGBA16F: return 8;
+   default: return 4;
+   }
+}
+
+bool
+mf_format_tlb_resolvable(enum mf_format format)
+{
+   return format != MF_FORMAT_R32F && format != MF_FORMAT_BGR10_XR;
+}
+
+uint32_t
+mf_surface_uif_size_fmt(uint32_t width, uint32_t height, enum mf_format format)
+{
+   return ((width * mf_format_cpp(format) + 63u) & ~63u) * ((height + 15u) & ~15u);
+}
+
+static const struct pectin_pass_formats formats = { mf_format_cpp, mf_format_tlb_resolvable, mf_surface_uif_size_fmt };
+
+#include "reference.inc"
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+static const uint32_t sizes[] = {0, 1, 2, 4, 15, 16, 47, 65, 256, 257, 512, 65535, 65536, UINT32_MAX};
+static unsigned plans, targets, diagnostics, textures;
+
+static void
+check_target(struct pectin_pass_target target, struct pectin_pass_target expected,
+             const struct mfrp_attachment *attachment, unsigned index, const char *message)
+{
+   assert(!memcmp(&target, &expected, sizeof(expected)));
+   targets++;
+   if (message[0]) {
+      struct pectin_pass_diagnostic error = pectin_pass_diagnostic(&target, attachment, index);
+      assert(!strcmp(message, error.text));
+      diagnostics++;
+   }
+}
+
+static void
+check_attachment(struct pectin_pass plan, struct mfrp_attachment a, unsigned index)
+{
+   char message[256] = "";
+   struct pectin_pass_target expected = reference_color(&plan, &a, index, message, sizeof(message));
+   struct pectin_pass_target color = pectin_pass_color(&formats, &plan, &a, index);
+   check_target(color, expected, &a, index, message);
+   if (color.status == PECTIN_PASS_READY) {
+      expected = reference_resolve(&plan, &a, index, color.format, message, sizeof(message));
+      check_target(pectin_pass_resolve(&formats, &plan, &a, color.format), expected, &a, index, message);
+   }
+   for (unsigned stencil = 0; stencil < 2; stencil++) {
+      message[0] = 0;
+      expected = reference_zs(&plan, &a, stencil, message, sizeof(message));
+      check_target(pectin_pass_depth_stencil(&formats, &plan, &a, stencil), expected, &a, stencil, message);
+   }
+}
+
+static void
+check_attachments(void)
+{
+   const uint32_t pixels[] = {0, 10, 55, 70, 115, 250, 252, 253, 255, 260, 261, 554, UINT32_MAX};
+   for (unsigned i = 0; i < COUNT(pixels); ++i) {
+      for (unsigned j = 0; j < COUNT(pixels); ++j) {
+         uint32_t depth = pixels[i], stencil = pixels[j];
+         struct pectin_pass plan = pectin_pass_plan(65, 47, 1, 1, depth, stencil);
+         assert(plan.has_depth == (depth && depth != 253));
+         assert(plan.has_stencil == !!stencil);
+         assert(plan.zs_on == !!(depth || stencil));
+         assert(plan.zs_format == rp_zs_format(depth, stencil));
+         ++plans;
+      }
+   }
+   for (unsigned s = 0; s < COUNT(sizes); s++) {
+      for (unsigned l = 0; l < COUNT(sizes); l++) {
+         for (unsigned p = 0; p < COUNT(pixels); p++) {
+            const uint32_t layers = sizes[l], samples = sizes[s], pf = pixels[p];
+            struct pectin_pass plan = pectin_pass_plan(65, 47, samples, layers, pf, pf);
+            plans++;
+            assert(plan.samples == (samples == 4 ? 4 : 1) && plan.layers == (layers > 1 ? layers : 1));
+            assert(plan.has_depth == (pf && pf != 253) && plan.has_stencil == !!pf && plan.zs_on == !!pf);
+            assert(plan.zs_format == rp_zs_format(pf, pf));
+            unsigned status = samples > 1 && samples != 4 ? PECTIN_PASS_SAMPLES :
+                              layers > MF_MAX_LAYERS ? PECTIN_PASS_LAYERS :
+                              layers > 1 && samples == 4 ? PECTIN_PASS_MULTISAMPLE_ARRAY : PECTIN_PASS_READY;
+            assert(plan.status == status);
+            if (status != PECTIN_PASS_READY)
+               continue;
+            for (unsigned mode = 0; mode < 28; mode++) {
+               struct mfrp_attachment a = {
+                  .pixel_format = pf, .handle = 2, .va = 0x10000, .offset = 128,
+                  .width = 65, .height = 47, .pitch = 2048, .layer_stride = 131072,
+                  .load = mode % 4, .store = 1, .resolve = mode & 1, .resolve_va = 0x20000,
+                  .resolve_handle = mode < 2 ? 0 : 3, .resolve_pitch = 1024,
+               };
+               switch (mode) {
+               case 2: a.handle = 0; break;
+               case 3: a.va = 0; break;
+               case 4: a.width--; break;
+               case 5: a.height--; break;
+               case 6: a.offset++; break;
+               case 7: a.offset = 16; break;
+               case 8: a.pitch = 64; break;
+               case 9: a.pitch--; break;
+               case 10: a.pitch += 64; break;
+               case 11: a.layer_stride = 16; break;
+               case 12: a.layer_stride++; break;
+               case 13: a.va = UINT32_MAX; break;
+               case 14: a.resolve_va = 0; break;
+               case 15: a.resolve_pitch++; break;
+               case 16: a.resolve_offset++; break;
+               case 17: a.resolve_pitch = 16; break;
+               case 18: a.store = 0; break;
+               case 19: a.height = UINT32_MAX; break;
+               case 20: a.width = UINT32_MAX; break;
+               case 21: a.pitch = UINT32_MAX - 127; break;
+               case 22: a.offset = UINT32_MAX - 63; break;
+               case 23: a.va = UINT32_MAX - (a.offset + a.pitch * a.height - 1); break;
+               case 24: a.pitch = reference_zs_pitch(a.width, a.height); break;
+               case 25: a.pitch = reference_s8_pitch(a.width, a.height); break;
+               }
+               check_attachment(plan, a, mode == 26 ? 7 : 0);
+            }
+         }
+      }
+   }
+}
+
+static void
+check_images(void)
+{
+   for (unsigned w = 0; w < COUNT(sizes); w++) {
+      for (unsigned h = 0; h < COUNT(sizes); h++) {
+         uint32_t width = sizes[w], height = sizes[h];
+         assert(pectin_pass_pitch(&formats, width, height, true) == reference_zs_pitch(width, height));
+         assert(pectin_pass_pitch(&formats, width, height, false) == reference_s8_pitch(width, height));
+         for (unsigned i = 0; i < 4; i++) {
+            uint32_t f = i & 1 ? 2 : 1, layers = i == 2 ? 256 : 1;
+            enum mf_format fmt = i < 2 ? MF_FORMAT_S8 : MF_FORMAT_D32F;
+            struct pectin_pass_target t = pectin_pass_scratch(&formats, width, height, f * f, layers, fmt);
+            uint32_t size = (mf_surface_uif_size_fmt(width * f, height * f, fmt) + 4095u) & ~4095u;
+            assert(t.format == fmt && t.width == width * f && t.height == height * f);
+            assert(t.layer_stride == (layers > 1 ? size : 0));
+            assert(t.bytes == (!size || layers > UINT32_MAX / size ? 0 : size * layers));
+         }
+      }
+   }
+}
+
+static void
+check_textures(void)
+{
+   for (unsigned k = 0; k < 8; k++) {
+      for (unsigned l = 0; l <= MFCS_MAX_LEVELS + 1; l++) {
+         for (unsigned flags = 0; flags < 32; flags++) {
+            struct mfcs_texture t = {
+               .kind = k, .handle = 1, .offset = 4096, .levels = l, .layers = flags & 4 ? 17 : 1,
+               .height = flags & 8 ? UINT32_MAX : 47, .pitch = flags & 16 ? UINT32_MAX : 640,
+               .pixel_format = flags & 1 ? 260 : 253, .owned_bo = flags & 2,
+            };
+            for (unsigned i = 0; i < MFCS_MAX_LEVELS; i++) {
+               t.level_offset[i] = i == 3 ? 0 : t.offset + 4096 * i;
+               t.level_pitch[i] = 512 - 13 * i;
+            }
+            for (int plane = 0; plane < 3; plane++) {
+               struct mfcs_texture tex, ref;
+               memcpy(&tex, &t, sizeof(t));
+               memcpy(&ref, &t, sizeof(t));
+               if (!plane) {
+                  mfcs_bind_depth_plane(&tex);
+                  reference_bind_depth_plane(&ref);
+               } else {
+                  mfcs_bind_stencil_plane(&tex, plane - 1);
+                  reference_bind_stencil_plane(&ref, plane - 1);
+               }
+               assert(!memcmp(&tex, &ref, sizeof(ref)));
+               for (unsigned side = 1; side <= 12; side++)
+                  assert(pectin_pass_texture_span(&tex, side) == reference_span(&ref, side));
+               textures++;
+            }
+         }
+      }
+   }
+}
+
+int
+main(void)
+{
+   check_attachments();
+   check_images();
+   check_textures();
+   printf("Matched %u pass plans, %u target records, %u diagnostics and %u texture views\n",
+          plans, targets, diagnostics, textures);
+   return 0;
+}
