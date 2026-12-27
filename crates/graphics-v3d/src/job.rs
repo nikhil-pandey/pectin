@@ -343,6 +343,20 @@ pub(crate) fn uif_surface(
         .surface(bo, offset, fmt, 0)
 }
 
+// Four samples occupy a 2x2 square. The compiler's stencil_address
+// reads the UIF block rows and uses bit 31 to select XOR addressing.
+pub(crate) fn stencil_layout(width: u32, height: u32, msaa: bool) -> u32 {
+    let scale = if msaa { 2 } else { 1 };
+    let surface = uif_surface(
+        core::ptr::null_mut(),
+        0,
+        width.wrapping_mul(scale),
+        height.wrapping_mul(scale),
+        S8,
+    );
+    surface.padded_height_ub | (u32::from(surface.tiling == UIF_XOR) << 31)
+}
+
 pub(crate) fn uif_pad(height: u32, fmt: u32) -> u32 {
     let geometry = Geometry::new(fmt);
     padding(blocks(

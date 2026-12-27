@@ -682,10 +682,7 @@ rp_mip_slot(const struct lower_ctx *lc, unsigned t)
 static uint32_t
 uif_param(const struct mfcs_texture *t)
 {
-   const uint32_t f = t->kind == MFCS_TEX_2D_MS ? 2 : 1;
-   struct mf_surface s;
-   mf_surface_init_uif(&s, NULL, 0, t->width * f, t->height * f, MF_FORMAT_S8);
-   return s.padded_height_ub | (s.tiling == MF_TILING_UIF_XOR ? 1u << 31 : 0);
+   return mf_surface_s8_layout(t->width, t->height, t->kind == MFCS_TEX_2D_MS);
 }
 
 #include "mfcs_sample.h"

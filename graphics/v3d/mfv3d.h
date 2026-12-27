@@ -484,6 +484,10 @@ void mf_surface_init_uif(struct mf_surface *s, struct mf_bo *bo, uint32_t offset
 void mf_surface_init_raster(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
                             uint32_t width, uint32_t height, uint32_t stride, enum mf_format fmt);
 
+/* Stencil shader parameter for pixel dimensions and optional 4x MSAA.
+ * Bits 0..30 hold the padded UIF block rows and bit 31 selects XOR tiling. */
+uint32_t mf_surface_s8_layout(uint32_t width, uint32_t height, bool msaa);
+
 /* TFU: convert a raster surface into a UIF surface (what IOSurface-backed
  * textures need before the TMU can sample them). */
 bool mf_tfu_raster_to_uif(struct mf_device *dev, const struct mf_surface *src,

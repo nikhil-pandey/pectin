@@ -387,6 +387,7 @@ flowchart TD
     V3D --> Texture
     Texture --> Device
     V3D --> Layout[Image layout and transfer descriptors]
+    Layout --> StencilWord[Stencil shader pitch and XOR tiling]
     Layout --> Device[V3D device and buffers]
     GpuCli[Diagnostic CLI and watchdog] --> GPU[GPU workloads]
     GPU --> V3D
@@ -475,7 +476,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled,TextureLayout,InlineSlots integrated
+    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord integrated
     class Compiler,AIR active
 ```
 
@@ -997,6 +998,11 @@ Imageblock hoisting and flushes now use one Rust scalar walker. The C reference 
 for the existing fixtures. The two paths matched 9,450 hoist shaders and 11,797 flush shaders across 67
 formats. All 4,015 variant cases and 131 shared jobs passed on Linux ARM64. Both Darwin architectures
 compiled the revised Mesa callbacks.
+
+The V3D stencil word from `13f869d` uses the existing Rust surface layout, including 2×2 scaling for
+four samples. The comparison with `cfba8ee` covered 524,400 layout words, including 98,345 XOR layouts
+and 65,550 multisampled cases. Production and test archives matched 4,096 parameter pairs each. This
+exercises the real surface layout separately from the parameter fixture’s simulated stencil pitch.
 
 Texture layout selection from `dc4d313` matched 67,312 byte spans and 4,096 compute and render parameter
 pairs against the same native helpers at `cfba8ee`. Rust now calls the internal layout callback only for

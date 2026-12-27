@@ -47,6 +47,12 @@ extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
     job::uif_size(width, height, job::format::RGBA8_UNORM)
 }
 
+// SAFETY: Unique value-only export matching mfv3d.h.
+#[unsafe(no_mangle)]
+extern "C" fn mf_surface_s8_layout(width: u32, height: u32, msaa: bool) -> u32 {
+    job::stencil_layout(width, height, msaa)
+}
+
 // SAFETY: Test-only comparison against the original native texture padding.
 #[cfg(test)]
 #[unsafe(no_mangle)]
