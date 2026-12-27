@@ -20,6 +20,7 @@ exports_files(
         "pipeline.h",
         "recording.h",
         "rings.h",
+        "runtime.h",
         "schedule.h",
         "stage.h",
         "storage.h",

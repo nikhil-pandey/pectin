@@ -330,6 +330,7 @@ flowchart TD
     Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
     Slots --> Flight[Pending jobs and completion accounting]
+    Flight --> Runtime[GPU availability, recovery and diagnostics]
     Flight --> Submit[Batch submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
@@ -372,7 +373,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -794,7 +795,11 @@ batch lifetime and submission.
   Both Darwin objects reference the Rust vertex builder and pipeline cache.
 - [x] Check slot rotation against `332c57f` for 14,400 slot combinations, 25 wait orders and 768 failure
   transitions, including the pause cap and reset boundary. The existing failure workload and all 131 shared
-  jobs passed again. C publishes the resume time atomically and owns the queue lock.
+  jobs passed again. The native caller owns the queue lock.
+- [x] Move GPU availability, pause deadlines, diagnostics and accounting from `efa8924` into Rust.
+  Rust publishes the deadline atomically and rechecks it under the native mutex. Compare 121 delimiter pairs,
+  40 failures and 128 counter updates. Native diagnostics produced identical logs with 24 callers and four
+  environment settings. Offline recovery, 2,571 shader comparisons and 131 shared jobs passed.
 - [x] Move batch submission order from `20fd91c` into Rust. Check 32 closing states and 16 callback traces,
   including overflow, failed dependency waits and failed submissions. Both Darwin objects use Rust dispatch.
   The host failure workload and all 131 shared jobs passed.

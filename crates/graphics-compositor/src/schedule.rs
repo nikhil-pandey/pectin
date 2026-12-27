@@ -147,8 +147,8 @@ pub type Pending = [bool; SLOTS as usize];
 #[repr(C)]
 pub struct Status {
     work: bool,
-    fused: bool,
-    pending: bool,
+    pub(crate) fused: bool,
+    pub(crate) pending: bool,
     nowait: bool,
 }
 

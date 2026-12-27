@@ -47,6 +47,8 @@ mod recording;
 mod recording_ffi;
 mod rings;
 mod rings_ffi;
+mod runtime;
+mod runtime_ffi;
 mod schedule;
 mod schedule_ffi;
 mod stage;

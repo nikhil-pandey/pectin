@@ -116,10 +116,10 @@ impl Queue {
 
 #[repr(C)]
 pub struct Timing {
-    total: u64,
-    submission: u64,
-    wait: u64,
-    batches: u64,
+    pub(crate) total: u64,
+    pub(crate) submission: u64,
+    pub(crate) wait: u64,
+    pub(crate) batches: u64,
 }
 
 impl Timing {
