@@ -4744,42 +4744,6 @@ mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t 
       v3d_store_tiled_image(image, s.stride, rows, pitch, tiling, 1, padded, &box);
 }
 
-static bool
-rp_attachment_valid(const struct pectin_pass_target *target, const struct mfrp_attachment *a,
-                    unsigned index, char *err, size_t err_size)
-{
-   if (target->status == PECTIN_PASS_READY || target->status == PECTIN_PASS_UNUSED)
-      return true;
-   const struct pectin_pass_diagnostic error = pectin_pass_diagnostic(target, a, index);
-   snprintf(err, err_size, "%s", error.text);
-   return false;
-}
-
-static bool
-rp_zs_attachment(struct mfrp_pass *ps, const struct pectin_pass *plan, const struct mfrp_attachment *a,
-                 bool stencil, char *err, size_t err_size)
-{
-   const struct pectin_pass_target target = pectin_pass_depth_stencil(&rp_formats, plan, a, stencil);
-   if (target.status == PECTIN_PASS_UNUSED)
-      return true;
-   if (!rp_attachment_valid(&target, a, stencil, err, err_size))
-      return false;
-   struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va, target.bytes, a->gpu_clean, a->no_post_sync, false);
-   if (!bo) {
-      snprintf(err, err_size, "out of memory");
-      return false;
-   }
-   struct mf_zs_target *t = &ps->zs[stencil];
-   if (stencil)
-      mf_surface_init_uif(&t->surf, bo, target.offset, target.width, target.height, target.format);
-   else
-      mf_surface_init_raster(&t->surf, bo, target.offset, target.width, target.height, target.pitch, target.format);
-   t->load = target.load;
-   t->store = target.store;
-   t->layer_stride = target.layer_stride;
-   return true;
-}
-
 static void
 rp_zs_invalidate(const struct mfrp_pass *ps)
 {
@@ -4795,7 +4759,7 @@ rp_zs_invalidate(const struct mfrp_pass *ps)
 /* Start the pass's next V3D job. The first job applies the pass's load
  * actions; later ones continue from what the previous job stored. */
 static bool
-rp_job_begin(struct mfrp_pass *ps)
+rp_job_begin(struct mfrp_pass *ps, bool all_load)
 {
    struct mf_rt_target rts[MFRP_MAX_RTS];
    memcpy(rts, ps->rts, sizeof(rts));
@@ -4806,10 +4770,6 @@ rp_job_begin(struct mfrp_pass *ps)
    if (!mf_job_begin_targets_layers(&g_dev, &ps->job, ps->pool, rts, ps->nrt, ps->width, ps->height, ps->samples,
                                     ps->layers))
       return false;
-   bool all_load = true;
-   for (uint32_t i = 0; i < ps->nrt; i++)
-      if (rts[i].surf.bo && rts[i].load != MF_LOAD_LOAD)
-         all_load = false;
    ps->job.render_bbox_only = all_load;
    if (ps->zs_on)
       mf_job_set_zs_targets(&ps->job, ps->zs, ps->zs_fmt, ps->zs_clear_depth, ps->zs_clear_stencil);
@@ -5098,6 +5058,113 @@ rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size
    return pectin_split_pass(ps->prepare_split != NULL, &job, rp_finish_step);
 }
 
+struct rp_begin {
+   const struct mfrp_pass_desc *desc;
+   struct mfrp_pass *pass;
+   struct mf_rt_target targets[MFRP_MAX_RTS];
+};
+
+/* A non-null pass means that mfrp_pass_begin owns g_lock until it
+ * commits the job or frees every allocation made by the callbacks. */
+static bool
+rp_begin_allocate(void *data, const struct pectin_pass *plan)
+{
+   struct rp_begin *begin = data;
+   struct mfrp_pass *ps = calloc(1, sizeof(*ps));
+   if (!ps)
+      return false;
+   begin->pass = ps;
+   ps->samples = plan->samples;
+   ps->layers = plan->layers;
+   ps->has_depth = plan->has_depth;
+   ps->has_stencil = plan->has_stencil;
+   ps->zs_on = plan->zs_on;
+   if (ps->zs_on)
+      ps->zs_fmt = plan->zs_format;
+   pthread_mutex_lock(&g_lock);
+   if (in_flight_count == rp_in_flight_limit()) rp_retire_locked();
+   return true;
+}
+
+static bool
+rp_begin_bind(void *data, uint8_t kind, uint32_t index, const struct mfrp_attachment *a,
+              const struct pectin_pass_target *target)
+{
+   struct rp_begin *begin = data;
+   struct mfrp_pass *ps = begin->pass;
+   struct mf_bo *bo;
+   if (kind == RP_BEGIN_RESOLVE)
+      bo = rp_wrap_ex(ps, a->resolve_handle, a->resolve_va, target->bytes,
+                      a->resolve_gpu_clean, a->resolve_no_post_sync, false);
+   else
+      bo = rp_wrap_ex(ps, a->handle, a->va, target->bytes, a->gpu_clean, a->no_post_sync, false);
+   if (!bo)
+      return false;
+
+   if (kind == RP_BEGIN_DEPTH || kind == RP_BEGIN_STENCIL) {
+      struct mf_zs_target *t = &ps->zs[index];
+      if (kind == RP_BEGIN_STENCIL)
+         mf_surface_init_uif(&t->surf, bo, target->offset, target->width, target->height, target->format);
+      else
+         mf_surface_init_raster(&t->surf, bo, target->offset, target->width, target->height, target->pitch, target->format);
+      t->load = target->load;
+      t->store = target->store;
+      t->layer_stride = target->layer_stride;
+      return true;
+   }
+
+   struct mf_rt_target *rt = &begin->targets[index];
+   struct mf_surface *surface = kind == RP_BEGIN_RESOLVE ? &ps->resolve_surf[index] : &rt->surf;
+   mf_surface_init_raster(surface, bo, target->offset, target->width, target->height, target->pitch, target->format);
+   if (kind == RP_BEGIN_RESOLVE) {
+      if (target->store)
+         rt->resolve = *surface;
+   } else {
+      rt->layer_stride = target->layer_stride;
+      rt->load = target->load;
+      rt->store = target->store;
+      for (unsigned c = 0; c < 4; ++c)
+         rt->clear[c] = a->clear[c];
+   }
+   return true;
+}
+
+static bool
+rp_begin_pool(void *data, uint32_t nrt)
+{
+   struct rp_begin *begin = data;
+   const struct mfrp_pass_desc *d = begin->desc;
+   struct mfrp_pass *ps = begin->pass;
+   ps->width = d->width;
+   ps->height = d->height;
+   ps->pool = rp_pool_get(rp_compact(d, nrt));
+   if (!ps->pool)
+      return false;
+   memcpy(ps->rts, begin->targets, sizeof(ps->rts));
+   ps->nrt = nrt;
+   if (ps->zs_on) {
+      ps->zs_clear_depth = d->depth.pixel_format ? (float)d->depth.clear[0] : 1.0f;
+      ps->zs_clear_stencil = d->stencil.pixel_format ? (uint8_t)d->stencil.clear[1] : 0;
+   }
+   return true;
+}
+
+static bool
+rp_begin_retire(void *data)
+{
+   if (!in_flight_count)
+      return false;
+   rp_retire_locked();
+   return true;
+}
+
+static bool
+rp_begin_job(void *data, bool all_load)
+{
+   const struct rp_begin *begin = data;
+   return rp_job_begin(begin->pass, all_load);
+}
+
 struct mfrp_pass *
 mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
 {
@@ -5106,101 +5173,21 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
-   const struct pectin_pass plan = pectin_pass_plan(d->width, d->height, d->samples, d->layers,
-                                                    d->depth.pixel_format, d->stencil.pixel_format);
-   if (plan.status == PECTIN_PASS_SAMPLES) {
-      snprintf(err, err_size, "attachments with %u samples: V3D's tile buffer holds 1 or 4", d->samples);
+   struct rp_begin begin = {.desc = d};
+   const struct pectin_pass_diagnostic error = pectin_begin_pass(
+      &rp_formats, d, &begin, rp_begin_allocate, rp_begin_bind, rp_begin_pool, rp_begin_retire, rp_begin_job);
+   if (error.text[0])
+      snprintf(err, err_size, "%s", error.text);
+   if (!begin.pass)
       return NULL;
-   }
-   if (plan.status == PECTIN_PASS_LAYERS || plan.status == PECTIN_PASS_MULTISAMPLE_ARRAY) {
-      snprintf(err, err_size, plan.status == PECTIN_PASS_LAYERS ? "%u layers: V3D's binner takes at most %u"
-                                                               : "%u layers of multisampled attachments (no 2D "
-                                                                 "multisample array textures)", plan.layers, MF_MAX_LAYERS);
+   if (error.text[0]) {
+      rp_pass_free_locked(begin.pass);
+      pthread_mutex_unlock(&g_lock);
+      logf_("mfrp: pass refused: %s", err);
       return NULL;
-   }
-   struct mfrp_pass *ps = calloc(1, sizeof(*ps));
-   if (!ps) {
-      snprintf(err, err_size, "out of memory");
-      return NULL;
-   }
-   ps->samples = plan.samples;
-   ps->layers = plan.layers;
-   struct mf_rt_target rts[MFRP_MAX_RTS];
-   memset(rts, 0, sizeof(rts));
-   uint32_t nrt = 0;
-   pthread_mutex_lock(&g_lock);
-   if (in_flight_count == rp_in_flight_limit()) rp_retire_locked();
-   for (unsigned i = 0; i < MFRP_MAX_RTS; i++) {
-      const struct mfrp_attachment *a = &d->color[i];
-      const struct pectin_pass_target color = pectin_pass_color(&rp_formats, &plan, a, i);
-      if (color.status == PECTIN_PASS_UNUSED)
-         continue;
-      if (!rp_attachment_valid(&color, a, i, err, err_size))
-         goto fail;
-      struct mf_bo *bo = rp_wrap_ex(ps, a->handle, a->va, color.bytes, a->gpu_clean, a->no_post_sync, false);
-      if (!bo) {
-         snprintf(err, err_size, "out of memory");
-         goto fail;
-      }
-      mf_surface_init_raster(&rts[i].surf, bo, color.offset, color.width, color.height, color.pitch, color.format);
-      rts[i].layer_stride = color.layer_stride;
-      const struct pectin_pass_target resolve = pectin_pass_resolve(&rp_formats, &plan, a, color.format);
-      if (!rp_attachment_valid(&resolve, a, i, err, err_size))
-         goto fail;
-      if (resolve.status == PECTIN_PASS_READY) {
-         struct mf_bo *rbo = rp_wrap_ex(ps, a->resolve_handle, a->resolve_va, resolve.bytes,
-                                        a->resolve_gpu_clean, a->resolve_no_post_sync, false);
-         if (!rbo) {
-            snprintf(err, err_size, "out of memory");
-            goto fail;
-         }
-         mf_surface_init_raster(&ps->resolve_surf[i], rbo, resolve.offset, resolve.width, resolve.height,
-                                resolve.pitch, resolve.format);
-         if (resolve.store)
-            rts[i].resolve = ps->resolve_surf[i];
-      }
-      rts[i].load = color.load;
-      rts[i].store = color.store;
-      for (int c = 0; c < 4; c++)
-         rts[i].clear[c] = a->clear[c];
-      nrt = i + 1;
-   }
-   ps->width = d->width;
-   ps->height = d->height;
-   ps->pool = rp_pool_get(rp_compact(d, nrt));
-   while (!ps->pool && in_flight_count) {
-      rp_retire_locked();
-      ps->pool = rp_pool_get(rp_compact(d, nrt));
-   }
-   if (!ps->pool) {
-      snprintf(err, err_size, "too many render passes in flight");
-      goto fail;
-   }
-   memcpy(ps->rts, rts, sizeof(rts));
-   ps->nrt = nrt;
-   ps->has_depth = plan.has_depth;
-   ps->has_stencil = plan.has_stencil;
-   if (plan.zs_on) {
-      ps->zs_on = true;
-      ps->zs_fmt = plan.zs_format;
-      ps->zs_clear_depth = d->depth.pixel_format ? (float)d->depth.clear[0] : 1.0f;
-      ps->zs_clear_stencil = d->stencil.pixel_format ? (uint8_t)d->stencil.clear[1] : 0;
-      if (!rp_zs_attachment(ps, &plan, &d->depth, false, err, err_size) ||
-          !rp_zs_attachment(ps, &plan, &d->stencil, true, err, err_size))
-         goto fail;
-   }
-   if (!rp_job_begin(ps)) {
-      snprintf(err, err_size, "render job set-up failed (%ux%u, %u targets)", d->width, d->height, nrt);
-      goto fail;
    }
    pthread_mutex_unlock(&g_lock);
-   return ps;
-
-fail:
-   rp_pass_free_locked(ps);
-   pthread_mutex_unlock(&g_lock);
-   logf_("mfrp: pass refused: %s", err);
-   return NULL;
+   return begin.pass;
 }
 
 int
@@ -6164,7 +6151,8 @@ rp_finish_step(void *data, uint8_t step)
       logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs,
             job->draws, job->bos);
       mf_job_destroy(&ps->job);
-      if (!rp_job_begin(ps)) {
+      /* A split reloads every active color target. */
+      if (!rp_job_begin(ps, true)) {
          snprintf(job->err, job->err_size, "render job set-up failed (%ux%u, %u targets)", ps->width, ps->height, ps->nrt);
          return false;
       }

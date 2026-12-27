@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod bindings;
+pub(crate) mod creation;
 pub(crate) mod params;
 
 use crate::texture::format::{self, Native};

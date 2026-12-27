@@ -255,6 +255,23 @@ struct pectin_pass_diagnostic {
    char text[192];
 };
 
+/* The descriptor is initialized and immutable. All callbacks are synchronous.
+ * Borrow the plan and target only during each callback. Successful allocation
+ * locks the compiler until the caller releases or commits the partial pass.
+ * An empty diagnostic means the first job is ready. */
+enum { RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL };
+struct pectin_pass_diagnostic pectin_begin_pass(
+   const struct pectin_pass_formats *formats, const struct mfrp_pass_desc *descriptor, void *context,
+   bool (*allocate)(void *, const struct pectin_pass *),
+   bool (*bind)(void *, uint8_t, uint32_t, const struct mfrp_attachment *, const struct pectin_pass_target *),
+   bool (*pool)(void *, uint32_t), bool (*retire)(void *), bool (*start)(void *, bool));
+
+_Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
+               offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
+               offsetof(struct mfrp_pass_desc, stencil) == 864 && offsetof(struct mfrp_pass_desc, width) == 960 &&
+               offsetof(struct mfrp_pass_desc, height) == 964 && offsetof(struct mfrp_pass_desc, samples) == 968 &&
+               offsetof(struct mfrp_pass_desc, layers) == 972, "mfrp_pass_desc");
+
 /* All inputs are initialized, immutable and live through the call.
  * Supply the three native format queries and use unmodified pass plans. */
 struct pectin_pass_diagnostic pectin_pass_diagnostic(const struct pectin_pass_target *target,

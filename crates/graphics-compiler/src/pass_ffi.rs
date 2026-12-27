@@ -75,6 +75,42 @@ unsafe extern "C" fn pectin_pass_depth_stencil(
     attachment.depth_stencil(pass, stencil, formats)
 }
 
+use crate::pass::creation::{Descriptor, Surface};
+
+/// # Safety
+/// Supply a fully initialized, immutable descriptor and format table as for
+/// pectin_pass_color. The synchronous, non-unwinding callbacks own a live
+/// native context. They must not retain references to plans or targets.
+/// Successful allocation takes the compiler lock for all remaining steps.
+/// The caller frees a partial pass on failure and releases the lock on return.
+// SAFETY: Sole implementation of pectin_begin_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_begin_pass(
+    formats: &Formats,
+    descriptor: &Descriptor,
+    context: *mut c_void,
+    allocate: unsafe extern "C" fn(*mut c_void, &Pass) -> bool,
+    bind: unsafe extern "C" fn(*mut c_void, Surface, u32, &Attachment, &Target) -> bool,
+    pool: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    retire: unsafe extern "C" fn(*mut c_void) -> bool,
+    start: unsafe extern "C" fn(*mut c_void, bool) -> bool,
+) -> Diagnostic {
+    descriptor.begin(
+        formats,
+        // SAFETY: The callback copies the plan fields before returning.
+        |plan| unsafe { allocate(context, plan) },
+        // SAFETY: The surface, index and initialized layout come from the
+        // same validated attachment. Native writes go to the separate pass.
+        |kind, index, attachment, target| unsafe { bind(context, kind, index, attachment, target) },
+        // SAFETY: A live locked pass receives at most eight color slots.
+        |count| unsafe { pool(context, count) },
+        // SAFETY: The locked queue can retire only earlier passes.
+        || unsafe { retire(context) },
+        // SAFETY: The pass retains its pool and all successfully bound surfaces.
+        |bounds| unsafe { start(context, bounds) },
+    )
+}
+
 /// # Safety
 /// Lend the immutable, initialized format callbacks described by pectin_pass_color.
 // SAFETY: Unique implementation of pectin_pass_pitch in mfcs_pass.h.

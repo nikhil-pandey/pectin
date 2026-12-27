@@ -151,6 +151,108 @@ check_attachments(void)
    }
 }
 
+/* Preserve the creation order at 2114b54, including the last occupied
+ * color slot, a resolve held for a late store and one pool retry. */
+enum { ALLOCATE_PASS = 4, ACQUIRE_POOL, RETIRE_PASS, START_JOB };
+struct creation {
+   uint8_t events[12];
+   unsigned count, fail, attempts;
+   bool all_load;
+};
+
+static bool
+creation_event(struct creation *c, uint8_t event)
+{
+   assert(c->count < COUNT(c->events));
+   c->events[c->count++] = event;
+   return c->count != c->fail;
+}
+
+static bool
+allocate_pass(void *data, const struct pectin_pass *plan)
+{
+   assert(plan->samples == 4 && plan->layers == 1 && plan->has_depth && plan->has_stencil);
+   return creation_event(data, ALLOCATE_PASS);
+}
+
+static bool
+bind_surface(void *data, uint8_t kind, uint32_t index, const struct mfrp_attachment *a,
+             const struct pectin_pass_target *target)
+{
+   assert(target->status == PECTIN_PASS_READY);
+   switch (kind) {
+   case RP_BEGIN_COLOR: assert((index == 1 || index == 7) && a->handle == index); break;
+   case RP_BEGIN_RESOLVE: assert(index == 1 && a->resolve_handle == 9 && !target->store); break;
+   case RP_BEGIN_DEPTH: assert(!index && a->pixel_format == 252); break;
+   case RP_BEGIN_STENCIL: assert(index == 1 && a->pixel_format == 253); break;
+   default: assert(false);
+   }
+   return creation_event(data, kind);
+}
+
+static bool
+acquire_pool(void *data, uint32_t nrt)
+{
+   struct creation *c = data;
+   assert(nrt == 8);
+   creation_event(c, ACQUIRE_POOL);
+   return ++c->attempts == 2;
+}
+
+static bool retire_pass(void *data) { return creation_event(data, RETIRE_PASS); }
+
+static bool
+start_job(void *data, bool all_load)
+{
+   struct creation *c = data;
+   c->all_load = all_load;
+   return creation_event(c, START_JOB);
+}
+
+static void
+check_creation(void)
+{
+   const uint8_t order[] = {
+      ALLOCATE_PASS, RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_COLOR, ACQUIRE_POOL, RETIRE_PASS,
+      ACQUIRE_POOL, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL, START_JOB,
+   };
+   struct mfrp_pass_desc d = {.width = 16, .height = 16, .samples = 4};
+   d.color[1] = d.color[7] = d.depth = d.stencil = (struct mfrp_attachment){
+      .width = 16, .height = 16, .pitch = 128, .pixel_format = 70, .handle = 1, .va = 4096, .load = 1,
+   };
+   d.color[7].handle = 7;
+   d.color[1].resolve_handle = 9;
+   d.color[1].resolve_va = 8192;
+   d.color[1].resolve_pitch = 64;
+   d.depth.pixel_format = 252;
+   d.stencil.pixel_format = 253;
+   for (unsigned load = 0; load <= 2; ++load) {
+      d.color[7].load = load;
+      for (unsigned fail = 0; fail <= COUNT(order); ++fail) {
+         if (fail && order[fail - 1] == ACQUIRE_POOL) continue;
+         struct creation c = {.fail = fail};
+         const struct pectin_pass_diagnostic error = pectin_begin_pass(
+            &formats, &d, &c, allocate_pass, bind_surface, acquire_pool, retire_pass, start_job);
+         assert(c.count == (fail ? fail : COUNT(order)) && !memcmp(c.events, order, c.count));
+         if (!fail)
+            assert(!error.text[0] && c.all_load == (load == 1));
+         else if (order[fail - 1] == RETIRE_PASS)
+            assert(!strcmp(error.text, "too many render passes in flight"));
+         else if (order[fail - 1] == START_JOB)
+            assert(!strcmp(error.text, "render job set-up failed (16x16, 8 targets)"));
+         else
+            assert(!strcmp(error.text, "out of memory"));
+      }
+   }
+   d.color[1].resolve = 1;
+   d.color[1].resolve_handle = 0;
+   struct creation c = {0};
+   struct pectin_pass_diagnostic error = pectin_begin_pass(
+      &formats, &d, &c, allocate_pass, bind_surface, acquire_pool, retire_pass, start_job);
+   assert(c.count == 2 && !memcmp(c.events, order, c.count));
+   assert(!strcmp(error.text, "colour attachment 1: multisample resolve without a resolve texture"));
+}
+
 static void
 check_images(void)
 {
@@ -761,6 +863,7 @@ check_params(void)
 int
 main(void)
 {
+   check_creation();
    check_params();
    check_split();
    check_submission();
