@@ -4746,43 +4746,64 @@ rp_queues(const struct mfrp_pass *ps)
    return ps->ticket && g_kio_used && g_kio_used->queued_compute;
 }
 
+struct rp_copy_job {
+   struct mfrp_pass *pass;
+   char *err;
+   size_t err_size;
+};
+
+static uint32_t
+rp_copy_step(void *data, uint8_t step, uint32_t index, uint32_t value)
+{
+   struct rp_copy_job *job = data;
+   struct mfrp_pass *ps = job->pass;
+   struct rp_shadow *sh = &ps->shadow[ps->nshadow_copied];
+   switch (step) {
+   case RP_COPY_NEEDED: return sh->needs_copy;
+   case RP_COPY_DESTINATION: return sh->dst.bo->handle;
+   case RP_COPY_PENDING: return in_flight_count;
+   case RP_COPY_READER_COUNT: {
+      const struct mfrp_pass *prior = in_flight[index];
+      return __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE) ? 0 : prior->nshadow;
+   }
+   case RP_COPY_READER_DESTINATION: return in_flight[index]->shadow[value].dst.bo->handle;
+   case RP_COPY_SUBMIT_READER:
+      (void)pectin_pass_receipt(in_flight[index], rp_retire_step);
+      break;
+   case RP_COPY_QUEUES: return rp_queues(ps);
+   case RP_COPY_DESTINATION_CLEAN: return sh->dst.bo->no_sync;
+   case RP_COPY_SOURCE_CLEAN: return sh->src.bo->no_sync;
+   case RP_COPY_WAIT:
+      rp_wait_storage_locked((struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id,
+                                                    sh->src.bo->shared_read});
+      break;
+   case RP_COPY_LEVELS: return sh->levels;
+   case RP_COPY_DIRTY: return sh->cache_ent ? sh->cache_ent->dirty_levels : 0;
+   case RP_COPY_FILL:
+      return tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, value, sh->level_offset, sh->level_pitch,
+                                    &sh->mt, sh->width, sh->height, sh->mtl, index ? sh->receipts : NULL,
+                                    job->err, job->err_size);
+   case RP_COPY_PUBLISH:
+      sh->needs_copy = false;
+      if (sh->cache_ent) {
+         sh->cache_ent->dirty_levels = value;
+         sh->cache_ent->valid = true;
+      }
+      break;
+   case RP_COPY_ADVANCE:
+      ps->nshadow_copied++;
+      break;
+   default: abort();
+   }
+   return 0;
+}
+
 /* Fill the shadow copies the job about to run samples (TFU, raster -> UIF). */
 static int
 rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
 {
-   for (; ps->nshadow_copied < ps->nshadow; ps->nshadow_copied++) {
-      struct rp_shadow *sh = &ps->shadow[ps->nshadow_copied];
-      if (!sh->needs_copy)
-         continue;
-      /* A shared pass that still waits for its submission must sample the copy as it is now. */
-      for (unsigned i = 0; i < in_flight_count; ++i) {
-         struct mfrp_pass *prior = in_flight[i];
-         if (__atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE))
-            continue;
-         for (uint32_t k = 0; k < prior->nshadow; ++k)
-            if (prior->shadow[k].dst.bo->handle == sh->dst.bo->handle) {
-               (void)pectin_pass_receipt(prior, rp_retire_step);
-               break;
-            }
-      }
-      /* A queued copy runs after the jobs submitted before it. A direct one, and a sync by the CPU, wait. */
-      const struct pectin_copy_mode mode = pectin_shadow_mode(rp_queues(ps), sh->dst.bo->no_sync, sh->src.bo->no_sync);
-      if (mode.wait)
-         rp_wait_storage_locked((struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id,
-                                                        sh->src.bo->shared_read});
-      const uint32_t dirty = sh->cache_ent ? pectin_shadow_dirty(sh->cache_ent->dirty_levels, sh->levels) : 0;
-      if (!tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, dirty ? dirty : UINT32_MAX,
-                                  sh->level_offset, sh->level_pitch,
-                                  &sh->mt, sh->width, sh->height, sh->mtl, mode.queued ? sh->receipts : NULL,
-                                  err, err_size))
-         return 0;
-      sh->needs_copy = false;
-      if (sh->cache_ent) {
-         sh->cache_ent->dirty_levels &= ~dirty;
-         sh->cache_ent->valid = true;
-      }
-   }
-   return 1;
+   struct rp_copy_job job = {ps, err, err_size};
+   return pectin_copy_shadows(ps->nshadow_copied, ps->nshadow, &job, rp_copy_step);
 }
 
 /* Lend the active views without exposing native surfaces or buffer pointers.

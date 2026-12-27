@@ -44,6 +44,19 @@ _Static_assert(sizeof(struct pectin_copy_mode) == 2 && _Alignof(struct pectin_co
 struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
 struct pectin_copy_mode pectin_shadow_mode(bool queue, bool destination_clean, bool source_clean);
 
+/* Process the remaining shadows under g_lock, starting at the copied
+ * prefix. A reader query returns zero slots for an acquired receipt.
+ * Reader operations take the pending pass index and optionally a slot.
+ * Fill takes the queued flag and level mask. Publish takes the remaining
+ * dirty bits in value. Advance moves the native cursor by one slot. */
+enum {
+   RP_COPY_NEEDED, RP_COPY_DESTINATION, RP_COPY_PENDING, RP_COPY_READER_COUNT, RP_COPY_READER_DESTINATION,
+   RP_COPY_SUBMIT_READER, RP_COPY_QUEUES, RP_COPY_DESTINATION_CLEAN, RP_COPY_SOURCE_CLEAN, RP_COPY_WAIT,
+   RP_COPY_LEVELS, RP_COPY_DIRTY, RP_COPY_FILL, RP_COPY_PUBLISH, RP_COPY_ADVANCE,
+};
+typedef uint32_t (*pectin_copy_step)(void *context, uint8_t step, uint32_t index, uint32_t value);
+bool pectin_copy_shadows(uint32_t first, uint32_t count, void *context, pectin_copy_step perform);
+
 struct pectin_bo_pool {
    uint32_t size[RP_BO_POOL_MAX];
    uint32_t count, mapped;

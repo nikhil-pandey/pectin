@@ -331,6 +331,7 @@ flowchart TD
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> AcquireTexture[Texture keys, layout and refresh timing]
     Shadow --> Transfers[Mip copy order and synchronization]
+    Transfers --> CopyShadows[Deferred copies, earlier readers and cache publication]
     Shadow --> JobViews[In-job texture copy reuse and capacity]
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> Device
@@ -424,7 +425,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class Compiler,AIR active
 ```
 
@@ -852,6 +853,11 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Deferred texture copies from `eb1ed0d` matched the mip-cache and 131 shared-job runs. Rust submits earlier
+readers before refilling a shadow, checks the dirty levels after storage waits and advances only after
+success. C retains the receipt acquire load, storage wait and GPU transfer. Both Darwin objects reference
+Rust. The integrated mip-cache and open-pass workloads passed again after the upload port.
 
 Render upload placement from `bf25001` matched 4,096 native allocations, including zero-length uploads and
 reaching 64 buffers. A temporary comparison checked 8,580 combinations of cursor, count, capacity and size. Both

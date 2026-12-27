@@ -157,3 +157,24 @@ extern "C" fn pectin_shadow_mode(
 ) -> shadow::CopyMode {
     shadow::CopyMode::new(queue, destination_clean, source_clean)
 }
+
+/// # Safety
+/// Hold the compiler lock and retain the pass, its pinned copies, the
+/// diagnostic buffer and the callback context for the call. Supply the
+/// copied prefix and active length of the pass's initialized shadow array.
+/// Each synchronous, non-unwinding callback must obey mfcs_shadow.h. Only
+/// a storage wait may remove passes from the pending queue.
+// SAFETY: Sole implementation of pectin_copy_shadows in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_copy_shadows(
+    first: u32,
+    count: u32,
+    context: *mut core::ffi::c_void,
+    perform: unsafe extern "C" fn(*mut core::ffi::c_void, shadow::CopyStep, u32, u32) -> u32,
+) -> bool {
+    shadow::copy_shadows(first, count, |step, index, value| {
+        // SAFETY: The current slot advances only within the live prefix.
+        // Reader indices use the locked counts and never survive a wait.
+        unsafe { perform(context, step, index, value) }
+    })
+}

@@ -425,3 +425,67 @@ const _: () = {
     assert!(size_of::<CopyMode>() == 2 && align_of::<CopyMode>() == 1);
     assert!(offset_of!(CopyMode, queued) == 0 && offset_of!(CopyMode, wait) == 1);
 };
+
+#[repr(u8)]
+pub(crate) enum CopyStep {
+    Needed,
+    Destination,
+    Pending,
+    ReaderCount,
+    ReaderDestination,
+    SubmitReader,
+    Queues,
+    DestinationClean,
+    SourceClean,
+    Wait,
+    Levels,
+    Dirty,
+    Fill,
+    Publish,
+    Advance,
+}
+
+pub(crate) fn copy_shadows(
+    first: u32,
+    count: u32,
+    mut perform: impl FnMut(CopyStep, u32, u32) -> u32,
+) -> bool {
+    use CopyStep::*;
+    for _ in first..count {
+        if perform(Needed, 0, 0) == 0 {
+            perform(Advance, 0, 0);
+            continue;
+        }
+
+        // A shared job must sample the old copy before we refill it. Check
+        // each receipt in turn because submitting one can submit others.
+        let destination = perform(Destination, 0, 0);
+        for prior in 0..perform(Pending, 0, 0) {
+            let views = perform(ReaderCount, prior, 0);
+            if (0..views).any(|slot| perform(ReaderDestination, prior, slot) == destination) {
+                perform(SubmitReader, prior, 0);
+            }
+        }
+
+        let mode = CopyMode::new(
+            perform(Queues, 0, 0) != 0,
+            perform(DestinationClean, 0, 0) != 0,
+            perform(SourceClean, 0, 0) != 0,
+        );
+        if mode.wait {
+            perform(Wait, 0, 0);
+        }
+
+        // A wait can retire older passes. Read the pinned entry afterwards.
+        // A new copy has no dirty bits yet and needs every level filled.
+        let dirty = perform(Dirty, 0, 0);
+        let refresh = dirty_for_view(dirty, perform(Levels, 0, 0));
+        let mask = if refresh == 0 { u32::MAX } else { refresh };
+        if perform(Fill, u32::from(mode.queued), mask) == 0 {
+            return false;
+        }
+        perform(Publish, 0, dirty & !refresh);
+        perform(Advance, 0, 0);
+    }
+    true
+}
