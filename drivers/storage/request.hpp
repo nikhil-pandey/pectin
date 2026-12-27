@@ -1,0 +1,17 @@
+#pragma once
+#include "vma2_kpi.hpp"
+
+namespace pectin::storage {
+
+// The physical address at an offset into a request's buffer, and how many bytes are contiguous from there.
+// The buffer can be an IOSubMemoryDescriptor, so call its own method. Without kIOMemoryMapperNone, that one
+// panics. From Project Malum: https://github.com/Cam396/ProjectMalum/commit/0b2264c
+inline uint64_t segment(IOMemoryDescriptor *buffer, IOByteCount offset, IOByteCount *length) noexcept {
+    using GetSegment = uint64_t (*)(IOMemoryDescriptor *, IOByteCount, IOByteCount *, IOOptionBits);
+    constexpr IOOptionBits kIOMemoryMapperNone = 0x800u;
+    void *const *methods = *reinterpret_cast<void *const *const *>(buffer);
+    const auto get = reinterpret_cast<GetSegment>(methods[kpi::kSlotMdGetPhysicalSegment]);
+    return get(buffer, offset, length, kIOMemoryMapperNone);
+}
+
+} // namespace pectin::storage

@@ -16,6 +16,7 @@
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
 #include "block_io.hpp"
+#include "request.hpp"
 #include "power_plane.hpp"
 #include "media.hpp"
 #include "rp1_msi.hpp"
@@ -763,8 +764,7 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     protocol::Pages pages{reinterpret_cast<volatile uint64_t *>(d.prp_list_dma.as<uint8_t>() + prp_off)};
     for (uint64_t offset = 0; offset < total_bytes;) {
         uint64_t length = 0;
-        const auto physical = kpi_IOGeneralMemoryDescriptor_getPhysicalSegment(
-            md, md_offset + offset, &length, 0);
+        const auto physical = storage::segment(md, md_offset + offset, &length);
         if (!physical) return false;
         const auto remaining = total_bytes - offset;
         if (length > remaining) length = remaining;
@@ -811,6 +811,40 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     }
 }
 
+// For buffers that the kernel can't map, such as those that IOKit assembles from parts.
+// Returns the number of blocks moved.
+[[clang::noinline]] uint64_t copy_blocks(NvmeDriver &d, IOMemoryDescriptor *buffer, uint64_t block,
+                                         uint64_t nblks, bool is_write) noexcept {
+    const uint32_t sector_bytes = d.info.sector_bytes;
+    const uint32_t most = d.info.max_transfer_bytes / sector_bytes;
+    const uint32_t step = nblks < most ? static_cast<uint32_t>(nblks) : most;
+    auto *own = kpi_IOBufferMemoryDescriptor_withOptions(
+        kIODirectionInOut, static_cast<size_t>(step) * sector_bytes, kHostPageSize);
+    if (!own) return 0u;
+    auto *md = reinterpret_cast<IOMemoryDescriptor *>(own);
+    void *bytes = kpi_IOBufferMemoryDescriptor_getBytesNoCopy(own);
+    uint64_t moved = 0u;
+    if (bytes && kpi_IOGeneralMemoryDescriptor_prepare(md, kIODirectionInOut) == kIOReturnSuccess) {
+        {
+            const BufferMapping mapping(md);
+            const auto copy = [&](uint64_t offset, uint64_t length) {
+                return length == (is_write ? kpi_IOMemoryDescriptor_readBytes(buffer, offset, bytes, length)
+                                           : kpi_IOMemoryDescriptor_writeBytes(buffer, offset, bytes, length));
+            };
+            const auto drive = [&](uint64_t lba, uint32_t count) {
+                return nvme_rw_chunk(d, md, mapping, 0u, lba, count, is_write);
+            };
+            if (mapping.va) {
+                moved = storage::issue(block, nblks, sector_bytes, step, [&](storage::Chunk chunk) {
+                    return storage::buffered(chunk, is_write, copy, drive);
+                }).bytes / sector_bytes;
+            }
+        }
+        (void)kpi_IOGeneralMemoryDescriptor_complete(md, kIODirectionInOut);
+    }
+    kpi_OSObject_release(reinterpret_cast<const OSObject *>(own));
+    return moved;
+}
 
 /* =========================================================================
  * IONVMeControllerPolledAdapter: the IOPolledInterface XNU writes the kernel core file through,
@@ -1242,7 +1276,10 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
     bool all_ok = true;
     {
         const BufferMapping mapping(buffer);
-        if (nblks <= max_blks_per_cmd) {
+        if (!mapping.va) {
+            done_blks = copy_blocks(d, buffer, block, nblks, is_write);
+            all_ok = done_blks == nblks;
+        } else if (nblks <= max_blks_per_cmd) {
             all_ok = nvme_rw_chunk(d, buffer, mapping, 0ULL, block, static_cast<uint32_t>(nblks), is_write);
             done_blks = all_ok ? nblks : 0ULL;
         } else {

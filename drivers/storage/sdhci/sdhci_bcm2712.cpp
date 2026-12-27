@@ -24,6 +24,7 @@
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
 #include "block_io.hpp"
+#include "request.hpp"
 #include "vc_mailbox.hpp"
 
 namespace pectin::sdhci {
@@ -1361,8 +1362,7 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
             while (off < chunk.bytes) {
                 if (seg_count >= kMaxAdmaDescs) { direct_ok = false; break; }
                 IOByteCount slen = 0u;
-                const uint64_t spa = kpi_IOGeneralMemoryDescriptor_getPhysicalSegment(
-                    buffer, chunk.offset + off, &slen, 0u);
+                const uint64_t spa = storage::segment(buffer, chunk.offset + off, &slen);
                 if (!spa || !slen || (spa & 3u) != 0u) { direct_ok = false; break; }
                 const uint64_t rem = chunk.bytes - off;
                 if (slen > rem) slen = rem;

@@ -68,3 +68,9 @@ reference when evaluating the effect of the rewrite.
 | P038 | [Rejected vertices left texture coordinates uninitialized](038-rejected-vertex-uv.md) | Memory | `1298950` | Inspected | Pending |
 | P040 | [Threadgroup offset loads could overrun a temporary vector](040-threadgroup-offsets.md) | Memory | `3f65c62` | Confirmed | Host only |
 | P046 | [AIR cache headers contained uninitialized padding](046-air-cache-padding.md) | Memory | `b17c658` | Confirmed | Host only |
+
+## Upstream integration
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P053 | [Storage fixture called through an incompatible function type](053-storage-callback.md) | Test | Import of `4df8cad` | Confirmed | Host only |
