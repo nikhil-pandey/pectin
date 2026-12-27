@@ -161,6 +161,14 @@ struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValue
                                                        const struct mf_air_imageblock *block, void *data,
                                                        mf_air_texture_lookup lookup);
 
+/* Emit the tile's local position and thread index once per shader. */
+struct mf_air_tile_coordinates {
+   nir_def *position, *index;
+};
+_Static_assert(sizeof(struct mf_air_tile_coordinates) == 16 && _Alignof(struct mf_air_tile_coordinates) == 8 &&
+               offsetof(struct mf_air_tile_coordinates, index) == 8, "AIR tile coordinates");
+struct mf_air_tile_coordinates mf_air_tile_thread(nir_builder *b);
+
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */
 struct mf_air_publication {

@@ -106,7 +106,7 @@ struct ctx {
     * the pixel centre's (measured on Apple GPUs: tests/mfcs/ms_capture.m interp_sid, sample_pos) */
    bool per_sample;
    struct mf_air_tile_state tile;
-   nir_def *tile_pos, *tile_ti;   /* tile_thread() */
+   struct mf_air_tile_coordinates tile_thread;
    bool opencl;                 /* an OpenCL kernel: see mf_air_to_nir_linked */
 };
 
@@ -550,49 +550,6 @@ cast_compute_sysval(nir_builder *b, nir_def *v, LLVMTypeRef ty)
    return v;
 }
 
-/* Metal tile threads
- * come in 2x2 quads; thread_index_in_threadgroup numbers the quads row-major (4 per quad, quad lane
- * (y&1)*2 + (x&1)); SIMD-groups take the quads in bands of 8 quad columns, each band from the top
- * in rows of 2 quads, each such row in blocks of 4 quad columns, each block's upper quad row before
- * its lower one. Here the local invocation index l is that order (SIMD-group l/32, lane l%32, quad
- * lane l%4 - also the QPU's quad), from which the position and the thread index follow. The
- * threads per tile are even in both directions and at most 32 (rv_tile_dispatch refuses others:
- * Apple's GPUs do not run them that way). */
-static void
-tile_thread(struct ctx *c, nir_def **pos, nir_def **ti)
-{
-   nir_builder *b = &c->b;
-   if (!c->tile_pos) {
-      nir_def *l = nir_load_local_invocation_index(b);
-      nir_def *wg = nir_load_workgroup_size(b);
-      nir_def *qw = nir_ushr_imm(b, nir_channel(b, wg, 0), 1);          /* quads per row */
-      nir_def *nrpt = nir_ushr_imm(b, nir_channel(b, wg, 1), 1);        /* quad rows */
-      nir_def *q = nir_ushr_imm(b, l, 2), *ql = nir_iand_imm(b, l, 3);
-      nir_def *band = nir_ishl_imm(b, nrpt, 3);                         /* quads of a full band */
-      nir_def *B = nir_udiv(b, q, band);
-      nir_def *r1 = nir_isub(b, q, nir_imul(b, B, band));
-      nir_def *bw = nir_umin(b, nir_imm_int(b, 8), nir_isub(b, qw, nir_ishl_imm(b, B, 3)));
-      nir_def *rows2 = nir_ishl_imm(b, bw, 1);                          /* quads of 2 full quad rows */
-      nir_def *R = nir_udiv(b, r1, rows2);
-      nir_def *r2 = nir_isub(b, r1, nir_imul(b, R, rows2));
-      nir_def *nrp = nir_umin(b, nir_imm_int(b, 2), nir_isub(b, nrpt, nir_ishl_imm(b, R, 1)));
-      nir_def *blk = nir_ishl_imm(b, nrp, 2);                           /* quads of a full block */
-      nir_def *C = nir_udiv(b, r2, blk);
-      nir_def *rc = nir_isub(b, r2, nir_imul(b, C, blk));
-      nir_def *cw = nir_umin(b, nir_imm_int(b, 4), nir_isub(b, bw, nir_ishl_imm(b, C, 2)));
-      nir_def *rp = nir_udiv(b, rc, cw);
-      nir_def *qx = nir_iadd(b, nir_iadd(b, nir_ishl_imm(b, B, 3), nir_ishl_imm(b, C, 2)),
-                             nir_isub(b, rc, nir_imul(b, rp, cw)));
-      nir_def *qy = nir_iadd(b, nir_ishl_imm(b, R, 1), rp);
-      nir_def *x = nir_iadd(b, nir_ishl_imm(b, qx, 1), nir_iand_imm(b, ql, 1));
-      nir_def *y = nir_iadd(b, nir_ishl_imm(b, qy, 1), nir_ushr_imm(b, ql, 1));
-      c->tile_pos = nir_vec3(b, x, y, nir_imm_int(b, 0));
-      c->tile_ti = nir_iadd(b, nir_ishl_imm(b, nir_iadd(b, nir_imul(b, qy, qw), qx), 2), ql);
-   }
-   *pos = c->tile_pos;
-   *ti = c->tile_ti;
-}
-
 static void
 bind_args(struct ctx *c, LLVMValueRef fn, LLVMValueRef args_md)
 {
@@ -877,9 +834,9 @@ bind_args(struct ctx *c, LLVMValueRef fn, LLVMValueRef args_md)
                                !strcmp(kind, "air.thread_index_in_threadgroup") ||
                                !strcmp(kind, "air.thread_position_in_grid") ||
                                !strcmp(kind, "air.quadgroup_index_in_threadgroup"))) {
-         /* a tile function: Apple's thread order (tile_thread) */
-         nir_def *pos, *ti, *v;
-         tile_thread(c, &pos, &ti);
+         if (!c->tile_thread.position)
+            c->tile_thread = mf_air_tile_thread(b);
+         nir_def *pos = c->tile_thread.position, *ti = c->tile_thread.index, *v;
          if (!strcmp(kind, "air.thread_position_in_threadgroup"))
             v = pos;
          else if (!strcmp(kind, "air.thread_index_in_threadgroup"))

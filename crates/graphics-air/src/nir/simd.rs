@@ -119,6 +119,22 @@ impl<'a> Builder<'a> {
 }
 
 #[repr(C)]
+struct TileCoordinates<'a> {
+    position: Def<'a>,
+    index: Def<'a>,
+}
+
+/// # Safety
+/// Supply an exclusive builder for a live tile shader. Both returned
+/// definitions belong to that shader and may only be used while it lives.
+// SAFETY: Sole definition of mf_air_tile_thread in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_tile_thread(b: Builder<'_>) -> TileCoordinates<'_> {
+    let (position, index) = simd::tile_thread(b);
+    TileCoordinates { position, index }
+}
+
+#[repr(C)]
 struct Publication {
     def: *mut c_void,
     offset: u32,
@@ -141,6 +157,8 @@ struct Output {
 }
 
 const _: () = {
+    assert!(size_of::<TileCoordinates>() == 16 && align_of::<TileCoordinates>() == 8);
+    assert!(offset_of!(TileCoordinates, index) == 8);
     assert!(size_of::<Publication>() == 16 && align_of::<Publication>() == 8);
     assert!(offset_of!(Publication, offset) == 8 && offset_of!(Publication, is_float) == 12);
     assert!(size_of::<State>() == 272 && align_of::<State>() == 8);

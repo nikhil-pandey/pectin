@@ -3,6 +3,8 @@
 
 mod tile;
 
+pub(crate) use tile::tile_thread;
+
 use super::analysis;
 use crate::llvm::ir::Instruction;
 use crate::nir::{

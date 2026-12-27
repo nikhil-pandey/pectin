@@ -274,6 +274,7 @@ flowchart TD
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
     AIR --> Simd[SIMD groups and tile shader operations]
+    Simd --> TileThread[Metal tile positions and thread indices]
     AIR --> ArithmeticCalls[Arithmetic dispatch and secondary results]
     ArithmeticCalls --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
@@ -469,7 +470,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads integrated
+    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class Compiler,AIR active
 ```
 
@@ -1103,6 +1104,12 @@ Imageblock lowering from `c85ca96` matched 5,868 generated calls and 84 malforme
 serialized instructions, texture slots, tile dimensions and diagnostics. The native fixture compares 108
 calls including a vector mip level and whitespace in a pixel type. Both Darwin objects use the Rust export.
 Run the tile workloads on the Pi to verify output and synchronization.
+
+Metal tile thread coordinates from `018ee4e` use the Rust SIMD builder. C caches the position and index
+for the shader. On Linux ARM64, debug and release each matched 296 argument bindings and 249,736 bytes
+of serialized NIR, including 144 temporary permutations and four existing kernels in tile and compute
+modes. Each tile case emitted one invocation-index load. Run `tests/graphics/mfcs/tile_simdmap.m` on
+the Pi to verify actual lane order.
 
 The SIMD group port from `934fb84` matched the corrected C in 13,098 calls, including 2,114 diagnostics.
 The comparison checked serialized instructions, subgroup flags, scratch storage and publication counts.

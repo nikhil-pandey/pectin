@@ -12,6 +12,44 @@ use crate::air2nir::flow::block_uniform;
 const MAX_THREADS: u32 = 1024; // MFCS_MAX_COARSEN_WG
 const MAX_SCRATCH: u32 = 48 * 1024;
 
+// The local invocation index follows Metal's SIMD order. Each group of
+// four lanes is a 2x2 quad, also a QPU quad. rv_tile_dispatch accepts
+// only even tile dimensions up to 32 threads in each direction.
+pub(crate) fn tile_thread(b: Builder<'_>) -> (Def<'_>, Def<'_>) {
+    let local = b.local_index();
+    let size = b.workgroup_size();
+    let columns = b.ushr_imm(b.channel(size, 0), 1);
+    let rows = b.ushr_imm(b.channel(size, 1), 1);
+    let quad = b.ushr_imm(local, 2);
+    let lane = b.iand_imm(local, 3);
+
+    // Visit bands of eight quad columns from left to right. Within each
+    // band take two rows at a time, in blocks four quad columns wide.
+    let split = |offset, span| {
+        let group = b.udiv(offset, span);
+        (group, b.isub(offset, b.imul(group, span)))
+    };
+    let (band, in_band) = split(quad, b.ishl_imm(rows, 3));
+    let band_width = b.umin(b.imm_int(8), b.isub(columns, b.ishl_imm(band, 3)));
+    let (pair, in_pair) = split(in_band, b.ishl_imm(band_width, 1));
+    let height = b.umin(b.imm_int(2), b.isub(rows, b.ishl_imm(pair, 1)));
+    let (block, in_block) = split(in_pair, b.ishl_imm(height, 2));
+    let width = b.umin(b.imm_int(4), b.isub(band_width, b.ishl_imm(block, 2)));
+
+    // Each block visits its upper row before its lower row. Metal's
+    // thread_index_in_threadgroup numbers quads in row-major order.
+    let row = b.udiv(in_block, width);
+    let first_column = b.iadd(b.ishl_imm(band, 3), b.ishl_imm(block, 2));
+    let qx = b.iadd(first_column, b.isub(in_block, b.imul(row, width)));
+    let qy = b.iadd(b.ishl_imm(pair, 1), row);
+    let x = b.iadd(b.ishl_imm(qx, 1), b.iand_imm(lane, 1));
+    let y = b.iadd(b.ishl_imm(qy, 1), b.ushr_imm(lane, 1));
+    let position = b.vec3(x, y, b.imm_int(0));
+    let quad_index = b.iadd(b.imul(qy, columns), qx);
+    let index = b.iadd(b.ishl_imm(quad_index, 2), lane);
+    (position, index)
+}
+
 fn address<'a>(b: Builder<'a>, slot: Def<'a>, width: u32, offset: u32) -> Def<'a> {
     b.iadd_imm(b.imul_imm(slot, i64::from(4 * width)), i64::from(offset))
 }
