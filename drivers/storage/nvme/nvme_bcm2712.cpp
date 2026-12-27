@@ -811,8 +811,8 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     }
 }
 
-// For buffers that the kernel can't map, such as those that IOKit assembles from parts.
-// Returns the number of blocks moved.
+// For buffers that the drive can't use directly (storage::direct) or the kernel can't map, such as those that
+// IOKit assembles from parts. Returns the number of blocks moved.
 [[clang::noinline]] uint64_t copy_blocks(NvmeDriver &d, IOMemoryDescriptor *buffer, uint64_t block,
                                          uint64_t nblks, bool is_write) noexcept {
     const uint32_t sector_bytes = d.info.sector_bytes;
@@ -1276,7 +1276,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
     bool all_ok = true;
     {
         const BufferMapping mapping(buffer);
-        if (!mapping.va) {
+        if (!mapping.va || !storage::direct(mapping.va, is_write)) {
             done_blks = copy_blocks(d, buffer, block, nblks, is_write);
             all_ok = done_blks == nblks;
         } else if (nblks <= max_blks_per_cmd) {

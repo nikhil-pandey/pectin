@@ -1363,7 +1363,7 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
                 if (seg_count >= kMaxAdmaDescs) { direct_ok = false; break; }
                 IOByteCount slen = 0u;
                 const uint64_t spa = storage::segment(buffer, chunk.offset + off, &slen);
-                if (!spa || !slen || (spa & 3u) != 0u) { direct_ok = false; break; }
+                if (!spa || !slen || !storage::direct(spa, write)) { direct_ok = false; break; }
                 const uint64_t rem = chunk.bytes - off;
                 if (slen > rem) slen = rem;
                 segs[seg_count++] = {spa, static_cast<uint32_t>(slen)};
