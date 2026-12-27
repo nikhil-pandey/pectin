@@ -210,4 +210,49 @@ bool pectin_cs_finish(bool ready, uint32_t boxes, uint32_t shadows, uint32_t wri
                       void *context, struct pectin_cs_result (*run_box)(void *, uint32_t),
                       void (*apply)(void *, uint8_t, uint32_t, struct pectin_cs_result));
 
+/* Execute under the compiler lock. The immutable operation table and the
+ * native context must outlive all synchronous callbacks. Only declared
+ * slots are projected. The parameter upload returns the first variant's
+ * unit count (at most MF_CS_MAX_TEXTURES). Each validated view immediately precedes its
+ * bind. The view callback returns whether sampling needs mip levels.
+ * On failure it leaves the handle zero.
+ *
+ * publish installs the read-only mask and bound unit count, then reports
+ * whether logging is active. Failed bindings publish zero units and a
+ * potentially partial mask. finish releases only acquired shadows and
+ * the two optional allocations. No variant means no uploads or releases. */
+struct pectin_cs_buffer_input {
+   uint32_t bytes, offset, size;
+   bool client;
+};
+struct pectin_job_view;
+struct pectin_cs_operations {
+   bool (*prepare)(void *, uint8_t step, uint32_t index, bool read_only);
+   uint32_t (*params)(void *, uint32_t used);
+   struct pectin_cs_buffer_input (*buffer)(void *, uint32_t index);
+   void (*bind_buffer)(void *, uint32_t index, struct pectin_cs_binding);
+   void (*bind_storage)(void *, uint32_t index);
+   bool (*bind_used)(void *);
+   bool (*view)(void *, uint32_t unit, uint32_t used, struct pectin_job_view *);
+   bool (*bind_unit)(void *, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels);
+   bool (*publish)(void *, uint64_t read_only, uint32_t units);
+   struct pectin_cs_result (*run_box)(void *, uint32_t index);
+   void (*finish)(void *, uint8_t step, uint32_t index, struct pectin_cs_result);
+};
+_Static_assert(sizeof(struct pectin_cs_buffer_input) == 16 && _Alignof(struct pectin_cs_buffer_input) == 4 &&
+               offsetof(struct pectin_cs_buffer_input, bytes) == 0 && offsetof(struct pectin_cs_buffer_input, offset) == 4 &&
+               offsetof(struct pectin_cs_buffer_input, size) == 8 && offsetof(struct pectin_cs_buffer_input, client) == 12,
+               "pectin_cs_buffer_input");
+_Static_assert(sizeof(struct pectin_cs_operations) == 88 && _Alignof(struct pectin_cs_operations) == 8 &&
+               offsetof(struct pectin_cs_operations, prepare) == 0 && offsetof(struct pectin_cs_operations, params) == 8 &&
+               offsetof(struct pectin_cs_operations, buffer) == 16 && offsetof(struct pectin_cs_operations, bind_buffer) == 24 &&
+               offsetof(struct pectin_cs_operations, bind_storage) == 32 && offsetof(struct pectin_cs_operations, bind_used) == 40 &&
+               offsetof(struct pectin_cs_operations, view) == 48 && offsetof(struct pectin_cs_operations, bind_unit) == 56 &&
+               offsetof(struct pectin_cs_operations, publish) == 64 && offsetof(struct pectin_cs_operations, run_box) == 72 &&
+               offsetof(struct pectin_cs_operations, finish) == 80, "pectin_cs_operations");
+
+enum { PECTIN_CS_FAILED, PECTIN_CS_COMPLETE, PECTIN_CS_NO_VARIANT };
+uint8_t pectin_cs_dispatch_locked(struct pectin_cs_usage, uint32_t buffers, bool reads_addresses, bool pending,
+                                  bool queued, uint32_t boxes, void *context, const struct pectin_cs_operations *);
+
 #endif

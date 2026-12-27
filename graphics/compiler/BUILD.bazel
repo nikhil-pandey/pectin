@@ -65,7 +65,10 @@ exports_files(
 
 exports_files(
     ["mfcs_shadow.h"],
-    visibility = ["//tests/graphics/shadow:__pkg__"],
+    visibility = [
+        "//tests/graphics/dispatch:__pkg__",
+        "//tests/graphics/shadow:__pkg__",
+    ],
 )
 
 exports_files(

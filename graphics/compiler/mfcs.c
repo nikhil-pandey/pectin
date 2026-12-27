@@ -1298,13 +1298,18 @@ cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
 }
 
 struct cs_submission {
-   struct mf_compute_dispatch *dispatch;
-   struct variant **variants;
+   struct mfcs_pipeline *pipeline;
+   const struct mfcs_bindings *bindings;
    const struct pectin_cs_plan *plan;
+   struct variant_key *key;
+   struct variant *variants[8];
+   struct mf_compute_dispatch *dispatch;
+   struct mf_bo *bos, *used_wraps, **used;
    struct cs_shadow_ref *shadows;
-   struct mf_bo *used_wraps, **used;
-   const struct mfcs_texture *textures;
-   const char *name;
+   /* Native state retained from cs_view through cs_bind_unit. */
+   enum mf_format format;
+   uint8_t swizzle[4];
+   const struct sampler_key *sampler;
    char *err;
    size_t err_size;
    uint64_t start;
@@ -1338,9 +1343,9 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
       if (!total.ok)
          snprintf(job->err, job->err_size,
                   "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
-                  job->name, rp_last_kr(), total.slices, d->all_x, d->all_y, d->all_z,
+                  job->pipeline->name, rp_last_kr(), total.slices, d->all_x, d->all_y, d->all_z,
                   whole[0], whole[1], whole[2], total.us_per_wg);
-      mf_perf_record_csd(mf_perf_now_ns() - job->start, job->name);
+      mf_perf_record_csd(mf_perf_now_ns() - job->start, job->pipeline->name);
       break;
    case CS_RELEASE_SHADOW:
       shadow_ref_release_locked(&job->shadows[index]);
@@ -1350,17 +1355,17 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
       free(job->used);
       break;
    case CS_INVALIDATE: {
-      const struct mfcs_texture *t = &job->textures[index];
+      const struct mfcs_texture *t = &job->bindings->textures[index];
       if (t->handle)
          shadow_cache_invalidate_locked(t->handle, t->surface_id);
       break;
    }
    case CS_LOG_DISPATCH:
-      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->name, d->all_x, d->all_y, d->all_z,
+      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
             whole[0], whole[1], whole[2], (unsigned long long)total.us, total.slices > job->plan->count ? " sliced" : "");
       break;
    case CS_LOG_TEXTURE: {
-      const struct mfcs_texture *t = &job->textures[index];
+      const struct mfcs_texture *t = &job->bindings->textures[index];
       logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", index, t->handle, t->va,
             t->offset, t->width, t->height, t->pitch, t->pixel_format);
       break;
@@ -1378,20 +1383,10 @@ mfcs_log_failure(const char *what)
    logf_("mfcs: FAILED: %s", what);
 }
 
-struct cs_preparation {
-   struct mfcs_pipeline *pipeline;
-   const struct mfcs_bindings *bindings;
-   const struct pectin_cs_plan *plan;
-   struct variant_key *key;
-   struct variant *variants[8];
-   char *err;
-   size_t err_size;
-};
-
 static bool
 cs_prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
 {
-   struct cs_preparation *job = context;
+   struct cs_submission *job = context;
    switch (step) {
    case CS_DRAIN:
       rp_drain_locked();
@@ -1416,6 +1411,155 @@ cs_prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
    }
    default: abort();
    }
+}
+
+static uint32_t
+cs_params(void *context, uint32_t used)
+{
+   struct cs_submission *job = context;
+   struct mf_compute_dispatch *d = job->dispatch;
+   _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
+                  CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
+   _Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_TEX_SSBO_BASE == 32 &&
+                  SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
+   _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
+   memset(g_scratch->map, 0, CS_PARAM_BYTES);
+   pectin_compute_params(g_scratch->map, job->plan->grid, job->key->ib_w, job->key->ib_h, used,
+                         job->bindings->textures, uif_param);
+   memset(d, 0, sizeof(*d));
+   d->ubo_bo[MFCS_PARAM_UBO] = g_scratch;
+   d->ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
+   return job->variants[0]->nunits;
+}
+
+/* A setBytes slot may have no initialized client handle, and an unbound
+ * slot does not supply an offset or size. */
+static struct pectin_cs_buffer_input
+cs_buffer(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   const struct mfcs_buffer *b = &job->bindings->buffers[index];
+   const uint32_t bytes = b->bytes ? b->bytes_len : 0;
+   const bool client = !bytes && b->handle;
+   return (struct pectin_cs_buffer_input){bytes, client ? b->offset : 0, client ? b->size : 0, client};
+}
+
+static void
+cs_bind_buffer(void *context, uint32_t index, struct pectin_cs_binding binding)
+{
+   const struct cs_submission *job = context;
+   const struct mfcs_buffer *b = &job->bindings->buffers[index];
+   struct mf_compute_dispatch *d = job->dispatch;
+   struct mf_bo *bo = g_scratch;
+   uint8_t *scratch = g_scratch->map;
+   switch (binding.action) {
+   case PECTIN_CS_TOO_LARGE:
+      snprintf(job->err, job->err_size, "%s: setBytes data too large (%u bytes)", job->pipeline->name, binding.size);
+      return;
+   case PECTIN_CS_UNBOUND:
+      snprintf(job->err, job->err_size, "%s: buffer %u is not bound", job->pipeline->name, index);
+      return;
+   case PECTIN_CS_CLIENT:
+      bo = wrap_bo_ex(&job->bos[index], b->handle, b->va, binding.size, false, false);
+      break;
+   case PECTIN_CS_COPY:
+      memcpy(scratch + binding.offset, b->bytes, binding.size);
+      break;
+   case PECTIN_CS_CLEAR:
+      memset(scratch + binding.offset, 0, binding.size);
+      break;
+   case PECTIN_CS_REUSE:
+      break;
+   default: abort();
+   }
+   /* Constant buffers are UBOs, device buffers SSBOs. Bind both. */
+   d->ubo_bo[index] = d->ssbo_bo[index] = bo;
+   d->ubo_offset[index] = d->ssbo_offset[index] = binding.offset;
+   d->ubo_size[index] = d->ssbo_size[index] = binding.size;
+}
+
+static void
+cs_bind_storage(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   const struct mfcs_texture *t = &job->bindings->textures[index];
+   struct mf_compute_dispatch *d = job->dispatch;
+   const uint32_t slot = MFCS_TEX_SSBO_BASE + index, span = tex_byte_span(t);
+   d->ssbo_bo[slot] = wrap_bo_ex(&job->bos[MFCS_MAX_BUFFERS + index], t->handle, t->va, span,
+                                  t->gpu_clean != 0, t->no_post_sync != 0);
+   d->ssbo_offset[slot] = t->offset;
+   d->ssbo_size[slot] = span;
+}
+
+static bool
+cs_bind_used(void *context)
+{
+   struct cs_submission *job = context;
+   const struct mfcs_bindings *bind = job->bindings;
+   if (!bind->used_count)
+      return true;
+   job->used_wraps = calloc(bind->used_count, sizeof(*job->used_wraps));
+   job->used = calloc(bind->used_count, sizeof(*job->used));
+   job->dispatch->used = job->used;
+   job->dispatch->used_written = job->pipeline->info.writes_addresses;
+   if (!job->used_wraps || !job->used) {
+      snprintf(job->err, job->err_size, "out of memory");
+      return false;
+   }
+   for (uint32_t i = 0; i < bind->used_count; i++)
+      job->used[i] = wrap_bo(&job->used_wraps[i], bind->used[i].handle, bind->used[i].va);
+   job->dispatch->used_count = bind->used_count;
+   return true;
+}
+
+static bool
+cs_view(void *context, uint32_t unit, uint32_t used, struct pectin_job_view *view)
+{
+   struct cs_submission *job = context;
+   const struct variant *v = job->variants[0];
+   const struct rp_unit *un = &v->units[unit];
+   const struct mfcs_texture *bt = &job->bindings->textures[un->tex];
+   const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
+   bool is32;
+   if (!bt->handle || !f || !tmu_format(f, &job->format, job->swizzle, &is32)) {
+      snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
+      return false;
+   }
+   job->sampler = un->smp == 0xff ? NULL : &job->key->smp[un->smp];
+   *view = job_view(bt, job->format);
+   return job->sampler ? job->sampler->mip != 0 :
+      !base_copy_only(v->fetches, un->tex, job->bindings, used, job->pipeline->usage.buf_write_mask);
+}
+
+static bool
+cs_bind_unit(void *context, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels)
+{
+   struct cs_submission *job = context;
+   struct cs_shadow_ref *ref = &job->shadows[slot];
+   const unsigned tex = job->variants[0]->units[unit].tex;
+   if (acquire) {
+      struct mfcs_texture effective = job->bindings->textures[tex];
+      effective.levels = levels;
+      if (!shadow_acquire_and_copy_locked(&effective, job->format, ref, job->err, job->err_size))
+         return false;
+   }
+   struct mf_texture_binding *tb = &job->dispatch->textures[unit];
+   tb->surface = &ref->dst;
+   rp_sampler_state(tb, job->sampler, job->swizzle, job->key->tex_swz[tex]);
+   return true;
+}
+
+static bool
+cs_publish(void *context, uint64_t read_only, uint32_t units)
+{
+   const struct cs_submission *job = context;
+   struct mf_compute_dispatch *d = job->dispatch;
+   d->ssbo_readonly_mask = read_only;
+   d->num_textures = units;
+   d->all_x = job->plan->groups[0];
+   d->all_y = job->plan->groups[1];
+   d->all_z = job->plan->groups[2];
+   return g_log != NULL;
 }
 
 int
@@ -1473,7 +1617,6 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       key.ib_h = (uint16_t)memory.height;
       memcpy(key.tg_len, memory.lengths, sizeof(key.tg_len));
    }
-   const uint32_t used_tex = p->usage.tex_read_mask | p->usage.tex_write_mask | p->usage.tex_query_mask;
    const struct pectin_cs_key_status stage = pectin_cs_stage_key(
       &p->usage, tgs, tpg, grid, p->info.inline_sampler_count, p->info.texture_dim,
       p->info.inline_sampler_bits, bind->textures, bind->samplers, key.tex_fmt, key.tex_swz, key.smp,
@@ -1489,149 +1632,24 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    pthread_mutex_lock(&g_lock);
    /* The kernel restricts joint render/compute dispatch to disjoint sets of pinned allocations. */
    const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
-   struct cs_preparation prepare = {
-      .pipeline = p, .bindings = bind, .plan = &plan, .key = &key, .err = err, .err_size = err_size,
-   };
-   if (!pectin_cs_preflight(p->usage, pending, pending && g_kio_used->queued_compute, plan.count,
-                            &prepare, cs_prepare_step)) {
-      pthread_mutex_unlock(&g_lock);
-      if (!err[0])
-         snprintf(err, err_size, "%s: out of memory", p->name);
-      return 0;
-   }
-   struct variant *v = prepare.variants[0];   /* every box has the same texture units */
-
-   /* parameter block + setBytes data in the scratch BO */
-   uint8_t *sc = g_scratch->map;
-   memset(sc, 0, CS_PARAM_BYTES);
-   _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
-                  CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
-   pectin_compute_params((uint32_t *)sc, plan.grid, key.ib_w, key.ib_h, used_tex, bind->textures, uif_param);
-   _Static_assert(MFCS_MAX_BUFFERS == 31 && SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096,
-                  "Rust compute buffer limits");
-   struct pectin_cs_scratch scratch = { .next = CS_PARAM_BYTES };
-
    static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
    struct mf_compute_dispatch d;
-   memset(&d, 0, sizeof(d));
-   d.ubo_bo[MFCS_PARAM_UBO] = g_scratch;
-   d.ubo_offset[MFCS_PARAM_UBO] = 0;
-   d.ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
-   int ok = 1;
-   for (unsigned i = 0; i < MFCS_MAX_BUFFERS && ok; i++) {
-      const uint32_t bit = 1u << i;
-      if (!(p->info.buffer_mask & bit))
-         continue;
-      const struct mfcs_buffer *bb = &bind->buffers[i];
-      const uint32_t bytes = bb->bytes ? bb->bytes_len : 0;
-      const bool client = !bytes && bb->handle;
-      const struct pectin_cs_binding binding = pectin_cs_buffer(
-         &scratch, bytes, client, client ? bb->offset : 0, client ? bb->size : 0,
-         p->usage.buf_used_mask & bit, p->usage.buf_write_mask & bit);
-      if (binding.action == PECTIN_CS_TOO_LARGE) {
-         snprintf(err, err_size, "%s: setBytes data too large (%u bytes)", p->name, bytes);
-         ok = 0;
-         break;
-      }
-      if (binding.action == PECTIN_CS_UNBOUND) {
-         snprintf(err, err_size, "%s: buffer %u is not bound", p->name, i);
-         ok = 0;
-         break;
-      }
-      struct mf_bo *bo;
-      if (binding.action == PECTIN_CS_CLIENT) {
-         bo = wrap_bo_ex(&bos[i], bb->handle, bb->va, binding.size, false, false);
-      } else {
-         bo = g_scratch;
-         d.ssbo_readonly_mask |= bit;
-         if (binding.action == PECTIN_CS_COPY)
-            memcpy(sc + binding.offset, bb->bytes, binding.size);
-         else if (binding.action == PECTIN_CS_CLEAR)
-            memset(sc + binding.offset, 0, binding.size);
-      }
-      /* constant buffers are UBOs, device buffers SSBOs: bind both */
-      d.ubo_bo[i] = bo;
-      d.ubo_offset[i] = binding.offset;
-      d.ubo_size[i] = binding.size;
-      d.ssbo_bo[i] = bo;
-      d.ssbo_offset[i] = binding.offset;
-      d.ssbo_size[i] = binding.size;
-   }
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES && ok; t++) {
-      if (!((p->usage.tex_read_mask | p->usage.tex_write_mask) & (1u << t)))
-         continue;
-      const struct mfcs_texture *bt = &bind->textures[t];
-      uint32_t span = tex_byte_span(bt);
-      d.ssbo_bo[MFCS_TEX_SSBO_BASE + t] = wrap_bo_ex(&bos[MFCS_MAX_BUFFERS + t], bt->handle, bt->va, span,
-                                                     bt->gpu_clean != 0, bt->no_post_sync != 0);
-      d.ssbo_offset[MFCS_TEX_SSBO_BASE + t] = bt->offset;
-      d.ssbo_size[MFCS_TEX_SSBO_BASE + t] = span;
-      if (!(p->usage.tex_write_mask & (1u << t)) && (MFCS_TEX_SSBO_BASE + t) < 64)
-         d.ssbo_readonly_mask |= 1ull << (MFCS_TEX_SSBO_BASE + t);
-   }
-   struct mf_bo *used_wraps = NULL, **used = NULL;
-   if (ok && p->info.reads_addresses && bind->used_count) {
-      used_wraps = calloc(bind->used_count, sizeof(*used_wraps));
-      used = calloc(bind->used_count, sizeof(*used));
-      if (!used_wraps || !used) {
-         snprintf(err, err_size, "out of memory");
-         ok = 0;
-      }
-      for (uint32_t i = 0; ok && i < bind->used_count; i++)
-         used[i] = wrap_bo_ex(&used_wraps[i], bind->used[i].handle, bind->used[i].va, ~0u, false, false);
-      d.used = used;
-      d.used_count = ok ? bind->used_count : 0;
-      d.used_written = p->info.writes_addresses;
-   }
-   _Static_assert(MF_CS_MAX_TEXTURES <= 32, "compute texture view capacity");
-   struct pectin_job_view copies[32];
-   struct cs_shadow_ref cs_sh[MF_CS_MAX_TEXTURES];
-   uint32_t ncs_sh = 0;
-   memset(cs_sh, 0, sizeof(cs_sh));
-   for (uint32_t u = 0; u < v->nunits && ok; u++) {
-      const struct rp_unit *un = &v->units[u];
-      const struct mfcs_texture *bt = &bind->textures[un->tex];
-      const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-      enum mf_format mf;
-      uint8_t sw[4];
-      bool is32;
-      if (!bt->handle || !f || !tmu_format(f, &mf, sw, &is32)) {
-         snprintf(err, err_size, "%s: texture %u format unsupported for TMU", p->name, un->tex);
-         ok = 0;
-         break;
-      }
-      const struct sampler_key *sk = un->smp == 0xff ? NULL : &key.smp[un->smp];
-      const bool need_mips = sk ? sk->mip != 0 :
-         !base_copy_only(v->fetches, un->tex, bind, used_tex, p->usage.buf_write_mask);
-      struct mfcs_texture bt_eff = *bt;
-      if (!need_mips && bt_eff.levels > 1)
-         bt_eff.levels = 1;
-      const struct pectin_job_view view = job_view(&bt_eff, mf);
-      uint32_t slot = pectin_job_lookup(copies, ncs_sh, view);
-      if (slot == UINT32_MAX) {
-         if (!shadow_acquire_and_copy_locked(&bt_eff, mf, &cs_sh[ncs_sh], err, err_size)) {
-            ok = 0;
-            break;
-         }
-         slot = ncs_sh++;
-         copies[slot] = view;
-      }
-      struct mf_texture_binding *tb = &d.textures[u];
-      tb->surface = &cs_sh[slot].dst;
-      rp_sampler_state(tb, sk, sw, key.tex_swz[un->tex]);
-   }
-   d.num_textures = ok ? v->nunits : 0;
-   d.all_x = plan.groups[0];
-   d.all_y = plan.groups[1];
-   d.all_z = plan.groups[2];
+   struct cs_shadow_ref shadows[MF_CS_MAX_TEXTURES] = {0};
    struct cs_submission job = {
-      .dispatch = &d, .variants = prepare.variants, .plan = &plan, .shadows = cs_sh, .used_wraps = used_wraps, .used = used,
-      .textures = bind->textures, .name = p->name, .err = err, .err_size = err_size,
+      .pipeline = p, .bindings = bind, .plan = &plan, .key = &key, .dispatch = &d,
+      .bos = bos, .shadows = shadows, .err = err, .err_size = err_size,
    };
-   ok = pectin_cs_finish(ok, plan.count, ncs_sh, p->usage.tex_write_mask, used_tex, g_log != NULL,
-                         &job, cs_run_box, cs_finish_step);
+   static const struct pectin_cs_operations ops = {
+      .prepare = cs_prepare_step, .params = cs_params, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
+      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .view = cs_view, .bind_unit = cs_bind_unit,
+      .publish = cs_publish, .run_box = cs_run_box, .finish = cs_finish_step,
+   };
+   const uint8_t result = pectin_cs_dispatch_locked(p->usage, p->info.buffer_mask, p->info.reads_addresses,
+                                                    pending, pending && g_kio_used->queued_compute, plan.count, &job, &ops);
    pthread_mutex_unlock(&g_lock);
-   return ok;
+   if (result == PECTIN_CS_NO_VARIANT && !err[0])
+      snprintf(err, err_size, "%s: out of memory", p->name);
+   return result == PECTIN_CS_COMPLETE;
 }
 
 /* ======================================================================== *

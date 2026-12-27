@@ -1,6 +1,7 @@
 /* Run the original dispatch planner and submit loop against the Rust archive.
  * Retain only the fields of the native pipeline and command that they access. */
 #include "graphics/compiler/mfcs_dispatch.h"
+#include "graphics/compiler/mfcs_shadow.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -442,11 +443,128 @@ compare_preparation(void)
    puts("PASS 4096 compute preparation traces");
 }
 
+/* Exercise the handoff between preparation, binding and completion in
+ * mfcs_dispatch at 203d427. The second unit reuses the first unit's
+ * base level. Only the third needs the complete mip chain. */
+struct binding_trace {
+   struct completion_trace completion;
+   struct preparation_trace preparation;
+   unsigned bound, storage, units;
+   bool used, fail_acquire;
+};
+
+static bool
+bind_prepare(void *data, uint8_t step, uint32_t index, bool read_only)
+{
+   struct binding_trace *t = data;
+   return prepare_step(&t->preparation, step, index, read_only);
+}
+
+static uint32_t
+bind_params(void *data, uint32_t used)
+{
+   struct binding_trace *t = data;
+   assert(t->preparation.boxes == 2 && used == 0x8003);
+   return 3;
+}
+
+static struct pectin_cs_buffer_input
+read_buffer(void *data, uint32_t index)
+{
+   struct binding_trace *t = data;
+   assert(index == (t->bound ? 30 : 1));
+   if (index == 1)
+      return (struct pectin_cs_buffer_input){.client = true, .offset = 9, .size = 88};
+   return (struct pectin_cs_buffer_input){.bytes = 15};
+}
+
+static void
+bind_buffer(void *data, uint32_t index, struct pectin_cs_binding b)
+{
+   struct binding_trace *t = data;
+   if (t->bound++ == 0)
+      assert(index == 1 && b.action == PECTIN_CS_CLIENT && b.offset == 9 && b.size == 88);
+   else
+      assert(index == 30 && b.action == PECTIN_CS_COPY && b.offset == 4608 && b.size == 15);
+}
+
+static void
+bind_storage(void *data, uint32_t index)
+{
+   struct binding_trace *t = data;
+   assert(t->bound == 2 && index == (t->storage ? 15 : 0));
+   t->storage++;
+}
+
+static bool
+bind_used(void *data)
+{
+   struct binding_trace *t = data;
+   assert(t->storage == 2 && !t->used);
+   t->used = true;
+   return true;
+}
+
+static bool
+read_view(void *data, uint32_t unit, uint32_t used, struct pectin_job_view *view)
+{
+   struct binding_trace *t = data;
+   assert(t->used && unit == t->units && used == 0x8003);
+   *view = (struct pectin_job_view){.handle = 5, .levels = 4};
+   return unit == 2;
+}
+
+static bool
+bind_unit(void *data, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels)
+{
+   struct binding_trace *t = data;
+   assert(unit == t->units && slot == (unit == 2) && acquire == (unit != 1));
+   assert(levels == (unit == 2 ? 4 : 1));
+   t->units++;
+   return !(unit == 2 && t->fail_acquire);
+}
+
+static bool
+publish_bindings(void *data, uint64_t read_only, uint32_t units)
+{
+   struct binding_trace *t = data;
+   assert(t->units == 3 && units == (t->fail_acquire ? 0 : 3));
+   assert(read_only == ((1ull << 30) | (1ull << 47)));
+   return false;
+}
+
+static void
+compare_bindings(void)
+{
+   static const struct pectin_cs_operations ops = {
+      .prepare = bind_prepare, .params = bind_params, .buffer = read_buffer, .bind_buffer = bind_buffer,
+      .bind_storage = bind_storage, .bind_used = bind_used, .view = read_view, .bind_unit = bind_unit,
+      .publish = publish_bindings, .run_box = trace_box, .finish = trace_step,
+   };
+   for (unsigned i = 0; i < 3; ++i) {
+      struct binding_trace t = {
+         .preparation = {.fail_at = i == 0 ? 1 : 2}, .completion = {.fail_at = 2}, .fail_acquire = i == 1,
+      };
+      const struct pectin_cs_usage usage = {.tex_query_mask = 2, .tex_write_mask = 1, .tex_read_mask = 0x8001};
+      const uint8_t result = pectin_cs_dispatch_locked(usage, 0x40000002, true, false, false, 2, &t, &ops);
+      if (i == 0) {
+         assert(result == PECTIN_CS_NO_VARIANT && !t.bound && !t.completion.count);
+         continue;
+      }
+      assert(result == (t.fail_acquire ? PECTIN_CS_FAILED : PECTIN_CS_COMPLETE));
+      struct completion_trace expected = {.fail_at = 2};
+      pectin_cs_finish(!t.fail_acquire, 2, t.fail_acquire ? 1 : 2, 1, 0x8003, false,
+                       &expected, trace_box, trace_step);
+      assert(expected.count == t.completion.count && !memcmp(expected.events, t.completion.events, sizeof(expected.events)));
+   }
+}
+
 int
 main(void)
 {
    compare_preparation();
    compare_completion();
+   compare_bindings();
    check_usage();
    compare_memory();
    compare_buffers();

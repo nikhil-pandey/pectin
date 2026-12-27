@@ -327,3 +327,92 @@ unsafe extern "C" fn pectin_cs_buffer(
 ) -> compiler::BufferBinding {
     scratch.bind(bytes, client, offset, size, used, written)
 }
+
+use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome};
+use crate::shadow::JobView;
+
+#[repr(C)]
+struct Operations {
+    prepare: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
+    params: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    buffer: unsafe extern "C" fn(*mut c_void, u32) -> Buffer,
+    bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
+    bind_storage: unsafe extern "C" fn(*mut c_void, u32),
+    bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
+    view: unsafe extern "C" fn(*mut c_void, u32, u32, *mut JobView) -> bool,
+    bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
+    publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
+    run_box: unsafe extern "C" fn(*mut c_void, u32) -> RunResult,
+    finish: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Operations>() == 88 && align_of::<Operations>() == 8);
+    assert!(offset_of!(Operations, prepare) == 0 && offset_of!(Operations, params) == 8);
+    assert!(offset_of!(Operations, buffer) == 16 && offset_of!(Operations, bind_buffer) == 24);
+    assert!(offset_of!(Operations, bind_storage) == 32 && offset_of!(Operations, bind_used) == 40);
+    assert!(offset_of!(Operations, view) == 48 && offset_of!(Operations, bind_unit) == 56);
+    assert!(offset_of!(Operations, publish) == 64 && offset_of!(Operations, run_box) == 72);
+    assert!(offset_of!(Operations, finish) == 80);
+};
+
+/// # Safety
+/// Hold the compiler lock and keep the immutable callback table, context,
+/// selected descriptors, uploads and compiled variants live until return.
+/// The callbacks run synchronously without unwinding. The parameter callback
+/// reports the compiled unit count (at most 16). Each successful acquisition
+/// retains its slot until the finish callback releases it exactly once.
+/// The view callback must not retain its temporary output pointer.
+// SAFETY: Sole implementation of pectin_cs_dispatch_locked in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_dispatch_locked(
+    usage: Usage,
+    buffers: u32,
+    reads_addresses: bool,
+    pending: bool,
+    queued: bool,
+    boxes: u32,
+    context: *mut c_void,
+    ops: &Operations,
+) -> Outcome {
+    let driver = Driver {
+        // SAFETY: Preparation visits bounded resource and planned box indices.
+        prepare: &|step, i, read| unsafe { (ops.prepare)(context, step, i, read) },
+        // SAFETY: All boxes compiled before the first variant or scratch is used.
+        params: &|used| unsafe { (ops.params)(context, used) },
+        // SAFETY: Only declared buffer slots are projected by the native reader.
+        buffer: &|i| unsafe { (ops.buffer)(context, i) },
+        // SAFETY: The same slot is still live. Scratch reserves each copy or clear.
+        bind_buffer: &|i, binding| unsafe { (ops.bind_buffer)(context, i, binding) },
+        // SAFETY: Only active, validated storage textures are requested.
+        bind_storage: &|i| unsafe { (ops.bind_storage)(context, i) },
+        // SAFETY: Called only for an address-reading pipeline with a live used list.
+        bind_used: &|| unsafe { (ops.bind_used)(context) },
+        view: &|u, used| {
+            let mut view = JobView::default();
+            // SAFETY: The unit is in range. The callback has exclusive access
+            // to this temporary, initialized view until it returns.
+            let mips = unsafe { (ops.view)(context, u, used, &mut view) };
+            (view, mips)
+        },
+        // SAFETY: The unit was just validated. Reuse an acquired slot or append one.
+        bind_unit: &|u, slot, acquire, levels| unsafe {
+            (ops.bind_unit)(context, u, slot, acquire, levels)
+        },
+        // SAFETY: Failed bindings publish zero units and a partial mask. The dispatch is live.
+        publish: &|mask, units| unsafe { (ops.publish)(context, mask, units) },
+        // SAFETY: Run only compiled boxes, before releasing their resources.
+        run_box: &|index| unsafe { (ops.run_box)(context, index) },
+        // SAFETY: Release exactly the acquired prefix and both optional arrays.
+        // Later steps use only the still-live textures and diagnostic storage.
+        finish: &|step, i, result| unsafe { (ops.finish)(context, step, i, result) },
+    };
+    Dispatch {
+        usage,
+        buffers,
+        reads_addresses,
+        boxes,
+    }
+    .run(pending, queued, driver)
+}

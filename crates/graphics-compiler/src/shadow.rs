@@ -14,15 +14,15 @@ const CACHE_BYTES: u64 = 128 << 20;
 // Within a job, a texture copy is identified by its base layout and mip
 // count. Cross-job cache lookups below also need generation and level offsets.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct JobView {
-    handle: u32,
+    pub(crate) handle: u32,
     offset: u32,
     pitch: u32,
     width: u32,
     height: u32,
     format: u32,
-    levels: u32,
+    pub(crate) levels: u32,
 }
 
 impl JobView {
