@@ -5,6 +5,47 @@ pub(crate) mod retirement;
 
 use core::mem::{MaybeUninit, offset_of};
 
+// Uploads use 256-byte slots. New buffers have a 256 KiB minimum and the
+// backend rounds them to a 4 KiB page before allocating device memory.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Upload {
+    allocate: u32,
+    offset: u32,
+    end: u32,
+    accepted: bool,
+}
+
+const _: () = {
+    assert!(size_of::<Upload>() == 16 && align_of::<Upload>() == 4);
+    assert!(offset_of!(Upload, allocate) == 0 && offset_of!(Upload, offset) == 4);
+    assert!(offset_of!(Upload, end) == 8 && offset_of!(Upload, accepted) == 12);
+};
+
+pub(crate) fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Upload {
+    if bytes.checked_next_multiple_of(4096).is_none() {
+        return Upload::default();
+    }
+    let size = bytes.next_multiple_of(256);
+    if count != 0 && used <= capacity && size <= capacity - used {
+        Upload {
+            allocate: 0,
+            offset: used,
+            end: used + size,
+            accepted: true,
+        }
+    } else if count < 64 {
+        Upload {
+            allocate: size.max(256 << 10),
+            offset: 0,
+            end: size,
+            accepted: true,
+        }
+    } else {
+        Upload::default()
+    }
+}
+
 #[repr(C)]
 pub struct Pools {
     allocated: u16,

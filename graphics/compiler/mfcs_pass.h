@@ -152,6 +152,15 @@ uint8_t pectin_pass_barrier(bool failed, uint32_t draws, bool prepare, void *con
 bool pectin_finish_pass(bool mip, void *context, bool (*perform)(void *, uint8_t));
 
 #define RP_MAX_POOLS 16
+struct pectin_upload {
+   uint32_t allocate, offset, end;
+   bool accepted;
+};
+_Static_assert(sizeof(struct pectin_upload) == 16 && _Alignof(struct pectin_upload) == 4 &&
+               offsetof(struct pectin_upload, allocate) == 0 && offsetof(struct pectin_upload, offset) == 4 &&
+               offsetof(struct pectin_upload, end) == 8 && offsetof(struct pectin_upload, accepted) == 12, "upload");
+struct pectin_upload pectin_pass_upload(uint32_t count, uint32_t used, uint32_t capacity, uint32_t bytes);
+
 struct pectin_pools {
    uint16_t allocated, compact, busy;
 };

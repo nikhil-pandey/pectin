@@ -221,6 +221,17 @@ unsafe extern "C" fn pectin_pass_visibility(
 
 use crate::resources::{Access, Binding, Pools};
 
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_upload(
+    count: u32,
+    used: u32,
+    capacity: u32,
+    bytes: u32,
+) -> resources::Upload {
+    resources::upload(count, used, capacity, bytes)
+}
+
 // SAFETY: Unique value-only export in mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pick_pool(pools: Pools, compact: bool, limit: u32) -> u32 {

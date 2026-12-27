@@ -1887,7 +1887,6 @@ rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
    return true;
 }
 
-#define RP_ARENA_SIZE (256u << 10)
 #define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
@@ -4376,26 +4375,23 @@ rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only
 static void *
 rp_alloc(struct mfrp_pass *ps, uint32_t size, struct mf_bo **bo, uint32_t *off)
 {
-   /* Both the upload alignment and the backend's page rounding must fit. */
-   if (size > UINT32_MAX - 4095u)
+   _Static_assert(ARRAY_SIZE(ps->arena) == 64, "Rust upload arena limit");
+   const uint32_t capacity = ps->narena ? ps->arena[ps->narena - 1]->size : 0;
+   const struct pectin_upload plan = pectin_pass_upload(ps->narena, ps->arena_used, capacity, size);
+   if (!plan.accepted)
       return NULL;
-   size = (size + 255u) & ~255u;
-   if (!ps->narena || (uint64_t)ps->arena_used + size > ps->arena[ps->narena - 1]->size) {
-      if (ps->narena >= 64)
-         return NULL;
-      const uint32_t sz = size > RP_ARENA_SIZE ? size : RP_ARENA_SIZE;
-      struct mf_bo *b = rp_bo_take_locked(sz, true, "mfrp_upload");
+   if (plan.allocate) {
+      struct mf_bo *b = rp_bo_take_locked(plan.allocate, true, "mfrp_upload");
       if (!b || !b->map)
          return NULL;
       ps->arena[ps->narena++] = b;
-      ps->arena_used = 0;
    }
    *bo = ps->arena[ps->narena - 1];
-   *off = ps->arena_used;
-   ps->arena_used += size;
+   *off = plan.offset;
+   ps->arena_used = plan.end;
    mf_bo_wrote(*bo, ps->arena_used);
    void *p = (uint8_t *)(*bo)->map + *off;
-   memset(p, 0, size);
+   memset(p, 0, plan.end - plan.offset);
    return p;
 }
 
