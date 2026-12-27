@@ -156,14 +156,14 @@ impl Stages {
 #[repr(C)]
 pub struct Raster {
     status: i32,
-    shader_blend: i32,
-    hardware_blend: i32,
-    custom: i32,
-    factors: [i32; 6],
+    pub(crate) shader_blend: i32,
+    pub(crate) hardware_blend: i32,
+    pub(crate) custom: i32,
+    pub(crate) factors: [i32; 6],
     mask: u32,
-    disabled: u32,
+    pub(crate) disabled: u32,
     clip: crate::geometry::Rect,
-    triangles: u32,
+    pub(crate) triangles: u32,
 }
 
 const _: () = {

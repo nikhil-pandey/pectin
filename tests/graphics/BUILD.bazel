@@ -239,11 +239,16 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ] + (["//graphics/compositor:stage.h"] if component in ["params", "pipeline", "validation"] else []) + ([
+        ] + (["//graphics/compositor:stage.h"] if component in ["draw_plan", "params", "pipeline", "validation"] else []) + ([
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
             "//graphics/compositor:upload.h",
-        ] if component == "storage" else []),
+        ] if component in ["draw_plan", "storage"] else []) + ([
+            "//graphics/compositor:params.h",
+            "//graphics/compositor:pipeline.h",
+            "//graphics/compositor:storage.h",
+            "//graphics/compositor:validation.h",
+        ] if component == "draw_plan" else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",
@@ -253,7 +258,7 @@ cc_test(
         deps = [
             "//crates/graphics-compositor",
             "//tests/graphics/stream:stream_abi",
-        ] + (["//graphics/v3d:offline_headers"] if component == "storage" else []),
+        ] + (["//graphics/v3d:offline_headers"] if component in ["draw_plan", "storage"] else []),
     )
-    for component in ["batch", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
+    for component in ["batch", "draw_plan", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
 ]

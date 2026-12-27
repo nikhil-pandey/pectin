@@ -65,8 +65,8 @@ _Static_assert(offsetof(struct pectin_pipeline, glass_complement) == 108, "pipel
 uint64_t pectin_pipeline_key(struct pectin_pipeline settings);
 uint64_t pectin_texture_key(uint32_t table[31], bool second, uint32_t program, bool clamp, bool texels, bool mip);
 
-static inline uint64_t
-pipeline_key(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
+static inline struct pectin_pipeline
+pipeline_settings(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
 {
    struct pectin_pipeline p = {
       .op = n->op, .inputs = {n->in[0], n->in[1]}, .formats = {n->fmt[0], n->fmt[1]},
@@ -100,7 +100,13 @@ pipeline_key(const struct mfws_draw *d, const struct stage_draw *n, int hw, int 
       if (p.glass_matrix) p.glass_complement = d->glass_mlc;
       break;
    }
-   return pectin_pipeline_key(p);
+   return p;
+}
+
+static inline uint64_t
+pipeline_key(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
+{
+   return pectin_pipeline_key(pipeline_settings(d, n, hw, sb));
 }
 
 static inline uint64_t

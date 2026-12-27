@@ -1,0 +1,191 @@
+//! draw_plan.h ABI for the WindowServer compositor. Every borrow is scoped
+//! to one planning operation under g_lock, ending before submission or reuse.
+#![allow(
+    unsafe_code,
+    reason = "Native draw records and opaque mapped byte ranges"
+)]
+
+use crate::draw_plan::{
+    self, Action, Bindings, Inputs, Part, Pixels, Plan, Progress, Record, Room, Sample,
+};
+use crate::pipeline::Pipeline;
+use crate::schedule::Pending;
+use crate::stage::Raster;
+use crate::storage::Handle;
+use crate::validation::Surface;
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::MaybeUninit;
+
+/// # Safety
+/// Lend an exclusive zero-initialized plan, then its updated state in slot
+/// order. Supply one initialized surface per used texture slot (zero or one).
+// SAFETY: Unique draw_plan.h export, returning null or a static diagnostic.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_draw_input(
+    inputs: &mut Inputs,
+    slot: u32,
+    src: Surface,
+    op: i32,
+    target: u32,
+) -> *const c_char {
+    inputs
+        .prepare(slot, src, op, target)
+        .err()
+        .map_or(core::ptr::null(), CStr::as_ptr)
+}
+
+/// # Safety
+/// Lend the same plan exclusively after completing its snapshot lookups.
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_reserve_inputs(inputs: &mut Inputs) -> bool {
+    inputs.reserve()
+}
+
+/// # Safety
+/// Supply the initialized pipeline and an accepted raster plan. The block
+/// count is the number of texture programs in the key (at most two).
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_plan_draw(
+    pipeline: &Pipeline,
+    raster: &Raster,
+    textures: u64,
+    blocks: u32,
+    unbounded: bool,
+    cropped: bool,
+    prior_ops: u32,
+) -> Plan {
+    Plan::new(
+        pipeline, raster, textures, blocks, unbounded, cropped, prior_ops,
+    )
+}
+
+/// # Safety
+/// Lend initialized plans, batch metadata and all NSUB cache flags. For an
+/// active job, provide count immutable BO pointers. No BO is dereferenced.
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_draw_action(
+    plan: &Plan,
+    inputs: &Inputs,
+    batch: &Room,
+    readers: &Pending,
+    bos: *const Handle,
+) -> Action {
+    let buffers = if !batch.active || batch.count == 0 {
+        &[]
+    } else {
+        // SAFETY: Only the active prefix of the locked job's list is initialized.
+        unsafe { core::slice::from_raw_parts(bos, batch.count as usize) }
+    };
+    plan.action(inputs, batch, readers, buffers)
+}
+
+/// # Safety
+/// Lend the zeroed mf_draw exclusively and supply disjoint initialized
+/// bindings. A null raster selects the full-screen presentation copy. Keep
+/// the native objects named in the record alive for the V3D encoder.
+// SAFETY: draw_plan.h checks the complete prefix through write_disable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_draw_record(
+    out: &mut Record,
+    bindings: &Bindings,
+    raster: Option<&Raster>,
+) {
+    out.write(bindings, raster);
+}
+
+/// # Safety
+/// Lend the current batch's initialized progress exclusively after a
+/// successful draw, with the actual number of emitted vertices.
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_record_draw(
+    progress: &mut Progress,
+    op: u32,
+    vertices: u32,
+    params: u32,
+) -> bool {
+    progress.record(op, vertices, params)
+}
+
+/// # Safety
+/// Supply the first validated blur draw's initialized tap pairs.
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_blur_reach(
+    offsets: *const [f32; 2],
+    taps: u32,
+    width: u32,
+    height: u32,
+) -> i32 {
+    // SAFETY: stage validation limits blur_taps to 1..=8. Unwritten trailing
+    // entries of the fixed client array are outside this slice.
+    let offsets = unsafe { core::slice::from_raw_parts(offsets, taps.min(8) as usize) };
+    draw_plan::blur_reach(offsets, width, height)
+}
+
+#[repr(C)]
+struct NativePixels {
+    vertices: *const MaybeUninit<u8>,
+    params: *const MaybeUninit<u8>,
+    packed: [*const MaybeUninit<u8>; 2],
+    sources: [Sample; 2],
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<NativePixels>() == 112 && align_of::<NativePixels>() == 8);
+    assert!(offset_of!(NativePixels, vertices) == 0 && offset_of!(NativePixels, params) == 8);
+    assert!(offset_of!(NativePixels, packed) == 16 && offset_of!(NativePixels, sources) == 32);
+};
+
+type Mix = unsafe extern "C" fn(u64, *const c_void, usize) -> u64;
+
+/// # Safety
+/// Lend a completed record, its plans and the corresponding stable mapped
+/// bytes under g_lock. Each non-null packed range has pitch * height bytes,
+/// including row padding. Each active row fits its pitch. Vertex and parameter
+/// ranges cover the emitted vertices and the entire reserved parameter block.
+/// The native byte mixer must accept unwritten data, never unwind, and neither
+/// modify nor retain any pointer. The GPU may only read these allocations.
+// SAFETY: Unique definition matching draw_plan.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_hash_draw(
+    initial: u64,
+    plan: &Plan,
+    record: &Record,
+    raster: &Raster,
+    source: &NativePixels,
+    mix: Mix,
+) -> u64 {
+    let packed = core::array::from_fn(|slot| {
+        let start = source.packed[slot];
+        if start.is_null() {
+            return &[][..];
+        }
+        let sample = &source.sources[slot];
+        let bytes = sample.pitch as usize * sample.height as usize;
+        // SAFETY: The staging allocation contains these complete rows. A
+        // MaybeUninit view makes no assumption about texels or padding.
+        unsafe { core::slice::from_raw_parts(start, bytes) }
+    });
+    let pixels = Pixels {
+        // SAFETY: The emitted count excludes reserved but unused vertices.
+        vertices: unsafe { core::slice::from_raw_parts(source.vertices, record.vertex_bytes()) },
+        // SAFETY: The whole reservation belongs to this draw, including program tails.
+        params: unsafe { core::slice::from_raw_parts(source.params, plan.param_bytes()) },
+        packed,
+        sources: &source.sources,
+    };
+    plan.picture(initial, record, raster, pixels, |hash, part| {
+        let (data, len) = match part {
+            Part::Words(words) => (words.as_ptr().cast(), size_of_val(words)),
+            Part::Factors(factors) => (factors.as_ptr().cast(), size_of_val(factors)),
+            Part::Raw(bytes) => (bytes.as_ptr().cast(), bytes.len()),
+        };
+        // SAFETY: Each range is live for this synchronous call to hash_bytes.
+        unsafe { mix(hash, data, len) }
+    })
+}

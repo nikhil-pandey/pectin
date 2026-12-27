@@ -186,16 +186,16 @@ pub fn find(entries: &[Snapshot], source: &Source) -> Option<usize> {
 #[repr(C)]
 #[derive(Default)]
 pub struct Stage {
-    kind: u32,
-    bytes: u32,
+    pub(crate) kind: u32,
+    pub(crate) bytes: u32,
     pitch: u32,
     alpha_offset: u32,
     alpha_pitch: u32,
 }
 
-const RING: u32 = 1;
-const CACHE: u32 = 2;
-const CONFLICT: u32 = 3;
+pub(crate) const RING: u32 = 1;
+pub(crate) const CACHE: u32 = 2;
+pub(crate) const CONFLICT: u32 = 3;
 
 pub fn stage(image: Image, have_big: bool) -> Stage {
     let Some(layout) = image.layout().filter(|l| l.size != 0) else {

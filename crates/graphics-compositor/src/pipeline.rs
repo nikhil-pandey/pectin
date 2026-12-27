@@ -6,11 +6,11 @@ use crate::stage::{BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP
 
 #[repr(C)]
 pub struct Pipeline {
-    op: i32,
-    inputs: [u32; 2],
+    pub(crate) op: i32,
+    pub(crate) inputs: [u32; 2],
     formats: [u32; 2],
     linear: [u32; 2],
-    target: i32,
+    pub(crate) target: i32,
     hardware_blend: u32,
     shader_blend: u32,
     texture_fn: u32,

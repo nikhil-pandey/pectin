@@ -35,8 +35,8 @@ pub fn bytes_per_pixel(fmt: i32) -> u32 {
 pub struct Image {
     pub width: u32,
     pub height: u32,
-    chroma_width: u32,
-    chroma_height: u32,
+    pub(crate) chroma_width: u32,
+    pub(crate) chroma_height: u32,
     pub fmt: i32,
 }
 

@@ -28,6 +28,8 @@ mod batch_ffi;
 mod color;
 mod color_nir;
 mod compositor;
+mod draw_plan;
+mod draw_plan_ffi;
 mod fragment;
 mod geometry;
 mod geometry_ffi;

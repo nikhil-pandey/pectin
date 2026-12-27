@@ -66,6 +66,16 @@ const _: () = {
 };
 
 impl Surface {
+    pub(crate) fn cpu_image(&self) -> Option<Image> {
+        (self.handle == 0).then_some(Image {
+            width: self.width,
+            height: self.height,
+            chroma_width: self.chroma_width,
+            chroma_height: self.chroma_height,
+            fmt: self.fmt,
+        })
+    }
+
     fn fits(&self, extra: u32, pitch: u32, rows: u32) -> bool {
         u64::from(self.offset) + u64::from(extra) + u64::from(pitch) * u64::from(rows)
             <= u64::from(self.len)

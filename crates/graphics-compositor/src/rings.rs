@@ -35,7 +35,7 @@ pub struct Placement {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Reservation {
     small: u32,
     large: u32,

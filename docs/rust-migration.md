@@ -326,7 +326,8 @@ flowchart TD
     Fragment --> Output[Blur, glass, HDR and fragment output]
     Output --> Color[Color programs and shader blending]
     Color --> Shader
-    Compositor --> Stages[Draw stages and blend selection]
+    Compositor --> DrawPlan[Draw preparation, recording and picture hashing]
+    DrawPlan --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
     Validation --> Geometry[Texture bounds and tile coverage]
     Geometry --> Vertices[Vertex expansion and scissor]
@@ -357,7 +358,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -739,6 +740,9 @@ batch lifetime and submission.
 - [x] Port the target and source buffer wrappers, upload placement and cache reader decisions from
   `37aced6`. Check the newest matching upload, failed refresh, mixed generations and large-buffer rotation.
   Both 135-draw offline runs and 131 shared jobs passed. C compares the original client bytes under the lock.
+- [x] Move draw planning and recording from `4a3868b` into Rust. Compare 26,112 draw, record and hash cases
+  and 11,520 queue and drain choices. Native code mixes mapped bytes without assuming that padding is
+  initialized. Both Darwin objects use Rust. The offline renderer, failure recovery and 131 shared jobs passed.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
