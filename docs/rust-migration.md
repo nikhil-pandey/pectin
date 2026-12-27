@@ -268,6 +268,7 @@ flowchart TD
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
+    AirTextures --> InlineSlots[Deduplicate inline samplers]
     AIR --> WorkItems[OpenCL grid dimensions and image channel queries]
     WorkItems --> ShuffleCL[OpenCL one- and two-vector shuffles]
     AirTextures --> Compiler
@@ -474,7 +475,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled,TextureLayout integrated
+    class XrStore,Unsampled,TextureLayout,InlineSlots integrated
     class Compiler,AIR active
 ```
 
@@ -1109,6 +1110,12 @@ Six builders from `air2nir.c` at `ca71b5d` now use Rust for shifts, bit counts, 
 and integer and floating-point comparisons. On Linux ARM64, patched Mesa matched all 1,296 serialized NIR
 cases and both versions passed the 64 unordered comparison cases. The host used temporary predicate declarations
 checked against LLVM 18.1.8. The native build checks these values against the driver's LLVM headers.
+
+Inline sampler assignment from `72ea412` matched 91,584 native comparisons, including 13,824 insertions,
+76,032 reuses and 1,728 full-table rejections. The temporary comparison checked the entire table, count,
+mask, slot and diagnostics. It included reusing a sampler when all eight slots were occupied.
+The existing target and argument-buffer fixtures exercised translation with inline samplers. Both passed
+along with 131 shared jobs on Linux ARM64.
 
 The AIR texture port from `eeec4e2` matched 7,032 fixture comparisons including synthetic calls and boundary
 cases. The harness compares operand identities, serialized NIR, resource dimensions, gradient flags and

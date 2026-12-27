@@ -65,6 +65,10 @@ bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address 
 const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 
+/* Borrow the initialized inline sampler table and count exclusively.
+ * Return the table index, or UINT32_MAX if no slot is available. */
+uint32_t mf_air_inline_sampler_slot(uint64_t bits, uint64_t (*slots)[8], uint32_t *count);
+
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
  * optional texture predicate or AV_PTR_SHARED byte offset in def. It borrows the translator

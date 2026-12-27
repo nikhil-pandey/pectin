@@ -13,6 +13,24 @@ const MISSING: &CStr = c"missing texture operand";
 const BAD_SHAPE: &CStr = c"unsupported texture vector shape";
 const NULL: u32 = u32::MAX;
 
+pub(crate) type InlineSamplers = [u64; 8];
+
+// AIR can emit one global per use of the same constexpr sampler. Look for
+// an existing descriptor even when all inline slots have been assigned.
+pub(crate) fn inline_sampler_slot(
+    bits: u64,
+    slots: &mut InlineSamplers,
+    count: &mut u32,
+) -> Option<u32> {
+    let used = *count as usize;
+    if let Some(slot) = slots.get(..used)?.iter().position(|&value| value == bits) {
+        return Some(slot as u32);
+    }
+    *slots.get_mut(used)? = bits;
+    *count += 1;
+    Some(used as u32)
+}
+
 // enum aval_kind is checked in air_analysis.h.
 pub(crate) struct Resource<'a> {
     pub kind: u32,

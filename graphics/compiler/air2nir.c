@@ -301,16 +301,12 @@ get(struct ctx *c, LLVMValueRef v)
       }
       LLVMValueRef w0 = LLVMGetAggregateElement(init, 0);
       const uint64_t bits = w0 && LLVMIsAConstantInt(w0) ? LLVMConstIntGetZExtValue(w0) : 0;
-      /* identical constexpr samplers (one global per use site) share a slot */
-      unsigned slot = 0;
-      while (slot < c->info->inline_sampler_count && c->info->inline_sampler_bits[slot] != bits)
-         slot++;
-      if (slot >= MF_AIR_MAX_INLINE_SAMPLERS) {
+      const uint32_t slot = mf_air_inline_sampler_slot(bits, &c->info->inline_sampler_bits,
+                                                       &c->info->inline_sampler_count);
+      if (slot == UINT32_MAX) {
          fail(c, "more than %u distinct constexpr samplers", MF_AIR_MAX_INLINE_SAMPLERS);
          return NULL;
       }
-      if (slot == c->info->inline_sampler_count)
-         c->info->inline_sampler_bits[c->info->inline_sampler_count++] = bits;
       struct aval *a = new_val(c, v, AV_SAMPLER);
       a->res = MF_AIR_INLINE_SAMPLER_BASE + slot;
       c->info->sampler_mask |= 1u << a->res;

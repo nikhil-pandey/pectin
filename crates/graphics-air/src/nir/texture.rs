@@ -10,6 +10,19 @@ use core::ffi::{c_char, c_void};
 use core::mem::{offset_of, size_of};
 use core::ptr::{null, null_mut};
 
+/// # Safety
+/// Borrow the initialized, disjoint inline sampler fields of mf_air_info
+/// exclusively for this call. mf_air_to_nir_linked zeroes both before use.
+// SAFETY: Sole definition of mf_air_inline_sampler_slot in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_inline_sampler_slot(
+    bits: u64,
+    slots: &mut texture::InlineSamplers,
+    count: &mut u32,
+) -> u32 {
+    texture::inline_sampler_slot(bits, slots, count).unwrap_or(u32::MAX)
+}
+
 // The linked Mesa headers check these values in air_math_abi.c.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
