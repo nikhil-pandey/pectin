@@ -1,0 +1,252 @@
+//! Order a Metal draw, including the subdraws for a shader's stencil output.
+//! Native operations retain all shader, upload and job pointers.
+use super::{StencilStep, stencil_draws};
+use crate::resources::Capacity;
+use core::mem::offset_of;
+
+#[repr(C)]
+pub(crate) struct Batch {
+    samples: u32,
+    pass_samples: u32,
+    targets: u32,
+    layers: u32,
+    first_attached: bool,
+    pass_xr: bool,
+    pipeline_xr: bool,
+    reads_addresses: bool,
+    vertex_read_only: bool,
+    fragment_read_only: bool,
+    fixed_position: bool,
+    stencil: bool,
+    front_compare: u8,
+    back_compare: u8,
+    front_pass: u8,
+    back_pass: u8,
+    depth_compare: u8,
+    depth_bounds: bool,
+    front_mask: u8,
+    back_mask: u8,
+    depth_write: bool,
+}
+
+// Sample these counts after binding vertices and before making texture copies.
+#[repr(C)]
+pub(crate) struct Budget {
+    draws: u32,
+    units: u32,
+    buffers: u32,
+    new_buffers: u32,
+    new_copies: u32,
+    shadows: u32,
+    transient_depth: bool,
+    transient_stencil: bool,
+}
+
+#[repr(u8)]
+pub(crate) enum Step {
+    NonEmpty,
+    Prepare,
+    ValuesVariant,
+    GeneralVariant,
+    Lock,
+    Params,
+    BindVertex,
+    BindFragment,
+    BindUsed,
+    Targets,
+    Viewport,
+    Visibility,
+    Counter,
+    Vertices,
+    HasRoom,
+    SplitResources,
+    SplitList,
+    BindTexture,
+    Buffers,
+    Encode,
+    MarkWrite,
+    BoundsSlot,
+    Fixed,
+    Clip,
+    Report,
+    Finish,
+}
+
+#[repr(u32)]
+enum Error {
+    Stencil,
+    Format,
+    Samples,
+    Targets,
+    DrawSize,
+    Buffers,
+    Encoding,
+}
+
+type Perform<'a> = dyn FnMut(Step, u32) -> u32 + 'a;
+
+fn reject(perform: &mut Perform<'_>, error: Error) -> bool {
+    perform(Step::Report, error as u32);
+    false
+}
+
+impl Batch {
+    pub(crate) fn run(
+        self,
+        mut stencil: impl FnMut(StencilStep),
+        mut perform: impl FnMut(Step, u32) -> u32,
+        mut budget: impl FnMut() -> Budget,
+    ) -> bool {
+        if !self.stencil {
+            return self.draw(&mut perform, &mut budget);
+        }
+        // Repeated draws are valid only for always-passing tests and replace.
+        if self.front_compare != 7
+            || self.back_compare != 7
+            || self.front_pass != 2
+            || self.back_pass != 2
+            || self.depth_compare != 7
+            || self.depth_bounds
+        {
+            return reject(&mut perform, Error::Stencil);
+        }
+        let draws = stencil_draws(self.front_mask, self.back_mask, self.depth_write);
+        for step in draws.steps.into_iter().take(usize::from(draws.count)) {
+            stencil(step);
+            if !self.draw(&mut perform, &mut budget) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn draw(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
+        use Step::*;
+        if self.first_attached && self.targets != 0 && self.pipeline_xr != self.pass_xr {
+            return reject(perform, Error::Format);
+        }
+        if self.samples != self.pass_samples {
+            return reject(perform, Error::Samples);
+        }
+        if perform(NonEmpty, 0) == 0 {
+            return true;
+        }
+        if perform(Prepare, 0) == 0 {
+            return false;
+        }
+
+        // Variant acquisition may wait for a compiler. Only failures from
+        // this point on mark the pass failed, including a missing variant.
+        let ready = perform(ValuesVariant, 0) != 0 || perform(GeneralVariant, 0) != 0;
+        perform(Lock, 0);
+        let ok = ready && self.encode(perform, budget);
+        perform(Finish, u32::from(ok));
+        ok
+    }
+
+    fn encode(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
+        use Step::*;
+        let read_only = self.vertex_read_only && self.fragment_read_only;
+        if perform(Params, 0) == 0
+            || perform(BindVertex, 0) == 0
+            || perform(BindFragment, 0) == 0
+            || (self.reads_addresses && perform(BindUsed, u32::from(read_only)) == 0)
+        {
+            return false;
+        }
+        if perform(Targets, 0) < self.targets {
+            return reject(perform, Error::Targets);
+        }
+        if perform(Viewport, 0) == 0 {
+            return true; // Empty scissor. The draw covers no pixels.
+        }
+        let visibility = perform(Visibility, 0);
+        if visibility != 0 && perform(Counter, visibility - 1) == 0 {
+            return false;
+        }
+        if perform(Vertices, 0) == 0 {
+            return false;
+        }
+        if !budget().bind(self.layers, perform) {
+            return false;
+        }
+        if perform(Encode, 0) == 0 {
+            return reject(perform, Error::Encoding);
+        }
+        if !read_only {
+            perform(MarkWrite, 0);
+        }
+        let slot = perform(BoundsSlot, 0);
+        if (1..=64).contains(&slot) {
+            let fixed = self.fixed_position && perform(Fixed, slot - 1) != 0;
+            if !fixed && read_only {
+                perform(Clip, slot - 1);
+            }
+        }
+        true
+    }
+}
+
+impl Budget {
+    fn bind(self, layers: u32, perform: &mut Perform<'_>) -> bool {
+        use Step::*;
+        let room = Capacity {
+            buffers: self
+                .buffers
+                .wrapping_add(self.new_buffers)
+                .wrapping_add(self.new_copies),
+            shadows: self.shadows.wrapping_add(self.units),
+            transient_depth: self.transient_depth,
+            transient_stencil: self.transient_stencil,
+        }
+        .room(layers);
+
+        // A split releases the previous job's texture copies. Never split
+        // an empty job, and prefer a resource split over a list split.
+        if self.draws != 0 {
+            if room.resources_full {
+                if perform(SplitResources, 0) == 0 {
+                    return false;
+                }
+            } else if perform(HasRoom, room.indirect) == 0 && perform(SplitList, 0) == 0 {
+                return false;
+            }
+        }
+        for unit in 0..self.units {
+            if perform(BindTexture, unit) == 0 {
+                return false;
+            }
+        }
+        if perform(HasRoom, room.indirect) == 0 {
+            return reject(perform, Error::DrawSize);
+        }
+        if perform(Buffers, 0) > 64 {
+            return reject(perform, Error::Buffers);
+        }
+        true
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Batch>() == 36 && align_of::<Batch>() == 4);
+    assert!(offset_of!(Batch, samples) == 0 && offset_of!(Batch, pass_samples) == 4);
+    assert!(offset_of!(Batch, targets) == 8 && offset_of!(Batch, layers) == 12);
+    assert!(offset_of!(Batch, first_attached) == 16 && offset_of!(Batch, pass_xr) == 17);
+    assert!(offset_of!(Batch, pipeline_xr) == 18 && offset_of!(Batch, reads_addresses) == 19);
+    assert!(
+        offset_of!(Batch, vertex_read_only) == 20 && offset_of!(Batch, fragment_read_only) == 21
+    );
+    assert!(offset_of!(Batch, fixed_position) == 22 && offset_of!(Batch, stencil) == 23);
+    assert!(offset_of!(Batch, front_compare) == 24 && offset_of!(Batch, back_compare) == 25);
+    assert!(offset_of!(Batch, front_pass) == 26 && offset_of!(Batch, back_pass) == 27);
+    assert!(offset_of!(Batch, depth_compare) == 28 && offset_of!(Batch, depth_bounds) == 29);
+    assert!(offset_of!(Batch, front_mask) == 30 && offset_of!(Batch, back_mask) == 31);
+    assert!(offset_of!(Batch, depth_write) == 32);
+    assert!(size_of::<Budget>() == 28 && align_of::<Budget>() == 4);
+    assert!(offset_of!(Budget, draws) == 0 && offset_of!(Budget, units) == 4);
+    assert!(offset_of!(Budget, buffers) == 8 && offset_of!(Budget, new_buffers) == 12);
+    assert!(offset_of!(Budget, new_copies) == 16 && offset_of!(Budget, shadows) == 20);
+    assert!(
+        offset_of!(Budget, transient_depth) == 24 && offset_of!(Budget, transient_stencil) == 25
+    );
+};

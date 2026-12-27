@@ -746,6 +746,84 @@ check_stencil_draws(void)
    puts("Matched 131072 stencil draw sequences");
 }
 
+/* Ordered callbacks from mfrp_draw and rp_draw at dd643d6. A split frees
+ * the previous job's copies, so texture binding must follow it. */
+struct draw_action {
+   uint8_t step;
+   uint32_t argument, result;
+};
+struct draw_trace {
+   const struct draw_action *next, *end;
+   struct pectin_draw_budget budget;
+   struct pectin_stencil_draws stencil;
+};
+
+static void
+draw_stencil(void *context, struct pectin_stencil_step step)
+{
+   struct draw_trace *trace = context;
+   assert(trace->stencil.count < 9);
+   trace->stencil.steps[trace->stencil.count++] = step;
+}
+
+static uint32_t
+draw_step(void *context, uint8_t step, uint32_t argument)
+{
+   struct draw_trace *trace = context;
+   assert(trace->next < trace->end);
+   const struct draw_action *action = trace->next++;
+   assert(action->step == step && action->argument == argument);
+   return action->result;
+}
+
+static struct pectin_draw_budget
+draw_budget(void *context)
+{
+   struct draw_trace *trace = context;
+   assert(trace->next < trace->end && trace->next->step == RP_DRAW_SPLIT_RESOURCES);
+   return trace->budget;
+}
+
+static void
+check_draw_batch(void)
+{
+   struct pectin_draw_batch batch = {
+      .samples = 1, .pass_samples = 1, .targets = 2, .layers = 2, .reads_addresses = true,
+      .vertex_read_only = true, .fragment_read_only = true, .fixed_position = true, .stencil = true,
+      .front_compare = 7, .back_compare = 7, .front_pass = 2, .back_pass = 2, .depth_compare = 7,
+      .front_mask = 5, .back_mask = 4, .depth_write = true,
+   };
+   const struct draw_action actions[] = {
+      {RP_DRAW_NONEMPTY, 0, 1}, {RP_DRAW_PREPARE, 0, 1}, {RP_DRAW_VALUES_VARIANT, 0, 0},
+      {RP_DRAW_GENERAL_VARIANT, 0, 1}, {RP_DRAW_LOCK}, {RP_DRAW_PARAMS, 0, 1},
+      {RP_DRAW_BIND_VERTEX, 0, 1}, {RP_DRAW_BIND_FRAGMENT, 0, 1}, {RP_DRAW_BIND_USED, 1, 1},
+      {RP_DRAW_TARGETS, 0, 2}, {RP_DRAW_VIEWPORT, 0, 1}, {RP_DRAW_VISIBILITY, 0, 17},
+      {RP_DRAW_COUNTER, 16, 1}, {RP_DRAW_VERTICES, 0, 1}, {RP_DRAW_SPLIT_RESOURCES, 0, 1},
+      {RP_DRAW_BIND_TEXTURE, 0, 1}, {RP_DRAW_BIND_TEXTURE, 1, 1}, {RP_DRAW_HAS_ROOM, 66048, 1},
+      {RP_DRAW_BUFFERS, 0, 64}, {RP_DRAW_ENCODE, 0, 1}, {RP_DRAW_BOUNDS_SLOT, 0, 64},
+      {RP_DRAW_FIXED, 63, 0}, {RP_DRAW_CLIP, 63}, {RP_DRAW_FINISH, 1},
+      /* Fail the second subdraw before any allocation. Do not try the third. */
+      {RP_DRAW_NONEMPTY, 0, 1}, {RP_DRAW_PREPARE, 0, 1}, {RP_DRAW_VALUES_VARIANT, 0, 0},
+      {RP_DRAW_GENERAL_VARIANT, 0, 0}, {RP_DRAW_LOCK}, {RP_DRAW_FINISH, 0},
+   };
+   struct draw_trace trace = {
+      .next = actions, .end = actions + sizeof(actions) / sizeof(*actions),
+      .budget = {.draws = 2, .units = 2, .buffers = 60, .new_buffers = 2, .new_copies = 2,
+                 .transient_depth = true},
+   };
+   assert(!pectin_render_draw_batch(batch, &trace, draw_stencil, draw_step, draw_budget));
+   assert(trace.next == trace.end && trace.stencil.count == 2);
+   const struct pectin_stencil_draws steps = pectin_render_stencil_draws(5, 4, true);
+   assert(!memcmp(trace.stencil.steps, steps.steps, 2 * sizeof(*steps.steps)));
+
+   /* The same batch with an illegal back-face operation never reaches the first draw. */
+   const struct draw_action invalid = {RP_DRAW_REPORT, RP_DRAW_BAD_STENCIL};
+   trace = (struct draw_trace){.next = &invalid, .end = &invalid + 1};
+   batch.back_pass = 1;
+   assert(!pectin_render_draw_batch(batch, &trace, draw_stencil, draw_step, draw_budget));
+   assert(trace.next == trace.end && !trace.stencil.count);
+}
+
 static struct pectin_position
 read_position(const void *context, uint32_t i)
 {
@@ -840,6 +918,7 @@ main(void)
    check_raster();
    check_stencil();
    check_stencil_draws();
+   check_draw_batch();
    printf("Matched 256 vertex formats, %u bindings, %u color records, %u primitive cases and 256 stencil faces\n",
           bindings, colors, primitives);
    return 0;

@@ -328,6 +328,62 @@ _Static_assert(sizeof(struct pectin_stencil_step) == 5 && _Alignof(struct pectin
                offsetof(struct pectin_stencil_draws, steps) == 1, "stencil draw sequence");
 struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t back, bool depth_write);
 
+/* All callbacks are synchronous on the drawing thread. Keep the pass and
+ * its bindings live across compiler waits and splits. Stencil output uses
+ * a private state copy. Between LOCK and FINISH the compiler lock is held.
+ * The budget callback samples the bound job before making texture copies. */
+struct pectin_draw_batch {
+   uint32_t samples, pass_samples, targets, layers;
+   bool first_attached, pass_xr, pipeline_xr, reads_addresses;
+   bool vertex_read_only, fragment_read_only, fixed_position, stencil;
+   uint8_t front_compare, back_compare, front_pass, back_pass, depth_compare;
+   bool depth_bounds;
+   uint8_t front_mask, back_mask;
+   bool depth_write;
+};
+struct pectin_draw_budget {
+   uint32_t draws, units, buffers, new_buffers, new_copies, shadows;
+   bool transient_depth, transient_stencil;
+};
+_Static_assert(sizeof(struct pectin_draw_batch) == 36 && _Alignof(struct pectin_draw_batch) == 4 &&
+               offsetof(struct pectin_draw_batch, samples) == 0 && offsetof(struct pectin_draw_batch, pass_samples) == 4 &&
+               offsetof(struct pectin_draw_batch, targets) == 8 && offsetof(struct pectin_draw_batch, layers) == 12 &&
+               offsetof(struct pectin_draw_batch, first_attached) == 16 && offsetof(struct pectin_draw_batch, pass_xr) == 17 &&
+               offsetof(struct pectin_draw_batch, pipeline_xr) == 18 && offsetof(struct pectin_draw_batch, reads_addresses) == 19 &&
+               offsetof(struct pectin_draw_batch, vertex_read_only) == 20 && offsetof(struct pectin_draw_batch, fragment_read_only) == 21 &&
+               offsetof(struct pectin_draw_batch, fixed_position) == 22 && offsetof(struct pectin_draw_batch, stencil) == 23 &&
+               offsetof(struct pectin_draw_batch, front_compare) == 24 && offsetof(struct pectin_draw_batch, back_compare) == 25 &&
+               offsetof(struct pectin_draw_batch, front_pass) == 26 && offsetof(struct pectin_draw_batch, back_pass) == 27 &&
+               offsetof(struct pectin_draw_batch, depth_compare) == 28 && offsetof(struct pectin_draw_batch, depth_bounds) == 29 &&
+               offsetof(struct pectin_draw_batch, front_mask) == 30 && offsetof(struct pectin_draw_batch, back_mask) == 31 &&
+               offsetof(struct pectin_draw_batch, depth_write) == 32, "pectin_draw_batch");
+_Static_assert(sizeof(struct pectin_draw_budget) == 28 && _Alignof(struct pectin_draw_budget) == 4 &&
+               offsetof(struct pectin_draw_budget, draws) == 0 && offsetof(struct pectin_draw_budget, units) == 4 &&
+               offsetof(struct pectin_draw_budget, buffers) == 8 && offsetof(struct pectin_draw_budget, new_buffers) == 12 &&
+               offsetof(struct pectin_draw_budget, new_copies) == 16 && offsetof(struct pectin_draw_budget, shadows) == 20 &&
+               offsetof(struct pectin_draw_budget, transient_depth) == 24 &&
+               offsetof(struct pectin_draw_budget, transient_stencil) == 25, "pectin_draw_budget");
+
+/* Steps return success unless they query a count, visibility or bounds slot.
+ * HAS_ROOM takes indirect bytes. FINISH receives the outcome and releases all
+ * per-draw allocations even when encoding fails or a scissor is empty. */
+enum {
+   RP_DRAW_NONEMPTY, RP_DRAW_PREPARE, RP_DRAW_VALUES_VARIANT, RP_DRAW_GENERAL_VARIANT,
+   RP_DRAW_LOCK, RP_DRAW_PARAMS, RP_DRAW_BIND_VERTEX, RP_DRAW_BIND_FRAGMENT, RP_DRAW_BIND_USED,
+   RP_DRAW_TARGETS, RP_DRAW_VIEWPORT, RP_DRAW_VISIBILITY, RP_DRAW_COUNTER, RP_DRAW_VERTICES,
+   RP_DRAW_HAS_ROOM, RP_DRAW_SPLIT_RESOURCES, RP_DRAW_SPLIT_LIST, RP_DRAW_BIND_TEXTURE,
+   RP_DRAW_BUFFERS, RP_DRAW_ENCODE, RP_DRAW_MARK_WRITE, RP_DRAW_BOUNDS_SLOT, RP_DRAW_FIXED,
+   RP_DRAW_CLIP, RP_DRAW_REPORT, RP_DRAW_FINISH,
+};
+enum {
+   RP_DRAW_BAD_STENCIL, RP_DRAW_BAD_FORMAT, RP_DRAW_BAD_SAMPLES, RP_DRAW_BAD_TARGETS,
+   RP_DRAW_TOO_LARGE, RP_DRAW_TOO_MANY_BUFFERS, RP_DRAW_ENCODING_FAILED,
+};
+bool pectin_render_draw_batch(struct pectin_draw_batch batch, void *context,
+                              void (*stencil)(void *, struct pectin_stencil_step),
+                              uint32_t (*perform)(void *, uint8_t, uint32_t),
+                              struct pectin_draw_budget (*budget)(void *));
+
 _Static_assert(sizeof(((struct mf_fs_ms *)0)->blend[0]) == sizeof(struct pectin_shader_blend) &&
                offsetof(struct mf_fs_ms, blend[0].src_rgb) == offsetof(struct mf_fs_ms, blend) &&
                offsetof(struct mf_fs_ms, blend[0].dst_rgb) == offsetof(struct mf_fs_ms, blend) + 1 &&

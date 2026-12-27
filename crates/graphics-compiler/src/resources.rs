@@ -273,10 +273,10 @@ const _: () = {
 // per-aspect reservation even though packed D24S8 uses only one surface.
 #[repr(C)]
 pub(crate) struct Capacity {
-    buffers: u32,
-    shadows: u32,
-    transient_depth: bool,
-    transient_stencil: bool,
+    pub(crate) buffers: u32,
+    pub(crate) shadows: u32,
+    pub(crate) transient_depth: bool,
+    pub(crate) transient_stencil: bool,
 }
 
 #[repr(C)]

@@ -549,3 +549,27 @@ unsafe extern "C" fn pectin_render_stage_key(
         inline,
     )
 }
+
+/// # Safety
+/// mfcs_render.h requires synchronous callbacks on the calling thread.
+/// Keep the native draw context, pipeline, pass and active bindings live
+/// throughout, including compiler waits and job splits. The budget callback
+/// must return the current variant's valid unit count and initialized counts.
+// SAFETY: Unique implementation of the private pectin_render_draw_batch ABI.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_draw_batch(
+    batch: render::draw::Batch,
+    context: *mut c_void,
+    stencil: unsafe extern "C" fn(*mut c_void, render::StencilStep),
+    perform: unsafe extern "C" fn(*mut c_void, render::draw::Step, u32) -> u32,
+    budget: unsafe extern "C" fn(*mut c_void) -> render::draw::Budget,
+) -> bool {
+    batch.run(
+        // SAFETY: Called only for active stencil output, before a subdraw.
+        |step| unsafe { stencil(context, step) },
+        // SAFETY: Steps are serial. Rust never borrows any native resources.
+        |step, arg| unsafe { perform(context, step, arg) },
+        // SAFETY: Only called with a bound draw and the compiler lock held.
+        || unsafe { budget(context) },
+    )
+}

@@ -289,6 +289,8 @@ flowchart TD
     RenderState --> Colors[Sample count, color attachments and blend validation]
     RenderState --> Inputs[Shader stage validation and vertex inputs]
     Attributes --> StencilDraws[Stencil draw sequence]
+    StencilDraws --> DrawBatch[Draw validation, binding, splits and completion]
+    DrawBatch --> RenderSubmit
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
@@ -409,7 +411,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -770,6 +772,11 @@ before and after the switch. Both Darwin objects reference Rust. Run the thread 
 The visibility counter port from `3e40a83` matched all 32,768 offsets and their misaligned and short-buffer
 cases. The existing clip workload passed counting, boolean accumulation, zero draws and preservation of
 untouched bytes. Native code retains buffer allocation and synchronization.
+
+Draw coordination from `dd643d6` matched 2,048 draws including 960 successes, 768 early refusals and
+320 failures after locking. A second comparison forced allocation failure on 1,024 draws per implementation.
+Both Darwin objects use Rust. Clip, argument buffers, targets, depth/stencil, open passes, mip cache,
+808 attribute shaders, 4,015 compute variants and 131 shared jobs passed on Linux ARM64.
 
 Render pass creation from `2114b54` matched 4,096 accepted descriptors and 4,097 refusals, including
 truncated diagnostics and allocation cleanup. The pass test exercises sparse attachments, late resolves,

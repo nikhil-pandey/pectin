@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod attributes;
+pub(crate) mod draw;
 pub(crate) mod raster;
 pub(crate) mod stage;
 mod xr;

@@ -5518,92 +5518,77 @@ rp_write_visibility_locked(struct mfrp_pass *ps)
    return true;
 }
 
-static int rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfrp_draw *dr, char *err,
-                   size_t err_size);
+/* One invocation of mfrp_draw. Each stencil subdraw gets a fresh key,
+ * upload table and V3D record. No native pointer escapes through Rust. */
+struct rp_draw_context {
+   struct mfrp_pass *ps;
+   const struct mfrp_draw_state *st;
+   struct mfrp_draw_state *stencil;
+   const struct mfrp_draw *dr;
+   char *err;
+   size_t err_size;
+   struct pectin_primitive prim;
+   struct rp_key key;
+   struct sampler_key samplers[RP_NUM_SMP];
+   struct rp_variant *v;
+   struct mf_bo **ubos, **used;
+   uint32_t *offs;
+   struct mf_draw draw;
+   struct mf_draw_rt rts[MF_MAX_RTS];
+};
 
-int
-mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfrp_draw *dr, char *err,
-          size_t err_size)
+static void
+rp_draw_stencil(void *data, struct pectin_stencil_step s)
 {
-   err[0] = 0;
-   struct mfrp_pipeline *p = st->pipeline;
-   if (!ps || !p) {
-      snprintf(err, err_size, "draw without a pass or pipeline");
-      return 0;
-   }
-   if (!rp_ensure_translated(p, err, err_size))
-      return 0;
-   if (!p->fs.info.writes_stencil || !st->stencil_enabled)
-      return rp_draw(ps, st, dr, err, err_size);
-   struct mfrp_draw_state step = *st;
-   struct mfrp_stencil_face *face[2] = { &step.stencil_front, &step.stencil_back };
-   for (unsigned i = 0; i < 2; i++)
-      if (face[i]->compare != 7 || face[i]->pass != 2 || st->depth_compare != 7 || st->depth_bounds) {
-         snprintf(err, err_size, "%s: [[stencil]] is supported with passing tests and the operation replace only", p->name);
-         return 0;
-      }
-   const struct pectin_stencil_draws draws = pectin_render_stencil_draws(
-      st->stencil_front.write_mask, st->stencil_back.write_mask, st->depth_write);
-   for (unsigned i = 0; i < draws.count; i++) {
-      const struct pectin_stencil_step s = draws.steps[i];
-      step.stencil_step = s.number;
-      step.stencil_ref_front = step.stencil_ref_back = s.reference;
-      step.depth_write = s.depth_write;
-      step.stencil_front.write_mask = s.front;
-      step.stencil_back.write_mask = s.back;
-      if (!rp_draw(ps, &step, dr, err, err_size))
-         return 0;
-   }
-   return 1;
+   struct rp_draw_context *ctx = data;
+   struct mfrp_draw_state *step = ctx->stencil;
+   step->stencil_step = s.number;
+   step->stencil_ref_front = step->stencil_ref_back = s.reference;
+   step->depth_write = s.depth_write;
+   step->stencil_front.write_mask = s.front;
+   step->stencil_back.write_mask = s.back;
 }
 
-static int
-rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfrp_draw *dr, char *err, size_t err_size)
+static bool
+rp_draw_prepare(struct rp_draw_context *ctx)
 {
+   const struct mfrp_draw_state *st = ctx->st;
+   const struct mfrp_draw *dr = ctx->dr;
    struct mfrp_pipeline *p = st->pipeline;
-   if (ps->nrt && ps->rts[0].surf.bo && p->nrt &&
-       ((p->rt_fmt[0] == MF_FORMAT_BGR10_XR) != (ps->rts[0].surf.format == MF_FORMAT_BGR10_XR))) {
-      snprintf(err, err_size, "BGR10_XR pipeline and render pass formats must match");
-      return 0;
-   }
-   if (p->samples != ps->samples) {
-      /* Metal requires rasterSampleCount to match the attachments' sampleCount */
-      snprintf(err, err_size, "%s: pipeline rasterises %u sample%s per pixel, the pass's attachments have %u", p->name,
-               p->samples, p->samples == 1 ? "" : "s", ps->samples);
-      return 0;
-   }
-   if (!dr->vertex_count || (dr->instance_count == 0))
-      return 1;
+   char *err = ctx->err;
+   size_t err_size = ctx->err_size;
    if (!rp_ensure_translated(p, err, err_size))
-      return 0;
+      return false;
    const struct pectin_primitive prim = pectin_render_primitive(rp_shader_io(p), dr->primitive, p->vertex_only,
                                                                  st->fill_mode, st->flip_point_coord, st->restart);
    if (prim.kind == UINT8_MAX) {
       snprintf(err, err_size, "primitive type %u is not supported", dr->primitive);
-      return 0;
+      return false;
    }
-   struct rp_key key;
-   memset(&key, 0, sizeof(key));
-   key.raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
-   if (!rp_stage_key(p, &p->vs, &st->vs, key.vertex.format, key.vertex.swizzle, key.vertex.sampler, "vertex", err, err_size) ||
-       !rp_stage_key(p, &p->fs, &st->fs, key.fs_tex, key.fs_swz, key.fs_smp, "fragment", err, err_size))
-      return 0;
-   key.layer_prim = prim.layer_prim;
-   key.points = prim.points;
-   /* the draw's own sampler state (TMU units take it from here) */
-   struct sampler_key fs_smp_full[RP_NUM_SMP];
-   memcpy(fs_smp_full, key.fs_smp, sizeof(fs_smp_full));
-   rp_config_key(st, &key);
-   rp_canonical_key(p, &key);
+   ctx->prim = prim;
+   struct rp_key *key = &ctx->key;
+   memset(key, 0, sizeof(*key));
+   key->raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
+   if (!rp_stage_key(p, &p->vs, &st->vs, key->vertex.format, key->vertex.swizzle, key->vertex.sampler, "vertex", err, err_size) ||
+       !rp_stage_key(p, &p->fs, &st->fs, key->fs_tex, key->fs_swz, key->fs_smp, "fragment", err, err_size))
+      return false;
+   key->layer_prim = prim.layer_prim;
+   key->points = prim.points;
+   /* TMU units need the original sampler state, before canonicalization. */
+   memcpy(ctx->samplers, key->fs_smp, sizeof(ctx->samplers));
+   rp_config_key(st, key);
+   rp_canonical_key(p, key);
+   return true;
+}
 
-   int ret = 0;
-   struct rp_variant *v = rp_values_variant(p, st, &key);
-   if (!v)
-      v = rp_get_variant(p, &key, err, err_size);
-   pthread_mutex_lock(&g_lock);
-   if (!v)
-      goto out;
-
+static bool
+rp_draw_params(struct rp_draw_context *ctx)
+{
+   struct mfrp_pass *ps = ctx->ps;
+   const struct mfrp_draw_state *st = ctx->st;
+   const struct mfrp_draw *dr = ctx->dr;
+   struct mfrp_pipeline *p = st->pipeline;
+   struct rp_variant *v = ctx->v;
    if (mf_perf_tracing()) {
       if (ps->width >= 1280 && ps->height >= 720) {
          const unsigned b = p->nattrs ? p->attr_buf[0] : 0;
@@ -5619,56 +5604,62 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
             continue;
          mf_perf_trace("B%u.%u/g%llu/f%u/%ux%u/s%u/%c/h%u/%s", bt->handle, bt->offset,
                        (unsigned long long)bt->gen, bt->pixel_format, bt->width, bt->height, t,
-                       (key.raster_fragment_mask & (1u << t)) ? 'R' : 'A',
+                       (ctx->key.raster_fragment_mask & (1u << t)) ? 'R' : 'A',
                        ps->rts[0].surf.bo ? ps->rts[0].surf.bo->handle : 0u, p->name);
       }
    }
 
-   struct mf_bo **ubos = NULL, **used = NULL;
-   uint32_t *offs = NULL;
-   {
-      struct mf_bo *tb;
-      uint32_t toff;
-      /* the job keeps pointers to the table until it is encoded (now), so a
-       * stack table would do; the upload arena keeps it simple */
-      ubos = calloc(RP_NUM_UBOS, sizeof(*ubos));
-      offs = calloc(RP_NUM_UBOS, sizeof(*offs));
-      /* the mip table up to the last slot the variant reads */
-      _Static_assert(RP_PARAM_BYTES == 528 && RP_MIP_TABLE == 768 && RP_MIP_SLOT_BYTES == 256,
-                     "Rust render parameter layout");
-      const uint32_t pbytes = pectin_render_param_bytes(v->mip_used);
-      uint8_t *pb = rp_alloc(ps, pbytes, &tb, &toff);
-      if (!ubos || !offs || !pb) {
-         snprintf(err, err_size, "%s: out of memory", p->name);
-         goto out_free;
-      }
-      memset(pb, 0, pbytes);
-      pectin_render_params((uint32_t *)pb, dr->base_vertex, v->mip_used, st->vs.textures, st->fs.textures, uif_param);
-      ubos[MFCS_PARAM_UBO] = tb;
-      offs[MFCS_PARAM_UBO] = toff;
+   ctx->used = NULL;
+   struct mf_bo *tb;
+   uint32_t toff;
+   /* The job keeps these tables until encoding. Upload the mip table
+    * through the last slot the variant reads. */
+   ctx->ubos = calloc(RP_NUM_UBOS, sizeof(*ctx->ubos));
+   ctx->offs = calloc(RP_NUM_UBOS, sizeof(*ctx->offs));
+   _Static_assert(RP_PARAM_BYTES == 528 && RP_MIP_TABLE == 768 && RP_MIP_SLOT_BYTES == 256,
+                  "Rust render parameter layout");
+   const uint32_t pbytes = pectin_render_param_bytes(v->mip_used);
+   uint8_t *pb = rp_alloc(ps, pbytes, &tb, &toff);
+   if (!ctx->ubos || !ctx->offs || !pb) {
+      snprintf(ctx->err, ctx->err_size, "%s: out of memory", p->name);
+      return false;
    }
-   if (!rp_bind_stage(ps, p, &st->vs, true, ubos, offs, err, err_size) ||
-       !rp_bind_stage(ps, p, &st->fs, false, ubos, offs, err, err_size))
-      goto out_free;
+   memset(pb, 0, pbytes);
+   pectin_render_params((uint32_t *)pb, dr->base_vertex, v->mip_used, st->vs.textures, st->fs.textures, uif_param);
+   ctx->ubos[MFCS_PARAM_UBO] = tb;
+   ctx->offs[MFCS_PARAM_UBO] = toff;
+   memset(&ctx->draw, 0, sizeof(ctx->draw));
+   ctx->draw.pipeline = &v->rp;
+   ctx->draw.ubos = ctx->ubos;
+   ctx->draw.ubo_offsets = ctx->offs;
+   ctx->draw.ubo_count = RP_NUM_UBOS;
+   return true;
+}
 
-   struct mf_draw d;
-   memset(&d, 0, sizeof(d));
-   d.pipeline = &v->rp;
-   d.ubos = ubos;
-   d.ubo_offsets = offs;
-   d.ubo_count = RP_NUM_UBOS;
-   if ((p->vs.info.reads_addresses || p->fs.info.reads_addresses) && st->used_count) {
-      used = calloc(st->used_count, sizeof(*used));
-      for (uint32_t i = 0; used && i < st->used_count; i++)
-         if (!(used[i] = rp_wrap_buffer(ps, &st->used[i], p->vs.read_only && p->fs.read_only)))
-            break;
-      if (!used || !used[st->used_count - 1]) {
-         snprintf(err, err_size, "out of memory");
-         goto out_free;
-      }
-      d.used = used;
-      d.used_count = st->used_count;
+static bool
+rp_draw_used(struct rp_draw_context *ctx, bool read_only)
+{
+   const struct mfrp_draw_state *st = ctx->st;
+   if (!st->used_count)
+      return true;
+   ctx->used = calloc(st->used_count, sizeof(*ctx->used));
+   for (uint32_t i = 0; ctx->used && i < st->used_count; i++)
+      if (!(ctx->used[i] = rp_wrap_buffer(ctx->ps, &st->used[i], read_only)))
+         break;
+   if (!ctx->used || !ctx->used[st->used_count - 1]) {
+      snprintf(ctx->err, ctx->err_size, "out of memory");
+      return false;
    }
+   ctx->draw.used = ctx->used;
+   ctx->draw.used_count = st->used_count;
+   return true;
+}
+
+static uint32_t
+rp_draw_targets(struct rp_draw_context *ctx)
+{
+   const struct mfrp_draw_state *st = ctx->st;
+   struct mfrp_pipeline *p = st->pipeline;
    if (g_log) {
       char tl[256];
       size_t n = 0;
@@ -5677,149 +5668,294 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
          if (p->fs.tex_mask & (1u << t))
             n += (size_t)snprintf(tl + n, sizeof(tl) - n, " t%u:%u/%ux%u", t, st->fs.textures[t].pixel_format,
                                   st->fs.textures[t].width, st->fs.textures[t].height);
-      logf_("mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s", p->name, v->serial,
-            dr->vertex_count, dr->instance_count, tl);
+      logf_("mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s", p->name, ctx->v->serial,
+            ctx->dr->vertex_count, ctx->dr->instance_count, tl);
    }
-   struct mf_draw_rt rts[MF_MAX_RTS];
-   memset(rts, 0, sizeof(rts));
+   memset(ctx->rts, 0, sizeof(ctx->rts));
    for (unsigned i = 0; i < p->nrt; i++)
-      rts[i] = pectin_render_target(p->color[i], p->rt_fmt[i], p->ms.software_blend);
-   if (ps->job.nrt < p->nrt) {
-      snprintf(err, err_size, "%s: pipeline has %u colour attachments, the pass %u", p->name, p->nrt, ps->job.nrt);
-      goto out_free;
-   }
-   d.rt = rts;
-   d.has_blend_color = st->has_blend_color;
-   memcpy(d.blend_color, st->blend_color, sizeof(d.blend_color));
-   if (!rp_set_viewport(&d, st)) {
-      ret = 1;   /* empty scissor rectangle: the draw covers no pixels */
-      goto out_free;
-   }
-   if (ps->job.has_zs)
-      rp_set_depth_stencil(&d, st, ps->has_depth, ps->has_stencil);
-   if (st->visibility) {
-      d.counter_bo = rp_counter_locked(ps, st->visibility - 1, &d.counter_offset, err, err_size);
-      if (!d.counter_bo)
-         goto out_free;
-   }
-   d.prim_type = prim.kind;
-   d.first_vertex = dr->vertex_start;
-   d.vertex_count = dr->vertex_count;
-   d.instance_count = dr->instance_count;
-   d.first_instance = dr->base_instance;
-   d.base_vertex = dr->base_vertex;
-   d.opengl_depth = p->opengl;
-   d.line_width = st->line_width;
-   d.point_size = st->point_size;
-   d.has_sample_mask = p->has_sample_mask;
-   d.sample_mask = p->sample_mask;
-   d.sample_coverage = p->sample_coverage;
+      ctx->rts[i] = pectin_render_target(p->color[i], p->rt_fmt[i], p->ms.software_blend);
+   ctx->draw.rt = ctx->rts;
+   return ctx->ps->job.nrt;
+}
+
+static bool
+rp_draw_vertices(struct rp_draw_context *ctx)
+{
+   struct mfrp_pass *ps = ctx->ps;
+   const struct mfrp_draw_state *st = ctx->st;
+   const struct mfrp_draw *dr = ctx->dr;
+   struct mfrp_pipeline *p = st->pipeline;
+   struct mf_draw *d = &ctx->draw;
+   d->prim_type = ctx->prim.kind;
+   d->first_vertex = dr->vertex_start;
+   d->vertex_count = dr->vertex_count;
+   d->instance_count = dr->instance_count;
+   d->first_instance = dr->base_instance;
+   d->base_vertex = dr->base_vertex;
+   d->opengl_depth = p->opengl;
+   d->line_width = st->line_width;
+   d->point_size = st->point_size;
+   d->has_sample_mask = p->has_sample_mask;
+   d->sample_mask = p->sample_mask;
+   d->sample_coverage = p->sample_coverage;
    if (dr->indexed) {
       if (!dr->index.handle) {
-         snprintf(err, err_size, "%s: index buffer has no GPU memory", p->name);
-         goto out_free;
+         snprintf(ctx->err, ctx->err_size, "%s: index buffer has no GPU memory", p->name);
+         return false;
       }
-      d.index_bo = rp_wrap_buffer(ps, &dr->index, true);
-      d.index_offset = dr->index.offset;
-      d.index_buffer_size = dr->index.size;
-      d.primitive_restart = prim.restart;
+      d->index_bo = rp_wrap_buffer(ps, &dr->index, true);
+      d->index_offset = dr->index.offset;
+      d->index_buffer_size = dr->index.size;
+      d->primitive_restart = ctx->prim.restart;
    }
-   rp_set_raster(&d, st, dr);
-   /* vertex attributes: Metal buffer slot -> vertex buffer slot (main + 4 extra) */
-   if (!rp_bind_vertices(ps, p, st->vs.buffers, &d, err, err_size))
-      goto out_free;
-   /* A draw that would not fit the current job (buffer list, control list
-    * space, sampled-texture copies) goes to the next job. Reserve one BO
-    * per transient aspect for storage across a split. The draw's
-    * texture copies are counted before they are made: a split frees the
-    * finished job's copies. */
+   rp_set_raster(d, st, dr);
+   return rp_bind_vertices(ps, p, st->vs.buffers, d, ctx->err, ctx->err_size);
+}
+
+static struct pectin_draw_budget
+rp_draw_budget(void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
    _Static_assert(MF_MAX_JOB_BOS == 64 && RP_MAX_SHADOWS == 32, "Rust draw capacity");
-   struct pectin_capacity capacity = {0};
-   if (ps->job.draw_count) {
-      capacity.buffers = ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &d) + rp_new_shadow_bos(ps, st, v);
-      capacity.shadows = ps->nshadow + v->nunits;
-      capacity.transient_depth = ps->has_depth && !ps->zs[0].surf.bo;
-      capacity.transient_stencil = ps->has_stencil && !ps->zs[1].surf.bo;
+   _Static_assert(RP_BOUND_DRAWS == 64, "Rust draw bounds capacity");
+   struct pectin_draw_budget budget = { .draws = ps->job.draw_count, .units = ctx->v->nunits };
+   if (budget.draws) {
+      budget.buffers = ps->job.bo_count;
+      budget.new_buffers = mf_job_draw_new_bos(&ps->job, &ctx->draw);
+      budget.new_copies = rp_new_shadow_bos(ps, ctx->st, ctx->v);
+      budget.shadows = ps->nshadow;
+      budget.transient_depth = ps->has_depth && !ps->zs[0].surf.bo;
+      budget.transient_stencil = ps->has_stencil && !ps->zs[1].surf.bo;
    }
-   const struct pectin_pass_room room = pectin_pass_draw_room(capacity, ps->layers);
-   if (ps->job.draw_count && (room.resources_full || !mf_job_has_room(&ps->job, 8192, room.indirect)) &&
-       !rp_split(ps, room.resources_full ? MF_RP_RESOURCE : MF_RP_LIST, err, err_size))
-      goto out_free;
-   for (uint32_t u = 0; u < v->nunits; u++) {
-      const struct rp_unit *un = &v->units[u];
-      const struct mfcs_texture *bt = &st->fs.textures[un->tex];
-      const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-      enum mf_format mf;
-      uint8_t sw[4];
-      bool is32;
-      if (!bt->handle || !f || !tmu_format(f, &mf, sw, &is32)) {
-         snprintf(err, err_size, "%s: texture %u changed format", p->name, un->tex);
-         goto out_free;
-      }
-      struct mf_texture_binding *tb = &d.textures[u];
-      const struct sampler_key *sk = un->smp == 0xff ? NULL : &fs_smp_full[un->smp];
-      if (g_log) {
-         logf_("mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
-               u, un->tex, bt->pixel_format, bt->width, bt->height, bt->pitch, bt->offset, bt->handle,
-               un->smp == 0xff ? -1 : un->smp, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
-               sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
-      }
-      struct mfcs_texture bt_eff = *bt;
-      if (!p->fs.read_only) bt_eff.owned_bo = 0;
-      if (un->smp != 0xff && (!sk || sk->mip == 0) && bt_eff.levels > 1)
-         bt_eff.levels = 1;
-      tb->surface = rp_shadow(ps, &bt_eff, mf, err, err_size);
-      if (!tb->surface)
-         goto out_free;
-      rp_sampler_state(tb, sk, sw, pectin_texture_swizzle(bt->swizzle));
+   return budget;
+}
+
+static bool
+rp_draw_texture(struct rp_draw_context *ctx, uint32_t u)
+{
+   const struct mfrp_draw_state *st = ctx->st;
+   struct mfrp_pipeline *p = st->pipeline;
+   const struct rp_unit *un = &ctx->v->units[u];
+   const struct mfcs_texture *bt = &st->fs.textures[un->tex];
+   const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
+   enum mf_format mf;
+   uint8_t sw[4];
+   bool is32;
+   if (!bt->handle || !f || !tmu_format(f, &mf, sw, &is32)) {
+      snprintf(ctx->err, ctx->err_size, "%s: texture %u changed format", p->name, un->tex);
+      return false;
    }
-   d.num_textures = v->nunits;
-   if (!mf_job_has_room(&ps->job, 8192, room.indirect)) {
-      snprintf(err, err_size, "%s: draw too large for one GPU job", p->name);
-      goto out_free;
+   struct mf_texture_binding *tb = &ctx->draw.textures[u];
+   const struct sampler_key *sk = un->smp == 0xff ? NULL : &ctx->samplers[un->smp];
+   if (g_log) {
+      logf_("mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
+            u, un->tex, bt->pixel_format, bt->width, bt->height, bt->pitch, bt->offset, bt->handle,
+            un->smp == 0xff ? -1 : un->smp, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
+            sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
    }
-   if (ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &d) > MF_MAX_JOB_BOS) {
-      snprintf(err, err_size, "%s: one draw references %u buffers; a V3D job takes at most %u", p->name,
-               ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &d), MF_MAX_JOB_BOS);
-      goto out_free;
-   }
-   if (!mf_job_draw(&ps->job, &d)) {
-      snprintf(err, err_size, "%s: draw encoding failed", p->name);
-      goto out_free;
-   }
-   if (!p->vs.read_only || !p->fs.read_only)
-      ps->writes_memory = true;
-   if (p->qc_fixed_position && ps->job.draw_count <= ARRAY_SIZE(ps->qc) && ps->njobs == 1 &&
-       pectin_fixed_draw((struct pectin_bound_draw){
-          .viewport = {d.vp_x, d.vp_y, d.vp_w, d.vp_h}, .width = ps->width, .height = ps->height,
-          .vertices = dr->vertex_count, .stride = d.vb.stride, .instances = dr->instance_count,
+   struct mfcs_texture bt_eff = *bt;
+   if (!p->fs.read_only) bt_eff.owned_bo = 0;
+   if (un->smp != 0xff && (!sk || sk->mip == 0) && bt_eff.levels > 1)
+      bt_eff.levels = 1;
+   tb->surface = rp_shadow(ctx->ps, &bt_eff, mf, ctx->err, ctx->err_size);
+   if (!tb->surface)
+      return false;
+   rp_sampler_state(tb, sk, sw, pectin_texture_swizzle(bt->swizzle));
+   return true;
+}
+
+static bool
+rp_draw_fixed(struct rp_draw_context *ctx, uint32_t slot)
+{
+   struct mfrp_pass *ps = ctx->ps;
+   const struct mfrp_draw_state *st = ctx->st;
+   const struct mfrp_draw *dr = ctx->dr;
+   const struct mf_draw *d = &ctx->draw;
+   if (pectin_fixed_draw((struct pectin_bound_draw){
+          .viewport = {d->vp_x, d->vp_y, d->vp_w, d->vp_h}, .width = ps->width, .height = ps->height,
+          .vertices = dr->vertex_count, .stride = d->vb.stride, .instances = dr->instance_count,
           .primitive = dr->primitive, .index_type = dr->indexed ? dr->index_type : 0,
           .offset = dr->vertex_start || dr->base_vertex || dr->base_instance,
-       }) && ubos[2] && ubos[2] != ps->zero_bo &&
+       }) && ctx->ubos[2] && ctx->ubos[2] != ps->zero_bo &&
        (!st->vs.buffers[2].bytes || st->vs.buffers[2].bytes_len >= 64)) {
-      ps->qc[ps->job.draw_count - 1] = (struct rp_qc_bounds){
+      ps->qc[slot] = (struct rp_qc_bounds){
          .strip = dr->primitive == 4,
-         .vertex = d.vb.bo, .matrix = ubos[2], .index = d.index_bo,
-         .voff = d.vb.offset, .moff = offs[2], .ioff = d.index_offset, .n = dr->vertex_count,
+         .vertex = d->vb.bo, .matrix = ctx->ubos[2], .index = d->index_bo,
+         .voff = d->vb.offset, .moff = ctx->offs[2], .ioff = d->index_offset, .n = dr->vertex_count,
          .index_bytes = dr->indexed ? (dr->index_type ? 4u : 2u) : 0,
          .vertex_bytes = st->vs.buffers[1].bytes ? st->vs.buffers[1].bytes_len : st->vs.buffers[1].size
       };
-   } else if (ps->njobs == 1 && ps->job.draw_count && ps->job.draw_count <= ARRAY_SIZE(ps->qc) &&
-              p->vs.read_only && p->fs.read_only) {
-      rp_record_clip(ps, &ps->qc[ps->job.draw_count - 1], &d);
+      return true;
    }
-   ret = 1;
-out_free:
-   free(ubos);
-   free(used);
-   free(offs);
-out:
-   if (!ret) {
-      ps->failed = true;
-      logf_("mfrp: draw failed: %s", err);
+   return false;
+}
+
+static void
+rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
+{
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   struct mfrp_pass *ps = ctx->ps;
+   char *err = ctx->err;
+   size_t err_size = ctx->err_size;
+   switch (error) {
+   case RP_DRAW_BAD_STENCIL:
+      snprintf(err, err_size, "%s: [[stencil]] is supported with passing tests and the operation replace only", p->name);
+      break;
+   case RP_DRAW_BAD_FORMAT:
+      snprintf(err, err_size, "BGR10_XR pipeline and render pass formats must match");
+      break;
+   case RP_DRAW_BAD_SAMPLES:
+      snprintf(err, err_size, "%s: pipeline rasterises %u sample%s per pixel, the pass's attachments have %u", p->name,
+               p->samples, p->samples == 1 ? "" : "s", ps->samples);
+      break;
+   case RP_DRAW_BAD_TARGETS:
+      snprintf(err, err_size, "%s: pipeline has %u colour attachments, the pass %u", p->name, p->nrt, ps->job.nrt);
+      break;
+   case RP_DRAW_TOO_LARGE:
+      snprintf(err, err_size, "%s: draw too large for one GPU job", p->name);
+      break;
+   case RP_DRAW_TOO_MANY_BUFFERS:
+      snprintf(err, err_size, "%s: one draw references %u buffers; a V3D job takes at most %u", p->name,
+               ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &ctx->draw), MF_MAX_JOB_BOS);
+      break;
+   case RP_DRAW_ENCODING_FAILED:
+      snprintf(err, err_size, "%s: draw encoding failed", p->name);
+      break;
    }
-   pthread_mutex_unlock(&g_lock);
-   return ret;
+}
+
+static uint32_t
+rp_draw_step(void *data, uint8_t step, uint32_t arg)
+{
+   struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
+   const struct mfrp_draw_state *st = ctx->st;
+   struct mfrp_pipeline *p = st->pipeline;
+   struct mf_draw *d = &ctx->draw;
+   switch (step) {
+   case RP_DRAW_NONEMPTY:
+      return ctx->dr->vertex_count && ctx->dr->instance_count;
+   case RP_DRAW_PREPARE:
+      return rp_draw_prepare(ctx);
+   case RP_DRAW_VALUES_VARIANT:
+      ctx->v = rp_values_variant(p, st, &ctx->key);
+      return ctx->v != NULL;
+   case RP_DRAW_GENERAL_VARIANT:
+      ctx->v = rp_get_variant(p, &ctx->key, ctx->err, ctx->err_size);
+      return ctx->v != NULL;
+   case RP_DRAW_LOCK:
+      pthread_mutex_lock(&g_lock);
+      return true;
+   case RP_DRAW_PARAMS:
+      return rp_draw_params(ctx);
+   case RP_DRAW_BIND_VERTEX:
+   case RP_DRAW_BIND_FRAGMENT: {
+      const bool vertex = step == RP_DRAW_BIND_VERTEX;
+      return rp_bind_stage(ps, p, vertex ? &st->vs : &st->fs, vertex, ctx->ubos, ctx->offs, ctx->err, ctx->err_size);
+   }
+   case RP_DRAW_BIND_USED:
+      return rp_draw_used(ctx, arg);
+   case RP_DRAW_TARGETS:
+      return rp_draw_targets(ctx);
+   case RP_DRAW_VIEWPORT:
+      d->has_blend_color = st->has_blend_color;
+      memcpy(d->blend_color, st->blend_color, sizeof(d->blend_color));
+      if (!rp_set_viewport(d, st))
+         return false;
+      if (ps->job.has_zs)
+         rp_set_depth_stencil(d, st, ps->has_depth, ps->has_stencil);
+      return true;
+   case RP_DRAW_VISIBILITY:
+      return st->visibility;
+   case RP_DRAW_COUNTER:
+      d->counter_bo = rp_counter_locked(ps, arg, &d->counter_offset, ctx->err, ctx->err_size);
+      return d->counter_bo != NULL;
+   case RP_DRAW_VERTICES:
+      return rp_draw_vertices(ctx);
+   case RP_DRAW_HAS_ROOM:
+      return mf_job_has_room(&ps->job, 8192, arg);
+   case RP_DRAW_SPLIT_RESOURCES:
+   case RP_DRAW_SPLIT_LIST:
+      return rp_split(ps, step == RP_DRAW_SPLIT_RESOURCES ? MF_RP_RESOURCE : MF_RP_LIST, ctx->err, ctx->err_size);
+   case RP_DRAW_BIND_TEXTURE:
+      return rp_draw_texture(ctx, arg);
+   case RP_DRAW_BUFFERS:
+      d->num_textures = ctx->v->nunits;
+      return ps->job.bo_count + mf_job_draw_new_bos(&ps->job, d);
+   case RP_DRAW_ENCODE:
+      return mf_job_draw(&ps->job, d);
+   case RP_DRAW_MARK_WRITE:
+      ps->writes_memory = true;
+      return true;
+   case RP_DRAW_BOUNDS_SLOT:
+      return ps->njobs == 1 ? ps->job.draw_count : 0;
+   case RP_DRAW_FIXED:
+      return rp_draw_fixed(ctx, arg);
+   case RP_DRAW_CLIP:
+      rp_record_clip(ps, &ps->qc[arg], d);
+      return true;
+   case RP_DRAW_REPORT:
+      rp_draw_report(ctx, arg);
+      return true;
+   case RP_DRAW_FINISH:
+      if (ctx->v) {
+         free(ctx->ubos);
+         free(ctx->used);
+         free(ctx->offs);
+      }
+      if (!arg) {
+         ps->failed = true;
+         logf_("mfrp: draw failed: %s", ctx->err);
+      }
+      pthread_mutex_unlock(&g_lock);
+      return true;
+   }
+   return false;
+}
+
+int
+mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfrp_draw *dr, char *err,
+          size_t err_size)
+{
+   err[0] = 0;
+   struct mfrp_pipeline *p = st->pipeline;
+   if (!ps || !p) {
+      snprintf(err, err_size, "draw without a pass or pipeline");
+      return 0;
+   }
+   if (!rp_ensure_translated(p, err, err_size))
+      return 0;
+   struct pectin_draw_batch batch = {
+      .samples = p->samples, .pass_samples = ps->samples, .targets = p->nrt, .layers = ps->layers,
+      .first_attached = ps->nrt && ps->rts[0].surf.bo,
+      .pass_xr = ps->nrt && ps->rts[0].surf.bo && ps->rts[0].surf.format == MF_FORMAT_BGR10_XR,
+      .pipeline_xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
+      .reads_addresses = p->vs.info.reads_addresses || p->fs.info.reads_addresses,
+      .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
+      .fixed_position = p->qc_fixed_position, .stencil = p->fs.info.writes_stencil && st->stencil_enabled,
+   };
+   struct mfrp_draw_state step;
+   if (batch.stencil) {
+      step = *st;
+      batch.front_compare = st->stencil_front.compare;
+      batch.back_compare = st->stencil_back.compare;
+      batch.front_pass = st->stencil_front.pass;
+      batch.back_pass = st->stencil_back.pass;
+      batch.depth_compare = st->depth_compare;
+      batch.depth_bounds = st->depth_bounds;
+      batch.front_mask = st->stencil_front.write_mask;
+      batch.back_mask = st->stencil_back.write_mask;
+      batch.depth_write = st->depth_write;
+   }
+   struct rp_draw_context ctx;
+   ctx.ps = ps;
+   ctx.st = batch.stencil ? &step : st;
+   ctx.stencil = &step;
+   ctx.dr = dr;
+   ctx.err = err;
+   ctx.err_size = err_size;
+   return pectin_render_draw_batch(batch, &ctx, rp_draw_stencil, rp_draw_step, rp_draw_budget);
 }
 
 /* Consult exactly the bytes the GPU reads: arena uploads for setBytes,
