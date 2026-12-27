@@ -263,6 +263,7 @@ flowchart TD
     AIR --> Compiler[Shader compiler]
     Compiler --> V3D[V3D device, shaders and jobs]
     GPU[GPU test tool] --> V3D
+    GPU --> Offline[Offline V3D backend]
     Metal --> Compositor[Compositor and stream]
     Compositor --> V3D
     V3D --> Drivers
@@ -286,7 +287,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline integrated
     class Engine,Provider active
 ```
 
@@ -314,7 +315,7 @@ table after deletion. Document any boundary change before implementing it.
 | 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
 | 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | — | — | — | — | — |
 | 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | — | — | — | — | — |
-| 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | — | — | — | — | — |
@@ -349,7 +350,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 2. Commands | Host verified (Linux ARM64) | Verified driver linkage with synthetic bindings. Check actual hardware jobs. |
 | 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | In progress | Replay and SAND passed host comparisons. Verify real CoreFoundation ownership and playback. |
-| 5. V3D | Planned | Offline command validation, buffer lifetimes and rendered output on the Pi. |
+| 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
 | 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
@@ -392,6 +393,16 @@ not pull in a hosted panic runtime with thread-local storage. A Darwin ARM64 smo
 verified private HEVC symbols and no thread-local sections. It does not cover the SDK, signing, ARM64e conversion or
 actual playback. The NEON converter retains the pixel layout and traversal order. Advisory prefetch hints are omitted
 because stable Rust lacks a matching intrinsic. Measure timing on hardware before retiring the C reference.
+
+### V3D verification evidence
+
+The offline backend at `35fe571` is a host implementation used by graphics tests and the GPU test tool. The
+[graphics build](../graphics/build.sh) places the Rust implementation in `libmfv3d.a` for ARM64 and x86-64.
+Normal hardware submissions still use the IOKit backend. ARM64 Linux parity covered allocation, reuse, bounds
+and 2,048 submissions per queue. With the five project Mesa patches and temporary stand-ins for the Mac shader
+cache, the original command-list and packed-dot workloads produced identical C and Rust output, including all six
+CLIF dumps. A cross-link with stub system symbols checked both Darwin architectures. Run the actual macOS graphics
+suite and GPU tool before retiring the C reference.
 
 ### Verification checklist for each port
 

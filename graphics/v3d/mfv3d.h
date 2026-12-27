@@ -7,9 +7,8 @@
  *
  * Everything here is backend-neutral. A backend supplies BO allocation and job
  * submission:
- *   - the offline backend (mfv3d_offline.c) allocates host memory with fake GPU
- *     addresses and "submits" by recording/decoding the job (used by the tests
- *     on the host Mac);
+ *   - the offline backend (crates/graphics-v3d/src/offline.rs) allocates host
+ *     memory with fake GPU addresses and records jobs for the host tests to decode;
  *   - the IOKit backend (stage 2) maps these calls onto IOAccelV3DUserClient
  *     selectors (see DESIGN.md "Command submission").
  */

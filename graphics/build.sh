@@ -22,15 +22,27 @@ read -ra libs < "$OUT/mesa.libs"
 python3 -B "$ROOT/metal/shaders/link.py" "$OUT/bin/compile-fixed" "$OUT/generated/pectin_programs.h"
 fi
 
+# Build the backend for the slice being assembled, including Intel app support.
+rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
+if [[ "$ARCH" == arm64 ]]; then
+  rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
+fi
+(
+  cd "$PROJECT"
+  bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
+    --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
+    --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" //crates/graphics-v3d
+)
+V3D="$PROJECT/build/graphics/$ARCH/bazel-bin/crates/graphics-v3d/libpectin_graphics_v3d.a"
 OBJS=()
-for f in mfv3d_device mfv3d_offline mfv3d_shader mfv3d_job mfv3d_iokit mfws stream; do
+for f in mfv3d_device mfv3d_shader mfv3d_job mfv3d_iokit mfws stream; do
   dir=v3d
   case "$f" in mfws|stream) dir=compositor ;; esac
   "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"
   OBJS+=("$OUT/obj/$f.o")
 done
 rm -f "$OUT/lib/libmfv3d.a"
-"$AR" rcs "$OUT/lib/libmfv3d.a" "${OBJS[@]}"
+xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$V3D"
 
 LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"

@@ -15,3 +15,13 @@ register_toolchains("@default_rust_toolchains//...")
 
 rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
 use_repo(rules_rust, "rules_rust")
+
+# Match the Mesa archive used by the native graphics build and installer.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+    name = "mesa",
+    build_file = "//third_party/mesa:mesa.BUILD.bazel",
+    sha256 = "a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d",
+    strip_prefix = "mesa-26.3.2",
+    urls = ["https://archive.mesa3d.org/mesa-26.3.2.tar.xz"],
+)

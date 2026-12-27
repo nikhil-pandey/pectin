@@ -1,0 +1,15 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "offline_parity",
+    size = "small",
+    srcs = ["offline_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = [
+        "//crates/graphics-v3d",
+        "//graphics/v3d:offline_headers",
+        "//graphics/v3d:offline_reference",
+        "@mesa//:drm_headers",
+    ],
+)

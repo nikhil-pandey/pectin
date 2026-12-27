@@ -1,0 +1,47 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+config_setting(
+    name = "metal",
+    constraint_values = ["@platforms//os:macos"],
+    values = {"compilation_mode": "opt"},
+)
+
+rust_static_library(
+    name = "graphics-v3d",
+    srcs = [
+        "src/lib.rs",
+        "src/offline.rs",
+        "src/offline_ffi.rs",
+    ],
+    crate_name = "pectin_graphics_v3d",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": [
+            "-Cpanic=abort",
+            "-Cembed-bitcode=yes",
+            "-Clto=fat",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":graphics-v3d"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":graphics-v3d"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/graphics:offline_parity",
+    ],
+)

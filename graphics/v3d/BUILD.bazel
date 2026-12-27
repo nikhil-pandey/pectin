@@ -1,0 +1,26 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "offline_headers",
+    hdrs = [
+        "mfv3d.h",
+        "mfv3d_offline.h",
+    ],
+    strip_include_prefix = ".",
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
+cc_library(
+    name = "offline_reference",
+    testonly = True,
+    srcs = ["mfv3d_offline.c"],
+    local_defines = [
+        "mf_offline_init=reference_offline_init",
+        "mf_offline_ops=reference_offline_ops",
+    ],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [
+        ":offline_headers",
+        "@mesa//:drm_headers",
+    ],
+)

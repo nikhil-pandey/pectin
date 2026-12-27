@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  hevc:
-    name: HEVC (${{ matrix.os }})
+  rust:
+    name: Rust parity (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -29,9 +29,9 @@ jobs:
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           cache-save: false
-      - name: Check C and Rust HEVC code through the native interface
+      - name: Check C and Rust through the native interfaces
         run: bazel test --config=ci //crates/...
-      - name: Check optimized HEVC code
+      - name: Check optimized Rust code
         run: bazel test --config=ci --config=release //crates/...
       - name: Check native code with AddressSanitizer and UndefinedBehaviorSanitizer
         run: bazel test --config=ci --config=sanitize //crates/...
