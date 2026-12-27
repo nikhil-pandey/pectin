@@ -282,7 +282,8 @@ flowchart TD
     Attachments --> Coverage[WindowServer triangle and strip bounds]
     Coverage --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
-    Catalog --> Texture
+    Catalog --> SampleNir[Raw texture samples, gathers and mip selection]
+    SampleNir --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> Device
     Compiler --> Dispatch[Workgroup planning and adaptive slicing]
@@ -347,7 +348,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -532,6 +533,11 @@ The Metal texture catalog and sampler selection from `8caee5f` matched all 105 f
 keys, 583,744 hardware bindings and 26,880 fragment variants. A separate patched Mesa comparison matched 688
 serialized NIR graphs and 152 diagnostics. The mip cache, depth/stencil and open-pass workloads matched C.
 The native adapter and parity harness compiled for ARM64 and Intel macOS. Verify live texture reads on the Pi.
+
+Raw-memory sampling from `5a0441a` matched 936 serialized shaders (4,257,652 bytes) and mip masks.
+An additional instruction replay matched 688 graphs and 152 diagnostics. All 131 simulated shared jobs passed.
+Mesa supplies the builder operations. The adapter checks all 66 callback return values before using a definition.
+An unexpected null aborts the host process. No normal operation returned null in these comparisons.
 
 The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 322,944 color records,
 98,304 primitive cases and 256 stencil faces. The Linux ARM64 harness matched 695,456 bytes across 768 AIR

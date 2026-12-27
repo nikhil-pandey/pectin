@@ -10,6 +10,7 @@ mod pass;
 mod pass_ffi;
 mod render;
 mod render_ffi;
+mod sampling_nir;
 mod shadow;
 mod shadow_ffi;
 mod texture;

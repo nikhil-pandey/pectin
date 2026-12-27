@@ -230,6 +230,22 @@ const fn format(metal: u32, kind: Kind, bytes: u8, alpha: bool) -> Format {
 }
 
 impl Format {
+    pub(super) fn is_integer(&self) -> bool {
+        self.integer != 0
+    }
+
+    pub(super) fn is_subsampled(&self) -> bool {
+        self.subsampled != 0
+    }
+
+    pub(super) fn has_alpha(&self) -> bool {
+        self.alpha != 0
+    }
+
+    pub(super) fn average_cube_corners(&self) -> bool {
+        matches!(self.kind, Rgba8 | Bgra8 | R8 | Rg8 | A8)
+    }
+
     const fn srgb(mut self) -> Self {
         self.srgb = 1;
         self

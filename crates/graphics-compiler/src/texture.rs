@@ -4,6 +4,7 @@
 use core::mem::offset_of;
 
 pub mod format;
+mod sampling;
 
 pub const SLOTS: usize = 16;
 const LOD_TOP: u16 = 0xfff;
