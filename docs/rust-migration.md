@@ -243,50 +243,96 @@ place while consumed. In particular, `graphics/metal/device.m` includes `mfws_gl
 Review `mfws_hdr_backdrop.inc` with `mfws.c`. Remove private headers or fragments only after tracing all consumers,
 including tests, generators and packaging scripts.
 
+## System checklist
+
+Green means a reviewed Rust implementation passed host checks and the production build selects it. Blue means
+work is underway. Uncolored components are pending or provide context. A check in the file map records a specific
+gate. Only mark a port migrated after target verification and removal of the old production code. Keep the diagram,
+file map and verification record together in each port commit.
+
+```mermaid
+flowchart TD
+    Installer[Installer or manual build] --> Translate[Host instruction translation]
+    Translate --> Boot[Boot image and EL2 shim]
+    Boot --> EL1[EL1 controller and shim]
+    EL1 --> Drivers[Kernel drivers]
+    Installer --> Metal[Metal plug-in]
+    Installer --> Rosetta[Rosetta hook]
+    Rosetta --> EL1
+    Metal --> AIR[AIR parsing and lowering]
+    AIR --> Compiler[Shader compiler]
+    Compiler --> V3D[V3D device, shaders and jobs]
+    GPU[GPU test tool] --> V3D
+    Metal --> Compositor[Compositor and stream]
+    Compositor --> V3D
+    V3D --> Drivers
+    Drivers --> Display[Display]
+    Video[Incoming HEVC video] --> Provider[VideoToolbox provider]
+    Metal --> Provider
+    Provider --> Kept[Keep samples and parameter sets]
+    Kept --> Engine[Decode engine]
+    Engine --> Pace[Frame pacing]
+    Pace --> Time{Time to decode?}
+    Time -->|No| Skip[Skip eligible picture]
+    Time -->|Yes| Decoder[Parse parameters and slices, emit commands]
+    Decoder --> Commands[Buffer layout and register planning]
+    Commands --> Check[Driver FIFO validation]
+    Check --> Hardware[HEVC hardware]
+    Hardware -->|Decode duration| Pace
+    Hardware --> Sand[SAND pixel conversion]
+    Sand --> Display
+    Engine --> Software[Software decoding]
+    Software --> Display
+    classDef integrated fill:#238636,color:#fff
+    classDef active fill:#0969da,color:#fff
+    class Pace integrated
+    class Commands,Check,Decoder,Kept,Sand active
+```
+
 ## Migration order and file map
 
 Each destination is relative to `crates/`. Each row means port the implementation, switch its callers and retire the
 old source after verification. A shared destination requires checking both consumers. Keep the source path in this
 table after deletion. Document any boundary change before implementing it.
 
-| Phase | Existing source | Rust destination |
-| --- | --- | --- |
-| 1 | `media/hevc/src/pace.c` | `hevc-decoder/src/pace.rs` |
-| 2 | `drivers/video/hevc_layout.c` | `hevc-commands/src/layout.rs` |
-| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` |
-| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` |
-| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` |
-| 3 | `media/hevc/lib/params.c` | `hevc-decoder/src/params.rs` |
-| 3 | `media/hevc/lib/slice.c` | `hevc-decoder/src/slice.rs` |
-| 3 | `media/hevc/lib/emit.c` | `hevc-decoder/src/emit.rs` |
-| 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` |
-| 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` |
-| 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` |
-| 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` |
-| 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` |
-| 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` |
-| 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` |
-| 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` |
-| 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` |
-| 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` |
-| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` |
-| 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` |
-| 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` |
-| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bitcode.rs` |
-| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` |
-| 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` |
-| 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` |
-| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` |
-| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` |
-| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` |
-| 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/main.rs` |
-| 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` |
-| 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` |
-| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` |
-| 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` |
-| 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` |
+| Phase | Existing source | Rust destination | Reviewed | Host | Production wiring | Target | Retired |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `media/hevc/src/pace.c` | `hevc-decoder/src/pace.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `drivers/video/hevc_layout.c` | `hevc-commands/src/layout.rs` | — | — | — | — | — |
+| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` | — | — | — | — | — |
+| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` | — | — | — | — | — |
+| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` | — | — | — | — | — |
+| 3 | `media/hevc/lib/params.c` | `hevc-decoder/src/params.rs` | — | — | — | — | — |
+| 3 | `media/hevc/lib/slice.c` | `hevc-decoder/src/slice.rs` | — | — | — | — | — |
+| 3 | `media/hevc/lib/emit.c` | `hevc-decoder/src/emit.rs` | — | — | — | — | — |
+| 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | — | — | — | — | — |
+| 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bitcode.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
+| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | — | — | — | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` | — | — | — | — | — |
+| 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/main.rs` | — | — | — | — | — |
+| 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | — | — | — | — | — |
+| 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | — | — | — | — | — |
+| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` | — | — | — | — | — |
+| 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` | — | — | — | — | — |
+| 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` | — | — | — | — | — |
 
 ## Migration record
 
@@ -298,15 +344,23 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | Phase | Status | Evidence required to complete the phase |
 | --- | --- | --- |
 | 0. Foundation | In progress | Workspace and toolchain pins in place. CI, cache reuse and zero PR writes still need verification. |
-| 1. Pacing | Host verified (Linux ARM64) | C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
-| 2. Commands | Planned | Layout checks, command acceptance and rejection, kernel and user-space linkage. |
-| 3. Decoder | Planned | HEVC contexts and command stream match the reference. Retain table attribution. |
-| 4. Video | Planned | Pixel conversion, plugin loading, VideoToolbox integration and actual playback. |
+| 1. Pacing | Host verified (Linux ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
+| 2. Commands | In progress | Layout checks, command acceptance and rejection, kernel and user-space linkage. |
+| 3. Decoder | In progress | HEVC contexts and command stream match the reference. Retain table attribution. |
+| 4. Video | In progress | Pixel conversion, plugin loading, VideoToolbox integration and actual playback. |
 | 5. V3D | Planned | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
 | 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
+
+### Verification checklist for each port
+
+- [ ] Run the existing workload on the reference and the port. Check the ABI and compare observable outputs.
+- [ ] Connect the production build and installer. Check which implementation the resulting artifact actually uses.
+- [ ] Have a fresh reviewer inspect the diff, including safety contracts, target flags, failure paths and test coverage.
+- [ ] Resolve findings, rerun affected checks, record the evidence and commit the reviewed unit separately.
+- [ ] Verify on the target and retire the reference when the checks above and the target checks pass.
 
 ### How to port one component
 
