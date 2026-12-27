@@ -110,17 +110,4 @@ constexpr uint8_t compatible_stereo_rates(const uint8_t* bytes, size_t size) noe
     return detail::parse_edid<detail::Profile::compatibility>(bytes, size).rates;
 }
 
-// Host-order binary32 word scaled by 2^15, truncated toward zero and clipped.
-constexpr int16_t to_pcm16(uint32_t word) noexcept {
-    const auto exponent = (word >> 23) & 255;
-    const auto fraction = word & 0x7fffff;
-    const bool negative = word >> 31;
-    if (exponent == 255 && fraction) return 0;
-    if (exponent >= 127) return negative ? -32768 : 32767;
-    if (exponent < 112) return 0;
-    // 24-bit significand times 2^(E - 127 - 23 + 15).
-    const int32_t magnitude = (0x800000u | fraction) >> (135 - exponent);
-    return static_cast<int16_t>(negative ? -magnitude : magnitude);
-}
-
 } // namespace pectin::hdmi_packets

@@ -2,6 +2,7 @@
 #include "hdmi_audio_format.hpp"
 #include "hdmi_sink.hpp"
 #include "uart_log.hpp"
+#include "volume.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::hdmi_audio {
@@ -21,10 +22,12 @@ struct AudioDevice;
 struct AudioEngine;
 struct AudioEngineUserClient;
 struct AudioStream;
+struct AudioControl;
 struct IOWorkLoop;
 struct IOEventSource;
 struct IOTimerEventSource;
 using AudioIoFunction = IOReturn (*)(const void *, void *, uint32_t, uint32_t, const AudioFormat *, AudioStream *);
+using ValueAction = IOReturn (*)(OSObject *, AudioControl *, int32_t, int32_t);
 using TimerAction = void (*)(OSObject *, IOTimerEventSource *);
 static_assert(sizeof(AudioFormat) == 24 && offsetof(AudioFormat, driver_tag) == 20);
 static_assert(sizeof(SampleRate) == 8);
@@ -83,12 +86,20 @@ void kpi_IOAudioStream_setSampleBuffer(AudioStream *, void *, uint32_t);
 void kpi_IOAudioStream_addAvailableFormat(AudioStream *, const AudioFormat *, const SampleRate *,
                                          const SampleRate *, const AudioIoFunction *, uint32_t);
 IOReturn kpi_IOAudioStream_setFormat(AudioStream *, const AudioFormat *, bool);
+AudioControl *kpi_IOAudioLevelControl_createVolumeControl(int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t,
+                                                         const char *, uint32_t, uint32_t);
+AudioControl *kpi_IOAudioToggleControl_createMuteControl(bool, uint32_t, const char *, uint32_t, uint32_t);
+void kpi_IOAudioControl_setValueChangeHandler(AudioControl *, ValueAction, OSObject *);
+IOReturn kpi_IOAudioEngine_addDefaultAudioControl(AudioEngine *, AudioControl *);
 }
 
 constexpr uint32_t kLinearPcm = 0x6c70636d;  // 'lpcm'
 constexpr uint32_t kSignedInt = 0x73696e74; // 'sint'
 constexpr uint32_t kHdmiTransport = 0x68646d69; // 'hdmi'
 constexpr uint32_t kDirectionOutput = 0;
+constexpr uint32_t kControlOutput = 0x6f757470; // 'outp'
+constexpr uint32_t kControlAllChannels = 0;
+constexpr char kControlAllChannelsName[] = "All Channels";
 constexpr AudioFormat kFormat{kChannels, kLinearPcm, kSignedInt, 16, 16, 1, 1, 1, 0};
 constexpr uint32_t kPcmBytes = kRingFrames * kChannels * sizeof(int16_t);
 constexpr uint32_t kPcmAllocation = (kPcmBytes + kHostPageSize - 1) & ~(kHostPageSize - 1);
@@ -116,6 +127,8 @@ uint32_t g_last_polled_frame;
 uint64_t g_last_progress, g_stall_interval;
 IOTimerEventSource *g_watchdog;
 bool g_timer_armed, g_restart_after_fault;
+// macOS remembers the volume of each output and sets it after startup.
+uint32_t g_volume = volume::kUnity, g_muted, g_applied_gain = volume::kUnity;
 
 template <typename Object>
 void release(Object *object) noexcept {
@@ -197,13 +210,15 @@ IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_
     if (!mix || !valid_buffer(pcm, first, count, format, stream)) return kIOReturnBadArgument;
     const auto *bits = static_cast<const uint8_t *>(mix);
     auto *samples = static_cast<int16_t *>(pcm);
+    const uint32_t gain = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_volume, __ATOMIC_RELAXED);
     for (uint32_t frame = first; frame < first + count; ++frame) {
         const uint32_t sample = frame * kChannels;
+        g_applied_gain = volume::approach(g_applied_gain, gain);
         uint32_t left_bits, right_bits;
         mem_copy(&left_bits, bits + sample * sizeof(uint32_t), sizeof(left_bits));
         mem_copy(&right_bits, bits + (sample + 1) * sizeof(uint32_t), sizeof(right_bits));
-        const int16_t left = hdmi_packets::to_pcm16(left_bits);
-        const int16_t right = hdmi_packets::to_pcm16(right_bits);
+        const auto left = static_cast<int16_t>(volume::to_pcm(left_bits, g_applied_gain, 16));
+        const auto right = static_cast<int16_t>(volume::to_pcm(right_bits, g_applied_gain, 16));
         samples[sample] = left;
         samples[sample + 1] = right;
         write_frame(frame, left, right);
@@ -345,6 +360,34 @@ IOReturn stop_engine(AudioEngine *) noexcept {
     return stop_transport() ? kIOReturnSuccess : kIOReturnIOError;
 }
 
+IOReturn volume_changed(OSObject *, AudioControl *, int32_t, int32_t level) noexcept {
+    if (level < 0 || level > volume::kMaxLevel) return kIOReturnBadArgument;
+    __atomic_store_n(&g_volume, volume::gain(level), __ATOMIC_RELAXED);
+    return kIOReturnSuccess;
+}
+
+IOReturn mute_changed(OSObject *, AudioControl *, int32_t, int32_t muted) noexcept {
+    __atomic_store_n(&g_muted, muted != 0 ? 1u : 0u, __ATOMIC_RELAXED);
+    return kIOReturnSuccess;
+}
+
+bool add_control(AudioEngine *engine, AudioControl *control, ValueAction changed) noexcept {
+    if (!control) return false;
+    kpi_IOAudioControl_setValueChangeHandler(control, changed, reinterpret_cast<OSObject *>(engine));
+    const bool ok = kpi_IOAudioEngine_addDefaultAudioControl(engine, control) == kIOReturnSuccess;
+    release(control);
+    return ok;
+}
+
+// HDMI has no volume of its own, so the driver scales the samples.
+bool add_controls(AudioEngine *engine) noexcept {
+    return add_control(engine, kpi_IOAudioLevelControl_createVolumeControl(
+                           volume::kMaxLevel, 0, volume::kMaxLevel, volume::kMinDecibels, 0,
+                           kControlAllChannels, kControlAllChannelsName, 0, kControlOutput), volume_changed) &&
+           add_control(engine, kpi_IOAudioToggleControl_createMuteControl(
+                           false, kControlAllChannels, kControlAllChannelsName, 1, kControlOutput), mute_changed);
+}
+
 bool engine_init_hardware(AudioEngine *engine, IOService *provider) noexcept {
     if (!kpi_IOAudioEngine_initHardware(engine, provider)) return false;
     const uint8_t rates = sink_rates();
@@ -373,7 +416,7 @@ bool engine_init_hardware(AudioEngine *engine, IOService *provider) noexcept {
             kpi_IOAudioStream_addAvailableFormat(stream, &kFormat, &available, &available, nullptr, 0);
         }
         ok = kpi_IOAudioStream_setFormat(stream, &kFormat, false) == kIOReturnSuccess &&
-             kpi_IOAudioEngine_addAudioStream(engine, stream) == kIOReturnSuccess;
+             kpi_IOAudioEngine_addAudioStream(engine, stream) == kIOReturnSuccess && add_controls(engine);
     }
     if (ok) g_stream = stream;
     release(stream);

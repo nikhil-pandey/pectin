@@ -349,6 +349,10 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_IOAudioStream_setSampleBuffer", "__ZN13IOAudioStream15setSampleBufferEPvj"),
     ("kpi_IOAudioStream_addAvailableFormat", "__ZN13IOAudioStream18addAvailableFormatEPK20_IOAudioStreamFormatPK18_IOAudioSampleRateS5_PKPFiPKvPvjjS2_PS_Ej"),
     ("kpi_IOAudioStream_setFormat", "__ZN13IOAudioStream9setFormatEPK20_IOAudioStreamFormatb"),
+    ("kpi_IOAudioLevelControl_createVolumeControl", "__ZN19IOAudioLevelControl19createVolumeControlEiiiiijPKcjj"),
+    ("kpi_IOAudioToggleControl_createMuteControl", "__ZN20IOAudioToggleControl17createMuteControlEbjPKcjj"),
+    ("kpi_IOAudioControl_setValueChangeHandler", "__ZN14IOAudioControl21setValueChangeHandlerEPFiP8OSObjectPS_iiES1_"),
+    ("kpi_IOAudioEngine_addDefaultAudioControl", "__ZN13IOAudioEngine22addDefaultAudioControlEP14IOAudioControl"),
     # Virtual USB 2.0 HS UVC 1.1 Webcam (IOUSBHostFamily dynamic bindings)
     ("kpi_IOService_PMinit", "__ZN9IOService6PMinitEv"),
     ("kpi_IOService_joinPMtree", "__ZN9IOService10joinPMtreeEPS_"),
