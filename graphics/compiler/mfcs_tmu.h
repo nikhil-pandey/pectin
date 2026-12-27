@@ -23,6 +23,13 @@ struct pectin_texture_plan {
    bool wide, rect, zero_lod, quantize, round;
 };
 
+nir_def *pectin_texture_result(struct pectin_texture_op, struct pectin_sample_builder, nir_def *value,
+                               uint8_t components, uint8_t bits);
+enum {
+   STORE_RENDER, STORE_DEFERRED, STORE_MISSING, STORE_MISMATCH, STORE_DIRECT, STORE_INTEGER, STORE_FLOAT,
+};
+uint8_t pectin_image_store(bool render, bool subpass, const struct fmt_desc *, bool integer, uint8_t bits);
+
 struct pectin_texture_usage {
    uint32_t textures, samplers, tmu_textures, tmu_samplers, pairs[MFCS_MAX_TEXTURES];
 };

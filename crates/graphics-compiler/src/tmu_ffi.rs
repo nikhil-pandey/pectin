@@ -144,3 +144,32 @@ unsafe extern "C" fn pectin_raster_reads(
 ) -> bool {
     view.raster(groups, local, threads)
 }
+
+/// # Safety
+/// Supply a live builder for a memory texture instruction, its immutable
+/// format and a value with the given shape in the same Mesa shader.
+// SAFETY: Sole implementation of pectin_texture_result in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texture_result<'a>(
+    op: Instruction,
+    builder: Builder<'a>,
+    value: Def<'a>,
+    components: u8,
+    bits: u8,
+) -> Def<'a> {
+    op.memory_result(builder, value, components, bits)
+}
+
+/// # Safety
+/// Supply either null or an immutable entry from the format catalog.
+// SAFETY: Sole implementation of pectin_image_store in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_image_store(
+    render: bool,
+    subpass: bool,
+    format: Option<&Format>,
+    integer: bool,
+    bits: u8,
+) -> tmu::Store {
+    tmu::store(render, subpass, format, integer, bits)
+}

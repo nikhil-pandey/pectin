@@ -739,13 +739,9 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
             res = pectin_texel_read(builder, coord, nir_get_tex_src(t, nir_tex_src_lod), op.dimension, op.array);
          else
             res = lower_sample(builder, t, &key, coord);
-         if (t->is_shadow && t->op != nir_texop_tg4)
-            res = nir_channel(b, res, 0);
-         else if (builder.swizzle && res->bit_size == 32)
-            res = pectin_texel_swizzle(builder, res, res->num_components);
+         res = pectin_texture_result(op, builder, res, res->num_components, res->bit_size);
          if (res->num_components != t->def.num_components)
-            res = res->num_components > t->def.num_components ? nir_trim_vector(b, res, t->def.num_components)
-                                                               : nir_pad_vector(b, res, t->def.num_components);
+            res = nir_resize_vector(b, res, t->def.num_components);
          break;
       }
       case NO_SAMPLER:
@@ -797,37 +793,42 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
    }
    if (in->intrinsic != nir_intrinsic_image_store)
       return false;
-   if (lc->ubo) {
+   /* Render and imageblock stores have no ordinary texture binding to project. */
+   const bool subpass = !lc->ubo && nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS;
+   const bool bound_slot = !lc->ubo && !subpass;
+   const unsigned slot = bound_slot ? nir_src_as_uint(in->src[0]) : 0;
+   const struct fmt_desc *f = bound_slot ? slot_fmt(lc, slot) : NULL;
+   nir_def *val = NULL;
+   bool int_val = false;
+   if (f) {
+      b->cursor = nir_before_instr(instr);
+      val = in->src[3].ssa;
+      const nir_alu_type base = nir_alu_type_get_base_type(nir_intrinsic_src_type(in));
+      int_val = base == nir_type_uint || base == nir_type_int;
+   }
+   switch (pectin_image_store(lc->ubo, subpass, f, int_val, val ? val->bit_size : 0)) {
+   case STORE_RENDER:
       snprintf(lc->err, lc->err_size, "texture writes from vertex/fragment functions are not supported");
       lc->failed = true;
       return false;
-   }
-   if (nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS) {
-      /* Deferred imageblock-slice flush: lowered after workgroup coarsening. */
+   case STORE_DEFERRED:
       lc->has_ib_flush = true;
       return false;
-   }
-   const unsigned slot = nir_src_as_uint(in->src[0]);
-   const struct fmt_desc *f = slot_fmt(lc, slot);
-   if (!f) {
+   case STORE_MISSING:
       snprintf(lc->err, lc->err_size, "texture %u (write): no texture bound or unsupported pixel format", slot);
       lc->failed = true;
       return false;
-   }
-   b->cursor = nir_before_instr(instr);
-   nir_def *coord = in->src[1].ssa, *val = in->src[3].ssa, *lod = in->src[4].ssa;
-   const nir_alu_type st = nir_intrinsic_src_type(in);
-   const bool int_val = nir_alu_type_get_base_type(st) == nir_type_uint || nir_alu_type_get_base_type(st) == nir_type_int;
-   const bool int_fmt = fmt_is_int(f);
-   if (int_fmt != int_val) {
-      /* Metal pairs integer textures with integer writes; anything else has no defined result */
+   case STORE_MISMATCH:
       snprintf(lc->err, lc->err_size, "texture %u (write): %s value for a %s texture", slot,
-               int_val ? "integer" : "float", int_fmt ? "integer" : "float");
+               int_val ? "integer" : "float", fmt_is_int(f) ? "integer" : "float");
       lc->failed = true;
       return false;
+   case STORE_DIRECT: break;
+   case STORE_INTEGER: val = nir_u2u32(b, val); break;
+   case STORE_FLOAT: val = nir_f2f32(b, val); break;
+   default: abort();
    }
-   if (val->bit_size != 32)
-      val = int_val ? nir_u2u32(b, val) : nir_f2f32(b, val);
+   nir_def *coord = in->src[1].ssa, *lod = in->src[4].ssa;
    pectin_texel_write(sample_builder(b, lc, f, slot), coord, lod, val, sample_dimension(nir_intrinsic_image_dim(in)),
                       nir_intrinsic_image_array(in));
    nir_instr_remove(instr);

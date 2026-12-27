@@ -492,3 +492,62 @@ const _: () = {
     assert!(offset_of!(View, height) == 8 && offset_of!(View, kind) == 12);
     assert!(offset_of!(View, layers) == 16 && offset_of!(View, levels) == 20);
 };
+
+impl Instruction {
+    // A shadow gather has a vector result. Only a scalar comparison
+    // bypasses the texture's channel mapping.
+    pub(crate) fn memory_result<'a>(
+        self,
+        builder: Builder<'a>,
+        value: Def<'a>,
+        components: u8,
+        bits: u8,
+    ) -> Def<'a> {
+        if self.shadow && self.op != Gather {
+            builder.channel(value, 0)
+        } else if builder.swizzle != 0 && bits == 32 {
+            builder.read_swizzle(value, components)
+        } else {
+            value
+        }
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum Store {
+    Render,
+    Deferred,
+    Missing,
+    Mismatch,
+    Direct,
+    Integer,
+    Float,
+}
+
+pub(crate) fn store(
+    render: bool,
+    subpass: bool,
+    format: Option<&Format>,
+    integer: bool,
+    bits: u8,
+) -> Store {
+    if render {
+        return Store::Render;
+    }
+    if subpass {
+        // The imageblock flush runs after workgroup coarsening.
+        return Store::Deferred;
+    }
+    let Some(format) = format else {
+        return Store::Missing;
+    };
+    if format.is_integer() != integer {
+        Store::Mismatch
+    } else if bits == 32 {
+        Store::Direct
+    } else if integer {
+        Store::Integer
+    } else {
+        Store::Float
+    }
+}
