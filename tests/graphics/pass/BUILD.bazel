@@ -4,6 +4,7 @@ cc_test(
     name = "parity",
     size = "small",
     srcs = [
+        "params_reference.inc",
         "parity.c",
         "reference.inc",
         "//graphics/compiler:mfcs.h",

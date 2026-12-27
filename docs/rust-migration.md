@@ -296,6 +296,7 @@ flowchart TD
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
     Bindings --> StageKeys[Render stage keys and variant prediction]
+    Bindings --> Blocks[Compute and render parameter blocks]
     Bindings --> Tmu[Texture unit selection and coordinate rounding]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
@@ -379,7 +380,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -589,6 +590,12 @@ The memory layout port from `37aced6` matched 65,536 cases including tile dimens
 placement after a flush mailbox. A separate native dispatch run with three dynamic buffers and an imageblock
 matched eight diagnostics, 48 shader hashes and 87 submissions across 26 dispatches. The existing grid and
 partial-group workloads also passed. Verify the captured threadgroup memory results on a Pi.
+
+Compute and render parameter packing from `dc83be0` matched 4,096 blocks of each kind, including empty
+and sparse tables, unbound render slots, repeated levels and relative mip offsets. The parity test uses a
+deterministic stencil layout word. Native code still queries the V3D layout and lends zeroed upload storage.
+Both Darwin objects import the packers. Grid, partial groups, argument buffers, clip, targets, depth/stencil,
+mip-cache and 131 shared jobs passed.
 
 Render stage keys from `c203d6e` matched 65,536 stage inputs including 40,922 rejections and 65,536
 predictions including 34,903 rejections. The host comparison checked partial keys and diagnostics and

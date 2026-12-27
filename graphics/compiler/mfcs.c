@@ -1481,33 +1481,9 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    /* parameter block + setBytes data in the scratch BO */
    uint8_t *sc = g_scratch->map;
    memset(sc, 0, CS_PARAM_BYTES);
-   uint32_t *pw = (uint32_t *)sc;
-   memcpy(&pw[PARAM_GRID / 4], plan.grid, sizeof(plan.grid));
-   pw[CS_PARAM_IB / 4 + 0] = key.ib_w;
-   pw[CS_PARAM_IB / 4 + 1] = key.ib_h;
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-      if (!(used_tex & (1u << t)))
-         continue;
-      const struct mfcs_texture *bt = &bind->textures[t];
-      const uint32_t lvls = bt->levels > 1 ? (bt->levels < MFCS_MAX_LEVELS ? bt->levels : MFCS_MAX_LEVELS) : 1;
-      pw[(PARAM_TEX + 16 * t) / 4 + 0] = bt->width;
-      pw[(PARAM_TEX + 16 * t) / 4 + 1] = bt->height;
-      pw[(PARAM_TEX + 16 * t) / 4 + 2] = uif_param(bt);
-      pw[(PARAM_TEX + 16 * t) / 4 + 3] = bt->pixel_format == 543 ? 0 : lvls - 1u;
-      pw[(CS_PARAM_TEX_LAYERS + 16 * t) / 4] = bt->layers > 1 ? bt->layers : 1;
-      for (uint32_t l = 0; l < MFCS_MAX_LEVELS; l++) {
-         const uint32_t cl = l < lvls ? l : lvls - 1u;
-         const uint32_t lw = bt->width >> cl ? bt->width >> cl : 1;
-         const uint32_t lh = bt->height >> cl ? bt->height >> cl : 1;
-         const uint32_t lp = cl == 0 ? bt->pitch : bt->level_pitch[cl];
-         const uint32_t lo = cl == 0 ? 0 : (bt->level_offset[cl] >= bt->offset ? bt->level_offset[cl] - bt->offset : 0);
-         uint32_t *mp = &pw[(CS_PARAM_TEX_MIP + (t * MFCS_MAX_LEVELS + l) * 16) / 4];
-         mp[0] = lw;
-         mp[1] = lh;
-         mp[2] = lp;
-         mp[3] = lo;
-      }
-   }
+   _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
+                  CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
+   pectin_compute_params((uint32_t *)sc, plan.grid, key.ib_w, key.ib_h, used_tex, bind->textures, uif_param);
    uint32_t sc_off = (CS_PARAM_BYTES + 255u) & ~255u;
 
    static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
@@ -5678,45 +5654,16 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       ubos = calloc(RP_NUM_UBOS, sizeof(*ubos));
       offs = calloc(RP_NUM_UBOS, sizeof(*offs));
       /* the mip table up to the last slot the variant reads */
-      const uint32_t nslots = v->mip_used ? 32u - (uint32_t)__builtin_clz(v->mip_used) : 0;
-      const uint32_t pbytes = nslots ? RP_MIP_TABLE + nslots * RP_MIP_SLOT_BYTES : RP_PARAM_BYTES;
+      _Static_assert(RP_PARAM_BYTES == 528 && RP_MIP_TABLE == 768 && RP_MIP_SLOT_BYTES == 256,
+                     "Rust render parameter layout");
+      const uint32_t pbytes = pectin_render_param_bytes(v->mip_used);
       uint8_t *pb = rp_alloc(ps, pbytes, &tb, &toff);
       if (!ubos || !offs || !pb) {
          snprintf(err, err_size, "%s: out of memory", p->name);
          goto out_free;
       }
       memset(pb, 0, pbytes);
-      uint32_t *pw = (uint32_t *)pb;
-      pw[RP_PARAM_BASE_VERTEX / 4] = (uint32_t)dr->base_vertex;
-      for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-         const struct mfcs_texture *vt = &st->vs.textures[t], *ft = &st->fs.textures[t];
-         pw[(PARAM_TEX + 16 * t) / 4 + 0] = vt->width;
-         pw[(PARAM_TEX + 16 * t) / 4 + 1] = vt->height;
-         pw[(PARAM_TEX + 16 * t) / 4 + 2] = uif_param(vt);
-         pw[(PARAM_TEX + 16 * t) / 4 + 3] = vt->layers > 1 ? vt->layers : 1;
-         pw[(PARAM_TEX + 16 * (MFCS_MAX_TEXTURES + t)) / 4 + 0] = ft->width;
-         pw[(PARAM_TEX + 16 * (MFCS_MAX_TEXTURES + t)) / 4 + 1] = ft->height;
-         pw[(PARAM_TEX + 16 * (MFCS_MAX_TEXTURES + t)) / 4 + 2] = uif_param(ft);
-         pw[(PARAM_TEX + 16 * (MFCS_MAX_TEXTURES + t)) / 4 + 3] = ft->layers > 1 ? ft->layers : 1;
-      }
-      for (uint32_t sl = 0; sl < nslots; sl++) {
-         if (!(v->mip_used & (1u << sl)))
-            continue;
-         const struct mfcs_texture *bt = sl < MFCS_MAX_TEXTURES ? &st->fs.textures[sl]
-                                                                : &st->vs.textures[sl - MFCS_MAX_TEXTURES];
-         if (!bt->handle)
-            continue;   /* unbound: zeros (reads of it are zero) */
-         const uint32_t lvls = bt->levels > 1 ? (bt->levels < MFCS_MAX_LEVELS ? bt->levels : MFCS_MAX_LEVELS) : 1;
-         uint32_t *mt = &pw[(RP_MIP_TABLE + sl * RP_MIP_SLOT_BYTES) / 4];
-         for (uint32_t l = 0; l < MFCS_MAX_LEVELS; l++) {
-            const uint32_t cl = l < lvls ? l : lvls - 1u;
-            mt[l * 4 + 0] = bt->width >> cl ? bt->width >> cl : 1;
-            mt[l * 4 + 1] = bt->height >> cl ? bt->height >> cl : 1;
-            mt[l * 4 + 2] = cl == 0 ? uif_param(bt) : bt->level_pitch[cl];
-            mt[l * 4 + 3] = cl == 0 ? 0 : (bt->level_offset[cl] >= bt->offset ? bt->level_offset[cl] - bt->offset : 0);
-         }
-         mt[15 * 4] = lvls - 1u;
-      }
+      pectin_render_params((uint32_t *)pb, dr->base_vertex, v->mip_used, st->vs.textures, st->fs.textures, uif_param);
       ubos[MFCS_PARAM_UBO] = tb;
       offs[MFCS_PARAM_UBO] = toff;
    }

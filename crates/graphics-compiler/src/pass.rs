@@ -2,6 +2,8 @@
 //! The caller retains every buffer and creates the V3D surfaces in pass order.
 #![forbid(unsafe_code)]
 
+pub(crate) mod params;
+
 use crate::texture::format::{self, Native};
 use core::mem::offset_of;
 
@@ -418,13 +420,13 @@ pub struct Texture {
     pub(crate) handle: u32,
     va: u32,
     offset: u32,
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     pitch: u32,
     pixel_format: u32,
     swizzle: u32,
     kind: u8,
-    layers: u32,
+    pub(crate) layers: u32,
     levels: u32,
     level_offset: [u32; MAX_LEVELS],
     level_pitch: [u32; MAX_LEVELS],

@@ -44,6 +44,7 @@ mf_surface_uif_size_fmt(uint32_t width, uint32_t height, enum mf_format format)
 static const struct pectin_pass_formats formats = { mf_format_cpp, mf_format_tlb_resolvable, mf_surface_uif_size_fmt };
 
 #include "reference.inc"
+#include "params_reference.inc"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 static const uint32_t sizes[] = {0, 1, 2, 4, 15, 16, 47, 65, 256, 257, 512, 65535, 65536, UINT32_MAX};
@@ -495,9 +496,44 @@ check_submission(void)
    puts("Matched 4096 submission traces and 65536 queue and damage records");
 }
 
+static void
+check_params(void)
+{
+   const uint32_t formats[] = {70, 115, 253, 543};
+   const uint32_t grid[] = {11, 32, 7};
+   struct mfcs_texture inputs[32];
+   for (unsigned trial = 0; trial < 4096; ++trial) {
+      for (unsigned i = 0; i < 32; ++i) {
+         struct mfcs_texture *t = &inputs[i];
+         *t = (struct mfcs_texture){
+            .handle = (trial + i) % 5, .width = sizes[(trial + i) % COUNT(sizes)], .height = i * 31,
+            .layers = (trial + i) % 6, .levels = (trial + i) % 18, .pitch = 64 * i, .offset = 512,
+            .pixel_format = formats[(trial + i) % COUNT(formats)],
+         };
+         for (unsigned l = 1; l < MFCS_MAX_LEVELS; ++l) {
+            t->level_offset[l] = 128 * l + i;
+            t->level_pitch[l] = i + l * 32;
+         }
+      }
+      const uint32_t mask = trial == 0 ? 0 : trial <= 32 ? 1u << (trial - 1) : trial * 2654435761u;
+      uint32_t before[1128] = {0}, after[1128] = {0};
+      reference_compute(before, grid, trial, 17, mask, inputs);
+      pectin_compute_params(after, grid, trial, 17, mask, inputs, uif_param);
+      assert(!memcmp(before, after, sizeof(before)));
+
+      uint32_t original[2240] = {0}, port[2240] = {0};
+      const int32_t base = (int32_t)trial - 2048;
+      const uint32_t bytes = reference_render(original, base, mask, inputs, inputs + 16);
+      assert(pectin_render_param_bytes(mask) == bytes && bytes <= sizeof(port));
+      pectin_render_params(port, base, mask, inputs, inputs + 16, uif_param);
+      assert(!memcmp(original, port, sizeof(original)));
+   }
+}
+
 int
 main(void)
 {
+   check_params();
    check_split();
    check_submission();
    check_completion();

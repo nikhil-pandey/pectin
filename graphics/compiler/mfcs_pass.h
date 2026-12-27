@@ -21,6 +21,18 @@ _Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct p
 struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
                                              bool render, bool read, bool write);
 
+/* Zero the exclusive, word-aligned output block before either call.
+ * Compute uses selected bound descriptors. Render reads both sets of
+ * headers, plus the full descriptor of each selected, bound mip slot. */
+_Static_assert(MFCS_MAX_TEXTURES == 16, "Rust parameter texture slots");
+typedef uint32_t (*pectin_layout_pitch)(const struct mfcs_texture *);
+void pectin_compute_params(uint32_t words[1128], const uint32_t grid[3], uint32_t width, uint32_t height,
+                           uint32_t used, const struct mfcs_texture textures[16], pectin_layout_pitch pitch);
+uint32_t pectin_render_param_bytes(uint32_t mip_used);
+void pectin_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_used,
+                          const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16],
+                          pectin_layout_pitch pitch);
+
 struct pectin_pass_job {
    uint32_t targets, samples, layers, jobs;
    bool depth_stencil;

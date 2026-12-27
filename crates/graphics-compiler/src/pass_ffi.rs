@@ -323,3 +323,85 @@ unsafe extern "C" fn pectin_finish_pass(
     // SAFETY: Native code retains the context. Rust never borrows its contents.
     resources::finish(mip, |step| unsafe { perform(context, step) })
 }
+
+use crate::pass::params;
+use crate::texture::SLOTS;
+use core::mem::MaybeUninit;
+
+type Textures = [MaybeUninit<Texture>; SLOTS];
+type Pitch = unsafe extern "C" fn(*const Texture) -> u32;
+
+/// # Safety
+/// Supply a zeroed, exclusive parameter block and an immutable grid and
+/// binding table. Each selected slot must be initialized. The pitch query
+/// is synchronous, read-only, non-unwinding and retains no pointers.
+// SAFETY: Unique implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_compute_params(
+    words: &mut [u32; params::COMPUTE_WORDS],
+    grid: &[u32; 3],
+    width: u32,
+    height: u32,
+    mask: u32,
+    textures: &Textures,
+    pitch: Pitch,
+) {
+    params::compute(words, *grid, [width, height], |slot| {
+        if mask & (1 << slot) == 0 {
+            return None;
+        }
+        // SAFETY: The selected binding passed compute texture validation.
+        let t = unsafe { textures[slot].assume_init_ref() };
+        // SAFETY: The adapter reads only this live descriptor.
+        Some((t, unsafe { pitch(t) }))
+    });
+}
+
+// SAFETY: Sole value-only implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_param_bytes(mask: u32) -> u32 {
+    (params::render_words(mask) * size_of::<u32>()) as u32
+}
+
+/// # Safety
+/// Lend an exclusive, aligned block of pectin_render_param_bytes(mask)
+/// zeroed bytes. All immutable slots must provide width, height, layers
+/// and the inputs used by the pitch query. Masked slots also supply a
+/// handle and, if bound, a complete descriptor. The pitch query must be
+/// synchronous, read-only and non-unwinding, retaining no pointers.
+// SAFETY: Sole implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_params(
+    words: *mut u32,
+    base_vertex: i32,
+    mask: u32,
+    vs: &Textures,
+    fs: &Textures,
+    pitch: Pitch,
+) {
+    // SAFETY: The native allocation uses this mask and is zeroed before entry.
+    let block = unsafe { core::slice::from_raw_parts_mut(words, params::render_words(mask)) };
+    let stage = |vertex| if vertex { vs } else { fs };
+    params::render(
+        block,
+        base_vertex,
+        mask,
+        |vertex, slot| {
+            let t = stage(vertex)[slot].as_ptr();
+            // SAFETY: All stages initialize these header inputs. Other
+            // fields of unbound slots may be uninitialized.
+            unsafe { [(*t).width, (*t).height, pitch(t), (*t).layers] }
+        },
+        |vertex, slot| {
+            let t = &stage(vertex)[slot];
+            // SAFETY: Only selected slots have initialized handles.
+            if unsafe { (*t.as_ptr()).handle } == 0 {
+                return None;
+            }
+            // SAFETY: This selected, bound texture is fully initialized.
+            let t = unsafe { t.assume_init_ref() };
+            // SAFETY: The adapter reads only this live descriptor.
+            Some((t, unsafe { pitch(t) }))
+        },
+    );
+}
