@@ -21,6 +21,7 @@ rust_static_library(
         "src/render/attributes.rs",
         "src/render/raster.rs",
         "src/render/stage.rs",
+        "src/render/xr.rs",
         "src/render_ffi.rs",
         "src/resources.rs",
         "src/resources/retirement.rs",

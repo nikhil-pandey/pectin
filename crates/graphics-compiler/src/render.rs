@@ -4,6 +4,7 @@
 pub(crate) mod attributes;
 pub(crate) mod raster;
 pub(crate) mod stage;
+mod xr;
 
 use crate::texture::format::Native;
 use core::mem::offset_of;

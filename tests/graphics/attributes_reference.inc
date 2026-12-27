@@ -81,3 +81,70 @@ reference_rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *dat
    nir_def_rewrite_uses_after(&in->def, flipped);
    return true;
 }
+
+/* Original BGR10_XR lowering from graphics/compiler/mfcs.c at 38e8def. */
+static nir_def *
+reference_rp_xr_half(nir_builder *b, nir_def *v)
+{
+   return nir_channel(b, nir_unpack_half_2x16(b, nir_pack_half_2x16_split(b, v, nir_imm_float(b, 0))), 0);
+}
+
+static bool
+reference_rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
+{
+   struct rp_xr_lower *x = arg;
+   if (in->intrinsic == nir_intrinsic_load_tlb_color_brcm) {
+      if (!nir_src_is_const(in->src[0]) || nir_src_as_uint(in->src[0]) != 0)
+         return false;
+      b->cursor = nir_before_instr(&in->instr);
+      unsigned i = nir_intrinsic_component(in);
+      nir_def *v = nir_imm_float(b, 1);
+      if (i < 3) {
+         nir_def *word = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, 0), .base = 0, .component = 0);
+         nir_def *n = nir_iand_imm(b, nir_ushr_imm(b, word, 20 - i * 10), 1023);
+         /* Exhaustive M5 Max tile reads map codes 1022 and 1023
+          * to the same maximum, +1.2509765625 after fp16 conversion. */
+         n = nir_umin(b, n, nir_imm_int(b, 1022));
+         v = reference_rp_xr_half(b, nir_fmul_imm(b, nir_i2f32(b, nir_iadd_imm(b, n, -384)), 1.0f / 510.0f));
+      }
+      nir_def_rewrite_uses(&in->def, v);
+      nir_instr_remove(&in->instr);
+      return true;
+   }
+   if (in->intrinsic != nir_intrinsic_store_deref)
+      return false;
+   nir_variable *var = nir_intrinsic_get_var(in, 0);
+   if (!var || var->data.mode != nir_var_shader_out || var->data.location != FRAG_RESULT_DATA0)
+      return false;
+   nir_def *rgba = in->src[1].ssa;
+   if (glsl_get_base_type(var->type) != GLSL_TYPE_FLOAT || rgba->num_components < 3 ||
+       rgba->bit_size != 32 || (nir_intrinsic_write_mask(in) & 7) != 7) {
+      x->invalid = true;
+      return false;
+   }
+   b->cursor = nir_before_instr(&in->instr);
+   if (!x->packed) {
+      x->packed = nir_variable_create(b->shader, nir_var_shader_out, glsl_uint_type(), "xr_word");
+      x->packed->data.location = FRAG_RESULT_DATA0;
+   }
+   nir_def *word = nir_imm_int(b, 0);
+   unsigned keep = 0;
+   for (unsigned i = 0; i < 3; i++) {
+      const unsigned sh = 20 - 10 * i;
+      if (!(x->mask & (8u >> i))) {
+         keep |= 1023u << sh;
+         continue;
+      }
+      nir_def *c = reference_rp_xr_half(b, nir_channel(b, rgba, i));
+      nir_def *code = nir_fadd_imm(b, nir_fmul_imm(b, c, 510.0f), 384.0f);
+      code = nir_fmin(b, nir_fmax(b, code, nir_imm_float(b, 0)), nir_imm_float(b, 1023));
+      word = nir_ior(b, word, nir_ishl_imm(b, nir_f2u32(b, nir_fround_even(b, code)), sh));
+   }
+   if (keep) {
+      nir_def *dst = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, 0), .base = 0, .component = 0);
+      word = nir_ior(b, word, nir_iand_imm(b, dst, keep));
+   }
+   nir_store_var(b, x->packed, word, 1);
+   nir_instr_remove(&in->instr);
+   return true;
+}

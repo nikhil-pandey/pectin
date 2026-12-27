@@ -435,6 +435,24 @@ extern "C" fn pectin_render_stencil_output(step: u32, stencil: bool, sample_mask
     attributes::stencil_output(step, stencil, sample_mask)
 }
 
+/// # Safety
+/// Supply the exclusive fragment shader cursor and callbacks described by
+/// pectin_render_base_vertex. Tile reads must return a scalar 32-bit word.
+// SAFETY: Sole implementation of pectin_render_xr_load in mfcs.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_xr_load(b: Alu<'_>, component: u32) -> Def<'_> {
+    b.xr_load(component)
+}
+
+/// # Safety
+/// Supply the cursor described by pectin_render_xr_load and a live 32-bit
+/// floating-point value with at least three components from that shader.
+// SAFETY: Sole implementation of pectin_render_xr_store in mfcs.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_xr_store<'a>(b: Alu<'a>, rgba: Def<'a>, mask: u32) -> Def<'a> {
+    b.xr_store(rgba, mask)
+}
+
 use crate::pass::Texture;
 use crate::render::stage::{self, StageStatus};
 use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler, StageKey};

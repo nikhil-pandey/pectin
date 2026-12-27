@@ -184,19 +184,20 @@ builders! {
     88 ishr_imm(x: Def<'a>, y: u32) -> Def;
     89 frcp(x: Def<'a>) -> Def;
     90 fsub_imm(x: f64, y: Def<'a>) -> Def;
+    91 tile_word(target: Def<'a>) -> Def;
 }
 
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 784 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, param) == 728);
-    assert!(offset_of!(Ops, constant_zero) == 736);
-    assert!(offset_of!(Ops, mip_slot) == 744);
-    assert!(offset_of!(Ops, load) == 752);
-    assert!(offset_of!(Ops, store) == 760);
-    assert!(offset_of!(Ops, push_if) == 768);
-    assert!(offset_of!(Ops, pop_if) == 776);
+    assert!(size_of::<Ops>() == 792 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, param) == 736);
+    assert!(offset_of!(Ops, constant_zero) == 744);
+    assert!(offset_of!(Ops, mip_slot) == 752);
+    assert!(offset_of!(Ops, load) == 760);
+    assert!(offset_of!(Ops, store) == 768);
+    assert!(offset_of!(Ops, push_if) == 776);
+    assert!(offset_of!(Ops, pop_if) == 784);
     assert!(size_of::<Builder>() == 48 && align_of::<Builder>() == 8);
     assert!(size_of::<Alu>() == 16 && align_of::<Alu>() == 8);
     assert!(offset_of!(Alu, nir) == 0);

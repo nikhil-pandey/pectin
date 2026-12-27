@@ -283,6 +283,7 @@ flowchart TD
     Compiler --> RenderState[Metal vertex, primitive and blend state]
     RenderState --> Attributes[Base vertex, point coordinates and stencil output]
     RenderState --> MetalRaster[Viewport, scissor and raster state]
+    RenderState --> XR[BGR10_XR tile loads and masked stores]
     RenderState --> Colors[Sample count, color attachments and blend validation]
     RenderState --> Inputs[Shader stage validation and vertex inputs]
     Attributes --> StencilDraws[Stencil draw sequence]
@@ -403,7 +404,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -740,6 +741,11 @@ Raster preparation from `e0a1237` matched 65,536 states, including empty scissor
 signed zero, NaN bias, attachment selection and stencil reference truncation. Native adapters only read the
 fields consumed by the draw. Both Darwin objects import the four Rust functions. Clip, targets, depth/stencil,
 argument buffers, mip cache, open passes and 131 simulated shared jobs passed with the integrated adapters.
+
+BGR10_XR shader lowering from `38e8def` adds 128 native comparisons covering tile reads, output validity,
+repeated stores and every write mask. All 808 serialized attribute shaders matched (696,476 bytes). Both
+Darwin objects use the Rust lowering. The 4,015 variants, targets, clip, reads, mip cache, argument buffers
+and 131 shared jobs passed offline. Verify tile conversion and destination preservation on the Pi.
 
 Render target setup from `2114b54` matched all 768 pipeline descriptors from the `3bc45d5` comparison,
 including 56 software-blended pipelines and 268 rejections. The render parity test covers sample normalization,

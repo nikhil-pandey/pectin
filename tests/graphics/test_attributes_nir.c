@@ -112,6 +112,46 @@ fragment(unsigned variant, unsigned step)
    compare(original, port, variant, step);
 }
 
+enum { XR_RGB, XR_RGBA, XR_REPEAT, XR_RG, XR_HALF, XR_UINT, XR_PARTIAL, XR_OTHER, XR_VARIANTS };
+
+static void
+xr_fragment(unsigned variant, unsigned mask)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "BGR10_XR");
+   /* Match AIR framebuffer fetch, including the alpha load for RGB outputs. */
+   nir_def *channels[4];
+   for (unsigned i = 0; i < 4; i++)
+      channels[i] = nir_load_tlb_color_brcm(&b, 1, 32, nir_imm_int(&b, variant == XR_OTHER),
+                                            .base = 0, .component = i);
+   const unsigned count = variant == XR_RGB ? 3 : variant == XR_RG ? 2 : 4;
+   nir_def *color = nir_vec(&b, channels, count);
+   enum glsl_base_type type = GLSL_TYPE_FLOAT;
+   if (variant == XR_HALF) {
+      type = GLSL_TYPE_FLOAT16;
+      color = nir_f2f16(&b, color);
+   } else if (variant == XR_UINT) {
+      type = GLSL_TYPE_UINT;
+      color = nir_f2u32(&b, color);
+   }
+   nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vector_type(type, count), "out");
+   out->data.location = variant == XR_OTHER ? FRAG_RESULT_DATA1 : FRAG_RESULT_DATA0;
+   b.shader->info.outputs_written |= BITFIELD64_BIT(out->data.location);
+   nir_store_var(&b, out, color, variant == XR_PARTIAL ? 5 : (1u << count) - 1);
+   if (variant == XR_REPEAT)
+      nir_store_var(&b, out, nir_imm_vec4(&b, -1.0f, 0.5f, 1.5f, 0.0f), 15);
+
+   nir_shader *original = b.shader;
+   nir_shader *port = nir_shader_clone(NULL, original);
+   struct rp_xr_lower ref = { .mask = mask }, rust = { .mask = mask };
+   NIR_PASS(_, original, nir_shader_intrinsics_pass, reference_rp_xr_instr, nir_metadata_control_flow, &ref);
+   NIR_PASS(_, port, nir_shader_intrinsics_pass, rp_xr_instr, nir_metadata_control_flow, &rust);
+   if (ref.invalid != rust.invalid || !!ref.packed != !!rust.packed) {
+      fprintf(stderr, "XR output state mismatch variant=%u mask=%u\n", variant, mask);
+      exit(1);
+   }
+   compare(original, port, variant, mask);
+}
+
 int
 main(void)
 {
@@ -126,6 +166,9 @@ main(void)
    for (unsigned variant = 0; variant < 40; variant++)
       for (unsigned step = 0; step <= 8; step++)
          fragment(variant, step);
+   for (unsigned variant = 0; variant < XR_VARIANTS; variant++)
+      for (unsigned mask = 0; mask < 16; mask++)
+         xr_fragment(variant, mask);
    mf_device_finish(&g_dev);
    printf("Render attributes matched %u shaders (%zu bytes)\n", cases, bytes);
    return 0;
