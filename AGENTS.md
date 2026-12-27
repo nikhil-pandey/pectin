@@ -79,6 +79,10 @@ Follow the language's filename conventions and nearby examples, such as `snake_c
 
 ## Rust build and validation
 
+Write safe Rust. Use `#![forbid(unsafe_code)]` in safe crates. Where a native or hardware interface requires
+`unsafe`, deny it by default and confine exceptions to the smallest reviewed boundary. Keep ordinary callers safe.
+Follow the [Rust safety rules](docs/rust-migration.md#rust-safety) and document each safety obligation.
+
 Build and test every crate with Bazel. Keep Cargo and Bazel lockfiles in sync. Declare precise inputs for cache reuse.
 Only trusted post-merge builds may populate shared caches. PR gates must never write to them. Keep private inputs,
 signing and lab work off BuildBuddy. Follow the [cache and CI policy](docs/rust-migration.md#cache-and-ci-policy).

@@ -22,6 +22,8 @@
    around the tree. Add a standalone tool only for a real, documented responsibility.
 8. **Keep the checkout self-contained.** Preserve attribution and packaged notices. Keep private references, credentials,
    Apple media, firmware, local inputs and lab data out of Git and shared build services.
+9. **Use safe Rust by default.** Keep algorithms, parsers, state machines and policy free of `unsafe`. Only a verified
+   interface requirement can justify an exception. Follow the [Rust safety rules](#rust-safety) before adding one.
 
 ## Scope and status
 
@@ -31,6 +33,45 @@ can also contain C logic. Audit their consumers individually instead of treating
 
 This is a plan. All phases start **planned**. No crate, build target or hardware result is implied by its appearance
 below. Update the [migration record](#migration-record) as each component lands.
+
+## Rust safety
+
+Start with safe types, checked conversions, slices and explicit ownership. A pointer in the original C code, a
+borrow-checker error or a hoped-for speedup does not justify `unsafe`. Prefer an existing sound interface when one
+is available. Do not add a dependency just to hide an unsafe operation.
+
+### Enforce the boundary
+
+- Use `#![forbid(unsafe_code)]` at the root of every crate that can be entirely safe. This prevents local overrides.
+- If a crate must cross a native or hardware boundary, use `#![deny(unsafe_code)]` at its root. Allow the lint only
+  on the smallest necessary item or dedicated leaf module, with a reason. Never disable it across the crate or
+  workspace. Keep the safe implementation in separate modules with no exception.
+- Require `#![deny(unsafe_op_in_unsafe_fn)]` and `#![deny(clippy::undocumented_unsafe_blocks)]` for first-party Rust.
+  Apply the same policy to tests and both build paths. Use explicit blocks around individual unsafe operations,
+  including inside unsafe functions. Include the lint checks in Bazel validation as crates land.
+- Keep raw bindings, pointer conversion, register access and assembly local to their boundary. Pass ordinary Rust
+  values, constrained handles or lifetime-bound borrows to the rest of the crate. Do not expose raw bindings through
+  a general-purpose public module. Extract a separate binding crate only when the compilation boundary warrants it.
+
+### Review each exception
+
+1. Identify the external contract and explain why safe Rust cannot express the operation. Cite the relevant header,
+   ABI, hardware specification or verified caller. Cover unsafe attributes, foreign declarations and trait
+   implementations as well as blocks.
+2. Write a local `// SAFETY:` comment explaining why each operation is sound. For an unsafe function, document the
+   caller's obligations under `# Safety`. For an unsafe `Send` or `Sync` implementation, justify thread access,
+   synchronization and destruction explicitly.
+3. Check what can be checked before crossing the boundary. Account for validity, length, alignment, initialization,
+   aliasing, lifetimes and ownership as applicable. For interrupts and DMA, establish who may access memory and
+   when completion, cache maintenance and ordering make reuse safe.
+4. A safe wrapper must be sound for every call that safe Rust permits. If an obligation can only be met by the
+   foreign caller, keep that entry point unsafe and carry the obligation there. Never let a panic unwind across
+   the native boundary. Review the exception when callers or layouts change and remove it when no longer needed.
+
+For the pacing pilot, keep `hevc-decoder/src/pace.rs` entirely safe. The C-facing adapter owns the contract for
+`struct pace *` and limits the mutable borrow to the call. A null check alone cannot establish pointer validity or
+exclusive access. The pacing algorithm takes a normal mutable reference and has no knowledge of raw pointers.
+Run the existing C workload through this adapter so verification covers the boundary as well as the algorithm.
 
 ## Phase 0 — Build foundation
 
