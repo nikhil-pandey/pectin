@@ -268,6 +268,7 @@ flowchart TD
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
     AIR --> WorkItems[OpenCL grid dimensions and image channel queries]
+    WorkItems --> ShuffleCL[OpenCL one- and two-vector shuffles]
     AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
@@ -459,7 +460,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot integrated
+    class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class Compiler,AIR active
 ```
 
@@ -1061,6 +1062,11 @@ The SIMD group port from `934fb84` matched the corrected C in 13,098 calls, incl
 The comparison checked serialized instructions, subgroup flags, scratch storage and publication counts.
 The native suite now compares 26 subgroup operations in six modes. The existing 19,780 lowering cases and
 V3D optimizer checks passed. Verify lane behavior and barriers on hardware.
+
+OpenCL vector shuffles from `9e94fe7` matched the original 284,164 serialized bytes including the buffer
+mask. The 120 calls used one or two inputs, 8-, 16- and 32-bit elements and input lengths 2, 3, 4, 8 and 16.
+Both implementations rejected mismatched widths after the separate fix. Both Darwin objects call Rust.
+OpenCL, bit operations, rounding and 131 shared jobs passed on Linux ARM64.
 
 OpenCL queries from `8501d09` matched 8,352 bytes of serialized NIR and buffer mask for a temporary kernel
 covering all seven grid vectors, constant and dynamic indices, work dimensions and both channel queries.

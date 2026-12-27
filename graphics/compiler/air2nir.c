@@ -1888,7 +1888,6 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    if (emit_opencl_memory(c, inst, name, nargs))
       return true;
    if (starts(name, "air.shuffle.") || starts(name, "air.shuffle2.")) {
-      /* component i is component mask[i] of the one or two vectors, modulo their length */
       nir_def *v0 = getd(c, LLVMGetOperand(inst, 0)), *v1 = nargs == 3 ? getd(c, LLVMGetOperand(inst, 1)) : NULL;
       nir_def *mask = getd(c, LLVMGetOperand(inst, nargs - 1));
       if (c->failed)
@@ -1897,15 +1896,7 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
          fail(c, "OpenCL shuffle inputs have different element widths");
          return true;
       }
-      const unsigned n = v0->num_components == 3 ? 4 : v0->num_components;
-      nir_def *out[NIR_MAX_VEC_COMPONENTS];
-      for (unsigned i = 0; i < mask->num_components; i++) {
-         nir_def *m = nir_u2u32(b, nir_channel(b, mask, i)), *k = nir_iand_imm(b, m, n - 1);
-         out[i] = nir_vector_extract(b, v0, k);
-         if (v1)
-            out[i] = nir_bcsel(b, nir_ine_imm(b, nir_iand_imm(b, m, n), 0), nir_vector_extract(b, v1, k), out[i]);
-      }
-      set_def(c, inst, nir_vec(b, out, mask->num_components));
+      set_def(c, inst, mf_air_opencl_shuffle(b, v0, v1, mask));
       return true;
    }
    return false;

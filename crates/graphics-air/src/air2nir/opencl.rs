@@ -1,6 +1,6 @@
-//! OpenCL work-item and image metadata queries.
+//! OpenCL work-item and image metadata queries and vector shuffles.
 
-use crate::nir::{Builder, Def, texture::Call};
+use crate::nir::{Builder, Def, MAX_COMPONENTS, texture::Call};
 
 // Checked against air2nir.h by the caller in air2nir.c.
 const RANGE: i32 = 0;
@@ -73,4 +73,30 @@ pub(crate) fn query<'a>(
         .ok_or(Error::MissingDimension)?;
     // Dimensions past Z return one for sizes and counts, zero for IDs and offsets.
     Ok(b.opencl_component(vector, dimension, size))
+}
+
+pub(crate) fn shuffle<'a>(
+    b: Builder<'a>,
+    first: Def<'a>,
+    second: Option<Def<'a>>,
+    mask: Def<'a>,
+) -> Def<'a> {
+    // A three-component input occupies four lanes for mask arithmetic.
+    // The next bit above the lane index selects the second input.
+    let width = match first.components() {
+        3 => 4,
+        n => u64::from(n),
+    };
+    let mut lanes = [first; MAX_COMPONENTS];
+    let result = &mut lanes[..mask.components() as usize];
+    for (i, lane) in result.iter_mut().enumerate() {
+        let selector = b.u2u32(b.channel(mask, i as u32));
+        let index = b.iand_imm(selector, width - 1);
+        *lane = b.vector_extract(first, index);
+        if let Some(second) = second {
+            let use_second = b.ine_imm(b.iand_imm(selector, width), 0);
+            *lane = b.bcsel(use_second, b.vector_extract(second, index), *lane);
+        }
+    }
+    b.vector(result)
 }

@@ -1,4 +1,4 @@
-//! OpenCL query builders and the translator's operand lookup in air_lower.h.
+//! OpenCL builders and the translator's operand lookup in air_lower.h.
 
 use super::{
     Builder, Def,
@@ -70,4 +70,20 @@ unsafe extern "C" fn mf_air_opencl_query<'a>(
     }
     out.handled = true;
     out
+}
+
+/// # Safety
+/// Supply an exclusive builder and live definitions from its shader with
+/// valid NIR component counts. The second input may be null. When present
+/// its elements must have the same bit width as the first input's.
+// SAFETY: Sole definition of mf_air_opencl_shuffle in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_opencl_shuffle<'a>(
+    b: Builder<'a>,
+    first: Def<'a>,
+    second: Def<'a>,
+    mask: Def<'a>,
+) -> Def<'a> {
+    let second = (!second.0.is_null()).then_some(second);
+    opencl::shuffle(b, first, second, mask)
 }
