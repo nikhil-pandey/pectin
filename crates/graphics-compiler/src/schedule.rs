@@ -1,5 +1,5 @@
 //! Ownership decisions for deferred translations and compiled draw variants.
-//! The native caller samples state and applies the action under the pipeline lock.
+//! Native callbacks retain the pipeline and synchronize each state transition.
 #![forbid(unsafe_code)]
 
 #[repr(u8)]
@@ -81,6 +81,150 @@ impl Variant {
             _ => Action::Ignore,
         }
     }
+}
+
+// Draws can take over queued work. A wakeup may belong to another variant,
+// so recheck the translation under the same lock after every wait or run.
+pub(crate) fn ensure_translated(
+    mut state: Translation,
+    mut advance: impl FnMut(Action) -> Translation,
+) -> bool {
+    loop {
+        match state.action(Request::Draw, false) {
+            Action::Ready => return true,
+            action @ (Action::Wait | Action::Run) => state = advance(action),
+            _ => return false,
+        }
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum TranslationStep {
+    Translate = 0,
+    Discard = 1,
+    FindFields = 2,
+    PublishFailure = 3,
+    PublishSuccess = 4,
+    Predict = 5,
+    CompilePrediction = 6,
+}
+
+pub(crate) fn run_translation(configured: bool, mut perform: impl FnMut(TranslationStep) -> bool) {
+    use TranslationStep::*;
+    if !perform(Translate) {
+        perform(Discard);
+        perform(PublishFailure);
+        return;
+    }
+    // A fragment configuration is supplied only at draw time.
+    if !configured {
+        perform(FindFields);
+    }
+    // Publish before prediction. Another thread can claim the same key in
+    // between, so prediction uses the same locked lookup as a draw.
+    perform(PublishSuccess);
+    if !configured && perform(Predict) {
+        perform(CompilePrediction);
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum VariantStep {
+    Create = 0,
+    TakeOver = 1,
+    Release = 2,
+    BeginWait = 3,
+    Wait = 4,
+    EndWait = 5,
+    Unlock = 6,
+    Compile = 7,
+    Relock = 8,
+    CheckResult = 9,
+    OutOfMemory = 10,
+}
+
+// Called with the pipeline locked. Only draws wait or inspect the result.
+// A worker or predictor finishes as soon as it has published its own work.
+pub(crate) fn schedule_variant(
+    state: Variant,
+    request: Request,
+    destroyed: bool,
+    mut perform: impl FnMut(VariantStep) -> bool,
+) -> bool {
+    use VariantStep::*;
+    let draw = request == Request::Draw;
+    let action = state.action(request, false, destroyed);
+    match action {
+        Action::Create => {
+            if !perform(Create) {
+                perform(Unlock);
+                if draw {
+                    perform(OutOfMemory);
+                }
+                return false;
+            }
+        }
+        Action::Run => {
+            perform(TakeOver);
+        }
+        Action::Wait => {
+            perform(BeginWait);
+            while !perform(Wait) {}
+            perform(EndWait);
+        }
+        Action::Release => {
+            perform(Release);
+        }
+        _ => {}
+    }
+    if matches!(action, Action::Create | Action::Run) {
+        perform(Unlock);
+        perform(Compile);
+        if !draw {
+            return false;
+        }
+        perform(Relock);
+    }
+    let ok = draw && perform(CheckResult);
+    perform(Unlock);
+    ok
+}
+
+#[repr(u8)]
+pub(crate) enum PollStep {
+    QueueTranslation = 0,
+    StillMissing = 1,
+    QueueVariant = 2,
+    NoWorkers = 3,
+}
+
+// Polling never waits. Only a deferred translation or a previously missing
+// variant can fall through to a synchronous draw when no worker is available.
+pub(crate) fn draw_ready(
+    translation: Translation,
+    lookup: impl FnOnce() -> Action,
+    mut perform: impl FnMut(PollStep) -> bool,
+) -> i32 {
+    use PollStep::*;
+    match translation.action(Request::Poll, false) {
+        Action::Failed => return -1,
+        Action::Queue => {
+            perform(QueueTranslation);
+        }
+        Action::Ready => match lookup() {
+            Action::Failed => return -1,
+            Action::Ready => return 1,
+            Action::Queue => {
+                // A second lookup may find another caller's request.
+                if perform(StillMissing) {
+                    perform(QueueVariant);
+                }
+            }
+            _ => return 0,
+        },
+        _ => {}
+    }
+    i32::from(perform(NoWorkers))
 }
 
 pub(crate) fn thread_limit(setting: i32, configured: u32, active: impl FnOnce() -> i32) -> u32 {

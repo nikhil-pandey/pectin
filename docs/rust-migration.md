@@ -286,7 +286,8 @@ flowchart TD
     RenderState --> Inputs[Shader stage validation and vertex inputs]
     Attributes --> StencilDraws[Stencil draw sequence]
     RenderState --> CompileQueue[Background compilation and draw takeover]
-    CompileQueue --> Keys[Pipeline sharing and disk cache keys]
+    CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
+    Acquisition --> Keys[Pipeline sharing and disk cache keys]
     RenderState --> Specialization[Fragment fields and variant selection]
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> Split[Draw capacity and split pass storage]
@@ -396,7 +397,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -704,6 +705,11 @@ The compile queue from `4b26902` matched 180 scheduling decisions, 3,230 thread 
 A native comparison held 33 jobs per round and varied how many had already started. Cancellation, retained
 variants and reference counts matched across 64 rounds. Native pthreads retain the locks, condition variables
 and priority overrides. The Linux configuration subset passed. Verify Mach priorities on macOS.
+
+Deferred translation and variant scheduling from `b5613de` matched 18 translation, 176 variant and 80
+polling traces. Native code retains locks, condition variables, resource ownership and thread priority.
+The Linux configuration subset, cancellation, worker unavailability, failed translation and background
+polling matched C. Both Darwin objects import the Rust schedulers. All 131 simulated jobs passed.
 
 The pipeline key serializer from `802c3b6` matched 512 byte streams and allocation capacities. The native
 configuration workload wrote the same 17 files byte for byte with both implementations. Native code retains
@@ -1042,6 +1048,11 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Concurrent variant requests (open).** At `1ff2872`, a draw poll releases the pipeline lock between
+its final variant lookup and insertion in `rp_queue_compile`. Two concurrent pollers could enqueue the
+same key. Static review found the same ordering in the port. Reproduce with concurrent callers before
+changing queue behavior. The single-poller tests do not establish whether this occurs in practice.
 
 **Compute scratch bounds.** At `dc83be0`, the dispatch check added a 32-bit upload length to the scratch
 cursor before testing capacity. A bounded arithmetic comparison showed that this sum could wrap and

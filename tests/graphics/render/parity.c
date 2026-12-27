@@ -84,6 +84,153 @@ check_schedule(void)
    puts("Matched 180 compile decisions, 3230 thread limits and 561 queue drains");
 }
 
+/* Expected callback order from mfcs.c at b5613de. The scripts also check
+ * where the pipeline lock is dropped and which steps may be skipped. */
+struct compile_trace {
+   uint8_t steps[8], replies[8];
+   unsigned count, seen;
+};
+
+static void
+expect_step(struct compile_trace *trace, uint8_t step, uint8_t reply)
+{
+   assert(trace->count < sizeof(trace->steps));
+   trace->steps[trace->count] = step;
+   trace->replies[trace->count++] = reply;
+}
+
+static uint8_t
+compile_reply(void *context, uint8_t step)
+{
+   struct compile_trace *trace = context;
+   assert(trace->seen < trace->count && trace->steps[trace->seen] == step);
+   return trace->replies[trace->seen++];
+}
+
+static bool
+compile_step(void *context, uint8_t step)
+{
+   return compile_reply(context, step);
+}
+
+static uint8_t
+lookup_variant(void *context)
+{
+   return compile_reply(context, UINT8_MAX);
+}
+
+static void
+check_translation_steps(void)
+{
+   for (unsigned flags = 0; flags < 8; ++flags) {
+      const bool configured = flags & 1, translated = flags & 2, predicted = flags & 4;
+      struct compile_trace trace = {0};
+      expect_step(&trace, RP_TRANSLATE, translated);
+      if (!translated)
+         expect_step(&trace, RP_DISCARD_TEMPLATES, true);
+      else if (!configured)
+         expect_step(&trace, RP_FIND_FIELDS, true);
+      expect_step(&trace, translated ? RP_PUBLISH_SUCCESS : RP_PUBLISH_FAILURE, true);
+      if (translated && !configured) {
+         expect_step(&trace, RP_PREDICT_KEY, predicted);
+         if (predicted)
+            expect_step(&trace, RP_COMPILE_PREDICTION, true);
+      }
+      pectin_run_translation(configured, &trace, compile_step);
+      assert(trace.seen == trace.count);
+   }
+
+   for (unsigned state = RP_X_DONE; state <= RP_X_FAILED; ++state)
+      for (unsigned ok = 0; ok <= 1; ++ok) {
+         struct compile_trace trace = {0};
+         const uint8_t final = ok ? RP_X_DONE : RP_X_FAILED;
+         if (state == RP_X_PENDING || state == RP_X_QUEUED)
+            expect_step(&trace, RP_RUN, final);
+         if (state == RP_X_RUNNING) {
+            expect_step(&trace, RP_WAIT, RP_X_RUNNING);
+            expect_step(&trace, RP_WAIT, final);
+         }
+         const bool ready = state == RP_X_DONE || (state != RP_X_FAILED && ok);
+         assert(pectin_ensure_translated(state, &trace, compile_reply) == ready);
+         assert(trace.seen == trace.count);
+      }
+}
+
+static void
+check_variant_steps(void)
+{
+   const uint8_t requests[] = {RP_DRAW, RP_PREDICT, RP_WORKER};
+   for (unsigned i = 0; i < sizeof(requests); ++i) {
+      const bool draw = requests[i] == RP_DRAW, worker = requests[i] == RP_WORKER;
+      for (unsigned state = RP_V_QUEUED; state <= RP_V_MISSING; ++state) {
+         if (worker && state == RP_V_MISSING)
+            continue;
+         for (unsigned flags = 0; flags < 16; ++flags) {
+            const bool destroyed = flags & 1, allocated = flags & 2, ok = flags & 4, wake = flags & 8;
+            const bool released = worker && destroyed;
+            const bool oom = state == RP_V_MISSING && !allocated;
+            const bool compile = (state == RP_V_MISSING && allocated) || (state == RP_V_QUEUED && !released);
+            struct compile_trace trace = {0};
+            if (state == RP_V_MISSING)
+               expect_step(&trace, RP_CREATE_VARIANT, allocated);
+            if (state == RP_V_QUEUED)
+               expect_step(&trace, released ? RP_RELEASE_VARIANT : RP_TAKE_VARIANT, true);
+            if (compile) {
+               expect_step(&trace, RP_UNLOCK_PIPELINE, true);
+               expect_step(&trace, RP_COMPILE_VARIANT, true);
+               if (draw)
+                  expect_step(&trace, RP_RELOCK_PIPELINE, true);
+            } else if (state == RP_V_COMPILING && draw) {
+               expect_step(&trace, RP_BEGIN_WAIT, true);
+               if (wake)
+                  expect_step(&trace, RP_WAIT_VARIANT, false);
+               expect_step(&trace, RP_WAIT_VARIANT, true);
+               expect_step(&trace, RP_END_WAIT, true);
+            }
+            if (draw && !oom)
+               expect_step(&trace, RP_CHECK_VARIANT, ok);
+            if (draw || !compile)
+               expect_step(&trace, RP_UNLOCK_PIPELINE, true);
+            if (draw && oom)
+               expect_step(&trace, RP_VARIANT_OOM, false);
+            assert(pectin_schedule_variant(state, requests[i], destroyed, &trace, compile_step) == (draw && !oom && ok));
+            assert(trace.seen == trace.count);
+         }
+      }
+   }
+}
+
+static void
+check_draw_poll(void)
+{
+   const uint8_t results[] = {RP_READY, RP_FAILED, RP_WAIT, RP_QUEUE};
+   for (unsigned state = RP_X_DONE; state <= RP_X_FAILED; ++state)
+      for (unsigned i = 0; i < sizeof(results); ++i)
+         for (unsigned flags = 0; flags < 4; ++flags) {
+            const bool missing = flags & 1, no_workers = flags & 2;
+            struct compile_trace trace = {0};
+            int ready = no_workers;
+            if (state == RP_X_DONE)
+               expect_step(&trace, UINT8_MAX, results[i]);
+            if (state == RP_X_FAILED)
+               ready = -1;
+            else if (state == RP_X_DONE && results[i] != RP_QUEUE)
+               ready = results[i] == RP_READY ? 1 : results[i] == RP_FAILED ? -1 : 0;
+            else {
+               if (state == RP_X_PENDING)
+                  expect_step(&trace, RP_QUEUE_TRANSLATION, true);
+               if (state == RP_X_DONE) {
+                  expect_step(&trace, RP_STILL_MISSING, missing);
+                  if (missing)
+                     expect_step(&trace, RP_QUEUE_VARIANT, true);
+               }
+               expect_step(&trace, RP_NO_WORKERS, no_workers);
+            }
+            assert(pectin_draw_ready(state, &trace, lookup_variant, compile_step) == ready);
+            assert(trace.seen == trace.count);
+         }
+}
+
 static void
 copy_key(void *context, const void *part, size_t n)
 {
@@ -540,6 +687,10 @@ int
 main(void)
 {
    check_schedule();
+   check_translation_steps();
+   check_variant_steps();
+   check_draw_poll();
+   puts("Matched 18 translation, 176 variant and 80 draw polling traces");
    check_pipeline_keys();
    check_specialization();
    check_coverage();

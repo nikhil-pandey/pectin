@@ -1,7 +1,7 @@
 //! Private compile queue ABI from mfcs_render.h.
 #![allow(
     unsafe_code,
-    reason = "Borrow the intrusive job list protected by g_rpq_lock"
+    reason = "Call synchronous native compiler steps and borrow the locked job queue"
 )]
 
 use crate::schedule::{self, Action, Request, Translation, Variant};
@@ -28,6 +28,78 @@ extern "C" fn pectin_variant_action(
     destroyed: bool,
 ) -> Action {
     state.action(request, ok, destroyed)
+}
+
+/// # Safety
+/// Hold the pipeline lock and keep its reference and context live. The
+/// callback must wait or run synchronously without unwinding, returning a
+/// valid translation state with the lock held again in either case.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ensure_translated(
+    state: Translation,
+    context: *mut c_void,
+    advance: unsafe extern "C" fn(*mut c_void, Action) -> Translation,
+) -> bool {
+    // SAFETY: Only Wait and Run are requested. Rust never borrows the pipeline.
+    schedule::ensure_translated(state, |action| unsafe { advance(context, action) })
+}
+
+/// # Safety
+/// Own the running translation. Keep the pipeline, its deferred description
+/// and the private error and prediction storage live through the last step.
+/// The callback must complete each step synchronously without unwinding.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_run_translation(
+    configured: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, schedule::TranslationStep) -> bool,
+) {
+    // SAFETY: The context remains native and is never retained across calls.
+    schedule::run_translation(configured, |step| unsafe { perform(context, step) });
+}
+
+/// # Safety
+/// Hold the pipeline lock and supply a matching Draw, Predict or Worker
+/// request. Retain the pipeline and context until return, including the draw
+/// key and diagnostics when applicable. A worker must hold its queued job's
+/// reference. Steps run synchronously without unwinding. Rust requests one
+/// final unlock on every path and never borrows the variant across a wait.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_schedule_variant(
+    state: Variant,
+    request: Request,
+    destroyed: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, schedule::VariantStep) -> bool,
+) -> bool {
+    // SAFETY: The native callback owns all state, including runner and lock.
+    schedule::schedule_variant(state, request, destroyed, |step| unsafe {
+        perform(context, step)
+    })
+}
+
+/// # Safety
+/// Retain the pipeline, draw state, output and temporary key until return.
+/// Both callbacks must run synchronously without unwinding. Lookup must
+/// return a valid Action and must not retain an unclaimed variant pointer.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_draw_ready(
+    translation: Translation,
+    context: *mut c_void,
+    lookup: unsafe extern "C" fn(*mut c_void) -> Action,
+    perform: unsafe extern "C" fn(*mut c_void, schedule::PollStep) -> bool,
+) -> i32 {
+    schedule::draw_ready(
+        translation,
+        // SAFETY: Lookup runs at most once after publication, before any key use.
+        || unsafe { lookup(context) },
+        // SAFETY: Calls are sequential. Rust never dereferences the shared context.
+        |step| unsafe { perform(context, step) },
+    )
 }
 
 /// # Safety

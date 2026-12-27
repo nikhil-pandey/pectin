@@ -3062,44 +3062,91 @@ rp_new_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key, enum rp
    return v;
 }
 
-/* The variant for 'key': compiled now on this thread if nobody has started
- * it (a queued background compile is taken over), else waited for. Holds no
- * global lock: other passes and compiles go on meanwhile. */
 static struct rp_variant *
-rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, size_t err_size)
+rp_find_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key)
 {
-   pthread_mutex_lock(&p->lock);
    struct rp_variant *v = p->variants;
    while (v && memcmp(&v->key, key, sizeof(*key)))
       v = v->next;
-   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_DRAW, false, false);
-   if (action == RP_CREATE) {
-      v = rp_new_variant_locked(p, key, RP_V_COMPILING);
-      if (!v) {
-         pthread_mutex_unlock(&p->lock);
-         snprintf(err, err_size, "out of memory");
-         return NULL;
-      }
-      pthread_mutex_unlock(&p->lock);
-      rp_run_variant(p, v);
-      pthread_mutex_lock(&p->lock);
-   } else if (action == RP_RUN) {
+   return v;
+}
+
+struct rp_variant_request {
+   struct mfrp_pipeline *p;
+   const struct rp_key *key;
+   struct rp_variant *v;
+   char *err;
+   size_t err_size;
+   uint64_t wait_start;
+};
+
+static bool
+rp_variant_step(void *data, uint8_t step)
+{
+   struct rp_variant_request *job = data;
+   struct mfrp_pipeline *p = job->p;
+   struct rp_variant *v = job->v;
+   switch (step) {
+   case RP_CREATE_VARIANT:
+      job->v = rp_new_variant_locked(p, job->key, RP_V_COMPILING);
+      return job->v != NULL;
+   case RP_TAKE_VARIANT:
       v->state = RP_V_COMPILING;
       v->runner = pthread_self();
+      return true;
+   case RP_RELEASE_VARIANT:
+      v->state = RP_V_DONE;
+      v->ok = false;
+      snprintf(v->err, sizeof(v->err), "%s: released before it was compiled", p->name);
+      return true;
+   case RP_BEGIN_WAIT:
+      job->wait_start = rp_now_us();
+      return true;
+   case RP_WAIT_VARIANT:
+      rp_wait_locked(p, v->runner);
+      return v->state == RP_V_DONE;
+   case RP_END_WAIT:
+      logf_("mfrp: %s: waited %llu ms for its compile", p->name,
+            (unsigned long long)((rp_now_us() - job->wait_start) / 1000));
+      return true;
+   case RP_UNLOCK_PIPELINE:
       pthread_mutex_unlock(&p->lock);
+      return true;
+   case RP_COMPILE_VARIANT:
       rp_run_variant(p, v);
+      return true;
+   case RP_RELOCK_PIPELINE:
       pthread_mutex_lock(&p->lock);
-   } else if (action == RP_WAIT) {
-      const uint64_t t0 = rp_now_us();
-      while (v->state != RP_V_DONE)
-         rp_wait_locked(p, v->runner);
-      logf_("mfrp: %s: waited %llu ms for its compile", p->name, (unsigned long long)((rp_now_us() - t0) / 1000));
+      return true;
+   case RP_CHECK_VARIANT:
+      if (!v->ok)
+         snprintf(job->err, job->err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
+      return v->ok;
+   case RP_VARIANT_OOM:
+      snprintf(job->err, job->err_size, "out of memory");
+      return false;
+   default: abort();
    }
-   const bool ok = v->ok;
-   if (!ok)
-      snprintf(err, err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
-   pthread_mutex_unlock(&p->lock);
-   return ok ? v : NULL;
+}
+
+/* The worker already holds the queued variant. A draw or prediction must
+ * look it up and claim it under the same lock, before cancellation can free it. */
+static struct rp_variant *
+rp_request_variant(struct rp_variant_request *job, uint8_t request)
+{
+   struct mfrp_pipeline *p = job->p;
+   pthread_mutex_lock(&p->lock);
+   if (request != RP_WORKER)
+      job->v = rp_find_variant_locked(p, job->key);
+   const uint8_t state = job->v ? job->v->state : RP_V_MISSING;
+   return pectin_schedule_variant(state, request, p->destroyed, job, rp_variant_step) ? job->v : NULL;
+}
+
+static struct rp_variant *
+rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, size_t err_size)
+{
+   struct rp_variant_request job = { .p = p, .key = key, .err = err, .err_size = err_size };
+   return rp_request_variant(&job, RP_DRAW);
 }
 
 /* ---- background compiles ---------------------------------------------------- */
@@ -3155,24 +3202,10 @@ rp_compile_worker(void *arg)
          pthread_mutex_unlock(&p->lock);
          if (action == RP_RUN)
             rp_run_translate(p);
-         rp_unref(p);
-         pthread_mutex_lock(&g_rpq_lock);
-         continue;
+      } else {
+         struct rp_variant_request job = { .p = p, .v = v };
+         rp_request_variant(&job, RP_WORKER);
       }
-      pthread_mutex_lock(&p->lock);
-      const uint8_t action = pectin_variant_action(v->state, RP_WORKER, false, p->destroyed);
-      if (action == RP_RUN) {
-         v->state = RP_V_COMPILING;
-         v->runner = pthread_self();
-      } else if (action == RP_RELEASE) {
-         /* the pipeline was released before its compile started */
-         v->state = RP_V_DONE;
-         v->ok = false;
-         snprintf(v->err, sizeof(v->err), "%s: released before it was compiled", p->name);
-      }
-      pthread_mutex_unlock(&p->lock);
-      if (action == RP_RUN)
-         rp_run_variant(p, v);
       rp_unref(p);
       pthread_mutex_lock(&g_rpq_lock);
    }
@@ -3245,78 +3278,81 @@ rp_queue_translate(struct mfrp_pipeline *p)
       logf_("mfrp: %s: no compile thread, translated at its first draw", p->name);
 }
 
-/* Translates deferred pipeline p (the caller moved it to RP_X_RUNNING), publishes the result and
- * compiles the variant its draws will most likely need right away, on this thread. */
-static void
-rp_run_translate(struct mfrp_pipeline *p)
-{
+struct rp_translation {
+   struct mfrp_pipeline *p;
    char err[256];
-   err[0] = 0;
-   bool ok = rp_translate(p, p->ddesc, err, sizeof(err));
-   if (!ok) {
-      logf_("mfrp: pipeline %s refused: %s", p->name, err);
+   struct rp_key prediction;
+};
+
+static bool
+rp_translation_step(void *data, uint8_t step)
+{
+   struct rp_translation *job = data;
+   struct mfrp_pipeline *p = job->p;
+   switch (step) {
+   case RP_TRANSLATE:
+      return rp_translate(p, p->ddesc, job->err, sizeof(job->err));
+   case RP_DISCARD_TEMPLATES:
+      logf_("mfrp: pipeline %s refused: %s", p->name, job->err);
       ralloc_free(p->vs.tmpl);
       ralloc_free(p->fs.tmpl);
       p->vs.tmpl = p->fs.tmpl = NULL;
-   } else if (!p->ddesc->fs_config) {
+      return true;
+   case RP_FIND_FIELDS:
       rp_find_fields(p);
+      return true;
+   case RP_PUBLISH_FAILURE:
+   case RP_PUBLISH_SUCCESS:
+      pthread_mutex_lock(&p->lock);
+      p->xlate = step == RP_PUBLISH_SUCCESS ? RP_X_DONE : RP_X_FAILED;
+      if (step == RP_PUBLISH_FAILURE)
+         snprintf(p->xlate_err, sizeof(p->xlate_err), "%s", job->err[0] ? job->err : "the AIR does not translate");
+      pthread_cond_broadcast(&p->cond);
+      pthread_mutex_unlock(&p->lock);
+      return true;
+   case RP_PREDICT_KEY:
+      return rp_predict_key(p, &job->prediction);
+   case RP_COMPILE_PREDICTION: {
+      struct rp_variant_request prediction = { .p = p, .key = &job->prediction };
+      rp_request_variant(&prediction, RP_PREDICT);
+      return true;
    }
-   pthread_mutex_lock(&p->lock);
-   p->xlate = ok ? RP_X_DONE : RP_X_FAILED;
-   if (!ok)
-      snprintf(p->xlate_err, sizeof(p->xlate_err), "%s", err[0] ? err : "the AIR does not translate");
-   pthread_cond_broadcast(&p->cond);
-   pthread_mutex_unlock(&p->lock);
-   if (!ok)
-      return;
-   struct rp_key pk;
-   /* a configuration is known only at a draw */
-   if (p->ddesc->fs_config || !rp_predict_key(p, &pk))
-      return;
-   pthread_mutex_lock(&p->lock);
-   struct rp_variant *v = p->variants;
-   while (v && memcmp(&v->key, &pk, sizeof(pk)))
-      v = v->next;
-   struct rp_variant *mine = NULL;
-   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_PREDICT, false, false);
-   if (action == RP_CREATE)
-      mine = rp_new_variant_locked(p, &pk, RP_V_COMPILING);
-   else if (action == RP_RUN) {
-      v->state = RP_V_COMPILING;
-      v->runner = pthread_self();
-      mine = v;
+   default: abort();
    }
-   pthread_mutex_unlock(&p->lock);
-   if (mine)
-      rp_run_variant(p, mine);
 }
 
-/* mfrp_draw on a deferred pipeline: translated first (taken over if it is waiting, waited for if
- * a compile thread is at it). */
+/* The caller set RP_X_RUNNING and retains p through prediction. */
+static void
+rp_run_translate(struct mfrp_pipeline *p)
+{
+   struct rp_translation job = { .p = p };
+   pectin_run_translation(p->ddesc->fs_config, &job, rp_translation_step);
+}
+
+static uint8_t
+rp_advance_translation(void *data, uint8_t action)
+{
+   struct mfrp_pipeline *p = data;
+   if (action == RP_RUN) {
+      rp_translating_locked(p);
+      pthread_mutex_unlock(&p->lock);
+      rp_run_translate(p);
+      pthread_mutex_lock(&p->lock);
+   } else {
+      rp_wait_locked(p, p->runner);
+   }
+   return p->xlate;
+}
+
 static bool
 rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
 {
    pthread_mutex_lock(&p->lock);
-   for (;;) {
-      const uint8_t action = pectin_translation_action(p->xlate, RP_DRAW, false);
-      if (action == RP_READY)
-         break;
-      if (action == RP_FAILED) {
-         snprintf(err, err_size, "%s", p->xlate_err);
-         pthread_mutex_unlock(&p->lock);
-         return false;
-      }
-      if (action == RP_RUN) {
-         rp_translating_locked(p);
-         pthread_mutex_unlock(&p->lock);
-         rp_run_translate(p);
-         pthread_mutex_lock(&p->lock);
-         continue;
-      }
-      rp_wait_locked(p, p->runner);
-   }
+   const bool ok = pectin_ensure_translated(p->xlate, p, rp_advance_translation);
+   if (!ok)
+      snprintf(err, err_size, "%s", p->xlate_err);
    pthread_mutex_unlock(&p->lock);
-   return true;
+   return ok;
 }
 
 uint32_t
@@ -3581,9 +3617,7 @@ rp_values_variant(struct mfrp_pipeline *p, const struct mfrp_draw_state *st, con
    if (!st->fs_values || !p->nfields || !rp_values_key(p, st, &k))
       return NULL;
    pthread_mutex_lock(&p->lock);
-   struct rp_variant *v = p->variants;
-   while (v && memcmp(&v->key, &k, sizeof(k)))
-      v = v->next;
+   struct rp_variant *v = rp_find_variant_locked(p, &k);
    const bool order = !v && pectin_render_want(p->wanted, &p->nvalue_variants, k.fs_values);
    if (v && (v->state != RP_V_DONE || !v->ok))
       v = NULL;
@@ -3591,6 +3625,70 @@ rp_values_variant(struct mfrp_pipeline *p, const struct mfrp_draw_state *st, con
    if (order)
       rp_queue_compile(p, &k);
    return v;
+}
+
+struct rp_draw_poll {
+   const struct mfrp_draw_state *st;
+   char *err;
+   size_t err_size;
+   struct rp_key key;
+};
+
+/* The key is valid only after translation. Never carry an unclaimed variant
+ * across the unlock, since cancellation can unlink and free queued variants. */
+static uint8_t
+rp_poll_variant(void *data)
+{
+   struct rp_draw_poll *poll = data;
+   const struct mfrp_draw_state *st = poll->st;
+   struct mfrp_pipeline *p = st->pipeline;
+   struct rp_key *key = &poll->key;
+   memset(key, 0, sizeof(*key));
+   key->raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
+   if (!rp_stage_key(p, &p->vs, &st->vs, key->vertex.format, key->vertex.swizzle, key->vertex.sampler,
+                     "vertex", poll->err, poll->err_size) ||
+       !rp_stage_key(p, &p->fs, &st->fs, key->fs_tex, key->fs_swz, key->fs_smp,
+                     "fragment", poll->err, poll->err_size))
+      return RP_FAILED;
+   rp_predict_prim(p, key);
+   rp_config_key(st, key);
+   rp_canonical_key(p, key);
+   pthread_mutex_lock(&p->lock);
+   struct rp_variant *v = rp_find_variant_locked(p, key);
+   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_POLL,
+                                                v && v->state == RP_V_DONE && v->ok, false);
+   if (action == RP_FAILED)
+      snprintf(poll->err, poll->err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
+   pthread_mutex_unlock(&p->lock);
+   return action;
+}
+
+static bool
+rp_poll_step(void *data, uint8_t step)
+{
+   struct rp_draw_poll *poll = data;
+   struct mfrp_pipeline *p = poll->st->pipeline;
+   switch (step) {
+   case RP_QUEUE_TRANSLATION:
+      rp_queue_translate(p);
+      return true;
+   case RP_STILL_MISSING: {
+      pthread_mutex_lock(&p->lock);
+      const bool missing = !rp_find_variant_locked(p, &poll->key);
+      pthread_mutex_unlock(&p->lock);
+      return missing;
+   }
+   case RP_QUEUE_VARIANT:
+      rp_queue_compile(p, &poll->key);
+      return true;
+   case RP_NO_WORKERS: {
+      pthread_mutex_lock(&g_rpq_lock);
+      const bool none = g_rpq_threads == 0;
+      pthread_mutex_unlock(&g_rpq_lock);
+      return none;
+   }
+   default: abort();
+   }
 }
 
 /* Whether the variant a draw with 'st' needs is compiled (1), still being or
@@ -3608,54 +3706,13 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
       snprintf(err, err_size, "draw without a pipeline");
       return -1;
    }
-   /* a deferred pipeline: translated on a compile thread first */
    pthread_mutex_lock(&p->lock);
-   const uint8_t translation = pectin_translation_action(p->xlate, RP_POLL, false);
-   if (translation == RP_FAILED)
+   const uint8_t translation = p->xlate;
+   if (translation == RP_X_FAILED)
       snprintf(err, err_size, "%s", p->xlate_err);
    pthread_mutex_unlock(&p->lock);
-   if (translation == RP_FAILED)
-      return -1;
-   if (translation != RP_READY) {
-      if (translation == RP_QUEUE)
-         rp_queue_translate(p);
-      pthread_mutex_lock(&g_rpq_lock);
-      const bool none = g_rpq_threads == 0;
-      pthread_mutex_unlock(&g_rpq_lock);
-      return none ? 1 : 0;
-   }
-   struct rp_key key;
-   memset(&key, 0, sizeof(key));
-   key.raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
-   if (!rp_stage_key(p, &p->vs, &st->vs, key.vertex.format, key.vertex.swizzle, key.vertex.sampler, "vertex", err, err_size) ||
-       !rp_stage_key(p, &p->fs, &st->fs, key.fs_tex, key.fs_swz, key.fs_smp, "fragment", err, err_size))
-      return -1;
-   rp_predict_prim(p, &key);
-   rp_config_key(st, &key);
-   rp_canonical_key(p, &key);
-   pthread_mutex_lock(&p->lock);
-   struct rp_variant *v = p->variants;
-   while (v && memcmp(&v->key, &key, sizeof(key)))
-      v = v->next;
-   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_POLL,
-                                                v && v->state == RP_V_DONE && v->ok, false);
-   if (action == RP_FAILED)
-      snprintf(err, err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
-   pthread_mutex_unlock(&p->lock);
-   if (action != RP_QUEUE)
-      return action == RP_READY ? 1 : action == RP_FAILED ? -1 : 0;
-   /* not asked for yet: queue it, unless another caller just did */
-   pthread_mutex_lock(&p->lock);
-   v = p->variants;
-   while (v && memcmp(&v->key, &key, sizeof(key)))
-      v = v->next;
-   pthread_mutex_unlock(&p->lock);
-   if (!v)
-      rp_queue_compile(p, &key);
-   pthread_mutex_lock(&g_rpq_lock);
-   const bool no_thread = g_rpq_threads == 0;
-   pthread_mutex_unlock(&g_rpq_lock);
-   return no_thread ? 1 : 0;
+   struct rp_draw_poll poll = { .st = st, .err = err, .err_size = err_size };
+   return pectin_draw_ready(translation, &poll, rp_poll_variant, rp_poll_step);
 }
 
 /* The key of the variant a pipeline's draws will most likely use, if it can

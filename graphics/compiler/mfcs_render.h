@@ -55,6 +55,31 @@ uint8_t pectin_translation_action(uint8_t state, uint8_t request, bool destroyed
 uint8_t pectin_variant_action(uint8_t state, uint8_t request, bool ok, bool destroyed);
 uint32_t pectin_compile_threads(int setting, uint32_t configured, int (*active)(void));
 
+/* Each callback completes synchronously and keeps its context private to the
+ * calling thread. The caller retains the pipeline across waits and compiles.
+ * Advance handles RP_WAIT or RP_RUN, returning the new state under the lock. */
+bool pectin_ensure_translated(uint8_t state, void *context, uint8_t (*advance)(void *, uint8_t));
+
+enum {
+   RP_TRANSLATE = 0, RP_DISCARD_TEMPLATES = 1, RP_FIND_FIELDS = 2,
+   RP_PUBLISH_FAILURE = 3, RP_PUBLISH_SUCCESS = 4, RP_PREDICT_KEY = 5, RP_COMPILE_PREDICTION = 6,
+};
+void pectin_run_translation(bool configured, void *context, bool (*perform)(void *, uint8_t));
+
+/* Enter with the pipeline locked and leave it unlocked. The return value
+ * reports whether a draw acquired a successfully compiled variant. */
+enum {
+   RP_CREATE_VARIANT = 0, RP_TAKE_VARIANT = 1, RP_RELEASE_VARIANT = 2,
+   RP_BEGIN_WAIT = 3, RP_WAIT_VARIANT = 4, RP_END_WAIT = 5, RP_UNLOCK_PIPELINE = 6,
+   RP_COMPILE_VARIANT = 7, RP_RELOCK_PIPELINE = 8, RP_CHECK_VARIANT = 9, RP_VARIANT_OOM = 10,
+};
+bool pectin_schedule_variant(uint8_t state, uint8_t request, bool destroyed, void *context,
+                             bool (*perform)(void *, uint8_t));
+
+enum { RP_QUEUE_TRANSLATION = 0, RP_STILL_MISSING = 1, RP_QUEUE_VARIANT = 2, RP_NO_WORKERS = 3 };
+int pectin_draw_ready(uint8_t translation, void *context, uint8_t (*lookup)(void *),
+                      bool (*perform)(void *, uint8_t));
+
 /* Under the queue lock, push transfers a new zero-linked job to the queue.
  * Pop returns the oldest job. Drain transfers the whole list for cancellation. */
 void pectin_compile_push(struct pectin_compile_queue *, struct rp_job *);
