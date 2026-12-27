@@ -105,7 +105,7 @@ enum {
    /* 8-bit 4:2:2 Y'CbCr, one plane, 2 bytes per pixel, one 32-bit word per pixel pair; textures only.
     * Each texel is converted first - its own Y', chroma interpolated at the texel centre between the
     * pair centres, RGB = sat(ycc * (Y', Cb, Cr, 1)) (struct mfws_surface.ycc), alpha 1 - and the
-    * filter then runs on RGB (mfws.c fetch_ycc; matches Apple GPUs, host-verify/ycc_oracle). */
+    * filter then runs on RGB (texture/ycc.rs fetch_ycc; matches Apple GPUs, host-verify/ycc_oracle). */
    MFWS_FMT_YCC422 = 12,      /* Cb Y'0 Cr Y'1: '2vuy', BGRG422 (241), YCBCR8_422_1P_REV (562) */
    MFWS_FMT_YCC422_YF = 13,   /* Y'0 Cb Y'1 Cr: 'yuvs'/'yuvf', GBGR422 (240), YCBCR8_422_1P (501) */
    /* 8-bit Y'CbCr, two planes (QuartzCore's textures of '420v'/'420f' = YCBCR8_420_2P (500), '422v' =
@@ -113,7 +113,7 @@ enum {
     * pixel at pitch. Plane 1: Cb Cr byte pairs, c_width x c_height samples, at alpha_off / alpha_pitch
     * in the same memory. Each texel is converted first - its own Y', chroma bilinear on plane 1 at the
     * texel centre ((x + 0.5) * c_width / width - 0.5, the same vertically), clamped to the edge - then
-    * the filter runs on RGB (mfws.c fetch_ycc2p; host-verify/ycc2p_oracle vs M5 Max). */
+    * the filter runs on RGB (texture/ycc.rs fetch_ycc2p; host-verify/ycc2p_oracle vs M5 Max). */
    MFWS_FMT_YCC_2P = 14,
    MFWS_FMT_X420 = 15, /* 10-bit video range in high bits of little-endian 16-bit words */
    MFWS_FMT_RG16U = 16, /* RG16Uint (63, 4 bpp): zero clears for AIR targets; never a texture (the pipeline key has 4 bits) */

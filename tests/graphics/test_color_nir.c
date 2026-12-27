@@ -1,4 +1,4 @@
-/* Compare the compositor's fragment color builders before NIR optimization. */
+/* Compare the compositor's fragment builders before NIR optimization. */
 #include "mfws.c"
 #include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
@@ -8,7 +8,26 @@
 #include "color_reference.inc"
 #undef color_program
 
-enum operation { PROGRAM, COPY, MATRIX, TEXTURE, ROUND, BLEND };
+#define fetch reference_fetch
+#define fetch_zero reference_fetch_zero
+#define cs_bilinear reference_cs_bilinear
+#define sample reference_sample
+#define blur_sample reference_blur_sample
+#define tlb_dst reference_tlb_dst
+#define vblur_box reference_vblur_box
+#include "texture_reference.inc"
+#undef fetch
+#undef fetch_zero
+#undef cs_bilinear
+#undef sample
+#undef blur_sample
+#undef tlb_dst
+#undef vblur_box
+
+enum operation {
+   PROGRAM, COPY, MATRIX, TEXTURE, ROUND, BLEND,
+   FETCH, FETCH_ZERO, BILINEAR, SAMPLE, BLUR, TILE, BOX,
+};
 struct probe {
    enum operation operation;
    uint32_t value;
@@ -58,6 +77,43 @@ build(struct probe p, bool rust)
       result = rust ? pectin_color_blend(color_builder(&b), p.value, src, dst, p.raw)
                     : shader_blend(&b, p.value, src, dst, p.raw);
       break;
+   case FETCH:
+   case FETCH_ZERO:
+   case BILINEAR: {
+      nir_def *x = nir_undef(&b, 1, 32);
+      nir_def *y = nir_undef(&b, 1, 32);
+      nir_def *w = nir_undef(&b, 1, 32);
+      nir_def *h = nir_undef(&b, 1, 32);
+      nir_def *pitch = nir_undef(&b, 1, 32);
+      __typeof__(fetch) *read = rust ? fetch : reference_fetch;
+      if (p.operation == FETCH_ZERO)
+         read = rust ? fetch_zero : reference_fetch_zero;
+      if (p.operation == BILINEAR)
+         read = rust ? cs_bilinear : reference_cs_bilinear;
+      result = read(&b, p.stage, p.value, x, y, w, h, pitch);
+      break;
+   }
+   case SAMPLE:
+   case BLUR: {
+      nir_def *uv = nir_undef(&b, 2, 32);
+      g_ycc_texels = KEY_YCC_TEXELS(p.key);
+      g_next[0] = KEY_NEXT(p.key, 0);
+      g_next[1] = KEY_NEXT(p.key, 1);
+      if (p.operation == SAMPLE)
+         result = (rust ? sample : reference_sample)(&b, p.stage, p.value, KEY_LIN(p.key, p.stage), uv);
+      else
+         result = (rust ? blur_sample : reference_blur_sample)(&b, p.key, uv);
+      break;
+   }
+   case TILE:
+      result = (rust ? tlb_dst : reference_tlb_dst)(&b, KEY_XR10(p.key), KEY_F16(p.key),
+                                                   KEY_XR2P(p.key), KEY_XR1P(p.key), p.raw);
+      break;
+   case BOX: {
+      nir_def *u = nir_undef(&b, 1, 32), *v = nir_undef(&b, 1, 32);
+      result = (rust ? vblur_box : reference_vblur_box)(&b, u, v, scale);
+      break;
+   }
    }
    nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "color");
    out->data.location = FRAG_RESULT_DATA0;
@@ -78,7 +134,7 @@ compare(struct probe p)
    struct blob c = build(p, false);
    struct blob rust = build(p, true);
    if (c.out_of_memory || rust.out_of_memory || !c.size || c.size != rust.size || memcmp(c.data, rust.data, c.size)) {
-      fprintf(stderr, "color NIR mismatch op=%u value=%x key=%llx stage=%u raw=%d\n", p.operation, p.value,
+      fprintf(stderr, "compositor NIR mismatch op=%u value=%x key=%llx stage=%u raw=%d\n", p.operation, p.value,
               (unsigned long long)p.key, p.stage, p.raw);
       exit(1);
    }
@@ -105,6 +161,33 @@ programs(uint32_t program)
    }
 }
 
+static void
+textures(void)
+{
+   for (unsigned t = 0; t < 2; t++) {
+      for (unsigned fmt = MFWS_FMT_BGRA8; fmt <= MFWS_FMT_X420; fmt++) {
+         compare((struct probe){FETCH, fmt, .stage = t});
+         compare((struct probe){FETCH_ZERO, fmt, .stage = t});
+         compare((struct probe){BILINEAR, fmt, .stage = t});
+         for (uint64_t flags = 0; flags < 8; flags++) {
+            uint64_t linear = (flags & 1) << (t ? 24 : 19);
+            uint64_t next = ((flags >> 1) & 1) << (61 + t);
+            uint64_t texels = (flags >> 2) << 59;
+            compare((struct probe){SAMPLE, fmt, linear | next | texels, t});
+         }
+      }
+   }
+   compare((struct probe){BLUR, .key = 1ull << 19});
+   compare((struct probe){BLUR, .key = 1ull << 46});
+   compare((struct probe){BOX});
+   const uint64_t xr = 1ull << 26;
+   const uint64_t targets[] = {0, 1ull << 40, xr, xr | (1ull << 41), xr | (1ull << 42)};
+   for (unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+      compare((struct probe){TILE, .key = targets[i]});
+      compare((struct probe){TILE, .key = targets[i], .raw = true});
+   }
+}
+
 int
 main(void)
 {
@@ -124,7 +207,10 @@ main(void)
       compare((struct probe){BLEND, sb});
       compare((struct probe){BLEND, sb, .raw = true});
    }
-   glsl_type_singleton_decref();
    printf("PASS %u compositor color NIR comparisons\n", cases);
+   cases = 0;
+   textures();
+   printf("PASS %u compositor texture NIR comparisons\n", cases);
+   glsl_type_singleton_decref();
    return 0;
 }

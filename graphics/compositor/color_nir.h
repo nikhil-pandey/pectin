@@ -1,4 +1,4 @@
-/* Private Mesa adapter for the Rust fragment color builders. Included by mfws.c
+/* Private Mesa adapter for the Rust fragment builders. Included by mfws.c
  * after draw_params and ubo_load. Supply the inline functions here so the
  * standalone compositor archive has no link-time dependency on Mesa. */
 #ifndef PECTIN_COLOR_NIR_H
@@ -27,6 +27,42 @@ color_channels(nir_builder *b, nir_def *v, unsigned mask)
    if (!mask || (mask >> v->num_components))
       abort();
    return nir_channels(b, v, mask);
+}
+
+/* Mesa owns texture instruction storage and the Broadcom tile-buffer intrinsic. */
+static nir_def *
+color_texture_load(nir_builder *b, unsigned slot, unsigned n, nir_def *offset)
+{
+   if (slot > 1 || n == 0 || n > 4 || offset->num_components != 1)
+      abort();
+   return ubo_load(b, n, 2 + slot, offset);
+}
+
+static nir_def *
+color_texture_txl(nir_builder *b, nir_def *xy)
+{
+   if (xy->num_components != 2)
+      abort();
+   nir_tex_instr *t = nir_tex_instr_create(b->shader, 2);
+   if (!t)
+      abort();
+   t->op = nir_texop_txl;
+   t->sampler_dim = GLSL_SAMPLER_DIM_2D;
+   t->coord_components = 2;
+   t->dest_type = nir_type_float32;
+   t->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, xy);
+   t->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(b, 0));
+   nir_def_init(&t->instr, &t->def, 4, 32);
+   nir_builder_instr_insert(b, &t->instr);
+   return &t->def;
+}
+
+static nir_def *
+color_tlb_color(nir_builder *b, unsigned target, unsigned component)
+{
+   if (target > 1 || component > 3)
+      abort();
+   return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)target), .base = 0, .component = component);
 }
 
 /* Type-check the signatures in color_nir.rs against Mesa's nir_builder.h
@@ -68,27 +104,64 @@ color_channels(nir_builder *b, nir_def *v, unsigned mask)
    X(33, nir_bcsel, nir_def *, nir_def *, nir_def *)                            \
    X(34, nir_pack_half_2x16, nir_def *)                                         \
    X(35, nir_pack_half_2x16_split, nir_def *, nir_def *)                        \
-   X(36, nir_unpack_half_2x16, nir_def *)
+   X(36, nir_unpack_half_2x16, nir_def *)                                       \
+   X(37, nir_imm_int, int)                                                      \
+   X(38, nir_imm_vec4, float, float, float, float)                              \
+   X(39, nir_vec2, nir_def *, nir_def *)                                        \
+   X(40, nir_f2i32, nir_def *)                                                  \
+   X(41, nir_i2f32, nir_def *)                                                  \
+   X(42, nir_u2f32, nir_def *)                                                  \
+   X(43, nir_ffloor, nir_def *)                                                 \
+   X(44, nir_fdot4, nir_def *, nir_def *)                                       \
+   X(45, nir_iadd, nir_def *, nir_def *)                                        \
+   X(46, nir_isub, nir_def *, nir_def *)                                        \
+   X(47, nir_imul, nir_def *, nir_def *)                                        \
+   X(48, nir_imin, nir_def *, nir_def *)                                        \
+   X(49, nir_imax, nir_def *, nir_def *)                                        \
+   X(50, nir_umin, nir_def *, nir_def *)                                        \
+   X(51, nir_iadd_imm, nir_def *, uint64_t)                                     \
+   X(52, nir_iand_imm, nir_def *, uint64_t)                                     \
+   X(53, nir_ishl_imm, nir_def *, unsigned)                                     \
+   X(54, nir_ushr_imm, nir_def *, unsigned)                                     \
+   X(55, nir_ushr, nir_def *, nir_def *)                                        \
+   X(56, nir_ult, nir_def *, nir_def *)                                         \
+   X(57, nir_ilt_imm, nir_def *, uint64_t)                                      \
+   X(58, nir_ige, nir_def *, nir_def *)                                         \
+   X(59, nir_ior, nir_def *, nir_def *)                                         \
+   X(60, nir_unpack_unorm_4x8, nir_def *)                                       \
+   X(61, color_texture_load, unsigned, unsigned, nir_def *)                     \
+   X(62, color_texture_txl, nir_def *)                                          \
+   X(63, color_tlb_color, unsigned, unsigned)                                   \
+   X(64, nir_fge, nir_def *, nir_def *)
 
 struct pectin_color_ops {
 #define FIELD(i, fn, ...) nir_def *(*fn)(nir_builder *, __VA_ARGS__);
    COLOR_BUILDERS(FIELD)
 #undef FIELD
    uint32_t blend, bvcm, bvcm_ok, sdf_k, tf, hk;
+   uint32_t tex, alpha_off, alpha_pitch, ycc, ycc2p, next, next_mix, blur_crop;
 };
 
 #define CHECK(i, fn, ...) _Static_assert(offsetof(struct pectin_color_ops, fn) == (i) * 8, #fn);
 COLOR_BUILDERS(CHECK)
 #undef CHECK
 #define OFFSET(name, offset) _Static_assert(offsetof(struct pectin_color_ops, name) == offset, #name)
-OFFSET(blend, 296);
-OFFSET(bvcm, 300);
-OFFSET(bvcm_ok, 304);
-OFFSET(sdf_k, 308);
-OFFSET(tf, 312);
-OFFSET(hk, 316);
+OFFSET(blend, 520);
+OFFSET(bvcm, 524);
+OFFSET(bvcm_ok, 528);
+OFFSET(sdf_k, 532);
+OFFSET(tf, 536);
+OFFSET(hk, 540);
+OFFSET(tex, 544);
+OFFSET(alpha_off, 548);
+OFFSET(alpha_pitch, 552);
+OFFSET(ycc, 556);
+OFFSET(ycc2p, 560);
+OFFSET(next, 564);
+OFFSET(next_mix, 568);
+OFFSET(blur_crop, 572);
 #undef OFFSET
-_Static_assert(sizeof(struct pectin_color_ops) == 320 && _Alignof(struct pectin_color_ops) == 8, "color ops");
+_Static_assert(sizeof(struct pectin_color_ops) == 576 && _Alignof(struct pectin_color_ops) == 8, "color ops");
 
 static const struct pectin_color_ops color_ops = {
 #define CALLBACK(i, fn, ...) .fn = fn,
@@ -96,6 +169,9 @@ static const struct pectin_color_ops color_ops = {
 #undef CALLBACK
    .blend = POFF(blend), .bvcm = POFF(bvcm), .bvcm_ok = POFF(bvcm_ok),
    .sdf_k = POFF(sdf_k), .tf = POFF(tf), .hk = POFF(hk),
+   .tex = POFF(tex), .alpha_off = POFF(alpha_off), .alpha_pitch = POFF(alpha_pitch),
+   .ycc = POFF(ycc), .ycc2p = POFF(ycc2p), .next = POFF(next),
+   .next_mix = POFF(next_mix), .blur_crop = POFF(blur_crop),
 };
 #undef COLOR_BUILDERS
 
@@ -125,4 +201,16 @@ nir_def *pectin_color_vcm(struct pectin_color_builder, uint32_t offset, nir_def 
 nir_def *pectin_color_texfn(struct pectin_color_builder, unsigned tf, nir_def *rgba, nir_def *t, nir_def *other);
 nir_def *pectin_color_round(struct pectin_color_builder, nir_def *rgba);
 nir_def *pectin_color_blend(struct pectin_color_builder, unsigned sb, nir_def *src, nir_def *dst, bool raw);
+
+_Static_assert(sizeof(struct tex_params) == 32 && offsetof(struct tex_params, w) == 16, "texture parameters");
+_Static_assert(sizeof(struct level_params) == 16, "mip parameters");
+nir_def *pectin_texture_fetch(struct pectin_color_builder, unsigned slot, int format, nir_def *x, nir_def *y,
+                              nir_def *w, nir_def *h, nir_def *pitch, bool zero);
+nir_def *pectin_texture_bilinear(struct pectin_color_builder, unsigned slot, int format, nir_def *s, nir_def *t,
+                                 nir_def *w, nir_def *h, nir_def *pitch);
+nir_def *pectin_texture_sample(struct pectin_color_builder, unsigned slot, int format, nir_def *uv, bool linear,
+                               bool ycc_texels, bool next);
+nir_def *pectin_texture_blur(struct pectin_color_builder, nir_def *uv);
+nir_def *pectin_texture_dst(struct pectin_color_builder, bool xr, bool f16, bool xr2p, bool xr1p, bool raw);
+nir_def *pectin_texture_box(struct pectin_color_builder, nir_def *u, nir_def *v, nir_def *radius);
 #endif

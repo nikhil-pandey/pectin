@@ -34,6 +34,7 @@ mod stage;
 mod stage_ffi;
 mod stream;
 mod stream_ffi;
+mod texture;
 mod upload_ffi;
 mod validation;
 mod validation_ffi;

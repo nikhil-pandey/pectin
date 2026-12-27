@@ -290,7 +290,8 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Pipeline[Fragment pipeline keys]
-    Pipeline --> Color[Color programs and shader blending]
+    Pipeline --> Sampling[Texture sampling and conversion]
+    Sampling --> Color[Color programs and shader blending]
     Color --> Shader
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
@@ -320,7 +321,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -573,6 +574,9 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
   the C adapter and native comparison with the cached SDK.
 - [x] Compare 98,352 pipeline selections against `2bcf1b8`, including the picture hash input, texture bits,
   color parameter count and the 31-entry program table. Compile the native caller for both Darwin architectures.
+- [x] Port filtered texture reads, Y′CbCr and XR10 conversion, tile-buffer reads and variable blur from
+  `f73971c`. Patched Mesa matched 365 texture and 1,438 color cases with the Bazel archive. A separate full
+  shader comparison matched 1,547 shaders byte for byte (6,981,816 bytes). Both Darwin adapters compiled.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

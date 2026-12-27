@@ -33,7 +33,7 @@ pub(crate) struct Builder<'a> {
 // borrowed only for the synchronous call, without creating Rust references
 // to Mesa's mutable objects.
 macro_rules! builders {
-    ($($slot:literal $name:ident($($arg:ident: $ty:ty),*) -> $out:ident;)*) => {
+    ($($slot:literal $name:ident($($arg:ident: $ty:ty),*) -> $out:ident $(if $check:expr)?;)*) => {
         #[repr(C)]
         struct Ops<'a> {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Ptr,)*
@@ -47,6 +47,7 @@ macro_rules! builders {
         impl<'a> Builder<'a> {
             $(
                 pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
+                    $(assert!($check);)?
                     // SAFETY: Only the entry points below construct handles. Operands
                     // are from this builder, indices, masks and UBO widths are checked
                     // by the C adapter. Mesa broadcasts scalars for vector ALU ops.
@@ -97,6 +98,34 @@ builders! {
     34 pack_half_2x16(x: Def<'a>) -> Def;
     35 pack_half_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
     36 unpack_half_2x16(x: Def<'a>) -> Def;
+    37 imm_int(x: i32) -> Def;
+    38 imm_vec4(x: f32, y: f32, z: f32, w: f32) -> Def;
+    39 vec2(x: Def<'a>, y: Def<'a>) -> Def;
+    40 f2i32(x: Def<'a>) -> Def;
+    41 i2f32(x: Def<'a>) -> Def;
+    42 u2f32(x: Def<'a>) -> Def;
+    43 ffloor(x: Def<'a>) -> Def;
+    44 fdot4(x: Def<'a>, y: Def<'a>) -> Def;
+    45 iadd(x: Def<'a>, y: Def<'a>) -> Def;
+    46 isub(x: Def<'a>, y: Def<'a>) -> Def;
+    47 imul(x: Def<'a>, y: Def<'a>) -> Def;
+    48 imin(x: Def<'a>, y: Def<'a>) -> Def;
+    49 imax(x: Def<'a>, y: Def<'a>) -> Def;
+    50 umin(x: Def<'a>, y: Def<'a>) -> Def;
+    51 iadd_bits(x: Def<'a>, y: u64) -> Def;
+    52 iand_imm(x: Def<'a>, mask: u64) -> Def;
+    53 ishl_imm(x: Def<'a>, bits: u32) -> Def if bits < 32;
+    54 ushr_imm(x: Def<'a>, bits: u32) -> Def if bits < 32;
+    55 ushr(x: Def<'a>, shift: Def<'a>) -> Def;
+    56 ult(x: Def<'a>, y: Def<'a>) -> Pred;
+    57 ilt_imm(x: Def<'a>, y: u64) -> Pred;
+    58 ige(x: Def<'a>, y: Def<'a>) -> Pred;
+    59 ior(x: Pred<'a>, y: Pred<'a>) -> Pred;
+    60 unpack_unorm_4x8(x: Def<'a>) -> Def;
+    61 texture_load(slot: u32, n: u32, offset: Def<'a>) -> Def;
+    62 texture_txl(xy: Def<'a>) -> Def;
+    63 tlb_color(target: u32, component: u32) -> Def;
+    64 fge(x: Def<'a>, y: Def<'a>) -> Pred;
 }
 
 #[repr(C)]
@@ -107,9 +136,22 @@ pub(crate) struct Offsets {
     pub sdf_k: u32,
     pub tf: u32,
     pub hk: u32,
+    pub tex: u32,
+    pub alpha_off: u32,
+    pub alpha_pitch: u32,
+    pub ycc: u32,
+    pub ycc2p: u32,
+    pub next: u32,
+    pub next_mix: u32,
+    pub blur_crop: u32,
 }
 
 impl<'a> Builder<'a> {
+    // Mesa masks its unsigned immediate down to the operand width.
+    pub(crate) fn iadd_imm(self, x: Def<'a>, delta: i32) -> Def<'a> {
+        self.iadd_bits(x, delta as u64)
+    }
+
     pub(crate) fn offsets(self) -> &'a Offsets {
         &self.ops.offsets
     }
@@ -118,13 +160,21 @@ impl<'a> Builder<'a> {
 const _: () = {
     assert!(size_of::<Builder>() == 16 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, nir) == 0 && offset_of!(Builder, ops) == 8);
-    assert!(size_of::<Ops>() == 320 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, offsets.blend) == 296);
-    assert!(offset_of!(Ops, offsets.bvcm) == 300);
-    assert!(offset_of!(Ops, offsets.bvcm_ok) == 304);
-    assert!(offset_of!(Ops, offsets.sdf_k) == 308);
-    assert!(offset_of!(Ops, offsets.tf) == 312);
-    assert!(offset_of!(Ops, offsets.hk) == 316);
+    assert!(size_of::<Ops>() == 576 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, offsets.blend) == 520);
+    assert!(offset_of!(Ops, offsets.bvcm) == 524);
+    assert!(offset_of!(Ops, offsets.bvcm_ok) == 528);
+    assert!(offset_of!(Ops, offsets.sdf_k) == 532);
+    assert!(offset_of!(Ops, offsets.tf) == 536);
+    assert!(offset_of!(Ops, offsets.hk) == 540);
+    assert!(offset_of!(Ops, offsets.tex) == 544);
+    assert!(offset_of!(Ops, offsets.alpha_off) == 548);
+    assert!(offset_of!(Ops, offsets.alpha_pitch) == 552);
+    assert!(offset_of!(Ops, offsets.ycc) == 556);
+    assert!(offset_of!(Ops, offsets.ycc2p) == 560);
+    assert!(offset_of!(Ops, offsets.next) == 564);
+    assert!(offset_of!(Ops, offsets.next_mix) == 568);
+    assert!(offset_of!(Ops, offsets.blur_crop) == 572);
 };
 
 // SAFETY: Each export is the sole definition of its color_nir.h declaration.
@@ -133,7 +183,9 @@ macro_rules! export {
         /// # Safety
         /// Supply an exclusive live nir_builder, the immutable color_ops table
         /// and live 32-bit definitions of the declared widths from that shader.
-        /// Only the second texture outside MIX may be null. No pointer is retained.
+        /// Only the second texture outside MIX may be null. Coordinates are
+        /// scalars except for the UV vector. Texture slots are 0 or 1.
+        /// No pointer is retained.
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $name<'a>($b: Builder<'a>, $($arg: $ty),*) -> Def<'a> {
             $body
@@ -152,3 +204,14 @@ export!(pectin_color_texfn(b, tf: u32, rgba: Def<'a>, t: Def<'a>, other: Def<'a>
 export!(pectin_color_round(b, rgba: Def<'a>) => b.round_rgba(rgba));
 export!(pectin_color_blend(b, sb: u32, src: Def<'a>, dst: Def<'a>, raw: bool) =>
     b.blend(sb, src, dst, raw));
+
+export!(pectin_texture_fetch(b, slot: u32, format: i32, x: Def<'a>, y: Def<'a>, w: Def<'a>, h: Def<'a>, pitch: Def<'a>, zero: bool) =>
+    b.texture(slot, format).level(w, h, pitch).fetch(x, y, zero));
+export!(pectin_texture_bilinear(b, slot: u32, format: i32, s: Def<'a>, t: Def<'a>, w: Def<'a>, h: Def<'a>, pitch: Def<'a>) =>
+    b.texture(slot, format).level(w, h, pitch).cs_bilinear(s, t));
+export!(pectin_texture_sample(b, slot: u32, format: i32, uv: Def<'a>, linear: bool, ycc_texels: bool, next: bool) =>
+    b.texture(slot, format).sample(uv, linear, ycc_texels, next));
+export!(pectin_texture_blur(b, uv: Def<'a>) => b.blur_sample(uv));
+export!(pectin_texture_dst(b, xr: bool, f16: bool, xr2p: bool, xr1p: bool, raw: bool) =>
+    b.tlb_dst(xr, f16, xr2p, xr1p, raw));
+export!(pectin_texture_box(b, u: Def<'a>, v: Def<'a>, radius: Def<'a>) => b.vblur_box(u, v, radius));

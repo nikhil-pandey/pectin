@@ -22,6 +22,8 @@ rust_static_library(
         "src/stage_ffi.rs",
         "src/stream.rs",
         "src/stream_ffi.rs",
+        "src/texture.rs",
+        "src/texture/ycc.rs",
         "src/upload_ffi.rs",
         "src/validation.rs",
         "src/validation_ffi.rs",
