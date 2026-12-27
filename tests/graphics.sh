@@ -22,7 +22,20 @@ read -ra libs < "$out/mesa.libs"
 graphics_libs=("$out/lib/libmfv3d.a" "$out/lib/libpectin_graphics_compositor.a")
 # Build the same command decoder used by the standalone GPU diagnostic.
 bash "$root/tools/graphics/gpu_test/build.sh"
-"$out/bin/pectin-gpu-test" --offline
+# Exercise the same offline workload through both launchers, including the
+# optional AIR pipeline when present. Compare fresh dumps so a stale file
+# cannot hide a missing pass.
+(
+    capture="$(mktemp -d "$tests/gpu-parity.XXXXXX")"
+    trap 'rm -rf "$capture"' EXIT
+    xcrun clang $CFLAGS -Wl,-dead_strip "$root/tools/graphics/gpu_test/gpu_test.c" \
+        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
+        -framework IOKit -o "$capture/reference"
+    "$capture/reference" --offline --dump "$capture/native" > "$capture/native.log"
+    "$out/bin/pectin-gpu-test" --offline --dump "$capture/rust" | tee "$capture/rust.log"
+    diff -u "$capture/native.log" "$capture/rust.log"
+    diff -rq "$capture/native" "$capture/rust"
+)
 
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes compositor_failures; do
@@ -41,17 +54,17 @@ done
 )
 
 # Compare serialized NIR before optimization can erase differences.
-for name in bc_nir math_nir; do
-    xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
+llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
+llvm_inc="$("$llvm_config" --includedir)"
+for name in bc_nir math_nir air_lower; do
+    xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}"
     "./$name"
 done
 
 # Test the translator's private comparison builder against the V3D optimizer.
-llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
-llvm_inc="$("$llvm_config" --includedir)"
 xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip "$root/tests/graphics/test_unordered.c" \
-    -o unordered "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+    -o unordered "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./unordered
 
 # Assemble synthetic AIR modules with the same LLVM used by the driver.

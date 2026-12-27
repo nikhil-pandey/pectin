@@ -47,6 +47,22 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# Mesa's inline RGB9E5 packer uses two macros supplied by its compiler
+# headers. Keep the same definitions in the native reference and the ABI.
+genrule(
+    name = "rgb9e5_header",
+    testonly = True,
+    srcs = [
+        "src/util/format_rgb9e5.h",
+        "src/util/macros.h",
+    ],
+    outs = ["util/format_rgb9e5.h"],
+    cmd = """
+        sed -n '/^#define MAX[23](/p' $(location src/util/macros.h) > $@
+        cat $(location src/util/format_rgb9e5.h) >> $@
+    """,
+)
+
 # Keep native uniform types and program data from the same Mesa revision
 # that builds the production dispatch metadata accessor.
 genrule(
@@ -71,7 +87,10 @@ genrule(
 cc_library(
     name = "compute_headers",
     testonly = True,
-    hdrs = [":compute_declarations"],
+    hdrs = [
+        ":compute_declarations",
+        ":rgb9e5_header",
+    ],
     includes = ["."],
     visibility = ["//visibility:public"],
 )
@@ -87,6 +106,7 @@ genrule(
         "src/broadcom/common/v3d_tfu.h",
         "src/broadcom/common/v3d_tiling.c",
         "src/broadcom/common/v3d_tiling.h",
+        "src/broadcom/common/v3d_util.c",
         "src/broadcom/common/v3d_util.h",
     ],
     outs = ["mesa_job.h"],
@@ -97,6 +117,10 @@ genrule(
         sed -n '/^enum v3d_tiling_mode {/,/^};/p' $(location src/broadcom/common/v3d_tiling.h) >> $@
         sed -n '/^v3d_utile_.*(int cpp)/,/^}/p' $(location src/broadcom/common/v3d_tiling.c) |
             sed 's/^v3d_utile_/static inline uint32_t v3d_utile_/' >> $@
+        echo 'static inline uint32_t' >> $@
+        sed -n '/^v3d_internal_bpp_words(/,/^}/p' $(location src/broadcom/common/v3d_util.c) >> $@
+        echo 'static inline uint32_t' >> $@
+        sed -n '/^v3d_compute_rt_row_row_stride_128_bits(/,/^}/p' $(location src/broadcom/common/v3d_util.c) >> $@
         echo 'void' >> $@
         sed -n '/^v3d_choose_tile_size(/,/height);/p' $(location src/broadcom/common/v3d_util.h) >> $@
         echo 'static inline uint8_t' >> $@
@@ -104,7 +128,7 @@ genrule(
     """,
 )
 
-# Retain the generated state and BCL packers used by the native job reference without
+# Retain the generated state and control-list packers used by the native job reference without
 # pulling in NIR or the generated Mesa configuration headers.
 genrule(
     name = "job_packets",
@@ -117,6 +141,9 @@ genrule(
     cmd = """
         python3 $(location src/broadcom/cle/gen_pack_header.py) $(location src/broadcom/cle/v3d_packet.xml) 71 |
             sed -n -E '/^#define V3D71_(NUMBER_OF_LAYERS|TILE_BINNING_MODE_CFG|FLUSH_VCD_CACHE|OCCLUSION_QUERY_COUNTER|START_TILE_BINNING|RETURN_FROM_SUB_LIST|BRANCH_TO_SUB_LIST)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_(FLUSH|SET_INSTANCEID|PRIM_LIST_FORMAT|BRANCH_TO_IMPLICIT_TILE_LIST|START_ADDRESS_OF_GENERIC_TILE_LIST)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_(CLEAR_RENDER_TARGETS|END_OF_LOADS|END_OF_RENDERING|END_OF_TILE_MARKER|LOAD_TILE_BUFFER_GENERAL|STORE_TILE_BUFFER_GENERAL)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_(MULTICORE_RENDERING_.*|SUPERTILE_COORDINATES|TILE_COORDINATES|TILE_COORDINATES_IMPLICIT|TILE_LIST_INITIAL_BLOCK_SIZE|TILE_RENDERING_MODE_CFG_.*)_opcode /,/^#define V3D71_.*_length /p;
                        /^struct V3D71_(TEXTURE_SHADER_STATE|SAMPLER_STATE) /,/^#define V3D71_.*_length /p' > $@
     """,
 )
@@ -129,6 +156,7 @@ cc_library(
         "src/broadcom/common/v3d_macros.h",
         ":job_declarations",
         ":job_packets",
+        ":rgb9e5_header",
     ],
     includes = [".", "src"],
     visibility = ["//visibility:public"],

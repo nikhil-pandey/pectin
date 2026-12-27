@@ -61,7 +61,7 @@ fn floating<'a>(
     })
 }
 
-fn sign_of<'a>(b: Builder<'a>, magnitude: Def<'a>, sign: Def<'a>) -> Def<'a> {
+pub(crate) fn sign_of<'a>(b: Builder<'a>, magnitude: Def<'a>, sign: Def<'a>) -> Def<'a> {
     b.ior(
         b.iand_imm(magnitude, 0x7fff_ffff),
         b.iand_imm(sign, 0x8000_0000),

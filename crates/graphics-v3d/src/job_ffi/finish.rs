@@ -1,0 +1,116 @@
+//! Completed job mappings, attachment relocations and submission ownership.
+
+use super::pack::{commands, encode};
+use super::render::{add_buffer, grid, pectin_v3d_finish_submission};
+use crate::abi::SubmitCl;
+use crate::job::finish::Frame;
+use crate::job::render::Job;
+use crate::job::target::{ClearMath, half};
+use crate::job::tile::TileList;
+
+// SAFETY: mfv3d_job_abi.c uses only scalar values for the native XR
+// expression and Mesa's inline float3_to_rgb9e5. Neither borrows memory.
+unsafe extern "C" {
+    safe fn pectin_v3d_xr_scale(value: f64) -> f64;
+    safe fn pectin_v3d_rgb9e5(red: f32, green: f32, blue: f32) -> u32;
+}
+
+const CLEAR_MATH: ClearMath = ClearMath {
+    xr_scale: pectin_v3d_xr_scale,
+    rgb9e5: pectin_v3d_rgb9e5,
+};
+
+// SAFETY: The native blend packet in mfv3d_job.c passes one scalar float.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_v3d_half(value: f32) -> u16 {
+    half(value)
+}
+
+/// # Safety
+/// Exclusively lend an initialized, stationary job and disjoint submission
+/// storage. Command buffer allocation must have succeeded, even if the job
+/// has since failed. The BCL, RCL and indirect mappings are disjoint and
+/// CPU-owned, with exclusive access to the BO upload fields. All retained
+/// BOs and active attachments, including late resolves, have stable metadata
+/// and stay live through GPU completion. The backend synchronizes writes
+/// before submission.
+// SAFETY: Unique mfv3d.h entry point for the final control-list packets.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
+    // SAFETY: This output is independent of the input and zero is a valid
+    // representation of every field, including on an encoding failure.
+    unsafe { submit.write_bytes(0, 1) }
+    // SAFETY: The caller is the sole owner of this initialized job.
+    let job = unsafe { &mut *raw };
+    if job.nrt as usize > job.rt.len()
+        || job.layers > crate::job::setup::MAX_LAYERS
+        || !matches!(job.tile_w, 8 | 16 | 32 | 64)
+        || !matches!(job.tile_h, 8 | 16 | 32 | 64)
+        || job.bcl_bo.is_null()
+        || job.rcl_bo.is_null()
+        || job.indirect_bo.is_null()
+        || job.tile_alloc.is_null()
+        || job.tile_state.is_null()
+    {
+        return false;
+    }
+    // SAFETY: The job retains the BOs acquired by setup.
+    let (start, tile_base, indirect_base) = unsafe {
+        (
+            (*job.bcl_bo).offset,
+            (*job.tile_alloc).offset,
+            (*job.indirect_bo).offset,
+        )
+    };
+    let mut end = start;
+    if job.draw_count != 0 {
+        // SAFETY: No CPU or GPU consumer accesses the BCL during recording.
+        job.failed |= !unsafe { encode(&mut job.bcl, |cl| cl.flush()) };
+        end = start.wrapping_add(job.bcl.offset());
+    }
+
+    // Resolve addresses in packet order. mfrp can attach a resolve BO
+    // after setup, so store packets also contribute to the residency list.
+    let mut tiles = TileList::new(job);
+    for transfer in tiles.transfers() {
+        let surface = *transfer.surface(job);
+        if surface.bo.is_null() {
+            return false;
+        }
+        // SAFETY: Every active transfer selects a retained job attachment.
+        unsafe {
+            add_buffer(job, surface.bo);
+            transfer.address = (*surface.bo).offset.wrapping_add(surface.offset);
+        }
+    }
+
+    // SAFETY: Both command mappings are writable, disjoint from this job
+    // and each other, and inaccessible to the GPU until the later submit.
+    let (Some(mut rcl), Some(mut indirect)) =
+        (unsafe { (commands(&job.rcl), commands(&job.indirect)) })
+    else {
+        return false;
+    };
+    let frame = Frame {
+        job,
+        grid: grid(job),
+        tiles: &tiles,
+        tile_base,
+        indirect_base,
+    };
+    let rendered = frame.render(&mut rcl, &mut indirect, CLEAR_MATH);
+    let (rcl_end, indirect_end) = (rcl.offset, indirect.offset);
+    job.failed |= rcl.failed || indirect.failed;
+    job.rcl.next = job.rcl.base.wrapping_add(rcl_end);
+    job.indirect.next = job.indirect.base.wrapping_add(indirect_end);
+    if job.failed {
+        return false;
+    }
+
+    job.store_bounds = rendered.bounds;
+    job.perf_st_emit = rendered.emitted;
+    job.perf_st_grid = rendered.total;
+    // SAFETY: Both command mapping borrows have ended and upload metadata
+    // remains exclusive. The caller retains all BOs until completion.
+    unsafe { pectin_v3d_finish_submission(raw, submit, start, end) }
+}

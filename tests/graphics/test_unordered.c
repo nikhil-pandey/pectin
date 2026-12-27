@@ -1,6 +1,8 @@
 /* Optimize while the input is unknown, then evaluate the resulting code.
  * Folding a constant input before optimization hides this regression. */
-#include "air2nir.c"
+#include "air_lower.h"
+#include "compiler/glsl_types.h"
+#include "util/ralloc.h"
 #include "nir_options.h"
 #include "broadcom/compiler/v3d_compiler.h"
 #include <math.h>
@@ -14,7 +16,7 @@ static bool check_predicate(LLVMRealPredicate predicate, unsigned bits, float va
    nir_def *a = bits == 16 ? nir_f2f16(&b, x) : x;
    nir_def *v = nir_fabs(&b, nir_fadd(&b, a, a));
    nir_def *inf = nir_imm_floatN_t(&b, INFINITY, bits);
-   nir_def *r = fcmp(&b, predicate, v, inf);
+   nir_def *r = mf_air_fcmp(&b, predicate, v, inf);
    nir_store_ssbo(&b, nir_b2i32(&b, r), nir_imm_int(&b, 1), zero, .align_mul = 4);
    v3d_optimize_nir(NULL, b.shader);
    nir_foreach_block(block, nir_shader_get_entrypoint(b.shader)) {

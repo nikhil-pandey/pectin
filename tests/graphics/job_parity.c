@@ -9,6 +9,7 @@
 #define ARRAY_SIZE(values) (sizeof(values) / sizeof((values)[0]))
 #include "mesa_job.h"
 #include "grid.h"
+#include "util/format_rgb9e5.h"
 
 void mf_job_add_bo(struct mf_job *job, struct mf_bo *bo);
 
@@ -27,6 +28,7 @@ void mf_job_add_bo(struct mf_job *job, struct mf_bo *bo);
 
 extern void pectin_v3d_merge_coverage(struct mf_job *job, struct mf_job *part);
 extern uint32_t pectin_v3d_surface_ub_pad(uint32_t height, enum mf_format format);
+extern uint16_t pectin_v3d_half(float value);
 
 #define LAYOUT(type, bytes, alignment) \
    _Static_assert(sizeof(struct type) == bytes && _Alignof(struct type) == alignment, #type)
@@ -137,6 +139,17 @@ check_layout(enum mf_format fmt, uint32_t width, uint32_t height, uint32_t level
 static void
 check_formats(void)
 {
+   /* Check both signs and all exponents at half-precision rounding boundaries. */
+   const uint32_t fractions[] = {0, 1, 0xfff, 0x1000, 0x1001, 0x3000, 0x7ff000, 0x7fffff};
+   for (uint32_t high = 0; high < 512; ++high) {
+      for (unsigned i = 0; i < ARRAY_SIZE(fractions); ++i) {
+         uint32_t bits = (high << 23) | fractions[i];
+         float value;
+         memcpy(&value, &bits, sizeof(value));
+         assert(pectin_v3d_half(value) == f32_to_f16(value));
+      }
+   }
+
    static const uint32_t sizes[] = {
       0, 1, 2, 4, 7, 8, 15, 16, 17, 31, 32, 33, 64, 65, 129, 208, 209, 248,
       256, 257, 512, 1080, 1920, 3840, 16384, UINT32_MAX,
@@ -370,6 +383,146 @@ same_job(const struct mf_job *a, const struct mf_job *b)
    assert(!memcmp(&a->store_bounds, &b->store_bounds, sizeof(a->store_bounds)));
 }
 
+static unsigned completed;
+
+static void
+same_end(struct mf_job *a, struct mf_job *b, bool expected)
+{
+   struct mf_submit_cl x, y;
+   struct mf_perf_counters first, second;
+   memset(&x, 0x86, sizeof(x));
+   memset(&y, 0x95, sizeof(y));
+   mf_perf_take_reset(&first);
+   assert(reference_job_end(a, &x) == expected);
+   mf_perf_take_reset(&first);
+   assert(mf_job_end(b, &y) == expected);
+   mf_perf_take_reset(&second);
+   same_job(a, b);
+   assert(!memcmp(&x, &y, sizeof(x)));
+   assert(a->perf_st_emit == b->perf_st_emit && a->perf_st_grid == b->perf_st_grid);
+   assert(a->perf_sync_bytes == b->perf_sync_bytes && a->perf_skip_bytes == b->perf_skip_bytes);
+   assert(first.sync_bytes == second.sync_bytes && first.sync_skipped_bytes == second.sync_skipped_bytes);
+   ++completed;
+}
+
+static void
+check_rendering(struct mf_device *da, struct mf_device *db, struct mf_job_pool *pa, struct mf_job_pool *pb)
+{
+   struct mf_bo first = {.handle = 8000, .offset = 0x60100000};
+   struct mf_bo second = {.handle = 8001, .offset = 0x70100000};
+   struct mf_surface image, resolve;
+   mf_surface_init_uif(&image, &first, 1024, 640, 480, MF_FORMAT_BGRA8_UNORM);
+   mf_surface_init_raster(&resolve, &second, 64, 640, 480, 2560, MF_FORMAT_BGRA8_UNORM);
+   struct mf_job a, b;
+   const double colors[][4] = {
+      {0, 0.3f, 0.5, 1}, {-1.0, -0.5, 0.125, 0.875}, {1.001, -123, 16.25, 123456.875},
+      {0x1p-25, 0x1.8p-24, 0x1p-14, 0x1.002p0}, {1e10, -1e10, 65504, 65520},
+      /* The middle BGR10_XR channel rounds to 2 with FMA and 3 without. */
+      {-0x1.7efefefefeff1p-1, -0x1.7efefefefeff0p-1, -0x1.7efefefefefefp-1, 1},
+   };
+   for (uint32_t fmt = MF_FORMAT_BGRA8_UNORM; fmt <= MF_FORMAT_RGB9E5; ++fmt) {
+      if (fmt > MF_FORMAT_RGBA8_SNORM && fmt != MF_FORMAT_RGB9E5)
+         continue;
+      struct mf_rt_target rt = {.surf = image, .store = true, .load = MF_LOAD_CLEAR};
+      rt.surf.format = fmt;
+      for (uint32_t i = 0; i < ARRAY_SIZE(colors); ++i) {
+         memcpy(rt.clear, colors[i], sizeof(rt.clear));
+         assert(reference_job_begin_targets(da, &a, pa, &rt, 1, 640, 480, 1));
+         assert(mf_job_begin_targets(db, &b, pb, &rt, 1, 640, 480, 1));
+         same_end(&a, &b, true);
+         reference_job_destroy(&a);
+         mf_job_destroy(&b);
+      }
+   }
+
+   /* The render pass can replace its resolve target after setup. */
+   struct mf_rt_target rt = {.surf = image, .load = MF_LOAD_LOAD};
+   assert(reference_job_begin_targets(da, &a, pa, &rt, 1, 640, 480, 4));
+   assert(mf_job_begin_targets(db, &b, pb, &rt, 1, 640, 480, 4));
+   a.rt[0].resolve = b.rt[0].resolve = resolve;
+   const uint32_t before = a.bo_count;
+   same_end(&a, &b, true);
+   assert(b.bo_count == before + 1 && b.bos[before] == &second);
+   reference_job_destroy(&a);
+   mf_job_destroy(&b);
+
+   /* Separate depth and stencil on two layers, with independent loads and stores. */
+   struct mf_zs_target zs[2] = {{.layer_stride = 655360}, {.layer_stride = 327680}};
+   mf_surface_init_uif(&zs[0].surf, &first, 1024, 640, 480, MF_FORMAT_D16);
+   mf_surface_init_raster(&zs[1].surf, &second, 128, 640, 480, 640, MF_FORMAT_S8);
+   for (unsigned mode = 0; mode < 16; ++mode) {
+      zs[0].load = mode & 1;
+      zs[0].store = mode & 2;
+      zs[1].load = mode & 4;
+      zs[1].store = mode & 8;
+      assert(reference_job_begin_targets_layers(da, &a, pa, NULL, 0, 640, 480, 1, 2));
+      assert(mf_job_begin_targets_layers(db, &b, pb, NULL, 0, 640, 480, 1, 2));
+      reference_job_set_zs_targets(&a, zs, MF_FORMAT_D16, 0.25f, 0x82);
+      mf_job_set_zs_targets(&b, zs, MF_FORMAT_D16, 0.25f, 0x82);
+      same_end(&a, &b, true);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+
+   const struct mf_rect rect = {99, 31, 203, 173};
+   for (unsigned draws = 0; draws < 2; ++draws) {
+      assert(reference_job_begin_pooled(da, &a, pa, &image, MF_LOAD_LOAD, NULL));
+      assert(mf_job_begin_pooled(db, &b, pb, &image, MF_LOAD_LOAD, NULL));
+      a.draw_count = b.draw_count = draws;
+      if (draws) {
+         assert(reference_job_copy(&a, &resolve, &rect, 1));
+         assert(mf_job_copy(&b, &resolve, &rect, 1));
+      } else {
+         assert(reference_job_copy_only(&a, &resolve, &rect, 1));
+         assert(mf_job_copy_only(&b, &resolve, &rect, 1));
+      }
+      same_end(&a, &b, true);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+
+   /* Sparse general passes and both groups of compositor coverage. */
+   rt.store = true;
+   for (unsigned mode = 0; mode < 16; ++mode) {
+      if (mode & 1) {
+         assert(reference_job_begin_targets(da, &a, pa, &rt, 1, 640, 480, 1));
+         assert(mf_job_begin_targets(db, &b, pb, &rt, 1, 640, 480, 1));
+      } else {
+         assert(reference_job_begin_pooled(da, &a, pa, &image, MF_LOAD_LOAD, NULL));
+         assert(mf_job_begin_pooled(db, &b, pb, &image, MF_LOAD_LOAD, NULL));
+      }
+      a.draw_count = b.draw_count = 1;
+      a.counted = b.counted = mode & 2;
+      a.tile_cover = b.tile_cover = true;
+      a.render_bbox_only = b.render_bbox_only = true;
+      a.bb_x1 = b.bb_x1 = 505;
+      a.bb_y1 = b.bb_y1 = 199;
+      const struct mf_rect touch[] = {{1, 1, 50, 50}, {128, 64, 320, 128}};
+      reference_job_cover(&a, touch, mode & 4 ? 2 : 0, &touch[1], mode & 8 ? 1 : 0);
+      mf_job_cover(&b, touch, mode & 4 ? 2 : 0, &touch[1], mode & 8 ? 1 : 0);
+      same_end(&a, &b, true);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+
+   /* Exercise each cursor on overflow, including successful smaller packets
+    * after a failed reservation. Both paths must leave the submit zeroed. */
+   for (unsigned which = 0; which < 3; ++which) {
+      assert(reference_job_begin_pooled(da, &a, pa, &image, MF_LOAD_LOAD, NULL));
+      assert(mf_job_begin_pooled(db, &b, pb, &image, MF_LOAD_LOAD, NULL));
+      a.draw_count = b.draw_count = 1;
+      if (which == 0)
+         a.bcl.size = b.bcl.size = mf_cl_offset(&a.bcl);
+      if (which == 1)
+         a.rcl.size = b.rcl.size = 51;
+      if (which == 2)
+         a.indirect.size = b.indirect.size = 20;
+      same_end(&a, &b, false);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+}
+
 static void
 check_setup(void)
 {
@@ -402,6 +555,7 @@ check_setup(void)
    assert(reference_job_call(&a, &part_a) && mf_job_call(&b, &part_b));
    same_job(&a, &b);
    same_job(&part_a, &part_b);
+   same_end(&a, &b, true);
    reference_job_destroy(&a);
    mf_job_destroy(&b);
    reference_job_destroy(&part_a);
@@ -410,11 +564,13 @@ check_setup(void)
    assert(reference_job_begin_pooled(&da, &a, &pa, &s, MF_LOAD_LOAD, NULL));
    assert(mf_job_begin_pooled(&db, &b, &pb, &s, MF_LOAD_LOAD, NULL));
    same_job(&a, &b);
+   same_end(&a, &b, true);
    reference_job_destroy(&a);
    mf_job_destroy(&b);
    assert(reference_job_begin_depth_only(&da, &a, &pa, &z, MF_LOAD_CLEAR, true, 0.75f, 21));
    assert(mf_job_begin_depth_only(&db, &b, &pb, &z, MF_LOAD_CLEAR, true, 0.75f, 21));
    same_job(&a, &b);
+   same_end(&a, &b, true);
    reference_job_destroy(&a);
    mf_job_destroy(&b);
    struct mf_surface wide = s;
@@ -423,6 +579,7 @@ check_setup(void)
    assert(reference_job_begin_pooled_mrt(&da, &a, &pa, &wide, &s, MF_LOAD_CLEAR, clear));
    assert(mf_job_begin_pooled_mrt(&db, &b, &pb, &wide, &s, MF_LOAD_CLEAR, clear));
    same_job(&a, &b);
+   same_end(&a, &b, true);
    reference_job_destroy(&a);
    mf_job_destroy(&b);
 
@@ -435,6 +592,7 @@ check_setup(void)
       bool ok = reference_job_begin_targets(&da, &a, &pa, rts, MF_MAX_RTS, 320, 177, 4);
       assert(mf_job_begin_targets(&db, &b, &pb, rts, MF_MAX_RTS, 320, 177, 4) == ok);
       same_job(&a, &b);
+      same_end(&a, &b, ok);
       reference_job_destroy(&a);
       mf_job_destroy(&b);
    }
@@ -443,6 +601,7 @@ check_setup(void)
       assert(reference_job_begin_targets_layers(&da, &a, &pa, rts, 2, 64, 32, 1, layers[i]));
       assert(mf_job_begin_targets_layers(&db, &b, &pb, rts, 2, 64, 32, 1, layers[i]));
       same_job(&a, &b);
+      same_end(&a, &b, true);
       reference_job_destroy(&a);
       mf_job_destroy(&b);
    }
@@ -451,6 +610,7 @@ check_setup(void)
    assert(!mf_job_begin_targets(&db, &b, &pb, rts, MF_MAX_RTS + 1, 64, 32, 1));
    assert(!mf_job_begin_targets(&db, &b, &pb, rts, 1, 64, 32, 2));
    assert(!mf_job_begin_targets(&db, &b, &pb, NULL, 0, 64, 0, 1));
+   check_rendering(&da, &db, &pa, &pb);
    reference_job_pool_finish(&da, &pa);
    mf_job_pool_finish(&db, &pb);
    assert(!first.bo_count && !second.bo_count);
@@ -465,5 +625,6 @@ main(void)
    check_coverage();
    check_formats();
    check_refusals();
+   printf("%u render lists matched\n", completed);
    printf("%u mip layouts and %u TFU descriptors matched\n", layouts, transfers);
 }

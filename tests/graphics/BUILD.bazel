@@ -114,6 +114,7 @@ cc_test(
         "job_reference.inc",
     ],
     copts = ["-UNDEBUG"],
+    linkopts = ["-lm"],
     visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = [
         ":device_mesa",
@@ -189,3 +190,26 @@ cc_test(
     visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = QUEUE_DEPS,
 )
+
+[
+    cc_test(
+        name = component + "_parity",
+        size = "small",
+        srcs = [
+            component + "_parity.c",
+            component + "_reference.inc",
+            "//graphics/compositor:mfws.h",
+            "//graphics/compositor:" + component + ".h",
+        ],
+        copts = [
+            "-Igraphics/compositor",
+            "-UNDEBUG",
+        ],
+        visibility = ["//crates/graphics-compositor:__pkg__"],
+        deps = [
+            "//crates/graphics-compositor",
+            "//tests/graphics/stream:stream_abi",
+        ],
+    )
+    for component in ["stage", "upload"]
+]

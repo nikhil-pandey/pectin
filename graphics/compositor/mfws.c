@@ -1,5 +1,7 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
+#include "upload.h"
+#include "stage.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -2983,79 +2985,6 @@ foreign_bo(const struct mfws_surface *s)
    return b;
 }
 
-static unsigned
-fmt_bpp(int fmt)
-{
-   /* plane 0 (MFWS_FMT_YCC_2P: Y', 1 byte) */
-   return (fmt == MFWS_FMT_R8 || fmt == MFWS_FMT_YCC_2P) ? 1u : (fmt == MFWS_FMT_RG8 || mfws_fmt_is_ycc(fmt)) ? 2u
-        : (fmt == MFWS_FMT_RGBA16F || fmt == MFWS_FMT_RGBA16F_RAW || fmt == MFWS_FMT_RGBA16U) ? 8u
-        : fmt == MFWS_FMT_RGBA32F ? 16u : 4u;
-}
-
-static uint32_t
-upload_compact_pitch(uint32_t width, int fmt)
-{
-   return (width * fmt_bpp(fmt) + 3u) & ~3u;
-}
-
-/* plane 1 of a mfws_fmt_has_plane1 format: rows and bytes per row (XR10_2P: A8 at the surface's size;
- * YCC_2P: Cb Cr pairs, c_width x c_height) */
-static uint32_t
-plane1_rows(const struct mfws_surface *s, int fmt)
-{
-   return mfws_fmt_ycc_planes(fmt) ? s->c_height : s->height;
-}
-static uint32_t
-plane1_row_bytes(const struct mfws_surface *s, int fmt)
-{
-   return mfws_fmt_ycc_planes(fmt) ? s->c_width * (fmt == MFWS_FMT_X420 ? 4u : 2u) : s->width;
-}
-
-static uint64_t
-upload_bytes_need(const struct mfws_surface *s, int fmt, uint32_t *out_pitch, uint32_t *out_aoff, uint32_t *out_apitch)
-{
-   if (s->width > (BIG_CACHE_MAX / fmt_bpp(fmt))) return 0;
-   const uint32_t p0_pitch = upload_compact_pitch(s->width, fmt);
-   const uint64_t p0_bytes = (uint64_t)p0_pitch * s->height;
-   uint32_t aoff = 0, apitch = 0;
-   if (p0_bytes > BIG_CACHE_MAX) return 0;
-   uint64_t total = p0_bytes;
-   if (mfws_fmt_has_plane1(fmt)) {
-      aoff = (uint32_t)((p0_bytes + 15u) & ~15u);
-      apitch = (plane1_row_bytes(s, fmt) + 3u) & ~3u;
-      total = (uint64_t)aoff + (uint64_t)apitch * plane1_rows(s, fmt);
-   }
-   if (out_pitch) *out_pitch = p0_pitch;
-   if (out_aoff) *out_aoff = aoff;
-   if (out_apitch) *out_apitch = apitch;
-   return total > BIG_CACHE_MAX ? 0 : (total + 15u) & ~15u;
-}
-
-static void
-copy_surface_planes(uint8_t *dst, const struct mfws_surface *s, int fmt, uint32_t dst_pitch, uint32_t aoff,
-                    uint32_t apitch)
-{
-   const uint32_t row_bytes = s->width * fmt_bpp(fmt);
-   const uint8_t *src = (const uint8_t *)s->cpu;
-   if (dst_pitch == s->pitch) {
-      memcpy(dst, src, (size_t)dst_pitch * s->height);
-   } else {
-      for (uint32_t y = 0; y < s->height; y++)
-         memcpy(dst + (size_t)y * dst_pitch, src + (size_t)y * s->pitch, row_bytes);
-   }
-   if (mfws_fmt_has_plane1(fmt) && s->alpha_cpu) {
-      uint8_t *adst = dst + aoff;
-      const uint8_t *asrc = (const uint8_t *)s->alpha_cpu;
-      const uint32_t rows = plane1_rows(s, fmt);
-      if (apitch == s->alpha_pitch) {
-         memcpy(adst, asrc, (size_t)apitch * rows);
-      } else {
-         for (uint32_t y = 0; y < rows; y++)
-            memcpy(adst + (size_t)y * apitch, asrc + (size_t)y * s->alpha_pitch, plane1_row_bytes(s, fmt));
-      }
-   }
-}
-
 // All staged textures are CPU snapshots. The same allocation may have
 // different contents even between adjacent draws in one command buffer.
 static struct upload_ent
@@ -3085,24 +3014,13 @@ same_source(const struct upload_ent *e, const struct mfws_surface *s, int fmt)
 }
 
 static bool
-same_rows(const uint8_t *packed, uint32_t stride, const uint8_t *source, uint32_t pitch,
-          uint32_t bytes, uint32_t height)
-{
-   if (stride == bytes && pitch == bytes)
-      return !memcmp(packed, source, (size_t)bytes * height);
-   for (size_t row = 0; row < height; ++row)
-      if (memcmp(packed + row * stride, source + row * pitch, bytes)) return false;
-   return true;
-}
-
-static bool
 unchanged(const struct upload_ent *e, const struct mfws_surface *s)
 {
    // Use only current client pointers. Packed storage is owned by this
    // slot, with layout and bounds fixed at allocation, and read-only to V3D.
    const uint8_t *packed = (const uint8_t *)e->bo->map + e->off;
-   return same_rows(packed, e->dst_pitch, s->cpu, s->pitch, e->width * fmt_bpp(e->fmt), e->height) &&
-          (!e->second_rows || same_rows(packed + e->alpha_off, e->alpha_dst_pitch, s->alpha_cpu,
+   return pectin_same_rows(packed, e->dst_pitch, s->cpu, s->pitch, e->width * pectin_fmt_bpp(e->fmt), e->height) &&
+          (!e->second_rows || pectin_same_rows(packed + e->alpha_off, e->alpha_dst_pitch, s->alpha_cpu,
                                          s->alpha_pitch, e->second_width, e->second_rows));
 }
 
@@ -3264,111 +3182,6 @@ same_surface(const struct mfws_surface *a, const struct mfws_surface *b)
    return a->handle == b->handle && a->va == b->va && a->bo_offset == b->bo_offset && a->width == b->width &&
           a->height == b->height && a->pitch == b->pitch && a->fmt == b->fmt &&
           a->alpha_off == b->alpha_off && a->alpha_pitch == b->alpha_pitch;
-}
-
-static int
-surface_fmt(const struct mfws_surface *s)
-{
-   if (s->fmt == MFWS_FMT_BGRA8 && s->bpp == 1)
-      return MFWS_FMT_R8; /* old callers: bpp 1 = A8 */
-   return s->fmt;
-}
-
-/* Metal blend factor / operation -> V3D; -1 = not representable */
-static int
-v3d_factor(int f)
-{
-   /* V3D_BLEND_FACTOR_* (v3d_packet.xml): ZERO 0, ONE 1, SRC_COLOR 2, INV_SRC_COLOR 3, DST_COLOR 4,
-    * INV_DST_COLOR 5, SRC_ALPHA 6, INV_SRC_ALPHA 7, DST_ALPHA 8, INV_DST_ALPHA 9, SRC_ALPHA_SATURATE 14 */
-   static const int8_t map[11] = { 0, 1, 2, 3, 6, 7, 4, 5, 8, 9, 14 };
-   return f >= 0 && f <= 10 ? map[f] : -1;
-}
-
-static int
-v3d_mode(int op)
-{
-   /* add, subtract, reverse subtract; min/max are left to the CPU (it scales by the factors) */
-   return op >= 0 && op <= 2 ? op : -1; /* V3D_BLEND_MODE_ADD 0, SUB 1, RSUB 2 */
-}
-
-/* Normalised draw: the stage model */
-struct stage_draw {
-   int op, in[2];
-   int ntex;                  /* texture slots bound: highest used + 1 */
-   bool used[2];
-   int fmt[2];
-};
-
-static bool
-normalise(const struct mfws_draw *d, struct stage_draw *n)
-{
-   memset(n, 0, sizeof(*n));
-   switch (d->fs) {
-   case 0:
-      n->op = d->op;
-      n->in[0] = d->in[0];
-      n->in[1] = d->in[1];
-      break;
-   case MFWS_FS_COLOR: n->op = MFWS_OP_COLOR; break;
-   case MFWS_FS_TEX: n->op = MFWS_OP_IMG; n->in[0] = MFWS_IN_TEX; break;
-   case MFWS_FS_TEX_ALPHA: n->op = MFWS_OP_IMG; n->in[0] = MFWS_IN_AAAA; break;
-   case MFWS_FS_TEX_MASK: n->op = MFWS_OP_MUA; n->in[0] = MFWS_IN_TEX; n->in[1] = MFWS_IN_AAAA; break;
-   case MFWS_FS_SHADOW_ALPHA: n->op = MFWS_OP_SHADOW; n->in[0] = MFWS_IN_TEX; break;
-   default: return false;
-   }
-   if (n->op < MFWS_OP_COLOR || n->op >= MFWS_OP_COUNT)
-      return false;
-   if (d->texfn < 0 || d->texfn > MFWS_TF_CM4 || (d->texfn && n->op != MFWS_OP_IMG))
-      return false;
-   if (n->op == MFWS_OP_BLUR) {
-      if (d->blur_taps < 1 || d->blur_taps > 8 || d->blur_sym < 0 || d->blur_sym > 2)
-         return false;
-      n->in[0] = MFWS_IN_TEX;
-   }
-   if (n->op == MFWS_OP_VBLUR) {
-      n->in[0] = MFWS_IN_TEX;
-      if (n->in[1] != MFWS_IN_TEX && n->in[1] != MFWS_IN_WHT)
-         return false;
-   }
-   if (n->op == MFWS_OP_COPY_CLAMP || n->op == MFWS_OP_CS_CAP_DS || n->op == MFWS_OP_CS_BLUR ||
-       n->op == MFWS_OP_HDR_BACKDROP_QUARTER)
-      n->in[0] = MFWS_IN_TEX;
-   if (n->op == MFWS_OP_GLASS_TEX) {
-      if (n->in[0] != MFWS_IN_TEX && n->in[0] != MFWS_IN_WHT)
-         return false;
-      n->in[1] = MFWS_IN_TEX;
-   }
-   int stages;
-   switch (n->op) {
-   case MFWS_OP_COLOR:
-   case MFWS_OP_GLASS: stages = 0; break;
-   case MFWS_OP_MUA:
-   case MFWS_OP_M1A:
-   case MFWS_OP_PNC:
-   case MFWS_OP_BDS:
-   case MFWS_OP_BVC:
-   case MFWS_OP_LRP:
-   case MFWS_OP_ADD:
-   case MFWS_OP_VBLUR:
-   case MFWS_OP_GLASS_TEX: stages = 2; break;
-   default:
-      stages = (n->op == MFWS_OP_IMG && d->texfn == MFWS_TF_CMA) ? 0
-             : (n->op == MFWS_OP_IMG && d->texfn == MFWS_TF_MIX) ? 2 : 1;
-      break;
-   }
-   for (int s = 0; s < 2; s++) {
-      if (s >= stages)
-         n->in[s] = 0;
-      if (n->in[s] < 0 || n->in[s] >= MFWS_IN_COUNT)
-         return false;
-      if (s < stages && mfws_in_textured(n->in[s])) {
-         n->ntex = s + 1;
-         n->used[s] = true;
-         n->fmt[s] = surface_fmt(&d->tex[s]);
-      }
-   }
-   /* a second-stage texture with an untextured first stage still binds texture 0 slot */
-   return true;
 }
 
 static int
@@ -3608,7 +3421,7 @@ draw_locked(const struct mfws_draw *d)
                n.op == MFWS_OP_LRP || n.op == MFWS_OP_ADD || n.op == MFWS_OP_SPL || n.op == MFWS_OP_S1A))
             return decline("ycc-op", d);
       }
-      if (!ts->width || !ts->height || ts->pitch < ts->width * fmt_bpp(n.fmt[t]))
+      if (!ts->width || !ts->height || ts->pitch < ts->width * pectin_fmt_bpp(n.fmt[t]))
          return decline("tex-dims", d);
       if (ts->handle) {
          if (!ts->va || (ts->bo_offset & 3u) != 0 ||
@@ -3625,7 +3438,7 @@ draw_locked(const struct mfws_draw *d)
             return decline("tex-alias-dst", d); /* sampling the target being drawn */
          if (ts->next_mix > 0.0f &&
              (!ts->normalized || !ts->linear || mfws_fmt_has_plane1(n.fmt[t]) || !ts->next_width || !ts->next_height ||
-              ts->next_pitch < ts->next_width * fmt_bpp(n.fmt[t]) || (ts->next_offset & 3u) != 0 ||
+              ts->next_pitch < ts->next_width * pectin_fmt_bpp(n.fmt[t]) || (ts->next_offset & 3u) != 0 ||
               (uint64_t)ts->bo_offset + ts->next_offset + (uint64_t)ts->next_pitch * ts->next_height > ts->len))
             return decline("tex-level-bounds", d);
       } else {
@@ -3689,8 +3502,8 @@ draw_locked(const struct mfws_draw *d)
       sb = SB_ADC;
    } else if (d->blend == MFWS_BLEND_STATE) {
       bl.custom = true;
-      bl.f[0] = v3d_factor(st[0]); bl.f[1] = v3d_factor(st[1]); bl.f[2] = v3d_mode(st[2]);
-      bl.f[3] = v3d_factor(st[3]); bl.f[4] = v3d_factor(st[4]); bl.f[5] = v3d_mode(st[5]);
+      bl.f[0] = pectin_v3d_factor(st[0]); bl.f[1] = pectin_v3d_factor(st[1]); bl.f[2] = pectin_v3d_mode(st[2]);
+      bl.f[3] = pectin_v3d_factor(st[3]); bl.f[4] = pectin_v3d_factor(st[4]); bl.f[5] = pectin_v3d_mode(st[5]);
       for (int k = 0; k < 6; k++)
          if (bl.f[k] < 0)
             bl.custom = false;
@@ -4068,7 +3881,7 @@ draw_locked(const struct mfws_draw *d)
          } else if (staged[t]) {
             for (uint32_t y = 0; y < s->height; y++)
                h = hash_bytes(h, (const uint8_t *)tb[t]->map + tb_off[t] + (size_t)y * tex_pitch[t],
-                              (size_t)s->width * fmt_bpp(n.fmt[t]));
+                              (size_t)s->width * pectin_fmt_bpp(n.fmt[t]));
          } else {
             const uint64_t source[] = { s->handle, s->va, s->bo_offset, s->gen };
             h = hash_bytes(h, source, sizeof(source));

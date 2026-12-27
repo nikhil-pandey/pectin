@@ -23,5 +23,9 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod compositor;
+mod stage;
+mod stage_ffi;
 mod stream;
 mod stream_ffi;
+mod upload_ffi;

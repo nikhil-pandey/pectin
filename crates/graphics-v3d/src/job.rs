@@ -498,7 +498,14 @@ pub(crate) fn transfer(
     })
 }
 
+pub(crate) mod finish;
 pub(crate) mod pack;
 pub(crate) mod render;
 pub(crate) mod setup;
+pub(crate) mod target;
 pub(crate) mod texture;
+pub(crate) mod tile;
+
+fn swap_rb(format: u32) -> bool {
+    matches!(format, BGRA8_UNORM | BGRA8_SRGB | BGR10A2_UNORM | BGR5A1)
+}

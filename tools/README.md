@@ -17,12 +17,16 @@ Run the examples from the repository root. The table shows which tools run on th
 On an Apple silicon Mac with the graphics build prerequisites, run `make gpu-test`. This builds the diagnostic
 without running it. To encode and validate commands without contacting a GPU, run
 `build/graphics/out/bin/pectin-gpu-test --offline`. The offline check requires no administrator privileges.
-The optional `--air FILE` reads a serialized pipeline and `--dump DIR` writes command dumps to that directory.
+The optional `--air FILE` reads a serialized pipeline, defaulting to `air_pipeline.bin` when present.
+Use only trusted output from [test_air2nir](../tests/graphics/test_air2nir.c) built with the same Mesa version.
+Use `--dump DIR` to write a CLIF file for each render pass.
 
 Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its
 own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
-The [Rust argument parser and watchdog](../crates/tools-gpu-test/src/) call the
-[native workloads](graphics/gpu_test/gpu_test.c).
+The [Rust workloads](../crates/tools-gpu-test/src/workload.rs) use the
+[native device bridge](graphics/gpu_test/gpu_test_abi.c) and
+[Mesa NIR builders](graphics/gpu_test/gpu_nir_abi.c). The graphics suite compares the offline output and CLIF
+files with the [C reference](graphics/gpu_test/gpu_test.c).
 
 ## Regenerate the boot logo
 

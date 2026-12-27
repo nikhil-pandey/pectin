@@ -29,6 +29,7 @@ done
 xcrun clang $CFLAGS -I"$root/tests/graphics" -c "$root/tests/graphics/command_decoder.c" -o validation.o
 xcrun ar rcs libdiagnostics.a validation.o decoder.o clif.o dump42.o dump71.o
 
-xcrun clang $CFLAGS -Wl,-dead_strip "$root/tools/graphics/gpu_test/gpu_test.c" "$tool" \
+source_dir="$root/tools/graphics/gpu_test"
+xcrun clang $CFLAGS -Wl,-dead_strip "$source_dir/gpu_test_abi.c" "$source_dir/gpu_nir_abi.c" "$tool" \
     "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
     -framework IOKit -o "$out/bin/pectin-gpu-test"

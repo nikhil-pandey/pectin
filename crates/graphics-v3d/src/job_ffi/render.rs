@@ -187,15 +187,6 @@ unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
 }
 
 /// # Safety
-/// Lend the initialized job for the duration of the native RCL query.
-// SAFETY: Private entry point used by mfv3d_job.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_cover_usable(job: *const Job) -> bool {
-    // SAFETY: The native encoder supplies a stable job while computing coverage.
-    unsafe { &*job }.cover_usable()
-}
-
-/// # Safety
 /// Lend the initialized job and one readable rectangle for the call.
 // SAFETY: Unique mfv3d.h coverage query.
 #[unsafe(no_mangle)]
@@ -313,9 +304,9 @@ unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
 /// zeroed submit record from mf_job_end. Its control-list BOs are exclusively
 /// writable until submission. Every referenced BO must have live metadata
 /// through GPU completion. No mapping is accessed here.
-// SAFETY: The native encoder calls this only after successful RCL emission.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_finish_submission(
+// SAFETY: Only test builds expose this private entry point for comparison.
+#[cfg_attr(test, unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn pectin_v3d_finish_submission(
     job: *mut Job,
     submit: *mut SubmitCl,
     bcl_start: u32,

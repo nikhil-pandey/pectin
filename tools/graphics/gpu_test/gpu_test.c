@@ -1,3 +1,4 @@
+/* Standalone reference from 20bc2cf, retained for tests/graphics.sh. */
 /* gpu_test.c - "first pixels": run libmfv3d jobs on the Pi 5's V3D through the
  * existing Pectin kernel user client and check the results against a CPU
  * reference.
@@ -31,6 +32,7 @@
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -55,30 +57,53 @@
 
 static const char *g_dump_dir;
 static bool g_offline;
-extern int pectin_gpu_main(int argc, const char *const *argv);
-extern void *pectin_gpu_watchdog(void *);
-extern void pectin_gpu_arm(const char *phase);
-extern void pectin_gpu_disarm(void);
-extern uint32_t pectin_gpu_texel(uint32_t x, uint32_t y);
-extern uint32_t pectin_gpu_clear_word(const float color[4]);
-extern uint32_t pectin_gpu_channel_difference(uint32_t a, uint32_t b);
+static uint32_t g_timeout_ms = 2000;
 
-uint64_t
-pectin_gpu_now_ns(void)
+/* ------------------------------------------------------------------------ */
+/* watchdog                                                                  */
+/* ------------------------------------------------------------------------ */
+
+static _Atomic uint64_t g_deadline_ns;
+static const char *_Atomic g_phase;
+
+static uint64_t
+now_ns(void)
 {
    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
-_Noreturn void
-pectin_gpu_timeout(const char *phase, uint32_t timeout_ms)
+static void *
+watchdog(void *arg)
 {
-   fprintf(stdout,
-           "TIMEOUT  %s: no answer from the kernel within %u ms.\n"
-           "         The kernel aborts a stuck job on its own (~0.5 s per CL phase) and resets\n"
-           "         V3D; check the UART log for \"[pectin:gpu] ... timeout\" and\n"
-           "         \"reset after fault: ok\". Exiting.\n", phase, timeout_ms);
-   fflush(stdout);
-   _exit(3);
+   (void)arg;
+   for (;;) {
+      usleep(10000);
+      uint64_t d = atomic_load(&g_deadline_ns);
+      if (d && now_ns() > d) {
+         fprintf(stdout,
+                 "TIMEOUT  %s: no answer from the kernel within %u ms.\n"
+                 "         The kernel aborts a stuck job on its own (~0.5 s per CL phase) and resets\n"
+                 "         V3D; check the UART log for \"[pectin:gpu] ... timeout\" and\n"
+                 "         \"reset after fault: ok\". Exiting.\n",
+                 atomic_load(&g_phase), g_timeout_ms);
+         fflush(stdout);
+         _exit(3);
+      }
+   }
+   return NULL;
+}
+
+static void
+arm(const char *phase)
+{
+   atomic_store(&g_phase, phase);
+   atomic_store(&g_deadline_ns, now_ns() + (uint64_t)g_timeout_ms * 1000000ull);
+}
+
+static void
+disarm(void)
+{
+   atomic_store(&g_deadline_ns, 0);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -126,6 +151,7 @@ make_fs(struct mf_device *dev)
    return b.shader;
 }
 
+static const char *g_air_path = "air_pipeline.bin";
 
 /* Load the serialized AIR-translated VS+FS (see tests/graphics/test_air2nir.c). */
 static bool
@@ -349,6 +375,37 @@ binning_report(const struct mf_job *j)
 /* helpers                                                                   */
 /* ------------------------------------------------------------------------ */
 
+/* BGRA8 texel with independent channels: B = x, G = y, R = x ^ y, A = 0xff.
+ * A channel swap, a mirrored axis or a transpose all show up as mismatches. */
+static uint32_t
+texel(uint32_t x, uint32_t y)
+{
+   return 0xff000000u | (((x ^ y) & 0xff) << 16) | ((y & 0xff) << 8) | (x & 0xff);
+}
+
+static uint32_t
+clear_word(const float c[4])
+{
+   /* same rounding as the encoder (lrintf), stored as BGRA in memory */
+   uint32_t r = (uint32_t)lrintf(c[0] * 255.0f), g = (uint32_t)lrintf(c[1] * 255.0f);
+   uint32_t bl = (uint32_t)lrintf(c[2] * 255.0f), a = (uint32_t)lrintf(c[3] * 255.0f);
+   return (a << 24) | (r << 16) | (g << 8) | bl;
+}
+
+static uint32_t
+max_channel_diff(uint32_t a, uint32_t b)
+{
+   uint32_t m = 0;
+   for (int s = 0; s < 32; s += 8) {
+      int d = (int)((a >> s) & 0xff) - (int)((b >> s) & 0xff);
+      if (d < 0)
+         d = -d;
+      if ((uint32_t)d > m)
+         m = (uint32_t)d;
+   }
+   return m;
+}
+
 struct cmp {
    uint64_t checked, mismatches;
    uint32_t max_diff;
@@ -360,7 +417,7 @@ cmp_px(struct cmp *c, const char *what, uint32_t x, uint32_t y, uint32_t got, ui
        uint32_t tol)
 {
    c->checked++;
-   uint32_t d = pectin_gpu_channel_difference(got, exp);
+   uint32_t d = max_channel_diff(got, exp);
    if (d > c->max_diff)
       c->max_diff = d;
    if (d > tol) {
@@ -410,11 +467,11 @@ check_and_dump(struct mf_device *dev, const char *name, struct mf_job *job,
 static bool
 submit_cl(struct mf_device *dev, struct mf_iokit *k, const char *phase, const struct mf_submit_cl *s)
 {
-   pectin_gpu_arm(phase);
-   uint64_t t0 = pectin_gpu_now_ns();
+   arm(phase);
+   uint64_t t0 = now_ns();
    bool ok = dev->ops->submit_cl(dev->backend, s);
-   uint64_t t1 = pectin_gpu_now_ns();
-   pectin_gpu_disarm();
+   uint64_t t1 = now_ns();
+   disarm();
    if (!g_offline)
       printf("         submit: %s, kernel %llu us, wall %llu us\n",
              ok ? "ok" : "FAILED", (unsigned long long)k->last_job_us,
@@ -493,27 +550,27 @@ int
 main(int argc, char **argv)
 {
    setvbuf(stdout, NULL, _IOLBF, 0);
-   return pectin_gpu_main(argc, (const char *const *)argv);
-}
-
-void
-pectin_gpu_usage(const char *name)
-{
-   fprintf(stderr, "usage: %s [--offline] [--timeout-ms N] [--air FILE] [--dump DIR]\n", name);
-}
-
-int
-pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
-{
-   g_offline = offline;
-   g_dump_dir = dump_dir;
+   for (int i = 1; i < argc; i++) {
+      if (!strcmp(argv[i], "--offline"))
+         g_offline = true;
+      else if (!strcmp(argv[i], "--timeout-ms") && i + 1 < argc)
+         g_timeout_ms = (uint32_t)strtoul(argv[++i], NULL, 0);
+      else if (!strcmp(argv[i], "--dump") && i + 1 < argc)
+         g_dump_dir = argv[++i];
+      else if (!strcmp(argv[i], "--air") && i + 1 < argc)
+         g_air_path = argv[++i];
+      else {
+         fprintf(stderr, "usage: %s [--offline] [--timeout-ms N] [--air FILE] [--dump DIR]\n", argv[0]);
+         return 2;
+      }
+   }
    if (g_dump_dir)
       mkdir(g_dump_dir, 0755);
    printf("pectin-gpu-test: V3D rendering test (%s)\n",
           g_offline ? "OFFLINE: encode + validate only" : "hardware");
 
    pthread_t wd;
-   pthread_create(&wd, NULL, pectin_gpu_watchdog, NULL);
+   pthread_create(&wd, NULL, watchdog, NULL);
 
    struct mf_iokit kio;
    struct mf_offline off;
@@ -552,7 +609,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
 
    int failures = 0;
    const float clear[4] = { 0.10f, 0.20f, 0.40f, 1.0f };
-   const uint32_t clear_bgra = pectin_gpu_clear_word(clear);
+   const uint32_t clear_bgra = clear_word(clear);
 
    /* private render target, pre-filled so unwritten pixels are visible */
    struct mf_bo *fb_bo = mf_bo_create(&dev, W * H * 4, "offscreen_rt");
@@ -602,7 +659,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
    uint32_t *tl = lin_bo->map;
    for (uint32_t y = 0; y < TH; y++)
       for (uint32_t x = 0; x < TW; x++)
-         tl[y * TW + x] = pectin_gpu_texel(x, y);
+         tl[y * TW + x] = texel(x, y);
    struct mf_surface tex_lin, tex_uif;
    mf_surface_init_raster(&tex_lin, lin_bo, 0, TW, TH, TW * 4, MF_FORMAT_BGRA8_UNORM);
    mf_surface_init_uif(&tex_uif, uif_bo, 0, TW, TH, MF_FORMAT_BGRA8_UNORM);
@@ -618,9 +675,9 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
       printf("         %s, padded height %u UIF blocks: icfg=0x%08x iis=%u ios=0x%08x ioc=0x%08x\n",
              tex_uif.tiling == MF_TILING_UIF_XOR ? "UIF_XOR" : "UIF_NO_XOR",
              tex_uif.padded_height_ub, tfu.icfg, tfu.iis, tfu.ios, tfu.v71_ioc);
-      pectin_gpu_arm("TFU");
+      arm("TFU");
       bool sub = dev.ops->submit_tfu(dev.backend, &tfu);
-      pectin_gpu_disarm();
+      disarm();
       if (g_offline) {
          tfu_ok = sub;
       } else if (!sub) {
@@ -634,7 +691,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
          struct cmp c = { 0 };
          for (uint32_t y = 0; y < TH; y++)
             for (uint32_t x = 0; x < TW; x++)
-               cmp_px(&c, "tfu", x, y, back[y * TW + x], pectin_gpu_texel(x, y), 0);
+               cmp_px(&c, "tfu", x, y, back[y * TW + x], texel(x, y), 0);
          printf("         kernel %llu us; samples: (0,0)=0x%08x (255,0)=0x%08x (0,255)=0x%08x (100,37)=0x%08x\n",
                 (unsigned long long)kio.last_job_us, back[0], back[255], back[255 * TW],
                 back[37 * TW + 100]);
@@ -702,7 +759,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
          for (uint32_t x = 0; x < W; x++) {
             const bool in = x >= QX && x < QX + TW && y >= QY && y < QY + TH;
             if (in)
-               cmp_px(&cq, "quad", x, y, px[y * W + x], pectin_gpu_texel(x - QX, y - QY), 1);
+               cmp_px(&cq, "quad", x, y, px[y * W + x], texel(x - QX, y - QY), 1);
             else
                cmp_px(&cc, "background", x, y, px[y * W + x], clear_bgra, 0);
          }
@@ -772,7 +829,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
                   want = 0xff000000u | (r << 16) | (g << 8);
                   tol = 2;
                } else {
-                  want = pectin_gpu_texel(TW / 2, TH / 2);
+                  want = texel(TW / 2, TH / 2);
                }
                cmp_px(&cq, vname[v], x, y, px[y * W + x], want, tol);
             }
@@ -801,11 +858,11 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
     * buffer path. Linear filtering at texel centres must give the texels. */
    nir_shader *avs = NULL, *afs = NULL;
    uint8_t acomps[2];
-   if (!load_air_pipeline(&dev, air_path, &avs, &afs, acomps)) {
-      printf("\n[7/7] AIR  skipped: %s not found or not readable (see --air)\n", air_path);
+   if (!load_air_pipeline(&dev, g_air_path, &avs, &afs, acomps)) {
+      printf("\n[7/7] AIR  skipped: %s not found or not readable (see --air)\n", g_air_path);
    } else {
       printf("\n[7/7] AIR  SkyLight SimpleVertex + SimpleTextureFragment (from %s), %ux%u quad at (%u,%u), "
-             "linear filtering, mvp in buffer(1)\n", air_path, TW, TH, QX, QY);
+             "linear filtering, mvp in buffer(1)\n", g_air_path, TW, TH, QX, QY);
       struct mf_render_pipeline ap;
       if (!mf_pipeline_compile(&dev, avs, afs, 2, acomps, false, false, &ap, stdout)) {
          printf("FAIL     AIR: shader compile failed\n");
@@ -842,7 +899,7 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
                for (uint32_t x = 0; x < W; x++) {
                   const bool in = x >= QX && x < QX + TW && y >= QY && y < QY + TH;
                   if (in)
-                     cmp_px(&cq, "air", x, y, px[y * W + x], pectin_gpu_texel(x - QX, y - QY), 1);
+                     cmp_px(&cq, "air", x, y, px[y * W + x], texel(x - QX, y - QY), 1);
                   else
                      cmp_px(&cc, "background", x, y, px[y * W + x], clear_bgra, 0);
                }
@@ -1272,11 +1329,11 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
          cd.wg_x = N / 64; cd.wg_y = 1; cd.wg_z = 1;
          cd.ubo_bo[1] = bo_u; cd.ubo_size[1] = 16;
          cd.ssbo_bo[0] = bo_a; cd.ssbo_bo[1] = bo_b; cd.ssbo_bo[2] = bo_c;
-         if (!g_offline) pectin_gpu_arm("CSD_VECADD");
-         uint64_t t0 = pectin_gpu_now_ns();
+         if (!g_offline) arm("CSD_VECADD");
+         uint64_t t0 = now_ns();
          bool ok_c = mf_compute_run(&dev, &cd);
-         uint64_t wall_us = (pectin_gpu_now_ns() - t0) / 1000;
-         if (!g_offline) pectin_gpu_disarm();
+         uint64_t wall_us = (now_ns() - t0) / 1000;
+         if (!g_offline) disarm();
          if (!ok_c) {
             printf("FAIL     CSD_VECADD: submit failed\n");
             failures++;
@@ -1323,11 +1380,11 @@ pectin_gpu_run(bool offline, const char *air_path, const char *dump_dir)
          cd.pipeline = &cp_sh;
          cd.wg_x = N / 64; cd.wg_y = 1; cd.wg_z = 1;
          cd.ssbo_bo[0] = bo_in; cd.ssbo_bo[1] = bo_out;
-         if (!g_offline) pectin_gpu_arm("CSD_SHARED_BARRIER");
-         uint64_t t0 = pectin_gpu_now_ns();
+         if (!g_offline) arm("CSD_SHARED_BARRIER");
+         uint64_t t0 = now_ns();
          bool ok_c = mf_compute_run(&dev, &cd);
-         uint64_t wall_us = (pectin_gpu_now_ns() - t0) / 1000;
-         if (!g_offline) pectin_gpu_disarm();
+         uint64_t wall_us = (now_ns() - t0) / 1000;
+         if (!g_offline) disarm();
          if (!ok_c) {
             printf("FAIL     CSD_SHARED_BARRIER: submit failed\n");
             failures++;

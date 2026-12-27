@@ -111,10 +111,7 @@ impl TextureBinding {
             [2, 3, 4, 5]
         };
         packet[..4].copy_from_slice(&(base | (u32::from(srgb(format)) << 2)).to_le_bytes());
-        packet[4] = u8::from(matches!(
-            format,
-            BGRA8_UNORM | BGRA8_SRGB | BGR10A2_UNORM | BGR5A1
-        ));
+        packet[4] = u8::from(super::swap_rb(format));
         packet[7..9].copy_from_slice(&((surface.width as u16) << 2).to_le_bytes());
         packet[9..11].copy_from_slice(&((surface.height as u16) | (1 << 14)).to_le_bytes()); // depth 1
         let kind = texture_type(format);

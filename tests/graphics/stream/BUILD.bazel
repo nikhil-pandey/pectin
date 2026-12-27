@@ -12,25 +12,44 @@ cc_library(
     includes = ["."],
 )
 
-[
-    cc_test(
-        name = "stream_" + lang,
-        size = "small",
-        srcs = [
-            "//graphics/compositor:stream.h",
-            "//graphics/compositor:" + source,
-            "//tests/graphics:test_stream.c",
-        ],
-        copts = ["-Igraphics/compositor"],
-        linkopts = ["-pthread"],
-        visibility = ["//crates/graphics-compositor:__pkg__"],
-        deps = libs + select({
-            "@platforms//os:linux": [":linux_headers"],
-            "//conditions:default": [],
-        }),
-    )
-    for lang, source, libs in [
-        ("c", "stream.c", []),
-        ("rust", "stream_abi.c", ["//crates/graphics-compositor"]),
-    ]
-]
+cc_library(
+    name = "stream_abi",
+    testonly = True,
+    srcs = ["//graphics/compositor:stream_abi.c"],
+    hdrs = ["//graphics/compositor:stream.h"],
+    linkopts = ["-pthread"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = select({
+        "@platforms//os:linux": [":linux_headers"],
+        "//conditions:default": [],
+    }),
+)
+
+cc_test(
+    name = "stream_c",
+    size = "small",
+    srcs = [
+        "//graphics/compositor:stream.c",
+        "//graphics/compositor:stream.h",
+        "//tests/graphics:test_stream.c",
+    ],
+    copts = ["-Igraphics/compositor"],
+    linkopts = ["-pthread"],
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+    deps = select({
+        "@platforms//os:linux": [":linux_headers"],
+        "//conditions:default": [],
+    }),
+)
+
+cc_test(
+    name = "stream_rust",
+    size = "small",
+    srcs = ["//tests/graphics:test_stream.c"],
+    copts = ["-Igraphics/compositor"],
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+    deps = [
+        "//crates/graphics-compositor",
+        ":stream_abi",
+    ],
+)

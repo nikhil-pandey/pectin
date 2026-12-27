@@ -1069,3 +1069,764 @@ reference_job_call(struct mf_job *job, struct mf_job *part)
    reference_merge_coverage(job, part);
    return !job->failed;
 }
+
+/* RCL and clear conversions from mfv3d_job.c at ca71b5d. */
+/* V3D keeps RGBA in the tile buffer. Both texture sampling and tile
+ * transfers exchange red and blue at the memory boundary. */
+static bool
+swap_rb(enum mf_format f)
+{
+   return f == MF_FORMAT_BGRA8_UNORM || f == MF_FORMAT_BGRA8_SRGB || f == MF_FORMAT_BGR10A2_UNORM ||
+          f == MF_FORMAT_BGR5A1;
+}
+
+/* 1 for unorm, -1 for snorm, 0 for integers */
+static int
+int_target_norm(enum mf_format fmt)
+{
+   return fmt >= MF_FORMAT_R16_UNORM && fmt <= MF_FORMAT_RGBA16_UNORM ? 1
+        : fmt >= MF_FORMAT_R16_SNORM && fmt <= MF_FORMAT_RGBA8_SNORM ? -1 : 0;
+}
+
+static uint16_t
+f32_to_f16(float f)
+{
+   uint32_t x;
+   memcpy(&x, &f, 4);
+   const uint32_t sign = (x >> 16) & 0x8000u;
+   int32_t e = (int32_t)((x >> 23) & 0xff) - 127 + 15;
+   uint32_t m = x & 0x7fffffu;
+   if (((x >> 23) & 0xff) == 0xff)
+      return (uint16_t)(sign | 0x7c00u | (m ? 0x200u : 0));
+   if (e >= 31)
+      return (uint16_t)(sign | 0x7c00u);
+   if (e <= 0) {
+      if (e < -10)
+         return (uint16_t)sign;
+      m |= 0x800000u;
+      const uint32_t shift = (uint32_t)(14 - e);
+      uint32_t h = m >> shift;
+      const uint32_t rem = m & ((1u << shift) - 1), half = 1u << (shift - 1);
+      if (rem > half || (rem == half && (h & 1)))
+         h++;
+      return (uint16_t)(sign | h);
+   }
+   uint32_t h = ((uint32_t)e << 10) | (m >> 13);
+   const uint32_t rem = m & 0x1fffu;
+   if (rem > 0x1000u || (rem == 0x1000u && (h & 1)))
+      h++;
+   return (uint16_t)(sign | h);
+}
+
+/* Round the scaled value once. A float32 intermediate can turn 0.3f × 255 into a tie. */
+static uint32_t
+unorm8_clear(double v)
+{
+   return (uint32_t)floor(v * 255.0 + 0.5);
+}
+
+/* Shader outputs are limited to the format's range before blending, as on Apple GPUs. */
+static uint32_t
+rt_type_clamp(enum mf_format f, uint32_t type)
+{
+   switch (type) {
+   case V3D_INTERNAL_TYPE_8I:   return V3D_RENDER_TARGET_TYPE_CLAMP_8I_CLAMPED;
+   case V3D_INTERNAL_TYPE_8UI:  return V3D_RENDER_TARGET_TYPE_CLAMP_8UI_CLAMPED;
+   case V3D_INTERNAL_TYPE_16I:   /* the shader writes snorm without sign extension */
+      return int_target_norm(f) ? V3D_RENDER_TARGET_TYPE_CLAMP_16I : V3D_RENDER_TARGET_TYPE_CLAMP_16I_CLAMPED;
+   case V3D_INTERNAL_TYPE_16UI: return V3D_RENDER_TARGET_TYPE_CLAMP_16UI_CLAMPED;
+   case V3D_INTERNAL_TYPE_32I:  return V3D_RENDER_TARGET_TYPE_CLAMP_32I;
+   case V3D_INTERNAL_TYPE_32UI: return V3D_RENDER_TARGET_TYPE_CLAMP_32UI;
+   case V3D_INTERNAL_TYPE_32F:  return V3D_RENDER_TARGET_TYPE_CLAMP_32F;
+   case V3D_INTERNAL_TYPE_16F:
+      return f == MF_FORMAT_RG11B10F ? V3D_RENDER_TARGET_TYPE_CLAMP_16F_CLAMP_POS
+           : f == MF_FORMAT_RGBA16F || f == MF_FORMAT_RG16F || f == MF_FORMAT_R16F ? V3D_RENDER_TARGET_TYPE_CLAMP_16F
+                                                                                 : V3D_RENDER_TARGET_TYPE_CLAMP_16F_CLAMP_NORM;
+   default: return V3D_RENDER_TARGET_TYPE_CLAMP_8;
+   }
+}
+
+/* Clear colour words as the tile buffer holds them (v3dvx_device.c
+ * get_hw_clear_color). BGRA targets are swapped by the load/store
+ * packets, so the tile buffer is RGBA for them too. */
+static void
+rt_clear_words(enum mf_format f, const double c[4], uint32_t w[4])
+{
+   uint32_t type, bpp, bytes;
+   rt_internal(f, &type, &bpp, &bytes);
+   memset(w, 0, 4 * sizeof(uint32_t));
+   if (f == MF_FORMAT_BGR10_XR) {
+      /* A clear uses round-half-up and has no alpha. Keep the 30-bit word
+       * integral throughout, as a float cannot carry every packed value. */
+      for (unsigned i = 0; i < 3; i++) {
+         const double code = c[i] * 510.0 + 384.0;
+         const uint32_t v = !(code > 0) ? 0 : code >= 1023 ? 1023 : (uint32_t)(code + 0.5);
+         w[0] |= v << (20 - i * 10);
+      }
+      return;
+   }
+   if (f == MF_FORMAT_RGB9E5) {
+      const float rgb[3] = { (float)c[0], (float)c[1], (float)c[2] };
+      w[0] = float3_to_rgb9e5(rgb);
+      return;
+   }
+   switch (type) {
+   case V3D_INTERNAL_TYPE_16F: {
+      const uint32_t clamp = rt_type_clamp(f, type);
+      float v[4];
+      for (int i = 0; i < 4; i++) {
+         v[i] = (float)c[i];
+         if (clamp != V3D_RENDER_TARGET_TYPE_CLAMP_16F && !(v[i] > 0.0f))
+            v[i] = 0.0f;
+         if (clamp == V3D_RENDER_TARGET_TYPE_CLAMP_16F_CLAMP_NORM && v[i] > 1.0f)
+            v[i] = 1.0f;
+      }
+      w[0] = f32_to_f16(v[0]) | (uint32_t)f32_to_f16(v[1]) << 16;
+      w[1] = f32_to_f16(v[2]) | (uint32_t)f32_to_f16(v[3]) << 16;
+      break;
+   }
+   case V3D_INTERNAL_TYPE_32F:
+      for (uint32_t i = 0; i < bytes / 4; i++) {
+         const float v = (float)c[i];
+         memcpy(&w[i], &v, 4);
+      }
+      break;
+   case V3D_INTERNAL_TYPE_8I:
+   case V3D_INTERNAL_TYPE_8UI:
+   case V3D_INTERNAL_TYPE_16I:
+   case V3D_INTERNAL_TYPE_16UI:
+   case V3D_INTERNAL_TYPE_32I:
+   case V3D_INTERNAL_TYPE_32UI: {
+      const bool is_signed = type == V3D_INTERNAL_TYPE_8I || type == V3D_INTERNAL_TYPE_16I || type == V3D_INTERNAL_TYPE_32I;
+      const unsigned size = type <= V3D_INTERNAL_TYPE_8UI ? 8 : type <= V3D_INTERNAL_TYPE_16UI ? 16 : 32;
+      const int norm = int_target_norm(f);
+      for (unsigned i = 0; i < bytes * 8 / size; i++) {
+         /* RGB10A2_UINT is wider in the tile buffer than in memory */
+         const unsigned bits = f != MF_FORMAT_RGB10A2_UINT ? size : i < 3 ? 10 : 2;
+         const double max = ldexp(1.0, (int)bits - is_signed) - 1.0, min = norm < 0 ? -max : is_signed ? -max - 1.0 : 0.0;
+         const double v = norm ? round(c[i] * max) : c[i];
+         const int64_t code = !(v > min) ? (int64_t)min : v >= max ? (int64_t)max : (int64_t)v;
+         w[i * size / 32] |= ((uint32_t)code & (size == 32 ? ~0u : (1u << size) - 1)) << (i * size % 32);
+      }
+      break;
+   }
+   default:
+      for (int i = 0; i < 4; i++) {
+         const double v = c[i] < 0.0 ? 0.0 : (c[i] > 1.0 ? 1.0 : c[i]);
+         w[0] |= unorm8_clear(v) << (8 * i);
+      }
+      break;
+   }
+}
+
+static uint32_t
+mem_format(enum mf_tiling t)
+{
+   switch (t) {
+   case MF_TILING_UIF_NO_XOR: return V3D_MEMORY_FORMAT_UIF_NO_XOR;
+   case MF_TILING_UIF_XOR:    return V3D_MEMORY_FORMAT_UIF_XOR;
+   default:                   return V3D_MEMORY_FORMAT_RASTER;
+   }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Job end: BCL epilogue, generic tile list, RCL                             */
+/* ------------------------------------------------------------------------ */
+
+static void
+pack_clear_color_rgba8(const float c[4], uint32_t *out)
+{
+   uint32_t v = 0;
+   for (int i = 0; i < 4; i++) {
+      float f = c[i] < 0.0f ? 0.0f : (c[i] > 1.0f ? 1.0f : c[i]);
+      v |= unorm8_clear(f) << (8 * i);
+   }
+   *out = v;   /* TLB holds RGBA; BGRA swaps on load/store (r_b_swap) */
+}
+
+static uint32_t
+rt_img_format(enum mf_format f)
+{
+   if (int_target(f))
+      return int_target(f)->image;
+   switch (f) {
+   case MF_FORMAT_RG16F:         return V3D_OUTPUT_IMAGE_FORMAT_RG16F;
+   case MF_FORMAT_R16F:          return V3D_OUTPUT_IMAGE_FORMAT_R16F;
+   case MF_FORMAT_RGBA32F:       return V3D_OUTPUT_IMAGE_FORMAT_RGBA32F;
+   case MF_FORMAT_RG32F:         return V3D_OUTPUT_IMAGE_FORMAT_RG32F;
+   case MF_FORMAT_R32F:          return V3D_OUTPUT_IMAGE_FORMAT_R32F;
+   case MF_FORMAT_R8_UNORM:      return V3D_OUTPUT_IMAGE_FORMAT_R8;
+   case MF_FORMAT_RG8_UNORM:     return V3D_OUTPUT_IMAGE_FORMAT_RG8;
+   case MF_FORMAT_RGB565:        return V3D_OUTPUT_IMAGE_FORMAT_BGR565;
+   case MF_FORMAT_RGBA4:         return V3D_OUTPUT_IMAGE_FORMAT_ABGR4444;
+   case MF_FORMAT_RGB5A1:        return V3D_OUTPUT_IMAGE_FORMAT_ABGR1555;
+   case MF_FORMAT_BGR5A1:        return V3D_OUTPUT_IMAGE_FORMAT_RGBA5551;
+   case MF_FORMAT_BGR10A2_UNORM:
+   case MF_FORMAT_RGB10A2_UNORM: return V3D_OUTPUT_IMAGE_FORMAT_RGB10_A2;
+   case MF_FORMAT_RG11B10F:      return V3D_OUTPUT_IMAGE_FORMAT_R11F_G11F_B10F;
+   case MF_FORMAT_RGBA8_SRGB:
+   case MF_FORMAT_BGRA8_SRGB:    return V3D_OUTPUT_IMAGE_FORMAT_SRGB8_ALPHA8;
+   case MF_FORMAT_RGBA16F:  return V3D_OUTPUT_IMAGE_FORMAT_RGBA16F;
+   case MF_FORMAT_S8:       return V3D_OUTPUT_IMAGE_FORMAT_S8;
+   case MF_FORMAT_D32F:     return V3D_OUTPUT_IMAGE_FORMAT_D32F;
+   case MF_FORMAT_D24S8:    return V3D_OUTPUT_IMAGE_FORMAT_D24S8;
+   case MF_FORMAT_D16:      return V3D_OUTPUT_IMAGE_FORMAT_D16;
+   default:                 return V3D_OUTPUT_IMAGE_FORMAT_RGBA8;
+   }
+}
+
+static enum V3D71_Internal_Depth_Type
+internal_depth_type(enum mf_format f)
+{
+   switch (f) {
+   case MF_FORMAT_D24S8: return V3D_INTERNAL_TYPE_DEPTH_24;
+   case MF_FORMAT_D16:   return V3D_INTERNAL_TYPE_DEPTH_16;
+   default:              return V3D_INTERNAL_TYPE_DEPTH_32F;
+   }
+}
+
+static uint32_t
+zs_buffer_id(enum mf_format f)
+{
+   return f == MF_FORMAT_S8 ? STENCIL : f == MF_FORMAT_D24S8 ? ZSTENCIL : Z;
+}
+
+static void
+emit_zs_loads(struct mf_job *job, struct mf_cl *cl, uint32_t layer)
+{
+   for (unsigned i = 0; i < 2; ++i) {
+      const struct mf_zs_target *t = &job->zs[i];
+      const struct mf_surface *zs = &t->surf;
+      if (!zs->bo || !t->load) continue;
+      mf_cl_emit(cl, LOAD_TILE_BUFFER_GENERAL, load) {
+         load.buffer_to_load = zs_buffer_id(zs->format);
+         load.address = mf_addr(zs->bo, zs->offset + layer * t->layer_stride);
+         load.memory_format = mem_format(zs->tiling);
+         load.input_image_format = rt_img_format(zs->format);
+         load.height_in_ub_or_stride = zs->tiling == MF_TILING_RASTER ? zs->stride : zs->padded_height_ub;
+         load.decimate_mode = job->msaa ? V3D_DECIMATE_MODE_ALL_SAMPLES : V3D_DECIMATE_MODE_SAMPLE_0;
+      }
+   }
+}
+
+static bool
+emit_zs_stores(struct mf_job *job, struct mf_cl *cl, uint32_t layer)
+{
+   bool has_store = false;
+   for (unsigned i = 0; i < 2; ++i) {
+      const struct mf_zs_target *t = &job->zs[i];
+      const struct mf_surface *zs = &t->surf;
+      if (!zs->bo || !t->store) continue;
+      mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+         store.buffer_to_store = zs_buffer_id(zs->format);
+         store.address = mf_addr(zs->bo, zs->offset + layer * t->layer_stride);
+         store.clear_buffer_being_stored = false;
+         store.output_image_format = rt_img_format(zs->format);
+         store.memory_format = mem_format(zs->tiling);
+         store.height_in_ub_or_stride = zs->tiling == MF_TILING_RASTER ? zs->stride : zs->padded_height_ub;
+         store.decimate_mode = job->msaa ? V3D_DECIMATE_MODE_ALL_SAMPLES : V3D_DECIMATE_MODE_SAMPLE_0;
+      }
+      has_store = true;
+   }
+   return has_store;
+}
+
+/* Early clear is shared by depth and stencil. When disabled, explicitly
+ * reset any aspect that will not be reloaded for the next tile. */
+static bool
+zs_needs_tile_clear(const struct mf_job *job)
+{
+   const struct mf_zs_target *z = &job->zs[0], *s = &job->zs[1];
+   return (z->load != s->load) || (!z->load && (z->store || s->store));
+}
+
+/* Generic tile list of a general pass: per target load / store; of layer 'layer' of a layered
+ * pass (each target's memory layer_stride bytes per layer further on) */
+static void
+emit_general_tile_list(struct mf_job *job, uint32_t layer)
+{
+   struct mf_cl *cl = &job->indirect;
+   mf_cl_align(cl, 32);
+   struct mf_addr start = mf_cl_address(cl);
+   mf_cl_emit(cl, TILE_COORDINATES_IMPLICIT, coords);
+   bool any_unloaded = false;
+   for (uint32_t i = 0; i < job->nrt; i++) {
+      const struct mf_rt_target *rt = &job->rt[i];
+      if (!rt->surf.bo)
+         continue;
+      if (rt->load != MF_LOAD_LOAD) {
+         any_unloaded = true;
+         continue;
+      }
+      const struct mf_surface *s = &rt->surf;
+      mf_cl_emit(cl, LOAD_TILE_BUFFER_GENERAL, load) {
+         load.buffer_to_load = RENDER_TARGET_0 + i;
+         load.address = mf_addr(s->bo, s->offset + layer * rt->layer_stride);
+         load.memory_format = mem_format(s->tiling);
+         load.input_image_format = rt_img_format(s->format);
+         load.r_b_swap = swap_rb(s->format);
+         load.height_in_ub_or_stride = s->tiling == MF_TILING_RASTER ? s->stride : s->padded_height_ub;
+         /* 4x: all four samples of each pixel (a 2x2 block of the 2x surface) */
+         load.decimate_mode = job->msaa ? V3D_DECIMATE_MODE_ALL_SAMPLES : V3D_DECIMATE_MODE_SAMPLE_0;
+      }
+   }
+   emit_zs_loads(job, cl, layer);
+   mf_cl_emit(cl, END_OF_LOADS, end);
+   if (job->draw_count > 0) {
+      mf_cl_emit(cl, PRIM_LIST_FORMAT, fmt) {
+         fmt.primitive_type = LIST_TRIANGLES;
+      }
+      mf_cl_emit(cl, SET_INSTANCEID, set) {
+         set.instance_id = 0;
+      }
+      mf_cl_emit(cl, BRANCH_TO_IMPLICIT_TILE_LIST, branch);
+      if (job->counted)
+         mf_cl_emit(cl, OCCLUSION_QUERY_COUNTER, counter);
+   }
+   bool has_store = emit_zs_stores(job, cl, layer);
+   for (uint32_t i = 0; i < job->nrt; i++) {
+      const struct mf_rt_target *rt = &job->rt[i];
+      if (!rt->surf.bo)
+         continue;
+      /* 4x: the samples (ALL_SAMPLES), and / or the resolve - the average of the four
+       * (DECIMATE_MODE_4X), as v3dv stores a subpass's resolve attachments from the same
+       * tile buffer (v3dvx_cmd_buffer.c cmd_buffer_render_pass_emit_store) */
+      for (int k = 0; k < 2; k++) {
+         const struct mf_surface *s = k ? &rt->resolve : &rt->surf;
+         if (k ? !job->msaa || !s->bo : !rt->store)
+            continue;
+         mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+            store.buffer_to_store = RENDER_TARGET_0 + i;
+            store.address = mf_addr(s->bo, s->offset + (k ? 0 : layer * rt->layer_stride));
+            store.clear_buffer_being_stored = false;
+            store.output_image_format = rt_img_format(s->format);
+            store.r_b_swap = swap_rb(s->format);
+            store.memory_format = mem_format(s->tiling);
+            store.height_in_ub_or_stride = s->tiling == MF_TILING_RASTER ? s->stride : s->padded_height_ub;
+            store.decimate_mode = k ? V3D_DECIMATE_MODE_4X
+                                    : job->msaa ? V3D_DECIMATE_MODE_ALL_SAMPLES : V3D_DECIMATE_MODE_SAMPLE_0;
+         }
+         has_store = true;
+      }
+   }
+   if (!has_store) {
+      mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+         store.buffer_to_store = NONE;
+      }
+   }
+   /* reset the tile buffer to the clear colours for the next tile */
+   if (any_unloaded || zs_needs_tile_clear(job))
+      mf_cl_emit(cl, CLEAR_RENDER_TARGETS, clear);
+   mf_cl_emit(cl, END_OF_TILE_MARKER, end);
+   mf_cl_emit(cl, RETURN_FROM_SUB_LIST, ret);
+
+   mf_cl_emit(&job->rcl, START_ADDRESS_OF_GENERIC_TILE_LIST, branch) {
+      branch.start = start;
+      branch.end = mf_cl_address(cl);
+   }
+}
+
+static void
+emit_generic_tile_list(struct mf_job *job, bool covered)
+{
+   if (job->general) {
+      emit_general_tile_list(job, 0);
+      return;
+   }
+   struct mf_cl *cl = &job->indirect;
+   const struct mf_surface *s = &job->color;
+   const bool swap = job->has_color && swap_rb(s->format);
+   const uint32_t stride_or_ub = job->has_color
+      ? (s->tiling == MF_TILING_RASTER ? s->stride : s->padded_height_ub) : 0;
+
+   mf_cl_align(cl, 32);
+   struct mf_addr start = mf_cl_address(cl);
+
+   /* V3D 4.x/7.x only need one TILE_COORDINATES_IMPLICIT; END_OF_LOADS
+    * switches from loading to rendering. */
+   mf_cl_emit(cl, TILE_COORDINATES_IMPLICIT, coords);
+   const uint32_t img_fmt = job->has_color ? rt_img_format(s->format) : V3D_OUTPUT_IMAGE_FORMAT_RGBA8;
+   if (job->has_color && job->load == MF_LOAD_LOAD && !covered) {
+      mf_cl_emit(cl, LOAD_TILE_BUFFER_GENERAL, load) {
+         load.buffer_to_load = RENDER_TARGET_0;
+         load.address = mf_addr(s->bo, s->offset);
+         load.memory_format = mem_format(s->tiling);
+         load.input_image_format = img_fmt;
+         load.r_b_swap = swap;
+         load.height_in_ub_or_stride = stride_or_ub;
+         load.decimate_mode = V3D_DECIMATE_MODE_SAMPLE_0;
+      }
+      if (job->has_color1 && !job->color1_out) {
+         const struct mf_surface *s1 = &job->color1;
+         mf_cl_emit(cl, LOAD_TILE_BUFFER_GENERAL, load) {
+            load.buffer_to_load = RENDER_TARGET_1;
+            load.address = mf_addr(s1->bo, s1->offset);
+            load.memory_format = mem_format(s1->tiling);
+            load.input_image_format = rt_img_format(s1->format);
+            load.r_b_swap = false;
+            load.height_in_ub_or_stride = s1->tiling == MF_TILING_RASTER ? s1->stride : s1->padded_height_ub;
+            load.decimate_mode = V3D_DECIMATE_MODE_SAMPLE_0;
+         }
+      }
+   }
+   emit_zs_loads(job, cl, 0);
+   mf_cl_emit(cl, END_OF_LOADS, end);
+
+   if (job->draw_count > 0) {
+      /* The binner starts out writing tiles assuming triangles. */
+      mf_cl_emit(cl, PRIM_LIST_FORMAT, fmt) {
+         fmt.primitive_type = LIST_TRIANGLES;
+      }
+      /* PTB assumes that value to be 0, but hw will not set it. */
+      mf_cl_emit(cl, SET_INSTANCEID, set) {
+         set.instance_id = 0;
+      }
+      mf_cl_emit(cl, BRANCH_TO_IMPLICIT_TILE_LIST, branch);
+      if (job->counted)
+         mf_cl_emit(cl, OCCLUSION_QUERY_COUNTER, counter);
+   }
+
+   bool has_store = emit_zs_stores(job, cl, 0);
+   if (job->has_color) {
+      if (!job->copy_only) {
+         mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+            store.buffer_to_store = RENDER_TARGET_0;
+            store.address = mf_addr(s->bo, s->offset);
+            store.clear_buffer_being_stored = false;
+            store.output_image_format = img_fmt;
+            store.r_b_swap = swap;
+            store.memory_format = mem_format(s->tiling);
+            store.height_in_ub_or_stride = stride_or_ub;
+            store.decimate_mode = V3D_DECIMATE_MODE_SAMPLE_0;
+         }
+      }
+      has_store = true;
+      if (job->has_copy) {
+         const struct mf_surface *c = &job->copy;
+         mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+            store.buffer_to_store = RENDER_TARGET_0;
+            store.address = mf_addr(c->bo, c->offset);
+            store.clear_buffer_being_stored = false;
+            store.output_image_format = img_fmt;
+            store.r_b_swap = swap;
+            store.memory_format = mem_format(c->tiling);
+            store.height_in_ub_or_stride = c->tiling == MF_TILING_RASTER ? c->stride : c->padded_height_ub;
+            store.decimate_mode = V3D_DECIMATE_MODE_SAMPLE_0;
+         }
+      }
+      if (job->has_color1 && (!job->color1_out || job->color1_store)) {
+         const struct mf_surface *s1 = &job->color1;
+         mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+            store.buffer_to_store = RENDER_TARGET_1;
+            store.address = mf_addr(s1->bo, s1->offset);
+            store.clear_buffer_being_stored = false;
+            store.output_image_format = rt_img_format(s1->format);
+            store.r_b_swap = swap_rb(s1->format);
+            store.memory_format = mem_format(s1->tiling);
+            store.height_in_ub_or_stride = s1->tiling == MF_TILING_RASTER ? s1->stride : s1->padded_height_ub;
+            store.decimate_mode = V3D_DECIMATE_MODE_SAMPLE_0;
+         }
+      }
+   }
+   if (!has_store) {
+      mf_cl_emit(cl, STORE_TILE_BUFFER_GENERAL, store) {
+         store.buffer_to_store = NONE;
+      }
+   }
+   if ((job->has_color && job->load != MF_LOAD_LOAD) || zs_needs_tile_clear(job))
+      mf_cl_emit(cl, CLEAR_RENDER_TARGETS, clear);
+   mf_cl_emit(cl, END_OF_TILE_MARKER, end);
+   mf_cl_emit(cl, RETURN_FROM_SUB_LIST, ret);
+
+   mf_cl_emit(&job->rcl, START_ADDRESS_OF_GENERIC_TILE_LIST, branch) {
+      branch.start = start;
+      branch.end = mf_cl_address(cl);
+   }
+}
+
+bool
+reference_job_end(struct mf_job *job, struct mf_submit_cl *submit)
+{
+   memset(submit, 0, sizeof(*submit));
+
+   /* BCL epilogue: FLUSH caps the bin lists with a return. */
+   uint32_t bcl_start = job->bcl_bo->offset;
+   uint32_t bcl_end = bcl_start;
+   if (job->draw_count > 0) {
+      mf_cl_emit(&job->bcl, FLUSH, flush);
+      bcl_end = bcl_start + mf_cl_offset(&job->bcl);
+   }
+
+   struct mf_cl *rcl = &job->rcl;
+   /* Common config must be the first TILE_RENDERING_MODE_CFG and
+    * ZS_CLEAR_VALUES the last. */
+   const bool zs_needs_load = job->zs[0].load || job->zs[1].load;
+   const bool zs_needs_store = job->zs[0].store || job->zs[1].store;
+   mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_COMMON, config) {
+      config.early_z_disable = true;
+      config.depth_buffer_disable = false;
+      if (job->has_zs) {
+         config.internal_depth_type = internal_depth_type(job->zs_format);
+         config.early_depth_stencil_clear = !zs_needs_load && !zs_needs_store;
+      } else {
+         config.early_depth_stencil_clear = false;
+      }
+      config.image_width_pixels = job->width;
+      config.image_height_pixels = job->height;
+      config.number_of_render_targets = job->general ? (job->nrt ? job->nrt : 1) : (job->has_color1 ? 2 : 1);
+      config.multisample_mode_4x = job->msaa;
+      config.double_buffer_in_non_ms_mode = false;
+      config.log2_tile_width = log2_tile_size(job->tile_w);
+      config.log2_tile_height = log2_tile_size(job->tile_h);
+   }
+   if (job->general) {
+      /* every target slot gets a configuration (empty slots a minimal one)
+       * so FS output n always lands in tile-buffer target n */
+      uint32_t base = 0;
+      const uint32_t n = job->nrt ? job->nrt : 1;
+      for (uint32_t i = 0; i < n; i++) {
+         const struct mf_rt_target *t = i < job->nrt ? &job->rt[i] : NULL;
+         const enum mf_format f = t && t->surf.bo ? t->surf.format : MF_FORMAT_RGBA8_UNORM;
+         uint32_t type, bpp, bytes, w[4];
+         rt_internal(f, &type, &bpp, &bytes);
+         rt_clear_words(f, t ? t->clear : (const double[4]){ 0, 0, 0, 0 }, w);
+         const uint32_t stride = v3d_compute_rt_row_row_stride_128_bits(job->tile_w, v3d_internal_bpp_words(bpp));
+         mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART1, rt) {
+            rt.clear_color_low_bits = w[0];
+            rt.internal_bpp = bpp;
+            rt.internal_type_and_clamping = rt_type_clamp(f, type);
+            rt.stride = stride;
+            rt.base_address = base;
+            rt.render_target_number = i;
+         }
+         base += (job->tile_h * stride) / 8;
+         if (bpp >= V3D_INTERNAL_BPP_64) {
+            mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART2, rt) {
+               rt.clear_color_mid_bits = ((uint64_t)w[1]) | (((uint64_t)(w[2] & 0xff)) << 32);
+               rt.render_target_number = i;
+            }
+         }
+         if (bpp >= V3D_INTERNAL_BPP_128) {
+            mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART3, rt) {
+               rt.clear_color_top_bits = (((uint64_t)(w[2] & 0xffffff00)) >> 8) | (((uint64_t)w[3]) << 24);
+               rt.render_target_number = i;
+            }
+         }
+      }
+   }
+   if (!job->general) {
+      uint32_t clear_words[4] = { 0 };
+      const bool ten_bits = job->has_color && job->color.format == MF_FORMAT_BGR10A2_UNORM;
+      const bool is_f16 = ten_bits || (job->has_color && job->color.format == MF_FORMAT_RGBA16F);
+      if (ten_bits)
+         rt_clear_words(job->color.format, (const double[4]){ job->clear_color[0], job->clear_color[1],
+                                                              job->clear_color[2], job->clear_color[3] }, clear_words);
+      else if (!is_f16)
+         pack_clear_color_rgba8(job->clear_color, clear_words);
+      const uint32_t bpp0 = is_f16 ? V3D_INTERNAL_BPP_64 : V3D_INTERNAL_BPP_32;
+      const uint32_t stride0 = v3d_compute_rt_row_row_stride_128_bits(job->tile_w, v3d_internal_bpp_words(bpp0));
+      mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART1, rt) {
+         rt.clear_color_low_bits = clear_words[0];
+         rt.internal_bpp = bpp0;
+         rt.internal_type_and_clamping = (job->has_color && job->color.format == MF_FORMAT_R32_UINT)
+                                            ? V3D_RENDER_TARGET_TYPE_CLAMP_32UI
+                                        : is_f16 ? rt_type_clamp(job->color.format, V3D_INTERNAL_TYPE_16F)
+                                                 : V3D_RENDER_TARGET_TYPE_CLAMP_8;
+         rt.stride = stride0;
+         rt.base_address = 0;
+         rt.render_target_number = 0;
+      }
+      if (is_f16) {
+         mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART2, rt) {
+            rt.clear_color_mid_bits = clear_words[1];
+            rt.render_target_number = 0;
+         }
+      }
+      if (job->has_color1) {
+         const uint32_t bpp1 = V3D_INTERNAL_BPP_32;
+         const uint32_t stride1 = v3d_compute_rt_row_row_stride_128_bits(job->tile_w, v3d_internal_bpp_words(bpp1));
+         mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART1, rt) {
+            rt.clear_color_low_bits = 0;
+            rt.internal_bpp = bpp1;
+            rt.internal_type_and_clamping = job->color1.format == MF_FORMAT_R8_UINT ? V3D_RENDER_TARGET_TYPE_CLAMP_8UI
+                                                                                     : V3D_RENDER_TARGET_TYPE_CLAMP_8;
+            rt.stride = stride1;
+            rt.base_address = (job->tile_h * stride0) / 8;
+            rt.render_target_number = 1;
+         }
+      }
+   }
+   mf_cl_emit(rcl, TILE_RENDERING_MODE_CFG_ZS_CLEAR_VALUES, clear) {
+      clear.z_clear_value = job->has_zs ? job->clear_depth : 1.0f;
+      clear.stencil_clear_value = job->has_zs ? job->clear_stencil : 0;
+   }
+   /* Must match TILE_BINNING_MODE_CFG's initial block size (default 64B). */
+   mf_cl_emit(rcl, TILE_LIST_INITIAL_BLOCK_SIZE, init) {
+      init.use_auto_chained_tile_lists = true;
+      init.size_of_first_block_in_chained_tile_lists = TILE_ALLOCATION_BLOCK_SIZE_64B;
+   }
+
+   /* emit_render_layer(), layer 0 */
+   mf_cl_emit(rcl, MULTICORE_RENDERING_TILE_LIST_SET_BASE, list) {
+      list.address = mf_addr(job->tile_alloc, 0);
+   }
+   uint32_t st_w, st_h, fw, fh;
+   supertile_grid(job, &st_w, &st_h, &fw, &fh);
+   mf_cl_emit(rcl, MULTICORE_RENDERING_SUPERTILE_CFG, config) {
+      config.number_of_bin_tile_lists = 1;
+      config.total_frame_width_in_tiles = job->draw_tiles_x;
+      config.total_frame_height_in_tiles = job->draw_tiles_y;
+      config.supertile_width_in_tiles = st_w;
+      config.supertile_height_in_tiles = st_h;
+      config.total_frame_width_in_supertiles = fw;
+      config.total_frame_height_in_supertiles = fh;
+   }
+
+   /* Initial tile-buffer clear + GFXH-1742 workaround (two dummy stores). */
+   mf_cl_emit(rcl, TILE_COORDINATES, coords) {
+      coords.tile_column_number = 0;
+      coords.tile_row_number = 0;
+   }
+   for (int i = 0; i < 2; i++) {
+      if (i > 0)
+         mf_cl_emit(rcl, TILE_COORDINATES, coords);
+      mf_cl_emit(rcl, END_OF_LOADS, end);
+      mf_cl_emit(rcl, STORE_TILE_BUFFER_GENERAL, store) {
+         store.buffer_to_store = NONE;
+      }
+      if (i == 0)
+         mf_cl_emit(rcl, CLEAR_RENDER_TARGETS, clear);
+      mf_cl_emit(rcl, END_OF_TILE_MARKER, end);
+   }
+   mf_cl_emit(rcl, FLUSH_VCD_CACHE, flush);
+
+   const bool cover = cover_usable(job);
+   if (!cover)
+      emit_generic_tile_list(job, false);
+
+   /* supertile range: everything, or only what the draws can touch */
+   uint32_t sx0 = 0, sy0 = 0, sx1 = fw, sy1 = fh;
+   bool all_load = false;
+   if (job->general) {
+      all_load = true;
+      for (uint32_t i = 0; i < job->nrt; i++) {
+         /* a resolve covers the whole target, drawn on or not */
+         if (job->rt[i].surf.bo && (job->rt[i].load != MF_LOAD_LOAD || (job->msaa && job->rt[i].resolve.bo))) {
+            all_load = false;
+            break;
+         }
+      }
+   } else {
+      all_load = (job->load == MF_LOAD_LOAD);
+   }
+   /* Depth/stencil allows bbox clipping when absent, transient (not stored to memory),
+    * or loaded from memory (MF_LOAD_LOAD). */
+   const bool zs_ok = (!job->zs[0].store || job->zs[0].load) && (!job->zs[1].store || job->zs[1].load);
+   if (job->render_bbox_only && all_load && zs_ok) {
+      if (job->bb_x1 > job->bb_x0 && job->bb_y1 > job->bb_y0) {
+         const uint32_t spw = st_w * job->tile_w, sph = st_h * job->tile_h;
+         sx0 = job->bb_x0 / spw;
+         sy0 = job->bb_y0 / sph;
+         sx1 = DIV_ROUND_UP_U(job->bb_x1, spw);
+         sy1 = DIV_ROUND_UP_U(job->bb_y1, sph);
+         if (sx1 > fw) sx1 = fw;
+         if (sy1 > fh) sy1 = fh;
+      } else {
+         sx1 = sx0 + 1; /* nothing drawn: one supertile keeps the RCL well-formed */
+         sy1 = sy0 + 1;
+      }
+   }
+   /* layer 0's tile list was set up above; a layered pass renders each further layer from
+    * its own tile lists (64 bytes per tile and layer: v3dvx_cmd_buffer.c
+    * cmd_buffer_emit_render_pass_layer_rcl) with its own generic tile list */
+   const uint32_t nlayers = job->general && job->layers > 1 ? job->layers : 1;
+   uint32_t ncover = 0;
+   /* tilecover: the touched supertiles, first the ones that need their old contents, then the
+    * overwritten ones with a tile list that does not load. Each group gets its own tile list base and
+    * generic list, the sequence a layered pass already uses. */
+   for (int covered = 0; cover && covered < 2; covered++) {
+      bool first = true;
+      for (uint32_t b = 0; b < fw * fh; b++) {
+         const uint32_t bit = 1u << (b % 32);
+         if (!(job->cover_touch[b / 32] & bit) || !!(job->cover_full[b / 32] & bit) != covered)
+            continue;
+         if (first) {
+            if (ncover)
+               mf_cl_emit(rcl, MULTICORE_RENDERING_TILE_LIST_SET_BASE, list) {
+                  list.address = mf_addr(job->tile_alloc, 0);
+               }
+            emit_generic_tile_list(job, covered);
+            first = false;
+         }
+         mf_cl_emit(rcl, SUPERTILE_COORDINATES, coords) {
+            coords.column_number_in_supertiles = b % fw;
+            coords.row_number_in_supertiles = b / fw;
+         }
+         ncover++;
+      }
+   }
+   if (cover && !ncover)
+      emit_generic_tile_list(job, false); /* nothing to draw: the single supertile below */
+   /* General passes keep their normal load/store list. Only skip coordinates
+    * when every draw supplied a conservative mask for the same attachment. */
+   const bool sparse = job->general && job->tile_cover && job->render_bbox_only && all_load &&
+                       !job->has_zs && !job->msaa && nlayers == 1 && job->nrt == 1 &&
+                       job->draw_count && job->cover_draws == job->draw_count;
+   uint32_t emitted = 0, left = fw, top = fh, right = 0, bottom = 0;
+   for (uint32_t l = 0; l < nlayers && !ncover; l++) {
+      if (l) {
+         mf_cl_emit(rcl, MULTICORE_RENDERING_TILE_LIST_SET_BASE, list) {
+            list.address = mf_addr(job->tile_alloc, 64 * l * job->draw_tiles_x * job->draw_tiles_y);
+         }
+         emit_general_tile_list(job, l);
+      }
+      for (uint32_t y = sy0; y < sy1; y++) {
+         for (uint32_t x = sx0; x < sx1; x++) {
+            if (sparse) {
+               const uint32_t b = y * fw + x;
+               if (!(job->cover_touch[b / 32] & (1u << (b % 32))))
+                  continue;
+               if (x < left) left = x;
+               if (y < top) top = y;
+               if (x + 1 > right) right = x + 1;
+               if (y + 1 > bottom) bottom = y + 1;
+               ++emitted;
+            }
+            mf_cl_emit(rcl, SUPERTILE_COORDINATES, coords) {
+               coords.column_number_in_supertiles = x;
+               coords.row_number_in_supertiles = y;
+            }
+         }
+      }
+   }
+   if (sparse) {
+      if (emitted) {
+         sx0 = left; sy0 = top; sx1 = right; sy1 = bottom;
+      } else {
+         /* Even a fully clipped job needs one coordinate. */
+         mf_cl_emit(rcl, SUPERTILE_COORDINATES, coords) {
+            coords.column_number_in_supertiles = sx0;
+            coords.row_number_in_supertiles = sy0;
+         }
+         sx1 = sx0 + 1; sy1 = sy0 + 1;
+      }
+   }
+   mf_cl_emit(rcl, END_OF_RENDERING, end);
+
+   if (job->failed)
+      return false;
+
+   job->store_bounds = (struct mf_rect){0};
+   if (job->general && job->render_bbox_only && all_load && !cover && nlayers == 1 &&
+       sx0 < sx1 && sy0 < sy1) {
+      const uint32_t w = st_w * job->tile_w, h = st_h * job->tile_h;
+      job->store_bounds = (struct mf_rect){
+         sx0 * w, sy0 * h,
+         sx1 * w < job->width ? sx1 * w : job->width,
+         sy1 * h < job->height ? sy1 * h : job->height,
+      };
+   }
+   job->perf_st_emit = ncover ? ncover : emitted ? emitted : (sx1 - sx0) * (sy1 - sy0) * nlayers;
+   job->perf_st_grid = fw * fh * nlayers;
+   return reference_finish_submission(job, submit, bcl_start, bcl_end);
+}

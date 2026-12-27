@@ -1,7 +1,7 @@
 //! The native driver owns the Mesa records and the signal-aware mapping probe.
 #![allow(
     unsafe_code,
-    reason = "Native diagnostic entry, borrowed argv and libc calls"
+    reason = "Native launcher, mapped GPU buffers, Mesa builders and libc calls"
 )]
 use core::ffi::{CStr, c_char, c_ulong};
 use core::ptr::null_mut;
@@ -17,29 +17,37 @@ pub(super) fn timeout(value: &CStr) -> u32 {
 }
 
 #[cfg(not(test))]
+mod device;
+#[cfg(not(test))]
+mod nir;
+#[cfg(not(test))]
+pub(crate) use device::*;
+#[cfg(not(test))]
+pub(crate) use nir::{GROUP_SIZE, Kernel, Shader};
+
+#[cfg(not(test))]
 mod native {
     use super::*;
-    use core::ptr::null;
     use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::SeqCst};
 
     static TIMEOUT: AtomicU32 = AtomicU32::new(2000);
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
     static PHASE: AtomicPtr<c_char> = AtomicPtr::new(null_mut());
 
-    // SAFETY: These definitions in gpu_test.c implement platform-specific
-    // standard streams, Mach time, pthread startup and the native workload.
+    // SAFETY: gpu_test_abi.c supplies these platform APIs. usleep and lrintf
+    // have the POSIX and math.h signatures on both hosts.
     unsafe extern "C" {
-        fn pectin_gpu_run(offline: bool, air: *const c_char, dump: *const c_char) -> i32;
         fn pectin_gpu_usage(name: *const c_char);
         safe fn pectin_gpu_now_ns() -> u64;
         fn pectin_gpu_timeout(phase: *const c_char, ms: u32) -> !;
         safe fn usleep(micros: u32) -> i32;
-        safe fn lrintf(value: f32) -> core::ffi::c_long;
+        pub(crate) safe fn lrintf(value: f32) -> core::ffi::c_long;
     }
 
     /// # Safety
     /// argv contains argc readable, non-null C strings including the program name.
     /// The native launcher calls this once and keeps argv live until return.
+    /// Any MFAP payload must come from test_air2nir using the same Mesa build.
     // SAFETY: Sole entry point called by the native tool's main.
     #[unsafe(no_mangle)]
     unsafe extern "C" fn pectin_gpu_main(argc: i32, argv: *const *const c_char) -> i32 {
@@ -52,36 +60,39 @@ mod native {
         let args_iter = args[1..].iter().map(|&s| unsafe { CStr::from_ptr(s) });
         let Some(options) = crate::cli::parse(args_iter) else {
             // SAFETY: args[0] is the program name supplied by the launcher.
-            unsafe {
-                pectin_gpu_usage(args[0]);
-            }
+            unsafe { pectin_gpu_usage(args[0]) };
             return 2;
         };
         TIMEOUT.store(options.timeout_ms, SeqCst);
-        // SAFETY: The synchronous workload borrows argv or the static default.
-        unsafe {
-            pectin_gpu_run(
-                options.offline,
-                options.air.as_ptr(),
-                options.dump.map_or(null(), CStr::as_ptr),
-            )
+        crate::workload::start(&options);
+        // SAFETY: Called once with the launcher's trusted optional shader file.
+        let Some(mut gpu) = (unsafe { Device::open(&options) }) else {
+            return 2;
+        };
+        let Ok(failures) = crate::workload::run(&gpu) else {
+            return 2;
+        };
+        gpu.report_counters = !options.offline;
+        drop(gpu);
+        crate::workload::finish(options.offline, failures)
+    }
+
+    pub(super) fn timed(
+        phase: Option<&'static CStr>,
+        submit: impl FnOnce() -> bool,
+    ) -> (bool, u64) {
+        if let Some(name) = phase {
+            PHASE.store(name.as_ptr().cast_mut(), SeqCst);
+            let delta = u64::from(TIMEOUT.load(SeqCst)) * 1_000_000;
+            DEADLINE.store(pectin_gpu_now_ns().wrapping_add(delta), SeqCst);
         }
-    }
-
-    /// # Safety
-    /// phase is a NUL-terminated name with static storage for the watchdog.
-    // SAFETY: The native workload passes string literals, including variant names.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_gpu_arm(phase: *const c_char) {
-        PHASE.store(phase.cast_mut(), SeqCst);
-        let delta = u64::from(TIMEOUT.load(SeqCst)) * 1_000_000;
-        DEADLINE.store(pectin_gpu_now_ns().wrapping_add(delta), SeqCst);
-    }
-
-    // SAFETY: Native submission calls this after each timed operation.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_gpu_disarm() {
-        DEADLINE.store(0, SeqCst);
+        let start = pectin_gpu_now_ns();
+        let ok = submit();
+        let elapsed = pectin_gpu_now_ns().wrapping_sub(start);
+        if phase.is_some() {
+            DEADLINE.store(0, SeqCst);
+        }
+        (ok, elapsed / 1000)
     }
 
     // SAFETY: pthread entry point, ignores its context and runs until process exit.
@@ -98,26 +109,7 @@ mod native {
             }
         }
     }
-
-    // SAFETY: The following symbols implement the diagnostic's scalar BGRA helpers.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_gpu_texel(x: u32, y: u32) -> u32 {
-        crate::texel(x, y)
-    }
-
-    // SAFETY: Plain packed pixel arguments, no memory accesses.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_gpu_channel_difference(a: u32, b: u32) -> u32 {
-        crate::channel_difference(a, b)
-    }
-
-    /// # Safety
-    /// Supply four initialized normalized color components in RGBA order.
-    // SAFETY: Retain the native floating-point rounding mode used by lrintf.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_gpu_clear_word(color: *const [f32; 4]) -> u32 {
-        // SAFETY: The workload provides the initialized four-element array.
-        let [r, g, b, a] = unsafe { *color }.map(|v| lrintf(v * 255.0) as u32);
-        (a << 24) | (r << 16) | (g << 8) | b
-    }
 }
+
+#[cfg(not(test))]
+pub(crate) use native::lrintf;

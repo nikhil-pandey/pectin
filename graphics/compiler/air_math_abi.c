@@ -1,5 +1,6 @@
 /* Mesa's inline builders, generated opcodes and private fields for nir/math.rs. */
 #include "air_math.h"
+#include "compiler/nir/nir_format_convert.h"
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.rs");
 _Static_assert(sizeof(struct mf_loop) == 2 * sizeof(nir_block *) &&
@@ -12,6 +13,7 @@ typedef nir_def *value;
 #define IMM(name, T) OP(name)(nir_builder *b, value x, T y) { return nir_##name(b, x, y); }
 
 UNARY(b2i32)
+UNARY(bit_count)
 UNARY(f2f16)
 UNARY(f2f32)
 UNARY(f2i32)
@@ -22,18 +24,30 @@ UNARY(fabs)
 UNARY(fceil)
 UNARY(fexp2)
 UNARY(ffloor)
+UNARY(find_lsb)
 UNARY(flog2)
 UNARY(fneg)
 UNARY(frcp)
 UNARY(fround_even)
+UNARY(fsat)
 UNARY(fsign)
 UNARY(fsin)
 UNARY(fsqrt)
 UNARY(i2i32)
 UNARY(iabs)
 UNARY(ineg)
+UNARY(pack_snorm_2x16)
+UNARY(pack_unorm_2x16)
+UNARY(pack_unorm_4x8)
 UNARY(u2u32)
+UNARY(u2u64)
+UNARY(uclz)
 UNARY(ufind_msb)
+UNARY(unpack_64_2x32_split_x)
+UNARY(unpack_64_2x32_split_y)
+UNARY(unpack_snorm_2x16)
+UNARY(unpack_unorm_2x16)
+UNARY(unpack_unorm_4x8)
 BINARY(fadd)
 BINARY(fdiv)
 BINARY(feq)
@@ -49,6 +63,7 @@ BINARY(imax)
 BINARY(imin)
 BINARY(imul)
 BINARY(imul_high)
+BINARY(ine)
 BINARY(isub)
 BINARY(ixor)
 BINARY(udiv)
@@ -63,6 +78,7 @@ IMM(ior_imm, uint64_t)
 IMM(ishr_imm, uint32_t)
 OP(fsub_imm)(nir_builder *b, double x, value y) { return nir_fsub_imm(b, x, y); }
 OP(imm_int)(nir_builder *b, int32_t x) { return nir_imm_int(b, x); }
+OP(imm_true)(nir_builder *b) { return nir_imm_true(b); }
 OP(imm_int_n)(nir_builder *b, uint64_t x, uint32_t bits) { return nir_imm_intN_t(b, x, bits); }
 OP(b2i)(nir_builder *b, value x, uint32_t bits) { return nir_b2iN(b, x, bits); }
 OP(i2i)(nir_builder *b, value x, uint32_t bits) { return nir_i2iN(b, x, bits); }
@@ -77,6 +93,17 @@ OP(bit_not)(nir_builder *b, value x) { return nir_inot(b, x); }
 OP(or)(nir_builder *b, value x, value y) { return nir_ior(b, x, y); }
 OP(xor)(nir_builder *b, value x, value y) { return nir_ixor(b, x, y); }
 
+/* The format helpers use the vector width to read the channel sizes.
+ * The Rust caller checks this before passing a four-vector. */
+static const unsigned rgb10a2[] = {10, 10, 10, 2};
+OP(rgb10a2_unorm)(nir_builder *b, value x) { return nir_format_float_to_unorm(b, x, rgb10a2); }
+OP(rgb10a2_float)(nir_builder *b, value x) { return nir_format_unorm_to_float(b, x, rgb10a2); }
+OP(rgb10a2_pack)(nir_builder *b, value x) { return nir_format_pack_uint(b, x, rgb10a2, 4); }
+OP(rgb10a2_unpack)(nir_builder *b, value x) { return nir_format_unpack_uint(b, x, rgb10a2, 4); }
+OP(rgb)(nir_builder *b, value x) { return nir_trim_vector(b, x, 3); }
+UNARY(format_linear_to_srgb)
+UNARY(format_srgb_to_linear)
+
 uint32_t pectin_nir_bits(value x) { return x->bit_size; }
 uint32_t pectin_nir_components(value x) { return x->num_components; }
 OP(vector)(nir_builder *b, value *values, uint32_t n) { return nir_vec(b, values, n); }
@@ -90,6 +117,14 @@ pectin_nir_precise(nir_builder *b)
 }
 
 void pectin_nir_restore(nir_builder *b, uint32_t flags) { b->fp_math_ctrl = flags; }
+
+uint32_t
+pectin_nir_exact(nir_builder *b)
+{
+   uint32_t saved = b->fp_math_ctrl;
+   b->fp_math_ctrl |= nir_fp_exact;
+   return saved;
+}
 
 nir_variable *
 pectin_nir_local(nir_builder *b, uint32_t kind, uint32_t width, const char *name)

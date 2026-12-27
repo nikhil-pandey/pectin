@@ -10,6 +10,10 @@ Thank you to the ravynOS community and the developers of the open-source project
 - The [Rust binning commands](crates/graphics-v3d/src/job/pack.rs) and [job setup](crates/graphics-v3d/src/job/setup.rs)
   follow Mesa 26.3.2 `src/broadcom/cle/v3d_packet.xml`, `src/broadcom/vulkan/v3dvx_cmd_buffer.c` and
   `src/gallium/drivers/v3d/v3d_job.c` through Pectin's native job encoder. The Mesa MIT notices above apply.
+- The [render list](crates/graphics-v3d/src/job/finish.rs), [tile commands](crates/graphics-v3d/src/job/tile.rs)
+  and [render target formats](crates/graphics-v3d/src/job/target.rs) adapt the native job encoder from Mesa
+  26.3.2 `v3dvx_cmd_buffer.c`, `v3dx_rcl.c`, `v3dvx_device.c`, `v3dvx_formats.c`, `v3d_util.c` and
+  `v3d_packet.xml`. The Mesa MIT notices above apply.
 - [Rust compute dispatch](crates/graphics-v3d/src/compute.rs) adapts Mesa 26.3.2 `v3dv_cmd_buffer.c`,
   `nir_to_vir.c` and `src/broadcom/common/v3d_csd.h`. The [shared texture and sampler encoder](crates/graphics-v3d/src/job/texture.rs)
   adapts `v3dvx_image.c`, `v3dvx_device.c` and `src/broadcom/cle/v3d_packet.xml` through the same native encoder.

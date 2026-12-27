@@ -3,6 +3,21 @@
 #include "mfv3d.h"
 #include "broadcom/common/v3d_device_info.h"
 #include "broadcom/compiler/v3d_compiler.h"
+#include "util/format_rgb9e5.h"
+
+/* Keep the contraction policy of graphics/flags.sh. Clang fuses this on
+ * arm64 and rounds twice on x86_64, changing codes at half-step boundaries. */
+double
+pectin_v3d_xr_scale(double value)
+{
+   return value * 510.0 + 384.0;
+}
+
+uint32_t
+pectin_v3d_rgb9e5(float red, float green, float blue)
+{
+   return float3_to_rgb9e5((const float[3]){ red, green, blue });
+}
 
 struct pectin_compute_info {
    const enum quniform_contents *kinds;

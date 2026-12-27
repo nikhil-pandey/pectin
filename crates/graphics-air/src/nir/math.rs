@@ -99,7 +99,7 @@ unsafe extern "C" {
     fn pectin_nir_components(x: *mut c_void) -> u32;
     fn pectin_nir_math_vector<'a>(b: Builder<'a>, values: *const Def<'a>, n: u32) -> Def<'a>;
     fn pectin_nir_precise(b: Builder<'_>) -> u32;
-    fn pectin_nir_restore(b: Builder<'_>, flags: u32);
+    pub(super) fn pectin_nir_restore(b: Builder<'_>, flags: u32);
     fn pectin_nir_local<'a>(
         b: Builder<'a>,
         kind: LocalType,

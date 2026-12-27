@@ -11,18 +11,18 @@ pub(crate) const LOAD: u32 = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Rect {
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
+    pub(super) x0: i32,
+    pub(super) y0: i32,
+    pub(super) x1: i32,
+    pub(super) y1: i32,
 }
 
 #[repr(C)]
 pub(crate) struct Grid {
-    width: u32,
-    height: u32,
-    columns: u32,
-    rows: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) columns: u32,
+    pub(super) rows: u32,
 }
 
 #[repr(C)]
@@ -264,7 +264,7 @@ impl Job {
             && self.cover_draws == self.draw_count
     }
 
-    fn touched(&self, index: u32) -> bool {
+    pub(super) fn touched(&self, index: u32) -> bool {
         self.cover_touch[index as usize / 32] & (1 << (index % 32)) != 0
     }
 

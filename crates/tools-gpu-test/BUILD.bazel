@@ -7,13 +7,21 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+GPU_SRCS = [
+    "src/cli.rs",
+    "src/ffi/device.rs",
+    "src/ffi/nir.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/workload/compute.rs",
+    "src/workload/depth.rs",
+    "src/workload/quads.rs",
+    "src/workload.rs",
+]
+
 rust_static_library(
     name = "tools-gpu-test",
-    srcs = [
-        "src/lib.rs",
-        "src/cli.rs",
-        "src/ffi.rs",
-    ],
+    srcs = GPU_SRCS,
     crate_name = "pectin_tools_gpu_test",
     edition = "2024",
     rustc_flags = select({
@@ -28,11 +36,7 @@ rust_static_library(
 
 rust_test(
     name = "unit",
-    srcs = [
-        "src/cli.rs",
-        "src/ffi.rs",
-        "src/lib.rs",
-    ],
+    srcs = GPU_SRCS,
     crate_root = "src/lib.rs",
     edition = "2024",
 )

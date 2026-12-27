@@ -23,6 +23,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+#[cfg(not(test))]
+mod air2nir;
 mod bc;
 #[cfg(not(test))]
 mod llvm;

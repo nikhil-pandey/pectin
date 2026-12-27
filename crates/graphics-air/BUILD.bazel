@@ -22,6 +22,7 @@ REFLECT_SRCS = [
 rust_static_library(
     name = "graphics-air",
     srcs = REFLECT_SRCS + [
+        "src/air2nir.rs",
         "src/bc.rs",
         "src/lib.rs",
         "src/math.rs",
@@ -30,6 +31,7 @@ rust_static_library(
         "src/math/remainder.rs",
         "src/math/trig.rs",
         "src/nir.rs",
+        "src/nir/air2nir.rs",
         "src/nir/math.rs",
     ],
     crate_name = "pectin_graphics_air",

@@ -1,30 +1,13 @@
 //! GPU diagnostic for Pectin.
 
-#![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, panic = "unwind"))]
-extern crate std;
-
-// The final executable is linked by the native graphics build.
-#[cfg(all(not(test), panic = "abort"))]
-#[panic_handler]
-#[allow(
-    unsafe_code,
-    reason = "libSystem supplies abort for the native diagnostic"
-)]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    // SAFETY: C's abort(void) takes no arguments and never returns.
-    unsafe extern "C" {
-        safe fn abort() -> !;
-    }
-    abort()
-}
-
 mod cli;
 mod ffi;
+#[cfg(not(test))]
+mod workload;
 
 fn texel(x: u32, y: u32) -> u32 {
     u32::from_le_bytes([x as u8, y as u8, (x ^ y) as u8, 255])

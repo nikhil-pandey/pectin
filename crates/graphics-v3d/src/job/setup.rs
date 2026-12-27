@@ -6,12 +6,12 @@ use super::format::*;
 use super::render::{Job, Pool, Target};
 use super::{Surface, align, blocks};
 
-const MAX_LAYERS: u32 = 256;
+pub(crate) const MAX_LAYERS: u32 = 256;
 pub(crate) const MAX_TARGETS: usize = 8;
 
 // The tile buffer holds 4, 8 or 16 bytes per pixel per sample. The internal
 // BPP class is the number of doublings from the 32-bit baseline.
-fn bpp_class(format: u32) -> u32 {
+pub(super) fn bpp_class(format: u32) -> u32 {
     match format {
         RGBA32F | RGBA32_UINT | RGBA32_SINT => 2,
         RGBA16F | RG32F | BGR10A2_UNORM | RGB10A2_UNORM | RG11B10F | RGBA8_SRGB | BGRA8_SRGB

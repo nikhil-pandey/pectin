@@ -167,6 +167,7 @@ unsafe extern "C" fn mf_tfu_raster_to_uif(
     true
 }
 
+mod finish;
 mod pack;
 mod render;
 mod setup;
