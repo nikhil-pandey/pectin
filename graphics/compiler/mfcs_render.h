@@ -144,6 +144,22 @@ enum { RP_QUEUE_TRANSLATION = 0, RP_STILL_MISSING = 1, RP_QUEUE_VARIANT = 2, RP_
 int pectin_draw_ready(uint8_t translation, void *context, uint8_t (*lookup)(void *),
                       bool (*perform)(void *, uint8_t));
 
+/* Enter with the pipeline locked and a new job. Unlock before publishing
+ * to the queue or freeing a rejected job. Assign a worker under the queue
+ * lock, returning true if none is available. */
+enum {
+   RP_JOB_CREATE_VARIANT = 0, RP_JOB_MARK_TRANSLATION = 1, RP_JOB_RETAIN = 2,
+   RP_JOB_UNLOCK = 3, RP_JOB_PUBLISH = 4, RP_JOB_DISCARD = 5,
+};
+void pectin_queue_job(bool variant, uint8_t translation, bool destroyed, void *context,
+                      bool (*perform)(void *, uint8_t));
+bool pectin_assign_worker(uint32_t *threads, uint32_t idle, uint32_t (*limit)(void), bool (*start)(void));
+
+/* Consume a detached list. Lock returns the variant state or RP_V_MISSING
+ * for a translation. Finish releases this job and returns its successor. */
+uint32_t pectin_cancel_background(struct rp_job *, uint8_t (*lock)(struct rp_job *, uint8_t *),
+                                  struct rp_job *(*finish)(struct rp_job *, uint8_t));
+
 /* Under the queue lock, push transfers a new zero-linked job to the queue.
  * Pop returns the oldest job. Drain transfers the whole list for cancellation. */
 void pectin_compile_push(struct pectin_compile_queue *, struct rp_job *);

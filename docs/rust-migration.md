@@ -293,6 +293,7 @@ flowchart TD
     DrawBatch --> RenderSubmit
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> PipelineRefs[Creator and queued job lifetimes]
+    CompileQueue --> Admission[Worker assignment, queue admission and cancellation]
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
     VertexFinish --> RenderCompile[Variant compilation and vertex shader reuse]
@@ -432,7 +433,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission integrated
     class Compiler,AIR active
 ```
 
@@ -860,6 +861,12 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Compiler worker scheduling from `bb019e9` matched 14,400 admission decisions and 9,620 mixed queue drains.
+In separate optimized and sanitized runs, eight producers, two cancellers and a simulated worker processed
+65,536 variant requests per build. Each job was started or cancelled once. Both Darwin objects import Rust
+queue operations. The integrated polling, configuration, clip and argument buffer checks matched including
+17 cache files. All 131 shared jobs passed. Verify real worker scheduling on macOS.
 
 Variant selection from `e6b26af` matched 6,217 searches, 16,384 field keys and 20,416 draws, plus 336 checks
 of truncated and inactive sources. The native adapter retains the lock and list cursor. Rust compares every

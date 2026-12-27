@@ -229,6 +229,80 @@ pub(crate) fn draw_ready(
     i32::from(perform(NoWorkers))
 }
 
+#[repr(u8)]
+pub(crate) enum QueueStep {
+    CreateVariant = 0,
+    MarkTranslation = 1,
+    Retain = 2,
+    Unlock = 3,
+    Publish = 4,
+    Discard = 5,
+}
+
+// A variant request already passed the caller's lookup. Only a translation
+// rechecks eligibility under the pipeline lock. Retain before publishing,
+// without nesting the pipeline and queue locks.
+pub(crate) fn queue_job(
+    variant: bool,
+    translation: Translation,
+    destroyed: bool,
+    mut perform: impl FnMut(QueueStep) -> bool,
+) {
+    use QueueStep::*;
+    let accepted = if variant {
+        perform(CreateVariant)
+    } else {
+        matches!(
+            translation.action(Request::Enqueue, destroyed),
+            Action::Queue
+        )
+    };
+    if accepted {
+        if !variant {
+            perform(MarkTranslation);
+        }
+        perform(Retain);
+    }
+    perform(Unlock);
+    perform(if accepted { Publish } else { Discard });
+}
+
+// Check the count while still holding the queue lock, including a successful
+// start in the result used for the first-draw diagnostic.
+pub(crate) fn assign_worker(
+    threads: &mut u32,
+    idle: u32,
+    limit: impl FnOnce() -> u32,
+    start: impl FnOnce() -> bool,
+) -> bool {
+    if idle == 0 && *threads < limit() && start() {
+        *threads += 1;
+    }
+    *threads == 0
+}
+
+// Draws may have taken over work since the list was detached. Inspect each
+// job under its pipeline lock and drop even a taken-over job's reference.
+pub(crate) fn cancel_background<Job>(
+    mut head: Option<Job>,
+    mut lock: impl FnMut(&Job) -> (Variant, Translation),
+    mut finish: impl FnMut(Job, Action) -> Option<Job>,
+) -> u32 {
+    let mut cancelled = 0u32;
+    while let Some(job) = head {
+        let (variant, translation) = lock(&job);
+        let action = match variant {
+            Variant::Missing => translation.action(Request::Cancel, false),
+            _ => variant.action(Request::Cancel, false, false),
+        };
+        if matches!(action, Action::Forget | Action::Reset) {
+            cancelled = cancelled.wrapping_add(1);
+        }
+        head = finish(job, action);
+    }
+    cancelled
+}
+
 pub(crate) fn thread_limit(setting: i32, configured: u32, active: impl FnOnce() -> i32) -> u32 {
     if (1..=16).contains(&setting) {
         return setting as u32;

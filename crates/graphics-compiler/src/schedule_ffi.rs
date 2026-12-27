@@ -103,6 +103,46 @@ unsafe extern "C" fn pectin_draw_ready(
 }
 
 /// # Safety
+/// Hold the pipeline lock and retain the pipeline and any variant key until
+/// return. Supply a fresh unlinked job. The synchronous non-unwinding steps
+/// must unlock exactly when requested and consume the job on the final step.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_queue_job(
+    variant: bool,
+    translation: Translation,
+    destroyed: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, schedule::QueueStep) -> bool,
+) {
+    // SAFETY: Rust never borrows the job or touches it after publication.
+    schedule::queue_job(variant, translation, destroyed, |step| unsafe {
+        perform(context, step)
+    });
+}
+
+/// # Safety
+/// Exclusively lend the initialized worker count under the queue lock.
+/// Neither callback may unwind, access the count or release the lock.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_assign_worker(
+    threads: &mut u32,
+    idle: u32,
+    limit: unsafe extern "C" fn() -> u32,
+    start: unsafe extern "C" fn() -> bool,
+) -> bool {
+    schedule::assign_worker(
+        threads,
+        idle,
+        // SAFETY: The query reads only the configured limit and CPU settings.
+        || unsafe { limit() },
+        // SAFETY: A started worker acquires the queue lock before taking work.
+        || unsafe { start() },
+    )
+}
+
+/// # Safety
 /// Supply a non-unwinding callback returning the active CPU count or zero on failure.
 // SAFETY: Unique definition matching mfcs_render.h.
 #[unsafe(no_mangle)]
@@ -182,6 +222,34 @@ unsafe extern "C" fn pectin_compile_pop(queue: &mut Queue) -> *mut Job {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_compile_drain(queue: &mut Queue) -> *mut Job {
     core::mem::take(queue).head
+}
+
+/// # Safety
+/// Transfer a detached list of live jobs, each holding a pipeline reference.
+/// Lock must acquire the pipeline lock and supply valid states. Finish must
+/// apply the action, unlock, release the reference and job, and return the
+/// next detached job or null. Neither callback may unwind or retain outputs.
+// SAFETY: Sole definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cancel_background(
+    head: *mut Job,
+    lock: unsafe extern "C" fn(*mut Job, *mut Translation) -> Variant,
+    finish: unsafe extern "C" fn(*mut Job, Action) -> *mut Job,
+) -> u32 {
+    use core::ptr::NonNull;
+    schedule::cancel_background(
+        NonNull::new(head),
+        |job| {
+            let mut translation = Translation::Done;
+            // SAFETY: This job remains live and the output is local to this call.
+            let variant = unsafe { lock(job.as_ptr(), &mut translation) };
+            (variant, translation)
+        },
+        |job, action| {
+            // SAFETY: The lock is held. No job is used after its final step.
+            NonNull::new(unsafe { finish(job.as_ptr(), action) })
+        },
+    )
 }
 
 /// # Safety
