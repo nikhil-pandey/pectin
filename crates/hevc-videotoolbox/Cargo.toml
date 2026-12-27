@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+pectin-hevc-decoder = { path = "../hevc-decoder", features = ["library"] }

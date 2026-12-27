@@ -23,7 +23,7 @@ struct Picture {
 }
 
 #[repr(C)]
-pub(crate) struct Pace {
+pub struct Pace {
     seen: [Picture; WINDOW as usize],
     count: u32,
     next: u32,
@@ -52,14 +52,35 @@ const _: () = {
     assert!(offset_of!(Pace, dropped) == 1056);
 };
 
+#[cfg(feature = "library")]
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            seen: [const { Picture { at: 0, level: 0 } }; WINDOW as usize],
+            count: 0,
+            next: 0,
+            cost: 0,
+            costs: 0,
+            newest: 0,
+            behind: 0,
+            dropped: 0,
+        }
+    }
+}
+
 impl Pace {
+    #[cfg(feature = "library")]
+    pub fn highest_layer(&self) -> u8 {
+        ALL - self.dropped
+    }
+
     fn recent(&self, offset: u32) -> &Picture {
         let index = (self.next + WINDOW - 1 - offset) % WINDOW;
         &self.seen[index as usize]
     }
 
     /// Record the presentation time in microseconds, including skipped pictures.
-    pub(crate) fn seen(&mut self, at: i64, level: u32) {
+    pub fn seen(&mut self, at: i64, level: u32) {
         if self.count != 0 && at.abs_diff(self.recent(0).at) > u64::from(JUMP) {
             self.count = 0;
         }
@@ -82,7 +103,7 @@ impl Pace {
     }
 
     /// Record the time spent decoding a picture, in microseconds.
-    pub(crate) fn took(&mut self, us: u32) {
+    pub fn took(&mut self, us: u32) {
         let us = us.min(JUMP);
         self.cost = if self.costs == 0 {
             us
@@ -127,7 +148,7 @@ impl Pace {
         0
     }
 
-    pub(crate) fn wants(&mut self, level: u32, key: bool, joins: bool, in_time: bool) -> bool {
+    pub fn wants(&mut self, level: u32, key: bool, joins: bool, in_time: bool) -> bool {
         let level = level.min(u32::from(ALL)) as u8;
         let current = ALL - self.dropped;
         let best = if in_time { self.affordable() } else { ALL };

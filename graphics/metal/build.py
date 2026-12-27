@@ -197,7 +197,7 @@ def build_slices(slices: list, binary: Path) -> None:
 
 def build_hevc() -> list[Path]:
     """Build all ARM64 HEVC archives without inheriting remote cache or reporting settings."""
-    components = ("hevc-commands", "hevc-decoder", "hevc-videotoolbox")
+    components = ("hevc-commands", "hevc-videotoolbox")
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--action_env=MACOSX_DEPLOYMENT_TARGET=15.0",
@@ -240,19 +240,15 @@ def link(arch: str, webkit: Path) -> Path:
         "-c", str(SRC_M), "-o", str(obj),
     ], check=True)
     hevc_objs = []
-    sources = [] if arch != "arm64" else [
-        hevc / "plugin/hook.c",
-        hevc / "src/provider.c",
-        hevc / "src/engine.c",
-    ]
-    for c in sources:
-        o = WORK / f"hevc_{c.stem}.arm64.o"
-        subprocess.run(["xcrun", "clang", "-std=gnu11", "-target", "arm64-apple-macos15.0", "-mcpu=cortex-a76", "-O2",
-            "-I", str(webkit),
-            "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-fno-stack-protector", "-c", str(c), "-o", str(o)], check=True)
-        hevc_objs.append(str(o))
     if arch == "arm64":
-        # Keep the native HEVC interface private to the plug-in.
+        # Clang owns the SDK class records, os_log format and constructor.
+        adapter = WORK / "hevc_provider_spi.arm64.o"
+        subprocess.run([
+            "xcrun", "clang", "-std=gnu11", "-target", "arm64-apple-macos15.0", "-mcpu=cortex-a76",
+            "-O2", "-I", str(webkit), "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden",
+            "-fno-stack-protector", "-c", hevc / "src/provider_spi.c", "-o", adapter,
+        ], check=True)
+        hevc_objs.append(str(adapter))
         for archive in build_hevc():
             hevc_objs.extend(["-load_hidden", str(archive)])
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.

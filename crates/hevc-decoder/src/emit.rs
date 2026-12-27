@@ -64,7 +64,7 @@ const CABAC_SEED: [[u8; 3]; 154] = {
     rows
 };
 
-pub(crate) struct Fifo<'a> {
+pub struct Fifo<'a> {
     pub entries: &'a mut [MaybeUninit<u64>],
     pub count: &'a mut u32,
 }

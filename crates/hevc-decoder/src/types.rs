@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(feature = "library"))]
 use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -19,7 +20,7 @@ pub(crate) const SLICE_I: u8 = 2;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(u32)]
-pub(crate) enum Status {
+pub enum Status {
     Ok,
     Skipped,
     Argument,
@@ -48,6 +49,7 @@ pub(crate) enum Status {
 
 pub(crate) type DecodeResult<T = ()> = Result<T, Status>;
 
+#[cfg(not(feature = "library"))]
 pub(crate) fn status_text(status: u32) -> &'static CStr {
     const TEXT: &[&CStr] = &[
         c"OK: accepted",
@@ -83,7 +85,7 @@ pub(crate) fn status_text(status: u32) -> &'static CStr {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Config {
+pub struct Config {
     pub slots: u32,
     pub max_level_idc: u32,
     pub drop_prior_on_cra: bool,
@@ -91,7 +93,7 @@ pub(crate) struct Config {
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 #[repr(C)]
-pub(crate) struct Rps {
+pub struct Rps {
     pub negative: u8,
     pub positive: u8,
     pub used: u16,
@@ -100,7 +102,7 @@ pub(crate) struct Rps {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(C)]
-pub(crate) struct Scaling {
+pub struct Scaling {
     pub list4: [[u8; 16]; 6],
     pub list8: [[u8; 64]; 6],
     pub list16: [[u8; 64]; 6],
@@ -111,7 +113,7 @@ pub(crate) struct Scaling {
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 #[repr(C)]
-pub(crate) struct Vui {
+pub struct Vui {
     pub sar_width: u16,
     pub sar_height: u16,
     pub aspect_idc: u8,
@@ -131,7 +133,7 @@ pub(crate) struct Vui {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Vps {
+pub struct Vps {
     pub valid: u8,
     pub id: u8,
     pub max_layers: u8,
@@ -143,7 +145,7 @@ pub(crate) struct Vps {
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 #[repr(C)]
-pub(crate) struct Sps {
+pub struct Sps {
     pub valid: u8,
     pub id: u8,
     pub vps_id: u8,
@@ -193,7 +195,7 @@ pub(crate) struct Sps {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Pps {
+pub struct Pps {
     pub valid: u8,
     pub id: u8,
     pub sps_id: u8,
@@ -237,14 +239,14 @@ pub(crate) struct Pps {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Weight {
+pub struct Weight {
     pub weight: [i16; 3],
     pub offset: [i16; 3],
 }
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Slice {
+pub struct Slice {
     pub nal_type: u8,
     pub temporal_id: u8,
     pub first: u8,
@@ -291,7 +293,7 @@ pub(crate) struct Slice {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Frame {
+pub struct Frame {
     pub used: u8,
     pub reference: u8,
     pub wanted: u8,
@@ -304,7 +306,7 @@ pub(crate) struct Frame {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Picture {
+pub struct Picture {
     pub serial: u64,
     pub poc: i32,
     pub slot: u8,
@@ -329,7 +331,7 @@ pub(crate) struct Picture {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-pub(crate) struct Output {
+pub struct Output {
     pub serial: u64,
     pub poc: i32,
     pub slot: u8,
@@ -341,7 +343,7 @@ pub(crate) struct Output {
 }
 
 #[repr(C)]
-pub(crate) struct Decoder {
+pub struct Decoder {
     pub config: Config,
     pub generation: u32,
     pub vps: [Vps; 16],
@@ -362,7 +364,7 @@ pub(crate) struct Decoder {
 }
 
 #[repr(C)]
-pub(crate) struct OutputQueue {
+pub struct OutputQueue {
     pub dpb: [Frame; MAX_SLOTS],
     pub output: [Output; MAX_SLOTS],
     pub output_head: u32,
@@ -370,7 +372,7 @@ pub(crate) struct OutputQueue {
 }
 
 #[repr(C)]
-pub(crate) struct Assembly {
+pub struct Assembly {
     pub busy: u8,
     pub mvp: u8,
     pub rps_negative: u8,
@@ -415,7 +417,7 @@ impl Default for Scaling {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(transparent)]
-pub(crate) struct ReferenceSets(pub [Rps; 65]);
+pub struct ReferenceSets(pub [Rps; 65]);
 
 impl Default for ReferenceSets {
     fn default() -> Self {

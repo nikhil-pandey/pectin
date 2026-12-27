@@ -287,8 +287,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline integrated
-    class Engine,Provider active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider integrated
+    class V3D active
 ```
 
 ## Migration order and file map
@@ -312,9 +312,9 @@ table after deletion. Document any boundary change before implementing it.
 | 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | ✓ | ✓ | ✓ | — | — |
-| 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
-| 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | — | — | — | — | — |
-| 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | ✓ | ✓ | ✓ | — | — |
+| 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | ✓ | ✓ | ✓ | — | — |
+| 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
@@ -349,7 +349,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 1. Pacing | Host verified (Linux ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
 | 2. Commands | Host verified (Linux ARM64) | Verified driver linkage with synthetic bindings. Check actual hardware jobs. |
 | 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
-| 4. Video | In progress | Replay and SAND passed host comparisons. Verify real CoreFoundation ownership and playback. |
+| 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
 | 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
@@ -387,8 +387,18 @@ A compile-only comparison using Clang 22 and synthetic bindings produced 439,172
 439,236 in C. Read-only data and writable data including BSS stayed at 72,840 and 24,565 bytes respectively.
 Synthetic bindings cannot validate addresses in the target kernel or the native Wi-Fi configuration.
 
-The [Metal build](../graphics/metal/build.py) links the commands, decoder and VideoToolbox archives in the ARM64
-slice. The optimized macOS decoder uses `no_std`, abort-on-panic and link-time optimization so its bounds checks do
+The engine and provider use `35fe571` as the reference. Host comparisons matched 165 emissions, 161 software
+submissions, 8 simulated hardware jobs and 38,021 bytes of commands and inputs. The provider comparison covered
+5 registrations, 3 engines, 2 submissions, 11 emissions and cropped planes. It uses scripted framework and SPI
+declarations on every host, including macOS.
+
+The [Metal build](../graphics/metal/build.py) links the commands and VideoToolbox archives in the ARM64 slice.
+The engine embeds the decoder as a Rust library, so the standalone decoder archive and its C exports are needed
+only by tests. [provider_spi.c](../media/hevc/src/provider_spi.c) retains the WebKit class tables, constructor,
+CFSTR literals and os_log encoding that require native declarations. The smoke link used both pinned WebKit
+headers and synthetic SDK declarations. It produced one initializer and no direct media framework imports.
+
+The optimized macOS decoder uses `no_std`, abort-on-panic and link-time optimization so its bounds checks do
 not pull in a hosted panic runtime with thread-local storage. A Darwin ARM64 smoke link against stub system symbols
 verified private HEVC symbols and no thread-local sections. It does not cover the SDK, signing, ARM64e conversion or
 actual playback. The NEON converter retains the pixel layout and traversal order. Advisory prefetch hints are omitted
@@ -453,6 +463,21 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**HEVC reference counts.** At `35fe571`, native sample and parameter-set counts are 32-bit atomic integers.
+Rust callers can forget retained handles indefinitely. Wrapping the counter would permit a final release with
+live owners. Retention now stops on overflow before publishing another handle. No normal playback case is known
+to reach this limit.
+
+**Provider ownership.** The C provider at `35fe571` used CoreFoundation Create results and locked plane pointers
+without first checking all return values. The Rust boundary rejects missing objects, failed buffer locks and invalid
+row ranges before use. The provider fixture checks failed dictionary and number creation separately from the
+comparison because passing null handles to CoreFoundation is invalid.
+
+**Reentrant format change (open).** In both `engine.c` at `35fe571` and the Rust engine, a format change can
+drain outstanding output while holding the parser. A callback that reenters the parser could then wait for the
+feeder while the feeder waits for the callback. Ordinary nested decode and finish are covered. Reentry during
+a format change and nested destruction need focused reproduction. This port preserves the existing ordering.
 
 **Software decoder initialization.** At `68f9813`, `software.c` ignores errors from pthread key, mutex and condition
 creation and unconditionally releases the specification dictionary. These failures could allow use of invalid

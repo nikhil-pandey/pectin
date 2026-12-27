@@ -1,0 +1,1 @@
+exports_files(["hook.c"], visibility = ["//media/hevc/src:__pkg__"])

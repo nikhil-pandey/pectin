@@ -19,7 +19,7 @@ const PPS: u8 = 34;
 const EOS: u8 = 36;
 const EOB: u8 = 37;
 
-pub(crate) fn starts_picture(nal: &[u8; 3]) -> bool {
+pub fn starts_picture(nal: &[u8; 3]) -> bool {
     nal[0] >> 1 < 32 && nal[0] & 1 == 0 && nal[1] >> 3 == 0 && nal[2] >> 7 != 0
 }
 

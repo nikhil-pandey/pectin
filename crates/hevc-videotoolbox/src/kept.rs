@@ -3,15 +3,15 @@
 
 use crate::ffi::{List, Sample};
 
-pub(super) const MAX_SETS: usize = 48;
+pub(super) use crate::sample_abi::MAX_SETS;
 pub(super) const LIMIT: usize = 48 << 20;
 
 pub(super) const NONE: u32 = 0;
-const TRAIL: u32 = 1;
-const RADL: u32 = 2;
-const RASL: u32 = 3;
-const CRA: u32 = 4;
-const START: u32 = 5;
+pub(super) const TRAIL: u32 = 1;
+pub(super) const RADL: u32 = 2;
+pub(super) const RASL: u32 = 3;
+pub(super) const CRA: u32 = 4;
+pub(super) const START: u32 = 5;
 
 #[derive(Default)]
 struct Bits<'a> {

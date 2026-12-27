@@ -153,7 +153,8 @@ cc_test(
     deps = [
         ":kept_image_release",
         ":kern_iokit",
-        "//crates/hevc-videotoolbox",
+        "//crates/hevc-videotoolbox:sessions",
+        "//crates/hevc-commands",
         "//media/hevc/src:kern_header",
         "//media/hevc/src:kern_reference",
     ],
@@ -171,7 +172,8 @@ cc_test(
     deps = [
         ":kept_image_release",
         ":kern_iokit",
-        "//crates/hevc-videotoolbox",
+        "//crates/hevc-videotoolbox:sessions",
+        "//crates/hevc-commands",
         "//media/hevc/src:kept_header",
         "//media/hevc/src:kept_reference",
         "//media/hevc/src:sand_header",
@@ -207,7 +209,8 @@ cc_test(
     deps = [
         ":kept_image_release",
         ":kern_iokit",
-        "//crates/hevc-videotoolbox",
+        "//crates/hevc-videotoolbox:sessions",
+        "//crates/hevc-commands",
         "//media/hevc/src:sand_header",
         "//media/hevc/src:sand_reference",
     ],
@@ -232,7 +235,10 @@ cc_test(
 cc_test(
     name = "decoder_parity",
     size = "small",
-    srcs = ["decoder_parity.c"],
+    srcs = [
+        "decoder_parity.c",
+        "decoder_samples.h",
+    ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/hevc-decoder:__pkg__"],
     deps = [
@@ -278,8 +284,74 @@ cc_test(
         ":kern_iokit",
         ":software_headers",
         ":software_layout",
-        "//crates/hevc-videotoolbox",
+        "//crates/hevc-videotoolbox:sessions",
+        "//crates/hevc-commands",
         "//media/hevc/src:kept_header",
         "//media/hevc/src:software_reference",
+    ],
+)
+
+cc_test(
+    name = "engine_parity",
+    size = "small",
+    srcs = [
+        "decoder_samples.h",
+        "engine_parity.c",
+        "engine_reference.c",
+    ] + select({
+        "@platforms//os:macos": [],
+        "//conditions:default": ["IOKit/IOKitLib.h"],
+    }),
+    copts = ["-UNDEBUG"],
+    linkopts = select({
+        "@platforms//os:macos": [],
+        "//conditions:default": ["-pthread", "-ldl"],
+    }),
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":kept_image_release",
+        "//crates/hevc-videotoolbox:sessions",
+        "//crates/hevc-commands",
+        "//media/hevc/lib:decoder_reference",
+        "//media/hevc/lib:frontend_header",
+        "//media/hevc/src:engine_source",
+        "//media/hevc/src:pace_reference",
+    ],
+)
+
+cc_library(
+    name = "provider_headers",
+    testonly = True,
+    hdrs = [
+        "provider/VTVideoDecoderSPI.h",
+        "provider/VideoToolbox/VideoToolbox.h",
+        "provider/mach-o/dyld.h",
+        "provider/os/log.h",
+    ],
+    strip_include_prefix = "provider",
+    deps = [":software_headers"],
+)
+
+cc_test(
+    name = "provider_parity",
+    size = "small",
+    srcs = [
+        "provider_parity.c",
+        "provider_reference.c",
+    ],
+    copts = [
+        "-UNDEBUG",
+        "-Wno-multichar",  # The SDK and provider.c use FourCharCode literals.
+    ],
+    linkopts = select({
+        "@platforms//os:macos": ["-Wl,-export_dynamic"],
+        "//conditions:default": ["-rdynamic", "-ldl", "-pthread"],
+    }),
+    local_defines = ["_GNU_SOURCE"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":provider_headers",
+        "//crates/hevc-videotoolbox:provider_test",
+        "//media/hevc/src:provider_reference",
     ],
 )

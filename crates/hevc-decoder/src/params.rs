@@ -297,7 +297,7 @@ impl Scaling {
 
 impl Rps {
     // 7.3.7 and 7.4.8. A slice can predict from any earlier set.
-    pub fn parse(bits: &mut Bits, earlier: &[Rps], in_slice: bool) -> DecodeResult<Self> {
+    pub(crate) fn parse(bits: &mut Bits, earlier: &[Rps], in_slice: bool) -> DecodeResult<Self> {
         let mut r = Self::default();
         if !earlier.is_empty() && bits.flag() {
             let back = if in_slice {
@@ -422,7 +422,7 @@ impl Vui {
 }
 
 impl Sps {
-    pub fn parse(&mut self, b: &mut Bits, max_level: u32) -> DecodeResult {
+    pub(crate) fn parse(&mut self, b: &mut Bits, max_level: u32) -> DecodeResult {
         *self = Self::default();
         self.vps_id = b.read(4) as u8;
         self.max_sub_layers = b.read(3) as u8 + 1;
@@ -567,7 +567,7 @@ impl Sps {
 }
 
 impl Pps {
-    pub fn parse(&mut self, b: &mut Bits) -> DecodeResult {
+    pub(crate) fn parse(&mut self, b: &mut Bits) -> DecodeResult {
         *self = Self::default();
         self.id = b.ue(63) as u8;
         self.sps_id = b.ue(15) as u8;

@@ -124,3 +124,41 @@ cc_library(
         "//tests/hevc:software_headers",
     ],
 )
+
+cc_library(
+    name = "engine_header",
+    hdrs = ["engine.h"],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [
+        ":kept_header",
+        ":kern_header",
+        ":sand_header",
+    ],
+)
+
+cc_library(
+    name = "engine_source",
+    testonly = True,
+    textual_hdrs = ["engine.c"],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [
+        ":engine_header",
+        ":pace_header",
+    ],
+)
+
+cc_library(
+    name = "provider_reference",
+    testonly = True,
+    hdrs = [
+        "provider.h",
+        "software.h",
+    ],
+    textual_hdrs = [
+        "provider.c",
+        "provider_spi.c",
+        "//media/hevc/plugin:hook.c",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":engine_header"],
+)

@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
@@ -17,6 +18,24 @@ config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
     values = {"compilation_mode": "opt"},
+)
+
+# The VideoToolbox engine shares the same parser, DPB and pacing state in Rust.
+rust_library(
+    name = "decoder",
+    srcs = [s for s in DECODER_SRCS if s not in ["src/decoder_ffi.rs", "src/ffi.rs"]],
+    compile_data = ["//media/hevc/lib:cabac.h"],
+    crate_features = ["library"],
+    crate_name = "pectin_hevc_decoder",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": [
+            "-Cpanic=abort",
+            "-Cembed-bitcode=yes",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
 rust_static_library(
@@ -53,6 +72,7 @@ rust_clippy_test(
     name = "clippy",
     targets = [
         ":contexts",
+        ":decoder",
         ":hevc-decoder",
     ],
 )

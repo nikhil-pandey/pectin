@@ -6,12 +6,13 @@
 )]
 
 use super::{CFRelease, Kept, free, kept_release, kept_retain, malloc};
+use crate::framework::{framework, symbol};
 use crate::software::{Deadline, MALFUNCTION, Time, Timing, decode_flags};
 use crate::threads::{
     Condition, Mutex, pthread_cond_broadcast, pthread_cond_destroy, pthread_cond_init,
     pthread_mutex_destroy, pthread_mutex_init, pthread_mutex_lock, pthread_mutex_unlock,
 };
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
@@ -37,7 +38,6 @@ struct Timeval {
 // SAFETY: libSystem and CoreFoundation are already linked by the Metal bundle.
 // The dictionary callback records are opaque and passed only by address.
 unsafe extern "C" {
-    fn dlsym(handle: Context, name: *const c_char) -> Context;
     fn pthread_key_create(key: *mut Key, destructor: Option<unsafe extern "C" fn(Context)>) -> i32;
     fn pthread_setspecific(key: Key, value: Object) -> i32;
     fn pthread_getspecific(key: Key) -> Context;
@@ -88,56 +88,6 @@ const _: () = {
     assert!(size_of::<Timeval>() == 16 && offset_of!(Timeval, micros) == 8);
 };
 
-fn symbol(name: &CStr) -> Option<Context> {
-    // <dlfcn.h> uses different pseudo-handles on dyld and glibc.
-    #[cfg(target_vendor = "apple")]
-    let default = (-2_isize) as Context;
-    #[cfg(not(target_vendor = "apple"))]
-    let default = null_mut();
-    // SAFETY: RTLD_DEFAULT searches the process for this terminated name.
-    let address = unsafe { dlsym(default, name.as_ptr()) };
-    (!address.is_null()).then_some(address)
-}
-
-// Keep each dlsym spelling beside its SDK prototype. Only function addresses
-// are callable. The three data exports are addresses of CFStringRef globals.
-macro_rules! framework {
-    ($($name:ident($($arg:ty),*) $(-> $result:ty)?;)+) => {
-        #[allow(non_snake_case)]
-        struct Api {
-            $($name: unsafe extern "C" fn($($arg),*) $(-> $result)?,)+
-            enable: *const Object,
-            using: *const Object,
-            reset: *const Object,
-            making: Key,
-        }
-
-        impl Api {
-            fn load() -> Option<Self> {
-                Some(Self {
-                    $($name: {
-                        let name = const {
-                            let bytes = concat!(stringify!($name), "\0").as_bytes();
-                            match CStr::from_bytes_with_nul(bytes) {
-                                Ok(name) => name,
-                                Err(_) => panic!("invalid VideoToolbox symbol"),
-                            }
-                        };
-                        let address = symbol(name)?;
-                        // SAFETY: The named system export has this C signature.
-                        // The frameworks remain loaded while their provider is registered.
-                        unsafe { core::mem::transmute::<Context, unsafe extern "C" fn($($arg),*) $(-> $result)?>(address) }
-                    },)+
-                    enable: symbol(c"kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder")?.cast(),
-                    using: symbol(c"kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder")?.cast(),
-                    reset: symbol(c"kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding")?.cast(),
-                    making: 0,
-                })
-            }
-        }
-    };
-}
-
 framework! {
     VTDecompressionSessionCreate(Object, Object, Object, Object, *const Callback, *mut Object) -> i32;
     VTDecompressionSessionDecodeFrame(Object, Object, u32, Context, *mut u32) -> i32;
@@ -154,6 +104,12 @@ framework! {
         Object, Object, Object, isize, isize, *const Timing, isize, *const usize, *mut Object
     ) -> i32;
     CMSetAttachment(Object, Object, Object, u32);
+    {
+        enable: *const Object = symbol(c"kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder")?.cast();
+        using: *const Object = symbol(c"kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder")?.cast();
+        reset: *const Object = symbol(c"kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding")?.cast();
+        making: Key = 0;
+    }
 }
 
 static API: AtomicPtr<Api> = AtomicPtr::new(null_mut());

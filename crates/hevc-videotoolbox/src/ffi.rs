@@ -4,15 +4,25 @@
     reason = "C owns intrusive links and references to variable-size allocations"
 )]
 
+#[path = "engine_samples.rs"]
+pub(crate) mod engine_samples;
 #[path = "software_ffi.rs"]
 mod software_ffi;
 
 use crate::kept::{self, Entry, MAX_SETS};
+use crate::sample_abi::{Kept, Sets};
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, align_of, offset_of, size_of};
 use core::ptr::{self, null_mut};
 use core::slice;
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+
+// Retaining must never wrap the C count. Safe Rust can forget a handle,
+// so even a bounded replay list cannot prove that the count stays small.
+fn retain_reference(refs: &AtomicU32) {
+    refs.try_update(SeqCst, SeqCst, |count| count.checked_add(1))
+        .expect("HEVC reference count overflow");
+}
 
 // SAFETY: The C allocator owns both flexible arrays. The engine links CoreFoundation
 // and software.c stores a retained CVImageBufferRef in the image field.
@@ -20,45 +30,6 @@ unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
     fn CFRelease(image: *const c_void);
-}
-
-#[repr(C)]
-struct Sets {
-    refs: AtomicU32,
-    count: u32,
-    layers: u32,
-    key: [u16; MAX_SETS],
-    nal: [*const u8; MAX_SETS],
-    size: [usize; MAX_SETS],
-    data: [u8; 0],
-}
-
-#[repr(C)]
-struct Kept {
-    refs: AtomicU32,
-    next: *mut Kept,
-    number: u64,
-    kind: u32,
-    broken: bool,
-    reset: bool,
-    disposable: bool,
-    temporal: u32,
-    joins: bool,
-    length: u32,
-    sets: *mut Sets,
-    width: u32,
-    height: u32,
-    depth: u32,
-    full_range: u32,
-    left: u32,
-    top: u32,
-    given: u64,
-    done: bool,
-    status: i32,
-    image: *mut c_void,
-    later: *mut Kept,
-    size: usize,
-    data: [u8; 0],
 }
 
 #[repr(C)]
@@ -73,39 +44,6 @@ pub(super) struct List {
 
 // Match the C assertions in tests/hevc/video_layout.c.
 const _: () = {
-    assert!(size_of::<Sets>() == 880 && align_of::<Sets>() == 8);
-    assert!(offset_of!(Sets, refs) == 0);
-    assert!(offset_of!(Sets, count) == 4);
-    assert!(offset_of!(Sets, layers) == 8);
-    assert!(offset_of!(Sets, key) == 12);
-    assert!(offset_of!(Sets, nal) == 112);
-    assert!(offset_of!(Sets, size) == 496);
-    assert!(offset_of!(Sets, data) == 880);
-    assert!(size_of::<Kept>() == 120 && align_of::<Kept>() == 8);
-    assert!(offset_of!(Kept, refs) == 0);
-    assert!(offset_of!(Kept, next) == 8);
-    assert!(offset_of!(Kept, number) == 16);
-    assert!(offset_of!(Kept, kind) == 24);
-    assert!(offset_of!(Kept, broken) == 28);
-    assert!(offset_of!(Kept, reset) == 29);
-    assert!(offset_of!(Kept, disposable) == 30);
-    assert!(offset_of!(Kept, temporal) == 32);
-    assert!(offset_of!(Kept, joins) == 36);
-    assert!(offset_of!(Kept, length) == 40);
-    assert!(offset_of!(Kept, sets) == 48);
-    assert!(offset_of!(Kept, width) == 56);
-    assert!(offset_of!(Kept, height) == 60);
-    assert!(offset_of!(Kept, depth) == 64);
-    assert!(offset_of!(Kept, full_range) == 68);
-    assert!(offset_of!(Kept, left) == 72);
-    assert!(offset_of!(Kept, top) == 76);
-    assert!(offset_of!(Kept, given) == 80);
-    assert!(offset_of!(Kept, done) == 88);
-    assert!(offset_of!(Kept, status) == 92);
-    assert!(offset_of!(Kept, image) == 96);
-    assert!(offset_of!(Kept, later) == 104);
-    assert!(offset_of!(Kept, size) == 112);
-    assert!(offset_of!(Kept, data) == 120);
     assert!(size_of::<List>() == 40 && align_of::<List>() == 8);
     assert!(offset_of!(List, first) == 0);
     assert!(offset_of!(List, last) == 8);
@@ -316,7 +254,7 @@ unsafe extern "C" fn kept_new(data: *const u8, size: usize, length: u32) -> *mut
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kept_retain(sample: *mut Kept) -> *mut Kept {
     // SAFETY: The existing owner keeps the atomic alive during the increment.
-    unsafe { (*sample).refs.fetch_add(1, SeqCst) };
+    unsafe { retain_reference(&(*sample).refs) };
     sample
 }
 
