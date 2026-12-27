@@ -4,6 +4,8 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 rust_static_library(
     name = "graphics-compiler",
     srcs = [
+        "src/coarsen.rs",
+        "src/coarsen_ffi.rs",
         "src/compiler.rs",
         "src/compiler_ffi.rs",
         "src/lib.rs",

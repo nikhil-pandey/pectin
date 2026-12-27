@@ -4,6 +4,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+mod coarsen;
+mod coarsen_ffi;
 mod compiler;
 mod compiler_ffi;
 mod pass;

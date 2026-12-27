@@ -295,7 +295,8 @@ flowchart TD
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> Device
     Compiler --> Dispatch[Workgroup planning and adaptive slicing]
-    Dispatch --> SharedMemory[Imageblock and threadgroup memory layout]
+    Dispatch --> Rounds[Workgroup coarsening and uniformity]
+    Rounds --> SharedMemory[Imageblock and threadgroup memory layout]
     SharedMemory --> Compute
     Compiler --> Zstd[LLVM zstd stubs]
     Compiler --> Shader[V3D shader pipeline and cache]
@@ -361,7 +362,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -541,6 +542,11 @@ Both fused and separate arithmetic matched 6,336 plans, 284 runs and 10,609 subm
 with patched Mesa, 26 offline dispatches matched 46 shader hashes and 85 submission records. The workloads
 used synthetic NIR and dimensions from the grid and partial-group fixtures. Verify live timings and scheduling
 on the Pi.
+
+The workgroup pass from `34c177d` matched 160 original shaders and 444,816 serialized NIR bytes, including
+nested barriers, loop exits, shared stores, register spills and phi nodes. The grid and partial-group
+interpreters and 131 shared jobs passed. Mesa owns graph storage. A read-only view handles uniformity
+queries, and the native adapter controls mutation and cursor lifetimes. Check large groups on hardware.
 
 The memory layout port from `37aced6` matched 65,536 cases including tile dimensions, length limits and
 placement after a flush mailbox. A separate native dispatch run with three dynamic buffers and an imageblock
