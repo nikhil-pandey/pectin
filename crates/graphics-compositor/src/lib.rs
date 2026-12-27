@@ -43,6 +43,8 @@ mod schedule;
 mod schedule_ffi;
 mod stage;
 mod stage_ffi;
+mod storage;
+mod storage_ffi;
 mod stream;
 mod stream_ffi;
 mod submission;

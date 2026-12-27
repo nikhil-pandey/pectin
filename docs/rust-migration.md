@@ -330,7 +330,8 @@ flowchart TD
     Vertices --> Rings[Draw buffers and upload reservations]
     Rings --> Params[Draw parameters and blur crop]
     Params --> Upload[Surface layout and upload]
-    Upload --> V3D
+    Upload --> Storage[Buffer selection and snapshot reuse]
+    Storage --> V3D
     Device --> Queue[IOKit GPU queue]
     Queue --> Drivers
     Drivers --> Display[Display]
@@ -353,7 +354,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -717,6 +718,9 @@ batch lifetime and submission.
 - [x] Move held clears, target switching and flush decisions from `6396074` to Rust. Check 128 switch
   combinations, all 24 pending slots, signed zero, NaN and different views of one allocation. The native
   adapter retains surfaces and executes operations under the lock. All 131 simulated jobs passed.
+- [x] Port the target and source buffer wrappers, upload placement and cache reader decisions from
+  `37aced6`. Check the newest matching upload, failed refresh, mixed generations and large-buffer rotation.
+  Both 135-draw offline runs and 131 shared jobs passed. C compares the original client bytes under the lock.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

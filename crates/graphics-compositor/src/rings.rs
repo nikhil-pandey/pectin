@@ -8,7 +8,7 @@ const UPLOAD: u32 = PARAMS + 4 * 1024;
 const PAGE: u32 = 16 * 1024;
 const SMALL: u32 = 1 << 20;
 const CUTOFF: u32 = 256 << 10;
-const LARGE: u32 = 10 << 20;
+pub(crate) const LARGE: u32 = 10 << 20;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -21,17 +21,17 @@ pub struct Usage {
 
 #[repr(C)]
 pub struct Streams {
-    vertex_compact: bool,
-    params_compact: bool,
+    pub(crate) vertex_compact: bool,
+    pub(crate) params_compact: bool,
     param_offset: u32,
 }
 
 #[repr(C)]
 pub struct Placement {
-    valid: bool,
-    large: bool,
-    compact: bool,
-    offset: u32,
+    pub(crate) valid: bool,
+    pub(crate) large: bool,
+    pub(crate) compact: bool,
+    pub(crate) offset: u32,
 }
 
 #[repr(C)]

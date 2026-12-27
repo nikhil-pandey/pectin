@@ -6,7 +6,7 @@
 #include "picture.h"
 #include "rings.h"
 #include "schedule.h"
-#include "upload.h"
+#include "storage.h"
 #include "stage.h"
 #include "validation.h"
 
@@ -53,16 +53,6 @@ static FILE *g_log;
 static struct mf_iokit g_kio;
 static struct mf_device g_dev;
 
-struct upload_ent {
-   uint32_t second_width, second_rows;
-   const void *cpu;
-   const void *alpha_cpu;
-   uint32_t width, height, src_pitch, alpha_src_pitch;
-   int fmt;
-   struct mf_bo *bo;
-   uint32_t off, dst_pitch, alpha_off, alpha_dst_pitch;
-};
-
 struct batch {
    bool active;
    struct mfws_surface dst;
@@ -70,12 +60,10 @@ struct batch {
    struct mf_surface surf;
    struct mf_bo twin_bo;                /* onepass: the BGRA copy of dst, RT1 or a second store of RT0 */
    struct mf_job job;
-   struct mf_bo foreign[MAX_FOREIGN];
-   uint64_t foreign_gen[MAX_FOREIGN];   /* synctrack: content generation sampled (0 = unknown/mixed) */
-   uint32_t nforeign;
+   struct pectin_foreign foreign;
    uint32_t vb_used, param_used;
    uint32_t upload_sm_used, upload_lg_used;
-   struct upload_ent uploads[MAX_UPLOADS];
+   struct pectin_snapshot uploads[MAX_UPLOADS];
    uint32_t nuploads;
    uint32_t draws;
    uint32_t ops;   /* perf: bit MFWS_OP_* of each kind of draw in the batch */
@@ -98,12 +86,11 @@ static struct drawn g_drawn[256];
 struct sub_slot {
    struct mf_job_pool pool;
    struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
-   struct mf_bo *compact, *vb, *params, *upload_sm, *upload_lg;
+   struct mf_bo *compact, *vb, *params, *upload_sm;
    bool upload_sm_tried;
    uint64_t seqno;
    bool need_post_sync;
    struct mf_bo dst_bo;
-   bool used_big_cache;
    uint32_t draws, w, h, ops, ntex;
    uint64_t submit_ns;   /* perf: when SUBMIT_CL2 returned */
    uint32_t tex_kb;      /* perf: size of the BOs the job samples (KiB) */
@@ -115,8 +102,8 @@ static struct sub_slot g_slots[NSUB];
 static bool g_pending[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
 static struct pectin_slots g_queue = {.parked = -1};
-static struct { struct mf_bo *bo; int slot; } g_large[NLARGE];   /* and the slot that used it last */
-static uint32_t g_large_next;
+static struct pectin_large_pool g_large;
+_Static_assert(NLARGE == 8 && MAX_FOREIGN == 40, "storage.rs capacities");
 
 // Cache maintenance operates on whole buffer objects. Pack the beginning
 // of each stream into one page owned by the submission slot. Later records
@@ -124,7 +111,6 @@ static uint32_t g_large_next;
 // commands keep pointing at immutable data until the slot retires.
 enum {
    COMPACT_BYTES = 16 * 1024,
-   DRAW_MAX_BUFFERS = 7, // three shader programs, two sources, vertices and parameters
 };
 
 /* These allocation sizes are also used by rings.rs. */
@@ -155,27 +141,19 @@ draw_streams(uint32_t vertex_bytes, uint32_t param_bytes)
    };
 }
 
-// Switching from a shared page to dedicated storage can add up to two
-// handles. Count those only near the submission limit.
 static bool
 draw_fits(uint32_t vertex_bytes, uint32_t param_bytes)
 {
-   const struct mf_job *job = &g_batch.job;
-   if (job->bo_count + DRAW_MAX_BUFFERS <= MF_MAX_JOB_BOS) return true;
-   const struct draw_streams streams = draw_streams(vertex_bytes, param_bytes);
-   bool vertex = true, params = streams.params != streams.vertex;
-   for (unsigned i = 0; i < job->bo_count; ++i) {
-      if (job->bos[i] == streams.vertex) vertex = false;
-      if (job->bos[i] == streams.params) params = false;
-   }
-   return job->bo_count + 5 + vertex + params <= MF_MAX_JOB_BOS;
+   const struct sub_slot *slot = &g_slots[g_queue.current];
+   return pectin_draw_fits(g_batch.job.bos, g_batch.job.bo_count, ring_usage(), vertex_bytes, param_bytes,
+                           (struct pectin_stream_buffers){slot->compact, slot->vb, slot->params});
 }
 
 static struct {
    struct mf_bo *bo;
    uint32_t cap;
-   struct upload_ent snapshot;
-   bool used_in_batch;
+   struct pectin_snapshot snapshot;
+   bool used_in_batch, readers[NSUB];
 } g_big_cache;
 
 static uint32_t g_decline_logged;
@@ -486,7 +464,7 @@ wait_slot_locked(int idx)
    if (!g_pending[idx])
       return;
    g_pending[idx] = false;
-   sl->used_big_cache = false;
+   g_big_cache.readers[idx] = false;
    struct mf_iokit *kio = (struct mf_iokit *)g_dev.backend;
    uint64_t t0 = now_us();
    bool ok = mf_iokit_wait_seqno(kio, sl->seqno);
@@ -737,7 +715,7 @@ encode_batch(void *context)
    mf_bo_wrote(own->vb, g_batch.vb_used);
    mf_bo_wrote(own->params, g_batch.param_used);
    mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
-   mf_bo_wrote(own->upload_lg, g_batch.upload_lg_used);
+   mf_bo_wrote(g_large.slots[g_queue.current], g_batch.upload_lg_used);
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
@@ -813,20 +791,20 @@ publish_submission(void *context, uint64_t seq)
    sl->seqno = seq;
    sl->need_post_sync = job->need_post;
    sl->dst_bo = g_batch.dst_bo;
-   sl->used_big_cache = job->used_big;
+   g_big_cache.readers[g_queue.current] = job->used_big;
    sl->draws = g_batch.draws;
    sl->w = g_batch.dst.width;
    sl->h = g_batch.dst.height;
    sl->submit_ns = mf_perf_now_ns();
    sl->ops = g_batch.ops;
-   sl->ntex = g_batch.nforeign;
+   sl->ntex = g_batch.foreign.count;
    sl->upl_kb = (g_batch.upload_sm_used + g_batch.upload_lg_used) / 1024u;
    sl->sync_kb = (uint32_t)(g_batch.job.perf_sync_bytes / 1024u);
    sl->user_sync = job->sub.prefer_userspace_sync;
    sl->tex_kb = 0;
-   for (uint32_t i = 0; i < g_batch.nforeign; i++)
-      if (g_batch.foreign[i].handle != g_batch.dst_bo.handle && g_batch.foreign[i].size != ~0u)
-         sl->tex_kb += g_batch.foreign[i].size / 1024u;
+   for (uint32_t i = 0; i < g_batch.foreign.count; i++)
+      if (g_batch.foreign.buffers[i].handle != g_batch.dst_bo.handle && g_batch.foreign.buffers[i].size != ~0u)
+         sl->tex_kb += g_batch.foreign.buffers[i].size / 1024u;
    const int idx = g_queue.current;
    g_queue = pectin_submitted(g_queue);
    if (mf_perf_tracing()) {
@@ -917,14 +895,7 @@ twin_of(const struct mfws_surface *dst)
 static void
 twin_surface_locked(const struct mfws_surface *twin, struct mf_surface *surface)
 {
-   memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
-   g_batch.twin_bo.handle = twin->handle;
-   g_batch.twin_bo.offset = twin->va;
-   g_batch.twin_bo.size = twin->len;
-   g_batch.twin_bo.no_sync = twin->gpu_clean != 0;
-   g_batch.twin_bo.no_post_sync = twin->no_post_sync != 0;
-   g_batch.twin_bo.client_mapped = true;
-   snprintf(g_batch.twin_bo.name, sizeof(g_batch.twin_bo.name), "ws_bgra");
+   g_batch.twin_bo = pectin_wrap_target(target_storage(twin), true);
    mf_surface_init_raster(surface, &g_batch.twin_bo, twin->bo_offset, twin->width, twin->height, twin->pitch,
                           MF_FORMAT_BGRA8_UNORM);
 }
@@ -943,35 +914,23 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    wait_slot_locked(g_queue.current);
    if (g_dead)
       return false;
-   memset(&g_batch.dst_bo, 0, sizeof(g_batch.dst_bo));
+   g_batch.dst_bo = pectin_wrap_target(target_storage(dst), false);
    memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
    g_batch.dst = *dst;
-   g_batch.dst_bo.handle = dst->handle;
-   g_batch.dst_bo.offset = dst->va;
-   g_batch.dst_bo.size = dst->len;
-   g_batch.dst_bo.no_sync = dst->gpu_clean != 0;
-   g_batch.dst_bo.no_post_sync = dst->no_post_sync != 0;
-   g_batch.dst_bo.client_mapped = dst->handle != 0;
-   snprintf(g_batch.dst_bo.name, sizeof(g_batch.dst_bo.name), "ws_target");
-   const bool xr2p = dst->fmt == MFWS_FMT_XR10_2P;
-   const bool xr_u32 = dst->fmt == MFWS_FMT_XR10 || dst->fmt == MFWS_FMT_XR10_1P || xr2p ||
-                       dst->fmt == MFWS_FMT_RG16U;
+   const struct pectin_raster_storage storage = pectin_raster_storage(
+      dst->fmt, dst->bo_offset, dst->fmt == MFWS_FMT_XR10_2P ? dst->alpha_off : 0);
    mf_surface_init_raster(&g_batch.surf, &g_batch.dst_bo, dst->bo_offset, dst->width, dst->height, dst->pitch,
-                          dst->fmt == MFWS_FMT_RGBA8     ? MF_FORMAT_RGBA8_UNORM
-                          : xr_u32                       ? MF_FORMAT_R32_UINT
-                          : dst->fmt == MFWS_FMT_RGBA16F ? MF_FORMAT_RGBA16F
-                          : dst->fmt == MFWS_FMT_BGR10A2   ? MF_FORMAT_BGR10A2_UNORM
-                                                         : MF_FORMAT_BGRA8_UNORM);
+                          storage.format);
    struct mf_surface surf1;
    /* A BGRA8 target needs no second render target: copy_locked stores its tiles twice. */
-   const struct mfws_surface *twin = dst->fmt == MFWS_FMT_RGBA16F ? twin_of(dst) : NULL;
+   const struct mfws_surface *twin = storage.twin ? twin_of(dst) : NULL;
    if (twin)
       twin_surface_locked(twin, &surf1);
-   if (xr2p)
-      mf_surface_init_raster(&surf1, &g_batch.dst_bo, dst->bo_offset + dst->alpha_off, dst->width, dst->height,
+   if (storage.separate_alpha)
+      mf_surface_init_raster(&surf1, &g_batch.dst_bo, storage.alpha_offset, dst->width, dst->height,
                              dst->alpha_pitch, MF_FORMAT_R8_UINT);
    if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.current].pool, &g_batch.surf,
-                                xr2p || twin ? &surf1 : NULL, load, clear_rgba)) {
+                                storage.separate_alpha || twin ? &surf1 : NULL, load, clear_rgba)) {
       mf_job_destroy(&g_batch.job);
       go_dead("job begin failed");
       return false;
@@ -983,7 +942,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    g_batch.gen_before = pass.generation;
    g_batch.gen_after = 0;
    g_batch.hash = pectin_picture_start(dst->surface_id, dst->width, dst->height);
-   g_batch.nforeign = 0;
+   g_batch.foreign.count = 0;
    g_batch.vb_used = g_batch.param_used = 0;
    g_batch.upload_sm_used = g_batch.upload_lg_used = 0;
    g_batch.nuploads = 0;
@@ -1003,222 +962,148 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
  * freshly imported BO has a new handle, so neither can match a stale entry. */
 static struct pectin_history g_synced;
 
-static bool
-synced_at(const struct mfws_surface *s)
-{
-   return pectin_synced_at(&g_synced, (struct pectin_content){s->handle, s->va, s->gen});
-}
-
 static void
 synced_record_locked(void)
 {
-   if (mfws_off("synctrack"))
-      return;
-   for (uint32_t i = 0; i < g_batch.nforeign; i++) {
-      const struct mf_bo *b = &g_batch.foreign[i];
-      const uint64_t gen = g_batch.foreign_gen[i];
-      pectin_synced_record(&g_synced, (struct pectin_content){b->handle, b->offset, gen},
-                           b->no_sync, g_batch.dst_bo.handle);
-   }
-}
-
-/* a sampled texture needs no pre-sync: GPU-clean, or already synced at this content */
-static bool
-tex_clean(const struct mfws_surface *s)
-{
-   return s->gpu_clean || (synced_at(s) && !mfws_off("synctrack"));
+   if (!mfws_off("synctrack"))
+      pectin_record_sources(&g_batch.foreign, &g_synced, g_batch.dst_bo.handle);
 }
 
 static struct mf_bo *
 foreign_bo(const struct mfws_surface *s)
 {
-   for (uint32_t i = 0; i < g_batch.nforeign; i++)
-      if (g_batch.foreign[i].handle == s->handle && g_batch.foreign[i].offset == s->va) {
-         if (s->len > g_batch.foreign[i].size)
-            g_batch.foreign[i].size = s->len;
-         if (!tex_clean(s))
-            g_batch.foreign[i].no_sync = false;
-         if (g_batch.foreign_gen[i] != s->gen)
-            g_batch.foreign_gen[i] = 0; /* sampled at two contents: record neither */
-         return &g_batch.foreign[i];
-      }
-   if (g_batch.nforeign >= MAX_FOREIGN)
+   /* Consult the runtime switch only for a previously synced generation. */
+   const struct pectin_content content = {s->handle, s->va, s->gen};
+   const bool clean = s->gpu_clean || (pectin_synced_at(&g_synced, content) && !mfws_off("synctrack"));
+   const uint32_t i = pectin_wrap_source(&g_batch.foreign, (struct pectin_client){
+      .handle = s->handle, .va = s->va, .size = s->len, .surface_id = s->surface_id,
+      .generation = s->gen, .clean = clean,
+   });
+   return i == UINT32_MAX ? NULL : &g_batch.foreign.buffers[i];
+}
+
+/* Only compare texels at the current client addresses. The saved addresses
+ * identify the upload but their storage may already have been recycled. */
+static const struct pectin_binding *
+find_upload(const struct mfws_surface *s, const struct pectin_source *source, bool big)
+{
+   const struct pectin_snapshot *table = big ? &g_big_cache.snapshot : g_batch.uploads;
+   const uint32_t i = pectin_find_upload(table, big ? 1 : g_batch.nuploads, source);
+   if (i == UINT32_MAX)
       return NULL;
-   g_batch.foreign_gen[g_batch.nforeign] = s->gen;
-   struct mf_bo *b = &g_batch.foreign[g_batch.nforeign++];
-   memset(b, 0, sizeof(*b));
-   b->handle = s->handle;
-   b->offset = s->va;
-   b->size = s->len;
-   b->no_sync = tex_clean(s);
-   b->no_post_sync = true;
-   b->client_mapped = s->handle != 0;
-   b->surface_id = s->surface_id;
-   snprintf(b->name, sizeof(b->name), "ws_tex");
-   return b;
+   const struct pectin_binding *binding = &table[i].binding;
+   const int fmt = source->image.fmt;
+   const uint8_t *packed = (const uint8_t *)binding->bo->map + binding->offset;
+   if (!pectin_same_rows(packed, binding->pitch, s->cpu, s->pitch, s->width * pectin_fmt_bpp(fmt), s->height))
+      return NULL;
+   if (mfws_fmt_has_plane1(fmt) && plane1_rows(s, fmt) &&
+       !pectin_same_rows(packed + binding->alpha_offset, binding->alpha_pitch, s->alpha_cpu, s->alpha_pitch,
+                         plane1_row_bytes(s, fmt), plane1_rows(s, fmt)))
+      return NULL;
+   return binding;
 }
 
-// All staged textures are CPU snapshots. The same allocation may have
-// different contents even between adjacent draws in one command buffer.
-static struct upload_ent
-snapshot(const struct mfws_surface *s, int fmt, struct mf_bo *bo, uint32_t off,
-         uint32_t pitch, uint32_t aoff, uint32_t apitch)
-{
-   const bool second = mfws_fmt_has_plane1(fmt);
-   return (struct upload_ent){
-      .cpu = s->cpu, .alpha_cpu = second ? s->alpha_cpu : NULL,
-      .width = s->width, .height = s->height, .src_pitch = s->pitch,
-      .alpha_src_pitch = second ? s->alpha_pitch : 0,
-      .second_width = second ? plane1_row_bytes(s, fmt) : 0,
-      .second_rows = second ? plane1_rows(s, fmt) : 0,
-      .fmt = fmt, .bo = bo, .off = off, .dst_pitch = pitch,
-      .alpha_off = aoff, .alpha_dst_pitch = apitch,
-   };
-}
-
-static bool
-same_source(const struct upload_ent *e, const struct mfws_surface *s, int fmt)
-{
-   return e->bo && e->cpu == s->cpu && e->fmt == fmt &&
-          e->width == s->width && e->height == s->height && e->src_pitch == s->pitch &&
-          (!mfws_fmt_has_plane1(fmt) ||
-           (e->alpha_cpu == s->alpha_cpu && e->alpha_src_pitch == s->alpha_pitch &&
-            e->second_width == plane1_row_bytes(s, fmt) && e->second_rows == plane1_rows(s, fmt)));
-}
-
-static bool
-unchanged(const struct upload_ent *e, const struct mfws_surface *s)
-{
-   // Use only current client pointers. Packed storage is owned by this
-   // slot, with layout and bounds fixed at allocation, and read-only to V3D.
-   const uint8_t *packed = (const uint8_t *)e->bo->map + e->off;
-   return pectin_same_rows(packed, e->dst_pitch, s->cpu, s->pitch, e->width * pectin_fmt_bpp(e->fmt), e->height) &&
-          (!e->second_rows || pectin_same_rows(packed + e->alpha_off, e->alpha_dst_pitch, s->alpha_cpu,
-                                         s->alpha_pitch, e->second_width, e->second_rows));
-}
-
+/* The old snapshot must no longer match if allocation or synchronization fails. */
 static struct mf_bo *
-stage_big_cache(const struct mfws_surface *s, int fmt, bool miss, uint32_t *out_off, uint32_t *out_pitch,
-                uint32_t *out_aoff, uint32_t *out_apitch)
+cache_buffer(uint32_t allocate)
 {
-   if (!miss) {
-      g_big_cache.used_in_batch = true;
-      *out_off = 0;
-      *out_pitch = g_big_cache.snapshot.dst_pitch;
-      *out_aoff = g_big_cache.snapshot.alpha_off;
-      *out_apitch = g_big_cache.snapshot.alpha_dst_pitch;
+   g_big_cache.snapshot = (struct pectin_snapshot){0};
+   if (!allocate)
       return g_big_cache.bo;
-   }
-   uint32_t dst_pitch = 0, aoff = 0, apitch = 0;
-   const uint64_t need = upload_bytes_need(s, fmt, &dst_pitch, &aoff, &apitch);
-   const uint32_t alloc_sz = pectin_cache_capacity(need);
-   if (!alloc_sz)
-      return NULL;
-   g_big_cache.snapshot = (struct upload_ent){0};
-   if (!g_big_cache.bo || g_big_cache.cap < need) {
-      if (g_big_cache.bo) {
+   if (g_big_cache.bo)
+      mf_bo_destroy(&g_dev, g_big_cache.bo);
+   g_big_cache.cap = 0;
+   g_big_cache.bo = mf_bo_create(&g_dev, allocate, "mfws_big_cache");
+   if (!g_big_cache.bo || !g_big_cache.bo->map) {
+      logf_("mfws: big cache BO (%u bytes) alloc failed", allocate);
+      if (g_big_cache.bo)
          mf_bo_destroy(&g_dev, g_big_cache.bo);
-         g_big_cache.bo = NULL;
-         g_big_cache.cap = 0;
-      }
-      g_big_cache.bo = mf_bo_create(&g_dev, alloc_sz, "mfws_big_cache");
-      if (!g_big_cache.bo || !g_big_cache.bo->map) {
-         logf_("mfws: big cache BO (%u bytes) alloc failed", alloc_sz);
-         if (g_big_cache.bo) {
-            mf_bo_destroy(&g_dev, g_big_cache.bo);
-            g_big_cache.bo = NULL;
-         }
-         return NULL;
-      }
-      g_big_cache.bo->no_sync = true;
-      g_big_cache.cap = alloc_sz;
-      logf_("mfws: big cache BO allocated (%u MiB)", alloc_sz >> 20);
-   }
-   copy_surface_planes((uint8_t *)g_big_cache.bo->map, s, fmt, dst_pitch, aoff, apitch);
-   if (g_dev.ops == &mf_iokit_ops && !mf_iokit_cache_sync((struct mf_iokit *)g_dev.backend, g_big_cache.bo))
+      g_big_cache.bo = NULL;
       return NULL;
-   g_big_cache.snapshot = snapshot(s, fmt, g_big_cache.bo, 0, dst_pitch, aoff, apitch);
-   g_big_cache.used_in_batch = true;
-   *out_off = 0;
-   *out_pitch = dst_pitch;
-   *out_aoff = aoff;
-   *out_apitch = apitch;
+   }
+   g_big_cache.bo->no_sync = true;
+   g_big_cache.cap = allocate;
+   logf_("mfws: big cache BO allocated (%u MiB)", allocate >> 20);
    return g_big_cache.bo;
 }
 
-static const struct upload_ent *
-find_upload(const struct mfws_surface *s, int fmt)
-{
-   for (uint32_t i = g_batch.nuploads; i; --i) {
-      const struct upload_ent *e = &g_batch.uploads[i - 1];
-      if (same_source(e, s, fmt)) return unchanged(e, s) ? e : NULL;
-   }
-   return NULL;
-}
-
 static struct mf_bo *
-ensure_upload_bo(int slot, bool large)
+upload_buffer(struct pectin_storage plan)
 {
+   const int slot = g_queue.current;
    struct sub_slot *sl = &g_slots[slot];
-   if (large) {
-      if (g_batch.upload_lg_used)
-         return sl->upload_lg;
-      const uint32_t i = g_large_next;
-      if (g_large[i].bo && g_slots[g_large[i].slot].upload_lg == g_large[i].bo) {
-         wait_slot_locked(g_large[i].slot);
-         g_slots[g_large[i].slot].upload_lg = NULL;
+   switch (plan.pool) {
+   case PECTIN_POOL_COMPACT:
+      return sl->compact;
+   case PECTIN_POOL_SMALL:
+      if (!sl->upload_sm_tried) {
+         sl->upload_sm_tried = true;
+         sl->upload_sm = mf_bo_create(&g_dev, UPLOAD_SM_SIZE, "mfws_upload_sm");
+         if (!sl->upload_sm)
+            logf_("mfws: small upload BO (%u bytes) alloc failed", UPLOAD_SM_SIZE);
       }
-      if (!g_large[i].bo)
-         g_large[i].bo = mf_bo_create(&g_dev, UPLOAD_LG_SIZE, "mfws_upload_lg");
-      if (!g_large[i].bo) {
+      return sl->upload_sm;
+   case PECTIN_POOL_LARGE: {
+      if (g_batch.upload_lg_used)
+         return g_large.slots[slot];
+      const uint32_t owner = pectin_large_wait(&g_large);
+      if (owner != UINT32_MAX)
+         wait_slot_locked(owner);
+      struct mf_bo **bo = &g_large.buffers[g_large.next];
+      if (!*bo)
+         *bo = mf_bo_create(&g_dev, UPLOAD_LG_SIZE, "mfws_upload_lg");
+      if (!*bo) {
          logf_("mfws: large upload BO (%u bytes) alloc failed", UPLOAD_LG_SIZE);
          return NULL;
       }
-      g_large[i].slot = slot;
-      g_large_next = (i + 1) % NLARGE;
-      return sl->upload_lg = g_large[i].bo;
+      pectin_bind_large(&g_large, slot);
+      return *bo;
    }
-   if (!sl->upload_sm_tried) {
-      sl->upload_sm_tried = true;
-      sl->upload_sm = mf_bo_create(&g_dev, UPLOAD_SM_SIZE, "mfws_upload_sm");
-      if (!sl->upload_sm)
-         logf_("mfws: small upload BO (%u bytes) alloc failed", UPLOAD_SM_SIZE);
+   case PECTIN_POOL_BIG:
+      return cache_buffer(plan.allocate);
+   default:
+      return NULL;
    }
-   return sl->upload_sm;
 }
 
-static struct mf_bo *
-stage_upload(const struct mfws_surface *s, int fmt, bool pack_small, uint32_t *out_off, uint32_t *out_pitch,
-             uint32_t *out_aoff, uint32_t *out_apitch)
+static struct pectin_binding
+stage_upload(const struct mfws_surface *s, const struct pectin_source *source, struct pectin_stage_plan stage,
+             bool pack_small, bool big_miss)
 {
-   const struct upload_ent *hit = find_upload(s, fmt);
-   if (hit) {
-      *out_off = hit->off;
-      *out_pitch = hit->dst_pitch;
-      *out_aoff = hit->alpha_off;
-      *out_apitch = hit->alpha_dst_pitch;
-      return hit->bo;
+   const bool big = stage.kind == PECTIN_STAGE_CACHE;
+   if (big && !big_miss) {
+      g_big_cache.used_in_batch = true;
+      return g_big_cache.snapshot.binding;
    }
-   uint32_t dst_pitch = 0, aoff = 0, apitch = 0;
-   const uint32_t need = (uint32_t)upload_bytes_need(s, fmt, &dst_pitch, &aoff, &apitch);
-   const struct pectin_placement plan = pectin_upload_placement(ring_usage(), need, pack_small);
-   if (!plan.valid)
-      return NULL;
-   uint32_t *used = plan.large ? &g_batch.upload_lg_used : &g_batch.upload_sm_used;
-   struct mf_bo *bo = plan.compact ? g_slots[g_queue.current].compact : ensure_upload_bo(g_queue.current, plan.large);
+   if (!big) {
+      /* A target switch since reservation may have retired the original batch. */
+      const struct pectin_binding *hit = find_upload(s, source, false);
+      if (hit)
+         return *hit;
+   }
+   const struct pectin_storage plan = pectin_stage_storage(stage, ring_usage(), pack_small, g_big_cache.cap);
+   struct mf_bo *bo = upload_buffer(plan);
    if (!bo || !bo->map)
-      return NULL;
-   const uint32_t off = plan.offset;
-   copy_surface_planes((uint8_t *)bo->map + off, s, fmt, dst_pitch, aoff, apitch);
-   *used += need;
-   if (g_batch.nuploads < MAX_UPLOADS) {
-      g_batch.uploads[g_batch.nuploads++] = snapshot(s, fmt, bo, off, dst_pitch, aoff, apitch);
+      return (struct pectin_binding){0};
+   copy_surface_planes((uint8_t *)bo->map + plan.offset, s, source->image.fmt,
+                       stage.pitch, stage.alpha_offset, stage.alpha_pitch);
+   const struct pectin_snapshot entry = {
+      .source = *source, .binding = {bo, plan.offset, stage.pitch, stage.alpha_offset, stage.alpha_pitch},
+   };
+   if (big) {
+      if (g_dev.ops == &mf_iokit_ops && !mf_iokit_cache_sync((struct mf_iokit *)g_dev.backend, bo))
+         return (struct pectin_binding){0};
+      g_big_cache.snapshot = entry;
+      g_big_cache.used_in_batch = true;
+   } else {
+      if (plan.pool == PECTIN_POOL_LARGE)
+         g_batch.upload_lg_used += stage.bytes;
+      else
+         g_batch.upload_sm_used += stage.bytes;
+      if (g_batch.nuploads < MAX_UPLOADS)
+         g_batch.uploads[g_batch.nuploads++] = entry;
    }
-   *out_off = off;
-   *out_pitch = dst_pitch;
-   *out_aoff = aoff;
-   *out_apitch = apitch;
-   return bo;
+   return entry.binding;
 }
 
 static bool
@@ -1276,10 +1161,9 @@ draw_locked(const struct mfws_draw *d)
    if (g_dead)
       return 0;
    struct pectin_reservation reservation = {0};
-   bool staged[2] = { false, false };
-   bool use_big[2] = { false, false };
-   bool big_miss = false;
-   int nbig = 0;
+   struct pectin_source sources[2] = {0};
+   struct pectin_stage_plan stages[2] = {0};
+   bool have_big = false, big_miss = false;
    for (int t = 0; t < ntex; t++) {
       if (!n.used[t])
          continue;
@@ -1288,20 +1172,18 @@ draw_locked(const struct mfws_draw *d)
       if (reason)
          return decline(reason, d);
       if (!ts->handle) {
-         const uint64_t need = upload_bytes_need(ts, n.fmt[t], NULL, NULL, NULL);
-         if (need == 0 || need > BIG_CACHE_MAX)
+         sources[t] = upload_source(ts, n.fmt[t]);
+         stages[t] = pectin_stage_plan(sources[t].image, have_big);
+         if (stages[t].kind == PECTIN_STAGE_INVALID)
             return decline("tex-too-big", d);
-         staged[t] = true;
-         if (need > UPLOAD_LG_SIZE) {
-            if (nbig > 0)
-               return decline("two-big-tex", d);
-            use_big[t] = true;
-            nbig++;
-            const struct upload_ent *cached = &g_big_cache.snapshot;
-            big_miss = !same_source(cached, ts, n.fmt[t]) || !unchanged(cached, ts);
+         if (stages[t].kind == PECTIN_STAGE_CONFLICT)
+            return decline("two-big-tex", d);
+         if (stages[t].kind == PECTIN_STAGE_CACHE) {
+            have_big = true;
+            big_miss = !find_upload(ts, &sources[t], true);
          } else {
-            const bool hit = g_batch.active && find_upload(ts, n.fmt[t]);
-            reservation = pectin_reserve(reservation, (uint32_t)need, hit);
+            const bool hit = g_batch.active && find_upload(ts, &sources[t], false);
+            reservation = pectin_reserve(reservation, stages[t].bytes, hit);
          }
       }
    }
@@ -1329,13 +1211,10 @@ draw_locked(const struct mfws_draw *d)
       return decline("pipe-compile", d);
 
    /* batch: drain everything before overwriting big_cache; otherwise pipeline asynchronously on v2 */
-   bool big_in_use = g_big_cache.used_in_batch;
-   for (int i = 0; i < NSUB; i++)
-      big_in_use = big_in_use || g_slots[i].used_big_cache;
-   if (big_miss && big_in_use) {
+   if (pectin_drain_cache(big_miss, g_big_cache.used_in_batch, g_big_cache.readers)) {
       submit_batch_locked(PECTIN_DRAIN);
    } else if (g_batch.active && (g_batch.job.color1_store || g_batch.job.has_copy ||
-                                 pectin_rings_full(ring_usage(), reservation, vbytes, param_need, g_batch.nforeign) ||
+                                 pectin_rings_full(ring_usage(), reservation, vbytes, param_need, g_batch.foreign.count) ||
                                  !mf_job_has_room(&g_batch.job, 1024, 4096) ||
                                  !draw_fits(vbytes, param_need))) {
       submit_batch_locked(PECTIN_QUEUE);
@@ -1365,11 +1244,13 @@ draw_locked(const struct mfws_draw *d)
    for (int t = 0; t < ntex; t++) {
       if (!n.used[t])
          continue;
-      if (use_big[t]) {
-         tb[t] = stage_big_cache(&d->tex[t], n.fmt[t], big_miss, &tb_off[t], &tex_pitch[t], &tex_aoff[t],
-                                 &tex_apitch[t]);
-      } else if (staged[t]) {
-         tb[t] = stage_upload(&d->tex[t], n.fmt[t], pack_small, &tb_off[t], &tex_pitch[t], &tex_aoff[t], &tex_apitch[t]);
+      if (!d->tex[t].handle) {
+         const struct pectin_binding binding = stage_upload(&d->tex[t], &sources[t], stages[t], pack_small, big_miss);
+         tb[t] = binding.bo;
+         tb_off[t] = binding.offset;
+         tex_pitch[t] = binding.pitch;
+         tex_aoff[t] = binding.alpha_offset;
+         tex_apitch[t] = binding.alpha_pitch;
       } else {
          tb[t] = foreign_bo(&d->tex[t]);
          tb_off[t] = d->tex[t].bo_offset;
@@ -1476,10 +1357,10 @@ draw_locked(const struct mfws_draw *d)
          const struct mfws_surface *s = &d->tex[t];
          if (!n.used[t])
             continue;
-         if (!pectin_picture_source(use_big[t], staged[t], mfws_fmt_has_plane1(n.fmt[t]),
-                                    !staged[t] && s->gen && s->gpu_clean)) {
+         if (!pectin_picture_source(stages[t].kind == PECTIN_STAGE_CACHE, !s->handle, mfws_fmt_has_plane1(n.fmt[t]),
+                                    s->handle && s->gen && s->gpu_clean)) {
             h = 0;
-         } else if (staged[t]) {
+         } else if (!s->handle) {
             for (uint32_t y = 0; y < s->height; y++)
                h = hash_bytes(h, (const uint8_t *)tb[t]->map + tb_off[t] + (size_t)y * tex_pitch[t],
                               (size_t)s->width * pectin_fmt_bpp(n.fmt[t]));

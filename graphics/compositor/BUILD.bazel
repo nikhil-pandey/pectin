@@ -18,6 +18,7 @@ exports_files(
         "rings.h",
         "schedule.h",
         "stage.h",
+        "storage.h",
         "submission.h",
         "upload.h",
         "validation.h",

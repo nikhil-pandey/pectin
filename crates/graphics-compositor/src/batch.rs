@@ -62,9 +62,9 @@ impl Batch {
 #[derive(Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Content {
-    handle: u32,
-    va: u32,
-    generation: u64,
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) generation: u64,
 }
 
 #[repr(C)]
