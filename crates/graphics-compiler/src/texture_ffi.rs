@@ -17,6 +17,16 @@ extern "C" fn pectin_texture_format(metal: u32) -> *const Format {
     format::lookup(metal).map_or(ptr::null(), ptr::from_ref)
 }
 
+// SAFETY: Sole export in mfcs_texture.h. The synchronous native query
+// accepts a TMU format and returns its block height by value.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_texture_block_height(
+    metal: u32,
+    astc_height: extern "C" fn(u32) -> u32,
+) -> u32 {
+    format::block_height(metal, |format| astc_height(format))
+}
+
 // SAFETY: Unique implementation of pectin_texture_slot. As above, callers
 // may only read this descriptor, and never free it.
 #[unsafe(no_mangle)]

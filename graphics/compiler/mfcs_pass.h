@@ -24,7 +24,9 @@ struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_textu
 
 /* Zero the exclusive, word-aligned output block before either call.
  * Compute uses selected bound descriptors. Render reads both sets of
- * headers, plus the full descriptor of each selected, bound mip slot. */
+ * headers, plus the full descriptor of each selected, bound mip slot.
+ * Initialize width, height, layers and pixel format in each header, including
+ * unbound slots. Stencil8 reads kind for the UIF query. Other formats read pitch. */
 _Static_assert(MFCS_MAX_TEXTURES == 16, "Rust parameter texture slots");
 typedef uint32_t (*pectin_layout_pitch)(const struct mfcs_texture *);
 void pectin_compute_params(uint32_t words[1128], const uint32_t grid[3], uint32_t width, uint32_t height,

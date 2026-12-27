@@ -2,7 +2,7 @@
 //! The mapped buffer is zeroed by the caller, including unused slots.
 #![forbid(unsafe_code)]
 
-use super::{MAX_LEVELS, Texture};
+use super::{MAX_LEVELS, STENCIL8, Texture};
 use crate::texture::SLOTS;
 use core::cell::Cell;
 
@@ -48,6 +48,20 @@ pub(crate) fn render_words(mask: u32) -> usize {
         HEADER + 2 * SLOTS * 4
     } else {
         RENDER_MIPS + (32 - mask.leading_zeros()) as usize * SLOT_WORDS
+    }
+}
+
+// Render also writes headers for unbound slots. Only the fields for the
+// selected layout need to be initialized.
+pub(crate) fn pitch(
+    pixel_format: u32,
+    raster: impl FnOnce() -> u32,
+    uif: impl FnOnce() -> u32,
+) -> u32 {
+    if pixel_format == STENCIL8 {
+        uif()
+    } else {
+        raster()
     }
 }
 

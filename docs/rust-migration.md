@@ -348,6 +348,7 @@ flowchart TD
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
     Texels --> MipSlot[Mip table slots and packing offsets]
+    MipSlot --> TextureLayout[Compressed block heights and stencil pitch selection]
     Texels --> StorePlan[Memory sample results and image store conversion]
     Texels --> Texture
     Compiler --> CsSetup[Metal compiler initialization and backend changes]
@@ -473,7 +474,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled integrated
+    class XrStore,Unsampled,TextureLayout integrated
     class Compiler,AIR active
 ```
 
@@ -995,6 +996,12 @@ Imageblock hoisting and flushes now use one Rust scalar walker. The C reference 
 for the existing fixtures. The two paths matched 9,450 hoist shaders and 11,797 flush shaders across 67
 formats. All 4,015 variant cases and 131 shared jobs passed on Linux ARM64. Both Darwin architectures
 compiled the revised Mesa callbacks.
+
+Texture layout selection from `dc4d313` matched 67,312 byte spans and 4,096 compute and render parameter
+pairs against the same native helpers at `cfba8ee`. Rust now calls the internal layout callback only for
+Stencil8. Every other format reads the raster pitch directly, as both existing callbacks did. The native
+comparison used actual V3D layouts. Mip cache, concurrent passes, argument buffers, depth and stencil,
+and all 131 offline shared jobs passed.
 
 Mip offsets and slot masks from `3b94ad7` share the Rust parameter layout. The original C slot helper
 remains an independent test reference. Both Darwin targets compiled with updated builder, sample and

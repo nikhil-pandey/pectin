@@ -682,8 +682,6 @@ rp_mip_slot(const struct lower_ctx *lc, unsigned t)
 static uint32_t
 uif_param(const struct mfcs_texture *t)
 {
-   if (t->pixel_format != 253)
-      return t->pitch;
    const uint32_t f = t->kind == MFCS_TEX_2D_MS ? 2 : 1;
    struct mf_surface s;
    mf_surface_init_uif(&s, NULL, 0, t->width * f, t->height * f, MF_FORMAT_S8);
@@ -1367,14 +1365,15 @@ job_view(const struct mfcs_texture *bt, uint32_t format)
 }
 
 static uint32_t
+astc_block_height(uint32_t format)
+{
+   return mf_format_block(format).height;
+}
+
+static uint32_t
 tex_byte_span(const struct mfcs_texture *bt)
 {
-   const struct fmt_desc *fmt = fmt_lookup(bt->pixel_format);
-   uint32_t block_height = 1;
-   if (fmt && (fmt->id == F_BC || fmt->id == F_ETC))
-      block_height = 4;
-   else if (fmt && fmt->id == F_ASTC)
-      block_height = mf_format_block(fmt->tmu).height;
+   const uint32_t block_height = pectin_texture_block_height(bt->pixel_format, astc_block_height);
    return pectin_pass_texture_span(bt, block_height);
 }
 

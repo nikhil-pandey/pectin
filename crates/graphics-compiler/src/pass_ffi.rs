@@ -527,6 +527,21 @@ type Textures = [MaybeUninit<Texture>; SLOTS];
 type Pitch = unsafe extern "C" fn(*const Texture) -> u32;
 
 /// # Safety
+/// Supply an immutable slot with an initialized format and either a raster
+/// pitch or the stencil layout inputs. The query must be synchronous,
+/// read-only, non-unwinding and retain no pointer.
+unsafe fn layout_pitch(texture: *const Texture, uif: Pitch) -> u32 {
+    params::pitch(
+        // SAFETY: All slots provide their pixel format.
+        unsafe { (*texture).pixel_format },
+        // SAFETY: Only raster layouts need an initialized pitch.
+        || unsafe { (*texture).pitch },
+        // SAFETY: Only stencil layouts reach the native surface query.
+        || unsafe { uif(texture) },
+    )
+}
+
+/// # Safety
 /// Supply a zeroed, exclusive parameter block and an immutable grid and
 /// binding table. Each selected slot must be initialized. The pitch query
 /// is synchronous, read-only, non-unwinding and retains no pointers.
@@ -548,7 +563,7 @@ unsafe extern "C" fn pectin_compute_params(
         // SAFETY: The selected binding passed compute texture validation.
         let t = unsafe { textures[slot].assume_init_ref() };
         // SAFETY: The adapter reads only this live descriptor.
-        Some((t, unsafe { pitch(t) }))
+        Some((t, unsafe { layout_pitch(t, pitch) }))
     });
 }
 
@@ -560,9 +575,9 @@ extern "C" fn pectin_render_param_bytes(mask: u32) -> u32 {
 
 /// # Safety
 /// Lend an exclusive, aligned block of pectin_render_param_bytes(mask)
-/// zeroed bytes. All immutable slots must provide width, height, layers
-/// and the inputs used by the pitch query. Masked slots also supply a
-/// handle and, if bound, a complete descriptor. The pitch query must be
+/// zeroed bytes. All immutable slots must provide width, height, layers,
+/// pixel format and either raster pitch or stencil layout inputs.
+/// Masked slots also supply a handle and, if bound, a complete descriptor. The pitch query must be
 /// synchronous, read-only and non-unwinding, retaining no pointers.
 // SAFETY: Sole implementation matching mfcs_pass.h.
 #[unsafe(no_mangle)]
@@ -585,7 +600,7 @@ unsafe extern "C" fn pectin_render_params(
             let t = stage(vertex)[slot].as_ptr();
             // SAFETY: All stages initialize these header inputs. Other
             // fields of unbound slots may be uninitialized.
-            unsafe { [(*t).width, (*t).height, pitch(t), (*t).layers] }
+            unsafe { [(*t).width, (*t).height, layout_pitch(t, pitch), (*t).layers] }
         },
         |vertex, slot| {
             let t = &stage(vertex)[slot];
@@ -596,7 +611,7 @@ unsafe extern "C" fn pectin_render_params(
             // SAFETY: This selected, bound texture is fully initialized.
             let t = unsafe { t.assume_init_ref() };
             // SAFETY: The adapter reads only this live descriptor.
-            Some((t, unsafe { pitch(t) }))
+            Some((t, unsafe { layout_pitch(t, pitch) }))
         },
     );
 }
