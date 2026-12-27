@@ -2,8 +2,8 @@
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
 use crate::render::{
-    self, Blend, BlendMode, Color, DrawTarget, MetalStencil, Primitive, ShaderIo, Stencil,
-    VertexBinding, VertexFormat, VertexLayout,
+    self, Blend, BlendMode, Color, DrawTarget, MetalStencil, Primitive, ShaderIo, VertexBinding,
+    VertexFormat, VertexLayout,
 };
 
 // SAFETY: Unique value-only implementation of pectin_render_vertex_format.
@@ -83,10 +83,67 @@ extern "C" fn pectin_render_stencil_draws(
     render::stencil_draws(front, back, depth_write)
 }
 
-// SAFETY: Unique value-only implementation of pectin_render_stencil.
+use render::raster;
+
+/// # Safety
+/// Lend the six aligned, initialized, immutable viewport doubles for this call.
+// SAFETY: Sole export matching pectin_render_viewport in mfcs_render.h.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_render_stencil(face: MetalStencil, reference: u32) -> Stencil {
-    face.face(reference)
+unsafe extern "C" fn pectin_render_viewport(
+    viewport: &[f64; 6],
+    enabled: bool,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> raster::Viewport {
+    raster::viewport(*viewport, enabled, [x, y, width, height])
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_depth_stencil.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_depth_stencil(
+    has_depth: bool,
+    has_stencil: bool,
+    compare: u8,
+    write: bool,
+    bounds: bool,
+    stencil: bool,
+    bias: f32,
+    slope: f32,
+) -> raster::DepthStencil {
+    raster::depth_stencil(
+        has_depth,
+        has_stencil,
+        compare,
+        write,
+        bounds,
+        stencil,
+        [bias, slope],
+    )
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_stencil_faces.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_stencil_faces(
+    front: MetalStencil,
+    back: MetalStencil,
+    front_ref: u32,
+    back_ref: u32,
+) -> raster::StencilFaces {
+    raster::stencil_faces(front, back, front_ref, back_ref)
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_raster.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_raster(
+    cull: u8,
+    winding: u8,
+    last: bool,
+    fill: u8,
+    index_type: u8,
+) -> raster::Raster {
+    raster::raster(cull, winding, last, fill, index_type)
 }
 
 /// # Safety

@@ -276,12 +276,63 @@ check_primitives(void)
 }
 
 static void
+check_raster(void)
+{
+   const float biases[] = {0, -0.0f, 0.25f, -1, INFINITY, NAN};
+   struct mfrp_draw_state st = {
+      .viewport = {-0.0, -1.0 / 7, 16777217, 4096.25, 1.0 / 3, 1},
+      .depth_bias_clamp = -2, .depth_bounds_min = 0.25f, .depth_bounds_max = 0.875f,
+      .stencil_front = {7, 1, 0, 2, 0x7f, 0xfe}, .stencil_ref_front = 0x1234,
+   };
+   unsigned cases = 0;
+   for (unsigned flags = 0; flags < 256; ++flags) {
+      const bool has_zs = flags & 1, depth = flags & 2, stencil = flags & 4;
+      st.depth_write = flags & 8;
+      st.depth_bounds = flags & 16;
+      st.stencil_enabled = flags & 32;
+      st.provoking_last = flags & 64;
+      struct mfrp_draw dr = {.indexed = flags & 128};
+      for (unsigned i = 0; i <= UINT8_MAX; ++i) {
+         st.has_scissor = i % 5;
+         st.scissor[0] = i % 5 == 4 ? UINT32_MAX : 2;
+         st.scissor[1] = i % 5 == 4 ? UINT32_MAX - 5 : 3;
+         st.scissor[2] = i % 5 == 1 ? 0 : 7;
+         st.scissor[3] = i % 5 == 2 ? 0 : 11;
+         st.depth_compare = i % 8;
+         st.depth_clamp = i & 8;
+         st.depth_bias = biases[i % 6];
+         st.depth_slope = biases[i / 6 % 6];
+         st.stencil_back = st.stencil_front;
+         st.stencil_back.write_mask ^= i & 1;
+         st.stencil_ref_back = (i & 2) ? 0x1235 : 0xfe34;
+         st.cull_mode = i % 4;
+         st.winding = i / 4 % 3;
+         st.fill_mode = i / 12 % 4;
+         dr.index_type = i % 3;
+         struct mf_draw expected, actual;
+         memset(&expected, 0, sizeof(expected));
+         memset(&actual, 0, sizeof(actual));
+         bool draw = reference_raster(&expected, &st, &dr, has_zs, depth, stencil);
+         assert(rp_set_viewport(&actual, &st) == draw);
+         if (draw) {
+            if (has_zs)
+               rp_set_depth_stencil(&actual, &st, depth, stencil);
+            rp_set_raster(&actual, &st, &dr);
+         }
+         assert(!memcmp(&actual, &expected, sizeof(actual)));
+         ++cases;
+      }
+   }
+   printf("Matched %u raster states and empty-scissor decisions\n", cases);
+}
+
+static void
 check_stencil(void)
 {
    for (unsigned i = 0; i <= UINT8_MAX; i++) {
       const struct mfrp_stencil_face f = {i & 7, i, i ^ 1, 255 - i, i + 1, i + 2};
       const uint32_t ref = 0x12345600 + i;
-      struct mf_stencil_face face = pectin_render_stencil(f, ref);
+      struct mf_stencil_face face = pectin_render_stencil_faces(f, f, ref, ref).front;
       const struct mf_stencil_face expected = {
          f.compare, rp_stencil_op(f.fail), rp_stencil_op(f.depth_fail), rp_stencil_op(f.pass),
          f.read_mask, f.write_mask, (uint8_t)ref,
@@ -365,6 +416,7 @@ main(void)
    check_vertex();
    check_blend();
    check_primitives();
+   check_raster();
    check_stencil();
    check_stencil_draws();
    printf("Matched 256 vertex formats, %u bindings, %u color records, %u primitive cases and 256 stencil faces\n",

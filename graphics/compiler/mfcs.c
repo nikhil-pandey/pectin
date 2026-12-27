@@ -5674,46 +5674,12 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    d.rt = rts;
    d.has_blend_color = st->has_blend_color;
    memcpy(d.blend_color, st->blend_color, sizeof(d.blend_color));
-   d.vp_x = (float)st->viewport[0];
-   d.vp_y = (float)st->viewport[1];
-   d.vp_w = (float)st->viewport[2];
-   d.vp_h = (float)st->viewport[3];
-   d.vp_zmin = (float)st->viewport[4];
-   d.vp_zmax = (float)st->viewport[5];
-   if (st->has_scissor && (!st->scissor[2] || !st->scissor[3])) {
+   if (!rp_set_viewport(&d, st)) {
       ret = 1;   /* empty scissor rectangle: the draw covers no pixels */
       goto out_free;
    }
-   if (st->has_scissor) {
-      d.has_scissor = true;
-      d.sc_x0 = st->scissor[0];
-      d.sc_y0 = st->scissor[1];
-      d.sc_x1 = st->scissor[0] + st->scissor[2];
-      d.sc_y1 = st->scissor[1] + st->scissor[3];
-   }
-   d.cull_mode = st->cull_mode == 1 ? MF_CULL_FRONT : st->cull_mode == 2 ? MF_CULL_BACK : MF_CULL_NONE;
-   d.front_ccw = st->winding == 1;
-   if (ps->job.has_zs) {
-      /* without a depth (stencil) attachment Metal does no depth (stencil) test */
-      d.depth_enable = ps->has_depth && (st->depth_compare != 7 || st->depth_write);
-      d.depth_write = d.depth_enable && st->depth_write;
-      d.depth_func = st->depth_compare;
-      d.depth_clamp = st->depth_clamp;
-      d.depth_bias_enable = st->depth_bias != 0.0f || st->depth_slope != 0.0f;
-      d.depth_bias_units = st->depth_bias;
-      d.depth_bias_factor = st->depth_slope;
-      d.depth_bias_limit = st->depth_bias_clamp;
-      /* the bounds apply to the depth attachment's contents: none without one (as the depth test) */
-      d.depth_bounds_enable = ps->has_depth && st->depth_bounds;
-      d.depth_bounds_min = st->depth_bounds_min;
-      d.depth_bounds_max = st->depth_bounds_max;
-      d.stencil_enable = ps->has_stencil && st->stencil_enabled;
-      if (d.stencil_enable) {
-         d.stencil_front = pectin_render_stencil(st->stencil_front, st->stencil_ref_front);
-         d.stencil_back = pectin_render_stencil(st->stencil_back, st->stencil_ref_back);
-         d.stencil_two_sided = memcmp(&d.stencil_front, &d.stencil_back, sizeof(d.stencil_front)) != 0;
-      }
-   }
+   if (ps->job.has_zs)
+      rp_set_depth_stencil(&d, st, ps->has_depth, ps->has_stencil);
    if (st->visibility) {
       d.counter_bo = rp_counter_locked(ps, st->visibility - 1, &d.counter_offset, err, err_size);
       if (!d.counter_bo)
@@ -5725,9 +5691,6 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    d.instance_count = dr->instance_count;
    d.first_instance = dr->base_instance;
    d.base_vertex = dr->base_vertex;
-   d.provoking_first = !st->provoking_last;   /* Metal: the first vertex of a primitive provides [[flat]] values */
-   d.wireframe = st->fill_mode != 0;
-   d.wirepoints = st->fill_mode == 2;
    d.opengl_depth = p->opengl;
    d.line_width = st->line_width;
    d.point_size = st->point_size;
@@ -5742,9 +5705,9 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       d.index_bo = rp_wrap_buffer(ps, &dr->index, true);
       d.index_offset = dr->index.offset;
       d.index_buffer_size = dr->index.size;
-      d.index_type = dr->index_type == 1 ? MF_INDEX_U32 : MF_INDEX_U16;
       d.primitive_restart = prim.restart;
    }
+   rp_set_raster(&d, st, dr);
    /* vertex attributes: Metal buffer slot -> vertex buffer slot (main + 4 extra) */
    {
       struct pectin_vertex_binding binding = {0};

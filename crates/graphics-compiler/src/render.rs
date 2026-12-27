@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod attributes;
+pub(crate) mod raster;
 pub(crate) mod stage;
 
 use crate::texture::format::Native;
@@ -389,6 +390,7 @@ pub struct MetalStencil {
 }
 
 #[repr(C)]
+#[derive(PartialEq, Eq)]
 pub struct Stencil {
     func: u8,
     fail_op: u8,

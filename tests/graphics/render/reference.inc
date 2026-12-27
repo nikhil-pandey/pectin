@@ -391,3 +391,62 @@ rp_share_key(const struct mfrp_pipeline_desc *d, struct rp_keybuf *k)
    }
 }
 #undef RP_KB
+
+/* rp_draw at e0a1237, restricted to the raster fields of the zeroed draw.
+ * Expand the old single-face helper using the original operation table. */
+static struct mf_stencil_face
+reference_stencil(struct mfrp_stencil_face f, uint32_t ref)
+{
+   return (struct mf_stencil_face){
+      f.compare, rp_stencil_op(f.fail), rp_stencil_op(f.depth_fail), rp_stencil_op(f.pass),
+      f.read_mask, f.write_mask, (uint8_t)ref,
+   };
+}
+
+static bool
+reference_raster(struct mf_draw *d, const struct mfrp_draw_state *st, const struct mfrp_draw *dr,
+                 bool has_zs, bool has_depth, bool has_stencil)
+{
+   d->vp_x = (float)st->viewport[0];
+   d->vp_y = (float)st->viewport[1];
+   d->vp_w = (float)st->viewport[2];
+   d->vp_h = (float)st->viewport[3];
+   d->vp_zmin = (float)st->viewport[4];
+   d->vp_zmax = (float)st->viewport[5];
+   if (st->has_scissor && (!st->scissor[2] || !st->scissor[3]))
+      return false;
+   if (st->has_scissor) {
+      d->has_scissor = true;
+      d->sc_x0 = st->scissor[0];
+      d->sc_y0 = st->scissor[1];
+      d->sc_x1 = st->scissor[0] + st->scissor[2];
+      d->sc_y1 = st->scissor[1] + st->scissor[3];
+   }
+   d->cull_mode = st->cull_mode == 1 ? MF_CULL_FRONT : st->cull_mode == 2 ? MF_CULL_BACK : MF_CULL_NONE;
+   d->front_ccw = st->winding == 1;
+   if (has_zs) {
+      d->depth_enable = has_depth && (st->depth_compare != 7 || st->depth_write);
+      d->depth_write = d->depth_enable && st->depth_write;
+      d->depth_func = st->depth_compare;
+      d->depth_clamp = st->depth_clamp;
+      d->depth_bias_enable = st->depth_bias != 0.0f || st->depth_slope != 0.0f;
+      d->depth_bias_units = st->depth_bias;
+      d->depth_bias_factor = st->depth_slope;
+      d->depth_bias_limit = st->depth_bias_clamp;
+      d->depth_bounds_enable = has_depth && st->depth_bounds;
+      d->depth_bounds_min = st->depth_bounds_min;
+      d->depth_bounds_max = st->depth_bounds_max;
+      d->stencil_enable = has_stencil && st->stencil_enabled;
+      if (d->stencil_enable) {
+         d->stencil_front = reference_stencil(st->stencil_front, st->stencil_ref_front);
+         d->stencil_back = reference_stencil(st->stencil_back, st->stencil_ref_back);
+         d->stencil_two_sided = memcmp(&d->stencil_front, &d->stencil_back, sizeof(d->stencil_front)) != 0;
+      }
+   }
+   d->provoking_first = !st->provoking_last;
+   d->wireframe = st->fill_mode != 0;
+   d->wirepoints = st->fill_mode == 2;
+   if (dr->indexed)
+      d->index_type = dr->index_type == 1 ? MF_INDEX_U32 : MF_INDEX_U16;
+   return true;
+}

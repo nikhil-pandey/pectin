@@ -192,7 +192,6 @@ uint8_t rp_target_blend_factor(uint32_t format, uint8_t factor);
 struct pectin_primitive pectin_render_predict(struct pectin_shader_io io, uint8_t topology);
 struct pectin_primitive pectin_render_primitive(struct pectin_shader_io io, uint8_t metal, bool vertex_only,
                                                 uint8_t fill, bool flip, uint8_t restart);
-struct mf_stencil_face pectin_render_stencil(struct mfrp_stencil_face face, uint32_t reference);
 
 struct pectin_stencil_step {
    uint8_t number, reference, depth_write, front, back;
@@ -264,5 +263,118 @@ _Static_assert(sizeof(struct mf_stencil_face) == 7 && _Alignof(struct mf_stencil
                offsetof(struct mf_stencil_face, compare_mask) == 4 && offsetof(struct mf_stencil_face, write_mask) == 5 &&
                offsetof(struct mf_stencil_face, ref) == 6,
                "mf_stencil_face");
+
+struct pectin_viewport {
+   float viewport[6];
+   uint32_t scissor[4]; /* half-open bounds */
+   bool has_scissor, empty;
+};
+
+struct pectin_depth_stencil {
+   bool depth_enable, depth_write, depth_bias_enable, depth_bounds_enable, stencil_enable;
+};
+
+struct pectin_stencil_faces {
+   struct mf_stencil_face front, back;
+   bool two_sided;
+};
+
+struct pectin_metal_raster {
+   uint8_t cull_mode;
+   bool front_ccw, provoking_first, wireframe, wirepoints;
+   uint8_t index_type;
+};
+
+_Static_assert(sizeof(struct pectin_viewport) == 44 && _Alignof(struct pectin_viewport) == 4 &&
+               offsetof(struct pectin_viewport, viewport) == 0 && offsetof(struct pectin_viewport, scissor) == 24 &&
+               offsetof(struct pectin_viewport, has_scissor) == 40 && offsetof(struct pectin_viewport, empty) == 41,
+               "pectin_viewport");
+_Static_assert(sizeof(struct pectin_depth_stencil) == 5 && _Alignof(struct pectin_depth_stencil) == 1 &&
+               offsetof(struct pectin_depth_stencil, depth_enable) == 0 &&
+               offsetof(struct pectin_depth_stencil, depth_write) == 1 &&
+               offsetof(struct pectin_depth_stencil, depth_bias_enable) == 2 &&
+               offsetof(struct pectin_depth_stencil, depth_bounds_enable) == 3 &&
+               offsetof(struct pectin_depth_stencil, stencil_enable) == 4, "pectin_depth_stencil");
+_Static_assert(sizeof(struct pectin_stencil_faces) == 15 && _Alignof(struct pectin_stencil_faces) == 1 &&
+               offsetof(struct pectin_stencil_faces, front) == 0 && offsetof(struct pectin_stencil_faces, back) == 7 &&
+               offsetof(struct pectin_stencil_faces, two_sided) == 14, "pectin_stencil_faces");
+_Static_assert(sizeof(struct pectin_metal_raster) == 6 && _Alignof(struct pectin_metal_raster) == 1 &&
+               offsetof(struct pectin_metal_raster, cull_mode) == 0 && offsetof(struct pectin_metal_raster, front_ccw) == 1 &&
+               offsetof(struct pectin_metal_raster, provoking_first) == 2 && offsetof(struct pectin_metal_raster, wireframe) == 3 &&
+               offsetof(struct pectin_metal_raster, wirepoints) == 4 && offsetof(struct pectin_metal_raster, index_type) == 5,
+               "pectin_metal_raster");
+_Static_assert(MF_CULL_NONE == 0 && MF_CULL_FRONT == 1 && MF_CULL_BACK == 2 &&
+               MF_INDEX_U16 == 0 && MF_INDEX_U32 == 1, "raster encodings");
+
+struct pectin_viewport pectin_render_viewport(const double viewport[6], bool enabled,
+                                               uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+struct pectin_depth_stencil pectin_render_depth_stencil(bool has_depth, bool has_stencil, uint8_t compare,
+                                                         bool write, bool bounds, bool stencil, float bias, float slope);
+struct pectin_stencil_faces pectin_render_stencil_faces(struct mfrp_stencil_face front, struct mfrp_stencil_face back,
+                                                         uint32_t front_ref, uint32_t back_ref);
+struct pectin_metal_raster pectin_render_raster(uint8_t cull, uint8_t winding, bool last, uint8_t fill, uint8_t index_type);
+
+/* Only the viewport and the selected scissor fields need to be initialized.
+ * An empty scissor ends the draw before depth, visibility and buffer setup. */
+static inline bool
+rp_set_viewport(struct mf_draw *d, const struct mfrp_draw_state *st)
+{
+   const uint32_t width = st->has_scissor ? st->scissor[2] : 0;
+   const uint32_t height = width ? st->scissor[3] : 0;
+   const struct pectin_viewport v = pectin_render_viewport(st->viewport, st->has_scissor,
+      height ? st->scissor[0] : 0, height ? st->scissor[1] : 0, width, height);
+   d->vp_x = v.viewport[0];
+   d->vp_y = v.viewport[1];
+   d->vp_w = v.viewport[2];
+   d->vp_h = v.viewport[3];
+   d->vp_zmin = v.viewport[4];
+   d->vp_zmax = v.viewport[5];
+   d->has_scissor = v.has_scissor;
+   d->sc_x0 = v.scissor[0];
+   d->sc_y0 = v.scissor[1];
+   d->sc_x1 = v.scissor[2];
+   d->sc_y1 = v.scissor[3];
+   return !v.empty;
+}
+
+static inline void
+rp_set_depth_stencil(struct mf_draw *d, const struct mfrp_draw_state *st, bool has_depth, bool has_stencil)
+{
+   const struct pectin_depth_stencil zs = pectin_render_depth_stencil(
+      has_depth, has_stencil, st->depth_compare, has_depth && st->depth_write, has_depth && st->depth_bounds,
+      has_stencil && st->stencil_enabled, st->depth_bias, st->depth_slope);
+   d->depth_enable = zs.depth_enable;
+   d->depth_write = zs.depth_write;
+   d->depth_func = st->depth_compare;
+   d->depth_clamp = st->depth_clamp;
+   d->depth_bias_enable = zs.depth_bias_enable;
+   d->depth_bias_units = st->depth_bias;
+   d->depth_bias_factor = st->depth_slope;
+   d->depth_bias_limit = st->depth_bias_clamp;
+   d->depth_bounds_enable = zs.depth_bounds_enable;
+   d->depth_bounds_min = st->depth_bounds_min;
+   d->depth_bounds_max = st->depth_bounds_max;
+   d->stencil_enable = zs.stencil_enable;
+   if (d->stencil_enable) {
+      const struct pectin_stencil_faces faces = pectin_render_stencil_faces(
+         st->stencil_front, st->stencil_back, st->stencil_ref_front, st->stencil_ref_back);
+      d->stencil_front = faces.front;
+      d->stencil_back = faces.back;
+      d->stencil_two_sided = faces.two_sided;
+   }
+}
+
+static inline void
+rp_set_raster(struct mf_draw *d, const struct mfrp_draw_state *st, const struct mfrp_draw *dr)
+{
+   const struct pectin_metal_raster r = pectin_render_raster(st->cull_mode, st->winding, st->provoking_last,
+                                                       st->fill_mode, dr->indexed ? dr->index_type : 0);
+   d->cull_mode = r.cull_mode;
+   d->front_ccw = r.front_ccw;
+   d->provoking_first = r.provoking_first;
+   d->wireframe = r.wireframe;
+   d->wirepoints = r.wirepoints;
+   d->index_type = r.index_type;
+}
 
 #endif
