@@ -878,6 +878,36 @@ template_step(void *context, uint8_t step)
 }
 
 static void
+check_pipeline_lifetime(void)
+{
+   for (unsigned owners = 1; owners <= 16; owners++) {
+      for (unsigned jobs = 0; jobs <= 16; jobs++) {
+         for (unsigned early = 0; early <= jobs; early++) {
+            struct pectin_pipeline_refs refs = pectin_pipeline_refs((struct pectin_pipeline_refs){0}, RP_REF_CREATE);
+            for (unsigned i = 1; i < owners; ++i)
+               refs = pectin_pipeline_refs(refs, RP_REF_SHARE);
+            for (unsigned i = 0; i < jobs; ++i)
+               refs = pectin_pipeline_refs(refs, RP_REF_QUEUE);
+            assert(refs.creators == owners && refs.total == owners + jobs && !refs.destroyed);
+            for (unsigned i = 0; i < early; ++i)
+               refs = pectin_pipeline_refs(refs, RP_REF_RELEASE);
+            for (unsigned i = owners; i; --i) {
+               refs = pectin_pipeline_refs(refs, RP_REF_CLOSE);
+               assert(refs.creators == i - 1 && refs.destroyed == (i == 1));
+               assert(refs.total == i + jobs - early);
+               refs = pectin_pipeline_refs(refs, RP_REF_RELEASE);
+            }
+            for (unsigned i = early; i < jobs; ++i) {
+               assert(refs.destroyed && refs.total == jobs - i);
+               refs = pectin_pipeline_refs(refs, RP_REF_RELEASE);
+            }
+            assert(!refs.total && !refs.creators && refs.destroyed);
+         }
+      }
+   }
+}
+
+static void
 check_templates(void)
 {
    struct pectin_template_header h;
@@ -950,6 +980,7 @@ check_constants(void)
 int
 main(void)
 {
+   check_pipeline_lifetime();
    check_templates();
    check_constants();
    check_vertex_finish();

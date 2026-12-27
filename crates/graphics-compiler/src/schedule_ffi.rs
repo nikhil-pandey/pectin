@@ -203,3 +203,12 @@ unsafe extern "C" fn pectin_finish_vertex(
         perform(context, step)
     })
 }
+
+// SAFETY: Unique by-value export matching the events and record in mfcs_render.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pipeline_refs(
+    refs: schedule::References,
+    event: schedule::ReferenceEvent,
+) -> schedule::References {
+    refs.update(event)
+}

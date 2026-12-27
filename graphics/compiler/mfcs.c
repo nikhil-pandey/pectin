@@ -1872,12 +1872,11 @@ struct mfrp_pipeline {
    struct rp_field field[RP_MAX_FIELDS];
    uint32_t nfields, nvalue_variants;
    struct rp_wanted wanted[8];
-   uint32_t refs;                /* the application's + one per queued compile */
-   bool destroyed;               /* the application released it */
+   struct pectin_pipeline_refs refs;
    /* defer_translation: the AIR is translated on a compile thread (xlate under lock; the
     * stages, attributes and texture masks are read only once it is RP_X_DONE). ddesc is the
     * description kept for it, with its own copies of the names and constants. Such pipelines
-    * with the same description are shared (share_key, app_refs: the creators still holding it). */
+    * with the same description are shared until the last creator releases it. */
    int xlate;                    /* enum rp_xlate */
    pthread_t runner;             /* who translates it (RP_X_RUNNING) */
    struct mfrp_pipeline_desc *ddesc;
@@ -1885,7 +1884,6 @@ struct mfrp_pipeline {
    char dname[2][128];
    char xlate_err[256];
    struct pectin_pipeline_key share_key;
-   uint32_t app_refs;
    struct mfrp_pipeline *share_next;
 };
 
@@ -1978,7 +1976,8 @@ static void
 rp_unref(struct mfrp_pipeline *p)
 {
    pthread_mutex_lock(&p->lock);
-   const bool last = --p->refs == 0;
+   p->refs = pectin_pipeline_refs(p->refs, RP_REF_RELEASE);
+   const bool last = p->refs.total == 0;
    pthread_mutex_unlock(&p->lock);
    if (!last)
       return;
@@ -2349,7 +2348,7 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
    snprintf(p->name, sizeof(p->name), "%s+%s", d->vs_name, d->fs_bitcode ? d->fs_name : "-");
    pthread_mutex_init(&p->lock, NULL);
    pthread_cond_init(&p->cond, NULL);
-   p->refs = 1;
+   p->refs = pectin_pipeline_refs(p->refs, RP_REF_CREATE);
    p->samples = samples.count;
    p->ms.msaa = samples.msaa;
    p->topology_class = d->topology_class;
@@ -2410,14 +2409,14 @@ mfrp_pipeline_destroy(struct mfrp_pipeline *p)
 {
    if (!p)
       return;
-   if (p->share_key.b) {
-      /* a shared deferred pipeline: released when its last creator releases it */
+   const bool shared = p->share_key.b != NULL;
+   if (shared)
       pthread_mutex_lock(&g_rp_share_lock);
-      pthread_mutex_lock(&p->lock);
-      const bool last = --p->app_refs == 0;
-      if (last)
-         p->destroyed = true;   /* queued compiles of it are dropped */
-      pthread_mutex_unlock(&p->lock);
+   pthread_mutex_lock(&p->lock);
+   p->refs = pectin_pipeline_refs(p->refs, RP_REF_CLOSE);
+   const bool last = p->refs.destroyed;
+   pthread_mutex_unlock(&p->lock);
+   if (shared) {
       if (last) {
          for (struct mfrp_pipeline **pp = &g_rp_share; *pp; pp = &(*pp)->share_next)
             if (*pp == p) {
@@ -2426,12 +2425,7 @@ mfrp_pipeline_destroy(struct mfrp_pipeline *p)
             }
       }
       pthread_mutex_unlock(&g_rp_share_lock);
-      rp_unref(p);
-      return;
    }
-   pthread_mutex_lock(&p->lock);
-   p->destroyed = true;   /* queued compiles of it are dropped */
-   pthread_mutex_unlock(&p->lock);
    rp_unref(p);
 }
 
@@ -3091,7 +3085,7 @@ rp_request_variant(struct rp_variant_request *job, uint8_t request)
    if (request != RP_WORKER)
       job->v = rp_find_variant_locked(p, job->key);
    const uint8_t state = job->v ? job->v->state : RP_V_MISSING;
-   return pectin_schedule_variant(state, request, p->destroyed, job, rp_variant_step) ? job->v : NULL;
+   return pectin_schedule_variant(state, request, p->refs.destroyed, job, rp_variant_step) ? job->v : NULL;
 }
 
 static struct rp_variant *
@@ -3146,7 +3140,7 @@ rp_compile_worker(void *arg)
       if (!v) {
          /* a deferred pipeline's translation */
          pthread_mutex_lock(&p->lock);
-         const uint8_t action = pectin_translation_action(p->xlate, RP_WORKER, p->destroyed);
+         const uint8_t action = pectin_translation_action(p->xlate, RP_WORKER, p->refs.destroyed);
          if (action == RP_RUN)
             rp_translating_locked(p);
          else if (action == RP_RESET)
@@ -3191,7 +3185,7 @@ rp_queue_compile(struct mfrp_pipeline *p, const struct rp_key *key)
    pthread_mutex_lock(&p->lock);
    struct rp_variant *v = rp_new_variant_locked(p, key, RP_V_QUEUED);
    if (v)
-      p->refs++;
+      p->refs = pectin_pipeline_refs(p->refs, RP_REF_QUEUE);
    pthread_mutex_unlock(&p->lock);
    if (!v) {
       free(j);
@@ -3214,10 +3208,10 @@ rp_queue_translate(struct mfrp_pipeline *p)
    if (!j)
       return;
    pthread_mutex_lock(&p->lock);
-   const bool go = pectin_translation_action(p->xlate, RP_ENQUEUE, p->destroyed) == RP_QUEUE;
+   const bool go = pectin_translation_action(p->xlate, RP_ENQUEUE, p->refs.destroyed) == RP_QUEUE;
    if (go) {
       p->xlate = RP_X_QUEUED;
-      p->refs++;
+      p->refs = pectin_pipeline_refs(p->refs, RP_REF_QUEUE);
    }
    pthread_mutex_unlock(&p->lock);
    if (!go) {
@@ -3354,8 +3348,7 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
       q = q->share_next;
    if (q) {
       pthread_mutex_lock(&q->lock);
-      q->app_refs++;
-      q->refs++;
+      q->refs = pectin_pipeline_refs(q->refs, RP_REF_SHARE);
       pthread_mutex_unlock(&q->lock);
       pthread_mutex_unlock(&g_rp_share_lock);
       pectin_release_key(k);
@@ -3380,7 +3373,6 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
       p->ddesc->fs_constants = &p->dconst[1];
    }
    p->share_key = k;
-   p->app_refs = 1;
    p->xlate = RP_X_PENDING;
    p->share_next = g_rp_share;
    g_rp_share = p;

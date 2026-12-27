@@ -333,3 +333,58 @@ pub(crate) fn finish_vertex(
         VertexResult::Failed
     }
 }
+
+// A creator releases its claim on the shared description under the registry
+// lock, then drops its pipeline reference outside that lock. A queued job
+// holds only the latter, even if a draw has already taken over its work.
+#[repr(C)]
+pub(crate) struct References {
+    total: u32,
+    creators: u32,
+    destroyed: bool,
+}
+
+#[repr(u8)]
+pub(crate) enum ReferenceEvent {
+    Create = 0,
+    Share = 1,
+    Queue = 2,
+    Close = 3,
+    Release = 4,
+}
+
+impl References {
+    pub(crate) fn update(mut self, event: ReferenceEvent) -> Self {
+        use ReferenceEvent::*;
+        match event {
+            Create => {
+                self.total = 1;
+                self.creators = 1;
+                self.destroyed = false;
+            }
+            Share => {
+                self.creators = self.creators.wrapping_add(1);
+                self.total = self.total.wrapping_add(1);
+            }
+            Queue => self.total = self.total.wrapping_add(1),
+            Close => {
+                self.creators = self.creators.wrapping_sub(1);
+                if self.creators == 0 {
+                    self.destroyed = true;
+                }
+            }
+            Release => self.total = self.total.wrapping_sub(1),
+        }
+        self
+    }
+}
+
+const _: () = {
+    use ReferenceEvent::*;
+    use core::mem::offset_of;
+    assert!(Create as u8 == 0 && Share as u8 == 1 && Queue as u8 == 2);
+    assert!(Close as u8 == 3 && Release as u8 == 4);
+    assert!(size_of::<References>() == 12 && align_of::<References>() == 4);
+    assert!(offset_of!(References, total) == 0 && offset_of!(References, creators) == 4);
+    assert!(offset_of!(References, destroyed) == 8);
+};

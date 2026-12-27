@@ -22,6 +22,19 @@ enum rp_xlate {
    RP_X_FAILED,       /* xlate_err says why */
 };
 
+/* Once published, update under the pipeline lock. Close drops the
+ * application claim before removal from the shared pipeline list.
+ * Release drops the corresponding reference after unlocking that list. */
+struct pectin_pipeline_refs {
+   uint32_t total, creators;
+   bool destroyed;
+};
+enum { RP_REF_CREATE = 0, RP_REF_SHARE = 1, RP_REF_QUEUE = 2, RP_REF_CLOSE = 3, RP_REF_RELEASE = 4 };
+struct pectin_pipeline_refs pectin_pipeline_refs(struct pectin_pipeline_refs refs, uint8_t event);
+_Static_assert(sizeof(struct pectin_pipeline_refs) == 12 && _Alignof(struct pectin_pipeline_refs) == 4 &&
+               offsetof(struct pectin_pipeline_refs, total) == 0 && offsetof(struct pectin_pipeline_refs, creators) == 4 &&
+               offsetof(struct pectin_pipeline_refs, destroyed) == 8, "pipeline references");
+
 struct rp_job {
    struct rp_job *next;
    struct mfrp_pipeline *p;
