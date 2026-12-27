@@ -758,7 +758,7 @@ tmu_quantise_lod(nir_builder *b, nir_tex_instr *t, const struct sampler_key *s)
 }
 
 static void
-tmu_round_subtexel(nir_builder *b, nir_tex_instr *t, const struct sampler_key *s)
+tmu_round_subtexel(nir_builder *b, nir_tex_instr *t, const struct sampler_key *s, struct lower_ctx *lc)
 {
    const int ci = nir_tex_instr_src_index(t, nir_tex_src_coord);
    if (ci < 0)
@@ -766,6 +766,11 @@ tmu_round_subtexel(nir_builder *b, nir_tex_instr *t, const struct sampler_key *s
    nir_def *coord = t->src[ci].src.ssa;
    if (coord->num_components < 2 || coord->bit_size != 32)
       return;
+   if (coord->num_components > 4) {
+      snprintf(lc->err, lc->err_size, "unsupported texture vector shape");
+      lc->failed = true;
+      return;
+   }
    nir_def *bias;
    if (t->sampler_dim == GLSL_SAMPLER_DIM_RECT) {
       bias = nir_imm_float(b, 1.0f / 512.0f);
@@ -883,7 +888,7 @@ rp_tmu_try(nir_builder *b, struct lower_ctx *lc, nir_tex_instr *t, const struct 
    if (sampled)
       tmu_quantise_lod(b, t, s);
    if (sampled && s->min_linear && s->mag_linear)
-      tmu_round_subtexel(b, t, s);
+      tmu_round_subtexel(b, t, s, lc);
    return true;
 }
 

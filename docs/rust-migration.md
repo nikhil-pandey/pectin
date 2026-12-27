@@ -808,6 +808,10 @@ registration cast a function accepting a surface pointer to one accepting `const
 for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
 All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
 
+**Texture coordinate width.** The linear filtering helper at `8acf65d` wrote one entry per coordinate
+into a fixed four-element array. The V3D builder only accepts up to four components. Reject wider inputs
+before assembling the vector. The corrected C and Rust paths report the same failure for five components.
+
 **AIR SIMD operand widths.** At `0071066`, an eight-bit integer operand with a floating-point SIMD
 suffix reached an unsupported Mesa float conversion. The optimized reference emitted an invalid shader.
 Check the operand and any shuffle fill value before conversion. Keep the one-bit predicate path and the
