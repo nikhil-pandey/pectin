@@ -14,6 +14,7 @@ const THREE_D: u8 = 3;
 const CUBE: u8 = 4;
 
 pub const SLOTS: usize = 16;
+pub(crate) const INLINE: usize = 8;
 const LOD_TOP: u16 = 0xfff;
 const IDENTITY: u32 = 0x0504_0302;
 
@@ -53,6 +54,12 @@ pub struct Key {
     pad: u8,
     lod_min: u16,
     lod_max_c: u16,
+}
+
+pub(crate) struct StageKey<'a> {
+    pub formats: &'a mut [u8; SLOTS],
+    pub swizzles: &'a mut [u32; SLOTS],
+    pub samplers: &'a mut [Key; SLOTS + INLINE],
 }
 
 #[repr(C)]

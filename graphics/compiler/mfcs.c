@@ -1369,64 +1369,50 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       memcpy(key.tg_len, memory.lengths, sizeof(key.tg_len));
    }
    const uint32_t used_tex = p->usage.tex_read_mask | p->usage.tex_write_mask | p->usage.tex_query_mask;
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-      if (!(used_tex & (1u << t)))
-         continue;
+   const struct pectin_cs_key_status stage = pectin_cs_stage_key(
+      &p->usage, tgs, tpg, grid, p->info.inline_sampler_count, p->info.texture_dim,
+      p->info.inline_sampler_bits, bind->textures, bind->samplers, key.tex_fmt, key.tex_swz, key.smp,
+      decode_inline_sampler);
+   if (stage.status != PECTIN_BIND_READY) {
+      const unsigned t = stage.slot, l = stage.level;
       const struct mfcs_texture *bt = &bind->textures[t];
-      if (!bt->handle) {
+      switch (stage.status) {
+      case PECTIN_BIND_UNBOUND_SAMPLER:
+         snprintf(err, err_size, "%s: sampler %u is not bound", p->name, t);
+         break;
+      case PECTIN_BIND_UNBOUND_TEXTURE:
          snprintf(err, err_size, "%s: texture %u is not bound or has no GPU memory", p->name, t);
-         return 0;
-      }
-      const struct pectin_metal_texture_key binding = pectin_metal_texture_key(
-         bt, p->info.texture_dim[t], false, p->usage.tex_read_mask & (1u << t), p->usage.tex_write_mask & (1u << t));
-      const unsigned l = binding.level;
-      switch (binding.status) {
+         break;
       case PECTIN_BIND_UNSUPPORTED:
          snprintf(err, err_size, "%s: texture %u pixel format %u is not supported", p->name, t, bt->pixel_format);
-         return 0;
+         break;
       case PECTIN_BIND_COMPRESSED:
          snprintf(err, err_size, "%s: texture %u (compressed) cannot be written", p->name, t);
-         return 0;
+         break;
       case PECTIN_BIND_SUBSAMPLED:
          snprintf(err, err_size, "%s: texture %u pixel format %u (4:2:x) cannot be written", p->name, t,
                   bt->pixel_format);
-         return 0;
+         break;
       case PECTIN_BIND_ALIGNMENT:
          snprintf(err, err_size, "%s: texture %u is misaligned (offset %u, pitch %u)", p->name, t, bt->offset,
                   bt->pitch);
-         return 0;
+         break;
       case PECTIN_BIND_MIP:
          snprintf(err, err_size, "%s: texture %u mip %u is misaligned (offset %u, pitch %u)", p->name, t, l,
                   bt->level_offset[l], bt->level_pitch[l]);
-         return 0;
+         break;
       case PECTIN_BIND_KIND:
          snprintf(err, err_size, "%s: texture %u is a %s texture, the kernel takes a %s texture", p->name, t,
-                  tex_kind_name(bt->kind), tex_kind_name(binding.expected));
-         return 0;
+                  tex_kind_name(bt->kind), tex_kind_name(stage.expected));
+         break;
       case PECTIN_BIND_SWIZZLE:
          snprintf(err, err_size, "%s: texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, t,
                   bt->swizzle);
-         return 0;
+         break;
       }
-      const struct fmt_desc *f = pectin_texture_slot(binding.format);
-      if (f && f->id == F_RGBA16F && ((p->usage.tex_read_mask & ~p->usage.tex_write_mask) & (1u << t)) &&
-          prefer_raster_reads(bt, tgs, tpg, grid))
-         key.raster_reads |= 1u << t;
-      key.tex_fmt[t] = binding.format;
-      key.tex_swz[t] = binding.swizzle;
+      return 0;
    }
-   for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
-      if (!(p->usage.smp_mask & (1u << s)))
-         continue;
-      const struct mfcs_sampler *bs = &bind->samplers[s];
-      if (!bs->valid) {
-         snprintf(err, err_size, "%s: sampler %u is not bound", p->name, s);
-         return 0;
-      }
-      key.smp[s] = pectin_sampler_key(*bs);
-   }
-   for (unsigned i = 0; i < p->info.inline_sampler_count && i < MF_AIR_MAX_INLINE_SAMPLERS; i++)
-      decode_inline_sampler(p->info.inline_sampler_bits[i], &key.smp[MFCS_MAX_SAMPLERS + i]);
+   key.raster_reads = stage.raster_reads;
 
    pthread_mutex_lock(&g_lock);
    // Check before pre-syncing inputs, copying textures or updating scratch.

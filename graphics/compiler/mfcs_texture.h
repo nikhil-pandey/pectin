@@ -79,10 +79,30 @@ _Static_assert(sizeof(struct pectin_stage_status) == 3 && _Alignof(struct pectin
                offsetof(struct pectin_stage_status, expected) == 2, "pectin_stage_status");
 
 /* Initialize selected handles and valid flags, complete bound descriptors and their dimensions,
- * and the declared inline words. Supply separate zeroed key arrays. The decoder retains no pointers. */
+ * and the first min(inline_count, 8) inline words. Supply separate zeroed key arrays.
+ * The decoder retains no pointers. */
 struct pectin_stage_status pectin_render_stage_key(
    uint32_t tex_mask, uint32_t smp_mask, uint32_t inline_count,
    const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],
+   const struct mfcs_texture textures[MFCS_MAX_TEXTURES], const struct mfcs_sampler samplers[MFCS_MAX_SAMPLERS],
+   uint8_t formats[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
+   struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], void (*decode)(uint64_t, struct sampler_key *));
+
+struct pectin_cs_usage;
+struct pectin_cs_key_status {
+   uint8_t status, slot, expected, level;
+   uint32_t raster_reads;
+};
+_Static_assert(sizeof(struct pectin_cs_key_status) == 8 && _Alignof(struct pectin_cs_key_status) == 4 &&
+               offsetof(struct pectin_cs_key_status, status) == 0 && offsetof(struct pectin_cs_key_status, slot) == 1 &&
+               offsetof(struct pectin_cs_key_status, expected) == 2 && offsetof(struct pectin_cs_key_status, level) == 3 &&
+               offsetof(struct pectin_cs_key_status, raster_reads) == 4, "pectin_cs_key_status");
+
+/* Same binding and key storage requirements as pectin_render_stage_key. Supply
+ * the original dispatch dimensions. A null grid selects groups times local. */
+struct pectin_cs_key_status pectin_cs_stage_key(
+   const struct pectin_cs_usage *usage, const uint32_t groups[3], const uint32_t local[3], const uint32_t *grid,
+   uint32_t inline_count, const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],
    const struct mfcs_texture textures[MFCS_MAX_TEXTURES], const struct mfcs_sampler samplers[MFCS_MAX_SAMPLERS],
    uint8_t formats[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
    struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], void (*decode)(uint64_t, struct sampler_key *));

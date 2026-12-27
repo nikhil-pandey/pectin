@@ -1,9 +1,95 @@
 //! Prepare the workgroup and shared memory for one compute shader variant.
 
-use super::{Dimensions, MAX_GROUP, image_end};
+use super::{Dimensions, MAX_GROUP, Usage, image_end};
 use crate::coarsen_ffi::{Def, Emit};
-use crate::texture::{SLOTS, format};
+use crate::pass::{BindingStatus, Texture};
+use crate::texture::{Key, SLOTS, Sampler, StageKey, format, tmu};
 use core::mem::offset_of;
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct KeyStatus {
+    status: BindingStatus,
+    slot: u8,
+    expected: u8,
+    level: u8,
+    raster_reads: u32,
+}
+
+const _: () = {
+    assert!(size_of::<KeyStatus>() == 8 && align_of::<KeyStatus>() == 4);
+    assert!(offset_of!(KeyStatus, status) == 0 && offset_of!(KeyStatus, slot) == 1);
+    assert!(offset_of!(KeyStatus, expected) == 2 && offset_of!(KeyStatus, level) == 3);
+    assert!(offset_of!(KeyStatus, raster_reads) == 4);
+};
+
+pub(crate) struct Dispatch<'a> {
+    pub usage: &'a Usage,
+    pub groups: &'a Dimensions,
+    pub local: &'a Dimensions,
+    pub grid: Option<&'a Dimensions>,
+}
+
+impl StageKey<'_> {
+    pub(crate) fn compute<'a>(
+        self,
+        dispatch: Dispatch<'_>,
+        mut texture: impl FnMut(usize) -> Option<(&'a Texture, u8)>,
+        mut sampler: impl FnMut(usize) -> Option<Sampler>,
+        inline: impl Iterator<Item = Key>,
+    ) -> KeyStatus {
+        let usage = dispatch.usage;
+        let used = usage.tex_read_mask | usage.tex_write_mask | usage.tex_query_mask;
+        let mut result = KeyStatus::default();
+        for slot in 0..SLOTS {
+            let bit = 1 << slot;
+            if used & bit == 0 {
+                continue;
+            }
+            let Some((bound, dimension)) = texture(slot) else {
+                result.status = BindingStatus::UnboundTexture;
+                result.slot = slot as u8;
+                return result;
+            };
+            let read = usage.tex_read_mask & bit != 0;
+            let write = usage.tex_write_mask & bit != 0;
+            let key = bound.key(dimension, false, read, write);
+            if !matches!(key.status, BindingStatus::Ready) {
+                result.status = key.status;
+                result.slot = slot as u8;
+                result.level = key.level;
+                result.expected = key.expected;
+                return result;
+            }
+            // Estimate copy cost with the caller's original dispatch dimensions,
+            // before retiling or splitting the grid into partial workgroups.
+            if read
+                && !write
+                && format::from_key(key.format).is_some_and(format::Format::is_rgba16f)
+                && tmu::View::from(bound).raster(dispatch.groups, dispatch.local, dispatch.grid)
+            {
+                result.raster_reads |= bit;
+            }
+            self.formats[slot] = key.format;
+            self.swizzles[slot] = key.swizzle;
+        }
+        for (slot, key) in self.samplers[..SLOTS].iter_mut().enumerate() {
+            if usage.smp_mask & (1 << slot) == 0 {
+                continue;
+            }
+            let Some(bound) = sampler(slot) else {
+                result.status = BindingStatus::UnboundSampler;
+                result.slot = slot as u8;
+                return result;
+            };
+            *key = Key::bound(bound);
+        }
+        for (key, decoded) in self.samplers[SLOTS..].iter_mut().zip(inline) {
+            *key = decoded;
+        }
+        result
+    }
+}
 
 // Written and raster-read textures always use memory. Exact sampling also
 // excludes formats that lose precision on the texture unit.

@@ -2,6 +2,8 @@
  * samplers that follow the argument samplers in the fragment variant. */
 #include "graphics/compiler/mfcs_texture.h"
 #include "graphics/compiler/mfcs_pass.h"
+#include "graphics/compiler/mfcs_dispatch.h"
+#include "graphics/compiler/texture_access.h"
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -230,6 +232,61 @@ compare_keys(void)
    printf("PASS %u texture keys and binding diagnostics\n", cases);
 }
 
+static void
+compare_compute_keys(void)
+{
+   const uint32_t groups[3] = {64, 64, 1}, local[3] = {8, 8, 1}, grid[3] = {256, 256, 1};
+   const uint32_t formats[] = {115, 70, 194, 240, UINT32_MAX};
+   unsigned rejected = 0;
+   for (uint32_t mask = 0; mask <= UINT16_MAX; ++mask) {
+      struct mfcs_bindings bind;
+      uint8_t dimensions[16];
+      uint64_t bits[8];
+      const unsigned count = mask % 11;
+      const uint32_t *threads = mask & 1 ? grid : NULL;
+      struct pectin_cs_usage usage = {
+         .tex_read_mask = mask, .tex_write_mask = (mask >> 2) & 0x5555,
+         .tex_query_mask = (mask << 2) & 0xaaaa, .smp_mask = (mask * 17) & 0xffff,
+      };
+      for (unsigned i = 0; i < count && i < 8; ++i)
+         bits[i] = ((uint64_t)mask << 40) | (i << 16) | mask;
+      for (unsigned i = 0; i < 16; ++i) {
+         /* Vary a single slot. Leave unselected descriptors and the rest of
+          * each missing binding unwritten. */
+         unsigned variant = i == (mask >> 8) % 16 ? (mask >> 4) % 16 : 0;
+         if ((usage.tex_read_mask | usage.tex_write_mask | usage.tex_query_mask) & (1u << i)) {
+            struct mfcs_texture *t = &bind.textures[i];
+            if (variant == 5) {
+               t->handle = 0;
+            } else {
+               dimensions[i] = variant == 6 ? 5 : 0;
+               *t = (struct mfcs_texture){
+                  .handle = i + 1, .width = 1024, .height = 1024, .pitch = variant == 7 ? 8193 : 8192,
+                  .pixel_format = formats[variant < 5 ? variant : 0], .swizzle = variant == 8 ? UINT32_MAX : 0x03040502,
+                  .levels = variant == 9 ? 2 : 1, .level_pitch = {0, 3},
+               };
+            }
+         }
+         if (usage.smp_mask & (1u << i)) {
+            if (variant == 10)
+               bind.samplers[i].valid = 0;
+            else
+               bind.samplers[i] = (struct mfcs_sampler){.valid = 1, .addr_s = i % 5, .max_aniso = i, .mip = mask % 3};
+         }
+      }
+      struct rp_key ref = {0}, rust = {0};
+      struct pectin_cs_key_status expected = reference_compute_key(
+         &usage, groups, local, threads, dimensions, &bind, count, bits, &ref);
+      struct pectin_cs_key_status actual = pectin_cs_stage_key(
+         &usage, groups, local, threads, count, dimensions, bits, bind.textures, bind.samplers,
+         rust.fs_tex, rust.fs_swz, rust.fs_smp, decode_inline_sampler);
+      assert(!memcmp(&expected, &actual, sizeof(expected)));
+      assert(!memcmp(&ref, &rust, sizeof(ref)));
+      rejected += actual.status != PECTIN_BIND_READY;
+   }
+   printf("PASS 65536 compute stage keys, including %u rejections\n", rejected);
+}
+
 int
 main(void)
 {
@@ -239,6 +296,7 @@ main(void)
    assert(formats == sizeof(k_formats) / sizeof(k_formats[0]));
    assert(!pectin_texture_slot(0) && !pectin_texture_slot(formats + 1) && !pectin_texture_slot(UINT8_MAX));
    compare_keys();
+   compare_compute_keys();
    compare_samplers();
    compare_variants();
    printf("PASS %u formats, %u sampler keys, %u hardware bindings, %u fragment variants\n",

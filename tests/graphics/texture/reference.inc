@@ -405,3 +405,52 @@ reference_samplers(const struct mfrp_stage_bindings *b, struct sampler_key *smp_
       smp_key_from(k, bs);
    }
 }
+
+/* Key preparation in mfcs_dispatch at 8962612, returning the first error
+ * and the partially filled key before any compilation or submission. */
+static struct pectin_cs_key_status
+reference_compute_key(const struct pectin_cs_usage *usage, const uint32_t groups[3], const uint32_t local[3],
+                      const uint32_t *grid, const uint8_t dimensions[16], const struct mfcs_bindings *bind,
+                      unsigned count, const uint64_t bits[8], struct rp_key *key)
+{
+   struct pectin_cs_key_status result = {0};
+   const uint32_t used = usage->tex_read_mask | usage->tex_write_mask | usage->tex_query_mask;
+   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
+      if (!(used & (1u << t)))
+         continue;
+      const struct mfcs_texture *bt = &bind->textures[t];
+      if (!bt->handle) {
+         result.status = PECTIN_BIND_UNBOUND_TEXTURE;
+         result.slot = t;
+         return result;
+      }
+      const struct pectin_metal_texture_key binding = pectin_metal_texture_key(
+         bt, dimensions[t], false, usage->tex_read_mask & (1u << t), usage->tex_write_mask & (1u << t));
+      if (binding.status != PECTIN_BIND_READY) {
+         result.status = binding.status;
+         result.slot = t;
+         result.expected = binding.expected;
+         result.level = binding.level;
+         return result;
+      }
+      const struct fmt_desc *f = pectin_texture_slot(binding.format);
+      if (f && f->id == F_RGBA16F && ((usage->tex_read_mask & ~usage->tex_write_mask) & (1u << t)) &&
+          prefer_raster_reads(bt, groups, local, grid))
+         result.raster_reads |= 1u << t;
+      key->fs_tex[t] = binding.format;
+      key->fs_swz[t] = binding.swizzle;
+   }
+   for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
+      if (!(usage->smp_mask & (1u << s)))
+         continue;
+      if (!bind->samplers[s].valid) {
+         result.status = PECTIN_BIND_UNBOUND_SAMPLER;
+         result.slot = s;
+         return result;
+      }
+      key->fs_smp[s] = pectin_sampler_key(bind->samplers[s]);
+   }
+   for (unsigned i = 0; i < count && i < 8; i++)
+      decode_inline_sampler(bits[i], &key->fs_smp[MFCS_MAX_SAMPLERS + i]);
+   return result;
+}

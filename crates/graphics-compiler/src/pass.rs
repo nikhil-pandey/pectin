@@ -426,9 +426,9 @@ pub struct Texture {
     pitch: u32,
     pixel_format: u32,
     swizzle: u32,
-    kind: u8,
+    pub(crate) kind: u8,
     pub(crate) layers: u32,
-    levels: u32,
+    pub(crate) levels: u32,
     level_offset: [u32; MAX_LEVELS],
     level_pitch: [u32; MAX_LEVELS],
     generation: u64,
@@ -648,13 +648,15 @@ pub(crate) enum BindingStatus {
     MisalignedMip,
     WrongKind,
     InvalidSwizzle,
+    UnboundTexture,
+    UnboundSampler,
 }
 
 #[repr(C)]
 #[derive(Default)]
 pub struct TextureKey {
     pub(crate) status: BindingStatus,
-    level: u8,
+    pub(crate) level: u8,
     pub(crate) expected: u8,
     pub(crate) format: u8,
     pub(crate) swizzle: u32,

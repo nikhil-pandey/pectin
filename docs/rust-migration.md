@@ -297,6 +297,7 @@ flowchart TD
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
     Bindings --> StageKeys[Render stage keys and variant prediction]
+    Bindings --> ComputeKeys[Compute texture and sampler keys]
     StageKeys --> StageBuffers[Vertex and fragment buffer binding]
     Bindings --> Blocks[Compute and render parameter blocks]
     Blocks --> Scratch[Compute buffer binding and scratch allocation]
@@ -386,7 +387,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -627,6 +628,11 @@ Render stage binding from `c4ebfd5` matched 8,192 vertex and fragment bindings a
 46,916 buffer wrapper checks, 1,559 failed uploads and 728 failed wraps. Rust selects the source and table
 slot. Native code retains the locked upload arena and client memory. Both Darwin objects import the Rust
 function. The argument buffer, clip, target, depth/stencil, mip cache and 131 shared jobs passed offline.
+
+Compute texture and sampler keys from `8962612` matched 65,536 cases including 18,048 rejections. The shared
+descriptor readers preserve the order of validation and skip unused slots. Separate comparisons matched
+40,960 compute diagnostics and 40,960 render keys. Grid, partial groups and offline dispatch matched 167
+shader hashes and 85 submission records. Both Darwin objects reference Rust. Verify live sampling on the Pi.
 
 The Metal texture catalog and sampler selection from `8caee5f` matched all 105 formats, 561,152 sampler
 keys, 583,744 hardware bindings and 26,880 fragment variants. A separate patched Mesa comparison matched 688

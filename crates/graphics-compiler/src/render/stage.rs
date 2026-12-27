@@ -1,10 +1,8 @@
 //! Texture and sampler state baked into each stage of a render variant.
 
 use crate::pass::{BindingStatus, Texture};
-use crate::texture::{Key, SLOTS, Sampler};
+use crate::texture::{Key, SLOTS, Sampler, StageKey};
 use core::mem::offset_of;
-
-pub(crate) const INLINE: usize = 8;
 
 // Vertex resources require exact bindings. Only the TMU classes of the
 // fragment resources are predictable before the first draw.
@@ -44,12 +42,6 @@ const _: () = {
     assert!(offset_of!(StageStatus, slot) == 1);
     assert!(offset_of!(StageStatus, expected) == 2);
 };
-
-pub(crate) struct StageKey<'a> {
-    pub formats: &'a mut [u8; SLOTS],
-    pub swizzles: &'a mut [u32; SLOTS],
-    pub samplers: &'a mut [Key; SLOTS + INLINE],
-}
 
 impl StageKey<'_> {
     pub(crate) fn prepare<'a>(

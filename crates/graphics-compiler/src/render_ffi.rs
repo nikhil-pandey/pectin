@@ -313,8 +313,9 @@ extern "C" fn pectin_render_stencil_output(step: u32, stencil: bool, sample_mask
 }
 
 use crate::pass::Texture;
-use crate::render::stage::{self, INLINE, StageKey, StageStatus};
-use crate::texture::{Key as SamplerKey, SLOTS, Sampler};
+use crate::render::stage::{self, StageStatus};
+use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler, StageKey};
+use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 
 // SAFETY: Unique value-only implementation of pectin_render_predictable.
 #[unsafe(no_mangle)]
@@ -365,12 +366,8 @@ unsafe extern "C" fn pectin_render_stage_key(
     keys: &mut [SamplerKey; SLOTS + INLINE],
     decode: unsafe extern "C" fn(u64, &mut SamplerKey),
 ) -> StageStatus {
-    let inline = inline_bits.iter().take(inline_count as usize).map(|bits| {
-        let mut key = SamplerKey::default();
-        // SAFETY: Only declared inline samplers reach the synchronous Mesa adapter.
-        unsafe { decode(bits.assume_init(), &mut key) };
-        key
-    });
+    // SAFETY: The caller supplies the declared prefix and decoder until return.
+    let inline = unsafe { inline_samplers(inline_bits, inline_count, decode) };
     StageKey {
         formats,
         swizzles,
@@ -379,25 +376,10 @@ unsafe extern "C" fn pectin_render_stage_key(
     .prepare(
         texture_mask,
         sampler_mask,
-        |slot| {
-            let texture = &textures[slot];
-            // SAFETY: The shader selects this handle. Unbound slots need no other fields.
-            if unsafe { (*texture.as_ptr()).handle } == 0 {
-                return None;
-            }
-            // SAFETY: This bound texture and its AIR dimension are initialized and immutable.
-            Some(unsafe { (texture.assume_init_ref(), dimensions[slot].assume_init()) })
-        },
-        |slot| {
-            let sampler = &samplers[slot];
-            // SAFETY: The shader selects this validity flag.
-            if unsafe { (*sampler.as_ptr()).valid } == 0 {
-                Sampler::default()
-            } else {
-                // SAFETY: The caller fully initializes valid samplers before the draw.
-                unsafe { sampler.assume_init() }
-            }
-        },
+        // SAFETY: Only selected slots reach these readers. Bound slots are initialized.
+        |slot| unsafe { bound_texture(&textures[slot], &dimensions[slot]) },
+        // SAFETY: The selected flag and any valid sampler are initialized.
+        |slot| unsafe { bound_sampler(&samplers[slot]) }.unwrap_or_default(),
         inline,
     )
 }

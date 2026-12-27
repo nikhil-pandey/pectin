@@ -4,8 +4,10 @@
     reason = "C exports for native shader lowering and binding"
 )]
 
+use crate::pass::Texture;
 use crate::texture::format::{self, Format};
 use crate::texture::{self, Key, SLOTS, Sampler, State};
+use core::mem::MaybeUninit;
 use core::ptr;
 
 // SAFETY: Unique implementation of pectin_texture_format. The returned
@@ -76,4 +78,48 @@ unsafe extern "C" fn pectin_texture_canonicalize(
         texture_samplers,
         raster_mask,
     );
+}
+
+/// # Safety
+/// Supply a selected slot with an initialized handle. For a nonzero handle
+/// the entire descriptor and AIR dimension must also be initialized.
+pub(crate) unsafe fn bound_texture<'a>(
+    texture: &'a MaybeUninit<Texture>,
+    dimension: &MaybeUninit<u8>,
+) -> Option<(&'a Texture, u8)> {
+    // SAFETY: Only the handle is required for an unbound texture.
+    if unsafe { (*texture.as_ptr()).handle } == 0 {
+        return None;
+    }
+    // SAFETY: The slot is bound and its dimension and descriptor are initialized.
+    Some(unsafe { (texture.assume_init_ref(), dimension.assume_init()) })
+}
+
+/// # Safety
+/// Supply a selected sampler with an initialized validity flag and a
+/// complete descriptor if valid.
+pub(crate) unsafe fn bound_sampler(sampler: &MaybeUninit<Sampler>) -> Option<Sampler> {
+    // SAFETY: The validity flag is initialized even if no sampler is bound.
+    if unsafe { (*sampler.as_ptr()).valid } == 0 {
+        return None;
+    }
+    // SAFETY: Valid samplers have complete descriptors.
+    Some(unsafe { sampler.assume_init() })
+}
+
+/// # Safety
+/// Initialize the first min(count, INLINE) words. Keep the synchronous,
+/// non-unwinding decoder live until iteration ends. It must fill its key
+/// without retaining the pointer.
+pub(crate) unsafe fn inline_samplers(
+    words: &[MaybeUninit<u64>; texture::INLINE],
+    count: u32,
+    decode: unsafe extern "C" fn(u64, &mut Key),
+) -> impl Iterator<Item = Key> {
+    words.iter().take(count as usize).map(move |bits| {
+        let mut key = Key::default();
+        // SAFETY: Only declared words reach the decoder, each with a fresh key.
+        unsafe { decode(bits.assume_init(), &mut key) };
+        key
+    })
 }

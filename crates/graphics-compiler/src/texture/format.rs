@@ -255,6 +255,10 @@ impl Format {
         self.integer != 0
     }
 
+    pub(crate) fn is_rgba16f(&self) -> bool {
+        matches!(self.kind, Rgba16F)
+    }
+
     pub(crate) fn tmu_only(&self) -> bool {
         self.tmu_only != 0
     }

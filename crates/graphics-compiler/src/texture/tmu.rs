@@ -450,6 +450,19 @@ impl Fetches {
     }
 }
 
+impl From<&crate::pass::Texture> for View {
+    fn from(texture: &crate::pass::Texture) -> Self {
+        Self {
+            handle: texture.handle,
+            width: texture.width,
+            height: texture.height,
+            kind: texture.kind.into(),
+            layers: texture.layers,
+            levels: texture.levels,
+        }
+    }
+}
+
 impl View {
     // Estimate when a tiled copy for a single-level image would cost more
     // than the work itself. The divisor allows for repeated four-tap reads.
