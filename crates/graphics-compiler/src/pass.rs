@@ -653,6 +653,85 @@ pub(crate) enum BindingStatus {
     UnboundSampler,
 }
 
+fn kind_name(kind: u8) -> &'static str {
+    match kind {
+        0 => "2D",
+        1 => "1D",
+        2 => "1D array",
+        3 => "2D array",
+        4 => "3D",
+        5 => "cube",
+        6 => "2D multisample",
+        7 => "cube array",
+        _ => "unknown",
+    }
+}
+
+impl BindingStatus {
+    pub(crate) fn diagnostic<'a>(
+        self,
+        slot: u8,
+        expected: u8,
+        level: u8,
+        render: bool,
+        bound: impl FnOnce() -> &'a Texture,
+    ) -> Diagnostic {
+        use BindingStatus::*;
+        use std::io::Write;
+        let mut text = [0; 192];
+        let mut dst = &mut text[..191];
+        let _ = match self {
+            Ready => return Diagnostic { text },
+            UnboundSampler => write!(dst, "sampler {slot} is not bound"),
+            UnboundTexture => write!(dst, "texture {slot} is not bound or has no GPU memory"),
+            CompressedWrite => write!(dst, "texture {slot} (compressed) cannot be written"),
+            Unsupported => write!(
+                dst,
+                "texture {slot} pixel format {} is not supported",
+                bound().pixel_format
+            ),
+            SubsampledWrite => write!(
+                dst,
+                "texture {slot} pixel format {} (4:2:x) cannot be written",
+                bound().pixel_format
+            ),
+            Misaligned if render => write!(dst, "texture {slot} is misaligned"),
+            Misaligned => {
+                let t = bound();
+                write!(
+                    dst,
+                    "texture {slot} is misaligned (offset {}, pitch {})",
+                    t.offset, t.pitch
+                )
+            }
+            MisalignedMip => {
+                let t = bound();
+                let i = usize::from(level);
+                write!(
+                    dst,
+                    "texture {slot} mip {level} is misaligned (offset {}, pitch {})",
+                    t.level_offset[i], t.level_pitch[i]
+                )
+            }
+            WrongKind => {
+                let consumer = if render { "function" } else { "kernel" };
+                write!(
+                    dst,
+                    "texture {slot} is a {} texture, the {consumer} takes a {} texture",
+                    kind_name(bound().kind),
+                    kind_name(expected)
+                )
+            }
+            InvalidSwizzle => write!(
+                dst,
+                "texture {slot} swizzle {:08x} is not a MTLTextureSwizzleChannels",
+                bound().swizzle
+            ),
+        };
+        Diagnostic { text }
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct TextureKey {

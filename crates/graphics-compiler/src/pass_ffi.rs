@@ -21,6 +21,25 @@ extern "C" fn pectin_pass_plan(
 }
 
 /// # Safety
+/// Pass the status and indices from the matching Rust stage key. The slot
+/// must be addressable, but only bound textures require initialized fields.
+// SAFETY: Unique implementation of pectin_binding_diagnostic in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_binding_diagnostic(
+    status: crate::pass::BindingStatus,
+    slot: u8,
+    expected: u8,
+    level: u8,
+    render: bool,
+    texture: &core::mem::MaybeUninit<Texture>,
+) -> Diagnostic {
+    status.diagnostic(slot, expected, level, render, || {
+        // SAFETY: Only a bound texture can fail format, kind or layout validation.
+        unsafe { texture.assume_init_ref() }
+    })
+}
+
+/// # Safety
 /// Lend the immutable, initialized attachment and its unmodified target
 /// returned by one of the three attachment queries, aligned for the call.
 // SAFETY: Unique implementation of pectin_pass_diagnostic in mfcs_pass.h.

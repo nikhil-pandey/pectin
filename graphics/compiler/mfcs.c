@@ -658,13 +658,6 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
                MFCS_TEX_3D == 4 && MFCS_TEX_CUBE == 5 && MFCS_TEX_2D_MS == 6 && MFCS_TEX_CUBE_ARRAY == 7,
                "Metal texture kinds");
 
-static const char *
-tex_kind_name(uint8_t kind)
-{
-   static const char *names[] = { "2D", "1D", "1D array", "2D array", "3D", "cube", "2D multisample", "cube array" };
-   return kind < 8 ? names[kind] : "unknown";
-}
-
 #include "mfcs_tmu.h"
 
 static bool
@@ -1492,42 +1485,9 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       p->info.inline_sampler_bits, bind->textures, bind->samplers, key.tex_fmt, key.tex_swz, key.smp,
       decode_inline_sampler);
    if (stage.status != PECTIN_BIND_READY) {
-      const unsigned t = stage.slot, l = stage.level;
-      const struct mfcs_texture *bt = &bind->textures[t];
-      switch (stage.status) {
-      case PECTIN_BIND_UNBOUND_SAMPLER:
-         snprintf(err, err_size, "%s: sampler %u is not bound", p->name, t);
-         break;
-      case PECTIN_BIND_UNBOUND_TEXTURE:
-         snprintf(err, err_size, "%s: texture %u is not bound or has no GPU memory", p->name, t);
-         break;
-      case PECTIN_BIND_UNSUPPORTED:
-         snprintf(err, err_size, "%s: texture %u pixel format %u is not supported", p->name, t, bt->pixel_format);
-         break;
-      case PECTIN_BIND_COMPRESSED:
-         snprintf(err, err_size, "%s: texture %u (compressed) cannot be written", p->name, t);
-         break;
-      case PECTIN_BIND_SUBSAMPLED:
-         snprintf(err, err_size, "%s: texture %u pixel format %u (4:2:x) cannot be written", p->name, t,
-                  bt->pixel_format);
-         break;
-      case PECTIN_BIND_ALIGNMENT:
-         snprintf(err, err_size, "%s: texture %u is misaligned (offset %u, pitch %u)", p->name, t, bt->offset,
-                  bt->pitch);
-         break;
-      case PECTIN_BIND_MIP:
-         snprintf(err, err_size, "%s: texture %u mip %u is misaligned (offset %u, pitch %u)", p->name, t, l,
-                  bt->level_offset[l], bt->level_pitch[l]);
-         break;
-      case PECTIN_BIND_KIND:
-         snprintf(err, err_size, "%s: texture %u is a %s texture, the kernel takes a %s texture", p->name, t,
-                  tex_kind_name(bt->kind), tex_kind_name(stage.expected));
-         break;
-      case PECTIN_BIND_SWIZZLE:
-         snprintf(err, err_size, "%s: texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, t,
-                  bt->swizzle);
-         break;
-      }
+      const struct pectin_pass_diagnostic reason = pectin_binding_diagnostic(
+         stage.status, stage.slot, stage.expected, stage.level, false, &bind->textures[stage.slot]);
+      snprintf(err, err_size, "%s: %s", p->name, reason.text);
       return 0;
    }
    key.raster_reads = stage.raster_reads;
@@ -5195,25 +5155,9 @@ rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const str
    if (binding.status == PECTIN_BIND_READY)
       return 1;
 
-   const unsigned t = binding.slot;
-   const struct mfcs_texture *bt = &b->textures[t];
-   switch (binding.status) {
-   case PECTIN_BIND_UNSUPPORTED:
-      snprintf(err, err_size, "%s: %s texture %u pixel format %u is not supported", p->name, what, t,
-               bt->pixel_format);
-      break;
-   case PECTIN_BIND_ALIGNMENT:
-      snprintf(err, err_size, "%s: %s texture %u is misaligned", p->name, what, t);
-      break;
-   case PECTIN_BIND_KIND:
-      snprintf(err, err_size, "%s: %s texture %u is a %s texture, the function takes a %s texture", p->name, what,
-               t, tex_kind_name(bt->kind), tex_kind_name(binding.expected));
-      break;
-   case PECTIN_BIND_SWIZZLE:
-      snprintf(err, err_size, "%s: %s texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, what,
-               t, bt->swizzle);
-      break;
-   }
+   const struct pectin_pass_diagnostic reason = pectin_binding_diagnostic(
+      binding.status, binding.slot, binding.expected, 0, true, &b->textures[binding.slot]);
+   snprintf(err, err_size, "%s: %s %s", p->name, what, reason.text);
    return 0;
 }
 

@@ -860,9 +860,46 @@ check_params(void)
    }
 }
 
+static void
+check_binding_diagnostics(void)
+{
+   struct mfcs_texture unset;
+   assert(!strcmp(pectin_binding_diagnostic(PECTIN_BIND_UNBOUND_SAMPLER, 15, 0, 0, false, &unset).text,
+                  "sampler 15 is not bound"));
+   assert(!strcmp(pectin_binding_diagnostic(PECTIN_BIND_UNBOUND_TEXTURE, 0, 0, 0, false, &unset).text,
+                  "texture 0 is not bound or has no GPU memory"));
+   struct mfcs_texture t = {
+      .kind = 7, .swizzle = 0x7abc, .pixel_format = UINT32_MAX, .offset = 12, .pitch = 64,
+      .level_offset[14] = 42, .level_pitch[14] = 27,
+   };
+   static const struct {
+      uint8_t status;
+      bool render;
+      const char *message;
+   } cases[] = {
+      {PECTIN_BIND_UNSUPPORTED, true, "texture 2 pixel format 4294967295 is not supported"},
+      {PECTIN_BIND_COMPRESSED, false, "texture 2 (compressed) cannot be written"},
+      {PECTIN_BIND_SUBSAMPLED, false, "texture 2 pixel format 4294967295 (4:2:x) cannot be written"},
+      {PECTIN_BIND_ALIGNMENT, true, "texture 2 is misaligned"},
+      {PECTIN_BIND_ALIGNMENT, false, "texture 2 is misaligned (offset 12, pitch 64)"},
+      {PECTIN_BIND_MIP, false, "texture 2 mip 14 is misaligned (offset 42, pitch 27)"},
+      {PECTIN_BIND_KIND, true, "texture 2 is a cube array texture, the function takes a 2D multisample texture"},
+      {PECTIN_BIND_KIND, false, "texture 2 is a cube array texture, the kernel takes a 2D multisample texture"},
+      {PECTIN_BIND_SWIZZLE, true, "texture 2 swizzle 00007abc is not a MTLTextureSwizzleChannels"},
+   };
+   for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      const struct pectin_pass_diagnostic d = pectin_binding_diagnostic(cases[i].status, 2, 6, 14, cases[i].render, &t);
+      assert(!strcmp(d.text, cases[i].message));
+   }
+   t.kind = UINT8_MAX;
+   assert(!strcmp(pectin_binding_diagnostic(PECTIN_BIND_KIND, 1, 0, 0, false, &t).text,
+                  "texture 1 is a unknown texture, the kernel takes a 2D texture"));
+}
+
 int
 main(void)
 {
+   check_binding_diagnostics();
    check_creation();
    check_params();
    check_split();

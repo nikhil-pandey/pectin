@@ -255,6 +255,13 @@ struct pectin_pass_diagnostic {
    char text[192];
 };
 
+/* Supply status, slot and mip level from the same stage key. Keep slot storage
+ * aligned and immutable until the diagnostic returns. Unbound
+ * textures and missing samplers need only addressable slot storage. */
+struct pectin_pass_diagnostic pectin_binding_diagnostic(uint8_t status, uint8_t slot, uint8_t expected,
+                                                        uint8_t level, bool render,
+                                                        const struct mfcs_texture *texture);
+
 /* The descriptor is initialized and immutable. All callbacks are synchronous.
  * Borrow the plan and target only during each callback. Successful allocation
  * locks the compiler until the caller releases or commits the partial pass.
