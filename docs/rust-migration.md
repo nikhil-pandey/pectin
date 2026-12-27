@@ -295,7 +295,8 @@ flowchart TD
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
     Acquisition --> Keys[Pipeline sharing and disk cache keys]
-    Keys --> Templates[Restore and publish serialized shader pairs]
+    Keys --> KeyStorage[Pipeline key allocation and lifetime]
+    KeyStorage --> Templates[Restore and publish serialized shader pairs]
     RenderState --> Specialization[Fragment fields and variant selection]
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> CreatePass[Pass creation, attachment binding and pool retries]
@@ -413,7 +414,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -738,9 +739,11 @@ polling traces. Native code retains locks, condition variables, resource ownersh
 The Linux configuration subset, cancellation, worker unavailability, failed translation and background
 polling matched C. Both Darwin objects import the Rust schedulers. All 131 simulated jobs passed.
 
-The pipeline key serializer from `802c3b6` matched 512 byte streams and allocation capacities. The native
-configuration workload wrote the same 17 files byte for byte with both implementations. Native code retains
-the allocation callback and disk digest. Both Darwin objects reference the Rust serializer.
+The pipeline key serializer from `802c3b6` matched 512 byte streams and allocation capacities. From
+`6fa0bb5`, Rust owns the allocation through the final native use. All 512 pairs of local and disk keys matched
+the original bytes and capacities. The disk digest stays native. The configuration workload produced the
+same 17 files and both versions read each other's shader pairs. Duplicate creation, cancellation, destruction
+and 131 shared jobs passed on Linux ARM64. Both Darwin objects import the Rust builder and destructor.
 
 Render attribute lowering from `92bde56` matched 680 serialized shaders (550,972 bytes), including point
 size and positioning, base vertex, flipped point coordinates and stencil output. Both Darwin objects import
@@ -1129,6 +1132,10 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Deferred pipeline name diagnostic (open).** At `6fa0bb5`, a function name of 128 bytes or more short-circuits
+the descriptor allocation. The null descriptor then selects the out-of-memory message. This was identified by
+inspection. Keep the original diagnostic during migration.
 
 **Concurrent variant requests (open).** At `1ff2872`, a draw poll releases the pipeline lock between
 its final variant lookup and insertion in `rp_queue_compile`. Two concurrent pollers could enqueue the

@@ -289,12 +289,6 @@ check_draw_poll(void)
 }
 
 static void
-copy_key(void *context, const void *part, size_t n)
-{
-   rp_kb_put(context, part, n);
-}
-
-static void
 check_pipeline_keys(void)
 {
    static char long_name[1051];
@@ -319,15 +313,20 @@ check_pipeline_keys(void)
          table[1].set[0] = table[1].set[1] = 0;
          table[1].set[round / 64 % 2] = UINT64_C(1) << (round % 64);
       }
-      struct rp_keybuf old = {0}, key = {0};
-      rp_share_key(&d, &old);
-      pectin_render_share_key(&d, &key, copy_key);
-      assert(!old.oom && !key.oom && key.cap == old.cap && key.n == old.n);
-      assert(!memcmp(old.b, key.b, key.n));
-      free(old.b);
-      free(key.b);
+      for (unsigned disk = 0; disk < 2; disk++) {
+         struct mfrp_pipeline_desc reference = d;
+         if (disk)
+            reference.vs_bitcode = reference.fs_bitcode = NULL;
+         struct rp_keybuf old = {0};
+         rp_share_key(&reference, &old);
+         struct pectin_pipeline_key key = pectin_render_share_key(&d, disk);
+         assert(!old.oom && key.b && key.cap == old.cap && key.n == old.n);
+         assert(!memcmp(old.b, key.b, key.n));
+         free(old.b);
+         pectin_release_key(key);
+      }
    }
-   puts("Matched 512 pipeline keys and allocation capacities");
+   puts("Matched 512 pairs of local and disk pipeline keys and allocation capacities");
 }
 
 static void

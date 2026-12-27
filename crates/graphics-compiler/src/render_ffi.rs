@@ -256,7 +256,7 @@ unsafe extern "C" fn pectin_render_want(
 
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
-use render::{Constants, KeyPart, KeyStage, PipelineState};
+use render::{Constants, KeyStage, PipelineState};
 
 /// # Safety
 /// Lend an initialized mask and disjoint output table. For each selected
@@ -342,24 +342,31 @@ unsafe extern "C" fn pectin_render_inputs(
     )
 }
 
+#[repr(C)]
+struct OwnedKey {
+    bytes: *mut MaybeUninit<u8>,
+    len: usize,
+    capacity: usize,
+}
+
+const _: () = {
+    assert!(size_of::<OwnedKey>() == 24 && align_of::<OwnedKey>() == 8);
+    assert!(offset_of!(OwnedKey, len) == 8 && offset_of!(OwnedKey, capacity) == 16);
+};
+
 /// # Safety
-/// Keep the descriptor and any non-null constant tables and NUL-terminated names
-/// live and immutable until return. The writer must synchronously copy the bytes
-/// into disjoint storage using memcpy, accept opaque constant bytes, retain no
-/// input pointers and never unwind. Supply its exclusive output context.
+/// Keep the descriptor and any non-null constant tables and NUL-terminated
+/// names live and immutable until return. Transfer the result back to
+/// pectin_release_key exactly once when all readers have finished.
 // SAFETY: The only implementation of pectin_render_share_key in mfcs_render.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_share_key(
-    d: &Descriptor,
-    context: *mut c_void,
-    put: unsafe extern "C" fn(*mut c_void, *const c_void, usize),
-) {
+unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> OwnedKey {
     let stages = [
         (d.vs_bitcode, d.vs_size, d.vs_name, d.vs_constants),
         (d.fs_bitcode, d.fs_size, d.fs_name, d.fs_constants),
     ]
     .map(|(module, size, name, table)| KeyStage {
-        address: module.addr(),
+        address: if disk { 0 } else { module.addr() },
         size,
         name: if name.is_null() {
             &[0]
@@ -370,15 +377,31 @@ unsafe extern "C" fn pectin_render_share_key(
         // SAFETY: The optional table is live and immutable for this serialization.
         constants: unsafe { table.as_ref() },
     });
-    d.state
-        .share_key(stages, d.topology_class, d.fs_config, |part| {
-            let (data, len) = match part {
-                KeyPart::Bytes(bytes) => (bytes.as_ptr().cast(), bytes.len()),
-                KeyPart::Constant(value) => (value.as_ptr().cast(), 16),
-            };
-            // SAFETY: The writer copies this live range immediately into its own allocation.
-            unsafe { put(context, data, len) }
-        });
+    let Some(data) = d.state.key_bytes(stages, d.topology_class, d.fs_config) else {
+        return OwnedKey {
+            bytes: core::ptr::null_mut(),
+            len: 0,
+            capacity: 0,
+        };
+    };
+    let (bytes, len, capacity) = data.into_raw_parts();
+    OwnedKey {
+        bytes,
+        len,
+        capacity,
+    }
+}
+
+/// # Safety
+/// Supply a zeroed record or the original, uniquely owned allocation from
+/// pectin_render_share_key. Its bytes, length and capacity must be unchanged.
+// SAFETY: Unique destructor for the private key record in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_release_key(key: OwnedKey) {
+    if !key.bytes.is_null() {
+        // SAFETY: Reconstruct the same allocation after its final native use.
+        drop(unsafe { Vec::from_raw_parts(key.bytes, key.len, key.capacity) });
+    }
 }
 
 const _: () = {

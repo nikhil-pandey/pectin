@@ -148,9 +148,17 @@ bool pectin_template_header(size_t vertex, size_t fragment, uint32_t varyings, s
  * selected word or raw row. An empty mask leaves the output untouched. */
 bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);
 
-/* The writer copies each range synchronously, including opaque function constant bytes. */
-void pectin_render_share_key(const struct mfrp_pipeline_desc *d, void *context,
-                             void (*put)(void *, const void *, size_t));
+/* Read-only Rust allocation. A null pointer signals allocation failure.
+ * Pass the unchanged record to pectin_release_key once after its final use. */
+struct pectin_pipeline_key {
+   const uint8_t *b;
+   size_t n, cap;
+};
+_Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pectin_pipeline_key) == 8 &&
+               offsetof(struct pectin_pipeline_key, n) == 8 && offsetof(struct pectin_pipeline_key, cap) == 16,
+               "pipeline key allocation");
+struct pectin_pipeline_key pectin_render_share_key(const struct mfrp_pipeline_desc *d, bool disk);
+void pectin_release_key(struct pectin_pipeline_key key);
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&

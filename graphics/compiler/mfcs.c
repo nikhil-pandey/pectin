@@ -1866,8 +1866,7 @@ struct mfrp_pipeline {
    struct mfcs_constants dconst[2];
    char dname[2][128];
    char xlate_err[256];
-   void *share_key;
-   size_t share_key_size;
+   struct pectin_pipeline_key share_key;
    uint32_t app_refs;
    struct mfrp_pipeline *share_next;
 };
@@ -1942,7 +1941,7 @@ rp_destroy_locked(struct mfrp_pipeline *p)
    blob_finish(&p->vs.packed);
    blob_finish(&p->fs.packed);
    free(p->ddesc);
-   free(p->share_key);
+   pectin_release_key(p->share_key);
    pthread_cond_destroy(&p->cond);
    pthread_mutex_destroy(&p->lock);
    free(p);
@@ -2393,7 +2392,7 @@ mfrp_pipeline_destroy(struct mfrp_pipeline *p)
 {
    if (!p)
       return;
-   if (p->share_key) {
+   if (p->share_key.b) {
       /* a shared deferred pipeline: released when its last creator releases it */
       pthread_mutex_lock(&g_rp_share_lock);
       pthread_mutex_lock(&p->lock);
@@ -3299,72 +3298,33 @@ mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
    return stage ? p->fs.tex_mask & ~p->fs.tmu_tex_mask : p->vs.tex_mask;
 }
 
-/* the bytes that make two deferred pipeline descriptions the same pipeline */
-struct rp_keybuf {
-   uint8_t *b;
-   size_t n, cap;
-   bool oom;
-};
-
-static void
-rp_kb_put(void *context, const void *p, size_t n)
-{
-   struct rp_keybuf *k = context;
-   if (k->oom)
-      return;
-   if (k->n + n > k->cap) {
-      size_t cap = k->cap ? k->cap * 2 : 1024;
-      while (cap < k->n + n)
-         cap *= 2;
-      uint8_t *b = realloc(k->b, cap);
-      if (!b) {
-         k->oom = true;
-         return;
-      }
-      k->b = b;
-      k->cap = cap;
-   }
-   memcpy(k->b + k->n, p, n);
-   k->n += n;
-}
-
-/* mfrp_pipeline_create for defer_translation, after the checks that need no AIR: the pipeline
- * with the same description if there is one (p is dropped), else p with its own copy of the
- * description, translation queued. */
 static bool
 rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
 {
    if (!d->vs_bitcode || !d->fs_bitcode || d->vs_linked_count || d->fs_linked_count)
       return false;
-   /* The process-local key includes two bitcode addresses. Replace them
-    * with nulls, retain the lengths and hash the actual modules instead. */
-   struct mfrp_pipeline_desc stable = *d;
-   stable.vs_bitcode = stable.fs_bitcode = NULL;
-   struct rp_keybuf k = {0};
-   pectin_render_share_key(&stable, &k, rp_kb_put);
-   if (k.oom) {
-      free(k.b);
+   /* Disk keys omit both addresses and hash the module bytes instead. */
+   const struct pectin_pipeline_key k = pectin_render_share_key(d, true);
+   if (!k.b)
       return false;
-   }
    struct mesa_blake3 b;
    _mesa_blake3_init(&b);
    _mesa_blake3_update(&b, k.b, k.n);
    _mesa_blake3_update(&b, d->vs_bitcode, d->vs_size);
    _mesa_blake3_update(&b, d->fs_bitcode, d->fs_size);
    _mesa_blake3_final(&b, digest);
-   free(k.b);
+   pectin_release_key(k);
    return true;
 }
 
 static struct mfrp_pipeline *
 rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
-   struct rp_keybuf k = { 0 };
-   pectin_render_share_key(d, &k, rp_kb_put);
-   if (k.oom || strlen(d->vs_name) >= sizeof(p->dname[0]) || strlen(d->fs_name) >= sizeof(p->dname[1]) ||
+   const struct pectin_pipeline_key k = pectin_render_share_key(d, false);
+   if (!k.b || strlen(d->vs_name) >= sizeof(p->dname[0]) || strlen(d->fs_name) >= sizeof(p->dname[1]) ||
        !(p->ddesc = malloc(sizeof(*p->ddesc)))) {
-      snprintf(err, err_size, k.oom || p->ddesc == NULL ? "out of memory" : "function name too long");
-      free(k.b);
+      snprintf(err, err_size, !k.b || p->ddesc == NULL ? "out of memory" : "function name too long");
+      pectin_release_key(k);
       pthread_mutex_lock(&g_lock);
       rp_destroy_locked(p);
       pthread_mutex_unlock(&g_lock);
@@ -3372,7 +3332,7 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
    }
    pthread_mutex_lock(&g_rp_share_lock);
    struct mfrp_pipeline *q = g_rp_share;
-   while (q && (q->share_key_size != k.n || memcmp(q->share_key, k.b, k.n)))
+   while (q && (q->share_key.n != k.n || memcmp(q->share_key.b, k.b, k.n)))
       q = q->share_next;
    if (q) {
       pthread_mutex_lock(&q->lock);
@@ -3380,7 +3340,7 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
       q->refs++;
       pthread_mutex_unlock(&q->lock);
       pthread_mutex_unlock(&g_rp_share_lock);
-      free(k.b);
+      pectin_release_key(k);
       pthread_mutex_lock(&g_lock);
       rp_destroy_locked(p);
       pthread_mutex_unlock(&g_lock);
@@ -3401,8 +3361,7 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
       p->dconst[1] = *d->fs_constants;
       p->ddesc->fs_constants = &p->dconst[1];
    }
-   p->share_key = k.b;
-   p->share_key_size = k.n;
+   p->share_key = k;
    p->app_refs = 1;
    p->xlate = RP_X_PENDING;
    p->share_next = g_rp_share;

@@ -924,7 +924,7 @@ pub(crate) struct KeyStage<'a> {
 pub(crate) struct Constants {
     set: [u64; 2],
     // Constants not selected by the mask need not have been initialized.
-    values: [core::mem::MaybeUninit<[u8; 16]>; 128],
+    values: [[core::mem::MaybeUninit<u8>; 16]; 128],
 }
 
 impl Constants {
@@ -939,7 +939,7 @@ impl Constants {
             if set[index / 64] & (1 << (index % 64)) != 0 {
                 fill(index, &mut row);
             }
-            core::mem::MaybeUninit::new(row)
+            row.map(core::mem::MaybeUninit::new)
         });
         Some(Self { set, values })
     }
@@ -947,28 +947,57 @@ impl Constants {
 
 pub(crate) enum KeyPart<'a> {
     Bytes(&'a [u8]),
-    Constant(&'a core::mem::MaybeUninit<[u8; 16]>),
+    Constant(&'a [core::mem::MaybeUninit<u8>; 16]),
 }
 
 impl PipelineState {
-    pub(crate) fn share_key(
+    pub(crate) fn key_bytes(
         &self,
         stages: [KeyStage; 2],
         topology: u8,
         fs_config: u8,
-        mut put: impl FnMut(KeyPart),
-    ) {
+    ) -> Option<Vec<core::mem::MaybeUninit<u8>>> {
+        let mut data = Vec::new();
+        self.share_key(stages, topology, fs_config, |part| {
+            let n = match part {
+                KeyPart::Bytes(bytes) => bytes.len(),
+                KeyPart::Constant(row) => row.len(),
+            };
+            let end = data.len().checked_add(n)?;
+            if end > data.capacity() {
+                // Match the native 1 KiB initial allocation and doubling.
+                let cap = end.max(1024).checked_next_power_of_two()?;
+                data.try_reserve_exact(cap - data.len()).ok()?;
+            }
+            match part {
+                KeyPart::Bytes(bytes) => {
+                    data.extend(bytes.iter().copied().map(core::mem::MaybeUninit::new))
+                }
+                KeyPart::Constant(row) => data.extend_from_slice(row),
+            }
+            Some(())
+        })?;
+        Some(data)
+    }
+
+    fn share_key(
+        &self,
+        stages: [KeyStage; 2],
+        topology: u8,
+        fs_config: u8,
+        mut put: impl FnMut(KeyPart) -> Option<()>,
+    ) -> Option<()> {
         use KeyPart::{Bytes, Constant};
         for stage in &stages {
-            put(Bytes(&stage.address.to_ne_bytes()));
-            put(Bytes(&stage.size.to_ne_bytes()));
+            put(Bytes(&stage.address.to_ne_bytes()))?;
+            put(Bytes(&stage.size.to_ne_bytes()))?;
         }
         for stage in &stages {
-            put(Bytes(stage.name));
+            put(Bytes(stage.name))?;
         }
         for color in &self.color {
             let f = color.factors;
-            put(Bytes(&color.pixel_format.to_ne_bytes()));
+            put(Bytes(&color.pixel_format.to_ne_bytes()))?;
             put(Bytes(&[
                 color.blend,
                 f.src_rgb,
@@ -978,11 +1007,11 @@ impl PipelineState {
                 f.dst_a,
                 f.op_a,
                 color.write_mask,
-            ]));
+            ]))?;
         }
-        put(Bytes(&self.depth_format.to_ne_bytes()));
-        put(Bytes(&self.stencil_format.to_ne_bytes()));
-        put(Bytes(&self.sample_count.to_ne_bytes()));
+        put(Bytes(&self.depth_format.to_ne_bytes()))?;
+        put(Bytes(&self.stencil_format.to_ne_bytes()))?;
+        put(Bytes(&self.sample_count.to_ne_bytes()))?;
         put(Bytes(&[
             self.alpha_to_coverage,
             self.alpha_to_one,
@@ -994,33 +1023,34 @@ impl PipelineState {
             self.logic_op,
             self.has_sample_mask,
             self.sample_mask,
-        ]));
-        put(Bytes(&self.sample_coverage.to_ne_bytes()));
+        ]))?;
+        put(Bytes(&self.sample_coverage.to_ne_bytes()))?;
         for a in &self.attr {
-            put(Bytes(&[a.format]));
-            put(Bytes(&[a.buffer]));
-            put(Bytes(&a.offset.to_ne_bytes()));
+            put(Bytes(&[a.format]))?;
+            put(Bytes(&[a.buffer]))?;
+            put(Bytes(&a.offset.to_ne_bytes()))?;
         }
         for l in &self.layout {
-            put(Bytes(&l.stride.to_ne_bytes()));
-            put(Bytes(&[l.step_function]));
-            put(Bytes(&l.step_rate.to_ne_bytes()));
+            put(Bytes(&l.stride.to_ne_bytes()))?;
+            put(Bytes(&[l.step_function]))?;
+            put(Bytes(&l.step_rate.to_ne_bytes()))?;
         }
         for stage in stages {
             let Some(constants) = stage.constants else {
-                put(Bytes(&[0; 16]));
+                put(Bytes(&[0; 16]))?;
                 continue;
             };
             let mut mask = [0; 16];
             mask[..8].copy_from_slice(&constants.set[0].to_ne_bytes());
             mask[8..].copy_from_slice(&constants.set[1].to_ne_bytes());
-            put(Bytes(&mask));
+            put(Bytes(&mask))?;
             for (i, value) in constants.values.iter().enumerate() {
                 if constants.set[i / 64] & (1 << (i % 64)) != 0 {
-                    put(Constant(value));
+                    put(Constant(value))?;
                 }
             }
         }
+        Some(())
     }
 }
 
