@@ -1,6 +1,27 @@
 /* A shader that was prepared before is taken from disk instead of being prepared again. */
-#include "../../graphics/v3d/mfv3d_shader.c"
+#include "mfv3d.h"
+#include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_serialize.h"
+#include "util/blob.h"
+#include "util/ralloc.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
 #include "mfv3d_offline.h"
+
+/* Exercise the same private passes and entry-name check through the Rust archive. */
+void pectin_prepare_render(nir_shader *);
+void pectin_prepare_kernel(nir_shader *);
+void pectin_prepare_stored(struct mf_device *, nir_shader *, void (*)(nir_shader *));
+bool pectin_shader_is_entry(const char *name);
+
+struct mf_cache_header {
+   char magic[8];
+   uint8_t key[32];
+   uint32_t stage, code_size, pd_size, uniform_count;
+   uint8_t sum[32];
+};
 
 static unsigned prepared;
 
@@ -8,14 +29,14 @@ static void
 count_render(nir_shader *nir)
 {
    prepared++;
-   prepare_render(nir);
+   pectin_prepare_render(nir);
 }
 
 static void
 count_kernel(nir_shader *nir)
 {
    prepared++;
-   prepare_kernel(nir);
+   pectin_prepare_kernel(nir);
 }
 
 /* color = uv * scale + uv, with work for the optimizer */
@@ -38,7 +59,7 @@ static struct blob
 run(struct mf_device *dev, float scale, void (*prepare)(nir_shader *))
 {
    nir_shader *s = fragment(dev, scale);
-   prepare_stored(dev, s, prepare);
+   pectin_prepare_stored(dev, s, prepare);
    nir_validate_shader(s, "prepared");
    struct blob b;
    blob_init(&b);
@@ -84,7 +105,7 @@ main(void)
    DIR *d = opendir("prepared-cache");
    CHECK(d);
    for (struct dirent *e; (e = readdir(d));) {
-      if (!is_entry_name(e->d_name))
+      if (!pectin_shader_is_entry(e->d_name))
          continue;
       const int fd = openat(dirfd(d), e->d_name, O_WRONLY);
       CHECK(fd >= 0 && pwrite(fd, "damaged", 7, sizeof(struct mf_cache_header) + 8) == 7);
@@ -97,8 +118,8 @@ main(void)
    /* a kernel's preparation has results of its own */
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, mf_nir_options(&dev), "kernel");
    nir_shader *kernel = nir_shader_clone(NULL, b.shader);
-   prepare_stored(&dev, b.shader, count_kernel);
-   prepare_stored(&dev, kernel, count_kernel);
+   pectin_prepare_stored(&dev, b.shader, count_kernel);
+   pectin_prepare_stored(&dev, kernel, count_kernel);
    CHECK(prepared == 6);
    ralloc_free(b.shader);
    ralloc_free(kernel);

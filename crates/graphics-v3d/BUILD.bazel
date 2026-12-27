@@ -7,19 +7,28 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+BACKEND_SRCS = [
+    "src/abi.rs",
+    "src/device.rs",
+    "src/device_ffi.rs",
+    "src/job.rs",
+    "src/job/render.rs",
+    "src/job_ffi.rs",
+    "src/job_ffi/render.rs",
+    "src/lib.rs",
+    "src/offline.rs",
+    "src/offline_ffi.rs",
+    "src/shader.rs",
+]
+
 rust_static_library(
     name = "graphics-v3d",
-    srcs = [
-        "src/abi.rs",
-        "src/device.rs",
-        "src/device_ffi.rs",
-        "src/job.rs",
-        "src/job/render.rs",
-        "src/job_ffi.rs",
-        "src/job_ffi/render.rs",
-        "src/lib.rs",
-        "src/offline.rs",
-        "src/offline_ffi.rs",
+    srcs = BACKEND_SRCS + [
+        "src/shader/cache.rs",
+        "src/shader/ffi.rs",
+        "src/shader/mesa.rs",
+        "src/shader/nir.rs",
+        "src/shader/sys.rs",
     ],
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
@@ -34,9 +43,21 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
+# The host fixtures supply compiler and shader cache lifetimes. Exercise the
+# real fragment keys without linking the SDK or Mesa's generated NIR builders.
+rust_static_library(
+    name = "backend_test",
+    testonly = True,
+    srcs = BACKEND_SRCS,
+    crate_name = "pectin_graphics_backend_test",
+    edition = "2024",
+    rustc_flags = ["--cfg=test"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-v3d"],
+    targets = [":backend_test", ":graphics-v3d"],
 )
 
 rustfmt_test(
@@ -52,5 +73,6 @@ test_suite(
         "//tests/graphics:device_parity",
         "//tests/graphics:job_parity",
         "//tests/graphics:offline_parity",
+        "//tests/graphics:shader_parity",
     ],
 )

@@ -1,0 +1,885 @@
+//! Public shader entry points from graphics/v3d/mfv3d.h. Native callers
+//! transfer NIR roots and retain the resulting shader records until destroy.
+#![allow(
+    unsafe_code,
+    reason = "mfv3d.h transfer of NIR roots, compiled programs and mapped buffers"
+)]
+
+use super::cache::{self, Digest};
+use super::mesa::{Compiler, fprintf, ralloc_free};
+use super::nir::Nir;
+use super::sys;
+use super::{
+    BaseKey, ComputePipeline, Inputs, Key, RenderPipeline, Samples, Shader, Stage, Target, Targets,
+    Vpm,
+};
+use crate::abi::Device;
+use crate::device_ffi::{mf_bo_create_ex, mf_bo_destroy};
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::{ManuallyDrop, take};
+use core::ptr::null_mut;
+use core::slice;
+
+type Ptr = *mut c_void;
+type Callback = Option<unsafe extern "C" fn(Ptr, *const Inputs)>;
+
+// SAFETY: Mesa's v3d_compiler.h and the matching wrappers in mfv3d_shader_abi.c.
+// Each program data pointer must match its compiled stage and stay live
+// during the call. The VPM and local-size outputs are caller-owned.
+unsafe extern "C" {
+    fn v3d_compute_vpm_config(
+        info: Ptr,
+        cs: Ptr,
+        vs: Ptr,
+        gs_bin: Ptr,
+        gs: Ptr,
+        bin: *mut Vpm,
+        render: *mut Vpm,
+    ) -> bool;
+    fn pectin_v3d_inputs(data: Ptr, stage: i32, slots: *mut u8) -> u32;
+    fn pectin_v3d_uses_pid(data: Ptr) -> bool;
+    fn pectin_v3d_sample_rate(data: Ptr) -> bool;
+    fn pectin_v3d_spill(data: Ptr) -> u32;
+    fn pectin_v3d_qpus(info: Ptr) -> u32;
+    fn pectin_v3d_local_size(data: Ptr, local: *mut u32) -> u32;
+    fn pectin_v3d_dump_input(index: u32, value: u32);
+    fn pectin_v3d_disasm(dev: *mut Device, shader: *const Shader, out: Ptr);
+}
+
+/// # Safety
+/// The device is live and shader uniquely owns its non-null resources.
+/// No submission may still use those resources.
+unsafe fn destroy(dev: *mut Device, shader: &mut Shader) {
+    let owned = take(shader);
+    // SAFETY: Both native destructors accept null and release the original
+    // allocations. The cleared record no longer carries either pointer.
+    unsafe {
+        mf_bo_destroy(dev, owned.bo);
+        ralloc_free(owned.prog_data);
+    }
+}
+
+/// # Safety
+/// Supply an exclusively owned shader of this device after the final use.
+// SAFETY: This is the sole mfv3d.h destructor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_shader_destroy(dev: *mut Device, shader: *mut Shader) {
+    // SAFETY: The caller transfers ownership of this initialized shader.
+    unsafe { destroy(dev, &mut *shader) };
+}
+
+/// # Safety
+/// Supply an exclusive initialized pipeline and its live device, after GPU
+/// use ends. Any borrowed pair must remain owned by its lender.
+// SAFETY: Unique render destructor with mfv3d.h's ABI.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_destroy(dev: *mut Device, out: *mut RenderPipeline) {
+    // SAFETY: The exclusive record owns each non-null resource exactly once
+    // except for the borrowed vertex pair, which is detached before release.
+    unsafe {
+        let p = &mut *out;
+        if p.vs_borrowed {
+            p.cs = Shader::default();
+            p.vs = Shader::default();
+            p.vs_borrowed = false;
+        }
+        for shader in [&mut p.cs, &mut p.vs, &mut p.fs, &mut p.gs_bin, &mut p.gs] {
+            destroy(dev, shader);
+        }
+        p.has_gs = false;
+        mf_bo_destroy(dev, take(&mut p.spill_bo));
+    }
+}
+
+/// # Safety
+/// The data must be a live fragment or geometry program of the given stage.
+unsafe fn slots(data: Ptr, stage: Stage) -> Option<Inputs> {
+    if data.is_null() {
+        return None;
+    }
+    let mut inputs = Inputs {
+        valid: true,
+        n: 0,
+        slots: [0; 64],
+    };
+    // SAFETY: The bridge copies exactly 64 slot bytes for either legal stage.
+    inputs.n = unsafe { pectin_v3d_inputs(data, stage.mesa_stage(), inputs.slots.as_mut_ptr()) };
+    (inputs.n <= 64).then_some(inputs)
+}
+
+struct Pipeline<'a> {
+    compiler: Compiler<'a>,
+    out: &'a mut RenderPipeline,
+}
+
+impl<'a> Pipeline<'a> {
+    /// # Safety
+    /// Lend a device, optional FILE, and a disjoint exclusive initialized
+    /// pipeline for this operation. Every populated stage is live and
+    /// belongs to dev. Only the vertex pair may be borrowed.
+    unsafe fn open(dev: *mut Device, log: Ptr, out: *mut RenderPipeline) -> Self {
+        // SAFETY: These borrows are bounded by the caller's operation.
+        unsafe {
+            Self {
+                compiler: Compiler::new(dev, log),
+                out: &mut *out,
+            }
+        }
+    }
+
+    fn destroy(&mut self) {
+        // SAFETY: open establishes unique pipeline ownership. Borrowed
+        // shaders are detached by the destructor.
+        unsafe { mf_pipeline_destroy(self.compiler.device(), self.out) }
+    }
+
+    fn finish(&mut self) -> bool {
+        let p = &mut self.out;
+        let mut bin = Vpm::default();
+        let mut render = Vpm::default();
+        let dev = self.compiler.device();
+        let (gs_bin, gs) = if p.has_gs {
+            (p.gs_bin.prog_data, p.gs.prog_data)
+        } else {
+            (null_mut(), null_mut())
+        };
+        // SAFETY: Each successful compilation or explicit transfer provides
+        // the required stage. Mesa writes two disjoint VPM records.
+        if !unsafe {
+            v3d_compute_vpm_config(
+                (*dev).devinfo,
+                p.cs.prog_data,
+                p.vs.prog_data,
+                gs_bin,
+                gs,
+                &mut bin,
+                &mut render,
+            )
+        } {
+            self.compiler.message(c"v3d_compute_vpm_config failed\n");
+            return false;
+        }
+        p.configure(bin, render);
+        let spill = [&p.cs, &p.vs, &p.fs, &p.gs_bin, &p.gs]
+            .into_iter()
+            .filter(|s| !s.prog_data.is_null())
+            .map(|s| {
+                // SAFETY: Every compiled stage starts with v3d_prog_data.
+                unsafe { pectin_v3d_spill(s.prog_data) }
+            })
+            .max()
+            .unwrap_or(0);
+        if spill > 0 {
+            // SAFETY: The live device owns its info. TIDX addresses four
+            // slots per QPU and the GPU alone accesses the new scratch BO.
+            unsafe {
+                let count = pectin_v3d_qpus((*dev).devinfo);
+                let size = 4u32.wrapping_mul(count).wrapping_mul(spill);
+                p.spill_bo = mf_bo_create_ex(dev, size, c"spill".as_ptr(), false);
+            }
+            if p.spill_bo.is_null() {
+                return false;
+            }
+            p.spill_size_per_thread = spill;
+        }
+        true
+    }
+
+    fn complete(&mut self, compiled: bool) -> bool {
+        if compiled && self.finish() {
+            true
+        } else {
+            self.destroy();
+            false
+        }
+    }
+
+    fn fragment(
+        &mut self,
+        mut fs: Nir,
+        targets: &Targets<'_>,
+        samples: &Samples,
+        predict: Option<impl FnOnce(&Inputs)>,
+    ) -> bool {
+        self.out.blend_enable = targets.blend;
+        self.out.rt_uint = targets.mode != Target::Rgba;
+        let key = fs.fragment(&self.compiler, targets, samples);
+        if let Some(predict) = predict
+            && key.clip == 0
+        {
+            predict(&fs.predict(&key));
+        }
+        if !self
+            .compiler
+            .compile(Stage::Fragment, fs, Key::Fragment(key), &mut self.out.fs)
+        {
+            self.destroy();
+            return false;
+        }
+        self.out.msaa = samples.msaa;
+        // SAFETY: The successful FS compilation supplied a live FS program.
+        unsafe {
+            let data = self.out.fs.prog_data;
+            self.out.sample_rate = samples.msaa && pectin_v3d_sample_rate(data);
+            if sys::enabled(c"MF_DUMP_NIR")
+                && let Some(inputs) = slots(data, Stage::Fragment)
+            {
+                for (i, &slot) in inputs.slots.iter().take(inputs.n as usize).enumerate() {
+                    pectin_v3d_dump_input(i as u32, u32::from(slot));
+                }
+            }
+        }
+        true
+    }
+
+    fn vertex(&mut self, vs: Nir, mask: u32) -> bool {
+        // SAFETY: The pipeline borrows or owns its compiled fragment stage.
+        let Some(inputs) = (unsafe { slots(self.out.fs.prog_data, Stage::Fragment) }) else {
+            return false;
+        };
+        let key = Key::vertex(
+            mask,
+            false,
+            true,
+            vs.point_size(),
+            &inputs.slots[..inputs.n as usize],
+        );
+        self.compiler
+            .compile(Stage::Vertex, vs, key, &mut self.out.vs)
+    }
+
+    fn vertices(&mut self, mut vs: Nir, mask: u32) -> bool {
+        vs.stored(&self.compiler, Nir::render);
+        let ok = vs
+            .duplicate()
+            .is_some_and(|bin| coordinate(&self.compiler, bin, mask, &mut self.out.cs))
+            && self.vertex(vs, mask);
+        self.complete(ok)
+    }
+
+    fn layered(&mut self, mut vs: Nir, prim: u8) -> bool {
+        let data = self.out.fs.prog_data;
+        // SAFETY: The declared FS stage, if present, has live fragment data.
+        let Some(inputs) = (unsafe { slots(data, Stage::Fragment) }) else {
+            self.compiler
+                .message(c"layered vertex stage: no fragment stage\n");
+            return false;
+        };
+        // SAFETY: slots required the live fragment program above.
+        if unsafe { pectin_v3d_uses_pid(data) } {
+            self.compiler.message(c"layered vertex stage: [[primitive_id]] with [[render_target_array_index]] is not supported (the layer geometry shader does not pass it)\n");
+            return false;
+        }
+        let gs = match vs.geometry(prim) {
+            Ok(shader) => shader,
+            Err(error) => {
+                self.compiler.message(error);
+                return false;
+            }
+        };
+        let Some(gs_bin) = gs.duplicate() else {
+            return false;
+        };
+        let point_size = vs.point_size();
+        let key = Key::geometry(false, point_size, &inputs.slots[..inputs.n as usize]);
+        if !self
+            .compiler
+            .compile(Stage::Geometry, gs, key, &mut self.out.gs)
+            || !self.compiler.compile(
+                Stage::GeometryBin,
+                gs_bin,
+                Key::geometry(true, point_size, &[]),
+                &mut self.out.gs_bin,
+            )
+        {
+            return false;
+        }
+        // SAFETY: Both successful GS compilations own their stage data.
+        let (Some(bin), Some(render)) = (unsafe {
+            (
+                slots(self.out.gs_bin.prog_data, Stage::GeometryBin),
+                slots(self.out.gs.prog_data, Stage::Geometry),
+            )
+        }) else {
+            return false;
+        };
+        let ck = Key::vertex(0, true, false, point_size, &bin.slots[..bin.n as usize]);
+        let vk = Key::vertex(
+            0,
+            false,
+            false,
+            point_size,
+            &render.slots[..render.n as usize],
+        );
+        let ok = vs.duplicate().is_some_and(|cloned| {
+            self.compiler
+                .compile(Stage::Coordinate, cloned, ck, &mut self.out.cs)
+        });
+        self.out.cs.is_coord = true;
+        let ok = ok
+            && self
+                .compiler
+                .compile(Stage::Vertex, vs, vk, &mut self.out.vs);
+        self.out.has_gs = true;
+        self.out.gs_prim = prim;
+        self.complete(ok)
+    }
+}
+
+fn coordinate(compiler: &Compiler<'_>, bin: Nir, mask: u32, out: &mut Shader) -> bool {
+    let key = Key::vertex(mask, true, true, bin.point_size(), &[]);
+    let ok = compiler.compile(Stage::Coordinate, bin, key, out);
+    out.is_coord = true;
+    ok
+}
+
+/// # Safety
+/// Supply a live device, optional FILE, a transferred fragment root and
+/// optionally a transferred vertex root. Lend readable attribute bytes and
+/// sample parameters if present, a synchronous callback/context pair and
+/// disjoint output storage. The callback may not retain its input pointer.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared mfv3d.h pipeline argument list"
+)]
+unsafe fn compile(
+    dev: *mut Device,
+    vs: Ptr,
+    fs: Ptr,
+    count: u32,
+    attrs: *const u8,
+    targets: Targets<'_>,
+    samples: *const Samples,
+    callback: Callback,
+    ctx: Ptr,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Both roots transfer on entry. Zero initialization is valid
+    // for all native fields and leaves the unused shader slots unowned.
+    let (vs, fs, mut pipeline) = unsafe {
+        out.write_bytes(0, 1);
+        (Nir::take(vs), Nir::take(fs), Pipeline::open(dev, log, out))
+    };
+    let Some(fs) = fs else { return false };
+    pipeline.out.num_vattrs = count;
+    if count != 0 {
+        let n = count.min(16) as usize;
+        // SAFETY: The caller provides the first min(count, 16) bytes.
+        pipeline.out.vattr_components[..n]
+            .copy_from_slice(unsafe { slice::from_raw_parts(attrs, n) });
+    }
+    let defaults = Samples::default();
+    // SAFETY: A non-null sample pointer borrows the initialized mf_fs_ms.
+    let samples = unsafe { samples.as_ref() }.unwrap_or(&defaults);
+    let predict = callback.map(|cb| {
+        move |input: &Inputs| {
+            // SAFETY: The caller guarantees a live matching callback and context.
+            unsafe { cb(ctx, input) }
+        }
+    });
+    pipeline.fragment(fs, &targets, samples, predict)
+        && vs.is_none_or(|vs| pipeline.vertices(vs, targets.mask))
+}
+
+/// # Safety
+/// formats provides min(n,8) initialized mf_format values when n is nonzero.
+unsafe fn targets<'a>(formats: *const u32, n: u32, mask: u32) -> Targets<'a> {
+    // SAFETY: Zero targets takes no pointer. Other lists are capped at eight.
+    let formats = if n == 0 {
+        &[]
+    } else {
+        // SAFETY: The nonempty native array holds the requested prefix.
+        unsafe { slice::from_raw_parts(formats, n.min(8) as usize) }
+    };
+    Targets {
+        formats,
+        mask,
+        depth_only: n == 0,
+        ..Targets::default()
+    }
+}
+
+macro_rules! render_export {
+    ($name:ident, $($param:ident : $ty:ty),* => $targets:expr) => {
+        /// # Safety
+        /// Follow compile's transfer and device contract. Both shaders are
+        /// consumed. Pass readable attribute and format arrays for their counts.
+        // SAFETY: Unique mfv3d.h render entry point with the declared arguments.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $name(dev: *mut Device, vs: Ptr, fs: Ptr, count: u32, attrs: *const u8,
+            $($param:$ty,)* out: *mut RenderPipeline, log: Ptr) -> bool {
+            // SAFETY: Array lengths and transferred roots come directly from
+            // the native caller. These forms have no prediction callback.
+            unsafe { compile(dev, vs, fs, count, attrs, $targets, null_mut(), None, null_mut(), out, log) }
+        }
+    };
+}
+
+render_export!(mf_pipeline_compile, swap: bool, blend: bool =>
+    Targets { swap, blend, ..Targets::default() });
+render_export!(mf_pipeline_compile_uint, => Targets { mode: Target::Unsigned, ..Targets::default() });
+render_export!(mf_pipeline_compile_xr10_2p, => Targets { mode: Target::Xr10, ..Targets::default() });
+render_export!(mf_pipeline_compile_3d, swap: bool, blend: bool, depth_only: bool, mask: u32 =>
+    Targets { swap, blend, depth_only, mask, ..Targets::default() });
+render_export!(mf_pipeline_compile_targets, formats: *const u32, n: u32, mask: u32 => targets(formats, n, mask));
+
+/// # Safety
+/// Follow compile's contract for the transferred fragment shader, callback
+/// and output. The formats array supplies min(n,8) values if n is nonzero.
+// SAFETY: Unique callback-enabled fragment compiler declared by mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
+    dev: *mut Device,
+    fs: Ptr,
+    count: u32,
+    attrs: *const u8,
+    formats: *const u32,
+    n: u32,
+    mask: u32,
+    samples: *const Samples,
+    callback: Callback,
+    ctx: Ptr,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: All caller borrows last through this synchronous fragment compile.
+    unsafe {
+        compile(
+            dev,
+            null_mut(),
+            fs,
+            count,
+            attrs,
+            targets(formats, n, mask),
+            samples,
+            callback,
+            ctx,
+            out,
+            log,
+        )
+    }
+}
+
+/// # Safety
+/// As for mf_pipeline_compile_fs_targets_cb with no callback or sample state.
+// SAFETY: Unique simple fragment compiler declared by mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_fs_targets(
+    dev: *mut Device,
+    fs: Ptr,
+    count: u32,
+    attrs: *const u8,
+    formats: *const u32,
+    n: u32,
+    mask: u32,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: The default single-sample form supplies no callback.
+    unsafe {
+        mf_pipeline_compile_fs_targets_cb(
+            dev,
+            fs,
+            count,
+            attrs,
+            formats,
+            n,
+            mask,
+            null_mut(),
+            None,
+            null_mut(),
+            out,
+            log,
+        )
+    }
+}
+
+/// # Safety
+/// Lend the exclusive FS-only pipeline, its device and an optional FILE.
+/// Transfer the prepared VS root including its layer varying.
+// SAFETY: Unique layered compiler declared by mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_layered_vertex(
+    dev: *mut Device,
+    vs: Ptr,
+    prim: u8,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: The transferred root is independent of the initialized pipeline.
+    unsafe { Nir::take(vs).is_some_and(|vs| Pipeline::open(dev, log, out).layered(vs, prim)) }
+}
+
+/// # Safety
+/// Lend the exclusive FS-only pipeline, device and optional log, and
+/// transfer a valid unprepared vertex shader.
+// SAFETY: Unique staged vertex compiler declared by mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_vs_stage(
+    dev: *mut Device,
+    vs: Ptr,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: The transferred root is independent of the initialized pipeline.
+    unsafe { Nir::take(vs).is_some_and(|vs| Pipeline::open(dev, log, out).vertices(vs, 0)) }
+}
+
+/// # Safety
+/// Lend a live device and exclusive VS root. Ownership stays with the caller.
+// SAFETY: Unique mfv3d.h preparation entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_vs_prepare(dev: *mut Device, vs: Ptr) {
+    // SAFETY: ManuallyDrop preserves the caller's ralloc ownership.
+    unsafe {
+        if let Some(vs) = Nir::take(vs) {
+            ManuallyDrop::new(vs).stored(&Compiler::new(dev, null_mut()), Nir::render);
+        }
+    }
+}
+
+/// # Safety
+/// Transfer an exclusive prepared VS clone and lend its device, optional
+/// FILE and disjoint writable shader output.
+// SAFETY: Unique mfv3d.h coordinate compiler.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_cs(
+    dev: *mut Device,
+    vs: Ptr,
+    out: *mut Shader,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Initialize before borrowing. Destroy any partially compiled resources.
+    unsafe {
+        out.write_bytes(0, 1);
+        let Some(bin) = Nir::take(vs) else {
+            return false;
+        };
+        let ok = coordinate(&Compiler::new(dev, log), bin, 0, &mut *out);
+        if !ok {
+            destroy(dev, &mut *out);
+        }
+        ok
+    }
+}
+
+/// # Safety
+/// Transfer the prepared VS, lend its device, optional FILE, disjoint
+/// writable shader output, and initialized predicted slots.
+// SAFETY: Unique mfv3d.h speculative vertex compiler.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_vs_compile_for_inputs(
+    dev: *mut Device,
+    vs: Ptr,
+    inputs: *const Inputs,
+    out: *mut Shader,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Initialize before borrowing. The slot view verifies its count.
+    unsafe {
+        out.write_bytes(0, 1);
+        let Some(vs) = Nir::take(vs) else {
+            return false;
+        };
+        let Some(slots) = (*inputs).as_slice() else {
+            return false;
+        };
+        let key = Key::vertex(0, false, true, vs.point_size(), slots);
+        let ok = Compiler::new(dev, log).compile(Stage::Vertex, vs, key, &mut *out);
+        if !ok {
+            destroy(dev, &mut *out);
+        }
+        ok
+    }
+}
+
+/// # Safety
+/// Lend disjoint initialized records and a live device and log if present.
+/// Transfer the coordinate program and the prepared vertex root.
+// SAFETY: Unique mfv3d.h precompiled coordinate entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_compile_vs_with_cs(
+    dev: *mut Device,
+    vs: Ptr,
+    cs: *mut Shader,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Move the shader from the exclusive source before finalizing.
+    unsafe {
+        let mut p = Pipeline::open(dev, log, out);
+        p.out.cs = take(&mut *cs);
+        let ok = Nir::take(vs).is_some_and(|vs| p.vertex(vs, 0));
+        p.complete(ok)
+    }
+}
+
+/// # Safety
+/// Lend initialized FS-only and prediction records with live program data.
+// SAFETY: Unique mfv3d.h input comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_fs_inputs_equal(
+    out: *const RenderPipeline,
+    inputs: *const Inputs,
+) -> bool {
+    // SAFETY: The inputs and FS are borrowed read-only through comparison.
+    unsafe {
+        (*inputs).valid
+            && slots((*out).fs.prog_data, Stage::Fragment)
+                .is_some_and(|actual| actual.as_slice() == (*inputs).as_slice())
+    }
+}
+
+/// # Safety
+/// Transfer two disjoint shader records and lend a separate FS-only
+/// pipeline, live device and optional log.
+// SAFETY: Unique mfv3d.h vertex transfer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_finish_vertex(
+    dev: *mut Device,
+    cs: *mut Shader,
+    vs: *mut Shader,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Exclusive ownership moves out of the two source records.
+    unsafe {
+        let mut p = Pipeline::open(dev, log, out);
+        p.out.cs = take(&mut *cs);
+        p.out.vs = take(&mut *vs);
+        p.complete(true)
+    }
+}
+
+/// # Safety
+/// Borrow two initialized pipelines including each populated shader.
+// SAFETY: Unique mfv3d.h vertex sharing check.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_vs_compatible(
+    a: *const RenderPipeline,
+    b: *const RenderPipeline,
+) -> bool {
+    // SAFETY: Each live FS is accessed only through its stage-specific view.
+    unsafe {
+        if (*a).vs.prog_data.is_null() || (*a).vs_borrowed {
+            return false;
+        }
+        let Some(left) = slots((*a).fs.prog_data, Stage::Fragment) else {
+            return false;
+        };
+        slots((*b).fs.prog_data, Stage::Fragment)
+            .is_some_and(|right| left.as_slice() == right.as_slice())
+    }
+}
+
+/// # Safety
+/// Lend a device, optional log and an exclusive FS-only pipeline. The
+/// separate compatible lender must outlive all uses of the borrowed pair.
+// SAFETY: Unique mfv3d.h borrow operation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_pipeline_borrow_vs(
+    dev: *mut Device,
+    out: *mut RenderPipeline,
+    from: *const RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: The lender retains ownership. Set the flag before any path
+    // that can invoke pipeline destruction.
+    unsafe {
+        let mut p = Pipeline::open(dev, log, out);
+        p.out.cs = (*from).cs;
+        p.out.vs = (*from).vs;
+        p.out.vs_borrowed = true;
+        p.complete(true)
+    }
+}
+
+/// # Safety
+/// Transfer a compute shader and lend a live device, optional writable
+/// log and disjoint output record for the call.
+// SAFETY: Sole definition matching mfv3d.h's compute compiler.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_compute_compile(
+    dev: *mut Device,
+    cs: Ptr,
+    mask: u32,
+    out: *mut ComputePipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: Zero represents an empty pipeline. The compiler borrows the
+    // device and log independently of the transferred root and new record.
+    let (compiler, cs, p) = unsafe {
+        out.write_bytes(0, 1);
+        (Compiler::new(dev, log), Nir::take(cs), &mut *out)
+    };
+    let Some(mut cs) = cs else { return false };
+    cs.compute(&compiler);
+    let key = Key::Compute(BaseKey {
+        samplers: mask,
+        ..BaseKey::default()
+    });
+    if !compiler.compile(Stage::Compute, cs, key, &mut p.cs) {
+        // SAFETY: The pipeline owns all partially initialized resources.
+        unsafe { mf_compute_destroy(dev, p) };
+        return false;
+    }
+    // SAFETY: A successful CS compilation owns compute data. The bridge
+    // writes three local sizes. GPU scratch is private to this pipeline.
+    unsafe {
+        let data = p.cs.prog_data;
+        p.shared_size = pectin_v3d_local_size(data, p.local_size.as_mut_ptr());
+        p.spill_size_per_thread = pectin_v3d_spill(data);
+        if p.spill_size_per_thread != 0 {
+            let count = pectin_v3d_qpus((*dev).devinfo);
+            let size = 4u32
+                .wrapping_mul(count)
+                .wrapping_mul(p.spill_size_per_thread);
+            p.spill_bo = mf_bo_create_ex(dev, size, c"csd_spill".as_ptr(), false);
+            if p.spill_bo.is_null() {
+                if !log.is_null() {
+                    fprintf(
+                        log,
+                        c"comp: cannot allocate %u bytes of spill scratch\n".as_ptr(),
+                        size,
+                    );
+                }
+                mf_compute_destroy(dev, p);
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// # Safety
+/// Supply the exclusive pipeline and its device after the last GPU use.
+// SAFETY: Unique mfv3d.h compute destructor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_compute_destroy(dev: *mut Device, out: *mut ComputePipeline) {
+    // SAFETY: Each allocation is owned by this pipeline and cleared on release.
+    unsafe {
+        let p = &mut *out;
+        mf_bo_destroy(dev, take(&mut p.spill_bo));
+        p.spill_size_per_thread = 0;
+        destroy(dev, &mut p.cs);
+    }
+}
+
+/// # Safety
+/// Borrow a live device, an uploaded shader with its mapped BO and program
+/// data, and a writable FILE. The command words must be naturally aligned.
+// SAFETY: Unique mfv3d.h disassembler.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, out: Ptr) {
+    // SAFETY: The disassembler borrows those records for this call only.
+    unsafe { pectin_v3d_disasm(dev, shader, out) };
+}
+
+/// # Safety
+/// Lend a live device and a null or terminated directory string.
+// SAFETY: Unique mfv3d.h private-directory configuration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_device_set_shader_cache_dir(dev: *mut Device, dir: *const c_char) -> bool {
+    // SAFETY: The device remains live and the directory is copied before return.
+    unsafe {
+        let compiler = Compiler::new(dev, null_mut());
+        compiler
+            .cache()
+            .is_some_and(|cache| !dir.is_null() && cache.set_directory(CStr::from_ptr(dir)))
+    }
+}
+
+/// # Safety
+/// Lend a live device for configuring the Darwin user cache.
+// SAFETY: Unique mfv3d.h user-cache configuration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_device_use_user_cache(dev: *mut Device) -> bool {
+    let mut path = [0; 1024];
+    let Some(dir) = cache::user_path(&mut path) else {
+        return false;
+    };
+    // SAFETY: The checked path lives across set_shader_cache_dir.
+    unsafe { mf_device_set_shader_cache_dir(dev, dir.as_ptr()) }
+}
+
+// SAFETY: Unique process-wide switch declared in mfv3d.h.
+#[unsafe(no_mangle)]
+extern "C" fn mf_shader_cache_write_behind() {
+    cache::write_behind();
+}
+
+/// # Safety
+/// Lend a live device, a readable 32-byte digest and a disjoint writable
+/// size_t. The returned allocation transfers to the caller for free().
+// SAFETY: Unique mfv3d.h AIR cache read.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_cache_read(
+    dev: *mut Device,
+    key: *const Digest,
+    size: *mut usize,
+) -> Ptr {
+    // SAFETY: Inputs are borrowed only during this call, and the returned
+    // Bytes releases its malloc allocation into the caller's ownership.
+    unsafe {
+        let compiler = Compiler::new(dev, null_mut());
+        let Some(bytes) = compiler
+            .cache()
+            .and_then(|cache| cache.air_read(compiler.info(), &*key))
+        else {
+            return null_mut();
+        };
+        size.write(bytes.len());
+        bytes.into_raw().cast()
+    }
+}
+
+/// # Safety
+/// Lend a live device, readable digest and n initialized input bytes for the
+/// duration of this call. Queued writes copy their inputs.
+// SAFETY: Unique mfv3d.h AIR cache write.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_cache_write(
+    dev: *mut Device,
+    key: *const Digest,
+    data: *const u8,
+    n: usize,
+) {
+    // SAFETY: The input slice is created only for an in-range nonzero size.
+    unsafe {
+        let compiler = Compiler::new(dev, null_mut());
+        if let Some(cache) = compiler.cache()
+            && (1..=9 << 20).contains(&n)
+        {
+            cache.air_write(compiler.info(), &*key, slice::from_raw_parts(data, n));
+        }
+    }
+}
+
+/// # Safety
+/// Lend one live device and a mutable shader. prepare runs synchronously
+/// and must leave the same shader root live.
+// SAFETY: Private test entry point for the original test_prepared.c workload.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_prepare_stored(
+    dev: *mut Device,
+    shader: Ptr,
+    prepare: unsafe extern "C" fn(Ptr),
+) {
+    // SAFETY: The callback sees the original borrowed root. ManuallyDrop
+    // keeps ownership with the caller on both a hit and a miss.
+    unsafe {
+        if let Some(s) = Nir::take(shader) {
+            ManuallyDrop::new(s).stored(&Compiler::new(dev, null_mut()), |s| prepare(s.raw()));
+        }
+    }
+}
+
+/// # Safety
+/// Supply a live NUL-terminated directory entry name.
+// SAFETY: Private predicate for the original cache-corruption workload.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shader_is_entry(name: *const c_char) -> bool {
+    // SAFETY: The directory iterator lends its terminated name for this call.
+    cache::is_entry(unsafe { CStr::from_ptr(name) }.to_bytes())
+}

@@ -61,3 +61,30 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
 )
+
+# The fragment key has no compiler dependencies beyond blend enums and the
+# generated pipe formats, verified in the native Mesa ABI translation unit.
+genrule(
+    name = "shader_declarations",
+    testonly = True,
+    srcs = [
+        "src/broadcom/common/v3d_limits.h",
+        "src/broadcom/compiler/v3d_compiler.h",
+        "src/util/blend.h",
+    ],
+    outs = ["mesa_shader.h"],
+    cmd = """
+        sed -n '/^#define V3D_MAX_DRAW_BUFFERS /p' $(location src/broadcom/common/v3d_limits.h) > $@
+        sed -n '/^#define PIPE_BLENDFACTOR_INVERT_BIT /p; /^enum pipe_blendfactor {/,/^};/p;
+                /^enum pipe_blend_func {/,/^};/p; /^enum pipe_logicop {/,/^};/p' $(location src/util/blend.h) >> $@
+        sed -n '/^struct v3d_key {/,/^};/p; /^struct v3d_fs_key {/,/^};/p' $(location src/broadcom/compiler/v3d_compiler.h) >> $@
+    """,
+)
+
+cc_library(
+    name = "shader_headers",
+    testonly = True,
+    hdrs = [":shader_declarations"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)

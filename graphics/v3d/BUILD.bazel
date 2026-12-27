@@ -44,3 +44,37 @@ cc_library(
     visibility = ["//tests/graphics:__pkg__"],
     deps = [":offline_headers"],
 )
+
+# Isolate the reference key construction from NIR preparation and submission.
+# The production ABI checks every pipe format against Mesa's generated enums.
+genrule(
+    name = "shader_reference",
+    testonly = True,
+    srcs = [
+        "mfv3d_shader.c",
+        "mfv3d_shader_abi.c",
+    ],
+    outs = [
+        "shader_formats.h",
+        "shader_key.inc",
+    ],
+    cmd = r"""
+        echo 'enum pipe_format {' > $(location shader_formats.h)
+        sed -n 's/^CHECK_FORMAT(\([A-Z0-9_]*\), \([0-9]*\));/PIPE_FORMAT_\1 = \2,/p' \
+            $(location mfv3d_shader_abi.c) >> $(location shader_formats.h)
+        echo '};' >> $(location shader_formats.h)
+        sed -n '/^static enum pipe_format/,/^}/p' $(location mfv3d_shader.c) >> $(location shader_formats.h)
+        sed -n '/^   const uint64_t data_out =/p; /^   const bool a2one_tlb =/p;
+                /^   uint8_t rgb10a2_uint =/,/^      rgb10a2_uint |=/p;
+                /^   struct v3d_fs_key fk;/,/^   fk.sample_alpha_to_one =/p' \
+            $(location mfv3d_shader.c) > $(location shader_key.inc)
+    """,
+)
+
+cc_library(
+    name = "shader_headers",
+    testonly = True,
+    hdrs = [":shader_reference"],
+    strip_include_prefix = ".",
+    visibility = ["//tests/graphics:__pkg__"],
+)

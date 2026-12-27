@@ -9,7 +9,7 @@ cc_test(
     visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = [
         ":device_mesa",
-        "//crates/graphics-v3d",
+        "//crates/graphics-v3d:backend_test",
         "//graphics/v3d:device_abi",
         "//graphics/v3d:offline_headers",
         "//graphics/v3d:offline_reference",
@@ -69,7 +69,7 @@ cc_test(
     deps = [
         ":device_headers",
         ":device_mesa",
-        "//crates/graphics-v3d",
+        "//crates/graphics-v3d:backend_test",
         "//graphics/v3d:device_abi",
         "//graphics/v3d:device_source",
         "//graphics/v3d:offline_headers",
@@ -89,7 +89,7 @@ cc_test(
     visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = [
         ":device_mesa",
-        "//crates/graphics-v3d",
+        "//crates/graphics-v3d:backend_test",
         "//graphics/v3d:device_abi",
         "//graphics/v3d:offline_headers",
         "@mesa//:job_headers",
@@ -99,4 +99,20 @@ cc_test(
 exports_files(
     ["test_stream.c"],
     visibility = ["//tests/graphics/stream:__pkg__"],
+)
+
+cc_test(
+    name = "shader_parity",
+    size = "small",
+    srcs = ["shader_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = [
+        ":device_mesa",
+        "//crates/graphics-v3d:backend_test",
+        "//graphics/v3d:device_abi",
+        "//graphics/v3d:offline_headers",
+        "//graphics/v3d:shader_headers",
+        "@mesa//:shader_headers",
+    ],
 )

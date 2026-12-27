@@ -30,3 +30,11 @@ mod job;
 mod job_ffi;
 mod offline;
 mod offline_ffi;
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "the backend harness calls only the fragment key builder"
+    )
+)]
+mod shader;

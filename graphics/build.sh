@@ -38,7 +38,7 @@ RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
 COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
 OBJS=()
-for f in mfv3d_device_abi mfv3d_shader mfv3d_job mfv3d_iokit mfws stream_abi; do
+for f in mfv3d_device_abi mfv3d_shader_abi mfv3d_job mfv3d_iokit mfws stream_abi; do
   dir=v3d
   case "$f" in mfws|stream_abi) dir=compositor ;; esac
   "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"

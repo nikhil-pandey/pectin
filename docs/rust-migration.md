@@ -262,7 +262,8 @@ flowchart TD
     Metal --> AIR[AIR parsing and lowering]
     AIR --> Compiler[Shader compiler]
     Compiler --> Zstd[LLVM zstd stubs]
-    Compiler --> V3D[V3D shaders and jobs]
+    Compiler --> Shader[V3D shader pipeline and cache]
+    Shader --> V3D[V3D jobs]
     V3D --> Layout[Image layout and transfer descriptors]
     Layout --> Device[V3D device and buffers]
     GPU[GPU test tool] --> V3D
@@ -291,7 +292,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class V3D,Compiler active
 ```
 
@@ -322,7 +323,7 @@ table after deletion. Document any boundary change before implementing it.
 | 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
-| 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
@@ -433,6 +434,13 @@ every part passes review. The C reference for the extracted functions lives in `
 The same two patched Mesa workloads matched the C output including all six command-list dumps on Linux ARM64.
 The image layout includes Mesa 26.3.2 tiling rules from `src/broadcom/common/v3d_tiling.c`.
 
+The shader port from `ab88ef7` uses Rust for pipeline state, pass ordering and the program and prepared-NIR
+caches. Mesa generated builders, bitfields and SDK-specific operations stay in `mfv3d_shader_abi.c`.
+On Linux ARM64, 97,020 fragment-key comparisons passed. The patched Mesa command-list, packed-dot and prepared
+shader tests matched the C output, including 19 program hashes and six command-list dumps. The cold and warm cache
+runs matched all 16 programs and six prepared shaders. These checks used a fixed test image UUID and synchronous
+cache writes. Verify the real dispatch queue and cache directory on macOS and rendered output on the Pi.
+
 ### Compiler verification evidence
 
 The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
@@ -498,6 +506,14 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Geometry configuration.** The C shader pipeline at `ab88ef7` copied geometry fields from Mesa even when
+no geometry shader was present. Mesa 26.3.2 initializes only As, Ve and Vc in that case. Rust initializes
+the whole configuration before the call. Unused geometry fields remain zero.
+
+**Failed layered compilation (open).** Early exits during geometry setup can retain a fragment or geometry
+program. At `ab88ef7`, `rp_destroy_locked` destroys only successful variants. The shader translation preserves
+that behavior. Reproduce with a failed layered pipeline and track ownership before changing cleanup.
 
 **AIR cache records.** At `ab88ef7`, Clang 18 at `-O2` left offsets 12 through 15 of `rp_disk_pair`
 uninitialized in `rp_disk_write`. The Rust cache requires initialized bytes for its input slice. The C producer
