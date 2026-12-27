@@ -336,6 +336,7 @@ flowchart TD
     Barriers --> Limits[Thread limits, input waits and variant readiness]
     Limits --> Dispatch[Workgroup planning and adaptive slicing]
     Dispatch --> Variant[Compute shader variant preparation]
+    Variant --> VariantCache[Compute creation, lookup and release]
     Dispatch --> Completion[Compute submission and cleanup]
     Variant --> Hoist[Imageblock flush hoisting]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
@@ -418,7 +419,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -845,6 +846,12 @@ Metal pipeline ownership from `4f4654f` passed 2,448 schedules with creator and 
 in different orders. Both Darwin objects import the Rust transition function. Linux ARM64 polling, configuration,
 clip and argument buffer traces and all 17 shader cache files matched the reference. The mip cache, open passes,
 targets and all 131 shared jobs passed. Concurrent registry access still needs a native Mac run.
+
+Compute creation and variant caching from `c8f5666` matched 4,015 native variants including 2,975 serialized
+shaders and 1,040 rejections. An independent run matched 8,192 lookups over 128 entries with 42 injected
+compiler failures. Failed entries stay cached. Only compiled entries release a backend pipeline. Both Darwin
+objects reference all three Rust exports. Grid, partial groups, reads, OpenCL, argument buffers, arithmetic,
+clip and 131 shared jobs passed offline.
 
 Locked compute dispatch from `203d427` matched 8,192 scripted dispatches including 5,993 failures and
 17,371 texture releases. The native adapter and Rust coordinator both limit the compute stage to 16 units.

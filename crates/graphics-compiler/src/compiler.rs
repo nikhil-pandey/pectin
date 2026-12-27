@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod dispatch;
+pub(crate) mod pipeline;
 pub(crate) mod variant;
 
 use core::array::from_fn;

@@ -339,59 +339,101 @@ mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
    return mfcs_pipeline_create_linked(bitcode, size, name, constants, NULL, 0, err, err_size);
 }
 
+struct cs_creation {
+   const void *bitcode;
+   size_t size;
+   const char *name;
+   const struct mf_air_constants *constants;
+   const struct mfrp_linked_function *linked;
+   unsigned linked_count;
+   bool opencl;
+   char *err;
+   size_t err_size;
+   struct mfcs_pipeline *pipeline;
+};
+
+static bool
+cs_create_step(void *context, uint8_t step)
+{
+   struct cs_creation *job = context;
+   struct mfcs_pipeline *p = job->pipeline;
+   const char *name = job->name;
+   switch (step) {
+   case CS_PIPELINE_NO_BACKEND:
+      snprintf(job->err, job->err_size, "mfcs: GPU back end not initialised");
+      break;
+   case CS_PIPELINE_DUMP: {
+      /* Keep requested kernel bitcode for translation off the board. */
+      const char *dump = getenv("MFCS_DUMP");
+      if (dump && !strchr(name, '/')) {
+         static int serial;
+         char path[512];
+         snprintf(path, sizeof(path), "%s/%03d-%s.bc", dump, __atomic_fetch_add(&serial, 1, __ATOMIC_RELAXED), name);
+         FILE *f = fopen(path, "wx");
+         if (f) {
+            fwrite(job->bitcode, 1, job->size, f);
+            fclose(f);
+         }
+      }
+      break;
+   }
+   case CS_PIPELINE_ALLOCATE:
+      job->pipeline = calloc(1, sizeof(*p));
+      if (!job->pipeline)
+         snprintf(job->err, job->err_size, "out of memory");
+      return job->pipeline != NULL;
+   case CS_PIPELINE_TRANSLATE: {
+      struct mf_air_varyings vary;
+      memset(&vary, 0, sizeof(vary));
+      pthread_mutex_lock(&g_lock);
+      const uint64_t start = mf_perf_now_ns();
+      p->tmpl = mf_air_to_nir_linked(&g_dev, job->bitcode, job->size, name, job->constants,
+                                     (const struct mf_air_linked_function *)job->linked, job->linked_count,
+                                     job->opencl, &vary, &p->info, job->err, job->err_size);
+      mf_perf_record_setup(mf_perf_now_ns() - start, 0);
+      pthread_mutex_unlock(&g_lock);
+      return p->tmpl != NULL;
+   }
+   case CS_PIPELINE_IS_KERNEL:
+      return p->info.stage == MESA_SHADER_COMPUTE;
+   case CS_PIPELINE_WRONG_STAGE:
+      snprintf(job->err, job->err_size, "%s is not a kernel function", name);
+      break;
+   case CS_PIPELINE_RELEASE_SHADER:
+      ralloc_free(p->tmpl);
+      break;
+   case CS_PIPELINE_FREE:
+      free(p);
+      break;
+   case CS_PIPELINE_SCAN:
+      snprintf(p->name, sizeof(p->name), "%s", name);
+      scan_template(p);
+      return p->usage.bar_in_loop;
+   case CS_PIPELINE_PRINT_SHADER:
+      if (g_log && getenv("MFCS_LOG_NIR"))
+         nir_print_shader(p->tmpl, g_log);
+      break;
+   case CS_PIPELINE_LOG:
+      logf_("mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, "
+            "samplers 0x%x (+%u inline), %s", name, p->info.instructions, p->info.buffer_mask,
+            p->usage.tex_read_mask, p->usage.tex_write_mask, p->usage.tex_query_mask, p->usage.smp_mask,
+            p->info.inline_sampler_count, p->usage.retile_ok ? "re-tileable" : "fixed threadgroup shape");
+      break;
+   default: abort();
+   }
+   return true;
+}
+
 static struct mfcs_pipeline *
 pipeline_create(const void *bitcode, size_t size, const char *name, const struct mf_air_constants *constants,
                 const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
 {
    err[0] = 0;
-   if (!g_ok) {
-      snprintf(err, err_size, "mfcs: GPU back end not initialised");
-      return NULL;
-   }
-   /* diagnosis: MFCS_DUMP=<folder> keeps each kernel's bitcode for a translation off the board */
-   const char *dump = getenv("MFCS_DUMP");
-   if (dump && !strchr(name, '/')) {
-      static int serial;
-      char path[512];
-      snprintf(path, sizeof(path), "%s/%03d-%s.bc", dump, __atomic_fetch_add(&serial, 1, __ATOMIC_RELAXED), name);
-      FILE *f = fopen(path, "wx");
-      if (f) {
-         fwrite(bitcode, 1, size, f);
-         fclose(f);
-      }
-   }
-   struct mfcs_pipeline *p = calloc(1, sizeof(*p));
-   if (!p) {
-      snprintf(err, err_size, "out of memory");
-      return NULL;
-   }
-   struct mf_air_varyings vary;
-   memset(&vary, 0, sizeof(vary));
-   pthread_mutex_lock(&g_lock);
-   const uint64_t translate_start = mf_perf_now_ns();
-   p->tmpl = mf_air_to_nir_linked(&g_dev, bitcode, size, name, constants, (const struct mf_air_linked_function *)linked,
-                                  linked_count, opencl, &vary, &p->info, err, err_size);
-   mf_perf_record_setup(mf_perf_now_ns() - translate_start, 0);
-   pthread_mutex_unlock(&g_lock);
-   if (!p->tmpl) {
-      free(p);
-      return NULL;
-   }
-   if (p->info.stage != MESA_SHADER_COMPUTE) {
-      snprintf(err, err_size, "%s is not a kernel function", name);
-      ralloc_free(p->tmpl);
-      free(p);
-      return NULL;
-   }
-   snprintf(p->name, sizeof(p->name), "%s", name);
-   scan_template(p);
-   if (p->usage.bar_in_loop && g_log && getenv("MFCS_LOG_NIR"))
-      nir_print_shader(p->tmpl, g_log);
-   logf_("mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, "
-         "samplers 0x%x (+%u inline), %s", name, p->info.instructions, p->info.buffer_mask,
-         p->usage.tex_read_mask, p->usage.tex_write_mask, p->usage.tex_query_mask, p->usage.smp_mask,
-         p->info.inline_sampler_count, p->usage.retile_ok ? "re-tileable" : "fixed threadgroup shape");
-   return p;
+   struct cs_creation job = {
+      .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
+      .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
+   };
+   return pectin_cs_create(g_ok, &job, cs_create_step) ? job.pipeline : NULL;
 }
 
 struct mfcs_pipeline *
@@ -433,18 +475,15 @@ mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
    return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
 }
 
+static void cs_release_variants_locked(struct mfcs_pipeline *p);
+
 void
 mfcs_pipeline_destroy(struct mfcs_pipeline *p)
 {
    if (!p)
       return;
    pthread_mutex_lock(&g_lock);
-   for (struct variant *v = p->variants, *n; v; v = n) {
-      n = v->next;
-      if (v->ok)
-         mf_compute_destroy(&g_dev, &v->cp);
-      free(v);
-   }
+   cs_release_variants_locked(p);
    pthread_mutex_unlock(&g_lock);
    ralloc_free(p->tmpl);
    free(p);
@@ -1062,10 +1101,15 @@ lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
 }
 
 struct variant_context {
-   nir_shader *s;
-   struct lower_ctx *lc;
-   const struct mfcs_pipeline *p;
+   struct mfcs_pipeline *p;
    const struct variant_key *key;
+   struct variant *v, *next;
+   nir_shader *s;
+   struct lower_ctx lc;
+   uint32_t tex32;
+   uint64_t lower_start;
+   char *err;
+   size_t err_size;
 };
 
 static bool
@@ -1075,7 +1119,7 @@ apply_variant_step(void *data, struct pectin_cs_step step)
    nir_shader *s = ctx->s;
    const struct variant_key *key = ctx->key;
    const struct mfcs_pipeline *p = ctx->p;
-   struct lower_ctx *lc = ctx->lc;
+   struct lower_ctx *lc = &ctx->lc;
    switch (step.stage) {
    case CS_PARTIAL:
       NIR_PASS(_, s, nir_shader_intrinsics_pass, lower_partial_group, nir_metadata_control_flow,
@@ -1134,88 +1178,160 @@ apply_variant_step(void *data, struct pectin_cs_step step)
    return true;
 }
 
-static struct variant *
-get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
-{
-   for (struct variant *v = p->variants; v; v = v->next)
-      if (!memcmp(&v->key, key, sizeof(*key))) {
-         if (!v->ok)
-            snprintf(err, err_size, "%s: this binding/threadgroup combination failed to compile earlier", p->name);
-         return v->ok ? v : NULL;
-      }
-   const uint64_t lower_start = mf_perf_now_ns();
-   struct variant *v = calloc(1, sizeof(*v));
-   if (!v)
-      return NULL;
-   v->key = *key;
-   v->next = p->variants;
-   p->variants = v;
-   p->nvariants++;
+/* Every byte participates in lookup, including sampler_key.pad_. */
+_Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES &&
+               offsetof(struct variant_key, raster_reads) == 0 && offsetof(struct variant_key, local) == 4 &&
+               offsetof(struct variant_key, whole) == 16 && offsetof(struct variant_key, bounded) == 28 &&
+               offsetof(struct variant_key, coarsened) == 29 && offsetof(struct variant_key, ib_w) == 30 &&
+               offsetof(struct variant_key, ib_h) == 32 && offsetof(struct variant_key, tg_len) == 34 &&
+               offsetof(struct variant_key, tex_fmt) == 96 && offsetof(struct variant_key, tex_swz) == 112 &&
+               offsetof(struct variant_key, smp) == 176, "compute variant key");
 
-   nir_shader *s = nir_shader_clone(NULL, p->tmpl);
+static const uint8_t *
+cs_next_variant(void *context, bool *compiled)
+{
+   struct variant_context *ctx = context;
+   ctx->v = ctx->next;
+   if (!ctx->v)
+      return NULL;
+   ctx->next = ctx->v->next;
+   *compiled = ctx->v->ok;
+   return (const uint8_t *)&ctx->v->key;
+}
+
+static bool
+cs_lower_variant(struct variant_context *ctx)
+{
+   struct variant *v = ctx->v;
+   const struct variant_key *key = ctx->key;
+   struct mfcs_pipeline *p = ctx->p;
+   nir_shader *s = ctx->s = nir_shader_clone(NULL, p->tmpl);
    NIR_PASS(_, s, nir_lower_returns);
-   uint32_t tex32 = 0;
    _Static_assert(MFCS_MAX_TEXTURES == 16, "compute texture slots");
-   struct lower_ctx lc = {
+   ctx->lc = (struct lower_ctx){
       .tex_fmt = key->tex_fmt,
       .tex_swz = key->tex_swz,
       .smp = key->smp,
       .units = v->units,
       .fetches = &v->fetches,
       .nunits = &v->nunits,
-      .tex32 = &tex32,
+      .tex32 = &ctx->tex32,
       .tmu_forbidden_mask = pectin_cs_forbidden(key->tex_fmt, p->exact_tex_mask,
                                                 p->usage.tex_write_mask, key->raster_reads),
       .max_units = MF_CS_MAX_TEXTURES,
       .ib_w = key->ib_w,
       .ib_h = key->ib_h,
-      .local = { key->whole[0], key->whole[1], key->whole[2] },
-      .err = err,
-      .err_size = err_size,
+      .local = {key->whole[0], key->whole[1], key->whole[2]},
+      .err = ctx->err,
+      .err_size = ctx->err_size,
    };
-   NIR_PASS(_, s, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lc);
-   if (lc.failed) {
-      ralloc_free(s);
-      logf_("mfcs: %s: %s", p->name, err);
-      return NULL;
-   }
-   const struct pectin_cs_variant variant = {
+   NIR_PASS(_, s, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &ctx->lc);
+   return !ctx->lc.failed;
+}
+
+static struct pectin_cs_variant
+cs_describe_variant(void *context)
+{
+   const struct variant_context *ctx = context;
+   const struct mfcs_pipeline *p = ctx->p;
+   const struct variant_key *key = ctx->key;
+   return (struct pectin_cs_variant){
       .local = {key->local[0], key->local[1], key->local[2]},
       .whole = {key->whole[0], key->whole[1], key->whole[2]},
       .base = p->info.imageblock_shared_base, .pixel_bytes = p->info.imageblock_pixel_bytes,
       .width = key->ib_w, .height = key->ib_h,
       .bounded = key->bounded, .coarsened = key->coarsened,
-      .flush = lc.has_ib_flush, .buffers = p->info.tg_buffer_mask != 0,
+      .flush = ctx->lc.has_ib_flush, .buffers = p->info.tg_buffer_mask != 0,
    };
-   struct variant_context ctx = {.s = s, .lc = &lc, .p = p, .key = key};
-   if (!pectin_cs_prepare(variant, &ctx, apply_variant_step)) {
-      ralloc_free(s);
-      if (lc.failed)
-         logf_("mfcs: %s: %s", p->name, err);
-      else
-         logf_("mfcs: %s", err);
-      return NULL;
-   }
-   if (s->info.shared_size > 0)
-      NIR_PASS(_, s, nir_shader_instructions_pass, pack_16bit_shared_io, nir_metadata_control_flow, NULL);
+}
+
+static bool
+cs_compile_variant(struct variant_context *ctx)
+{
+   struct variant *v = ctx->v;
+   struct mfcs_pipeline *p = ctx->p;
+   const struct variant_key *key = ctx->key;
+   nir_shader *s = ctx->s;
    s->info.num_textures = v->nunits;
    s->info.num_images = 0;
    s->info.workgroup_size_variable = false;
    nir_validate_shader(s, "mfcs");
    v->uneven = cs_has_uneven_loop(p->tmpl);
-   mf_perf_record_setup(0, mf_perf_now_ns() - lower_start);
-   v->ok = mf_compute_compile(&g_dev, s, tex32, &v->cp, g_log);
+   mf_perf_record_setup(0, mf_perf_now_ns() - ctx->lower_start);
+   v->ok = mf_compute_compile(&g_dev, s, ctx->tex32, &v->cp, g_log);
    if (!v->ok) {
-      snprintf(err, err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name, key->local[0], key->local[1],
-               key->local[2]);
-      logf_("mfcs: %s", err);
-      return NULL;
+      snprintf(ctx->err, ctx->err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name,
+               key->local[0], key->local[1], key->local[2]);
+      logf_("mfcs: %s", ctx->err);
+      return false;
    }
    logf_("mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s",
          p->name, p->nvariants, key->local[0], key->local[1], key->local[2],
          key->bounded ? " bounded" : "", key->coarsened ? " coarsened" : "",
          key->ib_w, key->ib_h, v->cp.shared_size, v->nunits, v->cp.cs.qpu_count, v->uneven ? ", uneven loops" : "");
-   return v;
+   return true;
+}
+
+static bool
+cs_cache_step(void *context, uint8_t step, uint32_t serial)
+{
+   struct variant_context *ctx = context;
+   struct mfcs_pipeline *p = ctx->p;
+   switch (step) {
+   case CS_CACHE_PREVIOUS_FAILURE:
+      snprintf(ctx->err, ctx->err_size, "%s: this binding/threadgroup combination failed to compile earlier", p->name);
+      break;
+   case CS_CACHE_INSERT:
+      ctx->lower_start = mf_perf_now_ns();
+      ctx->v = calloc(1, sizeof(*ctx->v));
+      if (!ctx->v)
+         return false;
+      ctx->v->key = *ctx->key;
+      ctx->v->next = p->variants;
+      p->variants = ctx->v;
+      p->nvariants = serial;
+      break;
+   case CS_CACHE_LOWER:
+      return cs_lower_variant(ctx);
+   case CS_CACHE_DISCARD:
+      ralloc_free(ctx->s);
+      if (ctx->lc.failed)
+         logf_("mfcs: %s: %s", p->name, ctx->err);
+      else
+         logf_("mfcs: %s", ctx->err);
+      break;
+   case CS_CACHE_HAS_SHARED:
+      return ctx->s->info.shared_size > 0;
+   case CS_CACHE_PACK:
+      NIR_PASS(_, ctx->s, nir_shader_instructions_pass, pack_16bit_shared_io, nir_metadata_control_flow, NULL);
+      break;
+   case CS_CACHE_COMPILE:
+      return cs_compile_variant(ctx);
+   case CS_CACHE_DESTROY:
+      mf_compute_destroy(&g_dev, &ctx->v->cp);
+      break;
+   case CS_CACHE_FREE:
+      free(ctx->v);
+      break;
+   default: abort();
+   }
+   return true;
+}
+
+static struct variant *
+get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
+{
+   struct variant_context ctx = {.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
+   const bool ok = pectin_cs_get_variant((const uint8_t *)key, p->nvariants, &ctx, cs_next_variant, cs_cache_step,
+                                         cs_describe_variant, apply_variant_step);
+   return ok ? ctx.v : NULL;
+}
+
+static void
+cs_release_variants_locked(struct mfcs_pipeline *p)
+{
+   struct variant_context ctx = {.p = p, .next = p->variants};
+   pectin_cs_release_variants(&ctx, cs_next_variant, cs_cache_step);
 }
 
 /* Mesa converts AIR's half-float LOD clamps before Rust packs the sampler key. */

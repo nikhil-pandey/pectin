@@ -274,24 +274,6 @@ unsafe extern "C" fn pectin_cs_forbidden(
     variant::forbidden(formats, exact, writes, raster)
 }
 
-/// # Safety
-/// Supply the exclusive variant context of one cloned shader and its synchronous
-/// non-unwinding pass driver. The driver must leave that context live, including
-/// after a rejected step, and must not retain any borrowed data.
-// SAFETY: Unique implementation of pectin_cs_prepare in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_prepare(
-    variant: Variant,
-    context: *mut c_void,
-    apply: unsafe extern "C" fn(*mut c_void, Step) -> bool,
-) -> bool {
-    variant.prepare(|step| {
-        // SAFETY: The caller lends the context until all steps finish. Calls are
-        // synchronous and sequential, and a failed step terminates the sequence.
-        unsafe { apply(context, step) }
-    })
-}
-
 // SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_cs_offset_slot(base: u32, offset: u64, components: u32) -> i32 {
@@ -415,4 +397,88 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
         boxes,
     }
     .run(pending, queued, driver)
+}
+
+use crate::compiler::pipeline::{self, Cache, Create};
+
+/// # Safety
+/// Supply a live creation context and a synchronous, non-unwinding driver.
+/// A successful translation retains its shader until release or publication.
+// SAFETY: Unique implementation of pectin_cs_create in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_create(
+    ready: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, Create) -> bool,
+) -> bool {
+    // SAFETY: All operations use the caller's live context sequentially.
+    pipeline::create(ready, |step| unsafe { perform(context, step) })
+}
+
+type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
+type CacheStep = unsafe extern "C" fn(*mut c_void, Cache, u32) -> bool;
+
+/// # Safety
+/// Lend the initialized key and exclusively control the pipeline's list until
+/// return. Each non-null cursor result must reference a complete, immutable
+/// variant_key and report its status through the temporary output without
+/// retaining it. Callbacks are synchronous and must not unwind. Keep the
+/// inserted node live even on failure, and transfer the clone only at Compile.
+// SAFETY: Unique implementation of pectin_cs_get_variant in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_get_variant(
+    key: &pipeline::Key,
+    count: u32,
+    context: *mut c_void,
+    next: NextVariant,
+    perform: CacheStep,
+    describe: unsafe extern "C" fn(*mut c_void) -> Variant,
+    apply: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+) -> bool {
+    pipeline::request(
+        key,
+        count,
+        || {
+            let mut compiled = false;
+            // SAFETY: The exclusive cursor returns a live key or null at list
+            // end. The status slot is writable for this one callback.
+            let candidate = unsafe {
+                next(context, &mut compiled)
+                    .cast::<pipeline::Key>()
+                    .as_ref()
+            }?;
+            Some((candidate, compiled))
+        },
+        // SAFETY: Acquisition steps retain the node and transfer its clone once.
+        |step, serial| unsafe { perform(context, step, serial) },
+        // SAFETY: Lowering completed and populated the variant description.
+        || unsafe { describe(context) },
+        // SAFETY: Only the active, exclusively owned clone is modified.
+        |step| unsafe { apply(context, step) },
+    )
+}
+
+/// # Safety
+/// Supply an exclusive cursor over the live, acyclic list. Advance before
+/// releasing the selected record. Neither callback may retain the temporary
+/// status pointer, unwind or reenter the compiler.
+// SAFETY: Sole implementation of pectin_cs_release_variants in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_release_variants(
+    context: *mut c_void,
+    next: NextVariant,
+    perform: CacheStep,
+) {
+    pipeline::release(
+        || {
+            let mut compiled = false;
+            // SAFETY: The callback saves the successor while the current record
+            // is live. No key reference is formed across its destruction.
+            let key = unsafe { next(context, &mut compiled) };
+            (!key.is_null()).then_some(compiled)
+        },
+        // SAFETY: Only successfully compiled records own a hardware pipeline.
+        // Every record is freed once, after its last use.
+        |step, serial| unsafe { perform(context, step, serial) },
+    );
 }

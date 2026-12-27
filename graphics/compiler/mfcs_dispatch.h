@@ -105,7 +105,31 @@ _Static_assert(sizeof(struct pectin_cs_step) == 12 && _Alignof(struct pectin_cs_
                offsetof(struct pectin_cs_step, stage) == 10, "pectin_cs_step");
 
 uint32_t pectin_cs_forbidden(const uint8_t formats[16], uint32_t exact, uint32_t writes, uint32_t raster);
-bool pectin_cs_prepare(struct pectin_cs_variant, void *context, bool (*apply)(void *, struct pectin_cs_step));
+
+/* All callbacks are synchronous. Only translation acquires the compiler
+ * lock during creation. The scan reports a barrier in a loop. */
+enum {
+   CS_PIPELINE_NO_BACKEND, CS_PIPELINE_DUMP, CS_PIPELINE_ALLOCATE, CS_PIPELINE_TRANSLATE,
+   CS_PIPELINE_IS_KERNEL, CS_PIPELINE_WRONG_STAGE, CS_PIPELINE_RELEASE_SHADER, CS_PIPELINE_FREE,
+   CS_PIPELINE_SCAN, CS_PIPELINE_PRINT_SHADER, CS_PIPELINE_LOG,
+};
+bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
+
+/* Walk a pipeline's private list under the compiler lock. The cursor saves
+ * the successor before returning a live, fully initialized key or NULL.
+ * Lookups keep keys immutable. Teardown frees each record after advancing.
+ * Insert receives the new variant count. Compile consumes the NIR clone. */
+#define PECTIN_CS_KEY_BYTES 560
+enum {
+   CS_CACHE_PREVIOUS_FAILURE, CS_CACHE_INSERT, CS_CACHE_LOWER, CS_CACHE_DISCARD,
+   CS_CACHE_HAS_SHARED, CS_CACHE_PACK, CS_CACHE_COMPILE, CS_CACHE_DESTROY, CS_CACHE_FREE,
+};
+typedef const uint8_t *(*pectin_cs_next_variant)(void *, bool *compiled);
+typedef bool (*pectin_cs_cache_step)(void *, uint8_t step, uint32_t serial);
+bool pectin_cs_get_variant(const uint8_t key[PECTIN_CS_KEY_BYTES], uint32_t count, void *context,
+                           pectin_cs_next_variant next, pectin_cs_cache_step perform,
+                           struct pectin_cs_variant (*describe)(void *), bool (*apply)(void *, struct pectin_cs_step));
+void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 
 enum { CS_OFFSET_UNRELATED = -1, CS_OFFSET_UNRESOLVED = -2 };
 int32_t pectin_cs_offset_slot(uint32_t base, uint64_t offset, uint32_t components);

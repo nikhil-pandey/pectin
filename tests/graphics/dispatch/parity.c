@@ -559,9 +559,142 @@ compare_bindings(void)
    }
 }
 
+/* Compute pipeline and cache lifetimes from mfcs.c at 585ce2e. */
+struct pipeline_trace {
+   uint8_t steps[12], count, fail;
+};
+
+static bool
+pipeline_step(void *data, uint8_t step)
+{
+   struct pipeline_trace *t = data;
+   assert(t->count < sizeof(t->steps));
+   t->steps[t->count++] = step;
+   return step != t->fail;
+}
+
+static void
+compare_creation(void)
+{
+   static const uint8_t success[] = {
+      CS_PIPELINE_DUMP, CS_PIPELINE_ALLOCATE, CS_PIPELINE_TRANSLATE, CS_PIPELINE_IS_KERNEL,
+      CS_PIPELINE_SCAN, CS_PIPELINE_PRINT_SHADER, CS_PIPELINE_LOG,
+   };
+   struct pipeline_trace t = {.fail = UINT8_MAX};
+   assert(pectin_cs_create(true, &t, pipeline_step));
+   assert(t.count == sizeof(success) && !memcmp(t.steps, success, sizeof(success)));
+   t = (struct pipeline_trace){.fail = CS_PIPELINE_SCAN};
+   assert(pectin_cs_create(true, &t, pipeline_step));
+   assert(t.count == 6 && !memcmp(t.steps, success, 5) && t.steps[5] == CS_PIPELINE_LOG);
+   t = (struct pipeline_trace){.fail = CS_PIPELINE_IS_KERNEL};
+   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(t.count == 7 && !memcmp(t.steps, success, 4) && t.steps[4] == CS_PIPELINE_WRONG_STAGE &&
+          t.steps[5] == CS_PIPELINE_RELEASE_SHADER && t.steps[6] == CS_PIPELINE_FREE);
+   t = (struct pipeline_trace){.fail = CS_PIPELINE_TRANSLATE};
+   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(t.count == 4 && !memcmp(t.steps, success, 3) && t.steps[3] == CS_PIPELINE_FREE);
+   t = (struct pipeline_trace){.fail = CS_PIPELINE_ALLOCATE};
+   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(t.count == 2 && !memcmp(t.steps, success, 2));
+   t = (struct pipeline_trace){0};
+   assert(!pectin_cs_create(false, &t, pipeline_step));
+   assert(t.count == 1 && t.steps[0] == CS_PIPELINE_NO_BACKEND);
+}
+
+struct variant_trace {
+   struct pipeline_trace trace;
+   uint8_t failed[PECTIN_CS_KEY_BYTES], compiled[PECTIN_CS_KEY_BYTES];
+   unsigned visited;
+};
+
+static const uint8_t *
+next_variant(void *data, bool *compiled)
+{
+   struct variant_trace *t = data;
+   if (t->visited == 2)
+      return NULL;
+   *compiled = t->visited++ == 1;
+   return *compiled ? t->compiled : t->failed;
+}
+
+static bool
+cache_step(void *data, uint8_t step, uint32_t serial)
+{
+   assert(serial == (step == CS_CACHE_INSERT ? 3 : 0));
+   return pipeline_step(data, step);
+}
+
+static struct pectin_cs_variant
+describe_variant(void *data)
+{
+   return (struct pectin_cs_variant){.whole = {1, 1, 1}, .local = {1, 1, 1}};
+}
+
+enum { TRACE_PREPARE = 128 };
+
+static bool
+prepare_variant(void *data, struct pectin_cs_step step)
+{
+   assert(step.stage == CS_WORKGROUP);
+   return pipeline_step(data, TRACE_PREPARE);
+}
+
+static void
+compare_variant_cache(void)
+{
+   struct variant_trace t = {.trace.fail = UINT8_MAX};
+   const uint8_t key[PECTIN_CS_KEY_BYTES] = {0};
+   for (unsigned byte = 0; byte < sizeof(key); ++byte) {
+      t.failed[byte] = 1;
+      t.visited = 0;
+      assert(pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+      assert(t.visited == 2 && !t.trace.count);
+      t.failed[byte] = 0;
+   }
+   t.visited = 0;
+   assert(!pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   assert(t.visited == 1 && t.trace.count == 1 && t.trace.steps[0] == CS_CACHE_PREVIOUS_FAILURE);
+
+   t.failed[0] = t.compiled[0] = 1;
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = CS_CACHE_INSERT};
+   assert(!pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   assert(t.trace.count == 1 && t.trace.steps[0] == CS_CACHE_INSERT);
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = CS_CACHE_LOWER};
+   assert(!pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   const uint8_t discarded[] = {CS_CACHE_INSERT, CS_CACHE_LOWER, CS_CACHE_DISCARD};
+   assert(t.trace.count == sizeof(discarded) && !memcmp(t.trace.steps, discarded, sizeof(discarded)));
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = TRACE_PREPARE};
+   assert(!pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   const uint8_t rejected[] = {CS_CACHE_INSERT, CS_CACHE_LOWER, TRACE_PREPARE, CS_CACHE_DISCARD};
+   assert(t.trace.count == sizeof(rejected) && !memcmp(t.trace.steps, rejected, sizeof(rejected)));
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = CS_CACHE_HAS_SHARED};
+   assert(pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   const uint8_t plain[] = {CS_CACHE_INSERT, CS_CACHE_LOWER, TRACE_PREPARE, CS_CACHE_HAS_SHARED, CS_CACHE_COMPILE};
+   assert(t.trace.count == sizeof(plain) && !memcmp(t.trace.steps, plain, sizeof(plain)));
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = CS_CACHE_COMPILE};
+   assert(!pectin_cs_get_variant(key, 2, &t, next_variant, cache_step, describe_variant, prepare_variant));
+   const uint8_t consumed[] = {
+      CS_CACHE_INSERT, CS_CACHE_LOWER, TRACE_PREPARE, CS_CACHE_HAS_SHARED, CS_CACHE_PACK, CS_CACHE_COMPILE,
+   };
+   assert(t.trace.count == sizeof(consumed) && !memcmp(t.trace.steps, consumed, sizeof(consumed)));
+
+   t.visited = 0;
+   t.trace = (struct pipeline_trace){.fail = UINT8_MAX};
+   pectin_cs_release_variants(&t, next_variant, cache_step);
+   const uint8_t released[] = {CS_CACHE_FREE, CS_CACHE_DESTROY, CS_CACHE_FREE};
+   assert(t.trace.count == sizeof(released) && !memcmp(t.trace.steps, released, sizeof(released)));
+}
+
 int
 main(void)
 {
+   compare_creation();
+   compare_variant_cache();
    compare_preparation();
    compare_completion();
    compare_bindings();

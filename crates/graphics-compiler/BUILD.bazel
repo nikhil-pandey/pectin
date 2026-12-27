@@ -10,6 +10,7 @@ rust_static_library(
         "src/coarsen_ffi/hoist.rs",
         "src/compiler.rs",
         "src/compiler/dispatch.rs",
+        "src/compiler/pipeline.rs",
         "src/compiler/variant.rs",
         "src/compiler_ffi.rs",
         "src/lib.rs",
