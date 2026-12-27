@@ -366,6 +366,11 @@ void mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_
  * 0: not added, submit the part itself. */
 struct mf_job;
 int mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt);
+/* mfrp_set_shared_jobs accepts an opaque surface. Keep the callback type exact. */
+static inline int mfws_call_shared(const void *surface, struct mf_job *part, uint64_t *receipt)
+{
+   return mfws_call((const struct mfws_surface *)surface, part, receipt);
+}
 /* clearkeep: submit and wait for everything, like mfws_flush, except a held clear (clearfold) whose
  * target is none of 'handles': the caller runs GPU work that uses exactly these BOs. */
 void mfws_flush_for(const uint32_t *handles, unsigned n);

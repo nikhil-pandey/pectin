@@ -660,6 +660,11 @@ removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
 
+**Shared-job callback.** At `89854e2`, UBSan rejected the compositor call from the Metal renderer. The
+registration cast a function accepting a surface pointer to one accepting `const void *`. Use a typed adapter
+for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
+All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
+
 **Empty AIR phi lists.** At `2c3d612`, the shared-job test under UBSan stopped at each empty phi list in
 `emit_cfg`. Mesa's iteration macro adds the byte count to the data pointer even when both are zero. Index
 the existing elements by count so empty lists perform no pointer arithmetic. This also addresses the earlier
