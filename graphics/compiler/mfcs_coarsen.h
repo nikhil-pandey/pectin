@@ -468,7 +468,9 @@ wg_convert(nir_builder *b, nir_def *value, uint32_t bits)
    X(52, nir_iadd_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
    X(53, nir_imul_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
    X(54, nir_iadd, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(55, nir_imul, nir_def *, nir_builder *, nir_def *, nir_def *)
+   X(55, nir_imul, nir_def *, nir_builder *, nir_def *, nir_def *) \
+   X(56, nir_ult, nir_def *, nir_builder *, nir_def *, nir_def *) \
+   X(57, nir_iand, nir_def *, nir_builder *, nir_def *, nir_def *)
 
 struct wg_operations {
 #define WG_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -478,7 +480,7 @@ struct wg_operations {
 #define WG_CHECK(index, fn, type, ...) _Static_assert(offsetof(struct wg_operations, fn) == 8 * (index), #fn);
 WG_OPERATIONS(WG_CHECK)
 #undef WG_CHECK
-_Static_assert(sizeof(struct wg_operations) == 56 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
+_Static_assert(sizeof(struct wg_operations) == 58 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
 static const struct wg_operations wg_ops = {
 #define WG_BIND(index, fn, type, ...) .fn = fn,
    WG_OPERATIONS(WG_BIND)
@@ -495,6 +497,10 @@ _Static_assert(sizeof(struct wg_control) == 4 && _Alignof(struct wg_control) == 
 struct wg_control pectin_workgroup_control(const struct wg_operations *, struct wg_context *);
 
 bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
+nir_def *pectin_cs_grid_guard(const struct wg_operations *, nir_builder *, nir_def *id, nir_def *limit);
+nir_def *pectin_cs_partial_id(const struct wg_operations *, nir_builder *, nir_def *local, const uint32_t whole[3],
+                              bool index, uint32_t bits);
+nir_def *pectin_cs_repack(const struct wg_operations *, nir_builder *, nir_def *input, uint32_t words, bool store);
 bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);
 
 static bool

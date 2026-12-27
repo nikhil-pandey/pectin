@@ -308,7 +308,8 @@ flowchart TD
     Compiler --> Usage[Compute resources and workgroup constraints]
     Usage --> Barriers[Workgroup barriers and divergent loop exits]
     Barriers --> Dispatch[Workgroup planning and adaptive slicing]
-    Dispatch --> Hoist[Imageblock flush hoisting]
+    Dispatch --> Variant[Compute shader variant preparation]
+    Variant --> Hoist[Imageblock flush hoisting]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
@@ -382,7 +383,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -592,6 +593,14 @@ The memory layout port from `37aced6` matched 65,536 cases including tile dimens
 placement after a flush mailbox. A separate native dispatch run with three dynamic buffers and an imageblock
 matched eight diagnostics, 48 shader hashes and 87 submissions across 26 dispatches. The existing grid and
 partial-group workloads also passed. Verify the captured threadgroup memory results on a Pi.
+
+Compute variant preparation from `e9054f9` uses Rust to order the passes, preserve whole-group indices in
+partial groups, guard the grid and pack aligned shared accesses. Mesa retains graph ownership. The
+[offline comparison](../tests/graphics/test_variant_nir.c) against the [C reference](../tests/graphics/variant_reference.inc)
+with the vector correction from `3f65c62` matched 4,015 variants and repeat lookups, including 2,975 serialized
+shaders (3,116,000 bytes) and 1,040 rejections. All 65,536 texture masks matched. Grid, partial-group and offline
+dispatch runs matched 215 shader hashes, 172 submission records and eight diagnostics. Both Darwin objects
+reference Rust. Verify compute output on the Pi.
 
 Compute and render parameter packing from `dc83be0` matched 4,096 blocks of each kind, including empty
 and sparse tables, unbound render slots, repeated levels and relative mip offsets. The parity test uses a

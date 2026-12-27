@@ -1,6 +1,8 @@
 //! Workgroup selection and adaptive dispatch slicing for Metal compute pipelines.
 #![forbid(unsafe_code)]
 
+pub(crate) mod variant;
+
 use core::array::from_fn;
 use core::mem::offset_of;
 

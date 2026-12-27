@@ -9,6 +9,7 @@ rust_static_library(
         "src/coarsen_ffi.rs",
         "src/coarsen_ffi/hoist.rs",
         "src/compiler.rs",
+        "src/compiler/variant.rs",
         "src/compiler_ffi.rs",
         "src/lib.rs",
         "src/pass.rs",

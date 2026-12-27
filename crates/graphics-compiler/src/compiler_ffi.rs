@@ -147,3 +147,55 @@ unsafe extern "C" fn pectin_cs_track(
     };
     u.track(access, fixed.then_some(index), sampler, name);
 }
+
+use crate::compiler::variant::{self, Step, Variant};
+
+/// # Safety
+/// Supply a live, initialized texture key array for all MFCS_MAX_TEXTURES slots.
+// SAFETY: Unique implementation of pectin_cs_forbidden in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_forbidden(
+    formats: &[u8; crate::texture::SLOTS],
+    exact: u32,
+    writes: u32,
+    raster: u32,
+) -> u32 {
+    variant::forbidden(formats, exact, writes, raster)
+}
+
+/// # Safety
+/// Supply the exclusive variant context of one cloned shader and its synchronous
+/// non-unwinding pass driver. The driver must leave that context live, including
+/// after a rejected step, and must not retain any borrowed data.
+// SAFETY: Unique implementation of pectin_cs_prepare in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_prepare(
+    variant: Variant,
+    context: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+) -> bool {
+    variant.prepare(|step| {
+        // SAFETY: The caller lends the context until all steps finish. Calls are
+        // synchronous and sequential, and a failed step terminates the sequence.
+        unsafe { apply(context, step) }
+    })
+}
+
+// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_cs_offset_slot(base: u32, offset: u64, components: u32) -> i32 {
+    variant::offset_slot(base, offset, components)
+}
+
+// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_cs_packed_words(
+    components: u32,
+    bits: u32,
+    full_mask: bool,
+    base: u32,
+    alignment: u32,
+    offset: u32,
+) -> u32 {
+    variant::packed_words(components, bits, full_mask, base, alignment, offset)
+}

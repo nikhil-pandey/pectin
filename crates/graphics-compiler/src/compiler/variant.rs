@@ -1,0 +1,175 @@
+//! Prepare the workgroup and shared memory for one compute shader variant.
+
+use super::{Dimensions, MAX_GROUP, image_end};
+use crate::coarsen_ffi::{Def, Emit};
+use crate::texture::{SLOTS, format};
+use core::mem::offset_of;
+
+// Written and raster-read textures always use memory. Exact sampling also
+// excludes formats that lose precision on the texture unit.
+pub(crate) fn forbidden(formats: &[u8; SLOTS], exact: u32, writes: u32, raster: u32) -> u32 {
+    let mut mask = writes | raster;
+    for (slot, &key) in formats.iter().enumerate() {
+        let bit = 1 << slot;
+        if exact & bit != 0 && format::from_key(key).is_some_and(|f| f.inexact != 0) {
+            mask |= bit;
+        }
+    }
+    mask
+}
+
+#[repr(C)]
+pub(crate) struct Variant {
+    local: Dimensions,
+    whole: Dimensions,
+    base: u32,
+    pixel_bytes: u32,
+    width: u16,
+    height: u16,
+    bounded: bool,
+    coarsened: bool,
+    flush: bool,
+    buffers: bool,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub(crate) enum Stage {
+    Partial,
+    Image,
+    Hoist,
+    Guard,
+    Coarsen,
+    Workgroup,
+    Flush,
+    Place,
+}
+
+#[repr(C)]
+pub(crate) struct Step {
+    image_end: u32,
+    physical: [u16; 3],
+    stage: Stage,
+}
+
+const _: () = {
+    assert!(size_of::<Variant>() == 40 && align_of::<Variant>() == 4);
+    assert!(offset_of!(Variant, local) == 0 && offset_of!(Variant, whole) == 12);
+    assert!(offset_of!(Variant, base) == 24 && offset_of!(Variant, pixel_bytes) == 28);
+    assert!(offset_of!(Variant, width) == 32 && offset_of!(Variant, height) == 34);
+    assert!(offset_of!(Variant, bounded) == 36 && offset_of!(Variant, coarsened) == 37);
+    assert!(offset_of!(Variant, flush) == 38 && offset_of!(Variant, buffers) == 39);
+    assert!(size_of::<Step>() == 12 && align_of::<Step>() == 4);
+    assert!(offset_of!(Step, image_end) == 0 && offset_of!(Step, physical) == 4);
+    assert!(offset_of!(Step, stage) == 10 && size_of::<Stage>() == 1);
+};
+
+impl Variant {
+    pub(crate) fn prepare(self, mut apply: impl FnMut(Step) -> bool) -> bool {
+        let physical = if self.coarsened {
+            [MAX_GROUP as u16, 1, 1]
+        } else {
+            self.local.map(|axis| axis as u16)
+        };
+        let image_end = image_end(
+            self.base,
+            self.width.into(),
+            self.height.into(),
+            self.pixel_bytes,
+        );
+        let image = self.pixel_bytes != 0 && self.width != 0 && self.height != 0;
+
+        // Hoist before coarsening so collective copies stay outside virtual
+        // rounds. Lower copies at the physical size and place argument buffers
+        // last, after any shared mailbox created by hoisting.
+        for (needed, stage) in [
+            (self.local != self.whole, Stage::Partial),
+            (image, Stage::Image),
+            (self.flush && !self.bounded, Stage::Hoist),
+            (self.bounded && !self.coarsened, Stage::Guard),
+            (self.coarsened, Stage::Coarsen),
+            (true, Stage::Workgroup),
+            (self.flush, Stage::Flush),
+            (self.buffers, Stage::Place),
+        ] {
+            if needed
+                && !apply(Step {
+                    image_end,
+                    physical,
+                    stage,
+                })
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+// Preserve the whole-group stride and index even in a partial group. The
+// reported threads_per_threadgroup uses the same dimensions here. Apple GPUs
+// instead use the partial group's own size for that value and the index.
+pub(crate) fn partial_id<'a>(
+    b: &Emit<'a>,
+    local: Def<'a>,
+    [x, y, z]: Dimensions,
+    index: bool,
+    bits: u32,
+) -> Def<'a> {
+    let id = if index {
+        let row = b.add(
+            b.mul_imm(b.channel(local, 2), y.into()),
+            b.channel(local, 1),
+        );
+        b.add(b.mul_imm(row, x.into()), b.channel(local, 0))
+    } else {
+        let size = b.extent(x as i32, y as i32, z as i32);
+        b.add(b.mul(b.group_id(), size), local)
+    };
+    b.convert(id, bits)
+}
+
+pub(crate) fn grid_guard<'a>(b: &Emit<'a>, id: Def<'a>, limit: Def<'a>) -> Def<'a> {
+    let inside = |axis| b.unsigned_lt(b.channel(id, axis), b.channel(limit, axis));
+    b.and(b.and(inside(0), inside(1)), inside(2))
+}
+
+// The parameter table contains one 32-bit byte offset per dynamic buffer.
+// Unrelated UBO reads stay as they are. An overlapping read must be entirely
+// representable as consecutive slots or compilation fails.
+pub(crate) fn offset_slot(base: u32, offset: u64, components: u32) -> i32 {
+    const UNRELATED: i32 = -1;
+    const UNRESOLVED: i32 = -2;
+    let base = u64::from(base);
+    let limit = base + 4 * super::BUFFERS as u64;
+    let end = offset.wrapping_add(4 * u64::from(components));
+    if end <= base || offset >= limit {
+        UNRELATED
+    } else if offset < base || !(offset - base).is_multiple_of(4) || end > limit {
+        UNRESOLVED
+    } else {
+        ((offset - base) / 4) as i32
+    }
+}
+
+// A full, 4-byte-aligned half2 or half4 can use a single 32- or 64-bit
+// shared-memory transaction. Keep masked stores at their original width.
+pub(crate) fn packed_words(
+    components: u32,
+    bits: u32,
+    full_mask: bool,
+    base: u32,
+    alignment: u32,
+    offset: u32,
+) -> u32 {
+    if bits == 16
+        && matches!(components, 2 | 4)
+        && full_mask
+        && alignment >= 4
+        && base.wrapping_add(offset).is_multiple_of(4)
+    {
+        components / 2
+    } else {
+        0
+    }
+}

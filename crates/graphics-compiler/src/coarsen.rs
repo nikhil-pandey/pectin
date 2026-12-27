@@ -287,32 +287,44 @@ pub(crate) struct Live<'a> {
     slots: Slots<'a>,
 }
 
+// The same pairwise packing is used for virtual registers and aligned
+// shared-memory loads and stores.
+pub(crate) fn pack_half<'a>(b: &Emit<'a>, value: Def<'a>, words: u32) -> Def<'a> {
+    let word = |i| b.pack(b.channel(value, i), b.channel(value, i + 1));
+    let low = word(0);
+    if words == 1 {
+        low
+    } else {
+        b.vec2(low, word(2))
+    }
+}
+
+pub(crate) fn unpack_half<'a>(b: &Emit<'a>, raw: Def<'a>, words: u32) -> Def<'a> {
+    let word = b.channel(raw, 0);
+    let x = b.low(word);
+    let y = b.high(word);
+    if words == 1 {
+        b.vec2(x, y)
+    } else {
+        let word = b.channel(raw, 1);
+        b.vec4(x, y, b.low(word), b.high(word))
+    }
+}
+
 impl<'a> Live<'a> {
     fn pack(&self, b: &Emit<'a>) -> Def<'a> {
-        if !self.packed {
-            return self.def;
-        }
-        let word = |i| b.pack(b.channel(self.def, i), b.channel(self.def, i + 1));
-        let low = word(0);
-        if self.slots.shape.components == 1 {
-            low
+        if self.packed {
+            pack_half(b, self.def, self.slots.shape.components)
         } else {
-            b.vec2(low, word(2))
+            self.def
         }
     }
 
     fn unpack(&self, b: &Emit<'a>, raw: Def<'a>) -> Def<'a> {
-        if !self.packed {
-            return raw;
-        }
-        let word = b.channel(raw, 0);
-        let x = b.low(word);
-        let y = b.high(word);
-        if self.slots.shape.components == 1 {
-            b.vec2(x, y)
+        if self.packed {
+            unpack_half(b, raw, self.slots.shape.components)
         } else {
-            let word = b.channel(raw, 1);
-            b.vec4(x, y, b.low(word), b.high(word))
+            raw
         }
     }
 

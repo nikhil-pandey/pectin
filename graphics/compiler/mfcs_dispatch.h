@@ -71,6 +71,42 @@ struct pectin_cs_memory pectin_cs_memory(struct pectin_image_block block, struct
                                          uint32_t shared, uint32_t mask, const uint32_t *bound, const uint32_t *required);
 struct pectin_cs_placement pectin_cs_place(uint32_t shared, const uint16_t lengths[31]);
 
+/* A single synchronous driver owns the cloned shader throughout lowering. */
+struct pectin_cs_variant {
+   uint32_t local[3], whole[3];
+   uint32_t base, pixel_bytes;
+   uint16_t width, height;
+   bool bounded, coarsened, flush, buffers;
+};
+
+enum {
+   CS_PARTIAL, CS_IMAGE, CS_HOIST, CS_GUARD, CS_COARSEN, CS_WORKGROUP, CS_FLUSH, CS_PLACE,
+};
+struct pectin_cs_step {
+   uint32_t image_end;
+   uint16_t physical[3];
+   uint8_t stage;
+};
+
+_Static_assert(sizeof(struct pectin_cs_variant) == 40 && _Alignof(struct pectin_cs_variant) == 4 &&
+               offsetof(struct pectin_cs_variant, local) == 0 && offsetof(struct pectin_cs_variant, whole) == 12 &&
+               offsetof(struct pectin_cs_variant, base) == 24 && offsetof(struct pectin_cs_variant, pixel_bytes) == 28 &&
+               offsetof(struct pectin_cs_variant, width) == 32 && offsetof(struct pectin_cs_variant, height) == 34 &&
+               offsetof(struct pectin_cs_variant, bounded) == 36 && offsetof(struct pectin_cs_variant, coarsened) == 37 &&
+               offsetof(struct pectin_cs_variant, flush) == 38 && offsetof(struct pectin_cs_variant, buffers) == 39,
+               "pectin_cs_variant");
+_Static_assert(sizeof(struct pectin_cs_step) == 12 && _Alignof(struct pectin_cs_step) == 4 &&
+               offsetof(struct pectin_cs_step, image_end) == 0 && offsetof(struct pectin_cs_step, physical) == 4 &&
+               offsetof(struct pectin_cs_step, stage) == 10, "pectin_cs_step");
+
+uint32_t pectin_cs_forbidden(const uint8_t formats[16], uint32_t exact, uint32_t writes, uint32_t raster);
+bool pectin_cs_prepare(struct pectin_cs_variant, void *context, bool (*apply)(void *, struct pectin_cs_step));
+
+enum { CS_OFFSET_UNRELATED = -1, CS_OFFSET_UNRESOLVED = -2 };
+int32_t pectin_cs_offset_slot(uint32_t base, uint64_t offset, uint32_t components);
+uint32_t pectin_cs_packed_words(uint32_t components, uint32_t bits, bool full_mask,
+                                uint32_t base, uint32_t alignment, uint32_t offset);
+
 /* All groups in a box run the same compiled variant. */
 struct pectin_cs_box {
    uint32_t first[3], groups[3], local[3];

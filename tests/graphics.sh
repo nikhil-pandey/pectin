@@ -42,7 +42,7 @@ bash "$root/tools/graphics/gpu_test/build.sh"
 
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes compositor_failures color_nir sampling_nir texel_nir tmu_nir \
-    attributes_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
+    attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
         "$out/lib/libpectin_graphics_compiler.a" "${graphics_libs[@]}" libdiagnostics.a \

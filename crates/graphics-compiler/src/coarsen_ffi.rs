@@ -227,6 +227,8 @@ operations! {
     53 mul_imm(value: Def<'a>, other: u64) -> Def<'a>;
     54 add(x: Def<'a>, y: Def<'a>) -> Def<'a>;
     55 mul(x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    56 unsigned_lt(x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    57 and(x: Def<'a>, y: Def<'a>) -> Def<'a>;
 }
 
 const _: () = {
@@ -234,7 +236,7 @@ const _: () = {
     assert!(offset_of!(Site, instr) == 0 && offset_of!(Site, node) == 8);
     assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 56 * 8 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 58 * 8 && align_of::<Ops>() == 8);
 };
 
 trait Operand<'a> {
@@ -606,4 +608,56 @@ unsafe extern "C" fn pectin_workgroup_control<'a>(
         false,
     )
     .0
+}
+
+/// # Safety
+/// Supply wg_ops and an exclusive Mesa cursor before the intrinsic, a linked
+/// 32-bit local ID from that shader, and three initialized group dimensions.
+/// The requested width must be the unsigned result width of the intrinsic.
+// SAFETY: Sole implementation of pectin_cs_partial_id in mfcs_coarsen.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_partial_id<'a>(
+    ops: &'a Ops<'a>,
+    builder: Builder<'a>,
+    local: Def<'a>,
+    whole: &[u32; 3],
+    index: bool,
+    bits: u32,
+) -> Def<'a> {
+    crate::compiler::variant::partial_id(&Emit { ops, builder }, local, *whole, index, bits)
+}
+
+/// # Safety
+/// Supply wg_ops, an exclusive cursor at the start of the entry point, and
+/// two linked 32-bit triples defined before that cursor in the same shader.
+// SAFETY: Sole implementation of pectin_cs_grid_guard in mfcs_coarsen.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_grid_guard<'a>(
+    ops: &'a Ops<'a>,
+    builder: Builder<'a>,
+    id: Def<'a>,
+    limit: Def<'a>,
+) -> Def<'a> {
+    crate::compiler::variant::grid_guard(&Emit { ops, builder }, id, limit)
+}
+
+/// # Safety
+/// Supply wg_ops and an exclusive cursor before the shared access. The linked
+/// input must be the store's 16-bit vector or the replacement load's 32-bit
+/// words, with the nonzero word count returned by pectin_cs_packed_words.
+// SAFETY: Unique implementation of pectin_cs_repack in mfcs_coarsen.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_repack<'a>(
+    ops: &'a Ops<'a>,
+    builder: Builder<'a>,
+    input: Def<'a>,
+    words: u32,
+    store: bool,
+) -> Def<'a> {
+    let b = Emit { ops, builder };
+    if store {
+        coarsen::pack_half(&b, input, words)
+    } else {
+        coarsen::unpack_half(&b, input, words)
+    }
 }
