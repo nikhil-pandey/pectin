@@ -12,6 +12,24 @@
 #define RP_SHADOW_CACHE_MAX 64u
 #define PECTIN_SHADOW_LEVELS 15u
 
+struct pectin_shadow_transfers {
+   uint8_t levels[PECTIN_SHADOW_LEVELS], count;
+   bool chain, sync;
+};
+struct pectin_copy_mode {
+   bool queued, wait;
+};
+_Static_assert(sizeof(struct pectin_shadow_transfers) == 18 && _Alignof(struct pectin_shadow_transfers) == 1 &&
+               offsetof(struct pectin_shadow_transfers, levels) == 0 && offsetof(struct pectin_shadow_transfers, count) == 15 &&
+               offsetof(struct pectin_shadow_transfers, chain) == 16 && offsetof(struct pectin_shadow_transfers, sync) == 17,
+               "pectin_shadow_transfers");
+_Static_assert(sizeof(struct pectin_copy_mode) == 2 && _Alignof(struct pectin_copy_mode) == 1 &&
+               offsetof(struct pectin_copy_mode, queued) == 0 && offsetof(struct pectin_copy_mode, wait) == 1,
+               "pectin_copy_mode");
+/* Validate the surface layout and level count (at most PECTIN_SHADOW_LEVELS) before planning. */
+struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
+struct pectin_copy_mode pectin_shadow_mode(bool queue, bool destination_clean, bool source_clean);
+
 struct pectin_bo_pool {
    uint32_t size[RP_BO_POOL_MAX];
    uint32_t count, mapped;

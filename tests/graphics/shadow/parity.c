@@ -215,9 +215,37 @@ compare_views(unsigned levels, unsigned level, unsigned variant)
    ++store_cases;
 }
 
+static void
+compare_transfers(void)
+{
+   for (unsigned flags = 0; flags < 8; ++flags) {
+      const bool queue = flags & 1, destination_clean = flags & 2, source_clean = flags & 4;
+      const struct pectin_copy_mode mode = pectin_shadow_mode(queue, destination_clean, source_clean);
+      assert(mode.queued == (queue && destination_clean));
+      assert(mode.wait == (!mode.queued || !source_clean));
+   }
+   for (unsigned levels = 1; levels <= MFCS_MAX_LEVELS; ++levels) {
+      for (unsigned mask = 0; mask < (1u << levels); ++mask) {
+         for (unsigned clean = 0; clean < 2; ++clean) {
+            const struct pectin_shadow_transfers plan = pectin_shadow_transfers(levels, mask, clean);
+            assert(plan.chain == (levels > 1));
+            assert(plan.sync == (levels > 1 && !clean));
+            unsigned count = 0;
+            for (unsigned level = 0; level < levels; ++level)
+               if (levels == 1 || (mask & (1u << level))) {
+                  assert(plan.levels[count] == level);
+                  count++;
+               }
+            assert(plan.count == count);
+         }
+      }
+   }
+}
+
 int
 main(void)
 {
+   compare_transfers();
    compare_pool();
    const uint32_t needs[] = { 0, 1 << 20, 32 << 20, 64 << 20, (64 << 20) + 1, UINT32_MAX };
    for (unsigned k = 0; k < sizeof(needs) / sizeof(needs[0]); k++) {

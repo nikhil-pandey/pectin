@@ -90,3 +90,20 @@ unsafe extern "C" fn pectin_shadow_evict(
         offset,
     )
 }
+
+// SAFETY: Unique by-value implementation in mfcs_shadow.h. The caller
+// has validated the mip layout against MFCS_MAX_LEVELS.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_shadow_transfers(levels: u32, mask: u32, no_sync: bool) -> shadow::Transfers {
+    shadow::Transfers::plan(levels, mask, no_sync)
+}
+
+// SAFETY: Unique scalar export returning the two flags in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_shadow_mode(
+    queue: bool,
+    destination_clean: bool,
+    source_clean: bool,
+) -> shadow::CopyMode {
+    shadow::CopyMode::new(queue, destination_clean, source_clean)
+}

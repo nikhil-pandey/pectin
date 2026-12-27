@@ -4094,54 +4094,43 @@ tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface 
       mf_perf_trace("S%u.%u/f%u/%ux%u/l%u/c%u", src_l0->bo->handle, src_l0->offset, mtl, width, height,
                     levels, (unsigned)src_l0->bo->no_sync);
    const uint64_t t0 = mf_perf_now_ns();
-   struct mf_submit_tfu tfu;
-   if (levels > 1) {
-      /* Sync the source raster BO once before the mip loop instead of
-       * re-syncing on every level (dst is an unmapped UIF shadow with no_sync=true). */
-      if (!src_l0->bo->no_sync && g_dev.ops->bo_sync &&
-          !g_dev.ops->bo_sync(g_dev.backend, src_l0->bo)) {
-         snprintf(err, err_size, "mip chain source cache sync failed (%ux%u, format %u)", width, height, mtl);
-         mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-         return 0;
-      }
-      for (uint32_t l = 0; l < levels; l++) {
-         if (!(copy_mask & (1u << l)))
-            continue;
-         struct mf_surface src, dst;
-         mf_surface_init_miptree_level(&dst, dst_l0->bo, 0, mt, l, dst_l0->format);
-         mf_surface_init_raster(&src, src_l0->bo, level_offset[l], dst.width, dst.height, level_pitch[l],
-                                src_l0->format);
-         if (!mf_tfu_raster_to_uif(&g_dev, &src, &dst, &tfu)) {
-            snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst.width,
-                     dst.height, mtl);
-            mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-            return 0;
-         }
-         if (tfu.bo_handles[1])
-            tfu.bo_pre_nosync_mask |= (1u << 1);
-         if (receipts ? !(receipts[l] = mf_iokit_submit_tfu_async(g_kio_used, &tfu))
-                      : !g_dev.ops->submit_tfu(g_dev.backend, &tfu)) {
-            snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst.width,
-                     dst.height, mtl);
-            mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-            return 0;
-         }
-      }
-      mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-      return 1;
+   const struct pectin_shadow_transfers plan = pectin_shadow_transfers(levels, copy_mask, src_l0->bo->no_sync);
+   bool ok = true;
+   if (plan.sync && g_dev.ops->bo_sync && !g_dev.ops->bo_sync(g_dev.backend, src_l0->bo)) {
+      snprintf(err, err_size, "mip chain source cache sync failed (%ux%u, format %u)", width, height, mtl);
+      ok = false;
    }
-   bool ok = mf_tfu_raster_to_uif(&g_dev, src_l0, dst_l0, &tfu);
-   if (ok && receipts)
-      ok = (receipts[0] = mf_iokit_submit_tfu_async(g_kio_used, &tfu)) != 0;
-   else if (ok)
-      ok = g_dev.ops->submit_tfu(g_dev.backend, &tfu);
-   if (!ok) {
-      snprintf(err, err_size, "texture copy for sampling failed (%ux%u, format %u)", width, height, mtl);
-      mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-      return 0;
+   for (unsigned i = 0; ok && i < plan.count; ++i) {
+      const uint32_t l = plan.levels[i];
+      struct mf_surface raster, tiled;
+      const struct mf_surface *src = src_l0, *dst = dst_l0;
+      if (plan.chain) {
+         mf_surface_init_miptree_level(&tiled, dst_l0->bo, 0, mt, l, dst_l0->format);
+         mf_surface_init_raster(&raster, src_l0->bo, level_offset[l], tiled.width, tiled.height, level_pitch[l],
+                                src_l0->format);
+         src = &raster;
+         dst = &tiled;
+      }
+      struct mf_submit_tfu tfu;
+      ok = mf_tfu_raster_to_uif(&g_dev, src, dst, &tfu);
+      if (ok) {
+         if (plan.chain && tfu.bo_handles[1])
+            tfu.bo_pre_nosync_mask |= (1u << 1);
+         if (receipts) {
+            receipts[l] = mf_iokit_submit_tfu_async(g_kio_used, &tfu);
+            ok = receipts[l] != 0;
+         } else {
+            ok = g_dev.ops->submit_tfu(g_dev.backend, &tfu);
+         }
+      }
+      if (!ok && plan.chain)
+         snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst->width,
+                  dst->height, mtl);
+      else if (!ok)
+         snprintf(err, err_size, "texture copy for sampling failed (%ux%u, format %u)", width, height, mtl);
    }
    mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-   return 1;
+   return ok;
 }
 
 static int
@@ -4857,13 +4846,13 @@ rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
             }
       }
       /* A queued copy runs after the jobs submitted before it. A direct one, and a sync by the CPU, wait. */
-      const bool queued = rp_queues(ps) && sh->dst.bo->no_sync;
-      if (!queued || !sh->src.bo->no_sync)
+      const struct pectin_copy_mode mode = pectin_shadow_mode(rp_queues(ps), sh->dst.bo->no_sync, sh->src.bo->no_sync);
+      if (mode.wait)
          rp_wait_storage_locked(sh->handle, sh->src.bo->offset, sh->src.bo->shared_read, sh->src.bo->surface_id);
       const uint32_t dirty = sh->cache_ent ? pectin_shadow_dirty(sh->cache_ent->dirty_levels, sh->levels) : 0;
       if (!tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, dirty ? dirty : UINT32_MAX,
                                   sh->level_offset, sh->level_pitch,
-                                  &sh->mt, sh->width, sh->height, sh->mtl, queued ? sh->receipts : NULL,
+                                  &sh->mt, sh->width, sh->height, sh->mtl, mode.queued ? sh->receipts : NULL,
                                   err, err_size))
          return 0;
       sh->needs_copy = false;

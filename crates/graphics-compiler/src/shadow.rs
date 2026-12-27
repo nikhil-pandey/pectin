@@ -244,3 +244,59 @@ const _: () = {
     assert!(size_of::<Removals>() == 68 && align_of::<Removals>() == 4);
     assert!(offset_of!(Removals, count) == 0 && offset_of!(Removals, index) == 4);
 };
+
+// A mip chain shares one source sync, even when no dirty level is
+// selected. For a standalone surface the backend handles synchronization
+// and the copy always includes level zero, irrespective of the mask.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Transfers {
+    levels: [u8; LEVELS],
+    count: u8,
+    chain: bool,
+    sync: bool,
+}
+
+impl Transfers {
+    pub(crate) fn plan(levels: u32, mask: u32, no_sync: bool) -> Self {
+        let mut result = Self::default();
+        if levels <= 1 {
+            result.count = 1;
+            return result;
+        }
+        assert!(levels <= LEVELS as u32);
+        result.chain = true;
+        result.sync = !no_sync;
+        for level in 0..levels {
+            if mask & (1 << level) != 0 {
+                result.levels[result.count as usize] = level as u8;
+                result.count += 1;
+            }
+        }
+        result
+    }
+}
+
+#[repr(C)]
+pub(crate) struct CopyMode {
+    queued: bool,
+    wait: bool,
+}
+
+impl CopyMode {
+    pub(crate) fn new(queue: bool, destination_clean: bool, source_clean: bool) -> Self {
+        let queued = queue && destination_clean;
+        Self {
+            queued,
+            wait: !queued || !source_clean,
+        }
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Transfers>() == 18 && align_of::<Transfers>() == 1);
+    assert!(offset_of!(Transfers, levels) == 0 && offset_of!(Transfers, count) == 15);
+    assert!(offset_of!(Transfers, chain) == 16 && offset_of!(Transfers, sync) == 17);
+    assert!(size_of::<CopyMode>() == 2 && align_of::<CopyMode>() == 1);
+    assert!(offset_of!(CopyMode, queued) == 0 && offset_of!(CopyMode, wait) == 1);
+};
