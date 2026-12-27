@@ -4,6 +4,7 @@
 use core::mem::offset_of;
 
 pub mod format;
+mod imageblock;
 mod sampling;
 mod texel;
 pub(crate) mod tmu;

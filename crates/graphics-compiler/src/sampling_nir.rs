@@ -4,6 +4,8 @@
     reason = "Synchronous calls into Mesa's inline NIR builders"
 )]
 
+pub(crate) mod imageblock;
+
 use crate::texture::{Key, format::Format};
 use core::ffi::c_void;
 use core::marker::PhantomData;

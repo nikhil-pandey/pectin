@@ -1,5 +1,6 @@
 /* Mesa's inline builders, generated opcodes and private fields for nir/math.rs and nir/air2nir.rs. */
 #include "air_math.h"
+#include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.rs");
@@ -349,19 +350,8 @@ void
 pectin_nir_slice_store(nir_builder *b, uint32_t slot, value dst_size, value member, value origin, value lod,
                        bool is_float, uint32_t bits, uint32_t count)
 {
-   /* The subpass format encodes the entire pixel type for decode_ib_flush_fmt in mfcs.c. */
-   static const enum pipe_format formats[2][2][4] = {
-      {
-         { PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT },
-         { PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32_UINT, PIPE_FORMAT_R32G32B32A32_UINT },
-      },
-      {
-         { PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT },
-         { PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT },
-      },
-   };
    nir_image_store(b, nir_imm_int(b, slot), dst_size, member, origin, lod,
-                   .image_dim = GLSL_SAMPLER_DIM_SUBPASS, .format = formats[is_float][bits == 32][count - 1],
+                   .image_dim = GLSL_SAMPLER_DIM_SUBPASS, .format = ib_slice_formats[is_float][bits == 32][count - 1],
                    .src_type = nir_type_uint32);
    if (slot + 1 > b->shader->info.num_images)
       b->shader->info.num_images = slot + 1;

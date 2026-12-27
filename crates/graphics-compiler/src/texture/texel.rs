@@ -9,7 +9,7 @@ const PARAM_TEX: u32 = 16;
 const CS_MIP: u32 = 288;
 const CS_LAYERS: u32 = 4128;
 const LEVELS: u32 = 15;
-const SSBO_BASE: i32 = 32;
+pub(super) const SSBO_BASE: i32 = 32;
 
 impl<'a> Builder<'a> {
     pub(crate) fn size(self) -> Def<'a> {

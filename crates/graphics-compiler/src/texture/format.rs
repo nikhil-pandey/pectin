@@ -237,6 +237,16 @@ impl Format {
         self.bytes.into()
     }
 
+    /// Number of whole words that can be copied without a conversion.
+    pub(super) fn imageblock_words(&self, channels: u32, bits: u32) -> Option<u32> {
+        match (self.kind, channels, bits) {
+            (Rg16F, 2, 16) => Some(1),
+            (Rgba16F, 4, 16) => Some(2),
+            (Rgba32F, 4, 32) => Some(4),
+            _ => None,
+        }
+    }
+
     pub(super) fn block_compressed(&self) -> bool {
         matches!(self.kind, Bc)
     }
