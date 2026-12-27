@@ -1893,6 +1893,10 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
       nir_def *mask = getd(c, LLVMGetOperand(inst, nargs - 1));
       if (c->failed)
          return true;
+      if (v1 && v0->bit_size != v1->bit_size) {
+         fail(c, "OpenCL shuffle inputs have different element widths");
+         return true;
+      }
       const unsigned n = v0->num_components == 3 ? 4 : v0->num_components;
       nir_def *out[NIR_MAX_VEC_COMPONENTS];
       for (unsigned i = 0; i < mask->num_components; i++) {

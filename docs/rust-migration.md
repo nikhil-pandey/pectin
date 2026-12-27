@@ -1319,6 +1319,11 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**OpenCL shuffle element widths.** At `83d4b60`, a two-input shuffle with 8-bit and 16-bit elements emitted
+two `bcsel` operations with inconsistent source widths. Mesa requires the selected values to have equal
+widths. Reject the mismatched inputs after operand lookup, before passing them to the Rust builder.
+The corrected C translator reported the mismatch and matched the original output on 120 valid shuffles.
+
 **Deferred pipeline memory flags.** At `f5afbd5`, WindowServer could skip the ready poll for a required or
 dynamic shader. On the unshared draw path, `rv_ws_air_submit_before` then read the stage flags while
 `rp_inspect_templates` could still be writing them outside the pipeline lock. Passing both flags by value
