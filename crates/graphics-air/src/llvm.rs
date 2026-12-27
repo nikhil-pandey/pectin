@@ -15,6 +15,8 @@ use core::slice;
 pub(crate) mod ir;
 #[cfg(not(test))]
 pub(crate) mod pointer;
+#[cfg(not(test))]
+pub(crate) mod translate;
 
 type Handle = *mut c_void;
 

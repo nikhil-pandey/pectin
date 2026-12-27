@@ -15,7 +15,8 @@ _Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTy
                LLVMArrayTypeKind == 11 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13 &&
                LLVMScalableVectorTypeKind == 17 && LLVMBFloatTypeKind == 18,
                "LLVM type kinds");
-_Static_assert(sizeof(LLVMOpcode) == 4 && LLVMSwitch == 3 && LLVMCondBr == 71 &&
+_Static_assert(sizeof(LLVMOpcode) == 4 && LLVMRet == 1 && LLVMSwitch == 3 && LLVMUnreachable == 7 &&
+               LLVMUncondBr == 70 && LLVMCondBr == 71 &&
                LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
                LLVMFMul == 13 && LLVMUDiv == 14 && LLVMSDiv == 15 && LLVMFDiv == 16 && LLVMURem == 17 &&
                LLVMSRem == 18 && LLVMFRem == 19 && LLVMShl == 20 && LLVMLShr == 21 && LLVMAShr == 22 &&
@@ -58,6 +59,34 @@ bool mf_air_static_init_evaluated(LLVMModuleRef module);
 /* An active predicate removes two metadata entries from the writable array.
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
 int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
+
+/* Interface metadata borrows the module until the input or output is emitted.
+ * Binding fails on an unresolved predicate or a native emission error. */
+struct mf_air_io_binding {
+   LLVMValueRef kind, detail, members;
+   int64_t address_space, target, clip_count;
+   uint32_t index, location, size;
+   bool present, uniform, unused, flat, linear, centroid, sample;
+   bool second_source, any_depth, has_space, has_clip_count;
+};
+_Static_assert(sizeof(struct mf_air_io_binding) == 72 && _Alignof(struct mf_air_io_binding) == 8 &&
+               offsetof(struct mf_air_io_binding, address_space) == 24 &&
+               offsetof(struct mf_air_io_binding, index) == 48 &&
+               offsetof(struct mf_air_io_binding, present) == 60 &&
+               offsetof(struct mf_air_io_binding, has_clip_count) == 70, "AIR binding layout");
+struct ctx;
+struct outputs;
+bool mf_air_bind_interface(struct ctx *ctx, LLVMValueRef fn, LLVMValueRef inputs,
+                           LLVMTypeRef ret, LLVMValueRef outputs, struct outputs *vars);
+struct mf_air_tile_error {
+   int64_t target, offset;
+   uint32_t index;
+};
+_Static_assert(sizeof(struct mf_air_tile_error) == 24 && offsetof(struct mf_air_tile_error, index) == 16,
+               "AIR tile error");
+bool mf_air_tile_members(LLVMValueRef members, uint32_t offsets[8], uint32_t targets[8], uint32_t *count,
+                         uint32_t *mask, struct mf_air_tile_error *error);
+bool mf_air_per_sample(LLVMValueRef args);
 
 /* All handles borrow a live, immutable LLVM module for the call. The shape
  * query always writes the component count. For non-numeric types it leaves

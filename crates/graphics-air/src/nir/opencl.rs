@@ -64,9 +64,9 @@ unsafe extern "C" fn mf_air_opencl_query<'a>(
         int64: false,
     };
     match opencl::query(b, &mut call, &mut out.buffer_mask) {
-        Ok(value) => out.value = value.0,
+        Ok(Some(value)) => out.value = value.0,
         Err(Error::Other) => return out,
-        Err(Error::MissingDimension) => {}
+        Ok(None) | Err(Error::MissingDimension) => {}
         Err(Error::InvalidTexture) => out.invalid_texture = true,
     }
     out.handled = true;

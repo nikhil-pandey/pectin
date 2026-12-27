@@ -124,6 +124,7 @@ unsafe extern "C" {
     );
     fn pectin_nir_after_block(b: Builder<'_>, block: *mut c_void);
     fn pectin_nir_break_if<'a>(b: Builder<'a>, done: Pred<'a>);
+    fn pectin_nir_atomic_ssa(b: Builder<'_>);
     fn nir_push_if<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void;
     fn nir_pop_if(b: Builder<'_>, node: *mut c_void);
     fn nir_push_loop(b: Builder<'_>) -> *mut c_void;
@@ -218,6 +219,40 @@ impl<'a> Builder<'a> {
         body(value);
         // SAFETY: The matching break initialized the exit block.
         unsafe { mf_loop_end(self, &state) };
+    }
+
+    // A compare-exchange loop has its test at the end of the body. In an
+    // unstructured function the failed comparison jumps directly to the head.
+    pub(crate) fn atomic_retry(self, attempt: impl FnOnce() -> Pred<'a>) {
+        // SAFETY: The builder owns the active implementation and both new
+        // blocks. In structured mode Mesa tracks the loop on its own stack.
+        let blocks = unsafe {
+            if pectin_nir_structured(self) {
+                nir_push_loop(self);
+                None
+            } else {
+                let head = pectin_nir_append_block(self);
+                let exit = pectin_nir_append_block(self);
+                pectin_nir_goto(self, head);
+                pectin_nir_after_block(self, head);
+                Some((head, exit))
+            }
+        };
+        let done = attempt();
+        assert_eq!(done.components(), 1);
+        // SAFETY: Close the same loop with a scalar predicate from this
+        // shader. The structured path lowers its local stores before the
+        // caller emits a fresh result load, as in the original translator.
+        unsafe {
+            if let Some((head, exit)) = blocks {
+                pectin_nir_goto_if(self, exit, done, head);
+                pectin_nir_after_block(self, exit);
+            } else {
+                pectin_nir_break_if(self, done);
+                nir_pop_loop(self, null_mut());
+                pectin_nir_atomic_ssa(self);
+            }
+        }
     }
 }
 

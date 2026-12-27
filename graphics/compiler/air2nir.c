@@ -1,6 +1,6 @@
-/* air2nir.c - prototype AIR (Apple Metal IR, LLVM bitcode) -> NIR translator.
- * See air2nir.h for scope. Uses only the LLVM-C API (Homebrew LLVM 23 reads
- * AIR 2.9 bitcode as-is) and Mesa's nir_builder. */
+/* Native AIR interface for crates/graphics-air. Keep LLVM module edits,
+ * Mesa's private graph structures and the per-shader value cache here.
+ * Rust owns translation order, operand analysis and lowering policy. */
 #include "air2nir.h"
 #include "air_analysis.h"
 #include "air_lower.h"
@@ -16,8 +16,6 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
-/* air2nir_passes.cpp */
-int mf_air_run_cleanup_passes(LLVMModuleRef mod);
 
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir.h"
@@ -64,6 +62,8 @@ address(const struct aval *a)
       .which = a->which,
    };
 }
+
+_Static_assert(MAX_AGG == 24 && MF_AIR_TILE_MAX_RTS == 8, "Rust AIR interface limits");
 
 struct phi_var {
    LLVMValueRef phi;
@@ -136,54 +136,6 @@ md_str(LLVMValueRef v)
    if (!v || !LLVMIsAMDString(v))
       return NULL;
    return LLVMGetMDString(v, &len);
-}
-
-static unsigned
-md_ops(LLVMValueRef node, LLVMValueRef *ops, unsigned max)
-{
-   const unsigned total = LLVMGetMDNodeNumOperands(node);
-   const unsigned n = total > max ? max : total;
-   LLVMValueRef stack[64];
-   LLVMValueRef *tmp = total <= 64 ? stack : malloc(total * sizeof(*tmp));
-   if (!tmp)
-      return 0;
-   LLVMGetMDNodeOperands(node, tmp);
-   memcpy(ops, tmp, n * sizeof(*ops));
-   if (tmp != stack)
-      free(tmp);
-   return n;
-}
-
-/* LLVM's signed and unsigned accessors require representable values.
- * For wider metadata keep the low word returned by release builds. */
-static LLVMValueRef
-md_int_word(LLVMValueRef v)
-{
-   if (!v || !LLVMIsAConstantInt(v))
-      return NULL;
-   LLVMTypeRef type = LLVMTypeOf(v);
-   if (LLVMGetIntTypeWidth(type) > 64)
-      return LLVMConstTrunc(v, LLVMInt64TypeInContext(LLVMGetTypeContext(type)));
-   return v;
-}
-
-static int64_t
-md_int(LLVMValueRef v, int64_t dflt)
-{
-   LLVMValueRef word = md_int_word(v);
-   return word ? LLVMConstIntGetSExtValue(word) : dflt;
-}
-
-/* index of MDString 'key' in ops[], or -1 */
-static int
-md_find(LLVMValueRef *ops, unsigned n, const char *key)
-{
-   for (unsigned i = 0; i < n; i++) {
-      const char *s = md_str(ops[i]);
-      if (s && !strcmp(s, key))
-         return (int)i;
-   }
-   return -1;
 }
 
 /* ---- types --------------------------------------------------------------- */
@@ -443,15 +395,6 @@ varying_slot(struct ctx *c, const char *name)
    return VARYING_SLOT_VAR0 + c->vary->count++;
 }
 
-static int
-fc_predicate(struct ctx *c, LLVMValueRef *ops, unsigned *n, unsigned at)
-{
-   int present = mf_air_fc_predicate(ops, n, at);
-   if (present < 0)
-      fail(c, "function-constant predicate did not fold");
-   return present;
-}
-
 /* I/O variables are 32-bit (V3D's VPM/varyings/TLB paths are 32-bit);
  * 16-bit AIR values are converted at the boundary. */
 static const struct glsl_type *
@@ -494,337 +437,296 @@ io_store(struct ctx *c, nir_variable *var, nir_def *d)
    nir_store_var(&c->b, var, d, nir_component_mask(d->num_components));
 }
 
-static void
-bind_args(struct ctx *c, LLVMValueRef fn, LLVMValueRef args_md)
+bool
+pectin_air_input(struct ctx *c, LLVMValueRef fn, const struct mf_air_io_binding *binding)
 {
    nir_builder *b = &c->b;
-   LLVMValueRef entries[64];
-   unsigned ne = md_ops(args_md, entries, 64);
-   if (b->shader->info.stage == MESA_SHADER_FRAGMENT) {
-      for (unsigned e = 0; e < ne; e++) {
-         LLVMValueRef ops[32];
-         const unsigned n = md_ops(entries[e], ops, 32);
-         const char *kind = n >= 2 ? md_str(ops[1]) : NULL;
-         if (kind && (!strcmp(kind, "air.sample_id") ||
-                      ((!strcmp(kind, "air.fragment_input") || !strcmp(kind, "air.position")) &&
-                       md_find(ops, n, "air.sample") >= 0)))
-            c->per_sample = true;
-      }
-      /* per-sample shading in 4x passes (vir.c: force_per_sample_msaa; the GL shader state
-       * record's enable_sample_rate_shading) */
-      b->shader->info.fs.uses_sample_shading = c->per_sample;
-   }
-   for (unsigned e = 0; e < ne && !c->failed; e++) {
-      LLVMValueRef ops[32];
-      unsigned n = md_ops(entries[e], ops, 32);
-      if (n < 2)
-         continue;
-      const unsigned argi = (unsigned)md_int(ops[0], -1);
-      /* a predicated argument exists only when its predicate is true; when
-       * absent its uses were dead-code eliminated */
-      const int present = fc_predicate(c, ops, &n, 1);
-      if (present < 0)
-         return;
-      if (!present) {
-         /* normally dead after specialisation; if a use survives (e.g. a
-          * select on another constant), it reads an undefined value */
-         if (argi < LLVMCountParams(fn)) {
-            LLVMValueRef arg = LLVMGetParam(fn, argi);
-            unsigned nc, bits;
-            bool f;
-            if (LLVMGetTypeKind(LLVMTypeOf(arg)) == LLVMPointerTypeKind) {
-               /* an absent buffer / texture / sampler argument is not bound: a
-                * null pointer (loads read 0, stores and atomics are dropped,
-                * a texture is the null texture). Uses survive specialisation
-                * when guarded by a run-time value rather than by the predicate
-                * (RenderBox's 'tables' buffer under has_tables, read only for
-                * table transfer functions chosen by a uniform). */
-               new_val(c, arg, AV_NULL_PTR)->res = ~0u;
-            } else if (type_shape(LLVMTypeOf(arg), &nc, &bits, &f)) {
-               new_val(c, arg, AV_VALUE)->def = nir_undef(b, nc, bits == 1 ? 1 : bits);
-            }
-         }
-         continue;
-      }
-      const char *kind = md_str(ops[1]);
-      if (!kind || argi >= LLVMCountParams(fn)) {
-         fail(c, "malformed argument metadata");
-         return;
-      }
-      LLVMValueRef arg = LLVMGetParam(fn, argi);
-      LLVMTypeRef ty = LLVMTypeOf(arg);
-      if (argi < 64 && (!strcmp(kind, "air.threadgroup_position_in_grid") || !strcmp(kind, "air.threads_per_threadgroup") ||
-                        !strcmp(kind, "air.threadgroups_per_grid") || !strcmp(kind, "air.threads_per_grid") ||
-                        !strcmp(kind, "air.threads_per_simdgroup") || !strcmp(kind, "air.simdgroups_per_threadgroup") ||
-                        !strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") ||
-                        !strcmp(kind, "air.texture") || !strcmp(kind, "air.sampler") ||
-                        !strcmp(kind, "air.imageblock")))
-         c->tile.uniform_args |= 1ull << argi;   /* (a buffer argument: its address) */
-      int li = md_find(ops, n, "air.location_index");
-      unsigned loc = li >= 0 ? (unsigned)md_int(ops[li + 1], 0) : 0;
-      const bool by_value = !strcmp(kind, "air.constant");
-      const bool unused = md_find(ops, n, "air.arg_unused") >= 0;
-      nir_def *thread_value;
-
-      if (!strcmp(kind, "air.vertex_input")) {
-         const struct glsl_type *gt = glsl_io_for(ty);
-         if (!gt || loc >= 16) {
-            fail(c, "unsupported vertex input type/location");
-            return;
-         }
-         /* the vertex fetch converts half/normalised formats to 32-bit */
-         nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, "attr");
-         var->data.location = VERT_ATTRIB_GENERIC0 + loc;
-         c->info->vertex_input_mask |= 1u << loc;
-         c->info->vertex_input_components[loc] = glsl_get_vector_elements(gt);
-         new_val(c, arg, AV_VALUE)->def = io_load(c, var, ty);
-      } else if (!strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") || by_value) {
-         /* an argument buffer (air.indirect_buffer) is bound like any buffer; the pointers in it are
-          * GPU addresses (AV_PTR_GLOBAL) */
-         int as = md_find(ops, n, "air.address_space");
-         /* The iOS simulator passes on functions without this entry. The argument's own
-          * pointer type carries the same number. */
-         const int64_t space = as >= 0 ? md_int(ops[as + 1], 0) :
-                               LLVMGetTypeKind(ty) == LLVMPointerTypeKind ? LLVMGetPointerAddressSpace(ty) : -1;
-         /* constant buffers (addrspace 2) become UBOs; device buffers (addrspace 1)
-          * become SSBOs in compute kernels (read+write) or UBOs in graphics stages;
-          * threadgroup buffers (addrspace 3) map to compute shared memory. */
-         if (c->opencl && space != 3) {
-            loc += MF_AIR_CL_ARGUMENTS;
-            if (loc >= MF_AIR_IB_PARAM_UBO) {
-               fail(c, "more than %u buffer arguments", MF_AIR_IB_PARAM_UBO - MF_AIR_CL_ARGUMENTS);
-               return;
-            }
-         }
-         if (space == 3) {
-            if (b->shader->info.stage != MESA_SHADER_COMPUTE) {
-               fail(c, "threadgroup buffer argument outside compute shader");
-               return;
-            }
-            if (loc >= MF_AIR_MAX_TG_BUFFERS || (c->info->tg_buffer_mask & (1u << loc))) {
-               fail(c, "threadgroup buffer argument index %u", loc);
-               return;
-            }
-            int sz = md_find(ops, n, "air.buffer_size");
-            uint32_t bsz = sz >= 0 ? (uint32_t)md_int(ops[sz + 1], 0) : 0;
-            struct aval *a = new_val(c, arg, AV_PTR_SHARED);
-            a->res = loc;
-            /* its offset depends on the lengths bound at dispatch (MF_AIR_TG_PARAM_OFF) */
-            a->offset = nir_load_ubo(b, 1, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
-                                     nir_imm_int(b, MF_AIR_TG_PARAM_OFF + 4 * (int)loc),
-                                     .align_mul = 4, .align_offset = 0, .range_base = 0, .range = ~0u);
-            b->shader->info.shared_memory_explicit_layout = true;
-            c->info->tg_buffer_mask |= 1u << loc;
-            c->info->tg_buffer_size[loc] = bsz;
-         } else if (space != 2 && space != 1) {
-            fail(c, "unsupported buffer address space %lld", (long long)space);
-            return;
-         } else {
-            int sz = md_find(ops, n, "air.buffer_size");
-            const bool is_ssbo = space == 1 && (b->shader->info.stage == MESA_SHADER_COMPUTE || c->vertex_stores);
-            struct aval *a = new_val(c, arg, is_ssbo ? AV_PTR_SSBO : AV_PTR_UBO);
-            a->res = loc;
-            a->offset = nir_imm_int(b, 0);
-            c->info->buffer_mask |= 1u << loc;
-            if (loc < 31)
-               c->info->buffer_size[loc] = sz >= 0 ? (uint32_t)md_int(ops[sz + 1], 0) : 0;
-         }
-      } else if (!strcmp(kind, "air.texture")) {
-         new_val(c, arg, AV_TEXTURE)->res = loc;
-         c->info->texture_mask |= 1u << loc;
-      } else if (!strcmp(kind, "air.sampler")) {
-         new_val(c, arg, AV_SAMPLER)->res = loc;
-         c->info->sampler_mask |= 1u << loc;
-      } else if (!strcmp(kind, "air.fragment_input")) {
-         const char *vname = md_str(ops[2]);
-         const struct glsl_type *gt = glsl_io_for(ty);
-         if (!vname || !gt) {
-            fail(c, "unsupported fragment input");
-            return;
-         }
-         nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, vname);
-         var->data.location = varying_slot(c, vname);
-         if (md_find(ops, n, "air.flat") >= 0)
-            var->data.interpolation = INTERP_MODE_FLAT;
-         else if (md_find(ops, n, "air.no_perspective") >= 0)
-            var->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
-         else
-            var->data.interpolation = INTERP_MODE_SMOOTH;
-         var->data.centroid = md_find(ops, n, "air.centroid") >= 0;
-         var->data.sample = md_find(ops, n, "air.sample") >= 0;
-         if (c->per_sample && var->data.interpolation != INTERP_MODE_FLAT && !var->data.centroid &&
-             !var->data.sample) {
-            /* V3D interpolates at the sample when shading per sample; Metal's centre inputs
-             * stay at the pixel centre: interpolate at offset 0 from it (nir_to_vir.c
-             * ntq_emit_load_interpolated_input) */
-            nir_deref_instr *dv = nir_build_deref_var(b, var);
-            nir_def *d = nir_interp_deref_at_offset(b, glsl_get_vector_elements(gt) ? glsl_get_vector_elements(gt) : 1,
-                                                    32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
-            unsigned tn, tbits;
-            bool tf;
-            if (type_shape(ty, &tn, &tbits, &tf) && tbits == 16)
-               d = tf ? nir_f2f16(b, d) : nir_i2i16(b, d);
-            new_val(c, arg, AV_VALUE)->def = d;
-         } else {
-            new_val(c, arg, AV_VALUE)->def = io_load(c, var, ty);
-         }
-      } else if (!strcmp(kind, "air.sample_id") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         new_val(c, arg, AV_VALUE)->def = nir_load_sample_id(b);
-      } else if (!strcmp(kind, "air.sample_mask_in") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         /* the samples of the pixel the primitive covers (V3D: MSF) */
-         new_val(c, arg, AV_VALUE)->def = nir_load_sample_mask_in(b);
-      } else if (!strcmp(kind, "air.position") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         /* V3D reads the fragment position as an FS input at VARYING_SLOT_POS
-          * (what nir_lower_sysvals_to_varyings makes of gl_FragCoord). */
-         if (unused) {
-            new_val(c, arg, AV_VALUE)->def = nir_undef(b, 4, 32);
-         } else {
-            nir_variable *pv = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(),
-                                                   "air.position");
-            pv->data.location = VARYING_SLOT_POS;
-            pv->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
-            nir_def *pos = nir_load_var(b, pv);
-            if (c->per_sample && md_find(ops, n, "air.sample") < 0) {
-               /* per-sample shading puts V3D's fragment coordinates at the sample; Metal's
-                * [[position]] (air.center) stays at the pixel centre */
-               nir_def *xy = nir_fadd_imm(b, nir_ffloor(b, nir_trim_vector(b, pos, 2)), 0.5f);
-               pos = nir_vec4(b, nir_channel(b, xy, 0), nir_channel(b, xy, 1), nir_channel(b, pos, 2),
-                              nir_channel(b, pos, 3));
-            }
-            new_val(c, arg, AV_VALUE)->def = pos;
-         }
-      } else if (!strcmp(kind, "air.render_target") &&
-                 c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         /* [[color(n)]] input = framebuffer fetch: read the tile buffer. The
-          * V3D compiler turns load_tlb_color_brcm into TLB reads after the
-          * scoreboard lock (nir_to_vir.c vir_emit_tlb_color_read); the FS key
-          * must describe the RT format (mfv3d_shader.c sets color_fmt). */
-         int64_t rt = -1;
+   const unsigned argi = binding->index;
+   if (!binding->present) {
+      /* normally dead after specialisation; if a use survives (e.g. a
+       * select on another constant), it reads an undefined value */
+      if (argi < LLVMCountParams(fn)) {
+         LLVMValueRef arg = LLVMGetParam(fn, argi);
          unsigned nc, bits;
          bool f;
-         if (n < 3 || !mf_air_integer_expression(ops[2], &rt) || rt < 0 || rt >= 8 || !type_shape(ty, &nc, &bits, &f) || !f) {
-            fail(c, "unsupported render_target input (index %lld)", (long long)rt);
-            return;
+         if (LLVMGetTypeKind(LLVMTypeOf(arg)) == LLVMPointerTypeKind) {
+            /* an absent buffer / texture / sampler argument is not bound: a
+             * null pointer (loads read 0, stores and atomics are dropped,
+             * a texture is the null texture). Uses survive specialisation
+             * when guarded by a run-time value rather than by the predicate
+             * (RenderBox's 'tables' buffer under has_tables, read only for
+             * table transfer functions chosen by a uniform). */
+            new_val(c, arg, AV_NULL_PTR)->res = ~0u;
+         } else if (type_shape(LLVMTypeOf(arg), &nc, &bits, &f)) {
+            new_val(c, arg, AV_VALUE)->def = nir_undef(b, nc, bits == 1 ? 1 : bits);
          }
-         nir_def *comp[4];
-         for (unsigned i = 0; i < 4; i++)
-            comp[i] = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)rt), .base = 0,
-                                              .component = i);
-         nir_def *v = nir_vec(b, comp, nc > 4 ? 4 : nc);
-         if (bits == 16)
-            v = nir_f2f16(b, v);
-         new_val(c, arg, AV_VALUE)->def = v;
-         c->info->fb_fetch_mask |= 1u << rt;
-      } else if (!strcmp(kind, "air.render_target_array_index") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         /* the primitive's layer: a flat varying the geometry shader writes with it */
-         nir_variable *lv = nir_variable_create(b->shader, nir_var_shader_in, glsl_uint_type(),
-                                                "air.render_target_array_index");
-         lv->data.location = VARYING_SLOT_LAYER;
-         lv->data.interpolation = INTERP_MODE_FLAT;
-         nir_def *l = nir_load_var(b, lv);
+      }
+      return !c->failed;
+   }
+   const char *kind = md_str(binding->kind);
+   if (!kind || argi >= LLVMCountParams(fn)) {
+      fail(c, "malformed argument metadata");
+      return false;
+   }
+   LLVMValueRef arg = LLVMGetParam(fn, argi);
+   LLVMTypeRef ty = LLVMTypeOf(arg);
+   if (argi < 64 && binding->uniform)
+      c->tile.uniform_args |= 1ull << argi;
+   unsigned loc = binding->location;
+   const bool unused = binding->unused;
+   nir_def *thread_value;
+
+   if (!strcmp(kind, "air.vertex_input")) {
+      const struct glsl_type *gt = glsl_io_for(ty);
+      if (!gt || loc >= 16) {
+         fail(c, "unsupported vertex input type/location");
+         return false;
+      }
+      /* the vertex fetch converts half/normalised formats to 32-bit */
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, "attr");
+      var->data.location = VERT_ATTRIB_GENERIC0 + loc;
+      c->info->vertex_input_mask |= 1u << loc;
+      c->info->vertex_input_components[loc] = glsl_get_vector_elements(gt);
+      new_val(c, arg, AV_VALUE)->def = io_load(c, var, ty);
+   } else if (!strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer") || !strcmp(kind, "air.constant")) {
+      /* an argument buffer (air.indirect_buffer) is bound like any buffer; the pointers in it are
+       * GPU addresses (AV_PTR_GLOBAL) */
+      /* The iOS simulator passes on functions without this entry. The argument's own
+       * pointer type carries the same number. */
+      const int64_t space = binding->has_space ? binding->address_space :
+                            LLVMGetTypeKind(ty) == LLVMPointerTypeKind ? LLVMGetPointerAddressSpace(ty) : -1;
+      /* constant buffers (addrspace 2) become UBOs; device buffers (addrspace 1)
+       * become SSBOs in compute kernels (read+write) or UBOs in graphics stages;
+       * threadgroup buffers (addrspace 3) map to compute shared memory. */
+      if (c->opencl && space != 3) {
+         if (loc >= MF_AIR_IB_PARAM_UBO - MF_AIR_CL_ARGUMENTS) {
+            fail(c, "more than %u buffer arguments", MF_AIR_IB_PARAM_UBO - MF_AIR_CL_ARGUMENTS);
+            return false;
+         }
+         loc += MF_AIR_CL_ARGUMENTS;
+      }
+      if (space == 3) {
+         if (b->shader->info.stage != MESA_SHADER_COMPUTE) {
+            fail(c, "threadgroup buffer argument outside compute shader");
+            return false;
+         }
+         if (loc >= MF_AIR_MAX_TG_BUFFERS || (c->info->tg_buffer_mask & (1u << loc))) {
+            fail(c, "threadgroup buffer argument index %u", loc);
+            return false;
+         }
+         struct aval *a = new_val(c, arg, AV_PTR_SHARED);
+         a->res = loc;
+         /* its offset depends on the lengths bound at dispatch (MF_AIR_TG_PARAM_OFF) */
+         a->offset = nir_load_ubo(b, 1, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
+                                  nir_imm_int(b, MF_AIR_TG_PARAM_OFF + 4 * (int)loc),
+                                  .align_mul = 4, .align_offset = 0, .range_base = 0, .range = ~0u);
+         b->shader->info.shared_memory_explicit_layout = true;
+         c->info->tg_buffer_mask |= 1u << loc;
+         c->info->tg_buffer_size[loc] = binding->size;
+      } else if (space != 2 && space != 1) {
+         fail(c, "unsupported buffer address space %lld", (long long)space);
+         return false;
+      } else {
+         const bool is_ssbo = space == 1 && (b->shader->info.stage == MESA_SHADER_COMPUTE || c->vertex_stores);
+         struct aval *a = new_val(c, arg, is_ssbo ? AV_PTR_SSBO : AV_PTR_UBO);
+         a->res = loc;
+         a->offset = nir_imm_int(b, 0);
+         if (loc >= 32) {
+            fail(c, "unsupported buffer argument index %u", loc);
+            return false;
+         }
+         c->info->buffer_mask |= 1u << loc;
+         if (loc < 31)
+            c->info->buffer_size[loc] = binding->size;
+      }
+   } else if (!strcmp(kind, "air.texture")) {
+      new_val(c, arg, AV_TEXTURE)->res = loc;
+      if (loc >= 32) {
+         fail(c, "unsupported texture argument index %u", loc);
+         return false;
+      }
+      c->info->texture_mask |= 1u << loc;
+   } else if (!strcmp(kind, "air.sampler")) {
+      new_val(c, arg, AV_SAMPLER)->res = loc;
+      if (loc >= 32) {
+         fail(c, "unsupported sampler argument index %u", loc);
+         return false;
+      }
+      c->info->sampler_mask |= 1u << loc;
+   } else if (!strcmp(kind, "air.fragment_input")) {
+      const char *vname = md_str(binding->detail);
+      const struct glsl_type *gt = glsl_io_for(ty);
+      if (!vname || !gt) {
+         fail(c, "unsupported fragment input");
+         return false;
+      }
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, vname);
+      var->data.location = varying_slot(c, vname);
+      if (binding->flat)
+         var->data.interpolation = INTERP_MODE_FLAT;
+      else if (binding->linear)
+         var->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
+      else
+         var->data.interpolation = INTERP_MODE_SMOOTH;
+      var->data.centroid = binding->centroid;
+      var->data.sample = binding->sample;
+      if (c->per_sample && var->data.interpolation != INTERP_MODE_FLAT && !var->data.centroid &&
+          !var->data.sample) {
+         /* V3D interpolates at the sample when shading per sample; Metal's centre inputs
+          * stay at the pixel centre: interpolate at offset 0 from it (nir_to_vir.c
+          * ntq_emit_load_interpolated_input) */
+         nir_deref_instr *dv = nir_build_deref_var(b, var);
+         nir_def *d = nir_interp_deref_at_offset(b, glsl_get_vector_elements(gt) ? glsl_get_vector_elements(gt) : 1,
+                                                 32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
          unsigned tn, tbits;
          bool tf;
          if (type_shape(ty, &tn, &tbits, &tf) && tbits == 16)
-            l = nir_u2u16(b, l);
-         new_val(c, arg, AV_VALUE)->def = l;
-         c->info->reads_layer = true;
-      } else if (!strcmp(kind, "air.front_facing") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         new_val(c, arg, AV_VALUE)->def = nir_load_front_face(b, 1);
-      } else if (!strcmp(kind, "air.point_coord") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         nir_variable *pv = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec_type(2),
-                                                "air.point_coord");
-         pv->data.location = VARYING_SLOT_PNTC;
-         /* Metal's origin is the point's upper left corner, y growing down the render target as
-          * [[position]]; V3D's point_y grows the other way (v3dv_pipeline.c lower_point_coord_cb:
-          * the same flip for Vulkan's upper left origin). Read only in point draws (mfrp keys the
-          * FS with is_points then; elsewhere Metal leaves it undefined). */
-         nir_def *pc = nir_load_var(b, pv);
-         new_val(c, arg, AV_VALUE)->def =
-            nir_vec2(b, nir_channel(b, pc, 0), nir_fsub_imm(b, 1.0, nir_channel(b, pc, 1)));
-         c->info->reads_point_coord = true;
-      } else if (!strcmp(kind, "air.vertex_id")) {
-         new_val(c, arg, AV_VALUE)->def = nir_load_vertex_id(b);
-      } else if (!strcmp(kind, "air.instance_id")) {
-         /* Metal's instance_id counts from baseInstance; V3D's starts at 0 */
-         new_val(c, arg, AV_VALUE)->def = nir_iadd(b, nir_load_instance_id(b), nir_load_base_instance(b));
-      } else if (!strcmp(kind, "air.base_instance")) {
-         new_val(c, arg, AV_VALUE)->def = nir_load_base_instance(b);
-      } else if (!strcmp(kind, "air.amplification_id") || !strcmp(kind, "air.amplification_count")) {
-         /* V3D has no vertex amplification: the only view */
-         new_val(c, arg, AV_VALUE)->def =
-            mf_air_cast_sysval(b, nir_imm_int(b, !strcmp(kind, "air.amplification_count")), arg, t_int64);
-      } else if (!strcmp(kind, "air.base_vertex")) {
-         new_val(c, arg, AV_VALUE)->def = nir_load_base_vertex(b);
-      } else if ((thread_value = mf_air_thread_value(b, ops[1], c->simd32 ? &c->tile_thread : NULL))) {
-         new_val(c, arg, AV_VALUE)->def = mf_air_cast_sysval(b, thread_value, arg, t_int64);
-      } else if (!strcmp(kind, "air.imageblock")) {
-         /* Explicit compute imageblocks map to threadgroup shared memory.
-          * Implicit imageblocks belong to TBDR tile shaders (not programmable on V3D)
-          * and are refused explicitly. */
-         const char *layout = n > 2 ? md_str(ops[2]) : NULL;
-         int dsi = md_find(ops, n, "air.imageblock_data_size");
-         uint32_t pbytes = dsi >= 0 ? (uint32_t)md_int(ops[dsi + 1], 0) : 0;
-         if (b->shader->info.stage == MESA_SHADER_COMPUTE && layout && !strcmp(layout, "implicit")) {
-            /* a tile function's tile memory: its members are render targets
-             * (air.struct_type_info: offset, size, ?, type, name, "air.render_target", n) */
-            int si = md_find(ops, n, "air.struct_type_info");
-            LLVMValueRef m[64];
-            unsigned nm = si >= 0 ? md_ops(ops[si + 1], m, 64) : 0;
-            for (unsigned k = 0; k + 1 < nm && !c->failed; k++) {
-               const char *key = md_str(m[k]);
-               if (!key || strcmp(key, "air.render_target"))
-                  continue;
-               /* the member's tuple starts 5 entries before its "air.render_target" */
-               const int64_t off = k >= 5 ? md_int(m[k - 5], -1) : -1;
-               const int64_t rt = md_int(m[k + 1], -1);
-               if (off < 0 || rt < 0 || rt >= MF_AIR_TILE_MAX_RTS || c->tile_members == MF_AIR_TILE_MAX_RTS) {
-                  fail(c, "implicit imageblock member %u: render target %lld at %lld not supported", k,
-                       (long long)rt, (long long)off);
-                  return;
-               }
-               c->tile_member_off[c->tile_members] = (uint32_t)off;
-               c->tile_member_rt[c->tile_members++] = (uint32_t)rt;
-               c->info->tile_rt_mask |= 1u << rt;
-            }
-            if (!c->tile_members) {
-               fail(c, "implicit imageblock without render target members (only [[color(n)]] tile memory is supported)");
-               return;
-            }
-            c->ib_size_def = nir_load_ubo(b, 2, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
-                                          nir_imm_int(b, MF_AIR_IB_PARAM_OFF),
-                                          .align_mul = 16, .align_offset = 0,
-                                          .range_base = 0, .range = ~0u);
-            struct aval *a = new_val(c, arg, AV_NULL_PTR);
-            a->res = ~0u;
-            continue;
+            d = tf ? nir_f2f16(b, d) : nir_i2i16(b, d);
+         new_val(c, arg, AV_VALUE)->def = d;
+      } else {
+         new_val(c, arg, AV_VALUE)->def = io_load(c, var, ty);
+      }
+   } else if (!strcmp(kind, "air.sample_id") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      new_val(c, arg, AV_VALUE)->def = nir_load_sample_id(b);
+   } else if (!strcmp(kind, "air.sample_mask_in") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      /* the samples of the pixel the primitive covers (V3D: MSF) */
+      new_val(c, arg, AV_VALUE)->def = nir_load_sample_mask_in(b);
+   } else if (!strcmp(kind, "air.position") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      /* V3D reads the fragment position as an FS input at VARYING_SLOT_POS
+       * (what nir_lower_sysvals_to_varyings makes of gl_FragCoord). */
+      if (unused) {
+         new_val(c, arg, AV_VALUE)->def = nir_undef(b, 4, 32);
+      } else {
+         nir_variable *pv = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(),
+                                                "air.position");
+         pv->data.location = VARYING_SLOT_POS;
+         pv->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
+         nir_def *pos = nir_load_var(b, pv);
+         if (c->per_sample && !binding->sample) {
+            /* per-sample shading puts V3D's fragment coordinates at the sample; Metal's
+             * [[position]] (air.center) stays at the pixel centre */
+            nir_def *xy = nir_fadd_imm(b, nir_ffloor(b, nir_trim_vector(b, pos, 2)), 0.5f);
+            pos = nir_vec4(b, nir_channel(b, xy, 0), nir_channel(b, xy, 1), nir_channel(b, pos, 2),
+                           nir_channel(b, pos, 3));
          }
-         if (b->shader->info.stage != MESA_SHADER_COMPUTE || !layout ||
-             strcmp(layout, "explicit") || !pbytes) {
-            fail(c, "argument kind air.imageblock (%s) not supported on V3D",
-                 layout ? layout : "unknown");
-            return;
+         new_val(c, arg, AV_VALUE)->def = pos;
+      }
+   } else if (!strcmp(kind, "air.render_target") &&
+              c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      /* [[color(n)]] input = framebuffer fetch: read the tile buffer. The
+       * V3D compiler turns load_tlb_color_brcm into TLB reads after the
+       * scoreboard lock (nir_to_vir.c vir_emit_tlb_color_read); the FS key
+       * must describe the RT format (mfv3d_shader.c sets color_fmt). */
+      const int64_t rt = binding->target;
+      unsigned nc, bits;
+      bool f;
+      if (rt < 0 || rt >= 8 || !type_shape(ty, &nc, &bits, &f) || !f) {
+         fail(c, "unsupported render_target input (index %lld)", (long long)rt);
+         return false;
+      }
+      nir_def *comp[4];
+      for (unsigned i = 0; i < 4; i++)
+         comp[i] = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)rt), .base = 0,
+                                           .component = i);
+      nir_def *v = nir_vec(b, comp, nc > 4 ? 4 : nc);
+      if (bits == 16)
+         v = nir_f2f16(b, v);
+      new_val(c, arg, AV_VALUE)->def = v;
+      c->info->fb_fetch_mask |= 1u << rt;
+   } else if (!strcmp(kind, "air.render_target_array_index") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      /* the primitive's layer: a flat varying the geometry shader writes with it */
+      nir_variable *lv = nir_variable_create(b->shader, nir_var_shader_in, glsl_uint_type(),
+                                             "air.render_target_array_index");
+      lv->data.location = VARYING_SLOT_LAYER;
+      lv->data.interpolation = INTERP_MODE_FLAT;
+      nir_def *l = nir_load_var(b, lv);
+      unsigned tn, tbits;
+      bool tf;
+      if (type_shape(ty, &tn, &tbits, &tf) && tbits == 16)
+         l = nir_u2u16(b, l);
+      new_val(c, arg, AV_VALUE)->def = l;
+      c->info->reads_layer = true;
+   } else if (!strcmp(kind, "air.front_facing") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      new_val(c, arg, AV_VALUE)->def = nir_load_front_face(b, 1);
+   } else if (!strcmp(kind, "air.point_coord") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      nir_variable *pv = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec_type(2),
+                                             "air.point_coord");
+      pv->data.location = VARYING_SLOT_PNTC;
+      /* Metal's origin is the point's upper left corner, y growing down the render target as
+       * [[position]]; V3D's point_y grows the other way (v3dv_pipeline.c lower_point_coord_cb:
+       * the same flip for Vulkan's upper left origin). Read only in point draws (mfrp keys the
+       * FS with is_points then; elsewhere Metal leaves it undefined). */
+      nir_def *pc = nir_load_var(b, pv);
+      new_val(c, arg, AV_VALUE)->def =
+         nir_vec2(b, nir_channel(b, pc, 0), nir_fsub_imm(b, 1.0, nir_channel(b, pc, 1)));
+      c->info->reads_point_coord = true;
+   } else if (!strcmp(kind, "air.vertex_id")) {
+      new_val(c, arg, AV_VALUE)->def = nir_load_vertex_id(b);
+   } else if (!strcmp(kind, "air.instance_id")) {
+      /* Metal's instance_id counts from baseInstance; V3D's starts at 0 */
+      new_val(c, arg, AV_VALUE)->def = nir_iadd(b, nir_load_instance_id(b), nir_load_base_instance(b));
+   } else if (!strcmp(kind, "air.base_instance")) {
+      new_val(c, arg, AV_VALUE)->def = nir_load_base_instance(b);
+   } else if (!strcmp(kind, "air.amplification_id") || !strcmp(kind, "air.amplification_count")) {
+      /* V3D has no vertex amplification: the only view */
+      new_val(c, arg, AV_VALUE)->def =
+         mf_air_cast_sysval(b, nir_imm_int(b, !strcmp(kind, "air.amplification_count")), arg, t_int64);
+   } else if (!strcmp(kind, "air.base_vertex")) {
+      new_val(c, arg, AV_VALUE)->def = nir_load_base_vertex(b);
+   } else if ((thread_value = mf_air_thread_value(b, binding->kind, c->simd32 ? &c->tile_thread : NULL))) {
+      new_val(c, arg, AV_VALUE)->def = mf_air_cast_sysval(b, thread_value, arg, t_int64);
+   } else if (!strcmp(kind, "air.imageblock")) {
+      /* Explicit compute imageblocks map to threadgroup shared memory.
+       * Implicit tile imageblocks map member offsets to render targets. */
+      const char *layout = md_str(binding->detail);
+      const uint32_t pbytes = binding->size;
+      if (b->shader->info.stage == MESA_SHADER_COMPUTE && layout && !strcmp(layout, "implicit")) {
+         struct mf_air_tile_error error;
+         if (!mf_air_tile_members(binding->members, c->tile_member_off, c->tile_member_rt,
+                                  &c->tile_members, &c->info->tile_rt_mask, &error)) {
+            fail(c, "implicit imageblock member %u: render target %lld at %lld not supported", error.index,
+                 (long long)error.target, (long long)error.offset);
+            return false;
          }
-         /* Allocate the imageblock at the end of shared memory (after all addrspace(3)
-          * globals are placed during emit_cfg) so runtime resizing never overlaps them. */
-         c->info->imageblock_pixel_bytes = pbytes;
-         b->shader->info.shared_memory_explicit_layout = true;
-         c->ib_base_const = nir_load_const_instr_create(b->shader, 1, 32);
-         c->ib_base_const->value[0].u32 = 0;
-         nir_builder_instr_insert(b, &c->ib_base_const->instr);
+         if (!c->tile_members) {
+            fail(c, "implicit imageblock without render target members (only [[color(n)]] tile memory is supported)");
+            return false;
+         }
          c->ib_size_def = nir_load_ubo(b, 2, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
                                        nir_imm_int(b, MF_AIR_IB_PARAM_OFF),
                                        .align_mul = 16, .align_offset = 0,
                                        .range_base = 0, .range = ~0u);
-         /* The imageblock parameter struct is never read directly; all accesses go
-          * through air.imageblock_data(). */
          struct aval *a = new_val(c, arg, AV_NULL_PTR);
          a->res = ~0u;
-      } else if (unused) {
-         new_val(c, arg, AV_VALUE)->def = nir_undef(b, 1, 32);
-      } else {
-         fail(c, "argument kind %s not supported yet", kind);
+         return !c->failed;
       }
+      if (b->shader->info.stage != MESA_SHADER_COMPUTE || !layout ||
+          strcmp(layout, "explicit") || !pbytes) {
+         fail(c, "argument kind air.imageblock (%s) not supported on V3D",
+              layout ? layout : "unknown");
+         return false;
+      }
+      /* Allocate the imageblock at the end of shared memory (after all addrspace(3)
+       * globals are placed during emit_cfg) so runtime resizing never overlaps them. */
+      c->info->imageblock_pixel_bytes = pbytes;
+      b->shader->info.shared_memory_explicit_layout = true;
+      c->ib_base_const = nir_load_const_instr_create(b->shader, 1, 32);
+      c->ib_base_const->value[0].u32 = 0;
+      nir_builder_instr_insert(b, &c->ib_base_const->instr);
+      c->ib_size_def = nir_load_ubo(b, 2, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
+                                    nir_imm_int(b, MF_AIR_IB_PARAM_OFF),
+                                    .align_mul = 16, .align_offset = 0,
+                                    .range_base = 0, .range = ~0u);
+      /* The imageblock parameter struct is never read directly; all accesses go
+       * through air.imageblock_data(). */
+      struct aval *a = new_val(c, arg, AV_NULL_PTR);
+      a->res = ~0u;
+   } else if (unused) {
+      new_val(c, arg, AV_VALUE)->def = nir_undef(b, 1, 32);
+   } else {
+      fail(c, "argument kind %s not supported yet", kind);
    }
+   return !c->failed;
 }
 
 /* Output variables, in return-value order. */
@@ -833,105 +735,92 @@ struct outputs {
    unsigned n;
 };
 
-static void
-make_outputs(struct ctx *c, LLVMTypeRef ret, LLVMValueRef outs_md, struct outputs *o)
+bool
+pectin_air_output(struct ctx *c, LLVMTypeRef ret, struct outputs *o, unsigned e,
+                   const struct mf_air_io_binding *binding)
 {
    nir_builder *b = &c->b;
-   LLVMValueRef entries[MAX_AGG];
-   unsigned ne = md_ops(outs_md, entries, MAX_AGG);
    const bool is_struct = LLVMGetTypeKind(ret) == LLVMStructTypeKind;
-   for (unsigned e = 0; e < ne && !c->failed; e++) {
-      LLVMValueRef ops[16];
-      unsigned nops = md_ops(entries[e], ops, 16);
-      const int present = fc_predicate(c, ops, &nops, 0);
-      if (present < 0)
-         return;
-      if (!present) {
-         o->var[o->n++] = NULL; /* struct member stays; its value is not stored */
-         continue;
-      }
-      const char *kind = nops ? md_str(ops[0]) : NULL;
-      LLVMTypeRef ty = is_struct ? LLVMStructGetTypeAtIndex(ret, e) : ret;
-      if (kind && !strcmp(kind, "air.clip_distance") && b->shader->info.stage == MESA_SHADER_VERTEX) {
-         const int idx = md_find(ops, nops, "air.clip_distance_array_size");
-         /* OpenGL's shaders do not say how many: a float [1] */
-         const int64_t count = idx >= 0 && idx + 1 < nops ? md_int(ops[idx + 1], 0)
-                               : LLVMGetTypeKind(ty) == LLVMArrayTypeKind ? LLVMGetArrayLength(ty) : 0;
-         if (count < 1 || count > MAX_CLIP_DISTANCES || LLVMGetTypeKind(ty) != LLVMArrayTypeKind ||
-             LLVMGetArrayLength(ty) != count || LLVMGetTypeKind(LLVMGetElementType(ty)) != LLVMFloatTypeKind) {
-            fail(c, "unsupported clip distance array");
-            return;
-         }
-         const struct glsl_type *array = glsl_array_type(glsl_float_type(), count, 0);
-         nir_variable *clip = nir_variable_create(b->shader, nir_var_shader_out, array, kind);
-         clip->data.location = VARYING_SLOT_CLIP_DIST0;
-         clip->data.compact = true;
-         b->shader->info.clip_distance_array_size = count;
-         o->var[o->n++] = clip;
-         continue;
-      }
-      const struct glsl_type *gt = glsl_io_for(ty);
-      if (!kind || !gt) {
-         fail(c, "unsupported output");
-         return;
-      }
-      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_out, gt, kind);
-      if (!strcmp(kind, "air.position")) {
-         var->data.location = VARYING_SLOT_POS;
-      } else if (!strcmp(kind, "air.point_size")) {
-         var->data.location = VARYING_SLOT_PSIZ;
-         c->info->writes_point_size = true;
-      } else if (!strcmp(kind, "air.vertex_output")) {
-         var->data.location = varying_slot(c, md_str(ops[1]) ? md_str(ops[1]) : "?");
-      } else if (!strcmp(kind, "air.render_target")) {
-         int64_t rti = -1;
-         if (nops < 2 || !mf_air_integer_expression(ops[1], &rti) || rti < 0 || rti >= 8) {
-            fail(c, "unsupported render_target output (index %lld)", (long long)rti);
-            return;
-         }
-         const unsigned rt = (unsigned)rti;
-         var->data.location = FRAG_RESULT_DATA0 + rt;
-         /* [[index(1)]]: the second source of the blending */
-         int64_t source = 0;
-         if (nops > 2 && mf_air_integer_expression(ops[2], &source) && source == 1)
-            var->data.index = 1;
-         else
-            c->info->render_target_mask |= 1u << rt;
-      } else if (!strcmp(kind, "air.depth") && b->shader->info.stage == MESA_SHADER_FRAGMENT) {
-         const int idx = md_find(ops, nops, "air.depth_qualifier");
-         const char *qualifier = idx >= 0 && idx + 1 < nops ? md_str(ops[idx + 1]) : NULL;
-         if (LLVMGetTypeKind(ty) != LLVMFloatTypeKind || !qualifier || strcmp(qualifier, "air.any")) {
-            fail(c, "unsupported fragment depth type or qualifier");
-            return;
-         }
-         var->data.location = FRAG_RESULT_DEPTH;
-         b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
-      } else if (!strcmp(kind, "air.stencil") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         var->data.location = FRAG_RESULT_STENCIL;
-         c->info->writes_stencil = true;
-      } else if (!strcmp(kind, "air.sample_mask") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
-         /* [[sample_mask]]: ANDed with the coverage (nir_to_vir.c emit_frag_end: SETMSF) */
-         var->data.location = FRAG_RESULT_SAMPLE_MASK;
-      } else if (!strcmp(kind, "air.render_target_array_index") && c->b.shader->info.stage == MESA_SHADER_VERTEX) {
-         /* the layer of a layered render pass: mfv3d hands it to the geometry shader it adds
-          * (V3D's binner takes the layer from a GS's vertex header only) */
-         var->data.location = VARYING_SLOT_LAYER;
-         c->info->writes_layer = true;
-      } else {
-         fail(c, "output kind %s not supported yet", kind);
-         return;
-      }
-      o->var[o->n++] = var;
+   if (!binding->present) {
+      o->var[o->n++] = NULL; /* struct member stays; its value is not stored */
+      return !c->failed;
    }
+   const char *kind = md_str(binding->kind);
+   if (is_struct && e >= LLVMCountStructElementTypes(ret)) {
+      fail(c, "unsupported output");
+      return false;
+   }
+   LLVMTypeRef ty = is_struct ? LLVMStructGetTypeAtIndex(ret, e) : ret;
+   if (kind && !strcmp(kind, "air.clip_distance") && b->shader->info.stage == MESA_SHADER_VERTEX) {
+      /* OpenGL's shaders do not say how many: a float [1] */
+      const int64_t count = binding->has_clip_count ? binding->clip_count
+                            : LLVMGetTypeKind(ty) == LLVMArrayTypeKind ? LLVMGetArrayLength(ty) : 0;
+      if (count < 1 || count > MAX_CLIP_DISTANCES || LLVMGetTypeKind(ty) != LLVMArrayTypeKind ||
+          LLVMGetArrayLength(ty) != count || LLVMGetTypeKind(LLVMGetElementType(ty)) != LLVMFloatTypeKind) {
+         fail(c, "unsupported clip distance array");
+         return false;
+      }
+      const struct glsl_type *array = glsl_array_type(glsl_float_type(), count, 0);
+      nir_variable *clip = nir_variable_create(b->shader, nir_var_shader_out, array, kind);
+      clip->data.location = VARYING_SLOT_CLIP_DIST0;
+      clip->data.compact = true;
+      b->shader->info.clip_distance_array_size = count;
+      o->var[o->n++] = clip;
+      return !c->failed;
+   }
+   const struct glsl_type *gt = glsl_io_for(ty);
+   if (!kind || !gt) {
+      fail(c, "unsupported output");
+      return false;
+   }
+   nir_variable *var = nir_variable_create(b->shader, nir_var_shader_out, gt, kind);
+   if (!strcmp(kind, "air.position")) {
+      var->data.location = VARYING_SLOT_POS;
+   } else if (!strcmp(kind, "air.point_size")) {
+      var->data.location = VARYING_SLOT_PSIZ;
+      c->info->writes_point_size = true;
+   } else if (!strcmp(kind, "air.vertex_output")) {
+      var->data.location = varying_slot(c, md_str(binding->detail) ? md_str(binding->detail) : "?");
+   } else if (!strcmp(kind, "air.render_target")) {
+      const int64_t rti = binding->target;
+      if (rti < 0 || rti >= 8) {
+         fail(c, "unsupported render_target output (index %lld)", (long long)rti);
+         return false;
+      }
+      const unsigned rt = (unsigned)rti;
+      var->data.location = FRAG_RESULT_DATA0 + rt;
+      /* [[index(1)]]: the second source of the blending */
+      if (binding->second_source)
+         var->data.index = 1;
+      else
+         c->info->render_target_mask |= 1u << rt;
+   } else if (!strcmp(kind, "air.depth") && b->shader->info.stage == MESA_SHADER_FRAGMENT) {
+      if (LLVMGetTypeKind(ty) != LLVMFloatTypeKind || !binding->any_depth) {
+         fail(c, "unsupported fragment depth type or qualifier");
+         return false;
+      }
+      var->data.location = FRAG_RESULT_DEPTH;
+      b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
+   } else if (!strcmp(kind, "air.stencil") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      var->data.location = FRAG_RESULT_STENCIL;
+      c->info->writes_stencil = true;
+   } else if (!strcmp(kind, "air.sample_mask") && c->b.shader->info.stage == MESA_SHADER_FRAGMENT) {
+      /* [[sample_mask]]: ANDed with the coverage (nir_to_vir.c emit_frag_end: SETMSF) */
+      var->data.location = FRAG_RESULT_SAMPLE_MASK;
+   } else if (!strcmp(kind, "air.render_target_array_index") && c->b.shader->info.stage == MESA_SHADER_VERTEX) {
+      /* the layer of a layered render pass: mfv3d hands it to the geometry shader it adds
+       * (V3D's binner takes the layer from a GS's vertex header only) */
+      var->data.location = VARYING_SLOT_LAYER;
+      c->info->writes_layer = true;
+   } else {
+      fail(c, "output kind %s not supported yet", kind);
+      return false;
+   }
+   o->var[o->n++] = var;
+   return !c->failed;
 }
 
 /* ---- memory -------------------------------------------------------------- */
-
-static nir_def *
-global_addr(nir_builder *b, const struct aval *p)
-{
-   return nir_vec2(b, p->offset, nir_imm_int(b, 0));
-}
 
 static void
 store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
@@ -1026,99 +915,28 @@ emit_mem_intrinsic(struct ctx *c, LLVMValueRef inst, const char *name)
  * the top of the function, so constant indices fold and run-time ones become
  * selects between the words). */
 
-/* The little-endian bytes of constant 'k' of type 't' at buf[0..size). */
-static bool
-const_bytes(struct ctx *c, LLVMValueRef k, LLVMTypeRef t, uint8_t *buf, uint64_t size)
+unsigned mf_air_table_words(LLVMTargetDataRef layout, LLVMValueRef init, uint64_t *size);
+bool mf_air_table_bytes(LLVMTargetDataRef layout, LLVMValueRef init, uint8_t *bytes, unsigned words);
+
+uint16_t
+pectin_air_half_bits(float value)
 {
-   const uint64_t tsz = LLVMStoreSizeOfType(c->td, t);
-   if (tsz > size)
-      return false;
-   if (LLVMIsAConstantAggregateZero(k) || LLVMIsAConstantPointerNull(k) || LLVMIsAUndefValue(k) ||
-       LLVMIsAPoisonValue(k)) {
-      memset(buf, 0, tsz);   /* undef: any value is the value */
-      return true;
-   }
-   switch (LLVMGetTypeKind(t)) {
-   case LLVMIntegerTypeKind: {
-      if (!LLVMIsAConstantInt(k))
-         return false;
-      const unsigned w = LLVMGetIntTypeWidth(t);
-      if (w > 64)
-         return false;
-      uint64_t v = LLVMConstIntGetZExtValue(k);
-      for (uint64_t i = 0; i < tsz; i++)
-         buf[i] = (uint8_t)(v >> (8 * i));
-      return true;
-   }
-   case LLVMHalfTypeKind:
-   case LLVMBFloatTypeKind:
-   case LLVMFloatTypeKind:
-   case LLVMDoubleTypeKind: {
-      if (!LLVMIsAConstantFP(k))
-         return false;
-      LLVMBool lossy;
-      const double d = LLVMConstRealGetDouble(k, &lossy);
-      const float f = (float)d;
-      uint32_t u32;
-      memcpy(&u32, &f, 4);
-      uint64_t v;
-      if (LLVMGetTypeKind(t) == LLVMHalfTypeKind)
-         v = _mesa_float_to_half(f);
-      else if (LLVMGetTypeKind(t) == LLVMBFloatTypeKind)
-         v = u32 >> 16;   /* a bfloat constant is exact as a float */
-      else if (LLVMGetTypeKind(t) == LLVMFloatTypeKind)
-         v = u32;
-      else
-         memcpy(&v, &d, 8);
-      for (uint64_t i = 0; i < tsz; i++)
-         buf[i] = (uint8_t)(v >> (8 * i));
-      return true;
-   }
-   case LLVMArrayTypeKind:
-   case LLVMVectorTypeKind: {
-      const bool vec = LLVMGetTypeKind(t) == LLVMVectorTypeKind;
-      LLVMTypeRef et = LLVMGetElementType(t);
-      const unsigned n = vec ? LLVMGetVectorSize(t) : (unsigned)LLVMGetArrayLength2(t);
-      /* array elements are ABI-size apart; vector elements are packed */
-      const uint64_t stride = vec ? LLVMStoreSizeOfType(c->td, et) : LLVMABISizeOfType(c->td, et);
-      if (vec && LLVMSizeOfTypeInBits(c->td, et) % 8)
-         return false;   /* vectors of i1 */
-      memset(buf, 0, tsz);
-      for (unsigned i = 0; i < n; i++) {
-         LLVMValueRef e = LLVMGetAggregateElement(k, i);
-         if (!e || !const_bytes(c, e, et, buf + i * stride, size - i * stride))
-            return false;
-      }
-      return true;
-   }
-   case LLVMStructTypeKind: {
-      memset(buf, 0, tsz);
-      for (unsigned i = 0, n = LLVMCountStructElementTypes(t); i < n; i++) {
-         LLVMValueRef e = LLVMGetAggregateElement(k, i);
-         const uint64_t off = LLVMOffsetOfElement(c->td, t, i);
-         if (!e || !const_bytes(c, e, LLVMStructGetTypeAtIndex(t, i), buf + off, size - off))
-            return false;
-      }
-      return true;
-   }
-   default:
-      return false;   /* pointers (tables of addresses) and others */
-   }
+   return _mesa_float_to_half(value);
 }
 
 static struct aval *
 const_table(struct ctx *c, LLVMValueRef g, const char *gname)
 {
    nir_builder *b = &c->b;
-   LLVMTypeRef t = LLVMGlobalGetValueType(g);
-   const uint64_t size = LLVMStoreSizeOfType(c->td, t);
-   const unsigned words = (unsigned)((size + 3) / 4);
-   if (!words || words > 4096) {
+   LLVMValueRef init = LLVMGetInitializer(g);
+   uint64_t size = 0;
+   const unsigned words = mf_air_table_words(c->td, init, &size);
+   if (!words) {
       fail(c, "constant table %.60s of %llu bytes", gname, (unsigned long long)size);
       return NULL;
    }
    uint8_t *bytes = calloc(words, 4);
-   if (!const_bytes(c, LLVMGetInitializer(g), t, bytes, (uint64_t)words * 4)) {
+   if (!mf_air_table_bytes(c->td, init, bytes, words)) {
       free(bytes);
       fail(c, "constant table %.60s: unsupported initialiser", gname);
       return NULL;
@@ -1182,55 +1000,29 @@ pointer_query(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_query query, st
 
 /* ---- instructions ---------------------------------------------------------- */
 
+/* The GEP may also be a constant expression. Dynamic indices resolve
+ * through the same value cache as the rest of the instruction stream. */
+bool mf_air_gep_offset(nir_builder *b, LLVMValueRef gep, LLVMTargetDataRef layout, void *data,
+                       nir_def *(*lookup)(void *, LLVMValueRef, bool *), nir_def **offset);
+
+static nir_def *
+gep_index(void *data, LLVMValueRef index, bool *failed)
+{
+   struct ctx *c = data;
+   nir_def *value = getd(c, index);
+   *failed = c->failed;
+   return value;
+}
+
 static nir_def *
 gep_offset(struct ctx *c, LLVMValueRef inst)
 {
-   nir_builder *b = &c->b;
-   LLVMTypeRef t = LLVMGetGEPSourceElementType(inst);
-   const unsigned nidx = LLVMGetNumOperands(inst) - 1;
-   nir_def *off = nir_imm_int(b, 0);
-   for (unsigned i = 0; i < nidx && !c->failed; i++) {
-      LLVMValueRef idx = LLVMGetOperand(inst, i + 1);
-      if (i == 0) {
-         uint64_t sz = LLVMABISizeOfType(c->td, t);
-         if (LLVMIsAConstantInt(idx))
-            off = nir_iadd_imm(b, off, (int64_t)sz * LLVMConstIntGetSExtValue(idx));
-         else {
-            nir_def *iv = getd(c, idx);
-            if (!iv)
-               return off;
-            off = nir_iadd(b, off, nir_imul_imm(b, nir_u2u32(b, iv), sz));
-         }
-         continue;
-      }
-      switch (LLVMGetTypeKind(t)) {
-      case LLVMStructTypeKind: {
-         unsigned field = (unsigned)LLVMConstIntGetZExtValue(idx);
-         off = nir_iadd_imm(b, off, LLVMOffsetOfElement(c->td, t, field));
-         t = LLVMStructGetTypeAtIndex(t, field);
-         break;
-      }
-      case LLVMArrayTypeKind:
-      case LLVMVectorTypeKind: {
-         LLVMTypeRef et = LLVMGetElementType(t);
-         uint64_t sz = LLVMABISizeOfType(c->td, et);
-         if (LLVMIsAConstantInt(idx))
-            off = nir_iadd_imm(b, off, (int64_t)sz * LLVMConstIntGetSExtValue(idx));
-         else {
-            nir_def *iv = getd(c, idx);
-            if (!iv)
-               return off;
-            off = nir_iadd(b, off, nir_imul_imm(b, nir_u2u32(b, iv), sz));
-         }
-         t = et;
-         break;
-      }
-      default:
-         fail(c, "getelementptr into unsupported type");
-         return off;
-      }
-   }
-   return off;
+   if (c->failed)
+      return nir_imm_int(&c->b, 0);
+   nir_def *offset;
+   if (!mf_air_gep_offset(&c->b, inst, c->td, c, gep_index, &offset))
+      fail(c, "getelementptr into unsupported type");
+   return offset;
 }
 
 /* Dimension IDs in crates/graphics-air/src/air2nir/texture.rs, also
@@ -1322,151 +1114,6 @@ same_block(void *blocks, LLVMBasicBlockRef block, nir_def *value)
    return translated && nir_def_instr(value)->block == translated->block;
 }
 
-static nir_def *
-atomic_load(nir_builder *b, const struct aval *p)
-{
-   if (p->kind == AV_PTR_SHARED)
-      return nir_load_shared(b, 1, 32, p->offset, .align_mul = 4, .align_offset = 0);
-   if (p->kind == AV_PTR_GLOBAL)
-      return nir_load_global_2x32(b, 1, 32, global_addr(b, p), .align_mul = 4, .align_offset = 0);
-   return nir_load_ssbo(b, 1, 32, nir_imm_int(b, p->res), p->offset, .align_mul = 4, .align_offset = 0);
-}
-
-static nir_def *
-atomic_swap(nir_builder *b, const struct aval *p, nir_def *expected, nir_def *desired)
-{
-   if (p->kind == AV_PTR_SHARED)
-      return nir_shared_atomic_swap(b, 32, p->offset, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
-   if (p->kind == AV_PTR_GLOBAL)
-      return nir_global_atomic_swap_2x32(b, 32, global_addr(b, p), expected, desired,
-                                         .atomic_op = nir_atomic_op_cmpxchg);
-   return nir_ssbo_atomic_swap(b, 32, nir_imm_int(b, p->res), p->offset, expected, desired,
-                               .atomic_op = nir_atomic_op_cmpxchg);
-}
-
-static void
-store_elements(struct ctx *c, const struct aval *ptr, nir_def *bytes, nir_def *v)
-{
-   const char *error = mf_air_store(&c->b, address(ptr), v, 0, bytes, true, &c->info->writes_addresses);
-   if (error)
-      fail(c, "%s", error);
-}
-
-/* Private accesses extract fields from uint words. The global 2x32
- * intrinsic also accepts one-bit results. Other loads require a byte. */
-static bool
-valid_element_load(const struct aval *p, unsigned n, unsigned bits)
-{
-   return nir_num_components_valid(n) &&
-          (bits == 8 || bits == 16 || bits == 32 || bits == 64 ||
-           (bits == 1 && (p->kind == AV_PTR_PRIV || p->kind == AV_PTR_GLOBAL)));
-}
-
-/* OpenCL C's vloadn, vstoren, vload_half, async_work_group_copy and their relatives */
-static bool
-emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
-{
-   nir_builder *b = &c->b;
-   const bool load = starts(name, "air.vload"), store = starts(name, "air.vstore");
-   if (load || store) {
-      const char *form = name + (load ? 9 : 10);
-      const bool half = starts(form, "_half.") || starts(form, "a_half.");
-      nir_def *v = store ? getd(c, LLVMGetOperand(inst, 0)) : NULL;
-      nir_def *index = getd(c, LLVMGetOperand(inst, store));
-      struct aval *ptr = get(c, LLVMGetOperand(inst, store + 1));
-      unsigned n, bits;
-      bool f;
-      if (c->failed)
-         return true;
-      if (!is_mem_ptr(ptr) || !type_shape(LLVMTypeOf(store ? LLVMGetOperand(inst, 0) : inst), &n, &bits, &f)) {
-         fail(c, "%s with an unsupported pointer", name);
-         return true;
-      }
-      if (half)
-         bits = 16;
-      if (load && !valid_element_load(ptr, n, bits)) {
-         fail(c, "%s with an unsupported vector type", name);
-         return true;
-      }
-      /* vloada_half3 steps over four halves, vload3 over three values */
-      const unsigned step = (form[0] == 'a' && n == 3 ? 4 : n) * bits / 8;
-      nir_def *at = nir_imul_imm(b, nir_u2u32(b, index), step);
-      if (load) {
-         nir_def *r = mf_air_load(b, address(ptr), n, bits, 0, at);
-         if (r)
-            set_def(c, inst, half ? nir_f2f32(b, r) : r);
-         else
-            fail(c, "%s with an unsupported pointer", name);
-         return true;
-      }
-      if (half) {
-         const char *round = strstr(name, ".rt");
-         v = mf_air_round_half(b, v, round ? round[3] : 'e');
-      }
-      store_elements(c, ptr, at, v);
-      return true;
-   }
-   if (starts(name, "air.async_wg_")) {
-      /* air.async_wg_copy(to, from, count, event), air.async_wg_strided_copy(to, from, count, stride, event): the
-       * work-items share the copy, and it is complete after the barrier of air.wait_wg_events */
-      struct aval *to = get(c, LLVMGetOperand(inst, 0)), *from = get(c, LLVMGetOperand(inst, 1));
-      nir_def *count = getd(c, LLVMGetOperand(inst, 2));
-      const bool strided = starts(name, "air.async_wg_strided_copy.");
-      nir_def *stride = strided ? getd(c, LLVMGetOperand(inst, 3)) : NULL;
-      /* .p<space><type> of each side; three-component vectors are copied as four */
-      const char *type = strstr(name, "copy.p");
-      unsigned n = 1, bits = 0;
-      if (c->failed)
-         return true;
-      if (!type || (sscanf(type + 7, "v%u%*c%u", &n, &bits) != 2 && (n = 1, sscanf(type + 7, "%*c%u", &bits) != 1)) ||
-          !is_mem_ptr(to) || !is_mem_ptr(from)) {
-         fail(c, "%s not supported", name);
-         return true;
-      }
-      n = n == 3 ? 4 : n;
-      const unsigned size = n * bits / 8;
-      if (bits == 64) {
-         n *= 2;
-         bits = 32;
-      }
-      if (!valid_element_load(from, n, bits)) {
-         fail(c, "%s not supported", name);
-         return true;
-      }
-      nir_def *wg = nir_load_workgroup_size(b);
-      nir_def *step = nir_imul(b, nir_imul(b, nir_channel(b, wg, 0), nir_channel(b, wg, 1)), nir_channel(b, wg, 2));
-      count = nir_u2u32(b, count);
-      nir_variable *iv = nir_local_variable_create(nir_shader_get_entrypoint(b->shader), glsl_uint_type(), "copied");
-      nir_store_var(b, iv, nir_load_local_invocation_index(b), 1);
-      struct mf_loop loop = mf_loop_begin(b);
-      nir_def *i = nir_load_var(b, iv);
-      mf_loop_break_if(b, &loop, nir_uge(b, i, count));
-      nir_def *packed = nir_imul_imm(b, i, size);
-      nir_def *spread = stride ? nir_imul(b, packed, nir_u2u32(b, stride)) : packed;
-      const bool gather = from->kind != AV_PTR_SHARED;   /* the stride is the device side's */
-      nir_def *v = mf_air_load(b, address(from), n, bits, 0, gather ? spread : packed);
-      if (v)
-         store_elements(c, to, gather ? packed : spread, v);
-      else
-         fail(c, "%s not supported", name);
-      nir_store_var(b, iv, nir_iadd(b, i, step), 1);
-      mf_loop_end(b, &loop);
-      set_def(c, inst, nir_imm_int(b, 0));   /* the event: only air.wait_wg_events takes it */
-      return true;
-   }
-   if (!strcmp(name, "air.get_null_wg_event")) {
-      set_def(c, inst, nir_imm_int(b, 0));
-      return true;
-   }
-   if (!strcmp(name, "air.wait_wg_events")) {
-      nir_barrier(b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP,
-                  .memory_semantics = NIR_MEMORY_ACQ_REL,
-                  .memory_modes = nir_var_mem_shared | nir_var_mem_ssbo);
-      return true;
-   }
-   return false;
-}
-
 _Static_assert(MF_AIR_CL_RANGE == 0 && MF_AIR_CL_IMAGES == 2 &&
                MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_GRID_PARAM_OFF == 0, "AIR buffers in opencl.rs and compute.rs");
 
@@ -1499,8 +1146,6 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
       set_def(c, inst, nir_imm_int(b, 0));
       return true;
    }
-   if (emit_opencl_memory(c, inst, name, nargs))
-      return true;
    if (starts(name, "air.shuffle.") || starts(name, "air.shuffle2.")) {
       nir_def *v0 = getd(c, LLVMGetOperand(inst, 0)), *v1 = nargs == 3 ? getd(c, LLVMGetOperand(inst, 1)) : NULL;
       nir_def *mask = getd(c, LLVMGetOperand(inst, nargs - 1));
@@ -1516,207 +1161,34 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return false;
 }
 
-/* Lower air.atomic.{global,local}.* intrinsics to V3D 7.1 TMU atomics
- * (ssbo_atomic / shared_atomic). Float atomic add is lowered via a CAS loop
- * over cmpxchg because V3D TMU atomics are integer-only. */
 static bool
-emit_atomic_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
+memory_operand(void *data, LLVMValueRef operand, struct mf_air_address *ptr, nir_def **value)
 {
-   if (!starts(name, "air.atomic."))
-      return false;
-   const char *p = name + 11;
-   bool is_local = false;
-   if (starts(p, "global.")) {
-      is_local = false;
-      p += 7;
-   } else if (starts(p, "local.")) {
-      is_local = true;
-      p += 6;
+   struct ctx *c = data;
+   if (ptr) {
+      const struct aval *a = get(c, operand);
+      *ptr = a ? address(a) : (struct mf_air_address){0};
    } else {
+      *value = getd(c, operand);
+   }
+   return !c->failed;
+}
+
+static bool
+emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
+{
+   if (!starts(name, "air.atomic.") &&
+       !(c->opencl && (starts(name, "air.vload") || starts(name, "air.vstore") || starts(name, "air.async_wg_"))))
       return false;
-   }
-
-   nir_builder *b = &c->b;
-   struct aval *ptr = nargs >= 1 ? get(c, LLVMGetOperand(inst, 0)) : NULL;
-   if (c->failed)
-      return true;
-   if (!ptr || (is_local ? ptr->kind != AV_PTR_SHARED
-                         : (ptr->kind != AV_PTR_SSBO && ptr->kind != AV_PTR_UBO && ptr->kind != AV_PTR_GLOBAL &&
-                            ptr->kind != AV_NULL_PTR))) {
-      fail(c, "atomic %s on unsupported pointer", name);
-      return true;
-   }
-   if (ptr->nn) {
-      fail(c, "atomic %s through a pointer that may be null", name);
-      return true;
-   }
-   if (ptr->cand) {
-      fail(c, "atomic %s through a pointer into one of several buffers", name);
-      return true;
-   }
-   if (ptr->kind == AV_PTR_GLOBAL && !starts(p, "load.")) {
-      if (b->shader->info.stage != MESA_SHADER_COMPUTE) {
-         fail(c, "atomic %s through a pointer from an argument buffer outside a kernel", name);
-         return true;
-      }
-      c->info->writes_addresses = true;
-   }
-   if (ptr->kind == AV_NULL_PTR) {
-      if (LLVMGetTypeKind(LLVMTypeOf(inst)) != LLVMVoidTypeKind) {
-         unsigned n = 1, bits = 32;
-         bool f = false;
-         type_shape(LLVMTypeOf(inst), &n, &bits, &f);
-         set_def(c, inst, nir_imm_zero(b, n, bits));
-      }
-      return true;
-   }
-
-   /* air.atomic.{global,local}.load.{i32,f32}(ptr, order, scope, ...) */
-   if (starts(p, "load.")) {
-      unsigned n = 1, bits = 32;
-      bool f = false;
-      if (!type_shape(LLVMTypeOf(inst), &n, &bits, &f) || n != 1 || bits != 32) {
-         fail(c, "atomic load of unsupported type: %s", name);
-         return true;
-      }
-      set_def(c, inst, atomic_load(b, ptr));
-      return true;
-   }
-
-   /* air.atomic.{global,local}.store.{i32,f32}(ptr, val, order, scope, ...) */
-   if (starts(p, "store.")) {
-      nir_def *val = nargs >= 2 ? getd(c, LLVMGetOperand(inst, 1)) : NULL;
-      if (c->failed || !val || val->bit_size != 32) {
-         if (!c->failed)
-            fail(c, "atomic store of unsupported value: %s", name);
-         return true;
-      }
-      if (is_local || ptr->kind == AV_PTR_GLOBAL) {
-         store_ptr(c, ptr, val, 4);
-      } else {
-         nir_store_ssbo(b, val, nir_imm_int(b, ptr->res), ptr->offset, .write_mask = 1,
-                        .align_mul = 4, .align_offset = 0);
-         b->shader->info.writes_memory = true;
-      }
-      return true;
-   }
-
-   /* air.atomic.{global,local}.cmpxchg.{weak,strong}.i32(ptr, expected_ptr, desired, ...) */
-   if (starts(p, "cmpxchg.")) {
-      if (nargs < 3) {
-         fail(c, "atomic %s missing operands", name);
-         return true;
-      }
-      struct aval *exp_ptr = get(c, LLVMGetOperand(inst, 1));
-      nir_def *desired = getd(c, LLVMGetOperand(inst, 2));
-      if (c->failed)
-         return true;
-      if (!is_mem_ptr(exp_ptr) || exp_ptr->nn || exp_ptr->cand || desired->bit_size != 32) {
-         fail(c, "atomic %s with unsupported operand", name);
-         return true;
-      }
-      nir_def *exp_val = exp_ptr->kind == AV_PTR_PRIV
-         ? load_ptr(c, exp_ptr, 1, 32, 4)
-         : atomic_load(b, exp_ptr);
-      if (!exp_val)
-         return true;
-      nir_def *old = atomic_swap(b, ptr, exp_val, desired);
-      if (!is_local)
-         b->shader->info.writes_memory = true;
-      nir_def *ok = nir_ieq(b, old, exp_val);
-      /* On failure Metal writes the observed value back to *expected_ptr */
-      store_ptr(c, exp_ptr, nir_bcsel(b, ok, exp_val, old), 4);
-      set_def(c, inst, ok);
-      return true;
-   }
-
-   /* Read-modify-write atomics: add, sub, min, max, and, or, xor, xchg */
-   nir_def *val = nargs >= 2 ? getd(c, LLVMGetOperand(inst, 1)) : NULL;
-   if (c->failed)
-      return true;
-   if (!val || val->bit_size != 32 || val->num_components != 1) {
-      fail(c, "atomic %s only 32-bit scalar supported", name);
-      return true;
-   }
-
-   /* Float atomic add -> CAS loop (V3D TMU has integer atomics only) */
-   if (starts(p, "add.f32") || starts(p, "sub.f32")) {
-      nir_def *delta = starts(p, "sub.") ? nir_fneg(b, val) : val;
-      nir_variable *v_old = nir_local_variable_create(b->impl, glsl_uint_type(), "fatom_old");
-      nir_def *init = atomic_load(b, ptr);
-      nir_store_var(b, v_old, init, 1);
-      if (b->impl->structured) {
-         nir_push_loop(b);
-         {
-            nir_def *cur = nir_load_var(b, v_old);
-            nir_def *next = nir_fadd(b, cur, delta);
-            nir_def *obs = atomic_swap(b, ptr, cur, next);
-            nir_store_var(b, v_old, obs, 1);
-            nir_push_if(b, nir_ieq(b, obs, cur));
-            nir_jump(b, nir_jump_break);
-            nir_pop_if(b, NULL);
-         }
-         nir_pop_loop(b, NULL);
-         NIR_PASS(_, b->shader, nir_lower_vars_to_ssa);
-      } else {
-         /* Unstructured CFG mode (before nir_lower_goto_ifs) */
-         nir_block *hdr = nir_block_create(b->impl);
-         nir_block *exit_blk = nir_block_create(b->impl);
-         exec_list_push_tail(&b->impl->body, &hdr->cf_node.node);
-         hdr->cf_node.parent = &b->impl->cf_node;
-         exec_list_push_tail(&b->impl->body, &exit_blk->cf_node.node);
-         exit_blk->cf_node.parent = &b->impl->cf_node;
-         nir_goto(b, hdr);
-         b->cursor = nir_after_block(hdr);
-         nir_def *cur = nir_load_var(b, v_old);
-         nir_def *next = nir_fadd(b, cur, delta);
-         nir_def *obs = atomic_swap(b, ptr, cur, next);
-         nir_store_var(b, v_old, obs, 1);
-         nir_goto_if(b, exit_blk, nir_ieq(b, obs, cur), hdr);
-         b->cursor = nir_after_block(exit_blk);
-      }
-      if (!is_local)
-         b->shader->info.writes_memory = true;
-      set_def(c, inst, nir_load_var(b, v_old));
-      return true;
-   }
-
-   nir_atomic_op aop = nir_atomic_op_iadd;
-   if (starts(p, "add.")) {
-      aop = nir_atomic_op_iadd;
-   } else if (starts(p, "sub.")) {
-      aop = nir_atomic_op_iadd;
-      val = nir_ineg(b, val);
-   } else if (starts(p, "min.s.")) {
-      aop = nir_atomic_op_imin;
-   } else if (starts(p, "min.u.")) {
-      aop = nir_atomic_op_umin;
-   } else if (starts(p, "max.s.")) {
-      aop = nir_atomic_op_imax;
-   } else if (starts(p, "max.u.")) {
-      aop = nir_atomic_op_umax;
-   } else if (starts(p, "and.")) {
-      aop = nir_atomic_op_iand;
-   } else if (starts(p, "or.")) {
-      aop = nir_atomic_op_ior;
-   } else if (starts(p, "xor.")) {
-      aop = nir_atomic_op_ixor;
-   } else if (starts(p, "xchg.")) {
-      aop = nir_atomic_op_xchg;
-   } else {
-      fail(c, "atomic intrinsic %s not supported yet", name);
-      return true;
-   }
-
-   nir_def *old = is_local
-      ? nir_shared_atomic(b, 32, ptr->offset, val, .atomic_op = aop)
-      : ptr->kind == AV_PTR_GLOBAL
-      ? nir_global_atomic_2x32(b, 32, global_addr(b, ptr), val, .atomic_op = aop)
-      : nir_ssbo_atomic(b, 32, nir_imm_int(b, ptr->res), ptr->offset, val, .atomic_op = aop);
-   if (!is_local)
-      b->shader->info.writes_memory = true;
-   set_def(c, inst, old);
-   return true;
+   const bool returns_void = LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMVoidTypeKind;
+   struct mf_air_memory_result r = mf_air_memory_call(&c->b, inst, nargs, returns_void, t_int64, c, memory_operand);
+   c->b.shader->info.writes_memory |= r.writes_memory;
+   c->info->writes_addresses |= r.writes_addresses;
+   if (r.error)
+      fail(c, r.error, name);
+   if (r.value)
+      set_def(c, inst, r.value);
+   return r.handled;
 }
 
 static void
@@ -1783,7 +1255,7 @@ emit_call(struct ctx *c, LLVMValueRef inst)
       return;
    if (emit_opencl_call(c, inst, name, nargs))
       return;
-   if (emit_atomic_call(c, inst, name, nargs))
+   if (emit_memory_call(c, inst, name, nargs))
       return;
    struct mf_air_arithmetic_result r =
       mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, c, texture_operand, store_math_result,
@@ -1799,51 +1271,25 @@ emit_call(struct ctx *c, LLVMValueRef inst)
       set_def(c, inst, r.value);
 }
 
-/* The value of an address computed from constants only. */
-static bool
-constant_offset(nir_scalar s, uint32_t *value)
-{
-   s = nir_scalar_chase_movs(s);
-   if (nir_scalar_is_const(s)) {
-      *value = nir_scalar_as_uint(s);
-      return true;
-   }
-   uint32_t x, y;
-   if (!nir_scalar_is_alu(s) || nir_scalar_alu_op(s) != nir_op_iadd ||
-       !constant_offset(nir_scalar_chase_alu_src(s, 0), &x) || !constant_offset(nir_scalar_chase_alu_src(s, 1), &y))
-      return false;
-   *value = x + y;
-   return true;
-}
+/* A texture or sampler in an argument buffer gets a slot of its own. */
+_Static_assert(MF_AIR_MAX_ARG_RESOURCES == 32 &&
+               sizeof(struct mf_air_arg_resource) == 8 && _Alignof(struct mf_air_arg_resource) == 4 &&
+               offsetof(struct mf_air_arg_resource, offset) == 0 && offsetof(struct mf_air_arg_resource, buffer) == 4 &&
+               offsetof(struct mf_air_arg_resource, slot) == 5 && offsetof(struct mf_air_arg_resource, sampler) == 6,
+               "AIR argument resource layout");
+const char *mf_air_resource_slot(struct mf_air_address p, bool sampler, struct mf_air_arg_resource (*records)[32],
+                                 uint32_t *count, uint32_t *mask, uint32_t *slot);
 
-/* A texture or sampler in an argument buffer gets a slot of its own (mf_air_info.arg_resources). */
 static void
 load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampler)
 {
    struct mf_air_info *info = c->info;
-   const char *what = sampler ? "sampler" : "texture";
-   uint32_t offset;
-   if ((p->kind != AV_PTR_UBO && p->kind != AV_PTR_SSBO) || p->cand || p->res >= 31 ||
-       !constant_offset(nir_get_scalar(p->offset, 0), &offset)) {
-      fail(c, "%s read from an argument buffer that is not at a fixed place", what);
+   uint32_t slot;
+   const char *error = mf_air_resource_slot(address(p), sampler, &info->arg_resources, &info->arg_resource_count,
+                                            sampler ? &info->sampler_mask : &info->texture_mask, &slot);
+   if (error) {
+      fail(c, error, sampler ? "sampler" : "texture");
       return;
-   }
-   uint32_t slot = ~0u;
-   for (uint32_t i = 0; i < info->arg_resource_count; i++) {
-      const struct mf_air_arg_resource *r = &info->arg_resources[i];
-      if (r->sampler == sampler && r->buffer == p->res && r->offset == offset)
-         slot = r->slot;
-   }
-   if (slot == ~0u) {
-      uint32_t *mask = sampler ? &info->sampler_mask : &info->texture_mask;
-      if ((*mask & 0xffff) == 0xffff) {
-         fail(c, "more than 16 %ss, with those in argument buffers", what);
-         return;
-      }
-      slot = ffs(~*mask) - 1;
-      *mask |= 1u << slot;
-      info->arg_resources[info->arg_resource_count++] =
-         (struct mf_air_arg_resource){ .offset = offset, .buffer = p->res, .slot = slot, .sampler = sampler };
    }
    struct aval *a = new_val(c, inst, sampler ? AV_SAMPLER : AV_TEXTURE);
    a->res = slot;
@@ -2239,6 +1685,9 @@ ablock(struct ctx *c, LLVMBasicBlockRef bb)
    return he ? he->data : NULL;
 }
 
+void mf_air_emit_blocks(struct ctx *c, struct outputs *outs, LLVMBasicBlockRef const *order,
+                        unsigned count, bool multi);
+
 static void
 emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
 {
@@ -2274,192 +1723,184 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    if (multi)
       c->info->blocks = norder;
 
-   for (unsigned i = 0; i < norder && !c->failed; i++) {
-      LLVMBasicBlockRef bb = order[i];
-      struct ablock *ab = ablock(c, bb);
-      b->cursor = nir_after_block(ab->block);
-      LLVMValueRef term = LLVMGetBasicBlockTerminator(bb);
-      for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst && inst != term && !c->failed;
-           inst = LLVMGetNextInstruction(inst)) {
-         if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
-             LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
-            /* pointer phi: all incoming pointers derive from the same buffer
-             * (checked), so the phi is over the byte offset */
-            struct mf_air_pointer root;
-            if (pointer_query(c, inst, MF_AIR_ALL_NULL, NULL)) {
-               /* every incoming pointer is null (absent function-constant arguments) */
-               new_val(c, inst, AV_NULL_PTR)->res = ~0u;
-               continue;
-            }
-            if (!pointer_query(c, inst, MF_AIR_POINTER_ROOT, &root) &&
-                !pointer_query(c, inst, MF_AIR_CANDIDATES, &root)) {
-               fail(c, "phi of pointers into different (or unknown) buffers");
-               break;
-            }
-            const uint64_t many = root.cand;
-            nir_variable *v = nir_local_variable_create(impl, glsl_uint_type(), "pphi");
-            nir_variable *nnv = root.kind != AV_PTR_GLOBAL &&
-                                 pointer_query(c, inst, MF_AIR_MAY_NULL, NULL)
-                                   ? nir_local_variable_create(impl, glsl_bool_type(), "pphi_nn") : NULL;
-            nir_variable *wv = many ? nir_local_variable_create(impl, glsl_uint_type(), "pphi_which") : NULL;
-            util_dynarray_append(&c->phis, ((struct phi_var){ .phi = inst, .var = v, .which = wv, .nn = nnv }));
-            struct aval *a = new_val(c, inst, root.kind);
-            a->res = root.res;
-            a->priv = root.priv;
-            a->offset = nir_load_var(b, v);
-            a->cand = many;
-            if (wv)
-               a->which = nir_load_var(b, wv);
-            if (nnv)
-               a->nn = nir_load_var(b, nnv);
-            c->info->phis++;
-            continue;
-         }
-         if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
-             LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMStructTypeKind) {
-            /* struct phi (e.g. a texture sample's { value, status }): one
-             * temporary per member */
-            LLVMTypeRef st = LLVMTypeOf(inst);
-            const unsigned nm = LLVMCountStructElementTypes(st);
-            if (nm > MAX_AGG) {
-               fail(c, "phi of a struct with %u members", nm);
-               break;
-            }
-            struct aval *a = new_val(c, inst, AV_AGG);
-            a->nm = nm;
-            nir_variable **vars = ralloc_array(c->vals, nir_variable *, nm);
-            for (unsigned m = 0; m < nm && !c->failed; m++) {
-               const struct glsl_type *t = glsl_for_any(LLVMStructGetTypeAtIndex(st, m));
-               if (!t) {
-                  char *ts = LLVMPrintTypeToString(st);
-                  fail(c, "phi of type %.80s not supported yet", ts);
-                  LLVMDisposeMessage(ts);
-                  break;
-               }
-               vars[m] = nir_local_variable_create(impl, t, "sphi");
-               a->m[m] = nir_load_var(b, vars[m]);
-            }
-            util_dynarray_append(&c->aggphis, ((struct phi_var){ inst, vars }));
-            c->info->phis++;
-            continue;
-         }
-         if (LLVMGetInstructionOpcode(inst) == LLVMPHI) {
-            const struct glsl_type *t = glsl_for_any(LLVMTypeOf(inst));
-            if (!t) {
-               char *ts = LLVMPrintTypeToString(LLVMTypeOf(inst));
-               fail(c, "phi of type %.80s not supported yet", ts);
-               LLVMDisposeMessage(ts);
-               break;
-            }
-            nir_variable *v = nir_local_variable_create(impl, t, "phi");
-            util_dynarray_append(&c->phis, ((struct phi_var){ inst, v }));
-            set_def(c, inst, nir_load_var(b, v));
-            c->info->phis++;
-            continue;
-         }
-         emit_inst(c, inst, outs);
-      }
-      if (c->failed || !term)
-         break;
-      if (multi)
-         ab->end_nop = &nir_nop(b)->instr;
-      const LLVMOpcode op = LLVMGetInstructionOpcode(term);
-      switch (op) {
-      case LLVMRet:
-         emit_inst(c, term, outs);
-         if (multi)
-            nir_goto(b, impl->end_block);
-         break;
-      case LLVMUnreachable:
-         if (multi)
-            nir_goto(b, impl->end_block);
-         break;
-      case LLVMUncondBr:
-      case LLVMCondBr: {
-         if (!multi) {
-            fail(c, "internal: branch in a single-block function");
-            break;
-         }
-         struct ablock *t = ablock(c, LLVMGetSuccessor(term, 0));
-         if (!LLVMIsConditional(term)) {
-            nir_goto(b, t->block);
-            break;
-         }
-         struct ablock *e = ablock(c, LLVMGetSuccessor(term, 1));
-         nir_def *cond = getd(c, LLVMGetCondition(term));
-         if (c->failed)
-            break;
-         if (t == e)
-            nir_goto(b, t->block);
-         else
-            nir_goto_if(b, t->block, cond, e->block);
-         break;
-      }
-      default:
-         fail(c, "terminator opcode %d not supported yet", (int)op);
-         break;
-      }
-   }
-
-   /* phi stores at the end of each predecessor */
-   for (unsigned j = 0; j < util_dynarray_num_elements(&c->phis, struct phi_var); ++j) {
-      struct phi_var *pv = util_dynarray_element(&c->phis, struct phi_var, j);
-      if (c->failed)
-         break;
-      LLVMValueRef phi = pv->phi;
-      nir_variable *v = pv->var;
-      for (unsigned i = 0, n = LLVMCountIncoming(phi); i < n && !c->failed; i++) {
-         struct ablock *pab = ablock(c, LLVMGetIncomingBlock(phi, i));
-         if (!pab || !pab->end_nop)
-            continue; /* unreachable predecessor */
-         b->cursor = nir_after_instr(pab->end_nop);
-         if (LLVMGetTypeKind(LLVMTypeOf(phi)) == LLVMPointerTypeKind) {
-            struct aval *pa = get(c, LLVMGetIncomingValue(phi, i));
-            struct aval *self = get(c, phi);
-            if (!pa)
-               break;
-            const char *error = mf_air_store_pointer_phi(b, address(self).root, address(pa), v, pv->which, pv->nn);
-            if (error)
-               fail(c, "%s", error);
-            continue;
-         }
-         nir_def *d = getd(c, LLVMGetIncomingValue(phi, i));
-         if (d)
-            nir_store_var(b, v, d, nir_component_mask(d->num_components));
-      }
-   }
-
-   /* struct phis: member stores */
-   for (unsigned j = 0; j < util_dynarray_num_elements(&c->aggphis, struct phi_var); ++j) {
-      struct phi_var *pv = util_dynarray_element(&c->aggphis, struct phi_var, j);
-      if (c->failed)
-         break;
-      LLVMValueRef phi = pv->phi;
-      nir_variable **vars = pv->var;
-      const unsigned nm = LLVMCountStructElementTypes(LLVMTypeOf(phi));
-      for (unsigned i = 0, n = LLVMCountIncoming(phi); i < n && !c->failed; i++) {
-         struct ablock *pab = ablock(c, LLVMGetIncomingBlock(phi, i));
-         if (!pab || !pab->end_nop)
-            continue;
-         LLVMValueRef iv = LLVMGetIncomingValue(phi, i);
-         if (LLVMIsAUndefValue(iv) || LLVMIsAPoisonValue(iv))
-            continue;
-         b->cursor = nir_after_instr(pab->end_nop);
-         struct aval *ia = get(c, iv);
-         if (!ia || ia->kind != AV_AGG) {
-            fail(c, "struct phi with a non-struct incoming value");
-            break;
-         }
-         for (unsigned m = 0; m < nm; m++)
-            if (ia->m[m])
-               nir_store_var(b, vars[m], ia->m[m], nir_component_mask(ia->m[m]->num_components));
-      }
-   }
-
+   mf_air_emit_blocks(c, outs, order, norder, multi);
    if (multi && !c->failed) {
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
    }
+}
+
+/* Rust walks the immutable LLVM control flow. These operations own the
+ * Mesa cursors, typed temporaries and the shader's value table. */
+void
+pectin_air_begin_block(struct ctx *c, LLVMBasicBlockRef bb)
+{
+   c->b.cursor = nir_after_block(ablock(c, bb)->block);
+}
+
+bool
+pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
+{
+   nir_builder *b = &c->b;
+   nir_function_impl *impl = b->impl;
+   if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
+       LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
+      /* pointer phi: all incoming pointers derive from the same buffer
+       * (checked), so the phi is over the byte offset */
+      struct mf_air_pointer root;
+      if (pointer_query(c, inst, MF_AIR_ALL_NULL, NULL)) {
+         /* every incoming pointer is null (absent function-constant arguments) */
+         new_val(c, inst, AV_NULL_PTR)->res = ~0u;
+         return true;
+      }
+      if (!pointer_query(c, inst, MF_AIR_POINTER_ROOT, &root) &&
+          !pointer_query(c, inst, MF_AIR_CANDIDATES, &root)) {
+         fail(c, "phi of pointers into different (or unknown) buffers");
+         return false;
+      }
+      const uint64_t many = root.cand;
+      nir_variable *v = nir_local_variable_create(impl, glsl_uint_type(), "pphi");
+      nir_variable *nnv = root.kind != AV_PTR_GLOBAL &&
+                           pointer_query(c, inst, MF_AIR_MAY_NULL, NULL)
+                             ? nir_local_variable_create(impl, glsl_bool_type(), "pphi_nn") : NULL;
+      nir_variable *wv = many ? nir_local_variable_create(impl, glsl_uint_type(), "pphi_which") : NULL;
+      util_dynarray_append(&c->phis, ((struct phi_var){ .phi = inst, .var = v, .which = wv, .nn = nnv }));
+      struct aval *a = new_val(c, inst, root.kind);
+      a->res = root.res;
+      a->priv = root.priv;
+      a->offset = nir_load_var(b, v);
+      a->cand = many;
+      if (wv)
+         a->which = nir_load_var(b, wv);
+      if (nnv)
+         a->nn = nir_load_var(b, nnv);
+      c->info->phis++;
+      return true;
+   }
+   if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
+       LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMStructTypeKind) {
+      /* struct phi (e.g. a texture sample's { value, status }): one
+       * temporary per member */
+      LLVMTypeRef st = LLVMTypeOf(inst);
+      const unsigned nm = LLVMCountStructElementTypes(st);
+      if (nm > MAX_AGG) {
+         fail(c, "phi of a struct with %u members", nm);
+         return false;
+      }
+      struct aval *a = new_val(c, inst, AV_AGG);
+      a->nm = nm;
+      nir_variable **vars = ralloc_array(c->vals, nir_variable *, nm);
+      for (unsigned m = 0; m < nm && !c->failed; m++) {
+         const struct glsl_type *t = glsl_for_any(LLVMStructGetTypeAtIndex(st, m));
+         if (!t) {
+            char *ts = LLVMPrintTypeToString(st);
+            fail(c, "phi of type %.80s not supported yet", ts);
+            LLVMDisposeMessage(ts);
+            return false;
+         }
+         vars[m] = nir_local_variable_create(impl, t, "sphi");
+         a->m[m] = nir_load_var(b, vars[m]);
+      }
+      util_dynarray_append(&c->aggphis, ((struct phi_var){ inst, vars }));
+      c->info->phis++;
+      return true;
+   }
+   if (LLVMGetInstructionOpcode(inst) == LLVMPHI) {
+      const struct glsl_type *t = glsl_for_any(LLVMTypeOf(inst));
+      if (!t) {
+         char *ts = LLVMPrintTypeToString(LLVMTypeOf(inst));
+         fail(c, "phi of type %.80s not supported yet", ts);
+         LLVMDisposeMessage(ts);
+         return false;
+      }
+      nir_variable *v = nir_local_variable_create(impl, t, "phi");
+      util_dynarray_append(&c->phis, ((struct phi_var){ inst, v }));
+      set_def(c, inst, nir_load_var(b, v));
+      c->info->phis++;
+      return true;
+   }
+   emit_inst(c, inst, outs);
+   return !c->failed;
+}
+
+void
+pectin_air_end_block(struct ctx *c, LLVMBasicBlockRef bb)
+{
+   ablock(c, bb)->end_nop = &nir_nop(&c->b)->instr;
+}
+
+bool
+pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, LLVMValueRef condition, LLVMBasicBlockRef no)
+{
+   nir_builder *b = &c->b;
+   if (!yes) {
+      nir_goto(b, b->impl->end_block);
+      return true;
+   }
+   nir_block *t = ablock(c, yes)->block;
+   nir_def *cond = condition ? getd(c, condition) : NULL;
+   if (c->failed)
+      return false;
+   if (!condition || yes == no)
+      nir_goto(b, t);
+   else
+      nir_goto_if(b, t, cond, ablock(c, no)->block);
+   return true;
+}
+
+void
+pectin_air_bad_terminator(struct ctx *c, unsigned op)
+{
+   if (op == LLVMCondBr || op == LLVMUncondBr)
+      fail(c, "internal: branch in a single-block function");
+   else
+      fail(c, "terminator opcode %d not supported yet", (int)op);
+}
+
+LLVMValueRef
+pectin_air_phi(struct ctx *c, bool aggregate, unsigned index)
+{
+   struct util_dynarray *vars = aggregate ? &c->aggphis : &c->phis;
+   if (index >= util_dynarray_num_elements(vars, struct phi_var))
+      return NULL;
+   return util_dynarray_element(vars, struct phi_var, index)->phi;
+}
+
+bool
+pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlockRef pred, LLVMValueRef value)
+{
+   struct ablock *block = ablock(c, pred);
+   if (!block || !block->end_nop)
+      return true; /* unreachable predecessor */
+   nir_builder *b = &c->b;
+   b->cursor = nir_after_instr(block->end_nop);
+   struct util_dynarray *vars = aggregate ? &c->aggphis : &c->phis;
+   struct phi_var *pv = util_dynarray_element(vars, struct phi_var, index);
+   if (aggregate) {
+      struct aval *ia = get(c, value);
+      if (!ia || ia->kind != AV_AGG) {
+         fail(c, "struct phi with a non-struct incoming value");
+         return false;
+      }
+      nir_variable **members = pv->var;
+      const unsigned nm = LLVMCountStructElementTypes(LLVMTypeOf(pv->phi));
+      for (unsigned m = 0; m < nm; m++)
+         if (ia->m[m])
+            nir_store_var(b, members[m], ia->m[m], nir_component_mask(ia->m[m]->num_components));
+   } else if (LLVMGetTypeKind(LLVMTypeOf(pv->phi)) == LLVMPointerTypeKind) {
+      struct aval *pa = get(c, value);
+      struct aval *self = get(c, pv->phi);
+      if (!pa)
+         return false;
+      const char *error = mf_air_store_pointer_phi(b, address(self).root, address(pa), pv->var, pv->which, pv->nn);
+      if (error)
+         fail(c, "%s", error);
+   } else {
+      nir_def *d = getd(c, value);
+      if (d)
+         nir_store_var(b, pv->var, d, nir_component_mask(d->num_components));
+   }
+   return !c->failed;
 }
 
 /* ---- function constants ------------------------------------------------------ */
@@ -2468,8 +1909,8 @@ _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, value) == 16, "Metal function constant values");
 
-static bool
-specialize(struct ctx *c, const struct mf_air_constants *fc)
+bool
+pectin_air_specialize(struct ctx *c, const struct mf_air_constants *fc)
 {
    struct mf_air_specialization result = mf_air_specialize(c->mod, fc, c->info->function_constants);
    switch (result.status) {
@@ -2496,25 +1937,6 @@ specialize(struct ctx *c, const struct mf_air_constants *fc)
 }
 
 /* ---- linked visible functions ---------------------------------------------- */
-
-/* The unresolved visible-function reference of !air.visible_function_references
- * entry 'node' ({ !"air.visible_function_reference", ptr @decl, !"name" }): its
- * declaration and the function name, or false when the entry is resolved
- * already (the declaration was replaced by a linked definition) or unused. */
-static bool
-visible_ref(LLVMValueRef node, LLVMValueRef *decl, const char **fname)
-{
-   LLVMValueRef ops[3];
-   if (md_ops(node, ops, 3) < 3)
-      return false;
-   const char *tag = md_str(ops[0]);
-   *fname = md_str(ops[2]);
-   *decl = ops[1];
-   if (!tag || strcmp(tag, "air.visible_function_reference") || !*fname || !*decl ||
-       !LLVMIsAFunction(*decl))
-      return false;
-   return LLVMCountBasicBlocks(*decl) == 0 && LLVMGetFirstUse(*decl);
-}
 
 /* A caller may pass a linked function more arguments than it takes: the calling convention of
  * Apple's GPUs ignores the rest, and MPSGraph relies on it (reductionStitched::write_fn). Returns a
@@ -2552,130 +1974,77 @@ drop_extra_arguments(struct ctx *c, LLVMValueRef def, LLVMTypeRef want, const ch
    return w;
 }
 
-/* Link the visible functions the module calls from 'linked' (the pipeline's
- * MTLLinkedFunctions) into c->mod. Each definition is renamed to a private
- * name, replaces the declaration its callers use and becomes internal, so the
- * inliner folds it into the shader. Linked functions may call further
- * visible functions; those resolve from the same set. */
-static bool
-link_visible_functions(struct ctx *c, LLVMContextRef lctx, const struct mf_air_linked_function *linked,
-                       unsigned linked_count)
+/* LLVM consumes the source module on link. Compare signatures only after
+ * the linker maps its structure types onto the destination types. */
+bool
+pectin_air_link(struct ctx *c, LLVMValueRef decl, const char *fname,
+                const struct mf_air_linked_function *lf, unsigned serial)
 {
-   const char *md = "air.visible_function_references";
-   unsigned serial = 0;
-   for (unsigned round = 0;; round++) {
-      unsigned n = LLVMGetNamedMetadataNumOperands(c->mod, md);
-      LLVMValueRef *nodes = n ? calloc(n, sizeof(*nodes)) : NULL;
-      if (n && !nodes) {
-         fail(c, "out of memory");
-         return false;
-      }
-      if (n)
-         LLVMGetNamedMetadataOperands(c->mod, md, nodes);
-      unsigned resolved = 0, pending = 0;
-      for (unsigned i = 0; i < n && !c->failed; i++) {
-         LLVMValueRef decl;
-         const char *fname;
-         if (!visible_ref(nodes[i], &decl, &fname))
-            continue;
-         pending++;
-         if (round >= 8) {
-            fail(c, "visible function %.80s: linked functions call each other more than 8 levels deep", fname);
-            break;
-         }
-         const struct mf_air_linked_function *lf = NULL;
-         for (unsigned k = 0; k < linked_count && !lf; k++)
-            if (linked[k].name && !strcmp(linked[k].name, fname))
-               lf = &linked[k];
-         if (!lf)
-            continue;   /* may sit on a path function constants remove (checked after clean-up) */
-         if (!lf->bitcode || !lf->size) {
-            fail(c, "linked function %.80s has no AIR bitcode", fname);
-            break;
-         }
-         LLVMMemoryBufferRef mb = LLVMCreateMemoryBufferWithMemoryRangeCopy(lf->bitcode, lf->size, "air-linked");
-         LLVMModuleRef lm = NULL;
-         const bool bad = LLVMParseBitcodeInContext2(lctx, mb, &lm) != 0;
-         LLVMDisposeMemoryBuffer(mb);
-         if (bad) {
-            fail(c, "linked function %.80s: bitcode does not parse", fname);
-            break;
-         }
-         LLVMValueRef def = LLVMGetNamedFunction(lm, fname);
-         if (!def || LLVMCountBasicBlocks(def) == 0) {
-            LLVMDisposeModule(lm);
-            fail(c, "linked function %.80s: no definition named %.80s in its module", fname, fname);
-            break;
-         }
-         char uname[160];
-         snprintf(uname, sizeof(uname), "air2nir.linked.%u.%.120s", serial++, fname);
-         LLVMSetValueName2(def, uname, strlen(uname));
-         if (LLVMLinkModules2(c->mod, lm)) {   /* consumes lm */
-            fail(c, "linked function %.80s: modules do not link", fname);
-            break;
-         }
-         LLVMValueRef ldef = LLVMGetNamedFunction(c->mod, uname);
-         if (!ldef) {
-            fail(c, "linked function %.80s lost while linking", fname);
-            break;
-         }
-         /* (compared after linking: the linker maps the linked module's
-          * struct types onto this module's) */
-         if (LLVMGlobalGetValueType(ldef) != LLVMGlobalGetValueType(decl))
-            ldef = drop_extra_arguments(c, ldef, LLVMGlobalGetValueType(decl), uname);
-         if (LLVMGlobalGetValueType(ldef) != LLVMGlobalGetValueType(decl)) {
-            char *want = LLVMPrintTypeToString(LLVMGlobalGetValueType(decl));
-            char *have = LLVMPrintTypeToString(LLVMGlobalGetValueType(ldef));
-            fail(c, "linked function %.60s: called as %.120s, defined as %.120s", fname, want, have);
-            LLVMDisposeMessage(want);
-            LLVMDisposeMessage(have);
-            break;
-         }
-         LLVMReplaceAllUsesWith(decl, ldef);
-         LLVMDeleteFunction(decl);
-         LLVMSetLinkage(ldef, LLVMInternalLinkage);
-         resolved++;
-      }
-      free(nodes);
-      if (c->failed)
-         return false;
-      if (!pending || !resolved)
-         break;   /* what is left is not supplied: unresolved_calls() decides */
+   if (!lf->bitcode || !lf->size) {
+      fail(c, "linked function %.80s has no AIR bitcode", fname);
+      return false;
    }
+   LLVMMemoryBufferRef mb = LLVMCreateMemoryBufferWithMemoryRangeCopy(lf->bitcode, lf->size, "air-linked");
+   LLVMModuleRef lm = NULL;
+   const bool bad = LLVMParseBitcodeInContext2(LLVMGetModuleContext(c->mod), mb, &lm) != 0;
+   LLVMDisposeMemoryBuffer(mb);
+   if (bad) {
+      fail(c, "linked function %.80s: bitcode does not parse", fname);
+      return false;
+   }
+   LLVMValueRef def = LLVMGetNamedFunction(lm, fname);
+   if (!def || LLVMCountBasicBlocks(def) == 0) {
+      LLVMDisposeModule(lm);
+      fail(c, "linked function %.80s: no definition named %.80s in its module", fname, fname);
+      return false;
+   }
+   char uname[160];
+   snprintf(uname, sizeof(uname), "air2nir.linked.%u.%.120s", serial, fname);
+   LLVMSetValueName2(def, uname, strlen(uname));
+   if (LLVMLinkModules2(c->mod, lm)) {   /* consumes lm */
+      fail(c, "linked function %.80s: modules do not link", fname);
+      return false;
+   }
+   LLVMValueRef ldef = LLVMGetNamedFunction(c->mod, uname);
+   if (!ldef) {
+      fail(c, "linked function %.80s lost while linking", fname);
+      return false;
+   }
+   /* (compared after linking: the linker maps the linked module's
+    * struct types onto this module's) */
+   if (LLVMGlobalGetValueType(ldef) != LLVMGlobalGetValueType(decl))
+      ldef = drop_extra_arguments(c, ldef, LLVMGlobalGetValueType(decl), uname);
+   if (LLVMGlobalGetValueType(ldef) != LLVMGlobalGetValueType(decl)) {
+      char *want = LLVMPrintTypeToString(LLVMGlobalGetValueType(decl));
+      char *have = LLVMPrintTypeToString(LLVMGlobalGetValueType(ldef));
+      fail(c, "linked function %.60s: called as %.120s, defined as %.120s", fname, want, have);
+      LLVMDisposeMessage(want);
+      LLVMDisposeMessage(have);
+      return false;
+   }
+   LLVMReplaceAllUsesWith(decl, ldef);
+   LLVMDeleteFunction(decl);
+   LLVMSetLinkage(ldef, LLVMInternalLinkage);
    return true;
 }
 
-/* After specialisation and clean-up: a call left to a function outside the
- * module (a visible function the pipeline does not link, a visible function
- * table, a function pointer, an intersection function) needs an indirect call
- * the V3D cannot make. */
-static bool
-unresolved_calls(struct ctx *c)
+void
+pectin_air_unresolved(struct ctx *c, const char *name, bool visible)
 {
-   const char *md = "air.visible_function_references";
-   const unsigned n = LLVMGetNamedMetadataNumOperands(c->mod, md);
-   LLVMValueRef *nodes = n ? calloc(n, sizeof(*nodes)) : NULL;
-   if (nodes)
-      LLVMGetNamedMetadataOperands(c->mod, md, nodes);
-   for (unsigned i = 0; i < n && nodes; i++) {
-      LLVMValueRef decl;
-      const char *fname;
-      if (visible_ref(nodes[i], &decl, &fname)) {
-         fail(c, "calls visible function %.80s, which the pipeline does not link (MTLLinkedFunctions)", fname);
-         break;
-      }
-   }
-   free(nodes);
-   for (LLVMValueRef f = LLVMGetFirstFunction(c->mod); f && !c->failed; f = LLVMGetNextFunction(f)) {
-      size_t len;
-      const char *fname = LLVMGetValueName2(f, &len);
-      const char *sec = LLVMGetSection(f);
-      if (LLVMCountBasicBlocks(f) == 0 && LLVMGetFirstUse(f) &&
-          ((sec && !strcmp(sec, "air.externally_defined")) || strstr(fname, ".MTL_VISIBLE_FN_REF")))
-         fail(c, "calls externally defined function %.100s, which is not a linked visible function", fname);
-   }
-   return c->failed;
+   if (visible)
+      fail(c, "calls visible function %.80s, which the pipeline does not link (MTLLinkedFunctions)", name);
+   else
+      fail(c, "calls externally defined function %.100s, which is not a linked visible function", name);
 }
+
+_Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf_air_linked_function) == 8 &&
+               offsetof(struct mf_air_linked_function, bitcode) == 8 &&
+               offsetof(struct mf_air_linked_function, size) == 16, "linked functions in llvm/translate.rs");
+
+struct nir_shader *mf_air_translate(struct ctx *c, struct mf_device *dev, const void *bitcode, size_t size,
+                                    const char *name, const struct mf_air_constants *constants,
+                                    const struct mf_air_linked_function *linked, unsigned linked_count);
+bool mf_air_finish(nir_shader *shader, bool compute, bool private_arrays, bool subgroups, bool int64, bool gradients);
 
 /* ---- entry ----------------------------------------------------------------- */
 
@@ -2703,176 +2072,90 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
    c.err_size = err_size;
    err[0] = 0;
 
-   LLVMContextRef lctx = LLVMContextCreate();
-   LLVMMemoryBufferRef mb = LLVMCreateMemoryBufferWithMemoryRangeCopy(bitcode, size, "air");
-   if (LLVMParseBitcodeInContext2(lctx, mb, &c.mod)) {
-      snprintf(err, err_size, "bitcode does not parse");
-      LLVMContextDispose(lctx);
-      return NULL;
-   }
-   LLVMValueRef fn = LLVMGetNamedFunction(c.mod, name);
-   if (!fn) {
-      snprintf(err, err_size, "function %s not in module", name);
-      goto out_mod;
-   }
+   return mf_air_translate(&c, dev, bitcode, size, name, constants, linked, linked_count);
+}
 
-   /* Statically linked visible functions first: they become helpers of the
-    * shader like its own, specialised and inlined with them below. */
-   if (!link_visible_functions(&c, lctx, linked, linked_count)) {
-      if (!c.failed)
-         snprintf(err, err_size, "linking visible functions failed");
-      goto out_mod;
-   }
-   fn = LLVMGetNamedFunction(c.mod, name);
+/* The translator owns the LLVM module. ctx and all its Mesa allocations
+ * live entirely inside the synchronous call from mf_air_to_nir_linked. */
+void
+pectin_air_set_module(struct ctx *c, LLVMModuleRef module)
+{
+   c->mod = module;
+}
 
-   /* Specialise function constants, then inline the shader's internal
-    * helper functions and clean up; AIR intrinsics are declarations and stay
-    * calls. globalopt evaluates the function-constant static constructor. */
-   if (!specialize(&c, constants))
-      goto out_mod;
-   /* GPU code has no calls: force every helper with a body to inline, whatever
-    * the inliner's cost model thinks (big blur kernels called from several
-    * branches stay calls otherwise). */
-   {
-      const unsigned ai = LLVMGetEnumAttributeKindForName("alwaysinline", 12);
-      const unsigned ni = LLVMGetEnumAttributeKindForName("noinline", 8);
-      LLVMAttributeRef always = LLVMCreateEnumAttribute(lctx, ai, 0);
-      for (LLVMValueRef f = LLVMGetFirstFunction(c.mod); f; f = LLVMGetNextFunction(f)) {
-         /* "no-builtins" on some functions but not others (Metal's stitcher
-          * emits it on the stitched kernel, not on the airstitcher.* nodes)
-          * makes the inliner refuse to inline across the mismatch; nothing
-          * here relies on libcall recognition, so drop it everywhere. */
-         LLVMRemoveStringAttributeAtIndex(f, LLVMAttributeFunctionIndex, "no-builtins", 11);
-         if (f == fn || LLVMCountBasicBlocks(f) == 0)
-            continue;
-         LLVMRemoveEnumAttributeAtIndex(f, LLVMAttributeFunctionIndex, ni);
-         LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, always);
-      }
-   }
-   /* globalopt, inlining, then sroa/early-cse/instcombine/lower-switch/
-    * simplifycfg per function (air2nir_passes.cpp: the passes are linked
-    * individually, PassBuilder would pull in all of LLVM's transforms).
-    * instcombine folds the insertvalue/extractvalue chains Metal's stitcher
-    * emits for by-value structs. */
-   if (!mf_air_run_cleanup_passes(c.mod)) {
-      snprintf(err, err_size, "LLVM passes failed");
-      goto out_mod;
-   }
-   if (!mf_air_static_init_evaluated(c.mod)) {
-      snprintf(err, err_size, "function-constant initialiser (air.static_init) not evaluated");
-      goto out_mod;
-   }
-   if (unresolved_calls(&c))
-      goto out_mod;
+void
+pectin_air_error(struct ctx *c, const char *message)
+{
+   fail(c, "%s", message);
+}
 
-   /* stage from !air.vertex / !air.fragment / !air.kernel */
-   const char *stages[3] = { "air.vertex", "air.fragment", "air.kernel" };
-   const int stage_ids[3] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
-   LLVMValueRef node = NULL;
-   int stage = -1;
-   for (int s = 0; s < 3 && !node; s++) {
-      /* LLVM writes every operand. A library can have hundreds of kernels. */
-      const unsigned n = LLVMGetNamedMetadataNumOperands(c.mod, stages[s]);
-      LLVMValueRef *nodes = n ? malloc(n * sizeof(*nodes)) : NULL;
-      if (n && !nodes) {
-         snprintf(err, err_size, "out of memory");
-         goto out_mod;
-      }
-      if (n)
-         LLVMGetNamedMetadataOperands(c.mod, stages[s], nodes);
-      for (unsigned i = 0; i < n; i++) {
-         LLVMValueRef ops[4];
-         if (md_ops(nodes[i], ops, 4) >= 3 && ops[0] == fn) {
-            node = nodes[i];
-            stage = stage_ids[s];
-         }
-      }
-      free(nodes);
-   }
-   if (!node) {
-      snprintf(err, err_size, "function is not vertex, fragment, or kernel");
-      goto out_mod;
-   }
+void
+pectin_air_missing_function(struct ctx *c, const char *name)
+{
+   fail(c, "function %s not in module", name);
+}
+
+void
+pectin_air_link_depth(struct ctx *c, const char *name)
+{
+   fail(c, "visible function %.80s: linked functions call each other more than 8 levels deep", name);
+}
+
+struct nir_shader *
+pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValueRef fn,
+                unsigned kind, LLVMValueRef inputs, LLVMValueRef outputs)
+{
+   static const int stages[] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
+   const int stage = stages[kind];
+   struct mf_air_info *info = c->info;
    info->stage = stage;
-   c.td = LLVMCreateTargetData(LLVMGetDataLayoutStr(c.mod));
-   c.vals = _mesa_pointer_hash_table_create(NULL);
-   c.b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
+   c->td = LLVMCreateTargetData(LLVMGetDataLayoutStr(c->mod));
+   c->vals = _mesa_pointer_hash_table_create(NULL);
+   c->b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
    if (stage == MESA_SHADER_COMPUTE) {
       /* Default workgroup size (64, 1, 1) unless overridden by runtime dispatch metadata */
-      c.b.shader->info.workgroup_size[0] = 64;
-      c.b.shader->info.workgroup_size[1] = 1;
-      c.b.shader->info.workgroup_size[2] = 1;
+      c->b.shader->info.workgroup_size[0] = 64;
+      c->b.shader->info.workgroup_size[1] = 1;
+      c->b.shader->info.workgroup_size[2] = 1;
    }
 
-   LLVMValueRef md[4];
-   md_ops(node, md, 4);
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
-   c.simd32 = stage == MESA_SHADER_COMPUTE && mf_air_has_implicit_imageblock(md[2]);
+   c->simd32 = stage == MESA_SHADER_COMPUTE && mf_air_has_implicit_imageblock(inputs);
    t_int64 = mf_air_uses_int64(fn);
-   c.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
-   bind_args(&c, fn, md[2]);
-   if (!c.failed && LLVMGetTypeKind(ret) != LLVMVoidTypeKind)
-      make_outputs(&c, ret, md[1], &outs);
+   c->vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
+   if (stage == MESA_SHADER_FRAGMENT) {
+      c->per_sample = mf_air_per_sample(inputs);
+      c->b.shader->info.fs.uses_sample_shading = c->per_sample;
+   }
+   if (!mf_air_bind_interface(c, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret, outputs, &outs))
+      fail(c, "function-constant predicate did not fold");
 
-   if (!c.failed)
-      emit_cfg(&c, fn, &outs);
-   if (!c.failed && c.info->imageblock_pixel_bytes && c.ib_base_const) {
+   if (!c->failed)
+      emit_cfg(c, fn, &outs);
+   if (!c->failed && c->info->imageblock_pixel_bytes && c->ib_base_const) {
       const struct mf_air_imageblock_allocation block = mf_air_allocate_imageblock(
-         c.b.shader->info.shared_size, c.info->imageblock_min_w, c.info->imageblock_min_h,
-         c.info->imageblock_pixel_bytes);
-      c.info->imageblock_shared_base = block.base;
-      c.ib_base_const->value[0].u32 = block.base;
-      c.b.shader->info.shared_size = block.shared_size;
+         c->b.shader->info.shared_size, c->info->imageblock_min_w, c->info->imageblock_min_h,
+         c->info->imageblock_pixel_bytes);
+      c->info->imageblock_shared_base = block.base;
+      c->ib_base_const->value[0].u32 = block.base;
+      c->b.shader->info.shared_size = block.shared_size;
    }
-   if (!c.failed && c.has_priv) {
-      /* private arrays: constant word indices become SSA values, run-time
-       * ones select between the words */
-      if (stage == MESA_SHADER_COMPUTE)
-         mf_air_unroll(c.b.shader);
-      NIR_PASS(_, c.b.shader, nir_opt_constant_folding);
-      NIR_PASS(_, c.b.shader, nir_lower_indirect_derefs_to_if_else_trees, nir_var_function_temp, UINT32_MAX);
-      NIR_PASS(_, c.b.shader, nir_lower_vars_to_ssa);
-   }
-   if (!c.failed && c.has_subgroups) {
-      /* Lower subgroup reductions and scans (nir_reduce / inclusive_scan /
-       * exclusive_scan) to V3D's native 16-lane shuffle + ballot instructions. */
-      const nir_lower_subgroups_options sg_opts = {
-         .subgroup_size = 16,
-         .ballot_components = 1,
-         .ballot_bit_size = 32,
-         .lower_to_scalar = true,
-         .lower_reduce = true,
-         .lower_relative_shuffle = true,
-         .lower_quad = true,
-      };
-      NIR_PASS(_, c.b.shader, nir_lower_subgroups, &sg_opts);
-   }
-
-   if (!c.failed && t_int64 && !mf_air_lower_int64(c.b.shader)) {
+   if (!c->failed && !mf_air_finish(c->b.shader, stage == MESA_SHADER_COMPUTE, c->has_priv,
+                                    c->has_subgroups, t_int64, c->has_gradients)) {
       if (getenv("MFCS_LOG_INT64"))
-         nir_print_shader(c.b.shader, stderr);
-      fail(&c, "a 64-bit integer operation has no 32-bit form");
+         nir_print_shader(c->b.shader, stderr);
+      fail(c, "a 64-bit integer operation has no 32-bit form");
    }
-
-   if (!c.failed && c.has_gradients)   /* V3D takes a level only */
-      NIR_PASS(_, c.b.shader, nir_lower_tex, &(nir_lower_tex_options){ .lower_txd = true });
 
    nir_shader *result = NULL;
-   if (!c.failed) {
-      nir_validate_shader(c.b.shader, "air2nir");
-      result = c.b.shader;
+   if (!c->failed) {
+      nir_validate_shader(c->b.shader, "air2nir");
+      result = c->b.shader;
    } else {
-      ralloc_free(c.b.shader);
+      ralloc_free(c->b.shader);
    }
-   _mesa_hash_table_destroy(c.vals, NULL);
-   LLVMDisposeTargetData(c.td);
-   LLVMDisposeModule(c.mod);
-   LLVMContextDispose(lctx);
+   _mesa_hash_table_destroy(c->vals, NULL);
+   LLVMDisposeTargetData(c->td);
    return result;
-
-out_mod:
-   LLVMDisposeModule(c.mod);
-   LLVMContextDispose(lctx);
-   return NULL;
 }

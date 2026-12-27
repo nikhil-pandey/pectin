@@ -94,17 +94,7 @@ pub(crate) struct Pixel {
 impl Pixel {
     // The C scans consume the decimal prefix and ignore trailing text.
     fn parse(suffix: &[u8]) -> Option<Self> {
-        fn number(bytes: &[u8]) -> Option<(u32, &[u8])> {
-            // scanf also treats vertical tab as whitespace.
-            let start = bytes
-                .iter()
-                .position(|b| !b.is_ascii_whitespace() && *b != 0x0b)?;
-            let bytes = &bytes[start..];
-            let bytes = bytes.strip_prefix(b"+").unwrap_or(bytes);
-            let count = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-            let (digits, rest) = bytes.split_at(count);
-            Some((core::str::from_utf8(digits).ok()?.parse().ok()?, rest))
-        }
+        use super::number;
         let (count, scalar) = match suffix.strip_prefix(b"v") {
             Some(vector) => number(vector)?,
             None => (1, suffix),

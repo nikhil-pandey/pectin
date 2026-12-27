@@ -297,3 +297,45 @@ pub(crate) fn transfer<'a>(
     }
     Ok(written)
 }
+
+// Each work-item starts at its local index and advances by the group size.
+// The device side alone uses the optional stride. The event becomes visible
+// to the workgroup at the barrier emitted for air.wait_wg_events.
+pub(crate) fn workgroup_copy<'a>(
+    b: Builder<'a>,
+    dest: Memory<'a>,
+    source: Memory<'a>,
+    count: Def<'a>,
+    stride: Option<Def<'a>>,
+    width: u32,
+    bits: u32,
+) -> Result<bool> {
+    let group = b.workgroup_size();
+    let plane = b.imul(b.channel(group, 0), b.channel(group, 1));
+    let step = b.imul(plane, b.channel(group, 2));
+    let count = b.u2u32(count);
+    let copied = b.local(crate::nir::LocalType::Uint, 1, c"copied");
+    b.store(copied, b.local_index());
+    let mut result = Ok(false);
+    b.loop_until(
+        || {
+            let index = b.load(copied);
+            (b.uge(index, count), index)
+        },
+        |index| {
+            let packed = b.imul_imm(index, i64::from(width * bits / 8));
+            let spread = stride.map_or(packed, |s| b.imul(packed, b.u2u32(s)));
+            let (read, write) = if source.address.root.kind == SHARED {
+                (packed, spread)
+            } else {
+                (spread, packed)
+            };
+            // Finish the loop even if a conditional destination rejects the store.
+            result = source
+                .load(b, width, bits, 0, Some(read))
+                .and_then(|value| dest.store(b, value, 0, Some(write), true));
+            b.store(copied, b.iadd(index, step));
+        },
+    );
+    result
+}

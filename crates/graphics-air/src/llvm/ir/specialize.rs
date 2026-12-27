@@ -460,7 +460,7 @@ unsafe extern "C" fn mf_air_specialize(
 /// during this query.
 // SAFETY: Sole definition of mf_air_static_init_evaluated in air_analysis.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_static_init_evaluated(module: Handle) -> bool {
+pub(crate) unsafe extern "C" fn mf_air_static_init_evaluated(module: Handle) -> bool {
     Shader(module, PhantomData).evaluated()
 }
 

@@ -10,7 +10,9 @@ use core::iter::from_fn;
 use core::marker::PhantomData;
 use core::ptr::{null, null_mut};
 
+pub(crate) mod constants;
 pub(crate) mod flow;
+pub(crate) mod gep;
 pub(crate) mod specialize;
 pub(crate) mod texture;
 
@@ -54,7 +56,9 @@ unsafe extern "C" {
 
 // LLVMOpcode and LLVMLinkage from llvm-c/Core.h.
 pub(crate) mod opcode {
+    pub const RETURN: u32 = 1;
     pub const SWITCH: u32 = 3;
+    pub const UNREACHABLE: u32 = 7;
     pub const ADD: u32 = 8;
     pub const FADD: u32 = 9;
     pub const SUB: u32 = 10;
@@ -96,6 +100,7 @@ pub(crate) mod opcode {
     pub const ADDR_SPACE_CAST: u32 = 60;
     pub const FNEG: u32 = 66;
     pub const FREEZE: u32 = 68;
+    pub const UNCOND_BR: u32 = 70;
     pub const COND_BR: u32 = 71;
 }
 
@@ -419,4 +424,102 @@ unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_opaque_use(pointer: Value<'_>) -> *const c_char {
     analysis::opaque_use(pointer, 0).map_or(null(), |name| name.as_ptr())
+}
+
+use crate::air2nir::interface::{self, Binding};
+
+const _: () = {
+    assert!(size_of::<Binding>() == 72 && align_of::<Binding>() == 8);
+    assert!(core::mem::offset_of!(Binding, address_space) == 24);
+    assert!(core::mem::offset_of!(Binding, index) == 48);
+    assert!(core::mem::offset_of!(Binding, present) == 60);
+    assert!(core::mem::offset_of!(Binding, has_clip_count) == 70);
+};
+
+/// # Safety
+/// Supply an argument list borrowed from a live immutable module.
+// SAFETY: Sole definition of mf_air_per_sample in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_per_sample(args: Value<'_>) -> bool {
+    interface::per_sample(args)
+}
+
+// SAFETY: air2nir.c borrows one decoded interface record at a time. Its
+// value table and Mesa builder are exclusive to the current translation.
+unsafe extern "C" {
+    fn pectin_air_input(ctx: Handle, function: Handle, binding: &Binding<'_>) -> bool;
+    fn pectin_air_output(
+        ctx: Handle,
+        ret: Handle,
+        vars: Handle,
+        index: u32,
+        binding: &Binding<'_>,
+    ) -> bool;
+}
+
+/// # Safety
+/// Supply a live function, stage metadata from its module, an exclusive
+/// translation context and its zeroed output slots. The optional return
+/// type is null for void. The native output table has MAX_AGG entries.
+// SAFETY: Sole definition of mf_air_bind_interface in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_bind_interface(
+    ctx: Handle,
+    function: Handle,
+    inputs: Value<'_>,
+    ret: Handle,
+    outputs: Value<'_>,
+    vars: Handle,
+) -> bool {
+    let mut entries = [Value::default(); super::MAX_OPS];
+    for node in inputs.record(&mut entries) {
+        if node.count() < 2 {
+            continue;
+        }
+        let Some(input) = interface::binding(*node, false) else {
+            return false;
+        };
+        // SAFETY: Input handles borrow this function's immutable module.
+        if !unsafe { pectin_air_input(ctx, function, &input) } {
+            return false;
+        }
+    }
+    if !ret.is_null() {
+        for (index, node) in outputs.record(&mut entries).iter().take(24).enumerate() {
+            let Some(output) = interface::binding(*node, true) else {
+                return false;
+            };
+            // SAFETY: The bounded prefix fits the caller's output array.
+            if !unsafe { pectin_air_output(ctx, ret, vars, index as u32, &output) } {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// # Safety
+/// The metadata borrows a live module and the four in/out arguments
+/// refer to disjoint initialized fields. Error storage is writable.
+// SAFETY: Sole definition of mf_air_tile_members in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_tile_members(
+    members: Value<'_>,
+    offsets: &mut [u32; 8],
+    targets: &mut [u32; 8],
+    count: &mut u32,
+    mask: &mut u32,
+    error: &mut core::mem::MaybeUninit<interface::TileError>,
+) -> bool {
+    const {
+        assert!(size_of::<interface::TileError>() == 24);
+        assert!(core::mem::offset_of!(interface::TileError, index) == 16);
+    }
+    match interface::tile_members(members, offsets, targets, count, mask) {
+        Ok(()) => true,
+        Err(reason) => {
+            error.write(reason);
+            false
+        }
+    }
 }

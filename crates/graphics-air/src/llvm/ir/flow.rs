@@ -170,3 +170,138 @@ unsafe extern "C" fn mf_air_block_order<'m>(
         unsafe { visit(seen, block) }
     })
 }
+
+// SAFETY: llvm-c/Core.h and air2nir.c use opaque pointers. Each adapter
+// operates on a single live function and its exclusive Mesa builder.
+unsafe extern "C" {
+    fn LLVMCountIncoming(phi: Handle) -> u32;
+    fn LLVMGetIncomingBlock(phi: Handle, index: u32) -> Handle;
+    fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
+    fn pectin_air_begin_block(ctx: Handle, block: Handle);
+    fn pectin_air_end_block(ctx: Handle, block: Handle);
+    fn pectin_air_emit_instruction(ctx: Handle, inst: Handle, outputs: Handle) -> bool;
+    fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle) -> bool;
+    fn pectin_air_bad_terminator(ctx: Handle, opcode: u32);
+    fn pectin_air_phi(ctx: Handle, aggregate: bool, index: u32) -> Handle;
+    fn pectin_air_write_phi(
+        ctx: Handle,
+        aggregate: bool,
+        index: u32,
+        pred: Handle,
+        value: Handle,
+    ) -> bool;
+}
+
+struct Emitter<'a> {
+    ctx: Handle,
+    outputs: Handle,
+    blocks: &'a [Block<'a>],
+    multi: bool,
+}
+
+impl Emitter<'_> {
+    fn blocks(&self) -> bool {
+        use core::ptr::null_mut;
+        for &block in self.blocks {
+            let term = block.terminator();
+            // SAFETY: Each ordered block already has a Mesa block. Emission
+            // updates only the native context, never LLVM's instruction list.
+            unsafe {
+                pectin_air_begin_block(self.ctx, block.0);
+                let mut inst = super::LLVMGetFirstInstruction(block.0);
+                let stop = term.map_or(null_mut(), |t| t.0.value().0);
+                while !inst.is_null() && inst != stop {
+                    if !pectin_air_emit_instruction(self.ctx, inst, self.outputs) {
+                        return false;
+                    }
+                    inst = super::LLVMGetNextInstruction(inst);
+                }
+                let Some(term) = term else { break };
+                if self.multi {
+                    pectin_air_end_block(self.ctx, block.0);
+                }
+                let op = term.0.opcode();
+                let emitted = match flow::exit(op, self.multi) {
+                    flow::Exit::Return | flow::Exit::Unreachable => {
+                        let ok = op != opcode::RETURN
+                            || pectin_air_emit_instruction(self.ctx, stop, self.outputs);
+                        let jumped = !self.multi
+                            || pectin_air_jump(self.ctx, null_mut(), null_mut(), null_mut());
+                        ok && jumped
+                    }
+                    flow::Exit::Jump => {
+                        // Both branch forms have a first successor. The
+                        // conditional form alone has a second and a predicate.
+                        let yes = LLVMGetSuccessor(stop, 0);
+                        if let Some(cond) = term.condition() {
+                            pectin_air_jump(self.ctx, yes, cond.0, LLVMGetSuccessor(stop, 1))
+                        } else {
+                            pectin_air_jump(self.ctx, yes, null_mut(), null_mut())
+                        }
+                    }
+                    flow::Exit::Unsupported => {
+                        pectin_air_bad_terminator(self.ctx, op);
+                        false
+                    }
+                };
+                if !emitted {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn stores(&self, aggregate: bool) -> bool {
+        for index in 0..u32::MAX {
+            // SAFETY: Only recorded phis have non-null entries. Each incoming
+            // pair belongs to this immutable function. The native adapter
+            // ignores unreachable predecessors without a placeholder.
+            unsafe {
+                let phi = pectin_air_phi(self.ctx, aggregate, index);
+                if phi.is_null() {
+                    break;
+                }
+                for edge in 0..LLVMCountIncoming(phi) {
+                    let pred = LLVMGetIncomingBlock(phi, edge);
+                    let value = Value(LLVMGetIncomingValue(phi, edge), PhantomData);
+                    if aggregate && value.undef_or_poison() {
+                        continue;
+                    }
+                    if !pectin_air_write_phi(self.ctx, aggregate, index, pred, value.0) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+/// # Safety
+/// ctx and outputs belong to one exclusive translation. order contains
+/// count live, reachable blocks whose successors are all mapped in ctx.
+/// The array and LLVM module stay immutable throughout emission.
+// SAFETY: Sole definition of mf_air_emit_blocks in air2nir.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_emit_blocks(
+    ctx: Handle,
+    outputs: Handle,
+    order: *const Block<'_>,
+    count: u32,
+    multi: bool,
+) {
+    // SAFETY: The caller lends the initialized prefix in reverse postorder.
+    let blocks = unsafe { slice::from_raw_parts(order, count as usize) };
+    let emitter = Emitter {
+        ctx,
+        outputs,
+        blocks,
+        multi,
+    };
+    // Emit stores in program order, with scalar and pointer phis before
+    // aggregates. Each goes just after the predecessor's end marker.
+    if emitter.blocks() && emitter.stores(false) {
+        emitter.stores(true);
+    }
+}

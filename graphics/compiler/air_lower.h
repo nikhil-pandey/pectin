@@ -87,6 +87,21 @@ const char *mf_air_store(nir_builder *b, struct mf_air_address dst, nir_def *val
 const char *mf_air_transfer(nir_builder *b, struct mf_air_address dst, struct mf_air_address src,
                             nir_def *byte, bool moving, uint32_t len, uint32_t align, bool *writes_addresses);
 
+/* Resolve only the operands used by the memory operation. Exactly one output is
+ * non-null. False means the translator has already diagnosed the lookup failure. */
+typedef bool (*mf_air_memory_lookup)(void *data, LLVMValueRef operand, struct mf_air_address *address, nir_def **value);
+struct mf_air_memory_result {
+   nir_def *value;
+   const char *error;
+   bool handled, writes_memory, writes_addresses;
+};
+_Static_assert(sizeof(struct mf_air_memory_result) == 24 && _Alignof(struct mf_air_memory_result) == 8 &&
+               offsetof(struct mf_air_memory_result, error) == 8 && offsetof(struct mf_air_memory_result, handled) == 16 &&
+               offsetof(struct mf_air_memory_result, writes_memory) == 17 &&
+               offsetof(struct mf_air_memory_result, writes_addresses) == 18, "AIR memory result");
+struct mf_air_memory_result mf_air_memory_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool returns_void,
+                                              bool int64, void *data, mf_air_memory_lookup lookup);
+
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
  * optional texture predicate or AV_PTR_SHARED byte offset in def. It borrows the translator

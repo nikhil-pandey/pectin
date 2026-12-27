@@ -1,4 +1,4 @@
-//! Arithmetic lowering shared by AIR calls and LLVM instructions.
+//! Prepare Metal bitcode and lower AIR calls and LLVM instructions to NIR.
 #![forbid(unsafe_code)]
 
 use crate::math::sign_of;
@@ -9,9 +9,11 @@ use core::f64::consts::LOG2_E;
 pub(crate) mod analysis;
 pub(crate) mod call;
 pub(crate) mod compute;
+pub(crate) mod constants;
 pub(crate) mod flow;
 pub(crate) mod imageblock;
 pub(crate) mod instruction;
+pub(crate) mod interface;
 pub(crate) mod intrinsic;
 pub(crate) mod opencl;
 pub(crate) mod pointer;
@@ -269,4 +271,87 @@ pub(crate) fn icmp<'a>(b: Builder<'a>, predicate: u32, x: Def<'a>, y: Def<'a>) -
         41 => b.ige(y, x),
         _ => return None,
     })
+}
+
+// The order matters. Unrolling exposes constant private indices, then
+// dynamic accesses become selections before wide integer lowering.
+pub(crate) fn finish(
+    shader: &mut Shader,
+    compute: bool,
+    private_arrays: bool,
+    subgroups: bool,
+    int64: bool,
+    gradients: bool,
+) -> bool {
+    if private_arrays {
+        if compute {
+            shader.unroll();
+        }
+        shader.optimize(Pass::Fold);
+        shader.optimize(Pass::IndirectDerefs);
+        shader.optimize(Pass::Ssa);
+    }
+    if subgroups {
+        shader.optimize(Pass::Subgroups);
+    }
+    if int64 && !lower_int64(shader) {
+        return false;
+    }
+    if gradients {
+        // V3D takes a level only.
+        shader.optimize(Pass::Gradients);
+    }
+    true
+}
+
+// A linked helper can itself reference another visible function. Resolve
+// those before specializing, then let globalopt fold dead call sites before
+// rejecting indirect calls the GPU cannot execute.
+pub(crate) fn prepare(
+    job: &mut crate::llvm::translate::Translation<'_>,
+) -> crate::llvm::translate::Result<()> {
+    job.link()?;
+    job.specialize()?;
+    job.inline_helpers()?;
+    job.cleanup()
+}
+
+pub(crate) fn stage<'m>(
+    module: &'m crate::llvm::Module,
+    entry: crate::llvm::Value<'m>,
+) -> crate::llvm::translate::Result<(u32, crate::llvm::Value<'m>, crate::llvm::Value<'m>)> {
+    use crate::llvm::{MAX_OPS, Value};
+    use crate::storage::Storage;
+    // Match the first stage and the last matching record within that stage.
+    for (stage, name) in [c"air.vertex", c"air.fragment", c"air.kernel"]
+        .iter()
+        .enumerate()
+    {
+        let storage = Storage::default();
+        let nodes = module
+            .named(name, &storage)
+            .map_err(|_| Some(c"out of memory"))?;
+        for node in nodes.iter().rev() {
+            let mut args = [Value::default(); MAX_OPS];
+            if let [function, outputs, inputs, ..] = node.record(&mut args)
+                && *function == entry
+            {
+                return Ok((stage as u32, *inputs, *outputs));
+            }
+        }
+    }
+    Err(Some(c"function is not vertex, fragment, or kernel"))
+}
+
+// Read the decimal prefix of a vector or scalar type in an AIR intrinsic.
+fn number(bytes: &[u8]) -> Option<(u32, &[u8])> {
+    // scanf also treats vertical tab as whitespace.
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace() && *b != 0x0b)?;
+    let bytes = &bytes[start..];
+    let bytes = bytes.strip_prefix(b"+").unwrap_or(bytes);
+    let count = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    let (digits, rest) = bytes.split_at(count);
+    Some((core::str::from_utf8(digits).ok()?.parse().ok()?, rest))
 }

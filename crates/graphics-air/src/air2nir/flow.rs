@@ -214,3 +214,20 @@ pub(crate) fn block_uniform(block: Block<'_>, arguments: u64) -> (bool, bool) {
     }
     (true, true)
 }
+
+pub(crate) enum Exit {
+    Return,
+    Unreachable,
+    Jump,
+    Unsupported,
+}
+
+// A branch in a single-block function has no unstructured Mesa CFG.
+pub(crate) fn exit(op: u32, multi: bool) -> Exit {
+    match op {
+        opcode::RETURN => Exit::Return,
+        opcode::UNREACHABLE => Exit::Unreachable,
+        opcode::UNCOND_BR | opcode::COND_BR if multi => Exit::Jump,
+        _ => Exit::Unsupported,
+    }
+}

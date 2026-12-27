@@ -34,8 +34,8 @@ can also contain C logic. Audit their consumers individually instead of treating
 The [migration record](#migration-record) tracks implementation and verification separately. The file map includes
 future packages. A listed destination does not imply the corresponding port has been verified.
 
-Of 36 baseline C paths, 30 have reviewed, host-checked Rust implementations selected by production callers.
-The AIR translator is partially ported. The five CPU and hook paths remain open. No row has passed the target
+Of 36 baseline C paths, 31 have reviewed, host-checked Rust implementations selected by production callers.
+The five CPU and hook paths remain open. No row has passed the target
 and retirement gates. Each path counts once regardless of size.
 
 ## Rust safety
@@ -267,9 +267,9 @@ before removing private headers or fragments.
 
 ## System checklist
 
-Green means a reviewed Rust implementation passed host checks and the production build selects it. Blue means
-work is underway. Uncolored components are pending or provide context. A check in the file map records a specific
-gate. Only mark a port migrated after target verification and removal of the old production code. Keep the diagram,
+Green means a reviewed Rust implementation passed host checks and the production build selects it.
+Uncolored components are pending or provide context. A check in the file map records a specific gate. Only mark a port migrated
+after target verification and removal of the old production code. Keep the diagram,
 file map and verification record together in each port commit.
 
 ```mermaid
@@ -282,6 +282,10 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Linking[Visible functions and helper inlining]
+    Linking --> Interface[Stage metadata and shader inputs and outputs]
+    AIR --> Globals[Constant initializers and layout]
+    MemoryOps --> Atomics[Atomic operations and OpenCL memory calls]
     Pointers --> Addresses[Pointer comparisons, selects and phi stores]
     Addresses --> MemoryOps[Loads, stores and memory intrinsics]
     AIR --> Flow[Block order and SIMD barrier uniformity]
@@ -485,7 +489,6 @@ flowchart TD
     Engine --> Software[Software decoding]
     Software --> Display
     classDef integrated fill:#238636,color:#fff
-    classDef active fill:#0969da,color:#fff
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -508,7 +511,7 @@ flowchart TD
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
     class ScalarConstants,VectorConstants,Cleanup,Compiler,TileLayout,ShuffleWidth integrated
-    class AIR active
+    class AIR,Linking,Interface,Globals,Atomics integrated
 ```
 
 ## Migration order and file map
@@ -544,7 +547,7 @@ table after deletion. Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `llvm/` and `nir/` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
@@ -571,7 +574,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
 | 5. V3D | Host verified (Linux ARM64) | Verify IOKit submission, buffer lifetimes and rendered output on the Pi. |
-| 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
+| 6. Compilers | Host verified (Linux ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
 | 7. Compositor | Host verified (Linux ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux ARM64) | Verify the macOS build, SkyLight shaders, hardware readback and watchdog on the Pi. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
@@ -681,6 +684,24 @@ archive exposes the private writer count. A separate Linux ARM64 comparison usin
 and failures. The hardware client in the Metal bundle and GPU test tool still needs real IOKit verification.
 
 ### Compiler verification evidence
+
+The [AIR translator](../crates/graphics-air/src/air2nir.rs) now drives LLVM module lifetime, visible function
+resolution, helper inlining, stage and interface metadata, global initializers, block traversal, phi stores,
+address offsets, atomics and OpenCL memory calls. The [native adapter](../graphics/compiler/air2nir.c) still
+dispatches instructions, binds shader variables, links LLVM definitions, maintains the Mesa graph and lookup
+tables, and reports diagnostics. The C++ cleanup passes remain native.
+
+Against `735551f` on Linux ARM64, 12,116 memory cases, 17 boundary fixtures and 1,400 address, control-flow and
+instruction cases matched serialized NIR and diagnostics. The atomic comparison matched 3,672 cases, including
+1,836 structured cases checked with debug Mesa. Checked 22 initialized globals across 16 fixtures, including an
+oversized array.
+The existing 19,780 lowering comparisons, OpenCL, bit operations, rounding, ordered and unordered comparisons,
+grid, partial groups, render targets, argument buffers, clipping and 131 simulated shared jobs passed.
+Both variants of `fc_null_fragment` reached QPU compilation with the expected render target and buffer masks.
+The host runs used patched Mesa, ASan and UBSan on native code, LLVM 22 headers with temporary branch declarations,
+the LLVM 23.1 runtime and a host cleanup adapter. Both Darwin architectures compiled the AIR archive and C
+adapters. The C++ cleanup entry point still needs the macOS build. Verify real Metal libraries and visible
+function linking through that build.
 
 AIR memory lowering uses Rust for private arrays, buffer and global accesses, OpenCL vector pieces and
 LLVM memset, memcpy and memmove. The C caller supplies shader-owned addresses and LLVM alignment.
@@ -1500,6 +1521,10 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Null atomic loads.** At `735551f`, null loads of `<17 x i32>` or `i24` reached Mesa builders with invalid
+vector lengths or element widths. Debug Mesa rejected them. Rust checks the shape before building a zero value.
+Checked the diagnostics for 68 unsupported shapes and reran the atomic comparison above.
 
 **AIR memory operand shapes.** At `a309e3f`, a 17-lane OpenCL load overran the 16-element array under UBSan.
 A 17-lane LLVM load and a 24-bit asynchronous copy triggered Mesa assertions on vector size and alignment.

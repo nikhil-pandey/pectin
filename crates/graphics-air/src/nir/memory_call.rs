@@ -1,0 +1,116 @@
+//! Operand resolution for OpenCL vector accesses, workgroup copies and atomics.
+
+use super::{Builder, Def, memory, pointer::RawAddress};
+use crate::air2nir::pointer::{
+    builtins::{self, Effects, Error},
+    memory::Memory,
+};
+use crate::llvm::{Value, ir::Instruction};
+use core::ffi::{c_char, c_void};
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::{null, null_mut};
+
+type Lookup<'a> =
+    unsafe extern "C" fn(*mut c_void, Value<'a>, *mut RawAddress<'a>, *mut *mut c_void) -> bool;
+
+pub(crate) struct Call<'a> {
+    pub inst: Instruction<'a>,
+    pub count: u32,
+    pub returns_void: bool,
+    pub int64: bool,
+    data: *mut c_void,
+    lookup: Lookup<'a>,
+}
+
+impl<'a> Call<'a> {
+    pub(crate) fn operand(&self, index: u32) -> Option<Value<'a>> {
+        self.inst
+            .operands()
+            .take(self.count as usize)
+            .nth(index as usize)
+    }
+
+    pub(crate) fn address(&mut self, index: u32) -> Result<Option<Memory<'a>>, Error> {
+        let Some(value) = self.operand(index) else {
+            return Ok(None);
+        };
+        let mut raw = MaybeUninit::uninit();
+        // SAFETY: The synchronous lookup receives a live operand and one
+        // writable address slot. No definition slot is needed in this mode.
+        if !unsafe { (self.lookup)(self.data, value, raw.as_mut_ptr(), null_mut()) } {
+            return Err(Error::Lookup);
+        }
+        // SAFETY: A successful callback initializes the full address. Any
+        // private identity is a live local uint array in this shader.
+        Ok(Some(unsafe { memory::decode(raw.assume_init()) }))
+    }
+
+    pub(crate) fn value(&mut self, index: u32) -> Result<Option<Def<'a>>, Error> {
+        let Some(value) = self.operand(index) else {
+            return Ok(None);
+        };
+        let mut def = null_mut();
+        // SAFETY: The callback writes a shader-owned definition or null and
+        // retains neither the output slot nor the borrowed LLVM operand.
+        if !unsafe { (self.lookup)(self.data, value, null_mut(), &mut def) } {
+            return Err(Error::Lookup);
+        }
+        Ok((!def.is_null()).then_some(Def(def, core::marker::PhantomData)))
+    }
+}
+
+#[repr(C)]
+struct ResultSlot {
+    value: *mut c_void,
+    error: *const c_char,
+    handled: bool,
+    writes_memory: bool,
+    writes_addresses: bool,
+}
+
+const _: () = {
+    assert!(size_of::<ResultSlot>() == 24 && align_of::<ResultSlot>() == 8);
+    assert!(offset_of!(ResultSlot, error) == 8 && offset_of!(ResultSlot, handled) == 16);
+    assert!(offset_of!(ResultSlot, writes_memory) == 17);
+    assert!(offset_of!(ResultSlot, writes_addresses) == 18);
+};
+
+/// # Safety
+/// Supply the current exclusive builder, an immutable LLVM call with its
+/// argument count and a synchronous translator lookup. The callback must
+/// initialize the requested slot on success, following the address and
+/// definition lifetime requirements of mf_air_load and mf_air_store.
+// SAFETY: Sole definition of mf_air_memory_call in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_memory_call<'a>(
+    b: Builder<'a>,
+    value: Value<'a>,
+    count: u32,
+    returns_void: bool,
+    int64: bool,
+    data: *mut c_void,
+    lookup: Lookup<'a>,
+) -> ResultSlot {
+    let mut effects = Effects::default();
+    let result = value.instruction().ok_or(Error::Other).and_then(|inst| {
+        let mut call = Call {
+            inst,
+            count,
+            returns_void,
+            int64,
+            data,
+            lookup,
+        };
+        builtins::emit(b, &mut call, &mut effects)
+    });
+    ResultSlot {
+        value: effects.value.map_or(null_mut(), |def| def.0),
+        error: match result {
+            Err(Error::Message(message)) => message.as_ptr(),
+            _ => null(),
+        },
+        handled: !matches!(result, Err(Error::Other)),
+        writes_memory: effects.writes_memory,
+        writes_addresses: effects.writes_addresses,
+    }
+}

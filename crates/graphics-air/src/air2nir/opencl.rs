@@ -1,4 +1,4 @@
-//! OpenCL work-item and image metadata queries and vector shuffles.
+//! OpenCL work-item and image queries, workgroup events and vector shuffles.
 
 use crate::nir::{Builder, Def, MAX_COMPONENTS, texture::Call};
 
@@ -16,7 +16,7 @@ pub(crate) fn query<'a>(
     b: Builder<'a>,
     call: &mut Call<'a>,
     buffer_mask: &mut u32,
-) -> Result<Def<'a>, Error> {
+) -> Result<Option<Def<'a>>, Error> {
     // Only the buffers supplied by Apple's OpenCL count as kernel bindings.
     // Their offset precedes the buffer index in the original instruction stream.
     let mut words = |buffer: i32, width, offset: u32| {
@@ -26,7 +26,12 @@ pub(crate) fn query<'a>(
     };
     let name = call.inst.callee_name();
     let (vector, size) = match name {
-        b"air.get_work_dim.i32" => return Ok(words(RANGE, 1, 12)),
+        b"air.get_null_wg_event" => return Ok(Some(b.imm_int(0))),
+        b"air.wait_wg_events" => {
+            b.barrier(crate::nir::simd::Barrier::Workgroup);
+            return Ok(None);
+        }
+        b"air.get_work_dim.i32" => return Ok(Some(words(RANGE, 1, 12))),
         b"air.get_global_id.i32" | b"air.get_global_offset.i32" => {
             let offset = words(RANGE, 3, 0);
             let value = if name == b"air.get_global_id.i32" {
@@ -54,7 +59,7 @@ pub(crate) fn query<'a>(
             .ok_or(Error::InvalidTexture)?;
             // Each image's channel type is followed by its channel order.
             let offset = slot.wrapping_mul(8) + if order { 4 } else { 0 };
-            return Ok(words(IMAGES, 1, offset));
+            return Ok(Some(words(IMAGES, 1, offset)));
         }
     };
 
@@ -67,7 +72,7 @@ pub(crate) fn query<'a>(
         .and_then(|arg| call.resolve(arg))
         .ok_or(Error::MissingDimension)?;
     // Dimensions past Z return one for sizes and counts, zero for IDs and offsets.
-    Ok(b.opencl_component(vector, dimension, size))
+    Ok(Some(b.opencl_component(vector, dimension, size)))
 }
 
 pub(crate) fn shuffle<'a>(

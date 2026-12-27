@@ -84,7 +84,7 @@ impl<'a> Builder<'a> {
 /// # Safety
 /// Any non-null private identity must be a live function-local uint array
 /// from the shader of the corresponding address, for the entire borrow.
-unsafe fn decode<'a>(raw: RawAddress<'a>) -> Memory<'a> {
+pub(super) unsafe fn decode<'a>(raw: RawAddress<'a>) -> Memory<'a> {
     let address = raw.decode();
     let private = address.root.private;
     let array =

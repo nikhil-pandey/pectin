@@ -7,6 +7,25 @@ _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.
 _Static_assert(sizeof(struct mf_loop) == 2 * sizeof(nir_block *) &&
                offsetof(struct mf_loop, exit) == sizeof(nir_block *), "mf_loop ABI");
 
+/* Expose a resolved scalar's constant or iadd sources to nir/offset.rs.
+ * Mesa owns move chasing, ALU opcodes and component swizzles. */
+_Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
+               offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "Mesa scalar layout");
+uint32_t
+pectin_nir_offset_term(nir_scalar s, uint32_t *constant, nir_scalar *left, nir_scalar *right)
+{
+   s = nir_scalar_chase_movs(s);
+   if (nir_scalar_is_const(s)) {
+      *constant = nir_scalar_as_uint(s);
+      return 1;
+   }
+   if (!nir_scalar_is_alu(s) || nir_scalar_alu_op(s) != nir_op_iadd)
+      return 0;
+   *left = nir_scalar_chase_alu_src(s, 0);
+   *right = nir_scalar_chase_alu_src(s, 1);
+   return 2;
+}
+
 typedef nir_def *value;
 #define OP(name) value pectin_nir_math_##name
 #define UNARY(name) OP(name)(nir_builder *b, value x) { return nir_##name(b, x); }
@@ -442,6 +461,21 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
    case 8: NIR_PASS(progress, s, nir_lower_all_phis_to_scalar); break;
    case 9: NIR_PASS(progress, s, nir_lower_64bit_phis); break;
    case 10: NIR_PASS(progress, s, nir_lower_int64); break;
+   case 11: NIR_PASS(progress, s, nir_lower_indirect_derefs_to_if_else_trees, nir_var_function_temp, UINT32_MAX); break;
+   case 12: {
+      const nir_lower_subgroups_options opts = {
+         .subgroup_size = 16,
+         .ballot_components = 1,
+         .ballot_bit_size = 32,
+         .lower_to_scalar = true,
+         .lower_reduce = true,
+         .lower_relative_shuffle = true,
+         .lower_quad = true,
+      };
+      NIR_PASS(progress, s, nir_lower_subgroups, &opts);
+      break;
+   }
+   case 13: NIR_PASS(progress, s, nir_lower_tex, &(nir_lower_tex_options){ .lower_txd = true }); break;
    default: abort();
    }
    return progress;
@@ -527,4 +561,42 @@ void pectin_nir_store_global(nir_builder *b, value v, value addr, uint32_t align
    nir_store_global_2x32(b, v, addr, .write_mask = nir_component_mask(v->num_components),
                          .align_mul = align, .align_offset = 0);
    b->shader->info.writes_memory = true;
+}
+
+/* Generated Mesa builders used by nir/atomic.rs. */
+_Static_assert(nir_atomic_op_iadd == 0 && nir_atomic_op_imin == 2 && nir_atomic_op_umin == 3 &&
+               nir_atomic_op_imax == 4 && nir_atomic_op_umax == 5 && nir_atomic_op_iand == 6 &&
+               nir_atomic_op_ior == 7 && nir_atomic_op_ixor == 8 && nir_atomic_op_xchg == 9, "AIR atomic operations");
+
+OP(atomic_shared)(nir_builder *b, value off, value v, uint32_t op)
+{
+   return nir_shared_atomic(b, 32, off, v, .atomic_op = op);
+}
+OP(atomic_global)(nir_builder *b, value addr, value v, uint32_t op)
+{
+   return nir_global_atomic_2x32(b, 32, addr, v, .atomic_op = op);
+}
+OP(atomic_ssbo)(nir_builder *b, value slot, value off, value v, uint32_t op)
+{
+   return nir_ssbo_atomic(b, 32, slot, off, v, .atomic_op = op);
+}
+OP(swap_shared)(nir_builder *b, value off, value expected, value desired)
+{
+   return nir_shared_atomic_swap(b, 32, off, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
+}
+OP(swap_global)(nir_builder *b, value addr, value expected, value desired)
+{
+   return nir_global_atomic_swap_2x32(b, 32, addr, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
+}
+OP(swap_ssbo)(nir_builder *b, value slot, value off, value expected, value desired)
+{
+   return nir_ssbo_atomic_swap(b, 32, slot, off, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
+}
+void pectin_nir_atomic_store_ssbo(nir_builder *b, value v, value slot, value off)
+{
+   nir_store_ssbo(b, v, slot, off, .write_mask = 1, .align_mul = 4, .align_offset = 0);
+}
+void pectin_nir_atomic_ssa(nir_builder *b)
+{
+   NIR_PASS(_, b->shader, nir_lower_vars_to_ssa);
 }

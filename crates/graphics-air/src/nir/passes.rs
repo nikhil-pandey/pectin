@@ -29,6 +29,9 @@ pub(crate) enum Pass {
     ScalarPhis,
     SplitPhis64,
     LowerInt64,
+    IndirectDerefs,
+    Subgroups,
+    Gradients,
 }
 
 pub(crate) struct Shader(Raw);
@@ -113,10 +116,16 @@ unsafe extern "C" fn run(shader: Raw) {
 // SAFETY: Sole implementation of mf_air_unroll in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_unroll(shader: Raw) {
-    if crate::air2nir::unroll::needed(&Shader(shader)) {
-        // SAFETY: The initial scan is complete. The adapter restores the
-        // shader's original options before its stack frame goes away.
-        unsafe { pectin_air_unroll_passes(shader, 64, run) }
+    Shader(shader).unroll();
+}
+
+impl Shader {
+    pub(crate) fn unroll(&mut self) {
+        if crate::air2nir::unroll::needed(self) {
+            // SAFETY: The initial scan is complete. The adapter restores the
+            // shader's original options before its stack frame goes away.
+            unsafe { pectin_air_unroll_passes(self.0, 64, run) }
+        }
     }
 }
 
@@ -127,4 +136,27 @@ unsafe extern "C" fn mf_air_unroll(shader: Raw) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_lower_int64(shader: Raw) -> bool {
     crate::air2nir::lower_int64(&mut Shader(shader))
+}
+
+/// # Safety
+/// The caller supplies an exclusive shader with a finished CFG, a live
+/// compiler configuration and no outstanding borrows of its definitions.
+// SAFETY: Sole implementation of mf_air_finish in air2nir.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_finish(
+    shader: Raw,
+    compute: bool,
+    private_arrays: bool,
+    subgroups: bool,
+    int64: bool,
+    gradients: bool,
+) -> bool {
+    crate::air2nir::finish(
+        &mut Shader(shader),
+        compute,
+        private_arrays,
+        subgroups,
+        int64,
+        gradients,
+    )
 }

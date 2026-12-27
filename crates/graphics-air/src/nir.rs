@@ -94,6 +94,8 @@ impl Def<'_> {
 #[cfg(not(test))]
 mod air2nir;
 #[cfg(not(test))]
+pub(crate) mod atomic;
+#[cfg(not(test))]
 mod call;
 #[cfg(not(test))]
 mod imageblock;
@@ -104,7 +106,11 @@ mod math;
 #[cfg(not(test))]
 mod memory;
 #[cfg(not(test))]
+pub(crate) mod memory_call;
+#[cfg(not(test))]
 pub(crate) use memory::PrivateArray;
+#[cfg(not(test))]
+pub(crate) mod offset;
 #[cfg(not(test))]
 mod opencl;
 #[cfg(not(test))]
