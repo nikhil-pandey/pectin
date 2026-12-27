@@ -1922,6 +1922,10 @@ struct vertex_bindings {
    struct sampler_key sampler[RP_NUM_SMP];
 };
 
+_Static_assert(sizeof(struct vertex_bindings) == 464 && _Alignof(struct vertex_bindings) == 4 &&
+               offsetof(struct vertex_bindings, format) == 0 && offsetof(struct vertex_bindings, swizzle) == 16 &&
+               offsetof(struct vertex_bindings, sampler) == 80, "vertex bindings");
+
 struct rp_key {
    /* a vertex function writing [[render_target_array_index]]: 1 + the MF_GS_PRIM_* class of
     * the draw's primitives, which the layer geometry shader takes in; 0: no geometry shader */
@@ -2786,44 +2790,86 @@ rp_vs_thread(void *data)
 
 static bool rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached);
 
-/* The borrowable vertex stage of another compiled variant of p whose FS reads
- * the given varyings (in), or NULL. */
+struct rp_lender_search {
+   const struct rp_variant *requested, *next, *candidate;
+   const struct mf_render_pipeline *fs_only;
+   const struct mf_fs_inputs *inputs;
+};
+
+static const struct vertex_bindings *
+rp_lender_next(void *context, struct pectin_vs_candidate *out)
+{
+   struct rp_lender_search *search = context;
+   const struct rp_variant *v = search->next;
+   if (!v)
+      return NULL;
+   search->candidate = v;
+   search->next = v->next;
+   *out = (struct pectin_vs_candidate){
+      .state = v->state, .layer = v->key.layer_prim, .points = v->key.points,
+      .current = v == search->requested, .ok = v->ok,
+   };
+   return &v->key.vertex;
+}
+
+static bool
+rp_lender_probe(void *context, uint8_t probe)
+{
+   const struct rp_lender_search *search = context;
+   const struct mf_render_pipeline *rp = &search->candidate->rp;
+   switch (probe) {
+   case RP_PROBE_COMPATIBLE: return mf_pipeline_vs_compatible(rp, search->fs_only);
+   case RP_PROBE_PROGRAM: return rp->vs.prog_data != NULL;
+   case RP_PROBE_BORROWED: return rp->vs_borrowed;
+   case RP_PROBE_INPUTS: return mf_pipeline_fs_inputs_equal(rp, search->inputs);
+   default: return false;
+   }
+}
+
 static const struct rp_variant *
 rp_vs_lender(struct mfrp_pipeline *p, const struct rp_variant *v, const struct mf_render_pipeline *fs_only,
              const struct mf_fs_inputs *in)
 {
-   const struct rp_variant *lender = NULL;
    pthread_mutex_lock(&p->lock);
-   for (const struct rp_variant *o = p->variants; o && !lender; o = o->next)
-      if (o != v && o->state == RP_V_DONE && o->ok && !o->key.layer_prim && !v->key.layer_prim &&
-          o->key.points == v->key.points &&
-          !memcmp(&o->key.vertex, &v->key.vertex, sizeof(v->key.vertex)) &&
-          (fs_only ? mf_pipeline_vs_compatible(&o->rp, fs_only)
-                   : (o->rp.vs.prog_data && !o->rp.vs_borrowed && mf_pipeline_fs_inputs_equal(&o->rp, in))))
-         lender = o;
+   struct rp_lender_search search = { .requested = v, .next = p->variants, .fs_only = fs_only, .inputs = in };
+   const bool found = pectin_vs_lender(&v->key.vertex, v->key.layer_prim, v->key.points, fs_only != NULL,
+                                       &search, rp_lender_next, rp_lender_probe);
    pthread_mutex_unlock(&p->lock);
-   return lender;
+   return found ? search.candidate : NULL;
 }
 
-/* Called on the FS compiling thread once its input slots are known: start the
- * render VS unless another variant's vertex stage will be borrowed. */
+struct rp_prediction {
+   struct rp_vs_job *job;
+   const struct mf_fs_inputs *inputs;
+};
+
+static bool
+rp_predict_vertex(void *context, uint8_t step)
+{
+   const struct rp_prediction *prediction = context;
+   struct rp_vs_job *j = prediction->job;
+   switch (step) {
+   case RP_PREDICT_LENDER: return rp_vs_lender(j->p, j->v, NULL, prediction->inputs) != NULL;
+   case RP_PREDICT_START:
+      j->in = *prediction->inputs;
+      j->clone = nir_shader_clone(NULL, j->vs);
+      return rp_thread_start(&j->t, rp_vs_thread, j, false);
+   case RP_PREDICT_FREE:
+      ralloc_free(j->clone);
+      j->clone = NULL;
+      return true;
+   default: return false;
+   }
+}
+
+/* Called once on the fragment thread as soon as its input slots are known. */
 static void
 rp_fs_inputs_known(void *ctx, const struct mf_fs_inputs *in)
 {
    struct rp_vs_job *j = ctx;
-   /* MFRP_VS_ALONGSIDE=0: compile the VS after the FS (for measurements) */
-   if (getenv("MFRP_VS_ALONGSIDE") && atoi(getenv("MFRP_VS_ALONGSIDE")) == 0)
-      return;
-   if (!in->valid || rp_vs_lender(j->p, j->v, NULL, in))
-      return;
-   j->in = *in;
-   j->clone = nir_shader_clone(NULL, j->vs);
-   if (!rp_thread_start(&j->t, rp_vs_thread, j, false)) {
-      ralloc_free(j->clone);
-      j->clone = NULL;
-      return;
-   }
-   j->started = true;
+   struct rp_prediction prediction = { .job = j, .inputs = in };
+   const char *alongside = getenv("MFRP_VS_ALONGSIDE");
+   j->started = pectin_start_vertex(!alongside || atoi(alongside) != 0, in->valid, &prediction, rp_predict_vertex);
 }
 
 /* 8 MiB: the compiler recurses over the shader's control flow (as
@@ -2897,31 +2943,34 @@ rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
    return true;
 }
 
-struct rp_vertex_finish {
+struct rp_compile_job {
    struct mfrp_pipeline *p;
    struct rp_variant *v;
-   struct rp_vs_job *vertex;
-   struct rp_cs_job *coordinate;
-   nir_shader *source;
+   nir_shader *fs, *vs;
+   struct mf_fs_ms ms;
+   bool packed;
+   struct rp_cs_job coordinate;
+   pthread_t coordinate_thread;
+   struct rp_vs_job vertex;
    const struct rp_variant *lender;
-   uint64_t start;
+   uint64_t start, fs_us, vs_us;
 };
 
 static bool
 rp_vertex_step(void *context, uint8_t step)
 {
-   struct rp_vertex_finish *job = context;
+   struct rp_compile_job *job = context;
    struct rp_variant *v = job->v;
-   struct mf_shader *cs = &job->coordinate->cs, *vs = &job->vertex->out;
+   struct mf_shader *cs = &job->coordinate.cs, *vs = &job->vertex.out;
    switch (step) {
-   case RP_VS_INPUTS_MATCH: return mf_pipeline_fs_inputs_equal(&v->rp, &job->vertex->in);
+   case RP_VS_INPUTS_MATCH: return mf_pipeline_fs_inputs_equal(&v->rp, &job->vertex.in);
    case RP_VS_DROP_VERTEX: mf_shader_destroy(&g_dev, vs); break;
    case RP_VS_REPORT_MISMATCH:
       logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
             job->p->name, v->serial);
       break;
    case RP_VS_DROP_COORDINATE: mf_shader_destroy(&g_dev, cs); break;
-   case RP_VS_FREE_SOURCE: ralloc_free(job->source); break;
+   case RP_VS_FREE_SOURCE: ralloc_free(job->vs); break;
    case RP_VS_DROP_PIPELINE: mf_pipeline_destroy(&g_dev, &v->rp); break;
    case RP_VS_FIND_LENDER:
       job->lender = rp_vs_lender(job->p, v, &v->rp, NULL);
@@ -2929,143 +2978,162 @@ rp_vertex_step(void *context, uint8_t step)
    case RP_VS_START_TIMER: job->start = rp_now_us(); break;
    case RP_VS_BORROW: return mf_pipeline_borrow_vs(&g_dev, &v->rp, &job->lender->rp, g_log);
    case RP_VS_FINISH: return mf_pipeline_finish_vertex(&g_dev, cs, vs, &v->rp, g_log);
-   case RP_VS_COMPILE: return mf_pipeline_compile_vs_with_cs(&g_dev, job->source, cs, &v->rp, g_log);
+   case RP_VS_COMPILE: return mf_pipeline_compile_vs_with_cs(&g_dev, job->vs, cs, &v->rp, g_log);
    default: return false;
    }
    return true;
 }
 
-/* Compiles variant v (state RP_V_COMPILING, owned by the caller) without any
- * global lock: the fragment shader on this thread, the coordinate shader on
- * another and the render vertex shader, which needs the FS's inputs, on a
- * third as soon as those are known (before the FS compile proper), unless
- * an earlier variant whose FS reads the same varyings lends its vertex
- * stage. */
+static bool
+rp_compile_step(void *context, uint8_t step, uint8_t primitive)
+{
+   struct rp_compile_job *job = context;
+   struct mfrp_pipeline *p = job->p;
+   struct rp_variant *v = job->v;
+   const struct rp_key *key = &v->key;
+   switch (step) {
+   case RP_CLONE_FS:
+      job->fs = rp_fragment_shader(p, key);
+      rp_remap_fs_buffers(job->fs);
+      break;
+   case RP_PACK_XR: {
+      struct rp_xr_lower x = { .mask = p->color[0].write_mask };
+      NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_xr_instr, nir_metadata_control_flow, &x);
+      job->packed = x.packed != NULL;
+      return !x.invalid;
+   }
+   case RP_XR_PACKED: return job->packed;
+   case RP_CLEAN_XR:
+      NIR_PASS(_, job->fs, nir_opt_dce);
+      NIR_PASS(_, job->fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
+      break;
+   case RP_LOWER_FS: {
+      struct lower_ctx lf = {
+         .tex_fmt = key->fs_tex, .tex_swz = key->fs_swz, .smp = key->fs_smp, .ubo = true, .unbound_zero = true,
+         .units = v->units, .nunits = &v->nunits, .tex32 = &v->tex32, .mip_used = &v->mip_used, .mip_slot_base = 0,
+         .tmu_forbidden_mask = key->raster_fragment_mask, .tex_mem_base = RP_UBO_FS_TEX,
+         .tex_param_base = MFCS_MAX_TEXTURES, .err = v->err, .err_size = sizeof(v->err),
+      };
+      NIR_PASS(_, job->fs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lf);
+      return !lf.failed;
+   }
+   case RP_VALIDATE_FS:
+      job->fs->info.num_textures = 0;
+      job->fs->info.num_images = 0;
+      nir_validate_shader(job->fs, "mfrp fs");
+      break;
+   case RP_LOWER_STENCIL: rp_lower_stencil(job->fs, key->stencil_step); break;
+   case RP_FLIP_POINTS:
+      NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_flip_point_coord, nir_metadata_control_flow, NULL);
+      break;
+   case RP_CLONE_VS:
+      job->vs = rp_clone_template(&p->vs);
+      NIR_PASS(_, job->vs, nir_lower_returns);
+      NIR_PASS(_, job->vs, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
+      break;
+   case RP_LOWER_POINT_SIZE: rp_lower_point_size(job->vs); break;
+   case RP_LOWER_VS: {
+      struct lower_ctx lv = {
+         .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler,
+         .ubo = true, .unbound_zero = true, .mip_used = &v->mip_used, .mip_slot_base = MFCS_MAX_TEXTURES,
+         .tex_mem_base = RP_UBO_VS_TEX, .tex_param_base = 0, .err = v->err, .err_size = sizeof(v->err),
+      };
+      NIR_PASS(_, job->vs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lv);
+      return !lv.failed;
+   }
+   case RP_PREPARE_VS:
+      job->vs->info.num_textures = 0;
+      job->vs->info.num_images = 0;
+      nir_validate_shader(job->vs, "mfrp vs");
+      mf_vs_prepare(&g_dev, job->vs);
+      job->ms = p->ms;
+      job->ms.points = key->points;
+      job->ms.clip_distances = job->vs->info.clip_distance_array_size;
+      break;
+   case RP_FREE_FS: ralloc_free(job->fs); break;
+   case RP_FREE_VS: ralloc_free(job->vs); break;
+   case RP_COMPILE_LAYER_FS: {
+      const uint64_t tf = rp_now_us();
+      if (!mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, p->attr_comps, p->rt_fmt, p->nrt,
+                                             v->tex32, &job->ms, NULL, NULL, &v->rp, g_log))
+         return false;
+      job->fs_us = rp_now_us() - tf;
+      break;
+   }
+   case RP_COMPILE_LAYER_VS:
+      return mf_pipeline_compile_layered_vertex(&g_dev, job->vs, primitive, &v->rp, g_log);
+   case RP_START_CS:
+      job->coordinate.vs_bin = nir_shader_clone(NULL, job->vs);
+      return rp_thread_start(&job->coordinate_thread, rp_cs_thread, &job->coordinate, false);
+   case RP_COMPILE_FS: {
+      uint8_t comps[MFRP_MAX_ATTRS];
+      for (unsigned i = 0; i < p->nattrs; i++)
+         comps[i] = p->attr_comps[i];
+      job->vertex = (struct rp_vs_job){ .p = p, .v = v, .vs = job->vs };
+      const uint64_t tf = rp_now_us();
+      const bool ok = mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, comps, p->rt_fmt, p->nrt,
+                                                        v->tex32, &job->ms, rp_fs_inputs_known, &job->vertex, &v->rp, g_log);
+      job->fs_us = rp_now_us() - tf;
+      return ok;
+   }
+   case RP_JOIN_CS:
+      pthread_join(job->coordinate_thread, NULL);
+      return job->coordinate.ok;
+   case RP_RUN_CS:
+      rp_cs_thread(&job->coordinate);
+      return job->coordinate.ok;
+   case RP_VS_STARTED: return job->vertex.started;
+   case RP_JOIN_VS:
+      pthread_join(job->vertex.t, NULL);
+      return job->vertex.ok;
+   case RP_STOP_VS_TIMER: job->vs_us = rp_now_us() - job->start; break;
+   default: return false;
+   }
+   return true;
+}
+
+/* The caller owns this compiling variant until both workers have joined and
+ * it publishes the finished result under the pipeline lock. */
 static bool
 rp_compile_variant(struct mfrp_pipeline *p, struct rp_variant *v)
 {
    __atomic_fetch_add(&g_rp_ncompiles, 1, __ATOMIC_RELAXED);
-   char *err = v->err;
-   const size_t err_size = sizeof(v->err);
    const struct rp_key *key = &v->key;
    const uint64_t t0 = rp_now_us();
-
-   nir_shader *fs = rp_fragment_shader(p, key);
-   rp_remap_fs_buffers(fs);
-   if (p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR) {
-      struct rp_xr_lower x = { .mask = p->color[0].write_mask };
-      NIR_PASS(_, fs, nir_shader_intrinsics_pass, rp_xr_instr, nir_metadata_control_flow, &x);
-      if (x.invalid || (!x.packed && (p->fs.info.render_target_mask & 1))) {
-         snprintf(err, err_size, "BGR10_XR requires a floating RGB or RGBA colour");
-         ralloc_free(fs);
-         return false;
-      }
-      NIR_PASS(_, fs, nir_opt_dce);
-      NIR_PASS(_, fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
-   }
-   struct lower_ctx lf = { .tex_fmt = key->fs_tex, .tex_swz = key->fs_swz, .smp = key->fs_smp, .ubo = true, .unbound_zero = true,
-                           .units = v->units, .nunits = &v->nunits, .tex32 = &v->tex32,
-                           .mip_used = &v->mip_used, .mip_slot_base = 0,
-                           .tmu_forbidden_mask = key->raster_fragment_mask,
-                           .tex_mem_base = RP_UBO_FS_TEX,
-                           .tex_param_base = MFCS_MAX_TEXTURES, .err = err, .err_size = err_size };
-   NIR_PASS(_, fs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lf);
-   if (lf.failed) {
-      ralloc_free(fs);
-      logf_("mfrp: %s: %s", p->name, err);
+   struct rp_compile_job job = { .p = p, .v = v };
+   const struct pectin_compile_options options = {
+      .layer = key->layer_prim, .points = key->points, .xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
+      .writes_color = p->fs.info.render_target_mask & 1, .stencil = p->fs.info.writes_stencil,
+   };
+   const uint8_t result = pectin_compile_variant(options, &job, rp_compile_step, rp_vertex_step);
+   switch (result) {
+   case RP_INVALID_XR:
+      snprintf(v->err, sizeof(v->err), "BGR10_XR requires a floating RGB or RGBA colour");
       return false;
-   }
-   fs->info.num_textures = 0;
-   fs->info.num_images = 0;
-   nir_validate_shader(fs, "mfrp fs");
-
-   if (p->fs.info.writes_stencil)
-      rp_lower_stencil(fs, key->stencil_step);
-   if (key->points == 2)
-      NIR_PASS(_, fs, nir_shader_intrinsics_pass, rp_flip_point_coord, nir_metadata_control_flow, NULL);
-
-   nir_shader *vs = rp_clone_template(&p->vs);
-   NIR_PASS(_, vs, nir_lower_returns);
-   NIR_PASS(_, vs, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
-   if (key->points)
-      rp_lower_point_size(vs);
-   struct lower_ctx lv = { .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler, .ubo = true, .unbound_zero = true,
-                           .mip_used = &v->mip_used, .mip_slot_base = MFCS_MAX_TEXTURES,
-                           .tex_mem_base = RP_UBO_VS_TEX,
-                           .tex_param_base = 0, .err = err, .err_size = err_size };
-   NIR_PASS(_, vs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lv);
-   if (lv.failed) {
-      ralloc_free(vs);
-      ralloc_free(fs);
-      logf_("mfrp: %s: %s", p->name, err);
+   case RP_LOWER_FAILED:
+      logf_("mfrp: %s: %s", p->name, v->err);
       return false;
-   }
-   vs->info.num_textures = 0;
-   vs->info.num_images = 0;
-   nir_validate_shader(vs, "mfrp vs");
-   mf_vs_prepare(&g_dev, vs);
-   struct mf_fs_ms ms = p->ms;
-   ms.points = key->points;
-   ms.clip_distances = vs->info.clip_distance_array_size;
-
-   if (key->layer_prim) {
-      /* layered: the coordinate and vertex shaders are compiled for the layer geometry
-       * shader that is made from the vertex outputs and the FS's inputs, after the FS */
-      const uint64_t tf = rp_now_us();
-      if (!mf_pipeline_compile_fs_targets_cb(&g_dev, fs, p->nattrs, p->attr_comps, p->rt_fmt, p->nrt, v->tex32, &ms,
-                                             NULL, NULL, &v->rp, g_log)) {
-         ralloc_free(vs);
-         snprintf(err, err_size, "%s: V3D compile failed", p->name);
-         logf_("mfrp: %s", err);
-         return false;
-      }
-      const uint64_t fs_us = rp_now_us() - tf;
-      if (!mf_pipeline_compile_layered_vertex(&g_dev, vs, key->layer_prim - 1, &v->rp, g_log)) {
-         snprintf(err, err_size, "%s: V3D compile of the layered vertex stage failed", p->name);
-         logf_("mfrp: %s", err);
-         return false;
-      }
+   case RP_COMPILE_FAILED:
+   case RP_LAYER_FAILED:
+      snprintf(v->err, sizeof(v->err), "%s: %s", p->name, result == RP_LAYER_FAILED
+               ? "V3D compile of the layered vertex stage failed" : "V3D compile failed");
+      logf_("mfrp: %s", v->err);
+      return false;
+   case RP_LAYERED:
       logf_("mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)", p->name,
             v->serial, key->points ? " (points)" : "", v->rp.vs.qpu_count, v->rp.gs.qpu_count,
             key->layer_prim == 1 ? "points" : key->layer_prim == 2 ? "lines" : "triangles", v->rp.fs.qpu_count,
-            (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(fs_us / 1000));
+            (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job.fs_us / 1000));
       return true;
-   }
-
-   struct rp_cs_job cj = { .vs_bin = nir_shader_clone(NULL, vs) };
-   pthread_t cst;
-   const bool cs_threaded = rp_thread_start(&cst, rp_cs_thread, &cj, false);
-
-   uint8_t comps[MFRP_MAX_ATTRS];
-   for (unsigned i = 0; i < p->nattrs; i++)
-      comps[i] = p->attr_comps[i];
-   struct rp_vs_job vj = { .p = p, .v = v, .vs = vs };
-   const uint64_t tf = rp_now_us();
-   const bool fs_ok = mf_pipeline_compile_fs_targets_cb(&g_dev, fs, p->nattrs, comps, p->rt_fmt, p->nrt, v->tex32,
-                                                        &ms, rp_fs_inputs_known, &vj, &v->rp, g_log);
-   const uint64_t fs_us = rp_now_us() - tf;
-   if (cs_threaded)
-      pthread_join(cst, NULL);
-   else
-      rp_cs_thread(&cj);
-   if (vj.started)
-      pthread_join(vj.t, NULL);
-   struct rp_vertex_finish finish = { .p = p, .v = v, .vertex = &vj, .coordinate = &cj, .source = vs };
-   const uint8_t result = pectin_finish_vertex(vj.started, vj.ok, fs_ok, cj.ok, &finish, rp_vertex_step);
-   const uint64_t vs_us = fs_ok && cj.ok ? rp_now_us() - finish.start : 0;
-   if (result == RP_VS_FAILED) {
-      snprintf(err, err_size, "%s: V3D compile failed", p->name);
-      logf_("mfrp: %s", err);
-      return false;
    }
    logf_("mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units "
          "(%llu ms: FS %llu, CS %llu alongside, VS %llu%s)", p->name, v->serial, key->points ? " (points)" : "",
          v->rp.vs.qpu_count,
-         result == RP_VS_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
-         (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(fs_us / 1000),
-         (unsigned long long)(cj.us / 1000),
-         (unsigned long long)((result == RP_VS_PARALLEL ? vj.us : vs_us) / 1000),
-         result == RP_VS_PARALLEL ? " alongside" : "");
+         result == RP_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
+         (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job.fs_us / 1000),
+         (unsigned long long)(job.coordinate.us / 1000),
+         (unsigned long long)((result == RP_PARALLEL ? job.vertex.us : job.vs_us) / 1000),
+         result == RP_PARALLEL ? " alongside" : "");
    return true;
 }
 

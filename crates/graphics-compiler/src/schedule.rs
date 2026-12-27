@@ -2,6 +2,8 @@
 //! Native callbacks retain the pipeline and synchronize each state transition.
 #![forbid(unsafe_code)]
 
+pub(crate) mod compile;
+
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Request {

@@ -38,7 +38,7 @@ pub struct Sampler {
 }
 
 #[repr(C)]
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub struct Key {
     used: u8,
     min_linear: u8,

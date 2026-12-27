@@ -45,6 +45,47 @@ struct pectin_compile_queue {
    struct rp_job *head, *tail;
 };
 
+/* Scan immutable vertex bindings under the pipeline lock. The probe reads
+ * the cursor's native shader only after the variant has been published. */
+struct vertex_bindings;
+struct pectin_vs_candidate {
+   uint8_t state, layer, points;
+   bool current, ok;
+};
+_Static_assert(sizeof(struct pectin_vs_candidate) == 5 && _Alignof(struct pectin_vs_candidate) == 1 &&
+               offsetof(struct pectin_vs_candidate, state) == 0 && offsetof(struct pectin_vs_candidate, layer) == 1 &&
+               offsetof(struct pectin_vs_candidate, points) == 2 && offsetof(struct pectin_vs_candidate, current) == 3 &&
+               offsetof(struct pectin_vs_candidate, ok) == 4, "vertex candidate");
+enum { RP_PROBE_COMPATIBLE = 0, RP_PROBE_PROGRAM = 1, RP_PROBE_BORROWED = 2, RP_PROBE_INPUTS = 3 };
+bool pectin_vs_lender(const struct vertex_bindings *, uint8_t layer, uint8_t points, bool compiled_fragment,
+                      void *context, const struct vertex_bindings *(*next)(void *, struct pectin_vs_candidate *),
+                      bool (*probe)(void *, uint8_t));
+enum { RP_PREDICT_LENDER = 0, RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
+bool pectin_start_vertex(bool enabled, bool valid, void *context, bool (*perform)(void *, uint8_t));
+
+struct pectin_compile_options {
+   uint8_t layer, points;
+   bool xr, writes_color, stencil;
+};
+_Static_assert(sizeof(struct pectin_compile_options) == 5 && _Alignof(struct pectin_compile_options) == 1 &&
+               offsetof(struct pectin_compile_options, layer) == 0 && offsetof(struct pectin_compile_options, points) == 1 &&
+               offsetof(struct pectin_compile_options, xr) == 2 && offsetof(struct pectin_compile_options, writes_color) == 3 &&
+               offsetof(struct pectin_compile_options, stencil) == 4, "variant options");
+enum {
+   RP_CLONE_FS = 0, RP_PACK_XR = 1, RP_XR_PACKED = 2, RP_CLEAN_XR = 3,
+   RP_LOWER_FS = 4, RP_VALIDATE_FS = 5, RP_LOWER_STENCIL = 6, RP_FLIP_POINTS = 7,
+   RP_CLONE_VS = 8, RP_LOWER_POINT_SIZE = 9, RP_LOWER_VS = 10, RP_PREPARE_VS = 11,
+   RP_FREE_FS = 12, RP_FREE_VS = 13, RP_COMPILE_LAYER_FS = 14, RP_COMPILE_LAYER_VS = 15,
+   RP_START_CS = 16, RP_COMPILE_FS = 17, RP_JOIN_CS = 18, RP_RUN_CS = 19,
+   RP_VS_STARTED = 20, RP_JOIN_VS = 21, RP_STOP_VS_TIMER = 22,
+};
+enum {
+   RP_INVALID_XR = 0, RP_LOWER_FAILED = 1, RP_COMPILE_FAILED = 2, RP_LAYER_FAILED = 3,
+   RP_LAYERED = 4, RP_BORROWED = 5, RP_PARALLEL = 6, RP_SERIAL = 7,
+};
+uint8_t pectin_compile_variant(struct pectin_compile_options options, void *context,
+                               bool (*perform)(void *, uint8_t, uint8_t), bool (*vertex)(void *, uint8_t));
+
 /* After joining both workers, consume each remaining compiler resource once. */
 enum {
    RP_VS_INPUTS_MATCH = 0, RP_VS_DROP_VERTEX = 1, RP_VS_REPORT_MISMATCH = 2, RP_VS_DROP_COORDINATE = 3,

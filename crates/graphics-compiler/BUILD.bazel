@@ -32,6 +32,7 @@ rust_static_library(
         "src/sampling_nir.rs",
         "src/sampling_nir/imageblock.rs",
         "src/schedule.rs",
+        "src/schedule/compile.rs",
         "src/schedule_ffi.rs",
         "src/shadow.rs",
         "src/shadow_ffi.rs",
