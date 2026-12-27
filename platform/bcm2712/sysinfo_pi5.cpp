@@ -255,6 +255,31 @@ void publish_cpu_cluster(const IORegistryPlane *plane) noexcept {
     kpi_OSObject_release(reinterpret_cast<OSObject *>(cpus));
 }
 
+// The chip's product ID: 0x2712 in the upper half and the stepping in the low byte. The Pi's device tree
+// only lists the reset controller 0x318 bytes into the same block.
+constexpr uint64_t kProductIdPhys = 0x1001504004ULL;
+
+// Broadcom and Apple number steppings alike: 0x21 is C1 and 0x30 is D0.
+bool decode_chip_revision(uint32_t product_id, uint32_t &revision) noexcept {
+    if ((product_id >> 16) != 0x2712u) return false;
+    revision = product_id & 0xFFu;
+    return true;
+}
+
+void publish_chip_revision(const IORegistryPlane *dt_plane) noexcept {
+    MmioRegion reg{};
+    if (!dt_plane || !reg.map(kProductIdPhys, sizeof(uint32_t))) return;
+    const uint32_t id = reg.rd32(0u);
+    uint32_t revision = 0u;
+    const bool known = decode_chip_revision(id, revision);
+    klog("[pectin:sysinfo] chip product ID 0x%08x%s\n", id, known ? "" : " is not a BCM2712");
+    if (!known) return;
+    IOService *arm_io = kpi_IORegistryEntry_fromPath("/arm-io", dt_plane, nullptr, nullptr, nullptr);
+    if (!arm_io) return;
+    set_data(arm_io, "chip-revision", &revision, sizeof(revision));
+    kpi_OSObject_release(reinterpret_cast<const OSObject *>(arm_io));
+}
+
 // macOS picks the picture in About This Mac by model and color. The board type stands in for the color
 // (PectinTypes.bundle). Bit 8 marks the 500+. MobileGestalt reads the last of four words.
 bool format_housing_color(uint32_t rev, uint32_t (&out)[4]) noexcept {
@@ -314,6 +339,7 @@ void publish() noexcept {
 
     const IORegistryPlane *dt_plane = kpi_IORegistryEntry_getPlane("IODeviceTree");
     publish_cpu_cluster(dt_plane);
+    publish_chip_revision(dt_plane);
     IOService *chosen = dt_plane ? kpi_IORegistryEntry_fromPath("/chosen", dt_plane, nullptr, nullptr, nullptr)
                                  : nullptr;
     if (!chosen) {

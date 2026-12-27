@@ -18,6 +18,11 @@ static void check_color(uint32_t revision, uint32_t expected) {
     assert(color[0] == 0 && color[1] == 0 && color[2] == 0 && color[3] == expected);
 }
 
+static void check_chip(uint32_t product_id, uint32_t expected) {
+    uint32_t revision = 0;
+    assert(pectin::sysinfo::decode_chip_revision(product_id, revision) && revision == expected);
+}
+
 int main() {
     check(0xd04190, "Raspberry Pi 500 (Rev 1.0)");
     check(0xe04190, "Raspberry Pi 500+ (Rev 1.0)");
@@ -31,4 +36,9 @@ int main() {
     check_color(0xe041a0, 26);
     uint32_t unknown[4];
     assert(!pectin::sysinfo::format_housing_color(0, unknown));
+    check_chip(0x27120021, 0x21);  // C1
+    check_chip(0x27120030, 0x30);  // D0
+    uint32_t revision;
+    assert(!pectin::sysinfo::decode_chip_revision(0, revision));
+    assert(!pectin::sysinfo::decode_chip_revision(0xffffffff, revision));
 }
