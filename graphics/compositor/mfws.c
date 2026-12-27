@@ -2386,6 +2386,13 @@ has_async_v2(void)
    return g_dev.ops == &mf_iokit_ops && ((struct mf_iokit *)g_dev.backend)->has_v2;
 }
 
+/* Display completion can update the diagnostic while drawing holds g_lock. */
+static uint32_t
+mfws_last_kr(const struct mf_iokit *client)
+{
+   return __atomic_load_n(&client->last_kr, __ATOMIC_RELAXED);
+}
+
 static void
 wait_slot_locked(int idx)
 {
@@ -2410,7 +2417,7 @@ wait_slot_locked(int idx)
    g_stats.wait_us += dt;
    if (!ok) {
       char why[96];
-      snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", kio->last_kr,
+      snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(kio),
                sl->draws, sl->w, sl->h);
       go_dead(why);
    }
@@ -2714,7 +2721,7 @@ submit_batch_locked(bool wait_all)
                   g_stats.batches++;
                   if (!seq) {
                      char why[96];
-                     snprintf(why, sizeof(why), "SUBMIT_CL2 failed (kr 0x%x, %u draws, target %ux%u)", kio->last_kr,
+                     snprintf(why, sizeof(why), "SUBMIT_CL2 failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(kio),
                               g_batch.draws, g_batch.dst.width, g_batch.dst.height);
                      go_dead(why);
                   } else {
@@ -2767,7 +2774,7 @@ submit_batch_locked(bool wait_all)
                g_stats.batches++;
                if (!ok) {
                   char why[96];
-                  snprintf(why, sizeof(why), "SUBMIT_CL failed (kr 0x%x, %u draws, target %ux%u)", g_kio.last_kr,
+                  snprintf(why, sizeof(why), "SUBMIT_CL failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(&g_kio),
                            g_batch.draws, g_batch.dst.width, g_batch.dst.height);
                   go_dead(why);
                } else {
@@ -4458,16 +4465,14 @@ mfws_submit_nowait(void)
    return seq;
 }
 
-/* Waits for a job without holding up other threads that draw. On failure *fault (optional)
- * says why, as a PectinJobFault. */
+/* Wait without g_lock. Return this job's fault directly, since another
+ * completion can overwrite the shared diagnostic before we read it. */
+extern bool pectin_v3d_wait_job(struct mf_iokit *client, uint64_t seq, uint32_t *fault);
+
 int
 mfws_wait_job(uint64_t seq, uint32_t *fault)
 {
-   struct mf_iokit *k = (struct mf_iokit *)g_dev.backend;
-   const int ok = mf_iokit_wait_seqno(k, seq);
-   if (fault)
-      *fault = ok ? PECTIN_FAULT_NONE : k->last_fault;
-   return ok;
+   return pectin_v3d_wait_job(g_dev.backend, seq, fault);
 }
 
 void

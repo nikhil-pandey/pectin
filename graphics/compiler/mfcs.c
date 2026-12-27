@@ -70,8 +70,15 @@ static struct mf_iokit *g_kio_used;
 static void rp_drain_locked(void);
 static void rp_wait_handle_locked(uint32_t handle);
 static void rp_wait_access_locked(uint32_t handle, uint32_t va, bool shared_read);
-static inline uint32_t rp_last_kr(void) { return g_kio_used ? (uint32_t)g_kio_used->last_kr : 0u; }
-static inline uint64_t rp_last_job_us(void) { return g_kio_used ? g_kio_used->last_job_us : 0u; }
+/* The IOKit backend can serve shader workers while the renderer holds g_lock. */
+static inline uint32_t rp_last_kr(void)
+{
+   return g_kio_used ? __atomic_load_n(&g_kio_used->last_kr, __ATOMIC_RELAXED) : 0u;
+}
+static inline uint64_t rp_last_job_us(void)
+{
+   return g_kio_used ? __atomic_load_n(&g_kio_used->last_job_us, __ATOMIC_RELAXED) : 0u;
+}
 static struct mf_device g_dev;
 static bool g_inited, g_ok;
 static struct mf_bo *g_scratch;
@@ -4891,7 +4898,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    // Check before pre-syncing inputs, copying textures or updating scratch.
    // Shared reads can queue without a CPU wait. The kernel still restricts
    // joint render/compute dispatch to disjoint sets of pinned allocations.
-   if (g_kio_used && g_kio_used->render_pending) {
+   if (g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED)) {
       if (!g_kio_used->queued_compute) rp_drain_locked();
       for (unsigned i = 0; i < MFCS_MAX_BUFFERS; ++i) {
          const struct mfcs_buffer *b = &bind->buffers[i];
@@ -8450,7 +8457,7 @@ static void
 rp_retire_locked(void)
 {
    struct mfrp_pass *ps = in_flight[0];
-   g_kio_used->last_fault = PECTIN_FAULT_NONE;
+   __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
    bool ok = rp_copies_ok(ps);
    const uint64_t receipt = rp_receipt(ps);
    ok &= receipt != MF_PART_FAILED && mf_iokit_finish_cl(g_kio_used, &ps->submitted, receipt, ps->post_sync);
@@ -8459,13 +8466,14 @@ rp_retire_locked(void)
       for (uint32_t i = 0; i < ps->nrt; i++)
          if (ps->rts[i].surf.bo) shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
       uint32_t none = PECTIN_FAULT_NONE;
-      const uint32_t fault = g_kio_used->last_fault ? g_kio_used->last_fault : PECTIN_FAULT_OTHER;
+      const uint32_t last = __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
+      const uint32_t fault = last ? last : PECTIN_FAULT_OTHER;
       __atomic_compare_exchange_n(&ps->ticket->fault, &none, fault, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
       __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
    }
    --in_flight_count;
    memmove(in_flight, in_flight + 1, in_flight_count * sizeof(in_flight[0]));
-   --g_kio_used->render_pending;
+   __atomic_sub_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
    __atomic_sub_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
    rp_pass_free_locked(ps);
 }
@@ -8881,7 +8889,7 @@ rp_in_flight(struct mfrp_pass *ps)
    __atomic_add_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
    in_flight[in_flight_count] = ps;
    ++in_flight_count;
-   ++g_kio_used->render_pending;
+   __atomic_add_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
 }
 
 /* The pass's draws become part of the compositor's job on the same surface. */

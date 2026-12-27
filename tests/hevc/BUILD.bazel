@@ -128,6 +128,15 @@ cc_library(
     deps = [":software_headers"],
 )
 
+# Shared LP64 declarations for GPU queue tests on Linux.
+cc_library(
+    name = "iokit_headers",
+    testonly = True,
+    hdrs = ["IOKit/IOKitLib.h"],
+    strip_include_prefix = ".",
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
 # Use the SDK declarations and constants on macOS. Both clients call the
 # same synchronous stand-in on every host.
 cc_library(

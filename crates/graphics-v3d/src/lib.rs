@@ -26,6 +26,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 mod abi;
 mod device;
 mod device_ffi;
+#[cfg(not(test))]
+mod iokit;
 mod job;
 mod job_ffi;
 mod offline;

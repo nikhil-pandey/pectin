@@ -34,12 +34,20 @@ xcrun clang $CFLAGS -I"$root/tests/graphics" -c "$root/tests/graphics/command_de
 xcrun ar rcs libdiagnostics.a validation.o decoder.o clif.o dump42.o dump71.o
 
 # Exercise internal pass and cache operations with an offline GPU.
-for name in mip_cache depth_stencil open_passes queue compositor_failures; do
+for name in mip_cache depth_stencil open_passes compositor_failures; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
         "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
+
+# The queue test reads the backend's private writer count. Only the test
+# archive exposes it. Run the same simulated kernel against C and Rust.
+(
+    cd "$root"
+    bazelisk test --lockfile_mode=error --config=release --config=sanitize \
+        //tests/graphics:queue_c //tests/graphics:queue_rust
+)
 
 # Test the translator's private comparison builder against the V3D optimizer.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"

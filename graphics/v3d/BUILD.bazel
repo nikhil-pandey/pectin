@@ -78,3 +78,25 @@ cc_library(
     strip_include_prefix = ".",
     visibility = ["//tests/graphics:__pkg__"],
 )
+
+cc_library(
+    name = "iokit_abi",
+    srcs = ["mfv3d_iokit_abi.c"],
+    hdrs = ["mfv3d_iokit.h"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [
+        ":offline_headers",
+        "//drivers/gpu:jobs",
+    ],
+)
+
+cc_library(
+    name = "iokit_source",
+    testonly = True,
+    textual_hdrs = ["mfv3d_iokit.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [
+        ":iokit_abi",
+        "@mesa//:drm_headers",
+    ],
+)

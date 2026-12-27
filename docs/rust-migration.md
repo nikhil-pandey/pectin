@@ -271,7 +271,8 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> V3D
-    Device --> Drivers
+    Device --> Queue[IOKit GPU queue]
+    Queue --> Drivers
     Drivers --> Display[Display]
     Video[Incoming HEVC video] --> Provider[VideoToolbox provider]
     Metal --> Provider
@@ -292,7 +293,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue integrated
     class V3D,Compiler active
 ```
 
@@ -324,7 +325,7 @@ table after deletion. Document any boundary change before implementing it.
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | ✓ | ✓ | ✓ | — | — |
-| 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | — | — | — | — | — |
@@ -441,6 +442,11 @@ shader tests matched the C output, including 19 program hashes and six command-l
 runs matched all 16 programs and six prepared shaders. These checks used a fixed test image UUID and synchronous
 cache writes. Verify the real dispatch queue and cache directory on macOS and rendered output on the Pi.
 
+The IOKit port from `9d6b2a8` runs the same scripted queue test against the C reference and Rust. Only the test
+archive exposes the private writer count. A separate Linux ARM64 comparison using a fixed clock matched all
+3,329 lines for opening, attachment, probing, mapping, release, v1 and v2 submissions, cache synchronization
+and failures. The hardware client in the Metal bundle and GPU test tool still needs real IOKit verification.
+
 ### Compiler verification evidence
 
 The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
@@ -506,6 +512,12 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Overlapping GPU waits.** At `9d6b2a8`, the display can wait without the compositor lock. The writer wait
+reads a shared error after querying the queue. A concurrent display timeout during that query made a failed
+writer look unfinished in C and the first translation. The Rust backend now returns the status and fault from
+each wait directly. Native code that shares diagnostics and queue counters with Rust uses matching atomic
+accesses. The Rust queue regression interleaves a second thread during the fault query and checks both results.
 
 **Geometry configuration.** The C shader pipeline at `ab88ef7` copied geometry fields from Mesa even when
 no geometry shader was present. Mesa 26.3.2 initializes only As, Ve and Vc in that case. Rust initializes

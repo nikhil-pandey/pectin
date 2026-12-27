@@ -116,3 +116,47 @@ cc_test(
         "@mesa//:shader_headers",
     ],
 )
+
+cc_library(
+    name = "queue_iokit",
+    testonly = True,
+    srcs = ["queue_iokit.c"],
+    hdrs = ["iokit/mach/mach.h"],
+    strip_include_prefix = "iokit",
+    deps = ["//tests/hevc:iokit_headers"],
+)
+
+# Run the same scripted kernel and assertions against each implementation.
+QUEUE_DEPS = [
+    ":device_mesa",
+    "//crates/graphics-v3d:iokit_test",
+    "//graphics/v3d:device_abi",
+    "//graphics/v3d:iokit_abi",
+] + select({
+    "@platforms//os:macos": [],
+    "//conditions:default": [":queue_iokit"],
+})
+
+QUEUE_LINKOPTS = select({
+    "@platforms//os:macos": ["-framework", "IOKit"],
+    "//conditions:default": ["-pthread"],
+})
+
+cc_test(
+    name = "queue_c",
+    size = "small",
+    srcs = ["test_queue.c"],
+    linkopts = QUEUE_LINKOPTS,
+    local_defines = ["PECTIN_QUEUE_REFERENCE"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = QUEUE_DEPS + ["//graphics/v3d:iokit_source"],
+)
+
+cc_test(
+    name = "queue_rust",
+    size = "small",
+    srcs = ["test_queue.c"],
+    linkopts = QUEUE_LINKOPTS,
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = QUEUE_DEPS,
+)

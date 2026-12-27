@@ -7,7 +7,7 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-BACKEND_SRCS = [
+DEVICE_SRCS = [
     "src/abi.rs",
     "src/device.rs",
     "src/device_ffi.rs",
@@ -15,6 +15,15 @@ BACKEND_SRCS = [
     "src/job/render.rs",
     "src/job_ffi.rs",
     "src/job_ffi/render.rs",
+]
+
+IOKIT_SRCS = [
+    "src/iokit.rs",
+    "src/iokit/ffi.rs",
+    "src/iokit/sys.rs",
+]
+
+BACKEND_SRCS = DEVICE_SRCS + [
     "src/lib.rs",
     "src/offline.rs",
     "src/offline_ffi.rs",
@@ -23,7 +32,7 @@ BACKEND_SRCS = [
 
 rust_static_library(
     name = "graphics-v3d",
-    srcs = BACKEND_SRCS + [
+    srcs = BACKEND_SRCS + IOKIT_SRCS + [
         "src/shader/cache.rs",
         "src/shader/ffi.rs",
         "src/shader/mesa.rs",
@@ -55,14 +64,25 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
+rust_static_library(
+    name = "iokit_test",
+    testonly = True,
+    srcs = DEVICE_SRCS + IOKIT_SRCS + ["src/iokit_test.rs"],
+    crate_name = "pectin_graphics_iokit_test",
+    crate_root = "src/iokit_test.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=test"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend_test", ":graphics-v3d"],
+    targets = [":backend_test", ":graphics-v3d", ":iokit_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-v3d"],
+    targets = [":graphics-v3d", ":iokit_test"],
 )
 
 test_suite(
@@ -73,6 +93,8 @@ test_suite(
         "//tests/graphics:device_parity",
         "//tests/graphics:job_parity",
         "//tests/graphics:offline_parity",
+        "//tests/graphics:queue_c",
+        "//tests/graphics:queue_rust",
         "//tests/graphics:shader_parity",
     ],
 )

@@ -1,12 +1,32 @@
 /* The order of kernel calls around queued GPU jobs, against a fake kernel. */
 #include <IOKit/IOKitLib.h>
-static kern_return_t fake_method(mach_port_t, uint32_t, const uint64_t *, uint32_t, const void *, size_t,
-                                 uint64_t *, uint32_t *, void *, size_t *);
-static kern_return_t fake_scalar(mach_port_t, uint32_t, const uint64_t *, uint32_t, uint64_t *, uint32_t *);
-#define IOConnectCallMethod fake_method
-#define IOConnectCallScalarMethod fake_scalar
-#include "mfv3d_iokit.c"
+#include <mach/mach.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef PECTIN_QUEUE_REFERENCE
+/* Both workloads link the same Rust performance counters. Give the C
+ * reference distinct symbols even if the linker pulls in the entire backend. */
+#define mf_iokit_open reference_iokit_open
+#define mf_iokit_attach reference_iokit_attach
+#define mf_iokit_close reference_iokit_close
+#define mf_iokit_cache_sync reference_iokit_cache_sync
+#define mf_iokit_submit_cl_async reference_iokit_submit_cl_async
+#define mf_iokit_finish_cl reference_iokit_finish_cl
+#define mf_iokit_wait_seqno reference_iokit_wait_seqno
+#define mf_iokit_submit_tfu_async reference_iokit_submit_tfu_async
+#define mf_iokit_note_write reference_iokit_note_write
+#define mf_iokit_wait_writer reference_iokit_wait_writer
+#define mf_iokit_ops reference_iokit_ops
+#include "../../graphics/v3d/mfv3d_iokit.c"
+static size_t pectin_v3d_writer_count(void) { return g_writes.count; }
+#else
+#include "../../graphics/v3d/mfv3d_iokit.h"
+extern size_t pectin_v3d_writer_count(void);
+extern bool pectin_v3d_wait_job(struct mf_iokit *, uint64_t, uint32_t *);
+#endif
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
@@ -18,11 +38,23 @@ static uint64_t fault_word;   /* PECTIN_QUEUE_FAULT */
 static int busy;                     /* submissions the kernel still refuses */
 static PectinQueuedCl job;          /* the last render job */
 
+#ifndef PECTIN_QUEUE_REFERENCE
+static struct mf_iokit *overlap_client;
+
+static void *
+display_timeout(void *ctx)
+{
+   uint32_t fault = PECTIN_FAULT_NONE;
+   CHECK(!pectin_v3d_wait_job(ctx, 1201, &fault) && fault == PECTIN_FAULT_OTHER);
+   return NULL;
+}
+#endif
+
 static void call(char c) { const size_t n = strlen(calls); calls[n] = c; calls[n + 1] = 0; }
 
-static kern_return_t
-fake_method(mach_port_t conn, uint32_t method, const uint64_t *in, uint32_t nin, const void *data, size_t bytes,
-            uint64_t *out, uint32_t *nout, void *odata, size_t *obytes)
+kern_return_t
+IOConnectCallMethod(mach_port_t conn, uint32_t method, const uint64_t *in, uint32_t nin, const void *data, size_t bytes,
+                    uint64_t *out, uint32_t *nout, void *odata, size_t *obytes)
 {
    call(method == PECTIN_SUBMIT_CL2 ? 'R' : method == PECTIN_SUBMIT_TFU2 ? 'T' : method == PECTIN_SUBMIT_TFU ? 't' : '?');
    if (busy && busy--)
@@ -40,11 +72,21 @@ fake_method(mach_port_t conn, uint32_t method, const uint64_t *in, uint32_t nin,
    return KERN_SUCCESS;
 }
 
-static kern_return_t
-fake_scalar(mach_port_t conn, uint32_t method, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
+kern_return_t
+IOConnectCallScalarMethod(mach_port_t conn, uint32_t method, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout)
 {
    call(method == PECTIN_WAIT_SEQNO ? 'W' : method == PECTIN_SYNC_BUFFER ? 'S' : method == PECTIN_QUERY_QUEUE ? 'Q' : '?');
    if (method == PECTIN_QUERY_QUEUE) {
+#ifndef PECTIN_QUEUE_REFERENCE
+      if (overlap_client) {
+         /* Order both accesses to the simulated queue. The display wait
+          * finishes while the writer is still looking up its GPU fault. */
+         pthread_t other;
+         wait_result = kIOReturnTimeout;
+         CHECK(!pthread_create(&other, NULL, display_timeout, overlap_client));
+         CHECK(!pthread_join(other, NULL));
+      }
+#endif
       out[0] = completed;
       out[1] = submitted;
       out[2] = last_failed;
@@ -131,7 +173,7 @@ int main(void)
    CHECK(mf_iokit_wait_writer(&io, 100) && waited == 135);
    CHECK(mf_iokit_wait_writer(&io, 199) && waited == 199);
    calls[0] = 0;
-   CHECK(mf_iokit_wait_writer(&io, 150) && !calls[0] && !g_writes.count);
+   CHECK(mf_iokit_wait_writer(&io, 150) && !calls[0] && !pectin_v3d_writer_count());
 
    /* a full queue: wait until half of it is done, also when all of its jobs are from other clients */
    submitted = 1000;
@@ -178,6 +220,18 @@ int main(void)
    CHECK(mf_iokit_wait_seqno(&io, 1115) && mf_iokit_wait_seqno(&io, 1120) && !strcmp(calls, "WWQWWWW"));
    wait_result = kIOReturnAborted;
    CHECK(!mf_iokit_wait_seqno(&io, 1110) && waited == 1110);
+#ifndef PECTIN_QUEUE_REFERENCE
+   /* The C reference consults the shared last_kr here. A timeout on a
+    * different job must not make this failed writer appear to be running. */
+   calls[0] = 0;
+   last_failed = 1200;
+   fault_word = PECTIN_FAULT_PAGE;
+   wait_result = kIOReturnIOError;
+   overlap_client = &io;
+   mf_iokit_note_write(20, 1200);
+   CHECK(mf_iokit_wait_writer(&io, 20));
+   CHECK(!strcmp(calls, "WQW") && waited == 1201 && io.last_fault == PECTIN_FAULT_PAGE);
+#endif
    puts("PASS queued jobs run in order and only the CPU waits for them");
    return 0;
 }
