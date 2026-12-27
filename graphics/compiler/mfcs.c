@@ -459,15 +459,14 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
 uint32_t
 mfcs_pipeline_max_threads(const struct mfcs_pipeline *p)
 {
-   /* with SIMD-group operations larger groups work (MetalPerformanceShaders dispatches 2 x 256 without
-    * asking), but an app that asks gets the size the hardware runs in one go */
-   return p && (p->usage.retile_ok || (p->usage.coarsen_ok && !p->usage.has_subgroup)) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+   _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
+   return p ? pectin_cs_thread_limit(p->usage, true) : V3D_MAX_WG;
 }
 
 uint32_t
 mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
 {
-   return p && (p->usage.retile_ok || p->usage.coarsen_ok) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+   return p ? pectin_cs_thread_limit(p->usage, false) : V3D_MAX_WG;
 }
 
 uint32_t
@@ -1392,6 +1391,46 @@ mfcs_log_failure(const char *what)
    logf_("mfcs: FAILED: %s", what);
 }
 
+struct cs_preparation {
+   struct mfcs_pipeline *pipeline;
+   const struct mfcs_bindings *bindings;
+   const struct pectin_cs_plan *plan;
+   struct variant_key *key;
+   struct variant *variants[8];
+   char *err;
+   size_t err_size;
+};
+
+static bool
+cs_prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
+{
+   struct cs_preparation *job = context;
+   switch (step) {
+   case CS_DRAIN:
+      rp_drain_locked();
+      return true;
+   case CS_WAIT_BUFFER: {
+      const struct mfcs_buffer *b = &job->bindings->buffers[index];
+      rp_wait_access_locked(b->handle, b->va, b->owned_bo && read_only);
+      return true;
+   }
+   case CS_WAIT_TEXTURE: {
+      const struct mfcs_texture *t = &job->bindings->textures[index];
+      rp_wait_access_locked(t->handle, t->va, t->owned_bo && read_only);
+      return true;
+   }
+   case CS_COMPILE_BOX: {
+      const struct pectin_cs_box *box = &job->plan->boxes[index];
+      memcpy(job->key->local, box->local, sizeof(job->key->local));
+      job->key->bounded = box->bounded;
+      job->key->coarsened = box->coarsened;
+      job->variants[index] = get_variant(job->pipeline, job->key, job->err, job->err_size);
+      return job->variants[index] != NULL;
+   }
+   default: abort();
+   }
+}
+
 int
 mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
               const uint32_t tpg[3], const uint32_t *grid, char *err, size_t err_size)
@@ -1494,41 +1533,19 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    key.raster_reads = stage.raster_reads;
 
    pthread_mutex_lock(&g_lock);
-   // Check before pre-syncing inputs, copying textures or updating scratch.
-   // Shared reads can queue without a CPU wait. The kernel still restricts
-   // joint render/compute dispatch to disjoint sets of pinned allocations.
-   if (g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED)) {
-      if (!g_kio_used->queued_compute) rp_drain_locked();
-      for (unsigned i = 0; i < MFCS_MAX_BUFFERS; ++i) {
-         const struct mfcs_buffer *b = &bind->buffers[i];
-         rp_wait_access_locked(b->handle, b->va, b->owned_bo &&
-                               (p->usage.buf_used_mask & ~p->usage.buf_write_mask & (1u << i)));
-      }
-      for (unsigned i = 0; i < MFCS_MAX_TEXTURES; ++i) {
-         const struct mfcs_texture *t = &bind->textures[i];
-         rp_wait_access_locked(t->handle, t->va, t->owned_bo &&
-                               (p->usage.tex_read_mask & ~p->usage.tex_write_mask & (1u << i)));
-      }
-   }
-   /* Compile every variant before submitting the first box. */
-   struct variant *variants[8];
-   unsigned compiled = 0;
-   for (; compiled < plan.count; ++compiled) {
-      const struct pectin_cs_box *box = &plan.boxes[compiled];
-      memcpy(key.local, box->local, sizeof(key.local));
-      key.bounded = box->bounded;
-      key.coarsened = box->coarsened;
-      variants[compiled] = get_variant(p, &key, err, err_size);
-      if (!variants[compiled])
-         break;
-   }
-   if (!compiled || compiled != plan.count) {
+   /* The kernel restricts joint render/compute dispatch to disjoint sets of pinned allocations. */
+   const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
+   struct cs_preparation prepare = {
+      .pipeline = p, .bindings = bind, .plan = &plan, .key = &key, .err = err, .err_size = err_size,
+   };
+   if (!pectin_cs_preflight(p->usage, pending, pending && g_kio_used->queued_compute, plan.count,
+                            &prepare, cs_prepare_step)) {
       pthread_mutex_unlock(&g_lock);
       if (!err[0])
          snprintf(err, err_size, "%s: out of memory", p->name);
       return 0;
    }
-   struct variant *v = variants[0];   /* every box has the same texture units */
+   struct variant *v = prepare.variants[0];   /* every box has the same texture units */
 
    /* parameter block + setBytes data in the scratch BO */
    uint8_t *sc = g_scratch->map;
@@ -1654,7 +1671,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    d.all_y = plan.groups[1];
    d.all_z = plan.groups[2];
    struct cs_submission job = {
-      .dispatch = &d, .variants = variants, .plan = &plan, .shadows = cs_sh, .used_wraps = used_wraps, .used = used,
+      .dispatch = &d, .variants = prepare.variants, .plan = &plan, .shadows = cs_sh, .used_wraps = used_wraps, .used = used,
       .textures = bind->textures, .name = p->name, .err = err, .err_size = err_size,
    };
    ok = pectin_cs_finish(ok, plan.count, ncs_sh, p->usage.tex_write_mask, used_tex, g_log != NULL,

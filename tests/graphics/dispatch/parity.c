@@ -382,9 +382,70 @@ compare_completion(void)
    puts("PASS 8192 compute completion traces");
 }
 
+struct preparation_trace {
+   unsigned drains, buffers, textures, boxes, fail_at;
+   bool pending;
+   struct pectin_cs_usage usage;
+};
+
+static bool
+prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
+{
+   struct preparation_trace *t = context;
+   const struct pectin_cs_usage *u = &t->usage;
+   switch (step) {
+   case CS_DRAIN:
+      assert(!t->buffers && !t->textures && !t->boxes);
+      t->drains++;
+      break;
+   case CS_WAIT_BUFFER:
+      assert(!t->textures && !t->boxes && index == t->buffers && index < 31);
+      assert(read_only == !!(u->buf_used_mask & ~u->buf_write_mask & (1u << index)));
+      t->buffers++;
+      break;
+   case CS_WAIT_TEXTURE:
+      assert(t->buffers == 31 && !t->boxes && index == t->textures && index < 16);
+      assert(read_only == !!(u->tex_read_mask & ~u->tex_write_mask & (1u << index)));
+      t->textures++;
+      break;
+   case CS_COMPILE_BOX:
+      assert(index == t->boxes && t->textures == (t->pending ? 16 : 0));
+      t->boxes++;
+      return index != t->fail_at;
+   default: assert(false);
+   }
+   return true;
+}
+
+static void
+compare_preparation(void)
+{
+   for (unsigned i = 0; i < 4096; ++i) {
+      const unsigned boxes = 1 + ((i >> 2) & 7);
+      const bool queued = i & 2;
+      struct preparation_trace t = {
+         .pending = i & 1, .fail_at = (i >> 5) & 15,
+         .usage = {
+            .buf_used_mask = i * 2246822519u, .buf_write_mask = (i >> 1) * 2654435761u,
+            .tex_read_mask = i * 89u, .tex_write_mask = (i >> 1) * 433u,
+            .retile_ok = i & 512, .coarsen_ok = i & 1024, .has_subgroup = i & 2048,
+         },
+      };
+      const bool ok = pectin_cs_preflight(t.usage, t.pending, queued, boxes, &t, prepare_step);
+      assert(ok == (t.fail_at >= boxes) && t.boxes == (ok ? boxes : t.fail_at + 1));
+      assert(t.drains == (t.pending && !queued) && t.buffers == (t.pending ? 31 : 0));
+      assert(t.textures == (t.pending ? 16 : 0));
+      const bool wide = t.usage.retile_ok || (t.usage.coarsen_ok && !t.usage.has_subgroup);
+      assert(pectin_cs_thread_limit(t.usage, true) == (wide ? 1024 : 256));
+      assert(pectin_cs_thread_limit(t.usage, false) == (t.usage.retile_ok || t.usage.coarsen_ok ? 1024 : 256));
+   }
+   puts("PASS 4096 compute preparation traces");
+}
+
 int
 main(void)
 {
+   compare_preparation();
    compare_completion();
    check_usage();
    compare_memory();

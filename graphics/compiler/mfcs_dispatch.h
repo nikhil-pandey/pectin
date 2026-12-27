@@ -32,6 +32,11 @@ _Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs
                offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
 
 struct pectin_cs_usage pectin_cs_usage(uint32_t shared_size, uint32_t buffers);
+uint32_t pectin_cs_thread_limit(struct pectin_cs_usage, bool advertised);
+/* Only compilation can fail. Visit the bindings under g_lock before compiling. */
+enum { CS_DRAIN, CS_WAIT_BUFFER, CS_WAIT_TEXTURE, CS_COMPILE_BOX };
+bool pectin_cs_preflight(struct pectin_cs_usage, bool pending, bool queued, uint32_t boxes, void *context,
+                         bool (*perform)(void *, uint8_t step, uint32_t index, bool read_only));
 void pectin_cs_barriers(struct pectin_cs_usage *, bool found, bool in_loop, bool bad_jump);
 void pectin_cs_track(struct pectin_cs_usage *, uint8_t access, bool fixed, uint32_t index,
                      uint32_t sampler, const char *name);

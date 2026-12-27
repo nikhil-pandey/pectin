@@ -145,6 +145,31 @@ unsafe extern "C" fn pectin_cs_place(
 }
 
 use crate::compiler::{Access, Usage};
+
+// SAFETY: Unique value-only export matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_cs_thread_limit(usage: Usage, advertised: bool) -> u32 {
+    usage.thread_limit(advertised)
+}
+
+/// # Safety
+/// Keep the locked dispatch context, 31 buffers, 16 textures and all planned
+/// boxes live. The synchronous callback must not unwind or retain the context.
+// SAFETY: Sole implementation of pectin_cs_preflight in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_preflight(
+    usage: Usage,
+    pending: bool,
+    queued: bool,
+    boxes: u32,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
+) -> bool {
+    usage.prepare(pending, queued, boxes, |step, index, read| {
+        // SAFETY: Each step uses a bounded index into its corresponding array.
+        unsafe { perform(context, step, index, read) }
+    })
+}
 use core::ffi::{CStr, c_char};
 
 // SAFETY: Sole value-only implementation of pectin_cs_usage in mfcs_dispatch.h.

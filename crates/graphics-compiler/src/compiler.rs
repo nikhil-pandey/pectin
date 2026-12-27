@@ -509,7 +509,57 @@ pub(crate) enum Access {
     Other,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub(crate) enum Preparation {
+    Drain,
+    Buffer,
+    Texture,
+    Compile,
+}
+
 impl Usage {
+    // A subgroup kernel may accept larger dispatches than the single
+    // hardware group size advertised to an application querying the limit.
+    pub(crate) fn thread_limit(&self, advertised: bool) -> u32 {
+        if self.retile_ok || (self.coarsen_ok && !(advertised && self.has_subgroup)) {
+            MAX_COARSENED_GROUP
+        } else {
+            MAX_GROUP
+        }
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        pending: bool,
+        queued: bool,
+        boxes: u32,
+        mut perform: impl FnMut(Preparation, u32, bool) -> bool,
+    ) -> bool {
+        use Preparation::*;
+        // Check every binding before pre-syncing or modifying scratch. Only
+        // owned read-only inputs can share storage with a pending render.
+        if pending {
+            if !queued {
+                perform(Drain, 0, false);
+            }
+            for (step, slots, reads) in [
+                (Buffer, BUFFERS, self.buf_used_mask & !self.buf_write_mask),
+                (
+                    Texture,
+                    crate::texture::SLOTS,
+                    self.tex_read_mask & !self.tex_write_mask,
+                ),
+            ] {
+                for i in 0..slots {
+                    perform(step, i as u32, reads & (1 << i) != 0);
+                }
+            }
+        }
+        // No box may run until every variant is available.
+        (1..=8).contains(&boxes) && (0..boxes).all(|i| perform(Compile, i, false))
+    }
+
     pub(crate) fn new(shared_size: u32, buffers: u32) -> Self {
         Self {
             retile_ok: shared_size == 0 && buffers == 0,
