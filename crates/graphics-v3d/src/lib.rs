@@ -23,5 +23,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod abi;
+mod device;
+mod device_ffi;
 mod offline;
 mod offline_ffi;

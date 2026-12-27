@@ -265,7 +265,7 @@ def link(arch: str, webkit: Path) -> Path:
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     rt = Path(subprocess.check_output(["xcrun", "clang", "-print-resource-dir"], text=True).strip())
     llvm_libdir = subprocess.check_output([LLVM_CONFIG, "--libdir"], text=True).strip()
-    mfcs_libs = [str(out / "lib/libair2nir.a"), str(out / "obj/mfcs_zstd_stubs.o"), "-L" + llvm_libdir] + (
+    mfcs_libs = [str(out / "lib/libair2nir.a"), str(out / "lib/libpectin_graphics_compiler.a"), "-L" + llvm_libdir] + (
         out / "llvm-static.libs").read_text().split()
     print(f"[METAL] linking the AIR compute back end (mfcs, static LLVM) for {arch}")
     link_libs = mfcs_libs + [str(p) for p in mfws_libs] + link_libs + [

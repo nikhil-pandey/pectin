@@ -5,72 +5,29 @@
     reason = "The backend owns POSIX mappings and borrows C buffers and per-queue logs"
 )]
 
-use crate::offline::{Buffers, FIRST_ADDRESS, Identity, MAX_SUBMITS, PAGE_SIZE, record};
+use crate::abi::{BackendOps, Buffer, SubmitCl, SubmitCsd, SubmitTfu};
+use crate::device::PAGE_SIZE;
+use crate::offline::{Buffers, FIRST_ADDRESS, Identity, MAX_SUBMITS, record};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::null_mut;
 
 #[repr(C)]
-struct Buffer {
-    handle: u32,
-    offset: u32,
-    size: u32,
-    map: *mut c_void,
-    no_sync: bool,
-    no_post_sync: bool,
-    client_mapped: bool,
-    shared_read: bool,
-    binning: bool,
-    upload_bytes: u32,
-    name: [c_char; 32],
-    surface_id: u32,
-}
-
-// The offline backend copies these records verbatim. Keep unused fields and
-// padding opaque, since the native producer need not initialize those bytes.
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct SubmitCl([MaybeUninit<u8>; 568]);
-#[repr(C, align(4))]
-#[derive(Clone, Copy)]
-struct SubmitTfu([MaybeUninit<u8>; 72]);
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct SubmitCsd([MaybeUninit<u8>; 312]);
-
-#[repr(C)]
 struct Offline {
     buffers: Buffers<*mut Buffer>,
-    cl: [SubmitCl; MAX_SUBMITS],
+    // Native submissions may contain uninitialized fields and padding.
+    // Log the object representation without reading any field as a Rust value.
+    cl: [MaybeUninit<SubmitCl>; MAX_SUBMITS],
     cl_count: u32,
-    tfu: [SubmitTfu; MAX_SUBMITS],
+    tfu: [MaybeUninit<SubmitTfu>; MAX_SUBMITS],
     tfu_count: u32,
-    csd: [SubmitCsd; MAX_SUBMITS],
+    csd: [MaybeUninit<SubmitCsd>; MAX_SUBMITS],
     csd_count: u32,
     identity: Identity,
 }
 
-#[repr(C)]
-struct BackendOps {
-    bo_alloc: unsafe extern "C" fn(*mut c_void, u32, *const c_char, *mut Buffer) -> bool,
-    bo_alloc_ex: unsafe extern "C" fn(*mut c_void, u32, *const c_char, bool, *mut Buffer) -> bool,
-    bo_free: unsafe extern "C" fn(*mut c_void, *mut Buffer),
-    bo_sync: Option<unsafe extern "C" fn(*mut c_void, *const Buffer) -> bool>,
-    submit_cl: unsafe extern "C" fn(*mut c_void, *const SubmitCl) -> bool,
-    submit_tfu: unsafe extern "C" fn(*mut c_void, *const SubmitTfu) -> bool,
-    submit_csd: unsafe extern "C" fn(*mut c_void, *const SubmitCsd) -> bool,
-    wait_idle: extern "C" fn(*mut c_void) -> bool,
-    get_param: unsafe extern "C" fn(*mut c_void, u32, *mut u64) -> bool,
-}
-
 // Match the C assertions in tests/graphics/offline_parity.c on LP64.
 const _: () = {
-    assert!(size_of::<Buffer>() == 72 && align_of::<Buffer>() == 8);
-    assert!(offset_of!(Buffer, handle) == 0);
-    assert!(offset_of!(Buffer, offset) == 4);
-    assert!(offset_of!(Buffer, size) == 8);
-    assert!(offset_of!(Buffer, map) == 16);
-    assert!(offset_of!(Buffer, no_sync) == 24);
     assert!(size_of::<Offline>() == 1_957_928 && align_of::<Offline>() == 8);
     assert!(offset_of!(Offline, buffers.next_va) == 0);
     assert!(offset_of!(Offline, buffers.last_handle) == 4);
@@ -85,16 +42,6 @@ const _: () = {
     assert!(offset_of!(Offline, identity.core_ident0) == 1_957_916);
     assert!(offset_of!(Offline, identity.core_ident1) == 1_957_920);
     assert!(offset_of!(Offline, identity.hub_ident3) == 1_957_924);
-    assert!(size_of::<BackendOps>() == 72 && align_of::<BackendOps>() == 8);
-    assert!(offset_of!(BackendOps, bo_alloc) == 0);
-    assert!(offset_of!(BackendOps, bo_alloc_ex) == 8);
-    assert!(offset_of!(BackendOps, bo_free) == 16);
-    assert!(offset_of!(BackendOps, bo_sync) == 24);
-    assert!(offset_of!(BackendOps, submit_cl) == 32);
-    assert!(offset_of!(BackendOps, submit_tfu) == 40);
-    assert!(offset_of!(BackendOps, submit_csd) == 48);
-    assert!(offset_of!(BackendOps, wait_idle) == 56);
-    assert!(offset_of!(BackendOps, get_param) == 64);
 };
 
 // SAFETY: POSIX stdlib.h declares size_t as usize and releases the resulting
@@ -184,7 +131,7 @@ macro_rules! submit {
             let state = ctx.cast::<Offline>();
             // SAFETY: Read the opaque record before borrowing the log. A caller
             // may be submitting an earlier entry again. No bytes are interpreted.
-            let Some(job) = (unsafe { job.as_ref() }).copied() else {
+            let Some(job) = (unsafe { job.cast::<MaybeUninit<$ty>>().as_ref() }).copied() else {
                 return false;
             };
             // SAFETY: The caller lends exclusive access to this log and its distinct count.
@@ -218,15 +165,15 @@ unsafe extern "C" fn get_param(ctx: *mut c_void, param: u32, value: *mut u64) ->
 // SAFETY: mfv3d_offline.h declares this unique, immutable callback table.
 #[unsafe(no_mangle)]
 static mf_offline_ops: BackendOps = BackendOps {
-    bo_alloc,
-    bo_alloc_ex,
-    bo_free,
+    bo_alloc: Some(bo_alloc),
+    bo_alloc_ex: Some(bo_alloc_ex),
+    bo_free: Some(bo_free),
     bo_sync: None,
-    submit_cl,
-    submit_tfu,
-    submit_csd,
-    wait_idle,
-    get_param,
+    submit_cl: Some(submit_cl),
+    submit_tfu: Some(submit_tfu),
+    submit_csd: Some(submit_csd),
+    wait_idle: Some(wait_idle),
+    get_param: Some(get_param),
 };
 
 /// # Safety

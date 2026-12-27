@@ -1,3 +1,4 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 cc_test(
@@ -7,9 +8,72 @@ cc_test(
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = [
+        ":device_mesa",
         "//crates/graphics-v3d",
+        "//graphics/v3d:device_abi",
         "//graphics/v3d:offline_headers",
         "//graphics/v3d:offline_reference",
+        "@mesa//:drm_headers",
+    ],
+)
+
+cc_test(
+    name = "zstd_parity",
+    size = "small",
+    srcs = ["zstd_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-compiler:__pkg__"],
+    deps = [
+        "//crates/graphics-compiler",
+        "//graphics/compiler:zstd_reference",
+    ],
+)
+
+cc_library(
+    name = "device_headers",
+    testonly = True,
+    hdrs = [
+        "device/broadcom/compiler/v3d_compiler.h",
+        "device/compiler/glsl_types.h",
+        "device/util/log.h",
+        "device/util/os_misc.h",
+    ],
+    strip_include_prefix = "device",
+    deps = ["@mesa//:device_info"],
+)
+
+cc_library(
+    name = "device_mesa",
+    testonly = True,
+    srcs = ["device_mesa.c"],
+    hdrs = ["device_mesa.h"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":device_headers",
+        "//graphics/v3d:offline_headers",
+        "@mesa//:device_probe",
+        "@mesa//:drm_headers",
+    ],
+)
+
+cc_test(
+    name = "device_parity",
+    size = "small",
+    srcs = [
+        "device_parity.c",
+        "device_reference.c",
+    ],
+    copts = ["-UNDEBUG"],
+    linkopts = ["-pthread"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = [
+        ":device_headers",
+        ":device_mesa",
+        "//crates/graphics-v3d",
+        "//graphics/v3d:device_abi",
+        "//graphics/v3d:device_source",
+        "//graphics/v3d:offline_headers",
+        "@mesa//:device_info",
         "@mesa//:drm_headers",
     ],
 )

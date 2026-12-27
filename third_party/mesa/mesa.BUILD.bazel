@@ -10,3 +10,23 @@ cc_library(
     includes = ["include"],
     visibility = ["//visibility:public"],
 )
+
+cc_library(
+    name = "device_info",
+    hdrs = ["src/broadcom/common/v3d_device_info.h"],
+    strip_include_prefix = "src",
+    visibility = ["//visibility:public"],
+)
+
+# Probe the real Mesa identity path without the rest of the compiler.
+cc_library(
+    name = "device_probe",
+    testonly = True,
+    hdrs = [
+        "src/broadcom/common/v3d_device_info.h",
+        "src/broadcom/common/v3d_limits.h",
+    ],
+    strip_include_prefix = "src/broadcom",
+    textual_hdrs = ["src/broadcom/common/v3d_device_info.c"],
+    visibility = ["//visibility:public"],
+)

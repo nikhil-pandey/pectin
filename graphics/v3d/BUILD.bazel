@@ -24,3 +24,22 @@ cc_library(
         "@mesa//:drm_headers",
     ],
 )
+
+cc_library(
+    name = "device_abi",
+    srcs = ["mfv3d_device_abi.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [
+        ":offline_headers",
+        "@mesa//:device_info",
+        "@mesa//:drm_headers",
+    ],
+)
+
+cc_library(
+    name = "device_source",
+    testonly = True,
+    textual_hdrs = ["mfv3d_device.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [":offline_headers"],
+)

@@ -22,7 +22,7 @@ read -ra libs < "$OUT/mesa.libs"
 python3 -B "$ROOT/metal/shaders/link.py" "$OUT/bin/compile-fixed" "$OUT/generated/pectin_programs.h"
 fi
 
-# Build the backend for the slice being assembled, including Intel app support.
+# Build the Rust components for this slice, including Intel app support.
 rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
 if [[ "$ARCH" == arm64 ]]; then
   rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
@@ -31,11 +31,13 @@ fi
   cd "$PROJECT"
   bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
     --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
-    --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" //crates/graphics-v3d
+    --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" \
+    //crates/graphics-v3d //crates/graphics-compiler
 )
-V3D="$PROJECT/build/graphics/$ARCH/bazel-bin/crates/graphics-v3d/libpectin_graphics_v3d.a"
+RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
+V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
 OBJS=()
-for f in mfv3d_device mfv3d_shader mfv3d_job mfv3d_iokit mfws stream; do
+for f in mfv3d_device_abi mfv3d_shader mfv3d_job mfv3d_iokit mfws stream; do
   dir=v3d
   case "$f" in mfws|stream) dir=compositor ;; esac
   "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"
@@ -63,7 +65,7 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   rm -f "$OUT/lib/libair2nir.a"
   "$AR" rcs "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math.o" "$OUT/obj/air_bc.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
     "$OUT/obj/air_stitch.o" "$OUT/obj/air_reflect.o"
-  "$CC" $CFLAGS -c "$ROOT/compiler/mfcs_zstd_stubs.c" -o "$OUT/obj/mfcs_zstd_stubs.o"
+  install -m 644 "$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a" "$OUT/lib/libpectin_graphics_compiler.a"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"
   echo "$LLVM_STATIC" > "$OUT/llvm-static.libs"

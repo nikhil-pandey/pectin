@@ -261,12 +261,14 @@ flowchart TD
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
     AIR --> Compiler[Shader compiler]
-    Compiler --> V3D[V3D device, shaders and jobs]
+    Compiler --> Zstd[LLVM zstd stubs]
+    Compiler --> V3D[V3D shaders and jobs]
+    V3D --> Device[V3D device and buffers]
     GPU[GPU test tool] --> V3D
     GPU --> Offline[Offline V3D backend]
     Metal --> Compositor[Compositor and stream]
     Compositor --> V3D
-    V3D --> Drivers
+    Device --> Drivers
     Drivers --> Display[Display]
     Video[Incoming HEVC video] --> Provider[VideoToolbox provider]
     Metal --> Provider
@@ -287,8 +289,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider integrated
-    class V3D active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd integrated
+    class V3D,Compiler active
 ```
 
 ## Migration order and file map
@@ -316,16 +318,16 @@ table after deletion. Document any boundary change before implementing it.
 | 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | ✓ | ✓ | ✓ | — | — |
-| 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | — | — | — | — | — |
-| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bitcode.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
-| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | — | — | — | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` | — | — | — | — | — |
@@ -351,7 +353,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
 | 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
-| 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
+| 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
 | 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
@@ -414,6 +416,18 @@ cache, the original command-list and packed-dot workloads produced identical C a
 CLIF dumps. A cross-link with stub system symbols checked both Darwin architectures. Run the actual macOS graphics
 suite and GPU tool before retiring the C reference.
 
+The device port from `42f1d27` handles buffer ownership, timing and tracing. The native bridge keeps variadic formatting and
+Mesa layout access. The command-list and packed-dot workloads produced byte-identical output on Linux ARM64
+with both the default and optimized Rust archives. The optimized workload used C sanitizers with leak checks
+disabled. Real device submission still needs a Pi.
+
+### Compiler verification evidence
+
+The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
+unsupported. The parity harness compares return values and output buffers with the C reference. Both Darwin
+architectures passed a synthetic link check with the compiler archive before its consumer. Verify with the full
+Metal bundle and static LLVM on macOS before retiring the reference.
+
 ### Verification checklist for each port
 
 - [ ] Run the existing workload on the reference and the port. Check the ABI and compare observable outputs.
@@ -463,6 +477,12 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Concurrent device probes.** At `42f1d27`, the compiler and compositor protect their own initialization with
+different locks. Mesa calls back synchronously through one shared device pointer. Four concurrent probes in
+`device_parity` reproduced a callback using another thread’s backend in the initial Rust translation. That
+pointer could outlive the borrowed device. A dedicated mutex now covers only publication, probing and clearing
+the pointer. The regression check exercises 1,024 probes and checks the backend on every query.
 
 **HEVC reference counts.** At `35fe571`, native sample and parameter-set counts are 32-bit atomic integers.
 Rust callers can forget retained handles indefinitely. Wrapping the counter would permit a final release with

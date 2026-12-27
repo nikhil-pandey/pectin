@@ -10,6 +10,9 @@ config_setting(
 rust_static_library(
     name = "graphics-v3d",
     srcs = [
+        "src/abi.rs",
+        "src/device.rs",
+        "src/device_ffi.rs",
         "src/lib.rs",
         "src/offline.rs",
         "src/offline_ffi.rs",
@@ -42,6 +45,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/graphics:device_parity",
         "//tests/graphics:offline_parity",
     ],
 )

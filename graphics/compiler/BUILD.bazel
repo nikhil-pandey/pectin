@@ -1,0 +1,8 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "zstd_reference",
+    testonly = True,
+    textual_hdrs = ["mfcs_zstd_stubs.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+)

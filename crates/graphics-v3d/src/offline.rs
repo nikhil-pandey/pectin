@@ -2,7 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-pub(crate) const PAGE_SIZE: u32 = 4096;
+use crate::device::PAGE_SIZE;
+
 pub(crate) const FIRST_ADDRESS: u32 = 0x0010_0000;
 pub(crate) const MAX_SUBMITS: usize = 2048;
 

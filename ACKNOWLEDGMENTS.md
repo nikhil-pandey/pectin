@@ -15,10 +15,13 @@ Thank you to the ravynOS community and the developers of the open-source project
 
 The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adapted from [Zephyr’s IMX219 driver](https://github.com/zephyrproject-rtos/zephyr/blob/b1f715b45efc9d36f757394d7128609842fdc76c/drivers/video/imx219.c#L118-L140), copyright 2022–2023 Circuit Valley and 2024–2025 tinyVision.ai Inc., under the [Apache License 2.0](third_party/licenses/zephyr.txt).
 
+## Rust
+
+The HEVC driver, decoder and graphics stack use the Rust standard libraries. The bundle includes
+the [MIT notice](third_party/licenses/rust.txt) from the [pinned Rust distribution](rust-toolchain.toml).
+
 ## HEVC
 
-- The HEVC driver and decoder use the Rust standard libraries. The bundle includes
-  the [MIT notice](third_party/licenses/rust.txt) from the [pinned Rust distribution](rust-toolchain.toml).
 - The decoder uses the [HM-16.22 reference tables](https://vcgit.hhi.fraunhofer.de/jct-vc/HM/-/blob/HM-16.22/source/Lib/TLibCommon/ContextTables.h). Those tables supply the [CABAC initialization values](media/hevc/lib/cabac.h), copyright 2010–2020 ITU/ISO/IEC, under the [HM BSD license](third_party/licenses/hm.txt). The [table generator](tools/hevc/contexts.py) checks the source header’s SHA-256 digest before generating the table.
 - **WebKit** provides the two interface headers used to build the VideoToolbox provider. The headers are [external build inputs](docs/runtime.md#local-prerequisites) from a [pinned WebKit revision](media/hevc/spi/WEBKIT.rev), copyright 2020 Apple Inc. See [Apple’s two-clause notice](third_party/licenses/webkit.txt).
 
