@@ -10,6 +10,11 @@ Start with [README.md](README.md). Verify release-specific assumptions against t
 
 The project is called **Pectin**. Capitalize the name in documentation, messages and commit text. Use lowercase "pectin" only for the stylized word logo and in identifiers such as commands, paths and URLs.
 
+## Delegation
+
+Use only `gpt-6.3-astra` subagents with `medium` or `xhigh` reasoning and `fork_turns="none"`. Keep briefs minimal.
+Give the goal, relevant document and essential constraints. Leave implementation choices to the agent.
+
 ## Design philosophy
 
 Aim for the experience Apple would deliver if it officially supported Raspberry Pi hardware.

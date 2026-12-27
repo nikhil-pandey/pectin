@@ -31,8 +31,8 @@ The baseline is revision `2aef36e` for macOS 27.2.1 (26B131). It has 36 tracked 
 64 C test files. The map accounts for all 36 source paths, including a duplicate pair. Headers and included fragments
 can also contain C logic. Audit their consumers individually instead of treating the file extension as the migration unit.
 
-This is a plan. All phases start **planned**. No crate, build target or hardware result is implied by its appearance
-below. Update the [migration record](#migration-record) as each component lands.
+The [migration record](#migration-record) tracks implementation and verification separately. The file map includes
+future packages. A listed destination does not imply the corresponding port has been verified.
 
 ## Rust safety
 
@@ -89,7 +89,8 @@ report only the infrastructure checks that ran. An empty target pattern is not a
 | `.gitignore` | Exclude Bazel symlinks, Cargo output and local configuration. Commit both lockfiles. |
 | `.github/workflows/ci.yml` | Preserve native checks and add Bazel checks for supported Rust targets. |
 
-Use [rules_rs](https://github.com/hermeticbuild/rules_rs) with `crate.from_cargo` for Cargo dependencies. Keep crate
+The pilot pins Bazel 10.0.0rc5 and Rust 1.100.0. It has no external Cargo dependencies. When adding the first one,
+use [rules_rs](https://github.com/hermeticbuild/rules_rs) with `crate.from_cargo` for Cargo dependencies. Keep crate
 versions and features in Cargo manifests. Declare local target dependencies and non-Rust inputs explicitly in Bazel.
 Keep the lockfiles fixed in CI. Pin compatible versions when implementing the foundation.
 
@@ -296,8 +297,8 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 
 | Phase | Status | Evidence required to complete the phase |
 | --- | --- | --- |
-| 0. Foundation | Planned | Locked toolchains, clean checkout, cache reuse and zero PR writes. |
-| 1. Pacing | Planned | Existing HEVC pacing cases pass against both implementations. Verify playback on the Pi. |
+| 0. Foundation | In progress | Workspace and toolchain pins in place. CI, cache reuse and zero PR writes still need verification. |
+| 1. Pacing | Host verified (Linux ARM64) | C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
 | 2. Commands | Planned | Layout checks, command acceptance and rejection, kernel and user-space linkage. |
 | 3. Decoder | Planned | HEVC contexts and command stream match the reference. Retain table attribution. |
 | 4. Video | Planned | Pixel conversion, plugin loading, VideoToolbox integration and actual playback. |
@@ -327,10 +328,20 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
    boot drive and relevant peripherals. Check other boards when available. Remove the superseded implementation and
    stale build references once verified. Leave no permanent dual path, selection flag or silent fallback.
 
-For the pilot, port only `media/hevc/src/pace.c` to `crates/hevc-decoder/src/pace.rs`. Keep [pace.h](../media/hevc/src/pace.h)
-and its three entry points `pace_seen`, `pace_took` and `pace_wants`. The native engine continues calling this API.
-Link [the existing pacing test](../tests/hevc/pace.c) once per implementation. Preserve its frame decisions and timing
-arithmetic. Update [the Metal bundle build](../graphics/metal/build.py) only at integration.
+The pilot ports `media/hevc/src/pace.c` at `9811a22` to [pace.rs](../crates/hevc-decoder/src/pace.rs).
+The local macro in [ffi.rs](../crates/hevc-decoder/src/ffi.rs) forwards the three [pace.h](../media/hevc/src/pace.h)
+symbols without changing the state layout. The Bazel suite links [the original workload](../tests/hevc/pace.c)
+once per implementation. For [the comparison test](../tests/hevc/pace_parity.c), Bazel redirects calls in the
+unchanged workload to test-only adapters. Each adapter copies the incoming state for the C reference and calls Rust
+on the original. It compares every decision and state field, ignoring padding. This works because pacing state owns
+no pointers or external resources. Reuse the workload on future ports and choose comparisons that respect ownership.
+
+The original workload covers 8,422 pictures. Another 4,096 exercise reset boundaries, repeated timestamps and extreme
+layer and cost values. Run `//crates/hevc-decoder:tests` with `--config=release` for optimized coverage and separately
+with `--config=sanitize` for ASan and UBSan on the C reference, adapter and workload. Rust code is uninstrumented.
+The [Metal build](../graphics/metal/build.py) links the optimized Rust archive into the ARM64 slice before deriving
+ARM64e. The Intel slice has no HEVC provider. Keep the C reference for host comparisons until the signed bundle
+and playback pass on the reference board. Rebuild any cached installer runtime with the updated notices.
 
 Some tests include implementation files directly. For example, [contexts.c](../tests/hevc/contexts.c) includes
 `emit.c`, and [test_queue.c](../tests/graphics/test_queue.c) includes `mfv3d_iokit.c`. Preserve the assertions when
@@ -338,6 +349,11 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Pacing timestamp limits (open).** At `9811a22`, `pace_seen` in `media/hevc/src/pace.c` compares timestamps using
+`last + JUMP` and `last - JUMP`. These expressions can overflow signed 64-bit arithmetic near the endpoints.
+The Rust port uses `abs_diff` to preserve the strict one-second threshold wherever the C comparison is defined.
+The existing workload does not cover these extremes. No playback failure has been reproduced or native fix applied.
 
 Treat a mismatch as a porting error until the evidence establishes otherwise. If C behavior is undefined or the
 expected result is unclear, pause that component and consult the documented interface or a focused reproduction.

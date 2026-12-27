@@ -1,0 +1,29 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "pace_header",
+    hdrs = ["pace.h"],
+    visibility = ["//tests/hevc:__pkg__"],
+)
+
+cc_library(
+    name = "pace_reference",
+    testonly = True,
+    srcs = ["pace.c"],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":pace_header"],
+)
+
+# Only the differential test links both implementations into one process.
+cc_library(
+    name = "pace_comparison_reference",
+    testonly = True,
+    srcs = ["pace.c"],
+    local_defines = [
+        "pace_seen=reference_seen",
+        "pace_took=reference_took",
+        "pace_wants=reference_wants",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":pace_header"],
+)

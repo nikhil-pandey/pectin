@@ -79,7 +79,11 @@ def source_key(build, intel):
         h.update(Path(__file__).with_name(recipe).read_bytes())
     # cmdline.txt is rendered separately for each drive, even on a cache hit.
     h.update((ROOT / "config/config.txt").read_bytes())
-    for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta"]:
+    for name in [".bazelversion", "MODULE.bazel", "MODULE.bazel.lock", "BUILD.bazel", "REPO.bazel",
+                 "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]:
+        h.update((ROOT / name).read_bytes())
+    for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta",
+                      "crates/hevc-decoder"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):
                 continue

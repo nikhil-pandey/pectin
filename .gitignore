@@ -1,5 +1,8 @@
 /build/
 /inputs/
+/target/
+/bazel-*
+/user.bazelrc
 __pycache__/
 *.pyc
 .DS_Store

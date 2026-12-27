@@ -1,0 +1,16 @@
+module(name = "pectin")
+
+bazel_dep(name = "rules_cc", version = "0.2.30")
+bazel_dep(name = "rules_rs", version = "0.2.4")
+
+toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+toolchains.toolchain(
+    edition = "2024",
+    version = "1.100.0",
+)
+use_repo(toolchains, "default_rust_toolchains")
+
+register_toolchains("@default_rust_toolchains//...")
+
+rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+use_repo(rules_rust, "rules_rust")

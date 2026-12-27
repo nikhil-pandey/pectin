@@ -5,7 +5,7 @@ public enum Requirements {
     public static func missing(prebuilt: Bool, intelApps: Bool) -> [String] {
         var tools = ["blacktop/tap/ipsw": "bin/ipsw", "python": "bin/python3"]
         if !prebuilt {
-            tools.merge(["make": "bin/gmake", "meson": "bin/meson", "ninja": "bin/ninja",
+            tools.merge(["bazelisk": "bin/bazelisk", "make": "bin/gmake", "meson": "bin/meson", "ninja": "bin/ninja",
                          "dtc": "bin/dtc", "llvm": "opt/llvm/bin/llvm-config",
                          "lld": "opt/lld/bin/ld64.lld", "aarch64-elf-gcc": "bin/aarch64-elf-gcc",
                          "aarch64-elf-binutils": "bin/aarch64-elf-objcopy"]) { a, _ in a }

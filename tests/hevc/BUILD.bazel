@@ -1,0 +1,53 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "pace_c",
+    size = "small",
+    srcs = ["pace.c"],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        "//media/hevc/src:pace_header",
+        "//media/hevc/src:pace_reference",
+    ],
+)
+
+cc_test(
+    name = "pace_rust",
+    size = "small",
+    srcs = [
+        "pace.c",
+        "pace_layout.c",
+    ],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        "//crates/hevc-decoder",
+        "//media/hevc/src:pace_header",
+    ],
+)
+
+cc_library(
+    name = "pace_workload",
+    testonly = True,
+    srcs = ["pace.c"],
+    local_defines = [
+        "main=original_workload",
+        "pace_seen=checked_seen",
+        "pace_took=checked_took",
+        "pace_wants=checked_wants",
+    ],
+    deps = ["//media/hevc/src:pace_header"],
+)
+
+cc_test(
+    name = "pace_parity",
+    size = "small",
+    srcs = ["pace_parity.c"],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        ":pace_workload",
+        "//crates/hevc-decoder",
+        "//media/hevc/src:pace_comparison_reference",
+        "//media/hevc/src:pace_header",
+    ],
+)

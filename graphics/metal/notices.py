@@ -13,6 +13,7 @@ def runtime_notices(project=PROJECT):
         ("Bluetooth firmware package notice (BCM-LEGAL.txt)", licenses / "broadcom.txt"),
         ("Cam396", licenses / "cam396.txt"),
         ("HEVC context tables from HM-16.22", licenses / "hm.txt"),
+        ("Rust core library (HEVC pacing)", licenses / "rust.txt"),
         ("WebKit interface declarations", licenses / "webkit.txt"),
         ("LLVM and compiler-rt", licenses / "llvm.txt"),
         ("Mesa", licenses / "mesa.txt"),

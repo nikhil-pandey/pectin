@@ -10,7 +10,9 @@ On an Apple silicon Mac, install Xcode and [Homebrew](https://brew.sh/). Use a c
 ./pectin-prepare
 ```
 
-1. Review the required tools. The command offers to install missing Homebrew packages with your permission. It downloads the compiler inputs and installs Python build modules inside the project's ignored build directory.
+1. Review the required tools. The command offers to install missing Homebrew packages with your permission.
+   Source builds use Bazelisk to fetch the pinned Bazel and Rust toolchains for HEVC pacing.
+   The installer downloads compiler inputs and installs Python build modules inside the project's ignored build directory.
 2. Select a macOS release. Choose a local IPSW or a download directory. The default is Downloads. The command checks the entire archive against Apple's SHA-256 digest. It preserves the IPSW and resumes interrupted downloads using a separate partial file.
 3. Choose the external drive or SD card to erase. It needs 512-byte logical sectors and at least 32 GB, or 64 GB to run Intel apps. The Mac’s built-in SD reader is supported. Internal SSDs, the Mac’s startup drive and drives holding the source files are excluded.
 4. On drives of at least 64 GB, choose whether to run [Intel apps](../../docs/rosetta.md). They need about 6 GB and use Apple’s Rosetta 2. Then choose Apple's Setup Assistant or create an administrator now. For a pre-created account, choose whether to sign in automatically. You can also enable Remote Login (SSH) on the Pi (and optionally install an SSH public key from `~/.ssh/*.pub` into `authorized_keys`), choose the HDMI startup display (`pectin` logo or verbose `-v` text), choose UART logging (`brief`, `verbose`/`firmware`, or `off`, and the UART connector when debugging is enabled), and optionally select a quieter fan curve. All extra options start off.
