@@ -401,6 +401,7 @@ flowchart TD
     UploadSync --> Storage[Buffer selection and snapshot reuse]
     Storage --> V3D
     Device --> Queue[IOKit GPU queue]
+    Device --> FrameReport[Metal frame counters and diagnostic sampling]
     Queue --> Drivers
     Drivers --> Display[Display]
     Video[Incoming HEVC video] --> Provider[VideoToolbox provider]
@@ -422,7 +423,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport integrated
     class Compiler,AIR active
 ```
 
@@ -540,6 +541,12 @@ actual playback. The NEON converter retains the pixel layout and traversal order
 because stable Rust lacks a matching intrinsic. Measure timing on hardware before retiring the C reference.
 
 ### V3D verification evidence
+
+Frame reporting from `4f4654f` shares the V3D counter layout in `device/report.rs`. With diagnostics on and off,
+22,112 scripted frames per mode matched the original clocks, file operations and output, including 20,101
+snapshots and 4,096 sync calls. Both Darwin objects import the Rust snapshot function and diagnostic builds
+use all four exports. The native adapter retains file descriptors, clocks, thread identity and image lookups.
+The native logging state still assumes serialized access. Verify live WindowServer timing on the Pi.
 
 The offline backend at `35fe571` is a host implementation used by graphics tests and the GPU test tool. The
 [graphics build](../graphics/build.sh) places the Rust implementation in `libmfv3d.a` for ARM64 and x86-64.

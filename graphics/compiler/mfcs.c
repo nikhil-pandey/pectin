@@ -4224,25 +4224,56 @@ mfcs_invalidate_bo(uint32_t handle)
 /* Per-frame breakdown log for measurement runs, off unless the flag file exists: WindowServer polls
  * /private/tmp/pectin_perf_frames every 16 frames; while it exists, every frame appends one line to
  * /private/tmp/pectin_perf_frames.log (truncated when the flag appears, so each run starts empty;
- * at most PERF_FRAMES_MAX lines per run). Times in microseconds. */
+ * at most 20,000 lines per run). Times in microseconds. */
 #define PERF_FRAMES_FLAG "/private/tmp/pectin_perf_frames"
 #define PERF_FRAMES_LOG  "/private/tmp/pectin_perf_frames.log"
-#define PERF_FRAMES_MAX  20000u
+
+/* The V3D recorder also owns the counter layout and frame reporting policy.
+ * Keep file descriptors, thread identities and image lookup in this adapter. */
+struct perf_times {
+   uint64_t wall, thread, user, system;
+};
+struct perf_line {
+   uint32_t len;
+   bool trace_next;
+   uint8_t bytes[1536];
+};
+
+_Static_assert(sizeof(struct mfcs_perf_frame) == 168 && _Alignof(struct mfcs_perf_frame) == 8 &&
+               offsetof(struct mfcs_perf_frame, csd_top_us) == 16 && offsetof(struct mfcs_perf_frame, csd_top_name) == 24 &&
+               offsetof(struct mfcs_perf_frame, shadow_tfu_us) == 88 && offsetof(struct mfcs_perf_frame, mfrp_us) == 104 &&
+               offsetof(struct mfcs_perf_frame, mfws_us) == 120 && offsetof(struct mfcs_perf_frame, sync_us) == 136 &&
+               offsetof(struct mfcs_perf_frame, sync_skipped) == 164, "mfcs_perf_frame");
+_Static_assert(sizeof(struct perf_times) == 32 && _Alignof(struct perf_times) == 8, "perf_times");
+_Static_assert(sizeof(struct perf_line) == 1544 && offsetof(struct perf_line, bytes) == 5, "perf_line");
+
+void pectin_perf_snapshot(const struct mf_perf_counters *, struct mfcs_perf_frame *);
+bool pectin_perf_poll(uint32_t sequence);
+bool pectin_perf_recording(bool open, uint32_t lines);
+struct perf_line pectin_perf_line(const struct mf_perf_counters *, struct perf_times now, struct perf_times last,
+                                  bool same_thread, bool traced, uint32_t lines, uintptr_t (*offset)(uintptr_t));
+
+static uintptr_t
+perf_caller_offset(uintptr_t address)
+{
+   Dl_info di;
+   return dladdr((void *)address, &di) && di.dli_fbase ? address - (uintptr_t)di.dli_fbase : address;
+}
 
 static void
 perf_frames_log(const struct mf_perf_counters *c)
 {
    static unsigned polls, lines;
    static int fd = -1;
-   static uint64_t last_t, last_thr, last_u, last_s;
+   static struct perf_times last;
    static pthread_t last_thread;
-   if ((polls++ & 15u) == 0) {
+   if (pectin_perf_poll(polls++)) {
       struct stat st;
       if (stat(PERF_FRAMES_FLAG, &st) == 0) {
          if (fd < 0) {
             fd = open(PERF_FRAMES_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
             lines = 0;
-            last_t = 0;
+            last.wall = 0;
             if (fd >= 0) {
                Dl_info di;
                char hdr[256];
@@ -4259,7 +4290,7 @@ perf_frames_log(const struct mf_perf_counters *c)
       }
    }
    const bool traced = mf_perf_tracing();
-   if (fd < 0 || lines >= PERF_FRAMES_MAX) {
+   if (!pectin_perf_recording(fd >= 0, lines)) {
       if (traced) {
          char sink[8];
          mf_perf_set_tracing(false);
@@ -4273,53 +4304,11 @@ perf_frames_log(const struct mf_perf_counters *c)
    getrusage(RUSAGE_SELF, &ru);
    const uint64_t u = (uint64_t)ru.ru_utime.tv_sec * 1000000u + (uint64_t)ru.ru_utime.tv_usec;
    const uint64_t sy = (uint64_t)ru.ru_stime.tv_sec * 1000000u + (uint64_t)ru.ru_stime.tv_usec;
-   const bool same_thread = last_t && pthread_equal(last_thread, pthread_self());
-   char top[200] = "";
-   size_t tl = 0;
-   for (unsigned i = 0; i < sizeof(c->flush_top) / sizeof(c->flush_top[0]) && c->flush_top[i].ra; i++) {
-      Dl_info di;
-      const uintptr_t off = dladdr((void *)c->flush_top[i].ra, &di) && di.dli_fbase
-                               ? c->flush_top[i].ra - (uintptr_t)di.dli_fbase : c->flush_top[i].ra;
-      int n = snprintf(top + tl, sizeof(top) - tl, "%s+0x%lx:%u:%llu", i ? "," : "", (unsigned long)off,
-                       c->flush_top[i].n, (unsigned long long)(c->flush_top[i].ns / 1000u));
-      if (n <= 0 || (size_t)n >= sizeof(top) - tl)
-         break;
-      tl += (size_t)n;
-   }
-   char line[1536];
-   int n = snprintf(line, sizeof(line),
-      "t=%llu dt=%lld thr=%lld pu=%lld ps=%lld csd=%llu/%u sh=%llu/%u/%u mfrp=%llu/%u queued=%u/%u/%u mfws=%llu/%u "
-      "sync=%llu/%u/%llu cl2=%u/%llu wait=%u/%llu lat=%u/%llu clsync=%u/%llu tfu=%u/%llu(%llu) "
-      "kcsd=%u/%llu(%llu) busy=%u fl=%u/%u/%llu jobs=%u/%u/%u/%llu/%llu "
-      "rpcl=%u/%u/%u rps=%u/%u/%u rpst=%u/%u/%u "
-      "setup=%llu/%llu/%llu/%llu cache=%u/%u/%u/%u/%u scan=%llu/%u/%u/%u/%u/%u route=%u/%u/%u/%u/%u %s top=%s\n",
-      (unsigned long long)t, last_t ? (long long)(t - last_t) : -1LL,
-      same_thread ? (long long)(thr - last_thr) : -1LL, last_t ? (long long)(u - last_u) : -1LL,
-      last_t ? (long long)(sy - last_s) : -1LL,
-      (unsigned long long)(c->csd_ns / 1000u), c->csd_count,
-      (unsigned long long)(c->shadow_tfu_ns / 1000u), c->shadow_hits, c->shadow_misses,
-      (unsigned long long)(c->mfrp_ns / 1000u), c->mfrp_passes, c->queued_passes, c->queued_surfaces, c->queued_behind,
-      (unsigned long long)(c->mfws_ns / 1000u), c->mfws_flushes,
-      (unsigned long long)(c->sync_ns / 1000u), c->sync_calls, (unsigned long long)c->sync_bytes,
-      c->k_cl_submits, (unsigned long long)(c->k_cl_submit_ns / 1000u),
-      c->k_waits, (unsigned long long)(c->k_wait_ns / 1000u),
-      c->job_lats, (unsigned long long)(c->job_lat_ns / 1000u),
-      c->k_cl_syncs, (unsigned long long)(c->k_cl_sync_ns / 1000u),
-      c->k_tfus, (unsigned long long)(c->k_tfu_ns / 1000u), (unsigned long long)c->k_tfu_gpu_us,
-      c->k_csds, (unsigned long long)(c->k_csd_ns / 1000u), (unsigned long long)c->k_csd_gpu_us,
-      c->k_busy, c->flush_calls, c->flush_work, (unsigned long long)(c->flush_ns / 1000u),
-      c->jobs, c->jobs_load, c->jobs_clear, (unsigned long long)c->jobs_target_px, (unsigned long long)c->jobs_render_px,
-      c->rp_bcl_peak, c->rp_indirect_peak, c->rp_rcl_peak,
-      c->rp_cl_splits, c->rp_resource_splits, c->rp_barriers,
-      c->rp_st_emit, c->rp_st_grid, c->rp_st_full,
-      (unsigned long long)(c->air_ns / 1000), (unsigned long long)(c->variant_ns / 1000),
-      (unsigned long long)(c->compiler_ns / 1000), (unsigned long long)(c->cache_ns / 1000),
-      c->mem_hits, c->disk_hits, c->builds, c->disk_attempts, c->stored,
-      (unsigned long long)(c->acquire_ns / 1000), c->direct, c->staged, c->fresh, c->full, c->fused,
-      c->first_slot, c->same_source, c->other_slot, c->lost, c->remapped,
-      traced ? " traced" : "", tl ? top : "-");
-   if (n > 0 && (size_t)n < sizeof(line)) {
-      (void)write(fd, line, (size_t)n);
+   const bool same_thread = last.wall && pthread_equal(last_thread, pthread_self());
+   const struct perf_times now = { t, thr, u, sy };
+   const struct perf_line line = pectin_perf_line(c, now, last, same_thread, traced, lines, perf_caller_offset);
+   if (line.len) {
+      (void)write(fd, line.bytes, line.len);
       lines++;
    }
    if (traced) {
@@ -4334,13 +4323,9 @@ perf_frames_log(const struct mf_perf_counters *c)
       tb[6 + tn] = '\n';
       (void)write(fd, tb, 7 + tn);
    }
-   /* Alternate parity so a pair of different commits cannot hide one phase. */
-   mf_perf_set_tracing(lines % 61u == 32u);
-   last_t = t;
-   last_thr = thr;
+   mf_perf_set_tracing(line.trace_next);
+   last = now;
    last_thread = pthread_self();
-   last_u = u;
-   last_s = sy;
 }
 
 void
@@ -4350,32 +4335,8 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
    mf_perf_take_reset(&c);
    if (PECTIN_GRAPHICS_DIAGNOSTICS)
       perf_frames_log(&c);
-   if (!out)
-      return;
-   memset(out, 0, sizeof(*out));
-   out->csd_us = c.csd_ns / 1000u;
-   out->csd_count = c.csd_count;
-   out->csd_top_us = c.csd_top_ns / 1000u;
-   memcpy(out->csd_top_name, c.csd_top_name, sizeof(out->csd_top_name));
-   out->shadow_tfu_us = c.shadow_tfu_ns / 1000u;
-   out->shadow_hits = c.shadow_hits;
-   out->shadow_misses = c.shadow_misses;
-   out->mfrp_us = c.mfrp_ns / 1000u;
-   out->mfrp_passes = c.mfrp_passes;
-   out->mfws_us = c.mfws_ns / 1000u;
-   out->mfws_flushes = c.mfws_flushes;
-   out->sync_us = c.sync_ns / 1000u;
-   out->sync_bytes = c.sync_bytes;
-   out->sync_skipped_bytes = c.sync_skipped_bytes;
-   out->sync_calls = c.sync_calls;
-   out->sync_skipped = c.sync_skipped;
-}
-
-void
-mfcs_perf_add_sync(uint64_t ns, uint64_t synced_bytes, uint64_t skipped_bytes,
-                   uint32_t calls, uint32_t skipped)
-{
-   mf_perf_record_sync(ns, synced_bytes, skipped_bytes, calls, skipped);
+   if (out)
+      pectin_perf_snapshot(&c, out);
 }
 
 static struct mf_bo *

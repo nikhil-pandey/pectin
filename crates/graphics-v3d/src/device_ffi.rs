@@ -5,7 +5,7 @@
 )]
 
 use crate::abi::{BackendOps, Buffer, Device};
-use crate::device::{Counters, Pass, Trace, copy_name, page_aligned};
+use crate::device::{Counters, Pass, Trace, copy_name, page_aligned, report};
 use crate::job::render::Job;
 use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use core::mem::{offset_of, size_of, zeroed};
@@ -338,6 +338,8 @@ recorder!(mf_perf_record_shadow_hit() => shadow_hit);
 recorder!(mf_perf_record_shadow_miss() => shadow_miss);
 recorder!(mf_perf_record_mfws(ns: u64) => mfws);
 recorder!(mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
+// mfcs.h exposes the same counters to Metal.
+recorder!(mfcs_perf_add_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
 recorder!(mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => kcall);
 recorder!(mf_perf_record_job_latency(ns: u64) => latency);
 recorder!(mf_perf_record_job(target: u64, render: u64, load: c_int) => job);
@@ -490,5 +492,47 @@ unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
             }
             frame.counters = zeroed();
         }
+    })
+}
+
+/// # Safety
+/// Lend immutable counters and an exclusive, aligned mfcs_perf_frame slot.
+/// The slot may be uninitialized and must be disjoint from the counters.
+// SAFETY: mfcs.c passes the local counters after mf_perf_take_reset.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_perf_snapshot(counters: &Counters, out: *mut report::Snapshot) {
+    // SAFETY: The caller has checked for null and supplied a full output slot.
+    unsafe { out.write(counters.snapshot()) }
+}
+
+// SAFETY: mfcs.c passes the unsigned frame sequence before incrementing it.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_perf_poll(sequence: u32) -> bool {
+    report::poll(sequence)
+}
+
+// SAFETY: The descriptor stays native. Only its open status and the count cross.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_perf_recording(open: bool, lines: u32) -> bool {
+    report::recording(open, lines)
+}
+
+/// # Safety
+/// Lend immutable counters and a synchronous offset resolver accepting any
+/// nonzero uintptr_t. Neither the counters nor the resolver are retained.
+// SAFETY: mfcs.c supplies a local snapshot and the native dladdr wrapper.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_perf_line(
+    counters: &Counters,
+    now: report::Times,
+    last: report::Times,
+    same_thread: bool,
+    traced: bool,
+    lines: u32,
+    offset: unsafe extern "C" fn(usize) -> usize,
+) -> report::Line {
+    counters.line(now, last, same_thread, traced, lines, |address| {
+        // SAFETY: The resolver only looks up nonzero opaque return addresses.
+        unsafe { offset(address) }
     })
 }

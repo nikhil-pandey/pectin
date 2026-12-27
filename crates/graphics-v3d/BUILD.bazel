@@ -10,6 +10,7 @@ config_setting(
 DEVICE_SRCS = [
     "src/abi.rs",
     "src/device.rs",
+    "src/device/report.rs",
     "src/device_ffi.rs",
     "src/job.rs",
     "src/job/draw.rs",

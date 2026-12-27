@@ -5,6 +5,8 @@ use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
 use core::num::Wrapping;
 
+pub(crate) mod report;
+
 pub(crate) const PAGE_SIZE: u32 = 4096;
 
 pub(crate) fn page_aligned(size: u32) -> u32 {
