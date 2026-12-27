@@ -276,6 +276,7 @@ flowchart TD
     AIR --> Imageblock[Tile data and imageblock stores]
     AIR --> Simd[SIMD groups and tile shader operations]
     Simd --> TileThread[Metal tile positions and thread indices]
+    TileThread --> ThreadValues[Compute and tile thread arguments]
     AIR --> ArithmeticCalls[Arithmetic dispatch and secondary results]
     ArithmeticCalls --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
@@ -476,7 +477,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord integrated
+    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues integrated
     class Compiler,AIR active
 ```
 
@@ -1132,6 +1133,15 @@ Imageblock lowering from `c85ca96` matched 5,868 generated calls and 84 malforme
 serialized instructions, texture slots, tile dimensions and diagnostics. The native fixture compares 108
 calls including a vector mip level and whitespace in a pixel type. Both Darwin objects use the Rust export.
 Run the tile workloads on the Pi to verify output and synchronization.
+
+Compute and tile argument lowering shares the exact grid load with OpenCL. A temporary native comparison
+against `dc4d313` matched 752 runs in both debug and release, covering 7,348 parameter slots, 12 diagnostics
+and 690,816 serialized NIR bytes per configuration. Four modes covered 188 kernels with different argument
+orders and scalar and vector widths. All 64 V3D optimizer checks passed. Both Darwin builds compiled the
+new thread and cast imports.
+Grid, partial groups, OpenCL, targets, argument buffers and the 131-job replay passed offline. A separate
+Darwin object check matched 349 C imports to Rust exports per architecture. The native LLVM cleanup
+entry point remains in `air2nir_passes.cpp` and the full Metal bundle still needs a macOS build.
 
 Metal tile thread coordinates from `018ee4e` use the Rust SIMD builder. C caches the position and index
 for the shader. On Linux ARM64, debug and release each matched 296 argument bindings and 249,736 bytes

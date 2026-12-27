@@ -25,6 +25,7 @@ rust_static_library(
         "src/air2nir.rs",
         "src/air2nir/analysis.rs",
         "src/air2nir/call.rs",
+        "src/air2nir/compute.rs",
         "src/air2nir/flow.rs",
         "src/air2nir/imageblock.rs",
         "src/air2nir/instruction.rs",

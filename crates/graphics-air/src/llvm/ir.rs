@@ -178,12 +178,14 @@ impl<'m> Value<'m> {
         }
     }
 
-    pub(crate) fn scalar(self) -> Scalar {
-        if !self.present() {
-            return Scalar::Other;
-        }
+    pub(crate) fn value_type(self) -> Option<Type> {
         // SAFETY: A live value's type belongs to its context.
-        unsafe { read_type(LLVMTypeOf(self.0)).scalar }
+        self.present()
+            .then(|| unsafe { read_type(LLVMTypeOf(self.0)) })
+    }
+
+    pub(crate) fn scalar(self) -> Scalar {
+        self.value_type().map_or(Scalar::Other, |ty| ty.scalar)
     }
 
     pub(crate) fn instructions(self) -> impl Iterator<Item = Instruction<'m>> {

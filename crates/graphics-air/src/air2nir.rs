@@ -8,6 +8,7 @@ use core::f64::consts::LOG2_E;
 
 pub(crate) mod analysis;
 pub(crate) mod call;
+pub(crate) mod compute;
 pub(crate) mod flow;
 pub(crate) mod imageblock;
 pub(crate) mod instruction;

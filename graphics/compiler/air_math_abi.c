@@ -288,6 +288,8 @@ OP(combine)(nir_builder *b, uint32_t op, value left, value right)
 {
    return nir_build_alu2(b, reduction_ops[op], left, right);
 }
+OP(subgroup_id)(nir_builder *b) { return nir_load_subgroup_id(b); }
+OP(num_subgroups)(nir_builder *b) { return nir_load_num_subgroups(b); }
 OP(subgroup_size)(nir_builder *b) { return nir_load_subgroup_size(b); }
 OP(subgroup_lane)(nir_builder *b) { return nir_load_subgroup_invocation(b); }
 OP(local_index)(nir_builder *b) { return nir_load_local_invocation_index(b); }

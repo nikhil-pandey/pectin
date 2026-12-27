@@ -171,7 +171,10 @@ struct mf_air_tile_coordinates {
 };
 _Static_assert(sizeof(struct mf_air_tile_coordinates) == 16 && _Alignof(struct mf_air_tile_coordinates) == 8 &&
                offsetof(struct mf_air_tile_coordinates, index) == 8, "AIR tile coordinates");
-struct mf_air_tile_coordinates mf_air_tile_thread(nir_builder *b);
+/* Supply the zero-initialized cache only for tile shaders. Other argument
+ * kinds return NULL and leave the builder and cache unchanged. */
+nir_def *mf_air_thread_value(nir_builder *b, LLVMValueRef kind, struct mf_air_tile_coordinates *tile);
+nir_def *mf_air_cast_sysval(nir_builder *b, nir_def *value, LLVMValueRef arg, bool int64);
 
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */

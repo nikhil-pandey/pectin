@@ -5,8 +5,6 @@ use crate::nir::{Builder, Def, MAX_COMPONENTS, texture::Call};
 // Checked against air2nir.h by the caller in air2nir.c.
 const RANGE: i32 = 0;
 const IMAGES: i32 = 2;
-const PARAMS: i32 = 31;
-const GRID_OFFSET: i32 = 0;
 
 pub(crate) enum Error {
     Other,
@@ -40,10 +38,7 @@ pub(crate) fn query<'a>(
         }
         b"air.get_local_id.i32" => (b.local_invocation_id(), false),
         b"air.get_group_id.i32" => (b.workgroup_id(), false),
-        b"air.get_global_size.i32" => (
-            b.load_ubo32(3, b.imm_int(PARAMS), b.imm_int(GRID_OFFSET), 16),
-            true,
-        ),
+        b"air.get_global_size.i32" => (super::compute::grid_size(b), true),
         b"air.get_local_size.i32" => (b.workgroup_size(), true),
         b"air.get_num_groups.i32" => (b.num_workgroups(), true),
         _ => {
