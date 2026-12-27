@@ -199,3 +199,20 @@ extern "C" fn pectin_cs_packed_words(
 ) -> u32 {
     variant::packed_words(components, bits, full_mask, base, alignment, offset)
 }
+
+/// # Safety
+/// Lend the aligned, initialized scratch cursor exclusively for the call.
+/// No mapped storage or client pointers cross this boundary.
+// SAFETY: Unique implementation of pectin_cs_buffer in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_buffer(
+    scratch: &mut compiler::Scratch,
+    bytes: u32,
+    client: bool,
+    offset: u32,
+    size: u32,
+    used: bool,
+    written: bool,
+) -> compiler::BufferBinding {
+    scratch.bind(bytes, client, offset, size, used, written)
+}

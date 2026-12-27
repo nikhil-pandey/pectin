@@ -219,6 +219,54 @@ compare_memory(void)
    }
 }
 
+/* Scratch decisions in mfcs_dispatch at c4ebfd5. Four consecutive
+ * declarations exercise alignment, exhausted space and shared zeroes. */
+static void
+compare_buffers(void)
+{
+   const uint32_t lengths[] = { 1, 255, 256, 257, 4096, 56832, 56833, 60928, 60929, UINT32_MAX };
+   unsigned checked = 0;
+   for (unsigned i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+      for (unsigned sequence = 0; sequence < 4096; ++sequence) {
+         struct pectin_cs_scratch scratch = { .next = 4512 };
+         uint32_t next = 4608, zero = 0;
+         for (unsigned slot = 0; slot < 4; ++slot) {
+            const unsigned kind = (sequence >> (3 * slot)) & 7;
+            const bool client = kind == 3 || kind == 4;
+            const bool used = kind != 0, written = kind == 2 || kind == 4;
+            const uint32_t bytes = kind == 5 ? 1 : kind == 6 ? 4096 : kind == 7 ? lengths[i] : 0;
+            const uint32_t offset = 29 * slot, size = kind == 3 ? 0 : 89;
+            const struct pectin_cs_binding b = pectin_cs_buffer(&scratch, bytes, client, offset, size, used, written);
+            checked++;
+            if (bytes) {
+               if (bytes > 65536u - next) {
+                  assert(b.action == PECTIN_CS_TOO_LARGE);
+                  break;
+               }
+               assert(b.action == PECTIN_CS_COPY && b.offset == next && b.size == bytes);
+               next = (next + bytes + 255) & ~255u;
+            } else if (client) {
+               assert(b.action == PECTIN_CS_CLIENT && b.offset == offset && b.size == size);
+            } else if (!written && (!used || zero || next + 4096 <= 65536)) {
+               if (used && !zero) {
+                  assert(b.action == PECTIN_CS_CLEAR);
+                  zero = next;
+                  next += 4096;
+               } else {
+                  assert(b.action == PECTIN_CS_REUSE);
+               }
+               assert(b.offset == zero && b.size == 4096);
+            } else {
+               assert(b.action == PECTIN_CS_UNBOUND);
+               break;
+            }
+            assert(((scratch.next + 255) & ~255u) == next && scratch.zero == zero);
+         }
+      }
+   }
+   printf("PASS %u compute buffer bindings\n", checked);
+}
+
 static void
 check_usage(void)
 {
@@ -268,6 +316,7 @@ main(void)
 {
    check_usage();
    compare_memory();
+   compare_buffers();
    static const uint32_t sizes[][3] = {
       {1, 1, 1}, {4, 4, 4}, {16, 8, 2}, {32, 16, 1}, {32, 32, 1}, {257, 1, 1},
       {1024, 1, 1}, {1025, 1, 1}, {33, 9, 5}, {5, 13, 3}, {8, 8, 16},

@@ -1471,7 +1471,9 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
                   CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
    pectin_compute_params((uint32_t *)sc, plan.grid, key.ib_w, key.ib_h, used_tex, bind->textures, uif_param);
-   uint32_t sc_off = (CS_PARAM_BYTES + 255u) & ~255u;
+   _Static_assert(MFCS_MAX_BUFFERS == 31 && SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096,
+                  "Rust compute buffer limits");
+   struct pectin_cs_scratch scratch = { .next = CS_PARAM_BYTES };
 
    static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
    struct mf_compute_dispatch d;
@@ -1479,55 +1481,45 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    d.ubo_bo[MFCS_PARAM_UBO] = g_scratch;
    d.ubo_offset[MFCS_PARAM_UBO] = 0;
    d.ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
-   uint32_t zero_off = 0;   /* (0 is the parameter block) */
    int ok = 1;
    for (unsigned i = 0; i < MFCS_MAX_BUFFERS && ok; i++) {
-      if (!(p->info.buffer_mask & (1u << i)))
+      const uint32_t bit = 1u << i;
+      if (!(p->info.buffer_mask & bit))
          continue;
       const struct mfcs_buffer *bb = &bind->buffers[i];
-      struct mf_bo *bo;
-      uint32_t off, sz;
-      if (bb->bytes && bb->bytes_len) {
-         if (bb->bytes_len > SCRATCH_SIZE - sc_off) {
-            snprintf(err, err_size, "%s: setBytes data too large (%u bytes)", p->name, bb->bytes_len);
-            ok = 0;
-            break;
-         }
-         memcpy(sc + sc_off, bb->bytes, bb->bytes_len);
-         bo = g_scratch;
-         off = sc_off;
-         sz = bb->bytes_len;
-         sc_off = (sc_off + bb->bytes_len + 255u) & ~255u;
-      } else if (bb->handle) {
-         bo = wrap_bo_ex(&bos[i], bb->handle, bb->va, bb->size, false, false);
-         off = bb->offset;
-         sz = bb->size;
-      } else if (!(p->usage.buf_write_mask & (1u << i)) && (!(p->usage.buf_used_mask & (1u << i)) || zero_off ||
-                                                      sc_off + CS_ZERO_BYTES <= SCRATCH_SIZE)) {
-         /* declared but not bound (MetalPerformanceShaders does not bind what a variant leaves
-          * unused): zeroes if the code has a path that reads it, as for draws */
-         if ((p->usage.buf_used_mask & (1u << i)) && !zero_off) {
-            memset(sc + sc_off, 0, CS_ZERO_BYTES);
-            zero_off = sc_off;
-            sc_off += CS_ZERO_BYTES;
-         }
-         bo = g_scratch;
-         off = zero_off;
-         sz = CS_ZERO_BYTES;
-      } else {
+      const uint32_t bytes = bb->bytes ? bb->bytes_len : 0;
+      const bool client = !bytes && bb->handle;
+      const struct pectin_cs_binding binding = pectin_cs_buffer(
+         &scratch, bytes, client, client ? bb->offset : 0, client ? bb->size : 0,
+         p->usage.buf_used_mask & bit, p->usage.buf_write_mask & bit);
+      if (binding.action == PECTIN_CS_TOO_LARGE) {
+         snprintf(err, err_size, "%s: setBytes data too large (%u bytes)", p->name, bytes);
+         ok = 0;
+         break;
+      }
+      if (binding.action == PECTIN_CS_UNBOUND) {
          snprintf(err, err_size, "%s: buffer %u is not bound", p->name, i);
          ok = 0;
          break;
       }
+      struct mf_bo *bo;
+      if (binding.action == PECTIN_CS_CLIENT) {
+         bo = wrap_bo_ex(&bos[i], bb->handle, bb->va, binding.size, false, false);
+      } else {
+         bo = g_scratch;
+         d.ssbo_readonly_mask |= bit;
+         if (binding.action == PECTIN_CS_COPY)
+            memcpy(sc + binding.offset, bb->bytes, binding.size);
+         else if (binding.action == PECTIN_CS_CLEAR)
+            memset(sc + binding.offset, 0, binding.size);
+      }
       /* constant buffers are UBOs, device buffers SSBOs: bind both */
       d.ubo_bo[i] = bo;
-      d.ubo_offset[i] = off;
-      d.ubo_size[i] = sz;
+      d.ubo_offset[i] = binding.offset;
+      d.ubo_size[i] = binding.size;
       d.ssbo_bo[i] = bo;
-      d.ssbo_offset[i] = off;
-      d.ssbo_size[i] = sz;
-      if (bo == g_scratch && i < 64)
-         d.ssbo_readonly_mask |= 1ull << i;
+      d.ssbo_offset[i] = binding.offset;
+      d.ssbo_size[i] = binding.size;
    }
    for (unsigned t = 0; t < MFCS_MAX_TEXTURES && ok; t++) {
       if (!((p->usage.tex_read_mask | p->usage.tex_write_mask) & (1u << t)))

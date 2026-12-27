@@ -512,3 +512,95 @@ const _: () = {
     assert!(offset_of!(Usage, bar_in_loop) == 28);
     assert!(offset_of!(Usage, bar_if_phi) == 29);
 };
+
+// The parameter UBO occupies the start of the scratch BO. Each setBytes
+// upload and the first readable zero binding start at a 256-byte boundary.
+const SCRATCH_BYTES: u32 = 64 << 10;
+const ZERO_BYTES: u32 = 4 << 10;
+
+#[repr(C)]
+pub(crate) struct Scratch {
+    next: u32,
+    zero: u32,
+}
+
+#[repr(u32)]
+enum BufferAction {
+    Client,
+    Copy,
+    Clear,
+    Reuse,
+    TooLarge,
+    Unbound,
+}
+
+#[repr(C)]
+pub(crate) struct BufferBinding {
+    action: BufferAction,
+    offset: u32,
+    size: u32,
+}
+
+impl Scratch {
+    fn reserve(&mut self, size: u32) -> Option<u32> {
+        let offset = self.next.checked_next_multiple_of(256)?;
+        let end = offset.checked_add(size)?;
+        if end > SCRATCH_BYTES {
+            return None;
+        }
+        self.next = end;
+        Some(offset)
+    }
+
+    pub(crate) fn bind(
+        &mut self,
+        bytes: u32,
+        client: bool,
+        offset: u32,
+        size: u32,
+        used: bool,
+        written: bool,
+    ) -> BufferBinding {
+        use BufferAction::*;
+
+        let binding = |action, offset, size| BufferBinding {
+            action,
+            offset,
+            size,
+        };
+        if bytes != 0 {
+            return match self.reserve(bytes) {
+                Some(start) => binding(Copy, start, bytes),
+                None => binding(TooLarge, 0, bytes),
+            };
+        }
+        if client {
+            return binding(Client, offset, size);
+        }
+        // MetalPerformanceShaders omits declared buffers a variant never
+        // reads. Keep their placeholder at offset zero until a read needs
+        // storage, then share the cleared region across all missing inputs.
+        if written {
+            return binding(Unbound, 0, 0);
+        }
+        if !used || self.zero != 0 {
+            return binding(Reuse, self.zero, ZERO_BYTES);
+        }
+        let Some(start) = self.reserve(ZERO_BYTES) else {
+            return binding(Unbound, 0, 0);
+        };
+        self.zero = start;
+        binding(Clear, start, ZERO_BYTES)
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Scratch>() == 8 && align_of::<Scratch>() == 4);
+    assert!(offset_of!(Scratch, next) == 0 && offset_of!(Scratch, zero) == 4);
+    assert!(size_of::<BufferBinding>() == 12 && align_of::<BufferBinding>() == 4);
+    assert!(offset_of!(BufferBinding, action) == 0 && offset_of!(BufferBinding, offset) == 4);
+    assert!(offset_of!(BufferBinding, size) == 8);
+    assert!(BufferAction::Client as u32 == 0 && BufferAction::Copy as u32 == 1);
+    assert!(BufferAction::Clear as u32 == 2 && BufferAction::Reuse as u32 == 3);
+    assert!(BufferAction::TooLarge as u32 == 4 && BufferAction::Unbound as u32 == 5);
+};

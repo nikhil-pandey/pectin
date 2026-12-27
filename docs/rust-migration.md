@@ -297,6 +297,7 @@ flowchart TD
     Catalog --> Bindings[Compute and render texture bindings]
     Bindings --> StageKeys[Render stage keys and variant prediction]
     Bindings --> Blocks[Compute and render parameter blocks]
+    Blocks --> Scratch[Compute buffer binding and scratch allocation]
     Bindings --> Tmu[Texture unit selection and coordinate rounding]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
@@ -383,7 +384,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -601,6 +602,13 @@ with the vector correction from `3f65c62` matched 4,015 variants and repeat look
 shaders (3,116,000 bytes) and 1,040 rejections. All 65,536 texture masks matched. Grid, partial-group and offline
 dispatch runs matched 215 shader hashes, 172 submission records and eight diagnostics. Both Darwin objects
 reference Rust. Verify compute output on the Pi.
+
+Compute buffer binding from `c4ebfd5` keeps client pointers and actual copies in the native adapter.
+Rust assigns aligned scratch offsets, shares cleared inputs and rejects missing outputs or oversized uploads.
+The [dispatch test](../tests/graphics/dispatch/parity.c) matched 128,296 bindings, including a maximum-length
+request checked without allocating it. Separate optimized and sanitized runs matched all 65,536 scratch bytes,
+buffer views, read-only masks and diagnostics across 811 completed and 7,381 rejected dispatch loops.
+Both Darwin objects import the Rust function. Verify mapped client buffers on the Pi.
 
 Compute and render parameter packing from `dc83be0` matched 4,096 blocks of each kind, including empty
 and sparse tables, unbound render slots, repeated levels and relative mip offsets. The parity test uses a

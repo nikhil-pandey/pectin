@@ -107,6 +107,26 @@ int32_t pectin_cs_offset_slot(uint32_t base, uint64_t offset, uint32_t component
 uint32_t pectin_cs_packed_words(uint32_t components, uint32_t bits, bool full_mask,
                                 uint32_t base, uint32_t alignment, uint32_t offset);
 
+/* Start each dispatch at {CS_PARAM_BYTES, 0}. Lend the cursor exclusively
+ * and process declared buffers in order. Only COPY and CLEAR write scratch. */
+struct pectin_cs_scratch {
+   uint32_t next, zero;
+};
+enum {
+   PECTIN_CS_CLIENT, PECTIN_CS_COPY, PECTIN_CS_CLEAR, PECTIN_CS_REUSE, PECTIN_CS_TOO_LARGE, PECTIN_CS_UNBOUND,
+};
+struct pectin_cs_binding {
+   uint32_t action, offset, size;
+};
+_Static_assert(sizeof(struct pectin_cs_scratch) == 8 && _Alignof(struct pectin_cs_scratch) == 4 &&
+               offsetof(struct pectin_cs_scratch, next) == 0 && offsetof(struct pectin_cs_scratch, zero) == 4,
+               "pectin_cs_scratch");
+_Static_assert(sizeof(struct pectin_cs_binding) == 12 && _Alignof(struct pectin_cs_binding) == 4 &&
+               offsetof(struct pectin_cs_binding, action) == 0 && offsetof(struct pectin_cs_binding, offset) == 4 &&
+               offsetof(struct pectin_cs_binding, size) == 8, "pectin_cs_binding");
+struct pectin_cs_binding pectin_cs_buffer(struct pectin_cs_scratch *, uint32_t bytes, bool client,
+                                           uint32_t offset, uint32_t size, bool used, bool written);
+
 /* All groups in a box run the same compiled variant. */
 struct pectin_cs_box {
    uint32_t first[3], groups[3], local[3];
