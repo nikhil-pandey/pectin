@@ -1,0 +1,164 @@
+//! In-flight compositor jobs. A queue entry borrows its destination until the
+//! wait and any post-sync finish under g_lock. Slot-owned BOs remain native.
+#![forbid(unsafe_code)]
+
+use crate::schedule::Pending;
+use crate::storage::{Buffer, Foreign};
+use crate::submission::{SLOTS, Slots};
+
+#[repr(C)]
+pub struct Publication {
+    sequence: u64,
+    submitted: u64,
+    sync_bytes: u64,
+    draws: u32,
+    width: u32,
+    height: u32,
+    ops: u32,
+    small: u32,
+    large: u32,
+    post: bool,
+    user_sync: bool,
+    big: bool,
+}
+
+#[repr(C)]
+struct Flight {
+    target: Buffer,
+    sequence: u64,
+    submitted: u64,
+    draws: u32,
+    width: u32,
+    height: u32,
+    ops: u32,
+    textures: u32,
+    texture_kib: u32,
+    upload_kib: u32,
+    sync_kib: u32,
+    post: bool,
+    user_sync: bool,
+}
+
+#[repr(C)]
+pub struct Queue {
+    slots: Slots,
+    pending: Pending,
+    cache_readers: Pending,
+    jobs: [Flight; SLOTS as usize],
+}
+
+#[repr(u32)]
+pub enum Wait {
+    Idle,
+    Sequence,
+    SkipSync,
+    CacheSync,
+}
+
+impl Queue {
+    // Only successful asynchronous submissions enter this queue. The native
+    // job will be reused, so snapshot its destination and diagnostic fields.
+    pub fn publish(&mut self, target: Buffer, sources: &Foreign, job: Publication) -> i32 {
+        let slot = self.slots.current;
+        let i = slot as usize;
+        let (textures, texture_kib) = sources.trace(target.handle);
+        self.jobs[i] = Flight {
+            target,
+            sequence: job.sequence,
+            submitted: job.submitted,
+            draws: job.draws,
+            width: job.width,
+            height: job.height,
+            ops: job.ops,
+            textures,
+            texture_kib,
+            upload_kib: job.small.wrapping_add(job.large) / 1024,
+            sync_kib: (job.sync_bytes / 1024) as u32,
+            post: job.post,
+            user_sync: job.user_sync,
+        };
+        self.pending[i] = true;
+        self.cache_readers[i] = job.big;
+        self.slots = self.slots.submitted();
+        slot
+    }
+
+    // Clear both flags before the native wait. Even if it fails the slot
+    // must not be waited twice, or keep the shared upload cache pinned.
+    pub fn start_wait(&mut self, index: i32) -> Wait {
+        let i = index as usize;
+        if !self.pending[i] {
+            return Wait::Idle;
+        }
+        self.pending[i] = false;
+        self.cache_readers[i] = false;
+        let flight = &self.jobs[i];
+        if !flight.post {
+            Wait::Sequence
+        } else if flight.target.no_post_sync {
+            Wait::SkipSync
+        } else {
+            Wait::CacheSync
+        }
+    }
+
+    // Handing out a sequence number never retires the job. A later flush
+    // still waits for it, and a held clear cannot be represented by it.
+    pub fn latest(&self, dead: bool, held: bool) -> u64 {
+        let i = self.slots.last as usize;
+        if !dead && !held && self.pending[i] {
+            self.jobs[i].sequence
+        } else {
+            0
+        }
+    }
+}
+
+#[repr(C)]
+pub struct Timing {
+    total: u64,
+    submission: u64,
+    wait: u64,
+    batches: u64,
+}
+
+impl Timing {
+    // Failed calls contribute to the same counters as successful ones.
+    pub fn elapsed(mut self, start: u64, end: u64, waiting: bool) -> Self {
+        let us = end.wrapping_sub(start);
+        self.total = self.total.wrapping_add(us);
+        if waiting {
+            self.wait = self.wait.wrapping_add(us);
+        } else {
+            self.submission = self.submission.wrapping_add(us);
+            self.batches = self.batches.wrapping_add(1);
+        }
+        self
+    }
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Publication>() == 56 && align_of::<Publication>() == 8);
+    assert!(offset_of!(Publication, sequence) == 0 && offset_of!(Publication, submitted) == 8);
+    assert!(offset_of!(Publication, sync_bytes) == 16 && offset_of!(Publication, draws) == 24);
+    assert!(offset_of!(Publication, width) == 28 && offset_of!(Publication, height) == 32);
+    assert!(offset_of!(Publication, ops) == 36 && offset_of!(Publication, small) == 40);
+    assert!(offset_of!(Publication, large) == 44 && offset_of!(Publication, post) == 48);
+    assert!(offset_of!(Publication, user_sync) == 49 && offset_of!(Publication, big) == 50);
+    assert!(size_of::<Flight>() == 128 && align_of::<Flight>() == 8);
+    assert!(offset_of!(Flight, target) == 0 && offset_of!(Flight, sequence) == 72);
+    assert!(offset_of!(Flight, submitted) == 80 && offset_of!(Flight, draws) == 88);
+    assert!(offset_of!(Flight, width) == 92 && offset_of!(Flight, height) == 96);
+    assert!(offset_of!(Flight, ops) == 100 && offset_of!(Flight, textures) == 104);
+    assert!(offset_of!(Flight, texture_kib) == 108 && offset_of!(Flight, upload_kib) == 112);
+    assert!(offset_of!(Flight, sync_kib) == 116 && offset_of!(Flight, post) == 120);
+    assert!(offset_of!(Flight, user_sync) == 121);
+    assert!(size_of::<Queue>() == 3136 && align_of::<Queue>() == 8);
+    assert!(offset_of!(Queue, slots) == 0 && offset_of!(Queue, pending) == 16);
+    assert!(offset_of!(Queue, cache_readers) == 40 && offset_of!(Queue, jobs) == 64);
+    assert!(size_of::<Wait>() == 4 && align_of::<Wait>() == 4);
+    assert!(size_of::<Timing>() == 32 && align_of::<Timing>() == 8);
+    assert!(offset_of!(Timing, total) == 0 && offset_of!(Timing, submission) == 8);
+    assert!(offset_of!(Timing, wait) == 16 && offset_of!(Timing, batches) == 24);
+};

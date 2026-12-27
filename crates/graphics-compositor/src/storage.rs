@@ -18,12 +18,12 @@ pub(crate) type Handle = Option<NonNull<c_void>>;
 #[repr(C)]
 #[derive(Default)]
 pub struct Buffer {
-    handle: u32,
+    pub(crate) handle: u32,
     offset: u32,
     size: u32,
     map: Handle,
     no_sync: bool,
-    no_post_sync: bool,
+    pub(crate) no_post_sync: bool,
     client_mapped: bool,
     shared_read: bool,
     binning: bool,
@@ -98,6 +98,19 @@ pub struct Foreign {
 }
 
 impl Foreign {
+    // Count all wrappers, but only charge known source sizes. Truncate to
+    // KiB per BO as in the native job trace, before adding the sizes.
+    pub(crate) fn trace(&self, target: u32) -> (u32, u32) {
+        let kib = self
+            .buffers
+            .iter()
+            .take(self.count as usize)
+            .filter(|bo| bo.handle != target && bo.size != u32::MAX)
+            .map(|bo| bo.size / 1024)
+            .sum();
+        (self.count, kib)
+    }
+
     pub fn sample(&mut self, client: Client) -> Option<u32> {
         let count = self.count as usize;
         for (i, bo) in self.buffers.get_mut(..count)?.iter_mut().enumerate() {

@@ -322,7 +322,8 @@ flowchart TD
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
-    Slots --> Submit[Batch submission and receipts]
+    Slots --> Flight[Pending jobs and completion accounting]
+    Flight --> Submit[Batch submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
@@ -364,7 +365,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -778,6 +779,10 @@ batch lifetime and submission.
   nine-job comparison matched 254,429 command and upload bytes with `2aef36e` and `479c35e`. The stock test
   decoder inspects at most 1,024 packets. Two 2,670-packet stress cases required a larger diagnostic buffer
   in the local test harness. Hardware pixels remain unverified.
+- [x] Move submission publication and completion tracking from `4b26902` into Rust. Compare 2,400 slot
+  publications including parked slots and duplicate waits. A simulated asynchronous backend matched the
+  original event log for 83 jobs, 83 waits, 42 cache syncs and two injected failures. All 131 shared jobs
+  and the offline scanout and recovery tests passed. Verify native IOKit synchronization on hardware.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

@@ -2,7 +2,7 @@
 #include "mfws.h"
 #include "batch.h"
 #include "params.h"
-#include "submission.h"
+#include "flight.h"
 #include "picture.h"
 #include "rings.h"
 #include "schedule.h"
@@ -86,20 +86,10 @@ struct sub_slot {
    struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
    struct mf_bo *compact, *vb, *params, *upload_sm;
    bool upload_sm_tried;
-   uint64_t seqno;
-   bool need_post_sync;
-   struct mf_bo dst_bo;
-   uint32_t draws, w, h, ops, ntex;
-   uint64_t submit_ns;   /* perf: when SUBMIT_CL2 returned */
-   uint32_t tex_kb;      /* perf: size of the BOs the job samples (KiB) */
-   uint32_t upl_kb;      /* perf: texels the CPU copied into upload buffers for it (KiB) */
-   uint32_t sync_kb;     /* perf: CPU-mapped BOs it cache-syncs (KiB); by userspace or the kernel */
-   bool user_sync;
 };
 static struct sub_slot g_slots[NSUB];
-static bool g_pending[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
-static struct pectin_slots g_queue = {.parked = -1};
+static struct pectin_flights g_queue = {.slots.parked = -1};
 static struct pectin_large_pool g_large;
 _Static_assert(NLARGE == 8 && MAX_FOREIGN == 40, "storage.rs capacities");
 
@@ -125,7 +115,7 @@ ring_usage(void)
 static struct pectin_stream_buffers
 stream_buffers(void)
 {
-   const struct sub_slot *slot = &g_slots[g_queue.current];
+   const struct sub_slot *slot = &g_slots[g_queue.slots.current];
    return (struct pectin_stream_buffers){slot->compact, slot->vb, slot->params};
 }
 
@@ -133,14 +123,14 @@ static struct {
    struct mf_bo *bo;
    uint32_t cap;
    struct pectin_snapshot snapshot;
-   bool used_in_batch, readers[NSUB];
+   bool used_in_batch;
 } g_big_cache;
 
 static uint32_t g_decline_logged;
 
 static struct {
-   uint64_t draws, declined, batches, failures, tris;
-   uint64_t submit_us, sub_us, wait_us, fused_encs, hw_clears;
+   uint64_t draws, declined, failures, tris, fused_encs, hw_clears;
+   struct pectin_timing timing;
 } g_stats;
 
 static void
@@ -212,8 +202,8 @@ init_slots(void)
       if (!g_slots[i].compact || !g_slots[i].vb || !g_slots[i].params)
          return false;
    }
-   g_queue.current = 0;
-   g_queue.next = 1;
+   g_queue.slots.current = 0;
+   g_queue.slots.next = 1;
    return true;
 }
 
@@ -319,7 +309,7 @@ go_dead(const char *why)
    if (g_parked.nparts) {
       parts_submitted(&g_parked, MF_PART_FAILED);
       g_parked.active = false;
-      g_queue.parked = -1;
+      g_queue.slots.parked = -1;
    }
    g_stats.failures++;
    const uint64_t now = mf_perf_now_ns();
@@ -440,29 +430,24 @@ mfws_last_kr(const struct mf_iokit *client)
 static void
 wait_slot_locked(int idx)
 {
-   struct sub_slot *sl = &g_slots[idx];
-   if (!g_pending[idx])
+   const uint32_t wait = pectin_start_wait(&g_queue, idx);
+   if (wait == PECTIN_WAIT_IDLE)
       return;
-   g_pending[idx] = false;
-   g_big_cache.readers[idx] = false;
+   const struct pectin_flight *sl = &g_queue.jobs[idx];
    struct mf_iokit *kio = (struct mf_iokit *)g_dev.backend;
-   uint64_t t0 = now_us();
-   bool ok = mf_iokit_wait_seqno(kio, sl->seqno);
-   if (ok && sl->submit_ns)
-      mf_perf_record_job_latency(mf_perf_now_ns() - sl->submit_ns);
-   if (ok && sl->need_post_sync) {
-      if (sl->dst_bo.no_post_sync)
-         mf_perf_record_sync(0, 0, sl->dst_bo.size, 0, 1);
-      else
-         ok = mf_iokit_cache_sync(kio, &sl->dst_bo);
-   }
-   uint64_t dt = now_us() - t0;
-   g_stats.submit_us += dt;
-   g_stats.wait_us += dt;
+   const uint64_t start = now_us();
+   bool ok = mf_iokit_wait_seqno(kio, sl->sequence);
+   if (ok && sl->submitted)
+      mf_perf_record_job_latency(mf_perf_now_ns() - sl->submitted);
+   if (ok && wait == PECTIN_WAIT_SKIP_SYNC)
+      mf_perf_record_sync(0, 0, sl->target.size, 0, 1);
+   if (ok && wait == PECTIN_WAIT_CACHE_SYNC)
+      ok = mf_iokit_cache_sync(kio, &sl->target);
+   g_stats.timing = pectin_job_time(g_stats.timing, start, now_us(), true);
    if (!ok) {
       char why[96];
       snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(kio),
-               sl->draws, sl->w, sl->h);
+               sl->draws, sl->width, sl->height);
       go_dead(why);
    }
 }
@@ -472,8 +457,8 @@ static void
 wait_submission(const void *context, int idx)
 {
    const struct mf_submit_cl *sub = context;
-   const struct sub_slot *slot = &g_slots[idx];
-   if (!sub || (g_pending[idx] && mf_render_needs_wait(sub, &slot->dst_bo, slot->need_post_sync)))
+   const struct pectin_flight *slot = &g_queue.jobs[idx];
+   if (!sub || (g_queue.pending[idx] && mf_render_needs_wait(sub, &slot->target, slot->post)))
       wait_slot_locked(idx);
 }
 
@@ -481,7 +466,7 @@ static void
 wait_all_locked(void)
 {
    /* The current slot holds the oldest inflight job. */
-   pectin_visit_slots(g_queue.current, NULL, wait_submission);
+   pectin_visit_slots(g_queue.slots.current, NULL, wait_submission);
 }
 
 /* ---- clearfold: a clear-only job becomes the clear of the next pass on its target ----
@@ -594,7 +579,7 @@ park_locked(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, 
    g_parked = g_batch;
    g_batch.active = false;
    g_batch.nparts = 0;
-   g_queue = pectin_park(g_queue);
+   g_queue.slots = pectin_park(g_queue.slots);
    return true;
 }
 
@@ -611,7 +596,7 @@ unpark_locked(void)
    g_batch = g_parked;
    g_parked.active = false;
    g_parked.nparts = 0;
-   g_queue = pectin_restore(g_queue);
+   g_queue.slots = pectin_restore(g_queue.slots);
 }
 
 /* A null surface denotes independent GPU work from mfws_submit_before.
@@ -689,12 +674,12 @@ encode_batch(void *context)
    const uint64_t render_px = mf_job_render_px(jb);
    const int job_load = (int)jb->load;
    mf_perf_record_job(target_px, render_px, job_load);
-   const struct sub_slot *const own = &g_slots[g_queue.current];
+   const struct sub_slot *const own = &g_slots[g_queue.slots.current];
    mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
    mf_bo_wrote(own->vb, g_batch.progress.vb_used);
    mf_bo_wrote(own->params, g_batch.progress.param_used);
    mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
-   mf_bo_wrote(g_large.slots[g_queue.current], g_batch.upload_lg_used);
+   mf_bo_wrote(g_large.slots[g_queue.slots.current], g_batch.upload_lg_used);
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
@@ -715,7 +700,7 @@ wait_dependencies(void *context)
    if (!job->client)
       return true;
    const uint32_t parts = g_batch.nparts;
-   pectin_visit_slots(g_queue.current, &job->sub, wait_submission);
+   pectin_visit_slots(g_queue.slots.current, &job->sub, wait_submission);
    return !g_dead && g_batch.nparts == parts;
 }
 
@@ -731,10 +716,7 @@ submit_commands(void *context)
    } else {
       receipt = g_dev.ops->submit_cl(g_dev.backend, &job->sub) ? MF_PART_DONE : 0;
    }
-   const uint64_t dt = now_us() - start;
-   g_stats.submit_us += dt;
-   g_stats.sub_us += dt;
-   g_stats.batches++;
+   g_stats.timing = pectin_job_time(g_stats.timing, start, now_us(), false);
    return receipt;
 }
 
@@ -765,43 +747,30 @@ publish_submission(void *context, uint64_t seq)
       mf_iokit_note_write(g_batch.dst_bo.handle, seq);
    if (g_batch.twin_bo.handle)
       mf_iokit_note_write(g_batch.twin_bo.handle, seq);
-   struct sub_slot *sl = &g_slots[g_queue.current];
-   g_pending[g_queue.current] = true;
-   sl->seqno = seq;
-   sl->need_post_sync = job->need_post;
-   sl->dst_bo = g_batch.dst_bo;
-   g_big_cache.readers[g_queue.current] = job->used_big;
-   sl->draws = g_batch.progress.draws;
-   sl->w = g_batch.dst.width;
-   sl->h = g_batch.dst.height;
-   sl->submit_ns = mf_perf_now_ns();
-   sl->ops = g_batch.progress.ops;
-   sl->ntex = g_batch.foreign.count;
-   sl->upl_kb = (g_batch.upload_sm_used + g_batch.upload_lg_used) / 1024u;
-   sl->sync_kb = (uint32_t)(g_batch.job.perf_sync_bytes / 1024u);
-   sl->user_sync = job->sub.prefer_userspace_sync;
-   sl->tex_kb = 0;
-   for (uint32_t i = 0; i < g_batch.foreign.count; i++)
-      if (g_batch.foreign.buffers[i].handle != g_batch.dst_bo.handle && g_batch.foreign.buffers[i].size != ~0u)
-         sl->tex_kb += g_batch.foreign.buffers[i].size / 1024u;
-   const int idx = g_queue.current;
-   g_queue = pectin_submitted(g_queue);
+   const struct pectin_publication submission = {
+      .sequence = seq, .submitted = mf_perf_now_ns(), .sync_bytes = g_batch.job.perf_sync_bytes,
+      .draws = g_batch.progress.draws, .width = g_batch.dst.width, .height = g_batch.dst.height,
+      .ops = g_batch.progress.ops, .small = g_batch.upload_sm_used, .large = g_batch.upload_lg_used,
+      .post = job->need_post, .user_sync = job->sub.prefer_userspace_sync, .big = job->used_big,
+   };
+   const int idx = pectin_publish_submission(&g_queue, g_batch.dst_bo, &g_batch.foreign, submission);
    if (mf_perf_tracing()) {
       /* traced frame: the job runs alone, so the wait is its GPU time */
       pectin_visit_slots(idx + 1, NULL, wait_submission);
       const uint64_t tw = mf_perf_now_ns();
-      mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->w, sl->h,
-                    sl->dst_bo.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
-                    sl->ntex, sl->tex_kb, sl->upl_kb, job->used_big ? "B" : "", sl->sync_kb,
+      const struct pectin_flight *sl = &g_queue.jobs[idx];
+      mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,
+                    sl->target.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
+                    sl->textures, sl->texture_kib, sl->upload_kib, job->used_big ? "B" : "", sl->sync_kib,
                     sl->user_sync ? 'U' : 'K', g_batch.blur,
-                    (unsigned long long)((tw - sl->submit_ns) / 1000u));
+                    (unsigned long long)((tw - sl->submitted) / 1000u));
    }
 }
 
 static struct pectin_status
 schedule_status(void)
 {
-   return pectin_schedule_status(g_pending, g_batch.active, g_parked.active, g_pclear.active, g_dead);
+   return pectin_schedule_status(g_queue.pending, g_batch.active, g_parked.active, g_pclear.active, g_dead);
 }
 
 static bool
@@ -886,7 +855,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    } else if (pass.submit) {
       pclear_submit_locked();
    }
-   wait_slot_locked(g_queue.current);
+   wait_slot_locked(g_queue.slots.current);
    if (g_dead)
       return false;
    g_batch.dst_bo = pectin_wrap_target(target_storage(dst), false);
@@ -904,7 +873,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    if (storage.separate_alpha)
       mf_surface_init_raster(&surf1, &g_batch.dst_bo, storage.alpha_offset, dst->width, dst->height,
                              dst->alpha_pitch, MF_FORMAT_R8_UINT);
-   if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.current].pool, &g_batch.surf,
+   if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.slots.current].pool, &g_batch.surf,
                                 storage.separate_alpha || twin ? &surf1 : NULL, load, clear_rgba)) {
       mf_job_destroy(&g_batch.job);
       go_dead("job begin failed");
@@ -1003,7 +972,7 @@ cache_buffer(uint32_t allocate)
 static struct mf_bo *
 upload_buffer(struct pectin_storage plan)
 {
-   const int slot = g_queue.current;
+   const int slot = g_queue.slots.current;
    struct sub_slot *sl = &g_slots[slot];
    switch (plan.pool) {
    case PECTIN_POOL_COMPACT:
@@ -1170,7 +1139,7 @@ draw_locked(const struct mfws_draw *d)
       return decline("pipe-compile", d);
 
    const struct pectin_draw_room room = draw_room();
-   const uint32_t action = pectin_draw_action(&plan, &inputs, &room, g_big_cache.readers,
+   const uint32_t action = pectin_draw_action(&plan, &inputs, &room, g_queue.cache_readers,
                                               room.active ? g_batch.job.bos : NULL);
    if (action != PECTIN_DRAW_CONTINUE)
       submit_batch_locked(action == PECTIN_DRAW_DRAIN ? PECTIN_DRAIN : PECTIN_QUEUE);
@@ -1240,11 +1209,11 @@ draw_locked(const struct mfws_draw *d)
        * only for the producer of this source. begin_locked already retired
        * the preceding user of this slot. */
       for (int i = 0; i < NSUB; i++)
-         if (g_pending[i] && g_slots[i].dst_bo.handle == tb[0]->handle)
+         if (g_queue.pending[i] && g_queue.jobs[i].target.handle == tb[0]->handle)
             wait_slot_locked(i);
       if (g_dead)
          return 0;
-      struct mf_bo **bo = &g_slots[g_queue.current].blur_uif;
+      struct mf_bo **bo = &g_slots[g_queue.slots.current].blur_uif;
       if (!*bo || (*bo)->size < crop.size) {
          if (*bo)
             mf_bo_destroy(&g_dev, *bo);
@@ -1343,11 +1312,10 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
       r = draw_locked(d);
       if (g_batch.active) {
          submit_batch_locked(PECTIN_QUEUE);
-         const struct sub_slot *sl = &g_slots[g_queue.last];
          if (g_dead)
             r = 0;
-         else if (r && has_async_v2() && g_pending[g_queue.last])
-            *seq = sl->seqno;
+         else if (r && has_async_v2())
+            *seq = pectin_latest_submission(&g_queue, false, false);
       }
    }
    pthread_mutex_unlock(&g_lock);
@@ -1596,9 +1564,7 @@ mfws_submit_nowait(void)
    unpark_locked();
    if (schedule_status().nowait && has_async_v2()) {
       submit_batch_locked(PECTIN_QUEUE);
-      const struct sub_slot *sl = &g_slots[g_queue.last];
-      if (!g_dead && !g_pclear.active && g_pending[g_queue.last])
-         seq = sl->seqno;
+      seq = pectin_latest_submission(&g_queue, g_dead, g_pclear.active);
    }
    pthread_mutex_unlock(&g_lock);
    return seq;
@@ -1723,9 +1689,9 @@ mfws_stats(void)
    snprintf(buf, sizeof(buf), "mfws %s: %llu GPU draws (%llu tris, %llu hwclr) in %llu jobs (%llu fused), "
             "%llu declined, %llu failures, submit %llu us (sub %llu + wait %llu)",
             g_dead ? "OFF" : "on", (unsigned long long)g_stats.draws, (unsigned long long)g_stats.tris,
-            (unsigned long long)g_stats.hw_clears, (unsigned long long)g_stats.batches,
+            (unsigned long long)g_stats.hw_clears, (unsigned long long)g_stats.timing.batches,
             (unsigned long long)g_stats.fused_encs, (unsigned long long)g_stats.declined,
-            (unsigned long long)g_stats.failures, (unsigned long long)g_stats.submit_us,
-            (unsigned long long)g_stats.sub_us, (unsigned long long)g_stats.wait_us);
+            (unsigned long long)g_stats.failures, (unsigned long long)g_stats.timing.total,
+            (unsigned long long)g_stats.timing.submission, (unsigned long long)g_stats.timing.wait);
    return buf;
 }

@@ -243,8 +243,11 @@ cc_test(
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
             "//graphics/compositor:upload.h",
-        ] if component in ["display", "draw_plan", "storage"] else []) + ([
+        ] if component in ["display", "draw_plan", "flight", "storage"] else []) + ([
             "//graphics/compositor:storage.h",
+        ] if component in ["display", "draw_plan", "flight"] else []) + ([
+            "//graphics/compositor:submission.h",
+        ] if component == "flight" else []) + ([
             "//graphics/compositor:validation.h",
         ] if component in ["display", "draw_plan"] else []) + ([
             "//graphics/compositor:params.h",
@@ -259,7 +262,7 @@ cc_test(
         deps = [
             "//crates/graphics-compositor",
             "//tests/graphics/stream:stream_abi",
-        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "storage"] else []),
+        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "flight", "storage"] else []),
     )
-    for component in ["batch", "display", "draw_plan", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
+    for component in ["batch", "display", "draw_plan", "flight", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
 ]

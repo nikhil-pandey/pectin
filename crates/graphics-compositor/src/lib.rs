@@ -32,6 +32,8 @@ mod display;
 mod display_ffi;
 mod draw_plan;
 mod draw_plan_ffi;
+mod flight;
+mod flight_ffi;
 mod fragment;
 mod geometry;
 mod geometry_ffi;

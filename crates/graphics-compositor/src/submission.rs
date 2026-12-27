@@ -4,10 +4,11 @@
 pub(crate) const SLOTS: i32 = 24;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Slots {
-    current: i32,
+    pub(crate) current: i32,
     next: i32,
-    last: i32,
+    pub(crate) last: i32,
     parked: i32,
 }
 
