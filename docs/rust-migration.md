@@ -298,6 +298,7 @@ flowchart TD
     Acquisition --> Keys[Pipeline sharing and disk cache keys]
     Keys --> KeyStorage[Pipeline key allocation and lifetime]
     KeyStorage --> Templates[Restore and publish serialized shader pairs]
+    Templates --> TranslatePipeline[Render pipeline creation, translation and fixed position selection]
     RenderState --> Specialization[Fragment fields and variant selection]
     Specialization --> ConfigLoads[Fragment load substitution, folding and cache selection]
     RenderState --> Attachments[Render passes and attachments]
@@ -425,7 +426,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline integrated
     class Compiler,AIR active
 ```
 
@@ -853,6 +854,12 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Pipeline creation and translation from `eb1ed0d` matched 24,576 creation and 262,144 translation traces,
+including failures. Fixed-position selection matched 131,584 checks using injected digests. Verify actual
+shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
+stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
+shared jobs passed offline.
 
 Deferred texture copies from `eb1ed0d` matched the mip-cache and 131 shared-job runs. Rust submits earlier
 readers before refilling a shadow, checks the dirty levels after storage waits and advances only after

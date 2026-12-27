@@ -364,12 +364,15 @@ struct Descriptor {
     fs_bitcode: *const c_void,
     fs_size: usize,
     fs_name: *const c_char,
-    linked: MaybeUninit<[usize; 3]>,
+    linked: MaybeUninit<[usize; 2]>,
+    vs_linked_count: u32,
+    fs_linked_count: u32,
     state: PipelineState,
     vs_constants: *const Constants,
     fs_constants: *const Constants,
     fs_config: u8,
     topology_class: u8,
+    defer_translation: u8,
 }
 
 /// # Safety
@@ -489,7 +492,10 @@ const _: () = {
     assert!(offset_of!(Descriptor, fs_constants) == 704);
     assert!(offset_of!(Descriptor, fs_config) == 712);
     assert!(offset_of!(Descriptor, topology_class) == 713);
+    assert!(offset_of!(Descriptor, defer_translation) == 714);
     assert!(offset_of!(Descriptor, linked) == 48);
+    assert!(offset_of!(Descriptor, vs_linked_count) == 64);
+    assert!(offset_of!(Descriptor, fs_linked_count) == 68);
     assert!(offset_of!(Descriptor, state) == 72);
 };
 
@@ -673,6 +679,85 @@ unsafe extern "C" fn pectin_render_draw_batch(
 use crate::render::templates::{self, Header};
 
 type TemplateOp = unsafe extern "C" fn(*mut c_void, templates::Step) -> bool;
+
+impl Descriptor {
+    fn stages(&self) -> templates::Stages {
+        templates::Stages {
+            vertex: !self.vs_bitcode.is_null(),
+            fragment: !self.fs_bitcode.is_null(),
+            vertex_linked: self.vs_linked_count != 0,
+            fragment_linked: self.fs_linked_count != 0,
+        }
+    }
+}
+
+/// # Safety
+/// Lend the initialized immutable descriptor and private creation context.
+/// Each callback must execute synchronously without retaining the sample
+/// state or unwinding. Defer consumes the allocated pipeline even on failure.
+// SAFETY: Sole implementation of pectin_render_create in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_create(
+    d: &Descriptor,
+    context: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, templates::Create, &render::Samples) -> bool,
+) -> bool {
+    d.stages()
+        .create(&d.state, d.defer_translation != 0, |step, samples| {
+            // SAFETY: mfrp_pipeline_create owns the context and lends the sample state only for this call.
+            unsafe { apply(context, step, samples) }
+        })
+}
+
+/// # Safety
+/// Lend the initialized immutable descriptor and a private translation
+/// context. The callback must run synchronously, keep the shader pair live
+/// through inspection and release the frontend lock on the unlock step.
+// SAFETY: Sole implementation of pectin_render_translate in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_translate(
+    d: &Descriptor,
+    context: *mut c_void,
+    apply: TemplateOp,
+) -> bool {
+    // SAFETY: rp_translate keeps the context and its two stage records live until return.
+    d.stages()
+        .translate(&d.state, |step| unsafe { apply(context, step) })
+}
+
+/// # Safety
+/// Keep the descriptor, optional terminated vertex name and vertex bitcode
+/// live and immutable. Lend an exclusive, disjoint flag. The callback must
+/// synchronously hash the vertex bitcode without retaining the digest buffer.
+// SAFETY: Sole implementation of pectin_fixed_position in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fixed_position(
+    d: &Descriptor,
+    first: u8,
+    buffers: u32,
+    fixed: &mut bool,
+    hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
+) {
+    let result = d.stages().fixed_position(
+        &d.state,
+        first,
+        buffers,
+        d.vs_size,
+        || {
+            // SAFETY: The supplied name, if present, is a live C string.
+            (!d.vs_name.is_null()).then(|| unsafe { CStr::from_ptr(d.vs_name) }.to_bytes())
+        },
+        || {
+            let mut digest = [0; 32];
+            // SAFETY: The descriptor stays live and the callback writes 32 bytes.
+            unsafe { hash(d, digest.as_mut_ptr()) };
+            digest
+        },
+    );
+    if let Some(matches) = result {
+        *fixed = matches;
+    }
+}
 
 /// # Safety
 /// Keep the validated header, payload and empty pipeline live through each

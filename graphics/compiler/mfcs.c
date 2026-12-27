@@ -2219,26 +2219,6 @@ rp_disk_write(const struct mfrp_pipeline *p, const uint8_t digest[32], uint32_t 
    blob_finish(&data);
 }
 
-static bool
-rp_finish_template(void *data, uint8_t step)
-{
-   struct rp_templates *ctx = data;
-   struct mfrp_pipeline *p = ctx->pipeline;
-   switch (step) {
-   case RP_TEMPLATE_RELEASE:
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      return true;
-   case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
-   case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
-   case RP_TEMPLATE_STORE:
-      rp_disk_write(p, p->digest, ctx->vary->count);
-      return true;
-   default: return false;
-   }
-}
-
 /* A Metal render pipeline without a fragment function still tests and writes
  * depth and stencil and leaves the colour attachments alone. V3D always runs a
  * fragment shader, so it gets one that writes nothing, as v3dv does. */
@@ -2344,76 +2324,21 @@ rp_validate_inputs(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
    return false;
 }
 
-static bool
-rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
+static void
+rp_vertex_digest(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
 {
-   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
-   struct mf_air_varyings vary;
-   memset(&vary, 0, sizeof(vary));
-   /* the stages' function constants (struct mfcs_constants -> mf_air_constants) */
-   struct mf_air_constants fcs[2];
-   const struct mf_air_constants *vs_fc = rp_constants(d->vs_constants, &fcs[0]);
-   const struct mf_air_constants *fs_fc = rp_constants(d->fs_constants, &fcs[1]);
-   const uint64_t t0 = rp_now_us();
-   /* Both application and deferred pipelines translate the same AIR.
-    * Linked functions remain excluded by rp_disk_key. */
-   p->cacheable = rp_disk_key(d, p->digest);
-   const bool hit = p->cacheable && rp_disk_read(p, p->digest, &vary);
-   if (!hit) {
-      pthread_mutex_lock(&g_front_lock);
-      p->vs.tmpl = mf_air_to_nir_linked(&g_dev, d->vs_bitcode, d->vs_size, d->vs_name, vs_fc,
-                                        (const struct mf_air_linked_function *)d->vs_linked, d->vs_linked_count, false,
-                                        &vary, &p->vs.info, err, err_size);
-      if (p->vs.tmpl && !d->fs_bitcode)
-         p->fs.tmpl = rp_null_fs(&p->fs.info);
-      else if (p->vs.tmpl)
-         p->fs.tmpl = mf_air_to_nir_linked(&g_dev, d->fs_bitcode, d->fs_size, d->fs_name, fs_fc,
-                                           (const struct mf_air_linked_function *)d->fs_linked, d->fs_linked_count, false,
-                                           &vary, &p->fs.info, err, err_size);
-      pthread_mutex_unlock(&g_front_lock);
-   } else {
-      logf_("mfrp: AIR disk hit %s", p->name);
-   }
-   const uint64_t t_air = rp_now_us() - t0;
-   if (!p->vs.tmpl || !p->fs.tmpl)
-      return false;
-   p->vertex_only = !d->rasterization_enabled;
-   if (p->vertex_only)
-      rp_outside_view(p->vs.tmpl);
-   if (!rp_validate_inputs(p, d, err, err_size))
-      return false;
-   /* These 26B131 vertex shaders always return buffer(2)'s float4x4 times
-    * attribute(0) as position. Only trust the inspected AIR, never a shader
-    * name or a guessed layout. */
-   static const struct {
-      const char *name;
-      uint32_t size;
-      uint8_t digest[32];
-   } fixed_position[] = {
-      { "fixed_vert_lph_spc", 11536, {
-         0x2f, 0x96, 0xbd, 0xab, 0x73, 0xe9, 0x05, 0x34, 0x35, 0x7d, 0x2b, 0xdd, 0x96, 0x98, 0x9d, 0xd4,
-         0x06, 0xd5, 0x0d, 0x1d, 0xe3, 0x59, 0xe9, 0x54, 0x48, 0x33, 0xbd, 0x01, 0xc7, 0x0e, 0xcc, 0xb6 } },
-      { "variable_blur_vert_lph", 3952, {
-         0x58, 0x45, 0xf0, 0x5c, 0x46, 0x83, 0xa0, 0x10, 0xe5, 0x1d, 0x05, 0xdf, 0xdb, 0xc2, 0x03, 0xdd,
-         0x43, 0x2c, 0x21, 0xa3, 0x8f, 0x3f, 0x43, 0xb7, 0x19, 0xf1, 0xe0, 0x0a, 0x1f, 0x24, 0xb2, 0x3d } },
-   };
-   if (d->vs_bitcode && !d->vs_linked_count && d->vs_name &&
-       p->nattrs && p->attr_loc[0] == 0 && d->attr[0].format == 31 && d->attr[0].buffer == 1 &&
-       d->attr[0].offset == 0 && d->layout[1].stride == 48 && d->layout[1].step_function == 1 &&
-       d->layout[1].step_rate == 1 && (p->vs.info.buffer_mask & 4)) {
-      for (unsigned i = 0; i < ARRAY_SIZE(fixed_position); i++) {
-         if (d->vs_size != fixed_position[i].size || strcmp(d->vs_name, fixed_position[i].name))
-            continue;
-         struct mesa_blake3 hash;
-         uint8_t digest[32];
-         _mesa_blake3_init(&hash);
-         _mesa_blake3_update(&hash, d->vs_bitcode, d->vs_size);
-         _mesa_blake3_final(&hash, digest);
-         p->qc_fixed_position = !memcmp(digest, fixed_position[i].digest, sizeof(digest));
-      }
-   }
-   // Capture before the translated templates are released on either
-   // a cache hit or a fresh translation. Stores and atomics set this flag.
+   struct mesa_blake3 hash;
+   _mesa_blake3_init(&hash);
+   _mesa_blake3_update(&hash, d->vs_bitcode, d->vs_size);
+   _mesa_blake3_final(&hash, digest);
+}
+
+static void
+rp_inspect_templates(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, uint32_t varyings, uint64_t us)
+{
+   pectin_fixed_position(d, p->nattrs ? p->attr_loc[0] : UINT8_MAX, p->vs.info.buffer_mask,
+                         &p->qc_fixed_position, rp_vertex_digest);
+   /* Capture memory writes before releasing the translated templates. */
    p->vs.read_only = !p->vs.tmpl->info.writes_memory;
    p->fs.read_only = !p->fs.tmpl->info.writes_memory;
    rp_scan_textures(p->vs.tmpl, &p->vs.tex_mask, &p->vs.smp_mask);
@@ -2421,19 +2346,188 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
    rp_scan_tmu(p->fs.tmpl, MF_MAX_DRAW_TEXTURES, &p->fs.tmu_tex_mask, &p->fs.tmu_smp_mask, p->fs.tmu_tex_smp);
    logf_("mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, "
          "textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)", p->name,
-         p->vs.info.instructions, p->fs.info.instructions, vary.count, p->nrt, p->vs.info.buffer_mask,
+         p->vs.info.instructions, p->fs.info.instructions, varyings, p->nrt, p->vs.info.buffer_mask,
          p->fs.info.buffer_mask, p->vs.tex_mask, p->fs.tex_mask, p->fs.info.fb_fetch_mask, p->nattrs,
-         (unsigned long long)(t_air / 1000));
-   struct rp_templates ctx = {p, &vary, NULL};
-   if (!pectin_finish_templates(hit, p->cacheable, &ctx, rp_finish_template)) {
-      snprintf(err, err_size, "out of memory storing translated shader");
-      return false;
+         (unsigned long long)(us / 1000));
+}
+
+struct rp_translate_context {
+   struct mfrp_pipeline *pipeline;
+   const struct mfrp_pipeline_desc *desc;
+   struct mf_air_varyings vary;
+   const struct mf_air_constants *vs_fc, *fs_fc;
+   char *err;
+   size_t err_size;
+   uint64_t start, elapsed;
+};
+
+static bool
+rp_translate_step(void *data, uint8_t step)
+{
+   struct rp_translate_context *ctx = data;
+   struct mfrp_pipeline *p = ctx->pipeline;
+   const struct mfrp_pipeline_desc *d = ctx->desc;
+   switch (step) {
+   case RP_TEMPLATE_DISK_KEY:
+      p->cacheable = rp_disk_key(d, p->digest);
+      return p->cacheable;
+   case RP_TEMPLATE_READ:
+      return rp_disk_read(p, p->digest, &ctx->vary);
+   case RP_TEMPLATE_HIT:
+      logf_("mfrp: AIR disk hit %s", p->name);
+      return true;
+   case RP_TEMPLATE_LOCK:
+      pthread_mutex_lock(&g_front_lock);
+      return true;
+   case RP_TEMPLATE_VERTEX:
+      p->vs.tmpl = mf_air_to_nir_linked(&g_dev, d->vs_bitcode, d->vs_size, d->vs_name, ctx->vs_fc,
+                                        (const struct mf_air_linked_function *)d->vs_linked, d->vs_linked_count, false,
+                                        &ctx->vary, &p->vs.info, ctx->err, ctx->err_size);
+      return p->vs.tmpl != NULL;
+   case RP_TEMPLATE_FRAGMENT:
+      p->fs.tmpl = mf_air_to_nir_linked(&g_dev, d->fs_bitcode, d->fs_size, d->fs_name, ctx->fs_fc,
+                                        (const struct mf_air_linked_function *)d->fs_linked, d->fs_linked_count, false,
+                                        &ctx->vary, &p->fs.info, ctx->err, ctx->err_size);
+      return p->fs.tmpl != NULL;
+   case RP_TEMPLATE_NULL_FRAGMENT:
+      p->fs.tmpl = rp_null_fs(&p->fs.info);
+      return p->fs.tmpl != NULL;
+   case RP_TEMPLATE_UNLOCK:
+      pthread_mutex_unlock(&g_front_lock);
+      return true;
+   case RP_TEMPLATE_STAGES_READY:
+      ctx->elapsed = rp_now_us() - ctx->start;
+      return p->vs.tmpl && p->fs.tmpl;
+   case RP_TEMPLATE_VALIDATE:
+   case RP_TEMPLATE_VALIDATE_VERTEX_ONLY:
+      p->vertex_only = step == RP_TEMPLATE_VALIDATE_VERTEX_ONLY;
+      if (p->vertex_only)
+         rp_outside_view(p->vs.tmpl);
+      return rp_validate_inputs(p, d, ctx->err, ctx->err_size);
+   case RP_TEMPLATE_INSPECT:
+      rp_inspect_templates(p, d, ctx->vary.count, ctx->elapsed);
+      return true;
+   case RP_TEMPLATE_RELEASE:
+      ralloc_free(p->vs.tmpl);
+      ralloc_free(p->fs.tmpl);
+      p->vs.tmpl = p->fs.tmpl = NULL;
+      return true;
+   case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
+   case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
+   case RP_TEMPLATE_STORE:
+      rp_disk_write(p, p->digest, ctx->vary.count);
+      return true;
+   case RP_TEMPLATE_PACK_FAILED:
+      snprintf(ctx->err, ctx->err_size, "out of memory storing translated shader");
+      return true;
+   default: return false;
    }
-   return true;
+}
+
+static bool
+rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
+{
+   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
+   struct mf_air_constants fcs[2];
+   struct rp_translate_context ctx = { .pipeline = p, .desc = d, .err = err, .err_size = err_size };
+   ctx.vs_fc = rp_constants(d->vs_constants, &fcs[0]);
+   ctx.fs_fc = rp_constants(d->fs_constants, &fcs[1]);
+   ctx.start = rp_now_us();
+   p->cacheable = false;
+   return pectin_render_translate(d, &ctx, rp_translate_step);
 }
 
 static struct mfrp_pipeline *rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err,
                                                 size_t err_size);
+
+struct rp_create_context {
+   const struct mfrp_pipeline_desc *desc;
+   struct mfrp_pipeline_desc vertex_only;
+   struct mfrp_pipeline *pipeline;
+   char *err;
+   size_t err_size;
+};
+
+static bool
+rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples)
+{
+   struct rp_create_context *ctx = data;
+   const struct mfrp_pipeline_desc *d = ctx->desc;
+   struct mfrp_pipeline *p = ctx->pipeline;
+   char *err = ctx->err;
+   size_t err_size = ctx->err_size;
+   switch (step) {
+   case RP_CREATE_VERTEX_ONLY:
+      ctx->vertex_only = *d;
+      ctx->vertex_only.fs_bitcode = NULL;
+      ctx->desc = &ctx->vertex_only;
+      return true;
+   case RP_CREATE_BAD_SAMPLES:
+      snprintf(err, err_size, "%u samples per pixel: V3D rasterises 1 or 4 (rasterSampleCount)", d->sample_count);
+      return true;
+   case RP_CREATE_ALLOCATE:
+      ctx->pipeline = p = calloc(1, sizeof(*p));
+      if (!p) {
+         snprintf(err, err_size, "out of memory");
+         return false;
+      }
+      snprintf(p->name, sizeof(p->name), "%s+%s", d->vs_name, d->fs_bitcode ? d->fs_name : "-");
+      pthread_mutex_init(&p->lock, NULL);
+      pthread_cond_init(&p->cond, NULL);
+      p->refs = pectin_pipeline_refs(p->refs, RP_REF_CREATE);
+      p->samples = samples->count;
+      p->ms.msaa = samples->msaa;
+      p->topology_class = d->topology_class;
+      p->ms.alpha_to_coverage = samples->coverage;
+      p->ms.alpha_to_one = d->alpha_to_one != 0;
+      p->ms.logic_op = d->logic_op;
+      p->opengl = d->opengl;
+      p->has_sample_mask = samples->mask;
+      p->sample_mask = d->sample_mask;
+      p->sample_coverage = d->sample_coverage;
+      return true;
+   case RP_CREATE_COLORS: {
+      const struct pectin_color_plan colors =
+         pectin_render_colors(d->color, d->fs_bitcode != NULL, samples->msaa, p->ms.alpha_to_one, mf_format_blends);
+      if (colors.error != PECTIN_COLOR_OK) {
+         const unsigned i = colors.failed;
+         if (colors.error == PECTIN_COLOR_FORMAT)
+            snprintf(err, err_size, "colour attachment %u: pixel format %u is not supported as a render target", i,
+                     d->color[i].pixel_format);
+         else if (colors.error == PECTIN_COLOR_XR)
+            snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
+         else
+            snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
+         return false;
+      }
+      p->nrt = colors.count;
+      p->ms.software_blend = colors.software;
+      memcpy(p->color, colors.colors, sizeof(colors.colors));
+      memcpy(p->rt_fmt, colors.formats, sizeof(colors.formats));
+      memcpy(p->ms.blend, colors.blends, sizeof(colors.blends));
+      memcpy(p->layout, d->layout, sizeof(p->layout));
+      return true;
+   }
+   case RP_CREATE_REJECT_LINKED:
+      snprintf(err, err_size, "linked functions are not taken with deferred translation");
+      return true;
+   case RP_CREATE_FREE:
+      free(p);
+      return true;
+   case RP_CREATE_DEFER:
+      ctx->pipeline = rp_deferred_create(p, d, err, err_size);
+      return ctx->pipeline != NULL;
+   case RP_CREATE_TRANSLATE:
+      return rp_translate(p, d, err, err_size);
+   case RP_CREATE_DESTROY:
+      logf_("mfrp: pipeline %s refused: %s", p->name, err);
+      pthread_mutex_lock(&g_lock);
+      rp_destroy_locked(p);
+      pthread_mutex_unlock(&g_lock);
+      return true;
+   default: return false;
+   }
+}
 
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
@@ -2443,80 +2537,8 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
-   struct mfrp_pipeline_desc vertex_only;
-   if (!d->rasterization_enabled && d->fs_bitcode) {
-      vertex_only = *d;
-      vertex_only.fs_bitcode = NULL;
-      d = &vertex_only;
-   }
-   const struct pectin_samples samples =
-      pectin_render_samples(d->sample_count, d->alpha_to_coverage, d->has_sample_mask);
-   if (!samples.count) {
-      snprintf(err, err_size, "%u samples per pixel: V3D rasterises 1 or 4 (rasterSampleCount)", d->sample_count);
-      return NULL;
-   }
-   struct mfrp_pipeline *p = calloc(1, sizeof(*p));
-   if (!p) {
-      snprintf(err, err_size, "out of memory");
-      return NULL;
-   }
-   snprintf(p->name, sizeof(p->name), "%s+%s", d->vs_name, d->fs_bitcode ? d->fs_name : "-");
-   pthread_mutex_init(&p->lock, NULL);
-   pthread_cond_init(&p->cond, NULL);
-   p->refs = pectin_pipeline_refs(p->refs, RP_REF_CREATE);
-   p->samples = samples.count;
-   p->ms.msaa = samples.msaa;
-   p->topology_class = d->topology_class;
-   p->ms.alpha_to_coverage = samples.coverage;
-   p->ms.alpha_to_one = d->alpha_to_one != 0;
-   p->ms.logic_op = d->logic_op;
-   p->opengl = d->opengl;
-   p->has_sample_mask = samples.mask;
-   p->sample_mask = d->sample_mask;
-   p->sample_coverage = d->sample_coverage;
-   const struct pectin_color_plan colors =
-      pectin_render_colors(d->color, d->fs_bitcode != NULL, samples.msaa, p->ms.alpha_to_one, mf_format_blends);
-   if (colors.error != PECTIN_COLOR_OK) {
-      const unsigned i = colors.failed;
-      if (colors.error == PECTIN_COLOR_FORMAT)
-         snprintf(err, err_size, "colour attachment %u: pixel format %u is not supported as a render target", i,
-                  d->color[i].pixel_format);
-      else if (colors.error == PECTIN_COLOR_XR)
-         snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
-      else
-         snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
-      free(p);
-      return NULL;
-   }
-   p->nrt = colors.count;
-   p->ms.software_blend = colors.software;
-   memcpy(p->color, colors.colors, sizeof(colors.colors));
-   memcpy(p->rt_fmt, colors.formats, sizeof(colors.formats));
-   memcpy(p->ms.blend, colors.blends, sizeof(colors.blends));
-   memcpy(p->layout, d->layout, sizeof(p->layout));
-
-   if (d->defer_translation && d->fs_bitcode) {
-      /* translated on a compile thread (mfrp_draw_ready queues it again if it is cancelled) */
-      if (d->vs_linked_count || d->fs_linked_count) {
-         snprintf(err, err_size, "linked functions are not taken with deferred translation");
-         free(p);
-         return NULL;
-      }
-      return rp_deferred_create(p, d, err, err_size);
-   }
-   if (!rp_translate(p, d, err, err_size))
-      goto fail;
-   /* Applications can create entire libraries of unused PSOs at login.
-    * Validate AIR now, but build only variants requested by draw_ready
-    * or rp_get_variant. WindowServer retains its deferred worker. */
-   return p;
-
-fail:
-   logf_("mfrp: pipeline %s refused: %s", p->name, err);
-   pthread_mutex_lock(&g_lock);
-   rp_destroy_locked(p);
-   pthread_mutex_unlock(&g_lock);
-   return NULL;
+   struct rp_create_context ctx = { .desc = d, .err = err, .err_size = err_size };
+   return pectin_render_create(d, &ctx, rp_create_step) ? ctx.pipeline : NULL;
 }
 
 void
@@ -3401,9 +3423,8 @@ mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
 static bool
 rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
 {
-   if (!d->vs_bitcode || !d->fs_bitcode || d->vs_linked_count || d->fs_linked_count)
-      return false;
-   /* Disk keys omit both addresses and hash the module bytes instead. */
+   /* Rust has checked both stages are present and unlinked. Disk keys
+    * omit both addresses and hash the module bytes instead. */
    const struct pectin_pipeline_key k = pectin_render_share_key(d, true);
    if (!k.b)
       return false;

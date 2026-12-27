@@ -20,6 +20,19 @@ pub(crate) enum Step {
     PackVertex = 4,
     PackFragment = 5,
     Store = 6,
+    DiskKey = 7,
+    Read = 8,
+    Hit = 9,
+    Lock = 10,
+    Vertex = 11,
+    Fragment = 12,
+    NullFragment = 13,
+    Unlock = 14,
+    StagesReady = 15,
+    Validate = 16,
+    ValidateVertexOnly = 17,
+    Inspect = 18,
+    PackFailed = 19,
 }
 
 impl Header {
@@ -82,3 +95,158 @@ const _: () = {
     assert!(offset_of!(Header, varyings) == 8 && offset_of!(Header, reserved) == 12);
     assert!(size_of::<usize>() == 8);
 };
+
+/// Presence of AIR modules and linked functions in one pipeline descriptor.
+pub(crate) struct Stages {
+    pub vertex: bool,
+    pub fragment: bool,
+    pub vertex_linked: bool,
+    pub fragment_linked: bool,
+}
+
+#[repr(u8)]
+pub(crate) enum Create {
+    VertexOnly,
+    BadSamples,
+    Allocate,
+    Colors,
+    RejectLinked,
+    Free,
+    Defer,
+    Translate,
+    Destroy,
+}
+
+impl Stages {
+    pub(crate) fn create(
+        &self,
+        state: &super::PipelineState,
+        deferred: bool,
+        mut step: impl FnMut(Create, &super::Samples) -> bool,
+    ) -> bool {
+        use Create::*;
+        let samples = super::samples(
+            state.sample_count,
+            state.alpha_to_coverage != 0,
+            state.has_sample_mask != 0,
+        );
+        let mut apply = |action| step(action, &samples);
+        let rasterize = state.rasterization_enabled != 0;
+        if !rasterize && self.fragment {
+            apply(VertexOnly);
+        }
+        if samples.count == 0 {
+            apply(BadSamples);
+            return false;
+        }
+        if !apply(Allocate) {
+            return false;
+        }
+        if !apply(Colors) {
+            apply(Free);
+            return false;
+        }
+        if deferred && rasterize && self.fragment {
+            if self.vertex_linked || self.fragment_linked {
+                apply(RejectLinked);
+                apply(Free);
+                return false;
+            }
+            // The queue takes ownership, including cleanup on failure.
+            return apply(Defer);
+        }
+        // Validate application AIR now. Draws request compiled variants later.
+        if !apply(Translate) {
+            apply(Destroy);
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn translate(
+        &self,
+        state: &super::PipelineState,
+        mut apply: impl FnMut(Step) -> bool,
+    ) -> bool {
+        use Step::*;
+        let cacheable = self.vertex
+            && self.fragment
+            && !self.vertex_linked
+            && !self.fragment_linked
+            && apply(DiskKey);
+        let hit = cacheable && apply(Read);
+        if hit {
+            apply(Hit);
+        } else {
+            apply(Lock);
+            if apply(Vertex) {
+                apply(if self.fragment {
+                    Fragment
+                } else {
+                    NullFragment
+                });
+            }
+            apply(Unlock);
+        }
+        if !apply(StagesReady) {
+            return false;
+        }
+        let validate = if state.rasterization_enabled == 0 {
+            ValidateVertexOnly
+        } else {
+            Validate
+        };
+        if !apply(validate) {
+            return false;
+        }
+        // Both fresh and restored shaders must still be live for inspection.
+        apply(Inspect);
+        if !finish(hit, cacheable, &mut apply) {
+            apply(PackFailed);
+            return false;
+        }
+        true
+    }
+
+    // These two inspected 26B131 shaders return buffer(2)'s float4x4 times
+    // attribute(0) as position. Require the exact AIR as well as its layout.
+    pub(crate) fn fixed_position<'a>(
+        &self,
+        state: &super::PipelineState,
+        first: u8,
+        buffers: u32,
+        size: usize,
+        name: impl Fn() -> Option<&'a [u8]>,
+        digest: impl FnOnce() -> [u8; 32],
+    ) -> Option<bool> {
+        let attr = &state.attr[0];
+        let layout = &state.layout[1];
+        if !self.vertex
+            || self.vertex_linked
+            || first != 0
+            || attr.format != 31
+            || attr.buffer != 1
+            || attr.offset != 0
+            || layout.stride != 48
+            || layout.step_function != 1
+            || layout.step_rate != 1
+            || buffers & 4 == 0
+        {
+            return None;
+        }
+        let expected = match size {
+            11536 if name()? == b"fixed_vert_lph_spc" => [
+                0x2f, 0x96, 0xbd, 0xab, 0x73, 0xe9, 0x05, 0x34, 0x35, 0x7d, 0x2b, 0xdd, 0x96, 0x98,
+                0x9d, 0xd4, 0x06, 0xd5, 0x0d, 0x1d, 0xe3, 0x59, 0xe9, 0x54, 0x48, 0x33, 0xbd, 0x01,
+                0xc7, 0x0e, 0xcc, 0xb6,
+            ],
+            3952 if name()? == b"variable_blur_vert_lph" => [
+                0x58, 0x45, 0xf0, 0x5c, 0x46, 0x83, 0xa0, 0x10, 0xe5, 0x1d, 0x05, 0xdf, 0xdb, 0xc2,
+                0x03, 0xdd, 0x43, 0x2c, 0x21, 0xa3, 0x8f, 0x3f, 0x43, 0xb7, 0x19, 0xf1, 0xe0, 0x0a,
+                0x1f, 0x24, 0xb2, 0x3d,
+            ],
+            _ => return None,
+        };
+        Some(digest() == expected)
+    }
+}

@@ -181,6 +181,10 @@ _Static_assert(sizeof(struct pectin_template_header) == 16 && _Alignof(struct pe
 enum {
    RP_TEMPLATE_COPY = 0, RP_TEMPLATE_CLONE = 1, RP_TEMPLATE_RESET = 2, RP_TEMPLATE_RELEASE = 3,
    RP_TEMPLATE_PACK_VS = 4, RP_TEMPLATE_PACK_FS = 5, RP_TEMPLATE_STORE = 6,
+   RP_TEMPLATE_DISK_KEY = 7, RP_TEMPLATE_READ = 8, RP_TEMPLATE_HIT = 9,
+   RP_TEMPLATE_LOCK = 10, RP_TEMPLATE_VERTEX = 11, RP_TEMPLATE_FRAGMENT = 12, RP_TEMPLATE_NULL_FRAGMENT = 13,
+   RP_TEMPLATE_UNLOCK = 14, RP_TEMPLATE_STAGES_READY = 15, RP_TEMPLATE_VALIDATE = 16,
+   RP_TEMPLATE_VALIDATE_VERTEX_ONLY = 17, RP_TEMPLATE_INSPECT = 18, RP_TEMPLATE_PACK_FAILED = 19,
 };
 bool pectin_restore_templates(struct pectin_template_header header, size_t payload, int vertex, int fragment,
                               void *context, bool (*apply)(void *, uint8_t));
@@ -217,6 +221,8 @@ _Static_assert(sizeof(struct mfrp_pipeline_desc) == 720 && _Alignof(struct mfrp_
                offsetof(struct mfrp_pipeline_desc, fs_bitcode) == 24 &&
                offsetof(struct mfrp_pipeline_desc, fs_size) == 32 &&
                offsetof(struct mfrp_pipeline_desc, fs_name) == 40 &&
+               offsetof(struct mfrp_pipeline_desc, vs_linked_count) == 64 &&
+               offsetof(struct mfrp_pipeline_desc, fs_linked_count) == 68 &&
                offsetof(struct mfrp_pipeline_desc, color) == 72 &&
                offsetof(struct mfrp_pipeline_desc, depth_format) == 168 &&
                offsetof(struct mfrp_pipeline_desc, stencil_format) == 172 &&
@@ -235,7 +241,8 @@ _Static_assert(sizeof(struct mfrp_pipeline_desc) == 720 && _Alignof(struct mfrp_
                offsetof(struct mfrp_pipeline_desc, vs_constants) == 696 &&
                offsetof(struct mfrp_pipeline_desc, fs_constants) == 704 &&
                offsetof(struct mfrp_pipeline_desc, fs_config) == 712 &&
-               offsetof(struct mfrp_pipeline_desc, topology_class) == 713, "mfrp_pipeline_desc");
+               offsetof(struct mfrp_pipeline_desc, topology_class) == 713 &&
+               offsetof(struct mfrp_pipeline_desc, defer_translation) == 714, "mfrp_pipeline_desc");
 
 struct pectin_position { float v[4]; };
 struct pectin_transform { float m[16]; };
@@ -345,6 +352,20 @@ struct pectin_samples {
    bool msaa, coverage, mask;
 };
 struct pectin_samples pectin_render_samples(uint32_t count, bool coverage, bool mask);
+
+/* Supply the initialized immutable descriptor. Each callback runs synchronously.
+ * The creation callback borrows the sample state only until it returns. */
+enum {
+   RP_CREATE_VERTEX_ONLY = 0, RP_CREATE_BAD_SAMPLES = 1, RP_CREATE_ALLOCATE = 2, RP_CREATE_COLORS = 3,
+   RP_CREATE_REJECT_LINKED = 4, RP_CREATE_FREE = 5, RP_CREATE_DEFER = 6, RP_CREATE_TRANSLATE = 7,
+   RP_CREATE_DESTROY = 8,
+};
+bool pectin_render_create(const struct mfrp_pipeline_desc *, void *context,
+                          bool (*apply)(void *, uint8_t, const struct pectin_samples *));
+bool pectin_render_translate(const struct mfrp_pipeline_desc *, void *context, bool (*apply)(void *, uint8_t));
+/* first is UINT8_MAX if the vertex shader has no attributes. */
+void pectin_fixed_position(const struct mfrp_pipeline_desc *, uint8_t first, uint32_t buffers, bool *fixed,
+                           void (*hash)(const struct mfrp_pipeline_desc *, uint8_t digest[32]));
 
 enum { PECTIN_COLOR_OK, PECTIN_COLOR_FORMAT, PECTIN_COLOR_XR, PECTIN_COLOR_BLEND };
 struct pectin_color_plan {
