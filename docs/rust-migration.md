@@ -367,6 +367,7 @@ flowchart TD
     Dispatch --> Completion[Compute submission and cleanup]
     Variant --> Hoist[Imageblock flush hoisting]
     Hoist --> ConstantWalk[Imageblock scalar constants]
+    Variant --> SizeLoads[Imageblock and workgroup size loads]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
@@ -468,7 +469,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk integrated
+    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads integrated
     class Compiler,AIR active
 ```
 
@@ -976,6 +977,10 @@ including failures. Fixed-position selection matched 131,584 checks using inject
 shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
 stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
 shared jobs passed offline.
+
+Imageblock and workgroup size specialization matched 486 serialized loads from `cfba8ee`, including
+all four replacements. This temporary comparison used the previous C instruction visitor because the
+existing variant fixture shares the production visitor. Grid, partial groups and variant tests passed.
 
 Imageblock hoisting and flushes now use one Rust scalar walker. The C reference from `06b6f16` remains
 for the existing fixtures. The two paths matched 9,450 hoist shaders and 11,797 flush shaders across 67

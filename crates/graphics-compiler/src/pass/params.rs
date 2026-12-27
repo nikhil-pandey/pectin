@@ -16,6 +16,7 @@ const SLOT_WORDS: usize = (MAX_LEVELS + 1) * 4;
 
 // Shader parameter loads use byte offsets into these same word arrays.
 pub(crate) const PARAM_TEX: u32 = (HEADER * size_of::<u32>()) as u32;
+pub(crate) const CS_IB: u32 = (IMAGEBLOCK * size_of::<u32>()) as u32;
 pub(crate) const CS_MIP: u32 = (MIPS * size_of::<u32>()) as u32;
 pub(crate) const CS_LAYERS: u32 = (LAYERS * size_of::<u32>()) as u32;
 pub(crate) const LEVELS: u32 = MAX_LEVELS as u32;

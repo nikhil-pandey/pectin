@@ -789,14 +789,14 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
    nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
    if (!lc->ubo && lc->ib_w && in->intrinsic == nir_intrinsic_load_ubo &&
        nir_src_is_const(in->src[0]) && nir_src_as_uint(in->src[0]) == MFCS_PARAM_UBO &&
-       nir_src_is_const(in->src[1]) && nir_src_as_uint(in->src[1]) == CS_PARAM_IB &&
-       in->def.num_components == 2 && in->def.bit_size == 32) {
+       nir_src_is_const(in->src[1]) &&
+       pectin_cs_imageblock_size(in->def.num_components, in->def.bit_size, nir_src_as_uint(in->src[1]))) {
       b->cursor = nir_before_instr(instr);
       nir_def_replace(&in->def, nir_imm_ivec2(b, (int)lc->ib_w, (int)lc->ib_h));
       return true;
    }
-   if (!lc->ubo && lc->local[0] && in->intrinsic == nir_intrinsic_load_workgroup_size &&
-       in->def.num_components == 3 && in->def.bit_size == 32) {
+   if (in->intrinsic == nir_intrinsic_load_workgroup_size &&
+       pectin_cs_workgroup_size(lc->ubo, lc->local[0], in->def.num_components, in->def.bit_size)) {
       b->cursor = nir_before_instr(instr);
       nir_def_replace(&in->def, nir_imm_ivec3(b, (int)lc->local[0], (int)lc->local[1], (int)lc->local[2]));
       return true;

@@ -239,6 +239,16 @@ pub(crate) fn grid_guard<'a>(b: &Emit<'a>, id: Def<'a>, limit: Def<'a>) -> Def<'
     b.and(b.and(inside(0), inside(1)), inside(2))
 }
 
+// Only the two dimensions at the start of the imageblock parameter
+// describe its size. The remaining words are padding.
+pub(crate) fn imageblock_size(components: u32, bits: u32, offset: u64) -> bool {
+    components == 2 && bits == 32 && offset == u64::from(crate::pass::params::CS_IB)
+}
+
+pub(crate) fn workgroup_size(render: bool, width: u32, components: u32, bits: u32) -> bool {
+    !render && width != 0 && components == 3 && bits == 32
+}
+
 // The parameter table contains one 32-bit byte offset per dynamic buffer.
 // Unrelated UBO reads stay as they are. An overlapping read must be entirely
 // representable as consecutive slots or compilation fails.
