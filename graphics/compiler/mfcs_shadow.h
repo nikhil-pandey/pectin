@@ -1,6 +1,6 @@
 /* Private interface for pooled buffers and tiled texture copies in mfcs.c.
- * The caller holds g_lock. Rust sees only initialized value records and
- * returns plans or indices into native arrays. No GPU pointer crosses this ABI. */
+ * The caller holds g_lock. Rust borrows initialized metadata only.
+ * The native adapter owns the cache table, surfaces and GPU allocations. */
 #ifndef PECTIN_MFCS_SHADOW_H
 #define PECTIN_MFCS_SHADOW_H
 
@@ -113,6 +113,26 @@ struct pectin_shadow_removals {
    uint32_t count;
    uint8_t index[RP_SHADOW_CACHE_MAX]; /* each index is relative to the list after earlier removals */
 };
+
+/* The locked table has distinct, initialized entries followed by nulls.
+ * Rust borrows only the prefix preceding dst, checked in mfcs.c. Selection
+ * sets slot to UINT32_MAX on a miss. Mip stores borrow the table exclusively
+ * and use the store dimensions as scratch until the removal plan returns. */
+struct shadow_cache_ent;
+struct pectin_shadow_acquisition pectin_shadow_select(struct shadow_cache_ent *const entries[RP_SHADOW_CACHE_MAX],
+                                                     uint32_t count, const struct pectin_shadow_key *view,
+                                                     bool render, uint32_t *slot);
+struct pectin_shadow_removals pectin_shadow_store_mip(struct shadow_cache_ent *entries[RP_SHADOW_CACHE_MAX],
+                                                     uint32_t count, uint32_t handle,
+                                                     const struct pectin_shadow_key *root, struct pectin_mip_store *store);
+void pectin_shadow_pin(struct shadow_cache_ent *entry, uint64_t *clock, const struct pectin_shadow_acquisition *plan);
+void pectin_shadow_finish(struct shadow_cache_ent *entry, bool success, uint32_t remaining);
+/* Detach returns true when no pins remain and native storage may be freed.
+ * On final unpin, remove an abandoned entry from the table or recycle an
+ * already detached allocation directly. */
+bool pectin_shadow_detach(struct shadow_cache_ent *entry);
+enum { PECTIN_SHADOW_KEEP, PECTIN_SHADOW_REMOVE, PECTIN_SHADOW_RECYCLE };
+uint8_t pectin_shadow_unpin(struct shadow_cache_ent *entry);
 
 /* The scratch array describes the cache in order. The planner can compact
  * the scratch slots while selecting the next entry. */

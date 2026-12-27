@@ -341,6 +341,7 @@ flowchart TD
     Texels --> Texture
     Compiler --> CsSetup[Metal compiler initialization and backend changes]
     Compiler --> Shadow[Texture cache and buffer reuse]
+    Shadow --> CacheState[Texture reuse, mip stores, pinning and eviction]
     Shadow --> AcquireTexture[Texture keys, layout and refresh timing]
     Shadow --> Transfers[Mip copy order and synchronization]
     Transfers --> CopyShadows[Deferred copies, earlier readers and cache publication]
@@ -455,7 +456,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred,BindingTrace,Query integrated
+    class Deferred,BindingTrace,Query,CacheState integrated
     class Compiler,AIR active
 ```
 
@@ -945,6 +946,11 @@ including failures. Fixed-position selection matched 131,584 checks using inject
 shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
 stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
 shared jobs passed offline.
+
+Texture cache transitions from `45e7643` passed a temporary check across 8,192 tables of zero to 64 entries.
+It compared selection with the scalar lookup and checked compaction, generation changes, pinning, failed
+publication and final release. Both Darwin objects reference all six Rust functions. The offline mip-cache,
+open-pass, grid, partial-group and 131 shared-job checks passed. Native code owns the table and GPU buffers.
 
 Deferred texture copies from `eb1ed0d` matched the mip-cache and 131 shared-job runs. Rust submits earlier
 readers before refilling a shadow, checks the dirty levels after storage waits and advances only after

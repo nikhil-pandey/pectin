@@ -2,6 +2,8 @@
 //! Native callers hold the compiler lock and retain all GPU allocations.
 #![forbid(unsafe_code)]
 
+pub(crate) mod cache;
+
 use crate::pass::Texture;
 use core::mem::offset_of;
 
@@ -290,19 +292,29 @@ pub struct Removals {
     index: [u8; CAPACITY],
 }
 
+impl Default for Removals {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            index: [0; CAPACITY],
+        }
+    }
+}
+
 impl Removals {
-    fn remove(&mut self, slots: &mut [Slot], index: usize) {
+    fn push(&mut self, index: usize) {
         self.index[self.count as usize] = index as u8;
         self.count += 1;
+    }
+
+    fn remove(&mut self, slots: &mut [Slot], index: usize) {
+        self.push(index);
         slots.copy_within(index + 1.., index);
     }
 }
 
 fn remove_matching(slots: &mut [Slot], matches: impl Fn(&Slot) -> bool) -> Removals {
-    let mut plan = Removals {
-        count: 0,
-        index: [0; CAPACITY],
-    };
+    let mut plan = Removals::default();
     let mut i = 0;
     let mut count = slots.len();
     while i < count {

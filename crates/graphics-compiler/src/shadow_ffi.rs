@@ -2,6 +2,7 @@
 #![allow(unsafe_code, reason = "C ABI exports for compiler-owned cache records")]
 
 use crate::shadow::JobView;
+use crate::shadow::cache::{self, Entry};
 use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, Removals, Slot};
 use core::mem::MaybeUninit;
 
@@ -177,4 +178,83 @@ unsafe extern "C" fn pectin_copy_shadows(
         // Reader indices use the locked counts and never survive a wait.
         unsafe { perform(context, step, index, value) }
     })
+}
+
+/// # Safety
+/// Hold the compiler lock and lend a fully initialized array of 64 pointers
+/// to live, aligned entry prefixes or null. The array, entries and view are
+/// immutable and disjoint from the initialized, exclusive slot for this call.
+// SAFETY: Sole implementation of pectin_shadow_select in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_select(
+    entries: &[Option<&Entry>; CAPACITY],
+    count: u32,
+    view: &Key,
+    render: bool,
+    slot: &mut u32,
+) -> shadow::Acquisition {
+    let (index, plan) = cache::select(&entries[..(count as usize).min(CAPACITY)], view, render);
+    *slot = index;
+    plan
+}
+
+/// # Safety
+/// Hold the compiler lock and exclusively lend the initialized 64-slot table.
+/// Each non-null pointer must identify a distinct, live, aligned, initialized
+/// entry prefix. Lend a disjoint immutable key and exclusive store scratch.
+/// Do not access entries through pinned references until the call returns.
+// SAFETY: Sole implementation of pectin_shadow_store_mip in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_store_mip(
+    entries: &mut [Option<&mut Entry>; CAPACITY],
+    count: u32,
+    handle: u32,
+    root: &Key,
+    store: &mut MipStore,
+) -> Removals {
+    cache::store_mip(
+        &mut entries[..(count as usize).min(CAPACITY)],
+        handle,
+        root,
+        store,
+    )
+}
+
+/// # Safety
+/// Exclusively lend a live, initialized entry prefix and the LRU clock
+/// under the compiler lock. The successful acquisition plan is disjoint.
+// SAFETY: Sole implementation of pectin_shadow_pin in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_pin(
+    entry: &mut Entry,
+    clock: &mut u64,
+    plan: &shadow::Acquisition,
+) {
+    entry.pin(clock, plan);
+}
+
+/// # Safety
+/// Exclusively lend a live, initialized entry prefix under the compiler lock.
+// SAFETY: Sole implementation of pectin_shadow_finish in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_finish(entry: &mut Entry, success: bool, remaining: u32) {
+    entry.finish(success, remaining);
+}
+
+/// # Safety
+/// Exclusively lend a live, initialized entry prefix under the compiler lock.
+/// Keep the allocation alive for any outstanding pins.
+// SAFETY: Sole implementation of pectin_shadow_detach in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_detach(entry: &mut Entry) -> bool {
+    entry.detach()
+}
+
+/// # Safety
+/// Exclusively lend a live, initialized entry prefix under the compiler lock.
+/// Release one pin and complete the returned action before unlocking.
+// SAFETY: Sole implementation of pectin_shadow_unpin in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_unpin(entry: &mut Entry) -> cache::Release {
+    entry.unpin()
 }

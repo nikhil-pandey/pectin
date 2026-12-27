@@ -36,6 +36,7 @@ rust_static_library(
         "src/schedule/compile.rs",
         "src/schedule_ffi.rs",
         "src/shadow.rs",
+        "src/shadow/cache.rs",
         "src/shadow_ffi.rs",
         "src/specialization.rs",
         "src/texture.rs",
