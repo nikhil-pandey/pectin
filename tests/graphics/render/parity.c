@@ -499,6 +499,52 @@ check_color(struct mfrp_color_desc c, enum mf_format fmt, unsigned flags)
    colors++;
 }
 
+static bool
+blendable_format(enum mf_format format)
+{
+   assert(format == MF_FORMAT_RGBA8_UNORM);
+   return true;
+}
+
+static void
+check_pipeline_colors(void)
+{
+   const uint32_t counts[] = {0, 1, 2, 3, 4, 8, UINT32_MAX};
+   for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+      for (unsigned flags = 0; flags < 4; flags++) {
+         struct pectin_samples s = pectin_render_samples(counts[i], flags & 1, flags & 2);
+         assert(s.count == (counts[i] <= 1 ? 1 : counts[i] == 4 ? 4 : 0));
+         assert(s.msaa == (counts[i] == 4));
+         assert(s.coverage == (s.msaa && (flags & 1)));
+         assert(s.mask == (s.msaa && (flags & 2)));
+      }
+   }
+   struct mfrp_color_desc c[MFRP_MAX_RTS] = {
+      [0] = {.pixel_format = 80, .write_mask = 15},
+      [7] = {.pixel_format = 70, .blend = 1, .src_a = 16, .write_mask = 3},
+   };
+   struct pectin_color_plan plan = pectin_render_colors(c, true, false, false, blendable_format);
+   assert(!plan.error && plan.count == 8 && plan.software);
+   assert(plan.formats[0] == MF_FORMAT_BGRA8_UNORM && plan.formats[7] == MF_FORMAT_RGBA8_UNORM);
+   assert(!memcmp(plan.colors, c, sizeof(c)));
+   for (unsigned i = 0; i < plan.count; i++) {
+      struct pectin_shader_blend expected = reference_shader(&c[i]);
+      assert(!memcmp(&plan.blends[i], &expected, sizeof(expected)));
+   }
+   plan = pectin_render_colors(c, false, true, true, blendable_format);
+   assert(!plan.error && plan.count == 8 && !plan.software);
+   assert(!plan.colors[7].blend && !plan.colors[7].write_mask && !plan.colors[0].write_mask);
+   c[7].src_a = 19;
+   plan = pectin_render_colors(c, false, false, false, blendable_format);
+   assert(plan.error == PECTIN_COLOR_BLEND && plan.failed == 7);
+   c[4].pixel_format = 554;
+   plan = pectin_render_colors(c, true, false, false, blendable_format);
+   assert(plan.error == PECTIN_COLOR_XR && plan.failed == 4);
+   c[2].pixel_format = UINT32_MAX;
+   plan = pectin_render_colors(c, true, false, false, blendable_format);
+   assert(plan.error == PECTIN_COLOR_FORMAT && plan.failed == 2);
+}
+
 static void
 check_blend(void)
 {
@@ -697,6 +743,7 @@ main(void)
    check_vertex();
    check_vertex_uploads();
    check_inputs();
+   check_pipeline_colors();
    check_blend();
    check_primitives();
    check_raster();

@@ -341,6 +341,7 @@ pub struct Blend {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Color {
     pub(crate) pixel_format: u32,
     blend: u8,
@@ -362,6 +363,108 @@ pub enum BlendMode {
     Software,
     InvalidXr,
     InvalidBlend,
+}
+
+#[repr(C)]
+pub struct Samples {
+    count: u8,
+    msaa: bool,
+    coverage: bool,
+    mask: bool,
+}
+
+pub fn samples(requested: u32, coverage: bool, mask: bool) -> Samples {
+    let msaa = requested == 4;
+    Samples {
+        count: match requested {
+            0 | 1 => 1,
+            4 => 4,
+            _ => 0,
+        },
+        msaa,
+        coverage: msaa && coverage,
+        mask: msaa && mask,
+    }
+}
+
+#[repr(u8)]
+#[derive(Default)]
+enum ColorError {
+    #[default]
+    None,
+    Format,
+    Xr,
+    Blend,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct ColorPlan {
+    colors: [Color; 8],
+    formats: [u32; 8],
+    blends: [Blend; 8],
+    software: bool,
+    count: u8,
+    error: ColorError,
+    failed: u8,
+}
+
+const _: () = {
+    assert!(size_of::<Samples>() == 4 && align_of::<Samples>() == 1);
+    assert!(size_of::<ColorPlan>() == 180 && align_of::<ColorPlan>() == 4);
+    assert!(offset_of!(ColorPlan, formats) == 96);
+    assert!(offset_of!(ColorPlan, blends) == 128);
+    assert!(offset_of!(ColorPlan, software) == 176);
+    assert!(offset_of!(ColorPlan, failed) == 179);
+};
+
+pub fn color_plan(
+    colors: &[Color; 8],
+    fragment: bool,
+    msaa: bool,
+    alpha_to_one: bool,
+    blends: impl Fn(u32) -> bool,
+) -> ColorPlan {
+    let mut plan = ColorPlan::default();
+    for (i, original) in colors.iter().enumerate() {
+        // Vertex-only pipelines disable writes but still validate the requested blend.
+        let mut color = *original;
+        if !fragment {
+            color.blend = 0;
+            color.write_mask = 0;
+        }
+        plan.colors[i] = color;
+        if color.pixel_format == 0 {
+            continue;
+        }
+        let Some(format) = crate::texture::format::target(color.pixel_format) else {
+            plan.error = ColorError::Format;
+            plan.failed = i as u8;
+            return plan;
+        };
+        let format = u32::from(format);
+        plan.formats[i] = format;
+        let blendable = color.blend != 0 && blends(format);
+        match original.mode(format, i as u8, msaa, alpha_to_one, blendable) {
+            BlendMode::Hardware => {}
+            BlendMode::Software => plan.software |= color.blend != 0,
+            invalid => {
+                plan.error = match invalid {
+                    BlendMode::InvalidXr => ColorError::Xr,
+                    _ => ColorError::Blend,
+                };
+                plan.failed = i as u8;
+                return plan;
+            }
+        }
+        plan.count = i as u8 + 1;
+    }
+    if plan.software {
+        for i in 0..usize::from(plan.count) {
+            plan.blends[i] = plan.colors[i].shader();
+        }
+    }
+    plan
 }
 
 impl Blend {

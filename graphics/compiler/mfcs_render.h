@@ -256,6 +256,31 @@ enum {
    PECTIN_BLEND_INVALID_FACTOR_OR_OP,
 };
 
+struct pectin_samples {
+   uint8_t count;
+   bool msaa, coverage, mask;
+};
+struct pectin_samples pectin_render_samples(uint32_t count, bool coverage, bool mask);
+
+enum { PECTIN_COLOR_OK, PECTIN_COLOR_FORMAT, PECTIN_COLOR_XR, PECTIN_COLOR_BLEND };
+struct pectin_color_plan {
+   struct mfrp_color_desc colors[MFRP_MAX_RTS];
+   enum mf_format formats[MFRP_MAX_RTS];
+   struct pectin_shader_blend blends[MFRP_MAX_RTS];
+   bool software;
+   uint8_t count, error, failed;
+};
+_Static_assert(sizeof(struct pectin_samples) == 4 && _Alignof(struct pectin_samples) == 1, "sample state");
+_Static_assert(MFRP_MAX_RTS == 8 && sizeof(enum mf_format) == 4 &&
+               sizeof(struct pectin_color_plan) == 180 && _Alignof(struct pectin_color_plan) == 4 &&
+               offsetof(struct pectin_color_plan, formats) == 96 &&
+               offsetof(struct pectin_color_plan, blends) == 128 &&
+               offsetof(struct pectin_color_plan, software) == 176 &&
+               offsetof(struct pectin_color_plan, failed) == 179, "pipeline colors");
+/* Supply all eight initialized colors. The format query runs synchronously. */
+struct pectin_color_plan pectin_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,
+                                              bool msaa, bool alpha_to_one, bool (*blends)(enum mf_format));
+
 struct pectin_shader_io {
    bool writes_layer, writes_point_size, reads_point_coord;
 };

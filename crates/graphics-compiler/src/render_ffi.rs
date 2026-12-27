@@ -23,6 +23,29 @@ extern "C" fn pectin_render_binding(
     previous.bind(buffer, layout, dynamic_stride)
 }
 
+// SAFETY: Unique value-only implementation of pectin_render_samples.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_samples(count: u32, coverage: bool, mask: bool) -> render::Samples {
+    render::samples(count, coverage, mask)
+}
+
+/// # Safety
+/// The eight initialized pipeline colors stay readable and immutable during
+/// this call. The native format query accepts every mapped render format.
+// SAFETY: Unique implementation of the private mfcs_render.h export.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_colors(
+    colors: *const [Color; 8],
+    fragment: bool,
+    msaa: bool,
+    alpha_to_one: bool,
+    blends: extern "C" fn(u32) -> bool,
+) -> render::ColorPlan {
+    // SAFETY: mfrp_pipeline_create borrows the descriptor for the whole call.
+    let colors = unsafe { &*colors };
+    render::color_plan(colors, fragment, msaa, alpha_to_one, |f| blends(f))
+}
+
 // SAFETY: Unique value-only implementation of pectin_render_blend_mode.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_blend_mode(

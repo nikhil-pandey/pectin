@@ -2346,7 +2346,9 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
       vertex_only.fs_bitcode = NULL;
       d = &vertex_only;
    }
-   if (d->sample_count > 1 && d->sample_count != 4) {
+   const struct pectin_samples samples =
+      pectin_render_samples(d->sample_count, d->alpha_to_coverage, d->has_sample_mask);
+   if (!samples.count) {
       snprintf(err, err_size, "%u samples per pixel: V3D rasterises 1 or 4 (rasterSampleCount)", d->sample_count);
       return NULL;
    }
@@ -2359,50 +2361,35 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
    pthread_mutex_init(&p->lock, NULL);
    pthread_cond_init(&p->cond, NULL);
    p->refs = 1;
-   p->samples = d->sample_count == 4 ? 4 : 1;
-   p->ms.msaa = p->samples == 4;
+   p->samples = samples.count;
+   p->ms.msaa = samples.msaa;
    p->topology_class = d->topology_class;
-   p->ms.alpha_to_coverage = p->ms.msaa && d->alpha_to_coverage;
+   p->ms.alpha_to_coverage = samples.coverage;
    p->ms.alpha_to_one = d->alpha_to_one != 0;
    p->ms.logic_op = d->logic_op;
    p->opengl = d->opengl;
-   p->has_sample_mask = p->ms.msaa && d->has_sample_mask;
+   p->has_sample_mask = samples.mask;
    p->sample_mask = d->sample_mask;
    p->sample_coverage = d->sample_coverage;
-   for (unsigned i = 0; i < MFRP_MAX_RTS; i++) {
-      p->color[i] = d->color[i];
-      if (!d->fs_bitcode)
-         p->color[i].blend = p->color[i].write_mask = 0;
-      if (!d->color[i].pixel_format)
-         continue;
-      bool ok;
-      p->rt_fmt[i] = rp_rt_format(d->color[i].pixel_format, &ok);
-      if (!ok) {
+   const struct pectin_color_plan colors =
+      pectin_render_colors(d->color, d->fs_bitcode != NULL, samples.msaa, p->ms.alpha_to_one, mf_format_blends);
+   if (colors.error != PECTIN_COLOR_OK) {
+      const unsigned i = colors.failed;
+      if (colors.error == PECTIN_COLOR_FORMAT)
          snprintf(err, err_size, "colour attachment %u: pixel format %u is not supported as a render target", i,
                   d->color[i].pixel_format);
-         free(p);
-         return NULL;
-      }
-      const bool blendable = p->color[i].blend && mf_format_blends(p->rt_fmt[i]);
-      const uint8_t mode = pectin_render_blend_mode(d->color[i], p->rt_fmt[i], i, p->ms.msaa,
-                                                     p->ms.alpha_to_one, blendable);
-      if (mode == PECTIN_BLEND_INVALID_XR) {
+      else if (colors.error == PECTIN_COLOR_XR)
          snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
-         free(p);
-         return NULL;
-      }
-      if (mode == PECTIN_BLEND_INVALID_FACTOR_OR_OP) {
+      else
          snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
-         free(p);
-         return NULL;
-      }
-      p->ms.software_blend |= p->color[i].blend && mode == PECTIN_BLEND_SOFTWARE;
-      p->nrt = i + 1;
+      free(p);
+      return NULL;
    }
-   for (unsigned i = 0; p->ms.software_blend && i < p->nrt; i++) {
-      const struct pectin_shader_blend blend = pectin_render_shader_blend(p->color[i]);
-      memcpy(&p->ms.blend[i], &blend, sizeof(blend));
-   }
+   p->nrt = colors.count;
+   p->ms.software_blend = colors.software;
+   memcpy(p->color, colors.colors, sizeof(colors.colors));
+   memcpy(p->rt_fmt, colors.formats, sizeof(colors.formats));
+   memcpy(p->ms.blend, colors.blends, sizeof(colors.blends));
    memcpy(p->layout, d->layout, sizeof(p->layout));
 
    if (d->defer_translation && d->fs_bitcode) {
