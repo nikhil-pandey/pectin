@@ -270,6 +270,8 @@ flowchart TD
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
+    Compiler --> RenderState[Metal vertex, primitive and blend state]
+    RenderState --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
@@ -327,7 +329,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -512,6 +514,12 @@ The Metal texture catalog and sampler selection from `8caee5f` matched all 105 f
 keys, 583,744 hardware bindings and 26,880 fragment variants. A separate patched Mesa comparison matched 688
 serialized NIR graphs and 152 diagnostics. The mip cache, depth/stencil and open-pass workloads matched C.
 The native adapter and parity harness compiled for ARM64 and Intel macOS. Verify live texture reads on the Pi.
+
+The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 322,944 color records,
+98,304 primitive cases and 256 stencil faces. The Linux ARM64 harness matched 695,456 bytes across 768 AIR
+pipeline descriptors, including 268 rejections. The target, clip, argument buffer, mip cache, depth/stencil
+and open-pass tests matched C. Both Darwin architectures compiled and linked the parity harness. The
+configuration test requires Mach thread priority information.
 
 The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The

@@ -8,7 +8,7 @@ use core::mem::offset_of;
 // render and sampling translations against the actual C enum.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-enum Native {
+pub(crate) enum Native {
     Bgra8Unorm = 0,
     Rgba8Unorm = 1,
     R32Uint = 2,

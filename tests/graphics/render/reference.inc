@@ -1,0 +1,199 @@
+/* Original mfcs.c at 6867c23. Pipeline and draw bodies below are narrowed
+ * to a single attachment, attribute or primitive, without BO and NIR access. */
+/* MTLVertexFormat -> attribute type and component count (0 = unsupported) */
+static unsigned
+rp_vertex_format(uint8_t f, uint8_t *type)
+{
+   switch (f) {
+   case 28: *type = MF_ATTR_FLOAT; return 1;
+   case 29: *type = MF_ATTR_FLOAT; return 2;
+   case 30: *type = MF_ATTR_FLOAT; return 3;
+   case 31: *type = MF_ATTR_FLOAT; return 4;
+   case 53: *type = MF_ATTR_HALF; return 1;
+   case 25: *type = MF_ATTR_HALF; return 2;
+   case 26: *type = MF_ATTR_HALF; return 3;
+   case 27: *type = MF_ATTR_HALF; return 4;
+   case 45: *type = MF_ATTR_UBYTE; return 1;
+   case 1:  *type = MF_ATTR_UBYTE; return 2;
+   case 2:  *type = MF_ATTR_UBYTE; return 3;
+   case 3:  *type = MF_ATTR_UBYTE; return 4;
+   case 46: *type = MF_ATTR_BYTE; return 1;
+   case 4:  *type = MF_ATTR_BYTE; return 2;
+   case 5:  *type = MF_ATTR_BYTE; return 3;
+   case 6:  *type = MF_ATTR_BYTE; return 4;
+   case 47: *type = MF_ATTR_UBYTE_NORM; return 1;
+   case 7:  *type = MF_ATTR_UBYTE_NORM; return 2;
+   case 8:  *type = MF_ATTR_UBYTE_NORM; return 3;
+   case 9:  *type = MF_ATTR_UBYTE_NORM; return 4;
+   case 48: *type = MF_ATTR_BYTE_NORM; return 1;
+   case 10: *type = MF_ATTR_BYTE_NORM; return 2;
+   case 11: *type = MF_ATTR_BYTE_NORM; return 3;
+   case 12: *type = MF_ATTR_BYTE_NORM; return 4;
+   case 49: *type = MF_ATTR_USHORT; return 1;
+   case 13: *type = MF_ATTR_USHORT; return 2;
+   case 14: *type = MF_ATTR_USHORT; return 3;
+   case 15: *type = MF_ATTR_USHORT; return 4;
+   case 50: *type = MF_ATTR_SHORT; return 1;
+   case 16: *type = MF_ATTR_SHORT; return 2;
+   case 17: *type = MF_ATTR_SHORT; return 3;
+   case 18: *type = MF_ATTR_SHORT; return 4;
+   case 51: *type = MF_ATTR_USHORT_NORM; return 1;
+   case 19: *type = MF_ATTR_USHORT_NORM; return 2;
+   case 20: *type = MF_ATTR_USHORT_NORM; return 3;
+   case 21: *type = MF_ATTR_USHORT_NORM; return 4;
+   case 52: *type = MF_ATTR_SHORT_NORM; return 1;
+   case 22: *type = MF_ATTR_SHORT_NORM; return 2;
+   case 23: *type = MF_ATTR_SHORT_NORM; return 3;
+   case 24: *type = MF_ATTR_SHORT_NORM; return 4;
+   case 40: *type = MF_ATTR_INT2101010_NORM; return 4;
+   case 41: *type = MF_ATTR_UINT2101010_NORM; return 4;
+   case 36: *type = MF_ATTR_UINT; return 1;
+   case 37: *type = MF_ATTR_UINT; return 2;
+   case 38: *type = MF_ATTR_UINT; return 3;
+   case 39: *type = MF_ATTR_UINT; return 4;
+   case 32: *type = MF_ATTR_INT; return 1;
+   case 33: *type = MF_ATTR_INT; return 2;
+   case 34: *type = MF_ATTR_INT; return 3;
+   case 35: *type = MF_ATTR_INT; return 4;
+   default: return 0;
+   }
+}
+
+/* MTLBlendFactor -> V3D_BLEND_FACTOR_* (0xff = no V3D equivalent) */
+static uint8_t
+rp_blend_factor(uint8_t f)
+{
+   static const uint8_t map[15] = {
+      0 /* zero */, 1 /* one */, 2 /* src colour */, 3, 6 /* src alpha */, 7, 4 /* dst colour */, 5,
+      8 /* dst alpha */, 9, 14 /* src alpha saturated */, 10 /* blend colour */, 11, 12 /* blend alpha */, 13,
+   };
+   return f < 15 ? map[f] : 0xff;
+}
+
+/* MTLBlendFactor -> PIPE_BLENDFACTOR_*, for blending in the shader */
+static uint8_t
+rp_software_blend_factor(uint8_t f)
+{
+   static const uint8_t map[19] = {
+      PIPE_BLENDFACTOR_ZERO, PIPE_BLENDFACTOR_ONE, PIPE_BLENDFACTOR_SRC_COLOR, PIPE_BLENDFACTOR_INV_SRC_COLOR,
+      PIPE_BLENDFACTOR_SRC_ALPHA, PIPE_BLENDFACTOR_INV_SRC_ALPHA, PIPE_BLENDFACTOR_DST_COLOR,
+      PIPE_BLENDFACTOR_INV_DST_COLOR, PIPE_BLENDFACTOR_DST_ALPHA, PIPE_BLENDFACTOR_INV_DST_ALPHA,
+      PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE, PIPE_BLENDFACTOR_CONST_COLOR, PIPE_BLENDFACTOR_INV_CONST_COLOR,
+      PIPE_BLENDFACTOR_CONST_ALPHA, PIPE_BLENDFACTOR_INV_CONST_ALPHA, PIPE_BLENDFACTOR_SRC1_COLOR,
+      PIPE_BLENDFACTOR_INV_SRC1_COLOR, PIPE_BLENDFACTOR_SRC1_ALPHA, PIPE_BLENDFACTOR_INV_SRC1_ALPHA,
+   };
+   return f < 19 ? map[f] : PIPE_BLENDFACTOR_ONE;
+}
+
+/* The tile buffer keeps an alpha for some formats that have none: blending reads 1. */
+static uint8_t
+reference_target_factor(enum mf_format format, uint8_t f)
+{
+   if ((format == MF_FORMAT_RG11B10F || format == MF_FORMAT_RGB565 || format == MF_FORMAT_R8_UNORM ||
+        format == MF_FORMAT_RG8_UNORM) && f >= 8 && f <= 10)
+      f = f == 8;
+   return rp_blend_factor(f);
+}
+
+/* MTLStencilOperation -> V3D (Keep and Zero are swapped) */
+static uint8_t
+rp_stencil_op(uint8_t op)
+{
+   return op == 0 ? MF_STENCIL_KEEP : op == 1 ? MF_STENCIL_ZERO : op;
+}
+
+static uint8_t
+rp_prim(uint8_t mtl, bool *ok)
+{
+   *ok = true;
+   switch (mtl) {
+   case 0: return MF_PRIM_POINTS;
+   case 1: return MF_PRIM_LINES;
+   case 2: return MF_PRIM_LINE_STRIP;
+   case 3: return MF_PRIM_TRIANGLES;
+   case 4: return MF_PRIM_TRIANGLE_STRIP;
+   default: *ok = false; return 0;
+   }
+}
+
+
+static uint8_t
+reference_scaled(uint8_t type)
+{
+   static const uint8_t scaled[] = {
+      [MF_ATTR_UBYTE] = MF_ATTR_UBYTE_SCALED,   [MF_ATTR_BYTE] = MF_ATTR_BYTE_SCALED,
+      [MF_ATTR_USHORT] = MF_ATTR_USHORT_SCALED, [MF_ATTR_SHORT] = MF_ATTR_SHORT_SCALED,
+      [MF_ATTR_UINT] = MF_ATTR_UINT_SCALED,     [MF_ATTR_INT] = MF_ATTR_INT_SCALED,
+   };
+   return type < sizeof(scaled) ? scaled[type] : 0;
+}
+
+static uint8_t
+reference_mode(const struct mfrp_color_desc *c, enum mf_format format, unsigned i, bool msaa,
+               bool alpha_to_one, bool blendable)
+{
+   if (format == MF_FORMAT_BGR10_XR && (i || msaa || c->blend || alpha_to_one))
+      return PECTIN_BLEND_INVALID_XR;
+   if (c->blend && (c->src_rgb > 18 || c->dst_rgb > 18 || c->src_a > 18 || c->dst_a > 18 || c->op_rgb > 4 ||
+                    c->op_a > 4))
+      return PECTIN_BLEND_INVALID_FACTOR_OR_OP;
+   const bool no_alpha = (format == MF_FORMAT_R16F || format == MF_FORMAT_RG16F) &&
+                         (c->src_rgb == 4 || c->src_rgb == 5 || c->dst_rgb == 4 || c->dst_rgb == 5);
+   if (c->blend && (!blendable || no_alpha || c->src_rgb > 14 || c->dst_rgb > 14 || c->src_a > 14 || c->dst_a > 14))
+      return PECTIN_BLEND_SOFTWARE;
+   return PECTIN_BLEND_HARDWARE;
+}
+
+static struct pectin_shader_blend
+reference_shader(const struct mfrp_color_desc *c)
+{
+   struct pectin_shader_blend blend;
+   const bool on = c->blend;
+   blend.src_rgb = on ? rp_software_blend_factor(c->src_rgb) : PIPE_BLENDFACTOR_ONE;
+   blend.dst_rgb = on ? rp_software_blend_factor(c->dst_rgb) : PIPE_BLENDFACTOR_ZERO;
+   blend.op_rgb = on ? c->op_rgb : PIPE_BLEND_ADD;   /* MTLBlendOperation has the same order */
+   blend.src_a = on ? rp_software_blend_factor(c->src_a) : PIPE_BLENDFACTOR_ONE;
+   blend.dst_a = on ? rp_software_blend_factor(c->dst_a) : PIPE_BLENDFACTOR_ZERO;
+   blend.op_a = on ? c->op_a : PIPE_BLEND_ADD;
+   return blend;
+}
+
+static struct mf_draw_rt
+reference_draw(const struct mfrp_color_desc *c, enum mf_format format, bool software)
+{
+   struct mf_draw_rt rt = {0};
+   if (!c->pixel_format)
+      return rt;
+   rt.write_mask = (uint8_t)(((c->write_mask >> 3) & 1) | ((c->write_mask >> 1) & 2) |
+                                 ((c->write_mask << 1) & 4) | ((c->write_mask << 3) & 8));
+   if (format == MF_FORMAT_BGR10_XR)
+      rt.write_mask = (c->write_mask & 14u) ? 1 : 0;
+   rt.blend = c->blend != 0 && !software;
+   rt.src_rgb = reference_target_factor(format, c->src_rgb);
+   rt.dst_rgb = reference_target_factor(format, c->dst_rgb);
+   rt.mode_rgb = c->op_rgb;
+   rt.src_a = reference_target_factor(format, c->src_a);
+   rt.dst_a = reference_target_factor(format, c->dst_a);
+   rt.mode_a = c->op_a;
+   return rt;
+}
+
+static struct pectin_primitive
+reference_primitive(struct pectin_shader_io io, uint8_t metal, bool vertex_only,
+                    uint8_t fill_mode, bool flip_point_coord, uint8_t restart)
+{
+   bool ok;
+   const uint8_t prim = rp_prim(vertex_only ? 0 : metal, &ok);
+   if (!ok)
+      return (struct pectin_primitive){ .kind = UINT8_MAX };
+   struct pectin_primitive key = { .kind = prim };
+   if (io.writes_layer)
+      key.layer_prim = 1 + (prim == MF_PRIM_POINTS ? MF_GS_PRIM_POINTS
+                            : prim == MF_PRIM_LINES || prim == MF_PRIM_LINE_STRIP ? MF_GS_PRIM_LINES
+                            : prim == MF_PRIM_TRIANGLE_STRIP                     ? MF_GS_PRIM_TRIANGLE_STRIP
+                                                                                  : MF_GS_PRIM_TRIANGLES);
+   key.points = (prim == MF_PRIM_POINTS || fill_mode == 2) && (io.writes_point_size || io.reads_point_coord)
+                   ? 1 + (flip_point_coord && io.reads_point_coord) : 0;
+   key.restart = restart ? restart == 2 : metal == 2 || metal == 4;
+   return key;
+}

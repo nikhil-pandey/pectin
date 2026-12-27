@@ -1,6 +1,7 @@
 /* mfcs.c - Metal compute pipelines from AIR on V3D 7.1 (CSD). See mfcs.h. */
 #include "mfcs.h"
 #include "mfcs_dispatch.h"
+#include "mfcs_render.h"
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
 #include "texture_access.h"
@@ -4883,108 +4884,6 @@ rp_rt_format(uint32_t mtl, bool *ok)
    return *ok ? target : MF_FORMAT_RGBA8_UNORM;
 }
 
-/* MTLVertexFormat -> attribute type and component count (0 = unsupported) */
-static unsigned
-rp_vertex_format(uint8_t f, uint8_t *type)
-{
-   switch (f) {
-   case 28: *type = MF_ATTR_FLOAT; return 1;
-   case 29: *type = MF_ATTR_FLOAT; return 2;
-   case 30: *type = MF_ATTR_FLOAT; return 3;
-   case 31: *type = MF_ATTR_FLOAT; return 4;
-   case 53: *type = MF_ATTR_HALF; return 1;
-   case 25: *type = MF_ATTR_HALF; return 2;
-   case 26: *type = MF_ATTR_HALF; return 3;
-   case 27: *type = MF_ATTR_HALF; return 4;
-   case 45: *type = MF_ATTR_UBYTE; return 1;
-   case 1:  *type = MF_ATTR_UBYTE; return 2;
-   case 2:  *type = MF_ATTR_UBYTE; return 3;
-   case 3:  *type = MF_ATTR_UBYTE; return 4;
-   case 46: *type = MF_ATTR_BYTE; return 1;
-   case 4:  *type = MF_ATTR_BYTE; return 2;
-   case 5:  *type = MF_ATTR_BYTE; return 3;
-   case 6:  *type = MF_ATTR_BYTE; return 4;
-   case 47: *type = MF_ATTR_UBYTE_NORM; return 1;
-   case 7:  *type = MF_ATTR_UBYTE_NORM; return 2;
-   case 8:  *type = MF_ATTR_UBYTE_NORM; return 3;
-   case 9:  *type = MF_ATTR_UBYTE_NORM; return 4;
-   case 48: *type = MF_ATTR_BYTE_NORM; return 1;
-   case 10: *type = MF_ATTR_BYTE_NORM; return 2;
-   case 11: *type = MF_ATTR_BYTE_NORM; return 3;
-   case 12: *type = MF_ATTR_BYTE_NORM; return 4;
-   case 49: *type = MF_ATTR_USHORT; return 1;
-   case 13: *type = MF_ATTR_USHORT; return 2;
-   case 14: *type = MF_ATTR_USHORT; return 3;
-   case 15: *type = MF_ATTR_USHORT; return 4;
-   case 50: *type = MF_ATTR_SHORT; return 1;
-   case 16: *type = MF_ATTR_SHORT; return 2;
-   case 17: *type = MF_ATTR_SHORT; return 3;
-   case 18: *type = MF_ATTR_SHORT; return 4;
-   case 51: *type = MF_ATTR_USHORT_NORM; return 1;
-   case 19: *type = MF_ATTR_USHORT_NORM; return 2;
-   case 20: *type = MF_ATTR_USHORT_NORM; return 3;
-   case 21: *type = MF_ATTR_USHORT_NORM; return 4;
-   case 52: *type = MF_ATTR_SHORT_NORM; return 1;
-   case 22: *type = MF_ATTR_SHORT_NORM; return 2;
-   case 23: *type = MF_ATTR_SHORT_NORM; return 3;
-   case 24: *type = MF_ATTR_SHORT_NORM; return 4;
-   case 40: *type = MF_ATTR_INT2101010_NORM; return 4;
-   case 41: *type = MF_ATTR_UINT2101010_NORM; return 4;
-   case 36: *type = MF_ATTR_UINT; return 1;
-   case 37: *type = MF_ATTR_UINT; return 2;
-   case 38: *type = MF_ATTR_UINT; return 3;
-   case 39: *type = MF_ATTR_UINT; return 4;
-   case 32: *type = MF_ATTR_INT; return 1;
-   case 33: *type = MF_ATTR_INT; return 2;
-   case 34: *type = MF_ATTR_INT; return 3;
-   case 35: *type = MF_ATTR_INT; return 4;
-   default: return 0;
-   }
-}
-
-/* MTLBlendFactor -> V3D_BLEND_FACTOR_* (0xff = no V3D equivalent) */
-static uint8_t
-rp_blend_factor(uint8_t f)
-{
-   static const uint8_t map[15] = {
-      0 /* zero */, 1 /* one */, 2 /* src colour */, 3, 6 /* src alpha */, 7, 4 /* dst colour */, 5,
-      8 /* dst alpha */, 9, 14 /* src alpha saturated */, 10 /* blend colour */, 11, 12 /* blend alpha */, 13,
-   };
-   return f < 15 ? map[f] : 0xff;
-}
-
-/* MTLBlendFactor -> PIPE_BLENDFACTOR_*, for blending in the shader */
-static uint8_t
-rp_software_blend_factor(uint8_t f)
-{
-   static const uint8_t map[19] = {
-      PIPE_BLENDFACTOR_ZERO, PIPE_BLENDFACTOR_ONE, PIPE_BLENDFACTOR_SRC_COLOR, PIPE_BLENDFACTOR_INV_SRC_COLOR,
-      PIPE_BLENDFACTOR_SRC_ALPHA, PIPE_BLENDFACTOR_INV_SRC_ALPHA, PIPE_BLENDFACTOR_DST_COLOR,
-      PIPE_BLENDFACTOR_INV_DST_COLOR, PIPE_BLENDFACTOR_DST_ALPHA, PIPE_BLENDFACTOR_INV_DST_ALPHA,
-      PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE, PIPE_BLENDFACTOR_CONST_COLOR, PIPE_BLENDFACTOR_INV_CONST_COLOR,
-      PIPE_BLENDFACTOR_CONST_ALPHA, PIPE_BLENDFACTOR_INV_CONST_ALPHA, PIPE_BLENDFACTOR_SRC1_COLOR,
-      PIPE_BLENDFACTOR_INV_SRC1_COLOR, PIPE_BLENDFACTOR_SRC1_ALPHA, PIPE_BLENDFACTOR_INV_SRC1_ALPHA,
-   };
-   return f < 19 ? map[f] : PIPE_BLENDFACTOR_ONE;
-}
-
-/* The tile buffer keeps an alpha for some formats that have none: blending reads 1. */
-static uint8_t
-rp_target_blend_factor(enum mf_format format, uint8_t f)
-{
-   if ((format == MF_FORMAT_RG11B10F || format == MF_FORMAT_RGB565 || format == MF_FORMAT_R8_UNORM ||
-        format == MF_FORMAT_RG8_UNORM) && f >= 8 && f <= 10)
-      f = f == 8;
-   return rp_blend_factor(f);
-}
-
-/* MTLStencilOperation -> V3D (Keep and Zero are swapped) */
-static uint8_t
-rp_stencil_op(uint8_t op)
-{
-   return op == 0 ? MF_STENCIL_KEEP : op == 1 ? MF_STENCIL_ZERO : op;
-}
-
 struct rp_stage {
    bool read_only;
    nir_shader *tmpl;
@@ -5510,9 +5409,8 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
          if (!(p->vs.info.vertex_input_mask & (1u << loc)))
             continue;
          const struct mfrp_vertex_attr *a = &d->attr[loc];
-         uint8_t type = 0;
-         const unsigned comps = rp_vertex_format(a->format, &type);
-         if (!comps || a->buffer >= MFCS_MAX_BUFFERS) {
+         const struct pectin_vertex_format format = pectin_render_vertex_format(a->format);
+         if (!format.components || a->buffer >= MFCS_MAX_BUFFERS) {
             snprintf(err, err_size, "vertex attribute %u: format %u is not supported", loc, a->format);
             return false;
          }
@@ -5522,21 +5420,15 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
          }
          const unsigned n = p->nattrs++;
          p->attr_loc[n] = (uint8_t)loc;
-         /* The integer formats can feed either integer or floating-point shader inputs.
-          * The latter need numeric conversion without normalization. */
-         static const uint8_t scaled[] = {
-            [MF_ATTR_UBYTE] = MF_ATTR_UBYTE_SCALED,   [MF_ATTR_BYTE] = MF_ATTR_BYTE_SCALED,
-            [MF_ATTR_USHORT] = MF_ATTR_USHORT_SCALED, [MF_ATTR_SHORT] = MF_ATTR_SHORT_SCALED,
-            [MF_ATTR_UINT] = MF_ATTR_UINT_SCALED,     [MF_ATTR_INT] = MF_ATTR_INT_SCALED,
-         };
-         if (type < ARRAY_SIZE(scaled) && scaled[type]) {
+         uint8_t type = format.kind;
+         if (format.scaled) {
             nir_variable *input = nir_find_variable_with_location(p->vs.tmpl, nir_var_shader_in,
                                                                    VERT_ATTRIB_GENERIC0 + loc);
             if (input && glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT)
-               type = scaled[type];
+               type = format.scaled;
          }
          p->attr_type[n] = type;
-         p->attr_comps[n] = (uint8_t)comps;
+         p->attr_comps[n] = format.components;
          p->attr_buf[n] = a->buffer;
          p->attr_off[n] = a->offset;
       }
@@ -5652,35 +5544,25 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
          free(p);
          return NULL;
       }
-      if (p->rt_fmt[i] == MF_FORMAT_BGR10_XR &&
-          (i || p->samples != 1 || d->color[i].blend || p->ms.alpha_to_one)) {
+      const bool blendable = p->color[i].blend && mf_format_blends(p->rt_fmt[i]);
+      const uint8_t mode = pectin_render_blend_mode(d->color[i], p->rt_fmt[i], i, p->ms.msaa,
+                                                     p->ms.alpha_to_one, blendable);
+      if (mode == PECTIN_BLEND_INVALID_XR) {
          snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
          free(p);
          return NULL;
       }
-      const struct mfrp_color_desc *c = &d->color[i];
-      if (c->blend && (c->src_rgb > 18 || c->dst_rgb > 18 || c->src_a > 18 || c->dst_a > 18 || c->op_rgb > 4 ||
-                       c->op_a > 4)) {
+      if (mode == PECTIN_BLEND_INVALID_FACTOR_OR_OP) {
          snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
          free(p);
          return NULL;
       }
-      /* a tile with one or two half floats does not get the source alpha either */
-      const bool no_alpha = (p->rt_fmt[i] == MF_FORMAT_R16F || p->rt_fmt[i] == MF_FORMAT_RG16F) &&
-                            (c->src_rgb == 4 || c->src_rgb == 5 || c->dst_rgb == 4 || c->dst_rgb == 5);
-      p->ms.software_blend |= p->color[i].blend && (!mf_format_blends(p->rt_fmt[i]) || no_alpha || c->src_rgb > 14 ||
-                                                    c->dst_rgb > 14 || c->src_a > 14 || c->dst_a > 14);
+      p->ms.software_blend |= p->color[i].blend && mode == PECTIN_BLEND_SOFTWARE;
       p->nrt = i + 1;
    }
    for (unsigned i = 0; p->ms.software_blend && i < p->nrt; i++) {
-      const struct mfrp_color_desc *c = &p->color[i];
-      const bool on = c->blend;
-      p->ms.blend[i].src_rgb = on ? rp_software_blend_factor(c->src_rgb) : PIPE_BLENDFACTOR_ONE;
-      p->ms.blend[i].dst_rgb = on ? rp_software_blend_factor(c->dst_rgb) : PIPE_BLENDFACTOR_ZERO;
-      p->ms.blend[i].op_rgb = on ? c->op_rgb : PIPE_BLEND_ADD;   /* MTLBlendOperation has the same order */
-      p->ms.blend[i].src_a = on ? rp_software_blend_factor(c->src_a) : PIPE_BLENDFACTOR_ONE;
-      p->ms.blend[i].dst_a = on ? rp_software_blend_factor(c->dst_a) : PIPE_BLENDFACTOR_ZERO;
-      p->ms.blend[i].op_a = on ? c->op_a : PIPE_BLEND_ADD;
+      const struct pectin_shader_blend blend = pectin_render_shader_blend(p->color[i]);
+      memcpy(&p->ms.blend[i], &blend, sizeof(blend));
    }
    memcpy(p->layout, d->layout, sizeof(p->layout));
 
@@ -6871,20 +6753,22 @@ mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, 
    }
 }
 
-/* The primitive class of a pipeline's draws where it matters to the variant (layer geometry
- * shader, points: rp_key), as far as the pipeline tells: points when its functions use
- * [[point_size]] or [[point_coord]] (AGX refuses a vertex function writing [[point_size]] in a
- * pipeline whose inputPrimitiveTopology is the triangle class), triangles otherwise. */
+static struct pectin_shader_io
+rp_shader_io(const struct mfrp_pipeline *p)
+{
+   return (struct pectin_shader_io){
+      .writes_layer = p->vs.info.writes_layer,
+      .writes_point_size = p->vs.info.writes_point_size,
+      .reads_point_coord = p->fs.info.reads_point_coord,
+   };
+}
+
 static void
 rp_predict_prim(const struct mfrp_pipeline *p, struct rp_key *key)
 {
-   /* Use the declared topology. QuartzCore triangle shaders can also access point attributes. */
-   const bool points = p->topology_class == 1;
-   /* as mfrp_draw keys a draw of that primitive */
-   key->points = points && (p->vs.info.writes_point_size || p->fs.info.reads_point_coord);
-   key->layer_prim = p->vs.info.writes_layer ? 1 + (points ? MF_GS_PRIM_POINTS
-                                                     : p->topology_class == 2 ? MF_GS_PRIM_LINES : MF_GS_PRIM_TRIANGLES)
-                                             : 0;
+   const struct pectin_primitive prim = pectin_render_predict(rp_shader_io(p), p->topology_class);
+   key->points = prim.points;
+   key->layer_prim = prim.layer_prim;
 }
 
 int
@@ -9019,20 +8903,6 @@ rp_canonical_key(const struct mfrp_pipeline *p, struct rp_key *key)
                                 p->fs.tmu_tex_smp, key->raster_fragment_mask);
 }
 
-static uint8_t
-rp_prim(uint8_t mtl, bool *ok)
-{
-   *ok = true;
-   switch (mtl) {
-   case 0: return MF_PRIM_POINTS;
-   case 1: return MF_PRIM_LINES;
-   case 2: return MF_PRIM_LINE_STRIP;
-   case 3: return MF_PRIM_TRIANGLES;
-   case 4: return MF_PRIM_TRIANGLE_STRIP;
-   default: *ok = false; return 0;
-   }
-}
-
 /* The hardware clip window intersects this scissor with the viewport.
  * A draw whose vertex transform we don't know can cover at most this area. */
 static void
@@ -9174,10 +9044,9 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       return 1;
    if (!rp_ensure_translated(p, err, err_size))
       return 0;
-   bool ok;
-   /* (points: every vertex runs, also those of an incomplete primitive) */
-   const uint8_t prim = rp_prim(p->vertex_only ? 0 : dr->primitive, &ok);
-   if (!ok) {
+   const struct pectin_primitive prim = pectin_render_primitive(rp_shader_io(p), dr->primitive, p->vertex_only,
+                                                                 st->fill_mode, st->flip_point_coord, st->restart);
+   if (prim.kind == UINT8_MAX) {
       snprintf(err, err_size, "primitive type %u is not supported", dr->primitive);
       return 0;
    }
@@ -9187,13 +9056,8 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    if (!rp_stage_key(p, &p->vs, &st->vs, key.vertex.format, key.vertex.swizzle, key.vertex.sampler, "vertex", err, err_size) ||
        !rp_stage_key(p, &p->fs, &st->fs, key.fs_tex, key.fs_swz, key.fs_smp, "fragment", err, err_size))
       return 0;
-   if (p->vs.info.writes_layer)
-      key.layer_prim = 1 + (prim == MF_PRIM_POINTS ? MF_GS_PRIM_POINTS
-                            : prim == MF_PRIM_LINES || prim == MF_PRIM_LINE_STRIP ? MF_GS_PRIM_LINES
-                            : prim == MF_PRIM_TRIANGLE_STRIP                     ? MF_GS_PRIM_TRIANGLE_STRIP
-                                                                                  : MF_GS_PRIM_TRIANGLES);
-   key.points = (prim == MF_PRIM_POINTS || st->fill_mode == 2) && (p->vs.info.writes_point_size || p->fs.info.reads_point_coord)
-                   ? 1 + (st->flip_point_coord && p->fs.info.reads_point_coord) : 0;
+   key.layer_prim = prim.layer_prim;
+   key.points = prim.points;
    /* the draw's own sampler state (TMU units take it from here) */
    struct sampler_key fs_smp_full[RP_NUM_SMP];
    memcpy(fs_smp_full, key.fs_smp, sizeof(fs_smp_full));
@@ -9315,22 +9179,8 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    }
    struct mf_draw_rt rts[MF_MAX_RTS];
    memset(rts, 0, sizeof(rts));
-   for (unsigned i = 0; i < p->nrt; i++) {
-      const struct mfrp_color_desc *c = &p->color[i];
-      if (!c->pixel_format)
-         continue;
-      rts[i].write_mask = (uint8_t)(((c->write_mask >> 3) & 1) | ((c->write_mask >> 1) & 2) |
-                                    ((c->write_mask << 1) & 4) | ((c->write_mask << 3) & 8));
-      if (p->rt_fmt[i] == MF_FORMAT_BGR10_XR)
-         rts[i].write_mask = (c->write_mask & 14u) ? 1 : 0;
-      rts[i].blend = c->blend != 0 && !p->ms.software_blend;
-      rts[i].src_rgb = rp_target_blend_factor(p->rt_fmt[i], c->src_rgb);
-      rts[i].dst_rgb = rp_target_blend_factor(p->rt_fmt[i], c->dst_rgb);
-      rts[i].mode_rgb = c->op_rgb;
-      rts[i].src_a = rp_target_blend_factor(p->rt_fmt[i], c->src_a);
-      rts[i].dst_a = rp_target_blend_factor(p->rt_fmt[i], c->dst_a);
-      rts[i].mode_a = c->op_a;
-   }
+   for (unsigned i = 0; i < p->nrt; i++)
+      rts[i] = pectin_render_target(p->color[i], p->rt_fmt[i], p->ms.software_blend);
    if (ps->job.nrt < p->nrt) {
       snprintf(err, err_size, "%s: pipeline has %u colour attachments, the pass %u", p->name, p->nrt, ps->job.nrt);
       goto out_free;
@@ -9373,19 +9223,9 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       d.depth_bounds_max = st->depth_bounds_max;
       d.stencil_enable = ps->has_stencil && st->stencil_enabled;
       if (d.stencil_enable) {
-         const struct mfrp_stencil_face *sf[2] = { &st->stencil_front, &st->stencil_back };
-         struct mf_stencil_face *df[2] = { &d.stencil_front, &d.stencil_back };
-         const uint32_t ref[2] = { st->stencil_ref_front, st->stencil_ref_back };
-         for (int i = 0; i < 2; i++) {
-            df[i]->func = sf[i]->compare;
-            df[i]->fail_op = rp_stencil_op(sf[i]->fail);
-            df[i]->depth_fail_op = rp_stencil_op(sf[i]->depth_fail);
-            df[i]->pass_op = rp_stencil_op(sf[i]->pass);
-            df[i]->compare_mask = sf[i]->read_mask;
-            df[i]->write_mask = sf[i]->write_mask;
-            df[i]->ref = (uint8_t)ref[i];
-         }
-         d.stencil_two_sided = memcmp(df[0], df[1], sizeof(*df[0])) != 0;
+         d.stencil_front = pectin_render_stencil(st->stencil_front, st->stencil_ref_front);
+         d.stencil_back = pectin_render_stencil(st->stencil_back, st->stencil_ref_back);
+         d.stencil_two_sided = memcmp(&d.stencil_front, &d.stencil_back, sizeof(d.stencil_front)) != 0;
       }
    }
    if (st->visibility) {
@@ -9393,7 +9233,7 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       if (!d.counter_bo)
          goto out_free;
    }
-   d.prim_type = prim;
+   d.prim_type = prim.kind;
    d.first_vertex = dr->vertex_start;
    d.vertex_count = dr->vertex_count;
    d.instance_count = dr->instance_count;
@@ -9417,28 +9257,22 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       d.index_offset = dr->index.offset;
       d.index_buffer_size = dr->index.size;
       d.index_type = dr->index_type == 1 ? MF_INDEX_U32 : MF_INDEX_U16;
-      /* Metal restarts line and triangle strips at index 0xFFFF / 0xFFFFFFFF */
-      d.primitive_restart = st->restart ? st->restart == 2 : dr->primitive == 2 || dr->primitive == 4;
+      d.primitive_restart = prim.restart;
    }
    /* vertex attributes: Metal buffer slot -> vertex buffer slot (main + 4 extra) */
    {
-      int slot_buf[5] = { -1, -1, -1, -1, -1 };
+      struct pectin_vertex_binding binding = {0};
       for (unsigned i = 0; i < p->nattrs; i++) {
          const unsigned bi = p->attr_buf[i];
-         int s = -1;
-         for (int k = 0; k < 5; k++)
-            if (slot_buf[k] == (int)bi || slot_buf[k] < 0) {
-               s = k;
-               break;
-            }
-         if (s < 0) {
+         const struct mfcs_buffer *bb = &st->vs.buffers[bi];
+         binding = pectin_render_binding(binding, bi, p->layout[bi], bb->attr_stride);
+         const uint8_t s = binding.slot;
+         if (s == UINT8_MAX) {
             snprintf(err, err_size, "%s: attributes from more than 5 vertex buffers", p->name);
             goto out_free;
          }
-         const struct mfcs_buffer *bb = &st->vs.buffers[bi];
-         struct mf_vertex_buffer *vb = s == 0 ? &d.vb : &d.extra_vbs[s - 1];
-         if (slot_buf[s] < 0) {
-            slot_buf[s] = (int)bi;
+         if (binding.fresh) {
+            struct mf_vertex_buffer *vb = s == 0 ? &d.vb : &d.extra_vbs[s - 1];
             if (bb->bytes && bb->bytes_len) {
                struct mf_bo *bo;
                uint32_t off;
@@ -9457,16 +9291,14 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
                snprintf(err, err_size, "%s: vertex buffer %u is not bound", p->name, bi);
                goto out_free;
             }
-            /* Resolve dynamic strides from the binding before emitting the attribute record. */
-            vb->stride = p->layout[bi].stride == MFRP_STRIDE_DYNAMIC ? bb->attr_stride : p->layout[bi].stride;
+            vb->stride = binding.stride;
             if (s == 0)
                g_last_vb_stride = vb->stride;
          }
-         d.attr_vb[i] = (uint8_t)s;
+         d.attr_vb[i] = s;
          d.attr_offsets[i] = p->attr_off[i];
          d.attr_type[i] = p->attr_type[i];
-         d.attr_divisor[i] = p->layout[bi].step_function == 2 ? (p->layout[bi].step_rate ? p->layout[bi].step_rate : 1)
-                                                               : 0;
+         d.attr_divisor[i] = binding.divisor;
       }
    }
    /* A draw that would not fit the current job (buffer list, control list

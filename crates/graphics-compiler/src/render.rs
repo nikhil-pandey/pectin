@@ -1,0 +1,422 @@
+//! Metal render pipeline state shared by compilation and draw encoding.
+#![forbid(unsafe_code)]
+
+use crate::texture::format::Native;
+use core::mem::offset_of;
+
+// mf_attr_type. Integer attributes feeding a float input convert numerically,
+// without normalization. Only those formats need a lookup of the NIR input.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum Attribute {
+    Float = 0,
+    Half,
+    UbyteNorm,
+    ByteNorm,
+    UshortNorm,
+    ShortNorm,
+    Uint,
+    Int,
+    Ushort,
+    Ubyte,
+    UbyteScaled,
+    Byte,
+    ByteScaled,
+    UshortScaled,
+    Short,
+    ShortScaled,
+    UintScaled,
+    IntScaled,
+    Uint2101010Norm,
+    Int2101010Norm,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct VertexFormat {
+    kind: u8,
+    scaled: u8,
+    components: u8,
+}
+
+pub fn vertex_format(metal: u8) -> VertexFormat {
+    use Attribute::*;
+    // MTLVertexFormat encodes two to four components together, with the
+    // corresponding scalar byte, short and half formats in a separate range.
+    const SMALL: [Attribute; 9] = [
+        Ubyte, Byte, UbyteNorm, ByteNorm, Ushort, Short, UshortNorm, ShortNorm, Half,
+    ];
+    let (kind, components) = match metal {
+        1..=27 => (SMALL[usize::from(metal - 1) / 3], (metal - 1) % 3 + 2),
+        28..=31 => (Float, metal - 27),
+        32..=35 => (Int, metal - 31),
+        36..=39 => (Uint, metal - 35),
+        40 => (Int2101010Norm, 4),
+        41 => (Uint2101010Norm, 4),
+        45..=53 => (SMALL[usize::from(metal - 45)], 1),
+        _ => return VertexFormat::default(),
+    };
+    let scaled = match kind {
+        Ubyte => UbyteScaled as u8,
+        Byte => ByteScaled as u8,
+        Ushort => UshortScaled as u8,
+        Short => ShortScaled as u8,
+        Uint => UintScaled as u8,
+        Int => IntScaled as u8,
+        _ => 0,
+    };
+    VertexFormat {
+        kind: kind as u8,
+        scaled,
+        components,
+    }
+}
+
+#[repr(C)]
+pub struct VertexLayout {
+    stride: u32,
+    step_function: u8,
+    step_rate: u32,
+}
+
+#[repr(C)]
+pub struct VertexBinding {
+    stride: u32,
+    divisor: u32,
+    // One main and four extra buffers. Slot entries store Metal index + 1.
+    buffers: [u8; 5],
+    slot: u8,
+    fresh: bool,
+}
+
+impl VertexBinding {
+    pub fn bind(mut self, buffer: u8, layout: VertexLayout, dynamic_stride: u32) -> Self {
+        // The pipeline validates Metal buffer indices before a draw.
+        let Some(index) = buffer.checked_add(1) else {
+            self.slot = u8::MAX;
+            return self;
+        };
+        let Some(slot) = self.buffers.iter().position(|&b| b == 0 || b == index) else {
+            self.slot = u8::MAX;
+            return self;
+        };
+        self.slot = slot as u8;
+        self.fresh = self.buffers[slot] == 0;
+        self.buffers[slot] = index;
+        self.stride = if layout.stride == u32::MAX {
+            dynamic_stride
+        } else {
+            layout.stride
+        };
+        self.divisor = if layout.step_function == 2 {
+            layout.step_rate.max(1)
+        } else {
+            0
+        };
+        self
+    }
+}
+
+// Both mf_fs_ms.blend and mf_draw_rt use the same six bytes. Software
+// factors are Gallium's pipe_blendfactor, hardware factors are V3D's.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Blend {
+    src_rgb: u8,
+    dst_rgb: u8,
+    op_rgb: u8,
+    src_a: u8,
+    dst_a: u8,
+    op_a: u8,
+}
+
+#[repr(C)]
+pub struct Color {
+    pixel_format: u32,
+    blend: u8,
+    factors: Blend,
+    write_mask: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct DrawTarget {
+    blend: bool,
+    factors: Blend,
+    write_mask: u8,
+}
+
+#[repr(u8)]
+pub enum BlendMode {
+    Hardware,
+    Software,
+    InvalidXr,
+    InvalidBlend,
+}
+
+impl Blend {
+    fn map(self, factor: impl Fn(u8) -> u8) -> Self {
+        Self {
+            src_rgb: factor(self.src_rgb),
+            dst_rgb: factor(self.dst_rgb),
+            src_a: factor(self.src_a),
+            dst_a: factor(self.dst_a),
+            ..self
+        }
+    }
+}
+
+impl Color {
+    pub fn mode(
+        &self,
+        format: u32,
+        index: u8,
+        msaa: bool,
+        alpha_to_one: bool,
+        blendable: bool,
+    ) -> BlendMode {
+        if format == Native::Bgr10Xr as u32
+            && (index != 0 || msaa || self.blend != 0 || alpha_to_one)
+        {
+            return BlendMode::InvalidXr;
+        }
+        if self.blend == 0 {
+            return BlendMode::Hardware;
+        }
+        let b = self.factors;
+        let max = b.src_rgb.max(b.dst_rgb).max(b.src_a).max(b.dst_a);
+        if max > 18 || b.op_rgb > 4 || b.op_a > 4 {
+            return BlendMode::InvalidBlend;
+        }
+        // The tile buffer drops source alpha on one- and two-channel half floats.
+        let no_alpha = (format == Native::R16F as u32 || format == Native::Rg16F as u32)
+            && (matches!(b.src_rgb, 4 | 5) || matches!(b.dst_rgb, 4 | 5));
+        if !blendable || no_alpha || max > 14 {
+            BlendMode::Software
+        } else {
+            BlendMode::Hardware
+        }
+    }
+
+    // If any attachment needs shader blending, the shader blends all of
+    // them. Disabled attachments use source * one + destination * zero.
+    pub fn shader(&self) -> Blend {
+        const ONE: u8 = 1;
+        const ZERO: u8 = 17;
+        const PIPE: [u8; 19] = [
+            ZERO, ONE, 2, 18, 3, 19, 5, 21, 4, 20, 6, 7, 23, 8, 24, 9, 25, 10, 26,
+        ];
+        if self.blend == 0 {
+            return Blend {
+                src_rgb: ONE,
+                dst_rgb: ZERO,
+                op_rgb: 0,
+                src_a: ONE,
+                dst_a: ZERO,
+                op_a: 0,
+            };
+        }
+        self.factors
+            .map(|f| PIPE.get(usize::from(f)).copied().unwrap_or(ONE))
+    }
+
+    pub fn target(&self, format: u32, software: bool) -> DrawTarget {
+        if self.pixel_format == 0 {
+            return DrawTarget::default();
+        }
+        let write_mask = if format == Native::Bgr10Xr as u32 {
+            u8::from(self.write_mask & 14 != 0)
+        } else {
+            // Metal numbers channels from the high end of the low nibble.
+            self.write_mask.reverse_bits() >> 4
+        };
+        DrawTarget {
+            blend: self.blend != 0 && !software,
+            factors: self.factors.map(|f| target_factor(format, f)),
+            write_mask,
+        }
+    }
+}
+
+pub fn target_factor(format: u32, factor: u8) -> u8 {
+    // Blending reads destination alpha as one on these formats even if
+    // the tile buffer has storage for alpha.
+    if (8..=10).contains(&factor)
+        && [
+            Native::Rg11B10F,
+            Native::Rgb565,
+            Native::R8Unorm,
+            Native::Rg8Unorm,
+        ]
+        .iter()
+        .any(|&f| format == f as u32)
+    {
+        return u8::from(factor == 8);
+    }
+    const V3D: [u8; 15] = [0, 1, 2, 3, 6, 7, 4, 5, 8, 9, 14, 10, 11, 12, 13];
+    V3D.get(usize::from(factor)).copied().unwrap_or(u8::MAX)
+}
+
+#[repr(C)]
+pub struct ShaderIo {
+    writes_layer: bool,
+    writes_point_size: bool,
+    reads_point_coord: bool,
+}
+
+#[repr(C)]
+pub struct Primitive {
+    kind: u8,
+    layer_prim: u8,
+    points: u8,
+    restart: bool,
+}
+
+impl ShaderIo {
+    pub fn predict(&self, topology: u8) -> Primitive {
+        // Use the declared topology. QuartzCore triangle shaders can also
+        // access point attributes.
+        let primitive = match topology {
+            1 => 0,
+            2 => 1,
+            _ => 3,
+        };
+        self.primitive(primitive, false, 0, false, 0)
+    }
+
+    pub fn primitive(
+        &self,
+        metal: u8,
+        vertex_only: bool,
+        fill: u8,
+        flip: bool,
+        restart: u8,
+    ) -> Primitive {
+        // Vertex-only pipelines run every vertex, including incomplete
+        // primitives. Indexed restart still follows the original Metal draw.
+        let raster = if vertex_only { 0 } else { metal };
+        // mf_prim_type and 1 + MF_GS_PRIM_* in the layered variant key.
+        let (kind, layer) = match raster {
+            0 => (5, 1),
+            1 => (3, 2),
+            2 => (4, 2),
+            3 => (0, 3),
+            4 => (1, 4),
+            _ => (u8::MAX, 0),
+        };
+        let points =
+            if (raster == 0 || fill == 2) && (self.writes_point_size || self.reads_point_coord) {
+                1 + u8::from(flip && self.reads_point_coord)
+            } else {
+                0
+            };
+        Primitive {
+            kind,
+            layer_prim: if self.writes_layer { layer } else { 0 },
+            points,
+            restart: if restart == 0 {
+                matches!(metal, 2 | 4)
+            } else {
+                restart == 2
+            },
+        }
+    }
+}
+
+#[repr(C)]
+pub struct MetalStencil {
+    compare: u8,
+    fail: u8,
+    depth_fail: u8,
+    pass: u8,
+    read_mask: u8,
+    write_mask: u8,
+}
+
+#[repr(C)]
+pub struct Stencil {
+    func: u8,
+    fail_op: u8,
+    depth_fail_op: u8,
+    pass_op: u8,
+    compare_mask: u8,
+    write_mask: u8,
+    reference: u8,
+}
+
+impl MetalStencil {
+    pub fn face(&self, reference: u32) -> Stencil {
+        // Keep and Zero have the opposite order in mf_stencil_op.
+        let op = |value| match value {
+            0 => 1,
+            1 => 0,
+            _ => value,
+        };
+        Stencil {
+            func: self.compare,
+            fail_op: op(self.fail),
+            depth_fail_op: op(self.depth_fail),
+            pass_op: op(self.pass),
+            compare_mask: self.read_mask,
+            write_mask: self.write_mask,
+            reference: reference as u8,
+        }
+    }
+}
+
+const _: () = {
+    assert!(size_of::<VertexFormat>() == 3 && align_of::<VertexFormat>() == 1);
+    assert!(offset_of!(VertexFormat, kind) == 0);
+    assert!(offset_of!(VertexFormat, scaled) == 1);
+    assert!(offset_of!(VertexFormat, components) == 2);
+    assert!(size_of::<VertexLayout>() == 12 && align_of::<VertexLayout>() == 4);
+    assert!(offset_of!(VertexLayout, stride) == 0);
+    assert!(offset_of!(VertexLayout, step_function) == 4);
+    assert!(offset_of!(VertexLayout, step_rate) == 8);
+    assert!(size_of::<VertexBinding>() == 16 && align_of::<VertexBinding>() == 4);
+    assert!(offset_of!(VertexBinding, stride) == 0);
+    assert!(offset_of!(VertexBinding, divisor) == 4);
+    assert!(offset_of!(VertexBinding, buffers) == 8);
+    assert!(offset_of!(VertexBinding, slot) == 13);
+    assert!(offset_of!(VertexBinding, fresh) == 14);
+    assert!(size_of::<Blend>() == 6 && align_of::<Blend>() == 1);
+    assert!(offset_of!(Blend, src_rgb) == 0);
+    assert!(offset_of!(Blend, dst_rgb) == 1);
+    assert!(offset_of!(Blend, op_rgb) == 2);
+    assert!(offset_of!(Blend, src_a) == 3);
+    assert!(offset_of!(Blend, dst_a) == 4);
+    assert!(offset_of!(Blend, op_a) == 5);
+    assert!(size_of::<Color>() == 12 && align_of::<Color>() == 4);
+    assert!(offset_of!(Color, pixel_format) == 0);
+    assert!(offset_of!(Color, blend) == 4);
+    assert!(offset_of!(Color, factors) == 5);
+    assert!(offset_of!(Color, write_mask) == 11);
+    assert!(size_of::<DrawTarget>() == 8 && align_of::<DrawTarget>() == 1);
+    assert!(offset_of!(DrawTarget, blend) == 0);
+    assert!(offset_of!(DrawTarget, factors) == 1);
+    assert!(offset_of!(DrawTarget, write_mask) == 7);
+    assert!(size_of::<ShaderIo>() == 3 && align_of::<ShaderIo>() == 1);
+    assert!(offset_of!(ShaderIo, writes_layer) == 0);
+    assert!(offset_of!(ShaderIo, writes_point_size) == 1);
+    assert!(offset_of!(ShaderIo, reads_point_coord) == 2);
+    assert!(size_of::<Primitive>() == 4 && align_of::<Primitive>() == 1);
+    assert!(offset_of!(Primitive, kind) == 0);
+    assert!(offset_of!(Primitive, layer_prim) == 1);
+    assert!(offset_of!(Primitive, points) == 2);
+    assert!(offset_of!(Primitive, restart) == 3);
+    assert!(size_of::<MetalStencil>() == 6 && align_of::<MetalStencil>() == 1);
+    assert!(offset_of!(MetalStencil, compare) == 0);
+    assert!(offset_of!(MetalStencil, fail) == 1);
+    assert!(offset_of!(MetalStencil, depth_fail) == 2);
+    assert!(offset_of!(MetalStencil, pass) == 3);
+    assert!(offset_of!(MetalStencil, read_mask) == 4);
+    assert!(offset_of!(MetalStencil, write_mask) == 5);
+    assert!(size_of::<Stencil>() == 7 && align_of::<Stencil>() == 1);
+    assert!(offset_of!(Stencil, func) == 0);
+    assert!(offset_of!(Stencil, fail_op) == 1);
+    assert!(offset_of!(Stencil, depth_fail_op) == 2);
+    assert!(offset_of!(Stencil, pass_op) == 3);
+    assert!(offset_of!(Stencil, compare_mask) == 4);
+    assert!(offset_of!(Stencil, write_mask) == 5);
+    assert!(offset_of!(Stencil, reference) == 6);
+};

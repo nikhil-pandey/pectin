@@ -1,4 +1,4 @@
-//! Metal compute compiler support.
+//! Metal compute and render compiler support.
 
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -6,6 +6,8 @@
 
 mod compiler;
 mod compiler_ffi;
+mod render;
+mod render_ffi;
 mod shadow;
 mod shadow_ffi;
 mod texture;
