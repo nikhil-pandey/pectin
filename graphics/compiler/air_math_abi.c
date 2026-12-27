@@ -265,3 +265,66 @@ pectin_nir_image_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, 
 
 OP(pad_vec4)(nir_builder *b, value x) { return nir_pad_vec4(b, x); }
 OP(raster_samples)(nir_builder *b) { return nir_load_rasterization_samples_amd(b); }
+
+/* Generated Mesa builders for nir/simd.rs. Keep the table in Reduction order. */
+static const nir_op reduction_ops[] = {
+   nir_op_fadd, nir_op_iadd, nir_op_fmul, nir_op_imul, nir_op_fmin, nir_op_imin, nir_op_umin,
+   nir_op_fmax, nir_op_imax, nir_op_umax, nir_op_iand, nir_op_ior, nir_op_ixor,
+};
+OP(reduce)(nir_builder *b, value x, uint32_t op, uint32_t cluster)
+{
+   return nir_reduce(b, x, .reduction_op = reduction_ops[op], .cluster_size = cluster);
+}
+OP(inclusive_scan)(nir_builder *b, value x, uint32_t op)
+{
+   return nir_inclusive_scan(b, x, .reduction_op = reduction_ops[op]);
+}
+OP(exclusive_scan)(nir_builder *b, value x, uint32_t op)
+{
+   return nir_exclusive_scan(b, x, .reduction_op = reduction_ops[op]);
+}
+OP(combine)(nir_builder *b, uint32_t op, value left, value right)
+{
+   return nir_build_alu2(b, reduction_ops[op], left, right);
+}
+OP(subgroup_size)(nir_builder *b) { return nir_load_subgroup_size(b); }
+OP(subgroup_lane)(nir_builder *b) { return nir_load_subgroup_invocation(b); }
+OP(local_index)(nir_builder *b) { return nir_load_local_invocation_index(b); }
+OP(elect)(nir_builder *b) { return nir_elect(b, 1); }
+OP(vote_any)(nir_builder *b, value x) { return nir_vote_any(b, 1, x); }
+OP(vote_all)(nir_builder *b, value x) { return nir_vote_all(b, 1, x); }
+OP(ballot)(nir_builder *b, value x) { return nir_ballot(b, 1, 32, x); }
+UNARY(read_first_invocation)
+BINARY(shuffle)
+BINARY(shuffle_xor)
+BINARY(shuffle_down)
+BINARY(shuffle_up)
+IMM(replicate, uint32_t)
+
+OP(load_shared)(nir_builder *b, uint32_t width, value address)
+{
+   return nir_load_shared(b, width, 32, address, .align_mul = 4, .align_offset = 0);
+}
+void pectin_nir_store_shared(nir_builder *b, value x, value address)
+{
+   nir_store_shared(b, x, address, .write_mask = nir_component_mask(x->num_components),
+                    .align_mul = 4, .align_offset = 0);
+}
+void pectin_nir_barrier(nir_builder *b, bool workgroup, bool ssbo)
+{
+   nir_barrier(b, .execution_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_NONE,
+               .memory_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_SUBGROUP,
+               .memory_semantics = NIR_MEMORY_ACQ_REL,
+               .memory_modes = nir_var_mem_shared | (ssbo ? nir_var_mem_ssbo : 0));
+}
+uint32_t pectin_nir_shared_size(nir_builder *b) { return b->shader->info.shared_size; }
+void pectin_nir_set_shared_size(nir_builder *b, uint32_t size) { b->shader->info.shared_size = size; }
+bool pectin_nir_in_entry(nir_builder *b, value x) { return nir_def_instr(x)->block == nir_start_block(b->impl); }
+
+_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
+void pectin_nir_after_def(nir_builder *b, value x, nir_cursor *saved)
+{
+   *saved = b->cursor;
+   b->cursor = nir_after_instr_and_phis(nir_def_instr(x));
+}
+void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cursor = *saved; }

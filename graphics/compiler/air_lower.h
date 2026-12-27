@@ -94,6 +94,49 @@ typedef struct mf_air_texture_operand (*mf_air_texture_lookup)(void *data, LLVMV
 bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
                          void *data, mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
 
+/* Tile functions share published lane values across calls in one shader.
+ * Start with a zeroed state and supply the uniform argument mask. */
+struct mf_air_publication {
+   nir_def *def;
+   uint32_t offset;
+   bool is_float;
+};
+struct mf_air_tile_state {
+   uint64_t uniform_args;
+   uint32_t scratch, count;
+   struct mf_air_publication published[16];
+};
+enum mf_air_simd_status {
+   MF_SIMD_OTHER,
+   MF_SIMD_HANDLED,
+   MF_SIMD_MISSING,
+   MF_SIMD_SCRATCH,
+   MF_SIMD_DIVERGENT,
+   MF_SIMD_BARRIER,
+   MF_SIMD_UNSUPPORTED,
+};
+struct mf_air_simd_result {
+   nir_def *value;
+   uint32_t status;
+   bool has_subgroups;
+};
+_Static_assert(sizeof(struct mf_air_publication) == 16 && _Alignof(struct mf_air_publication) == 8 &&
+               offsetof(struct mf_air_publication, offset) == 8 && offsetof(struct mf_air_publication, is_float) == 12,
+               "AIR lane publication");
+_Static_assert(sizeof(struct mf_air_tile_state) == 272 && _Alignof(struct mf_air_tile_state) == 8 &&
+               offsetof(struct mf_air_tile_state, scratch) == 8 && offsetof(struct mf_air_tile_state, count) == 12 &&
+               offsetof(struct mf_air_tile_state, published) == 16, "AIR tile state");
+_Static_assert(sizeof(struct mf_air_simd_result) == 16 && _Alignof(struct mf_air_simd_result) == 8 &&
+               offsetof(struct mf_air_simd_result, status) == 8 && offsetof(struct mf_air_simd_result, has_subgroups) == 12,
+               "AIR SIMD result");
+
+/* The block lookup borrows the translator's map synchronously. Pass NULL
+ * for tile outside tile functions. args is the same array as mf_air_intrinsic. */
+typedef bool (*mf_air_same_block)(void *blocks, LLVMBasicBlockRef block, nir_def *value);
+struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, const char *name, nir_def *const *args,
+                                           uint32_t count, bool int64, struct mf_air_tile_state *tile,
+                                           void *blocks, mf_air_same_block same_block);
+
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */
 nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,

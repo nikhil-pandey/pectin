@@ -268,6 +268,7 @@ flowchart TD
     AIR --> AirTextures[Texture operations and size queries]
     AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
+    AIR --> Simd[SIMD groups and tile shader operations]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
@@ -354,7 +355,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -617,6 +618,11 @@ The AIR texture port from `eeec4e2` matched 7,032 fixture comparisons including 
 cases. The harness compares operand identities, serialized NIR, resource dimensions, gradient flags and
 diagnostics. Linux ARM64 used patched Mesa and LLVM 23.1 with LLVM 22 headers supplemented by the two
 branch declarations. Run the same fixtures with the target LLVM on macOS.
+
+The SIMD group port from `934fb84` matched the corrected C in 13,098 calls, including 2,114 diagnostics.
+The comparison checked serialized instructions, subgroup flags, scratch storage and publication counts.
+The native suite now compares 26 subgroup operations in six modes. The existing 19,780 lowering cases and
+V3D optimizer checks passed. Verify lane behavior and barriers on hardware.
 
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
