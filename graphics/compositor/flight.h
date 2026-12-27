@@ -25,6 +25,26 @@ struct pectin_flights {
 enum { PECTIN_WAIT_IDLE, PECTIN_WAIT_SEQUENCE, PECTIN_WAIT_SKIP_SYNC, PECTIN_WAIT_CACHE_SYNC };
 struct pectin_timing { uint64_t total, submission, wait, batches; };
 
+/* Synchronous operations under g_lock. Only failed may access the queue
+ * or change the recording. BOs and the IOKit client stay live through
+ * completion and any post-sync. No callback unwinds or retains pointers. */
+struct mf_iokit;
+struct pectin_wait_ops {
+   struct pectin_flights *queue;
+   const uint32_t *parts;
+   bool (*needs_wait)(const struct mf_submit_cl *, const struct mf_bo *, bool);
+   uint64_t (*now_us)(void);
+   bool (*wait)(struct mf_iokit *, uint64_t);
+   uint64_t (*now_ns)(void);
+   void (*latency)(uint64_t);
+   void (*record_sync)(uint64_t, uint64_t, uint64_t, uint32_t, uint32_t);
+   bool (*sync)(struct mf_iokit *, const struct mf_bo *);
+   void (*failed)(int index);
+};
+
+void pectin_wait_slot(const struct pectin_wait_ops *, struct mf_iokit *, int index);
+void pectin_wait_all(const struct pectin_wait_ops *, struct mf_iokit *, bool traced);
+bool pectin_wait_dependencies(const struct pectin_wait_ops *, struct mf_iokit *, const struct mf_submit_cl *);
 int pectin_publish_submission(struct pectin_flights *, struct mf_bo target, const struct pectin_foreign *,
                               struct pectin_publication);
 uint32_t pectin_start_wait(struct pectin_flights *, int index);
@@ -71,6 +91,17 @@ CHECK_FIELD(pectin_timing, total, 0);
 CHECK_FIELD(pectin_timing, submission, 8);
 CHECK_FIELD(pectin_timing, wait, 16);
 CHECK_FIELD(pectin_timing, batches, 24);
+CHECK_LAYOUT(pectin_wait_ops, 80, 8);
+CHECK_FIELD(pectin_wait_ops, queue, 0);
+CHECK_FIELD(pectin_wait_ops, parts, 8);
+CHECK_FIELD(pectin_wait_ops, needs_wait, 16);
+CHECK_FIELD(pectin_wait_ops, now_us, 24);
+CHECK_FIELD(pectin_wait_ops, wait, 32);
+CHECK_FIELD(pectin_wait_ops, now_ns, 40);
+CHECK_FIELD(pectin_wait_ops, latency, 48);
+CHECK_FIELD(pectin_wait_ops, record_sync, 56);
+CHECK_FIELD(pectin_wait_ops, sync, 64);
+CHECK_FIELD(pectin_wait_ops, failed, 72);
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

@@ -2,9 +2,10 @@
 //! wait and any post-sync finish under g_lock. Slot-owned BOs remain native.
 #![forbid(unsafe_code)]
 
+use crate::runtime;
 use crate::schedule::Pending;
 use crate::storage::{Buffer, Foreign};
-use crate::submission::{SLOTS, Slots};
+use crate::submission::{self, SLOTS, Slots};
 
 #[repr(C)]
 pub struct Publication {
@@ -116,6 +117,70 @@ impl Queue {
             0
         }
     }
+}
+
+// Only the device operations can run with the slot borrowed. Failure
+// recovery can change slot ownership and publish the open job's receipts.
+pub trait Device {
+    fn needs_wait(&self, target: &Buffer, post: bool) -> bool;
+    fn now_us(&self) -> u64;
+    fn wait(&self, sequence: u64) -> bool;
+    fn now_ns(&self) -> u64;
+    fn latency(&self, ns: u64);
+    fn skipped(&self, bytes: u32);
+    fn sync(&self, target: &Buffer) -> bool;
+}
+
+pub trait Completions {
+    fn state(&mut self) -> (&mut Queue, &impl Device);
+    fn parts(&self) -> u32;
+    fn failed(&mut self, index: i32);
+}
+
+pub fn wait_slot(jobs: &mut impl Completions, index: i32) {
+    let (queue, device) = jobs.state();
+    let i = index as usize;
+    let job = &queue.jobs[i];
+    if !queue.pending[i] || !device.needs_wait(&job.target, job.post) {
+        return;
+    }
+    let action = queue.start_wait(index);
+    let job = &queue.jobs[i];
+    let start = device.now_us();
+    let mut ok = device.wait(job.sequence);
+    if ok {
+        if job.submitted != 0 {
+            device.latency(device.now_ns().wrapping_sub(job.submitted));
+        }
+        match action {
+            Wait::SkipSync => device.skipped(job.target.size),
+            Wait::CacheSync => ok = device.sync(&job.target),
+            Wait::Sequence | Wait::Idle => {}
+        }
+    }
+    runtime::elapsed(start, device.now_us(), true);
+    if !ok {
+        jobs.failed(index);
+    }
+}
+
+pub fn wait_all(jobs: &mut impl Completions, traced: bool) {
+    let slots = jobs.state().0.slots;
+    // A flush starts with the oldest job. For a traced submission, finish
+    // every other slot before measuring the job just published.
+    let start = if traced {
+        slots.last + 1
+    } else {
+        slots.current
+    };
+    submission::visit(start, |index| wait_slot(jobs, index));
+}
+
+pub fn wait_dependencies(jobs: &mut impl Completions) -> bool {
+    let parts = jobs.parts();
+    wait_all(jobs, false);
+    // Even a single failure can release shared passes without pausing the GPU.
+    !runtime::dead() && jobs.parts() == parts
 }
 
 #[repr(C)]

@@ -359,7 +359,8 @@ flowchart TD
     Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
     Slots --> Flight[Pending jobs and completion accounting]
-    Flight --> Runtime[GPU availability, recovery and diagnostics]
+    Flight --> Waits[Slot waits, pending dependencies and post-sync]
+    Waits --> Runtime[GPU availability, recovery and diagnostics]
     Flight --> Order[Park, restore and replay deferred clears]
     Order --> Pool[Job slots, secondary targets and shared pass retries]
     Pool --> Submit[Batch submission and receipts]
@@ -404,7 +405,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -983,6 +984,10 @@ batch lifetime and submission.
   matched. An injected failure starting a hardware clear retained the original draw path and reacquired
   the lock. That trace matched three submissions, three waits, two syncs, five draws and three hardware clears.
   The offline renderer, failure recovery and 131 shared jobs passed. Both Darwin objects call Rust.
+- [x] Move wait order and completion handling from `dd1370e` to Rust. The 12,288 scripted sequences matched
+  143,104 waits, 32,832 cache syncs, 31,904 skips and 18,560 injected failures. Both Darwin adapters call
+  Rust. The offline renderer, failure recovery, seven native traces and 131 shared jobs passed. Verify live
+  cache synchronization and completion timing on the Pi.
 - [x] Port pooled job creation and shared-pass retries from `212bf17`. Compare 12,288 sequences covering
   slot reuse, held clear replay, secondary targets, failed starts and receipt limits. The seven native
   traces matched. Offline rendering, failure recovery and 131 simulated shared jobs passed on Linux ARM64.

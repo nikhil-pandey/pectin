@@ -371,45 +371,31 @@ mfws_last_kr(const struct mf_iokit *client)
 }
 
 static void
-wait_slot_locked(int idx)
+wait_failed(int idx)
 {
-   const uint32_t wait = pectin_start_wait(&g_queue, idx);
-   if (wait == PECTIN_WAIT_IDLE)
-      return;
    const struct pectin_flight *sl = &g_queue.jobs[idx];
-   struct mf_iokit *kio = (struct mf_iokit *)g_dev.backend;
-   const uint64_t start = now_us();
-   bool ok = mf_iokit_wait_seqno(kio, sl->sequence);
-   if (ok && sl->submitted)
-      mf_perf_record_job_latency(mf_perf_now_ns() - sl->submitted);
-   if (ok && wait == PECTIN_WAIT_SKIP_SYNC)
-      mf_perf_record_sync(0, 0, sl->target.size, 0, 1);
-   if (ok && wait == PECTIN_WAIT_CACHE_SYNC)
-      ok = mf_iokit_cache_sync(kio, &sl->target);
-   pectin_ws_elapsed(start, now_us(), true);
-   if (!ok) {
-      char why[96];
-      snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(kio),
-               sl->draws, sl->width, sl->height);
-      go_dead(why);
-   }
+   char why[96];
+   snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(g_dev.backend),
+            sl->draws, sl->width, sl->height);
+   go_dead(why);
 }
 
-/* Check pending at each visit since a previous wait can fail. */
+static const struct pectin_wait_ops g_wait = {
+   .queue = &g_queue, .parts = &g_batch.record.parts, .needs_wait = mf_render_needs_wait,
+   .now_us = now_us, .wait = mf_iokit_wait_seqno, .now_ns = mf_perf_now_ns, .latency = mf_perf_record_job_latency,
+   .record_sync = mf_perf_record_sync, .sync = mf_iokit_cache_sync, .failed = wait_failed,
+};
+
 static void
-wait_submission(const void *context, int idx)
+wait_slot_locked(int idx)
 {
-   const struct mf_submit_cl *sub = context;
-   const struct pectin_flight *slot = &g_queue.jobs[idx];
-   if (!sub || (g_queue.pending[idx] && mf_render_needs_wait(sub, &slot->target, slot->post)))
-      wait_slot_locked(idx);
+   pectin_wait_slot(&g_wait, g_dev.backend, idx);
 }
 
 static void
 wait_all_locked(void)
 {
-   /* The current slot holds the oldest inflight job. */
-   pectin_visit_slots(g_queue.slots.current, NULL, wait_submission);
+   pectin_wait_all(&g_wait, g_dev.backend, false);
 }
 
 /* ---- clearfold: a clear-only job becomes the clear of the next pass on its target ----
@@ -580,11 +566,7 @@ wait_dependencies(void *context)
 {
    struct batch_dispatch *job = context;
    job->client = has_async_v2() ? g_dev.backend : NULL;
-   if (!job->client)
-      return true;
-   const uint32_t parts = g_batch.record.parts;
-   pectin_visit_slots(g_queue.slots.current, &job->sub, wait_submission);
-   return !pectin_ws_dead() && g_batch.record.parts == parts;
+   return !job->client || pectin_wait_dependencies(&g_wait, job->client, &job->sub);
 }
 
 static uint64_t
@@ -639,7 +621,7 @@ publish_submission(void *context, uint64_t seq)
    const int idx = pectin_publish_submission(&g_queue, g_batch.dst_bo, &g_batch.foreign, submission);
    if (mf_perf_tracing()) {
       /* traced frame: the job runs alone, so the wait is its GPU time */
-      pectin_visit_slots(idx + 1, NULL, wait_submission);
+      pectin_wait_all(&g_wait, job->client, true);
       const uint64_t tw = mf_perf_now_ns();
       const struct pectin_flight *sl = &g_queue.jobs[idx];
       mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,

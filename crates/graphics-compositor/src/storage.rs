@@ -20,7 +20,7 @@ pub(crate) type Handle = Option<NonNull<c_void>>;
 pub struct Buffer {
     pub(crate) handle: u32,
     offset: u32,
-    size: u32,
+    pub(crate) size: u32,
     map: Handle,
     no_sync: bool,
     pub(crate) no_post_sync: bool,
