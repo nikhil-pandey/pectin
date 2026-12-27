@@ -12,8 +12,8 @@ pub struct Color(pub [f32; 4]);
 
 #[repr(C)]
 pub struct Clear {
-    color: Color,
-    action: u32,
+    pub(crate) color: Color,
+    pub(crate) action: u32,
 }
 
 #[repr(C)]
@@ -27,11 +27,12 @@ const _: () = {
     assert!(size_of::<Quad>() == 240 && align_of::<Quad>() == 4 && offset_of!(Quad, 0) == 0);
 };
 
+pub(crate) const REJECT: u32 = 0;
+const DRAW: u32 = 1;
+pub(crate) const HARDWARE: u32 = 2;
+
 impl Surface {
     pub fn clear(&self, input: Color) -> Clear {
-        const REJECT: u32 = 0;
-        const DRAW: u32 = 1;
-        const HARDWARE: u32 = 2;
         let color = Color(input.0.map(|x| x.clamp(0.0, 1.0)));
         let zero = color.0 == [0.0; 4];
         let supported = match self.fmt {

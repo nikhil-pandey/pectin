@@ -152,17 +152,20 @@ impl Stages {
     };
 }
 
+pub(crate) const SKIP: i32 = 1;
+pub(crate) const DRAW: i32 = 2;
+
 #[derive(Default)]
 #[repr(C)]
 pub struct Raster {
-    status: i32,
+    pub(crate) status: i32,
     pub(crate) shader_blend: i32,
     pub(crate) hardware_blend: i32,
     pub(crate) custom: i32,
     pub(crate) factors: [i32; 6],
     mask: u32,
     pub(crate) disabled: u32,
-    clip: crate::geometry::Rect,
+    pub(crate) clip: crate::geometry::Rect,
     pub(crate) triangles: u32,
 }
 
@@ -193,8 +196,6 @@ impl Draw {
         const NONE: i32 = 0;
         const SOURCE_OVER: i32 = 1;
         const STATE: i32 = 2;
-        const SKIP: i32 = 1;
-        const DRAW: i32 = 2;
         let mut plan = Raster::default();
         if self.blend == STATE
             && self

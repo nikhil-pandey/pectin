@@ -254,6 +254,7 @@ impl BlurSource {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Crop {
     pub x: u32,
     pub y: u32,

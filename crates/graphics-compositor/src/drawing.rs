@@ -2,6 +2,8 @@
 //! A reservation is advisory until any submission and clear replay finish.
 #![forbid(unsafe_code)]
 
+pub mod render;
+
 use crate::batch::{Content, SurfaceRef, SyncHistory};
 use crate::draw_plan::{Action, Inputs, Sample};
 use crate::order::{self, Jobs};
@@ -44,6 +46,7 @@ pub struct Texture {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Prepared {
     pub inputs: Inputs,
     sources: [Source; 2],

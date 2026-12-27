@@ -1,7 +1,13 @@
-#include "drawing.h"
+#include "render.h"
+#include "params.h"
+#include "runtime.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+static bool mfws_off(const char *name) { return false; }
+static bool ycc2p_plain(const float m[12]) { return true; }
+#include "pipeline.h"
 
 static struct pectin_recording open, parked;
 static struct pectin_flights queue = {.slots.parked = -1};
@@ -43,7 +49,6 @@ wait_slot(int slot)
       queue.pending[8] = false;
 }
 
-#include "drawing_reference.inc"
 
 static const struct pectin_order order = {
    .open = &open, .parked = &parked, .queue = &queue, .held = &held,
@@ -152,6 +157,8 @@ bind(bool split)
    return status.reason;
 }
 
+#include "drawing_reference.inc"
+
 static void
 uploads_and_switches(void)
 {
@@ -238,12 +245,253 @@ blur_copies(void)
    }
 }
 
+static bool reference, locked;
+static unsigned attempts, replacements, starts, fallbacks;
+
+static void
+replace_color(const struct pectin_color *value)
+{
+   assert(locked && open.active);
+   replacements++;
+   load = MF_LOAD_CLEAR;
+   memcpy(color, value->rgba, sizeof(color));
+}
+
+static bool
+start_clear(const struct mfws_surface *dst, const struct pectin_color *value)
+{
+   assert(locked && !open.active);
+   starts++;
+   if (fail_begin)
+      return false;
+   pectin_begin_recording(&open, target_key(dst), 0, 0);
+   load = MF_LOAD_CLEAR;
+   memcpy(color, value->rgba, sizeof(color));
+   return true;
+}
+
+static bool
+try_clear(uint32_t conn, const struct mfws_surface *dst, const struct pectin_color *value)
+{
+   assert(conn == 47 && !locked);
+   locked = true;
+   attempts++;
+   bool ok = reference ? reference_hardware(dst, value, replace_color, start_clear) :
+      pectin_hardware_clear(&order, target_key(dst), dst, value, replace_color, start_clear);
+   locked = false;
+   return ok;
+}
+
+static bool
+fallback_draw(uint32_t conn, const struct mfws_surface *dst, const struct pectin_quad *quad)
+{
+   assert(conn == 47 && !locked);
+   fallbacks++;
+   const struct pectin_color rgba = {{0, 0.5f, 1, 1}};
+   const struct pectin_quad expected = pectin_full_quad(dst->width, dst->height, rgba, false);
+   assert(!memcmp(quad, &expected, sizeof(*quad)));
+   return true;
+}
+
+struct clear_result {
+   uint32_t success, attempts, replacements, starts, fallbacks, finishes, active, clear, draws, hardware;
+   float color[4];
+};
+
+static struct clear_result
+run_clear(unsigned flags, bool original)
+{
+   reference = original;
+   attempts = replacements = starts = fallbacks = finishes = 0;
+   const float rgba[] = {-1, 0.5f, 2, 1};
+   const struct mfws_surface dst = {
+      .handle = 41, .va = 8192, .width = 64, .height = 32, .bpp = 4, .pitch = 512, .len = 16384,
+      .fmt = flags & 1 ? MFWS_FMT_RG16U : flags & 2 ? MFWS_FMT_RGBA16F : MFWS_FMT_BGRA8,
+   };
+   const struct pectin_clear plan = plan_clear(&dst, rgba);
+   open = (struct pectin_recording){.active = flags & 4, .target = target_key(&dst)};
+   if (flags & 8)
+      open.target.va++;
+   open.progress.draws = !!(flags & 16);
+   fail_begin = flags & 32;
+   load = MF_LOAD_LOAD;
+   memset(color, 0, sizeof(color));
+   const struct pectin_ws_statistics before = pectin_ws_statistics();
+   bool ok = reference ? reference_clear(&dst, plan, try_clear, fallback_draw) :
+      pectin_clear_surface(47, &dst, plan, dst.width, dst.height, try_clear, fallback_draw);
+   const struct pectin_ws_statistics after = pectin_ws_statistics();
+   return (struct clear_result){
+      ok, attempts, replacements, starts, fallbacks, finishes, open.active, load == MF_LOAD_CLEAR,
+      after.draws - before.draws, after.hw_clears - before.hw_clears, {color[0], color[1], color[2], color[3]},
+   };
+}
+
+static void
+clear_paths(void)
+{
+   for (unsigned flags = 0; flags < 64; flags++) {
+      const struct clear_result expected = run_clear(flags, true);
+      const struct clear_result actual = run_clear(flags, false);
+      assert(!memcmp(&expected, &actual, sizeof(expected)));
+   }
+   fail_begin = false;
+}
+
+static enum { SUCCESS, CLIPPED, LIMIT, NO_PIPE, EMPTY, ALLOC_FAILED, COPY_FAILED, ENCODE_FAILED } fault;
+static unsigned selected, compiled, emitted, copied, encoded, destroyed, traced;
+static struct mf_surface tiled;
+static struct mf_render_pipeline pipe;
+
+static void
+select_target(void *ctx, bool track, bool blur, struct mfws_ref reads[2])
+{
+   assert(ctx == &draw && track && blur);
+   selected++;
+   reads[0] = (struct mfws_ref){.handle = draw.tex[0].handle};
+}
+
+static bool
+crop(const struct mfws_draw *d, struct blur_region *region)
+{
+   assert(d == &draw);
+   *region = (struct blur_region){24, 29, 43, 38, 20480};
+   return true;
+}
+
+static uint64_t
+keys(void *ctx, uint32_t *blocks, bool *unbounded)
+{
+   *blocks = 1;
+   *unbounded = false;
+   return 1ull << 47;
+}
+
+static const struct mf_render_pipeline *
+compile(uint64_t key)
+{
+   compiled++;
+   assert(key & (1ull << 47));
+   assert(!!(key & (1ull << 46)) == !open.progress.draws);
+   return fault == NO_PIPE ? NULL : &pipe;
+}
+
+static struct pectin_stream_buffers
+streams(void)
+{
+   return (struct pectin_stream_buffers){&compact, &vertex, &params};
+}
+
+static struct pectin_draw_room
+room(struct mf_bo *const **buffers)
+{
+   *buffers = NULL;
+   return (struct pectin_draw_room){
+      .active = open.active, .streams = streams(), .commands_fit = true,
+      .usage = {open.progress.vb_used, open.progress.param_used},
+   };
+}
+
+static uint32_t
+emit(void *ctx, const struct pectin_raster *raster, const struct pectin_bound *textures,
+     const struct pectin_selected *selected, uint32_t bytes, uint64_t key, struct mf_rect *clip)
+{
+   assert(ctx == &draw && textures->buffers[0]->handle == draw.tex[0].handle);
+   assert(selected->vertex == &compact && key == (1ull << 47) && bytes == 2048);
+   assert(clip->x1 == 64 && clip->y1 == 64 && raster->ntri == 2);
+   clip->x1 = 48;
+   emitted++;
+   return fault == EMPTY ? 0 : 3;
+}
+
+static uint32_t blur_capacity(void) { return 1024; }
+
+static uint32_t
+copy_blur(void *ctx, const struct pectin_bound *textures, struct blur_region region,
+          struct pectin_blur_copy plan, struct mf_surface **surface)
+{
+   assert(plan.ready && plan.allocate && plan.offset == region.y * 2048 + region.x * 8);
+   copied++;
+   if (fault == ALLOC_FAILED)
+      return PECTIN_BLUR_ALLOC_FAILED;
+   if (fault == COPY_FAILED)
+      return PECTIN_BLUR_COPY_FAILED;
+   *surface = &tiled;
+   return PECTIN_BLUR_DONE;
+}
+
+static bool
+encode(void *ctx, const struct pectin_draw_plan *plan, const struct pectin_raster *raster,
+       const struct pectin_bound *textures, const struct pectin_draw_bindings *bindings)
+{
+   assert(bindings->pipeline == &pipe && bindings->vertex == &compact);
+   assert(bindings->width == 64 && bindings->height == 64 && bindings->clip.x1 == 48);
+   assert(bindings->vertex_offset == open.progress.vb_used && bindings->count == 3);
+   assert(bindings->textures[0] == textures->buffers[0] && !bindings->textures[1]);
+   assert(bindings->tiled == (plan->tiled ? &tiled : NULL));
+   encoded++;
+   return fault != ENCODE_FAILED;
+}
+
+static void destroy(void *ctx) { assert(!open.active); destroyed++; }
+
+static void
+trace(void *ctx, struct mf_rect clip, struct blur_region region, bool is_tiled)
+{
+   assert(is_tiled && clip.x1 == 48 && region.w == 43 && open.progress.draws == 1);
+   traced++;
+}
+
+static void
+render_paths(void)
+{
+   const struct pectin_render_ops renderer = {
+      .textures = &ops, .select_target = select_target, .raster = raster_plan, .settings = pipeline_settings,
+      .crop = crop, .keys = keys, .pipeline = compile, .room = room, .streams = streams, .emit = emit,
+      .capacity = blur_capacity, .blur = copy_blur, .encode = encode, .destroy = destroy, .trace = trace,
+   };
+   stages = (struct stage_draw){.op = MFWS_OP_BLUR, .ntex = 1, .used = {true}, .fmt = {MFWS_FMT_RGBA16F_RAW}};
+   draw = (struct mfws_draw){
+      .dst = {.handle = 900, .width = 64, .height = 64},
+      .tex = {{.handle = 6, .va = 4096, .len = 2048 * 256, .pitch = 2048, .height = 256, .width = 256,
+               .fmt = MFWS_FMT_RGBA16F_RAW, .linear = 1, .normalized = 1, .gpu_clean = 1}},
+      .op = MFWS_OP_BLUR, .blur_taps = 4, .blur_sym = 2, .strip = 1, .clip_y1 = 64,
+   };
+   queue = (struct pectin_flights){.slots.parked = -1};
+   for (fault = SUCCESS; fault <= ENCODE_FAILED; fault++) {
+      selected = compiled = emitted = copied = encoded = destroyed = traced = 0;
+      open = (struct pectin_recording){0};
+      draw.clip_x1 = fault == CLIPPED ? 0 : 64;
+      draw.count = fault == LIMIT ? 4372 : 4;
+      const struct pectin_ws_statistics before = pectin_ws_statistics();
+      const struct pectin_binding_status result = pectin_render_draw(&renderer, &draw, &draw, &stages, target_key(&draw.dst));
+      assert(selected == 1 && result.ready == (fault == SUCCESS || fault == CLIPPED || fault == EMPTY));
+      assert(compiled == (fault != CLIPPED && fault != LIMIT));
+      assert(emitted == (fault == SUCCESS || fault >= EMPTY));
+      assert(copied == (fault == SUCCESS || fault >= ALLOC_FAILED));
+      assert(encoded == (fault == SUCCESS || fault == ENCODE_FAILED));
+      assert(destroyed == (fault == ENCODE_FAILED));
+      assert(traced == (fault == SUCCESS));
+      const char *reason = fault == NO_PIPE ? "pipe-compile" : fault == ALLOC_FAILED ? "blur-uif-alloc" :
+                           fault == COPY_FAILED ? "blur-uif-copy" : NULL;
+      assert(reason ? result.reason && !strcmp(result.reason, reason) : !result.reason);
+      if (fault == SUCCESS) {
+         assert(pectin_render_draw(&renderer, &draw, &draw, &stages, target_key(&draw.dst)).ready);
+         assert(copied == 1 && encoded == 2 && traced == 1);
+         assert(open.progress.vb_used == 240 && open.progress.param_used == 4096);
+      }
+      const struct pectin_ws_statistics after = pectin_ws_statistics();
+      assert(after.draws - before.draws == (fault == SUCCESS ? 2 : 0));
+   }
+}
+
 int
 main(void)
 {
    uploads_and_switches();
    source_generations();
    blur_copies();
-   puts("compositor texture binding and blur parity passed");
+   clear_paths();
+   render_paths();
+   puts("compositor texture binding, blur, draw and clear parity passed");
    return 0;
 }

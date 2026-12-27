@@ -255,7 +255,7 @@ cc_test(
         ] if component in ["display", "draw_plan", "drawing", "order", "recording", "scanout"] else []) + ([
             "//graphics/compositor:params.h",
             "//graphics/compositor:pipeline.h",
-        ] if component == "draw_plan" else []) + ([
+        ] if component in ["draw_plan", "drawing"] else []) + ([
             "//graphics/compositor:draw_plan.h",
         ] if component in ["display", "drawing", "order", "recording", "scanout"] else []) + ([
             "//graphics/compositor:display.h",
@@ -266,7 +266,9 @@ cc_test(
             "//graphics/compositor:order.h",
         ] if component in ["drawing", "scanout"] else []) + ([
             "//graphics/compositor:runtime.h",
-        ] if component == "scanout" else []),
+        ] if component in ["drawing", "scanout"] else []) + ([
+            "//graphics/compositor:render.h",
+        ] if component == "drawing" else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",

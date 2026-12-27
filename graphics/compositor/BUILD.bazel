@@ -21,6 +21,7 @@ exports_files(
         "picture.h",
         "pipeline.h",
         "recording.h",
+        "render.h",
         "rings.h",
         "runtime.h",
         "scanout.h",

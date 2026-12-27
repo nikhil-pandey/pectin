@@ -14,10 +14,11 @@ use crate::validation::Surface;
 use core::ffi::CStr;
 use core::mem::MaybeUninit;
 
-const VERTEX_BYTES: u32 = 40;
+pub(crate) const VERTEX_BYTES: u32 = 40;
 const BLUR_BIT: u32 = 1 << stage::BLUR;
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Inputs {
     pub(crate) stages: [Stage; 2],
     pub(crate) hits: [bool; 2],
@@ -68,10 +69,10 @@ impl Inputs {
 #[repr(C)]
 pub struct Plan {
     picture_key: u64,
-    pipeline_key: u64,
-    vertex_bytes: u32,
-    param_bytes: u32,
-    tiled: bool,
+    pub(crate) pipeline_key: u64,
+    pub(crate) vertex_bytes: u32,
+    pub(crate) param_bytes: u32,
+    pub(crate) tiled: bool,
     opaque: bool,
 }
 
@@ -178,18 +179,18 @@ impl Plan {
 #[repr(C)]
 #[derive(Default)]
 pub struct Bindings {
-    pipeline: Handle,
-    vertex: Handle,
-    params: Handle,
-    textures: [Handle; 2],
-    tiled: Handle,
-    vertex_offset: u32,
-    param_offset: u32,
-    texture_offsets: [u32; 2],
-    count: u32,
-    width: u32,
-    height: u32,
-    clip: Rect,
+    pub(crate) pipeline: Handle,
+    pub(crate) vertex: Handle,
+    pub(crate) params: Handle,
+    pub(crate) textures: [Handle; 2],
+    pub(crate) tiled: Handle,
+    pub(crate) vertex_offset: u32,
+    pub(crate) param_offset: u32,
+    pub(crate) texture_offsets: [u32; 2],
+    pub(crate) count: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) clip: Rect,
 }
 
 impl Bindings {
@@ -286,7 +287,7 @@ pub struct Progress {
     vertex_bytes: u32,
     param_bytes: u32,
     pub(crate) draws: u32,
-    ops: u32,
+    pub(crate) ops: u32,
 }
 
 impl Progress {

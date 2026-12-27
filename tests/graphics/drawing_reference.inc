@@ -16,3 +16,32 @@ reference_clean(const struct mfws_surface *s)
    const struct pectin_content content = {s->handle, s->va, s->gen};
    return s->gpu_clean || (pectin_synced_at(&synced, content) && !no_track);
 }
+
+/* Hardware clear selection from the old mfws_clear. Keep the submission
+ * and metadata transitions on the same order controller as production. */
+static bool
+reference_clear(const struct mfws_surface *dst, struct pectin_clear plan,
+                bool (*hardware)(uint32_t, const struct mfws_surface *, const struct pectin_color *),
+                bool (*fallback)(uint32_t, const struct mfws_surface *, const struct pectin_quad *))
+{
+   if (plan.action == PECTIN_CLEAR_REJECT)
+      return false;
+   if (plan.action == PECTIN_CLEAR_HW && hardware(47, dst, &plan.color))
+      return true;
+   const struct pectin_quad quad = pectin_full_quad(dst->width, dst->height, plan.color, false);
+   return fallback(47, dst, &quad);
+}
+
+static bool
+reference_hardware(const struct mfws_surface *dst, const struct pectin_color *color,
+                   void (*replace)(const struct pectin_color *),
+                   bool (*start)(const struct mfws_surface *, const struct pectin_color *))
+{
+   uint32_t action = pectin_order_clear(&order, target_key(dst));
+   if (action == PECTIN_ORDER_REPLACE)
+      replace(color);
+   else if (action != PECTIN_ORDER_BEGIN || !start(dst, color))
+      return false;
+   pectin_ws_drawn(0, true);
+   return true;
+}

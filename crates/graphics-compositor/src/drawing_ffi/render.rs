@@ -1,0 +1,252 @@
+//! render.h operations. A native frame owns the client draw, the optional
+//! tiled surface and the mapped addresses until the encoder returns.
+
+use super::{Draw, Native, Operations, SourceDraw, Status};
+use crate::batch::SurfaceRef;
+use crate::display::Target;
+use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room};
+use crate::drawing::render::{self, Renderer};
+use crate::drawing::{BlurCopy, Bound, Failure, Stages};
+use crate::geometry::{Crop, Rect};
+use crate::pipeline::Pipeline;
+use crate::schedule::Pending;
+use crate::stage::Raster;
+use crate::storage::{Handle, Selected, StreamBuffers};
+use crate::validation::presentation::{Clear, Color, Quad};
+use core::ffi::c_void;
+use core::ptr::null;
+
+type Frame = *mut c_void;
+
+#[repr(C)]
+struct Commands<'a> {
+    textures: &'a Operations<'a>,
+    switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
+    raster: unsafe extern "C" fn(Draw, u32) -> Raster,
+    settings: unsafe extern "C" fn(Draw, &Stages, i32, i32) -> Pipeline,
+    crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
+    keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
+    pipeline: unsafe extern "C" fn(u64) -> Handle,
+    room: unsafe extern "C" fn(&mut *const Handle) -> Room,
+    streams: unsafe extern "C" fn() -> StreamBuffers,
+    emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
+    capacity: unsafe extern "C" fn() -> u32,
+    blur: unsafe extern "C" fn(Frame, &Bound, Crop, BlurCopy, &mut Handle) -> u32,
+    encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
+    destroy: unsafe extern "C" fn(Frame),
+    trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
+}
+
+// Created only by the locked entry point below. Callbacks receive the same
+// validated draw and frame, with no borrow of mutable job state outstanding.
+struct Encoder<'a> {
+    ops: &'a Commands<'a>,
+    frame: Frame,
+    draw: Draw,
+    stages: &'a Stages,
+}
+
+impl Renderer for Encoder<'_> {
+    fn switch(&mut self, track: bool, blur: bool) -> [SurfaceRef; 2] {
+        let mut reads = [SurfaceRef {
+            handle: 0,
+            surface_id: 0,
+        }; 2];
+        // SAFETY: The frame contains at most two normalized inputs. The
+        // native switch finishes all read queries before moving a job.
+        unsafe { (self.ops.switch)(self.frame, track, blur, &mut reads) };
+        reads
+    }
+
+    fn raster(&self, limit: u32) -> Raster {
+        // SAFETY: The draw supplies its active raster fields for this call.
+        unsafe { (self.ops.raster)(self.draw, limit) }
+    }
+
+    fn settings(&self, raster: &Raster) -> Pipeline {
+        // SAFETY: Both blend modes come from this draw's accepted raster.
+        unsafe {
+            (self.ops.settings)(
+                self.draw,
+                self.stages,
+                raster.hardware_blend,
+                raster.shader_blend,
+            )
+        }
+    }
+
+    fn crop(&self, crop: &mut Crop) -> bool {
+        // SAFETY: Only a normalized blur supplies offsets and a footprint.
+        unsafe { (self.ops.crop)(self.draw, crop) }
+    }
+
+    fn keys(&mut self) -> (u64, u32, bool) {
+        let mut blocks = 0;
+        let mut unbounded = false;
+        // SAFETY: The callback projects active color programs under g_lock.
+        let key = unsafe { (self.ops.keys)(self.frame, &mut blocks, &mut unbounded) };
+        (key, blocks, unbounded)
+    }
+
+    fn pipeline(&mut self, key: u64) -> Handle {
+        // SAFETY: The native cache retains a compiled pipeline for the draw.
+        unsafe { (self.ops.pipeline)(key) }
+    }
+
+    fn action(&self, plan: &Plan, inputs: &Inputs, readers: &Pending) -> Action {
+        let mut buffers = null();
+        // SAFETY: Snapshot the locked job and its BO prefix together.
+        let room = unsafe { (self.ops.room)(&mut buffers) };
+        // SAFETY: Room and its initialized BO list came from this same job.
+        unsafe { super::admission(plan, inputs, &room, buffers, readers) }
+    }
+
+    fn streams(&self) -> StreamBuffers {
+        // SAFETY: Successful binding leaves the current slot active.
+        unsafe { (self.ops.streams)() }
+    }
+
+    fn emit(
+        &mut self,
+        raster: &Raster,
+        bound: &Bound,
+        streams: &Selected,
+        bytes: u32,
+        key: u64,
+        clip: &mut Rect,
+    ) -> u32 {
+        // SAFETY: The admitted streams cover this vertex and parameter
+        // reservation. Native code retains all possibly unwritten bytes.
+        unsafe { (self.ops.emit)(self.frame, raster, bound, streams, bytes, key, clip) }
+    }
+
+    fn capacity(&self) -> u32 {
+        // SAFETY: A live job owns the current slot's optional blur storage.
+        unsafe { (self.ops.capacity)() }
+    }
+
+    fn wait(&mut self, slot: i32) {
+        // SAFETY: The pending producer has a valid slot. No queue borrow is live.
+        unsafe { (self.ops.textures.wait)(slot) }
+    }
+
+    fn blur(&mut self, bound: &Bound, crop: Crop, copy: BlurCopy) -> Result<Handle, Failure> {
+        let mut surface = None;
+        // SAFETY: The validated crop and binding describe an idle source.
+        // The frame retains the native UIF surface through encode.
+        match unsafe { (self.ops.blur)(self.frame, bound, crop, copy, &mut surface) } {
+            0 if surface.is_some() => Ok(surface),
+            1 => Err(Failure::Declined(c"blur-uif-alloc")),
+            _ => Err(Failure::Declined(c"blur-uif-copy")),
+        }
+    }
+
+    fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool {
+        // SAFETY: The current job owns the admitted streams. The encoder
+        // hashes native bytes and consumes the bindings before returning.
+        unsafe { (self.ops.encode)(self.frame, plan, raster, bound, bindings) }
+    }
+
+    fn destroy(&mut self) {
+        // SAFETY: Only a failed, inactive recording is destroyed.
+        unsafe { (self.ops.destroy)(self.frame) }
+    }
+
+    fn trace(&self, clip: Rect, crop: Crop, tiled: bool) {
+        // SAFETY: The first recorded blur supplies initialized tap metadata.
+        unsafe { (self.ops.trace)(self.frame, clip, crop, tiled) }
+    }
+}
+
+/// # Safety
+/// Hold g_lock. Supply render.h operations, a live native frame containing
+/// this validated draw, its normalized stages and the same target key. Keep
+/// the disjoint client data, callbacks and order.h storage live throughout.
+// SAFETY: Unique definition matching render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_draw(
+    ops: &Commands<'_>,
+    frame: Frame,
+    draw: Draw,
+    stages: &Stages,
+    target: Target,
+) -> Status {
+    // SAFETY: The caller grants order.h access between native operations.
+    let mut jobs = unsafe { ops.textures.order.driver() };
+    let mut textures = SourceDraw {
+        ops: ops.textures,
+        draw,
+    };
+    let mut renderer = Encoder {
+        ops,
+        frame,
+        draw,
+        stages,
+    };
+    render::record(&mut jobs, &mut textures, &mut renderer, stages, &target).into()
+}
+
+/// # Safety
+/// Supply a live destination and its clear plan. Both callbacks must be
+/// synchronous, unwind-free and retain no temporary color or vertex pointer.
+/// The hardware attempt releases the compositor lock before returning.
+// SAFETY: Unique definition matching render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_clear_surface(
+    conn: u32,
+    dst: Draw,
+    plan: Clear,
+    width: u32,
+    height: u32,
+    hardware: unsafe extern "C" fn(u32, Draw, &Color) -> bool,
+    draw: unsafe extern "C" fn(u32, Draw, &Quad) -> bool,
+) -> bool {
+    render::clear(
+        plan,
+        width,
+        height,
+        // SAFETY: This callback receives the live target and a clamped color.
+        |color| unsafe { hardware(conn, dst, color) },
+        // SAFETY: The six vertices stay live through the synchronous call.
+        |quad| unsafe { draw(conn, dst, quad) },
+    )
+}
+
+/// # Safety
+/// Hold g_lock after switching to the validated target. Supply that live
+/// destination and color, with synchronous callbacks as specified in render.h.
+// SAFETY: Unique definition matching render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_hardware_clear(
+    order: &Native,
+    target: Target,
+    dst: Draw,
+    color: &Color,
+    replace: unsafe extern "C" fn(&Color),
+    begin: unsafe extern "C" fn(Draw, &Color) -> bool,
+) -> bool {
+    // SAFETY: The caller grants order.h access between native operations.
+    let mut jobs = unsafe { order.driver() };
+    render::hardware_clear(
+        &mut jobs,
+        target,
+        // SAFETY: The selected pass is an active, replaceable clear.
+        || unsafe { replace(color) },
+        // SAFETY: A new pass can now borrow the validated destination.
+        || unsafe { begin(dst, color) },
+    )
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    type Ops = Commands<'static>;
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, textures) == 0 && offset_of!(Ops, switch) == 8);
+    assert!(offset_of!(Ops, raster) == 16 && offset_of!(Ops, settings) == 24);
+    assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
+    assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, room) == 56);
+    assert!(offset_of!(Ops, streams) == 64 && offset_of!(Ops, emit) == 72);
+    assert!(offset_of!(Ops, capacity) == 80 && offset_of!(Ops, blur) == 88);
+    assert!(offset_of!(Ops, encode) == 96 && offset_of!(Ops, destroy) == 104);
+    assert!(offset_of!(Ops, trace) == 112);
+};

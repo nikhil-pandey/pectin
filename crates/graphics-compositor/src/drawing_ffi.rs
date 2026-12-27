@@ -5,8 +5,10 @@
     reason = "Native texture storage and synchronous compositor operations"
 )]
 
+mod render;
+
 use crate::batch::{SurfaceRef, SyncHistory};
-use crate::draw_plan::{Plan, Room};
+use crate::draw_plan::{Action, Inputs, Plan, Room};
 use crate::drawing::{
     self, BlurCopy, Bound, Failure, Fields, Prepared, ResultCode, Stages, Tables, Texture, Textures,
 };
@@ -14,6 +16,7 @@ use crate::geometry::Crop;
 use crate::order::Jobs;
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
+use crate::schedule::Pending;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{NonNull, null};
@@ -115,6 +118,44 @@ struct Status {
     ready: bool,
 }
 
+impl From<Result<bool, Failure>> for Status {
+    fn from(result: Result<bool, Failure>) -> Self {
+        match result {
+            Ok(ready) => Self {
+                ready,
+                reason: null(),
+            },
+            Err(Failure::Stopped) => Self {
+                ready: false,
+                reason: null(),
+            },
+            Err(Failure::Declined(reason)) => Self {
+                ready: false,
+                reason: reason.as_ptr(),
+            },
+        }
+    }
+}
+
+/// # Safety
+/// Supply the initialized prefix of room.count BO pointers from this same
+/// active job. Hold g_lock until the query returns.
+unsafe fn admission(
+    plan: &Plan,
+    inputs: &Inputs,
+    room: &Room,
+    buffers: *const Handle,
+    readers: &Pending,
+) -> Action {
+    let list = if room.active && room.count != 0 {
+        // SAFETY: Inspect only the active prefix, before any submission.
+        unsafe { core::slice::from_raw_parts(buffers, room.count as usize) }
+    } else {
+        &[]
+    };
+    plan.action(inputs, room, readers, list)
+}
+
 /// # Safety
 /// Supply drawing.h storage, callbacks and a live draw under g_lock. Lend
 /// zeroed metadata exclusively and normalized stage data for this draw.
@@ -157,38 +198,24 @@ unsafe extern "C" fn pectin_bind_textures(
     // SAFETY: The caller grants unique access per order.h, including any
     // submission or clear replay before texture binding.
     let mut jobs = unsafe { ops.order.driver() };
-    let action = {
-        let list = if room.active && room.count != 0 {
-            // SAFETY: Inspect only the initialized prefix, before submission.
-            unsafe { core::slice::from_raw_parts(buffers, room.count as usize) }
-        } else {
-            &[]
-        };
-        plan.action(
+    // SAFETY: The supplied job snapshot and BO list remain live until bind.
+    let action = unsafe {
+        admission(
+            plan,
             &prepared.inputs,
             room,
+            buffers,
             &jobs.state().queue.cache_readers,
-            list,
         )
     };
     let mut source = SourceDraw { ops, draw };
-    match prepared.bind(&mut jobs, &mut source, stages, target, reads, action) {
-        Ok(data) => {
+    prepared
+        .bind(&mut jobs, &mut source, stages, target, reads, action)
+        .map(|data| {
             *bound = data;
-            Status {
-                reason: null(),
-                ready: true,
-            }
-        }
-        Err(Failure::Stopped) => Status {
-            reason: null(),
-            ready: false,
-        },
-        Err(Failure::Declined(reason)) => Status {
-            reason: reason.as_ptr(),
-            ready: false,
-        },
-    }
+            true
+        })
+        .into()
 }
 
 /// # Safety
