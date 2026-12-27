@@ -2,6 +2,7 @@
 #include "mfws.h"
 #include "batch.h"
 #include "params.h"
+#include "pool.h"
 #include "render.h"
 #include "rings.h"
 #include "runtime.h"
@@ -422,7 +423,7 @@ static struct mfws_surface g_clear_dst; /* native surface for replay while g_pcl
 
 static const struct pectin_order g_order;
 static void synced_record_locked(void);
-static bool begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const float clear_rgba[4]);
+static bool begin_locked(const struct mfws_surface *dst, const float clear[4]);
 
 static bool
 held_surface(const struct mfws_surface *dst)
@@ -449,7 +450,7 @@ save_clear(void)
 static bool
 begin_held_clear(void)
 {
-   return begin_locked(&g_clear_dst, MF_LOAD_CLEAR, g_pclear.color);
+   return begin_locked(&g_clear_dst, g_pclear.color);
 }
 
 static struct mfws_ref
@@ -686,14 +687,6 @@ flush_locked(void)
 
 static struct pectin_displays g_twins; /* onepass, under g_lock */
 
-static const struct pectin_scanout *
-twin_of(const struct mfws_surface *dst)
-{
-   if (!dst->handle || mfws_off("onepass"))
-      return NULL;
-   return pectin_find_scanout(&g_twins, target_key(dst));
-}
-
 static void
 twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surface)
 {
@@ -702,48 +695,71 @@ twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surfac
                           MF_FORMAT_BGRA8_UNORM);
 }
 
-static bool
-begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const float clear_rgba[4])
+static struct pectin_pool_source
+pool_source(const struct mfws_surface *dst)
 {
-   const struct pectin_clear_start pass =
-      pectin_begin_clear(&g_pclear, dst->handle, dst->gen, held_surface(dst), load == MF_LOAD_LOAD);
-   if (pass.fold) {
-      load = MF_LOAD_CLEAR;
-      clear_rgba = g_pclear.color;
-   } else if (pass.submit) {
-      pectin_order_replay(&g_order);
-   }
-   wait_slot_locked(g_queue.slots.current);
-   if (pectin_ws_dead())
-      return false;
+   return (struct pectin_pool_source){dst->gen, dst->surface_id, held_surface(dst)};
+}
+
+/* The V3D job retains pointers into g_batch and the slot pool. Install its
+ * inline wrappers before initializing either of the native surfaces. */
+static bool
+create_pooled(const struct mfws_surface *dst, struct pectin_raster_storage storage,
+              const struct pectin_scanout *twin, const float *clear)
+{
    g_batch.dst_bo = pectin_wrap_target(target_storage(dst), false);
    memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
    g_batch.dst = *dst;
-   const struct pectin_raster_storage storage = pectin_raster_storage(
-      dst->fmt, dst->bo_offset, dst->fmt == MFWS_FMT_XR10_2P ? dst->alpha_off : 0);
-   mf_surface_init_raster(&g_batch.surf, &g_batch.dst_bo, dst->bo_offset, dst->width, dst->height, dst->pitch,
-                          storage.format);
+   mf_surface_init_raster(&g_batch.surf, &g_batch.dst_bo, dst->bo_offset, dst->width, dst->height,
+                          dst->pitch, storage.format);
    struct mf_surface surf1;
-   /* A BGRA8 target stores its tiles twice without a second render target. */
-   const struct pectin_scanout *twin = storage.twin ? twin_of(dst) : NULL;
    if (twin)
       twin_surface_locked(twin, &surf1);
    if (storage.separate_alpha)
       mf_surface_init_raster(&surf1, &g_batch.dst_bo, storage.alpha_offset, dst->width, dst->height,
                              dst->alpha_pitch, MF_FORMAT_R8_UINT);
-   if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.slots.current].pool, &g_batch.surf,
-                                storage.separate_alpha || twin ? &surf1 : NULL, load, clear_rgba)) {
-      mf_job_destroy(&g_batch.job);
-      go_dead("job begin failed");
-      return false;
-   }
-   g_batch.job.color1_out = twin != NULL;
-   g_batch.job.render_bbox_only = (load == MF_LOAD_LOAD);
-   g_batch.job.tile_cover = load == MF_LOAD_LOAD && !mfws_off("tilecover");
-   pectin_begin_recording(&g_batch.record, target_key(dst), dst->surface_id, pass.generation);
+   return mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.slots.current].pool, &g_batch.surf,
+                                  storage.separate_alpha || twin ? &surf1 : NULL,
+                                  clear ? MF_LOAD_CLEAR : MF_LOAD_LOAD, clear);
+}
+
+static void
+configure_pooled(bool paired, bool bbox, bool tile_cover)
+{
+   g_batch.job.color1_out = paired;
+   g_batch.job.render_bbox_only = bbox;
+   g_batch.job.tile_cover = tile_cover;
    g_batch.foreign.count = 0;
    g_batch.blur[0] = 0;
+}
+
+static void
+destroy_pooled(const char *fault)
+{
+   mf_job_destroy(&g_batch.job);
+   if (fault)
+      go_dead(fault);
+}
+
+static bool
+attach_part(struct mf_job *part, uint32_t *draws)
+{
+   if (!mf_job_call(&g_batch.job, part))
+      return false;
+   *draws = part->draw_count;
    return true;
+}
+
+static const struct pectin_pool g_pool = {
+   .order = &g_order, .displays = &g_twins, .target = target_key, .source = pool_source,
+   .wait = wait_slot_locked, .create = create_pooled, .configure = configure_pooled,
+   .destroy = destroy_pooled, .attach = attach_part,
+};
+
+static bool
+begin_locked(const struct mfws_surface *dst, const float clear[4])
+{
+   return pectin_begin_pooled(&g_pool, dst, clear);
 }
 
 /* ---- synctrack: textures already cache-synced at their current content ----
@@ -885,7 +901,7 @@ static bool
 begin_draw(const void *draw)
 {
    const struct mfws_draw *d = draw;
-   return begin_locked(&d->dst, MF_LOAD_LOAD, NULL);
+   return begin_locked(&d->dst, NULL);
 }
 
 static const struct pectin_texture_ops g_textures = {
@@ -1124,7 +1140,7 @@ display_output(void)
 static bool
 begin_scanout(const struct mfws_surface *source)
 {
-   return begin_locked(source, MF_LOAD_LOAD, NULL);
+   return begin_locked(source, NULL);
 }
 
 static bool
@@ -1208,7 +1224,7 @@ replace_clear(const struct pectin_color *color)
 static bool
 begin_clear(const struct mfws_surface *dst, const struct pectin_color *color)
 {
-   return begin_locked(dst, MF_LOAD_CLEAR, color->rgba);
+   return begin_locked(dst, color->rgba);
 }
 
 static bool
@@ -1269,8 +1285,7 @@ mfws_submit_async(void)
     * (e.g. WindowServer's 6-12 back-to-back load=1 passes on the 1920x1080 display surface)
     * fuse into one V3D tile-binning job. Target switches still submit asynchronously inside
     * record_draw(), and CPU accesses / commit call mfws_flush(). */
-   const bool pending = pectin_ws_end_encoding(pectin_schedule_status(
-      g_queue.pending, g_batch.record.active, g_parked.record.active, g_pclear.active, pectin_ws_dead()));
+   const bool pending = pectin_end_encoding(&g_order);
    pthread_mutex_unlock(&g_lock);
    return pending;
 }
@@ -1327,9 +1342,7 @@ mfws_submit_others(const struct mfws_surface *dst)
    if (!g_inited)
       return;
    pthread_mutex_lock(&g_lock);
-   pectin_order_restore(&g_order);
-   if (!pectin_can_share(&g_batch.record, target_key(dst), g_pclear.active, false))
-      submit_batch_locked(PECTIN_SUBMIT);
+   pectin_submit_others(&g_pool, dst);
    pthread_mutex_unlock(&g_lock);
 }
 
@@ -1343,34 +1356,13 @@ mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *
    pthread_mutex_unlock(&g_lock);
 }
 
-static int
-call_locked(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt)
-{
-   if (!g_inited || pectin_ws_dead())
-      return 0;
-   pectin_order_restore(&g_order);
-   if (!pectin_can_share(&g_batch.record, target_key(dst), g_pclear.active, true) ||
-       !mf_job_call(&g_batch.job, part)) {
-      submit_batch_locked(PECTIN_SUBMIT);
-      if (pectin_ws_dead() || !begin_locked(dst, MF_LOAD_LOAD, NULL))
-         return 0;
-      if (!mf_job_call(&g_batch.job, part)) {
-         g_batch.record.active = false;
-         mf_job_destroy(&g_batch.job);
-         return 0;
-      }
-   }
-   pectin_record_part(&g_batch.record, receipt, part->draw_count);
-   return 1;
-}
-
 int
 mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt)
 {
    pthread_mutex_lock(&g_lock);
-   const int r = call_locked(dst, part, receipt);
+   const bool accepted = pectin_join_part(&g_pool, g_inited, dst, part, receipt);
    pthread_mutex_unlock(&g_lock);
-   return r;
+   return accepted;
 }
 
 /* Switch word in pectin_off: "clearkeep" makes this an ordinary mfws_flush again. */

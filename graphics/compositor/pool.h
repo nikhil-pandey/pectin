@@ -1,0 +1,51 @@
+/* Job-pool operations under g_lock. Callbacks run synchronously, keep the
+ * lock held, never unwind and do not modify the scanout pairing table.
+ * Native slot and BO storage remains live through GPU completion. */
+#ifndef PECTIN_POOL_H
+#define PECTIN_POOL_H
+#include "order.h"
+
+struct pectin_pool_source {
+   uint64_t generation;
+   uint32_t surface;
+   bool same_clear;
+};
+struct pectin_pool {
+   const struct pectin_order *order;
+   const struct pectin_displays *displays;
+   struct pectin_target_key (*target)(const struct mfws_surface *);
+   struct pectin_pool_source (*source)(const struct mfws_surface *);
+   void (*wait)(int slot);
+   bool (*create)(const struct mfws_surface *, struct pectin_raster_storage,
+                  const struct pectin_scanout *twin, const float *clear);
+   void (*configure)(bool paired, bool bbox, bool tile_cover);
+   void (*destroy)(const char *fault);
+   bool (*attach)(struct mf_job *part, uint32_t *draws);
+};
+
+/* A null clear loads existing contents. Otherwise provide four initialized
+ * floats, including when the held clear itself is replayed. Creation copies
+ * the surface and clear immediately. Attach reports draws only on success.
+ * The AIR pass and receipt have the lifetime and alignment from mfws.h. */
+bool pectin_begin_pooled(const struct pectin_pool *, const struct mfws_surface *, const float *clear);
+bool pectin_join_part(const struct pectin_pool *, bool initialized, const struct mfws_surface *,
+                      struct mf_job *, uint64_t *receipt);
+void pectin_submit_others(const struct pectin_pool *, const struct mfws_surface *);
+bool pectin_end_encoding(const struct pectin_order *);
+
+_Static_assert(sizeof(struct pectin_pool_source) == 16 && _Alignof(struct pectin_pool_source) == 8 &&
+               offsetof(struct pectin_pool_source, generation) == 0 && offsetof(struct pectin_pool_source, surface) == 8 &&
+               offsetof(struct pectin_pool_source, same_clear) == 12, "pool source");
+_Static_assert(sizeof(struct pectin_pool) == 72 && _Alignof(struct pectin_pool) == 8, "pool operations");
+#define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_pool, field) == offset, "pool " #field)
+CHECK_OP(order, 0);
+CHECK_OP(displays, 8);
+CHECK_OP(target, 16);
+CHECK_OP(source, 24);
+CHECK_OP(wait, 32);
+CHECK_OP(create, 40);
+CHECK_OP(configure, 48);
+CHECK_OP(destroy, 56);
+CHECK_OP(attach, 64);
+#undef CHECK_OP
+#endif

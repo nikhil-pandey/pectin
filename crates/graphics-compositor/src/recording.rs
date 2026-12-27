@@ -69,8 +69,8 @@ impl Recording {
         }
     }
 
-    pub fn can_share(&self, target: Target, held: bool, adding: bool) -> bool {
-        !held && self.active && self.target == target && (!adding || self.parts < MAX_PARTS as u32)
+    pub fn can_share(&self, target: &Target, held: bool, adding: bool) -> bool {
+        !held && self.active && self.target == *target && (!adding || self.parts < MAX_PARTS as u32)
     }
 
     pub fn add(&mut self, receipt: Receipt, draws: u32) {

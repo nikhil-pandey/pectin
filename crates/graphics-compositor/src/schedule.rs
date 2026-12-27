@@ -14,9 +14,9 @@ pub struct HeldClear {
 
 #[repr(C)]
 pub struct Pass {
-    generation: u64,
-    fold: bool,
-    submit: bool,
+    pub(crate) generation: u64,
+    pub(crate) fold: bool,
+    pub(crate) submit: bool,
 }
 
 impl HeldClear {

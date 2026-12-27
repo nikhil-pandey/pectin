@@ -59,7 +59,7 @@ unsafe extern "C" fn pectin_can_share(
     held: bool,
     adding: bool,
 ) -> bool {
-    state.can_share(target, held, adding)
+    state.can_share(&target, held, adding)
 }
 
 /// # Safety
@@ -75,7 +75,7 @@ unsafe extern "C" fn pectin_record_part(state: &mut Recording, receipt: Receipt,
 /// # Safety
 /// The aligned shared receipt must be live and writable through this store.
 unsafe fn deliver(receipt: Receipt, value: u64) {
-    // SAFETY: mfcs.c's rp_receipt uses the matching acquire load. End this
+    // SAFETY: mfcs.c's rp_retire_step uses the matching acquire load. End this
     // borrow at the release store, after which the owner may free its pass.
     unsafe { AtomicU64::from_ptr(receipt.as_ptr()).store(value, Ordering::Release) }
 }

@@ -1,11 +1,11 @@
 //! Matching display render targets to BGRA scanout buffers under g_lock.
 #![forbid(unsafe_code)]
 
-use crate::compositor::BGRA8;
+use crate::compositor::{BGRA8, XR10_2P};
 use crate::draw_plan::{Progress, Room};
 use crate::params::STRIDE;
 use crate::pipeline::ONEPASS;
-use crate::storage::{Client, Handle, Selected};
+use crate::storage::{self, Client, Handle, Selected};
 use crate::validation::presentation::MAX_RECTS;
 
 // Content generation, synchronization flags and IOSurface identity may change
@@ -25,6 +25,15 @@ pub struct Target {
 }
 
 impl Target {
+    pub(crate) fn raster(&self) -> storage::Raster {
+        let alpha = if self.format == XR10_2P {
+            self.alpha_offset
+        } else {
+            0
+        };
+        storage::raster(self.format, self.offset, alpha)
+    }
+
     pub(crate) fn picture_shape(&self, draws: u32) -> [u32; 9] {
         [
             self.va,

@@ -14,6 +14,7 @@ use core::ffi::CStr;
 pub(crate) const QUEUE: u32 = 0;
 pub(crate) const DRAIN: u32 = 1;
 const FORCE: u32 = 2;
+pub(crate) const SUBMIT: u32 = 3;
 const SUBMIT_OPEN: u32 = 4;
 
 pub struct State<'a> {

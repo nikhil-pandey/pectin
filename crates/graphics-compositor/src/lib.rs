@@ -47,6 +47,8 @@ mod picture;
 mod picture_ffi;
 mod pipeline;
 mod pipeline_ffi;
+mod pool;
+mod pool_ffi;
 mod recording;
 mod recording_ffi;
 mod rings;

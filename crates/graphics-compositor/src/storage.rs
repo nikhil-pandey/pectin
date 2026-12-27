@@ -70,7 +70,7 @@ pub struct Raster {
     format: u32,
     alpha_offset: u32,
     separate_alpha: bool,
-    twin: bool,
+    pub(crate) twin: bool,
 }
 
 pub fn raster(format: i32, offset: u32, alpha: u32) -> Raster {

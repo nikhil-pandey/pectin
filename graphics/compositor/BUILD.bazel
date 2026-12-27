@@ -20,6 +20,7 @@ exports_files(
         "params.h",
         "picture.h",
         "pipeline.h",
+        "pool.h",
         "recording.h",
         "render.h",
         "rings.h",
