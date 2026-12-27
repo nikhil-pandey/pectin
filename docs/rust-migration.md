@@ -303,6 +303,8 @@ flowchart TD
     Batch --> Picture[Repeated picture detection]
     Picture --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
+    Pipeline --> VertexShader[Vertex shader and pipeline cache]
+    VertexShader --> Shader
     Pipeline --> Sampling[Texture sampling and conversion]
     Sampling --> Fragment[Stage inputs, shadows and distance fields]
     Fragment --> Output[Blur, glass, HDR and fragment output]
@@ -337,7 +339,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -610,7 +612,7 @@ retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sa
 A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
 
 The first `mfws.c` units from `ca71b5d` run in the same archive. The native adapters pass surface geometry and
-draw arguments by value. C still owns buffer allocations, vertex shader construction, Mesa builder adapters,
+draw arguments by value. C still owns buffer allocations, compiled pipelines, Mesa builder adapters,
 batch lifetime and submission.
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
@@ -648,6 +650,9 @@ batch lifetime and submission.
 - [x] Compare 38,912 clear plans, 58,368 display pairs and 291,840 tile copy decisions from `f1935f6`.
   Verify the six vertices for the existing clear draw and clip-space copy. All 131 simulated jobs passed
   with the Rust pass planner and display changes together.
+- [x] Compare vertex shader NIR and 4,121 cache cases from `f1935f6`, including compilation failures and
+  collisions. The offline workload built 109 shaders on the first run and reused all 109 on the second.
+  Both Darwin objects reference the Rust vertex builder and pipeline cache.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

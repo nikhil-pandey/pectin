@@ -3,6 +3,31 @@
 #define PECTIN_PIPELINE_H
 #include "stage.h"
 
+/* Native storage of compiled pipelines is separate from this metadata.
+ * A full cache or failed compile returns PECTIN_PIPELINE_SLOTS. */
+#define PECTIN_PIPELINE_SLOTS 1024
+struct pectin_pipeline_slot {
+   bool tried, ok;
+   uint64_t key;
+};
+
+enum { PECTIN_PIPE_COLOR, PECTIN_PIPE_BLEND, PECTIN_PIPE_XR10, PECTIN_PIPE_XR10_2P, PECTIN_PIPE_ONEPASS };
+struct pectin_compile_plan {
+   uint8_t components[3];
+   uint8_t target;
+};
+
+_Static_assert(sizeof(struct pectin_pipeline_slot) == 16 && _Alignof(struct pectin_pipeline_slot) == 8 &&
+               offsetof(struct pectin_pipeline_slot, tried) == 0 && offsetof(struct pectin_pipeline_slot, ok) == 1 &&
+               offsetof(struct pectin_pipeline_slot, key) == 8, "pipeline slot");
+_Static_assert(sizeof(struct pectin_compile_plan) == 4 && _Alignof(struct pectin_compile_plan) == 1 &&
+               offsetof(struct pectin_compile_plan, components) == 0 && offsetof(struct pectin_compile_plan, target) == 3,
+               "compile plan");
+
+typedef bool (*pectin_compile_fn)(uint32_t slot, uint64_t key, struct pectin_compile_plan plan);
+uint32_t pectin_cached_pipeline(struct pectin_pipeline_slot slots[PECTIN_PIPELINE_SLOTS], uint64_t key,
+                                pectin_compile_fn compile);
+
 struct pectin_pipeline {
    int op;
    uint32_t inputs[2], formats[2], linear[2];

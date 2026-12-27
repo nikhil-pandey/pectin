@@ -45,3 +45,4 @@ mod texture;
 mod upload_ffi;
 mod validation;
 mod validation_ffi;
+mod vertex;

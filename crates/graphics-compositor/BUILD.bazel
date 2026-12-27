@@ -41,6 +41,7 @@ rust_static_library(
         "src/validation.rs",
         "src/validation/presentation.rs",
         "src/validation_ffi.rs",
+        "src/vertex.rs",
     ],
     crate_name = "pectin_graphics_compositor",
     edition = "2024",

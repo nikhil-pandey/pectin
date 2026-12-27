@@ -1,4 +1,4 @@
-/* Compare the compositor's fragment builders before NIR optimization. */
+/* Compare the compositor's shader builders before NIR optimization. */
 #include "mfws.c"
 #include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
@@ -285,10 +285,8 @@ fragments(void)
 }
 
 static void
-shader(uint64_t key)
+compare_shader(nir_shader *c, nir_shader *rust, uint64_t key)
 {
-   nir_shader *c = reference_build_fs(key);
-   nir_shader *rust = build_fs(key);
    nir_validate_shader(c, "reference compositor shader");
    nir_validate_shader(rust, "Rust compositor shader");
    struct blob a, b;
@@ -305,6 +303,12 @@ shader(uint64_t key)
    ralloc_free(c);
    ralloc_free(rust);
    cases++;
+}
+
+static void
+shader(uint64_t key)
+{
+   compare_shader(reference_build_fs(key), build_fs(key), key);
 }
 
 static void
@@ -371,6 +375,9 @@ main(void)
    cases = 0;
    fragments();
    printf("PASS %u compositor fragment NIR comparisons\n", cases);
+   cases = 0;
+   compare_shader(reference_build_vs(), build_vs(), 0);
+   printf("PASS compositor vertex shader NIR comparison\n");
    cases = 0;
    shaders();
    printf("PASS %u complete compositor shader NIR comparisons\n", cases);

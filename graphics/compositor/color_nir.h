@@ -1,4 +1,4 @@
-/* Private Mesa adapter for the Rust fragment builders. Included by mfws.c
+/* Private Mesa adapter for the Rust compositor shaders. Included by mfws.c
  * after draw_params and ubo_load. Supply the inline functions here so the
  * standalone compositor archive has no link-time dependency on Mesa. */
 #ifndef PECTIN_COLOR_NIR_H
@@ -96,8 +96,22 @@ color_indexed_param(nir_builder *b, unsigned n, nir_def *offset)
 static nir_variable *
 color_variable(nir_builder *b, unsigned kind, unsigned slot, const char *name)
 {
+   if (kind == 5 || kind == 6) {
+      static const unsigned attributes[] = {VERT_ATTRIB_GENERIC0, VERT_ATTRIB_GENERIC1, VERT_ATTRIB_GENERIC2};
+      if (slot >= 3)
+         abort();
+      nir_variable *v = nir_variable_create(b->shader, nir_var_shader_in,
+                                            kind == 5 ? glsl_vec_type(2) : glsl_vec4_type(), name);
+      v->data.location = attributes[slot];
+      return v;
+   }
    if (slot > 1)
       abort();
+   if (kind == 7 || kind == 8) {
+      nir_variable *v = nir_variable_create(b->shader, nir_var_shader_out, glsl_vec4_type(), name);
+      v->data.location = kind == 7 ? VARYING_SLOT_POS : slot ? VARYING_SLOT_VAR1 : VARYING_SLOT_VAR0;
+      return v;
+   }
    if (kind == 0) {
       nir_variable *v = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(), name);
       v->data.location = slot ? VARYING_SLOT_VAR1 : VARYING_SLOT_VAR0;
@@ -389,6 +403,7 @@ _Static_assert(MFWS_OP_COLOR == 0 && MFWS_OP_IMG == 1 && MFWS_OP_MUA == 2 && MFW
 _Static_assert(MFWS_OP_GLASS == 7 && MFWS_OP_BLUR == 14 && MFWS_OP_VBLUR == 15 && MFWS_OP_COPY_CLAMP == 19 &&
                MFWS_OP_GLASS_TEX == 20 && MFWS_OP_CS_CAP_DS == 21 && MFWS_OP_CS_BLUR == 22 &&
                MFWS_OP_HDR_BACKDROP_QUARTER == 23 && MFWS_OP_COUNT == 24, "fragment effects");
+void pectin_build_vertex(struct pectin_color_builder);
 void pectin_build_fragment(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1);
 nir_def *pectin_fragment_stages(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1,
                                 nir_def *color, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *alpha, nir_def *dst);

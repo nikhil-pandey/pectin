@@ -1,4 +1,4 @@
-//! Stable fragment pipeline bits decoded by the KEY_* macros in mfws.c.
+//! Stable pipeline keys, compiler selection and compositor cache lookup.
 #![forbid(unsafe_code)]
 
 use crate::compositor::{RGBA16F, XR10, XR10_1P, XR10_2P};
@@ -141,4 +141,87 @@ pub fn texture_key(
         | u64::from(id != 0 && clamp) << (57 + t)
         | u64::from(texels) << 59
         | u64::from(mip) << (61 + t)
+}
+
+pub(crate) const ONEPASS: u64 = 1 << 60;
+pub(crate) const CACHE_SIZE: usize = 1024;
+
+#[repr(C)]
+pub(crate) struct CacheSlot {
+    tried: bool,
+    ok: bool,
+    key: u64,
+}
+
+#[repr(u8)]
+enum Target {
+    Color = 0,
+    Blend = 1,
+    Xr10 = 2,
+    Xr10TwoPlane = 3,
+    OnePass = 4,
+}
+
+#[repr(C)]
+pub(crate) struct CompilePlan {
+    components: [u8; 3],
+    target: Target,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<CacheSlot>() == 16 && align_of::<CacheSlot>() == 8);
+    assert!(offset_of!(CacheSlot, tried) == 0);
+    assert!(offset_of!(CacheSlot, ok) == 1);
+    assert!(offset_of!(CacheSlot, key) == 8);
+    assert!(size_of::<CompilePlan>() == 4 && align_of::<CompilePlan>() == 1);
+    assert!(offset_of!(CompilePlan, components) == 0);
+    assert!(offset_of!(CompilePlan, target) == 3);
+};
+
+impl CompilePlan {
+    fn new(key: u64) -> Self {
+        // The copy pipeline has its own complete key. Two-plane XR also
+        // carries the ordinary XR bit, so select the MRT compiler first.
+        let target = if key == ONEPASS {
+            Target::OnePass
+        } else if key & (1 << 41) != 0 {
+            Target::Xr10TwoPlane
+        } else if key & (1 << 26) != 0 {
+            Target::Xr10
+        } else if key & (1 << 25) != 0 {
+            Target::Blend
+        } else {
+            Target::Color
+        };
+        Self {
+            components: crate::vertex::COMPONENTS,
+            target,
+        }
+    }
+}
+
+// Only the cache metadata crosses the ABI. Native pipelines stay at stable
+// addresses for the lifetime of all draws that refer to them.
+pub(crate) fn cached_pipeline(
+    slots: &mut [CacheSlot; CACHE_SIZE],
+    key: u64,
+    compile: impl FnOnce(u32, CompilePlan) -> bool,
+) -> Option<u32> {
+    let hash = (key.wrapping_mul(11_400_714_819_323_198_485) >> 54) as usize;
+    for step in 0..CACHE_SIZE {
+        let index = (hash + step) & (CACHE_SIZE - 1);
+        let slot = &mut slots[index];
+        if slot.tried && slot.key != key {
+            continue;
+        }
+        if !slot.tried {
+            // Cache failed compilations as well. A hit never recompiles.
+            slot.tried = true;
+            slot.key = key;
+            slot.ok = compile(index as u32, CompilePlan::new(key));
+        }
+        return slot.ok.then_some(index as u32);
+    }
+    None
 }

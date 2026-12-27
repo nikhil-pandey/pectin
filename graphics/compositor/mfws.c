@@ -33,7 +33,6 @@
 #define VERTEX_STRIDE 40u           /* pos2 + uv4 + colour4 floats */
 #define MAX_PARTS 12                /* recorded passes per batch (mfws_call) */
 #define MAX_FOREIGN 40              /* textures + target per batch (job limit is 64 BOs) */
-#define MAX_PIPES 1024
 #define NSUB 24                     /* submission slots: jobs the GPU may be behind before the CPU waits.
                                      * With the passes of mfcs.c they fit the kernel's job queue. */
 #define NLARGE 8                    /* large upload buffers, shared by the slots */
@@ -55,13 +54,6 @@ static unsigned g_failures;
 static FILE *g_log;
 static struct mf_iokit g_kio;
 static struct mf_device g_dev;
-
-struct pipe_slot {
-   bool tried, ok;
-   uint64_t key;
-   struct mf_render_pipeline p;
-};
-static struct pipe_slot g_pipes[MAX_PIPES];
 
 struct upload_ent {
    uint32_t second_width, second_rows;
@@ -397,31 +389,6 @@ go_dead(const char *why)
 
 /* ---- shaders ---------------------------------------------------------------- */
 
-/* VS: attr0 = NDC xy, attr1 = (u0 v0 u1 v1), attr2 = colour. */
-static nir_shader *
-build_vs(void)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
-   nir_variable *ip = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec_type(2), "pos");
-   ip->data.location = VERT_ATTRIB_GENERIC0;
-   nir_variable *iu = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec4_type(), "uv");
-   iu->data.location = VERT_ATTRIB_GENERIC1;
-   nir_variable *ic = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec4_type(), "col");
-   ic->data.location = VERT_ATTRIB_GENERIC2;
-   nir_variable *op = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "position");
-   op->data.location = VARYING_SLOT_POS;
-   nir_variable *ou = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "v_uv");
-   ou->data.location = VARYING_SLOT_VAR0;
-   nir_variable *oc = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "v_col");
-   oc->data.location = VARYING_SLOT_VAR1;
-   nir_def *p = nir_load_var(&b, ip);
-   nir_store_var(&b, op, nir_vec4(&b, nir_channel(&b, p, 0), nir_channel(&b, p, 1), nir_imm_float(&b, 0.0f),
-                                  nir_imm_float(&b, 1.0f)), 0xf);
-   nir_store_var(&b, ou, nir_load_var(&b, iu), 0xf);
-   nir_store_var(&b, oc, nir_load_var(&b, ic), 0xf);
-   return b.shader;
-}
-
 static nir_def *
 ubo_load(nir_builder *b, unsigned ncomp, unsigned index, nir_def *off)
 {
@@ -483,14 +450,28 @@ _Static_assert(sizeof(struct draw_params) <= PARAM_STRIDE, "PARAM_STRIDE too sma
 
 
 /* Pipeline fields used by the native compiler and draw adapters. */
-#define KEY_BLEND(k) ((unsigned)(((k) >> 25) & 1u))
-#define KEY_XR10(k) ((unsigned)(((k) >> 26) & 1u))
-#define KEY_XR2P(k) ((unsigned)(((k) >> 41) & 1u))
 #define KEY_CPROG(k, s) ((unsigned)(((k) >> ((s) ? 52 : 47)) & 31u))
 #define KEY_ONEPASS (1ull << 60) /* the whole key of the pipeline that copies RT0 to RT1 */
 static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 
+/* what sample_ycc2p takes for granted about the map to RGB; true for every Y'CbCr matrix */
+static bool
+ycc2p_plain(const float m[12])
+{
+   return m[0] == m[4] && m[0] == m[8] && m[1] == 0.0f && m[10] == 0.0f;
+}
+
+#include "pipeline.h"
+
 #include "color_nir.h"
+
+static nir_shader *
+build_vs(void)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
+   pectin_build_vertex(color_builder(&b));
+   return b.shader;
+}
 
 static nir_shader *
 build_fs(uint64_t key)
@@ -502,37 +483,48 @@ build_fs(uint64_t key)
    return b.shader;
 }
 
-/* Pipelines: open-addressed hash on the key */
+/* The locked cache owns the same slot in both arrays for the life of the device. */
+static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
+static struct mf_render_pipeline g_pipes[PECTIN_PIPELINE_SLOTS];
+
+static bool
+compile_pipe(uint32_t slot, uint64_t key, struct pectin_compile_plan plan)
+{
+   struct mf_render_pipeline *p = &g_pipes[slot];
+   const uint64_t t0 = now_us();
+   nir_shader *vs = build_vs();
+   nir_shader *fs = build_fs(key);
+   bool ok;
+   switch (plan.target) {
+   case PECTIN_PIPE_ONEPASS: {
+      /* RT1 as RGBA16F: write the same 16-bit floats as the copy job. The tile buffer makes them 8 bit. */
+      static const enum mf_format both[2] = { MF_FORMAT_RGBA16F, MF_FORMAT_RGBA16F };
+      ok = mf_pipeline_compile_targets(&g_dev, vs, fs, 3, plan.components, both, 2, 0, p, NULL);
+      break;
+   }
+   case PECTIN_PIPE_XR10_2P:
+      ok = mf_pipeline_compile_xr10_2p(&g_dev, vs, fs, 3, plan.components, p, NULL);
+      break;
+   case PECTIN_PIPE_XR10:
+      ok = mf_pipeline_compile_uint(&g_dev, vs, fs, 3, plan.components, p, NULL);
+      break;
+   case PECTIN_PIPE_COLOR:
+   case PECTIN_PIPE_BLEND:
+      ok = mf_pipeline_compile(&g_dev, vs, fs, 3, plan.components, false, plan.target == PECTIN_PIPE_BLEND, p, NULL);
+      break;
+   default:
+      abort();
+   }
+   logf_("mfws: pipeline 0x%010llx %s (%llu us, fs %u QPU instructions)", (unsigned long long)key,
+         ok ? "compiled" : "FAILED", (unsigned long long)(now_us() - t0), ok ? p->fs.qpu_count : 0);
+   return ok;
+}
+
 static const struct mf_render_pipeline *
 get_pipe(uint64_t key)
 {
-   uint32_t h = (uint32_t)((key * 11400714819323198485ull) >> 54);
-   struct pipe_slot *s = NULL;
-   for (uint32_t i = 0; i < MAX_PIPES; i++) {
-      struct pipe_slot *c = &g_pipes[(h + i) & (MAX_PIPES - 1)];
-      if (!c->tried || c->key == key) {
-         s = c;
-         break;
-      }
-   }
-   if (!s)
-      return NULL;
-   if (!s->tried) {
-      s->tried = true;
-      s->key = key;
-      static const uint8_t comps[3] = { 2, 4, 4 };
-      uint64_t t0 = now_us();
-      /* RT1 as RGBA16F: the shader then writes 16-bit floats, as the copy job's does; the tile buffer makes them 8 bit */
-      static const enum mf_format both[2] = { MF_FORMAT_RGBA16F, MF_FORMAT_RGBA16F };
-      s->ok = key == KEY_ONEPASS ? mf_pipeline_compile_targets(&g_dev, build_vs(), build_fs(key), 3, comps, both, 2, 0, &s->p, NULL)
-            : KEY_XR2P(key) ? mf_pipeline_compile_xr10_2p(&g_dev, build_vs(), build_fs(key), 3, comps, &s->p, NULL)
-            : KEY_XR10(key) ? mf_pipeline_compile_uint(&g_dev, build_vs(), build_fs(key), 3, comps, &s->p, NULL)
-                            : mf_pipeline_compile(&g_dev, build_vs(), build_fs(key), 3, comps, false,
-                                                  KEY_BLEND(key), &s->p, NULL);
-      logf_("mfws: pipeline 0x%010llx %s (%llu us, fs %u QPU instructions)", (unsigned long long)key,
-            s->ok ? "compiled" : "FAILED", (unsigned long long)(now_us() - t0), s->ok ? s->p.fs.qpu_count : 0);
-   }
-   return s->ok ? &s->p : NULL;
+   const uint32_t slot = pectin_cached_pipeline(g_pipe_slots, key, compile_pipe);
+   return slot < PECTIN_PIPELINE_SLOTS ? &g_pipes[slot] : NULL;
 }
 
 /* ---- batches ---------------------------------------------------------------- */
@@ -1278,15 +1270,6 @@ stage_upload(const struct mfws_surface *s, int fmt, bool pack_small, uint32_t *o
    *out_apitch = apitch;
    return bo;
 }
-
-/* what sample_ycc2p takes for granted about the map to RGB; true for every Y'CbCr matrix */
-static bool
-ycc2p_plain(const float m[12])
-{
-   return m[0] == m[4] && m[0] == m[8] && m[1] == 0.0f && m[10] == 0.0f;
-}
-
-#include "pipeline.h"
 
 static bool
 same_surface(const struct mfws_surface *a, const struct mfws_surface *b)

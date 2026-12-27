@@ -27,6 +27,74 @@ static void compare(struct mfws_draw *d, struct stage_draw n, int hw, int sb)
    ++cases;
 }
 
+_Static_assert(MAX_PIPES == PECTIN_PIPELINE_SLOTS, "same cache capacity");
+static struct pectin_pipeline_slot cache[PECTIN_PIPELINE_SLOTS];
+static uint64_t expected_key;
+static uint32_t expected_slot;
+static bool compile_ok;
+static unsigned compilations;
+
+static bool
+compile(uint32_t slot, uint64_t key, struct pectin_compile_plan plan)
+{
+   static const uint8_t components[3] = {2, 4, 4};
+   assert(slot == expected_slot && key == expected_key);
+   assert(!memcmp(plan.components, components, sizeof components));
+   unsigned target = key == KEY_ONEPASS ? PECTIN_PIPE_ONEPASS
+                   : KEY_XR2P(key) ? PECTIN_PIPE_XR10_2P
+                   : KEY_XR10(key) ? PECTIN_PIPE_XR10
+                   : KEY_BLEND(key) ? PECTIN_PIPE_BLEND : PECTIN_PIPE_COLOR;
+   assert(plan.target == target);
+   ++compilations;
+   return compile_ok;
+}
+
+static void
+compare_cache(uint64_t key, bool success)
+{
+   expected_key = key;
+   expected_slot = MAX_PIPES;
+   compile_ok = success;
+   uint32_t expected = reference_cached_pipeline(key, success, &expected_slot);
+   unsigned before = compilations;
+   uint32_t actual = pectin_cached_pipeline(cache, key, compile);
+   assert(actual == expected);
+   assert(compilations == before + (expected_slot != MAX_PIPES));
+   for (unsigned i = 0; i < MAX_PIPES; ++i) {
+      assert(cache[i].tried == g_pipes[i].tried);
+      assert(cache[i].ok == g_pipes[i].ok);
+      assert(cache[i].key == g_pipes[i].key);
+   }
+   ++cases;
+}
+
+static void
+pipeline_cache(void)
+{
+   /* Four keys starting in the last slot force linear probing across zero.
+    * Invert the simulated result on each hit to catch retries after failure. */
+   unsigned collisions = 0;
+   for (uint64_t key = 0; collisions < 4; ++key) {
+      if (((key * 11400714819323198485ull) >> 54) != MAX_PIPES - 1)
+         continue;
+      compare_cache(key, collisions & 1);
+      compare_cache(key, !(collisions & 1));
+      ++collisions;
+   }
+   for (uint64_t flags = 0; flags < 8; ++flags) {
+      uint64_t key = ((flags & 3) << 25) | ((flags >> 2) << 41);
+      compare_cache(key, true);
+      compare_cache(key | KEY_ONEPASS, true);
+   }
+   /* Fill the table, then revisit hits, failures and misses after saturation. */
+   for (uint64_t key = 0; key < 2 * MAX_PIPES; ++key)
+      compare_cache(key, key % 5 != 1);
+   for (uint64_t key = 2 * MAX_PIPES; key > 0; --key)
+      compare_cache(key - 1, key % 5 == 2);
+   compare_cache(UINT64_MAX, true);
+   assert(compilations == MAX_PIPES);
+}
+
 int main(void)
 {
    static const float params[256];
@@ -83,4 +151,7 @@ int main(void)
       }
    }
    printf("%u pipeline comparisons passed\n", cases);
+   cases = 0;
+   pipeline_cache();
+   printf("%u pipeline cache comparisons passed\n", cases);
 }

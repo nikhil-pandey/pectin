@@ -3,8 +3,8 @@
 
 use super::{Builder, Def, Fragment, stage};
 use crate::color_nir::{Variable, VariableKind};
+use crate::pipeline::ONEPASS;
 
-const ONEPASS: u64 = 1 << 60;
 const SB_HW: u32 = 0;
 const SB_VCM: u32 = 5;
 

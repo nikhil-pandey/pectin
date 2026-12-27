@@ -36,6 +36,10 @@ pub(crate) enum VariableKind {
     Uint = 2,
     Index = 3,
     Sum = 4,
+    Attribute2 = 5,
+    Attribute4 = 6,
+    Position = 7,
+    VertexVarying = 8,
 }
 
 #[repr(C)]
@@ -371,6 +375,15 @@ export!(pectin_texture_blur(b, uv: Def<'a>) => b.blur_sample(uv));
 export!(pectin_texture_dst(b, xr: bool, f16: bool, xr2p: bool, xr1p: bool, raw: bool) =>
     b.tlb_dst(xr, f16, xr2p, xr1p, raw));
 export!(pectin_texture_box(b, u: Def<'a>, v: Def<'a>, radius: Def<'a>) => b.vblur_box(u, v, radius));
+
+/// # Safety
+/// Supply a fresh, exclusive vertex builder and the immutable color_ops table
+/// for this synchronous call. No pointer is retained.
+// SAFETY: Sole definition of the corresponding color_nir.h declaration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_build_vertex(b: Builder<'_>) {
+    b.build_vertex();
+}
 
 /// # Safety
 /// Supply a fresh, exclusive fragment builder, the immutable color_ops table

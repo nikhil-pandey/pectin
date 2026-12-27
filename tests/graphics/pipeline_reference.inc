@@ -85,3 +85,40 @@ reference_pipeline(const struct mfws_draw *d, struct stage_draw n, int hw, int s
    *extended = cp_key;
    *blocks = cp_blocks;
 }
+
+/* get_pipe in graphics/compositor/mfws.c at 63519a1. Keep the original probe
+ * and record the requested slot in place of the native compiler call. */
+#define MAX_PIPES 1024
+#define KEY_BLEND(k) ((unsigned)(((k) >> 25) & 1u))
+#define KEY_XR10(k) ((unsigned)(((k) >> 26) & 1u))
+#define KEY_XR2P(k) ((unsigned)(((k) >> 41) & 1u))
+#define KEY_ONEPASS (1ull << 60)
+
+struct pipe_slot {
+   bool tried, ok;
+   uint64_t key;
+};
+static struct pipe_slot g_pipes[MAX_PIPES];
+
+static uint32_t
+reference_cached_pipeline(uint64_t key, bool success, uint32_t *compile_slot)
+{
+   uint32_t h = (uint32_t)((key * 11400714819323198485ull) >> 54);
+   struct pipe_slot *s = NULL;
+   for (uint32_t i = 0; i < MAX_PIPES; i++) {
+      struct pipe_slot *c = &g_pipes[(h + i) & (MAX_PIPES - 1)];
+      if (!c->tried || c->key == key) {
+         s = c;
+         break;
+      }
+   }
+   if (!s)
+      return MAX_PIPES;
+   if (!s->tried) {
+      s->tried = true;
+      s->key = key;
+      *compile_slot = (uint32_t)(s - g_pipes);
+      s->ok = success;
+   }
+   return s->ok ? (uint32_t)(s - g_pipes) : MAX_PIPES;
+}
