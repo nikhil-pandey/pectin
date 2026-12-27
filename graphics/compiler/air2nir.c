@@ -46,7 +46,6 @@ struct aval {
                            * into different buffers) can point into; 0 = always 'res' */
    nir_def *which;        /* with cand: the chosen buffer's number (32-bit) */
 };
-#define MAX_CAND 32u
 
 static bool
 is_mem_ptr(const struct aval *a)
@@ -55,27 +54,15 @@ is_mem_ptr(const struct aval *a)
                 a->kind == AV_PTR_PRIV || a->kind == AV_PTR_GLOBAL);
 }
 
-/* 1-bit "pointer is not null" of a memory or null pointer */
-static nir_def *
-ptr_nn(nir_builder *b, const struct aval *a)
+static struct mf_air_address
+address(const struct aval *a)
 {
-   if (a->kind == AV_NULL_PTR)
-      return nir_imm_false(b);
-   if (a->kind == AV_PTR_GLOBAL)
-      return nir_ine_imm(b, a->offset, 0);
-   return a->nn ? a->nn : nir_imm_true(b);
-}
-
-static nir_def *
-ptr_which(nir_builder *b, const struct aval *a)
-{
-   return a->cand ? a->which : nir_imm_int(b, (int)a->res);
-}
-
-static uint64_t
-ptr_cand(const struct aval *a)
-{
-   return a->cand ? a->cand : a->kind == AV_PTR_SSBO && a->res < 64u ? 1ull << a->res : 0;
+   return (struct mf_air_address){
+      .root = { a->kind, a->res, a->priv, a->cand, a->nn != NULL },
+      .offset = a->offset,
+      .nn = a->nn,
+      .which = a->which,
+   };
 }
 
 struct phi_var {
@@ -1585,7 +1572,7 @@ pointer_lookup(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *
    const struct aval *a = he ? he->data : resolve ? get(c, v) : NULL;
    if (!a)
       return false;
-   *out = (struct mf_air_pointer){ a->kind, a->res, a->priv, a->cand, a->nn != NULL };
+   *out = address(a).root;
    return true;
 }
 
@@ -3863,57 +3850,13 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       struct aval *a1 = get(c, LLVMGetOperand(inst, 1));
       if (c->failed)
          break;
-      if (a0 && a1 && a0->kind == AV_PTR_SSBO && a1->kind == AV_PTR_SSBO && (a0->cand || a1->cand)) {
-         const LLVMIntPredicate pred = LLVMGetICmpPredicate(inst);
-         if (pred != LLVMIntEQ && pred != LLVMIntNE) {
-            fail(c, "comparison of pointers into one of several buffers");
-            break;
-         }
-         nir_def *nn0 = ptr_nn(b, a0), *nn1 = ptr_nn(b, a1);
-         nir_def *same = nir_iand(b, nir_ieq(b, ptr_which(b, a0), ptr_which(b, a1)), nir_ieq(b, a0->offset, a1->offset));
-         nir_def *eq = nir_bcsel(b, nir_iand(b, nn0, nn1), same, nir_inot(b, nir_ior(b, nn0, nn1)));
-         set_def(c, inst, pred == LLVMIntEQ ? eq : nir_inot(b, eq));
-         break;
-      }
-      if (a0 && a1 && ((is_mem_ptr(a0) && a0->nn) || (is_mem_ptr(a1) && a1->nn))) {
-         /* a pointer that may be null against another (or null) pointer */
-         const LLVMIntPredicate pred = LLVMGetICmpPredicate(inst);
-         if ((pred != LLVMIntEQ && pred != LLVMIntNE) || (!is_mem_ptr(a0) && a0->kind != AV_NULL_PTR) ||
-             (!is_mem_ptr(a1) && a1->kind != AV_NULL_PTR)) {
-            fail(c, "comparison of a pointer that may be null");
-            break;
-         }
-         nir_def *nn0 = ptr_nn(b, a0), *nn1 = ptr_nn(b, a1);
-         nir_def *both_null = nir_inot(b, nir_ior(b, nn0, nn1));
-         nir_def *eq = both_null;
-         if (is_mem_ptr(a0) && is_mem_ptr(a1) && a0->kind == a1->kind && a0->res == a1->res && a0->priv == a1->priv)
-            eq = nir_ior(b, both_null, nir_iand(b, nir_iand(b, nn0, nn1), nir_ieq(b, a0->offset, a1->offset)));
-         set_def(c, inst, pred == LLVMIntEQ ? eq : nir_inot(b, eq));
-         break;
-      }
-      if (a0 && a1 && is_mem_ptr(a0) && is_mem_ptr(a1) && a0->kind == a1->kind && a0->res == a1->res &&
-          a0->priv == a1->priv) {
-         /* pointers into the same buffer: compare the offsets */
-         set_def(c, inst, mf_air_icmp(b, LLVMGetICmpPredicate(inst), a0->offset, a1->offset));
-         break;
-      }
-      if (a0 && a1 && ((a0->kind == AV_PTR_GLOBAL && a1->kind == AV_NULL_PTR) ||
-                       (a0->kind == AV_NULL_PTR && a1->kind == AV_PTR_GLOBAL))) {
-         const LLVMIntPredicate pred = LLVMGetICmpPredicate(inst);
-         nir_def *set = ptr_nn(b, a0->kind == AV_PTR_GLOBAL ? a0 : a1);
-         if (pred != LLVMIntEQ && pred != LLVMIntNE) {
-            fail(c, "ordered comparison of a pointer with null");
-            break;
-         }
-         set_def(c, inst, pred == LLVMIntNE ? set : nir_inot(b, set));
-         break;
-      }
       if (a0 && a1 && (a0->kind != AV_VALUE || a1->kind != AV_VALUE)) {
-         LLVMIntPredicate pred = LLVMGetICmpPredicate(inst);
-         bool n0 = (a0->kind == AV_NULL_PTR) || (a0->kind == AV_TEXTURE && a0->res == ~0u);
-         bool n1 = (a1->kind == AV_NULL_PTR) || (a1->kind == AV_TEXTURE && a1->res == ~0u);
-         bool eq = (n0 && n1) || (!n0 && !n1 && a0->kind == a1->kind && a0->res == a1->res);
-         set_def(c, inst, nir_imm_bool(b, pred == LLVMIntEQ ? eq : !eq));
+         nir_def *result;
+         const char *error = mf_air_compare_pointer(b, LLVMGetICmpPredicate(inst), address(a0), address(a1), &result);
+         if (error)
+            fail(c, "%s", error);
+         else
+            set_def(c, inst, result);
          break;
       }
       set_def(c, inst, mf_air_icmp(b, LLVMGetICmpPredicate(inst), OPD(0), OPD(1)));
@@ -3948,29 +3891,19 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          nir_def *cond = OPD(0);
          if (c->failed)
             break;
-         const bool xn = x->kind == AV_NULL_PTR, yn = y->kind == AV_NULL_PTR;
-         if (xn && yn) {
-            /* e.g. two absent (function-constant) buffer arguments */
-            new_val(c, inst, AV_NULL_PTR)->res = ~0u;
-            break;
-         }
-         const uint64_t many = xn || yn || (!x->cand && !y->cand && x->res == y->res) || !ptr_cand(x) || !ptr_cand(y)
-                                  ? 0 : ptr_cand(x) | ptr_cand(y);
-         if ((!is_mem_ptr(x) && !xn) || (!is_mem_ptr(y) && !yn) || util_bitcount64(many) > MAX_CAND ||
-             (!xn && !yn && !many && (x->kind != y->kind || x->res != y->res || x->priv != y->priv))) {
+         struct mf_air_address selected;
+         if (!mf_air_select_pointer(b, cond, address(x), address(y), &selected)) {
             fail(c, "select between pointers into different buffers (%s %d, %s %d)", aval_kind_name(x),
                  (int)x->res, aval_kind_name(y), (int)y->res);
             break;
          }
-         const struct aval *k = xn ? y : x;
-         struct aval *r = new_val(c, inst, k->kind);
-         r->res = k->res;
-         r->priv = k->priv;
-         r->cand = many ? many : k->cand;   /* with a null side: the other side's buffers */
-         r->which = many ? nir_bcsel(b, cond, ptr_which(b, x), ptr_which(b, y)) : k->which;
-         r->offset = nir_bcsel(b, cond, xn ? nir_imm_int(b, 0) : x->offset, yn ? nir_imm_int(b, 0) : y->offset);
-         if (k->kind != AV_PTR_GLOBAL && (xn || yn || x->nn || y->nn))
-            r->nn = nir_bcsel(b, cond, ptr_nn(b, x), ptr_nn(b, y));
+         struct aval *r = new_val(c, inst, selected.root.kind);
+         r->res = selected.root.res;
+         r->priv = selected.root.priv;
+         r->cand = selected.root.cand;
+         r->which = selected.which;
+         r->offset = selected.offset;
+         r->nn = selected.nn;
          break;
       }
       if (LLVMIsAConstantInt(cv)) {
@@ -4423,29 +4356,9 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
             struct aval *self = get(c, phi);
             if (!pa)
                break;
-            if (pa->kind == AV_NULL_PTR) {
-               nir_store_var(b, v, nir_imm_int(b, 0), 1);
-               if (pv->which)
-                  nir_store_var(b, pv->which, nir_imm_int(b, self->res), 1);
-               if (pv->nn)
-                  nir_store_var(b, pv->nn, nir_imm_false(b), 1);
-               continue;
-            }
-            if (self->cand ? !ptr_cand(pa) || (ptr_cand(pa) & ~self->cand)
-                           : !is_mem_ptr(pa) || pa->kind != self->kind || pa->res != self->res || pa->cand ||
-                                pa->priv != self->priv) {
-               fail(c, "phi of pointers into different buffers");
-               break;
-            }
-            if (pa->nn && !pv->nn) {
-               fail(c, "phi of a pointer that may be null, not seen as such");
-               break;
-            }
-            nir_store_var(b, v, pa->offset, 1);
-            if (pv->which)
-               nir_store_var(b, pv->which, ptr_which(b, pa), 1);
-            if (pv->nn)
-               nir_store_var(b, pv->nn, ptr_nn(b, pa), 1);
+            const char *error = mf_air_store_pointer_phi(b, address(self).root, address(pa), v, pv->which, pv->nn);
+            if (error)
+               fail(c, "%s", error);
             continue;
          }
          nir_def *d = getd(c, LLVMGetIncomingValue(phi, i));

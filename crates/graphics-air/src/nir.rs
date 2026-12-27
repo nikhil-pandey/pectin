@@ -98,7 +98,9 @@ mod instruction;
 #[cfg(not(test))]
 mod math;
 #[cfg(not(test))]
-pub(crate) use math::{LocalType, MAX_COMPONENTS};
+mod pointer;
+#[cfg(not(test))]
+pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 
 /// # Safety
 /// Supply an exclusive builder and live 32-bit NIR definitions in its shader.

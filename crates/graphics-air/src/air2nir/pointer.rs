@@ -8,13 +8,16 @@ use crate::llvm::{
     pointer::{Pointer, Walk},
 };
 
-// enum aval_kind and the candidate limit in air2nir.c.
+pub(crate) mod lower;
+
+// enum aval_kind in air_analysis.h and the limit for SSBO candidates.
 const UBO: u32 = 2;
 const SSBO: u32 = 3;
 const SHARED: u32 = 4;
 const PRIVATE: u32 = 5;
 const GLOBAL: u32 = 6;
 const NULL: u32 = 7;
+const TEXTURE: u32 = 8;
 const MAX_CANDIDATES: u32 = 32;
 const MAX_DEPTH: u32 = 256;
 
@@ -31,6 +34,10 @@ fn inputs<'m>(inst: Instruction<'m>) -> Option<impl Iterator<Item = Value<'m>>> 
 }
 
 impl Pointer {
+    fn same_buffer(self, other: Self) -> bool {
+        self.kind == other.kind && self.resource == other.resource && self.private == other.private
+    }
+
     fn memory(self) -> bool {
         matches!(self.kind, UBO | SSBO | SHARED | PRIVATE | GLOBAL)
     }
@@ -97,9 +104,7 @@ fn single_root<'m>(
             continue;
         };
         if let Some(previous) = found
-            && (previous.kind != root.kind
-                || previous.resource != root.resource
-                || previous.private != root.private)
+            && !previous.same_buffer(root)
         {
             return Err(());
         }

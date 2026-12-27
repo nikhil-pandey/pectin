@@ -1,8 +1,8 @@
-/* Internal NIR arithmetic builders shared by air2nir.c and the compiler tests. */
+/* Internal NIR builders shared by air2nir.c and the compiler tests. */
 #ifndef MF_AIR_LOWER_H
 #define MF_AIR_LOWER_H
 
-#include <llvm-c/Core.h>
+#include "air_analysis.h"
 #include "compiler/nir/nir_builder.h"
 
 /* LLVM predicates cross as unsigned integers. Keep the numbers in air2nir.rs
@@ -40,6 +40,27 @@ nir_def *mf_air_bitcast(nir_builder *b, nir_def *x, uint32_t width, uint32_t bit
  * The shuffle mask contains count signed indices with LLVM's undef marker. */
 nir_def *mf_air_element(nir_builder *b, nir_def *vector, nir_def *element, nir_def *index, uint32_t lane);
 nir_def *mf_air_shuffle(nir_builder *b, nir_def *x, nir_def *y, const int32_t *mask, uint32_t count, int32_t undef);
+
+/* Pointer analysis identifies the buffer. Lowering also needs its live NIR
+ * byte offset, optional non-null predicate and optional run-time buffer slot.
+ * All definitions and phi variables belong to the builder's shader. */
+struct mf_air_address {
+   struct mf_air_pointer root;
+   nir_def *offset, *nn, *which;
+};
+_Static_assert(sizeof(struct mf_air_address) == 56 && _Alignof(struct mf_air_address) == 8 &&
+               offsetof(struct mf_air_address, root) == 0 && offsetof(struct mf_air_address, offset) == 32 &&
+               offsetof(struct mf_air_address, nn) == 40 && offsetof(struct mf_air_address, which) == 48,
+               "AIR address layout");
+
+/* Compare and store return a static diagnostic on failure, NULL on success.
+ * Compare and select write the output only on success. */
+const char *mf_air_compare_pointer(nir_builder *b, uint32_t pred, struct mf_air_address x,
+                                   struct mf_air_address y, nir_def **out);
+bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address x, struct mf_air_address y,
+                           struct mf_air_address *out);
+const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
+                                     nir_variable *offset, nir_variable *which, nir_variable *nn);
 
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */

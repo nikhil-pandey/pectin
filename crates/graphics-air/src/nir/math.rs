@@ -13,6 +13,12 @@ pub(crate) const MAX_COMPONENTS: usize = 16;
 #[derive(Clone, Copy)]
 pub(crate) struct Local<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 
+impl Local<'_> {
+    pub(super) fn optional(self) -> Option<Self> {
+        (!self.0.is_null()).then_some(self)
+    }
+}
+
 #[repr(u32)]
 pub(crate) enum LocalType {
     Float,

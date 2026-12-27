@@ -261,6 +261,7 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    Pointers --> Addresses[Pointer comparisons, selects and phi stores]
     AIR --> Flow[Block order and SIMD barrier uniformity]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
@@ -336,7 +337,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -593,6 +594,11 @@ under native ASan and UBSan. The additional 130 boundary translations matched th
 The latter debug harness disabled pointer-overflow instrumentation only in Mesa's serializer. The separate
 debug validator objects to the original narrow shift counts before V3D widens them. Preserve those counts
 during this port. The 64 V3D optimizer comparisons passed.
+
+Pointer comparisons, selections and phi stores from `f1935f6` share the Rust buffer identity rules.
+The native test matched 19,780 serialized graphs. Mesa's debug validator accepted all 7,632 new pointer cases
+with the same serializer exception described above. Direct control-flow translation matched 655 shaders and
+370 diagnostics, and the original 13,644 pointer walks passed again.
 
 ### Compositor verification evidence
 

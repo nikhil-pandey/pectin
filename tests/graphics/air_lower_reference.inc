@@ -611,3 +611,126 @@ shuffle_instruction(nir_builder *b, nir_def *x, nir_def *y, const int32_t *mask,
    }
    return n == 1 ? comps[0] : nir_vec(b, comps, n);
 }
+
+/* Pointer branches of emit_inst and emit_cfg at f1935f6. Use the pointer
+ * fields of aval directly, and return the diagnostic passed to fail(). */
+static bool
+is_mem_ptr(struct mf_air_pointer a)
+{
+   return a.kind == AV_PTR_UBO || a.kind == AV_PTR_SSBO || a.kind == AV_PTR_SHARED ||
+          a.kind == AV_PTR_PRIV || a.kind == AV_PTR_GLOBAL;
+}
+
+static nir_def *
+ptr_nn(nir_builder *b, struct mf_air_address a)
+{
+   if (a.root.kind == AV_NULL_PTR)
+      return nir_imm_false(b);
+   if (a.root.kind == AV_PTR_GLOBAL)
+      return nir_ine_imm(b, a.offset, 0);
+   return a.nn ? a.nn : nir_imm_true(b);
+}
+
+static nir_def *
+ptr_which(nir_builder *b, struct mf_air_address a)
+{
+   return a.root.cand ? a.which : nir_imm_int(b, (int)a.root.res);
+}
+
+static uint64_t
+ptr_cand(struct mf_air_pointer a)
+{
+   return a.cand ? a.cand : a.kind == AV_PTR_SSBO && a.res < 64u ? 1ull << a.res : 0;
+}
+
+static const char *
+compare_pointer(nir_builder *b, LLVMIntPredicate pred, struct mf_air_address x,
+                struct mf_air_address y, nir_def **out)
+{
+   struct mf_air_pointer a0 = x.root, a1 = y.root;
+   if (a0.kind == AV_PTR_SSBO && a1.kind == AV_PTR_SSBO && (a0.cand || a1.cand)) {
+      if (pred != LLVMIntEQ && pred != LLVMIntNE)
+         return "comparison of pointers into one of several buffers";
+      nir_def *nn0 = ptr_nn(b, x), *nn1 = ptr_nn(b, y);
+      nir_def *same = nir_iand(b, nir_ieq(b, ptr_which(b, x), ptr_which(b, y)), nir_ieq(b, x.offset, y.offset));
+      nir_def *eq = nir_bcsel(b, nir_iand(b, nn0, nn1), same, nir_inot(b, nir_ior(b, nn0, nn1)));
+      *out = pred == LLVMIntEQ ? eq : nir_inot(b, eq);
+   } else if ((is_mem_ptr(a0) && x.nn) || (is_mem_ptr(a1) && y.nn)) {
+      if ((pred != LLVMIntEQ && pred != LLVMIntNE) || (!is_mem_ptr(a0) && a0.kind != AV_NULL_PTR) ||
+          (!is_mem_ptr(a1) && a1.kind != AV_NULL_PTR))
+         return "comparison of a pointer that may be null";
+      nir_def *nn0 = ptr_nn(b, x), *nn1 = ptr_nn(b, y);
+      nir_def *both_null = nir_inot(b, nir_ior(b, nn0, nn1));
+      nir_def *eq = both_null;
+      if (is_mem_ptr(a0) && is_mem_ptr(a1) && a0.kind == a1.kind && a0.res == a1.res && a0.priv == a1.priv)
+         eq = nir_ior(b, both_null, nir_iand(b, nir_iand(b, nn0, nn1), nir_ieq(b, x.offset, y.offset)));
+      *out = pred == LLVMIntEQ ? eq : nir_inot(b, eq);
+   } else if (is_mem_ptr(a0) && is_mem_ptr(a1) && a0.kind == a1.kind && a0.res == a1.res &&
+              a0.priv == a1.priv) {
+      *out = icmp(b, pred, x.offset, y.offset);
+   } else if ((a0.kind == AV_PTR_GLOBAL && a1.kind == AV_NULL_PTR) ||
+              (a0.kind == AV_NULL_PTR && a1.kind == AV_PTR_GLOBAL)) {
+      nir_def *set = ptr_nn(b, a0.kind == AV_PTR_GLOBAL ? x : y);
+      if (pred != LLVMIntEQ && pred != LLVMIntNE)
+         return "ordered comparison of a pointer with null";
+      *out = pred == LLVMIntNE ? set : nir_inot(b, set);
+   } else {
+      bool n0 = a0.kind == AV_NULL_PTR || (a0.kind == AV_TEXTURE && a0.res == ~0u);
+      bool n1 = a1.kind == AV_NULL_PTR || (a1.kind == AV_TEXTURE && a1.res == ~0u);
+      bool eq = (n0 && n1) || (!n0 && !n1 && a0.kind == a1.kind && a0.res == a1.res);
+      *out = nir_imm_bool(b, pred == LLVMIntEQ ? eq : !eq);
+   }
+   return NULL;
+}
+
+static bool
+select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address x, struct mf_air_address y,
+               struct mf_air_address *out)
+{
+   const bool xn = x.root.kind == AV_NULL_PTR, yn = y.root.kind == AV_NULL_PTR;
+   if (xn && yn) {
+      *out = (struct mf_air_address){ .root = { AV_NULL_PTR, ~0u } };
+      return true;
+   }
+   const uint64_t many = xn || yn || (!x.root.cand && !y.root.cand && x.root.res == y.root.res) ||
+                         !ptr_cand(x.root) || !ptr_cand(y.root) ? 0 : ptr_cand(x.root) | ptr_cand(y.root);
+   if ((!is_mem_ptr(x.root) && !xn) || (!is_mem_ptr(y.root) && !yn) || util_bitcount64(many) > 32 ||
+       (!xn && !yn && !many && (x.root.kind != y.root.kind || x.root.res != y.root.res ||
+                                x.root.priv != y.root.priv)))
+      return false;
+   struct mf_air_address k = xn ? y : x;
+   out->root = k.root;
+   out->root.cand = many ? many : k.root.cand;
+   out->which = many ? nir_bcsel(b, cond, ptr_which(b, x), ptr_which(b, y)) : k.which;
+   out->offset = nir_bcsel(b, cond, xn ? nir_imm_int(b, 0) : x.offset, yn ? nir_imm_int(b, 0) : y.offset);
+   if (k.root.kind != AV_PTR_GLOBAL && (xn || yn || x.nn || y.nn))
+      out->nn = nir_bcsel(b, cond, ptr_nn(b, x), ptr_nn(b, y));
+   out->root.nn = out->nn != NULL;
+   return true;
+}
+
+static const char *
+store_pointer_phi(nir_builder *b, struct mf_air_pointer self, struct mf_air_address pa,
+                  nir_variable *v, nir_variable *which, nir_variable *nn)
+{
+   if (pa.root.kind == AV_NULL_PTR) {
+      nir_store_var(b, v, nir_imm_int(b, 0), 1);
+      if (which)
+         nir_store_var(b, which, nir_imm_int(b, self.res), 1);
+      if (nn)
+         nir_store_var(b, nn, nir_imm_false(b), 1);
+      return NULL;
+   }
+   if (self.cand ? !ptr_cand(pa.root) || (ptr_cand(pa.root) & ~self.cand)
+                 : !is_mem_ptr(pa.root) || pa.root.kind != self.kind || pa.root.res != self.res ||
+                      pa.root.cand || pa.root.priv != self.priv)
+      return "phi of pointers into different buffers";
+   if (pa.nn && !nn)
+      return "phi of a pointer that may be null, not seen as such";
+   nir_store_var(b, v, pa.offset, 1);
+   if (which)
+      nir_store_var(b, which, ptr_which(b, pa), 1);
+   if (nn)
+      nir_store_var(b, nn, ptr_nn(b, pa), 1);
+   return NULL;
+}

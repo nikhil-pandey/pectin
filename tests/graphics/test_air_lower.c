@@ -1,4 +1,4 @@
-/* Check arithmetic from air2nir.c before Mesa optimization can hide differences. */
+/* Check AIR lowering before Mesa optimization can hide differences. */
 #include "air_lower.h"
 #include "air_math.h"
 #include "compiler/glsl_types.h"
@@ -16,6 +16,7 @@
 enum operation {
    SHIFT, COUNT, HYPERBOLIC, PACK, FCMP, ICMP, CONVERT, INTRINSIC,
    BINARY, UNARY, BITCAST, ELEMENT, SHUFFLE,
+   POINTER_COMPARE, POINTER_SELECT, POINTER_PHI,
 };
 
 struct probe {
@@ -26,7 +27,42 @@ struct probe {
    bool compared_fast_root, opencl;
    unsigned source_size, dest_size, index_bits;
    bool insert;
+   unsigned left, right;
 };
+
+static int private_slots[2];
+static const struct mf_air_pointer pointers[] = {
+   { AV_NULL_PTR, ~0u },
+   { AV_PTR_UBO, 1 },
+   { AV_PTR_UBO, 1, .nn = true },
+   { AV_PTR_SSBO, 1 },
+   { AV_PTR_SSBO, 1, .nn = true },
+   { AV_PTR_SSBO, 2 },
+   { AV_PTR_SSBO, 63 },
+   { AV_PTR_SSBO, 64 },
+   { AV_PTR_SSBO, 1, .cand = 6 },
+   { AV_PTR_SSBO, 1, .cand = 6, .nn = true },
+   { AV_PTR_SSBO, 0, .cand = UINT32_MAX },
+   { AV_PTR_SHARED, 0 },
+   { AV_PTR_PRIV, 0, &private_slots[0] },
+   { AV_PTR_PRIV, 0, &private_slots[1] },
+   { AV_PTR_GLOBAL, 0 },
+   { AV_TEXTURE, ~0u },
+   { AV_TEXTURE, 1, .nn = true },
+   { AV_SAMPLER, 1 },
+};
+
+static struct mf_air_address
+address(nir_builder *b, unsigned index, nir_def *offset)
+{
+   struct mf_air_pointer root = pointers[index];
+   return (struct mf_air_address){
+      .root = root,
+      .offset = is_mem_ptr(root) ? offset : NULL,
+      .nn = root.nn ? nir_undef(b, 1, 1) : NULL,
+      .which = root.cand ? nir_undef(b, 1, 32) : NULL,
+   };
+}
 
 static struct blob
 build(struct probe p, uint32_t flags, bool rust)
@@ -37,6 +73,8 @@ build(struct probe p, uint32_t flags, bool rust)
    nir_def *x = nir_undef(&b, p.width, p.bits);
    nir_def *y = nir_undef(&b, p.width, p.bits);
    nir_def *r = NULL;
+   const char *error = NULL;
+   struct mf_air_address selected = {0};
    switch (p.op) {
    case SHIFT:
       r = rust ? mf_air_shift_count(&b, x) : shift_count(&b, x);
@@ -88,6 +126,33 @@ build(struct probe p, uint32_t flags, bool rust)
                : shuffle_instruction(&b, x, y, mask, p.count, -1);
       break;
    }
+   case POINTER_COMPARE:
+   case POINTER_SELECT:
+   case POINTER_PHI: {
+      struct mf_air_address left = address(&b, p.left, x), right = address(&b, p.right, y);
+      if (p.op == POINTER_COMPARE) {
+         error = rust ? mf_air_compare_pointer(&b, p.variant, left, right, &r)
+                      : compare_pointer(&b, p.variant, left, right, &r);
+      } else if (p.op == POINTER_SELECT) {
+         nir_def *cond = nir_undef(&b, 1, 1);
+         bool ok = rust ? mf_air_select_pointer(&b, cond, left, right, &selected)
+                        : select_pointer(&b, cond, left, right, &selected);
+         if (!ok)
+            error = "incompatible buffers";
+         if (selected.nn)
+            nir_inot(&b, selected.nn);
+         if (selected.which)
+            nir_inot(&b, selected.which);
+         r = selected.offset;
+      } else {
+         nir_variable *v = nir_local_variable_create(b.impl, glsl_uint_type(), "pphi");
+         nir_variable *nn = left.root.nn ? nir_local_variable_create(b.impl, glsl_bool_type(), "pphi_nn") : NULL;
+         nir_variable *slot = left.root.cand ? nir_local_variable_create(b.impl, glsl_uint_type(), "pphi_which") : NULL;
+         error = rust ? mf_air_store_pointer_phi(&b, left.root, right, v, slot, nn)
+                      : store_pointer_phi(&b, left.root, right, v, slot, nn);
+      }
+      break;
+   }
    case INTRINSIC: {
       nir_def *args[4] = {x, y};
       if (starts(p.format, "llvm.is.fpclass."))
@@ -113,6 +178,16 @@ build(struct probe p, uint32_t flags, bool rust)
    struct blob blob;
    blob_init(&blob);
    nir_serialize(&blob, b.shader, false);
+   if (error)
+      blob_write_string(&blob, error);
+   if (p.op == POINTER_SELECT) {
+      blob_write_uint32(&blob, selected.root.kind);
+      blob_write_uint32(&blob, selected.root.res);
+      blob_write_uint64(&blob, selected.root.cand);
+      blob_write_uint8(&blob, selected.root.nn);
+      blob_write_uint8(&blob, selected.root.priv == pointers[p.left].priv);
+      blob_write_uint8(&blob, selected.root.priv == pointers[p.right].priv);
+   }
    ralloc_free(b.shader);
    return blob;
 }
@@ -130,6 +205,8 @@ compare(struct probe p)
           memcmp(c.data, rust.data, c.size)) {
          fprintf(stderr, "operation %u %ux%u variant %u %s result bits %u FP flags %x NIR mismatch (%zu vs %zu bytes)\n",
                  p.op, p.width, p.bits, p.variant, p.format ? p.format : "", p.result_bits, flags[i], c.size, rust.size);
+         if (p.op >= POINTER_COMPARE)
+            fprintf(stderr, "pointer pair %u, %u\n", p.left, p.right);
          exit(1);
       }
       blob_finish(&c);
@@ -254,6 +331,15 @@ compare_conversions(unsigned width, unsigned from, unsigned to)
 int main(void)
 {
    glsl_type_singleton_init_or_ref();
+   for (unsigned i = 0; i < ARRAY_SIZE(pointers); i++) {
+      for (unsigned j = 0; j < ARRAY_SIZE(pointers); j++) {
+         for (unsigned p = LLVMIntEQ; p <= LLVMIntSLE; p++)
+            compare((struct probe){POINTER_COMPARE, 32, 1, p, .left = i, .right = j});
+         compare((struct probe){POINTER_SELECT, 32, 1, .left = i, .right = j});
+         if (is_mem_ptr(pointers[i]))
+            compare((struct probe){POINTER_PHI, 32, 1, .left = i, .right = j});
+      }
+   }
    static const unsigned widths[] = {1, 2, 3, 4, 8, 16};
    static const unsigned bits[] = {1, 8, 16, 32, 64};
    for (unsigned i = 0; i < ARRAY_SIZE(widths); i++) {
@@ -321,6 +407,6 @@ int main(void)
    compare((struct probe){INTRINSIC, 32, 1, 0, "air.unsupported.f32", 0});
    compare((struct probe){INTRINSIC, 16, 2, 0, "llvm.unknown.v2f16", 1});
    glsl_type_singleton_decref();
-   printf("PASS %u AIR arithmetic NIR comparisons\n", comparisons);
+   printf("PASS %u AIR lowering NIR comparisons\n", comparisons);
    return 0;
 }
