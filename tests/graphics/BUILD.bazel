@@ -239,20 +239,25 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "params", "pipeline", "validation"] else []) + ([
+        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "params", "pipeline", "recording", "validation"] else []) + ([
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
             "//graphics/compositor:upload.h",
-        ] if component in ["display", "draw_plan", "flight", "storage"] else []) + ([
+        ] if component in ["display", "draw_plan", "flight", "recording", "storage"] else []) + ([
             "//graphics/compositor:storage.h",
-        ] if component in ["display", "draw_plan", "flight"] else []) + ([
+        ] if component in ["display", "draw_plan", "flight", "recording"] else []) + ([
             "//graphics/compositor:submission.h",
-        ] if component == "flight" else []) + ([
+        ] if component in ["flight", "recording"] else []) + ([
             "//graphics/compositor:validation.h",
-        ] if component in ["display", "draw_plan"] else []) + ([
+        ] if component in ["display", "draw_plan", "recording"] else []) + ([
             "//graphics/compositor:params.h",
             "//graphics/compositor:pipeline.h",
-        ] if component == "draw_plan" else []) + (["//graphics/compositor:draw_plan.h"] if component == "display" else []),
+        ] if component == "draw_plan" else []) + ([
+            "//graphics/compositor:draw_plan.h",
+        ] if component in ["display", "recording"] else []) + ([
+            "//graphics/compositor:display.h",
+            "//graphics/compositor:picture.h",
+        ] if component == "recording" else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",
@@ -262,7 +267,7 @@ cc_test(
         deps = [
             "//crates/graphics-compositor",
             "//tests/graphics/stream:stream_abi",
-        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "flight", "storage"] else []),
+        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "flight", "recording", "storage"] else []),
     )
-    for component in ["batch", "display", "draw_plan", "flight", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
+    for component in ["batch", "display", "draw_plan", "flight", "geometry", "params", "picture", "pipeline", "recording", "rings", "schedule", "stage", "storage", "submission", "upload", "validation"]
 ]

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Drawn {
     handle: u32,
     hash: u64,

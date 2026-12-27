@@ -9,7 +9,7 @@ pub struct Slots {
     pub(crate) current: i32,
     next: i32,
     pub(crate) last: i32,
-    parked: i32,
+    pub(crate) parked: i32,
 }
 
 impl Slots {

@@ -12,15 +12,31 @@ use crate::storage::{Client, Handle, Selected};
 #[repr(C)]
 #[derive(Default, PartialEq)]
 pub struct Target {
-    handle: u32,
+    pub(crate) handle: u32,
     va: u32,
     offset: u32,
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     pitch: u32,
     format: i32,
     alpha_offset: u32,
     alpha_pitch: u32,
+}
+
+impl Target {
+    pub(crate) fn picture_shape(&self, draws: u32) -> [u32; 9] {
+        [
+            self.va,
+            self.offset,
+            self.width,
+            self.height,
+            self.pitch,
+            self.format as u32,
+            self.alpha_offset,
+            self.alpha_pitch,
+            draws,
+        ]
+    }
 }
 
 #[repr(C)]

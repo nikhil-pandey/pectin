@@ -258,14 +258,20 @@ impl Record {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Progress {
     vertex_bytes: u32,
     param_bytes: u32,
-    draws: u32,
+    pub(crate) draws: u32,
     ops: u32,
 }
 
 impl Progress {
+    pub(crate) fn add_part(&mut self, draws: u32) {
+        self.draws = self.draws.wrapping_add(draws);
+        self.ops |= 1 << 30;
+    }
+
     pub(crate) fn copy_tiles(&mut self, standalone: bool) {
         if standalone {
             self.draws = 1;

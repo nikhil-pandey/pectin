@@ -364,6 +364,7 @@ struct mfws_ref { uint32_t handle, surface_id; };
 void mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, unsigned n);
 /* Adds the recorded draws of 'part' (mf_job_call) to the open job on 'dst', or to a new one. The part's memory
  * must stay until '*receipt' names the submission (MF_PART_*, or a queue number) and that is done.
+ * Each pass supplies its own aligned receipt. Pair the compositor's release store with an atomic acquire load.
  * 0: not added, submit the part itself. */
 struct mf_job;
 int mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt);

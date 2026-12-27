@@ -3,10 +3,9 @@
 #include "batch.h"
 #include "params.h"
 #include "flight.h"
-#include "picture.h"
+#include "recording.h"
 #include "rings.h"
 #include "schedule.h"
-#include "display.h"
 #include "stage.h"
 #include "validation.h"
 
@@ -31,9 +30,7 @@
 #define UPLOAD_SM_SIZE (1u << 20)   /* whole small draws or individual small inputs */
 #define UPLOAD_LG_SIZE (10u << 20)  /* staging ring for large CPU-only textures (<= 10 MiB) */
 #define BIG_CACHE_MAX (64u << 20)   /* persistent cached BO for >10 MiB CPU textures (4K wallpaper / SAT) */
-#define MAX_UPLOADS 32
 #define VERTEX_STRIDE 40u           /* pos2 + uv4 + colour4 floats */
-#define MAX_PARTS 12                /* recorded passes per batch (mfws_call) */
 #define MAX_FOREIGN 40              /* textures + target per batch (job limit is 64 BOs) */
 #define NSUB 24                     /* submission slots: jobs the GPU may be behind before the CPU waits.
                                      * With the passes of mfcs.c they fit the kernel's job queue. */
@@ -54,23 +51,15 @@ static struct mf_iokit g_kio;
 static struct mf_device g_dev;
 
 struct batch {
-   bool active;
+   struct pectin_recording record;
    struct mfws_surface dst;
    struct mf_bo dst_bo;
    struct mf_surface surf;
    struct mf_bo twin_bo;                /* onepass: the BGRA copy of dst, RT1 or a second store of RT0 */
    struct mf_job job;
    struct pectin_foreign foreign;
-   struct pectin_draw_progress progress;
-   uint32_t upload_sm_used, upload_lg_used;
-   struct pectin_snapshot uploads[MAX_UPLOADS];
-   uint32_t nuploads;
+   struct pectin_snapshot uploads[PECTIN_UPLOAD_SNAPSHOTS];
    char blur[80];  /* perf: the batch's first MFWS_OP_BLUR draw (taps, sym, source, area, reach) */
-   uint64_t *receipts[MAX_PARTS];       /* mfws_call: who waits for the batch's queue number */
-   uint32_t nparts;
-   /* same picture: a hash of everything drawn (0: something is not covered), and the target's content generation
-    * before the batch and after its last draw */
-   uint64_t hash, gen_before, gen_after;
 };
 static struct batch g_batch;
 /* The large target's batch while the desktop draws small pictures on the side: they are submitted first, and the
@@ -109,7 +98,8 @@ _Static_assert(COMPACT_BYTES == 16384 && VB_SIZE == 524288 && PARAM_SIZE == 1515
 static struct pectin_usage
 ring_usage(void)
 {
-   return (struct pectin_usage){g_batch.progress.vb_used, g_batch.progress.param_used, g_batch.upload_sm_used, g_batch.upload_lg_used};
+   const struct pectin_recording *r = &g_batch.record;
+   return (struct pectin_usage){r->progress.vb_used, r->progress.param_used, r->small, r->large};
 }
 
 static struct pectin_stream_buffers
@@ -287,30 +277,12 @@ mfws_off(const char *word)
    return false;
 }
 
-static void
-parts_submitted(struct batch *b, uint64_t receipt)
-{
-   for (uint32_t i = 0; i < b->nparts; i++)
-      __atomic_store_n(b->receipts[i], receipt, __ATOMIC_RELEASE);
-   b->nparts = 0;
-}
-
 static void drop_held_clear(void);
 
 static void
 go_dead(const char *why)
 {
-   memset(g_drawn, 0, sizeof(g_drawn));   /* a lost job has not drawn its picture */
-   /* The owners free the memory of their parts now, so the batch cannot run any more. */
-   if (g_batch.nparts) {
-      parts_submitted(&g_batch, MF_PART_FAILED);
-      g_batch.active = false;
-   }
-   if (g_parked.nparts) {
-      parts_submitted(&g_parked, MF_PART_FAILED);
-      g_parked.active = false;
-      g_queue.slots.parked = -1;
-   }
+   pectin_lose_recordings(&g_batch.record, &g_parked.record, &g_queue.slots, g_drawn);
    g_stats.failures++;
    const uint64_t now = mf_perf_now_ns();
    g_recovery = pectin_failure(g_recovery, now);
@@ -503,7 +475,7 @@ pclear_submit_locked(void)
       return;
    g_pclear.active = false;
    /* Neither submission may defer a clear into the storage being replayed. */
-   if (g_batch.active)
+   if (g_batch.record.active)
       submit_batch_locked(PECTIN_FORCE);
    if (!g_dead && begin_locked(&g_clear_dst, MF_LOAD_CLEAR, g_pclear.color))
       submit_batch_locked(PECTIN_FORCE);
@@ -569,17 +541,16 @@ park_locked(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, 
 {
    const uint64_t mine = (uint64_t)g_batch.dst.width * g_batch.dst.height;
    const struct pectin_batch state = {
-      .parked = g_parked.active, .active = g_batch.active, .draws = g_batch.progress.draws != 0, .failed = g_batch.job.failed,
+      .parked = g_parked.record.active, .active = g_batch.record.active,
+      .draws = g_batch.record.progress.draws != 0, .failed = g_batch.job.failed,
       .second_store = g_batch.job.color1_store, .copy = g_batch.job.has_copy,
-      .large_cache = g_big_cache.used_in_batch, .large_upload = g_batch.upload_lg_used != 0,
+      .large_cache = g_big_cache.used_in_batch, .large_upload = g_batch.record.large != 0,
    };
    if (!pectin_can_park(state, mine, pixels) || !has_async_v2() ||
        !batch_lets_pass(&g_batch, dst, reads, nreads, area) || mfws_off("park"))
       return false;
    g_parked = g_batch;
-   g_batch.active = false;
-   g_batch.nparts = 0;
-   g_queue.slots = pectin_park(g_queue.slots);
+   pectin_transfer_recording(&g_batch.record, &g_queue.slots, false);
    return true;
 }
 
@@ -587,16 +558,14 @@ park_locked(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, 
 static void
 unpark_locked(void)
 {
-   if (!g_parked.active)
+   if (!g_parked.record.active)
       return;
-   if (g_batch.active)
+   if (g_batch.record.active)
       submit_batch_locked(PECTIN_QUEUE);
-   if (!g_parked.active)
+   if (!g_parked.record.active)
       return;   /* a failure has dropped it */
    g_batch = g_parked;
-   g_parked.active = false;
-   g_parked.nparts = 0;
-   g_queue.slots = pectin_restore(g_queue.slots);
+   pectin_transfer_recording(&g_parked.record, &g_queue.slots, true);
 }
 
 /* A null surface denotes independent GPU work from mfws_submit_before.
@@ -605,12 +574,12 @@ static void
 switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uint64_t pixels,
                      const struct mfws_ref *reads, uint32_t n, const struct read_area *area)
 {
-   const bool resume = dst && g_parked.active && same_surface(&g_parked.dst, dst);
-   const bool passes = g_parked.active && !resume && batch_lets_pass(&g_parked, target, reads, n, area);
+   const bool resume = dst && g_parked.record.active && same_surface(&g_parked.dst, dst);
+   const bool passes = g_parked.record.active && !resume && batch_lets_pass(&g_parked, target, reads, n, area);
    const struct pectin_switch plan = pectin_switch_target((struct pectin_target){
-      .parked = g_parked.active, .active = g_batch.active, .before = !dst,
+      .parked = g_parked.record.active, .active = g_batch.record.active, .before = !dst,
       .same_parked = resume, .passes = passes,
-      .same_open = dst && g_batch.active && same_surface(&g_batch.dst, dst),
+      .same_open = dst && g_batch.record.active && same_surface(&g_batch.dst, dst),
    });
    if (plan.restore)
       unpark_locked();
@@ -641,17 +610,13 @@ hash_bytes(uint64_t h, const void *data, size_t n)
 static bool
 same_picture_locked(void)
 {
-   if (!pectin_picture_eligible(g_batch.hash, g_batch.job.load == MF_LOAD_CLEAR, g_batch.nparts,
-                                g_batch.job.failed, g_batch.gen_before, g_batch.gen_after) || mfws_off("samepic"))
+   if (!pectin_repeat_candidate(&g_batch.record, g_batch.job.load == MF_LOAD_CLEAR, g_batch.job.failed) ||
+       mfws_off("samepic"))
       return false;
    const struct mfws_surface *t = &g_batch.dst;
-   const uint32_t shape[] = { t->va, t->bo_offset, t->width, t->height, t->pitch, (uint32_t)t->fmt, t->alpha_off,
-                              t->alpha_pitch, g_batch.progress.draws };
-   uint64_t h = hash_bytes(g_batch.hash, shape, sizeof(shape));
-   h = hash_bytes(h, g_batch.job.clear_color, sizeof(g_batch.job.clear_color));
-   const bool same = pectin_picture_record(g_drawn, t->handle, h, g_batch.gen_before, g_batch.gen_after);
+   const bool same = pectin_remember_picture(&g_batch.record, g_drawn, g_batch.job.clear_color, hash_bytes);
    if (mf_perf_tracing())
-      mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.progress.draws);
+      mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
    return same;
 }
 
@@ -676,10 +641,10 @@ encode_batch(void *context)
    mf_perf_record_job(target_px, render_px, job_load);
    const struct sub_slot *const own = &g_slots[g_queue.slots.current];
    mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
-   mf_bo_wrote(own->vb, g_batch.progress.vb_used);
-   mf_bo_wrote(own->params, g_batch.progress.param_used);
-   mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
-   mf_bo_wrote(g_large.slots[g_queue.slots.current], g_batch.upload_lg_used);
+   mf_bo_wrote(own->vb, g_batch.record.progress.vb_used);
+   mf_bo_wrote(own->params, g_batch.record.progress.param_used);
+   mf_bo_wrote(own->upload_sm, g_batch.record.small);
+   mf_bo_wrote(g_large.slots[g_queue.slots.current], g_batch.record.large);
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
@@ -699,9 +664,9 @@ wait_dependencies(void *context)
    job->client = has_async_v2() ? g_dev.backend : NULL;
    if (!job->client)
       return true;
-   const uint32_t parts = g_batch.nparts;
+   const uint32_t parts = g_batch.record.parts;
    pectin_visit_slots(g_queue.slots.current, &job->sub, wait_submission);
-   return !g_dead && g_batch.nparts == parts;
+   return !g_dead && g_batch.record.parts == parts;
 }
 
 static uint64_t
@@ -731,7 +696,7 @@ submission_failed(void *context, bool overflow)
    char why[96];
    snprintf(why, sizeof(why), "%s failed (kr 0x%x, %u draws, target %ux%u)",
             job->client ? "SUBMIT_CL2" : "SUBMIT_CL", mfws_last_kr(job->client ? job->client : &g_kio),
-            g_batch.progress.draws, g_batch.dst.width, g_batch.dst.height);
+            g_batch.record.progress.draws, g_batch.dst.width, g_batch.dst.height);
    go_dead(why);
 }
 
@@ -739,7 +704,7 @@ static void
 publish_submission(void *context, uint64_t seq)
 {
    const struct batch_dispatch *job = context;
-   parts_submitted(&g_batch, seq);
+   pectin_publish_parts(&g_batch.record, seq);
    synced_record_locked();
    if (!job->client)
       return;
@@ -749,8 +714,8 @@ publish_submission(void *context, uint64_t seq)
       mf_iokit_note_write(g_batch.twin_bo.handle, seq);
    const struct pectin_publication submission = {
       .sequence = seq, .submitted = mf_perf_now_ns(), .sync_bytes = g_batch.job.perf_sync_bytes,
-      .draws = g_batch.progress.draws, .width = g_batch.dst.width, .height = g_batch.dst.height,
-      .ops = g_batch.progress.ops, .small = g_batch.upload_sm_used, .large = g_batch.upload_lg_used,
+      .draws = g_batch.record.progress.draws, .width = g_batch.dst.width, .height = g_batch.dst.height,
+      .ops = g_batch.record.progress.ops, .small = g_batch.record.small, .large = g_batch.record.large,
       .post = job->need_post, .user_sync = job->sub.prefer_userspace_sync, .big = job->used_big,
    };
    const int idx = pectin_publish_submission(&g_queue, g_batch.dst_bo, &g_batch.foreign, submission);
@@ -770,7 +735,7 @@ publish_submission(void *context, uint64_t seq)
 static struct pectin_status
 schedule_status(void)
 {
-   return pectin_schedule_status(g_queue.pending, g_batch.active, g_parked.active, g_pclear.active, g_dead);
+   return pectin_schedule_status(g_queue.pending, g_batch.record.active, g_parked.record.active, g_pclear.active, g_dead);
 }
 
 static bool
@@ -783,27 +748,24 @@ submit_batch_locked(enum pectin_send mode)
       pclear_submit_locked();
    /* Restoring a parked batch or replaying a clear can submit the open job. */
    const struct pectin_closing closing = {
-      .draws = g_batch.progress.draws, .clear = g_batch.job.load == MF_LOAD_CLEAR,
+      .draws = g_batch.record.progress.draws, .clear = g_batch.job.load == MF_LOAD_CLEAR,
       .held = g_pclear.active, .forcing = plan.force, .target = g_batch.dst.handle != 0,
    };
-   if (g_batch.active && pectin_can_hold(closing) && !mfws_off("clearfold")) {
+   if (g_batch.record.active && pectin_can_hold(closing) && !mfws_off("clearfold")) {
       g_clear_dst = g_batch.dst;
       g_pclear = (struct pectin_held_clear){
-         .active = true, .handle = g_batch.dst.handle, .generation = g_batch.gen_before,
+         .active = true, .handle = g_batch.dst.handle, .generation = g_batch.record.before,
       };
       memcpy(g_pclear.color, g_batch.job.clear_color, sizeof(g_pclear.color));
-      g_batch.active = false;
-      g_big_cache.used_in_batch = false;
+      (void)pectin_close_recording(&g_batch.record, &g_big_cache.used_in_batch);
       mf_job_destroy(&g_batch.job);
       return false;
    }
-   const bool had_work = plan.wait ? schedule_status().work : g_batch.active;
+   const bool had_work = plan.wait ? schedule_status().work : g_batch.record.active;
    const uint64_t perf_t0 = had_work ? mf_perf_now_ns() : 0;
-   if (g_batch.active) {
-      g_batch.active = false;
+   if (g_batch.record.active) {
       struct batch_dispatch job;
-      job.used_big = g_big_cache.used_in_batch;
-      g_big_cache.used_in_batch = false;
+      job.used_big = pectin_close_recording(&g_batch.record, &g_big_cache.used_in_batch);
       if (pectin_empty(closing) || same_picture_locked()) {
          mf_job_destroy(&g_batch.job);
       } else {
@@ -882,14 +844,8 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    g_batch.job.color1_out = twin != NULL;
    g_batch.job.render_bbox_only = (load == MF_LOAD_LOAD);
    g_batch.job.tile_cover = load == MF_LOAD_LOAD && !mfws_off("tilecover");
-   g_batch.active = true;
-   g_batch.gen_before = pass.generation;
-   g_batch.gen_after = 0;
-   g_batch.hash = pectin_picture_start(dst->surface_id, dst->width, dst->height);
+   pectin_begin_recording(&g_batch.record, target_key(dst), dst->surface_id, pass.generation);
    g_batch.foreign.count = 0;
-   g_batch.progress = (struct pectin_draw_progress){0};
-   g_batch.upload_sm_used = g_batch.upload_lg_used = 0;
-   g_batch.nuploads = 0;
    g_batch.blur[0] = 0;
    return true;
 }
@@ -930,7 +886,7 @@ static const struct pectin_binding *
 find_upload(const struct mfws_surface *s, const struct pectin_source *source, bool big)
 {
    const struct pectin_snapshot *table = big ? &g_big_cache.snapshot : g_batch.uploads;
-   const uint32_t i = pectin_find_upload(table, big ? 1 : g_batch.nuploads, source);
+   const uint32_t i = pectin_find_upload(table, big ? 1 : g_batch.record.uploads, source);
    if (i == UINT32_MAX)
       return NULL;
    const struct pectin_binding *binding = &table[i].binding;
@@ -986,7 +942,7 @@ upload_buffer(struct pectin_storage plan)
       }
       return sl->upload_sm;
    case PECTIN_POOL_LARGE: {
-      if (g_batch.upload_lg_used)
+      if (g_batch.record.large)
          return g_large.slots[slot];
       const uint32_t owner = pectin_large_wait(&g_large);
       if (owner != UINT32_MAX)
@@ -1038,12 +994,7 @@ stage_upload(const struct mfws_surface *s, const struct pectin_source *source, s
       g_big_cache.snapshot = entry;
       g_big_cache.used_in_batch = true;
    } else {
-      if (plan.pool == PECTIN_POOL_LARGE)
-         g_batch.upload_lg_used += stage.bytes;
-      else
-         g_batch.upload_sm_used += stage.bytes;
-      if (g_batch.nuploads < MAX_UPLOADS)
-         g_batch.uploads[g_batch.nuploads++] = entry;
+      pectin_record_upload(&g_batch.record, g_batch.uploads, entry, stage.bytes, plan.pool == PECTIN_POOL_LARGE);
    }
    return entry.binding;
 }
@@ -1072,7 +1023,7 @@ struct blur_region {
 static struct pectin_draw_room
 draw_room(void)
 {
-   struct pectin_draw_room room = {.active = g_batch.active, .cache_used = g_big_cache.used_in_batch};
+   struct pectin_draw_room room = {.active = g_batch.record.active, .cache_used = g_big_cache.used_in_batch};
    if (room.active) {
       room.usage = ring_usage();
       room.streams = stream_buffers();
@@ -1117,7 +1068,7 @@ draw_locked(const struct mfws_draw *d)
       if (!ts->handle) {
          sources[t] = upload_source(ts, n.fmt[t]);
          const bool big = inputs.stages[t].kind == PECTIN_STAGE_CACHE;
-         inputs.hits[t] = (big || g_batch.active) && find_upload(ts, &sources[t], big);
+         inputs.hits[t] = (big || g_batch.record.active) && find_upload(ts, &sources[t], big);
       }
    }
    if (!pectin_reserve_inputs(&inputs))
@@ -1128,12 +1079,12 @@ draw_locked(const struct mfws_draw *d)
    const struct pectin_pipeline settings = pipeline_settings(d, &n, bl.hw, bl.sb);
    struct blur_region crop = {0};
    const bool cropped = n.op == MFWS_OP_BLUR && blur_region(d, &crop);
-   const bool same = cropped && g_batch.active && same_surface(&g_batch.dst, &d->dst);
+   const bool same = cropped && g_batch.record.active && same_surface(&g_batch.dst, &d->dst);
    uint32_t cp_blocks;
    const uint64_t cp_key = texture_keys(g_cprogs, d, &n, &cp_blocks);
    const struct pectin_draw_plan plan = pectin_plan_draw(
       &settings, &bl, cp_key, cp_blocks, d->dst.fmt == MFWS_FMT_RGBA16F && d->unbounded,
-      cropped, same ? g_batch.progress.ops : 0);
+      cropped, same ? g_batch.record.progress.ops : 0);
    const struct mf_render_pipeline *p = get_pipe(plan.pipeline_key);
    if (!p)
       return decline("pipe-compile", d);
@@ -1151,7 +1102,7 @@ draw_locked(const struct mfws_draw *d)
       pclear_submit_locked();
    if (g_dead)
       return 0;
-   if (!g_batch.active) {
+   if (!g_batch.record.active) {
       if (!begin_locked(&d->dst, MF_LOAD_LOAD, NULL))
          return decline("begin-batch", d);
       /* the target itself is a foreign BO too, so textures never alias it */
@@ -1159,7 +1110,7 @@ draw_locked(const struct mfws_draw *d)
 
    // An entire draw that fits in the smaller ring never needs the 10 MiB
    // allocation. Otherwise retain the per-source split checked above.
-   const bool pack_small = pectin_pack_small(inputs.reservation, g_batch.upload_sm_used);
+   const bool pack_small = pectin_pack_small(inputs.reservation, g_batch.record.small);
    struct mf_bo *tb[2] = { NULL, NULL };
    uint32_t tb_off[2] = { 0, 0 };
    uint32_t tex_pitch[2] = { 0, 0 };
@@ -1193,7 +1144,7 @@ draw_locked(const struct mfws_draw *d)
       pectin_select_streams(stream_buffers(), ring_usage(), plan.vertex_bytes, plan.param_bytes);
    struct mf_bo *vb = streams.vertex;
    struct mf_bo *params = streams.params;
-   float *vp = (float *)((uint8_t *)vb->map + g_batch.progress.vb_used);
+   float *vp = (float *)((uint8_t *)vb->map + g_batch.record.progress.vb_used);
    struct mf_rect clip = { bl.x0, bl.y0, bl.x1, bl.y1 };
    const uint32_t nv = emit_vertices(d, vp, &clip);
    if (!nv)
@@ -1236,11 +1187,11 @@ draw_locked(const struct mfws_draw *d)
    draw_record(&md, (struct pectin_draw_bindings){
       .pipeline = p, .vertex = vb, .params = params, .textures = {tb[0], tb[1]},
       .tiled = plan.tiled ? &uif : NULL,
-      .vertex_offset = g_batch.progress.vb_used, .param_offset = streams.param_offset,
+      .vertex_offset = g_batch.record.progress.vb_used, .param_offset = streams.param_offset,
       .texture_offsets = {tb_off[0], tb_off[1]}, .count = nv,
       .width = d->dst.width, .height = d->dst.height, .clip = clip,
    }, &bl);
-   if (g_batch.hash) {
+   if (g_batch.record.hash) {
       struct pectin_pixels pixels = {.vertices = vp, .params = dp};
       for (int t = 0; t < ntex; ++t) {
          if (!n.used[t])
@@ -1259,16 +1210,16 @@ draw_locked(const struct mfws_draw *d)
             };
          }
       }
-      g_batch.hash = pectin_hash_draw(g_batch.hash, &plan, &md, &bl, &pixels, hash_bytes);
+      g_batch.record.hash = pectin_hash_draw(g_batch.record.hash, &plan, &md, &bl, &pixels, hash_bytes);
    }
    if (!mf_job_draw(&g_batch.job, &md)) {
       go_dead("draw encoding failed");
-      g_batch.active = false;
+      g_batch.record.active = false;
       mf_job_destroy(&g_batch.job);
       return 0; /* this draw goes to the CPU; earlier ones in the batch are lost */
    }
    cover_locked(d, bl.ntri, plan.opaque, clip.x0, clip.y0, clip.x1, clip.y1);
-   if (pectin_record_draw(&g_batch.progress, n.op, nv, plan.param_bytes)) {
+   if (pectin_record_draw(&g_batch.record.progress, n.op, nv, plan.param_bytes)) {
       const struct mfws_surface *s = &d->tex[0];
       const int reach = pectin_blur_reach(d->blur_off, d->blur_taps, s->width, s->height);
       snprintf(g_batch.blur, sizeof(g_batch.blur), "/b%dx%d:%ux%u:%dx%d:%d/%c%ux%u-g%u-l%u-f%u",
@@ -1306,11 +1257,11 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
       return 0;
    pthread_mutex_lock(&g_lock);
    int r = 0;
-   if (g_batch.active || g_parked.active) {
+   if (g_batch.record.active || g_parked.record.active) {
       r = MFWS_OPEN;
    } else if (init_locked(conn)) {
       r = draw_locked(d);
-      if (g_batch.active) {
+      if (g_batch.record.active) {
          submit_batch_locked(PECTIN_QUEUE);
          if (g_dead)
             r = 0;
@@ -1326,8 +1277,7 @@ void
 mfws_wrote(uint32_t handle, uint64_t gen)
 {
    pthread_mutex_lock(&g_lock);
-   if (g_batch.active && g_batch.dst.handle == handle)
-      g_batch.gen_after = gen;
+   pectin_record_write(&g_batch.record, handle, gen);
    pthread_mutex_unlock(&g_lock);
 }
 
@@ -1344,7 +1294,7 @@ static struct pectin_output
 display_output(void)
 {
    return (struct pectin_output){
-      .handle = g_batch.twin_bo.handle, .draws = g_batch.progress.draws, .second = g_batch.job.color1_out,
+      .handle = g_batch.twin_bo.handle, .draws = g_batch.record.progress.draws, .second = g_batch.job.color1_out,
       .stored = g_batch.job.color1_store, .copy = g_batch.job.has_copy,
    };
 }
@@ -1355,7 +1305,7 @@ mfws_onepass_forget(uint32_t bgra_handle)
    pthread_mutex_lock(&g_lock);
    if (g_inited)
       unpark_locked();
-   if (g_inited && g_batch.active && pectin_display_in_use(display_output(), bgra_handle))
+   if (g_inited && g_batch.record.active && pectin_display_in_use(display_output(), bgra_handle))
       flush_locked(); /* its job names the memory that is about to go */
    pectin_forget_scanout(&g_twins, bgra_handle);
    pthread_mutex_unlock(&g_lock);
@@ -1380,12 +1330,12 @@ copy_tiles_locked(const struct mfws_surface *src, const struct mfws_surface *bgr
    const struct pectin_scanout scanout = scanout_storage(bgra);
    twin_surface_locked(&scanout, &copy);
    if (!mf_job_copy_only(&g_batch.job, &copy, touch, (uint32_t)n)) {
-      g_batch.active = false;
+      g_batch.record.active = false;
       memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
       mf_job_destroy(&g_batch.job);
       return 0;
    }
-   pectin_record_display(&g_batch.progress, PECTIN_PRESENT_STANDALONE);
+   pectin_record_display(&g_batch.record.progress, PECTIN_PRESENT_STANDALONE);
    return 1;
 }
 
@@ -1401,7 +1351,7 @@ mfws_copy_tiles(const struct mfws_surface *src, const struct mfws_surface *bgra,
 static int
 onepass_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4], int n)
 {
-   if (!g_inited || g_dead || !g_batch.active)
+   if (!g_inited || g_dead || !g_batch.record.active)
       return 0;
    const uint32_t mode = pectin_presentation(display_output(), target_key(&g_batch.dst), target_key(src),
                                              bgra_handle, n);
@@ -1417,7 +1367,7 @@ onepass_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects
       twin_surface_locked(twin, &copy);
       if (!mf_job_copy(&g_batch.job, &copy, touch, (uint32_t)n))
          return 0;
-      pectin_record_display(&g_batch.progress, mode);
+      pectin_record_display(&g_batch.record.progress, mode);
       return 1;
    }
    if (mfws_off("onepass"))
@@ -1433,24 +1383,24 @@ onepass_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects
     * tiles that are is decided by the draws before it and by 'rects'. */
    const struct pectin_selected streams = conversion.streams;
    struct mf_bo *vb = streams.vertex;
-   float *o = (float *)((uint8_t *)vb->map + g_batch.progress.vb_used);
+   float *o = (float *)((uint8_t *)vb->map + g_batch.record.progress.vb_used);
    const struct pectin_quad quad = pectin_full_quad(0, 0, (struct pectin_color){0}, true);
    memcpy(o, quad.vertices, sizeof(quad.vertices));
    struct mf_draw md;
    draw_record(&md, (struct pectin_draw_bindings){
-      .pipeline = p, .vertex = vb, .params = streams.params, .vertex_offset = g_batch.progress.vb_used,
+      .pipeline = p, .vertex = vb, .params = streams.params, .vertex_offset = g_batch.record.progress.vb_used,
       .param_offset = streams.param_offset, .count = 6, .width = src->width, .height = src->height,
    }, NULL);
    if (!mf_job_draw(&g_batch.job, &md)) {
       go_dead("draw encoding failed");
-      g_batch.active = false;
+      g_batch.record.active = false;
       mf_job_destroy(&g_batch.job);
       return 0;
    }
    memcpy(touch, rects, (size_t)n * sizeof(*touch));
    mf_job_cover(&g_batch.job, touch, (uint32_t)n, NULL, 0);
    g_batch.job.color1_store = true;
-   pectin_record_display(&g_batch.progress, mode);
+   pectin_record_display(&g_batch.record.progress, mode);
    g_stats.draws++;
    g_stats.tris += 2;
    return 1;
@@ -1479,7 +1429,8 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
       if (init_locked(conn)) {
          switch_target_locked(dst, ref_of(dst), (uint64_t)dst->width * dst->height, NULL, 0, NULL);
          const struct pectin_clear_pass pass =
-            pectin_clear_pass(g_batch.active, g_batch.progress.draws, g_batch.active && same_surface(&g_batch.dst, dst));
+            pectin_clear_pass(g_batch.record.active, g_batch.record.progress.draws,
+                              g_batch.record.active && same_surface(&g_batch.dst, dst));
          if (pass.submit)
             submit_batch_locked(PECTIN_QUEUE);
          bool accepted = false;
@@ -1522,13 +1473,12 @@ mfws_take_clear(const struct mfws_surface *dst)
    if (!g_inited || !dst || !dst->handle)
       return 0;
    pthread_mutex_lock(&g_lock);
-   const bool open = !g_dead && g_batch.active && !g_batch.progress.draws && g_batch.job.load == MF_LOAD_CLEAR &&
-                     same_surface(dst, &g_batch.dst);
+   const bool open = !g_dead && g_batch.record.active && !g_batch.record.progress.draws &&
+                     g_batch.job.load == MF_LOAD_CLEAR && same_surface(dst, &g_batch.dst);
    const uint32_t taken = pectin_take_clear(&g_pclear, g_dead, !g_dead && held_surface(dst),
                                             open ? g_batch.job.clear_color : NULL);
    if (taken == PECTIN_TAKE_OPEN) {
-      g_batch.active = false;
-      g_big_cache.used_in_batch = false;
+      (void)pectin_close_recording(&g_batch.record, &g_big_cache.used_in_batch);
       mf_job_destroy(&g_batch.job);
    }
    pthread_mutex_unlock(&g_lock);
@@ -1610,7 +1560,7 @@ mfws_submit_others(const struct mfws_surface *dst)
       return;
    pthread_mutex_lock(&g_lock);
    unpark_locked();
-   if (g_pclear.active || !g_batch.active || !same_surface(&g_batch.dst, dst))
+   if (!pectin_can_share(&g_batch.record, target_key(dst), g_pclear.active, false))
       submit_batch_locked(PECTIN_SUBMIT);
    pthread_mutex_unlock(&g_lock);
 }
@@ -1631,20 +1581,18 @@ call_locked(const struct mfws_surface *dst, struct mf_job *part, uint64_t *recei
    if (!g_inited || g_dead)
       return 0;
    unpark_locked();
-   if (g_pclear.active || !g_batch.active || !same_surface(&g_batch.dst, dst) || g_batch.nparts == MAX_PARTS ||
+   if (!pectin_can_share(&g_batch.record, target_key(dst), g_pclear.active, true) ||
        !mf_job_call(&g_batch.job, part)) {
       submit_batch_locked(PECTIN_SUBMIT);
       if (g_dead || !begin_locked(dst, MF_LOAD_LOAD, NULL))
          return 0;
       if (!mf_job_call(&g_batch.job, part)) {
-         g_batch.active = false;
+         g_batch.record.active = false;
          mf_job_destroy(&g_batch.job);
          return 0;
       }
    }
-   g_batch.receipts[g_batch.nparts++] = receipt;
-   g_batch.progress.draws += part->draw_count;
-   g_batch.progress.ops |= 1u << 30;
+   pectin_record_part(&g_batch.record, receipt, part->draw_count);
    return 1;
 }
 

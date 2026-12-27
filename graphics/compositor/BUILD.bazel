@@ -18,6 +18,7 @@ exports_files(
         "params.h",
         "picture.h",
         "pipeline.h",
+        "recording.h",
         "rings.h",
         "schedule.h",
         "stage.h",

@@ -320,7 +320,8 @@ flowchart TD
     Stream --> Compositor[Compositor]
     Compositor --> Scanout[Display pairing and scanout conversion]
     Scanout --> Present[Display copies and clears]
-    Present --> Batch[Batch order and texture sync]
+    Present --> Record[Recording ownership and shared receipts]
+    Record --> Batch[Batch order and texture sync]
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
@@ -367,7 +368,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -795,6 +796,10 @@ batch lifetime and submission.
   publications including parked slots and duplicate waits. A simulated asynchronous backend matched the
   original event log for 83 jobs, 83 waits, 42 cache syncs and two injected failures. All 131 shared jobs
   and the offline scanout and recovery tests passed. Verify native IOKit synchronization on hardware.
+- [x] Move recording ownership and publication to Rust after the receipt correction at `b34a30f`.
+  Check 338 ownership outcomes, lost batches, uploads and repeated pictures. A separate shared-pass
+  harness filled a 12-part batch and opened another. All 131 integrated jobs and recovery tests passed.
+  Pending receipts use release stores and the owner retains each receipt until publication.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
