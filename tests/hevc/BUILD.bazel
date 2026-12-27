@@ -129,6 +129,37 @@ cc_library(
     visibility = ["//media/hevc/src:__pkg__"],
 )
 
+# Use the SDK declarations and constants on macOS. Both clients call the
+# same synchronous stand-in on every host.
+cc_library(
+    name = "kern_iokit",
+    testonly = True,
+    srcs = ["kern_iokit.c"],
+    hdrs = ["kern_iokit.h"] + select({
+        "@platforms//os:macos": [],
+        "//conditions:default": ["IOKit/IOKitLib.h"],
+    }),
+    copts = ["-UNDEBUG"],
+    strip_include_prefix = ".",
+    visibility = ["//media/hevc/src:__pkg__"],
+    deps = ["//media/hevc/src:kern_header"],
+)
+
+cc_test(
+    name = "kern_parity",
+    size = "small",
+    srcs = ["kern_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":kept_image_release",
+        ":kern_iokit",
+        "//crates/hevc-videotoolbox",
+        "//media/hevc/src:kern_header",
+        "//media/hevc/src:kern_reference",
+    ],
+)
+
 cc_test(
     name = "kept_parity",
     size = "small",
@@ -140,6 +171,7 @@ cc_test(
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
     deps = [
         ":kept_image_release",
+        ":kern_iokit",
         "//crates/hevc-videotoolbox",
         "//media/hevc/src:kept_header",
         "//media/hevc/src:kept_reference",
@@ -175,6 +207,7 @@ cc_test(
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
     deps = [
         ":kept_image_release",
+        ":kern_iokit",
         "//crates/hevc-videotoolbox",
         "//media/hevc/src:sand_header",
         "//media/hevc/src:sand_reference",

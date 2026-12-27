@@ -72,3 +72,35 @@ cc_library(
     visibility = ["//tests/hevc:__pkg__"],
     deps = [":sand_header"],
 )
+
+cc_library(
+    name = "kern_header",
+    hdrs = [
+        "hevc_uapi.h",
+        "kern.h",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+)
+
+cc_library(
+    name = "kern_reference",
+    testonly = True,
+    srcs = ["kern_v3d.c"],
+    local_defines = [
+        "mhk_close=reference_mhk_close",
+        "mhk_connect=reference_mhk_connect",
+        "mhk_create=reference_mhk_create",
+        "mhk_destroy=reference_mhk_destroy",
+        "mhk_disconnect=reference_mhk_disconnect",
+        "mhk_open=reference_mhk_open",
+        "mhk_query=reference_mhk_query",
+        "mhk_submit=reference_mhk_submit",
+        "mhk_sync=reference_mhk_sync",
+        "mhk_wait=reference_mhk_wait",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [
+        ":kern_header",
+        "//tests/hevc:kern_iokit",
+    ],
+)

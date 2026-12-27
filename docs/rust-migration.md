@@ -276,7 +276,8 @@ flowchart TD
     Time -->|No| Skip[Skip eligible picture]
     Time -->|Yes| Decoder[Parse parameters and slices, emit commands]
     Decoder --> Commands[Buffer layout and register planning]
-    Commands --> Check[Driver FIFO validation]
+    Commands --> Client[IOKit decoder client]
+    Client --> Check[Driver FIFO validation]
     Check --> Hardware[HEVC hardware]
     Hardware -->|Decode duration| Pace
     Hardware --> Sand[SAND pixel conversion]
@@ -285,7 +286,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Check,Decoder,Kept,Sand integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand integrated
 ```
 
 ## Migration order and file map
@@ -308,7 +309,7 @@ table after deletion. Document any boundary change before implementing it.
 | 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | — | — | — | — | — |
-| 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
 | 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | — | — | — | — | — |
 | 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | — | — | — | — | — |
@@ -367,6 +368,10 @@ Sanitizers instrument native C. The SAND comparison requires ARM64. The source f
 | Decoder | 1,536 CABAC cases, 7 pictures, 2,603 FIFO words and 7 outputs, including tests for truncation, retries and resync |
 | Replay | 29,699 samples, parameter set retention, image release counts and the 48 MiB limit |
 | SAND | 4,000 guarded pictures and 14,700,006 samples, including padding and band boundaries |
+
+The IOKit client port uses `c51e351` as its reference. All ten client operations passed scripted parity checks
+on Linux ARM64 in the three profiles. The stand-in checks method arguments, returned status, mapping lifetime,
+cleanup order, and the byte count of the submission header and FIFO. Live IOKit and hardware remain unverified.
 
 The [driver build](../kernel/interfaces/build.py) links the three HEVC commands from a freestanding ARM64 archive.
 It checks the reachable object for runtime dependencies, x18 and floating-point or SIMD registers. The pinned

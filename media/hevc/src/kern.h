@@ -1,6 +1,6 @@
 // Thin layer between the decoder and the kernel service of hevc_uapi.h.
-// kern_v3d.c is the only implementation. On the Mac the tests put a stand-in
-// user client (standin/) below it, so this layer is what gets tested too.
+// The Metal plug-in uses hevc-videotoolbox. Host tests compare it with
+// kern_v3d.c using the same stand-in IOKit user client.
 #ifndef MHK_H
 #define MHK_H
 #include <stdbool.h>

@@ -6,6 +6,8 @@ rust_static_library(
     srcs = [
         "src/ffi.rs",
         "src/kept.rs",
+        "src/kern_ffi.rs",
+        "src/kern_v3d.rs",
         "src/lib.rs",
         "src/neon.rs",
         "src/sand.rs",
@@ -32,6 +34,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//tests/hevc:kept_parity",
+        "//tests/hevc:kern_parity",
         "//tests/hevc:sand_c",
         "//tests/hevc:sand_rust",
     ],

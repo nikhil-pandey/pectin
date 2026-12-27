@@ -1,4 +1,4 @@
-//! Compressed sample replay and VideoToolbox pixel buffers.
+//! Compressed sample replay, the V3D decoder client and VideoToolbox pixel buffers.
 
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -6,6 +6,8 @@
 
 mod ffi;
 mod kept;
+mod kern_ffi;
+mod kern_v3d;
 
 // The Metal bundle includes the video provider only in its ARM slices.
 #[cfg(target_arch = "aarch64")]
