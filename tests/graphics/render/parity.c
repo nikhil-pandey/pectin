@@ -290,6 +290,31 @@ check_stencil(void)
    }
 }
 
+/* Compare every front/back mask pair with the mfrp_draw loop at 525abd5. */
+static void
+check_stencil_draws(void)
+{
+   for (unsigned front = 0; front <= UINT8_MAX; ++front) {
+      for (unsigned back = 0; back <= UINT8_MAX; ++back) {
+         for (unsigned depth = 0; depth <= 1; ++depth) {
+            struct pectin_stencil_draws expected = {0};
+            for (unsigned n = 0; n <= 8; ++n) {
+               if (n && !((front | back) & (1u << (n - 1))))
+                  continue;
+               expected.steps[expected.count++] = (struct pectin_stencil_step){
+                  .number = n, .reference = n ? 255 : 0, .depth_write = !n && depth,
+                  .front = n ? front & (1u << (n - 1)) : front,
+                  .back = n ? back & (1u << (n - 1)) : back,
+               };
+            }
+            const struct pectin_stencil_draws actual = pectin_render_stencil_draws(front, back, depth);
+            assert(!memcmp(&expected, &actual, sizeof(expected)));
+         }
+      }
+   }
+   puts("Matched 131072 stencil draw sequences");
+}
+
 static struct pectin_position
 read_position(const void *context, uint32_t i)
 {
@@ -341,6 +366,7 @@ main(void)
    check_blend();
    check_primitives();
    check_stencil();
+   check_stencil_draws();
    printf("Matched 256 vertex formats, %u bindings, %u color records, %u primitive cases and 256 stencil faces\n",
           bindings, colors, primitives);
    return 0;

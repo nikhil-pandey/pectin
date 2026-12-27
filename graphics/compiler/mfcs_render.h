@@ -194,6 +194,18 @@ struct pectin_primitive pectin_render_primitive(struct pectin_shader_io io, uint
                                                 uint8_t fill, bool flip, uint8_t restart);
 struct mf_stencil_face pectin_render_stencil(struct mfrp_stencil_face face, uint32_t reference);
 
+struct pectin_stencil_step {
+   uint8_t number, reference, depth_write, front, back;
+};
+struct pectin_stencil_draws {
+   uint8_t count;
+   struct pectin_stencil_step steps[9];
+};
+_Static_assert(sizeof(struct pectin_stencil_step) == 5 && _Alignof(struct pectin_stencil_step) == 1 &&
+               sizeof(struct pectin_stencil_draws) == 46 && _Alignof(struct pectin_stencil_draws) == 1 &&
+               offsetof(struct pectin_stencil_draws, steps) == 1, "stencil draw sequence");
+struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t back, bool depth_write);
+
 _Static_assert(sizeof(((struct mf_fs_ms *)0)->blend[0]) == sizeof(struct pectin_shader_blend) &&
                offsetof(struct mf_fs_ms, blend[0].src_rgb) == offsetof(struct mf_fs_ms, blend) &&
                offsetof(struct mf_fs_ms, blend[0].dst_rgb) == offsetof(struct mf_fs_ms, blend) + 1 &&

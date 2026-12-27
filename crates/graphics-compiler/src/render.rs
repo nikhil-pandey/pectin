@@ -327,6 +327,58 @@ impl ShaderIo {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StencilStep {
+    number: u8,
+    reference: u8,
+    depth_write: u8,
+    front: u8,
+    back: u8,
+}
+
+#[repr(C)]
+pub(crate) struct StencilDraws {
+    count: u8,
+    steps: [StencilStep; 9],
+}
+
+// First clear the selected stencil bits and write depth. Then replace
+// each enabled bit where the fragment shader reports it as set.
+pub(crate) fn stencil_draws(front: u8, back: u8, depth_write: bool) -> StencilDraws {
+    let mut steps = [StencilStep::default(); 9];
+    steps[0] = StencilStep {
+        front,
+        back,
+        depth_write: depth_write.into(),
+        ..StencilStep::default()
+    };
+    let mut count = 1;
+    for index in 0..8 {
+        let bit = 1 << index;
+        if (front | back) & bit != 0 {
+            steps[count] = StencilStep {
+                number: index + 1,
+                reference: 255,
+                depth_write: 0,
+                front: front & bit,
+                back: back & bit,
+            };
+            count += 1;
+        }
+    }
+    StencilDraws {
+        count: count as u8,
+        steps,
+    }
+}
+
+const _: () = {
+    assert!(size_of::<StencilStep>() == 5 && align_of::<StencilStep>() == 1);
+    assert!(size_of::<StencilDraws>() == 46 && align_of::<StencilDraws>() == 1);
+    assert!(offset_of!(StencilDraws, steps) == 1);
+};
+
+#[repr(C)]
 pub struct MetalStencil {
     compare: u8,
     fail: u8,

@@ -5527,19 +5527,21 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       return rp_draw(ps, st, dr, err, err_size);
    struct mfrp_draw_state step = *st;
    struct mfrp_stencil_face *face[2] = { &step.stencil_front, &step.stencil_back };
-   const uint8_t mask[2] = { st->stencil_front.write_mask, st->stencil_back.write_mask };
    for (unsigned i = 0; i < 2; i++)
       if (face[i]->compare != 7 || face[i]->pass != 2 || st->depth_compare != 7 || st->depth_bounds) {
          snprintf(err, err_size, "%s: [[stencil]] is supported with passing tests and the operation replace only", p->name);
          return 0;
       }
-   for (unsigned n = 0; n <= 8; n++) {
-      step.stencil_step = (uint8_t)n;
-      step.stencil_ref_front = step.stencil_ref_back = n ? 255 : 0;
-      step.depth_write = !n && st->depth_write;
-      for (unsigned i = 0; i < 2; i++)
-         face[i]->write_mask = n ? mask[i] & (1u << (n - 1)) : mask[i];
-      if ((!n || (mask[0] | mask[1]) & (1u << (n - 1))) && !rp_draw(ps, &step, dr, err, err_size))
+   const struct pectin_stencil_draws draws = pectin_render_stencil_draws(
+      st->stencil_front.write_mask, st->stencil_back.write_mask, st->depth_write);
+   for (unsigned i = 0; i < draws.count; i++) {
+      const struct pectin_stencil_step s = draws.steps[i];
+      step.stencil_step = s.number;
+      step.stencil_ref_front = step.stencil_ref_back = s.reference;
+      step.depth_write = s.depth_write;
+      step.stencil_front.write_mask = s.front;
+      step.stencil_back.write_mask = s.back;
+      if (!rp_draw(ps, &step, dr, err, err_size))
          return 0;
    }
    return 1;

@@ -73,6 +73,16 @@ extern "C" fn pectin_render_primitive(
     io.primitive(metal, vertex_only, fill, flip, restart)
 }
 
+// SAFETY: Sole value-only implementation of pectin_render_stencil_draws.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_stencil_draws(
+    front: u8,
+    back: u8,
+    depth_write: bool,
+) -> render::StencilDraws {
+    render::stencil_draws(front, back, depth_write)
+}
+
 // SAFETY: Unique value-only implementation of pectin_render_stencil.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_stencil(face: MetalStencil, reference: u32) -> Stencil {

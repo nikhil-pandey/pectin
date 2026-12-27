@@ -282,6 +282,7 @@ flowchart TD
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal vertex, primitive and blend state]
     RenderState --> Attributes[Base vertex, point coordinates and stencil output]
+    Attributes --> StencilDraws[Stencil draw sequence]
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> Keys[Pipeline sharing and disk cache keys]
     RenderState --> Specialization[Fragment fields and variant selection]
@@ -384,7 +385,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -670,6 +671,11 @@ Render attribute lowering from `92bde56` matched 680 serialized shaders (550,972
 size and positioning, base vertex, flipped point coordinates and stencil output. Both Darwin objects import
 the Rust builders. The shared arithmetic adapter also passed 936 sampling, 4,403 texel, 2,245 TMU and 11,797
 imageblock comparisons. Check real point and stencil output on the Pi.
+
+Stencil draw sequencing from `525abd5` matched all 131,072 combinations of front and back write masks
+and depth writes. The native adapter retains validation and stops on the first failed draw. Both Darwin
+objects reference the Rust planner. Clip, target, depth/stencil and shared-job workloads passed offline.
+Check fragment stencil values on the Pi.
 
 Fragment specialization from `4a3868b` matched 360 field discovery steps, 2,048 value lookups and 512
 variant requests. The native adapter reads the selected buffer bytes and the compiler lock protects demand
