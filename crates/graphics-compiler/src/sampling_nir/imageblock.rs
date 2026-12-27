@@ -1,12 +1,14 @@
 //! Synchronous Mesa operations supplied by graphics/compiler/mfcs_imageblock.h.
 
 use super::{Builder, Def, Ptr};
+use crate::coarsen::hoist;
+use crate::coarsen_ffi::hoist::Step;
 use core::mem::offset_of;
 
 #[repr(C)]
 struct Ops<'a> {
     formats: &'a [[[u32; 4]; 2]; 2],
-    constant: unsafe extern "C" fn(Def<'a>, u32, *mut u32, i32) -> bool,
+    step: unsafe extern "C" fn(Def<'a>, u32) -> Step<Def<'a>>,
     invocation: unsafe extern "C" fn(Ptr) -> Option<Def<'a>>,
     udiv: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Option<Def<'a>>,
     load: unsafe extern "C" fn(Ptr, Def<'a>, u32, u32, u32, bool) -> Option<Def<'a>>,
@@ -34,7 +36,7 @@ pub(crate) struct Flush<'a> {
 const _: () = {
     assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, formats) == 0);
-    assert!(offset_of!(Ops, constant) == 8);
+    assert!(offset_of!(Ops, step) == 8);
     assert!(offset_of!(Ops, invocation) == 16);
     assert!(offset_of!(Ops, udiv) == 24);
     assert!(offset_of!(Ops, load) == 32);
@@ -62,11 +64,11 @@ impl<'a> Flush<'a> {
     }
 
     pub(crate) fn constant(&self, value: Def<'a>, channel: u32) -> Option<u32> {
-        let mut result = 0;
-        // SAFETY: The source remains live. The walker checks channel bounds
-        // and writes through this stack pointer only during the call.
-        let known = unsafe { (self.ops.constant)(value, channel, &mut result, 0) };
-        known.then_some(result)
+        hoist::constant(value, channel, 0, |def, channel| {
+            // SAFETY: ib_step checks the channel of each live producer.
+            // Mixed-width inputs stay inside this read-only walk.
+            unsafe { (self.ops.step)(def, channel) }
+        })
     }
 
     pub(crate) fn invocation(&self) -> Def<'a> {

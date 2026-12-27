@@ -366,6 +366,7 @@ flowchart TD
     Variant --> VariantCache[Compute creation, lookup and release]
     Dispatch --> Completion[Compute submission and cleanup]
     Variant --> Hoist[Imageblock flush hoisting]
+    Hoist --> ConstantWalk[Imageblock scalar constants]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
@@ -467,7 +468,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot integrated
+    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk integrated
     class Compiler,AIR active
 ```
 
@@ -975,6 +976,11 @@ including failures. Fixed-position selection matched 131,584 checks using inject
 shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
 stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
 shared jobs passed offline.
+
+Imageblock hoisting and flushes now use one Rust scalar walker. The C reference from `06b6f16` remains
+for the existing fixtures. The two paths matched 9,450 hoist shaders and 11,797 flush shaders across 67
+formats. All 4,015 variant cases and 131 shared jobs passed on Linux ARM64. Both Darwin architectures
+compiled the revised Mesa callbacks.
 
 Mip offsets and slot masks from `3b94ad7` share the Rust parameter layout. The original C slot helper
 remains an independent test reference. Both Darwin targets compiled with updated builder, sample and

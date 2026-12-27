@@ -5,12 +5,13 @@
 
 enum {
    IB_OTHER, IB_LOCAL, IB_INDEX, IB_MOV, IB_CAST8, IB_CAST, IB_VEC,
-   IB_MUL, IB_SHL, IB_OR, IB_ADD, IB_NOT, IB_EQ, IB_NE, IB_AND,
+   IB_MUL, IB_SHL, IB_OR, IB_ADD, IB_NOT, IB_EQ, IB_NE, IB_AND, IB_CONSTANT,
 };
 
 struct ib_step {
    nir_def *x, *y;
-   uint8_t cx, cy, op;
+   uint8_t cx, cy, op, bits;
+   uint32_t literal;
 };
 
 /* Return the inputs of a single scalar operation, including its swizzles. */
@@ -21,6 +22,12 @@ ib_step(nir_def *value, uint32_t channel)
    if (channel >= value->num_components)
       return step;
    nir_instr *i = wg_producer(value);
+   if (i->type == nir_instr_type_load_const) {
+      step.op = IB_CONSTANT;
+      step.bits = value->bit_size;
+      step.literal = (uint32_t)nir_scalar_as_uint((nir_scalar){.def = value, .comp = channel});
+      return step;
+   }
    if (i->type == nir_instr_type_intrinsic) {
       nir_intrinsic_op op = nir_instr_as_intrinsic(i)->intrinsic;
       if (op == nir_intrinsic_load_local_invocation_id)
@@ -169,17 +176,16 @@ ib_emit_flush(nir_builder *b, nir_def *slot, nir_def *dst, nir_def *member, nir_
 
 #define IB_HOIST_OPS(X) \
    X(0, ib_step, struct ib_step, nir_def *, uint32_t) \
-   X(1, extract_const_u32, bool, nir_def *, unsigned, uint32_t *, int) \
-   X(2, ib_detail, uint8_t, nir_instr *) \
-   X(3, ib_block_local, bool, nir_instr *) \
-   X(4, ib_promote, void, nir_instr *, nir_cf_node *, bool, bool) \
-   X(5, ib_descriptor, struct ib_descriptor, nir_instr *) \
-   X(6, ib_after_guard, nir_builder *, struct wg_context *, nir_cf_node *, nir_instr *) \
-   X(7, emit_wg_shared_barrier, void, nir_builder *) \
-   X(8, ib_store_field, void, nir_builder *, nir_def *, nir_def *) \
-   X(9, ib_load_field, nir_def *, nir_builder *, nir_def *, unsigned) \
-   X(10, nir_ine_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(11, ib_emit_flush, void, nir_builder *, nir_def *, nir_def *, nir_def *, nir_def *, nir_def *, uint32_t)
+   X(1, ib_detail, uint8_t, nir_instr *) \
+   X(2, ib_block_local, bool, nir_instr *) \
+   X(3, ib_promote, void, nir_instr *, nir_cf_node *, bool, bool) \
+   X(4, ib_descriptor, struct ib_descriptor, nir_instr *) \
+   X(5, ib_after_guard, nir_builder *, struct wg_context *, nir_cf_node *, nir_instr *) \
+   X(6, emit_wg_shared_barrier, void, nir_builder *) \
+   X(7, ib_store_field, void, nir_builder *, nir_def *, nir_def *) \
+   X(8, ib_load_field, nir_def *, nir_builder *, nir_def *, unsigned) \
+   X(9, nir_ine_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
+   X(10, ib_emit_flush, void, nir_builder *, nir_def *, nir_def *, nir_def *, nir_def *, nir_def *, uint32_t)
 
 struct ib_hoist_ops {
 #define IB_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -195,11 +201,12 @@ static const struct ib_hoist_ops hoist_ops = {
 IB_HOIST_OPS(IB_CHECK)
 #undef IB_CHECK
 #undef IB_HOIST_OPS
-_Static_assert(sizeof(struct ib_hoist_ops) == 12 * 8 && _Alignof(struct ib_hoist_ops) == 8, "ib_hoist_ops");
+_Static_assert(sizeof(struct ib_hoist_ops) == 11 * 8 && _Alignof(struct ib_hoist_ops) == 8, "ib_hoist_ops");
 _Static_assert(sizeof(struct ib_step) == 24 && _Alignof(struct ib_step) == 8 &&
                offsetof(struct ib_step, x) == 0 && offsetof(struct ib_step, y) == 8 &&
                offsetof(struct ib_step, cx) == 16 && offsetof(struct ib_step, cy) == 17 &&
-               offsetof(struct ib_step, op) == 18, "ib_step");
+               offsetof(struct ib_step, op) == 18 && offsetof(struct ib_step, bits) == 19 &&
+               offsetof(struct ib_step, literal) == 20, "ib_step");
 _Static_assert(sizeof(struct ib_descriptor) == 40 && _Alignof(struct ib_descriptor) == 8 &&
                offsetof(struct ib_descriptor, dst) == 0 && offsetof(struct ib_descriptor, member) == 8 &&
                offsetof(struct ib_descriptor, origin) == 16 && offsetof(struct ib_descriptor, lod) == 24 &&

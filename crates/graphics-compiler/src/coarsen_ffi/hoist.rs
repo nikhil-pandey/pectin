@@ -27,6 +27,7 @@ pub(crate) enum Op {
     Eq,
     Ne,
     And,
+    Constant,
 }
 
 #[repr(u8)]
@@ -41,12 +42,14 @@ pub(crate) enum Detail {
 }
 
 #[repr(C)]
-pub(crate) struct Step<'a> {
-    pub(crate) x: Option<Def<'a>>,
-    pub(crate) y: Option<Def<'a>>,
+pub(crate) struct Step<D> {
+    pub(crate) x: Option<D>,
+    pub(crate) y: Option<D>,
     pub(crate) cx: u8,
     pub(crate) cy: u8,
     pub(crate) op: Op,
+    pub(crate) bits: u8,
+    pub(crate) literal: u32,
 }
 
 #[repr(C)]
@@ -61,8 +64,7 @@ pub(crate) struct Descriptor<'a> {
 
 #[repr(C)]
 struct HoistOps<'a> {
-    step: unsafe extern "C" fn(Def<'a>, u32) -> Step<'a>,
-    constant: unsafe extern "C" fn(Def<'a>, u32, *mut u32, i32) -> bool,
+    step: unsafe extern "C" fn(Def<'a>, u32) -> Step<Def<'a>>,
     detail: unsafe extern "C" fn(Instr<'a>) -> Detail,
     block_local: unsafe extern "C" fn(Instr<'a>) -> bool,
     promote: unsafe extern "C" fn(Instr<'a>, Option<Flow<'a>>, bool, bool),
@@ -76,23 +78,24 @@ struct HoistOps<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<HoistOps>() == 12 * 8 && align_of::<HoistOps>() == 8);
+    assert!(size_of::<HoistOps>() == 11 * 8 && align_of::<HoistOps>() == 8);
     assert!(offset_of!(HoistOps, step) == 0);
-    assert!(offset_of!(HoistOps, constant) == 8);
-    assert!(offset_of!(HoistOps, detail) == 16);
-    assert!(offset_of!(HoistOps, block_local) == 24);
-    assert!(offset_of!(HoistOps, promote) == 32);
-    assert!(offset_of!(HoistOps, descriptor) == 40);
-    assert!(offset_of!(HoistOps, after_guard) == 48);
-    assert!(offset_of!(HoistOps, barrier) == 56);
-    assert!(offset_of!(HoistOps, store) == 64);
-    assert!(offset_of!(HoistOps, load) == 72);
-    assert!(offset_of!(HoistOps, ne) == 80);
-    assert!(offset_of!(HoistOps, flush) == 88);
-    assert!(size_of::<Step>() == 24 && align_of::<Step>() == 8);
-    assert!(offset_of!(Step, x) == 0 && offset_of!(Step, y) == 8);
-    assert!(offset_of!(Step, cx) == 16 && offset_of!(Step, cy) == 17);
-    assert!(offset_of!(Step, op) == 18);
+    assert!(offset_of!(HoistOps, detail) == 8);
+    assert!(offset_of!(HoistOps, block_local) == 16);
+    assert!(offset_of!(HoistOps, promote) == 24);
+    assert!(offset_of!(HoistOps, descriptor) == 32);
+    assert!(offset_of!(HoistOps, after_guard) == 40);
+    assert!(offset_of!(HoistOps, barrier) == 48);
+    assert!(offset_of!(HoistOps, store) == 56);
+    assert!(offset_of!(HoistOps, load) == 64);
+    assert!(offset_of!(HoistOps, ne) == 72);
+    assert!(offset_of!(HoistOps, flush) == 80);
+    type ScalarStep = Step<Def<'static>>;
+    assert!(size_of::<ScalarStep>() == 24 && align_of::<ScalarStep>() == 8);
+    assert!(offset_of!(ScalarStep, x) == 0 && offset_of!(ScalarStep, y) == 8);
+    assert!(offset_of!(ScalarStep, cx) == 16 && offset_of!(ScalarStep, cy) == 17);
+    assert!(offset_of!(ScalarStep, op) == 18 && offset_of!(ScalarStep, bits) == 19);
+    assert!(offset_of!(ScalarStep, literal) == 20);
     assert!(size_of::<Descriptor>() == 40 && align_of::<Descriptor>() == 8);
     assert!(offset_of!(Descriptor, dst) == 0 && offset_of!(Descriptor, member) == 8);
     assert!(offset_of!(Descriptor, origin) == 16 && offset_of!(Descriptor, lod) == 24);
@@ -102,18 +105,10 @@ const _: () = {
 pub(crate) struct Inspect<'a>(&'a HoistOps<'a>);
 
 impl<'a> Inspect<'a> {
-    pub(crate) fn step(&self, value: Def<'a>, channel: u32) -> Step<'a> {
+    pub(crate) fn step(&self, value: Def<'a>, channel: u32) -> Step<Def<'a>> {
         // SAFETY: The graph remains immutable throughout planning. ib_step
         // checks the component index before reading an ALU swizzle.
         unsafe { (self.0.step)(value, channel) }
-    }
-
-    pub(crate) fn constant(&self, value: Def<'a>, channel: u32, depth: u8) -> Option<u32> {
-        let mut result = 0;
-        // SAFETY: The shared constant walker checks component and depth
-        // bounds and writes only to this stack slot before returning.
-        let known = unsafe { (self.0.constant)(value, channel, &mut result, depth.into()) };
-        known.then_some(result)
     }
 
     pub(crate) fn detail(&self, instr: Instr<'a>) -> Detail {

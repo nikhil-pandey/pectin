@@ -883,7 +883,8 @@ guard_grid(nir_shader *s)
  *      bitops for power-of-2 widths, and raw 64/128-bit shared->SSBO copies when
  *      imageblock and texture formats match bit-for-bit. */
 
-static bool
+/* Independent reference for the original imageblock hoist and flush fixtures. */
+static inline bool
 extract_const_u32(nir_def *d, unsigned comp, uint32_t *out, int depth)
 {
    if (!d || depth > 12 || comp >= d->num_components)

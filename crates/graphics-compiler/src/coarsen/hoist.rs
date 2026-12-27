@@ -9,6 +9,31 @@ use crate::coarsen_ffi::{
     hoist::{Descriptor, Detail, Inspect, Message, Op, Step},
 };
 
+const MAX_DEPTH: u8 = 12;
+
+// The guard matcher and flush lowering inspect the same scalar operations
+// using different shader handles. Casts are transparent here: the original
+// matcher reads the underlying literal without applying the conversion.
+pub(crate) fn constant<D>(
+    mut def: D,
+    mut channel: u32,
+    depth: u8,
+    step: impl Fn(D, u32) -> Step<D>,
+) -> Option<u32> {
+    for _ in depth..=MAX_DEPTH {
+        let input = step(def, channel);
+        match input.op {
+            Op::Constant if matches!(input.bits, 1 | 8 | 16 | 32) => return Some(input.literal),
+            Op::Mov | Op::Cast8 | Op::Cast | Op::Vec => {
+                def = input.x?;
+                channel = input.cx.into();
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 // Track the swizzled scalar and the original matcher's depth limit. A
 // conversion can hide a local ID even when the surrounding expression is
 // too complex to treat the conversion itself as transparent.
@@ -21,8 +46,8 @@ struct Scalar<'r, 'a> {
 }
 
 impl<'r, 'a> Scalar<'r, 'a> {
-    fn step(self) -> Option<Step<'a>> {
-        (self.depth <= 12).then(|| self.graph.step(self.def, self.channel))
+    fn step(self) -> Option<Step<Def<'a>>> {
+        (self.depth <= MAX_DEPTH).then(|| self.graph.step(self.def, self.channel))
     }
 
     fn input(self, def: Option<Def<'a>>, channel: u8) -> Self {
@@ -34,12 +59,14 @@ impl<'r, 'a> Scalar<'r, 'a> {
         }
     }
 
-    fn pair(self, op: &Step<'a>) -> (Self, Self) {
+    fn pair(self, op: &Step<Def<'a>>) -> (Self, Self) {
         (self.input(op.x, op.cx), self.input(op.y, op.cy))
     }
 
     fn constant(self) -> Option<u32> {
-        self.graph.constant(self.def, self.channel, self.depth)
+        constant(self.def, self.channel, self.depth, |def, channel| {
+            self.graph.step(def, channel)
+        })
     }
 
     // Components 0..2 are x, y and z. Index 3 is the linear invocation ID.
@@ -98,7 +125,7 @@ impl<'r, 'a> Scalar<'r, 'a> {
 
     // Follow logical inversions before deciding which side of the guard
     // selects invocation zero.
-    fn condition(self, truth: bool) -> Option<(Self, Step<'a>, bool)> {
+    fn condition(self, truth: bool) -> Option<(Self, Step<Def<'a>>, bool)> {
         let op = self.step()?;
         match op.op {
             Op::Mov | Op::Not => self
@@ -108,7 +135,7 @@ impl<'r, 'a> Scalar<'r, 'a> {
         }
     }
 
-    fn compared_to_zero(self, op: &Step<'a>, truth: bool) -> Option<Self> {
+    fn compared_to_zero(self, op: &Step<Def<'a>>, truth: bool) -> Option<Self> {
         let comparison = if truth { Op::Eq } else { Op::Ne };
         if op.op != comparison {
             return None;
