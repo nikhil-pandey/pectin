@@ -7,6 +7,17 @@ use super::{Access, Binding};
 const PART_FAILED: u64 = u64::MAX;
 const FAULT_OTHER: u64 = 4;
 
+// MTLCommandBufferError and the diagnostic used for both display and render jobs.
+// The native adapter checks the PectinJobFault values against jobs.h.
+pub(crate) fn metal_error(fault: u32) -> (core::ffi::c_long, &'static core::ffi::CStr) {
+    match fault {
+        1 => (2, c"the GPU did not finish the work in time"),
+        2 => (3, c"the GPU accessed memory that is not mapped"),
+        3 => (8, c"the GPU ran out of memory for binning"),
+        _ => (1, c"the GPU reported an error"),
+    }
+}
+
 #[repr(u8)]
 pub(crate) enum Step {
     ClearFault,

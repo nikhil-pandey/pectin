@@ -733,6 +733,19 @@ unsafe extern "C" fn pectin_bind_vertices(
 
 use crate::resources::retirement;
 
+/// # Safety
+/// Provide one exclusively writable pointer slot for the static diagnostic.
+// SAFETY: Unique implementation of mfrp_metal_error in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_metal_error(
+    fault: u32,
+    why: &mut core::mem::MaybeUninit<*const core::ffi::c_char>,
+) -> core::ffi::c_long {
+    let (code, message) = retirement::metal_error(fault);
+    why.write(message.as_ptr());
+    code
+}
+
 type Retire = unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64;
 type Conflicts = unsafe extern "C" fn(u32, Access) -> bool;
 

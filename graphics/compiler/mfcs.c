@@ -4753,17 +4753,8 @@ mfrp_enqueue(struct mfrp_pass *pass, struct mfrp_ticket *ticket)
    pass->ticket = ticket;
 }
 
-/* MTLCommandBufferError: Internal 1, Timeout 2, PageFault 3, OutOfMemory 8. */
-long
-mfrp_metal_error(uint32_t fault, const char **why)
-{
-   switch (fault) {
-   case PECTIN_FAULT_TIMEOUT: *why = "the GPU did not finish the work in time"; return 2;
-   case PECTIN_FAULT_PAGE: *why = "the GPU accessed memory that is not mapped"; return 3;
-   case PECTIN_FAULT_MEMORY: *why = "the GPU ran out of memory for binning"; return 8;
-   default: *why = "the GPU reported an error"; return 1;
-   }
-}
+_Static_assert(PECTIN_FAULT_TIMEOUT == 1 && PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_MEMORY == 3,
+               "Rust mfrp_metal_error fault values");
 
 int
 mfrp_finish(struct mfrp_ticket *ticket)

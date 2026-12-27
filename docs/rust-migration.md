@@ -317,6 +317,7 @@ flowchart TD
     CreatePass --> UploadArena[Render upload alignment and buffer growth]
     Split --> RenderSubmit[Queue admission, store damage and submission]
     RenderSubmit --> Retirement[Receipt completion, pass retirement and storage waits]
+    Retirement --> FaultCode[Metal command buffer error codes and messages]
     RenderSubmit --> Finish[Pass splits and final job completion]
     Finish --> Visibility[Visibility counter layout and accumulation]
     Visibility --> V3D
@@ -463,7 +464,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt integrated
+    class SplitTargets,WideInt,FaultCode integrated
     class Compiler,AIR active
 ```
 
@@ -854,6 +855,11 @@ Render pass creation from `2114b54` matched 4,096 accepted descriptors and 4,097
 truncated diagnostics and allocation cleanup. The pass test exercises sparse attachments, late resolves,
 pool retries and failure ordering. Both Darwin objects call Rust. Open passes, depth/stencil, targets,
 clip, argument buffers, mip cache and 131 shared jobs passed on Linux ARM64.
+
+Metal fault mapping from `57c357e` matched all 65,537 probed codes and retained diagnostic strings.
+The existing display and render callers use the same native signature. Supplemental cross-compiles using
+the pinned Rust toolchain confirmed the exported symbol for both Darwin architectures. Offline mip-cache
+and 131 shared jobs passed. Verify command buffer errors with the installed Metal bundle on the Pi.
 
 Pass retirement from `212bf17` matched 256 retirement and receipt traces, 2,048 storage waits and idle queries,
 copy failures and input ordering. The mip-cache test passes its original arguments as one access record.
