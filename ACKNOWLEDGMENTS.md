@@ -14,6 +14,10 @@ Thank you to the ravynOS community and the developers of the open-source project
   and [render target formats](crates/graphics-v3d/src/job/target.rs) adapt the native job encoder from Mesa
   26.3.2 `v3dvx_cmd_buffer.c`, `v3dx_rcl.c`, `v3dvx_device.c`, `v3dvx_formats.c`, `v3d_util.c` and
   `v3d_packet.xml`. The Mesa MIT notices above apply.
+- [Rust draw encoding](crates/graphics-v3d/src/job/draw.rs), [shader records](crates/graphics-v3d/src/job/draw/records.rs),
+  [binning](crates/graphics-v3d/src/job/draw/binning.rs) and [uniform streams](crates/graphics-v3d/src/job/uniform.rs)
+  follow the native job encoder and Mesa 26.3.2 `v3dx_draw.c`, `v3dx_emit.c`, `v3dvx_cmd_buffer.c` and
+  `v3d_packet.xml` under the same Mesa MIT notices.
 - [Rust compute dispatch](crates/graphics-v3d/src/compute.rs) adapts Mesa 26.3.2 `v3dv_cmd_buffer.c`,
   `nir_to_vir.c` and `src/broadcom/common/v3d_csd.h`. The [shared texture and sampler encoder](crates/graphics-v3d/src/job/texture.rs)
   adapts `v3dvx_image.c`, `v3dvx_device.c` and `src/broadcom/cle/v3d_packet.xml` through the same native encoder.

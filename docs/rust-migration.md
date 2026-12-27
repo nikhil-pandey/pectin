@@ -312,8 +312,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry integrated
-    class V3D,Compiler,AIR,Compositor active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D integrated
+    class Compiler,AIR,Compositor active
 ```
 
 ## Migration order and file map
@@ -342,7 +342,7 @@ table after deletion. Document any boundary change before implementing it.
 | 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` | ✓ | ✓ | ✓ | — | — |
-| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
+| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
@@ -444,8 +444,8 @@ Mesa layout access. The command-list and packed-dot workloads produced byte-iden
 with both the default and optimized Rust archives. The optimized workload used C sanitizers with leak checks
 disabled. Real device submission still needs a Pi.
 
-The initial job port from `10a5fc7` covers the following parts of `mfv3d_job.c`. Keep the file row open until
-every part passes review. The C reference for the extracted functions lives in `tests/graphics/job_reference.inc`.
+The job port started at `10a5fc7`. Production uses the Rust encoder with Mesa metadata and native arithmetic
+in `mfv3d_job_abi.c`. The C comparison sources are `tests/graphics/job_reference.inc` and `graphics/v3d/mfv3d_job.c`.
 
 - [x] Image layout and texture transfer descriptors. Compared 66,248 layout cases and 509,214 descriptors.
 - [x] Coverage, clipping, buffer lists, depth attachments, cleanup and submission descriptors.
@@ -460,7 +460,9 @@ every part passes review. The C reference for the extracted functions lives in `
   native bridge evaluates `channel * 510.0 + 384.0` with the same compiler flags as the original. At
   `-0x1.7efefefefeff0p-1`, fused ARM64 arithmetic rounds to 2 while separate operations round to 3.
   The regression test compares the boundary and its neighbors on each target.
-- [ ] Draw encoding, uniforms, buffer counting and command-list reservation.
+- [x] Draw encoding, uniforms, buffer counting and command-list reservation from `0ba96e3`. Compared 1,838
+  draw encodings, buffer preflights and failures. The offline compositor passed with the C draw encoder
+  removed from the link. The GPU diagnostic matched all 11 CLIF files and all 12 with a synthetic AIR pipeline.
 
 The same two patched Mesa workloads matched the C output including all six command-list dumps on Linux ARM64.
 The image layout includes Mesa 26.3.2 tiling rules from `src/broadcom/common/v3d_tiling.c`.
@@ -516,7 +518,8 @@ checked against LLVM 18.1.8. The native build checks these values against the dr
 
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
-Linux ARM64 used patched Mesa, temporary LLVM declarations and supplied query results. LLVM use-graph queries,
+Linux ARM64 used patched Mesa and supplied query results. The arithmetic suite also passed with LLVM 22 headers.
+The complete translator requires newer branch opcodes missing from those headers. LLVM use-graph queries,
 instruction traversal and the rest of the translator still run in C. Verify the full translation on macOS.
 
 ### Compositor verification evidence

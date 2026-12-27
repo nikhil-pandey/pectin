@@ -5,7 +5,7 @@ use super::render::{add_buffer, grid, pectin_v3d_finish_submission};
 use crate::abi::SubmitCl;
 use crate::job::finish::Frame;
 use crate::job::render::Job;
-use crate::job::target::{ClearMath, half};
+use crate::job::target::ClearMath;
 use crate::job::tile::TileList;
 
 // SAFETY: mfv3d_job_abi.c uses only scalar values for the native XR
@@ -21,9 +21,10 @@ const CLEAR_MATH: ClearMath = ClearMath {
 };
 
 // SAFETY: The native blend packet in mfv3d_job.c passes one scalar float.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_v3d_half(value: f32) -> u16 {
-    half(value)
+    crate::job::target::half(value)
 }
 
 /// # Safety

@@ -1,14 +1,13 @@
 /* mfv3d_job.c - V3D 7.1 draw commands, shader records and uniform streams.
  * Packet sequences follow Mesa (MIT) src/gallium/drivers/v3d/v3dx_draw.c
- * and src/broadcom/vulkan/v3dvx_cmd_buffer.c. Rust handles job setup,
- * rendering lists and compute dispatch in crates/graphics-v3d. */
+ * and src/broadcom/vulkan/v3dvx_cmd_buffer.c. Retained for comparison with
+ * the Rust encoder in crates/graphics-v3d/src/job/draw.rs. */
 #include "mfv3d_cl.h"
 
 #include <math.h>
 #include <stdlib.h>
 
 #include "broadcom/common/v3d_device_info.h"
-#include "broadcom/common/v3d_util.h"
 #include "broadcom/compiler/v3d_compiler.h"
 
 /* ------------------------------------------------------------------------ */

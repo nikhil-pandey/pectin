@@ -12,6 +12,9 @@ DEVICE_SRCS = [
     "src/device.rs",
     "src/device_ffi.rs",
     "src/job.rs",
+    "src/job/draw.rs",
+    "src/job/draw/binning.rs",
+    "src/job/draw/records.rs",
     "src/job/finish.rs",
     "src/job/pack.rs",
     "src/job/render.rs",
@@ -19,11 +22,14 @@ DEVICE_SRCS = [
     "src/job/target.rs",
     "src/job/texture.rs",
     "src/job/tile.rs",
+    "src/job/uniform.rs",
     "src/job_ffi.rs",
+    "src/job_ffi/draw.rs",
     "src/job_ffi/finish.rs",
     "src/job_ffi/pack.rs",
     "src/job_ffi/render.rs",
     "src/job_ffi/setup.rs",
+    "src/shader.rs",
 ]
 
 IOKIT_SRCS = [
@@ -38,7 +44,6 @@ BACKEND_SRCS = DEVICE_SRCS + [
     "src/lib.rs",
     "src/offline.rs",
     "src/offline_ffi.rs",
-    "src/shader.rs",
 ]
 
 rust_static_library(
@@ -103,6 +108,7 @@ test_suite(
         ":rustfmt",
         "//tests/graphics:compute_parity",
         "//tests/graphics:device_parity",
+        "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
         "//tests/graphics:offline_parity",
         "//tests/graphics:queue_c",

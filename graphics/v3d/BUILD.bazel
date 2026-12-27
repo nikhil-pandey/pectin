@@ -24,6 +24,14 @@ cc_library(
 )
 
 cc_library(
+    name = "draw_reference",
+    testonly = True,
+    textual_hdrs = ["mfv3d_job.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [":job_packets"],
+)
+
+cc_library(
     name = "offline_reference",
     testonly = True,
     srcs = ["mfv3d_offline.c"],

@@ -106,7 +106,7 @@ for check in thread address,undefined; do
 done
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
-    -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" "$ROOT/compositor/mfws.c" "$ROOT/v3d/mfv3d_job.c" -o shared_jobs \
+    -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" "$ROOT/compositor/mfws.c" -o shared_jobs \
     "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs

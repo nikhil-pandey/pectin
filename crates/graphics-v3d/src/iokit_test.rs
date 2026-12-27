@@ -13,3 +13,5 @@ mod device_ffi;
 mod iokit;
 mod job;
 mod job_ffi;
+#[allow(dead_code, reason = "the queue harness only uses the pipeline layout")]
+mod shader;

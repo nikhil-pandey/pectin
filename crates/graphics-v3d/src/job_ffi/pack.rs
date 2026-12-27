@@ -1,7 +1,10 @@
 //! Short-lived access to command-list storage before GPU submission.
 
 use crate::job::pack::Commands;
-use crate::job::render::{ControlList, Job};
+use crate::job::render::ControlList;
+#[cfg(test)]
+use crate::job::render::Job;
+#[cfg(test)]
 use crate::job::texture::{Offsets, TextureBinding};
 use core::mem::MaybeUninit;
 
@@ -44,6 +47,7 @@ pub(super) unsafe fn encode(list: &mut ControlList, emit: impl FnOnce(&mut Comma
 /// list is exclusively writable and is not in use by the GPU.
 // SAFETY: Private draw encoder entry point in mfv3d_job.c. Both outputs are
 // byte offsets within the job's indirect control list.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_v3d_texture_state(
     raw: *mut Job,

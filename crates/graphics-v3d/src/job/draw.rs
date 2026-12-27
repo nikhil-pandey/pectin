@@ -1,0 +1,520 @@
+//! Draws, uniform streams and buffer residency from mfv3d_job.c. Adapted from
+//! Mesa 26.3.2 src/gallium/drivers/v3d/v3dx_draw.c and
+//! src/broadcom/vulkan/v3dvx_cmd_buffer.c. Copyright © 2014-2017 Broadcom
+//! and © 2021 Raspberry Pi Ltd. MIT, see third_party/licenses/mesa.txt.
+
+mod binning;
+mod records;
+
+use super::Surface;
+use super::pack::Commands;
+use super::render::Job;
+use super::texture::{Offsets, TextureBinding};
+use super::uniform::*;
+use crate::abi::{Buffer, MAX_JOB_BOS};
+use crate::shader::RenderPipeline;
+use core::mem::{align_of, offset_of, size_of};
+
+pub(crate) const MAX_TEXTURES: usize = 24;
+
+#[repr(C)]
+pub(crate) struct VertexBuffer {
+    pub bo: *mut Buffer,
+    pub offset: u32,
+    stride: u32,
+}
+
+#[repr(C)]
+struct StencilFace {
+    func: u8,
+    fail_op: u8,
+    depth_fail_op: u8,
+    pass_op: u8,
+    compare_mask: u8,
+    write_mask: u8,
+    reference: u8,
+}
+
+#[repr(C)]
+struct Blend {
+    src_rgb: u8,
+    dst_rgb: u8,
+    mode_rgb: u8,
+    src_a: u8,
+    dst_a: u8,
+    mode_a: u8,
+}
+
+#[repr(C)]
+pub(crate) struct Target {
+    blend: bool,
+    factors: Blend,
+    write_mask: u8,
+}
+
+#[repr(C)]
+pub(crate) struct Draw {
+    pub pipeline: *const RenderPipeline,
+    pub vb: VertexBuffer,
+    attr_offsets: [u32; 16],
+    first_vertex: u32,
+    vertex_count: u32,
+    pub ubo_bo: [*mut Buffer; 8],
+    pub ubo_offset: [u32; 8],
+    pub textures: [TextureBinding; MAX_TEXTURES],
+    pub num_textures: u32,
+    vp_x: f32,
+    vp_y: f32,
+    vp_w: f32,
+    vp_h: f32,
+    has_scissor: bool,
+    sc_x0: u32,
+    sc_y0: u32,
+    sc_x1: u32,
+    sc_y1: u32,
+    blend_custom: bool,
+    factors: Blend,
+    write_disable: u8,
+    depth_enable: bool,
+    depth_write: bool,
+    depth_func: u8,
+    depth_clamp: bool,
+    depth_bias_enable: bool,
+    depth_bias_factor: f32,
+    depth_bias_units: f32,
+    depth_bias_limit: f32,
+    depth_bounds_enable: bool,
+    depth_bounds_min: f32,
+    depth_bounds_max: f32,
+    vp_zmin: f32,
+    vp_zmax: f32,
+    stencil_enable: bool,
+    stencil_two_sided: bool,
+    stencil_front: StencilFace,
+    stencil_back: StencilFace,
+    cull_mode: u8,
+    front_ccw: bool,
+    prim_type: u8,
+    point_size: f32,
+    line_width: f32,
+    wireframe: bool,
+    wirepoints: bool,
+    opengl_depth: bool,
+    has_sample_mask: bool,
+    sample_mask: u8,
+    sample_coverage: f32,
+    pub index_bo: *mut Buffer,
+    index_offset: u32,
+    index_buffer_size: u32,
+    index_type: u8,
+    primitive_restart: bool,
+    provoking_first: bool,
+    base_vertex: i32,
+    instance_count: u32,
+    first_instance: u32,
+    pub extra_vbs: [VertexBuffer; 4],
+    attr_vb: [u8; 16],
+    attr_type: [u8; 16],
+    attr_divisor: [u32; 16],
+    pub rt: *const Target,
+    pub ubos: *const *mut Buffer,
+    pub ubo_offsets: *const u32,
+    pub ubo_count: u32,
+    has_blend_color: bool,
+    blend_color: [f32; 4],
+    pub used: *const *mut Buffer,
+    pub used_count: u32,
+    pub counter_bo: *mut Buffer,
+    counter_offset: u32,
+}
+
+#[repr(C)]
+struct VertexInfo {
+    vpm_input_size: u32,
+    vpm_output_size: u32,
+    vattr_sizes: [u8; 16],
+    uses_vid: bool,
+    uses_iid: bool,
+    uses_biid: bool,
+    writes_psiz: bool,
+}
+
+#[repr(C)]
+struct FragmentInfo {
+    flat: [u32; 3],
+    noperspective: [u32; 3],
+    centroid: [u32; 3],
+    num_inputs: u8,
+    writes_z: bool,
+    disable_ez: bool,
+    uses_center_w: bool,
+    uses_pid: bool,
+    wait_first: bool,
+    implicit_varyings: bool,
+}
+
+#[repr(C)]
+struct GeometryInfo {
+    uses_pid: bool,
+    writes_psiz: bool,
+    num_invocations: u8,
+}
+
+#[repr(C)]
+pub(crate) struct DrawInfo {
+    granularity: f32,
+    cs: VertexInfo,
+    vs: VertexInfo,
+    fs: FragmentInfo,
+    gs_bin: GeometryInfo,
+    gs: GeometryInfo,
+}
+
+const _: () = {
+    assert!(size_of::<VertexBuffer>() == 16 && size_of::<Target>() == 8);
+    assert!(size_of::<StencilFace>() == 7 && size_of::<Blend>() == 6);
+    assert!(size_of::<Draw>() == 1360 && align_of::<Draw>() == 8);
+    assert!(offset_of!(Draw, vb) == 8 && offset_of!(Draw, first_vertex) == 88);
+    assert!(offset_of!(Draw, ubo_bo) == 96 && offset_of!(Draw, ubo_offset) == 160);
+    assert!(offset_of!(Draw, textures) == 192 && offset_of!(Draw, num_textures) == 960);
+    assert!(offset_of!(Draw, vp_x) == 964 && offset_of!(Draw, sc_x0) == 984);
+    assert!(offset_of!(Draw, blend_custom) == 1000 && offset_of!(Draw, depth_enable) == 1008);
+    assert!(offset_of!(Draw, depth_bias_factor) == 1016 && offset_of!(Draw, vp_zmin) == 1040);
+    assert!(offset_of!(Draw, stencil_front) == 1050 && offset_of!(Draw, prim_type) == 1066);
+    assert!(offset_of!(Draw, sample_coverage) == 1084 && offset_of!(Draw, index_bo) == 1088);
+    assert!(offset_of!(Draw, base_vertex) == 1108 && offset_of!(Draw, extra_vbs) == 1120);
+    assert!(offset_of!(Draw, attr_vb) == 1184 && offset_of!(Draw, attr_divisor) == 1216);
+    assert!(offset_of!(Draw, rt) == 1280 && offset_of!(Draw, ubos) == 1288);
+    assert!(offset_of!(Draw, ubo_count) == 1304 && offset_of!(Draw, blend_color) == 1312);
+    assert!(offset_of!(Draw, used) == 1328 && offset_of!(Draw, counter_bo) == 1344);
+    assert!(size_of::<DrawInfo>() == 112 && align_of::<DrawInfo>() == 4);
+    assert!(offset_of!(DrawInfo, fs) == 60 && offset_of!(DrawInfo, gs_bin) == 104);
+};
+
+#[derive(Default, Copy, Clone)]
+pub(crate) struct Resource {
+    // Identity only. Aliases with a nonzero handle count as one allocation.
+    pub bo: *mut Buffer,
+    pub handle: u32,
+    pub address: u32,
+    pub size: u32,
+}
+
+impl Resource {
+    fn present(self) -> bool {
+        !self.bo.is_null()
+    }
+
+    fn in_list(self, list: &[Self]) -> bool {
+        list.iter()
+            .any(|other| self.bo == other.bo || (self.handle != 0 && self.handle == other.handle))
+    }
+}
+
+pub(crate) struct Buffers {
+    pub entries: [Resource; MAX_JOB_BOS],
+    pub count: usize,
+    pub failed: bool,
+}
+
+impl Buffers {
+    fn add(&mut self, buffer: Resource) -> u32 {
+        if buffer.present() && !buffer.in_list(&self.entries[..self.count]) {
+            if let Some(slot) = self.entries.get_mut(self.count) {
+                *slot = buffer;
+                self.count += 1;
+            } else {
+                self.failed = true;
+            }
+        }
+        buffer.address
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Program<'a> {
+    pub code: Resource,
+    pub kinds: &'a [u32],
+    pub data: &'a [u32],
+    pub threads: u8,
+    pub single_seg: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Texture {
+    pub surface: Surface,
+    pub buffer: Resource,
+}
+
+pub(crate) struct Inputs<'a> {
+    pub draw: &'a Draw,
+    pub pipeline: &'a RenderPipeline,
+    pub cs: Program<'a>,
+    pub vs: Program<'a>,
+    pub fs: Program<'a>,
+    pub gs_bin: Program<'a>,
+    pub gs: Program<'a>,
+    pub vertex: [Resource; 5],
+    pub textures: &'a [Texture],
+    pub spill: Resource,
+    pub index: Resource,
+    pub counter: Resource,
+    pub ubo: &'a dyn Fn(usize) -> Resource,
+    pub used: &'a dyn Fn(usize) -> Resource,
+}
+
+pub(crate) enum Error {
+    Invalid,
+    MissingUbo(u32),
+    MissingSsbo(u32),
+    Unsupported(u32, u32),
+}
+
+const TRIANGLE_STRIP: u8 = 1;
+const TRIANGLE_FAN: u8 = 2;
+const LINES: u8 = 3;
+const LINE_STRIP: u8 = 4;
+const POINTS: u8 = 5;
+
+impl Draw {
+    pub(crate) fn compatible(&self, p: &RenderPipeline, job: &Job) -> bool {
+        p.msaa == job.msaa && (!p.has_gs || self.geometry_class() == p.gs_prim)
+    }
+
+    fn geometry_class(&self) -> u8 {
+        match self.prim_type {
+            POINTS => 0,
+            LINES | LINE_STRIP => 1,
+            TRIANGLE_STRIP => 3,
+            _ => 2,
+        }
+    }
+
+    pub(crate) fn slot(&self, attr: usize) -> usize {
+        match self.attr_vb[attr] {
+            slot @ 1..=4 => slot as usize,
+            _ => 0,
+        }
+    }
+}
+
+struct Viewport {
+    scale_x: f32,
+    scale_y: f32,
+    scale_z: f32,
+    zmin: f32,
+    zmax: f32,
+}
+
+impl Viewport {
+    fn new(d: &Draw) -> Self {
+        let (zmin, zmax) = if d.vp_zmin == 0.0 && d.vp_zmax == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (d.vp_zmin, d.vp_zmax)
+        };
+        Self {
+            scale_x: d.vp_w * 0.5,
+            // Metal's NDC has +Y up. The framebuffer has +Y down.
+            scale_y: -d.vp_h * 0.5,
+            scale_z: zmax - zmin,
+            zmin,
+            zmax,
+        }
+    }
+}
+
+impl Inputs<'_> {
+    fn uniform_buffer(&self, kind: u32, data: u32) -> Resource {
+        let slot = match kind {
+            SPILL_OFFSET => return self.spill,
+            // A vertex shader's device buffer uses its general UBO slot.
+            SSBO_OFFSET if data < self.draw.ubo_count => data,
+            // Unit zero is reserved for push constants. Other units count from one.
+            UBO_ADDR if data >> 24 != 0 => (data >> 24) - 1,
+            _ => return Resource::default(),
+        };
+        (self.ubo)(slot as usize)
+    }
+
+    pub(crate) fn new_buffers(&self, buffers: &Buffers) -> u32 {
+        // The preflight list is larger than the job's. Preserve the original
+        // 160-entry limit on deduplication, including oversize draws.
+        let mut seen = [Resource::default(); 160];
+        let mut count = 0;
+        let mut fresh = 0u32;
+        let mut note = |buffer: Resource| {
+            if buffer.present()
+                && !buffer.in_list(&buffers.entries[..buffers.count])
+                && !buffer.in_list(&seen[..count])
+            {
+                if let Some(slot) = seen.get_mut(count) {
+                    *slot = buffer;
+                    count += 1;
+                }
+                fresh = fresh.wrapping_add(1);
+            }
+        };
+        for program in [self.cs, self.vs, self.fs, self.gs_bin, self.gs] {
+            note(program.code);
+            for (&kind, &data) in program.kinds.iter().zip(program.data) {
+                note(self.uniform_buffer(kind, data));
+            }
+        }
+        for texture in self.textures {
+            note(texture.buffer);
+        }
+        for i in 0..self.pipeline.num_vattrs as usize {
+            note(self.vertex[self.draw.slot(i)]);
+        }
+        note(self.vertex[0]);
+        note(self.index);
+        for i in 0..self.draw.used_count as usize {
+            note((self.used)(i));
+        }
+        note(self.counter);
+        fresh
+    }
+}
+
+pub(crate) struct Encoder<'a> {
+    pub inputs: &'a Inputs<'a>,
+    pub info: &'a DrawInfo,
+    pub targets: Option<&'a [Target]>,
+    pub indirect_base: u32,
+    pub draw_index: bool,
+    pub layers: u32,
+}
+
+impl Encoder<'_> {
+    fn uniforms(
+        &self,
+        program: Program<'_>,
+        commands: &mut Commands<'_>,
+        buffers: &mut Buffers,
+        textures: &[Offsets],
+        viewport: &Viewport,
+    ) -> Result<u32, Error> {
+        let input = self.inputs;
+        let pad = commands.offset.wrapping_neg() & 3;
+        commands.emit(&[0; 3][..pad]);
+        let address = self.indirect_base.wrapping_add(commands.offset as u32);
+        for (&kind, &data) in program.kinds.iter().zip(program.data) {
+            let unit = (data >> 24) as usize;
+            let offset = data & 0x00ff_ffff;
+            let word = match kind {
+                CONSTANT => data,
+                BLEND_CONSTANT_R..=BLEND_CONSTANT_A => {
+                    input.draw.blend_color[(kind - BLEND_CONSTANT_R) as usize].to_bits()
+                }
+                VIEWPORT_X_SCALE => (viewport.scale_x * self.info.granularity).to_bits(),
+                VIEWPORT_Y_SCALE => (viewport.scale_y * self.info.granularity).to_bits(),
+                VIEWPORT_Z_OFFSET => viewport.zmin.to_bits(),
+                VIEWPORT_Z_SCALE => viewport.scale_z.to_bits(),
+                SSBO_OFFSET | UBO_ADDR | SPILL_OFFSET => {
+                    let buffer = input.uniform_buffer(kind, data);
+                    if !buffer.present() {
+                        return Err(match kind {
+                            SSBO_OFFSET => Error::MissingSsbo(data),
+                            UBO_ADDR => Error::MissingUbo((unit as u32).wrapping_sub(1)),
+                            _ => Error::Invalid,
+                        });
+                    }
+                    let base = buffers.add(buffer);
+                    if kind == UBO_ADDR {
+                        base.wrapping_add(offset)
+                    } else {
+                        base
+                    }
+                }
+                TMU_CONFIG_P0 | TMU_CONFIG_P1 => {
+                    let state = textures.get(unit).ok_or(Error::Invalid)?;
+                    let address = if kind == TMU_CONFIG_P0 {
+                        state.texture
+                    } else {
+                        state.sampler
+                    };
+                    self.indirect_base.wrapping_add(address | offset)
+                }
+                TEXTURE_WIDTH | TEXTURE_HEIGHT => {
+                    let surface = input.textures.get(unit).ok_or(Error::Invalid)?.surface;
+                    if kind == TEXTURE_WIDTH {
+                        surface.width
+                    } else {
+                        surface.height
+                    }
+                }
+                TEXTURE_DEPTH | TEXTURE_ARRAY_SIZE | TEXTURE_LEVELS | TEXTURE_SAMPLES => 1,
+                TEXTURE_FIRST_LEVEL => 0,
+                LINE_WIDTH | AA_LINE_WIDTH => 1.0f32.to_bits(),
+                FB_LAYERS => self.layers.max(1),
+                SPILL_SIZE_PER_THREAD => input.pipeline.spill_size_per_thread,
+                _ => return Err(Error::Unsupported(kind, data)),
+            };
+            commands.emit(&word.to_le_bytes());
+        }
+        if commands.failed || buffers.failed {
+            return Err(Error::Invalid);
+        }
+        Ok(address)
+    }
+
+    pub(crate) fn encode(
+        &self,
+        job: &mut Job,
+        buffers: &mut Buffers,
+        indirect: &mut Commands<'_>,
+        bcl: &mut Commands<'_>,
+    ) -> Result<(), Error> {
+        let input = self.inputs;
+        let p = input.pipeline;
+        let info = self.info;
+        // One bit describes both layouts. Only the last geometry stage
+        // determines whether point size is in the shaded vertex data.
+        let (bin, render) = if p.has_gs {
+            (info.gs_bin.writes_psiz, info.gs.writes_psiz)
+        } else {
+            (info.cs.writes_psiz, info.vs.writes_psiz)
+        };
+        if bin != render {
+            job.failed = true;
+            return Err(Error::Invalid);
+        }
+        let viewport = Viewport::new(input.draw);
+        let mut offsets = [Offsets::default(); MAX_TEXTURES];
+        let textures = &mut offsets[..input.textures.len()];
+        for (i, texture) in input.textures.iter().enumerate() {
+            if !texture.buffer.present() {
+                return Err(Error::Invalid);
+            }
+            let address = buffers
+                .add(texture.buffer)
+                .wrapping_add(texture.surface.offset);
+            textures[i] = input.draw.textures[i].emit(indirect, &texture.surface, address);
+        }
+        let mut stream = |prog| self.uniforms(prog, indirect, buffers, textures, &viewport);
+        let fs = stream(input.fs)?;
+        let vs = stream(input.vs)?;
+        let cs = stream(input.cs)?;
+        let geometry = if p.has_gs {
+            let render = stream(input.gs)?;
+            let bin = stream(input.gs_bin)?;
+            Some([bin, render])
+        } else {
+            None
+        };
+        let record = self.indirect_base.wrapping_add(indirect.align_state());
+        if let Some(streams) = geometry {
+            self.geometry(indirect, buffers, streams);
+        }
+        self.shader(indirect, buffers, [fs, vs, cs], render);
+        self.attributes(indirect, buffers);
+        buffers.add(input.vertex[0]);
+        for i in 0..input.draw.used_count as usize {
+            buffers.add((input.used)(i));
+        }
+        self.binning(job, bcl, buffers, &viewport, record);
+        job.draw_count = job.draw_count.wrapping_add(1);
+        Ok(())
+    }
+}

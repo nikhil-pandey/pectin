@@ -144,28 +144,12 @@ pub(crate) struct Job {
     resources: [Resource; MAX_JOB_BOS],
 }
 
-// enum quniform_contents, checked against the pinned compiler in mfv3d_job_abi.c.
-mod uniform {
-    pub const CONSTANT: u32 = 0;
-    pub const TMU_CONFIG_P0: u32 = 6;
-    pub const TMU_CONFIG_P1: u32 = 7;
-    pub const TEXTURE_FIRST_LEVEL: u32 = 9;
-    pub const TEXTURE_WIDTH: u32 = 10;
-    pub const TEXTURE_HEIGHT: u32 = 11;
-    pub const TEXTURE_DEPTH: u32 = 12;
-    pub const TEXTURE_ARRAY_SIZE: u32 = 13;
-    pub const TEXTURE_LEVELS: u32 = 14;
-    pub const TEXTURE_SAMPLES: u32 = 15;
-    pub const UBO_ADDR: u32 = 16;
-    pub const SSBO_OFFSET: u32 = 19;
-    pub const GET_SSBO_SIZE: u32 = 20;
-    pub const GET_UBO_SIZE: u32 = 21;
-    pub const NUM_WORK_GROUPS: u32 = 28;
-    pub const WORK_GROUP_BASE: u32 = 29;
-    pub const SPILL_OFFSET: u32 = 31;
-    pub const SPILL_SIZE_PER_THREAD: u32 = 32;
-    pub const SHARED_OFFSET: u32 = 33;
-}
+// Compute-only Mesa quniform_contents.
+const GET_SSBO_SIZE: u32 = 20;
+const GET_UBO_SIZE: u32 = 21;
+const NUM_WORK_GROUPS: u32 = 28;
+const WORK_GROUP_BASE: u32 = 29;
+const SHARED_OFFSET: u32 = 33;
 
 impl Job {
     pub(crate) fn new() -> Self {
@@ -223,7 +207,7 @@ impl Job {
         data: u32,
         lookup: impl FnOnce(Binding) -> Option<Slot>,
     ) -> Result<u32, Error> {
-        use uniform::*;
+        use crate::job::uniform::*;
         let unit = data >> 24;
         let offset = data & 0x00ff_ffff;
         let texture = input.textures.get(unit as usize);

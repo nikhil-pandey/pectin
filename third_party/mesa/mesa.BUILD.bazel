@@ -63,13 +63,14 @@ genrule(
     """,
 )
 
-# Keep native uniform types and program data from the same Mesa revision
-# that builds the production dispatch metadata accessor.
+# Keep uniform types and program records from the same Mesa revision as
+# the production draw and compute metadata accessors.
 genrule(
     name = "compute_declarations",
     testonly = True,
     srcs = [
         "src/broadcom/common/v3d_csd.h",
+        "src/broadcom/common/v3d_limits.h",
         "src/broadcom/common/v3d_util.h",
         "src/broadcom/compiler/v3d_compiler.h",
     ],
@@ -78,7 +79,9 @@ genrule(
         cat $(location src/broadcom/common/v3d_csd.h) > $@
         echo 'uint32_t' >> $@
         sed -n '/^v3d_csd_choose_workgroups_per_supergroup(/,/wg_size);/p' $(location src/broadcom/common/v3d_util.h) >> $@
-        sed -n '/^enum quniform_contents {/,/^};/p; /^struct v3d_uniform_list {/,/^};/p;
+        sed -n '/^#define V3D_MAX_[VGF]S_INPUTS /p' $(location src/broadcom/common/v3d_limits.h) >> $@
+        sed -n '/^struct v3d_varying_slot {/,/^};/p; /^struct v3d_[vgf]s_prog_data {/,/^};/p;
+                /^enum quniform_contents {/,/^};/p; /^struct v3d_uniform_list {/,/^};/p;
                 /^struct v3d_prog_data {/,/^};/p; /^struct v3d_compute_prog_data {/,/^};/p' \
             $(location src/broadcom/compiler/v3d_compiler.h) >> $@
     """,
@@ -144,6 +147,10 @@ genrule(
                        /^#define V3D71_(FLUSH|SET_INSTANCEID|PRIM_LIST_FORMAT|BRANCH_TO_IMPLICIT_TILE_LIST|START_ADDRESS_OF_GENERIC_TILE_LIST)_opcode /,/^#define V3D71_.*_length /p;
                        /^#define V3D71_(CLEAR_RENDER_TARGETS|END_OF_LOADS|END_OF_RENDERING|END_OF_TILE_MARKER|LOAD_TILE_BUFFER_GENERAL|STORE_TILE_BUFFER_GENERAL)_opcode /,/^#define V3D71_.*_length /p;
                        /^#define V3D71_(MULTICORE_RENDERING_.*|SUPERTILE_COORDINATES|TILE_COORDINATES|TILE_COORDINATES_IMPLICIT|TILE_LIST_INITIAL_BLOCK_SIZE|TILE_RENDERING_MODE_CFG_.*)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_((ZERO_ALL_)?(FLAT_SHADE|NON_PERSPECTIVE|CENTROID)_FLAGS|CFG_BITS|STENCIL_CFG|COLOR_WRITE_MASKS|BLEND_ENABLES|BLEND_CFG|BLEND_CONSTANT_COLOR)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_(SAMPLE_STATE|DEPTH_BOUNDS_TEST_LIMITS|DEPTH_OFFSET|CLIP_WINDOW|CLIPPER_.*|VIEWPORT_OFFSET|POINT_SIZE|LINE_WIDTH|VCM_CACHE_SIZE)_opcode /,/^#define V3D71_.*_length /p;
+                       /^#define V3D71_(GL_SHADER_STATE(_INCLUDING_GS)?|BASE_VERTEX_BASE_INSTANCE|INDEX_BUFFER_SETUP|INDEXED_(INSTANCED_)?PRIM_LIST|VERTEX_ARRAY_(INSTANCED_)?PRIMS)_opcode /,/^#define V3D71_.*_length /p;
+                       /^struct V3D71_(GEOMETRY_SHADER_STATE_RECORD|TESSELLATION_GEOMETRY_(COMMON|SHADER)_PARAMS|GL_SHADER_STATE_(ATTRIBUTE_)?RECORD(_DRAW_INDEX)?) /,/^#define V3D71_.*_length /p;
                        /^struct V3D71_(TEXTURE_SHADER_STATE|SAMPLER_STATE) /,/^#define V3D71_.*_length /p' > $@
     """,
 )

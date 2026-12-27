@@ -26,6 +26,7 @@ pub(crate) struct Grid {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct ControlList {
     pub job: *mut Job,
     pub bo: *mut Buffer,
@@ -354,7 +355,7 @@ impl Job {
         }
     }
 
-    fn expand(&mut self, rect: Rect) {
+    pub(super) fn expand(&mut self, rect: Rect) {
         let bounds = self.bounding_box().union(rect);
         self.bb_x0 = bounds.x0 as u32;
         self.bb_y0 = bounds.y0 as u32;

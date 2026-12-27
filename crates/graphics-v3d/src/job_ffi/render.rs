@@ -67,6 +67,7 @@ pub(super) unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
 /// Supply an exclusive initialized job and a retained BO. The caller keeps
 /// referenced buffers live through submission and GPU completion.
 // SAFETY: mfv3d_cl.h's generated relocation callback targets this symbol.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_add_bo(job: *mut Job, bo: *mut Buffer) {
     // SAFETY: Packet emission serializes job changes and retains all BOs.

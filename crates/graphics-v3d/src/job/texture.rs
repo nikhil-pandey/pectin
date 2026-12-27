@@ -35,7 +35,7 @@ const _: () = {
 };
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(crate) struct Offsets {
     pub texture: u32,
     pub sampler: u32,
