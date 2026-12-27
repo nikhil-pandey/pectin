@@ -258,6 +258,31 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use render::{Constants, KeyPart, KeyStage, PipelineState};
 
+/// # Safety
+/// Lend an initialized mask and disjoint output table. For each selected
+/// bit, values must contain the corresponding initialized 16-byte raw row
+/// or four-byte word. Neither input is retained after the call.
+// SAFETY: Unique implementation of pectin_pack_constants in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pack_constants(
+    set: &[u64; 2],
+    values: *const u8,
+    raw: bool,
+    out: &mut MaybeUninit<Constants>,
+) -> bool {
+    let width = if raw { 16 } else { 4 };
+    let Some(table) = Constants::pack(*set, |index, row| {
+        // SAFETY: pack visits only selected rows in 0..128. The caller
+        // supplied the row bytes and the temporary output is disjoint.
+        let source = unsafe { core::slice::from_raw_parts(values.add(index * width), width) };
+        row[..width].copy_from_slice(source);
+    }) else {
+        return false;
+    };
+    out.write(table);
+    true
+}
+
 #[repr(C)]
 struct Descriptor {
     vs_bitcode: *const c_void,

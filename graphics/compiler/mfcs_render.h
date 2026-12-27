@@ -125,6 +125,10 @@ bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t co
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
 
+/* Supply a disjoint AIR table and four or sixteen initialized bytes per
+ * selected word or raw row. An empty mask leaves the output untouched. */
+bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);
+
 /* The writer copies each range synchronously, including opaque function constant bytes. */
 void pectin_render_share_key(const struct mfrp_pipeline_desc *d, void *context,
                              void (*put)(void *, const void *, size_t));

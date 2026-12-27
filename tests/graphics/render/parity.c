@@ -1,6 +1,7 @@
 /* Compare Metal state with mfcs.c using V3D's draw records and Mesa's
  * actual pipe_blendfactor and pipe_blend_func definitions. */
 #include "graphics/compiler/mfcs_render.h"
+#include "graphics/compiler/air2nir.h"
 #include "mesa_blend.h"
 #include <assert.h>
 #include <math.h>
@@ -785,9 +786,42 @@ check_coverage(void)
    printf("Matched %u WindowServer coverage cases\n", cases);
 }
 
+static void
+check_constants(void)
+{
+   for (unsigned raw = 0; raw <= 1; raw++) {
+      for (unsigned trial = 0; trial <= 130; trial++) {
+         uint64_t set[2] = {0};
+         if (trial < 128)
+            set[trial / 64] = UINT64_C(1) << (trial % 64);
+         if (trial == 128)
+            set[0] = set[1] = UINT64_MAX;
+         if (trial == 129)
+            set[0] = set[1] = UINT64_C(0xa55aa55a5aa55aa5);
+         unsigned width = raw ? 16 : 4;
+         uint8_t values[128 * 16];
+         struct mf_air_constants expected = {0}, actual;
+         memset(&actual, 0xab, sizeof(actual));
+         for (unsigned i = 0; i < 128; i++) {
+            if (!(set[i / 64] & (UINT64_C(1) << (i % 64))))
+               continue;
+            uint8_t *row = values + i * width;
+            for (unsigned k = 0; k < width; k++)
+               row[k] = i * 7 + k;
+            mf_air_constant_set(&expected, i, row, width);
+         }
+         bool any = set[0] || set[1];
+         if (!any) memset(&expected, 0xab, sizeof(expected));
+         assert(pectin_pack_constants(set, any ? values : NULL, raw, &actual) == any);
+         assert(!memcmp(&actual, &expected, sizeof(expected)));
+      }
+   }
+}
+
 int
 main(void)
 {
+   check_constants();
    check_vertex_finish();
    check_schedule();
    check_translation_steps();

@@ -925,6 +925,24 @@ pub(crate) struct Constants {
     values: [core::mem::MaybeUninit<[u8; 16]>; 128],
 }
 
+impl Constants {
+    // Both compute and render use the same AIR table. Only selected input
+    // rows are live. Clear all other rows and the tails of scalar values.
+    pub(crate) fn pack(set: [u64; 2], mut fill: impl FnMut(usize, &mut [u8; 16])) -> Option<Self> {
+        if set == [0, 0] {
+            return None;
+        }
+        let values = core::array::from_fn(|index| {
+            let mut row = [0; 16];
+            if set[index / 64] & (1 << (index % 64)) != 0 {
+                fill(index, &mut row);
+            }
+            core::mem::MaybeUninit::new(row)
+        });
+        Some(Self { set, values })
+    }
+}
+
 pub(crate) enum KeyPart<'a> {
     Bytes(&'a [u8]),
     Constant(&'a core::mem::MaybeUninit<[u8; 16]>),

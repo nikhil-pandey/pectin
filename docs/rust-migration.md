@@ -276,6 +276,8 @@ flowchart TD
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
     AIR --> Stitch[Stitching and function constant tables]
+    Compiler --> PackConstants[Pack scalar and raw function constants]
+    PackConstants --> Constants
     Stitch --> Constants[Specialize AIR functions and constructors]
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
@@ -407,7 +409,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -811,6 +813,11 @@ In-job texture reuse from `70faa14` matched 202,752 lookups and 8,448 capacity e
 an exact format match. The pre-split estimate ignores format and counts each missing unit independently.
 Both Darwin objects import the Rust routines. The mip cache, open passes, argument buffers, grid, partial
 groups, targets and all 131 shared jobs passed offline.
+
+Function constant packing from `9c05ecd` matched 262 AIR tables, including every individual bit in the
+128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
+packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
+All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
 
 Compute and render binding diagnostics from `d285b7e` matched 4,048 native strings across all 16 slots
 with truncation limits from one to 155 bytes. The pass test covers missing bindings with uninitialized

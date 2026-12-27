@@ -6,6 +6,7 @@ cc_test(
     srcs = [
         "parity.c",
         "reference.inc",
+        "//graphics/compiler:air2nir.h",
         "//graphics/compiler:mfcs.h",
         "//graphics/compiler:mfcs_render.h",
     ],

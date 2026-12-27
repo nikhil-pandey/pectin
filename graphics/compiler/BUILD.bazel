@@ -74,7 +74,10 @@ exports_files(
 )
 
 exports_files(
-    ["mfcs_render.h"],
+    [
+        "air2nir.h",
+        "mfcs_render.h",
+    ],
     visibility = ["//tests/graphics/render:__pkg__"],
 )
 

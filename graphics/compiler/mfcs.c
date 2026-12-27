@@ -408,19 +408,19 @@ mfcs_pipeline_create_opencl(const void *bitcode, size_t size, const char *name, 
    return pipeline_create(bitcode, size, name, NULL, NULL, 0, true, err, err_size);
 }
 
+_Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
+               sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
+               offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
+               "AIR function constants");
+
 struct mfcs_pipeline *
 mfcs_pipeline_create_fc(const void *bitcode, size_t size, const char *name,
                         const uint64_t fc_set[2], const uint32_t fc_val[128],
                         char *err, size_t err_size)
 {
-   if (!fc_set || !(fc_set[0] | fc_set[1]))
-      return mfcs_pipeline_create(bitcode, size, name, NULL, err, err_size);
    struct mf_air_constants c;
-   memset(&c, 0, sizeof(c));
-   for (unsigned i = 0; i < 128; i++)
-      if ((fc_set[i >> 6] >> (i & 63)) & 1ull)
-         mf_air_constant_set(&c, i, &fc_val[i], sizeof(uint32_t));
-   return mfcs_pipeline_create(bitcode, size, name, &c, err, err_size);
+   const bool supplied = fc_set && pectin_pack_constants(fc_set, fc_val, false, &c);
+   return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
 }
 
 struct mfcs_pipeline *
@@ -428,15 +428,9 @@ mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
                          const uint64_t fc_set[2], const uint8_t fc_bytes[128][16],
                          char *err, size_t err_size)
 {
-   _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16, "fc layout");
-   if (!fc_set || !fc_bytes || !(fc_set[0] | fc_set[1]))
-      return mfcs_pipeline_create(bitcode, size, name, NULL, err, err_size);
    struct mf_air_constants c;
-   memset(&c, 0, sizeof(c));
-   for (unsigned i = 0; i < 128; i++)
-      if ((fc_set[i >> 6] >> (i & 63)) & 1ull)
-         mf_air_constant_set(&c, i, fc_bytes[i], 16);
-   return mfcs_pipeline_create(bitcode, size, name, &c, err, err_size);
+   const bool supplied = fc_set && fc_bytes && pectin_pack_constants(fc_set, fc_bytes, true, &c);
+   return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
 }
 
 void
@@ -1991,14 +1985,7 @@ _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linke
 static const struct mf_air_constants *
 rp_constants(const struct mfcs_constants *in, struct mf_air_constants *out)
 {
-   _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16, "fc layout");
-   if (!in || !(in->set[0] | in->set[1]))
-      return NULL;
-   memset(out, 0, sizeof(*out));
-   for (unsigned i = 0; i < 128; i++)
-      if ((in->set[i >> 6] >> (i & 63)) & 1ull)
-         mf_air_constant_set(out, i, in->bytes[i], 16);
-   return out;
+   return in && pectin_pack_constants(in->set, in->bytes, true, out) ? out : NULL;
 }
 
 /* deferred pipelines with the same description (mfrp_pipeline_desc.defer_translation) */
