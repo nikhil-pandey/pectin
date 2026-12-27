@@ -2,6 +2,11 @@
 //! including which texture is sampled first for paired stages.
 #![forbid(unsafe_code)]
 
+mod blur;
+mod capture;
+mod glass;
+mod hdr;
+mod output;
 mod sdf;
 
 use crate::color_nir::{Builder, Def};
@@ -29,7 +34,7 @@ impl<'a> Builder<'a> {
     }
 
     // The stand-in's pu and pv are lengths of coordinate gradients.
-    pub(crate) fn footprint(self, coordinate: Def<'a>) -> Def<'a> {
+    fn footprint(self, coordinate: Def<'a>) -> Def<'a> {
         let dx = self.ddx(coordinate);
         let dy = self.ddy(coordinate);
         self.fsqrt(self.squared_length(dx, dy))
@@ -87,16 +92,21 @@ impl<'a> Fragment<'a> {
         (self.key >> (47 + slot * 5)) & 31 != 0
     }
 
+    fn extra(&self) -> u32 {
+        ((self.key >> 35) & 31) as u32
+    }
+
     fn sample(&self, slot: usize) -> Def<'a> {
+        self.sample_at(slot, self.uv[slot])
+    }
+
+    fn sample_at(&self, slot: usize, uv: Def<'a>) -> Def<'a> {
         let linear = self.key & (1 << (19 + slot * 5)) != 0;
         let ycc_texels = self.key & (1 << 59) != 0;
         let next = self.key & (1 << (61 + slot)) != 0;
-        self.builder.texture(slot as u32, self.format(slot)).sample(
-            self.uv[slot],
-            linear,
-            ycc_texels,
-            next,
-        )
+        self.builder
+            .texture(slot as u32, self.format(slot))
+            .sample(uv, linear, ycc_texels, next)
     }
 
     fn texture_color(&self, slot: usize) -> Def<'a> {
@@ -120,7 +130,7 @@ impl<'a> Fragment<'a> {
 
     fn dst(&self) -> Def<'a> {
         self.destination
-            .expect("key_reads_dst requires a tile-buffer value")
+            .expect("destination reads require a tile-buffer value")
     }
 
     fn input(&self, slot: usize) -> Def<'a> {
@@ -253,6 +263,14 @@ impl<'a> Fragment<'a> {
                 };
                 b.fmul(self.color, b.splat(a))
             }
+            stage::GLASS => self.glass(),
+            stage::BLUR => self.blur(),
+            stage::VBLUR => self.variable_blur(),
+            stage::COPY_CLAMP => self.copy_clamp(),
+            stage::GLASS_TEX => self.glass_texture(),
+            stage::CS_CAP_DS => self.capture(),
+            stage::CS_BLUR => self.compute_blur(),
+            stage::HDR_BACKDROP_QUARTER => self.hdr_backdrop(),
             stage::SDF_OUT => self.sdf_sample(),
             stage::SDF_RIM => self.sdf_rim(),
             stage::SDF_DKF => self.sdf_highlight(),

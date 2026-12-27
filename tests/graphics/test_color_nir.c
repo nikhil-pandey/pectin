@@ -4,35 +4,62 @@
 #include "util/blob.h"
 #include "util/ralloc.h"
 
-#define color_program reference_color_program
-#include "color_reference.inc"
-#undef color_program
+#include "shader_reference.inc"
 
-#define fetch reference_fetch
-#define fetch_zero reference_fetch_zero
-#define cs_bilinear reference_cs_bilinear
-#define sample reference_sample
-#define blur_sample reference_blur_sample
-#define tlb_dst reference_tlb_dst
-#define vblur_box reference_vblur_box
-#include "texture_reference.inc"
-#undef fetch
-#undef fetch_zero
-#undef cs_bilinear
-#undef sample
-#undef blur_sample
-#undef tlb_dst
-#undef vblur_box
+/* Exercise the individual Rust builders with the same arguments as C. */
+static nir_def *
+fetch(nir_builder *b, unsigned t, unsigned fmt, nir_def *x, nir_def *y, nir_def *w, nir_def *h, nir_def *pitch)
+{
+   return pectin_texture_fetch(color_builder(b), t, fmt, x, y, w, h, pitch, false);
+}
 
-#define footprint reference_footprint
-#define color_program reference_color_program
-#define sample reference_sample
-#include "fragment_reference.inc"
-#undef footprint
-#undef color_program
-#undef sample
+static nir_def *
+fetch_zero(nir_builder *b, unsigned t, unsigned fmt, nir_def *x, nir_def *y, nir_def *w, nir_def *h, nir_def *pitch)
+{
+   return pectin_texture_fetch(color_builder(b), t, fmt, x, y, w, h, pitch, true);
+}
 
-/* Keep testing the standalone color program separately from its stage. */
+static nir_def *
+cs_bilinear(nir_builder *b, unsigned t, unsigned fmt, nir_def *s, nir_def *tt, nir_def *w, nir_def *h, nir_def *pitch)
+{
+   return pectin_texture_bilinear(color_builder(b), t, fmt, s, tt, w, h, pitch);
+}
+
+static nir_def *
+sample(nir_builder *b, unsigned t, unsigned fmt, bool linear, nir_def *uv)
+{
+   return pectin_texture_sample(color_builder(b), t, fmt, uv, linear, g_ycc_texels, g_next[t]);
+}
+
+static nir_def *
+blur_sample(nir_builder *b, uint64_t key, nir_def *uv)
+{
+   if (!KEY_BLUR_TMU(key))
+      return sample(b, 0, KEY_FMT(key, 0), KEY_LIN(key, 0), uv);
+   return pectin_texture_blur(color_builder(b), uv);
+}
+
+static nir_def *
+fragment_stages(nir_builder *b, uint64_t key, nir_def *col, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *ma,
+                nir_def *dst)
+{
+   const unsigned first = KEY_CPROG(key, 0), second = KEY_CPROG(key, 1);
+   return pectin_fragment_stages(color_builder(b), key, first ? g_cprogs[first - 1] : 0,
+                                 second ? g_cprogs[second - 1] : 0, col, uv0, uv1, one, ma, dst);
+}
+
+static nir_def *
+tlb_dst(nir_builder *b, bool xr10, bool f16, bool xr2p, bool xr1p, bool raw_out)
+{
+   return pectin_texture_dst(color_builder(b), xr10, f16, xr2p, xr1p, raw_out);
+}
+
+static nir_def *
+vblur_box(nir_builder *b, nir_def *u, nir_def *v, nir_def *r)
+{
+   return pectin_texture_box(color_builder(b), u, v, r);
+}
+
 static nir_def *
 color_program(nir_builder *b, uint64_t key, unsigned s, nir_def *t)
 {
@@ -257,6 +284,67 @@ fragments(void)
    }
 }
 
+static void
+shader(uint64_t key)
+{
+   nir_shader *c = reference_build_fs(key);
+   nir_shader *rust = build_fs(key);
+   nir_validate_shader(c, "reference compositor shader");
+   nir_validate_shader(rust, "Rust compositor shader");
+   struct blob a, b;
+   blob_init(&a);
+   blob_init(&b);
+   nir_serialize(&a, c, false);
+   nir_serialize(&b, rust, false);
+   if (a.out_of_memory || b.out_of_memory || !a.size || a.size != b.size || memcmp(a.data, b.data, a.size)) {
+      fprintf(stderr, "complete compositor NIR mismatch key=%llx\n", (unsigned long long)key);
+      exit(1);
+   }
+   blob_finish(&a);
+   blob_finish(&b);
+   ralloc_free(c);
+   ralloc_free(rust);
+   cases++;
+}
+
+static void
+shaders(void)
+{
+   g_cprogs[0] = 5u | (1u << 5) | (6u << 10);
+   g_cprogs[1] = 15u | (1u << 5) | (17u << 10) | (20u << 15) | (1u << 20) | (16u << 25);
+   shader(KEY_ONEPASS);
+   /* Shader output types, unbounded half-float, write masks and every blend. */
+   const uint64_t xr = 1ull << 26, f16 = 1ull << 40;
+   const uint64_t targets[] = {0, f16, f16 | (1ull << 44), xr, xr | (1ull << 41), xr | (1ull << 42)};
+   for (unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+      for (uint64_t sb = SB_HW; sb <= SB_ADC; sb++) {
+         uint64_t key = targets[i] | (sb << 27);
+         shader(key | MFWS_OP_COLOR);
+         shader(key | MFWS_OP_IMG | ((uint64_t)MFWS_IN_DST << 5));
+         shader(key | MFWS_OP_COPY_CLAMP | (2ull << 47));
+      }
+   }
+   for (uint64_t op = MFWS_OP_COLOR; op < MFWS_OP_COUNT; op++) {
+      shader(op);
+      shader(op | f16 | ((uint64_t)MFWS_IN_RSD << 5) | ((uint64_t)MFWS_IN_DST << 10));
+   }
+   shader(MFWS_OP_IMG | ((uint64_t)MFWS_TF_MIX << 31) | ((uint64_t)MFWS_IN_DST << 10));
+   /* Each effect uses its own interpretation of the three low extra bits. */
+   for (uint64_t extra = 0; extra < 8; extra++) {
+      uint64_t key = f16 | (extra << 35) | ((uint64_t)MFWS_FMT_RGBA16F_RAW << 15) | (1ull << 19);
+      shader(key | MFWS_OP_BLUR);
+      shader(key | MFWS_OP_BLUR | (1ull << 46));
+      shader(key | MFWS_OP_GLASS_TEX | ((uint64_t)MFWS_FMT_RGBA16F_RAW << 20));
+      shader(key | MFWS_OP_COPY_CLAMP);
+      shader(key | MFWS_OP_CS_CAP_DS);
+      shader(key | MFWS_OP_CS_BLUR);
+      shader(key | MFWS_OP_HDR_BACKDROP_QUARTER);
+      uint64_t variable = MFWS_OP_VBLUR | (extra << 35) | ((uint64_t)MFWS_FMT_RGBA32F << 15);
+      shader(variable);
+      shader(variable | ((uint64_t)MFWS_IN_WHT << 10));
+   }
+}
+
 int
 main(void)
 {
@@ -283,6 +371,9 @@ main(void)
    cases = 0;
    fragments();
    printf("PASS %u compositor fragment NIR comparisons\n", cases);
+   cases = 0;
+   shaders();
+   printf("PASS %u complete compositor shader NIR comparisons\n", cases);
    glsl_type_singleton_decref();
    return 0;
 }

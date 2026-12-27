@@ -4,7 +4,7 @@
     reason = "borrow opaque Mesa pointers and call the native inline builder table"
 )]
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::offset_of;
 
@@ -20,6 +20,23 @@ pub(crate) struct Def<'a>(Ptr, Shader<'a>);
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub(crate) struct Pred<'a>(Ptr, Shader<'a>);
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct Half<'a>(Ptr, Shader<'a>);
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct Variable<'a>(Ptr, Shader<'a>);
+
+#[repr(u32)]
+pub(crate) enum VariableKind {
+    Varying = 0,
+    Color = 1,
+    Uint = 2,
+    Index = 3,
+    Sum = 4,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -38,6 +55,15 @@ macro_rules! builders {
         struct Ops<'a> {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Ptr,)*
             demote_if: unsafe extern "C" fn(Ptr, Pred<'a>),
+            variable: unsafe extern "C" fn(Ptr, u32, u32, *const c_char) -> Ptr,
+            store: unsafe extern "C" fn(Ptr, Variable<'a>, Def<'a>),
+            push_loop: unsafe extern "C" fn(Ptr) -> Ptr,
+            break_if: unsafe extern "C" fn(Ptr, Pred<'a>),
+            pop_loop: unsafe extern "C" fn(Ptr, Ptr),
+            push_if: unsafe extern "C" fn(Ptr, Pred<'a>) -> Ptr,
+            push_else: unsafe extern "C" fn(Ptr, Ptr) -> Ptr,
+            pop_if: unsafe extern "C" fn(Ptr, Ptr),
+            if_phi: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Ptr,
             offsets: Offsets,
         }
 
@@ -130,6 +156,22 @@ builders! {
     65 fneu(x: Def<'a>, y: Def<'a>) -> Pred;
     66 ddx(x: Def<'a>) -> Def;
     67 ddy(x: Def<'a>) -> Def;
+    68 f2u32(x: Def<'a>) -> Def;
+    69 imm_bool(value: bool) -> Pred;
+    70 ilt(x: Def<'a>, y: Def<'a>) -> Pred;
+    71 umax(x: Def<'a>, y: Def<'a>) -> Def;
+    72 ishl(x: Def<'a>, y: Def<'a>) -> Def;
+    73 ior_imm(x: Def<'a>, mask: u64) -> Def;
+    74 ieq(x: Def<'a>, y: Def<'a>) -> Pred;
+    75 b2i32(x: Pred<'a>) -> Def;
+    76 f2f16_rtne(x: Def<'a>) -> Half;
+    77 f2f32(x: Half<'a>) -> Def;
+    78 ige_imm(x: Def<'a>, y: u64) -> Pred;
+    79 bit_and(x: Def<'a>, y: Def<'a>) -> Def;
+    80 bit_or(x: Def<'a>, y: Def<'a>) -> Def;
+    81 pred_channel(x: Pred<'a>, index: u32) -> Pred;
+    82 indexed_param(n: u32, offset: Def<'a>) -> Def;
+    83 load(var: Variable<'a>) -> Def;
 }
 
 #[repr(C)]
@@ -152,6 +194,16 @@ pub(crate) struct Offsets {
     pub vcm: u32,
     pub vcm_ok: u32,
     pub param_stride: u32,
+    pub glass: u32,
+    pub blur_off: u32,
+    pub blur_w: u32,
+    pub blur_edr: u32,
+    pub cs_n: u32,
+    pub vb: u32,
+    pub vb_edr: u32,
+    pub copy_rc: u32,
+    pub glass_cm: u32,
+    pub glass_op: u32,
 }
 
 impl<'a> Builder<'a> {
@@ -159,6 +211,71 @@ impl<'a> Builder<'a> {
         // SAFETY: The predicate belongs to this builder. The adapter checks
         // Mesa's scalar boolean requirement before inserting the intrinsic.
         unsafe { (self.ops.demote_if)(self.nir, predicate) };
+    }
+
+    pub(crate) fn variable(
+        self,
+        kind: VariableKind,
+        slot: u32,
+        name: &'static CStr,
+    ) -> Variable<'a> {
+        // SAFETY: The native adapter verifies the slot and creates a variable
+        // in this shader. The null-terminated name has static storage.
+        let ptr = unsafe { (self.ops.variable)(self.nir, kind as u32, slot, name.as_ptr()) };
+        assert!(!ptr.is_null());
+        Variable(ptr, PhantomData)
+    }
+
+    pub(crate) fn store(self, var: Variable<'a>, value: Def<'a>) {
+        // SAFETY: Both handles belong to the shader. The adapter checks the
+        // storage mode and component count and supplies the full write mask.
+        unsafe { (self.ops.store)(self.nir, var, value) };
+    }
+
+    // Keep Mesa's mutable control-flow nodes private. Each closure emits NIR
+    // once. The resulting shader performs the branch or loop at draw time.
+    pub(crate) fn if_else(
+        self,
+        test: Pred<'a>,
+        yes: impl FnOnce() -> Def<'a>,
+        no: impl FnOnce() -> Def<'a>,
+    ) -> Def<'a> {
+        // SAFETY: The adapter checks the scalar predicate. Only this method
+        // holds the live node and both closures finish any nested structures.
+        let branch = unsafe { (self.ops.push_if)(self.nir, test) };
+        assert!(!branch.is_null());
+        let left = yes();
+        // SAFETY: The matching if is still open and its first arm is complete.
+        unsafe { (self.ops.push_else)(self.nir, branch) };
+        let right = no();
+        // SAFETY: Close this branch exactly once. The checked phi consumes
+        // the two values at the merge before any other NIR is emitted.
+        let ptr = unsafe {
+            (self.ops.pop_if)(self.nir, branch);
+            (self.ops.if_phi)(self.nir, left, right)
+        };
+        assert!(!ptr.is_null());
+        Def(ptr, PhantomData)
+    }
+
+    pub(crate) fn index_loop(
+        self,
+        index: Variable<'a>,
+        done: impl FnOnce(Def<'a>) -> Pred<'a>,
+        body: impl FnOnce(Def<'a>),
+    ) {
+        // SAFETY: This builder owns the loop. Its handle never leaves this
+        // method, so inner loops and branches cannot close the outer loop.
+        let node = unsafe { (self.ops.push_loop)(self.nir) };
+        assert!(!node.is_null());
+        let k = self.load(index);
+        let predicate = done(k);
+        // SAFETY: The loop is open. The adapter verifies a scalar predicate.
+        unsafe { (self.ops.break_if)(self.nir, predicate) };
+        body(k);
+        self.store(index, self.iadd_imm(k, 1));
+        // SAFETY: Nested structures have closed. Pop the matching node once.
+        unsafe { (self.ops.pop_loop)(self.nir, node) };
     }
 
     // Mesa masks its unsigned immediate down to the operand width.
@@ -174,26 +291,45 @@ impl<'a> Builder<'a> {
 const _: () = {
     assert!(size_of::<Builder>() == 16 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, nir) == 0 && offset_of!(Builder, ops) == 8);
-    assert!(size_of::<Ops>() == 624 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, demote_if) == 544);
-    assert!(offset_of!(Ops, offsets.blend) == 552);
-    assert!(offset_of!(Ops, offsets.bvcm) == 556);
-    assert!(offset_of!(Ops, offsets.bvcm_ok) == 560);
-    assert!(offset_of!(Ops, offsets.sdf_k) == 564);
-    assert!(offset_of!(Ops, offsets.tf) == 568);
-    assert!(offset_of!(Ops, offsets.hk) == 572);
-    assert!(offset_of!(Ops, offsets.tex) == 576);
-    assert!(offset_of!(Ops, offsets.alpha_off) == 580);
-    assert!(offset_of!(Ops, offsets.alpha_pitch) == 584);
-    assert!(offset_of!(Ops, offsets.ycc) == 588);
-    assert!(offset_of!(Ops, offsets.ycc2p) == 592);
-    assert!(offset_of!(Ops, offsets.next) == 596);
-    assert!(offset_of!(Ops, offsets.next_mix) == 600);
-    assert!(offset_of!(Ops, offsets.blur_crop) == 604);
-    assert!(offset_of!(Ops, offsets.st) == 608);
-    assert!(offset_of!(Ops, offsets.vcm) == 612);
-    assert!(offset_of!(Ops, offsets.vcm_ok) == 616);
-    assert!(offset_of!(Ops, offsets.param_stride) == 620);
+    assert!(size_of::<Ops>() == 864 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, demote_if) == 672);
+    assert!(offset_of!(Ops, variable) == 680);
+    assert!(offset_of!(Ops, store) == 688);
+    assert!(offset_of!(Ops, push_loop) == 696);
+    assert!(offset_of!(Ops, break_if) == 704);
+    assert!(offset_of!(Ops, pop_loop) == 712);
+    assert!(offset_of!(Ops, push_if) == 720);
+    assert!(offset_of!(Ops, push_else) == 728);
+    assert!(offset_of!(Ops, pop_if) == 736);
+    assert!(offset_of!(Ops, if_phi) == 744);
+    assert!(offset_of!(Ops, offsets.blend) == 752);
+    assert!(offset_of!(Ops, offsets.bvcm) == 756);
+    assert!(offset_of!(Ops, offsets.bvcm_ok) == 760);
+    assert!(offset_of!(Ops, offsets.sdf_k) == 764);
+    assert!(offset_of!(Ops, offsets.tf) == 768);
+    assert!(offset_of!(Ops, offsets.hk) == 772);
+    assert!(offset_of!(Ops, offsets.tex) == 776);
+    assert!(offset_of!(Ops, offsets.alpha_off) == 780);
+    assert!(offset_of!(Ops, offsets.alpha_pitch) == 784);
+    assert!(offset_of!(Ops, offsets.ycc) == 788);
+    assert!(offset_of!(Ops, offsets.ycc2p) == 792);
+    assert!(offset_of!(Ops, offsets.next) == 796);
+    assert!(offset_of!(Ops, offsets.next_mix) == 800);
+    assert!(offset_of!(Ops, offsets.blur_crop) == 804);
+    assert!(offset_of!(Ops, offsets.st) == 808);
+    assert!(offset_of!(Ops, offsets.vcm) == 812);
+    assert!(offset_of!(Ops, offsets.vcm_ok) == 816);
+    assert!(offset_of!(Ops, offsets.param_stride) == 820);
+    assert!(offset_of!(Ops, offsets.glass) == 824);
+    assert!(offset_of!(Ops, offsets.blur_off) == 828);
+    assert!(offset_of!(Ops, offsets.blur_w) == 832);
+    assert!(offset_of!(Ops, offsets.blur_edr) == 836);
+    assert!(offset_of!(Ops, offsets.cs_n) == 840);
+    assert!(offset_of!(Ops, offsets.vb) == 844);
+    assert!(offset_of!(Ops, offsets.vb_edr) == 848);
+    assert!(offset_of!(Ops, offsets.copy_rc) == 852);
+    assert!(offset_of!(Ops, offsets.glass_cm) == 856);
+    assert!(offset_of!(Ops, offsets.glass_op) == 860);
 };
 
 // SAFETY: Each export is the sole definition of its color_nir.h declaration.
@@ -236,7 +372,15 @@ export!(pectin_texture_dst(b, xr: bool, f16: bool, xr2p: bool, xr1p: bool, raw: 
     b.tlb_dst(xr, f16, xr2p, xr1p, raw));
 export!(pectin_texture_box(b, u: Def<'a>, v: Def<'a>, radius: Def<'a>) => b.vblur_box(u, v, radius));
 
-export!(pectin_fragment_footprint(b, coordinate: Def<'a>) => b.footprint(coordinate));
+/// # Safety
+/// Supply a fresh, exclusive fragment builder, the immutable color_ops table
+/// and the two program words resolved for this key. No pointer is retained.
+// SAFETY: Sole definition of the corresponding color_nir.h declaration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_build_fragment(b: Builder<'_>, key: u64, program0: u32, program1: u32) {
+    b.build_fragment(key, [program0, program1]);
+}
+
 export!(pectin_fragment_stages(b, key: u64, program0: u32, program1: u32, color: Def<'a>,
     uv0: Def<'a>, uv1: Def<'a>, one: Def<'a>, alpha: Def<'a>, dst: Def<'a>) =>
     crate::fragment::Fragment {

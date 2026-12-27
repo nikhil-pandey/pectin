@@ -65,6 +65,88 @@ color_tlb_color(nir_builder *b, unsigned target, unsigned component)
    return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)target), .base = 0, .component = component);
 }
 
+/* The Rust adapter distinguishes predicate operations from integer bit operations. */
+static nir_def *
+color_bit_and(nir_builder *b, nir_def *x, nir_def *y)
+{
+   return nir_iand(b, x, y);
+}
+
+static nir_def *
+color_bit_or(nir_builder *b, nir_def *x, nir_def *y)
+{
+   return nir_ior(b, x, y);
+}
+
+static nir_def *
+color_pred_channel(nir_builder *b, nir_def *x, unsigned index)
+{
+   return color_channel(b, x, index);
+}
+
+static nir_def *
+color_indexed_param(nir_builder *b, unsigned n, nir_def *offset)
+{
+   if (n == 0 || n > 4 || offset->num_components != 1)
+      abort();
+   return ubo_load(b, n, 1, offset);
+}
+
+/* Variable roles match VariableKind in color_nir.rs. Mesa owns all variables. */
+static nir_variable *
+color_variable(nir_builder *b, unsigned kind, unsigned slot, const char *name)
+{
+   if (slot > 1)
+      abort();
+   if (kind == 0) {
+      nir_variable *v = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(), name);
+      v->data.location = slot ? VARYING_SLOT_VAR1 : VARYING_SLOT_VAR0;
+      v->data.interpolation = INTERP_MODE_SMOOTH;
+      return v;
+   }
+   if (kind == 1 || kind == 2) {
+      nir_variable *v = nir_variable_create(b->shader, nir_var_shader_out,
+                                            kind == 2 ? glsl_uint_type() : glsl_vec4_type(), name);
+      v->data.location = slot ? FRAG_RESULT_DATA1 : FRAG_RESULT_DATA0;
+      return v;
+   }
+   if (kind == 3 || kind == 4)
+      return nir_local_variable_create(b->impl, kind == 3 ? glsl_int_type() : glsl_vec4_type(), name);
+   abort();
+}
+
+static void
+color_store(nir_builder *b, nir_variable *var, nir_def *value)
+{
+   if (var->data.mode == nir_var_shader_in || value->num_components != glsl_get_vector_elements(var->type))
+      abort();
+   nir_store_var(b, var, value, (1u << value->num_components) - 1);
+}
+
+static nir_if *
+color_push_if(nir_builder *b, nir_def *predicate)
+{
+   if (predicate->bit_size != 1 || predicate->num_components != 1)
+      abort();
+   return nir_push_if(b, predicate);
+}
+
+static void
+color_break_if(nir_builder *b, nir_def *predicate)
+{
+   if (predicate->bit_size != 1 || predicate->num_components != 1)
+      abort();
+   nir_break_if(b, predicate);
+}
+
+static nir_def *
+color_if_phi(nir_builder *b, nir_def *left, nir_def *right)
+{
+   if (left->num_components != right->num_components || left->bit_size != right->bit_size)
+      abort();
+   return nir_if_phi(b, left, right);
+}
+
 static void
 color_demote_if(nir_builder *b, nir_def *predicate)
 {
@@ -143,54 +225,111 @@ color_demote_if(nir_builder *b, nir_def *predicate)
    X(64, nir_fge, nir_def *, nir_def *)                                         \
    X(65, nir_fneu, nir_def *, nir_def *)                                        \
    X(66, nir_ddx, nir_def *)                                                    \
-   X(67, nir_ddy, nir_def *)
+   X(67, nir_ddy, nir_def *)                                                    \
+   X(68, nir_f2u32, nir_def *)                                                  \
+   X(69, nir_imm_bool, bool)                                                    \
+   X(70, nir_ilt, nir_def *, nir_def *)                                         \
+   X(71, nir_umax, nir_def *, nir_def *)                                        \
+   X(72, nir_ishl, nir_def *, nir_def *)                                        \
+   X(73, nir_ior_imm, nir_def *, uint64_t)                                      \
+   X(74, nir_ieq, nir_def *, nir_def *)                                         \
+   X(75, nir_b2i32, nir_def *)                                                  \
+   X(76, nir_f2f16_rtne, nir_def *)                                             \
+   X(77, nir_f2f32, nir_def *)                                                  \
+   X(78, nir_ige_imm, nir_def *, uint64_t)                                      \
+   X(79, color_bit_and, nir_def *, nir_def *)                                   \
+   X(80, color_bit_or, nir_def *, nir_def *)                                    \
+   X(81, color_pred_channel, nir_def *, unsigned)                               \
+   X(82, color_indexed_param, unsigned, nir_def *)                              \
+   X(83, nir_load_var, nir_variable *)
 
 struct pectin_color_ops {
 #define FIELD(i, fn, ...) nir_def *(*fn)(nir_builder *, __VA_ARGS__);
    COLOR_BUILDERS(FIELD)
 #undef FIELD
    void (*demote_if)(nir_builder *, nir_def *);
+   nir_variable *(*variable)(nir_builder *, unsigned, unsigned, const char *);
+   void (*store)(nir_builder *, nir_variable *, nir_def *);
+   nir_loop *(*push_loop)(nir_builder *);
+   void (*break_if)(nir_builder *, nir_def *);
+   void (*pop_loop)(nir_builder *, nir_loop *);
+   nir_if *(*push_if)(nir_builder *, nir_def *);
+   nir_if *(*push_else)(nir_builder *, nir_if *);
+   void (*pop_if)(nir_builder *, nir_if *);
+   nir_def *(*if_phi)(nir_builder *, nir_def *, nir_def *);
    uint32_t blend, bvcm, bvcm_ok, sdf_k, tf, hk;
    uint32_t tex, alpha_off, alpha_pitch, ycc, ycc2p, next, next_mix, blur_crop;
    uint32_t st, vcm, vcm_ok, param_stride;
+   uint32_t glass, blur_off, blur_w, blur_edr, cs_n, vb, vb_edr, copy_rc, glass_cm, glass_op;
 };
 
 #define CHECK(i, fn, ...) _Static_assert(offsetof(struct pectin_color_ops, fn) == (i) * 8, #fn);
 COLOR_BUILDERS(CHECK)
 #undef CHECK
 #define OFFSET(name, offset) _Static_assert(offsetof(struct pectin_color_ops, name) == offset, #name)
-OFFSET(demote_if, 544);
-OFFSET(blend, 552);
-OFFSET(bvcm, 556);
-OFFSET(bvcm_ok, 560);
-OFFSET(sdf_k, 564);
-OFFSET(tf, 568);
-OFFSET(hk, 572);
-OFFSET(tex, 576);
-OFFSET(alpha_off, 580);
-OFFSET(alpha_pitch, 584);
-OFFSET(ycc, 588);
-OFFSET(ycc2p, 592);
-OFFSET(next, 596);
-OFFSET(next_mix, 600);
-OFFSET(blur_crop, 604);
-OFFSET(st, 608);
-OFFSET(vcm, 612);
-OFFSET(vcm_ok, 616);
-OFFSET(param_stride, 620);
+OFFSET(demote_if, 672);
+OFFSET(variable, 680);
+OFFSET(store, 688);
+OFFSET(push_loop, 696);
+OFFSET(break_if, 704);
+OFFSET(pop_loop, 712);
+OFFSET(push_if, 720);
+OFFSET(push_else, 728);
+OFFSET(pop_if, 736);
+OFFSET(if_phi, 744);
+OFFSET(blend, 752);
+OFFSET(bvcm, 756);
+OFFSET(bvcm_ok, 760);
+OFFSET(sdf_k, 764);
+OFFSET(tf, 768);
+OFFSET(hk, 772);
+OFFSET(tex, 776);
+OFFSET(alpha_off, 780);
+OFFSET(alpha_pitch, 784);
+OFFSET(ycc, 788);
+OFFSET(ycc2p, 792);
+OFFSET(next, 796);
+OFFSET(next_mix, 800);
+OFFSET(blur_crop, 804);
+OFFSET(st, 808);
+OFFSET(vcm, 812);
+OFFSET(vcm_ok, 816);
+OFFSET(param_stride, 820);
+OFFSET(glass, 824);
+OFFSET(blur_off, 828);
+OFFSET(blur_w, 832);
+OFFSET(blur_edr, 836);
+OFFSET(cs_n, 840);
+OFFSET(vb, 844);
+OFFSET(vb_edr, 848);
+OFFSET(copy_rc, 852);
+OFFSET(glass_cm, 856);
+OFFSET(glass_op, 860);
 #undef OFFSET
-_Static_assert(sizeof(struct pectin_color_ops) == 624 && _Alignof(struct pectin_color_ops) == 8, "color ops");
+_Static_assert(sizeof(struct pectin_color_ops) == 864 && _Alignof(struct pectin_color_ops) == 8, "color ops");
 
 static const struct pectin_color_ops color_ops = {
 #define CALLBACK(i, fn, ...) .fn = fn,
    COLOR_BUILDERS(CALLBACK)
 #undef CALLBACK
    .demote_if = color_demote_if,
+   .variable = color_variable,
+   .store = color_store,
+   .push_loop = nir_push_loop,
+   .break_if = color_break_if,
+   .pop_loop = nir_pop_loop,
+   .push_if = color_push_if,
+   .push_else = nir_push_else,
+   .pop_if = nir_pop_if,
+   .if_phi = color_if_phi,
    .blend = POFF(blend), .bvcm = POFF(bvcm), .bvcm_ok = POFF(bvcm_ok),
    .sdf_k = POFF(sdf_k), .tf = POFF(tf), .hk = POFF(hk),
    .tex = POFF(tex), .alpha_off = POFF(alpha_off), .alpha_pitch = POFF(alpha_pitch),
    .ycc = POFF(ycc), .ycc2p = POFF(ycc2p), .next = POFF(next),
    .next_mix = POFF(next_mix), .blur_crop = POFF(blur_crop),
+   .glass = POFF(glass), .blur_off = POFF(blur_off), .blur_w = POFF(blur_w), .blur_edr = POFF(blur_edr),
+   .cs_n = POFF(cs_n), .vb = POFF(vb), .vb_edr = POFF(vb_edr), .copy_rc = POFF(copy_rc),
+   .glass_cm = POFF(glass_cm), .glass_op = POFF(glass_op),
    .st = POFF(st), .vcm = POFF(vcm), .vcm_ok = POFF(vcm_ok), .param_stride = PARAM_STRIDE,
 };
 #undef COLOR_BUILDERS
@@ -247,7 +386,10 @@ _Static_assert(MFWS_OP_COLOR == 0 && MFWS_OP_IMG == 1 && MFWS_OP_MUA == 2 && MFW
                MFWS_OP_VCM == 9 && MFWS_OP_LRP == 10 && MFWS_OP_ADD == 11 && MFWS_OP_SPL == 12 &&
                MFWS_OP_S1A == 13 && MFWS_OP_SDF_OUT == 16 && MFWS_OP_SDF_RIM == 17 && MFWS_OP_SDF_DKF == 18,
                "fragment operations");
-nir_def *pectin_fragment_footprint(struct pectin_color_builder, nir_def *coordinate);
+_Static_assert(MFWS_OP_GLASS == 7 && MFWS_OP_BLUR == 14 && MFWS_OP_VBLUR == 15 && MFWS_OP_COPY_CLAMP == 19 &&
+               MFWS_OP_GLASS_TEX == 20 && MFWS_OP_CS_CAP_DS == 21 && MFWS_OP_CS_BLUR == 22 &&
+               MFWS_OP_HDR_BACKDROP_QUARTER == 23 && MFWS_OP_COUNT == 24, "fragment effects");
+void pectin_build_fragment(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1);
 nir_def *pectin_fragment_stages(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1,
                                 nir_def *color, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *alpha, nir_def *dst);
 #endif

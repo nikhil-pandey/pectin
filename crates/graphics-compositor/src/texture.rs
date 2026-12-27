@@ -36,11 +36,11 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn transparent(self) -> Def<'a> {
+    pub(crate) fn transparent(self) -> Def<'a> {
         self.imm_vec4(0.0, 0.0, 0.0, 0.0)
     }
 
-    fn unorm8(self, code: Def<'a>) -> Def<'a> {
+    pub(crate) fn unorm8(self, code: Def<'a>) -> Def<'a> {
         self.fmul_imm(self.u2f32(code), 1.0 / 255.0)
     }
 

@@ -240,8 +240,9 @@ Follow [ACKNOWLEDGMENTS.md](../ACKNOWLEDGMENTS.md) and the [distribution rules](
 
 Keep public headers, cross-language layouts, generated shader data, HEVC tables, `.metal` sources and assembly in
 place while consumed. In particular, `graphics/metal/device.m` includes `mfws_glue.inc` and `stage_damage.inc`.
-Review `mfws_hdr_backdrop.inc` with `mfws.c`. Remove private headers or fragments only after tracing all consumers,
-including tests, generators and packaging scripts.
+The former `mfws_hdr_backdrop.inc` now lives in `graphics-compositor/src/fragment/hdr.rs` under `crates/`.
+Its C reference is in `tests/graphics/shader_reference.inc`. Trace tests, generators and packaging scripts
+before removing private headers or fragments.
 
 ## System checklist
 
@@ -300,7 +301,8 @@ flowchart TD
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> Sampling[Texture sampling and conversion]
     Sampling --> Fragment[Stage inputs, shadows and distance fields]
-    Fragment --> Color[Color programs and shader blending]
+    Fragment --> Output[Blur, glass, HDR and fragment output]
+    Output --> Color[Color programs and shader blending]
     Color --> Shader
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
@@ -331,7 +333,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -587,7 +589,8 @@ retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sa
 A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
 
 The first `mfws.c` units from `ca71b5d` run in the same archive. The native adapters pass surface geometry and
-draw arguments by value. C still owns the buffer allocations, remaining shader construction, batching and submission.
+draw arguments by value. C still owns buffer allocations, vertex shader construction, Mesa builder adapters,
+batch lifetime and submission.
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.
@@ -618,6 +621,9 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
 - [x] Port picture eligibility, source decisions and generation history from `009ddcf`. Compare 4,096
   history updates, including slot collisions, intervening writes and changed content. Keep raw byte hashing
   native because unsampled client texels can be unwritten. Rust only borrows the locked history.
+- [x] Finish fragment shader construction from `9d21b0c` in Rust. The native Mesa suite compares 302
+  complete shaders in addition to 2,268 builder cases. A separate full C comparison matched 2,747 serialized
+  shaders (10,247,780 bytes). The simulated kernel accepted all 131 shared jobs.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
