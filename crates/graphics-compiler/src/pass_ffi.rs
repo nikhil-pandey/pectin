@@ -159,6 +159,53 @@ unsafe extern "C" fn pectin_pass_scratch(
     formats.scratch(width, height, samples, layers, format)
 }
 
+use crate::pass::targets;
+
+/// # Safety
+/// Lend the exclusive, initialized eight-slot copy of the pass's color
+/// targets for this call. No referenced buffer is accessed.
+// SAFETY: Sole implementation of pectin_job_load_colors in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_load_colors(
+    colors: &mut [targets::Color; 8],
+    count: u32,
+    jobs: u32,
+) {
+    targets::load_colors(colors, count, jobs);
+}
+
+/// # Safety
+/// Lend the active job's eight initialized targets exclusively for this
+/// call. The pass owner retains all color and resolve buffers.
+// SAFETY: Sole implementation of pectin_job_preserve_colors in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_preserve_colors(colors: &mut [targets::Color; 8], count: u32) {
+    targets::preserve_colors(colors, count);
+}
+
+/// # Safety
+/// Lend immutable format queries and a fully initialized plan matching the active pass.
+/// Under the compiler lock supply disjoint, exclusive initialized pass
+/// targets and a zeroed intermediate pair. The synchronous, non-unwinding
+/// callback owns separate scratch slots and may only borrow the supplied
+/// layout and surface for its call. The pass owns all allocated buffers.
+// SAFETY: Sole implementation of pectin_job_preserve_aspects in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_preserve_aspects(
+    formats: &Formats,
+    pass: &Pass,
+    next: &mut [targets::Aspect; 2],
+    intermediate: &mut [targets::Aspect; 2],
+    context: *mut c_void,
+    allocate: unsafe extern "C" fn(*mut c_void, u32, &Target, &mut targets::Surface) -> bool,
+) -> bool {
+    pass.preserve_aspects(formats, next, intermediate, |index, layout, surface| {
+        // SAFETY: The index selects one of two pass-owned scratch slots.
+        // The output is exclusively reborrowed from that same aspect.
+        unsafe { allocate(context, index, layout, surface) }
+    })
+}
+
 /// # Safety
 /// The texture descriptor must be live, initialized, aligned and immutable
 /// for the call. None of the described GPU memory is accessed.

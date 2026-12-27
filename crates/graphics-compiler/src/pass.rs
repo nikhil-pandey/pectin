@@ -5,6 +5,7 @@
 pub(crate) mod bindings;
 pub(crate) mod creation;
 pub(crate) mod params;
+pub(crate) mod targets;
 
 use crate::texture::format::{self, Native};
 use core::mem::offset_of;

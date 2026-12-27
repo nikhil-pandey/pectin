@@ -328,6 +328,32 @@ struct pectin_pass_target pectin_pass_scratch(const struct pectin_pass_formats *
                                                uint32_t height, uint32_t samples, uint32_t layers, uint8_t format);
 uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
 
+/* Under the compiler lock lend all eight initialized color slots. Use
+ * a copy for loads and the running job for intermediate stores. The two
+ * aspect arrays are disjoint, with intermediate initially zeroed. The
+ * synchronous allocator retains buffers in separate pass-owned slots. */
+void pectin_job_load_colors(struct mf_rt_target colors[8], uint32_t count, uint32_t jobs);
+void pectin_job_preserve_colors(struct mf_rt_target colors[8], uint32_t count);
+bool pectin_job_preserve_aspects(
+   const struct pectin_pass_formats *formats, const struct pectin_pass *pass,
+   struct mf_zs_target next[2], struct mf_zs_target intermediate[2], void *context,
+   bool (*allocate)(void *, uint32_t, const struct pectin_pass_target *, struct mf_surface *));
+
+_Static_assert(sizeof(struct mf_surface) == 40 && _Alignof(struct mf_surface) == 8 &&
+               offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8,
+               "render pass surface");
+_Static_assert(MF_MAX_RTS == 8 && sizeof(enum mf_load_action) == 4 &&
+               sizeof(struct mf_rt_target) == 128 && _Alignof(struct mf_rt_target) == 8 &&
+               offsetof(struct mf_rt_target, surf) == 0 && offsetof(struct mf_rt_target, load) == 40 &&
+               offsetof(struct mf_rt_target, store) == 44 && offsetof(struct mf_rt_target, clear) == 48 &&
+               offsetof(struct mf_rt_target, resolve) == 80 && offsetof(struct mf_rt_target, layer_stride) == 120,
+               "render pass color target");
+_Static_assert(MF_FORMAT_D24S8 == 6 && MF_FORMAT_S8 == 21 &&
+               sizeof(struct mf_zs_target) == 48 && _Alignof(struct mf_zs_target) == 8 &&
+               offsetof(struct mf_zs_target, surf) == 0 && offsetof(struct mf_zs_target, layer_stride) == 40 &&
+               offsetof(struct mf_zs_target, load) == 44 && offsetof(struct mf_zs_target, store) == 45,
+               "render pass depth/stencil target");
+
 _Static_assert(sizeof(struct pectin_pass_diagnostic) == 192 && _Alignof(struct pectin_pass_diagnostic) == 1 &&
                offsetof(struct pectin_pass_diagnostic, text) == 0, "pass diagnostic");
 _Static_assert(sizeof(enum mf_format) == 4 && MF_MAX_LAYERS == 256 && MFCS_MAX_LEVELS == 15, "pass limits");

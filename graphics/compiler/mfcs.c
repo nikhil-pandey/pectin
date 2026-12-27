@@ -4829,10 +4829,7 @@ rp_job_begin(struct mfrp_pass *ps, bool all_load)
 {
    struct mf_rt_target rts[MFRP_MAX_RTS];
    memcpy(rts, ps->rts, sizeof(rts));
-   if (ps->njobs)
-      for (uint32_t i = 0; i < ps->nrt; i++)
-         if (rts[i].surf.bo)
-            rts[i].load = MF_LOAD_LOAD;
+   pectin_job_load_colors(rts, ps->nrt, ps->njobs);
    if (!mf_job_begin_targets_layers(&g_dev, &ps->job, ps->pool, rts, ps->nrt, ps->width, ps->height, ps->samples,
                                     ps->layers))
       return false;
@@ -5083,41 +5080,33 @@ mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void 
    ps->prepare_ctx = ctx;
 }
 
-/* The split job stores its samples and any transient depth/stencil
- * aspects. The following job loads them and retains the original stores. */
+static bool
+rp_allocate_aspect(void *data, uint32_t index, const struct pectin_pass_target *layout, struct mf_surface *surface)
+{
+   struct mf_bo **scratch = data;
+   scratch[index] = rp_bo_take_locked(layout->bytes, false, "mfrp_zs");
+   if (!scratch[index])
+      return false;
+   mf_surface_init_uif(surface, scratch[index], 0, layout->width, layout->height, layout->format);
+   return true;
+}
+
 static bool
 rp_preserve_targets(struct mfrp_pass *ps, char *err, size_t err_size)
 {
    if (ps->zs_on) {
+      const struct pectin_pass plan = {
+         .width = ps->width, .height = ps->height, .samples = ps->samples, .layers = ps->layers,
+         .zs_format = ps->zs_fmt, .has_depth = ps->has_depth, .has_stencil = ps->has_stencil, .zs_on = true,
+      };
       struct mf_zs_target intermediate[2] = {0};
-      const uint8_t aspects = pectin_split_aspects(ps->has_depth, ps->has_stencil, ps->zs_fmt == MF_FORMAT_D24S8);
-      for (unsigned i = 0; i < 2; ++i) {
-         if (!(aspects & (1u << i)))
-            continue;
-         struct mf_zs_target *t = &ps->zs[i];
-         if (!t->surf.bo) {
-            const struct pectin_pass_target scratch =
-               pectin_pass_scratch(&rp_formats, ps->width, ps->height, ps->samples, ps->layers,
-                                   i ? MF_FORMAT_S8 : ps->zs_fmt);
-            if (!scratch.bytes || !(ps->zs_scratch[i] = rp_bo_take_locked(scratch.bytes, false, "mfrp_zs"))) {
-               snprintf(err, err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
-               return false;
-            }
-            t->layer_stride = scratch.layer_stride;
-            mf_surface_init_uif(&t->surf, ps->zs_scratch[i], 0, scratch.width, scratch.height, scratch.format);
-         }
-         intermediate[i] = *t;
-         intermediate[i].store = true;
-         t->load = true;
+      if (!pectin_job_preserve_aspects(&rp_formats, &plan, ps->zs, intermediate, ps->zs_scratch, rp_allocate_aspect)) {
+         snprintf(err, err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
+         return false;
       }
       mf_job_set_zs_targets(&ps->job, intermediate, ps->zs_fmt, ps->zs_clear_depth, ps->zs_clear_stencil);
    }
-   /* the samples go on to the next job; the resolve is the last job's */
-   for (uint32_t i = 0; i < ps->job.nrt; i++) {
-      if (ps->job.rt[i].surf.bo)
-         ps->job.rt[i].store = true;
-      memset(&ps->job.rt[i].resolve, 0, sizeof(ps->job.rt[i].resolve));
-   }
+   pectin_job_preserve_colors(ps->job.rt, ps->job.nrt);
    return true;
 }
 

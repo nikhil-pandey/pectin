@@ -312,6 +312,7 @@ flowchart TD
     Attachments --> CreatePass[Pass creation, attachment binding and pool retries]
     CreatePass --> Split[Draw capacity and split pass storage]
     Split --> PassActions[Barriers and late store actions]
+    Split --> SplitTargets[Intermediate stores and continuation loads]
     CreatePass --> UploadArena[Render upload alignment and buffer growth]
     Split --> RenderSubmit[Queue admission, store damage and submission]
     RenderSubmit --> Retirement[Receipt completion, pass retirement and storage waits]
@@ -461,6 +462,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
+    class SplitTargets integrated
     class Compiler,AIR active
 ```
 
@@ -870,6 +872,10 @@ open-pass and 131 shared jobs passed.
 Render submission from `b34a30f` matched 4,096 callback traces and 65,536 queue and damage records.
 A failed synchronous submit still checks all copies. Native code holds the compiler lock, submits commands
 and times traced work. Both Darwin objects reference Rust. The mip-cache, open-pass and shared-job tests passed.
+
+Attachment preservation from `08b9dd6` passed 6,912 temporary color comparisons and 6,144 depth and
+stencil comparisons including allocation order and failures. Both Darwin objects use Rust. Offline tests
+covered depth and stencil transfers, targets, mip cache, open passes, 131 shared jobs and the compositor.
 
 Split and final job sequencing from `c203d6e` matched 128 callback traces. Rust orders target preservation,
 mirror preparation, copies, visibility, timing and restart. The native adapter retains the pass until the
