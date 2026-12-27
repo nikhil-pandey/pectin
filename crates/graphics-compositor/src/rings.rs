@@ -23,7 +23,7 @@ pub struct Usage {
 pub struct Streams {
     pub(crate) vertex_compact: bool,
     pub(crate) params_compact: bool,
-    param_offset: u32,
+    pub(crate) param_offset: u32,
 }
 
 #[repr(C)]
@@ -106,9 +106,13 @@ impl Usage {
         }
     }
 
-    pub fn full(self, add: Reservation, vertices: u32, params: u32, foreign: u32) -> bool {
+    pub(crate) fn streams_full(self, vertices: u32, params: u32) -> bool {
         self.vertex.wrapping_add(vertices) > 512 << 10
             || self.params.wrapping_add(params) > 148 << 10
+    }
+
+    pub fn full(self, add: Reservation, vertices: u32, params: u32, foreign: u32) -> bool {
+        self.streams_full(vertices, params)
             || self.small.wrapping_add(add.small) > SMALL
             || self.large.wrapping_add(add.large) > LARGE
             || foreign.wrapping_add(2) > 40

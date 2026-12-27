@@ -10,6 +10,7 @@ exports_files(
 exports_files(
     [
         "batch.h",
+        "display.h",
         "draw_plan.h",
         "geometry.h",
         "mfws.h",

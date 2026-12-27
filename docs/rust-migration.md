@@ -313,7 +313,8 @@ flowchart TD
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
-    Compositor --> Present[Display copies and clears]
+    Compositor --> Scanout[Display pairing and scanout conversion]
+    Scanout --> Present[Display copies and clears]
     Present --> Batch[Batch order and texture sync]
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
@@ -360,7 +361,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -754,6 +755,11 @@ batch lifetime and submission.
 - [x] Move draw planning and recording from `4a3868b` into Rust. Compare 26,112 draw, record and hash cases
   and 11,520 queue and drain choices. Native code mixes mapped bytes without assuming that padding is
   initialized. Both Darwin objects use Rust. The offline renderer, failure recovery and 131 shared jobs passed.
+- [x] Port display pairing, conversion and stream selection from `479c35e`. Check 25,344 presentation states,
+  7,200 stream choices and 2,080 lookups. The new RGBA16F scanout fixture passed cold and warm. A separate
+  nine-job comparison matched 254,429 command and upload bytes with `2aef36e` and `479c35e`. The stock test
+  decoder inspects at most 1,024 packets. Two 2,670-packet stress cases required a larger diagnostic buffer
+  in the local test harness. Hardware pixels remain unverified.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

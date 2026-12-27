@@ -1214,6 +1214,73 @@ test_scanout_copy(uint32_t conn, struct mf_offline *off)
    g_fail += fails;
 }
 
+/* RGBA16F scanout converts the tile buffer with a final draw into a second render target. */
+static int
+test_scanout_conversion(uint32_t conn, struct mf_offline *off)
+{
+#define CHECK(c) do { if (!(c)) { printf("FAIL scanout conversion line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+   enum { SW = 640, SH = 480, PITCH = SW * 8, SCAN_PITCH = SW * 4 + 64 };
+   struct mf_bo *fb = mf_bo_create(&g_dev, PITCH * SH + 64, "half display");
+   struct mf_bo *back = mf_bo_create(&g_dev, SCAN_PITCH * SH + 128, "scanout");
+   CHECK(fb && back);
+   struct mfws_surface src = surf(fb, SW, SH, PITCH, 8), scan = surf(back, SW, SH, SCAN_PITCH, 4);
+   src.fmt = MFWS_FMT_RGBA16F;
+   src.bo_offset = 64;
+   src.len += src.bo_offset;
+   scan.bo_offset = 128;
+   scan.len += scan.bo_offset;
+   const float color[4] = { 0.35f, 0.45f, 0.65f, 0.85f }, clear[4] = {0};
+   int damage[2][4] = { { 16, 16, 28, 28 }, { SW - 12, SH - 12, SW, SH } };
+   struct mfws_vertex v[4];
+   rect(v, 8, 8, 40, 40, 0, 0, 1, 1, color);
+   const struct mfws_draw d = {
+      .dst = src, .fs = MFWS_FS_COLOR, .clip_x1 = SW, .clip_y1 = SH, .verts = v, .count = 4, .strip = 1,
+   };
+
+   /* Pairing after the first draw cannot add a second target to that job. */
+   CHECK(mfws_draw(conn, &d));
+   mfws_onepass_pair(&src, &scan);
+   CHECK(!mfws_onepass(&src, scan.handle, damage, 1));
+   mfws_flush();
+
+   /* One, four and eight prior draws put the conversion's streams on the
+    * compact page, across two buffers, and in the two full-size buffers. */
+   const unsigned prior[] = {1, 4, 8, 0};
+   uint32_t near_tiles = 0;
+   for (unsigned i = 0; i < sizeof(prior) / sizeof(prior[0]); ++i) {
+      const uint32_t at = off->cl_count;
+      for (unsigned j = 0; j < prior[i]; ++j)
+         CHECK(mfws_draw(conn, &d));
+      if (!prior[i])
+         CHECK(mfws_clear(conn, &src, clear));
+      CHECK(!mfws_onepass(&src, scan.handle + 1000, damage, 1));
+      CHECK(!mfws_onepass(&src, scan.handle, damage, 0));
+      CHECK(mfws_onepass(&src, scan.handle, damage, i ? 2 : 1));
+      CHECK(!mfws_onepass(&src, scan.handle, damage, 1));
+      if (prior[i])
+         mfws_flush();
+      else
+         mfws_onepass_forget(scan.handle); /* flush the clear and conversion before releasing the pair */
+      CHECK(off->cl_count == at + 1);
+      struct mf_cl_stats st;
+      CHECK(!mf_validate_submit(&g_dev, &off->cl[at], off->bos, off->bo_count, &st, stdout));
+      CHECK(st.draws == prior[i] + 1 && st.shader_records == st.draws);
+      CHECK(st.stores == 2 && st.store_addr[0] == src.va + src.bo_offset && st.store_addr[1] == scan.va + scan.bo_offset);
+      CHECK(prior[i] ? st.loads == 1 && st.load_addr[0] == src.va + src.bo_offset : !st.loads);
+      if (!i)
+         near_tiles = st.supertiles;
+      else
+         CHECK(st.supertiles > near_tiles);
+   }
+   CHECK(mfws_draw(conn, &d) && !mfws_onepass(&src, scan.handle, damage, 1));
+   mfws_flush();
+   mf_bo_destroy(&g_dev, back);
+   mf_bo_destroy(&g_dev, fb);
+#undef CHECK
+   puts("PASS RGBA16F scanout conversion, stream boundaries and damage");
+   return 0;
+}
+
 /* 64x64 output on a subregion of a 1080p half-float composite.
  * Measure end-to-end including TFU, after warming the four slots. */
 static int
@@ -3578,6 +3645,7 @@ main(int argc, char **argv)
       test_clearfold_synctrack(conn, &off);
       test_mip_levels(conn, &off);
       test_scanout_copy(conn, &off);
+      if (test_scanout_conversion(conn, &off)) return 1;
       if (argc == 3) {
          struct mf_perf_counters c;
          mf_perf_take_reset(&c);

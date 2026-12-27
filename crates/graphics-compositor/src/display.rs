@@ -1,0 +1,182 @@
+//! Matching display render targets to BGRA scanout buffers under g_lock.
+#![forbid(unsafe_code)]
+
+use crate::compositor::BGRA8;
+use crate::draw_plan::{Progress, Room};
+use crate::params::STRIDE;
+use crate::pipeline::ONEPASS;
+use crate::storage::{Client, Handle, Selected};
+
+// Content generation, synchronization flags and IOSurface identity may change
+// without changing which raster an open job renders into.
+#[repr(C)]
+#[derive(Default, PartialEq)]
+pub struct Target {
+    handle: u32,
+    va: u32,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    format: i32,
+    alpha_offset: u32,
+    alpha_pitch: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Scanout {
+    client: Client,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Pair {
+    source: Target,
+    scanout: Scanout,
+}
+
+#[repr(C)]
+pub struct Displays {
+    pairs: [Pair; 12],
+    next: u32,
+}
+
+impl Displays {
+    // A replacement for the same BO updates its raster layout in place.
+    // Only a new BO advances the eviction cursor, even after a removal.
+    pub fn pair(&mut self, source: Target, scanout: Scanout) {
+        let existing = self.pairs.iter().rposition(|pair| {
+            pair.scanout.client.handle != 0
+                && pair.source.handle == source.handle
+                && pair.source.va == source.va
+        });
+        let index = existing.unwrap_or_else(|| {
+            let index = self.next as usize % self.pairs.len();
+            self.next = self.next.wrapping_add(1);
+            index
+        });
+        self.pairs[index] = Pair { source, scanout };
+    }
+
+    pub fn find(&self, target: &Target) -> Option<&Scanout> {
+        if target.handle == 0 {
+            return None;
+        }
+        self.pairs
+            .iter()
+            .find(|pair| pair.scanout.client.handle != 0 && pair.source == *target)
+            .map(|pair| &pair.scanout)
+    }
+
+    // A scanout BO may have been attached to more than one source. The
+    // caller first flushes the last open job that still names it.
+    pub fn forget(&mut self, handle: u32) {
+        for pair in &mut self.pairs {
+            if pair.scanout.client.handle == handle {
+                *pair = Pair::default();
+            }
+        }
+    }
+}
+
+#[repr(C)]
+pub struct Output {
+    handle: u32,
+    draws: u32,
+    second: bool,
+    stored: bool,
+    copy: bool,
+}
+
+#[repr(transparent)]
+#[derive(PartialEq, Eq)]
+pub struct Presentation(u32);
+
+impl Presentation {
+    const REJECT: Self = Self(0);
+    const COPY: Self = Self(1);
+    const CONVERT: Self = Self(2);
+    const STANDALONE: Self = Self(3);
+}
+
+impl Output {
+    pub fn uses(&self, display: u32) -> bool {
+        self.handle == display && (self.second || self.copy)
+    }
+
+    pub fn present(&self, open: Target, source: Target, display: u32, count: i32) -> Presentation {
+        if !(1..=96).contains(&count) || source != open {
+            return Presentation::REJECT;
+        }
+        // BGRA8 can add a store to a rendered batch. For other formats the
+        // second render target had to be bound when the job was opened.
+        if source.format == BGRA8 {
+            if self.draws != 0 && source.handle != 0 {
+                return Presentation::COPY;
+            }
+        } else if self.second && !self.stored && self.handle == display {
+            return Presentation::CONVERT;
+        }
+        Presentation::REJECT
+    }
+}
+
+impl Presentation {
+    pub fn record(self, progress: &mut Progress) {
+        match self {
+            Self::COPY => progress.copy_tiles(false),
+            Self::STANDALONE => progress.copy_tiles(true),
+            Self::CONVERT => {
+                progress.record(31, 6, STRIDE as u32);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Conversion {
+    key: u64,
+    streams: Selected,
+}
+
+pub fn conversion(room: &Room, buffers: &[Handle]) -> Conversion {
+    match room.conversion(buffers) {
+        Some(streams) => Conversion {
+            key: ONEPASS,
+            streams,
+        },
+        None => Conversion::default(),
+    }
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Target>() == 36 && align_of::<Target>() == 4);
+    assert!(offset_of!(Target, handle) == 0 && offset_of!(Target, va) == 4);
+    assert!(offset_of!(Target, offset) == 8 && offset_of!(Target, width) == 12);
+    assert!(offset_of!(Target, height) == 16 && offset_of!(Target, pitch) == 20);
+    assert!(offset_of!(Target, format) == 24);
+    assert!(offset_of!(Target, alpha_offset) == 28 && offset_of!(Target, alpha_pitch) == 32);
+    assert!(size_of::<Scanout>() == 48 && align_of::<Scanout>() == 8);
+    assert!(offset_of!(Scanout, client) == 0 && offset_of!(Scanout, offset) == 32);
+    assert!(offset_of!(Scanout, width) == 36 && offset_of!(Scanout, height) == 40);
+    assert!(offset_of!(Scanout, pitch) == 44);
+    assert!(size_of::<Pair>() == 88 && align_of::<Pair>() == 8);
+    assert!(offset_of!(Pair, source) == 0 && offset_of!(Pair, scanout) == 40);
+    assert!(size_of::<Displays>() == 1064 && align_of::<Displays>() == 8);
+    assert!(offset_of!(Displays, pairs) == 0 && offset_of!(Displays, next) == 1056);
+    assert!(size_of::<Output>() == 12 && align_of::<Output>() == 4);
+    assert!(offset_of!(Output, handle) == 0 && offset_of!(Output, draws) == 4);
+    assert!(offset_of!(Output, second) == 8 && offset_of!(Output, stored) == 9);
+    assert!(offset_of!(Output, copy) == 10);
+    assert!(size_of::<Presentation>() == 4 && align_of::<Presentation>() == 4);
+    assert!(size_of::<Conversion>() == 32 && align_of::<Conversion>() == 8);
+    assert!(offset_of!(Conversion, key) == 0 && offset_of!(Conversion, streams) == 8);
+};

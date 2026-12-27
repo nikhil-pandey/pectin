@@ -1,0 +1,84 @@
+//! Native display.h ABI. All table and job accesses occur under g_lock.
+#![allow(
+    unsafe_code,
+    reason = "Export display plans and borrow the native pairing table"
+)]
+
+use crate::display::{self, Conversion, Displays, Output, Presentation, Scanout, Target};
+use crate::draw_plan::{Progress, Room};
+use crate::storage::Handle;
+
+// SAFETY: Unique by-value export matching display.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {
+    a == b
+}
+
+/// # Safety
+/// Lend the initialized table exclusively. Supply a validated scanout pair
+/// and keep its BO live until the pair has been removed or replaced.
+// SAFETY: Unique definition matching display.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pair_scanout(table: &mut Displays, source: Target, scanout: Scanout) {
+    table.pair(source, scanout);
+}
+
+/// # Safety
+/// Supply the initialized table and use the result, if any, only until
+/// unlocking or changing the table, whichever happens first.
+// SAFETY: Unique definition matching display.h. A missing pair maps to null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_find_scanout(table: &Displays, target: Target) -> Option<&Scanout> {
+    table.find(&target)
+}
+
+/// # Safety
+/// Lend the initialized table exclusively after flushing affected jobs.
+// SAFETY: Unique definition matching display.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_forget_scanout(table: &mut Displays, handle: u32) {
+    table.forget(handle);
+}
+
+// SAFETY: Unique by-value export matching display.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_display_in_use(output: Output, handle: u32) -> bool {
+    output.uses(handle)
+}
+
+// SAFETY: Unique by-value export matching display.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_presentation(
+    output: Output,
+    open: Target,
+    source: Target,
+    display: u32,
+    count: i32,
+) -> Presentation {
+    output.present(open, source, display, count)
+}
+
+/// # Safety
+/// Supply the initialized room snapshot and its count live job BO pointers
+/// under g_lock. The resulting handles remain borrowed from the slot.
+// SAFETY: Unique definition matching display.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_conversion(room: &Room, bos: *const Handle) -> Conversion {
+    let buffers = if !room.active || room.count == 0 {
+        &[]
+    } else {
+        // SAFETY: The caller provides the initialized prefix of the job's BO
+        // array. We compare the pointers without accessing the BOs.
+        unsafe { core::slice::from_raw_parts(bos, room.count as usize) }
+    };
+    display::conversion(room, buffers)
+}
+
+/// # Safety
+/// Lend the initialized progress exclusively after encoding the indicated
+/// display.h operation. The discriminant must be a PECTIN_PRESENT_* value.
+// SAFETY: Unique definition matching display.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_record_display(progress: &mut Progress, mode: Presentation) {
+    mode.record(progress);
+}

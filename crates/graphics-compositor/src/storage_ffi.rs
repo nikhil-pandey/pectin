@@ -8,14 +8,25 @@ use crate::batch::SyncHistory;
 use crate::compositor::Image;
 use crate::rings::Usage;
 use crate::storage::{
-    self, Buffer, Client, Foreign, Handle, LargePool, Raster, Snapshot, Source, Stage, Storage,
-    StreamBuffers,
+    self, Buffer, Client, Foreign, Handle, LargePool, Raster, Selected, Snapshot, Source, Stage,
+    Storage, StreamBuffers,
 };
 
 // SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {
     client.target(twin)
+}
+
+// SAFETY: Unique by-value export matching storage.h. No BO is dereferenced.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_select_streams(
+    streams: StreamBuffers,
+    used: Usage,
+    vertices: u32,
+    params: u32,
+) -> Selected {
+    streams.select(used, vertices, params)
 }
 
 /// # Safety

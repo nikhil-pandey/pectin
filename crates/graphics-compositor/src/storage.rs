@@ -33,8 +33,9 @@ pub struct Buffer {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Client {
-    handle: u32,
+    pub(crate) handle: u32,
     va: u32,
     size: u32,
     surface_id: u32,
@@ -298,7 +299,32 @@ pub struct StreamBuffers {
     params: Handle,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct Selected {
+    vertex: Handle,
+    params: Handle,
+    param_offset: u32,
+}
+
 impl StreamBuffers {
+    pub fn select(&self, used: Usage, vertices: u32, params: u32) -> Selected {
+        let streams = used.streams(vertices, params);
+        Selected {
+            vertex: if streams.vertex_compact {
+                self.compact
+            } else {
+                self.vertex
+            },
+            params: if streams.params_compact {
+                self.compact
+            } else {
+                self.params
+            },
+            param_offset: streams.param_offset,
+        }
+    }
+
     pub fn fits(&self, job: &[Handle], used: Usage, vertices: u32, params: u32) -> bool {
         const LIMIT: usize = 64;
         // Three shader programs and two sources, plus up to two stream
@@ -306,25 +332,19 @@ impl StreamBuffers {
         if job.len() + 7 <= LIMIT {
             return true;
         }
-        let streams = used.streams(vertices, params);
-        let vb = if streams.vertex_compact {
-            self.compact
-        } else {
-            self.vertex
-        };
-        let ub = if streams.params_compact {
-            self.compact
-        } else {
-            self.params
-        };
-        let add_vertex = !job.contains(&vb);
-        let add_params = ub != vb && !job.contains(&ub);
+        let streams = self.select(used, vertices, params);
+        let add_vertex = !job.contains(&streams.vertex);
+        let add_params = streams.params != streams.vertex && !job.contains(&streams.params);
         job.len() + 5 + usize::from(add_vertex) + usize::from(add_params) <= LIMIT
     }
 }
 
 const _: () = {
     use core::mem::offset_of;
+    assert!(size_of::<Selected>() == 24 && align_of::<Selected>() == 8);
+    assert!(offset_of!(Selected, vertex) == 0);
+    assert!(offset_of!(Selected, params) == 8);
+    assert!(offset_of!(Selected, param_offset) == 16);
     assert!(size_of::<StreamBuffers>() == 24 && align_of::<StreamBuffers>() == 8);
     assert!(offset_of!(StreamBuffers, compact) == 0);
     assert!(offset_of!(StreamBuffers, vertex) == 8);

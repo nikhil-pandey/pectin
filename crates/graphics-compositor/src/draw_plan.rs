@@ -88,6 +88,23 @@ pub struct Room {
     commands_fit: bool,
 }
 
+impl Room {
+    // A scanout conversion has no sampled textures and consumes no foreign
+    // wrappers. It needs a draw slot in the current batch and cannot flush it.
+    pub(crate) fn conversion(&self, buffers: &[Handle]) -> Option<storage::Selected> {
+        let vertices = 6 * VERTEX_BYTES;
+        let params = STRIDE as u32;
+        if !self.active
+            || self.usage.streams_full(vertices, params)
+            || !self.commands_fit
+            || !self.streams.fits(buffers, self.usage, vertices, params)
+        {
+            return None;
+        }
+        Some(self.streams.select(self.usage, vertices, params))
+    }
+}
+
 #[repr(u32)]
 pub enum Action {
     Continue,
@@ -249,6 +266,13 @@ pub struct Progress {
 }
 
 impl Progress {
+    pub(crate) fn copy_tiles(&mut self, standalone: bool) {
+        if standalone {
+            self.draws = 1;
+        }
+        self.ops |= 1 << 31;
+    }
+
     // Clipping and invalid vertices can reduce the vertex count from the
     // reservation. Advance by the emitted count only after encoding succeeds.
     pub fn record(&mut self, op: u32, vertices: u32, params: u32) -> bool {

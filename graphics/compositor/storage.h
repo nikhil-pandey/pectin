@@ -40,9 +40,15 @@ struct pectin_large_pool {
 };
 
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
+struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
+_Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_selected) == 8 &&
+               offsetof(struct pectin_selected, vertex) == 0 && offsetof(struct pectin_selected, params) == 8 &&
+               offsetof(struct pectin_selected, param_offset) == 16, "selected streams");
 _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
 struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
+struct pectin_selected pectin_select_streams(struct pectin_stream_buffers, struct pectin_usage,
+                                              uint32_t vertex_bytes, uint32_t param_bytes);
 bool pectin_draw_fits(struct mf_bo *const *bos, uint32_t count, struct pectin_usage,
                       uint32_t vertex_bytes, uint32_t param_bytes, struct pectin_stream_buffers);
 bool pectin_drain_cache(bool miss, bool active, const bool readers[24]);
