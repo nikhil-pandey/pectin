@@ -29,7 +29,7 @@ pub struct Buffer {
     binning: bool,
     upload_bytes: u32,
     name: [u8; 32],
-    surface_id: u32,
+    pub(crate) surface_id: u32,
 }
 
 #[repr(C)]

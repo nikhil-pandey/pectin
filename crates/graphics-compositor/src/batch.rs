@@ -5,7 +5,7 @@
 #[repr(C)]
 pub struct SurfaceRef {
     pub handle: u32,
-    surface_id: u32,
+    pub(crate) surface_id: u32,
 }
 
 impl SurfaceRef {

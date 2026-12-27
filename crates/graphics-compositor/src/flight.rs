@@ -41,8 +41,8 @@ struct Flight {
 
 #[repr(C)]
 pub struct Queue {
-    slots: Slots,
-    pending: Pending,
+    pub(crate) slots: Slots,
+    pub(crate) pending: Pending,
     cache_readers: Pending,
     jobs: [Flight; SLOTS as usize],
 }

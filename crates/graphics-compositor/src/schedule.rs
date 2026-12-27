@@ -6,10 +6,10 @@ use crate::submission::SLOTS;
 
 #[repr(C)]
 pub struct HeldClear {
-    generation: u64,
-    handle: u32,
+    pub(crate) generation: u64,
+    pub(crate) handle: u32,
     pub active: bool,
-    color: [f32; 4],
+    pub(crate) color: [f32; 4],
 }
 
 #[repr(C)]
@@ -70,19 +70,19 @@ pub enum Taken {
 // (submit_before) must submit the open batch even if no target changes.
 #[repr(C)]
 pub struct Target {
-    parked: bool,
-    active: bool,
-    same_parked: bool,
-    same_open: bool,
-    passes: bool,
-    before: bool,
+    pub(crate) parked: bool,
+    pub(crate) active: bool,
+    pub(crate) same_parked: bool,
+    pub(crate) same_open: bool,
+    pub(crate) passes: bool,
+    pub(crate) before: bool,
 }
 
 #[repr(C)]
 pub struct Switch {
-    restore: bool,
-    submit: bool,
-    try_park: bool,
+    pub(crate) restore: bool,
+    pub(crate) submit: bool,
+    pub(crate) try_park: bool,
 }
 
 impl Target {
@@ -105,9 +105,9 @@ impl Target {
 
 #[repr(C)]
 pub struct ClearPass {
-    submit: bool,
-    replace: bool,
-    begin: bool,
+    pub(crate) submit: bool,
+    pub(crate) replace: bool,
+    pub(crate) begin: bool,
 }
 
 pub fn clear_pass(active: bool, draws: u32, same: bool) -> ClearPass {
@@ -121,9 +121,9 @@ pub fn clear_pass(active: bool, draws: u32, same: bool) -> ClearPass {
 
 #[repr(C)]
 pub struct Flush {
-    restore: bool,
-    force: bool,
-    wait: bool,
+    pub(crate) restore: bool,
+    pub(crate) force: bool,
+    pub(crate) wait: bool,
 }
 
 // A normal target change may hold back a clear. Emitting a held clear must
@@ -146,10 +146,10 @@ pub type Pending = [bool; SLOTS as usize];
 
 #[repr(C)]
 pub struct Status {
-    work: bool,
+    pub(crate) work: bool,
     pub(crate) fused: bool,
     pub(crate) pending: bool,
-    nowait: bool,
+    pub(crate) nowait: bool,
 }
 
 pub fn status(slots: &Pending, active: bool, parked: bool, held: bool, dead: bool) -> Status {

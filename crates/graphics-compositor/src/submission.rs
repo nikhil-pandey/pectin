@@ -90,11 +90,11 @@ const _: () = {
 
 #[repr(C)]
 pub struct Closing {
-    draws: u32,
-    clear: bool,
-    held: bool,
-    forcing: bool,
-    target: bool,
+    pub(crate) draws: u32,
+    pub(crate) clear: bool,
+    pub(crate) held: bool,
+    pub(crate) forcing: bool,
+    pub(crate) target: bool,
 }
 
 const _: () = {

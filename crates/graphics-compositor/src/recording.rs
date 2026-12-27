@@ -15,15 +15,15 @@ pub type Receipt = NonNull<u64>;
 
 #[repr(C)]
 pub struct Recording {
-    progress: Progress,
-    target: Target,
-    active: bool,
+    pub(crate) progress: Progress,
+    pub(crate) target: Target,
+    pub(crate) active: bool,
     parts: u32,
     small: u32,
     large: u32,
     uploads: u32,
     hash: u64,
-    before: u64,
+    pub(crate) before: u64,
     after: u64,
     receipts: [Option<Receipt>; MAX_PARTS],
 }

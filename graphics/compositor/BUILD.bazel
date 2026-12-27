@@ -15,6 +15,7 @@ exports_files(
         "flight.h",
         "geometry.h",
         "mfws.h",
+        "order.h",
         "params.h",
         "picture.h",
         "pipeline.h",

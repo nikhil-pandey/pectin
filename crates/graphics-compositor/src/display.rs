@@ -13,11 +13,11 @@ use crate::storage::{Client, Handle, Selected};
 #[derive(Default, PartialEq)]
 pub struct Target {
     pub(crate) handle: u32,
-    va: u32,
-    offset: u32,
+    pub(crate) va: u32,
+    pub(crate) offset: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pitch: u32,
+    pub(crate) pitch: u32,
     format: i32,
     alpha_offset: u32,
     alpha_pitch: u32,
