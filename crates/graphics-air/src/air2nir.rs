@@ -5,6 +5,7 @@ use crate::math::sign_of;
 use crate::nir::{Builder, Def, Pred};
 use core::f64::consts::LOG2_E;
 
+pub(crate) mod analysis;
 pub(crate) mod intrinsic;
 
 // LLVM shift counts have the value's width. V3D itself widens narrow

@@ -1,4 +1,4 @@
-//! Read-only AIR metadata. Values and their byte strings borrow the parsed module.
+//! Read-only AIR queries. Values and their byte strings borrow the parsed module.
 #![allow(
     unsafe_code,
     reason = "LLVM's C API exposes opaque borrowed values and caller-sized operand arrays"
@@ -9,6 +9,9 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::marker::PhantomData;
 use core::ptr::null_mut;
 use core::slice;
+
+#[cfg(not(test))]
+pub(crate) mod ir;
 
 type Handle = *mut c_void;
 
@@ -206,8 +209,7 @@ impl<'m> Value<'m> {
     pub(super) fn function_name(self) -> Option<&'m [u8]> {
         let mut value = self.0;
         // SAFETY: Constant expressions have an operand zero. Each step
-        // yields another module-owned value. The verified function's name is
-        // immutable here and LLVM reports its exact size, excluding any NUL.
+        // yields another module-owned value.
         unsafe {
             while !value.is_null() && !LLVMIsAConstantExpr(value).is_null() {
                 value = LLVMGetOperand(value, 0);
@@ -215,8 +217,19 @@ impl<'m> Value<'m> {
             if value.is_null() || LLVMIsAFunction(value).is_null() {
                 return None;
             }
+        }
+        Self(value, PhantomData).name()
+    }
+
+    fn name(self) -> Option<&'m [u8]> {
+        if !self.present() {
+            return None;
+        }
+        // SAFETY: The live value's name is immutable here and LLVM reports
+        // its exact size, excluding the terminator.
+        unsafe {
             let mut len = 0;
-            let data = LLVMGetValueName2(value, &mut len);
+            let data = LLVMGetValueName2(self.0, &mut len);
             if data.is_null() || len > isize::MAX as usize {
                 return None;
             }

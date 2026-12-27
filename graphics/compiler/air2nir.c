@@ -2,6 +2,7 @@
  * See air2nir.h for scope. Uses only the LLVM-C API (Homebrew LLVM 23 reads
  * AIR 2.9 bitcode as-is) and Mesa's nir_builder. */
 #include "air2nir.h"
+#include "air_analysis.h"
 #include "air_lower.h"
 #include "air_math.h"
 
@@ -118,7 +119,7 @@ struct ctx {
    bool has_priv;               /* allocas were translated (indirect derefs to lower) */
    bool has_subgroups;          /* subgroup ops emitted (lower reductions/scans/shuffles) */
    bool has_gradients;
-   bool vertex_stores;   /* stores_device_memory */
+   bool vertex_stores;   /* mf_air_stores_device_memory */
    nir_load_const_instr *ib_base_const; /* patched to imageblock_shared_base after globals */
    nir_def *ib_size_def;        /* uvec2(imageblock_w, imageblock_h) from param UBO */
    /* tile function: implicit imageblock members (byte offset -> render target), see
@@ -230,79 +231,14 @@ md_find(LLVMValueRef *ops, unsigned n, const char *key)
 
 /* ---- types --------------------------------------------------------------- */
 
-/* The function being translated uses the upper halves of 64-bit integers (uses_int64): they stay
+/* The function being translated uses the upper halves of 64-bit integers (mf_air_uses_int64): they stay
  * 64-bit values and lower_int64() splits them at the end. Per thread: shaders compile in parallel. */
 static _Thread_local bool t_int64;
 
 static bool
 type_shape(LLVMTypeRef t, unsigned *ncomp, unsigned *bits, bool *is_float)
 {
-   *ncomp = 1;
-   if (LLVMGetTypeKind(t) == LLVMVectorTypeKind) {
-      *ncomp = LLVMGetVectorSize(t);
-      t = LLVMGetElementType(t);
-   }
-   switch (LLVMGetTypeKind(t)) {
-   case LLVMFloatTypeKind: *bits = 32; *is_float = true; return true;
-   case LLVMHalfTypeKind:  *bits = 16; *is_float = true; return true;
-   case LLVMIntegerTypeKind:
-      *bits = LLVMGetIntTypeWidth(t);
-      *is_float = false;
-      /* most 64-bit integers are the index/offset arithmetic of 64-bit pointers
-       * (sext/zext to i64 before getelementptr); V3D addresses are 32-bit,
-       * so they are translated as 32-bit values */
-      if (*bits == 64 && !t_int64)
-         *bits = 32;
-      return *bits == 1 || *bits == 8 || *bits == 16 || *bits == 32 || *bits == 64;
-   default:
-      return false;
-   }
-}
-
-static bool
-is_int64(LLVMTypeRef t)
-{
-   if (LLVMGetTypeKind(t) == LLVMVectorTypeKind)
-      t = LLVMGetElementType(t);
-   return LLVMGetTypeKind(t) == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(t) == 64;
-}
-
-/* Whether 'fn' does anything to a 64-bit integer whose result depends on its upper half. Adding,
- * multiplying, masking and truncating do not: the low 32 bits of the result need no more than the
- * low 32 bits of the operands. (Comparisons alone are loop counters of 32-bit indices.) */
-static bool
-uses_int64(LLVMValueRef fn)
-{
-   for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
-      for (LLVMValueRef i = LLVMGetFirstInstruction(bb); i; i = LLVMGetNextInstruction(i)) {
-         const unsigned n = LLVMGetNumOperands(i);
-         bool wide = is_int64(LLVMTypeOf(i));
-         for (unsigned k = 0; k < n && !wide; k++)
-            wide = is_int64(LLVMTypeOf(LLVMGetOperand(i, k)));
-         if (!wide)
-            continue;
-         switch (LLVMGetInstructionOpcode(i)) {
-         case LLVMLShr: case LLVMAShr: case LLVMUDiv: case LLVMSDiv: case LLVMURem: case LLVMSRem:
-         case LLVMUIToFP: case LLVMSIToFP: case LLVMFPToUI: case LLVMFPToSI: case LLVMBitCast:
-         case LLVMLoad: case LLVMStore:
-            return true;
-         case LLVMCall: {
-            LLVMValueRef f = LLVMGetCalledValue(i);
-            size_t l;
-            const char *nm = f ? LLVMGetValueName2(f, &l) : "";
-            /* (OpenCL's take an element number or count of 64 bits) */
-            const bool index = (!strncmp(nm, "air.vload", 9) || !strncmp(nm, "air.vstore", 10) ||
-                                !strncmp(nm, "air.async_wg_", 13)) && !strstr(nm, "i64");
-            if (strncmp(nm, "llvm.lifetime.", 14) && strncmp(nm, "air.is_uniform.", 15) && !index)
-               return true;
-            break;
-         }
-         default:
-            break;
-         }
-      }
-   }
-   return false;
+   return mf_air_type_shape(t, t_int64, ncomp, bits, is_float);
 }
 
 static bool
@@ -350,23 +286,6 @@ lower_int64(nir_shader *s)
    if (left && getenv("MFCS_LOG_INT64"))
       nir_print_shader(s, stderr);
    return !left;
-}
-
-/* bits of a scalar or vector type as LLVM stores it (0: not a plain value) */
-static unsigned
-raw_bits(LLVMTypeRef t)
-{
-   unsigned n = 1;
-   if (LLVMGetTypeKind(t) == LLVMVectorTypeKind) {
-      n = LLVMGetVectorSize(t);
-      t = LLVMGetElementType(t);
-   }
-   switch (LLVMGetTypeKind(t)) {
-   case LLVMHalfTypeKind:    return n * 16;
-   case LLVMFloatTypeKind:   return n * 32;
-   case LLVMIntegerTypeKind: return n * LLVMGetIntTypeWidth(t);
-   default:                  return 0;
-   }
 }
 
 static const struct glsl_type *
@@ -432,7 +351,6 @@ const_scalar(struct ctx *c, LLVMValueRef v, unsigned bits, bool is_float)
 
 static nir_def *getd(struct ctx *c, LLVMValueRef v);
 static bool starts(const char *s, const char *p);
-static bool global_is_fixed_table(LLVMValueRef g);
 static struct aval *const_table(struct ctx *c, LLVMValueRef g, const char *gname);
 static nir_def *gep_offset(struct ctx *c, LLVMValueRef inst);
 
@@ -465,7 +383,7 @@ get(struct ctx *c, LLVMValueRef v)
          return a;
       }
       if (strncmp(gname, "__air_sampler_state", 19) && LLVMGetPointerAddressSpace(LLVMTypeOf(v)) == 2 &&
-          global_is_fixed_table(v))
+          mf_air_global_is_fixed_table(v))
          return const_table(c, v, gname);
       if (strncmp(gname, "__air_sampler_state", 19) || !init) {
          fail(c, "global variable %.60s not supported yet", gname);
@@ -1624,25 +1542,6 @@ const_bytes(struct ctx *c, LLVMValueRef k, LLVMTypeRef t, uint8_t *buf, uint64_t
    }
    default:
       return false;   /* pointers (tables of addresses) and others */
-   }
-}
-
-/* The initialiser of 'g' is its value in every execution: a 'constant' global
- * with an initialiser that the linker or the loader cannot replace. */
-static bool
-global_is_fixed_table(LLVMValueRef g)
-{
-   if (!LLVMIsGlobalConstant(g) || !LLVMGetInitializer(g) || LLVMIsExternallyInitialized(g))
-      return false;
-   switch (LLVMGetLinkage(g)) {
-   case LLVMInternalLinkage:
-   case LLVMPrivateLinkage:
-   case LLVMExternalLinkage:
-   case LLVMLinkOnceODRLinkage:
-   case LLVMWeakODRLinkage:
-      return true;
-   default:
-      return false;
    }
 }
 
@@ -3872,28 +3771,6 @@ emit_atomic_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return true;
 }
 
-/* A one-ulp low estimate can turn a tie into a strict win, including
- * comparisons of a distance plus a bias. Only pay for the correction on
- * scalar roots used directly in a comparison or through one add/subtract. */
-static bool
-sqrt_feeds_compare(LLVMValueRef root)
-{
-   for (LLVMUseRef u = LLVMGetFirstUse(root); u; u = LLVMGetNextUse(u)) {
-      LLVMValueRef use = LLVMGetUser(u);
-      if (LLVMIsAFCmpInst(use))
-         return true;
-      if (!LLVMIsABinaryOperator(use))
-         continue;
-      LLVMOpcode op = LLVMGetInstructionOpcode(use);
-      if (op != LLVMFAdd && op != LLVMFSub)
-         continue;
-      for (LLVMUseRef v = LLVMGetFirstUse(use); v; v = LLVMGetNextUse(v))
-         if (LLVMIsAFCmpInst(LLVMGetUser(v)))
-            return true;
-   }
-   return false;
-}
-
 static void
 emit_call(struct ctx *c, LLVMValueRef inst)
 {
@@ -4181,7 +4058,7 @@ emit_call(struct ctx *c, LLVMValueRef inst)
    }
    /* Test before normalising the intrinsic name. Regular air.sqrt and
     * vector roots retain the existing lowering. */
-   const bool compared_fast_root = !strcmp(name, "air.fast_sqrt.f32") && sqrt_feeds_compare(inst);
+   const bool compared_fast_root = !strcmp(name, "air.fast_sqrt.f32") && mf_air_sqrt_feeds_compare(inst);
    char nbuf[96];
    if (starts(name, "air.fast_") || starts(name, "air.half_")) {
       snprintf(nbuf, sizeof(nbuf), "air.%s", name + 9);
@@ -4216,40 +4093,6 @@ emit_call(struct ctx *c, LLVMValueRef inst)
       fail(c, "AIR intrinsic %s not supported yet", name);
    else
       fail(c, "call to non-inlined function %.60s", name);
-}
-
-/* What a pointer read from memory stands for when it is not an address: AIR passes textures and
- * samplers as pointers too, told apart only by the calls that take them. NULL: an address. */
-static const char *
-opaque_use(LLVMValueRef v, unsigned depth)
-{
-   for (LLVMUseRef u = LLVMGetFirstUse(v); u; u = LLVMGetNextUse(u)) {
-      LLVMValueRef user = LLVMGetUser(u);
-      if (!LLVMIsAInstruction(user))
-         continue;
-      const char *what = NULL;
-      switch (LLVMGetInstructionOpcode(user)) {
-      case LLVMCall: {
-         size_t len;
-         const char *name = LLVMGetValueName2(LLVMGetCalledValue(user), &len);
-         if (starts(name, "air.") && (strstr(name, "texture") || strstr(name, "depth")))
-            what = LLVMGetPointerAddressSpace(LLVMTypeOf(v)) == 2 ? "sampler" : "texture";
-         break;
-      }
-      case LLVMPHI:
-      case LLVMSelect:
-      case LLVMBitCast:
-      case LLVMFreeze:
-         if (depth < 8)
-            what = opaque_use(user, depth + 1);
-         break;
-      default:
-         break;
-      }
-      if (what)
-         return what;
-   }
-   return NULL;
 }
 
 /* The value of an address computed from constants only. */
@@ -4397,8 +4240,8 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
           (x->num_components != dn || x->bit_size != dbits)) {
          /* 64-bit integers are narrowed to 32 bits (type_shape): their bit
           * pattern is not there to reinterpret */
-         if (x->num_components * x->bit_size != dn * dbits || raw_bits(st) != x->num_components * x->bit_size ||
-             raw_bits(dt) != dn * dbits) {
+         if (x->num_components * x->bit_size != dn * dbits || mf_air_raw_bits(st) != x->num_components * x->bit_size ||
+             mf_air_raw_bits(dt) != dn * dbits) {
             fail(c, "bitcast between %u x %u-bit and %u x %u-bit values", x->num_components, x->bit_size, dn, dbits);
             break;
          }
@@ -4677,7 +4520,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          break;
       }
       if (is_mem_ptr(p) && LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
-         const char *what = opaque_use(inst, 0);
+         const char *what = mf_air_opaque_use(inst);
          if (what) {
             load_resource(c, inst, p, !strcmp(what, "sampler"));
             break;
@@ -5465,20 +5308,6 @@ mf_air_to_nir(struct mf_device *dev, const void *bitcode, size_t size, const cha
    return mf_air_to_nir_linked(dev, bitcode, size, name, constants, NULL, 0, false, varyings, info, err, err_size);
 }
 
-/* Whether a vertex function stores to device memory. Its device buffers are then SSBOs, as a kernel's. */
-static bool
-stores_device_memory(LLVMValueRef fn)
-{
-   for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb))
-      for (LLVMValueRef i = LLVMGetFirstInstruction(bb); i; i = LLVMGetNextInstruction(i)) {
-         LLVMValueRef p = LLVMIsAStoreInst(i) ? LLVMGetOperand(i, 1)
-                          : LLVMIsAMemSetInst(i) || LLVMIsAMemCpyInst(i) || LLVMIsAMemMoveInst(i) ? LLVMGetOperand(i, 0) : NULL;
-         if (p && LLVMGetPointerAddressSpace(LLVMTypeOf(p)) == 1)
-            return true;
-      }
-   return false;
-}
-
 /* A private array read or written at a run-time index in the list? */
 static bool
 list_indexes_private_array(struct exec_list *list)
@@ -5707,8 +5536,8 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
             c.simd32 = true;
       }
    }
-   t_int64 = uses_int64(fn);
-   c.vertex_stores = stage == MESA_SHADER_VERTEX && stores_device_memory(fn);
+   t_int64 = mf_air_uses_int64(fn);
+   c.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
    bind_args(&c, fn, md[2]);
    if (!c.failed && LLVMGetTypeKind(ret) != LLVMVoidTypeKind)
       make_outputs(&c, ret, md[1], &outs);

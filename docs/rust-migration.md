@@ -260,6 +260,7 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Analysis[LLVM type and use analysis]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
@@ -312,7 +313,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -519,8 +520,13 @@ checked against LLVM 18.1.8. The native build checks these values against the dr
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
 Linux ARM64 used patched Mesa and supplied query results. The arithmetic suite also passed with LLVM 22 headers.
-The complete translator requires newer branch opcodes missing from those headers. LLVM use-graph queries,
-instruction traversal and the rest of the translator still run in C. Verify the full translation on macOS.
+The complete translator requires newer branch opcodes missing from those headers. Verify full translation on macOS.
+
+Seven read-only LLVM queries from `2da7fdf` now run in Rust. They inspect types, integer widths, global tables,
+memory writes and uses of values. On Linux ARM64 the native fixture harness with LLVM 22 headers and the LLVM
+23.1 runtime compared 2,136 instructions, 16 globals and 106 reflection lookups across 19 modules. These checks
+use the actual LLVM API separately from the portable Bazel reflection tests. C still owns the translator's
+instruction loop, LLVM module lifetime and NIR emission outside the ported operations.
 
 ### Compositor verification evidence
 

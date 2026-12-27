@@ -23,9 +23,11 @@ rust_static_library(
     name = "graphics-air",
     srcs = REFLECT_SRCS + [
         "src/air2nir.rs",
+        "src/air2nir/analysis.rs",
         "src/air2nir/intrinsic.rs",
         "src/bc.rs",
         "src/lib.rs",
+        "src/llvm/ir.rs",
         "src/math.rs",
         "src/math/float.rs",
         "src/math/integer.rs",
@@ -55,6 +57,7 @@ rust_static_library(
     crate_name = "pectin_graphics_reflect_test",
     crate_root = "src/reflect_test.rs",
     edition = "2024",
+    rustc_flags = ["--cfg=test"],
     visibility = ["//tests/graphics/reflect:__pkg__"],
 )
 

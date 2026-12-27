@@ -1,0 +1,305 @@
+//! Borrow the translator's LLVM module for the read-only queries in air_analysis.h.
+
+use super::{Handle, LLVMGetOperand, LLVMIsAFunction, Value};
+use crate::air2nir::analysis;
+use core::ffi::{c_char, c_int};
+use core::iter::from_fn;
+use core::marker::PhantomData;
+use core::ptr::{null, null_mut};
+
+// SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
+// air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
+// the driver's headers. LLVMBool and the operand count are C int.
+unsafe extern "C" {
+    fn LLVMTypeOf(value: Handle) -> Handle;
+    fn LLVMGetTypeKind(ty: Handle) -> u32;
+    fn LLVMGetVectorSize(ty: Handle) -> u32;
+    fn LLVMGetElementType(ty: Handle) -> Handle;
+    fn LLVMGetIntTypeWidth(ty: Handle) -> u32;
+    fn LLVMGetPointerAddressSpace(ty: Handle) -> u32;
+    fn LLVMGetFirstBasicBlock(function: Handle) -> Handle;
+    fn LLVMGetNextBasicBlock(block: Handle) -> Handle;
+    fn LLVMGetFirstInstruction(block: Handle) -> Handle;
+    fn LLVMGetNextInstruction(inst: Handle) -> Handle;
+    fn LLVMGetInstructionOpcode(inst: Handle) -> u32;
+    fn LLVMGetNumOperands(inst: Handle) -> c_int;
+    fn LLVMGetCalledValue(inst: Handle) -> Handle;
+    fn LLVMGetFirstUse(value: Handle) -> Handle;
+    fn LLVMGetNextUse(usage: Handle) -> Handle;
+    fn LLVMGetUser(usage: Handle) -> Handle;
+    fn LLVMIsAInstruction(value: Handle) -> Handle;
+    fn LLVMIsAMemSetInst(value: Handle) -> Handle;
+    fn LLVMIsAMemCpyInst(value: Handle) -> Handle;
+    fn LLVMIsAMemMoveInst(value: Handle) -> Handle;
+    fn LLVMIsGlobalConstant(global: Handle) -> c_int;
+    fn LLVMGetInitializer(global: Handle) -> Handle;
+    fn LLVMIsExternallyInitialized(global: Handle) -> c_int;
+    fn LLVMGetLinkage(global: Handle) -> u32;
+}
+
+// LLVMOpcode and LLVMLinkage from llvm-c/Core.h.
+pub(crate) mod opcode {
+    pub const FADD: u32 = 9;
+    pub const FSUB: u32 = 11;
+    pub const UDIV: u32 = 14;
+    pub const SDIV: u32 = 15;
+    pub const UREM: u32 = 17;
+    pub const SREM: u32 = 18;
+    pub const LSHR: u32 = 21;
+    pub const ASHR: u32 = 22;
+    pub const LOAD: u32 = 27;
+    pub const STORE: u32 = 28;
+    pub const FP_TO_UI: u32 = 33;
+    pub const FP_TO_SI: u32 = 34;
+    pub const UI_TO_FP: u32 = 35;
+    pub const SI_TO_FP: u32 = 36;
+    pub const BITCAST: u32 = 41;
+    pub const FCMP: u32 = 43;
+    pub const PHI: u32 = 44;
+    pub const CALL: u32 = 45;
+    pub const SELECT: u32 = 46;
+    pub const FREEZE: u32 = 68;
+}
+
+pub(crate) mod linkage {
+    pub const EXTERNAL: u32 = 0;
+    pub const LINK_ONCE_ODR: u32 = 3;
+    pub const WEAK_ODR: u32 = 6;
+    pub const INTERNAL: u32 = 8;
+    pub const PRIVATE: u32 = 9;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scalar {
+    Half,
+    Float,
+    Integer(u32),
+    Pointer(u32),
+    Other,
+}
+
+pub(crate) struct Type {
+    pub components: u32,
+    pub scalar: Scalar,
+}
+
+/// # Safety
+/// `ty` must be a live LLVMTypeRef for the duration of this query.
+unsafe fn read_type(mut ty: Handle) -> Type {
+    // SAFETY: Only query fixed vector dimensions and elements on a fixed
+    // vector. LLVM owns the element type for the same lifetime as the vector.
+    // Each scalar query is guarded by its corresponding LLVMTypeKind.
+    unsafe {
+        let mut components = 1;
+        if LLVMGetTypeKind(ty) == 13 {
+            components = LLVMGetVectorSize(ty);
+            ty = LLVMGetElementType(ty);
+        }
+        let scalar = match LLVMGetTypeKind(ty) {
+            1 => Scalar::Half,
+            2 => Scalar::Float,
+            8 => Scalar::Integer(LLVMGetIntTypeWidth(ty)),
+            12 => Scalar::Pointer(LLVMGetPointerAddressSpace(ty)),
+            _ => Scalar::Other,
+        };
+        Type { components, scalar }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Instruction<'m> {
+    value: Value<'m>,
+}
+
+impl<'m> Value<'m> {
+    pub(crate) fn scalar(self) -> Scalar {
+        if !self.present() {
+            return Scalar::Other;
+        }
+        // SAFETY: A live value's type belongs to its context.
+        unsafe { read_type(LLVMTypeOf(self.0)).scalar }
+    }
+
+    pub(crate) fn instructions(self) -> impl Iterator<Item = Instruction<'m>> {
+        // SAFETY: Check for a live function before asking for its block list.
+        let mut block = unsafe {
+            if self.present() && !LLVMIsAFunction(self.0).is_null() {
+                LLVMGetFirstBasicBlock(self.0)
+            } else {
+                null_mut()
+            }
+        };
+        let mut inst: Handle = null_mut();
+        from_fn(move || {
+            // SAFETY: All non-null cursors come from LLVM's iterators. The
+            // module stays immutable while the function is borrowed.
+            unsafe {
+                while inst.is_null() {
+                    if block.is_null() {
+                        return None;
+                    }
+                    inst = LLVMGetFirstInstruction(block);
+                    block = LLVMGetNextBasicBlock(block);
+                }
+                let current = inst;
+                inst = LLVMGetNextInstruction(inst);
+                Some(Instruction {
+                    value: Value(current, PhantomData),
+                })
+            }
+        })
+    }
+
+    pub(crate) fn instruction_users(self) -> impl Iterator<Item = Instruction<'m>> {
+        let mut usage = if self.present() {
+            // SAFETY: The live value owns its use list for this borrow.
+            unsafe { LLVMGetFirstUse(self.0) }
+        } else {
+            null_mut()
+        };
+        from_fn(move || {
+            // SAFETY: The list is immutable. Every non-null use identifies a
+            // live user, which can also be a constant rather than an instruction.
+            unsafe {
+                while !usage.is_null() {
+                    let user = LLVMGetUser(usage);
+                    usage = LLVMGetNextUse(usage);
+                    if !LLVMIsAInstruction(user).is_null() {
+                        return Some(Instruction {
+                            value: Value(user, PhantomData),
+                        });
+                    }
+                }
+                None
+            }
+        })
+    }
+}
+
+impl<'m> Instruction<'m> {
+    pub(crate) fn value(self) -> Value<'m> {
+        self.value
+    }
+
+    pub(crate) fn opcode(self) -> u32 {
+        // SAFETY: Only the instruction and use iterators construct Instruction.
+        unsafe { LLVMGetInstructionOpcode(self.value.0) }
+    }
+
+    pub(crate) fn operands(self) -> impl Iterator<Item = Value<'m>> {
+        // SAFETY: LLVM instructions are Users and expose an operand count.
+        let count = unsafe { LLVMGetNumOperands(self.value.0) };
+        (0..count).map(move |i| {
+            // SAFETY: The module is immutable and the index is in range.
+            let operand = unsafe { LLVMGetOperand(self.value.0, i as u32) };
+            Value(operand, PhantomData)
+        })
+    }
+
+    pub(crate) fn callee_name(self) -> &'m [u8] {
+        if self.opcode() != opcode::CALL {
+            return b"";
+        }
+        // SAFETY: The instruction is a call and the callee borrows its module.
+        let callee: Value<'m> = Value(unsafe { LLVMGetCalledValue(self.value.0) }, PhantomData);
+        // The C queries compare names as strings, even for embedded NULs.
+        let bytes = callee.name().unwrap_or_default();
+        bytes.split(|&b| b == 0).next().unwrap_or_default()
+    }
+
+    pub(crate) fn is_memory_intrinsic(self) -> bool {
+        // SAFETY: These type inquiries accept every live instruction.
+        unsafe {
+            !LLVMIsAMemSetInst(self.value.0).is_null()
+                || !LLVMIsAMemCpyInst(self.value.0).is_null()
+                || !LLVMIsAMemMoveInst(self.value.0).is_null()
+        }
+    }
+}
+
+/// # Safety
+/// Supply a live LLVMTypeRef and three separate, aligned, writable outputs
+/// as in air2nir.c. The outputs may be uninitialized.
+// SAFETY: Sole definition of mf_air_type_shape in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_type_shape(
+    ty: Handle,
+    int64: bool,
+    components: *mut u32,
+    bits: *mut u32,
+    is_float: *mut bool,
+) -> bool {
+    // SAFETY: The caller keeps the type alive throughout the query.
+    let ty = unsafe { read_type(ty) };
+    // SAFETY: This output is always written, including for aggregate types.
+    unsafe { components.write(ty.components) };
+    let Some(shape) = analysis::shape(ty.scalar, int64) else {
+        return false;
+    };
+    // SAFETY: Both slots are writable and distinct. Do not read their
+    // previous values or overwrite caller defaults on non-numeric types.
+    unsafe {
+        bits.write(shape.bits);
+        is_float.write(shape.is_float);
+    }
+    shape.supported()
+}
+
+/// # Safety
+/// Supply a live LLVMTypeRef for the call.
+// SAFETY: Sole definition of mf_air_raw_bits in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_raw_bits(ty: Handle) -> u32 {
+    // SAFETY: The caller keeps the type alive for the query.
+    analysis::raw_bits(unsafe { read_type(ty) })
+}
+
+/// # Safety
+/// Supply a function from a module held live and immutable for the call.
+// SAFETY: Sole definition of mf_air_uses_int64 in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_uses_int64(function: Value<'_>) -> bool {
+    analysis::uses_int64(function)
+}
+
+/// # Safety
+/// Supply a function from a module held live and immutable for the call.
+// SAFETY: Sole definition of mf_air_stores_device_memory in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_stores_device_memory(function: Value<'_>) -> bool {
+    analysis::stores_device_memory(function)
+}
+
+/// # Safety
+/// Supply a live LLVM global variable whose module stays immutable for the call.
+// SAFETY: Sole definition of mf_air_global_is_fixed_table in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_global_is_fixed_table(global: Handle) -> bool {
+    // SAFETY: air2nir.c verifies LLVMIsAGlobalVariable before calling. All
+    // four queries take a borrowed global variable and leave it untouched.
+    unsafe {
+        analysis::global_is_fixed_table(
+            LLVMIsGlobalConstant(global) != 0,
+            !LLVMGetInitializer(global).is_null(),
+            LLVMIsExternallyInitialized(global) != 0,
+            LLVMGetLinkage(global),
+        )
+    }
+}
+
+/// # Safety
+/// Supply a live LLVM value and keep its module immutable for the call.
+// SAFETY: Sole definition of mf_air_sqrt_feeds_compare in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
+    analysis::sqrt_feeds_compare(root)
+}
+
+/// # Safety
+/// Supply a pointer value from a module held live and immutable for the
+/// call. The returned string, when present, has static lifetime.
+// SAFETY: Sole definition of mf_air_opaque_use in air_analysis.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_opaque_use(pointer: Value<'_>) -> *const c_char {
+    analysis::opaque_use(pointer, 0).map_or(null(), |name| name.as_ptr())
+}
