@@ -146,6 +146,9 @@ enum {
    RP_RELEASE_SHADOWS, RP_RESTART, RP_PUBLISH_TIME, RP_CACHE_COLORS, RP_RECORD_FINAL, RP_RECORD_FAILURE,
 };
 bool pectin_split_pass(bool prepare, void *context, bool (*perform)(void *, uint8_t));
+enum { RP_BARRIER_FAILED, RP_BARRIER_EMPTY, RP_BARRIER_SPLIT, RP_BARRIER_REJECTED };
+uint8_t pectin_pass_barrier(bool failed, uint32_t draws, bool prepare, void *context,
+                            bool (*perform)(void *, uint8_t));
 bool pectin_finish_pass(bool mip, void *context, bool (*perform)(void *, uint8_t));
 
 #define RP_MAX_POOLS 16
@@ -254,6 +257,9 @@ struct pectin_pass_target {
 struct pectin_pass_diagnostic {
    char text[192];
 };
+
+bool pectin_aspect_store(bool store, bool bound, bool scratch);
+struct pectin_pass_diagnostic pectin_color_store(uint32_t index, bool bound, bool resolve, bool destination);
 
 /* Supply status, slot and mip level from the same stage key. Keep slot storage
  * aligned and immutable until the diagnostic returns. Unbound

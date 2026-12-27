@@ -720,12 +720,32 @@ check_completion(void)
          struct submission_trace a = intermediate, b = a;
          assert(reference_split(enabled, &a) == pectin_split_pass(enabled, &b, record_step));
          assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
+         a = b = intermediate;
+         assert(pectin_pass_barrier(true, 1, enabled, &b, record_step) == RP_BARRIER_FAILED);
+         assert(pectin_pass_barrier(false, 0, enabled, &b, record_step) == RP_BARRIER_EMPTY);
+         assert(!b.count);
+         const uint8_t expected = reference_split(enabled, &a) ? RP_BARRIER_SPLIT : RP_BARRIER_REJECTED;
+         assert(pectin_pass_barrier(false, 1, enabled, &b, record_step) == expected);
+         assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
          a = b = final;
          assert(reference_finish(enabled, &a) == pectin_finish_pass(enabled, &b, record_step));
          assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
       }
    }
    puts("Matched 64 split and 64 final job traces");
+}
+
+static void
+check_store_actions(void)
+{
+   for (unsigned mask = 0; mask < 8; ++mask) {
+      const bool bound = mask & 1, requested = mask & 2, available = mask & 4;
+      assert(pectin_aspect_store(requested, bound, available) == !(requested && (!bound || available)));
+      const struct pectin_pass_diagnostic d = pectin_color_store(UINT32_MAX, bound, requested, available);
+      const char *message = !bound ? "store action for colour attachment 4294967295, which the pass does not have" :
+         requested && !available ? "colour attachment 4294967295: multisample resolve without a resolve texture" : "";
+      assert(!strcmp(d.text, message));
+   }
 }
 
 static void
@@ -903,6 +923,7 @@ main(void)
    check_creation();
    check_params();
    check_split();
+   check_store_actions();
    check_submission();
    check_completion();
    check_resources();

@@ -728,3 +728,38 @@ unsafe extern "C" fn pectin_wait_inputs(
         |handle| unsafe { writer(handle) },
     )
 }
+
+/// # Safety
+/// The context and synchronous callbacks obey the same compiler lock and
+/// mirror lifetime requirements as pectin_split_pass.
+// SAFETY: Sole implementation of pectin_pass_barrier in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_barrier(
+    failed: bool,
+    draws: u32,
+    prepare: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> resources::Barrier {
+    resources::barrier(failed, draws, prepare, |step| {
+        // SAFETY: The locked pass remains live for every synchronous split step.
+        unsafe { perform(context, step) }
+    })
+}
+
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_aspect_store(store: bool, bound: bool, scratch: bool) -> bool {
+    crate::pass::aspect_store(store, bound, scratch)
+}
+
+// SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_color_store(
+    index: u32,
+    bound: bool,
+    resolve: bool,
+    destination: bool,
+) -> Diagnostic {
+    crate::pass::color_store(index, bound, resolve, destination)
+}

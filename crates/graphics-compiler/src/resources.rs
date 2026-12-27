@@ -463,3 +463,29 @@ const _: () = {
     assert!(FinishStep::RecordFinal as u8 == 15);
     assert!(FinishStep::RecordFailure as u8 == 16);
 };
+
+#[repr(u8)]
+pub(crate) enum Barrier {
+    Failed,
+    Empty,
+    Split,
+    Rejected,
+}
+
+// Only work issued since the previous barrier needs to become visible.
+pub(crate) fn barrier(
+    failed: bool,
+    draws: u32,
+    prepare: bool,
+    perform: impl FnMut(FinishStep) -> bool,
+) -> Barrier {
+    if failed {
+        Barrier::Failed
+    } else if draws == 0 {
+        Barrier::Empty
+    } else if split(prepare, perform) {
+        Barrier::Split
+    } else {
+        Barrier::Rejected
+    }
+}

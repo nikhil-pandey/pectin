@@ -6166,25 +6166,29 @@ mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
       return 0;
    }
    pthread_mutex_lock(&g_lock);
-   int ok = !ps->failed;
-   if (!ok)
+   struct rp_completion job = {.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = err_size};
+   const uint32_t draws = ps->failed ? 0 : ps->job.draw_count;
+   const uint8_t result = pectin_pass_barrier(ps->failed, draws, draws && ps->prepare_split, &job, rp_finish_step);
+   switch (result) {
+   case RP_BARRIER_FAILED:
       snprintf(err, err_size, "barrier in a render pass that has failed");
-   /* nothing drawn in this job since the last one: nothing to make visible */
-   else if (ps->job.draw_count) {
-      ok = rp_split(ps, MF_RP_BARRIER, err, err_size);
-      if (ok)
-         ps->barriers++;
-      else
-         ps->failed = true;
+      break;
+   case RP_BARRIER_EMPTY: break;
+   case RP_BARRIER_SPLIT: ps->barriers++; break;
+   case RP_BARRIER_REJECTED: ps->failed = true; break;
+   default: abort();
    }
    pthread_mutex_unlock(&g_lock);
-   return ok;
+   return result == RP_BARRIER_EMPTY || result == RP_BARRIER_SPLIT;
 }
 
 int
 mfrp_pass_set_zs_store(struct mfrp_pass *ps, uint8_t stencil, uint8_t store)
 {
-   if (!ps || stencil > 1 || (store && (!ps->zs[stencil].surf.bo || ps->zs_scratch[stencil])))
+   if (!ps || stencil > 1)
+      return 0;
+   const bool bound = store && ps->zs[stencil].surf.bo;
+   if (!pectin_aspect_store(store, bound, bound && ps->zs_scratch[stencil]))
       return 0;
    ps->zs[stencil].store = ps->job.zs[stencil].store = store != 0;
    return 1;
@@ -6195,12 +6199,11 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
                           size_t err_size)
 {
    err[0] = 0;
-   if (!ps || index >= ps->nrt || !ps->rts[index].surf.bo) {
-      snprintf(err, err_size, "store action for colour attachment %u, which the pass does not have", index);
-      return 0;
-   }
-   if (resolve && !ps->resolve_surf[index].bo) {
-      snprintf(err, err_size, "colour attachment %u: multisample resolve without a resolve texture", index);
+   const bool bound = ps && index < ps->nrt && ps->rts[index].surf.bo;
+   const struct pectin_pass_diagnostic reason =
+      pectin_color_store(index, bound, resolve, bound && resolve && ps->resolve_surf[index].bo);
+   if (reason.text[0]) {
+      snprintf(err, err_size, "%s", reason.text);
       return 0;
    }
    pthread_mutex_lock(&g_lock);

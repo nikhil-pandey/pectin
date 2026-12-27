@@ -813,3 +813,27 @@ impl Texture {
         key
     }
 }
+
+// A scratch surface only carries depth or stencil between jobs. The
+// encoder can discard it, but cannot request it as a final store.
+pub(crate) fn aspect_store(store: bool, bound: bool, scratch: bool) -> bool {
+    !store || (bound && !scratch)
+}
+
+pub(crate) fn color_store(index: u32, bound: bool, resolve: bool, destination: bool) -> Diagnostic {
+    use std::io::Write;
+    let mut text = [0; 192];
+    let mut dst = &mut text[..191];
+    if !bound {
+        let _ = write!(
+            dst,
+            "store action for colour attachment {index}, which the pass does not have"
+        );
+    } else if resolve && !destination {
+        let _ = write!(
+            dst,
+            "colour attachment {index}: multisample resolve without a resolve texture"
+        );
+    }
+    Diagnostic { text }
+}
