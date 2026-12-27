@@ -245,7 +245,11 @@ impl Format {
         self.integer != 0
     }
 
-    pub(super) fn is_subsampled(&self) -> bool {
+    pub(crate) fn tmu_only(&self) -> bool {
+        self.tmu_only != 0
+    }
+
+    pub(crate) fn is_subsampled(&self) -> bool {
         self.subsampled != 0
     }
 

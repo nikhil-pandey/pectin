@@ -175,12 +175,6 @@ fmt_lookup(uint32_t mtl)
 }
 
 static bool
-fmt_is_subsampled(const struct fmt_desc *f)
-{
-   return f && f->subsampled;
-}
-
-static bool
 fmt_is_int(const struct fmt_desc *f)
 {
    return f && f->integer;
@@ -728,30 +722,14 @@ tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is
    return 1;
 }
 
-/* Is a texture of type 'kind' (MFCS_TEX_*) what a function argument of type 'dim' (MF_AIR_TEX_*)
- * takes? Metal requires the types to match; anything else is refused, not read as something else. */
-static bool
-tex_kind_ok(uint8_t dim, const struct mfcs_texture *tex, const char **want)
-{
-   static const char *names[] = { "2D", "1D", "1D array", "2D array", "3D", "cube", "2D multisample", "cube array" };
-   uint8_t k;
-   switch (dim) {
-   case MF_AIR_TEX_2D_MS: case MF_AIR_TEX_2D_MS_DEPTH: k = MFCS_TEX_2D_MS; break;
-   case MF_AIR_TEX_1D: k = MFCS_TEX_1D; break;
-   case MF_AIR_TEX_1D_ARRAY: k = MFCS_TEX_1D_ARRAY; break;
-   case MF_AIR_TEX_2D_ARRAY: case MF_AIR_TEX_2D_ARRAY_DEPTH: k = MFCS_TEX_2D_ARRAY; break;
-   case MF_AIR_TEX_3D: k = MFCS_TEX_3D; break;
-   case MF_AIR_TEX_CUBE: case MF_AIR_TEX_CUBE_DEPTH: k = MFCS_TEX_CUBE; break;
-   case MF_AIR_TEX_CUBE_ARRAY: case MF_AIR_TEX_CUBE_ARRAY_DEPTH: k = MFCS_TEX_CUBE_ARRAY; break;
-   default: k = MFCS_TEX_2D; break;
-   }
-   *want = names[k];
-   /* OpenCL's 1D images are 2D textures one row high */
-   if (tex->height == 1 && ((k == MFCS_TEX_1D && tex->kind == MFCS_TEX_2D) ||
-                            (k == MFCS_TEX_1D_ARRAY && tex->kind == MFCS_TEX_2D_ARRAY)))
-      return true;
-   return tex->kind == k;
-}
+_Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY == 2 &&
+               MF_AIR_TEX_CUBE == 3 && MF_AIR_TEX_2D_ARRAY == 4 && MF_AIR_TEX_3D == 5 &&
+               MF_AIR_TEX_CUBE_ARRAY == 6 && MF_AIR_TEX_2D_DEPTH == 7 && MF_AIR_TEX_2D_ARRAY_DEPTH == 8 &&
+               MF_AIR_TEX_CUBE_DEPTH == 9 && MF_AIR_TEX_2D_MS == 10 && MF_AIR_TEX_2D_MS_DEPTH == 11 &&
+               MF_AIR_TEX_CUBE_ARRAY_DEPTH == 12, "AIR texture dimensions");
+_Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 && MFCS_TEX_2D_ARRAY == 3 &&
+               MFCS_TEX_3D == 4 && MFCS_TEX_CUBE == 5 && MFCS_TEX_2D_MS == 6 && MFCS_TEX_CUBE_ARRAY == 7,
+               "Metal texture kinds");
 
 static const char *
 tex_kind_name(uint8_t kind)
@@ -3361,53 +3339,43 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
          snprintf(err, err_size, "%s: texture %u is not bound or has no GPU memory", p->name, t);
          return 0;
       }
-      const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-      if (!f && ((p->tex_read_mask | p->tex_write_mask) & (1u << t))) {
+      const struct pectin_metal_texture_key binding = pectin_metal_texture_key(
+         bt, p->info.texture_dim[t], false, p->tex_read_mask & (1u << t), p->tex_write_mask & (1u << t));
+      const unsigned l = binding.level;
+      switch (binding.status) {
+      case PECTIN_BIND_UNSUPPORTED:
          snprintf(err, err_size, "%s: texture %u pixel format %u is not supported", p->name, t, bt->pixel_format);
          return 0;
-      }
-      if (fmt_is_tmu_only(f) && (p->tex_write_mask & (1u << t))) {
+      case PECTIN_BIND_COMPRESSED:
          snprintf(err, err_size, "%s: texture %u (compressed) cannot be written", p->name, t);
          return 0;
-      }
-      if (fmt_is_subsampled(f) && (p->tex_write_mask & (1u << t))) {
-         /* as on Metal: these formats can only be read and sampled */
+      case PECTIN_BIND_SUBSAMPLED:
          snprintf(err, err_size, "%s: texture %u pixel format %u (4:2:x) cannot be written", p->name, t,
                   bt->pixel_format);
          return 0;
-      }
-      const uint32_t align = f ? f->alignment : 1;
-      if (f && (bt->offset % align || bt->pitch % align)) {
+      case PECTIN_BIND_ALIGNMENT:
          snprintf(err, err_size, "%s: texture %u is misaligned (offset %u, pitch %u)", p->name, t, bt->offset,
                   bt->pitch);
          return 0;
-      }
-      if (f && bt->levels > 1) {
-         const uint32_t lvls = bt->levels < MFCS_MAX_LEVELS ? bt->levels : MFCS_MAX_LEVELS;
-         for (uint32_t l = 1; l < lvls; l++) {
-            if (bt->level_offset[l] < bt->offset || bt->level_offset[l] % align || bt->level_pitch[l] % align) {
-               snprintf(err, err_size, "%s: texture %u mip %u is misaligned (offset %u, pitch %u)", p->name, t, l,
-                        bt->level_offset[l], bt->level_pitch[l]);
-               return 0;
-            }
-         }
-      }
-      const char *want = NULL;
-      if (!tex_kind_ok(p->info.texture_dim[t], bt, &want)) {
-         snprintf(err, err_size, "%s: texture %u is a %s texture, the kernel takes a %s texture", p->name, t,
-                  tex_kind_name(bt->kind), want);
+      case PECTIN_BIND_MIP:
+         snprintf(err, err_size, "%s: texture %u mip %u is misaligned (offset %u, pitch %u)", p->name, t, l,
+                  bt->level_offset[l], bt->level_pitch[l]);
          return 0;
-      }
-      if (f && f->id == F_RGBA16F && ((p->tex_read_mask & ~p->tex_write_mask) & (1u << t)) &&
-          prefer_raster_reads(bt, tgs, tpg, grid))
-         key.raster_reads |= 1u << t;
-      key.tex_fmt[t] = f ? f->key : 0;
-      key.tex_swz[t] = ((p->tex_read_mask | p->tex_write_mask) & (1u << t)) ? pectin_texture_swizzle(bt->swizzle) : 0;
-      if (key.tex_swz[t] == 0xffffffffu) {
+      case PECTIN_BIND_KIND:
+         snprintf(err, err_size, "%s: texture %u is a %s texture, the kernel takes a %s texture", p->name, t,
+                  tex_kind_name(bt->kind), tex_kind_name(binding.expected));
+         return 0;
+      case PECTIN_BIND_SWIZZLE:
          snprintf(err, err_size, "%s: texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, t,
                   bt->swizzle);
          return 0;
       }
+      const struct fmt_desc *f = pectin_texture_slot(binding.format);
+      if (f && f->id == F_RGBA16F && ((p->tex_read_mask & ~p->tex_write_mask) & (1u << t)) &&
+          prefer_raster_reads(bt, tgs, tpg, grid))
+         key.raster_reads |= 1u << t;
+      key.tex_fmt[t] = binding.format;
+      key.tex_swz[t] = binding.swizzle;
    }
    for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
       if (!(p->smp_mask & (1u << s)))
@@ -7438,30 +7406,27 @@ rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const str
       const struct mfcs_texture *bt = &b->textures[t];
       if (!bt->handle)
          continue;   /* reads as zero (see unbound_zero) */
-      const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-      if (!f) {
+      const struct pectin_metal_texture_key binding =
+         pectin_metal_texture_key(bt, st->info.texture_dim[t], true, true, false);
+      switch (binding.status) {
+      case PECTIN_BIND_UNSUPPORTED:
          snprintf(err, err_size, "%s: %s texture %u pixel format %u is not supported", p->name, what, t,
                   bt->pixel_format);
          return 0;
-      }
-      const uint32_t align = f->alignment;
-      if (bt->offset % align || bt->pitch % align) {
+      case PECTIN_BIND_ALIGNMENT:
          snprintf(err, err_size, "%s: %s texture %u is misaligned", p->name, what, t);
          return 0;
-      }
-      const char *want = NULL;
-      if (!tex_kind_ok(st->info.texture_dim[t], bt, &want)) {
+      case PECTIN_BIND_KIND:
          snprintf(err, err_size, "%s: %s texture %u is a %s texture, the function takes a %s texture", p->name, what,
-                  t, tex_kind_name(bt->kind), want);
+                  t, tex_kind_name(bt->kind), tex_kind_name(binding.expected));
          return 0;
-      }
-      tex_key[t] = f->key;
-      swz_key[t] = pectin_texture_swizzle(bt->swizzle);
-      if (swz_key[t] == 0xffffffffu) {
+      case PECTIN_BIND_SWIZZLE:
          snprintf(err, err_size, "%s: %s texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, what,
                   t, bt->swizzle);
          return 0;
       }
+      tex_key[t] = binding.format;
+      swz_key[t] = binding.swizzle;
    }
    for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
       if (!(st->smp_mask & (1u << s)))

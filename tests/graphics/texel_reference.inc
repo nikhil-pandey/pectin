@@ -1,5 +1,11 @@
 /* Original memory texture lowering from graphics/compiler/mfcs.c at 5a0441a.
  * Sampling parity also uses these helpers. */
+static bool
+fmt_is_subsampled(const struct fmt_desc *f)
+{
+   return f && f->subsampled;
+}
+
 static nir_def *
 unorm8(nir_builder *b, nir_def *w, unsigned byte)
 {

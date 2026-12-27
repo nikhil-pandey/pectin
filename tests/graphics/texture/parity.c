@@ -1,7 +1,7 @@
 /* The compiler keys are compared byte for byte, including the eight inline
  * samplers that follow the argument samplers in the fragment variant. */
 #include "graphics/compiler/mfcs_texture.h"
-#include "mfv3d.h"
+#include "graphics/compiler/mfcs_pass.h"
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -164,6 +164,72 @@ compare_variants(void)
    }
 }
 
+/* Compute and render binding checks from mfcs.c at 0be377c. */
+static void
+compare_keys(void)
+{
+   const uint8_t expected[] = {0, 1, 2, 5, 3, 4, 7, 0, 3, 5, 6, 6, 7, 0};
+   unsigned cases = 0;
+   for (unsigned i = 0; i <= formats; ++i) {
+      const struct fmt_desc *f = i < formats ? &k_formats[i] : NULL;
+      const unsigned align = !f ? 1 : f->bpp > 4 ? 8 : fmt_is_subsampled(f) ? 4 : f->bpp;
+      for (unsigned d = 0; d < sizeof(expected); ++d) {
+         for (unsigned mode = 0; mode < 5; ++mode) {
+            const bool render = mode == 4, read = mode & 1, write = mode & 2;
+            const unsigned want = expected[d];
+            for (unsigned variant = 0; variant < 18; ++variant) {
+               struct mfcs_texture t = {
+                  .handle = 1, .height = variant == 1 ? 1 : 3, .kind = want,
+                  .offset = 64, .pitch = 128, .levels = 2, .level_offset = {0, 96}, .level_pitch = {0, 32},
+                  .pixel_format = f ? f->mtl : UINT32_MAX, .swizzle = MFCS_SWIZZLE_IDENTITY,
+               };
+               if (variant == 1 || variant == 2) t.kind = want == 2 ? 3 : 0;
+               if (variant == 3) t.kind = 255;
+               if (variant == 4) t.offset++;
+               if (variant == 5) t.pitch++;
+               if (variant == 6) t.level_offset[1] = 32;
+               if (variant == 7) t.level_pitch[1]++;
+               if (variant == 8) t.level_offset[1]++;
+               if (variant == 9) t.levels = UINT32_MAX;
+               if (variant == 10) t.swizzle = 0x03040502;
+               if (variant == 11) t.swizzle = UINT32_MAX;
+               if (variant == 12) t.kind = 7;
+               if (variant == 13) t.pitch = t.offset = 1;
+               if (variant == 14) t.levels = 0;
+               if (variant == 15) t.levels = 1;
+               if (variant >= 16) {
+                  t.levels = UINT32_MAX;
+                  for (unsigned level = 1; level < MFCS_MAX_LEVELS; ++level)
+                     t.level_offset[level] = 96;
+                  if (variant == 17)
+                     t.level_offset[MFCS_MAX_LEVELS - 1] = 32;
+               }
+               const uint8_t dim = d == 13 ? 255 : d;
+               struct pectin_metal_texture_key k = pectin_metal_texture_key(&t, dim, render, read, write);
+               const bool access = render || read || write;
+               const bool one_row = t.height == 1 && ((want == 1 && !t.kind) || (want == 2 && t.kind == 3));
+               const uint32_t swizzle = access ? swz_norm(t.swizzle) : 0;
+               if (!f && access) assert(k.status == PECTIN_BIND_UNSUPPORTED);
+               else if (write && fmt_is_tmu_only(f)) assert(k.status == PECTIN_BIND_COMPRESSED);
+               else if (write && fmt_is_subsampled(f)) assert(k.status == PECTIN_BIND_SUBSAMPLED);
+               else if (f && (t.offset % align || t.pitch % align)) assert(k.status == PECTIN_BIND_ALIGNMENT);
+               else if (f && !render && t.levels > 1 &&
+                        (t.level_offset[1] < t.offset || t.level_pitch[1] % align || t.level_offset[1] % align))
+                  assert(k.status == PECTIN_BIND_MIP && k.level == 1);
+               else if (f && !render && variant == 9) assert(k.status == PECTIN_BIND_MIP && k.level == 2);
+               else if (f && !render && variant == 17)
+                  assert(k.status == PECTIN_BIND_MIP && k.level == MFCS_MAX_LEVELS - 1);
+               else if (!one_row && t.kind != want) assert(k.status == PECTIN_BIND_KIND && k.expected == want);
+               else if (swizzle == UINT32_MAX) assert(k.status == PECTIN_BIND_SWIZZLE);
+               else assert(!k.status && k.swizzle == swizzle && k.format == (f ? i + 1 : 0));
+               cases++;
+            }
+         }
+      }
+   }
+   printf("PASS %u texture keys and binding diagnostics\n", cases);
+}
+
 int
 main(void)
 {
@@ -172,6 +238,7 @@ main(void)
    compare_format(UINT32_MAX);
    assert(formats == sizeof(k_formats) / sizeof(k_formats[0]));
    assert(!pectin_texture_slot(0) && !pectin_texture_slot(formats + 1) && !pectin_texture_slot(UINT8_MAX));
+   compare_keys();
    compare_samplers();
    compare_variants();
    printf("PASS %u formats, %u sampler keys, %u hardware bindings, %u fragment variants\n",

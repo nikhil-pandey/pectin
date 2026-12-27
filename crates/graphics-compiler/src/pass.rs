@@ -620,3 +620,101 @@ pub fn accumulate(previous: u64, boolean: bool, count: u32) -> u64 {
         previous.wrapping_add(u64::from(count))
     }
 }
+
+// Compute checks the uploaded mip chain and the access requested by the
+// kernel. Render stages validate the base image and allow unbound zero reads.
+#[repr(u8)]
+#[derive(Default)]
+enum BindingStatus {
+    #[default]
+    Ready,
+    Unsupported,
+    CompressedWrite,
+    SubsampledWrite,
+    Misaligned,
+    MisalignedMip,
+    WrongKind,
+    InvalidSwizzle,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct TextureKey {
+    status: BindingStatus,
+    level: u8,
+    expected: u8,
+    format: u8,
+    swizzle: u32,
+}
+
+const _: () = {
+    assert!(size_of::<TextureKey>() == 8 && align_of::<TextureKey>() == 4);
+    assert!(offset_of!(TextureKey, status) == 0 && offset_of!(TextureKey, level) == 1);
+    assert!(offset_of!(TextureKey, expected) == 2 && offset_of!(TextureKey, format) == 3);
+    assert!(offset_of!(TextureKey, swizzle) == 4);
+};
+
+// MF_AIR_TEX_* argument dimensions to MFCS_TEX_* binding kinds.
+fn expected_kind(dimension: u8) -> u8 {
+    match dimension {
+        1 => 1,       // 1D
+        2 => 2,       // 1D array
+        4 | 8 => 3,   // 2D array
+        5 => 4,       // 3D
+        3 | 9 => 5,   // cube
+        10 | 11 => 6, // 2D multisample
+        6 | 12 => 7,  // cube array
+        _ => 0,       // 2D, including an unspecified dimension
+    }
+}
+
+impl Texture {
+    pub fn key(&self, dimension: u8, render: bool, read: bool, write: bool) -> TextureKey {
+        let mut key = TextureKey::default();
+        let accessed = render || read || write;
+        if let Some(format) = format::lookup(self.pixel_format) {
+            if write && format.tmu_only() {
+                key.status = BindingStatus::CompressedWrite;
+                return key;
+            }
+            if write && format.is_subsampled() {
+                key.status = BindingStatus::SubsampledWrite;
+                return key;
+            }
+            let aligned = |value: u32| value.is_multiple_of(u32::from(format.alignment));
+            if !aligned(self.offset) || !aligned(self.pitch) {
+                key.status = BindingStatus::Misaligned;
+                return key;
+            }
+            if !render {
+                for level in 1..(self.levels as usize).min(MAX_LEVELS) {
+                    if self.level_offset[level] < self.offset
+                        || !aligned(self.level_offset[level])
+                        || !aligned(self.level_pitch[level])
+                    {
+                        key.level = level as u8;
+                        key.status = BindingStatus::MisalignedMip;
+                        return key;
+                    }
+                }
+            }
+            key.format = format.key;
+        } else if accessed {
+            key.status = BindingStatus::Unsupported;
+            return key;
+        }
+
+        key.expected = expected_kind(dimension);
+        // OpenCL represents one-dimensional images as one-row 2D textures.
+        let one_row = self.height == 1 && matches!((key.expected, self.kind), (1, 0) | (2, 3));
+        if self.kind != key.expected && !one_row {
+            key.status = BindingStatus::WrongKind;
+        } else if accessed {
+            key.swizzle = crate::texture::normalize(self.swizzle);
+            if key.swizzle == u32::MAX {
+                key.status = BindingStatus::InvalidSwizzle;
+            }
+        }
+        key
+    }
+}

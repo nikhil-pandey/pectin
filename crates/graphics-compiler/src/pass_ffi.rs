@@ -206,3 +206,17 @@ unsafe extern "C" fn pectin_merge_binding(
         .merge(bindings, size, no_sync, no_post_sync)
         .unwrap_or(u32::MAX)
 }
+
+/// # Safety
+/// Supply an aligned, initialized bound texture immutable for this call.
+// SAFETY: Unique implementation of the texture key query in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_texture_key(
+    texture: &Texture,
+    dimension: u8,
+    render: bool,
+    read: bool,
+    write: bool,
+) -> crate::pass::TextureKey {
+    texture.key(dimension, render, read, write)
+}

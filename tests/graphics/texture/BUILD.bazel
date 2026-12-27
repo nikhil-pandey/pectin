@@ -7,6 +7,7 @@ cc_test(
         "parity.c",
         "reference.inc",
         "//graphics/compiler:mfcs.h",
+        "//graphics/compiler:mfcs_pass.h",
         "//graphics/compiler:mfcs_texture.h",
     ],
     copts = ["-UNDEBUG"],

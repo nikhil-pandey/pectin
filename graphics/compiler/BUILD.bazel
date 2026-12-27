@@ -76,5 +76,8 @@ exports_files(
 
 exports_files(
     ["mfcs_pass.h"],
-    visibility = ["//tests/graphics/pass:__pkg__"],
+    visibility = [
+        "//tests/graphics/pass:__pkg__",
+        "//tests/graphics/texture:__pkg__",
+    ],
 )

@@ -5,6 +5,22 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+enum {
+   PECTIN_BIND_READY, PECTIN_BIND_UNSUPPORTED, PECTIN_BIND_COMPRESSED, PECTIN_BIND_SUBSAMPLED,
+   PECTIN_BIND_ALIGNMENT, PECTIN_BIND_MIP, PECTIN_BIND_KIND, PECTIN_BIND_SWIZZLE,
+};
+struct pectin_metal_texture_key {
+   uint8_t status, level, expected, format;
+   uint32_t swizzle;
+};
+_Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct pectin_metal_texture_key) == 4 &&
+               offsetof(struct pectin_metal_texture_key, status) == 0 && offsetof(struct pectin_metal_texture_key, level) == 1 &&
+               offsetof(struct pectin_metal_texture_key, expected) == 2 && offsetof(struct pectin_metal_texture_key, format) == 3 &&
+               offsetof(struct pectin_metal_texture_key, swizzle) == 4, "pectin_metal_texture_key");
+/* Supply one initialized bound texture. An unbound render slot reads as zero before this query. */
+struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
+                                             bool render, bool read, bool write);
+
 #define RP_MAX_POOLS 16
 struct pectin_pools {
    uint16_t allocated, compact, busy;
