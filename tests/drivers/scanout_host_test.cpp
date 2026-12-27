@@ -503,6 +503,24 @@ static void display_tints() {
         // One that is off waits for the event that turns it on, without a timer.
         assert(d.next(any, 100000, soon, [](uint32_t) { return false; }, idle) == Displays::none && !soon);
     }
+    {   // Night Shift and a color filter share the picture. Each one can change or end without the other.
+        Displays d;
+        d.show(0, 4, 0, 0);
+        assert(d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0) && d.stale(0));
+        assert(d.give(0, Displays::night_shift, shade(Matrix::one / 4), 70, 0));
+        assert(d.display[0].matrix == shade(Matrix::one / 8) && d.display[1].matrix == Matrix::identity());
+        assert(!d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0));
+        assert(d.give(0, Displays::filter, Matrix::identity(), 70, 0) && d.display[0].matrix == shade(Matrix::one / 4));
+        assert(d.give(0, Displays::night_shift, Matrix::identity(), 70, 0) && !d.display[0].id && !d.stale(0));
+
+        // The colors go with their client, but not with another one.
+        d.give(0, Displays::filter, shade(1), 70, 0);
+        d.give(0, Displays::night_shift, shade(2), 70, 0);
+        d.give(1, Displays::filter, shade(3), 71, 0);
+        assert(!d.leave(0, 71, 0) && !d.leave(0, 0, 0) && d.display[0].id);
+        assert(d.leave(0, 70, 0) && !d.display[0].id && d.display[1].id && !d.leave(0, 70, 0));
+        assert(d.give(0, Displays::filter, shade(5), 72, 0) && d.display[0].matrix == shade(5));
+    }
     {   // The waiting thread: woken by a change, kept off by a picture of macOS, sent home by a closed client.
         Displays d;
         d.show(0, 3, 0, 0);

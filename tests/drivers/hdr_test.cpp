@@ -43,9 +43,60 @@ void tint_request() {
     assert(read(9, one.m, sizeof(one.m), out) == Request::set && out == one && !Light(out).on);
 }
 
-void tinted_pointer() {
+tint::Matrix fixed(const double (&from)[3][3]) {
     tint::Matrix m;
-    for (unsigned i = 0; i < 9; ++i) m.m[i] = static_cast<int64_t>(warm[i / 3][i % 3] * 4294967296.0);
+    for (unsigned i = 0; i < 9; ++i) m.m[i] = static_cast<int64_t>(from[i / 3][i % 3] * 4294967296.0);
+    return m;
+}
+
+// Color Filters: what macOS sends for them, alone and together with Night Shift.
+void color_filter() {
+    using namespace tint;
+    constexpr double gray[3][3] = {{0.3, 0.59, 0.11}, {0.3, 0.59, 0.11}, {0.3, 0.59, 0.11}};
+    const Matrix one = Matrix::identity(), grayscale = fixed(gray), night = fixed(warm);
+    Filter sent{};
+    memcpy(sent.m, grayscale.m, sizeof(sent.m));
+    sent.where = 2;
+    uint8_t wire[0x88];
+    memcpy(wire, &sent, sizeof(wire));
+    int64_t first;
+    memcpy(&first, wire + 0x20, sizeof(first));
+    assert(first == grayscale.m[0] && wire[0x80] == 2);
+    Matrix out = one;
+    assert(read_filter(wire, sizeof(wire), out) == Request::set && out == grayscale);
+    const auto refused = [&](auto change) {
+        Filter bad = sent;
+        change(bad);
+        assert(read_filter(&bad, sizeof(bad), out) == Request::bad && out == grayscale);
+    };
+    assert(read_filter(nullptr, sizeof(sent), out) == Request::bad && read_filter(&sent, 0x87, out) == Request::bad);
+    refused([](Filter &f) { f.where = 9; });
+    refused([](Filter &f) { f.option = 1; });
+    refused([](Filter &f) { f.before[2] = 1; });
+    refused([](Filter &f) { f.behind[0] = 1; });
+    refused([](Filter &f) { f.m[4] = Matrix::largest + 1; });
+    Filter off{};
+    off.none = 1;
+    off.where = 2;
+    assert(read_filter(&off, sizeof(off), out) == Request::set && out == one);
+
+    // The identity changes no bit on either side.
+    assert(one.after(one) == one && night.after(one) == night && one.after(grayscale) == grayscale);
+    // The filter comes first: white is as warm as without it, and every color becomes a shade of that white.
+    const Matrix both = night.after(grayscale);
+    for (unsigned i = 0; i < 9; ++i) {
+        const double white = warm[i / 3][0] + warm[i / 3][1] + warm[i / 3][2];
+        assert(near(both.m[i] / 4294967296.0, white * gray[0][i % 3], 1e-8));
+    }
+    // The largest entries that are let through.
+    Matrix far;
+    for (auto &v : far.m) v = -Matrix::largest;
+    for (int64_t v : far.after(far).m) assert(v == 768 * Matrix::one);
+    assert(Light(far.after(far)).m[0] == 768 * 65536);
+}
+
+void tinted_pointer() {
+    const tint::Matrix m = fixed(warm);
     const tint::Light tint(m);
     uint32_t white[3] = {65535, 65535, 65535};
     tint.apply(white);
@@ -72,6 +123,7 @@ void tinted_pointer() {
 
 int main() {
     tint_request();
+    color_filter();
     tinted_pointer();
     // A 1440p HDR monitor: HDMI block with 30 and 36 bits, HDR metadata, BT.2020.
     uint8_t cta[128] = {2, 3, 0, 0x70, 0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x38, 0x44,

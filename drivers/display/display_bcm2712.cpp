@@ -976,12 +976,16 @@ void set_hdr_white(DisplayState &d, uint64_t scale) noexcept {
 /* The caller holds g_swaps_lock. */
 void tints_changed_locked() noexcept { kpi_IOLockWakeup(g_swaps_lock, &g_tints, false); }
 
-/* The desktop and the pointer are converted with this matrix. The hardware has none that works on linear light. */
-void set_tint(DisplayState &d, const tint::Matrix &matrix) noexcept {
+/* The desktop and the pointer are converted with one matrix for Night Shift and the color filter. The hardware has none
+ * that works on linear light. Without a matrix, the client is gone and its colors with it. */
+void set_tint(DisplayState &d, const void *client, tint::Displays::Source source, const tint::Matrix *from) noexcept {
     if (!g_swaps_lock || !d.fb_lock) return;
+    const uint32_t which = d.secondary ? 1u : 0u;
+    const auto id = reinterpret_cast<uintptr_t>(client);
     kpi_IOLockLock(g_swaps_lock);
-    const bool changed = g_tints.set(d.secondary ? 1u : 0u, matrix, now_usec());
+    const bool changed = from ? g_tints.give(which, source, *from, id, now_usec()) : g_tints.leave(which, id, now_usec());
     if (changed) tints_changed_locked();
+    const tint::Matrix matrix = g_tints.display[which].matrix;
     kpi_IOLockUnlock(g_swaps_lock);
     if (!changed) return;
     kpi_IOLockLock(d.fb_lock);
@@ -1772,6 +1776,7 @@ IOReturn mfb_uc_clientClose(void *self) noexcept {
         }
         kpi_IOLockUnlock(st->lock);
     }
+    set_tint(d, self, tint::Displays::night_shift, nullptr);
     kpi_IOService_terminate(static_cast<IOService *>(self), 0u);
     return kIOReturnSuccess;
 }
@@ -2248,14 +2253,17 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
             }
             break;
         }
-        case 55u: {  /* SetMatrix(place), nine 32.32 numbers */
+        case 55u:    /* SetMatrix(place), nine 32.32 numbers */
+        case 69u: {  /* SwapSetColorMatrix, tint::Filter */
             tint::Matrix matrix;
-            const auto request = args->scalarInput && args->scalarInputCount == 1u
+            const auto request = selector == 69u
+                ? tint::read_filter(args->structureInput, args->structureInputSize, matrix)
+                : args->scalarInput && args->scalarInputCount == 1u
                 ? tint::read(args->scalarInput[0], args->structureInput, args->structureInputSize, matrix)
                 : tint::Request::bad;
             ret = request == tint::Request::bad ? kIOReturnBadArgument : kIOReturnSuccess;
             if (request == tint::Request::set) {
-                set_tint(d, matrix);
+                set_tint(d, self, selector == 69u ? tint::Displays::filter : tint::Displays::night_shift, &matrix);
             } else if (request == tint::Request::zero) {
                 static bool noted = false;
                 if (!__atomic_exchange_n(&noted, true, __ATOMIC_RELAXED))
@@ -2273,7 +2281,6 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
         case 44u:  /* SetOverscanSafeRegion */
         case 50u:  /* SetBrightnessCorrection */
         case 66u:  /* SPLCSetBrightness */
-        case 69u:  /* SwapSetColorMatrix */
         case 73u:  /* SetTagMask */
         case 84u:  /* SetContrast */
         case 87u:  /* AnnounceNextSwapPTS */
