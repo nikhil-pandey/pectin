@@ -44,6 +44,22 @@ static void
 compare(struct mfws_draw *draw)
 {
    uint32_t triangles = draw->count < 3 ? 0 : draw->strip ? draw->count - 2 : draw->count / 3;
+   /* The largest strip expands almost threefold. */
+   static float native[513 * 3 * 3 * 10], rust[513 * 3 * 3 * 10];
+   {
+      struct mf_rect clip = {1, 3, 257, 450}, actual = clip;
+      const size_t bytes = triangles * 3 * sizeof(struct mfws_vertex);
+      assert(bytes <= sizeof(native));
+      memset(native, 0xa5, bytes);
+      memset(rust, 0xa5, bytes);
+      /* Vary the viewport independently of the 64x64 blur target. */
+      struct mfws_draw viewport = *draw;
+      viewport.dst.width = draw->tex[0].width;
+      viewport.dst.height = draw->tex[0].height;
+      uint32_t n = reference_vertices(&viewport, triangles, native, &clip);
+      assert(n == emit_vertices(&viewport, rust, &actual));
+      assert(!memcmp(native, rust, bytes) && !memcmp(&clip, &actual, sizeof(clip)));
+   }
    for (unsigned mode = 0; mode < 2; ++mode) {
       struct read_area a = {0}, b = {0};
       reference_read_area(draw, mode, &a);
@@ -75,6 +91,7 @@ int main(void)
    const int order[] = {0, 1, 2, 2, 1, 3};
    for (unsigned i = 0; i < 513 * 3; ++i) {
       int corner = order[i % 6];
+      v[i].r = (float)i;
       v[i].x = (corner & 1) ? 240.5625f : 1.4375f;
       v[i].y = (corner & 2) ? 467 : 17.5f;
       v[i].u0 = (corner & 1) ? 0.25f : 0.1f;

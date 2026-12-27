@@ -38,11 +38,22 @@ read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
       a->of = s;
 }
 
-/* Keep the native compiler's contraction policy for the one-pixel halo. */
+/* Preserve native contraction for both the blur halo and the vertex transform. */
 static float
-blur_pad(float coordinate, float scale, float halo)
+scale_and_add(float coordinate, float scale, float halo)
 {
    return coordinate * scale + halo;
+}
+
+uint32_t pectin_vertices(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count, bool strip,
+                         uint32_t width, uint32_t height, float (*transform)(float, float, float),
+                         float *output, struct mf_rect *clip);
+
+static uint32_t
+emit_vertices(const struct mfws_draw *d, float *output, struct mf_rect *clip)
+{
+   return pectin_vertices(d->verts, d->vok, d->count, d->strip, d->dst.width, d->dst.height, scale_and_add,
+                          output, clip);
 }
 
 static bool
@@ -56,7 +67,7 @@ blur_region(const struct mfws_draw *d, struct blur_region *r)
       return false;
    struct mf_rect rect;
    if (!pectin_footprint(d->verts, d->vok, d->count, d->blur_off, d->blur_taps, s->width, s->height,
-                         s->normalized, blur_pad, &rect))
+                         s->normalized, scale_and_add, &rect))
       return false;
    r->x = rect.x0;
    r->y = rect.y0;

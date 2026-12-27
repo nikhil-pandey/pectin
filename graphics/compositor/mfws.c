@@ -3254,7 +3254,6 @@ draw_locked(const struct mfws_draw *d)
    const int hw = bl.hw, sb = bl.sb;
    const uint8_t wdis = bl.wdis;
    const unsigned wm = bl.wm;
-   int x0 = bl.x0, y0 = bl.y0, x1 = bl.x1, y1 = bl.y1;
    const uint32_t ntri = bl.ntri, vbytes = ntri * 3 * VERTEX_STRIDE;
 
    uint32_t extra = 0u;
@@ -3373,51 +3372,12 @@ draw_locked(const struct mfws_draw *d)
    const struct draw_streams streams = draw_streams(vbytes, param_need);
    struct mf_bo *vb = streams.vertex;
    struct mf_bo *params = streams.params;
-   const float sx = 2.0f / (float)d->dst.width, sy = 2.0f / (float)d->dst.height;
    float *vp = (float *)((uint8_t *)vb->map + g_batch.vb_used);
-   uint32_t nv = 0;
-   for (uint32_t t = 0; t < ntri; t++) {
-      uint32_t i0, i1, i2;
-      if (d->strip) {
-         i0 = t; i1 = t + 1; i2 = t + 2;
-      } else {
-         i0 = t * 3; i1 = i0 + 1; i2 = i0 + 2;
-      }
-      if (d->vok && (!d->vok[i0] || !d->vok[i1] || !d->vok[i2]))
-         continue;
-      const uint32_t idx[3] = { i0, i1, i2 };
-      for (int k = 0; k < 3; k++) {
-         const struct mfws_vertex *v = &d->verts[idx[k]];
-         float *o = vp + nv * (VERTEX_STRIDE / 4);
-         o[0] = v->x * sx - 1.0f;
-         o[1] = 1.0f - v->y * sy;
-         o[2] = v->u0; o[3] = v->v0; o[4] = v->u1; o[5] = v->v1;
-         o[6] = v->r; o[7] = v->g; o[8] = v->b; o[9] = v->a;
-         nv++;
-      }
-   }
+   struct mf_rect clip = { bl.x0, bl.y0, bl.x1, bl.y1 };
+   const uint32_t nv = emit_vertices(d, vp, &clip);
    if (!nv)
       return 1;
-   /* scissor = clip window cut down to the vertices' bounding box (+1 px), so
-    * the job only loads/stores the tiles it can touch */
-   {
-      float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
-      for (uint32_t i = 0; i < d->count; i++) {
-         if (d->vok && !d->vok[i])
-            continue;
-         const struct mfws_vertex *v = &d->verts[i];
-         if (v->x < bx0) bx0 = v->x;
-         if (v->y < by0) by0 = v->y;
-         if (v->x > bx1) bx1 = v->x;
-         if (v->y > by1) by1 = v->y;
-      }
-      if (bx0 - 1.0f > (float)x0) x0 = (int)(bx0 - 1.0f);
-      if (by0 - 1.0f > (float)y0) y0 = (int)(by0 - 1.0f);
-      if (bx1 + 2.0f < (float)x1) x1 = (int)(bx1 + 2.0f);
-      if (by1 + 2.0f < (float)y1) y1 = (int)(by1 + 2.0f);
-      if (x0 >= x1 || y0 >= y1)
-         return 1;
-   }
+   const int x0 = clip.x0, y0 = clip.y0, x1 = clip.x1, y1 = clip.y1;
 
    /* texture parameters */
    struct draw_params *dp = (struct draw_params *)((uint8_t *)params->map + streams.param_offset);

@@ -177,3 +177,42 @@ pub fn footprint(
     }
     Some(Rect { x0, y0, x1, y1 })
 }
+
+pub fn triangles(count: usize, strip: bool) -> impl Iterator<Item = [usize; 3]> {
+    let n = if strip {
+        count.saturating_sub(2)
+    } else {
+        count / 3
+    };
+    (0..n).map(move |i| {
+        let start = if strip { i } else { i * 3 };
+        [start, start + 1, start + 2]
+    })
+}
+
+// Include every valid vertex, including vertices that were part of a
+// rejected triangle. The native scissor adds a one-pixel halo.
+pub fn scissor(mut clip: Rect, points: impl Iterator<Item = Point>) -> Option<Rect> {
+    let mut bounds = Bounds {
+        low: [1e30; 2],
+        high: [-1e30; 2],
+    };
+    for point in points {
+        bounds.include(point);
+    }
+    let [x0, y0] = bounds.low.map(|x| x - 1.0);
+    let [x1, y1] = bounds.high.map(|x| x + 2.0);
+    if x0 > clip.x0 as f32 {
+        clip.x0 = x0 as i32;
+    }
+    if y0 > clip.y0 as f32 {
+        clip.y0 = y0 as i32;
+    }
+    if x1 < clip.x1 as f32 {
+        clip.x1 = x1 as i32;
+    }
+    if y1 < clip.y1 as f32 {
+        clip.y1 = y1 as i32;
+    }
+    (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
+}

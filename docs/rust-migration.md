@@ -289,7 +289,8 @@ flowchart TD
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
     Validation --> Geometry[Texture bounds and tile coverage]
-    Geometry --> Upload[Surface layout and upload]
+    Geometry --> Vertices[Vertex expansion and scissor]
+    Vertices --> Upload[Surface layout and upload]
     Upload --> V3D
     Device --> Queue[IOKit GPU queue]
     Queue --> Drivers
@@ -313,7 +314,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -545,6 +546,8 @@ draw arguments by value. C still owns the buffer allocations, shader constructio
 - [x] At `0ba96e3`, compare 438,480 destination and texture checks including the first decline reason,
   50,228 raster plans and 11,412 geometry cases. Keep native blur padding arithmetic under the original
   compiler settings. See the [vertex initialization fix](#defects-discovered-during-migration).
+- [x] Compare the vertex output bytes and scissor of `2da7fdf` for all 11,412 geometry cases, including
+  rejected slots and large strips. The native coordinate expression keeps the target's contraction settings.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

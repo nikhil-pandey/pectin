@@ -126,3 +126,62 @@ unsafe extern "C" fn pectin_cover(
         None => WHOLE_DRAW,
     }
 }
+
+/// # Safety
+/// The draw owns count vertices and optional validity bytes. Only valid
+/// vertices need initialized positions. The output is separate, writable
+/// storage for three vertices per source triangle. The clip is exclusive.
+/// The native transform computes one coordinate with the original FP flags.
+// SAFETY: Unique geometry.h export. Called after the vertex ring capacity check.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_vertices(
+    vertices: *const Vertex,
+    valid: *const u8,
+    count: u32,
+    strip: bool,
+    width: u32,
+    height: u32,
+    transform: extern "C" fn(f32, f32, f32) -> f32,
+    output: *mut Vertex,
+    clip: *mut Rect,
+) -> u32 {
+    let count = count as usize;
+    let allowed = |i: usize| {
+        // SAFETY: Both callers enumerate only indices below count.
+        valid.is_null() || unsafe { valid.add(i).read() != 0 }
+    };
+    let sx = 2.0 / width as f32;
+    let sy = 2.0 / height as f32;
+    let mut written = 0;
+    for indices in geometry::triangles(count, strip) {
+        if !indices.into_iter().all(allowed) {
+            continue;
+        }
+        for i in indices {
+            // SAFETY: Each valid triangle has three reserved output slots.
+            // Copy the remaining attributes without reading them as Rust values.
+            unsafe {
+                let dst = output.add(written);
+                vertices.add(i).copy_to_nonoverlapping(dst, 1);
+                let [x, y] = (&raw const (*dst).xy).read();
+                (&raw mut (*dst).xy).write([transform(x, sx, -1.0), transform(-y, sy, 1.0)]);
+            }
+            written += 1;
+        }
+    }
+    if written == 0 {
+        return 0;
+    }
+    let points = (0..count).filter(|&i| allowed(i)).map(|i| {
+        // SAFETY: Valid slots have initialized positions.
+        unsafe { (&raw const (*vertices.add(i)).xy).read() }
+    });
+    // SAFETY: The caller supplies one initialized clip rectangle.
+    let original = unsafe { clip.read() };
+    let Some(rect) = geometry::scissor(original, points) else {
+        return 0;
+    };
+    // SAFETY: The clip remains exclusively borrowed through return.
+    unsafe { clip.write(rect) };
+    written as u32
+}
