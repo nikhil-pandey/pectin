@@ -947,6 +947,11 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**Compute scratch bounds.** At `dc83be0`, the dispatch check added a 32-bit upload length to the scratch
+cursor before testing capacity. A bounded arithmetic comparison showed that this sum could wrap and
+accept more than the remaining space. Compare the length with the remaining capacity before copying.
+At the initial aligned cursor both checks accept 60,928 bytes and reject 60,929. No oversized copy ran.
+
 **Compositor diagnostic cache.** At `9ac1c03`, `mfws_flush_for` could refresh the shared switch buffer
 and deadline outside the mutex used by the other readers. Concurrent refreshes would violate the Rust
 adapter's exclusive borrow. Lock only the diagnostic lookup and unlock before calling `mfws_flush`.

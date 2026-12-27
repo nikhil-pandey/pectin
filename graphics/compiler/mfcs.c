@@ -1501,7 +1501,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       struct mf_bo *bo;
       uint32_t off, sz;
       if (bb->bytes && bb->bytes_len) {
-         if (sc_off + bb->bytes_len > SCRATCH_SIZE) {
+         if (bb->bytes_len > SCRATCH_SIZE - sc_off) {
             snprintf(err, err_size, "%s: setBytes data too large (%u bytes)", p->name, bb->bytes_len);
             ok = 0;
             break;
