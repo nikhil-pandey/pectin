@@ -1,9 +1,9 @@
 // Runs unaligned atomics and FCMLA at EL0 of an emulated Cortex-A76. This file and emulation_entry.S stand in for
 // XNU's exception entry, vm_fault and copyin. From Project Malum (Cam396).
 #include "complex_float.h"
+#include "context.h"
 void before_swap(void);
 #ifdef PECTIN_RUST_EL1
-#include "saved_state.h"
 int platform_alignment_fault(arm_saved_state64_t *ss, int *result);
 
 // The race starts on a writable page. Wrap the assembly call to change it at the same point
@@ -21,8 +21,6 @@ uint32_t __wrap_user_swap(uint64_t address, uint64_t old[2], const uint64_t valu
 #include "unaligned.c"
 #endif
 
-int pectin_arm64e_el1_shim(arm_saved_state64_t *ss, uint32_t esr);
-
 #define PAGE 4096ULL
 #define USER 0x10000000ULL  // page n of the program is at USER + n * PAGE
 #define SVC 0xd4000001u
@@ -30,15 +28,6 @@ enum { Code, Data, Next, ReadOnlyData, CodeEnd, Pages = 8, Cpus = 4 };  // ReadO
 enum rights { NoAccess, ReadWrite, ReadOnly, Uncached };
 enum on_fault { Refuse, PageIn, CopyOnWrite };
 enum outcome { Done, Segv, Bus, Ill, Broken };
-
-struct context {
-    arm_saved_state64_t ss;
-    uint8_t gap[0x130 - sizeof(arm_saved_state64_t)];
-    uint64_t neon_flavor, neon_gap, v[32][2];
-    uint32_t fpsr, fpcr;
-    uint64_t end;
-};
-_Static_assert(offsetof(struct context, v) == 0x140 && sizeof(struct context) == 0x350, "arm_context_t");
 
 struct thread {  // TPIDR_EL1
     uint64_t resume_sp, outcome, far, passed_on, wait_for_page, gap[31];
@@ -121,6 +110,7 @@ void mmu_on(void) {
 
 // XNU's part.
 uint64_t xnu_phystokv(uint64_t pa) { return pa; }
+const volatile uint64_t gphys_base = 0, real_phys_size = UINT64_MAX;
 int xnu_copyin(uint64_t user, void *kernel, uint64_t bytes) {
     const uint64_t par = at_el0(user, 0);
     if (par & 1) return 14;

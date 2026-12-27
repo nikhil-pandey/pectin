@@ -84,7 +84,14 @@ def emulation(work):
                    c_sources=[translation / "el1_shim.c", translation / "float_path.c"])
 
 
+def device_memory(work):
+    return run_el1(work, "device_memory", b"PASS emulated access to device memory\n", 10,
+                   flags=["-O2", "-Wl,-e,test_entry"],
+                   sources=[tests / "device_memory.c", translation / "x86_float.S", translation / "complex_float.S"],
+                   c_sources=[translation / "el1_shim.c", translation / "float_path.c"])
+
+
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
     archive = pool.submit(build_archive, "kernel-el1")
-    for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation)):
+    for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation, device_memory)):
         print(result)

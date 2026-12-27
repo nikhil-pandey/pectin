@@ -1528,6 +1528,11 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
   At `-Os`, the Rust-linked support section used 15,488 bytes and the coherency code used 380, leaving 516.
   The 40-byte dispatch area is separate. Nine synthetic routes resolved. Check the final image against the
   release kernel and measure the fast path on hardware.
+- `cfa329b` checks XNU's physical RAM bounds before instruction fetches and scalar accesses in the
+  [C shim](../kernel/translation/el1_shim.c) and [Rust resolver](../crates/kernel-el1/src/memory.rs).
+  Both passed the [device memory workload](../tests/cpu/device_memory.c) in QEMU, including a split store
+  that must leave the last byte of RAM intact. With the checks, EL1 support used 15,552 bytes plus the
+  380-byte coherency block, leaving 452 bytes. Verify exception delivery for device mappings on the Pi.
 
 ### Verification checklist for each port
 

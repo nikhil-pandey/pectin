@@ -28,10 +28,12 @@ pub enum Fault {
 
 type Resolve = unsafe extern "C" fn(*mut c_void, u64, i32, *mut *mut u8) -> i32;
 
-// SAFETY: el1.py binds the XNU direct-map routine and driver's first data
-// word. The remaining declarations match el1_bindings.c and scalar.h.
+// SAFETY: el1.py binds the XNU direct-map routine, its RAM bounds and the
+// driver's first data word. Other declarations match el1_bindings.c and scalar.h.
 unsafe extern "C" {
     fn xnu_phystokv(physical: u64) -> u64;
+    static gphys_base: u64;
+    static real_phys_size: u64;
     static mut pectin_kept_sites: *mut u64;
     safe fn el1_kept_slot(physical: u64) -> u32;
     fn el1_unused_flagm(page: *const u32, site: u32) -> i32;
@@ -65,6 +67,19 @@ macro_rules! translate {
 
 fn physical(par: u64, va: u64) -> u64 {
     (par & 0x0000_ffff_ffff_f000) | (va & 4095)
+}
+
+// EL0 can map device memory. XNU panics if asked for its direct-map alias.
+fn kernel_alias(pa: u64) -> u64 {
+    // SAFETY: XNU initializes these aligned 64-bit globals before EL0 runs.
+    let base = unsafe { ptr::read_volatile(&raw const gphys_base) };
+    // SAFETY: Same lifetime and layout as gphys_base.
+    let size = unsafe { ptr::read_volatile(&raw const real_phys_size) };
+    if pa.wrapping_sub(base) >= size {
+        return 0;
+    }
+    // SAFETY: The address is within XNU's physical RAM range.
+    unsafe { xnu_phystokv(pa) }
 }
 
 fn translate_user(address: u64, write: bool) -> u64 {
@@ -116,8 +131,7 @@ impl El1 {
                 _ => Fault::Unhandled,
             });
         }
-        // SAFETY: pa came from a successful translation of the trapping PC.
-        let kva = unsafe { xnu_phystokv(pa) };
+        let kva = kernel_alias(pa);
         if kva == 0 || kva & 3 != 0 {
             return Err(Fault::Unhandled);
         }
@@ -179,8 +193,7 @@ unsafe extern "C" fn resolve(
         };
         return 2;
     }
-    // SAFETY: The probe above validated this access for the current user.
-    let kva = unsafe { xnu_phystokv(physical(par, address)) };
+    let kva = kernel_alias(physical(par, address));
     // SAFETY: scalar.h owns this out-parameter and uses the direct-map alias
     // only when non-null, for the aligned access or current byte span.
     unsafe { result.write(kva as *mut u8) };
