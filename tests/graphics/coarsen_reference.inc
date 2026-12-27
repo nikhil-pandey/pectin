@@ -784,7 +784,17 @@ coarsen_cf_node_has_jump(nir_cf_node *node)
    }
 }
 
-static bool cf_list_is_empty_blocks(struct exec_list *list);
+static bool
+cf_list_is_empty_blocks(struct exec_list *list)
+{
+   foreach_list_typed(nir_cf_node, node, node, list) {
+      if (node->type != nir_cf_node_block)
+         return false;
+      if (!exec_list_is_empty(&nir_cf_node_as_block(node)->instr_list))
+         return false;
+   }
+   return true;
+}
 
 static void
 coarsen_collect_prefix(struct hash_table *instrs, struct hash_table *ifs, nir_cf_node *node)

@@ -3,6 +3,8 @@
 //! per-round variables, which Mesa lowers back to registers at the end.
 #![forbid(unsafe_code)]
 
+pub(crate) mod hoist;
+
 use crate::coarsen_ffi::{Def, Emit, Flow, Graph, Instr, Kind, Name, Read, Shape, Site, Var};
 use std::collections::{HashMap, HashSet};
 

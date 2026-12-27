@@ -300,7 +300,8 @@ flowchart TD
     Resources --> Device
     Compiler --> Usage[Compute resources and workgroup constraints]
     Usage --> Dispatch[Workgroup planning and adaptive slicing]
-    Dispatch --> Rounds[Workgroup coarsening and uniformity]
+    Dispatch --> Hoist[Imageblock flush hoisting]
+    Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
     SharedMemory --> Compute
@@ -370,7 +371,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -560,6 +561,11 @@ The workgroup pass from `34c177d` matched 160 original shaders and 444,816 seria
 nested barriers, loop exits, shared stores, register spills and phi nodes. The grid and partial-group
 interpreters and 131 shared jobs passed. Mesa owns graph storage. A read-only view handles uniformity
 queries, and the native adapter controls mutation and cursor lifetimes. Check large groups on hardware.
+
+Imageblock hoisting from `49cc9f8` matched 9,450 shaders and 9,901,960 serialized bytes in both debug and
+release Mesa runs. The tests also check that each live merge retains both inputs. Rust selects the barriers,
+direct moves and shared mailbox layout. Mesa applies the edits before workgroup coarsening. Both Darwin
+objects reference Rust. Grid, partial-group, coarsening, deferred copies and 131 simulated shared jobs passed.
 
 Deferred imageblock copies from `1077d12` matched 11,797 shaders and 12,509,052 serialized bytes across
 67 destination formats and 16 slice types. AIR and the compute pass share the format table. The comparison

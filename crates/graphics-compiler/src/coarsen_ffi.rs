@@ -6,6 +6,8 @@
     reason = "Borrow Mesa's private graph and builder APIs in mfcs_coarsen.h"
 )]
 
+pub(crate) mod hoist;
+
 use crate::coarsen::{self, Edit, Item, List, Pass, Piece};
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -307,8 +309,8 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn walk(&self, parent: Option<Flow<'a>>, alternate: bool) -> Vec<(Site<'a>, Kind)> {
         let mut items = Vec::new();
-        // SAFETY: Preparation succeeded. No if or loop is removed by this
-        // pass, and wg_walk only borrows items until its return.
+        // SAFETY: The entry point is live. Neither pass removes a flow
+        // node while traversing, and wg_walk borrows items only until return.
         unsafe {
             (self.read.0.walk_raw)(
                 self.ctx,
