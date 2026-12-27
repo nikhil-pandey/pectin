@@ -119,7 +119,8 @@ _Static_assert(sizeof(struct mf_air_opencl_result) == 16 && _Alignof(struct mf_a
 struct mf_air_opencl_result mf_air_opencl_query(nir_builder *b, LLVMValueRef inst, uint32_t nargs,
                                                 void *data, mf_air_texture_lookup lookup);
 
-/* The second input is NULL for a single-vector shuffle. The mask sets the result width. */
+/* The second input is NULL for a single-vector shuffle. The mask sets the result width.
+ * Returns NULL if the two inputs have different element widths. */
 nir_def *mf_air_opencl_shuffle(nir_builder *b, nir_def *first, nir_def *second, nir_def *mask);
 
 /* Inspect the kernel's argument metadata before binding thread coordinates. */

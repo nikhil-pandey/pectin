@@ -75,7 +75,11 @@ pub(crate) fn shuffle<'a>(
     first: Def<'a>,
     second: Option<Def<'a>>,
     mask: Def<'a>,
-) -> Def<'a> {
+) -> Option<Def<'a>> {
+    // Both values selected by bcsel must have the same bit width.
+    if second.is_some_and(|other| first.bits() != other.bits()) {
+        return None;
+    }
     // A three-component input occupies four lanes for mask arithmetic.
     // The next bit above the lane index selects the second input.
     let width = match first.components() {
@@ -93,5 +97,5 @@ pub(crate) fn shuffle<'a>(
             *lane = b.bcsel(use_second, b.vector_extract(second, index), *lane);
         }
     }
-    b.vector(result)
+    Some(b.vector(result))
 }

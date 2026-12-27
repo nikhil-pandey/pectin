@@ -292,6 +292,7 @@ flowchart TD
     AirTextures --> InlineSlots[Deduplicate inline samplers]
     AIR --> WorkItems[OpenCL grid dimensions and image channel queries]
     WorkItems --> ShuffleCL[OpenCL one- and two-vector shuffles]
+    ShuffleCL --> ShuffleWidth[Shuffle input compatibility]
     AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
@@ -505,7 +506,7 @@ flowchart TD
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
-    class ScalarConstants,VectorConstants,Cleanup,Compiler,TileLayout integrated
+    class ScalarConstants,VectorConstants,Cleanup,Compiler,TileLayout,ShuffleWidth integrated
     class AIR active
 ```
 
@@ -1212,6 +1213,10 @@ The comparison checked serialized instructions, subgroup flags, scratch storage 
 The native suite now compares 26 subgroup operations in six modes. The existing 19,780 lowering cases and
 V3D optimizer checks passed. Verify lane behavior and barriers on hardware.
 
+The shuffle builder now checks the input widths itself. Paired production objects and archives from
+`5b5663f` and the new port matched 284,164 serialized bytes for 120 calls and the same 73-byte diagnostic
+record for mixed widths. The existing OpenCL, bit operation, rounding and 131-job workloads passed.
+
 OpenCL vector shuffles from `9e94fe7` matched the original 284,164 serialized bytes including the buffer
 mask. The 120 calls used one or two inputs, 8-, 16- and 32-bit elements and input lengths 2, 3, 4, 8 and 16.
 Both implementations rejected mismatched widths after the separate fix. Both Darwin objects call Rust.
@@ -1489,7 +1494,7 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 **OpenCL shuffle element widths.** At `83d4b60`, a two-input shuffle with 8-bit and 16-bit elements emitted
 two `bcsel` operations with inconsistent source widths. Mesa requires the selected values to have equal
-widths. Reject the mismatched inputs after operand lookup, before passing them to the Rust builder.
+widths. The Rust builder rejects mismatched inputs after operand lookup and before emitting any instructions.
 The corrected C translator reported the mismatch and matched the original output on 120 valid shuffles.
 
 **Deferred pipeline memory flags.** At `f5afbd5`, WindowServer could skip the ready poll for a required or

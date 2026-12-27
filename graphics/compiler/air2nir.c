@@ -1677,11 +1677,11 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
       nir_def *mask = getd(c, LLVMGetOperand(inst, nargs - 1));
       if (c->failed)
          return true;
-      if (v1 && v0->bit_size != v1->bit_size) {
+      nir_def *d = mf_air_opencl_shuffle(b, v0, v1, mask);
+      if (d)
+         set_def(c, inst, d);
+      else
          fail(c, "OpenCL shuffle inputs have different element widths");
-         return true;
-      }
-      set_def(c, inst, mf_air_opencl_shuffle(b, v0, v1, mask));
       return true;
    }
    return false;

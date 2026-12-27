@@ -8,6 +8,7 @@ use crate::air2nir::opencl::{self, Error};
 use crate::llvm::Value;
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
+use core::ptr::null_mut;
 
 builders! {
     "pectin_nir_math_";
@@ -74,8 +75,7 @@ unsafe extern "C" fn mf_air_opencl_query<'a>(
 
 /// # Safety
 /// Supply an exclusive builder and live definitions from its shader with
-/// valid NIR component counts. The second input may be null. When present
-/// its elements must have the same bit width as the first input's.
+/// valid NIR component counts. The second input may be null.
 // SAFETY: Sole definition of mf_air_opencl_shuffle in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_opencl_shuffle<'a>(
@@ -83,7 +83,7 @@ unsafe extern "C" fn mf_air_opencl_shuffle<'a>(
     first: Def<'a>,
     second: Def<'a>,
     mask: Def<'a>,
-) -> Def<'a> {
+) -> *mut c_void {
     let second = (!second.0.is_null()).then_some(second);
-    opencl::shuffle(b, first, second, mask)
+    opencl::shuffle(b, first, second, mask).map_or(null_mut(), |v| v.0)
 }
