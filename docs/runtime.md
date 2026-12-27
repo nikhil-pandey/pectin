@@ -116,6 +116,11 @@ Each signed Metal bundle includes `Contents/Resources/THIRD_PARTY_NOTICES.txt`. 
 
 ## Updating an existing installation
 
+For the board picture in About This Mac, copy [PectinTypes.bundle](../platform/PectinTypes.bundle/) from the
+matching checkout to `System/Library/CoreServices/CoreTypes.bundle/Contents/Library/` on the **Data volume**.
+Keep the existing bundles there. The [installer](../tools/prepare/install.sh) installs this resource separately
+from the signed Metal plug-in. Use the same root ownership and read permissions as the installer.
+
 > [!NOTE]
 > Already using Pectin? After copying the new files, run this on the Pi so that Safari can use the GPU. New installations don’t need it.
 >

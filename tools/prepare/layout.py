@@ -283,6 +283,8 @@ def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
     with progress.activity("Preparing and checking the iBoot container"):
         apfs.iboot(isc, ISC_SIZE)
     shutil.copytree(runtime / "Library/GPUBundles/PectinMetal.bundle", work / "PectinMetal.bundle")
+    shutil.copytree(Path(__file__).resolve().parents[2] / "platform/PectinTypes.bundle", work / "PectinTypes.bundle",
+                    ignore=shutil.ignore_patterns(".DS_Store"))
     if intel:
         rosetta(work, release, runtime / "Library/Apple/usr")
     if user:

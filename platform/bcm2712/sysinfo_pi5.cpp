@@ -174,6 +174,12 @@ void append_u32(char *dst, uint32_t cap, uint32_t &pos, uint32_t v) noexcept {
     dst[pos] = '\0';
 }
 
+// Both keyboard models share type 0x19. The factory memory field
+// (bits 22:20) distinguishes the 16 GB 500+ from the 8 GB 500.
+bool is_500_plus(uint32_t rev) noexcept {
+    return ((rev >> 4) & 0xFFu) == 0x19u && ((rev >> 20) & 7u) == 6u;
+}
+
 // About This Mac displays the model and the parenthesized revision separately.
 bool format_product_name(uint32_t rev, char *out, uint32_t cap) noexcept {
     if ((rev & (1u << 23)) == 0u || cap < 32u) return false;
@@ -189,14 +195,10 @@ bool format_product_name(uint32_t rev, char *out, uint32_t cap) noexcept {
         case 0x18u:
             append_cstr(out, cap, pos, "Raspberry Pi CM5 (eMMC, Rev 1.");
             break;
-        case 0x19u: {
-            // Both keyboard models share type 0x19. The factory memory field
-            // (bits 22:20) distinguishes the 16 GB 500+ from the 8 GB 500.
-            const auto memory = (rev >> 20) & 7u;
-            append_cstr(out, cap, pos, memory == 6u ? "Raspberry Pi 500+ (Rev 1."
-                                                    : "Raspberry Pi 500 (Rev 1.");
+        case 0x19u:
+            append_cstr(out, cap, pos, is_500_plus(rev) ? "Raspberry Pi 500+ (Rev 1."
+                                                        : "Raspberry Pi 500 (Rev 1.");
             break;
-        }
         case 0x1au:
             append_cstr(out, cap, pos, "Raspberry Pi CM5 (Lite, Rev 1.");
             break;
@@ -253,13 +255,26 @@ void publish_cpu_cluster(const IORegistryPlane *plane) noexcept {
     kpi_OSObject_release(reinterpret_cast<OSObject *>(cpus));
 }
 
-void publish_product_name(const IORegistryPlane *dt_plane) noexcept {
+// macOS picks the picture in About This Mac by model and color. The board type stands in for the color
+// (PectinTypes.bundle). Bit 8 marks the 500+. MobileGestalt reads the last of four words.
+bool format_housing_color(uint32_t rev, uint32_t (&out)[4]) noexcept {
+    if ((rev & (1u << 23)) == 0u) return false;
+    out[0] = out[1] = out[2] = 0u;
+    out[3] = (rev >> 4) & 0xFFu;
+    if (is_500_plus(rev)) out[3] |= 0x100u;
+    return true;
+}
+
+void publish_housing_color(IOService *chosen, uint32_t board_rev) noexcept {
+    uint32_t color[4];
+    if (format_housing_color(board_rev, color)) set_data(chosen, "housing-color", color, sizeof(color));
+}
+
+void publish_product_name(const IORegistryPlane *dt_plane, uint32_t board_rev) noexcept {
     if (!dt_plane) return;
-    mbox::Telemetry tel{};
-    mbox::query_telemetry(tel);
     char name[96]{};
-    const bool have_name = format_product_name(tel.board_rev, name, sizeof(name));
-    const char *soc = decode_soc_name(tel.board_rev);
+    const bool have_name = format_product_name(board_rev, name, sizeof(name));
+    const char *soc = decode_soc_name(board_rev);
     if (!have_name && !soc) return;
 
     IOService *product = kpi_IORegistryEntry_fromPath("/product", dt_plane, nullptr, nullptr, nullptr);
@@ -273,7 +288,7 @@ void publish_product_name(const IORegistryPlane *dt_plane) noexcept {
     }
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(product));
     klog("[pectin:sysinfo] product-name=\"%s\" product-soc-name=\"%s\" (board_rev=0x%06x)\n",
-         have_name ? name : "(unchanged)", soc ? soc : "(unchanged)", tel.board_rev);
+         have_name ? name : "(unchanged)", soc ? soc : "(unchanged)", board_rev);
 }
 
 /* The vma2 DeviceTree says effective-production-status-ap = 0 (dev-fused prototype). User space
@@ -355,8 +370,11 @@ void publish() noexcept {
     }
 
     publish_production_status(chosen);
+    mbox::Telemetry tel{};
+    mbox::query_telemetry(tel);
+    publish_housing_color(chosen, tel.board_rev);
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(chosen));
-    publish_product_name(dt_plane);
+    publish_product_name(dt_plane, tel.board_rev);
 }
 
 }  // namespace pectin::sysinfo

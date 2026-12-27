@@ -134,8 +134,14 @@ class Tests(unittest.TestCase):
                 "CFBundleExecutable": "PectinMetal", "CFBundleIdentifier": "test.Metal", "CFBundlePackageType": "BNDL"
             }))
             subprocess.run(["codesign", "--force", "--sign", "-", root / "PectinMetal.bundle"], check=True)
+            shutil.copytree(prepare.ROOT / "platform/PectinTypes.bundle", root / "PectinTypes.bundle")
             command = ["/bin/sh", "-eu", "-c", script]
             subprocess.run(command, cwd=root, check=True)
+            pictures = root / "Data" / types / "PectinTypes.bundle/Contents"
+            for item in plistlib.loads((pictures / "Info.plist").read_bytes())["UTExportedTypeDeclarations"]:
+                icon = pictures / "Resources" / item["UTTypeIcons"]["UTTypeIconFile"]
+                self.assertEqual(icon.read_bytes()[:4], b"icns")
+                self.assertEqual(icon.stat().st_mode & 0o777, 0o644)
             link = (root / "Data/Library/GPUBundles" / binary.relative_to(root)).readlink()
             self.assertEqual(link.parts[:-4], ("/", *Path(types).parts))
             driver = root / "Data" / link.relative_to("/")

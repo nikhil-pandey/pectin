@@ -91,6 +91,8 @@ notice "Installing macOS Data and Metal"
 driver=System/Library/CoreServices/CoreTypes.bundle/Contents/Library/PectinMetal.bundle/Contents/MacOS/PectinMetal
 mkdir -p "$data/${driver%/*}"
 cp PectinMetal.bundle/Contents/MacOS/PectinMetal "$data/$driver"
+# The pictures for About This Mac
+ditto PectinTypes.bundle "$data/${driver%%/PectinMetal.bundle/*}/PectinTypes.bundle"
 chown -R 0:0 "$data/System"
 chmod -R u+rwX,go+rX,go-w "$data/System"
 ditto "$system/System/Library/Templates/Data" "$data"
