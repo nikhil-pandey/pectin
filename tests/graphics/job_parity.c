@@ -12,13 +12,24 @@
 
 void mf_job_add_bo(struct mf_job *job, struct mf_bo *bo);
 
-static uint32_t
-mf_cl_offset(const struct mf_cl *cl)
+#include "mfv3d_offline.h"
+#include "broadcom/common/v3d_device_info.h"
+
+/* The native reference uses Mesa's generated packers with its own BO list. */
+static inline uint64_t
+util_bitpack_uint(uint64_t value, uint32_t start, uint32_t end)
 {
-   return (uint32_t)(cl->next - cl->base);
+   assert(value < (UINT64_C(1) << (end - start + 1)));
+   return value << start;
 }
 
+#define mf_job_add_bo reference_job_add_bo
+#define mf_cl_reserve reference_cl_reserve
+#include "mfv3d_cl.h"
+#undef mf_job_add_bo
+
 #include "job_reference.inc"
+#undef mf_cl_reserve
 
 extern void pectin_v3d_merge_coverage(struct mf_job *job, struct mf_job *part);
 extern uint32_t pectin_v3d_surface_ub_pad(uint32_t height, enum mf_format format);
@@ -313,9 +324,148 @@ check_submission(void)
    assert(perf.sync_bytes == 2 * synced && perf.sync_skipped_bytes == 2 * skipped);
 }
 
+static void
+same_list(const struct mf_cl *a, const struct mf_cl *b)
+{
+   assert(a->size == b->size && mf_cl_offset(a) == mf_cl_offset(b));
+   assert(a->base == a->bo->map && b->base == b->bo->map);
+   assert(!memcmp(a->base, b->base, mf_cl_offset(a)));
+}
+
+static void
+same_job(const struct mf_job *a, const struct mf_job *b)
+{
+   assert(a->failed == b->failed && a->pooled == b->pooled);
+   assert(a->bcl.job == a && a->rcl.job == a && a->indirect.job == a);
+   assert(b->bcl.job == b && b->rcl.job == b && b->indirect.job == b);
+   same_list(&a->bcl, &b->bcl);
+   same_list(&a->rcl, &b->rcl);
+   same_list(&a->indirect, &b->indirect);
+   assert(a->bo_count == b->bo_count && a->draws_at == b->draws_at);
+   for (uint32_t i = 0; i < a->bo_count; ++i) {
+      const struct mf_bo *x = a->bos[i], *y = b->bos[i];
+      assert(x->size == y->size && x->handle == y->handle && x->offset == y->offset);
+      assert(x->no_sync == y->no_sync && x->upload_bytes == y->upload_bytes);
+      assert(!strcmp(x->name, y->name));
+   }
+   assert(a->width == b->width && a->height == b->height);
+   assert(a->tile_w == b->tile_w && a->tile_h == b->tile_h);
+   assert(a->draw_tiles_x == b->draw_tiles_x && a->draw_tiles_y == b->draw_tiles_y);
+   assert(a->has_color == b->has_color && a->has_color1 == b->has_color1);
+   assert(!memcmp(&a->color, &b->color, sizeof(a->color)));
+   assert(!memcmp(&a->color1, &b->color1, sizeof(a->color1)));
+   assert(a->load == b->load && !memcmp(a->clear_color, b->clear_color, sizeof(a->clear_color)));
+   assert(a->has_zs == b->has_zs && a->zs_format == b->zs_format);
+   assert(a->clear_depth == b->clear_depth && a->clear_stencil == b->clear_stencil);
+   for (unsigned i = 0; i < 2; ++i) {
+      const struct mf_zs_target *x = &a->zs[i], *y = &b->zs[i];
+      assert(!memcmp(&x->surf, &y->surf, sizeof(x->surf)));
+      assert(x->layer_stride == y->layer_stride && x->load == y->load && x->store == y->store);
+   }
+   assert(a->layers == b->layers && a->msaa == b->msaa);
+   assert(a->general == b->general && a->nrt == b->nrt);
+   for (uint32_t i = 0; i < a->nrt; ++i) {
+      const struct mf_rt_target *x = &a->rt[i], *y = &b->rt[i];
+      assert(x->load == y->load && x->store == y->store && x->layer_stride == y->layer_stride);
+      assert(!memcmp(&x->surf, &y->surf, sizeof(x->surf)));
+      assert(!memcmp(&x->resolve, &y->resolve, sizeof(x->resolve)));
+      assert(!memcmp(x->clear, y->clear, sizeof(x->clear)));
+   }
+   assert(a->draw_count == b->draw_count && a->cover_draws == b->cover_draws);
+   assert(!memcmp(a->cover_touch, b->cover_touch, sizeof(a->cover_touch)));
+   assert(!memcmp(&a->store_bounds, &b->store_bounds, sizeof(a->store_bounds)));
+}
+
+static void
+check_setup(void)
+{
+   static struct mf_offline first, second;
+   mf_offline_init(&first);
+   mf_offline_init(&second);
+   struct v3d_device_info info = {.ver = 71, .cle_readahead = 512};
+   struct mf_device da = {.devinfo = &info, .ops = &mf_offline_ops, .backend = &first};
+   struct mf_device db = {.devinfo = &info, .ops = &mf_offline_ops, .backend = &second};
+   struct mf_job_pool pa = {.bcl_size = 8192, .indirect_size = 16384}, pb = pa;
+   struct mf_bo color = {.handle = 7000}, resolve = {.handle = 7131};
+   struct mf_surface s, z;
+   mf_surface_init_raster(&s, &color, 128, 320, 177, 1280, MF_FORMAT_RGBA8_UNORM);
+   mf_surface_init_raster(&z, &resolve, 0, 320, 177, 1280, MF_FORMAT_D24S8);
+   struct mf_job a, b, part_a, part_b;
+   const float clear[4] = {0.5f, 0.25f, 0.75f, 1};
+   assert(reference_job_begin(&da, &a, &s, MF_LOAD_CLEAR, clear));
+   assert(mf_job_begin(&db, &b, &s, MF_LOAD_CLEAR, clear));
+   same_job(&a, &b);
+   struct mf_rt_target rts[MF_MAX_RTS] = {
+      {.surf = s, .load = MF_LOAD_LOAD, .store = true, .layer_stride = 65536},
+   };
+   assert(reference_job_begin_targets(&da, &part_a, &pa, rts, 1, 320, 177, 1));
+   assert(mf_job_begin_targets(&db, &part_b, &pb, rts, 1, 320, 177, 1));
+   assert(!reference_job_call(&a, &part_a) && !mf_job_call(&b, &part_b));
+   part_a.draw_count = part_b.draw_count = 1;
+   part_a.render_bbox_only = part_b.render_bbox_only = true;
+   part_a.bb_x1 = part_b.bb_x1 = 126;
+   part_a.bb_y1 = part_b.bb_y1 = 75;
+   assert(reference_job_call(&a, &part_a) && mf_job_call(&b, &part_b));
+   same_job(&a, &b);
+   same_job(&part_a, &part_b);
+   reference_job_destroy(&a);
+   mf_job_destroy(&b);
+   reference_job_destroy(&part_a);
+   mf_job_destroy(&part_b);
+
+   assert(reference_job_begin_pooled(&da, &a, &pa, &s, MF_LOAD_LOAD, NULL));
+   assert(mf_job_begin_pooled(&db, &b, &pb, &s, MF_LOAD_LOAD, NULL));
+   same_job(&a, &b);
+   reference_job_destroy(&a);
+   mf_job_destroy(&b);
+   assert(reference_job_begin_depth_only(&da, &a, &pa, &z, MF_LOAD_CLEAR, true, 0.75f, 21));
+   assert(mf_job_begin_depth_only(&db, &b, &pb, &z, MF_LOAD_CLEAR, true, 0.75f, 21));
+   same_job(&a, &b);
+   reference_job_destroy(&a);
+   mf_job_destroy(&b);
+   struct mf_surface wide = s;
+   wide.format = MF_FORMAT_RGBA16F;
+   wide.bo = &resolve;
+   assert(reference_job_begin_pooled_mrt(&da, &a, &pa, &wide, &s, MF_LOAD_CLEAR, clear));
+   assert(mf_job_begin_pooled_mrt(&db, &b, &pb, &wide, &s, MF_LOAD_CLEAR, clear));
+   same_job(&a, &b);
+   reference_job_destroy(&a);
+   mf_job_destroy(&b);
+
+   /* Include both MSAA resolve refusals and empty slots before the final target. */
+   rts[0].resolve = s;
+   rts[0].resolve.bo = &resolve;
+   rts[7].surf = wide;
+   for (unsigned fmt = MF_FORMAT_BGRA8_UNORM; fmt <= MF_FORMAT_RGBA8_SNORM; ++fmt) {
+      rts[0].surf.format = fmt;
+      bool ok = reference_job_begin_targets(&da, &a, &pa, rts, MF_MAX_RTS, 320, 177, 4);
+      assert(mf_job_begin_targets(&db, &b, &pb, rts, MF_MAX_RTS, 320, 177, 4) == ok);
+      same_job(&a, &b);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+   const uint32_t layers[] = {0, 2, MF_MAX_LAYERS, 1};
+   for (unsigned i = 0; i < ARRAY_SIZE(layers); ++i) {
+      assert(reference_job_begin_targets_layers(&da, &a, &pa, rts, 2, 64, 32, 1, layers[i]));
+      assert(mf_job_begin_targets_layers(&db, &b, &pb, rts, 2, 64, 32, 1, layers[i]));
+      same_job(&a, &b);
+      reference_job_destroy(&a);
+      mf_job_destroy(&b);
+   }
+   assert(!mf_job_begin_targets_layers(&db, &b, &pb, rts, 1, 64, 32, 4, 2));
+   assert(!mf_job_begin_targets_layers(&db, &b, &pb, rts, 1, 64, 32, 1, MF_MAX_LAYERS + 1));
+   assert(!mf_job_begin_targets(&db, &b, &pb, rts, MF_MAX_RTS + 1, 64, 32, 1));
+   assert(!mf_job_begin_targets(&db, &b, &pb, rts, 1, 64, 32, 2));
+   assert(!mf_job_begin_targets(&db, &b, &pb, NULL, 0, 64, 0, 1));
+   reference_job_pool_finish(&da, &pa);
+   mf_job_pool_finish(&db, &pb);
+   assert(!first.bo_count && !second.bo_count);
+}
+
 int
 main(void)
 {
+   check_setup();
    check_submission();
    check_buffers();
    check_coverage();

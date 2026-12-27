@@ -763,3 +763,309 @@ reference_finish_submission(struct mf_job *job, struct mf_submit_cl *submit, uin
    submit->bo_handle_count = job->bo_count;
    return true;
 }
+
+static uint8_t g_scratch[4096];
+
+uint8_t *
+reference_cl_reserve(struct mf_cl *cl, uint32_t bytes)
+{
+   if (mf_cl_offset(cl) + bytes > cl->size || bytes > sizeof(g_scratch)) {
+      if (cl->job)
+         cl->job->failed = true;
+      return g_scratch;
+   }
+   uint8_t *p = cl->next;
+   cl->next += bytes;
+   return p;
+}
+
+static void
+cl_init(struct mf_cl *cl, struct mf_job *job, struct mf_bo *bo, uint32_t readahead)
+{
+   cl->job = job;
+   cl->bo = bo;
+   cl->base = cl->next = bo->map;
+   /* The CLE prefetches 'cle_readahead' bytes past what it executes; keep
+    * them inside the BO (Mesa: v3d_device_info.cle_readahead). */
+   cl->size = bo->size > readahead ? bo->size - readahead : 0;
+   reference_job_add_bo(job, bo);
+}
+
+bool reference_job_begin_targets_layers(struct mf_device *dev, struct mf_job *job,
+                                       struct mf_job_pool *pool, const struct mf_rt_target *rts,
+                                       uint32_t nrt, uint32_t width, uint32_t height,
+                                       uint32_t samples, uint32_t layers);
+
+static bool job_begin_cfg(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *job_pool_arg,
+                          const struct mf_surface *color, const struct mf_surface *color1,
+                          const struct mf_surface *zs_only, enum mf_load_action load,
+                          const float clear_color[4], const uint32_t *tile_cfg, uint32_t layers);
+
+static bool
+job_begin(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *job_pool_arg,
+          const struct mf_surface *color, const struct mf_surface *color1,
+          const struct mf_surface *zs_only, enum mf_load_action load,
+          const float clear_color[4])
+{
+   return job_begin_cfg(dev, job, job_pool_arg, color, color1, zs_only, load, clear_color, NULL, 1);
+}
+
+bool
+reference_job_begin(struct mf_device *dev, struct mf_job *job, const struct mf_surface *color,
+             enum mf_load_action load, const float clear_color[4])
+{
+   return job_begin(dev, job, NULL, color, NULL, NULL, load, clear_color);
+}
+
+bool
+reference_job_begin_pooled(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
+                    const struct mf_surface *color, enum mf_load_action load,
+                    const float clear_color[4])
+{
+   return job_begin(dev, job, pool, color, NULL, NULL, load, clear_color);
+}
+
+bool
+reference_job_begin_pooled_mrt(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
+                        const struct mf_surface *color0, const struct mf_surface *color1,
+                        enum mf_load_action load, const float clear_color[4])
+{
+   return job_begin(dev, job, pool, color0, color1, NULL, load, clear_color);
+}
+
+bool
+reference_job_begin_depth_only(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
+                        const struct mf_surface *zs, enum mf_load_action zs_load,
+                        bool zs_store, float clear_depth, uint8_t clear_stencil)
+{
+   if (!zs)
+      return false;
+   if (!job_begin(dev, job, pool, NULL, NULL, zs, MF_LOAD_DONT_CARE, NULL))
+      return false;
+   reference_job_set_zs(job, zs, zs->format, zs_load, zs_store, clear_depth, clear_stencil);
+   return !job->failed;
+}
+
+bool
+reference_job_begin_targets(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
+                     const struct mf_rt_target *rts, uint32_t nrt, uint32_t width, uint32_t height,
+                     uint32_t samples)
+{
+   return reference_job_begin_targets_layers(dev, job, pool, rts, nrt, width, height, samples, 1);
+}
+
+bool
+reference_job_begin_targets_layers(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
+                            const struct mf_rt_target *rts, uint32_t nrt, uint32_t width, uint32_t height,
+                            uint32_t samples, uint32_t layers)
+{
+   if (nrt > MF_MAX_RTS || !width || !height || (samples != 1 && samples != 4))
+      return false;
+   if (!layers)
+      layers = 1;
+   if (layers > MF_MAX_LAYERS || (layers > 1 && samples != 1))
+      return false;
+   const bool msaa = samples == 4;
+   /* a dimensions-only surface for the common set-up; targets come after */
+   struct mf_surface dim;
+   memset(&dim, 0, sizeof(dim));
+   dim.width = width;
+   dim.height = height;
+   dim.format = MF_FORMAT_RGBA8_UNORM;
+   uint32_t max_bpp = V3D_INTERNAL_BPP_32, total = 0, used = 0;
+   for (uint32_t i = 0; i < nrt; i++) {
+      if (!rts[i].surf.bo)
+         continue;
+      uint32_t type, bpp, bytes;
+      rt_internal(rts[i].surf.format, &type, &bpp, &bytes);
+      if (bpp > max_bpp)
+         max_bpp = bpp;
+      total += bytes;
+      used = i + 1;
+   }
+   /* 4x: the tile buffer holds four samples per pixel - smaller tiles (v3d_choose_tile_size) */
+   const uint32_t tile_cfg[4] = { used ? used : 1, max_bpp, total ? total : 4, msaa };
+   if (!job_begin_cfg(dev, job, pool, NULL, NULL, &dim, MF_LOAD_DONT_CARE, NULL, tile_cfg, layers))
+      return false;
+   job->general = true;
+   job->msaa = msaa;
+   job->nrt = used;
+   for (uint32_t i = 0; i < used; i++) {
+      job->rt[i] = rts[i];
+      if (rts[i].surf.bo)
+         reference_job_add_bo(job, rts[i].surf.bo);
+      if (!msaa || !rts[i].surf.bo)
+         memset(&job->rt[i].resolve, 0, sizeof(job->rt[i].resolve));
+      else if (rts[i].resolve.bo && !reference_format_tlb_resolvable(rts[i].surf.format))
+         job->failed = true;
+      else if (rts[i].resolve.bo)
+         reference_job_add_bo(job, rts[i].resolve.bo);
+   }
+   return !job->failed;
+}
+
+/* tile_cfg (general passes): { render targets, max internal bpp, total bytes per pixel, 4x MSAA } */
+static bool
+job_begin_cfg(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *job_pool_arg,
+              const struct mf_surface *color, const struct mf_surface *color1,
+              const struct mf_surface *zs_only, enum mf_load_action load,
+              const float clear_color[4], const uint32_t *tile_cfg, uint32_t layers)
+{
+   memset(job, 0, sizeof(*job));
+   job->dev = dev;
+   job->layers = layers ? layers : 1;
+   if (color) {
+      job->color = *color;
+      job->has_color = true;
+   }
+   if (color1) {
+      job->color1 = *color1;
+      job->has_color1 = true;
+   }
+   const struct mf_surface *dim_s = color ? color : zs_only;
+   if (!dim_s)
+      return false;
+   job->load = load;
+   job->clear_depth = 1.0f;
+   if (clear_color)
+      memcpy(job->clear_color, clear_color, sizeof(job->clear_color));
+   job->width = dim_s->width;
+   job->height = dim_s->height;
+
+   /* 32bpp or 64bpp (RGBA16F, BGR10A2) color, 1 or 2 RTs, no MSAA, no double buffer */
+   const bool is_f16 = color && (color->format == MF_FORMAT_RGBA16F || color->format == MF_FORMAT_BGR10A2_UNORM);
+   const uint32_t nrt = color1 ? 2u : 1u;
+   const uint32_t max_bpp = is_f16 ? V3D_INTERNAL_BPP_64 : V3D_INTERNAL_BPP_32;
+   const uint32_t total_bpp = (is_f16 ? 8u : 4u) + (color1 ? 4u : 0u);
+   if (tile_cfg)
+      v3d_choose_tile_size(dev->devinfo, tile_cfg[0], tile_cfg[1], tile_cfg[2], tile_cfg[3] != 0, false,
+                           &job->tile_w, &job->tile_h);
+   else
+      v3d_choose_tile_size(dev->devinfo, nrt, max_bpp, total_bpp, false, false, &job->tile_w, &job->tile_h);
+   job->draw_tiles_x = DIV_ROUND_UP_U(job->width, job->tile_w);
+   job->draw_tiles_y = DIV_ROUND_UP_U(job->height, job->tile_h);
+
+   const uint32_t ra = dev->devinfo->cle_readahead;
+   /* tile lists and tile state for every layer (v3dv_cmd_buffer.c job_allocate_tile_state) */
+   const uint32_t tiles = job->draw_tiles_x * job->draw_tiles_y * job->layers;
+   /* each further layer: its tile list base, generic tile list pointer and up to 256 supertiles */
+   const uint32_t rcl_size = 64 * 1024 + (job->layers - 1) * 1024;
+   struct mf_job_pool *pool = job_pool_arg;
+   if (pool) {
+      job->pooled = true;
+      if (pool->rcl && pool->rcl->size < rcl_size + ra) {
+         mf_bo_destroy(dev, pool->rcl);
+         pool->rcl = mf_bo_create(dev, rcl_size + ra, "RCL");
+      }
+      if (!pool->bcl) {
+         pool->bcl = mf_bo_create(dev, (pool->bcl_size ? pool->bcl_size : 64 * 1024) + ra, "BCL");
+         pool->rcl = mf_bo_create(dev, rcl_size + ra, "RCL");
+         pool->indirect = mf_bo_create(dev, (pool->indirect_size ? pool->indirect_size : 256 * 1024) + ra,
+                                       "indirect");
+      }
+      if (pool->tiles < tiles || !pool->tile_alloc || !pool->tile_state) {
+         mf_bo_destroy(dev, pool->tile_alloc);
+         mf_bo_destroy(dev, pool->tile_state);
+         uint32_t ta = ALIGN_U(tiles * 64, 4096) + 8192 + 512 * 1024;
+         pool->tile_alloc = mf_bo_create_ex(dev, ta, "tile_alloc", false);
+         pool->tile_state = mf_bo_create_ex(dev, tiles * 256, "TSDA", false);
+         pool->tiles = tiles;
+      }
+      job->bcl_bo = pool->bcl;
+      job->rcl_bo = pool->rcl;
+      job->indirect_bo = pool->indirect;
+      job->tile_alloc = pool->tile_alloc;
+      job->tile_state = pool->tile_state;
+   } else {
+      job->bcl_bo = mf_bo_create(dev, 64 * 1024 + ra, "BCL");
+      job->rcl_bo = mf_bo_create(dev, rcl_size + ra, "RCL");
+      job->indirect_bo = mf_bo_create(dev, 256 * 1024 + ra, "indirect");
+      /* v3d_job.c: alloc_tile_state() */
+      uint32_t tile_alloc_size = tiles * 64;
+      tile_alloc_size = ALIGN_U(tile_alloc_size, 4096) + 8192 + 512 * 1024;
+      job->tile_alloc = mf_bo_create_ex(dev, tile_alloc_size, "tile_alloc", false);
+      job->tile_state = mf_bo_create_ex(dev, tiles * 256, "TSDA", false);
+   }
+   if (!job->bcl_bo || !job->rcl_bo || !job->indirect_bo || !job->tile_alloc || !job->tile_state)
+      return false;
+
+   cl_init(&job->bcl, job, job->bcl_bo, ra);
+   cl_init(&job->rcl, job, job->rcl_bo, ra);
+   cl_init(&job->indirect, job, job->indirect_bo, ra);
+   reference_job_add_bo(job, job->tile_alloc);
+   reference_job_add_bo(job, job->tile_state);
+   if (color)
+      reference_job_add_bo(job, color->bo);
+   if (color1)
+      reference_job_add_bo(job, color1->bo);
+
+   /* v3dvx_cmd_buffer.c: job_emit_binning_prolog() */
+   mf_cl_emit(&job->bcl, NUMBER_OF_LAYERS, cfg) {
+      cfg.number_of_layers = job->layers;
+   }
+   mf_cl_emit(&job->bcl, TILE_BINNING_MODE_CFG, cfg) {
+      cfg.width_in_pixels = job->width;
+      cfg.height_in_pixels = job->height;
+      cfg.log2_tile_width = log2_tile_size(job->tile_w);
+      cfg.log2_tile_height = log2_tile_size(job->tile_h);
+   }
+   /* There's definitely nothing in the VCD cache we want. */
+   mf_cl_emit(&job->bcl, FLUSH_VCD_CACHE, bin);
+   /* Disable any leftover OQ state from another job. */
+   mf_cl_emit(&job->bcl, OCCLUSION_QUERY_COUNTER, counter);
+   /* "Binning mode lists must have a Start Tile Binning item (6) after any
+    *  prefix state data before the binning list proper starts." */
+   mf_cl_emit(&job->bcl, START_TILE_BINNING, bin);
+   job->draws_at = mf_cl_offset(&job->bcl);
+   return !job->failed;
+}
+
+static bool
+part_memory(const struct mf_job *part, const struct mf_bo *bo)
+{
+   return bo == part->rcl_bo || bo == part->tile_alloc || bo == part->tile_state;
+}
+
+bool
+reference_job_call(struct mf_job *job, struct mf_job *part)
+{
+   const struct mf_rt_target *rt = &part->rt[0];
+   const struct mf_surface *a = &job->color, *b = &rt->surf;
+   if (job->failed || job->general || !job->has_color || job->has_color1 || job->has_copy || job->has_zs ||
+       part->failed || !part->general || part->nrt != 1 || part->layers != 1 || part->msaa || part->has_zs ||
+       !part->draw_count || !part->render_bbox_only || rt->load != MF_LOAD_LOAD || !rt->store || rt->resolve.bo ||
+       !b->bo || a->bo->handle != b->bo->handle || a->format != b->format ||
+       (a->format != MF_FORMAT_RGBA8_UNORM && a->format != MF_FORMAT_BGRA8_UNORM && a->format != MF_FORMAT_RGBA16F) ||
+       a->offset != b->offset || a->stride != b->stride || a->tiling != b->tiling ||
+       job->width != part->width || job->height != part->height || job->tile_w != part->tile_w ||
+       job->tile_h != part->tile_h || part->bb_x1 <= part->bb_x0 || part->bb_y1 <= part->bb_y0 ||
+       !reference_job_has_room(job, 1024, 4096) || !reference_job_has_room(part, 64, 0))
+      return false;
+   uint32_t fresh = 0;
+   for (uint32_t i = 0; i < part->bo_count; i++) {
+      bool known = part_memory(part, part->bos[i]);
+      for (uint32_t k = 0; k < job->bo_count && !known; k++)
+         known = job->bos[k] == part->bos[i] || (part->bos[i]->handle && job->bos[k]->handle == part->bos[i]->handle);
+      fresh += !known;
+   }
+   if (job->bo_count + fresh > MF_MAX_JOB_BOS)
+      return false;
+   for (uint32_t i = 0; i < part->bo_count; i++) {
+      struct mf_bo *bo = part->bos[i];
+      if (part_memory(part, bo))
+         continue;
+      for (uint32_t k = 0; k < job->bo_count; k++)
+         if (job->bos[k]->handle == bo->handle && !bo->no_sync)
+            job->bos[k]->no_sync = false;
+      reference_job_add_bo(job, bo);
+   }
+   mf_cl_emit(&part->bcl, RETURN_FROM_SUB_LIST, ret);
+   mf_bo_wrote(part->bcl_bo, mf_cl_offset(&part->bcl));
+   mf_bo_wrote(part->indirect_bo, mf_cl_offset(&part->indirect));
+   mf_cl_emit(&job->bcl, BRANCH_TO_SUB_LIST, branch) {
+      branch.address = mf_addr(part->bcl_bo, part->draws_at);
+   }
+
+   reference_merge_coverage(job, part);
+   return !job->failed;
+}

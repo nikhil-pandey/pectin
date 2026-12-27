@@ -12,9 +12,13 @@ DEVICE_SRCS = [
     "src/device.rs",
     "src/device_ffi.rs",
     "src/job.rs",
+    "src/job/pack.rs",
     "src/job/render.rs",
+    "src/job/setup.rs",
     "src/job_ffi.rs",
+    "src/job_ffi/pack.rs",
     "src/job_ffi/render.rs",
+    "src/job_ffi/setup.rs",
 ]
 
 IOKIT_SRCS = [

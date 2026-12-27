@@ -29,6 +29,12 @@ pectin_v3d_has_draw_index(const struct v3d_device_info *info)
    return v3d_device_has_draw_index(info);
 }
 
+uint32_t
+pectin_v3d_cle_readahead(const struct v3d_device_info *info)
+{
+   return info->cle_readahead;
+}
+
 #ifdef CLOCK_UPTIME_RAW
 const int pectin_v3d_clock = CLOCK_UPTIME_RAW;
 #else

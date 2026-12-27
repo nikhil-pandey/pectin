@@ -18,6 +18,19 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# Keep the native tile-size selection with the identity probe. This section
+# depends only on the public device record and ARRAY_SIZE.
+genrule(
+    name = "choose_tile_size",
+    testonly = True,
+    srcs = ["src/broadcom/common/v3d_util.c"],
+    outs = ["src/broadcom/common/choose_tile_size.h"],
+    cmd = """
+        sed -n '/^#define V3D71_TLB_COLOR_SIZE /,/^v3d_choose_tile_size(/p;
+                /^v3d_choose_tile_size(/,/^}/ { /^v3d_choose_tile_size(/!p; }' $< > $@
+    """,
+)
+
 # Probe the real Mesa identity path without the rest of the compiler.
 cc_library(
     name = "device_probe",
@@ -25,6 +38,7 @@ cc_library(
     hdrs = [
         "src/broadcom/common/v3d_device_info.h",
         "src/broadcom/common/v3d_limits.h",
+        ":choose_tile_size",
     ],
     strip_include_prefix = "src/broadcom",
     textual_hdrs = ["src/broadcom/common/v3d_device_info.c"],
@@ -42,6 +56,7 @@ genrule(
         "src/broadcom/common/v3d_tfu.h",
         "src/broadcom/common/v3d_tiling.c",
         "src/broadcom/common/v3d_tiling.h",
+        "src/broadcom/common/v3d_util.h",
     ],
     outs = ["mesa_job.h"],
     cmd = """
@@ -51,15 +66,41 @@ genrule(
         sed -n '/^enum v3d_tiling_mode {/,/^};/p' $(location src/broadcom/common/v3d_tiling.h) >> $@
         sed -n '/^v3d_utile_.*(int cpp)/,/^}/p' $(location src/broadcom/common/v3d_tiling.c) |
             sed 's/^v3d_utile_/static uint32_t v3d_utile_/' >> $@
+        echo 'void' >> $@
+        sed -n '/^v3d_choose_tile_size(/,/height);/p' $(location src/broadcom/common/v3d_util.h) >> $@
+        echo 'static inline uint8_t' >> $@
+        sed -n '/^log2_tile_size(/,/^}/p' $(location src/broadcom/common/v3d_util.h) >> $@
+    """,
+)
+
+# Retain the generated BCL packers used by the native job reference without
+# pulling in NIR or the generated Mesa configuration headers.
+genrule(
+    name = "job_packets",
+    testonly = True,
+    srcs = [
+        "src/broadcom/cle/gen_pack_header.py",
+        "src/broadcom/cle/v3d_packet.xml",
+    ],
+    outs = ["cle/v3d_packet_v71_pack.h"],
+    cmd = """
+        python3 $(location src/broadcom/cle/gen_pack_header.py) $(location src/broadcom/cle/v3d_packet.xml) 71 |
+            sed -n -E '/^#define V3D71_(NUMBER_OF_LAYERS|TILE_BINNING_MODE_CFG|FLUSH_VCD_CACHE|OCCLUSION_QUERY_COUNTER|START_TILE_BINNING|RETURN_FROM_SUB_LIST|BRANCH_TO_SUB_LIST)_opcode /,/^#define V3D71_.*_length /p' > $@
     """,
 )
 
 cc_library(
     name = "job_headers",
     testonly = True,
-    hdrs = [":job_declarations"],
-    includes = ["."],
+    hdrs = [
+        "src/broadcom/cle/v3dx_pack.h",
+        "src/broadcom/common/v3d_macros.h",
+        ":job_declarations",
+        ":job_packets",
+    ],
+    includes = [".", "src"],
     visibility = ["//visibility:public"],
+    deps = [":device_info"],
 )
 
 # The fragment key has no compiler dependencies beyond blend enums and the

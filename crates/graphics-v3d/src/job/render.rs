@@ -65,6 +65,7 @@ pub(crate) struct Target {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Pool {
     pub bcl: *mut Buffer,
     pub rcl: *mut Buffer,

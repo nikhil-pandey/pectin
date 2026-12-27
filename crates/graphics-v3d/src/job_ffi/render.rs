@@ -12,7 +12,7 @@ unsafe extern "C" {
     safe fn pectin_v3d_supertile_grid(x: u32, y: u32) -> Grid;
 }
 
-fn grid(job: &Job) -> Grid {
+pub(super) fn grid(job: &Job) -> Grid {
     pectin_v3d_supertile_grid(job.draw_tiles_x, job.draw_tiles_y)
 }
 
@@ -28,22 +28,32 @@ unsafe fn rectangles<'a>(rects: *const Rect, count: u32) -> &'a [Rect] {
 }
 
 /// # Safety
-/// Supply a live BO and the exclusive, initialized job. Existing BO handles
-/// and the incoming handle must stay readable while the list is examined.
-unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
-    let count = job.bo_count as usize;
-    let Some(buffers) = job.bos.get(..count) else {
-        job.failed = true;
-        return;
-    };
+/// Supply live buffer records with readable handles for the entire list.
+pub(super) unsafe fn contains(buffers: &[*mut Buffer], bo: *mut Buffer) -> bool {
     // SAFETY: The incoming and previously registered descriptors are live.
     // Read only the handle, since other BO fields may change independently.
     let handle = unsafe { (*bo).handle };
     for &known in buffers {
         // SAFETY: Only the job's initialized, retained list prefix is inspected.
         if known == bo || (handle != 0 && unsafe { (*known).handle } == handle) {
-            return;
+            return true;
         }
+    }
+    false
+}
+
+/// # Safety
+/// Supply a live BO and the exclusive, initialized job. Existing BO handles
+/// and the incoming handle must stay readable while the list is examined.
+pub(super) unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
+    let count = job.bo_count as usize;
+    let Some(buffers) = job.bos.get(..count) else {
+        job.failed = true;
+        return;
+    };
+    // SAFETY: The job retains both the registered list and the new wrapper.
+    if unsafe { contains(buffers, bo) } {
+        return;
     }
     if let Some(slot) = job.bos.get_mut(count) {
         *slot = bo;
@@ -106,7 +116,7 @@ unsafe extern "C" fn mf_job_set_zs_targets(
 /// surface whose BO the caller retains through GPU completion.
 // SAFETY: Unique mfv3d.h attachment entry point.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_set_zs(
+pub(super) unsafe extern "C" fn mf_job_set_zs(
     job: *mut Job,
     zs: *const Surface,
     mut format: u32,
@@ -289,7 +299,8 @@ unsafe extern "C" fn mf_job_copy_only(
 /// # Safety
 /// Lend two distinct, exclusive initialized jobs after mf_job_call has
 /// checked compatible grids, attachments and a nonempty part bounding box.
-// SAFETY: Private mfv3d_job.c entry point after the native branch packet.
+// SAFETY: Only exposed for comparison against the original coverage logic.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
     // SAFETY: The parent encoder owns both the caller and called list.
