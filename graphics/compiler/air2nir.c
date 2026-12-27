@@ -2623,7 +2623,9 @@ s32_block_uniform(struct ctx *c, LLVMBasicBlockRef bb, bool *in_cycle)
    if (!seen[bi])
       return true;
    *in_cycle = true;
-   LLVMValueRef stack[64];
+   /* A branch consumes a depth slot before its condition is visited.
+    * Empty slots must not look like ancestors during cycle detection. */
+   LLVMValueRef stack[64] = {0};
    for (unsigned x = 0; x < n; x++) {
       if (!seen[x])
          continue;

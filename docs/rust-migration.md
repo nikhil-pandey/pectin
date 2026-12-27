@@ -660,6 +660,12 @@ removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
 
+**AIR loop uniformity.** At `6867c23`, MemorySanitizer reported a read of uninitialized stack storage in
+`s32_uniform`. Branch traversal skips a slot before checking the condition for cycles. With a loop conditioned
+on `threadID < 32`, placing that condition in the skipped slot changed the result from varying to uniform.
+Zero-initialize the ancestor array in `s32_block_uniform` before traversal. The same reproducer reports a
+varying condition and passes MemorySanitizer. Preserve the existing depth limit and branch traversal.
+
 **Rejected vertex coordinates.** At `67b3fab`, the vertex loop in `graphics/metal/device.m` leaves texture
 coordinates unwritten when an index is negative, an attribute fetch fails or projection rejects a vertex.
 The compositor's `read_area` scans every first UV pair, including rejected slots. Initialize those two values
