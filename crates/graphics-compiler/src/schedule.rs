@@ -303,12 +303,29 @@ pub(crate) fn cancel_background<Job>(
     cancelled
 }
 
+pub(crate) fn pipeline_status(state: Translation, mut next: impl FnMut() -> Variant) -> (i32, u32) {
+    let mut completed = 0u32;
+    loop {
+        match next() {
+            Variant::Missing => break,
+            Variant::Done => completed = completed.wrapping_add(1),
+            Variant::Queued | Variant::Compiling => {}
+        }
+    }
+    let translated = match state {
+        Translation::Done => 1,
+        Translation::Failed => -1,
+        _ => 0,
+    };
+    (translated, completed)
+}
+
 pub(crate) fn thread_limit(setting: i32, configured: u32, active: impl FnOnce() -> i32) -> u32 {
     if (1..=16).contains(&setting) {
         return setting as u32;
     }
     if configured != 0 {
-        return configured;
+        return configured.min(16);
     }
     match active() {
         ..=0 => 2,

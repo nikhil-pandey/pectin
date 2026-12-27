@@ -117,6 +117,13 @@ _Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V
 
 uint8_t pectin_translation_action(uint8_t state, uint8_t request, bool destroyed);
 uint8_t pectin_variant_action(uint8_t state, uint8_t request, bool ok, bool destroyed);
+/* Under the queue or pipeline lock, respectively. The variant cursor
+ * returns RP_V_MISSING at the end. The status output is optional. */
+uint32_t pectin_compile_pending(const struct pectin_compile_queue *);
+uint32_t pectin_pipeline_status(uint8_t state, const void *cursor, uint8_t (*next)(const void **), int *translated);
+bool pectin_render_writes_memory(bool vertex_read_only, bool fragment_read_only);
+bool pectin_render_can_join(bool fixed, bool writes, uint32_t vertex, uint32_t fragment);
+uint32_t pectin_render_unsampled(bool fragment, uint32_t vertex, uint32_t textures, uint32_t sampled);
 uint32_t pectin_compile_threads(int setting, uint32_t configured, int (*active)(void));
 
 /* Each callback completes synchronously and keeps its context private to the

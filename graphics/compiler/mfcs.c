@@ -3529,7 +3529,7 @@ mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
    char err[256];
    if (!rp_ensure_translated(p, err, sizeof(err)))
       return 0;
-   return stage ? p->fs.tex_mask & ~p->fs.tmu_tex_mask : p->vs.tex_mask;
+   return pectin_render_unsampled(stage != 0, p->vs.tex_mask, p->fs.tex_mask, p->fs.tmu_tex_mask);
 }
 
 static bool
@@ -3595,7 +3595,7 @@ discard:
 void
 mfrp_set_compile_threads(unsigned n)
 {
-   g_rp_thread_limit = n > 16 ? 16 : n;
+   g_rp_thread_limit = n;
 }
 
 static uint8_t
@@ -3639,15 +3639,21 @@ mfrp_cancel_background(void)
    return n;
 }
 
+static uint8_t
+rp_next_variant_state(const void **cursor)
+{
+   const struct rp_variant *v = *cursor;
+   if (!v)
+      return RP_V_MISSING;
+   *cursor = v->next;
+   return v->state;
+}
+
 uint32_t
 mfrp_debug_pipeline_state(struct mfrp_pipeline *p, int *translated)
 {
-   uint32_t n = 0;
    pthread_mutex_lock(&p->lock);
-   for (const struct rp_variant *v = p->variants; v; v = v->next)
-      n += v->state == RP_V_DONE;
-   if (translated)
-      *translated = p->xlate == RP_X_DONE ? 1 : p->xlate == RP_X_FAILED ? -1 : 0;
+   const uint32_t n = pectin_pipeline_status(p->xlate, p->variants, rp_next_variant_state, translated);
    pthread_mutex_unlock(&p->lock);
    return n;
 }
@@ -3660,10 +3666,8 @@ mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, 
    if (compiles)
       *compiles = __atomic_load_n(&g_rp_ncompiles, __ATOMIC_RELAXED);
    if (queued) {
-      uint32_t n = 0;
       pthread_mutex_lock(&g_rpq_lock);
-      for (const struct rp_job *j = g_rpq.head; j; j = j->next)
-         n++;
+      const uint32_t n = pectin_compile_pending(&g_rpq);
       pthread_mutex_unlock(&g_rpq_lock);
       *queued = n;
    }
@@ -3688,8 +3692,10 @@ int
 mfrp_can_join(struct mfrp_pipeline *p)
 {
    pthread_mutex_lock(&p->lock);
-   const bool ok = p->xlate == RP_X_DONE && p->qc_fixed_position &&
-                   p->vs.read_only && p->fs.read_only && !p->vs.tex_mask && !p->fs.tex_mask;
+   /* Translation writes stage fields outside the lock until publication. */
+   const bool ok = p->xlate == RP_X_DONE &&
+                   pectin_render_can_join(p->qc_fixed_position, mfrp_pipeline_writes_memory(p),
+                                          p->vs.tex_mask, p->fs.tex_mask);
    pthread_mutex_unlock(&p->lock);
    return ok;
 }
@@ -5308,8 +5314,9 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
 int
 mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p)
 {
-   return !__atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED) ||
-          !__atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
+   const bool vertex = __atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED);
+   const bool fragment = __atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
+   return pectin_render_writes_memory(vertex, fragment);
 }
 
 int

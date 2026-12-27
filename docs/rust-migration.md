@@ -295,6 +295,7 @@ flowchart TD
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> PipelineRefs[Creator and queued job lifetimes]
     CompileQueue --> Admission[Worker assignment, queue admission and cancellation]
+    CompileQueue --> Query[Pipeline status, memory access and draw eligibility]
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
     VertexFinish --> RenderCompile[Variant compilation and vertex shader reuse]
@@ -454,7 +455,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred,BindingTrace integrated
+    class Deferred,BindingTrace,Query integrated
     class Compiler,AIR active
 ```
 
@@ -893,6 +894,12 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Pipeline queries from `a3247ef` matched 32,805 translation and variant combinations, 1,025 queue counts,
+65,536 thread limits and texture masks, and 524,288 join and write checks. Both Darwin objects reference
+Rust. The atomic query passed the same concurrent publication probe as the corrected C implementation.
+Offline checks covered configuration, polling, clip, argument buffers, mip cache, open passes and 131
+shared jobs. Verify live compiler priority and scheduling on macOS.
 
 Compiler initialization from `3e20cab` matched 41,472 four-call sequences with scripted device operations.
 The comparisons covered cached successes and failures, alternate backends, resource cleanup, scratch

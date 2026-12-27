@@ -829,6 +829,37 @@ unsafe extern "C" fn pectin_render_config_key(
     key.configure(size, stencil, |i| unsafe { config[i].assume_init() });
 }
 
+// SAFETY: Value-only export matching mfcs_render.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_writes_memory(
+    vertex_read_only: bool,
+    fragment_read_only: bool,
+) -> bool {
+    render::draw::writes_memory(vertex_read_only, fragment_read_only)
+}
+
+// SAFETY: Value-only export matching mfcs_render.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_can_join(
+    fixed: bool,
+    writes: bool,
+    vertex: u32,
+    fragment: u32,
+) -> bool {
+    render::draw::can_join(fixed, writes, vertex, fragment)
+}
+
+// SAFETY: Value-only export matching mfcs_render.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_unsampled(
+    fragment: bool,
+    vertex: u32,
+    textures: u32,
+    sampled: u32,
+) -> u32 {
+    render::draw::unsampled(fragment, vertex, textures, sampled)
+}
+
 // SAFETY: Sole value-only implementation of pectin_render_trace_size.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_trace_size(width: u32, height: u32) -> bool {

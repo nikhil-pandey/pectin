@@ -5,6 +5,27 @@ use crate::resources::Capacity;
 use crate::texture::SLOTS;
 use core::mem::offset_of;
 
+pub(crate) fn writes_memory(vertex_read_only: bool, fragment_read_only: bool) -> bool {
+    !vertex_read_only || !fragment_read_only
+}
+
+pub(crate) fn can_join(
+    fixed: bool,
+    writes: bool,
+    vertex_textures: u32,
+    fragment_textures: u32,
+) -> bool {
+    fixed && !writes && vertex_textures == 0 && fragment_textures == 0
+}
+
+pub(crate) fn unsampled(fragment: bool, vertex: u32, textures: u32, sampled: u32) -> u32 {
+    if fragment {
+        textures & !sampled
+    } else {
+        vertex
+    }
+}
+
 // Large passes include vertex details. Texture bindings and shadow copies
 // use the same threshold independently of the pass size.
 pub(crate) fn trace_size(width: u32, height: u32) -> bool {
@@ -190,7 +211,7 @@ impl Batch {
 
     fn encode(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
         use Step::*;
-        let read_only = self.vertex_read_only && self.fragment_read_only;
+        let read_only = !writes_memory(self.vertex_read_only, self.fragment_read_only);
         if perform(Params, 0) == 0
             || perform(BindVertex, 0) == 0
             || perform(BindFragment, 0) == 0

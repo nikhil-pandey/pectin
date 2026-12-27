@@ -183,6 +183,44 @@ const _: () = {
 };
 
 /// # Safety
+/// Hold the queue lock and lend a finite list of live jobs until return.
+// SAFETY: Unique definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_compile_pending(queue: &Queue) -> u32 {
+    let mut cursor = queue.head;
+    let mut count = 0u32;
+    while !cursor.is_null() {
+        // SAFETY: All links are initialized and stable under the queue lock.
+        cursor = unsafe { (*cursor).next };
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+/// # Safety
+/// Keep the pipeline locked. The synchronous callback advances the supplied
+/// cursor, returning a valid state or Missing at the end. It must not retain
+/// the cursor or unwind. Supply a disjoint writable status or null.
+// SAFETY: Unique definition matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pipeline_status(
+    state: Translation,
+    mut cursor: *const c_void,
+    next: unsafe extern "C" fn(*mut *const c_void) -> Variant,
+    translated: *mut i32,
+) -> u32 {
+    let (status, completed) = schedule::pipeline_status(state, || {
+        // SAFETY: The lock keeps all variants live for this traversal.
+        unsafe { next(&mut cursor) }
+    });
+    if !translated.is_null() {
+        // SAFETY: A non-null pointer designates one writable native int.
+        unsafe { translated.write(status) };
+    }
+    completed
+}
+
+/// # Safety
 /// Exclusively own the initialized queue and all its live, disjoint nodes under
 /// the queue lock. The new job must be initialized, unlinked, disjoint from the
 /// list and kept alive and untouched until returned by pop or drain.
