@@ -15,6 +15,7 @@ pub(crate) mod pointer;
 pub(crate) mod simd;
 pub(crate) mod specialize;
 pub(crate) mod texture;
+pub(crate) mod unroll;
 
 // LLVM shift counts have the value's width. V3D itself widens narrow
 // counts but NIR needs the low 32 bits before splitting a 64-bit shift.

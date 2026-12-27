@@ -61,7 +61,7 @@ done
 # Compare serialized NIR before optimization can erase differences.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
-for name in bc_nir math_nir air_lower; do
+for name in bc_nir math_nir air_lower unroll_nir; do
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}"
     "./$name"

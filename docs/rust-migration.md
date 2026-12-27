@@ -263,6 +263,7 @@ flowchart TD
     Metal --> AIR[AIR parsing and lowering]
     Pointers --> Addresses[Pointer comparisons, selects and phi stores]
     AIR --> Flow[Block order and SIMD barrier uniformity]
+    Flow --> Unroll[Private array loop unrolling]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
@@ -374,7 +375,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -680,6 +681,11 @@ The native test suite compares these outputs alongside the BC workloads.
 The stitching port from `423e26b` shares the LLVM reader with reflection. LLVM 18.1.8 on Linux ARM64 matched
 169 stitching records and 12 function-constant tables against the C reference, with all 81 reflection lookups
 rechecked. Run the Apple compiler oracle and signed Metal bundle on macOS before retiring the C reference.
+
+Private array loop selection and pass ordering from `c203d6e` matched 180 original shaders and 226,840
+serialized bytes in both release and debug Mesa runs. The compiler still tries at most eight rounds with
+a limit of 64 iterations. The comparison covers nested loops, branch placement, fixed and dynamic indices,
+restoration of compiler options and loop control. Both Darwin objects call Rust.
 
 AIR specialization from `9ae9698` matched 644 comparisons and 3,724,936 bitcode bytes after the LLVM
 input corrections. The existing optional-buffer test matched the original target and buffer masks and

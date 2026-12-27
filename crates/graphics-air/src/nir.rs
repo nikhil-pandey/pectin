@@ -108,6 +108,8 @@ pub(crate) mod simd;
 #[cfg(not(test))]
 pub(crate) mod texture;
 #[cfg(not(test))]
+pub(crate) mod unroll;
+#[cfg(not(test))]
 pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 
 /// # Safety

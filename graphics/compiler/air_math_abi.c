@@ -357,3 +357,79 @@ pectin_nir_slice_store(nir_builder *b, uint32_t slot, value dst_size, value memb
       b->shader->info.num_images = slot + 1;
    b->shader->info.writes_memory = true;
 }
+
+/* Structured NIR lists begin and end with a block. Keep Mesa's intrusive
+ * list layout and temporary compiler options on this side of the ABI. */
+nir_cf_node *
+pectin_air_entry(nir_shader *s)
+{
+   return &nir_start_block(nir_shader_get_entrypoint(s))->cf_node;
+}
+
+nir_cf_node *
+pectin_air_next(nir_cf_node *node)
+{
+   return nir_cf_node_next(node);
+}
+
+uint8_t
+pectin_air_children(nir_cf_node *node, nir_cf_node **first, nir_cf_node **second)
+{
+   switch (node->type) {
+   case nir_cf_node_if:
+      *first = &nir_if_first_then_block(nir_cf_node_as_if(node))->cf_node;
+      *second = &nir_if_first_else_block(nir_cf_node_as_if(node))->cf_node;
+      return 1;
+   case nir_cf_node_loop:
+      *first = &nir_loop_first_block(nir_cf_node_as_loop(node))->cf_node;
+      return 2;
+   case nir_cf_node_block:
+      nir_foreach_instr(instr, nir_cf_node_as_block(node)) {
+         if (instr->type != nir_instr_type_deref)
+            continue;
+         nir_deref_instr *d = nir_instr_as_deref(instr);
+         if (d->deref_type == nir_deref_type_array && nir_deref_mode_is(d, nir_var_function_temp) &&
+             !nir_src_is_const(d->arr.index))
+            return 3;
+      }
+      break;
+   default:
+      break;
+   }
+   return 0;
+}
+
+void
+pectin_air_loop_control(nir_cf_node *node, bool allow)
+{
+   nir_cf_node_as_loop(node)->control = allow ? nir_loop_control_none : nir_loop_control_dont_unroll;
+}
+
+void
+pectin_air_unroll_passes(nir_shader *s, uint32_t limit, void (*run)(void *))
+{
+   const nir_shader_compiler_options *own = s->options;
+   nir_shader_compiler_options more = *own;
+   more.max_unroll_iterations = limit;
+   s->options = &more;
+   run(s);
+   s->options = own;
+}
+
+bool
+pectin_air_optimize(nir_shader *s, uint8_t pass)
+{
+   bool progress = false;
+   switch (pass) {
+   case 0: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
+   case 1: NIR_PASS(_, s, nir_lower_alu_to_scalar, NULL, NULL); break;
+   case 2: NIR_PASS(_, s, nir_opt_copy_prop); break;
+   case 3: NIR_PASS(_, s, nir_opt_constant_folding); break;
+   case 4: NIR_PASS(_, s, nir_opt_algebraic); break;
+   case 5: NIR_PASS(_, s, nir_opt_cse); break;
+   case 6: NIR_PASS(_, s, nir_opt_dce); break;
+   case 7: NIR_PASS(progress, s, nir_opt_loop_unroll); break;
+   default: abort();
+   }
+   return progress;
+}
