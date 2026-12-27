@@ -130,3 +130,36 @@ unsafe extern "C" fn mfcs_bind_depth_plane(texture: &mut Texture) {
 unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_int) {
     texture.bind_stencil(combined != 0);
 }
+
+// SAFETY: Unique value-only export matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_counter(offset: u32, size: usize) -> crate::pass::Counter {
+    crate::pass::counter(offset, size).unwrap_or(crate::pass::Counter {
+        buffer: u32::MAX,
+        offset: 0,
+    })
+}
+
+/// # Safety
+/// Supply one initialized mode block and its zero-filled, synchronized GPU
+/// allocation. Each active slot in results must provide eight writable bytes
+/// disjoint from both inputs and initialized when accumulating. No alignment
+/// is required. The native pass owner excludes concurrent access.
+// SAFETY: Unique definition matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_visibility(
+    modes: &[u8; crate::pass::COUNTERS],
+    gpu: &[u8; crate::pass::COUNTER_BYTES],
+    results: *mut u8,
+    add: bool,
+) {
+    crate::pass::visibility(modes, gpu, |slot, boolean, count| {
+        // SAFETY: Only slots checked at counter allocation are marked active.
+        // In overwrite mode the previous result may be uninitialized.
+        unsafe {
+            let dst = results.add(slot * 8).cast::<u64>();
+            let previous = if add { dst.read_unaligned() } else { 0 };
+            dst.write_unaligned(crate::pass::accumulate(previous, boolean, count));
+        }
+    });
+}

@@ -565,3 +565,58 @@ const _: () = {
     assert!(offset_of!(Texture, owned_bo) == 178);
     assert!(offset_of!(Texture, surface_id) == 180);
 };
+
+// Metal exposes 32,768 eight-byte results. V3D groups its 32-bit counters
+// in rows of 16 at 1 KiB intervals (Mesa v3dv_query.c).
+pub const COUNTERS: usize = 1024;
+const MAX_COUNTERS: usize = 32768;
+pub const COUNTER_BYTES: usize = counter_offset(COUNTERS);
+
+const fn counter_offset(index: usize) -> usize {
+    index / 16 * 1024 + index % 16 * 4
+}
+
+#[repr(C)]
+pub struct Counter {
+    pub buffer: u32,
+    pub offset: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Counter>() == 8 && align_of::<Counter>() == 4);
+    assert!(offset_of!(Counter, buffer) == 0 && offset_of!(Counter, offset) == 4);
+};
+
+pub fn counter(offset: u32, size: usize) -> Option<Counter> {
+    let offset = offset as usize;
+    let slot = offset / 8;
+    if !offset.is_multiple_of(8) || slot >= MAX_COUNTERS || offset + 8 > size {
+        return None;
+    }
+    Some(Counter {
+        buffer: (slot / COUNTERS) as u32,
+        offset: counter_offset(slot % COUNTERS) as u32,
+    })
+}
+
+pub fn visibility(
+    modes: &[u8; COUNTERS],
+    gpu: &[u8; COUNTER_BYTES],
+    mut update: impl FnMut(usize, bool, u32),
+) {
+    for (index, &mode) in modes.iter().enumerate() {
+        if mode != 0 {
+            let at = counter_offset(index);
+            let count = u32::from_ne_bytes([gpu[at], gpu[at + 1], gpu[at + 2], gpu[at + 3]]);
+            update(index, mode == 1, count);
+        }
+    }
+}
+
+pub fn accumulate(previous: u64, boolean: bool, count: u32) -> u64 {
+    if boolean {
+        previous | u64::from(count != 0)
+    } else {
+        previous.wrapping_add(u64::from(count))
+    }
+}

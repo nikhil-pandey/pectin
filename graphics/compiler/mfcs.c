@@ -6965,10 +6965,6 @@ struct rp_chunk {
 
 /* A desktop pass with more draws than this renders the whole bounding box of its draws. */
 #define RP_BOUND_DRAWS 64
-/* Apple's largest offset of a visibility result is 262,136 bytes. */
-#define RP_MAX_COUNTERS 32768u
-#define RP_BO_COUNTERS 1024u
-
 struct mfrp_pass {
    struct mfrp_output output;
    bool writes_memory;             /* a draw used a pipeline that stores to buffers or textures */
@@ -7797,13 +7793,6 @@ rp_release_shadows_locked(struct mfrp_pass *ps)
       }
    }
    ps->nshadow = ps->nshadow_copied = 0;
-}
-
-/* The hardware takes 16 counters in a row, each row at a multiple of 1024 bytes (Mesa v3dv_query.c). */
-static uint32_t
-rp_counter_offset(uint32_t i)
-{
-   return i / 16 * 1024 + i % 16 * 4;
 }
 
 static void
@@ -8826,16 +8815,16 @@ mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int a
 static struct mf_bo *
 rp_counter_locked(struct mfrp_pass *ps, uint32_t offset, uint32_t *at, char *err, size_t err_size)
 {
-   const uint32_t i = offset / 8;
-   if (!ps->vis_results || offset % 8 || offset > ps->vis_size || ps->vis_size - offset < 8 || i >= RP_MAX_COUNTERS) {
+   const struct pectin_counter counter = pectin_pass_counter(offset, ps->vis_size);
+   if (!ps->vis_results || counter.buffer == UINT32_MAX) {
       snprintf(err, err_size, "visibility result at offset %u: no 8 bytes for it in the pass's result buffer", offset);
       return NULL;
    }
    if (!ps->vis_mode)
       ps->vis_mode = calloc(RP_MAX_COUNTERS, 1);
-   struct mf_bo **bo = &ps->vis_bo[i / RP_BO_COUNTERS];
+   struct mf_bo **bo = &ps->vis_bo[counter.buffer];
    if (ps->vis_mode && !*bo) {
-      const uint32_t size = rp_counter_offset(RP_BO_COUNTERS);
+      const uint32_t size = RP_COUNTER_BYTES;
       *bo = mf_bo_create(&g_dev, size, "mfrp_counters");
       if (*bo && (*bo)->map)
          memset((*bo)->map, 0, size);
@@ -8844,7 +8833,7 @@ rp_counter_locked(struct mfrp_pass *ps, uint32_t offset, uint32_t *at, char *err
       snprintf(err, err_size, "out of GPU memory for visibility results");
       return NULL;
    }
-   *at = rp_counter_offset(i % RP_BO_COUNTERS);
+   *at = counter.offset;
    return *bo;
 }
 
@@ -8869,21 +8858,11 @@ rp_write_visibility_locked(struct mfrp_pass *ps)
          continue;
       if (g_dev.ops->bo_sync && !g_dev.ops->bo_sync(g_dev.backend, ps->vis_bo[b]))
          return false;
-      for (uint32_t i = 0; i < RP_BO_COUNTERS; i++) {
-         const uint32_t slot = b * RP_BO_COUNTERS + i;
-         if (!ps->vis_mode[slot])
-            continue;
-         uint32_t count;
-         memcpy(&count, (const uint8_t *)ps->vis_bo[b]->map + rp_counter_offset(i), sizeof(count));
-         uint64_t result = 0;
-         if (ps->vis_add)
-            memcpy(&result, ps->vis_results + slot * 8, sizeof(result));
-         if (ps->vis_mode[slot] == 1)
-            result |= count != 0;
-         else
-            result += count;
-         memcpy(ps->vis_results + slot * 8, &result, sizeof(result));
-      }
+      /* A failed allocation without a mapping never activates a slot. */
+      if (!ps->vis_bo[b]->map)
+         continue;
+      const uint32_t first = b * RP_BO_COUNTERS;
+      pectin_pass_visibility(ps->vis_mode + first, ps->vis_bo[b]->map, ps->vis_results + first * 8, ps->vis_add);
    }
    return true;
 }

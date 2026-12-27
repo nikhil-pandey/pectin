@@ -207,9 +207,44 @@ check_textures(void)
    }
 }
 
+static void
+check_counters(void)
+{
+   for (uint32_t i = 0; i < 32768; ++i) {
+      const uint32_t off = i * 8, local = i % 1024;
+      struct pectin_counter c = pectin_pass_counter(off, off + 8);
+      assert(c.buffer == i / 1024 && c.offset == local / 16 * 1024 + local % 16 * 4);
+      assert(pectin_pass_counter(off, off + 7).buffer == UINT32_MAX);
+      assert(pectin_pass_counter(off + 1, SIZE_MAX).buffer == UINT32_MAX);
+   }
+   assert(pectin_pass_counter(32768 * 8, SIZE_MAX).buffer == UINT32_MAX);
+   assert(pectin_pass_counter(UINT32_MAX - 7, SIZE_MAX).buffer == UINT32_MAX);
+   uint8_t modes[1024], gpu[65536] = {0}, results[8194], expected[8194];
+   for (unsigned add = 0; add <= 1; ++add) {
+      memset(results, 0xff, sizeof(results));
+      memcpy(expected, results, sizeof(results));
+      for (unsigned i = 0; i < 1024; ++i) {
+         modes[i] = i % 3;
+         uint32_t count = i % 5 ? i * 7 : 0;
+         memcpy(gpu + i / 16 * 1024 + i % 16 * 4, &count, sizeof(count));
+         if (!modes[i])
+            continue;
+         uint64_t value = add ? UINT64_MAX : 0;
+         if (modes[i] == 1)
+            value |= count != 0;
+         else
+            value += count;
+         memcpy(expected + 1 + 8 * i, &value, 8);
+      }
+      pectin_pass_visibility(modes, gpu, results + 1, add);
+      assert(!memcmp(results, expected, sizeof(results)));
+   }
+}
+
 int
 main(void)
 {
+   check_counters();
    check_attachments();
    check_images();
    check_textures();

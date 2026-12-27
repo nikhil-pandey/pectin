@@ -5,6 +5,19 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
+struct pectin_counter {
+   uint32_t buffer, offset; /* UINT32_MAX buffer for an invalid result slot */
+};
+_Static_assert(sizeof(struct pectin_counter) == 8 && _Alignof(struct pectin_counter) == 4 &&
+               offsetof(struct pectin_counter, buffer) == 0 && offsetof(struct pectin_counter, offset) == 4,
+               "pectin_counter");
+struct pectin_counter pectin_pass_counter(uint32_t offset, size_t size);
+/* One fully initialized and synchronized BO. Only active result slots are
+ * accessed. Their previous bytes must be initialized when adding. */
+void pectin_pass_visibility(const uint8_t modes[RP_BO_COUNTERS], const uint8_t gpu[RP_COUNTER_BYTES],
+                            uint8_t *results, bool add);
+
 struct pectin_pass_formats {
    uint32_t (*cpp)(enum mf_format);
    bool (*resolvable)(enum mf_format);
