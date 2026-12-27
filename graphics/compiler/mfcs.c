@@ -2832,6 +2832,44 @@ rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
    return true;
 }
 
+struct rp_vertex_finish {
+   struct mfrp_pipeline *p;
+   struct rp_variant *v;
+   struct rp_vs_job *vertex;
+   struct rp_cs_job *coordinate;
+   nir_shader *source;
+   const struct rp_variant *lender;
+   uint64_t start;
+};
+
+static bool
+rp_vertex_step(void *context, uint8_t step)
+{
+   struct rp_vertex_finish *job = context;
+   struct rp_variant *v = job->v;
+   struct mf_shader *cs = &job->coordinate->cs, *vs = &job->vertex->out;
+   switch (step) {
+   case RP_VS_INPUTS_MATCH: return mf_pipeline_fs_inputs_equal(&v->rp, &job->vertex->in);
+   case RP_VS_DROP_VERTEX: mf_shader_destroy(&g_dev, vs); break;
+   case RP_VS_REPORT_MISMATCH:
+      logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
+            job->p->name, v->serial);
+      break;
+   case RP_VS_DROP_COORDINATE: mf_shader_destroy(&g_dev, cs); break;
+   case RP_VS_FREE_SOURCE: ralloc_free(job->source); break;
+   case RP_VS_DROP_PIPELINE: mf_pipeline_destroy(&g_dev, &v->rp); break;
+   case RP_VS_FIND_LENDER:
+      job->lender = rp_vs_lender(job->p, v, &v->rp, NULL);
+      return job->lender != NULL;
+   case RP_VS_START_TIMER: job->start = rp_now_us(); break;
+   case RP_VS_BORROW: return mf_pipeline_borrow_vs(&g_dev, &v->rp, &job->lender->rp, g_log);
+   case RP_VS_FINISH: return mf_pipeline_finish_vertex(&g_dev, cs, vs, &v->rp, g_log);
+   case RP_VS_COMPILE: return mf_pipeline_compile_vs_with_cs(&g_dev, job->source, cs, &v->rp, g_log);
+   default: return false;
+   }
+   return true;
+}
+
 /* Compiles variant v (state RP_V_COMPILING, owned by the caller) without any
  * global lock: the fragment shader on this thread, the coordinate shader on
  * another and the render vertex shader, which needs the FS's inputs, on a
@@ -2947,44 +2985,10 @@ rp_compile_variant(struct mfrp_pipeline *p, struct rp_variant *v)
       rp_cs_thread(&cj);
    if (vj.started)
       pthread_join(vj.t, NULL);
-   /* the VS compiled alongside is used only if the compiled FS has the inputs
-    * it was compiled for */
-   const bool vs_alongside = vj.started && vj.ok && fs_ok && mf_pipeline_fs_inputs_equal(&v->rp, &vj.in);
-   if (vj.started && !vs_alongside) {
-      mf_shader_destroy(&g_dev, &vj.out);
-      if (fs_ok && vj.ok)
-         logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
-               p->name, v->serial);
-   }
-   if (!fs_ok || !cj.ok) {
-      if (vs_alongside)
-         mf_shader_destroy(&g_dev, &vj.out);
-      mf_shader_destroy(&g_dev, &cj.cs);
-      ralloc_free(vs);
-      if (fs_ok)
-         mf_pipeline_destroy(&g_dev, &v->rp);
-      snprintf(err, err_size, "%s: V3D compile failed", p->name);
-      logf_("mfrp: %s", err);
-      return false;
-   }
-
-   const struct rp_variant *lender = rp_vs_lender(p, v, &v->rp, NULL);
-   bool ok;
-   const uint64_t tv = rp_now_us();
-   if (lender) {
-      if (vs_alongside)
-         mf_shader_destroy(&g_dev, &vj.out);
-      mf_shader_destroy(&g_dev, &cj.cs);
-      ralloc_free(vs);
-      ok = mf_pipeline_borrow_vs(&g_dev, &v->rp, &lender->rp, g_log);
-   } else if (vs_alongside) {
-      ralloc_free(vs);
-      ok = mf_pipeline_finish_vertex(&g_dev, &cj.cs, &vj.out, &v->rp, g_log);
-   } else {
-      ok = mf_pipeline_compile_vs_with_cs(&g_dev, vs, &cj.cs, &v->rp, g_log);
-   }
-   const uint64_t vs_us = rp_now_us() - tv;
-   if (!ok) {
+   struct rp_vertex_finish finish = { .p = p, .v = v, .vertex = &vj, .coordinate = &cj, .source = vs };
+   const uint8_t result = pectin_finish_vertex(vj.started, vj.ok, fs_ok, cj.ok, &finish, rp_vertex_step);
+   const uint64_t vs_us = fs_ok && cj.ok ? rp_now_us() - finish.start : 0;
+   if (result == RP_VS_FAILED) {
       snprintf(err, err_size, "%s: V3D compile failed", p->name);
       logf_("mfrp: %s", err);
       return false;
@@ -2992,11 +2996,11 @@ rp_compile_variant(struct mfrp_pipeline *p, struct rp_variant *v)
    logf_("mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units "
          "(%llu ms: FS %llu, CS %llu alongside, VS %llu%s)", p->name, v->serial, key->points ? " (points)" : "",
          v->rp.vs.qpu_count,
-         lender ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
+         result == RP_VS_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
          (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(fs_us / 1000),
          (unsigned long long)(cj.us / 1000),
-         (unsigned long long)((vs_alongside && !lender ? vj.us : vs_us) / 1000),
-         vs_alongside && !lender ? " alongside" : "");
+         (unsigned long long)((result == RP_VS_PARALLEL ? vj.us : vs_us) / 1000),
+         result == RP_VS_PARALLEL ? " alongside" : "");
    return true;
 }
 

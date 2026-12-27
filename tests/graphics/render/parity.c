@@ -20,6 +20,62 @@ read_cpus(void)
    return active_cpus;
 }
 
+struct vertex_trace {
+   uint8_t steps[12];
+   unsigned count;
+   bool match, lender, ok;
+};
+
+static bool
+vertex_step(void *context, uint8_t step)
+{
+   struct vertex_trace *trace = context;
+   assert(trace->count < sizeof(trace->steps));
+   trace->steps[trace->count++] = step;
+   if (step == RP_VS_INPUTS_MATCH) return trace->match;
+   if (step == RP_VS_FIND_LENDER) return trace->lender;
+   return trace->ok;
+}
+
+/* Completion order from rp_compile_variant at dd1370e. */
+static void
+check_vertex_finish(void)
+{
+   for (unsigned flags = 0; flags < 128; flags++) {
+      const bool started = flags & 1, vertex = flags & 2, fragment = flags & 4, coordinate = flags & 8;
+      struct vertex_trace got = {.match = flags & 16, .lender = flags & 32, .ok = flags & 64};
+      struct vertex_trace expected = got;
+      const bool parallel = started && vertex && fragment && vertex_step(&expected, RP_VS_INPUTS_MATCH);
+      if (started && !parallel) {
+         vertex_step(&expected, RP_VS_DROP_VERTEX);
+         if (fragment && vertex) vertex_step(&expected, RP_VS_REPORT_MISMATCH);
+      }
+      uint8_t result = RP_VS_FAILED;
+      if (!fragment || !coordinate) {
+         if (parallel) vertex_step(&expected, RP_VS_DROP_VERTEX);
+         vertex_step(&expected, RP_VS_DROP_COORDINATE);
+         vertex_step(&expected, RP_VS_FREE_SOURCE);
+         if (fragment) vertex_step(&expected, RP_VS_DROP_PIPELINE);
+      } else {
+         bool lender = vertex_step(&expected, RP_VS_FIND_LENDER);
+         vertex_step(&expected, RP_VS_START_TIMER);
+         if (lender) {
+            if (parallel) vertex_step(&expected, RP_VS_DROP_VERTEX);
+            vertex_step(&expected, RP_VS_DROP_COORDINATE);
+            vertex_step(&expected, RP_VS_FREE_SOURCE);
+            if (vertex_step(&expected, RP_VS_BORROW)) result = RP_VS_BORROWED;
+         } else if (parallel) {
+            vertex_step(&expected, RP_VS_FREE_SOURCE);
+            if (vertex_step(&expected, RP_VS_FINISH)) result = RP_VS_PARALLEL;
+         } else if (vertex_step(&expected, RP_VS_COMPILE)) {
+            result = RP_VS_SERIAL;
+         }
+      }
+      assert(pectin_finish_vertex(started, vertex, fragment, coordinate, &got, vertex_step) == result);
+      assert(got.count == expected.count && !memcmp(got.steps, expected.steps, got.count));
+   }
+}
+
 /* Expected decisions from the locked branches in mfcs.c at 4b26902. */
 static void
 check_schedule(void)
@@ -732,6 +788,7 @@ check_coverage(void)
 int
 main(void)
 {
+   check_vertex_finish();
    check_schedule();
    check_translation_steps();
    check_variant_steps();

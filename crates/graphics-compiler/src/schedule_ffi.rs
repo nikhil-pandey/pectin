@@ -183,3 +183,23 @@ unsafe extern "C" fn pectin_compile_pop(queue: &mut Queue) -> *mut Job {
 unsafe extern "C" fn pectin_compile_drain(queue: &mut Queue) -> *mut Job {
     core::mem::take(queue).head
 }
+
+/// # Safety
+/// Join both workers first and keep the variant, pipeline and job records
+/// live through the call. Each synchronous operation must consume only the
+/// indicated resources, without unwinding or retaining the stack context.
+// SAFETY: Unique export matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_finish_vertex(
+    started: bool,
+    vertex: bool,
+    fragment: bool,
+    coordinate: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, schedule::VertexStep) -> bool,
+) -> schedule::VertexResult {
+    // SAFETY: The joined native jobs are accessed only through this callback.
+    schedule::finish_vertex(started, vertex, fragment, coordinate, |step| unsafe {
+        perform(context, step)
+    })
+}

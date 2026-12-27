@@ -32,6 +32,16 @@ struct pectin_compile_queue {
    struct rp_job *head, *tail;
 };
 
+/* After joining both workers, consume each remaining compiler resource once. */
+enum {
+   RP_VS_INPUTS_MATCH = 0, RP_VS_DROP_VERTEX = 1, RP_VS_REPORT_MISMATCH = 2, RP_VS_DROP_COORDINATE = 3,
+   RP_VS_FREE_SOURCE = 4, RP_VS_DROP_PIPELINE = 5, RP_VS_FIND_LENDER = 6, RP_VS_START_TIMER = 7,
+   RP_VS_BORROW = 8, RP_VS_FINISH = 9, RP_VS_COMPILE = 10,
+};
+enum { RP_VS_FAILED = 0, RP_VS_BORROWED = 1, RP_VS_PARALLEL = 2, RP_VS_SERIAL = 3 };
+uint8_t pectin_finish_vertex(bool started, bool vertex, bool fragment, bool coordinate,
+                             void *context, bool (*perform)(void *, uint8_t));
+
 enum { RP_V_MISSING = 3 };
 enum { RP_POLL, RP_DRAW, RP_PREDICT, RP_WORKER, RP_CANCEL, RP_ENQUEUE };
 enum { RP_READY, RP_FAILED, RP_WAIT, RP_RUN, RP_QUEUE, RP_IGNORE, RP_RESET, RP_RELEASE, RP_FORGET, RP_CREATE };

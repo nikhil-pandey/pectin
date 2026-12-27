@@ -257,3 +257,79 @@ const _: () = {
     assert!(Variant::Queued as u8 == 0 && Variant::Compiling as u8 == 1);
     assert!(Variant::Done as u8 == 2 && Variant::Missing as u8 == 3);
 };
+
+#[repr(u8)]
+pub(crate) enum VertexStep {
+    InputsMatch = 0,
+    DropVertex = 1,
+    ReportMismatch = 2,
+    DropCoordinate = 3,
+    FreeSource = 4,
+    DropPipeline = 5,
+    FindLender = 6,
+    StartTimer = 7,
+    Borrow = 8,
+    Finish = 9,
+    Compile = 10,
+}
+
+#[repr(u8)]
+pub(crate) enum VertexResult {
+    Failed = 0,
+    Borrowed = 1,
+    Parallel = 2,
+    Serial = 3,
+}
+
+// All compiler helpers have joined. A speculative vertex shader can only
+// be used with the exact fragment inputs it was compiled against. Even a
+// usable shader yields to an existing variant with compatible inputs.
+pub(crate) fn finish_vertex(
+    started: bool,
+    vertex: bool,
+    fragment: bool,
+    coordinate: bool,
+    mut step: impl FnMut(VertexStep) -> bool,
+) -> VertexResult {
+    use VertexStep::*;
+    let predicted = started && vertex && fragment;
+    let parallel = predicted && step(InputsMatch);
+    if started && !parallel {
+        step(DropVertex);
+        if predicted {
+            step(ReportMismatch);
+        }
+    }
+    if !fragment || !coordinate {
+        if parallel {
+            step(DropVertex);
+        }
+        step(DropCoordinate);
+        step(FreeSource);
+        if fragment {
+            step(DropPipeline);
+        }
+        return VertexResult::Failed;
+    }
+
+    let lender = step(FindLender);
+    step(StartTimer);
+    let (operation, result) = if lender {
+        if parallel {
+            step(DropVertex);
+        }
+        step(DropCoordinate);
+        step(FreeSource);
+        (Borrow, VertexResult::Borrowed)
+    } else if parallel {
+        step(FreeSource);
+        (Finish, VertexResult::Parallel)
+    } else {
+        (Compile, VertexResult::Serial)
+    };
+    if step(operation) {
+        result
+    } else {
+        VertexResult::Failed
+    }
+}
