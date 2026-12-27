@@ -344,6 +344,7 @@ flowchart TD
     Tmu --> BindingPolicy[Sampler state, alias checks and mip selection]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
+    Texels --> MipSlot[Mip table slots and packing offsets]
     Texels --> StorePlan[Memory sample results and image store conversion]
     Texels --> Texture
     Compiler --> CsSetup[Metal compiler initialization and backend changes]
@@ -466,7 +467,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy integrated
+    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot integrated
     class Compiler,AIR active
 ```
 
@@ -974,6 +975,11 @@ including failures. Fixed-position selection matched 131,584 checks using inject
 shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
 stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
 shared jobs passed offline.
+
+Mip offsets and slot masks from `3b94ad7` share the Rust parameter layout. The original C slot helper
+remains an independent test reference. Both Darwin targets compiled with updated builder, sample and
+flush layouts. The Linux ARM64 comparisons matched 936 sampling, 4,403 texel, 2,245 TMU and 11,797
+imageblock flush shaders. Mip-cache dependencies and 131 shared jobs passed offline.
 
 Shared sampler binding from `ac33de7` matched 131,072 paired render and compute inputs, including
 13,963 supported bindings. The comparisons checked active texture and buffer aliases, sampler state,

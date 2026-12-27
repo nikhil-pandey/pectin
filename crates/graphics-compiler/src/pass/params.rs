@@ -4,6 +4,7 @@
 
 use super::{MAX_LEVELS, Texture};
 use crate::texture::SLOTS;
+use core::cell::Cell;
 
 const HEADER: usize = 4;
 const IMAGEBLOCK: usize = HEADER + SLOTS * 4;
@@ -13,12 +14,33 @@ pub(crate) const COMPUTE_WORDS: usize = LAYERS + SLOTS * 4 + 32;
 const RENDER_MIPS: usize = 768 / 4;
 const SLOT_WORDS: usize = (MAX_LEVELS + 1) * 4;
 
+// Shader parameter loads use byte offsets into these same word arrays.
+pub(crate) const PARAM_TEX: u32 = (HEADER * size_of::<u32>()) as u32;
+pub(crate) const CS_MIP: u32 = (MIPS * size_of::<u32>()) as u32;
+pub(crate) const CS_LAYERS: u32 = (LAYERS * size_of::<u32>()) as u32;
+pub(crate) const LEVELS: u32 = MAX_LEVELS as u32;
+
 const _: () = {
     assert!(SLOTS == 16 && MAX_LEVELS == 15);
     assert!(COMPUTE_WORDS == 1128);
     assert!(HEADER == 4 && IMAGEBLOCK == 68 && MIPS == 72 && LAYERS == 1032);
     assert!(RENDER_MIPS == 192 && SLOT_WORDS == 64);
 };
+
+// Each slot has one mask bit and one table of 15 levels plus the last level index.
+fn render_mip_slot(slot: usize) -> (u32, usize) {
+    (1 << slot, RENDER_MIPS + slot * SLOT_WORDS)
+}
+
+pub(crate) fn render_mip_offset(base: u32, texture: u32, used: &Cell<u32>) -> Option<u32> {
+    let slot = base.checked_add(texture)? as usize;
+    if texture as usize >= SLOTS || slot >= 2 * SLOTS {
+        return None;
+    }
+    let (bit, start) = render_mip_slot(slot);
+    used.set(used.get() | bit);
+    Some((start * size_of::<u32>()) as u32)
+}
 
 pub(crate) fn render_words(mask: u32) -> usize {
     if mask == 0 {
@@ -94,11 +116,12 @@ pub(crate) fn render<'a>(
         }
     }
     for slot in 0..2 * SLOTS {
-        if mask & (1 << slot) == 0 {
+        let (bit, start) = render_mip_slot(slot);
+        if mask & bit == 0 {
             continue;
         }
         if let Some((t, pitch)) = texture(slot >= SLOTS, slot % SLOTS) {
-            let table = &mut words[RENDER_MIPS + slot * SLOT_WORDS..];
+            let table = &mut words[start..];
             table[MAX_LEVELS * 4] = levels(table, t, pitch);
         }
     }

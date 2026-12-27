@@ -6,7 +6,9 @@
 
 pub(crate) mod imageblock;
 
+use crate::pass::params;
 use crate::texture::{Key, format::Format};
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::offset_of;
@@ -46,8 +48,9 @@ pub(crate) struct Builder<'a> {
     slot: u32,
     size_offset: u32,
     pub(crate) swizzle: u32,
+    mip_slot_base: u32,
     pub(crate) render: bool,
-    mip_table: bool,
+    mip_used: Option<&'a Cell<u32>>,
 }
 
 impl<'a> core::ops::Deref for Builder<'a> {
@@ -67,7 +70,6 @@ macro_rules! builders {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Option<$out<'a>>,)*
             param: unsafe extern "C" fn(Ptr, u32, u32) -> Option<Def<'a>>,
             constant_zero: unsafe extern "C" fn(Def<'a>) -> bool,
-            mip_slot: unsafe extern "C" fn(Context, u32) -> u32,
             load: unsafe extern "C" fn(Ptr, Context, u32, u32, Def<'a>, u32) -> Option<Def<'a>>,
             store: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>, Def<'a>, u32),
             push_if: unsafe extern "C" fn(Ptr, Pred<'a>) -> Ptr,
@@ -190,15 +192,14 @@ builders! {
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 792 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 784 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, param) == 736);
     assert!(offset_of!(Ops, constant_zero) == 744);
-    assert!(offset_of!(Ops, mip_slot) == 752);
-    assert!(offset_of!(Ops, load) == 760);
-    assert!(offset_of!(Ops, store) == 768);
-    assert!(offset_of!(Ops, push_if) == 776);
-    assert!(offset_of!(Ops, pop_if) == 784);
-    assert!(size_of::<Builder>() == 48 && align_of::<Builder>() == 8);
+    assert!(offset_of!(Ops, load) == 752);
+    assert!(offset_of!(Ops, store) == 760);
+    assert!(offset_of!(Ops, push_if) == 768);
+    assert!(offset_of!(Ops, pop_if) == 776);
+    assert!(size_of::<Builder>() == 64 && align_of::<Builder>() == 8);
     assert!(size_of::<Alu>() == 16 && align_of::<Alu>() == 8);
     assert!(offset_of!(Alu, nir) == 0);
     assert!(offset_of!(Alu, ops) == 8);
@@ -208,25 +209,27 @@ const _: () = {
     assert!(offset_of!(Builder, slot) == 32);
     assert!(offset_of!(Builder, size_offset) == 36);
     assert!(offset_of!(Builder, swizzle) == 40);
-    assert!(offset_of!(Builder, render) == 44);
-    assert!(offset_of!(Builder, mip_table) == 45);
-    assert!(size_of::<Sample>() == 120 && align_of::<Sample>() == 8);
+    assert!(offset_of!(Builder, mip_slot_base) == 44);
+    assert!(offset_of!(Builder, render) == 48);
+    assert!(offset_of!(Builder, mip_used) == 56);
+    assert!(size_of::<Option<&Cell<u32>>>() == 8);
+    assert!(size_of::<Sample>() == 136 && align_of::<Sample>() == 8);
     assert!(offset_of!(Sample, builder) == 0);
-    assert!(offset_of!(Sample, coord) == 48);
-    assert!(offset_of!(Sample, offset) == 56);
-    assert!(offset_of!(Sample, comparison) == 64);
-    assert!(offset_of!(Sample, lod) == 72);
-    assert!(offset_of!(Sample, bias) == 80);
-    assert!(offset_of!(Sample, minimum) == 88);
-    assert!(offset_of!(Sample, sampler) == 96);
-    assert!(offset_of!(Sample, dimension) == 112);
-    assert!(offset_of!(Sample, array_channel) == 113);
-    assert!(offset_of!(Sample, component) == 114);
-    assert!(offset_of!(Sample, offset_channels) == 115);
-    assert!(offset_of!(Sample, explicit_lod) == 116);
-    assert!(offset_of!(Sample, implicit_lod) == 117);
-    assert!(offset_of!(Sample, gather) == 118);
-    assert!(offset_of!(Sample, query) == 119);
+    assert!(offset_of!(Sample, coord) == 64);
+    assert!(offset_of!(Sample, offset) == 72);
+    assert!(offset_of!(Sample, comparison) == 80);
+    assert!(offset_of!(Sample, lod) == 88);
+    assert!(offset_of!(Sample, bias) == 96);
+    assert!(offset_of!(Sample, minimum) == 104);
+    assert!(offset_of!(Sample, sampler) == 112);
+    assert!(offset_of!(Sample, dimension) == 128);
+    assert!(offset_of!(Sample, array_channel) == 129);
+    assert!(offset_of!(Sample, component) == 130);
+    assert!(offset_of!(Sample, offset_channels) == 131);
+    assert!(offset_of!(Sample, explicit_lod) == 132);
+    assert!(offset_of!(Sample, implicit_lod) == 133);
+    assert!(offset_of!(Sample, gather) == 134);
+    assert!(offset_of!(Sample, query) == 135);
 };
 
 #[repr(C)]
@@ -278,12 +281,10 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn render_mip_offset(self) -> Option<u32> {
-        if !self.mip_table {
+        if !self.render {
             return None;
         }
-        // SAFETY: sample_builder checks for a live mip mask and in-range
-        // texture slot. The lower context owns the mask for this call.
-        Some(unsafe { (self.ops.mip_slot)(self.lower, self.slot) })
+        params::render_mip_offset(self.mip_slot_base, self.slot, self.mip_used?)
     }
 
     pub(crate) fn load(self, address: Def<'a>, words: u32) -> Def<'a> {
@@ -316,7 +317,8 @@ impl<'a> Builder<'a> {
 /// # Safety
 /// `lower_sample` must provide a fully initialized, immutable request with a
 /// live builder, its matching operations table and lower context, and exclusive
-/// access to the shader and mip mask during this call. All present definitions
+/// access to the shader during this call. A non-null mip mask must be a
+/// live, initialized, exclusively lent u32. All present definitions
 /// must belong to that shader and match the texture operation's operand sizes.
 /// The format must come from the format table, or be absent for a query.
 /// Callbacks must not unwind. Each non-null result must be a live definition

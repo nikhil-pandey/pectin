@@ -670,7 +670,8 @@ def_is_const_zero(const nir_def *d)
  * mfrp_draw for the slots a variant uses. */
 #define RP_MIP_TABLE 768
 #define RP_MIP_SLOT_BYTES 256
-static unsigned
+/* Independent reference for tests/graphics/texel_reference.inc. */
+static inline unsigned
 rp_mip_slot(const struct lower_ctx *lc, unsigned t)
 {
    const unsigned slot = lc->mip_slot_base + t;

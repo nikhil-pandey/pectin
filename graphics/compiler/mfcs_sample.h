@@ -173,7 +173,6 @@ struct pectin_sample_ops {
 #undef FIELD
    nir_def *(*param)(nir_builder *, unsigned, unsigned);
    bool (*constant_zero)(const nir_def *);
-   unsigned (*mip_slot)(const struct lower_ctx *, unsigned);
    nir_def *(*load)(nir_builder *, const struct lower_ctx *, unsigned, unsigned, nir_def *, unsigned);
    void (*store)(nir_builder *, nir_def *, nir_def *, nir_def *, unsigned);
    nir_if *(*push_if)(nir_builder *, nir_def *);
@@ -186,7 +185,6 @@ static const struct pectin_sample_ops sample_ops = {
 #undef ENTRY
    .param = param,
    .constant_zero = def_is_const_zero,
-   .mip_slot = rp_mip_slot,
    .load = tex_mem_load,
    .store = sample_store,
    .push_if = nir_push_if,
@@ -213,8 +211,9 @@ struct pectin_sample_builder {
    struct pectin_nir_alu alu;
    const struct lower_ctx *lower;
    const struct fmt_desc *format;
-   uint32_t slot, size_offset, swizzle;
-   bool render, mip_table;
+   uint32_t slot, size_offset, swizzle, mip_slot_base;
+   bool render;
+   uint32_t *mip_used;
 };
 
 _Static_assert(MFCS_TEX_SSBO_BASE == 32 && MFCS_MAX_LEVELS == 15 && PARAM_TEX == 16 &&
@@ -235,15 +234,14 @@ _Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && 
                "sampler address modes");
 _Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
 _Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
-_Static_assert(sizeof(struct pectin_sample_ops) == 792 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
+_Static_assert(sizeof(struct pectin_sample_ops) == 784 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
 _Static_assert(offsetof(struct pectin_sample_ops, param) == 736, "param");
 _Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 744, "constant_zero");
-_Static_assert(offsetof(struct pectin_sample_ops, mip_slot) == 752, "mip_slot");
-_Static_assert(offsetof(struct pectin_sample_ops, load) == 760, "load");
-_Static_assert(offsetof(struct pectin_sample_ops, store) == 768, "store");
-_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 776, "push_if");
-_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 784, "pop_if");
-_Static_assert(sizeof(struct pectin_sample_builder) == 48 && _Alignof(struct pectin_sample_builder) == 8, "pectin_sample_builder");
+_Static_assert(offsetof(struct pectin_sample_ops, load) == 752, "load");
+_Static_assert(offsetof(struct pectin_sample_ops, store) == 760, "store");
+_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 768, "push_if");
+_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 776, "pop_if");
+_Static_assert(sizeof(struct pectin_sample_builder) == 64 && _Alignof(struct pectin_sample_builder) == 8, "pectin_sample_builder");
 _Static_assert(sizeof(struct pectin_nir_alu) == 16 && _Alignof(struct pectin_nir_alu) == 8, "pectin_nir_alu");
 _Static_assert(offsetof(struct pectin_nir_alu, nir) == 0, "nir");
 _Static_assert(offsetof(struct pectin_nir_alu, ops) == 8, "ops");
@@ -253,25 +251,26 @@ _Static_assert(offsetof(struct pectin_sample_builder, format) == 24, "format");
 _Static_assert(offsetof(struct pectin_sample_builder, slot) == 32, "slot");
 _Static_assert(offsetof(struct pectin_sample_builder, size_offset) == 36, "size_offset");
 _Static_assert(offsetof(struct pectin_sample_builder, swizzle) == 40, "swizzle");
-_Static_assert(offsetof(struct pectin_sample_builder, render) == 44, "render");
-_Static_assert(offsetof(struct pectin_sample_builder, mip_table) == 45, "mip_table");
-_Static_assert(sizeof(struct pectin_sample) == 120 && _Alignof(struct pectin_sample) == 8, "pectin_sample");
+_Static_assert(offsetof(struct pectin_sample_builder, mip_slot_base) == 44, "mip_slot_base");
+_Static_assert(offsetof(struct pectin_sample_builder, render) == 48, "render");
+_Static_assert(offsetof(struct pectin_sample_builder, mip_used) == 56, "mip_used");
+_Static_assert(sizeof(struct pectin_sample) == 136 && _Alignof(struct pectin_sample) == 8, "pectin_sample");
 _Static_assert(offsetof(struct pectin_sample, builder) == 0, "builder");
-_Static_assert(offsetof(struct pectin_sample, coord) == 48, "coord");
-_Static_assert(offsetof(struct pectin_sample, offset) == 56, "offset");
-_Static_assert(offsetof(struct pectin_sample, comparison) == 64, "comparison");
-_Static_assert(offsetof(struct pectin_sample, lod) == 72, "lod");
-_Static_assert(offsetof(struct pectin_sample, bias) == 80, "bias");
-_Static_assert(offsetof(struct pectin_sample, minimum) == 88, "minimum");
-_Static_assert(offsetof(struct pectin_sample, sampler) == 96, "sampler");
-_Static_assert(offsetof(struct pectin_sample, dimension) == 112, "dimension");
-_Static_assert(offsetof(struct pectin_sample, array_channel) == 113, "array_channel");
-_Static_assert(offsetof(struct pectin_sample, component) == 114, "component");
-_Static_assert(offsetof(struct pectin_sample, offset_channels) == 115, "offset_channels");
-_Static_assert(offsetof(struct pectin_sample, explicit_lod) == 116, "explicit_lod");
-_Static_assert(offsetof(struct pectin_sample, implicit_lod) == 117, "implicit_lod");
-_Static_assert(offsetof(struct pectin_sample, gather) == 118, "gather");
-_Static_assert(offsetof(struct pectin_sample, query) == 119, "query");
+_Static_assert(offsetof(struct pectin_sample, coord) == 64, "coord");
+_Static_assert(offsetof(struct pectin_sample, offset) == 72, "offset");
+_Static_assert(offsetof(struct pectin_sample, comparison) == 80, "comparison");
+_Static_assert(offsetof(struct pectin_sample, lod) == 88, "lod");
+_Static_assert(offsetof(struct pectin_sample, bias) == 96, "bias");
+_Static_assert(offsetof(struct pectin_sample, minimum) == 104, "minimum");
+_Static_assert(offsetof(struct pectin_sample, sampler) == 112, "sampler");
+_Static_assert(offsetof(struct pectin_sample, dimension) == 128, "dimension");
+_Static_assert(offsetof(struct pectin_sample, array_channel) == 129, "array_channel");
+_Static_assert(offsetof(struct pectin_sample, component) == 130, "component");
+_Static_assert(offsetof(struct pectin_sample, offset_channels) == 131, "offset_channels");
+_Static_assert(offsetof(struct pectin_sample, explicit_lod) == 132, "explicit_lod");
+_Static_assert(offsetof(struct pectin_sample, implicit_lod) == 133, "implicit_lod");
+_Static_assert(offsetof(struct pectin_sample, gather) == 134, "gather");
+_Static_assert(offsetof(struct pectin_sample, query) == 135, "query");
 
 nir_def *pectin_sample_lower(const struct pectin_sample *sample);
 
@@ -293,7 +292,8 @@ sample_builder(nir_builder *b, const struct lower_ctx *lc, const struct fmt_desc
       .size_offset = PARAM_TEX + 16 * (lc->tex_param_base + slot),
       .swizzle = lc->tex_swz && slot < MFCS_MAX_TEXTURES ? lc->tex_swz[slot] : 0,
       .render = lc->ubo,
-      .mip_table = lc->ubo && lc->mip_used && slot < MFCS_MAX_TEXTURES,
+      .mip_slot_base = lc->mip_slot_base,
+      .mip_used = lc->mip_used,
    };
 }
 

@@ -41,19 +41,19 @@ const _: () = {
     assert!(offset_of!(Ops, pad) == 40);
     assert!(offset_of!(Ops, begin_loop) == 48);
     assert!(offset_of!(Ops, end_loop) == 56);
-    assert!(size_of::<Flush>() == 112 && align_of::<Flush>() == 8);
+    assert!(size_of::<Flush>() == 128 && align_of::<Flush>() == 8);
     assert!(offset_of!(Flush, builder) == 0);
-    assert!(offset_of!(Flush, ops) == 48);
-    assert!(offset_of!(Flush, dst_size) == 56);
-    assert!(offset_of!(Flush, member) == 64);
-    assert!(offset_of!(Flush, origin) == 72);
-    assert!(offset_of!(Flush, lod) == 80);
-    assert!(offset_of!(Flush, format) == 88);
-    assert!(offset_of!(Flush, physical) == 92);
-    assert!(offset_of!(Flush, width) == 96);
-    assert!(offset_of!(Flush, base) == 100);
-    assert!(offset_of!(Flush, pixel_bytes) == 104);
-    assert!(offset_of!(Flush, coherent) == 108);
+    assert!(offset_of!(Flush, ops) == 64);
+    assert!(offset_of!(Flush, dst_size) == 72);
+    assert!(offset_of!(Flush, member) == 80);
+    assert!(offset_of!(Flush, origin) == 88);
+    assert!(offset_of!(Flush, lod) == 96);
+    assert!(offset_of!(Flush, format) == 104);
+    assert!(offset_of!(Flush, physical) == 108);
+    assert!(offset_of!(Flush, width) == 112);
+    assert!(offset_of!(Flush, base) == 116);
+    assert!(offset_of!(Flush, pixel_bytes) == 120);
+    assert!(offset_of!(Flush, coherent) == 124);
 };
 
 impl<'a> Flush<'a> {
