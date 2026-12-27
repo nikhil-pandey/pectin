@@ -292,6 +292,8 @@ flowchart TD
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
+    Compositor --> Batch[Batch order and texture sync]
+    Batch --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> Sampling[Texture sampling and conversion]
     Sampling --> Color[Color programs and shader blending]
@@ -324,7 +326,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -592,6 +594,10 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
 - [x] Port filtered texture reads, Y′CbCr and XR10 conversion, tile-buffer reads and variable blur from
   `f73971c`. Patched Mesa matched 365 texture and 1,438 color cases with the Bazel archive. A separate full
   shader comparison matched 1,547 shaders byte for byte (6,981,816 bytes). Both Darwin adapters compiled.
+- [x] Compare 124,416 job dependencies, 2,560 parking decisions and 5,120 sync records against `2bcf1b8`.
+  The shared-job test passed 131 jobs on Linux ARM64 with native ASan and UBSan. It used the existing
+  simulated kernel, temporary macOS API adapters and the equivalent LLVM pass string from
+  `air2nir_passes.cpp` on the clip fixture. Verify the native C++ passes and IOKit on macOS.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

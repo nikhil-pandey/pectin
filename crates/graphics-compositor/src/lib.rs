@@ -23,6 +23,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod batch;
+mod batch_ffi;
 mod color;
 mod color_nir;
 mod compositor;

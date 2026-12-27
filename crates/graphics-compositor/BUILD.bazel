@@ -10,6 +10,8 @@ config_setting(
 rust_static_library(
     name = "graphics-compositor",
     srcs = [
+        "src/batch.rs",
+        "src/batch_ffi.rs",
         "src/color.rs",
         "src/color_nir.rs",
         "src/compositor.rs",
@@ -56,6 +58,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/graphics:batch_parity",
         "//tests/graphics:geometry_parity",
         "//tests/graphics:pipeline_parity",
         "//tests/graphics:stage_parity",

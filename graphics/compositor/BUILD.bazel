@@ -9,6 +9,7 @@ exports_files(
 
 exports_files(
     [
+        "batch.h",
         "geometry.h",
         "mfws.h",
         "pipeline.h",

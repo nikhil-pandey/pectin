@@ -1,5 +1,6 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
+#include "batch.h"
 #include "upload.h"
 #include "stage.h"
 #include "validation.h"
@@ -1668,22 +1669,17 @@ ref_of(const struct mfws_surface *s)
    return (struct mfws_ref){ s->handle, s->surface_id };
 }
 
-static bool
-same_memory(struct mfws_ref a, struct mfws_ref b)
-{
-   return a.handle == b.handle || (a.surface_id && a.surface_id == b.surface_id);
-}
-
 /* Whether the recorded draws of 'b' read the buffer */
 static bool
-batch_reads(const struct batch *b, struct mfws_ref r)
+batch_reads(const void *job, struct mfws_ref r)
 {
+   const struct batch *b = job;
    const uintptr_t home = (uintptr_t)&g_batch;
    for (uint32_t i = 0; i < b->job.bo_count; i++) {
       const uintptr_t at = (uintptr_t)b->job.bos[i];
       const struct mf_bo *bo = at - home < sizeof(g_batch) ? (const struct mf_bo *)((uintptr_t)b + (at - home))
                                                            : b->job.bos[i];
-      if (bo->handle != b->dst.handle && same_memory((struct mfws_ref){ bo->handle, bo->surface_id }, r))
+      if (bo->handle != b->dst.handle && pectin_same_memory((struct mfws_ref){ bo->handle, bo->surface_id }, r))
          return true;
    }
    return false;
@@ -1696,8 +1692,10 @@ struct read_area {
 };
 
 static bool
-area_untouched(const struct batch *b, const struct read_area *a)
+area_untouched(const void *job, const void *area)
 {
+   const struct batch *b = job;
+   const struct read_area *a = area;
    const struct mfws_surface *t = &b->dst;
    return a && a->of && a->of->handle == t->handle && a->of->va == t->va && a->of->bo_offset == t->bo_offset &&
           a->of->width == t->width && a->of->height == t->height && a->of->pitch == t->pitch &&
@@ -1713,14 +1711,9 @@ batch_lets_pass(const struct batch *b, struct mfws_ref dst, const struct mfws_re
    const struct mfws_ref target = ref_of(&b->dst);
    if (mf_perf_tracing())
       mf_perf_trace("B%u/w%d/r%d/a%d", dst.handle, batch_reads(b, dst),
-                    (nreads > 0 && same_memory(reads[0], target)) || (nreads > 1 && same_memory(reads[1], target)),
+                    (nreads > 0 && pectin_same_memory(reads[0], target)) || (nreads > 1 && pectin_same_memory(reads[1], target)),
                     area_untouched(b, area));
-   if (!dst.handle || same_memory(dst, target) || dst.handle == b->twin_bo.handle || batch_reads(b, dst))
-      return false;
-   for (uint32_t i = 0; i < nreads; i++)
-      if (same_memory(reads[i], target) && (i || !area_untouched(b, area)))
-         return false;
-   return true;
+   return pectin_lets_pass(target, b->twin_bo.handle, dst, reads, nreads, b, area, batch_reads, area_untouched);
 }
 
 /* Sets the open batch aside for work on the smaller 'dst' (width * height pixels) if the order does not matter. */
@@ -1729,9 +1722,13 @@ park_locked(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, 
             const struct read_area *area)
 {
    const uint64_t mine = (uint64_t)g_batch.dst.width * g_batch.dst.height;
-   if (g_parked.active || !g_batch.active || !g_batch.draws || g_batch.job.failed || mine < 512 * 1024 ||
-       pixels > mine / 4 || g_batch.job.color1_store || g_batch.job.has_copy || g_big_cache.used_in_batch ||
-       g_batch.upload_lg_used || !has_async_v2() || !batch_lets_pass(&g_batch, dst, reads, nreads, area) || mfws_off("park"))
+   const struct pectin_batch state = {
+      .parked = g_parked.active, .active = g_batch.active, .draws = g_batch.draws != 0, .failed = g_batch.job.failed,
+      .second_store = g_batch.job.color1_store, .copy = g_batch.job.has_copy,
+      .large_cache = g_big_cache.used_in_batch, .large_upload = g_batch.upload_lg_used != 0,
+   };
+   if (!pectin_can_park(state, mine, pixels) || !has_async_v2() ||
+       !batch_lets_pass(&g_batch, dst, reads, nreads, area) || mfws_off("park"))
       return false;
    g_parked = g_batch;
    g_parked_slot = g_cur_slot;
@@ -2070,19 +2067,12 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
  * a later sample of the same BO at the same generation needs no sync. Any CPU write or IOSurface seed
  * change gives the texture a new generation (rv_tex_mark_cpu_wrote / rv_tex_refresh_iosurf), and a
  * freshly imported BO has a new handle, so neither can match a stale entry. */
-#define SYNCED_MAX 64
-static struct { uint32_t handle, va; uint64_t gen; } g_synced[SYNCED_MAX];
-static uint32_t g_synced_next;
+static struct pectin_history g_synced;
 
 static bool
 synced_at(const struct mfws_surface *s)
 {
-   if (!s->gen || !s->handle)
-      return false;
-   for (uint32_t i = 0; i < SYNCED_MAX; i++)
-      if (g_synced[i].handle == s->handle && g_synced[i].va == s->va && g_synced[i].gen == s->gen)
-         return true;
-   return false;
+   return pectin_synced_at(&g_synced, (struct pectin_content){s->handle, s->va, s->gen});
 }
 
 static void
@@ -2093,21 +2083,8 @@ synced_record_locked(void)
    for (uint32_t i = 0; i < g_batch.nforeign; i++) {
       const struct mf_bo *b = &g_batch.foreign[i];
       const uint64_t gen = g_batch.foreign_gen[i];
-      if (!gen || !b->handle || b->no_sync || b->handle == g_batch.dst_bo.handle)
-         continue;
-      uint32_t slot = SYNCED_MAX;
-      for (uint32_t k = 0; k < SYNCED_MAX; k++)
-         if (g_synced[k].handle == b->handle && g_synced[k].va == b->offset) {
-            slot = k;
-            break;
-         }
-      if (slot == SYNCED_MAX) {
-         slot = g_synced_next;
-         g_synced_next = (g_synced_next + 1) % SYNCED_MAX;
-      }
-      g_synced[slot].handle = b->handle;
-      g_synced[slot].va = b->offset;
-      g_synced[slot].gen = gen;
+      pectin_synced_record(&g_synced, (struct pectin_content){b->handle, b->offset, gen},
+                           b->no_sync, g_batch.dst_bo.handle);
    }
 }
 
