@@ -808,19 +808,15 @@ static const struct pectin_texture_ops g_textures = {
    .begin = begin_draw, .wait = wait_slot_locked,
 };
 
-static int
-decline(const char *why, const struct mfws_draw *d)
+static void
+log_decline(uint32_t number, const char *why, const struct mfws_draw *d)
 {
-   const uint32_t number = pectin_ws_log_decline();
-   if (number) {
-      logf_("mfws: declined #%u (%s): fs=%d op=%d in=[%d,%d] dst=%ux%u fmt=%d h=%u len=%u "
-            "t0=%ux%u fmt=%d h=%u cpu=%d len=%u t1=%ux%u fmt=%d h=%u cpu=%d",
-            number, why, d->fs, d->op, d->in[0], d->in[1],
-            d->dst.width, d->dst.height, d->dst.fmt, d->dst.handle, d->dst.len,
-            d->tex[0].width, d->tex[0].height, d->tex[0].fmt, d->tex[0].handle, d->tex[0].cpu != NULL, d->tex[0].len,
-            d->tex[1].width, d->tex[1].height, d->tex[1].fmt, d->tex[1].handle, d->tex[1].cpu != NULL);
-   }
-   return 0;
+   logf_("mfws: declined #%u (%s): fs=%d op=%d in=[%d,%d] dst=%ux%u fmt=%d h=%u len=%u "
+         "t0=%ux%u fmt=%d h=%u cpu=%d len=%u t1=%ux%u fmt=%d h=%u cpu=%d",
+         number, why, d->fs, d->op, d->in[0], d->in[1],
+         d->dst.width, d->dst.height, d->dst.fmt, d->dst.handle, d->dst.len,
+         d->tex[0].width, d->tex[0].height, d->tex[0].fmt, d->tex[0].handle, d->tex[0].cpu != NULL, d->tex[0].len,
+         d->tex[1].width, d->tex[1].height, d->tex[1].fmt, d->tex[1].handle, d->tex[1].cpu != NULL);
 }
 
 #include "geometry.h"
@@ -967,22 +963,17 @@ static const struct pectin_render_ops g_render = {
    .destroy = destroy_recording, .trace = trace_blur,
 };
 
-static bool
-record_draw(uint32_t conn, const void *draw)
+static struct pectin_binding_status
+render_frame(const struct mfws_draw *d, const struct stage_draw *stages)
 {
-   if (!init_locked(conn))
-      return false;
-   const struct mfws_draw *d = draw;
-   struct stage_draw stages;
-   if (!normalise(d, &stages))
-      return decline("normalise/blend", d);
-   const char *reason = validate_target(d, &stages);
-   if (reason)
-      return decline(reason, d);
-   struct draw_frame frame = {.draw = d, .stages = &stages};
-   const struct pectin_binding_status status = pectin_render_draw(&g_render, &frame, d, &stages, target_key(&d->dst));
-   return status.reason ? decline(status.reason, d) : status.ready;
+   struct draw_frame frame = {.draw = d, .stages = stages};
+   return pectin_render_draw(&g_render, &frame, d, stages, target_key(&d->dst));
 }
+
+static const struct pectin_draw_ops g_draw = {
+   .order = &g_order, .initialize = init_locked, .normalise = normalise, .validate = validate_target,
+   .render = render_frame, .log = log_decline,
+};
 
 int
 mfws_draw(uint32_t conn, const struct mfws_draw *d)
@@ -990,7 +981,7 @@ mfws_draw(uint32_t conn, const struct mfws_draw *d)
    if (!mfws_enabled())
       return 0;
    pthread_mutex_lock(&g_lock);
-   const struct pectin_draw_result result = pectin_submit_draw(&g_order, conn, d, false, record_draw);
+   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, false);
    pthread_mutex_unlock(&g_lock);
    return result.status;
 }
@@ -1002,7 +993,7 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
    if (!mfws_enabled())
       return 0;
    pthread_mutex_lock(&g_lock);
-   const struct pectin_draw_result result = pectin_submit_draw(&g_order, conn, d, true, record_draw);
+   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, true);
    *seq = result.sequence;
    pthread_mutex_unlock(&g_lock);
    return result.status;
@@ -1181,7 +1172,7 @@ mfws_submit_async(void)
    /* Keep g_batch open across endEncoding so consecutive encoders targeting the same surface
     * (e.g. WindowServer's 6-12 back-to-back load=1 passes on the 1920x1080 display surface)
     * fuse into one V3D tile-binning job. Target switches still submit asynchronously inside
-    * record_draw(), and CPU accesses / commit call mfws_flush(). */
+    * draw recording, and CPU accesses / commit call mfws_flush(). */
    const bool pending = pectin_end_encoding(&g_order);
    pthread_mutex_unlock(&g_lock);
    return pending;
@@ -1272,9 +1263,9 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
       /* All switch reads share the same cache under g_lock. Release it
        * before calling mfws_flush, which acquires the lock itself. */
       pthread_mutex_lock(&g_lock);
-      const bool flush = mfws_off("clearkeep");
+      const bool selective = pectin_order_selective_flush(&g_order);
       pthread_mutex_unlock(&g_lock);
-      if (flush) {
+      if (!selective) {
          mfws_flush();
          return;
       }

@@ -251,6 +251,15 @@ unsafe extern "C" fn pectin_order_nowait(native: &Native) -> u64 {
 }
 
 /// # Safety
+/// Supply the locked order.h callbacks. The diagnostic reader may inspect
+/// the shared switch cache only for the duration of this call.
+// SAFETY: Unique definition matching order.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_order_selective_flush(native: &Native) -> bool {
+    order::selective_flush(&Driver(native))
+}
+
+/// # Safety
 /// Supply locked native storage per order.h. On a held clear, provide
 /// count readable, disjoint handles for this call. Null is valid at zero.
 // SAFETY: Unique export matching order.h.

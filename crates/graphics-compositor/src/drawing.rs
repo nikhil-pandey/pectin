@@ -378,7 +378,15 @@ pub struct ResultCode {
     sequence: u64,
 }
 
-pub fn draw(jobs: &mut impl Jobs, alone: bool, record: impl FnOnce() -> bool) -> ResultCode {
+pub fn draw(
+    jobs: &mut impl Jobs,
+    alone: bool,
+    initialize: impl FnOnce() -> bool,
+    normalise: impl FnOnce() -> Option<Stages>,
+    validate: impl FnOnce(&Stages) -> Result<(), &'static CStr>,
+    render: impl FnOnce(&Stages) -> Result<bool, &'static CStr>,
+    log: impl FnOnce(u32, &CStr),
+) -> ResultCode {
     let state = jobs.state();
     if alone && (state.open.active || state.parked.active) {
         return ResultCode {
@@ -386,7 +394,25 @@ pub fn draw(jobs: &mut impl Jobs, alone: bool, record: impl FnOnce() -> bool) ->
             sequence: 0,
         };
     }
-    let mut ok = record();
+    // Each successful step enables the next group of native draw fields.
+    // A device failure or stopped renderer has no draw-specific diagnostic.
+    let result = if !initialize() {
+        Ok(false)
+    } else if let Some(stages) = normalise() {
+        validate(&stages).and_then(|()| render(&stages))
+    } else {
+        Err(c"normalise/blend")
+    };
+    let mut ok = match result {
+        Ok(ready) => ready,
+        Err(reason) => {
+            let number = runtime::log_decline();
+            if number != 0 {
+                log(number, reason);
+            }
+            false
+        }
+    };
     let mut sequence = 0;
     if !alone && !ok {
         runtime::declined();

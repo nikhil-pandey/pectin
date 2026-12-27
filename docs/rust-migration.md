@@ -422,8 +422,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads integrated
-    class Compiler,AIR,Compositor active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor integrated
+    class Compiler,AIR active
 ```
 
 ## Migration order and file map
@@ -463,7 +463,7 @@ table after deletion. Document any boundary change before implementing it.
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` | — | — | — | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `drawing.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | — | — | — | — | — |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | — | — | — | — | — |
@@ -487,7 +487,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
 | 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
-| 7. Compositor | In progress | Existing stream and shared-job tests, WindowServer, scaling and display output. |
+| 7. Compositor | Host verified (Linux ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux ARM64) | Verify the macOS build, SkyLight shaders, hardware readback and watchdog on the Pi. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
 
@@ -994,9 +994,16 @@ records from four producers. Mach priority and thread suspension checks run only
 retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sanitizer instrumentation.
 A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
 
-The first `mfws.c` units from `ca71b5d` run in the same archive. The native adapters pass surface geometry and
-draw arguments by value. C still owns buffer allocations, compiled pipelines, Mesa builder adapters,
-batch lifetime and submission.
+The first `mfws.c` units from `ca71b5d` run in the same archive. Rust now controls batch lifetime, submission,
+draw entry, decline handling and flush selection. The C adapter retains the public API, pthread locks,
+initialization state, projections of active fields, allocation and mapping, hashing of partly initialized texel
+storage, Mesa and V3D calls, logging and native timing. The direct full flush call preserves caller attribution.
+
+Against `039ee0d`, four native builds each matched 45,056 draw requests and 32,768 flush requests with diagnostics
+enabled and disabled and with and without inlining. The comparisons include the 32-message cap and 4,096
+out-of-line `clearkeep` calls. The draw and scanout tests check both reservation sizes. All 25 compositor tests
+passed in three profiles. Both Darwin objects import the Rust draw entry. Desktop and failure runs, 2,571 shader
+comparisons and 131 shared jobs passed offline. The signed bundle and actual display remain unverified.
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.

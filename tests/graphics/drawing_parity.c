@@ -383,8 +383,7 @@ streams(void)
 static struct pectin_draw_room
 room(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes)
 {
-   (void)bcl_bytes;
-   (void)indirect_bytes;
+   assert(bcl_bytes == 1024 && indirect_bytes == 4096);
    *buffers = NULL;
    return (struct pectin_draw_room){
       .active = open.active, .streams = streams(), .commands_fit = true,

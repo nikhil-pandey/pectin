@@ -150,6 +150,12 @@ pub fn nowait(jobs: &mut impl Jobs) -> u64 {
     state.queue.latest(runtime::dead(), state.held.active)
 }
 
+// Query the diagnostic before the caller starts measuring the flush.
+// The full path reacquires g_lock through the ordinary mfws_flush entry.
+pub fn selective_flush(jobs: &impl Jobs) -> bool {
+    !jobs.off(c"clearkeep")
+}
+
 pub fn flush_for(jobs: &mut impl Jobs, reads_held: impl FnOnce(&HeldClear) -> bool) -> bool {
     restore(jobs);
     let mut work = submit(jobs, QUEUE);

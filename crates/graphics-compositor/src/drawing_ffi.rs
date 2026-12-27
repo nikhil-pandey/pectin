@@ -238,29 +238,72 @@ unsafe extern "C" fn pectin_prepare_blur(
     })
 }
 
+#[repr(C)]
+struct DrawOps<'a> {
+    order: &'a Native,
+    initialize: unsafe extern "C" fn(u32) -> bool,
+    normalise: unsafe extern "C" fn(Draw, *mut Stages) -> bool,
+    validate: unsafe extern "C" fn(Draw, &Stages) -> *const c_char,
+    render: unsafe extern "C" fn(Draw, &Stages) -> Status,
+    log: unsafe extern "C" fn(u32, *const c_char, Draw),
+}
+
 /// # Safety
-/// Supply the locked order.h controller, a live client draw and synchronous
-/// initialization/recording callback. The callback must not unwind or retain
-/// draw. It may use the controller only during the callback.
+/// Supply a locked controller and synchronous callbacks per drawing.h.
+/// The client draw stays live through this call. Normalisation initializes
+/// stages on success. Validation and rendering return only null or static
+/// NUL-terminated diagnostics. Neither may retain the borrowed stages.
 // SAFETY: Unique drawing.h definition.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_draw(
-    order: &Native,
+    ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
     alone: bool,
-    record: unsafe extern "C" fn(u32, Draw) -> bool,
 ) -> ResultCode {
     // SAFETY: g_lock grants access between native operations.
-    let mut jobs = unsafe { order.driver() };
-    drawing::draw(&mut jobs, alone, || {
-        // SAFETY: The draw remains live and the driver holds no state borrow.
-        unsafe { record(connection, draw) }
-    })
+    let mut jobs = unsafe { ops.order.driver() };
+    let check = |reason: *const c_char| {
+        if reason.is_null() {
+            Ok(())
+        } else {
+            // SAFETY: Both callbacks return static validation or render diagnostics.
+            Err(unsafe { CStr::from_ptr(reason) })
+        }
+    };
+    drawing::draw(
+        &mut jobs,
+        alone,
+        // SAFETY: The device initializes under g_lock before any draw projection.
+        || unsafe { (ops.initialize)(connection) },
+        || {
+            let mut stages = core::mem::MaybeUninit::uninit();
+            // SAFETY: The callback only reads active fields and writes all
+            // stage fields before returning true.
+            let valid = unsafe { (ops.normalise)(draw, stages.as_mut_ptr()) };
+            // SAFETY: A failed normalization leaves the output unread.
+            valid.then(|| unsafe { stages.assume_init() })
+        },
+        // SAFETY: The normalized stages select the active target fields.
+        |stages| check(unsafe { (ops.validate)(draw, stages) }),
+        |stages| {
+            // SAFETY: The native frame borrows the validated draw and stages
+            // while no mutable order state is outstanding.
+            let status = unsafe { (ops.render)(draw, stages) };
+            check(status.reason).map(|()| status.ready)
+        },
+        // SAFETY: The draw and static reason remain live through logging.
+        |number, reason| unsafe { (ops.log)(number, reason.as_ptr(), draw) },
+    )
 }
 
 const _: () = {
     use core::mem::offset_of;
+    type Request = DrawOps<'static>;
+    assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, order) == 0 && offset_of!(Request, initialize) == 8);
+    assert!(offset_of!(Request, normalise) == 16 && offset_of!(Request, validate) == 24);
+    assert!(offset_of!(Request, render) == 32 && offset_of!(Request, log) == 40);
     type Ops = Operations<'static>;
     assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);

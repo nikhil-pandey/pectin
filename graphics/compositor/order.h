@@ -54,6 +54,7 @@ bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
 void pectin_order_restore(const struct pectin_order *);
 void pectin_order_replay(const struct pectin_order *);
 uint64_t pectin_order_nowait(const struct pectin_order *);
+bool pectin_order_selective_flush(const struct pectin_order *);
 bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
 uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);
