@@ -62,6 +62,38 @@ bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address 
 const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 
+/* The texture translator resolves operands lazily. A plain lookup yields
+ * a shader-owned definition. A resource lookup supplies its kind, slot and
+ * optional non-null predicate in def. The callback borrows the translator
+ * only for this call and leaves the LLVM module unmodified. */
+struct mf_air_texture_operand {
+   nir_def *def;
+   enum aval_kind kind;
+   uint32_t slot;
+};
+struct mf_air_texture_result {
+   nir_def *value;
+   const char *error;
+   enum aval_kind kind;
+   uint32_t slot;
+   uint8_t dimension;
+   bool gradients;
+};
+_Static_assert(_Alignof(struct mf_air_texture_operand) == 8 && _Alignof(struct mf_air_texture_result) == 8,
+               "AIR texture record alignment");
+_Static_assert(sizeof(struct mf_air_texture_operand) == 16 && offsetof(struct mf_air_texture_operand, kind) == 8 &&
+               offsetof(struct mf_air_texture_operand, slot) == 12, "AIR texture operand");
+_Static_assert(sizeof(struct mf_air_texture_result) == 32 && offsetof(struct mf_air_texture_result, error) == 8 &&
+               offsetof(struct mf_air_texture_result, kind) == 16 && offsetof(struct mf_air_texture_result, slot) == 20 &&
+               offsetof(struct mf_air_texture_result, dimension) == 24 &&
+               offsetof(struct mf_air_texture_result, gradients) == 25, "AIR texture result");
+
+typedef struct mf_air_texture_operand (*mf_air_texture_lookup)(void *data, LLVMValueRef value, bool plain);
+/* False leaves other intrinsics untouched. On success, AV_AGG denotes a
+ * sample plus status. An empty AV_VALUE is an image write. */
+bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
+                         void *data, mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
+
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */
 nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,

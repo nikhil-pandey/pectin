@@ -100,6 +100,8 @@ mod math;
 #[cfg(not(test))]
 mod pointer;
 #[cfg(not(test))]
+pub(crate) mod texture;
+#[cfg(not(test))]
 pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 
 /// # Safety

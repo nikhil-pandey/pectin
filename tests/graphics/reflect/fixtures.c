@@ -11,6 +11,7 @@
 #include "analysis_reference.inc"
 #include "pointer_reference.inc"
 #include "flow_reference.inc"
+#include "texture_parity.inc"
 
 extern int compare_reflection(const void *, size_t, const char *, size_t);
 
@@ -167,6 +168,8 @@ static unsigned compare_function(LLVMValueRef fn) {
         compare_uniformity(bb);
         for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst; inst = LLVMGetNextInstruction(inst)) {
             compare_value(fn, inst);
+            if (LLVMGetInstructionOpcode(inst) == LLVMCall)
+                compare_texture(inst);
             for (int i = 0; i < LLVMGetNumOperands(inst); ++i)
                 compare_shape(LLVMTypeOf(LLVMGetOperand(inst, i)));
             ++instructions;
@@ -178,6 +181,7 @@ static unsigned compare_function(LLVMValueRef fn) {
 int main(int argc, char **argv) {
     unsigned lookups = 0, instructions = 0, globals = 0;
     assert(argc > 1);
+    glsl_type_singleton_init_or_ref();
     for (int i = 1; i < argc; ++i) {
         LLVMMemoryBufferRef buffer = NULL;
         char *error = NULL;
@@ -216,6 +220,8 @@ int main(int argc, char **argv) {
         LLVMDisposeMemoryBuffer(buffer);
         LLVMContextDispose(context);
     }
+    glsl_type_singleton_decref();
+    printf("PASS AIR texture lowering matched for %u calls\n", texture_checks);
     printf("PASS AIR reflection matched for %u lookups in %d modules\n", lookups, argc - 1);
     printf("PASS AIR analysis matched for %u instructions and %u globals\n", instructions, globals);
     printf("PASS AIR pointer analysis matched for %u walks\n", pointer_walks);

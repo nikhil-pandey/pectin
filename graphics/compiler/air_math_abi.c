@@ -200,3 +200,68 @@ void pectin_nir_goto_if(nir_builder *b, nir_block *target, value cond, nir_block
 }
 void pectin_nir_after_block(nir_builder *b, nir_block *block) { b->cursor = nir_after_block(block); }
 void pectin_nir_break_if(nir_builder *b, value done) { nir_break_if(b, done); }
+
+/* Mirror the texture enums and operand records in nir/texture.rs. Mesa
+ * owns the variable-sized instruction, its sources and the shader flags. */
+_Static_assert(GLSL_SAMPLER_DIM_1D == 0 && GLSL_SAMPLER_DIM_2D == 1 && GLSL_SAMPLER_DIM_3D == 2 &&
+               GLSL_SAMPLER_DIM_CUBE == 3 && GLSL_SAMPLER_DIM_MS == 8, "sampler dimensions");
+_Static_assert(nir_type_float32 == 160 && nir_type_int32 == 34 && nir_type_uint32 == 36, "texel types");
+_Static_assert(nir_texop_tex == 0 && nir_texop_txb == 1 && nir_texop_txl == 2 && nir_texop_txd == 3 &&
+               nir_texop_txf == 4 && nir_texop_txf_ms == 5 && nir_texop_txs == 8 && nir_texop_lod == 9 &&
+               nir_texop_tg4 == 10 && nir_texop_query_levels == 11, "texture operations");
+_Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_src_offset == 3 &&
+               nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
+               nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12, "texture sources");
+
+struct pectin_tex_instr {
+   uint32_t dim, op, type, texture, sampler;
+   bool array, shadow;
+   uint8_t coords, component;
+};
+struct pectin_tex_src {
+   uint32_t kind;
+   nir_def *def;
+};
+_Static_assert(_Alignof(struct pectin_tex_instr) == 4 && _Alignof(struct pectin_tex_src) == 8,
+               "AIR texture record alignment");
+_Static_assert(sizeof(struct pectin_tex_instr) == 24 && offsetof(struct pectin_tex_instr, array) == 20 &&
+               offsetof(struct pectin_tex_instr, component) == 23 && sizeof(struct pectin_tex_src) == 16 &&
+               offsetof(struct pectin_tex_src, def) == 8, "NIR texture records");
+
+nir_def *
+pectin_nir_texture(nir_builder *b, const struct pectin_tex_instr *spec,
+                   const struct pectin_tex_src *sources, unsigned count, unsigned width)
+{
+   nir_tex_instr *t = nir_tex_instr_create(b->shader, count);
+   t->sampler_dim = spec->dim;
+   t->op = spec->op;
+   t->dest_type = spec->type;
+   t->texture_index = spec->texture;
+   t->sampler_index = spec->sampler;
+   t->is_array = spec->array;
+   t->is_shadow = spec->shadow;
+   t->coord_components = spec->coords;
+   t->component = spec->component;
+   for (unsigned i = 0; i < count; ++i)
+      t->src[i] = nir_tex_src_for_ssa(sources[i].kind, sources[i].def);
+   nir_def_init(&t->instr, &t->def, width, 32);
+   nir_builder_instr_insert(b, &t->instr);
+   return &t->def;
+}
+
+void
+pectin_nir_image_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, uint32_t slot,
+                        nir_def *coord, nir_def *data, nir_def *lod)
+{
+   nir_image_store(b, nir_imm_int(b, slot), coord, nir_imm_int(b, 0), data, lod,
+                   .image_dim = dim, .image_array = array, .src_type = type,
+                   .format = type == nir_type_float32 ? PIPE_FORMAT_R32G32B32A32_FLOAT
+                             : type == nir_type_int32 ? PIPE_FORMAT_R32G32B32A32_SINT
+                                                       : PIPE_FORMAT_R32G32B32A32_UINT);
+   if (slot + 1 > b->shader->info.num_images)
+      b->shader->info.num_images = slot + 1;
+   b->shader->info.writes_memory = true;
+}
+
+OP(pad_vec4)(nir_builder *b, value x) { return nir_pad_vec4(b, x); }
+OP(raster_samples)(nir_builder *b) { return nir_load_rasterization_samples_amd(b); }

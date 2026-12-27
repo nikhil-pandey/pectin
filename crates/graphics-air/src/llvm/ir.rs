@@ -8,6 +8,7 @@ use core::marker::PhantomData;
 use core::ptr::{null, null_mut};
 
 pub(crate) mod flow;
+pub(crate) mod texture;
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against

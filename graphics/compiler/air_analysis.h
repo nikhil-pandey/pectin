@@ -10,7 +10,7 @@
 /* Check the stable LLVM-C discriminants used by llvm/ir.rs against the
  * specific LLVM linked into each slice of the driver. */
 _Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
-               LLVMIntegerTypeKind == 8 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13,
+               LLVMIntegerTypeKind == 8 && LLVMStructTypeKind == 10 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13,
                "LLVM type kinds");
 _Static_assert(sizeof(LLVMOpcode) == 4 && LLVMSwitch == 3 && LLVMCondBr == 71 &&
                LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
@@ -82,9 +82,10 @@ enum mf_air_pointer_query {
    MF_AIR_MAY_NULL,
 };
 
-_Static_assert(sizeof(enum aval_kind) == 4 && AV_PTR_UBO == 2 && AV_PTR_SSBO == 3 &&
+_Static_assert(sizeof(enum aval_kind) == 4 && AV_VALUE == 0 && AV_AGG == 1 &&
+               AV_PTR_UBO == 2 && AV_PTR_SSBO == 3 &&
                AV_PTR_SHARED == 4 && AV_PTR_PRIV == 5 && AV_PTR_GLOBAL == 6 && AV_NULL_PTR == 7 &&
-               AV_TEXTURE == 8,
+               AV_TEXTURE == 8 && AV_SAMPLER == 9,
                "AIR pointer kinds");
 _Static_assert(sizeof(struct mf_air_pointer) == 32 && _Alignof(struct mf_air_pointer) == 8 &&
                offsetof(struct mf_air_pointer, kind) == 0 && offsetof(struct mf_air_pointer, res) == 4 &&

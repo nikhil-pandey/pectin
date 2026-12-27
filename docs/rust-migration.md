@@ -265,6 +265,8 @@ flowchart TD
     AIR --> Flow[Block order and SIMD barrier uniformity]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
+    AIR --> AirTextures[Texture operations and size queries]
+    AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
@@ -345,7 +347,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -580,6 +582,11 @@ and integer and floating-point comparisons. On Linux ARM64, patched Mesa matched
 cases and both versions passed the 64 unordered comparison cases. The host used temporary predicate declarations
 checked against LLVM 18.1.8. The native build checks these values against the driver's LLVM headers.
 
+The AIR texture port from `eeec4e2` matched 7,032 fixture comparisons including synthetic calls and boundary
+cases. The harness compares operand identities, serialized NIR, resource dimensions, gradient flags and
+diagnostics. Linux ARM64 used patched Mesa and LLVM 23.1 with LLVM 22 headers supplemented by the two
+branch declarations. Run the same fixtures with the target LLVM on macOS.
+
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
 Linux ARM64 used patched Mesa and supplied query results. The arithmetic suite also passed with LLVM 22 headers.
@@ -761,8 +768,9 @@ All 131 simulated jobs passed with native function-type and pointer-overflow che
 **AIR texture shapes.** At `3e40a83`, adding a layer to four coordinates exceeded a four-element
 stack array. Five-component store values and coordinates hit Mesa padding assertions. Debug validation
 rejected a missing array dimension and null-texture results with 17 lanes or 24-bit elements. Reject
-these shapes before building NIR. The original, corrected C and Rust translators matched across 7,658
-generated calls. The corrected C and Rust paths also matched on 112 boundary comparisons.
+these shapes before appending a layer, padding a store, creating a zero texel or extracting a channel.
+The original, corrected C and Rust translators matched across 7,658 invocations of 547 generated calls.
+The corrected C and Rust paths also matched on 112 boundary comparisons.
 
 **AIR numeric builder preconditions.** At `63519a1`, UBSan reported out-of-bounds accesses on a 17-lane
 constant and a dynamic extract from a 32-lane undefined vector. Other illegal vector widths, effective lane
