@@ -1,6 +1,7 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
 #include "batch.h"
+#include "rings.h"
 #include "upload.h"
 #include "stage.h"
 #include "validation.h"
@@ -25,7 +26,6 @@
 #define PARAM_SIZE (148u << 10)     /* per-draw texture parameters (148 draws/batch) */
 #define PARAM_STRIDE 1024u
 #define UPLOAD_SM_SIZE (1u << 20)   /* whole small draws or individual small inputs */
-#define UPLOAD_SM_CUTOFF (256u << 10)
 #define UPLOAD_LG_SIZE (10u << 20)  /* staging ring for large CPU-only textures (<= 10 MiB) */
 #define BIG_CACHE_MAX (64u << 20)   /* persistent cached BO for >10 MiB CPU textures (4K wallpaper / SAT) */
 #define MAX_UPLOADS 32
@@ -132,11 +132,20 @@ static uint32_t g_large_next;
 // keep their logical offsets in the full-size buffers, so previously encoded
 // commands keep pointing at immutable data until the slot retires.
 enum {
-   COMPACT_PARAMS = 2 * 1024,
-   COMPACT_UPLOAD = COMPACT_PARAMS + 4 * PARAM_STRIDE,
    COMPACT_BYTES = 16 * 1024,
    DRAW_MAX_BUFFERS = 7, // three shader programs, two sources, vertices and parameters
 };
+
+/* These allocation sizes are also used by rings.rs. */
+_Static_assert(COMPACT_BYTES == 16384 && VB_SIZE == 524288 && PARAM_SIZE == 151552 && PARAM_STRIDE == 1024 &&
+               UPLOAD_SM_SIZE == 1048576 && UPLOAD_LG_SIZE == 10485760 && BIG_CACHE_MAX == 67108864 &&
+               MAX_FOREIGN == 40, "draw ring capacities");
+
+static struct pectin_usage
+ring_usage(void)
+{
+   return (struct pectin_usage){g_batch.vb_used, g_batch.param_used, g_batch.upload_sm_used, g_batch.upload_lg_used};
+}
 
 struct draw_streams {
    struct mf_bo *vertex, *params;
@@ -147,25 +156,12 @@ static struct draw_streams
 draw_streams(uint32_t vertex_bytes, uint32_t param_bytes)
 {
    const struct sub_slot *slot = &g_slots[g_cur_slot];
-   const bool vertices = g_batch.vb_used + vertex_bytes <= COMPACT_PARAMS;
-   const bool params = g_batch.param_used + param_bytes <= COMPACT_UPLOAD - COMPACT_PARAMS;
+   const struct pectin_streams plan = pectin_draw_streams(ring_usage(), vertex_bytes, param_bytes);
    return (struct draw_streams){
-      .vertex = vertices ? slot->compact : slot->vb,
-      .params = params ? slot->compact : slot->params,
-      .param_offset = g_batch.param_used + (params ? COMPACT_PARAMS : 0),
+      .vertex = plan.vertex_compact ? slot->compact : slot->vb,
+      .params = plan.params_compact ? slot->compact : slot->params,
+      .param_offset = plan.param_offset,
    };
-}
-
-/* The bytes from the start of the shared page that the batch can have written. A stream that moved to its
- * own buffer may count too much here, never too little. */
-static uint32_t
-compact_used(void)
-{
-   if (g_batch.upload_sm_used)
-      return MIN2(COMPACT_UPLOAD + g_batch.upload_sm_used, COMPACT_BYTES);
-   if (g_batch.param_used)
-      return MIN2(COMPACT_PARAMS + g_batch.param_used, COMPACT_UPLOAD);
-   return MIN2(g_batch.vb_used, COMPACT_PARAMS);
 }
 
 // Switching from a shared page to dedicated storage can add up to two
@@ -1515,7 +1511,7 @@ submit_batch_locked(bool wait_all)
          const int job_load = (int)jb->load;
          mf_perf_record_job(target_px, render_px, job_load);
          const struct sub_slot *const own = &g_slots[g_cur_slot];
-         mf_bo_wrote(own->compact, compact_used());
+         mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
          mf_bo_wrote(own->vb, g_batch.vb_used);
          mf_bo_wrote(own->params, g_batch.param_used);
          mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
@@ -1840,7 +1836,8 @@ stage_big_cache(const struct mfws_surface *s, int fmt, bool miss, uint32_t *out_
    }
    uint32_t dst_pitch = 0, aoff = 0, apitch = 0;
    const uint64_t need = upload_bytes_need(s, fmt, &dst_pitch, &aoff, &apitch);
-   if (need == 0 || need > BIG_CACHE_MAX)
+   const uint32_t alloc_sz = pectin_cache_capacity(need);
+   if (!alloc_sz)
       return NULL;
    g_big_cache.snapshot = (struct upload_ent){0};
    if (!g_big_cache.bo || g_big_cache.cap < need) {
@@ -1849,9 +1846,6 @@ stage_big_cache(const struct mfws_surface *s, int fmt, bool miss, uint32_t *out_
          g_big_cache.bo = NULL;
          g_big_cache.cap = 0;
       }
-      uint32_t alloc_sz = (uint32_t)((need + ((4u << 20) - 1u)) & ~((4u << 20) - 1u));
-      if (alloc_sz > BIG_CACHE_MAX)
-         alloc_sz = BIG_CACHE_MAX;
       g_big_cache.bo = mf_bo_create(&g_dev, alloc_sz, "mfws_big_cache");
       if (!g_big_cache.bo || !g_big_cache.bo->map) {
          logf_("mfws: big cache BO (%u bytes) alloc failed", alloc_sz);
@@ -1932,16 +1926,14 @@ stage_upload(const struct mfws_surface *s, int fmt, bool pack_small, uint32_t *o
    }
    uint32_t dst_pitch = 0, aoff = 0, apitch = 0;
    const uint32_t need = (uint32_t)upload_bytes_need(s, fmt, &dst_pitch, &aoff, &apitch);
-   const bool large = !pack_small && need > UPLOAD_SM_CUTOFF;
-   uint32_t *used = large ? &g_batch.upload_lg_used : &g_batch.upload_sm_used;
-   const uint32_t cap = large ? UPLOAD_LG_SIZE : UPLOAD_SM_SIZE;
-   if (!need || need > cap - *used)
+   const struct pectin_placement plan = pectin_upload_placement(ring_usage(), need, pack_small);
+   if (!plan.valid)
       return NULL;
-   const bool compact = !large && *used + need <= COMPACT_BYTES - COMPACT_UPLOAD;
-   struct mf_bo *bo = compact ? g_slots[g_cur_slot].compact : ensure_upload_bo(g_cur_slot, large);
+   uint32_t *used = plan.large ? &g_batch.upload_lg_used : &g_batch.upload_sm_used;
+   struct mf_bo *bo = plan.compact ? g_slots[g_cur_slot].compact : ensure_upload_bo(g_cur_slot, plan.large);
    if (!bo || !bo->map)
       return NULL;
-   const uint32_t off = *used + (compact ? COMPACT_UPLOAD : 0);
+   const uint32_t off = plan.offset;
    copy_surface_planes((uint8_t *)bo->map + off, s, fmt, dst_pitch, aoff, apitch);
    *used += need;
    if (g_batch.nuploads < MAX_UPLOADS) {
@@ -2014,7 +2006,7 @@ draw_locked(const struct mfws_draw *d)
    switch_target_locked(&d->dst, d->tex, ntex, &area);
    if (g_dead)
       return 0;
-   uint32_t need_sm = 0, need_lg = 0, draw_upload = 0;
+   struct pectin_reservation reservation = {0};
    bool staged[2] = { false, false };
    bool use_big[2] = { false, false };
    bool big_miss = false;
@@ -2039,18 +2031,12 @@ draw_locked(const struct mfws_draw *d)
             const struct upload_ent *cached = &g_big_cache.snapshot;
             big_miss = !same_source(cached, ts, n.fmt[t]) || !unchanged(cached, ts);
          } else {
-            // Reserve both inputs even if a snapshot might survive. The
-            // destination switch below can start a new batch with no hits.
-            draw_upload += (uint32_t)need;
-            if (g_batch.active && find_upload(ts, n.fmt[t])) continue;
-            if (need > UPLOAD_SM_CUTOFF)
-               need_lg += (uint32_t)need;
-            else
-               need_sm += (uint32_t)need;
+            const bool hit = g_batch.active && find_upload(ts, n.fmt[t]);
+            reservation = pectin_reserve(reservation, (uint32_t)need, hit);
          }
       }
    }
-   if (need_sm > UPLOAD_SM_SIZE || need_lg > UPLOAD_LG_SIZE)
+   if (!pectin_ring_fits(reservation))
       return decline("upload-ring-cap", d);
    const uint8_t *st = d->blend_state;
    const struct pectin_raster bl = raster_plan(d, VB_SIZE / (3 * VERTEX_STRIDE));
@@ -2081,11 +2067,8 @@ draw_locked(const struct mfws_draw *d)
       big_in_use = big_in_use || g_slots[i].used_big_cache;
    if (big_miss && big_in_use) {
       submit_batch_locked(true);
-   } else if (g_batch.active && (g_batch.job.color1_store || g_batch.job.has_copy || g_batch.vb_used + vbytes > VB_SIZE ||
-                                 g_batch.param_used + param_need > PARAM_SIZE ||
-                                 g_batch.upload_sm_used + need_sm > UPLOAD_SM_SIZE ||
-                                 g_batch.upload_lg_used + need_lg > UPLOAD_LG_SIZE ||
-                                 g_batch.nforeign + 2 > MAX_FOREIGN ||
+   } else if (g_batch.active && (g_batch.job.color1_store || g_batch.job.has_copy ||
+                                 pectin_rings_full(ring_usage(), reservation, vbytes, param_need, g_batch.nforeign) ||
                                  !mf_job_has_room(&g_batch.job, 1024, 4096) ||
                                  !draw_fits(vbytes, param_need))) {
       submit_batch_locked(false);
@@ -2104,7 +2087,7 @@ draw_locked(const struct mfws_draw *d)
 
    // An entire draw that fits in the smaller ring never needs the 10 MiB
    // allocation. Otherwise retain the per-source split checked above.
-   const bool pack_small = draw_upload <= UPLOAD_SM_SIZE - g_batch.upload_sm_used;
+   const bool pack_small = pectin_pack_small(reservation, g_batch.upload_sm_used);
    struct mf_bo *tb[2] = { NULL, NULL };
    uint32_t tb_off[2] = { 0, 0 };
    uint32_t tex_pitch[2] = { 0, 0 };

@@ -13,6 +13,7 @@ exports_files(
         "geometry.h",
         "mfws.h",
         "pipeline.h",
+        "rings.h",
         "stage.h",
         "upload.h",
         "validation.h",

@@ -305,7 +305,8 @@ flowchart TD
     Stages --> Validation[Surface checks and raster state]
     Validation --> Geometry[Texture bounds and tile coverage]
     Geometry --> Vertices[Vertex expansion and scissor]
-    Vertices --> Upload[Surface layout and upload]
+    Vertices --> Rings[Draw buffers and upload reservations]
+    Rings --> Upload[Surface layout and upload]
     Upload --> V3D
     Device --> Queue[IOKit GPU queue]
     Queue --> Drivers
@@ -329,7 +330,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -610,6 +611,9 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
 - [x] Port the stage inputs, masks, paired composition, rounded shadows and distance fields from `8caee5f`.
   Patched Mesa matched all 465 added NIR cases with the Bazel archive. A separate comparison matched all
   2,747 complete shaders (10,247,780 bytes) with both hosted Rust and the abort-on-panic LTO configuration.
+- [x] Compare 1,176 draw ring states against `ef59039`, including 569,184 paired texture reservations,
+  25,872 placements and 51 cache capacity boundaries. All 131 simulated jobs passed again with the Rust
+  render state and draw ring ports linked together. The native caller compiled for both Darwin targets.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

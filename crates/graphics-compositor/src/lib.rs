@@ -33,6 +33,8 @@ mod geometry;
 mod geometry_ffi;
 mod pipeline;
 mod pipeline_ffi;
+mod rings;
+mod rings_ffi;
 mod stage;
 mod stage_ffi;
 mod stream;

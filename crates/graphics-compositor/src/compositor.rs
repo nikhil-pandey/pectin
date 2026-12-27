@@ -18,7 +18,7 @@ pub const YCC422_YF: i32 = 13;
 pub const YCC_2P: i32 = 14;
 pub const X420: i32 = 15;
 pub const RG16U: i32 = 16;
-const BIG_CACHE_MAX: u32 = 64 << 20;
+pub const BIG_CACHE_MAX: u32 = 64 << 20;
 
 pub fn bytes_per_pixel(fmt: i32) -> u32 {
     match fmt {
