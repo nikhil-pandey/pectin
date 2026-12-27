@@ -33,8 +33,8 @@ nir_def *mf_air_fcmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y)
 nir_def *mf_air_icmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
 nir_def *mf_air_convert(nir_builder *b, nir_def *x, char from, char to, uint32_t bits);
 
-/* One scalar constant or vector lane, using the lowered AIR bit width. */
-nir_def *mf_air_const_scalar(nir_builder *b, LLVMValueRef value, uint32_t bits);
+/* Scalar or fixed vector constant, using the lowered AIR shape. */
+nir_def *mf_air_numeric_constant(nir_builder *b, LLVMValueRef value, uint32_t width, uint32_t bits);
 
 /* Plain LLVM instructions. The bitcast checks both the original LLVM
  * sizes and the possibly narrowed NIR shapes before repacking lanes. */

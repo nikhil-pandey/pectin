@@ -4,7 +4,6 @@ use super::{Handle, Instruction, LLVMGetTypeKind, LLVMTypeOf, Type, Value, read_
 
 // SAFETY: LLVM-C Core.h exposes borrowed types and values.
 unsafe extern "C" {
-    fn LLVMGetAggregateElement(value: Handle, index: u32) -> Handle;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
     fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
 }
@@ -48,18 +47,9 @@ impl Value<'_> {
     }
 
     pub(crate) fn constant_lane(self, index: u32) -> Option<u32> {
-        if !self.is_vector() || !self.constant() {
-            return None;
-        }
-        // SAFETY: This is a fixed constant vector. Check the lane first.
-        // The element may be null or non-integral, as handled by constant_uint.
-        let value = unsafe {
-            if index >= super::LLVMGetVectorSize(LLVMTypeOf(self.0)) {
-                return None;
-            }
-            Value(LLVMGetAggregateElement(self.0, index), self.1)
-        };
-        value.constant_uint().map(|v| v as u32)
+        self.constant_element(index)?
+            .constant_uint()
+            .map(|v| v as u32)
     }
 
     pub(crate) fn zero_offset(self) -> bool {

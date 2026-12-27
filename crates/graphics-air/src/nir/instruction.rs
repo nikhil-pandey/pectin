@@ -18,7 +18,7 @@ builders! {
     irem(x: Def<'a>, y: Def<'a>) -> Def;
     ishr(x: Def<'a>, y: Def<'a>) -> Def;
     umod(x: Def<'a>, y: Def<'a>) -> Def;
-    undef_scalar(bits: u32) -> Def if int_width(bits);
+    undef(width: u32, bits: u32) -> Def if vector_width(width) && int_width(bits);
     bitcast_vector(x: Def<'a>, bits: u32) -> Def if
         matches!(bits, 8 | 16 | 32 | 64) && x.bits() >= 8 &&
         (x.components() * x.bits()).is_multiple_of(bits) &&
@@ -32,19 +32,20 @@ builders! {
 }
 
 /// # Safety
-/// Supply an exclusive builder, a live immutable LLVM constant or a null
-/// lane handle, and its bit width after AIR type lowering.
-// SAFETY: Sole definition of air_lower.h's mf_air_const_scalar.
+/// Supply an exclusive builder, a live immutable LLVM scalar or vector
+/// constant and its shape after AIR type lowering.
+// SAFETY: Sole definition of air_lower.h's mf_air_numeric_constant.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_const_scalar(
+unsafe extern "C" fn mf_air_numeric_constant(
     b: Builder<'_>,
     value: Value<'_>,
+    width: u32,
     bits: u32,
 ) -> *mut c_void {
-    if !int_width(bits) {
+    if !vector_width(width) || !int_width(bits) {
         return null_mut();
     }
-    instruction::const_scalar(b, value, bits).map_or(null_mut(), |v| v.0)
+    instruction::numeric_constant(b, value, width, bits).map_or(null_mut(), |v| v.0)
 }
 
 /// # Safety

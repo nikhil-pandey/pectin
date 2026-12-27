@@ -375,28 +375,11 @@ get(struct ctx *c, LLVMValueRef v)
     * materialise them at the top of the entry block (which dominates all). */
    nir_cursor saved = b->cursor;
    b->cursor = nir_before_impl(b->impl);
-   nir_def *d = NULL;
-   if (LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v)) {
-      d = nir_undef(b, n, bits);
-   } else if (LLVMIsAConstantAggregateZero(v)) {
-      d = bits == 1 ? nir_imm_zero(b, n, 1) : nir_imm_zero(b, n, bits);
-   } else if (LLVMGetTypeKind(LLVMTypeOf(v)) == LLVMVectorTypeKind) {
-      nir_def *comps[NIR_MAX_VEC_COMPONENTS];
-      for (unsigned i = 0; i < n; i++) {
-         comps[i] = mf_air_const_scalar(b, LLVMGetAggregateElement(v, i), bits);
-         if (!comps[i]) {
-            b->cursor = saved;
-            fail(c, "unsupported vector constant element");
-            return NULL;
-         }
-      }
-      d = nir_vec(b, comps, n);
-   } else {
-      d = mf_air_const_scalar(b, v, bits);
-   }
+   nir_def *d = mf_air_numeric_constant(b, v, n, bits);
    b->cursor = saved;
    if (!d) {
-      fail(c, "unsupported constant");
+      fail(c, LLVMGetTypeKind(LLVMTypeOf(v)) == LLVMVectorTypeKind
+                 ? "unsupported vector constant element" : "unsupported constant");
       return NULL;
    }
    struct aval *a = new_val(c, v, AV_VALUE);

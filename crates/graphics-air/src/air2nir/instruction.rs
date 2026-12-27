@@ -1,10 +1,10 @@
-//! LLVM scalar constants, arithmetic, numeric casts and vector lane operations.
+//! LLVM numeric constants, arithmetic, casts and vector lane operations.
 
 use super::{intrinsic::convert, shift_count};
 use crate::llvm::{Value, ir::opcode::*};
 use crate::nir::{Builder, Def, MAX_COMPONENTS};
 
-pub(crate) fn const_scalar<'a>(b: Builder<'a>, value: Value<'_>, bits: u32) -> Option<Def<'a>> {
+fn const_scalar<'a>(b: Builder<'a>, value: Value<'_>, bits: u32) -> Option<Def<'a>> {
     if let Some(number) = value.constant_float() {
         return matches!(bits, 16 | 32 | 64).then(|| b.imm_float_n(number, bits));
     }
@@ -16,9 +16,35 @@ pub(crate) fn const_scalar<'a>(b: Builder<'a>, value: Value<'_>, bits: u32) -> O
         });
     }
     if value.undef_or_poison() {
-        return Some(b.undef_scalar(bits));
+        return Some(b.undef(1, bits));
     }
     value.null_constant().then(|| b.imm_zero(1, bits))
+}
+
+pub(crate) fn numeric_constant<'a>(
+    b: Builder<'a>,
+    value: Value<'_>,
+    width: u32,
+    bits: u32,
+) -> Option<Def<'a>> {
+    if !value.is_vector() {
+        return const_scalar(b, value, bits);
+    }
+    // Whole-vector undef and zero each emit one instruction. Other vectors,
+    // including one-lane vectors, go through nir_vec in LLVM lane order.
+    if value.undef_or_poison() {
+        return Some(b.undef(width, bits));
+    }
+    if value.aggregate_zero() {
+        return Some(b.imm_zero(width, bits));
+    }
+    let first = const_scalar(b, value.constant_element(0)?, bits)?;
+    let mut lanes = [first; MAX_COMPONENTS];
+    let result = lanes.get_mut(..width as usize)?;
+    for (index, lane) in result.iter_mut().enumerate().skip(1) {
+        *lane = const_scalar(b, value.constant_element(index as u32)?, bits)?;
+    }
+    Some(b.vector(result))
 }
 
 pub(crate) fn binary<'a>(b: Builder<'a>, op: u32, x: Def<'a>, y: Def<'a>) -> Option<Def<'a>> {
@@ -124,7 +150,7 @@ pub(crate) fn shuffle<'a>(
     let result = lanes.get_mut(..mask.len())?;
     for (lane, &index) in result.iter_mut().zip(mask) {
         if index == undef {
-            *lane = b.undef_scalar(x.bits());
+            *lane = b.undef(1, x.bits());
             continue;
         }
         let index = u32::try_from(index).ok()?;

@@ -20,6 +20,7 @@ pub(crate) mod texture;
 unsafe extern "C" {
     fn LLVMGetTypeKind(ty: Handle) -> u32;
     fn LLVMGetVectorSize(ty: Handle) -> u32;
+    fn LLVMGetAggregateElement(value: Handle, index: u32) -> Handle;
     fn LLVMGetElementType(ty: Handle) -> Handle;
     fn LLVMGetPointerAddressSpace(ty: Handle) -> u32;
     fn LLVMGetFirstBasicBlock(function: Handle) -> Handle;
@@ -157,6 +158,21 @@ pub(crate) enum PointerSource<'m> {
 }
 
 impl<'m> Value<'m> {
+    pub(crate) fn constant_element(self, index: u32) -> Option<Self> {
+        if !self.is_vector() || !self.constant() {
+            return None;
+        }
+        // SAFETY: This is a fixed constant vector. Check the index before
+        // borrowing the element, which LLVM can report as unavailable.
+        unsafe {
+            if index >= LLVMGetVectorSize(LLVMTypeOf(self.0)) {
+                return None;
+            }
+            let element = LLVMGetAggregateElement(self.0, index);
+            (!element.is_null()).then_some(Self(element, self.1))
+        }
+    }
+
     pub(crate) fn constant_float(self) -> Option<f64> {
         // SAFETY: Convert only a verified floating-point constant, giving
         // LLVM a temporary writable LLVMBool for its conversion status.
@@ -176,7 +192,7 @@ impl<'m> Value<'m> {
             }
     }
 
-    fn aggregate_zero(self) -> bool {
+    pub(crate) fn aggregate_zero(self) -> bool {
         // SAFETY: The class query accepts every live value.
         self.present() && !unsafe { LLVMIsAConstantAggregateZero(self.0) }.is_null()
     }

@@ -107,7 +107,7 @@ OP(imm_true)(nir_builder *b) { return nir_imm_true(b); }
 OP(imm_int_n)(nir_builder *b, uint64_t x, uint32_t bits) { return nir_imm_intN_t(b, x, bits); }
 OP(imm_float_n)(nir_builder *b, double x, uint32_t bits) { return nir_imm_floatN_t(b, x, bits); }
 OP(imm_zero)(nir_builder *b, uint32_t n, uint32_t bits) { return nir_imm_zero(b, n, bits); }
-OP(undef_scalar)(nir_builder *b, uint32_t bits) { return nir_undef(b, 1, bits); }
+OP(undef)(nir_builder *b, uint32_t n, uint32_t bits) { return nir_undef(b, n, bits); }
 OP(vector_insert)(nir_builder *b, value v, value x, value index) { return nir_vector_insert(b, v, x, index); }
 OP(vector_insert_imm)(nir_builder *b, value v, value x, uint32_t i) { return nir_vector_insert_imm(b, v, x, i); }
 OP(b2f)(nir_builder *b, value x, uint32_t bits) { return nir_b2fN(b, x, bits); }

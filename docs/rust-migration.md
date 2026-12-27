@@ -286,6 +286,7 @@ flowchart TD
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
     Math --> ScalarConstants[Numeric scalar constants]
+    ScalarConstants --> VectorConstants[Numeric vector assembly]
     AIR --> Stitch[Stitching and function constant tables]
     Compiler --> PackConstants[Pack scalar and raw function constants]
     PackConstants --> Constants
@@ -486,7 +487,7 @@ flowchart TD
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
-    class ScalarConstants,Cleanup,Compiler integrated
+    class ScalarConstants,VectorConstants,Cleanup,Compiler integrated
     class AIR active
 ```
 
@@ -1194,6 +1195,13 @@ OpenCL queries from `8501d09` matched 8,352 bytes of serialized NIR and buffer m
 covering all seven grid vectors, constant and dynamic indices, work dimensions and both channel queries.
 The final clamp and extraction use the original Mesa expression. Both Darwin objects reference Rust.
 OpenCL, grid, partial groups, texture reads, arithmetic and 131 shared jobs passed on Linux ARM64.
+
+AIR vector assembly from `cea5d86` uses the same private Rust scalar builder. Compared with `6f9dfd0`,
+debug and release each matched 69,822 lookups, 36,888,672 serialized bytes and 41 diagnostics, including
+failures at every lane index, one-lane vectors and cursor restoration. The release lowering suite matched
+19,780 cases. The separate full debug suite reproduced the narrow shift assertion on the original C
+reference described below. All 74 Bazel tests passed in each profile. Each Darwin slice matched 353 C
+imports to Rust exports in a separate object check.
 
 AIR scalar literal lowering from `7e81b58` matched 69,531 constant lookups and 36,456,232 serialized
 NIR bytes against `6f9dfd0` per debug and release run. Temporary cases included every half bit pattern,
