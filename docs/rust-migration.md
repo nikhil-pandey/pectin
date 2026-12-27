@@ -285,7 +285,8 @@ flowchart TD
     Catalog --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
-    Shadow --> Device
+    Shadow --> Resources[Job pools and buffer conflicts]
+    Resources --> Device
     Compiler --> Dispatch[Workgroup planning and adaptive slicing]
     Dispatch --> Compute
     Compiler --> Zstd[LLVM zstd stubs]
@@ -348,7 +349,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -558,6 +559,10 @@ The pass planner from `3c9b1d9` matched 2,717 plans including independent depth 
 23,618 target records, 18,416 diagnostics and 13,056 texture views. Replaying 6,132 pass descriptions
 with offline V3D geometry matched all 411,869 bytes, covering 567 accepted passes and 5,565 rejections.
 The native adapter retains the GPU resources, geometry queries and tiled copies.
+
+The render pool and resource rules from `6396074` matched 1,048,576 pool choices and 4,096 binding and
+conflict cases. The mip cache and open-pass tests exercised GPU address aliases, readers and writers, and
+all sixteen open pools. Both native adapters retain the lock and allocation ownership.
 
 The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The

@@ -5,6 +5,32 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+#define RP_MAX_POOLS 16
+struct pectin_pools {
+   uint16_t allocated, compact, busy;
+};
+struct pectin_access {
+   uint32_t handle, offset, surface_id;
+   bool shared_read;
+};
+_Static_assert(sizeof(struct pectin_pools) == 6 && _Alignof(struct pectin_pools) == 2 &&
+               offsetof(struct pectin_pools, allocated) == 0 && offsetof(struct pectin_pools, compact) == 2 &&
+               offsetof(struct pectin_pools, busy) == 4, "pectin_pools");
+_Static_assert(sizeof(struct pectin_access) == 16 && _Alignof(struct pectin_access) == 4 &&
+               offsetof(struct pectin_access, handle) == 0 && offsetof(struct pectin_access, offset) == 4 &&
+               offsetof(struct pectin_access, surface_id) == 8 && offsetof(struct pectin_access, shared_read) == 12,
+               "pectin_access");
+_Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
+               offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&
+               offsetof(struct mf_bo, size) == 8 && offsetof(struct mf_bo, no_sync) == 24 &&
+               offsetof(struct mf_bo, no_post_sync) == 25 && offsetof(struct mf_bo, shared_read) == 27 &&
+               offsetof(struct mf_bo, surface_id) == 68, "render buffer wrapper");
+/* A missing pool or binding returns UINT32_MAX. Borrow one chunk at a time. */
+uint32_t pectin_pick_pool(struct pectin_pools pools, bool compact, uint32_t limit);
+bool pectin_conflicts(struct pectin_access access, const struct mf_bo *wrappers, uint32_t count);
+uint32_t pectin_merge_binding(struct pectin_access access, struct mf_bo *wrappers, uint32_t count,
+                              uint32_t size, bool no_sync, bool no_post_sync);
+
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 struct pectin_counter {
    uint32_t buffer, offset; /* UINT32_MAX buffer for an invalid result slot */

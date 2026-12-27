@@ -163,3 +163,46 @@ unsafe extern "C" fn pectin_pass_visibility(
         }
     });
 }
+
+use crate::resources::{Access, Binding, Pools};
+
+// SAFETY: Unique value-only export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pick_pool(pools: Pools, compact: bool, limit: u32) -> u32 {
+    pools.pick(compact, limit).unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// The pass owner supplies a live chunk of count initialized client wrappers,
+/// aligned and immutable for this call, including a valid pointer for count zero.
+// SAFETY: Unique export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_conflicts(
+    access: Access,
+    wrappers: *const Binding,
+    count: u32,
+) -> bool {
+    // SAFETY: The locked chunk owns the initialized prefix for this call.
+    access.conflicts(unsafe { core::slice::from_raw_parts(wrappers, count as usize) })
+}
+
+/// # Safety
+/// Supply a live, aligned chunk with count initialized client wrappers,
+/// exclusively borrowed for this call, including a valid pointer for count zero.
+// SAFETY: Unique export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_merge_binding(
+    access: Access,
+    wrappers: *mut Binding,
+    count: u32,
+    size: u32,
+    no_sync: bool,
+    no_post_sync: bool,
+) -> u32 {
+    // SAFETY: The pass owner holds the compiler lock. No job is consuming
+    // these wrappers while the pass records new bindings.
+    let bindings = unsafe { core::slice::from_raw_parts_mut(wrappers, count as usize) };
+    access
+        .merge(bindings, size, no_sync, no_post_sync)
+        .unwrap_or(u32::MAX)
+}

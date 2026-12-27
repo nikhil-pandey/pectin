@@ -241,9 +241,86 @@ check_counters(void)
    }
 }
 
+/* Original pool scan and wrapper rules in mfcs.c at 6396074. */
+static unsigned
+reference_pick(struct pectin_pools p, bool compact, unsigned limit)
+{
+   unsigned empty = UINT32_MAX, idle = UINT32_MAX, pools = 0;
+   for (unsigned i = 0; i < 16; ++i) {
+      unsigned bit = 1u << i;
+      pools += !!(p.allocated & bit);
+      if (p.busy & bit)
+         continue;
+      if (!(p.allocated & bit)) {
+         if (empty == UINT32_MAX)
+            empty = i;
+      } else if (!!(p.compact & bit) == compact) {
+         return i;
+      } else {
+         idle = i;
+      }
+   }
+   return empty != UINT32_MAX && (idle == UINT32_MAX || pools <= limit) ? empty : idle;
+}
+
+static void
+check_resources(void)
+{
+   for (uint32_t mask = 0; mask <= UINT16_MAX; ++mask) {
+      for (unsigned variant = 0; variant < 4; ++variant) {
+         const struct pectin_pools p = {
+            mask, variant & 1 ? mask * 313u : 0, variant & 2 ? mask & (mask * 11u) : 0,
+         };
+         for (unsigned compact = 0; compact < 2; ++compact)
+            for (unsigned limit = 3; limit <= 15; limit += 12)
+               assert(pectin_pick_pool(p, compact, limit) == reference_pick(p, compact, limit));
+      }
+   }
+   const uint32_t sizes[] = {0, 1, 17, 4096, UINT32_MAX};
+   for (unsigned bits = 0; bits < 4096; ++bits) {
+      struct mf_bo bo[3] = {
+         {.handle = 4, .offset = 8, .shared_read = true, .size = UINT32_MAX},
+         {.handle = 4, .offset = 16, .surface_id = 7, .shared_read = bits & 1, .size = 17},
+         {.handle = 6, .offset = 16, .surface_id = 9, .size = 4096},
+      };
+      for (unsigned i = 0; i < 3; ++i) {
+         bo[i].no_sync = bits & 2;
+         bo[i].no_post_sync = bits & 4;
+      }
+      struct pectin_access a = {4 + ((bits >> 3) & 3), ((bits >> 5) & 3) * 8,
+                                bits & 128 ? (bits & 256 ? 7 : 9) : 0, bits & 512};
+      const unsigned n = bits % 4;
+      const bool no_sync = bits & 1024, no_post = bits & 2048;
+      const unsigned size = sizes[bits % 5];
+      bool conflict = false;
+      unsigned index = UINT32_MAX;
+      struct mf_bo expected[3];
+      memcpy(expected, bo, sizeof(bo));
+      for (unsigned i = 0; i < n; ++i) {
+         struct mf_bo *b = &expected[i];
+         if (b->handle != a.handle && !(a.surface_id && a.surface_id == b->surface_id))
+            continue;
+         if (!(!a.surface_id && a.shared_read && b->shared_read && a.offset && b->offset == a.offset))
+            conflict = true;
+         if (b->handle != a.handle || b->offset != a.offset)
+            continue;
+         index = i;
+         b->shared_read &= a.shared_read;
+         b->no_sync &= no_sync;
+         b->no_post_sync &= no_post;
+         if (size && size != UINT32_MAX && (b->size == UINT32_MAX || size > b->size))
+            b->size = size;
+      }
+      assert(pectin_conflicts(a, bo, n) == conflict);
+      assert(pectin_merge_binding(a, bo, n, size, no_sync, no_post) == index);
+      assert(!memcmp(bo, expected, sizeof(bo)));
+   }
+}
+
 int
 main(void)
 {
+   check_resources();
    check_counters();
    check_attachments();
    check_images();

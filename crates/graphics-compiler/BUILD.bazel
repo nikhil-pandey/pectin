@@ -11,6 +11,7 @@ rust_static_library(
         "src/pass_ffi.rs",
         "src/render.rs",
         "src/render_ffi.rs",
+        "src/resources.rs",
         "src/sampling_nir.rs",
         "src/shadow.rs",
         "src/shadow_ffi.rs",

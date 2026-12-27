@@ -6528,7 +6528,6 @@ struct mfrp_pass {
 };
 
 /* job pools (control lists, tile state) reused across passes */
-#define RP_MAX_POOLS 16
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
 /* A pass has a pool from mfrp_pass_begin until it retires. An application that encodes on several threads can have
  * many passes open, so only its submitted passes stay below RP_APP_POOLS. One pool is left for building the next pass.
@@ -6574,27 +6573,19 @@ rp_compact(const struct mfrp_pass_desc *d, uint32_t nrt)
 static struct mf_job_pool *
 rp_pool_get(bool compact)
 {
-   /* Reuse a matching idle pool first. Resize an idle one rather than
-    * have more pools than passes in flight need. */
-   unsigned empty = RP_MAX_POOLS, idle = RP_MAX_POOLS, pick = RP_MAX_POOLS, pools = 0;
+   struct pectin_pools pools = {0};
    for (unsigned i = 0; i < RP_MAX_POOLS; i++) {
-      pools += g_rp_pools[i] != NULL;
+      if (g_rp_pools[i])
+         pools.allocated |= 1u << i;
       if (g_rp_pool_busy[i])
-         continue;
-      if (!g_rp_pools[i]) {
-         if (empty == RP_MAX_POOLS)
-            empty = i;
-      } else if ((g_rp_pools[i]->bcl_size == 0) == compact) {
-         pick = i;
-         break;
-      } else {
-         idle = i;
-      }
+         pools.busy |= 1u << i;
+      else if (g_rp_pools[i] && !g_rp_pools[i]->bcl_size)
+         pools.compact |= 1u << i;
    }
-   if (pick == RP_MAX_POOLS) {
-      pick = empty != RP_MAX_POOLS && (idle == RP_MAX_POOLS || pools <= rp_in_flight_limit()) ? empty : idle;
-      if (pick == RP_MAX_POOLS)
-         return NULL;
+   const unsigned pick = pectin_pick_pool(pools, compact, rp_in_flight_limit());
+   if (pick == UINT32_MAX)
+      return NULL;
+   if (!g_rp_pools[pick] || ((pools.compact >> pick) & 1u) != compact) {
       if (g_rp_pools[pick]) {
          mf_job_pool_finish(&g_dev, g_rp_pools[pick]);
       } else {
@@ -7224,20 +7215,12 @@ rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bo
       c->next = ps->wraps;
       ps->wraps = c;
    }
-   /* one wrapper per client BO: the job's BO list stays short */
-   for (struct rp_chunk *c = ps->wraps; c; c = c->next)
-      for (uint32_t i = 0; i < c->used; i++)
-         if (c->bo[i].handle == handle && c->bo[i].offset == va) {   /* (buffers of a heap share its handle) */
-            // A target or any unclassified binding wins in either order.
-            c->bo[i].shared_read &= shared_read;
-            if (!no_sync)
-               c->bo[i].no_sync = false;
-            if (!no_post_sync)
-               c->bo[i].no_post_sync = false;
-            if (size && size != ~0u && (c->bo[i].size == ~0u || size > c->bo[i].size))
-               c->bo[i].size = size;
-            return &c->bo[i];
-         }
+   const struct pectin_access access = {handle, va, 0, shared_read};
+   for (struct rp_chunk *c = ps->wraps; c; c = c->next) {
+      const uint32_t index = pectin_merge_binding(access, c->bo, c->used, size, no_sync, no_post_sync);
+      if (index != UINT32_MAX)
+         return &c->bo[index];
+   }
    struct mf_bo *bo = wrap_bo_ex(&ps->wraps->bo[ps->wraps->used++], handle, va, size, no_sync, no_post_sync);
    bo->shared_read = shared_read;
    return bo;
@@ -7429,21 +7412,15 @@ static void
 rp_wait_storage_locked(uint32_t handle, uint32_t va, bool shared_read, uint32_t sid)
 {
    if (!handle && !sid) return;
+   const struct pectin_access access = {handle, va, sid, shared_read};
    for (unsigned i = in_flight_count; i; --i) {
       const struct mfrp_pass *ps = in_flight[i - 1];
-      if (sid && sid == ps->output.sid) {
+      bool conflict = sid && sid == ps->output.sid;
+      for (const struct rp_chunk *c = ps->wraps; !conflict && c; c = c->next)
+         conflict = pectin_conflicts(access, c->bo, c->used);
+      if (conflict) {
          while (i--) rp_retire_locked();
          return;
-      }
-      for (const struct rp_chunk *c = ps->wraps; c; c = c->next) {
-         for (uint32_t b = 0; b < c->used; ++b) {
-            const struct mf_bo *prior = &c->bo[b];
-            if (prior->handle != handle && !(sid && sid == prior->surface_id)) continue;
-            if (!sid && shared_read && prior->shared_read && va && prior->offset == va)
-               continue;
-            while (i--) rp_retire_locked();
-            return;
-         }
       }
    }
 }
@@ -7481,13 +7458,12 @@ int
 mfrp_resource_idle(uint32_t handle)
 {
    if (!handle || !in_flight_count) return true;
+   const struct pectin_access access = {.handle = handle};
    bool idle = true;
    pthread_mutex_lock(&g_lock);
-   for (unsigned i = 0; idle && i < in_flight_count; ++i) {
+   for (unsigned i = 0; idle && i < in_flight_count; ++i)
       for (const struct rp_chunk *c = in_flight[i]->wraps; idle && c; c = c->next)
-         for (uint32_t b = 0; idle && b < c->used; ++b)
-            idle = c->bo[b].handle != handle;
-   }
+         idle = !pectin_conflicts(access, c->bo, c->used);
    pthread_mutex_unlock(&g_lock);
    return idle;
 }
