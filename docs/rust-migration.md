@@ -876,6 +876,14 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**Imageblock merge order.** At `1172e4d`, hoisting a flush out of a conditional inserted the mailbox
+barrier ahead of live merge phis. An index used after the conditional passed Mesa validation and SSA
+dominance checks before hoisting and failed validation immediately afterwards. Insert after the phis
+so they keep their original predecessors. A second fixture with both values defined before the guard
+lost its live phi entirely when the guard was removed. Preserve guards whose merge starts with a phi
+and use the existing mailbox path for eligible flushes. Check that the merge survives independently
+of comparing serialized output.
+
 **GPU test baseline.** The tool at `423e26b` fails to compile because the final counter query uses the
 removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`, the same 136-byte record as
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the

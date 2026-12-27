@@ -1335,7 +1335,10 @@ hoist_ib_flushes_list(struct ib_hoist_ctx *hc, struct exec_list *list, bool unif
          bool unwrapped = false;
          bool flush_in_then = cf_list_is_empty_blocks(&nif->else_list);
          bool flush_in_else = !flush_in_then && cf_list_is_empty_blocks(&nif->then_list);
-         if ((flush_in_then || flush_in_else) &&
+         /* Removing this guard also removes its merge phis, even when
+          * both incoming values were defined before the guard. */
+         nir_block *merge = nir_cf_node_as_block(nir_cf_node_next(node));
+         if ((flush_in_then || flush_in_else) && !nir_first_phi_in_block(merge) &&
              is_tid_zero_cond(nif->condition.ssa, 0, flush_in_then, hc->local, 0)) {
             struct exec_list *branch = flush_in_then ? &nif->then_list : &nif->else_list;
             nir_intrinsic_instr *pure_fl = check_pure_flush_branch(branch);
@@ -1399,7 +1402,8 @@ hoist_ib_flushes_list(struct ib_hoist_ctx *hc, struct exec_list *list, bool unif
          }
          /* Immediately after `if`: barrier, uniform `if (active != 0)` running parallel flush, post-barrier. */
          {
-            nir_builder ab = nir_builder_at(nir_after_cf_node(&nif->cf_node));
+            /* Keep merge phis with the original guard's predecessors. */
+            nir_builder ab = nir_builder_at(nir_after_cf_node_and_phis(&nif->cf_node));
             emit_wg_shared_barrier(&ab);
             nir_def *act = nir_load_shared(&ab, 1, 32, nir_imm_int(&ab, (int)mb),
                                            .align_mul = 16, .align_offset = 0);
