@@ -22,7 +22,9 @@ rust_static_library(
         "src/texture/sampling.rs",
         "src/texture/sampling/cube.rs",
         "src/texture/texel.rs",
+        "src/texture/tmu.rs",
         "src/texture_ffi.rs",
+        "src/tmu_ffi.rs",
         "src/zstd_stubs.rs",
     ],
     crate_name = "pectin_graphics_compiler",
@@ -52,6 +54,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/graphics:texture_access",
         "//tests/graphics:zstd_parity",
         "//tests/graphics/dispatch:parity",
         "//tests/graphics/pass:parity",

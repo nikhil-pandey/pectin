@@ -152,7 +152,10 @@ sample_store(nir_builder *b, nir_def *idx, nir_def *addr, nir_def *value, unsign
    X(83, nir_format_pack_11f11f10f, nir_def *)                                    \
    X(84, nir_pack_half_2x16_split, nir_def *, nir_def *)                          \
    X(85, sample_mip_load, nir_def *)                                              \
-   X(86, sample_bc, unsigned, bool, nir_def *, nir_def *, nir_def *)
+   X(86, sample_bc, unsigned, bool, nir_def *, nir_def *, nir_def *)              \
+   X(87, nir_ishr, nir_def *, nir_def *)                                          \
+   X(88, nir_ishr_imm, nir_def *, unsigned)                                       \
+   X(89, nir_frcp, nir_def *)
 
 struct pectin_sample_ops {
 #define FIELD(i, fn, ...) nir_def *(*fn)(nir_builder *, __VA_ARGS__);
@@ -212,14 +215,14 @@ _Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && 
                "sampler address modes");
 _Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
 _Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
-_Static_assert(sizeof(struct pectin_sample_ops) == 752 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
-_Static_assert(offsetof(struct pectin_sample_ops, param) == 696, "param");
-_Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 704, "constant_zero");
-_Static_assert(offsetof(struct pectin_sample_ops, mip_slot) == 712, "mip_slot");
-_Static_assert(offsetof(struct pectin_sample_ops, load) == 720, "load");
-_Static_assert(offsetof(struct pectin_sample_ops, store) == 728, "store");
-_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 736, "push_if");
-_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 744, "pop_if");
+_Static_assert(sizeof(struct pectin_sample_ops) == 776 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
+_Static_assert(offsetof(struct pectin_sample_ops, param) == 720, "param");
+_Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 728, "constant_zero");
+_Static_assert(offsetof(struct pectin_sample_ops, mip_slot) == 736, "mip_slot");
+_Static_assert(offsetof(struct pectin_sample_ops, load) == 744, "load");
+_Static_assert(offsetof(struct pectin_sample_ops, store) == 752, "store");
+_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 760, "push_if");
+_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 768, "pop_if");
 _Static_assert(sizeof(struct pectin_sample_builder) == 48 && _Alignof(struct pectin_sample_builder) == 8, "pectin_sample_builder");
 _Static_assert(offsetof(struct pectin_sample_builder, nir) == 0, "nir");
 _Static_assert(offsetof(struct pectin_sample_builder, ops) == 8, "ops");
@@ -276,7 +279,7 @@ static uint8_t
 sample_dimension(enum glsl_sampler_dim dim)
 {
    return dim == GLSL_SAMPLER_DIM_1D ? SAMPLE_1D : dim == GLSL_SAMPLER_DIM_3D ? SAMPLE_3D :
-          dim == GLSL_SAMPLER_DIM_CUBE ? SAMPLE_CUBE : SAMPLE_2D;
+          dim == GLSL_SAMPLER_DIM_CUBE ? SAMPLE_CUBE : dim == GLSL_SAMPLER_DIM_2D ? SAMPLE_2D : 0;
 }
 
 static nir_def *

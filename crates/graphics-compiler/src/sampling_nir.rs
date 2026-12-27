@@ -161,19 +161,22 @@ builders! {
     84 pack_half_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
     85 mip_load(offset: Def<'a>) -> Def;
     86 bc(kind: u32, signed: bool, block: Def<'a>, x: Def<'a>, y: Def<'a>) -> Def;
+    87 ishr(x: Def<'a>, y: Def<'a>) -> Def;
+    88 ishr_imm(x: Def<'a>, y: u32) -> Def;
+    89 frcp(x: Def<'a>) -> Def;
 }
 
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 752 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, param) == 696);
-    assert!(offset_of!(Ops, constant_zero) == 704);
-    assert!(offset_of!(Ops, mip_slot) == 712);
-    assert!(offset_of!(Ops, load) == 720);
-    assert!(offset_of!(Ops, store) == 728);
-    assert!(offset_of!(Ops, push_if) == 736);
-    assert!(offset_of!(Ops, pop_if) == 744);
+    assert!(size_of::<Ops>() == 776 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, param) == 720);
+    assert!(offset_of!(Ops, constant_zero) == 728);
+    assert!(offset_of!(Ops, mip_slot) == 736);
+    assert!(offset_of!(Ops, load) == 744);
+    assert!(offset_of!(Ops, store) == 752);
+    assert!(offset_of!(Ops, push_if) == 760);
+    assert!(offset_of!(Ops, pop_if) == 768);
     assert!(size_of::<Builder>() == 48 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, nir) == 0);
     assert!(offset_of!(Builder, ops) == 8);

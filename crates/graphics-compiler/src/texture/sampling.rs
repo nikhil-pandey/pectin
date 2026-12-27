@@ -3,7 +3,7 @@
 
 mod cube;
 
-use super::{CUBE, Key, LOD_TOP, ONE_D, THREE_D};
+use super::{CUBE, Key, ONE_D, THREE_D};
 use crate::sampling_nir::{Builder, Def, Pred, Sample};
 
 const MIRROR_CLAMP: u8 = 1;
@@ -21,6 +21,14 @@ struct Level<'a> {
 }
 
 impl<'a> Builder<'a> {
+    // Apply the shader minimum first. The sampler maximum wins if bounds cross.
+    pub(super) fn clamp_lod(self, key: Key, lod: Def<'a>) -> Def<'a> {
+        self.fmin(
+            self.fmax(lod, self.imm_float(key.min_lod())),
+            self.imm_float(key.max_lod()),
+        )
+    }
+
     // Always return an address inside the image, even when the border wins.
     fn address(self, mut i: Def<'a>, n: Def<'a>, mode: u8) -> (Def<'a>, Pred<'a>) {
         let b = self;
@@ -345,17 +353,6 @@ impl<'a> Sample<'a> {
         }
     }
 
-    fn min_lod(&self) -> f32 {
-        f32::from(self.sampler.lod_min) / 256.0
-    }
-
-    // Apply the shader minimum first. The sampler maximum wins if bounds cross.
-    fn clamp_lod(&self, lod: Def<'a>) -> Def<'a> {
-        let b = self.builder;
-        let max = u32::from(LOD_TOP).wrapping_sub(self.sampler.lod_max_c.into()) as f32 / 256.0;
-        b.fmin(b.fmax(lod, b.imm_float(self.min_lod())), b.imm_float(max))
-    }
-
     fn filtered(&self) -> Def<'a> {
         let b = self.builder;
         let mut lod = if self.implicit_lod {
@@ -369,8 +366,8 @@ impl<'a> Sample<'a> {
         if let Some(minimum) = self.minimum {
             lod = Some(b.fmax(lod.unwrap_or_else(|| b.imm_float(0.0)), minimum));
         }
-        let min = self.min_lod();
-        let clamped = lod.map_or_else(|| b.imm_float(min), |l| self.clamp_lod(l));
+        let min = self.sampler.min_lod();
+        let clamped = lod.map_or_else(|| b.imm_float(min), |l| b.clamp_lod(self.sampler, l));
         let mut first = None;
         let mut blend = None;
         match self.sampler.mip {
@@ -425,7 +422,7 @@ impl<'a> Sample<'a> {
             } else {
                 b.imm_float(0.0)
             };
-            let clamped = self.clamp_lod(lod);
+            let clamped = b.clamp_lod(self.sampler, lod);
             let last = b.i2f32(b.iadd_imm(b.levels(), u64::MAX));
             return b.vec2(b.fmin(b.fmax(clamped, b.imm_float(0.0)), last), lod);
         }

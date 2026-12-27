@@ -6,6 +6,7 @@ use core::mem::offset_of;
 pub mod format;
 mod sampling;
 mod texel;
+pub(crate) mod tmu;
 
 const ONE_D: u8 = 1;
 const THREE_D: u8 = 3;
@@ -72,6 +73,14 @@ fn quantize(lod: f32) -> u16 {
 }
 
 impl Key {
+    fn min_lod(self) -> f32 {
+        f32::from(self.lod_min) / 256.0
+    }
+
+    fn max_lod(self) -> f32 {
+        u32::from(LOD_TOP).wrapping_sub(self.lod_max_c.into()) as f32 / 256.0
+    }
+
     fn with_lod(mut self, lo: f32, hi: f32, aniso: u8) -> Self {
         // Metal applies min then max. The inverted upper bound makes a
         // zero-initialized key Metal's default range.

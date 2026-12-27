@@ -16,4 +16,5 @@ mod shadow;
 mod shadow_ffi;
 mod texture;
 mod texture_ffi;
+mod tmu_ffi;
 mod zstd_stubs;

@@ -284,7 +284,8 @@ flowchart TD
     Coverage --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
-    Bindings --> SampleNir[Raw texture samples, gathers and mip selection]
+    Bindings --> Tmu[Texture unit selection and coordinate rounding]
+    Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
     Texels --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
@@ -355,7 +356,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -560,6 +561,11 @@ Compute and render texture binding from `0be377c` matched 133,560 checks across 
 access modes and mip levels. A separate comparison through the native compute dispatcher and render key
 builder matched 81,920 results including diagnostic text. Both Darwin adapters use the Rust key builder.
 The combined native link and 131 simulated jobs passed after disambiguating the compositor and Metal exports.
+
+Texture unit selection, mip access, LOD quantization and coordinate rounding from `518203b` matched
+2,245 shader and binding cases, including 1,660,044 serialized bytes. All 131 simulated jobs passed.
+Bazel now runs the existing portable texture-access assertions against the Rust compiler archive.
+The native graphics suite retains the Mesa comparison and checks the four-component coordinate limit.
 
 The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 322,944 color records,
 98,304 primitive cases and 256 stencil faces. The Linux ARM64 harness matched 695,456 bytes across 768 AIR

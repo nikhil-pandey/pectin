@@ -1,3 +1,6 @@
+static float smp_lod_min_f(const struct sampler_key *k) { return k->lod_min / (float)SMP_LOD_ONE; }
+static float smp_lod_max_f(const struct sampler_key *k) { return (SMP_LOD_TOP - k->lod_max_c) / (float)SMP_LOD_ONE; }
+
 /* Original raw-memory sampling helpers from graphics/compiler/mfcs.c at 5a0441a.
  * Keep the comparison state here since it is no longer part of lower_ctx. */
 static nir_def *reference_comparison;

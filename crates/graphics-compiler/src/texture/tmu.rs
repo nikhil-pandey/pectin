@@ -1,0 +1,481 @@
+//! Select texture units, determine which shader bindings can share a variant,
+//! and emit the V3D adjustments to Metal sampling coordinates.
+#![forbid(unsafe_code)]
+
+use super::format::{Format, UNSUPPORTED};
+use super::{Key, ONE_D, SLOTS, THREE_D};
+use crate::sampling_nir::{Builder, Def};
+use core::mem::offset_of;
+
+pub(crate) const DRAW_UNITS: usize = 24;
+const FETCH_SAMPLER: u8 = 0xff;
+const TWO_D: u8 = 2;
+
+// Values supplied by texture_op in mfcs_tmu.h.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Other,
+    Tex,
+    Txl,
+    Filtered,
+    Fetch,
+    FetchMs,
+    Gather,
+    Size,
+    Levels,
+    Lod,
+}
+use Operation::*;
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnType {
+    Other,
+    Float,
+    Integer,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Instruction {
+    texture: u32,
+    sampler: u32,
+    op: Operation,
+    dimension: u8,
+    result: ReturnType,
+    array: bool,
+    shadow: bool,
+    offset: bool,
+    minimum: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Unit {
+    texture: u8,
+    sampler: u8,
+}
+
+#[repr(u8)]
+#[derive(Default)]
+enum Action {
+    Tmu,
+    Fetch,
+    FetchMs,
+    Sample,
+    Size,
+    Levels,
+    Lod,
+    Zero,
+    NoTexture,
+    NoSampler,
+    NeedsTmu,
+    BadRead,
+    BadGather,
+    #[default]
+    BadOperation,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Plan {
+    action: Action,
+    unit: u8,
+    sampler: u8,
+    wide: bool,
+    rect: bool,
+    zero_lod: bool,
+    quantize: bool,
+    round: bool,
+}
+
+pub(crate) struct Bindings<'a> {
+    pub format: Option<&'a Format>,
+    pub key: Key,
+    pub units: Option<&'a [Unit]>,
+    pub capacity: u32,
+    pub forbidden: u32,
+    pub unbound_zero: bool,
+    pub compute: bool,
+}
+
+impl Instruction {
+    fn sampled(self) -> bool {
+        matches!(self.op, Tex | Txl | Filtered)
+    }
+
+    // A per-instruction minimum cannot be represented by the TMU sampler
+    // state. Such reads and offsets must keep their exact memory format.
+    fn supports_tmu(self) -> bool {
+        (self.sampled() || self.op == Fetch)
+            && self.dimension == TWO_D
+            && !self.array
+            && !self.shadow
+            && self.result == ReturnType::Float
+            && !self.offset
+            && !self.minimum
+    }
+
+    fn memory(self, format: Option<&Format>, key: Key, unbound_zero: bool) -> Action {
+        match self.op {
+            Size => return Action::Size,
+            Levels => return Action::Levels,
+            Lod if key.used == 0 => return Action::NoSampler,
+            Lod => return Action::Lod,
+            _ => {}
+        }
+        let Some(f) = format else {
+            return if unbound_zero && self.texture < SLOTS as u32 {
+                Action::Zero
+            } else {
+                Action::NoTexture
+            };
+        };
+        if f.tmu_only() {
+            return Action::NeedsTmu;
+        }
+        let valid_type = if f.is_integer() {
+            self.result == ReturnType::Integer && !self.shadow
+        } else {
+            self.result == ReturnType::Float
+        };
+        if !valid_type {
+            return Action::BadRead;
+        }
+        match self.op {
+            Fetch => Action::Fetch,
+            FetchMs => Action::FetchMs,
+            Gather if matches!(self.dimension, ONE_D | THREE_D) => Action::BadGather,
+            Gather | Tex | Txl | Filtered if key.used == 0 => Action::NoSampler,
+            Gather | Tex | Txl | Filtered => Action::Sample,
+            _ => Action::BadOperation,
+        }
+    }
+
+    fn combined_unit(
+        self,
+        f: &Format,
+        key: Key,
+        units: &[Unit],
+        capacity: u32,
+        compute: bool,
+    ) -> Option<Plan> {
+        if !self.supports_tmu() || f.tmu == UNSUPPORTED {
+            return None;
+        }
+        let wide = f.wide != 0;
+        let sampled = self.sampled();
+        let sampler = if sampled {
+            // V3D cannot filter 32-bit float textures.
+            if key.used == 0 || (wide && (key.min_linear != 0 || key.mag_linear != 0)) {
+                return None;
+            }
+            self.sampler as u8
+        } else {
+            FETCH_SAMPLER
+        };
+        let limit = if capacity == 0 {
+            DRAW_UNITS
+        } else {
+            capacity as usize
+        };
+        let unit = units
+            .iter()
+            .position(|u| u32::from(u.texture) == self.texture && u.sampler == sampler)
+            .unwrap_or(units.len());
+        if unit == units.len() && unit >= limit {
+            return None;
+        }
+        Some(Plan {
+            action: Action::Tmu,
+            unit: unit as u8,
+            sampler,
+            wide,
+            // RECT keeps exact pixel coordinates. Normalizing and rescaling
+            // loses precision at integral-image boundaries (mps_integral_oracle).
+            rect: sampled && key.normalized == 0,
+            zero_lod: compute && self.op == Tex,
+            quantize: sampled && key.mip == 2,
+            round: sampled && key.min_linear != 0 && key.mag_linear != 0,
+        })
+    }
+
+    pub(crate) fn plan(self, bindings: Bindings<'_>) -> Plan {
+        let Bindings {
+            format,
+            key,
+            units,
+            capacity,
+            forbidden,
+            unbound_zero,
+            compute,
+        } = bindings;
+        if let (Some(f), Some(units)) = (format, units)
+            && self.texture < SLOTS as u32
+            && forbidden & (1 << self.texture) == 0
+            && let Some(plan) = self.combined_unit(f, key, units, capacity, compute)
+        {
+            return plan;
+        }
+        Plan {
+            action: self.memory(format, key, unbound_zero),
+            ..Plan::default()
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Usage {
+    textures: u32,
+    samplers: u32,
+    tmu_textures: u32,
+    tmu_samplers: u32,
+    pairs: [u32; SLOTS],
+}
+
+// Only compute the general binding masks for stages without a unit table.
+pub(crate) fn scan(
+    capacity: Option<u32>,
+    mut walk: impl FnMut(&mut dyn FnMut(Instruction)),
+) -> Usage {
+    let mut usage = Usage::default();
+    let mut bad = 0;
+    let mut bad_samplers = 0;
+    walk(&mut |t| {
+        let slot = (t.texture & 31) as usize;
+        let texture = 1 << slot;
+        let sampler = 1 << (t.sampler & 31);
+        usage.textures |= texture;
+        if !matches!(t.op, Fetch | FetchMs | Size | Levels) {
+            usage.samplers |= sampler;
+        }
+        if capacity.is_none() {
+            return;
+        }
+        if t.sampled() || t.op == Lod {
+            usage.tmu_samplers |= sampler;
+            if let Some(pair) = usage.pairs.get_mut(slot) {
+                *pair |= sampler;
+            }
+        }
+        if t.op != Size && !t.supports_tmu() {
+            bad |= texture;
+        }
+    });
+    let Some(capacity) = capacity else {
+        return usage;
+    };
+    usage.tmu_textures = usage.textures & !bad;
+    // A sampler shared with any memory-path texture needs its full key.
+    walk(&mut |t| {
+        if bad & (1 << (t.texture & 31)) != 0 {
+            bad_samplers |= 1 << (t.sampler & 31);
+        }
+    });
+    usage.tmu_samplers &= !bad_samplers;
+    // A unit shortage can force a later instruction to use the memory
+    // path. In that case preserve all formats and sampler keys.
+    let mut pairs = [0; DRAW_UNITS + 1];
+    let mut count = 0;
+    walk(&mut |t| {
+        if count > DRAW_UNITS || usage.tmu_textures & (1 << (t.texture & 31)) == 0 || t.op == Size {
+            return;
+        }
+        let pair = (t.texture << 8)
+            | if t.op == Fetch {
+                u32::from(FETCH_SAMPLER)
+            } else {
+                t.sampler
+            };
+        if !pairs[..count].contains(&pair) {
+            pairs[count] = pair;
+            count += 1;
+        }
+    });
+    if count > capacity as usize {
+        usage.tmu_textures = 0;
+        usage.tmu_samplers = 0;
+    }
+    usage
+}
+
+impl Key {
+    // When both clamps select the same mip, round in texels at that level.
+    // With a linear blend only an integral, pinned LOD forces one level.
+    fn pinned_level(self) -> Option<u32> {
+        let high = self.max_lod().max(0.0);
+        let low = self.min_lod().max(0.0).min(high);
+        if self.mip == 1 {
+            let nearest = |lod: f32| (lod - 0.5).ceil().max(0.0) as u32;
+            let first = nearest(low);
+            (first == nearest(high)).then_some(first)
+        } else {
+            (low == high && high == high.floor()).then_some(low as u32)
+        }
+    }
+}
+
+impl<'a> Builder<'a> {
+    pub(crate) fn tmu_lod(self, key: Key, lod: Def<'a>) -> Def<'a> {
+        let b = self;
+        let clamped = b.clamp_lod(key, lod);
+        b.fmul_imm(b.ffloor(b.fmul_imm(clamped, 64.0)), 1.0 / 64.0)
+    }
+
+    fn level_size(self, key: Key, size: Def<'a>, lod: Option<Def<'a>>) -> Def<'a> {
+        let b = self;
+        if key.mip == 0 {
+            return size;
+        }
+        if let Some(lod) = lod {
+            let mut lod = b.fmax(b.clamp_lod(key, lod), b.imm_float(0.0));
+            // Nearest samples at the rounded level. Linear blends use the finer level.
+            if key.mip == 1 {
+                lod = b.fadd_imm(lod, 0.5);
+            }
+            let shift = b.imin(b.f2i32(b.ffloor(lod)), b.imm_int(15));
+            b.imax(b.ishr(size, shift), b.imm_int(1))
+        } else if let Some(shift) = key.pinned_level().filter(|&s| s > 0) {
+            b.imax(b.ishr_imm(size, shift.min(15)), b.imm_int(1))
+        } else {
+            size
+        }
+    }
+
+    // V3D truncates linear weights to eight fractional bits. Add half a
+    // step in level texels for nearest rounding and preserve extra channels.
+    pub(crate) fn tmu_coord(
+        self,
+        key: Key,
+        coord: Def<'a>,
+        count: u8,
+        size: Option<Def<'a>>,
+        lod: Option<Def<'a>>,
+    ) -> Def<'a> {
+        let b = self;
+        let bias = if let Some(size) = size {
+            let level = b.level_size(key, size, lod);
+            b.frcp(b.fmul_imm(b.i2f32(b.trim(level, 2)), 512.0))
+        } else {
+            b.imm_float(1.0 / 512.0)
+        };
+        let xy = b.fadd(b.trim(coord, 2), bias);
+        let x = b.channel(xy, 0);
+        let y = b.channel(xy, 1);
+        match count {
+            2 => b.vec2(x, y),
+            3 => b.vec3(x, y, b.channel(coord, 2)),
+            4 => b.vec4(x, y, b.channel(coord, 2), b.channel(coord, 3)),
+            _ => unreachable!("texture coordinates must have two to four components"),
+        }
+    }
+}
+
+const _: () = {
+    assert!(Other as u8 == 0 && Tex as u8 == 1 && Txl as u8 == 2 && Filtered as u8 == 3);
+    assert!(Fetch as u8 == 4 && FetchMs as u8 == 5 && Gather as u8 == 6);
+    assert!(Size as u8 == 7 && Levels as u8 == 8 && Lod as u8 == 9);
+    assert!(
+        ReturnType::Other as u8 == 0
+            && ReturnType::Float as u8 == 1
+            && ReturnType::Integer as u8 == 2
+    );
+    assert!(size_of::<Unit>() == 2 && align_of::<Unit>() == 1);
+    assert!(offset_of!(Unit, texture) == 0 && offset_of!(Unit, sampler) == 1);
+    assert!(size_of::<Instruction>() == 16 && align_of::<Instruction>() == 4);
+    assert!(offset_of!(Instruction, texture) == 0 && offset_of!(Instruction, sampler) == 4);
+    assert!(offset_of!(Instruction, op) == 8 && offset_of!(Instruction, dimension) == 9);
+    assert!(offset_of!(Instruction, result) == 10 && offset_of!(Instruction, array) == 11);
+    assert!(offset_of!(Instruction, shadow) == 12 && offset_of!(Instruction, offset) == 13);
+    assert!(offset_of!(Instruction, minimum) == 14);
+    assert!(size_of::<Plan>() == 8 && align_of::<Plan>() == 1);
+    assert!(offset_of!(Plan, action) == 0 && offset_of!(Plan, unit) == 1);
+    assert!(offset_of!(Plan, sampler) == 2 && offset_of!(Plan, wide) == 3);
+    assert!(offset_of!(Plan, rect) == 4 && offset_of!(Plan, zero_lod) == 5);
+    assert!(offset_of!(Plan, quantize) == 6 && offset_of!(Plan, round) == 7);
+    assert!(size_of::<Usage>() == 80 && align_of::<Usage>() == 4);
+    assert!(offset_of!(Usage, textures) == 0 && offset_of!(Usage, samplers) == 4);
+    assert!(offset_of!(Usage, tmu_textures) == 8 && offset_of!(Usage, tmu_samplers) == 12);
+    assert!(offset_of!(Usage, pairs) == 16);
+};
+
+#[repr(C)]
+pub(crate) struct Fetches {
+    base: u32,
+    other: u32,
+}
+
+#[repr(C)]
+pub(crate) struct View {
+    handle: u32,
+    width: u32,
+    height: u32,
+    kind: u32,
+    layers: u32,
+    levels: u32,
+}
+
+impl Fetches {
+    // A dynamic or sampled use prevents a base-only copy for the entire
+    // compiled variant, independent of instruction order.
+    pub(crate) fn record(mut self, slot: u32, constant_zero: bool) -> Self {
+        if constant_zero {
+            self.base |= 1 << slot;
+        } else {
+            self.other |= 1 << slot;
+        }
+        self
+    }
+
+    pub(crate) fn base_copy(
+        self,
+        slot: u32,
+        view: View,
+        textures: &[u32; SLOTS],
+        buffers: &[u32; 31],
+    ) -> bool {
+        let bit = 1 << slot;
+        // A shared handle may need a full copy through another active view.
+        self.base & !self.other & bit != 0
+            && view.kind == 0
+            && view.layers <= 1
+            && (2..=15).contains(&view.levels)
+            && view.handle != 0
+            && !textures
+                .iter()
+                .enumerate()
+                .any(|(i, &h)| i != slot as usize && h == view.handle)
+            && !buffers.contains(&view.handle)
+    }
+}
+
+impl View {
+    // Estimate when a tiled copy for a single-level image would cost more
+    // than the work itself. The divisor allows for repeated four-tap reads.
+    pub(crate) fn raster(
+        self,
+        groups: &[u32; 3],
+        local: &[u32; 3],
+        threads: Option<&[u32; 3]>,
+    ) -> bool {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        if self.kind != 0 || self.layers > 1 || self.levels > 1 || pixels < 1 << 20 {
+            return false;
+        }
+        let [x, y, z] = match threads {
+            Some(grid) => grid.map(u64::from),
+            None => core::array::from_fn(|i| u64::from(groups[i]) * u64::from(local[i])),
+        };
+        z == 1 && x != 0 && y != 0 && x <= pixels / 16 / y
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Fetches>() == 8 && align_of::<Fetches>() == 4);
+    assert!(offset_of!(Fetches, base) == 0 && offset_of!(Fetches, other) == 4);
+    assert!(size_of::<View>() == 24 && align_of::<View>() == 4);
+    assert!(offset_of!(View, handle) == 0 && offset_of!(View, width) == 4);
+    assert!(offset_of!(View, height) == 8 && offset_of!(View, kind) == 12);
+    assert!(offset_of!(View, layers) == 16 && offset_of!(View, levels) == 20);
+};

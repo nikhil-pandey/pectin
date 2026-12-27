@@ -7,12 +7,15 @@ tests="$root/build/tests/graphics"
 mkdir -p "$tests/out/test"
 cd "$tests"
 python3 -B "$root/tests/graphics/test_shaders.py"
-for name in packets geometry texture_access transfer integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster arguments desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets geometry transfer integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster arguments desktop heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding" \
         -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
+    "$out/lib/libpectin_graphics_compiler.a" -o texture_access
+./texture_access
 ./diagnostics disabled
 ROOT="$root/graphics"
 OUT="$out"
@@ -38,7 +41,7 @@ bash "$root/tools/graphics/gpu_test/build.sh"
 )
 
 # Exercise internal pass and cache operations with an offline GPU.
-for name in mip_cache depth_stencil open_passes compositor_failures color_nir sampling_nir texel_nir; do
+for name in mip_cache depth_stencil open_passes compositor_failures color_nir sampling_nir texel_nir tmu_nir; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
         "$out/lib/libpectin_graphics_compiler.a" "${graphics_libs[@]}" libdiagnostics.a \
