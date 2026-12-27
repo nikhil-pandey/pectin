@@ -270,7 +270,8 @@ flowchart TD
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
     AIR --> Simd[SIMD groups and tile shader operations]
-    AIR --> Intrinsics[Arithmetic intrinsics and casts]
+    AIR --> ArithmeticCalls[Arithmetic dispatch and secondary results]
+    ArithmeticCalls --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
     AIR --> Stitch[Stitching and function constants]
@@ -363,7 +364,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -660,6 +661,11 @@ The SIMD group port from `934fb84` matched the corrected C in 13,098 calls, incl
 The comparison checked serialized instructions, subgroup flags, scratch storage and publication counts.
 The native suite now compares 26 subgroup operations in six modes. The existing 19,780 lowering cases and
 V3D optimizer checks passed. Verify lane behavior and barriers on hardware.
+
+The arithmetic call dispatcher from `802c3b6` matched 7,056 generated and SIMD cases, including OpenCL
+precedence, secondary stores, diagnostics and name normalization. The native fixture checks 150 calls.
+OpenCL, bit counting, rounding, partial groups and all 131 shared jobs passed. The caller still supplies
+well-typed intrinsic signatures, including matching vector widths for remainder operands.
 
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.

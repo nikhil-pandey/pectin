@@ -126,7 +126,7 @@ struct Publication {
 }
 
 #[repr(C)]
-struct State {
+pub(super) struct State {
     uniform_args: u64,
     scratch: u32,
     count: u32,
@@ -150,12 +150,12 @@ const _: () = {
     assert!(offset_of!(Output, status) == 8 && offset_of!(Output, has_subgroups) == 12);
 };
 
-type SameBlock<'a> = unsafe extern "C" fn(*mut c_void, Block<'a>, Def<'a>) -> bool;
+pub(super) type SameBlock<'a> = unsafe extern "C" fn(*mut c_void, Block<'a>, Def<'a>) -> bool;
 
 pub(crate) struct Tile<'a, 's> {
-    state: &'s mut State,
-    blocks: *mut c_void,
-    same_block: SameBlock<'a>,
+    pub(super) state: &'s mut State,
+    pub(super) blocks: *mut c_void,
+    pub(super) same_block: SameBlock<'a>,
 }
 
 impl<'a> Tile<'a, '_> {
@@ -218,10 +218,10 @@ unsafe extern "C" fn mf_air_simd_call<'a>(
         status: Status::Other,
         has_subgroups: false,
     };
-    // SAFETY: emit_call keeps the normalized name and four aligned
+    // SAFETY: The caller keeps the normalized name and four aligned
     // argument slots alive throughout this call, including for count zero.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    // SAFETY: The indicated prefix of emit_call's array is initialized.
+    // SAFETY: The indicated prefix of the caller's array is initialized.
     let args = unsafe { slice::from_raw_parts(args, count.min(4) as usize) };
     if args.iter().any(|d| d.0.is_null()) {
         return output;

@@ -6,6 +6,7 @@ use crate::nir::{Builder, Def, Pred};
 use core::f64::consts::LOG2_E;
 
 pub(crate) mod analysis;
+pub(crate) mod call;
 pub(crate) mod flow;
 pub(crate) mod imageblock;
 pub(crate) mod instruction;

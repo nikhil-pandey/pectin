@@ -14,6 +14,7 @@
 #include "texture_parity.inc"
 #include "simd_parity.inc"
 #include "imageblock_parity.inc"
+#include "call_parity.inc"
 
 extern int compare_reflection(const void *, size_t, const char *, size_t);
 
@@ -160,6 +161,8 @@ static void compare_uniformity(LLVMBasicBlockRef block) {
 }
 
 static unsigned compare_function(LLVMValueRef fn) {
+    size_t length;
+    bool arithmetic = !strcmp(LLVMGetValueName2(fn, &length), "arithmetic_cases");
     compare_order(fn);
     assert(uses_int64(fn) == mf_air_uses_int64(fn));
     assert(stores_device_memory(fn) == mf_air_stores_device_memory(fn));
@@ -174,6 +177,8 @@ static unsigned compare_function(LLVMValueRef fn) {
                 compare_texture(inst);
                 compare_simd(inst);
                 compare_imageblock(inst);
+                if (arithmetic)
+                    compare_arithmetic(inst);
             }
             for (int i = 0; i < LLVMGetNumOperands(inst); ++i)
                 compare_shape(LLVMTypeOf(LLVMGetOperand(inst, i)));
@@ -228,6 +233,7 @@ int main(int argc, char **argv) {
     glsl_type_singleton_decref();
     printf("PASS AIR SIMD lowering matched for %u calls\n", simd_checks);
     printf("PASS AIR imageblock lowering matched for %u calls\n", imageblock_checks);
+    printf("PASS AIR arithmetic dispatch matched for %u calls\n", call_checks);
     printf("PASS AIR texture lowering matched for %u calls\n", texture_checks);
     printf("PASS AIR reflection matched for %u lookups in %d modules\n", lookups, argc - 1);
     printf("PASS AIR analysis matched for %u instructions and %u globals\n", instructions, globals);

@@ -24,6 +24,7 @@ rust_static_library(
     srcs = REFLECT_SRCS + [
         "src/air2nir.rs",
         "src/air2nir/analysis.rs",
+        "src/air2nir/call.rs",
         "src/air2nir/flow.rs",
         "src/air2nir/imageblock.rs",
         "src/air2nir/instruction.rs",
@@ -46,6 +47,7 @@ rust_static_library(
         "src/math/trig.rs",
         "src/nir.rs",
         "src/nir/air2nir.rs",
+        "src/nir/call.rs",
         "src/nir/imageblock.rs",
         "src/nir/instruction.rs",
         "src/nir/math.rs",

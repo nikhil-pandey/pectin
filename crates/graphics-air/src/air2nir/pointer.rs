@@ -16,10 +16,14 @@ const SSBO: u32 = 3;
 const SHARED: u32 = 4;
 const PRIVATE: u32 = 5;
 const GLOBAL: u32 = 6;
-const NULL: u32 = 7;
+pub(super) const NULL: u32 = 7;
 const TEXTURE: u32 = 8;
 const MAX_CANDIDATES: u32 = 32;
 const MAX_DEPTH: u32 = 256;
+
+pub(super) fn memory_kind(kind: u32) -> bool {
+    matches!(kind, UBO | SSBO | SHARED | PRIVATE | GLOBAL)
+}
 
 fn inputs<'m>(inst: Instruction<'m>) -> Option<impl Iterator<Item = Value<'m>>> {
     let (skip, count) = match inst.opcode() {
@@ -39,7 +43,7 @@ impl Pointer {
     }
 
     fn memory(self) -> bool {
-        matches!(self.kind, UBO | SSBO | SHARED | PRIVATE | GLOBAL)
+        memory_kind(self.kind)
     }
 
     fn single_root(self) -> Result<Option<Self>, ()> {

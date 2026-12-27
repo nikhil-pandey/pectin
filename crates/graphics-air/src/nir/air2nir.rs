@@ -112,10 +112,10 @@ unsafe extern "C" fn mf_air_intrinsic<'a>(
     compared_fast_root: bool,
     opencl: bool,
 ) -> *mut c_void {
-    // SAFETY: Both borrows end before returning to emit_call. Its local
+    // SAFETY: Both borrows end before returning to the caller. Its
     // four-element array is live and aligned even for a zero-argument call.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    // SAFETY: emit_call initializes exactly this many input slots.
+    // SAFETY: The caller initializes exactly this many input slots.
     let args = unsafe { slice::from_raw_parts(args, count.min(4) as usize) };
     if !int_width(bits) || args.iter().any(|x| x.0.is_null()) {
         return null_mut();

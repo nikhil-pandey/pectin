@@ -183,6 +183,29 @@ struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, co
                                            uint32_t count, bool int64, struct mf_air_tile_state *tile,
                                            void *blocks, mf_air_same_block same_block);
 
+/* The optional secondary result is stored during emission, before later
+ * instructions in the same call. An empty normalized name uses the callee. */
+typedef void (*mf_air_store_result)(void *data, LLVMValueRef dest, nir_def *value);
+struct mf_air_arithmetic_result {
+   nir_def *value;
+   const char *error;
+   uint32_t reverse_bits;
+   bool has_subgroups, demote;
+   char normalized[96];
+};
+_Static_assert(sizeof(struct mf_air_arithmetic_result) == 120 && _Alignof(struct mf_air_arithmetic_result) == 8 &&
+               offsetof(struct mf_air_arithmetic_result, error) == 8 &&
+               offsetof(struct mf_air_arithmetic_result, reverse_bits) == 16 &&
+               offsetof(struct mf_air_arithmetic_result, has_subgroups) == 20 &&
+               offsetof(struct mf_air_arithmetic_result, demote) == 21 &&
+               offsetof(struct mf_air_arithmetic_result, normalized) == 22, "AIR arithmetic result");
+
+struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValueRef inst, uint32_t count,
+                                                       bool opencl, bool int64, void *data,
+                                                       mf_air_texture_lookup lookup, mf_air_store_result store,
+                                                       struct mf_air_tile_state *tile, void *blocks,
+                                                       mf_air_same_block same_block);
+
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */
 nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,
