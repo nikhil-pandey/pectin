@@ -96,6 +96,7 @@ _Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pect
 typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
 typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
 struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_texture_walk, bool tmu, uint32_t capacity);
+uint32_t pectin_texture_unsampled(uint32_t read_mask, uint32_t tmu_textures);
 struct pectin_texture_plan pectin_texture_plan(struct pectin_texture_op, const struct fmt_desc *,
                                                 struct sampler_key, const struct rp_unit *, uint32_t count,
                                                 uint32_t capacity, uint32_t forbidden, bool unbound_zero, bool compute);

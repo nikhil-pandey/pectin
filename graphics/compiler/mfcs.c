@@ -2025,9 +2025,8 @@ rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, u
 uint32_t
 mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 {
-   uint32_t tmu, smp, tex_smp[MFCS_MAX_TEXTURES];
-   rp_scan_tmu(p->tmpl, MF_CS_MAX_TEXTURES, &tmu, &smp, tex_smp);
-   return p->usage.tex_read_mask & ~tmu;
+   const struct pectin_texture_usage usage = pectin_texture_scan(p->tmpl, walk_textures, true, MF_CS_MAX_TEXTURES);
+   return pectin_texture_unsampled(p->usage.tex_read_mask, usage.tmu_textures);
 }
 
 /* Applications and WindowServer keep many specialized PSOs. Retain their
@@ -2903,6 +2902,7 @@ struct rp_xr_lower {
 };
 
 nir_def *pectin_render_xr_load(struct pectin_nir_alu, uint32_t component);
+bool pectin_render_xr_valid_store(bool is_float, uint8_t components, uint8_t bits, uint32_t write_mask);
 nir_def *pectin_render_xr_store(struct pectin_nir_alu, nir_def *rgba, uint32_t mask);
 
 static bool
@@ -2924,8 +2924,8 @@ rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
    if (!var || var->data.mode != nir_var_shader_out || var->data.location != FRAG_RESULT_DATA0)
       return false;
    nir_def *rgba = in->src[1].ssa;
-   if (glsl_get_base_type(var->type) != GLSL_TYPE_FLOAT || rgba->num_components < 3 ||
-       rgba->bit_size != 32 || (nir_intrinsic_write_mask(in) & 7) != 7) {
+   if (!pectin_render_xr_valid_store(glsl_get_base_type(var->type) == GLSL_TYPE_FLOAT, rgba->num_components,
+                                    rgba->bit_size, nir_intrinsic_write_mask(in))) {
       x->invalid = true;
       return false;
    }

@@ -49,6 +49,12 @@ unsafe extern "C" fn pectin_texture_scan(
     })
 }
 
+// SAFETY: Sole value-only implementation of pectin_texture_unsampled in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_texture_unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
+    tmu::unsampled(read_mask, tmu_textures)
+}
+
 /// # Safety
 /// Supply an instruction from texture_op and a format from the immutable
 /// catalog or null. A non-null unit list must have at least count initialized,

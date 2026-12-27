@@ -3,6 +3,11 @@
 
 use crate::sampling_nir::{Alu, Def};
 
+pub(crate) fn valid_store(is_float: bool, components: u8, bits: u8, write_mask: u32) -> bool {
+    // The shader must supply every RGB lane even when Metal masks some of them.
+    is_float && components >= 3 && bits == 32 && write_mask & 0b111 == 0b111
+}
+
 impl<'a> Alu<'a> {
     fn xr_half(self, value: Def<'a>) -> Def<'a> {
         let pair = self.pack_half_2x16_split(value, self.imm_float(0.0));

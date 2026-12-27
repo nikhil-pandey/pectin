@@ -651,6 +651,17 @@ unsafe extern "C" fn pectin_render_xr_load(b: Alu<'_>, component: u32) -> Def<'_
     b.xr_load(component)
 }
 
+// SAFETY: Sole value-only implementation of pectin_render_xr_valid_store in mfcs.c.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_xr_valid_store(
+    is_float: bool,
+    components: u8,
+    bits: u8,
+    write_mask: u32,
+) -> bool {
+    render::xr::valid_store(is_float, components, bits, write_mask)
+}
+
 /// # Safety
 /// Supply the cursor described by pectin_render_xr_load and a live 32-bit
 /// floating-point value with at least three components from that shader.

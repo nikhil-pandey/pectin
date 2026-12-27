@@ -2,7 +2,7 @@
 //! Native operations retain all shader, upload and job pointers.
 use super::{StencilStep, stencil_draws};
 use crate::resources::Capacity;
-use crate::texture::SLOTS;
+use crate::texture::{SLOTS, tmu};
 use core::mem::offset_of;
 
 pub(crate) fn writes_memory(vertex_read_only: bool, fragment_read_only: bool) -> bool {
@@ -20,7 +20,7 @@ pub(crate) fn can_join(
 
 pub(crate) fn unsampled(fragment: bool, vertex: u32, textures: u32, sampled: u32) -> u32 {
     if fragment {
-        textures & !sampled
+        tmu::unsampled(textures, sampled)
     } else {
         vertex
     }

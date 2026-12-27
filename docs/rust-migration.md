@@ -290,6 +290,7 @@ flowchart TD
     RenderState --> Attributes[Base vertex, point coordinates and stencil output]
     RenderState --> MetalRaster[Viewport, scissor and raster state]
     RenderState --> XR[BGR10_XR tile loads and masked stores]
+    XR --> XrStore[Validate floating-point RGB stores]
     RenderState --> Colors[Sample count, color attachments and blend validation]
     RenderState --> Inputs[Shader stage validation and vertex inputs]
     Attributes --> StencilDraws[Stencil draw sequence]
@@ -342,6 +343,7 @@ flowchart TD
     ComputeKeys --> PreDispatch[Dispatch validation and memory diagnostics]
     PreDispatch --> DispatchLocked
     Bindings --> Tmu[Texture unit selection and coordinate rounding]
+    Tmu --> Unsampled[Compute and fragment unsampled masks]
     Tmu --> BindingPolicy[Sampler state, alias checks and mip selection]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
@@ -471,6 +473,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
+    class XrStore,Unsampled integrated
     class Compiler,AIR active
 ```
 
@@ -827,6 +830,11 @@ Raster preparation from `e0a1237` matched 65,536 states, including empty scissor
 signed zero, NaN bias, attachment selection and stencil reference truncation. Native adapters only read the
 fields consumed by the draw. Both Darwin objects import the four Rust functions. Clip, targets, depth/stencil,
 argument buffers, mip cache, open passes and 131 simulated shared jobs passed with the integrated adapters.
+
+The BGR10_XR store check and shared unsampled texture mask from `a90fafc` matched 808 attribute and
+2,245 texture shaders. Temporary comparisons covered 43,520 store inputs, 327,680 mask pairs and 4,224
+public compute queries against the original texture scan. Vertex reads still pass through unchanged.
+Both Darwin architectures compiled the two imports. All 131 shared jobs passed offline.
 
 BGR10_XR shader lowering from `38e8def` adds 128 native comparisons covering tile reads, output validity,
 repeated stores and every write mask. All 808 serialized attribute shaders matched (696,476 bytes). Both

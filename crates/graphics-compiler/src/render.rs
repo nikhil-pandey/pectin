@@ -6,7 +6,7 @@ pub(crate) mod draw;
 pub(crate) mod raster;
 pub(crate) mod stage;
 pub(crate) mod templates;
-mod xr;
+pub(crate) mod xr;
 
 use crate::texture::format::Native;
 use core::mem::offset_of;

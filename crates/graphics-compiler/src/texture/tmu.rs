@@ -321,6 +321,10 @@ pub(crate) struct Usage {
     pairs: [u32; SLOTS],
 }
 
+pub(crate) fn unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
+    read_mask & !tmu_textures
+}
+
 // Only compute the general binding masks for stages without a unit table.
 pub(crate) fn scan(
     capacity: Option<u32>,
