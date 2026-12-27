@@ -1293,6 +1293,14 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**Deferred pipeline memory flags.** At `f5afbd5`, WindowServer could skip the ready poll for a required or
+dynamic shader. On the unshared draw path, `rv_ws_air_submit_before` then read the stage flags while
+`rp_inspect_templates` could still be writing them outside the pipeline lock. Passing both flags by value
+to Rust would extend the data race to an otherwise skipped fragment read. Use relaxed atomic stores and
+loads for the individual flags. They start false and are written once. Only translation completion publishes
+the rest of the shader state. A Linux pthread probe exercised the query during 4,096 simulated publications.
+Verify concurrent cold shader creation in WindowServer on the Pi.
+
 **Render upload bounds.** At `23629e6`, the 256-byte upload alignment, 4 KiB backend rounding and
 cursor addition used 32-bit arithmetic. A bounded arithmetic check showed that a rounded reservation
 could be smaller than the requested copy. Reject requests whose page-rounded size cannot be represented

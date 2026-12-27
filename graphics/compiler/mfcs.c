@@ -2012,8 +2012,8 @@ struct mfrp_pipeline {
    struct rp_wanted wanted[8];
    struct pectin_pipeline_refs refs;
    /* defer_translation: the AIR is translated on a compile thread (xlate under lock; the
-    * stages, attributes and texture masks are read only once it is RP_X_DONE). ddesc is the
-    * description kept for it, with its own copies of the names and constants. Such pipelines
+    * stages, attributes and texture masks require RP_X_DONE except for atomic read_only
+    * queries). ddesc holds the description with its own copies of names and constants. Pipelines
     * with the same description are shared until the last creator releases it. */
    int xlate;                    /* enum rp_xlate */
    pthread_t runner;             /* who translates it (RP_X_RUNNING) */
@@ -2357,9 +2357,10 @@ rp_inspect_templates(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d
 {
    pectin_fixed_position(d, p->nattrs ? p->attr_loc[0] : UINT8_MAX, p->vs.info.buffer_mask,
                          &p->qc_fixed_position, rp_vertex_digest);
-   /* Capture memory writes before releasing the translated templates. */
-   p->vs.read_only = !p->vs.tmpl->info.writes_memory;
-   p->fs.read_only = !p->fs.tmpl->info.writes_memory;
+   /* WindowServer can query these two flags before translation is published.
+    * Each is written once. Neither grants access to the rest of the stage. */
+   __atomic_store_n(&p->vs.read_only, !p->vs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
+   __atomic_store_n(&p->fs.read_only, !p->fs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
    rp_scan_textures(p->vs.tmpl, &p->vs.tex_mask, &p->vs.smp_mask);
    rp_scan_textures(p->fs.tmpl, &p->fs.tex_mask, &p->fs.smp_mask);
    rp_scan_tmu(p->fs.tmpl, MF_MAX_DRAW_TEXTURES, &p->fs.tmu_tex_mask, &p->fs.tmu_smp_mask, p->fs.tmu_tex_smp);
@@ -5307,7 +5308,8 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
 int
 mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p)
 {
-   return !p->vs.read_only || !p->fs.read_only;
+   return !__atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED) ||
+          !__atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
 }
 
 int
