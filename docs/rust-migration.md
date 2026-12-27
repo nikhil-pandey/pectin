@@ -499,6 +499,11 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**AIR cache records.** At `ab88ef7`, Clang 18 at `-O2` left offsets 12 through 15 of `rp_disk_pair`
+uninitialized in `rp_disk_write`. The Rust cache requires initialized bytes for its input slice. The C producer
+now writes a zero word in that gap and copies the initialized stage records byte for byte. The header remains
+1,424 bytes with stage offsets 16 and 720. Existing records remain readable.
+
 **Concurrent device probes.** At `42f1d27`, the compiler and compositor protect their own initialization with
 different locks. Mesa calls back synchronously through one shared device pointer. Four concurrent probes in
 `device_parity` reproduced a callback using another thread’s backend in the initial Rust translation. That

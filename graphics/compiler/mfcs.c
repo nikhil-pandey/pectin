@@ -5734,8 +5734,10 @@ static unsigned g_rp_thread_limit;
  * (WS) path uses this cache. All sizes covered by the payload checksum. */
 struct rp_disk_pair {
    uint32_t vs_size, fs_size, varying_count;
+   uint32_t reserved; /* Explicit zero in the original alignment gap, included in the cache checksum. */
    struct mf_air_info vs, fs;
 };
+_Static_assert(offsetof(struct rp_disk_pair, vs) == 16, "AIR cache header");
 
 static bool
 rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32]);
@@ -5791,7 +5793,10 @@ rp_disk_write(const struct mfrp_pipeline *p, const uint8_t digest[32], uint32_t 
    if (p->vs.packed.size + p->fs.packed.size > (8u << 20))
       return;
    struct rp_disk_pair pair = { .vs_size = p->vs.packed.size, .fs_size = p->fs.packed.size,
-                                .varying_count = count, .vs = p->vs.info, .fs = p->fs.info };
+                                .varying_count = count, .reserved = 0 };
+   /* Preserve the initialized object representations, including internal padding. */
+   memcpy(&pair.vs, &p->vs.info, sizeof(pair.vs));
+   memcpy(&pair.fs, &p->fs.info, sizeof(pair.fs));
    struct blob data;
    blob_init(&data);
    blob_write_bytes(&data, &pair, sizeof(pair));
