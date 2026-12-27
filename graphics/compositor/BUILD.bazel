@@ -16,6 +16,7 @@ exports_files(
         "pipeline.h",
         "rings.h",
         "stage.h",
+        "submission.h",
         "upload.h",
         "validation.h",
     ],

@@ -301,7 +301,8 @@ flowchart TD
     Compositor --> Present[Display copies and clears]
     Present --> Batch[Batch order and texture sync]
     Batch --> Picture[Repeated picture detection]
-    Picture --> V3D
+    Picture --> Slots[Submission slots, waits and GPU recovery]
+    Slots --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
     VertexShader --> Shader
@@ -339,7 +340,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -653,6 +654,9 @@ batch lifetime and submission.
 - [x] Compare vertex shader NIR and 4,121 cache cases from `f1935f6`, including compilation failures and
   collisions. The offline workload built 109 shaders on the first run and reused all 109 on the second.
   Both Darwin objects reference the Rust vertex builder and pipeline cache.
+- [x] Check slot rotation against `332c57f` for 14,400 slot combinations, 25 wait orders and 768 failure
+  transitions, including the pause cap and reset boundary. The existing failure workload and all 131 shared
+  jobs passed again. C publishes the resume time atomically and owns the queue lock.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

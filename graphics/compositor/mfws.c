@@ -1,6 +1,7 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
 #include "batch.h"
+#include "submission.h"
 #include "picture.h"
 #include "rings.h"
 #include "upload.h"
@@ -45,12 +46,8 @@ static bool g_inited, g_dead;
 /* The kernel resets the GPU after a failed job and goes on, so one failure costs one job. Several in a row turn the
  * GPU path off for a while, longer each time, until jobs work again.
  * Unlike Apple: the CPU draws meanwhile. Apple's window server only redraws the screen after a failed job. */
-#define FAILURES_IN_A_ROW 4
-#define FAILURE_MEMORY_NS 10000000000ull   /* working this long forgets the failures before */
-#define PAUSE_MIN_NS 1000000000ull
-#define PAUSE_MAX_NS 60000000000ull
-static uint64_t g_failed_ns, g_pause_ns = PAUSE_MIN_NS, g_resume_ns;   /* g_resume_ns: end of the pause, 0 = not paused */
-static unsigned g_failures;
+static struct pectin_recovery g_recovery = {.next_pause = 1000000000ull};
+static uint64_t g_resume_ns;   /* end of the pause, 0 = not paused */
 static FILE *g_log;
 static struct mf_iokit g_kio;
 static struct mf_device g_dev;
@@ -115,8 +112,8 @@ struct sub_slot {
    bool user_sync;
 };
 static struct sub_slot g_slots[NSUB];
-static int g_cur_slot, g_next_slot, g_last_slot;   /* of g_batch or the next batch, of the one after it, last submitted */
-static int g_parked_slot = -1;
+_Static_assert(NSUB == 24, "submission.rs queue length");
+static struct pectin_slots g_queue = {.parked = -1};
 static struct { struct mf_bo *bo; int slot; } g_large[NLARGE];   /* and the slot that used it last */
 static uint32_t g_large_next;
 
@@ -148,7 +145,7 @@ struct draw_streams {
 static struct draw_streams
 draw_streams(uint32_t vertex_bytes, uint32_t param_bytes)
 {
-   const struct sub_slot *slot = &g_slots[g_cur_slot];
+   const struct sub_slot *slot = &g_slots[g_queue.current];
    const struct pectin_streams plan = pectin_draw_streams(ring_usage(), vertex_bytes, param_bytes);
    return (struct draw_streams){
       .vertex = plan.vertex_compact ? slot->compact : slot->vb,
@@ -236,7 +233,7 @@ mfws_enabled(void)
    if (resume && mf_perf_now_ns() >= resume) {
       pthread_mutex_lock(&g_lock);
       if (g_resume_ns && mf_perf_now_ns() >= g_resume_ns) {
-         g_failed_ns = g_resume_ns;
+         g_recovery.last_failure = g_resume_ns;
          __atomic_store_n(&g_resume_ns, 0, __ATOMIC_RELEASE);
          g_dead = false;
          logf_("mfws: GPU path on again");
@@ -256,8 +253,8 @@ init_slots(void)
       if (!g_slots[i].compact || !g_slots[i].vb || !g_slots[i].params)
          return false;
    }
-   g_cur_slot = 0;
-   g_next_slot = 1;
+   g_queue.current = 0;
+   g_queue.next = 1;
    return true;
 }
 
@@ -363,28 +360,21 @@ go_dead(const char *why)
    if (g_parked.nparts) {
       parts_submitted(&g_parked, MF_PART_FAILED);
       g_parked.active = false;
-      g_parked_slot = -1;
+      g_queue.parked = -1;
    }
    g_stats.failures++;
    const uint64_t now = mf_perf_now_ns();
-   if (now - g_failed_ns > FAILURE_MEMORY_NS) {
-      g_failures = 0;
-      g_pause_ns = PAUSE_MIN_NS;
-   }
-   g_failed_ns = now;
-   if (++g_failures < FAILURES_IN_A_ROW) {
+   g_recovery = pectin_failure(g_recovery, now);
+   if (!g_recovery.delay) {
       logf_("mfws: %s (failure #%llu, continuing after GPU reset)", why,
             (unsigned long long)g_stats.failures);
       return;
    }
-   /* The first failure after the pause starts the next one. */
-   g_failures = FAILURES_IN_A_ROW - 1;
    drop_held_clear();
    g_dead = true;
-   __atomic_store_n(&g_resume_ns, now + g_pause_ns, __ATOMIC_RELEASE);
+   __atomic_store_n(&g_resume_ns, now + g_recovery.delay, __ATOMIC_RELEASE);
    logf_("mfws: %s (failure #%llu) - GPU path off for %llu s", why, (unsigned long long)g_stats.failures,
-         (unsigned long long)(g_pause_ns / 1000000000ull));
-   g_pause_ns = MIN2(g_pause_ns * 2, PAUSE_MAX_NS);
+         (unsigned long long)(g_recovery.delay / 1000000000ull));
 }
 
 /* ---- shaders ---------------------------------------------------------------- */
@@ -572,12 +562,21 @@ wait_slot_locked(int idx)
    }
 }
 
+/* Check pending at each visit since a previous wait can fail. */
+static void
+wait_submission(const void *context, int idx)
+{
+   const struct mf_submit_cl *sub = context;
+   const struct sub_slot *slot = &g_slots[idx];
+   if (!sub || (slot->pending && mf_render_needs_wait(sub, &slot->dst_bo, slot->need_post_sync)))
+      wait_slot_locked(idx);
+}
+
 static void
 wait_all_locked(void)
 {
-   /* g_cur_slot holds the oldest inflight job (if any); wait in FIFO submission order */
-   for (int k = 0; k < NSUB; k++)
-      wait_slot_locked((g_cur_slot + k) % NSUB);
+   /* The current slot holds the oldest inflight job. */
+   pectin_visit_slots(g_queue.current, NULL, wait_submission);
 }
 
 /* ---- clearfold: a clear-only job becomes the clear of the next pass on its target ----
@@ -636,15 +635,6 @@ pclear_check_draw_locked(const struct mfws_surface *dst, const struct mfws_surfa
       hit = tex[t].handle == h;
    if (hit)
       pclear_submit_locked();
-}
-
-static void
-next_slot_locked(void)
-{
-   g_cur_slot = g_next_slot;
-   do
-      g_next_slot = (g_next_slot + 1) % NSUB;
-   while (g_next_slot == g_parked_slot);
 }
 
 static struct mfws_ref
@@ -715,10 +705,9 @@ park_locked(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, 
        !batch_lets_pass(&g_batch, dst, reads, nreads, area) || mfws_off("park"))
       return false;
    g_parked = g_batch;
-   g_parked_slot = g_cur_slot;
    g_batch.active = false;
    g_batch.nparts = 0;
-   next_slot_locked();
+   g_queue = pectin_park(g_queue);
    return true;
 }
 
@@ -735,9 +724,7 @@ unpark_locked(void)
    g_batch = g_parked;
    g_parked.active = false;
    g_parked.nparts = 0;
-   g_next_slot = g_cur_slot;
-   g_cur_slot = g_parked_slot;
-   g_parked_slot = -1;
+   g_queue = pectin_restore(g_queue);
 }
 
 /* Before a draw or clear on 'dst': the open batch is one on 'dst' afterwards, or there is none. */
@@ -835,7 +822,7 @@ submit_batch_locked(bool wait_all)
          const uint64_t render_px = mf_job_render_px(jb);
          const int job_load = (int)jb->load;
          mf_perf_record_job(target_px, render_px, job_load);
-         const struct sub_slot *const own = &g_slots[g_cur_slot];
+         const struct sub_slot *const own = &g_slots[g_queue.current];
          mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
          mf_bo_wrote(own->vb, g_batch.vb_used);
          mf_bo_wrote(own->params, g_batch.param_used);
@@ -850,12 +837,7 @@ submit_batch_locked(bool wait_all)
                struct mf_iokit *kio = (struct mf_iokit *)g_dev.backend;
                const uint32_t nparts = g_batch.nparts;
                /* Keep GPU-only producers pending until slot reuse or flush. */
-               for (int k = 0; k < NSUB; k++) {
-                  const int idx = (g_cur_slot + k) % NSUB;
-                  const struct sub_slot *slot = &g_slots[idx];
-                  if (slot->pending && mf_render_needs_wait(&sub, &slot->dst_bo, slot->need_post_sync))
-                     wait_slot_locked(idx);
-               }
+               pectin_visit_slots(g_queue.current, &sub, wait_submission);
                if (!g_dead && g_batch.nparts == nparts) {   /* a failed wait gives the parts back */
                   uint64_t t0 = now_us();
                   bool need_post = false;
@@ -876,7 +858,7 @@ submit_batch_locked(bool wait_all)
                         mf_iokit_note_write(g_batch.dst_bo.handle, seq);
                      if (g_batch.twin_bo.handle)
                         mf_iokit_note_write(g_batch.twin_bo.handle, seq);
-                     struct sub_slot *sl = &g_slots[g_cur_slot];
+                     struct sub_slot *sl = &g_slots[g_queue.current];
                      sl->pending = true;
                      sl->seqno = seq;
                      sl->need_post_sync = need_post;
@@ -895,12 +877,11 @@ submit_batch_locked(bool wait_all)
                      for (uint32_t i = 0; i < g_batch.nforeign; i++)
                         if (g_batch.foreign[i].handle != g_batch.dst_bo.handle && g_batch.foreign[i].size != ~0u)
                            sl->tex_kb += g_batch.foreign[i].size / 1024u;
-                     const int idx = g_last_slot = g_cur_slot;
-                     next_slot_locked();
+                     const int idx = g_queue.current;
+                     g_queue = pectin_submitted(g_queue);
                      if (mf_perf_tracing()) {
                         /* traced frame: the job runs alone, so the wait is its GPU time */
-                        for (int k = 1; k <= NSUB; k++)
-                           wait_slot_locked((idx + k) % NSUB);
+                        pectin_visit_slots(idx + 1, NULL, wait_submission);
                         const uint64_t tw = mf_perf_now_ns();
                         mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->w, sl->h,
                                       sl->dst_bo.handle, sl->draws, job_load, (unsigned long long)render_px, sl->ops,
@@ -990,7 +971,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    } else if (g_pclear.active && dst->handle == g_pclear.dst.handle) {
       pclear_submit_locked();
    }
-   wait_slot_locked(g_cur_slot);
+   wait_slot_locked(g_queue.current);
    if (g_dead)
       return false;
    memset(&g_batch.dst_bo, 0, sizeof(g_batch.dst_bo));
@@ -1020,7 +1001,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    if (xr2p)
       mf_surface_init_raster(&surf1, &g_batch.dst_bo, dst->bo_offset + dst->alpha_off, dst->width, dst->height,
                              dst->alpha_pitch, MF_FORMAT_R8_UINT);
-   if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_cur_slot].pool, &g_batch.surf,
+   if (!mf_job_begin_pooled_mrt(&g_dev, &g_batch.job, &g_slots[g_queue.current].pool, &g_batch.surf,
                                 xr2p || twin ? &surf1 : NULL, load, clear_rgba)) {
       mf_job_destroy(&g_batch.job);
       go_dead("job begin failed");
@@ -1255,7 +1236,7 @@ stage_upload(const struct mfws_surface *s, int fmt, bool pack_small, uint32_t *o
    if (!plan.valid)
       return NULL;
    uint32_t *used = plan.large ? &g_batch.upload_lg_used : &g_batch.upload_sm_used;
-   struct mf_bo *bo = plan.compact ? g_slots[g_cur_slot].compact : ensure_upload_bo(g_cur_slot, plan.large);
+   struct mf_bo *bo = plan.compact ? g_slots[g_queue.current].compact : ensure_upload_bo(g_queue.current, plan.large);
    if (!bo || !bo->map)
       return NULL;
    const uint32_t off = plan.offset;
@@ -1546,7 +1527,7 @@ draw_locked(const struct mfws_draw *d)
             wait_slot_locked(i);
       if (g_dead)
          return 0;
-      struct mf_bo **bo = &g_slots[g_cur_slot].blur_uif;
+      struct mf_bo **bo = &g_slots[g_queue.current].blur_uif;
       if (!*bo || (*bo)->size < crop.size) {
          if (*bo)
             mf_bo_destroy(&g_dev, *bo);
@@ -1693,7 +1674,7 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
       r = draw_locked(d);
       if (g_batch.active) {
          submit_batch_locked(false);
-         const struct sub_slot *sl = &g_slots[g_last_slot];
+         const struct sub_slot *sl = &g_slots[g_queue.last];
          if (g_dead)
             r = 0;
          else if (r && has_async_v2() && sl->pending)
@@ -1985,7 +1966,7 @@ mfws_submit_nowait(void)
    unpark_locked();
    if (!g_dead && has_async_v2() && g_batch.active && !g_pclear.active) {
       submit_batch_locked(false);
-      const struct sub_slot *sl = &g_slots[g_last_slot];
+      const struct sub_slot *sl = &g_slots[g_queue.last];
       if (!g_dead && !g_pclear.active && sl->pending)
          seq = sl->seqno;
    }
