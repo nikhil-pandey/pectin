@@ -242,9 +242,53 @@ compare_transfers(void)
    }
 }
 
+/* Compare the three in-job searches at 70faa14. The estimate ignores
+ * format and counts every missing unit independently. */
+static void
+compare_job_views(void)
+{
+   struct pectin_job_view copies[32], units[32];
+   unsigned cases = 0;
+   for (unsigned count = 0; count <= 32; ++count) {
+      for (unsigned i = 0; i < count; ++i)
+         copies[i] = (struct pectin_job_view){1 + i % 8, 64, 512, 128, 64, 2, 1};
+      for (unsigned flags = 0; flags < 256; ++flags) {
+         unsigned missing = 0;
+         for (unsigned u = 0; u < 24; ++u) {
+            const struct pectin_job_view view = {
+               .handle = 1 + u % 10, .offset = 64 + (flags & 1), .pitch = 512 + (flags & 2),
+               .width = 128 + (flags & 4), .height = 64 + (flags & 8),
+               .format = 2 + (flags & 16), .levels = flags >> 5,
+            };
+            units[u] = view;
+            unsigned hit = UINT32_MAX;
+            bool have = false;
+            for (unsigned i = 0; i < count; ++i) {
+               const struct pectin_job_view *sh = &copies[i];
+               if (sh->handle == view.handle && sh->offset == view.offset && sh->pitch == view.pitch &&
+                   sh->width == view.width && sh->height == view.height &&
+                   sh->levels == (view.levels > 1 ? view.levels : 1)) {
+                  have = true;
+                  if (sh->format == view.format) {
+                     hit = i;
+                     break;
+                  }
+               }
+            }
+            missing += !have;
+            assert(pectin_job_lookup(copies, count, view) == hit);
+            ++cases;
+         }
+         assert(pectin_job_budget(copies, count, units, 24) == missing);
+      }
+   }
+   printf("PASS %u in-job texture lookups and %u capacity estimates\n", cases, cases / 24);
+}
+
 int
 main(void)
 {
+   compare_job_views();
    compare_transfers();
    compare_pool();
    const uint32_t needs[] = { 0, 1 << 20, 32 << 20, 64 << 20, (64 << 20) + 1, UINT32_MAX };

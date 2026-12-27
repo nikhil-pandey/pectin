@@ -1,7 +1,42 @@
 //! Private cache policy exports from graphics/compiler/mfcs_shadow.h.
 #![allow(unsafe_code, reason = "C ABI exports for compiler-owned cache records")]
 
+use crate::shadow::JobView;
 use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, Removals, Slot};
+use core::mem::MaybeUninit;
+
+type Views = [MaybeUninit<JobView>; 32];
+
+/// # Safety
+/// Only the first count entries may be read and must be initialized.
+unsafe fn active(views: &Views, count: u32) -> &[JobView] {
+    let prefix = &views[..count as usize];
+    // SAFETY: The caller initialized the entire checked prefix.
+    unsafe { prefix.assume_init_ref() }
+}
+
+/// # Safety
+/// Lend an aligned, immutable array with count initialized records, count <= 32.
+// SAFETY: Sole implementation of pectin_job_lookup in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_lookup(copies: &Views, count: u32, view: JobView) -> u32 {
+    // SAFETY: The compiler lends precisely this active prefix under its lock.
+    view.lookup(unsafe { active(copies, count) })
+}
+
+/// # Safety
+/// Lend aligned immutable tables with count and used initialized records respectively, both <= 32.
+// SAFETY: Sole implementation of pectin_job_budget in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_budget(
+    copies: &Views,
+    count: u32,
+    units: &Views,
+    used: u32,
+) -> u32 {
+    // SAFETY: Both initialized prefixes stay live throughout the lookup.
+    unsafe { JobView::budget(active(copies, count), active(units, used)) }
+}
 
 /// # Safety
 /// The caller supplies a live, aligned, initialized pool, immutable for the call.

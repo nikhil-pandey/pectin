@@ -10,6 +10,55 @@ const LEVELS: usize = 15;
 pub const CAPACITY: usize = 64;
 const CACHE_BYTES: u64 = 128 << 20;
 
+// Within a job, a texture copy is identified by its base layout and mip
+// count. Cross-job cache lookups below also need generation and level offsets.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct JobView {
+    handle: u32,
+    offset: u32,
+    pitch: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+    levels: u32,
+}
+
+impl JobView {
+    fn find(self, copies: &[Self], check_format: bool) -> Option<usize> {
+        copies.iter().position(|copy| {
+            copy.handle == self.handle
+                && copy.offset == self.offset
+                && copy.pitch == self.pitch
+                && copy.width == self.width
+                && copy.height == self.height
+                && (!check_format || copy.format == self.format)
+                && copy.levels.max(1) == self.levels.max(1)
+        })
+    }
+
+    pub(crate) fn lookup(self, copies: &[Self]) -> u32 {
+        self.find(copies, true).map_or(u32::MAX, |i| i as u32)
+    }
+
+    pub(crate) fn budget(copies: &[Self], units: &[Self]) -> u32 {
+        // The pre-split estimate ignores format and counts a missing copy
+        // once for every requesting unit, even if two units share a texture.
+        units
+            .iter()
+            .filter(|unit| unit.find(copies, false).is_none())
+            .count() as u32
+    }
+}
+
+const _: () = {
+    assert!(size_of::<JobView>() == 28 && align_of::<JobView>() == 4);
+    assert!(offset_of!(JobView, handle) == 0 && offset_of!(JobView, offset) == 4);
+    assert!(offset_of!(JobView, pitch) == 8 && offset_of!(JobView, width) == 12);
+    assert!(offset_of!(JobView, height) == 16 && offset_of!(JobView, format) == 20);
+    assert!(offset_of!(JobView, levels) == 24);
+};
+
 #[repr(C)]
 pub struct BufferPool {
     size: [u32; POOL_CAPACITY],

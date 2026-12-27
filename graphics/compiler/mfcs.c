@@ -1245,9 +1245,13 @@ struct cs_shadow_ref {
    struct shadow_cache_ent *cache_ent;
    struct mf_bo *uncached_bo;
    struct mf_surface dst;
-   uint32_t handle, offset, pitch, width, height, levels;
-   enum mf_format format;
 };
+
+static struct pectin_job_view
+job_view(const struct mfcs_texture *bt, uint32_t format)
+{
+   return (struct pectin_job_view){bt->handle, bt->offset, bt->pitch, bt->width, bt->height, format, bt->levels};
+}
 
 static uint32_t
 tex_byte_span(const struct mfcs_texture *bt)
@@ -1533,6 +1537,8 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       d.used_count = ok ? bind->used_count : 0;
       d.used_written = p->info.writes_addresses;
    }
+   _Static_assert(MF_CS_MAX_TEXTURES <= 32, "compute texture view capacity");
+   struct pectin_job_view copies[32];
    struct cs_shadow_ref cs_sh[MF_CS_MAX_TEXTURES];
    uint32_t ncs_sh = 0;
    memset(cs_sh, 0, sizeof(cs_sh));
@@ -1554,25 +1560,18 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       struct mfcs_texture bt_eff = *bt;
       if (!need_mips && bt_eff.levels > 1)
          bt_eff.levels = 1;
-      const uint32_t lvls = bt_eff.levels > 1 ? bt_eff.levels : 1;
-      const struct mf_surface *surf = NULL;
-      for (uint32_t k = 0; k < ncs_sh; k++) {
-         if (cs_sh[k].handle == bt_eff.handle && cs_sh[k].offset == bt_eff.offset && cs_sh[k].pitch == bt_eff.pitch &&
-             cs_sh[k].width == bt_eff.width && cs_sh[k].height == bt_eff.height && cs_sh[k].format == mf &&
-             cs_sh[k].levels == lvls) {
-            surf = &cs_sh[k].dst;
-            break;
-         }
-      }
-      if (!surf) {
+      const struct pectin_job_view view = job_view(&bt_eff, mf);
+      uint32_t slot = pectin_job_lookup(copies, ncs_sh, view);
+      if (slot == UINT32_MAX) {
          if (!shadow_acquire_and_copy_locked(&bt_eff, mf, &cs_sh[ncs_sh], err, err_size)) {
             ok = 0;
             break;
          }
-         surf = &cs_sh[ncs_sh++].dst;
+         slot = ncs_sh++;
+         copies[slot] = view;
       }
       struct mf_texture_binding *tb = &d.textures[u];
-      tb->surface = surf;
+      tb->surface = &cs_sh[slot].dst;
       rp_sampler_state(tb, sk, sw, key.tex_swz[un->tex]);
    }
    d.num_textures = ok ? v->nunits : 0;
@@ -4105,14 +4104,6 @@ shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
    memset(out, 0, sizeof(*out));
    const struct pectin_shadow_key key = shadow_key(bt, mf);
    const uint32_t lvls = key.levels;
-   out->handle = bt->handle;
-   out->offset = bt->offset;
-   out->pitch = bt->pitch;
-   out->width = bt->width;
-   out->height = bt->height;
-   out->levels = lvls;
-   out->format = mf;
-
    uint32_t dirty;
    struct shadow_cache_ent *ent = shadow_cache_find_locked(&key, &dirty);
    if (ent) {
@@ -4829,23 +4820,33 @@ rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
    return 1;
 }
 
-/* BOs the draw's texture copies would add to the current job: one per unit
- * whose texture has no copy in the job yet. */
+/* Lend the active views without exposing native surfaces or buffer pointers.
+ * A split may release all of them before actual texture binding. */
+static void
+rp_job_views(const struct mfrp_pass *ps, struct pectin_job_view copies[32], bool with_format)
+{
+   _Static_assert(RP_MAX_SHADOWS == 32, "render texture view capacity");
+   for (uint32_t i = 0; i < ps->nshadow; i++) {
+      const struct rp_shadow *sh = &ps->shadow[i];
+      copies[i] = (struct pectin_job_view){
+         sh->handle, sh->offset, sh->pitch, sh->width, sh->height, with_format ? sh->dst.format : 0, sh->levels,
+      };
+   }
+}
+
 static uint32_t
 rp_new_shadow_bos(const struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct rp_variant *v)
 {
-   uint32_t n = 0;
+   _Static_assert(MF_MAX_DRAW_TEXTURES <= 32, "fragment texture view capacity");
+   if (!ps->nshadow || !v->nunits)
+      return v->nunits;
+   struct pectin_job_view copies[32], units[32];
+   rp_job_views(ps, copies, false);
    for (uint32_t u = 0; u < v->nunits; u++) {
       const struct mfcs_texture *bt = &st->fs.textures[v->units[u].tex];
-      bool have = false;
-      for (uint32_t i = 0; i < ps->nshadow && !have; i++) {
-         const struct rp_shadow *sh = &ps->shadow[i];
-         have = sh->handle == bt->handle && sh->offset == bt->offset && sh->pitch == bt->pitch &&
-                sh->width == bt->width && sh->height == bt->height && sh->levels == (bt->levels > 1 ? bt->levels : 1);
-      }
-      n += !have;
+      units[u] = bt->handle ? job_view(bt, 0) : (struct pectin_job_view){0};
    }
-   return n;
+   return pectin_job_budget(copies, ps->nshadow, units, v->nunits);
 }
 
 void
@@ -5295,13 +5296,11 @@ static const struct mf_surface *
 rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf, char *err, size_t err_size)
 {
    const uint32_t lvls = bt->levels > 1 ? bt->levels : 1;
-   for (uint32_t i = 0; i < ps->nshadow; i++) {
-      const struct rp_shadow *sh = &ps->shadow[i];
-      if (sh->handle == bt->handle && sh->offset == bt->offset && sh->pitch == bt->pitch &&
-          sh->width == bt->width && sh->height == bt->height && sh->dst.format == mf &&
-          sh->levels == lvls)
-         return &sh->dst;
-   }
+   struct pectin_job_view copies[32];
+   rp_job_views(ps, copies, true);
+   const uint32_t slot = pectin_job_lookup(copies, ps->nshadow, job_view(bt, mf));
+   if (slot != UINT32_MAX)
+      return &ps->shadow[slot].dst;
    if (ps->nshadow >= RP_MAX_SHADOWS) {
       snprintf(err, err_size, "more than %u sampled textures in one render pass", RP_MAX_SHADOWS);
       return NULL;

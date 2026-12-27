@@ -309,6 +309,7 @@ flowchart TD
     Texels --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> Transfers[Mip copy order and synchronization]
+    Shadow --> JobViews[In-job texture copy reuse and capacity]
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> Device
     Compiler --> Usage[Compute resources and workgroup constraints]
@@ -390,7 +391,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -738,6 +739,11 @@ Transfer planning from `0cfbd0f` matched 131,068 mip layouts and masks and all e
 synchronization modes. A single-level copy still ignores the mask. A chain syncs its source at most once
 before submitting dirty levels in order. Native mip-cache, depth/stencil, open-pass, argument buffer and
 131 shared-job checks passed. Both Darwin objects import the two Rust decisions.
+
+In-job texture reuse from `70faa14` matched 202,752 lookups and 8,448 capacity estimates. Lookup requires
+an exact format match. The pre-split estimate ignores format and counts each missing unit independently.
+Both Darwin objects import the Rust routines. The mip cache, open passes, argument buffers, grid, partial
+groups, targets and all 131 shared jobs passed offline.
 
 The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The

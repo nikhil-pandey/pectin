@@ -12,6 +12,20 @@
 #define RP_SHADOW_CACHE_MAX 64u
 #define PECTIN_SHADOW_LEVELS 15u
 
+struct pectin_job_view {
+   uint32_t handle, offset, pitch, width, height, format, levels;
+};
+_Static_assert(sizeof(struct pectin_job_view) == 28 && _Alignof(struct pectin_job_view) == 4 &&
+               offsetof(struct pectin_job_view, handle) == 0 && offsetof(struct pectin_job_view, offset) == 4 &&
+               offsetof(struct pectin_job_view, pitch) == 8 && offsetof(struct pectin_job_view, width) == 12 &&
+               offsetof(struct pectin_job_view, height) == 16 && offsetof(struct pectin_job_view, format) == 20 &&
+               offsetof(struct pectin_job_view, levels) == 24, "pectin_job_view");
+/* The arrays have 32 slots. Only the indicated prefixes must be initialized.
+ * Lookup returns UINT32_MAX for a miss. Budget counts missing texture units. */
+uint32_t pectin_job_lookup(const struct pectin_job_view copies[32], uint32_t count, struct pectin_job_view view);
+uint32_t pectin_job_budget(const struct pectin_job_view copies[32], uint32_t count,
+                           const struct pectin_job_view units[32], uint32_t used);
+
 struct pectin_shadow_transfers {
    uint8_t levels[PECTIN_SHADOW_LEVELS], count;
    bool chain, sync;
