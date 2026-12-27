@@ -2,6 +2,7 @@
  * Keep the original Mesa pass as the independent transformation oracle. */
 #include "mfcs.c"
 #include "mfv3d_offline.h"
+#include "barrier_reference.inc"
 #include "imageblock_hoist_reference.inc"
 
 enum condition {

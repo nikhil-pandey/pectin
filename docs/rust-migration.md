@@ -302,7 +302,8 @@ flowchart TD
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> Device
     Compiler --> Usage[Compute resources and workgroup constraints]
-    Usage --> Dispatch[Workgroup planning and adaptive slicing]
+    Usage --> Barriers[Workgroup barriers and divergent loop exits]
+    Barriers --> Dispatch[Workgroup planning and adaptive slicing]
     Dispatch --> Hoist[Imageblock flush hoisting]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
@@ -375,7 +376,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -560,6 +561,11 @@ Compute template scanning from `e0b17f6` matched 3,072 resource and barrier sequ
 resource masks and workgroup flags on 160 shaders. Mesa identifies native instructions and traverses
 control flow. Rust tracks dynamic and fixed resource references, subgroup use and dispatch constraints.
 The native grid, partial-group and OpenCL tests passed.
+
+The control-flow scan from `a3d541f` matched 160 original resource and loop scans and eight nested
+exit cases, including a jump in a barrier arm and different iteration counts within a workgroup. Mesa
+computes divergence after cleanup. Rust walks the resulting loops and branches. The grid, partial-group,
+OpenCL and 9,450 imageblock hoisting checks passed. Both Darwin objects call Rust.
 
 The workgroup pass from `34c177d` matched 160 original shaders and 444,816 serialized NIR bytes, including
 nested barriers, loop exits, shared stores, register spills and phi nodes. The grid and partial-group

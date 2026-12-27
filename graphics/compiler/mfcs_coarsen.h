@@ -9,6 +9,7 @@ struct wg_context {
    nir_cf_list extracted;
    nir_block *merge;
    bool pending;
+   enum { WG_FULL, WG_BARRIERS, WG_DIVERGENCE } scan;
 };
 
 struct wg_site {
@@ -29,7 +30,7 @@ _Static_assert(sizeof(struct wg_shape) == 8 && _Alignof(struct wg_shape) == 4 &&
 enum {
    WG_OTHER, WG_IF, WG_LOOP, WG_JUMP, WG_PHI, WG_CONSTANT, WG_ALU, WG_BARRIER, WG_FLUSH,
    WG_GROUP_ID, WG_GROUP_COUNT, WG_GROUP_SIZE, WG_UBO, WG_LOCAL_INDEX, WG_LOCAL_ID,
-   WG_GLOBAL_ID, WG_SUBGROUP_ID, WG_SUBGROUP_COUNT, WG_LOAD, WG_STORE,
+   WG_GLOBAL_ID, WG_SUBGROUP_ID, WG_SUBGROUP_COUNT, WG_LOAD, WG_STORE, WG_UNEVEN_LOOP,
 };
 
 /* nir_instr_remove_v unlinks the instruction without freeing it. The Mesa
@@ -118,10 +119,18 @@ wg_walk(struct wg_context *ctx, nir_cf_node *parent, bool alternate, void *data,
    }
    foreach_list_typed(nir_cf_node, node, node, list) {
       if (node->type == nir_cf_node_block) {
-         nir_foreach_instr(i, nir_cf_node_as_block(node))
-            visit(data, (struct wg_site){.instr = i}, wg_kind(i));
+         if (ctx->scan == WG_DIVERGENCE)
+            continue;
+         nir_foreach_instr(i, nir_cf_node_as_block(node)) {
+            const uint8_t kind = wg_kind(i);
+            if (ctx->scan == WG_FULL || kind == WG_BARRIER || kind == WG_FLUSH || kind == WG_JUMP)
+               visit(data, (struct wg_site){.instr = i}, kind);
+         }
       } else if (node->type == nir_cf_node_if || node->type == nir_cf_node_loop) {
-         visit(data, (struct wg_site){.node = node}, node->type == nir_cf_node_if ? WG_IF : WG_LOOP);
+         uint8_t kind = node->type == nir_cf_node_if ? WG_IF : WG_LOOP;
+         if (ctx->scan == WG_DIVERGENCE && kind == WG_LOOP && nir_cf_node_as_loop(node)->divergent_break)
+            kind = WG_UNEVEN_LOOP;
+         visit(data, (struct wg_site){.node = node}, kind);
       }
    }
 }
@@ -476,6 +485,14 @@ static const struct wg_operations wg_ops = {
 #undef WG_BIND
 };
 #undef WG_OPERATIONS
+
+struct wg_control {
+   bool barrier, in_loop, bad_jump, uneven;
+};
+_Static_assert(sizeof(struct wg_control) == 4 && _Alignof(struct wg_control) == 1 &&
+               offsetof(struct wg_control, barrier) == 0 && offsetof(struct wg_control, in_loop) == 1 &&
+               offsetof(struct wg_control, bad_jump) == 2 && offsetof(struct wg_control, uneven) == 3, "wg_control");
+struct wg_control pectin_workgroup_control(const struct wg_operations *, struct wg_context *);
 
 bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
 bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);

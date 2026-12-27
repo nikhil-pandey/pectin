@@ -631,3 +631,64 @@ impl<'a> Pass<'a> {
         Some(())
     }
 }
+
+// Scan template barriers before scheduling. The separate post-LCSSA scan
+// reports divergent exits, including loops below branches and other loops.
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct Control {
+    barrier: bool,
+    in_loop: bool,
+    bad_jump: bool,
+    uneven: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Control>() == 4 && align_of::<Control>() == 1);
+    assert!(offset_of!(Control, barrier) == 0 && offset_of!(Control, in_loop) == 1);
+    assert!(offset_of!(Control, bad_jump) == 2 && offset_of!(Control, uneven) == 3);
+};
+
+impl Control {
+    fn include(&mut self, child: Self) {
+        self.barrier |= child.barrier;
+        self.in_loop |= child.in_loop;
+        self.bad_jump |= child.bad_jump;
+        self.uneven |= child.uneven;
+    }
+}
+
+// A jump ends a basic block. Only the last block in each arm determines
+// whether a branch containing a collective has a terminating jump.
+pub(crate) fn control<'a>(
+    ops: &Graph<'a>,
+    parent: Option<Flow<'a>>,
+    alternate: bool,
+) -> (Control, bool) {
+    let mut result = Control::default();
+    let mut ends_in_jump = false;
+    for (site, kind) in ops.walk(parent, alternate) {
+        ends_in_jump = kind == Kind::Jump;
+        match kind {
+            Kind::If => {
+                let (left, left_jump) = control(ops, site.flow(), false);
+                let (right, right_jump) = control(ops, site.flow(), true);
+                result.bad_jump |= (left.barrier || right.barrier) && (left_jump || right_jump);
+                result.include(left);
+                result.include(right);
+            }
+            Kind::UnevenLoop => {
+                result.uneven = true;
+                break;
+            }
+            Kind::Loop => {
+                let (child, _) = control(ops, site.flow(), false);
+                result.in_loop |= child.barrier;
+                result.include(child);
+            }
+            _ => result.barrier |= kind.collective(),
+        }
+    }
+    (result, ends_in_jump)
+}

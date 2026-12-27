@@ -2,7 +2,9 @@
  * V3D optimization. test_partial_groups also executes the lowered NIR. */
 #include "mfcs.c"
 #include "mfv3d_offline.h"
+#include "barrier_reference.inc"
 #include "coarsen_reference.inc"
+#include "uneven_reference.inc"
 
 enum scenario {
    IDS, PACKED_HALF, MANY_VALUES, PREFIX, ESCAPE, NESTED_PREFIX, TWO_SIDED, PHI, LOOP,
@@ -193,6 +195,10 @@ compare(enum scenario scenario, unsigned variant, const uint32_t size[3])
       fprintf(stderr, "resource scan mismatch scenario=%u variant=%u\n", scenario, variant);
       exit(1);
    }
+   if (reference_cs_has_uneven_loop(native) != cs_has_uneven_loop(rust)) {
+      fprintf(stderr, "loop divergence mismatch scenario=%u variant=%u\n", scenario, variant);
+      exit(1);
+   }
    bool before = reference_coarsen_workgroup(native, size);
    bool after = coarsen_workgroup(rust, size);
    struct blob a, b;
@@ -214,6 +220,48 @@ compare(enum scenario scenario, unsigned variant, const uint32_t size[3])
    return bytes;
 }
 
+/* Distinguish a jump at the end of a barrier arm from a jump in an
+ * inner branch. Check loop exits below an outer workgroup-uniform if. */
+static void
+check_control(unsigned flags)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, mf_nir_options(&g_dev), "loop exit");
+   b.shader->info.shared_size = 16;
+   b.shader->info.workgroup_size[0] = V3D_MAX_WG;
+   b.shader->info.workgroup_size[1] = b.shader->info.workgroup_size[2] = 1;
+   nir_def *group = nir_channel(&b, nir_load_workgroup_id(&b), 0);
+   nir_def *tid = nir_load_local_invocation_index(&b);
+   nir_push_if(&b, nir_ieq_imm(&b, group, 0));
+   nir_variable *iter = nir_local_variable_create(b.impl, glsl_uint_type(), "iteration");
+   nir_store_var(&b, iter, nir_imm_int(&b, 0), 1);
+   nir_loop *loop = nir_push_loop(&b);
+   nir_def *step = nir_load_var(&b, iter);
+   nir_def *limit = flags & 1 ? tid : nir_imm_int(&b, 3);
+   nir_push_if(&b, nir_uge(&b, step, limit));
+   if (flags & 2)
+      emit_wg_shared_barrier(&b);
+   nir_jump(&b, nir_jump_break);
+   nir_pop_if(&b, NULL);
+   if (flags & 4)
+      emit_wg_shared_barrier(&b);
+   save(&b, tid);
+   nir_store_var(&b, iter, nir_iadd_imm(&b, step, 1), 1);
+   nir_pop_loop(&b, loop);
+   nir_pop_if(&b, NULL);
+   struct mfcs_pipeline original = {.tmpl = b.shader}, port = {.tmpl = b.shader};
+   reference_scan_template(&original);
+   scan_template(&port);
+   const bool uneven = cs_has_uneven_loop(b.shader);
+   if (original.usage.bar_in_loop != port.usage.bar_in_loop ||
+       original.usage.bar_if_phi != port.usage.bar_if_phi ||
+       port.usage.bar_in_loop != !!(flags & 6) || port.usage.bar_if_phi != !!(flags & 2) ||
+       uneven != !!(flags & 1) || uneven != reference_cs_has_uneven_loop(b.shader)) {
+      fprintf(stderr, "nested control mismatch flags=%u\n", flags);
+      exit(1);
+   }
+   ralloc_free(b.shader);
+}
+
 int
 main(void)
 {
@@ -221,6 +269,8 @@ main(void)
    mf_offline_init(&gpu);
    if (!mf_device_init(&g_dev, &mf_offline_ops, &gpu))
       return 1;
+   for (unsigned flags = 0; flags < 8; flags++)
+      check_control(flags);
    const uint32_t sizes[][3] = {
       {0, 1, 1}, {256, 1, 1}, {257, 1, 1}, {20, 20, 1}, {32, 16, 1},
       {17, 8, 4}, {16, 16, 3}, {19, 9, 5}, {32, 32, 1}, {1025, 1, 1},

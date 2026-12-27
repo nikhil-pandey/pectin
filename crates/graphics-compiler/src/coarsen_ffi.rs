@@ -88,6 +88,7 @@ pub(crate) enum Kind {
     SubgroupCount,
     Load,
     Store,
+    UnevenLoop,
 }
 
 #[repr(u8)]
@@ -584,4 +585,25 @@ unsafe extern "C" fn pectin_coarsen<'a>(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_uniform_ssa<'a>(ops: &'a Ops<'a>, value: Option<Def<'a>>) -> bool {
     value.is_some_and(|def| coarsen::uniform(&Read(ops), def, 0))
+}
+
+/// # Safety
+/// Supply the immutable wg_ops table and a context for a live function.
+/// The walk must report linked sites synchronously as in pectin_coarsen.
+/// Use the divergence view only after Mesa has computed divergence.
+// SAFETY: Unique implementation matching mfcs_coarsen.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_workgroup_control<'a>(
+    ops: &'a Ops<'a>,
+    ctx: Ctx<'a>,
+) -> coarsen::Control {
+    coarsen::control(
+        &Graph {
+            read: Read(ops),
+            ctx,
+        },
+        None,
+        false,
+    )
+    .0
 }
