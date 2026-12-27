@@ -291,6 +291,7 @@ flowchart TD
     Attributes --> StencilDraws[Stencil draw sequence]
     StencilDraws --> DrawBatch[Draw validation, binding, splits and completion]
     DrawBatch --> RenderSubmit
+    DrawBatch --> BindingTrace[Draw trace selection and texture logs]
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> PipelineRefs[Creator and queued job lifetimes]
     CompileQueue --> Admission[Worker assignment, queue admission and cancellation]
@@ -453,7 +454,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred integrated
+    class Deferred,BindingTrace integrated
     class Compiler,AIR active
 ```
 
@@ -854,6 +855,11 @@ Render capacity from `9ac1c03` matched 15,420 layer and buffer budgets, 32 depth
 65,536 compact-list and mip decisions. Packed depth and stencil still reserve two transient buffers when
 both are missing but use one intermediate surface. Depth/stencil, mip-cache, open-pass and 131 shared-job
 checks passed. Both Darwin objects use the Rust decisions.
+
+Draw diagnostics from `9069adf` matched all 65,536 texture masks with varied and maximum-size fields
+for 131,072 log and binding comparisons. The size test matched 36 boundary combinations. Native code
+retains the diagnostic gates and output streams. Both Darwin objects reference Rust. Offline mip-cache,
+open-pass and 131 shared jobs passed.
 
 Render submission from `b34a30f` matched 4,096 callback traces and 65,536 queue and damage records.
 A failed synchronous submit still checks all copies. Native code holds the compiler lock, submits commands

@@ -829,6 +829,51 @@ unsafe extern "C" fn pectin_render_config_key(
     key.configure(size, stencil, |i| unsafe { config[i].assume_init() });
 }
 
+// SAFETY: Sole value-only implementation of pectin_render_trace_size.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_trace_size(width: u32, height: u32) -> bool {
+    render::draw::trace_size(width, height)
+}
+
+/// # Safety
+/// Lend the immutable texture slots and exclusive, disjoint mode storage.
+/// Initialize each selected handle and the dimensions of bound textures.
+// SAFETY: Sole implementation of pectin_render_trace_bindings in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_trace_bindings(
+    mask: u32,
+    raster: u32,
+    textures: &[MaybeUninit<Texture>; SLOTS],
+    modes: &mut MaybeUninit<[u8; SLOTS]>,
+) {
+    modes.write(render::draw::trace_bindings(mask, raster, |slot| {
+        let t = textures[slot].as_ptr();
+        // SAFETY: Only selected slots are queried. Unbound slots need only a handle.
+        if unsafe { (*t).handle } == 0 {
+            return None;
+        }
+        // SAFETY: This selected, bound texture has both dimensions initialized.
+        Some(unsafe { ((*t).width, (*t).height) })
+    }));
+}
+
+/// # Safety
+/// Lend the immutable texture slots and exclusive, disjoint output storage.
+/// Initialize format and dimensions for every selected slot, even if unbound.
+// SAFETY: Sole implementation of pectin_render_texture_log in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_texture_log(
+    mask: u32,
+    textures: &[MaybeUninit<Texture>; SLOTS],
+    text: &mut MaybeUninit<[u8; 256]>,
+) {
+    text.write(render::draw::texture_log(mask, |slot| {
+        let t = textures[slot].as_ptr();
+        // SAFETY: The log reads just the three initialized fields of selected slots.
+        unsafe { ((*t).pixel_format, (*t).width, (*t).height) }
+    }));
+}
+
 /// # Safety
 /// mfcs_render.h requires synchronous callbacks on the calling thread.
 /// Keep the native draw context, pipeline, pass and active bindings live

@@ -2,7 +2,51 @@
 //! Native operations retain all shader, upload and job pointers.
 use super::{StencilStep, stencil_draws};
 use crate::resources::Capacity;
+use crate::texture::SLOTS;
 use core::mem::offset_of;
+
+// Large passes include vertex details. Texture bindings and shadow copies
+// use the same threshold independently of the pass size.
+pub(crate) fn trace_size(width: u32, height: u32) -> bool {
+    width >= 1280 && height >= 720
+}
+
+pub(crate) fn trace_bindings(
+    mask: u32,
+    raster: u32,
+    mut dimensions: impl FnMut(usize) -> Option<(u32, u32)>,
+) -> [u8; SLOTS] {
+    let mut modes = [0; SLOTS];
+    for (slot, mode) in modes.iter_mut().enumerate() {
+        let bit = 1 << slot;
+        if mask & bit != 0 && dimensions(slot).is_some_and(|(w, h)| trace_size(w, h)) {
+            *mode = if raster & bit != 0 { b'R' } else { b'A' };
+        }
+    }
+    modes
+}
+
+pub(crate) fn texture_log(
+    mask: u32,
+    mut texture: impl FnMut(usize) -> (u32, u32, u32),
+) -> [u8; 256] {
+    use std::io::Write;
+
+    // The log includes unbound slots. Leave the original 48-byte margin
+    // before starting another entry so the list always ends in a NUL.
+    let mut text = [0; 256];
+    let mut dst = &mut text[..];
+    for slot in 0..SLOTS {
+        if dst.len() <= 48 {
+            break;
+        }
+        if mask & (1 << slot) != 0 {
+            let (format, width, height) = texture(slot);
+            let _ = write!(dst, " t{slot}:{format}/{width}x{height}");
+        }
+    }
+    text
+}
 
 #[repr(C)]
 pub(crate) struct Batch {

@@ -4286,7 +4286,7 @@ tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface 
                        const uint32_t level_pitch[MFCS_MAX_LEVELS], const struct mf_miptree *mt,
                        uint32_t width, uint32_t height, uint32_t mtl, uint64_t *receipts, char *err, size_t err_size)
 {
-   if (mf_perf_tracing() && width >= 1280 && height >= 720)
+   if (mf_perf_tracing() && pectin_render_trace_size(width, height))
       mf_perf_trace("S%u.%u/f%u/%ux%u/l%u/c%u", src_l0->bo->handle, src_l0->offset, mtl, width, height,
                     levels, (unsigned)src_l0->bo->no_sync);
    const uint64_t t0 = mf_perf_now_ns();
@@ -5749,7 +5749,7 @@ rp_draw_params(struct rp_draw_context *ctx)
    struct mfrp_pipeline *p = st->pipeline;
    struct rp_variant *v = ctx->v;
    if (mf_perf_tracing()) {
-      if (ps->width >= 1280 && ps->height >= 720) {
+      if (pectin_render_trace_size(ps->width, ps->height)) {
          const unsigned b = p->nattrs ? p->attr_buf[0] : 0;
          mf_perf_trace("V%u/i%u/p%u/f%u/a%u,%u,%u,%u/%s/q%u", dr->vertex_count, dr->indexed, dr->primitive,
                        (unsigned)p->qc_fixed_position, b, p->attr_off[0], p->layout[b].stride, p->attr_comps[0],
@@ -5757,13 +5757,14 @@ rp_draw_params(struct rp_draw_context *ctx)
       }
       else
          mf_perf_trace("N%s/i%u", p->name, v->rp.fs.qpu_count);
+      uint8_t modes[MFCS_MAX_TEXTURES];
+      pectin_render_trace_bindings(p->fs.tex_mask, ctx->key.raster_fragment_mask, st->fs.textures, modes);
       for (unsigned t = 0; t < MFCS_MAX_TEXTURES; ++t) {
-         const struct mfcs_texture *bt = &st->fs.textures[t];
-         if (!(p->fs.tex_mask & (1u << t)) || !bt->handle || bt->width < 1280 || bt->height < 720)
+         if (!modes[t])
             continue;
+         const struct mfcs_texture *bt = &st->fs.textures[t];
          mf_perf_trace("B%u.%u/g%llu/f%u/%ux%u/s%u/%c/h%u/%s", bt->handle, bt->offset,
-                       (unsigned long long)bt->gen, bt->pixel_format, bt->width, bt->height, t,
-                       (ctx->key.raster_fragment_mask & (1u << t)) ? 'R' : 'A',
+                       (unsigned long long)bt->gen, bt->pixel_format, bt->width, bt->height, t, modes[t],
                        ps->rts[0].surf.bo ? ps->rts[0].surf.bo->handle : 0u, p->name);
       }
    }
@@ -5821,12 +5822,7 @@ rp_draw_targets(struct rp_draw_context *ctx)
    struct mfrp_pipeline *p = st->pipeline;
    if (g_log) {
       char tl[256];
-      size_t n = 0;
-      tl[0] = 0;
-      for (unsigned t = 0; t < MFCS_MAX_TEXTURES && n < sizeof(tl) - 48; t++)
-         if (p->fs.tex_mask & (1u << t))
-            n += (size_t)snprintf(tl + n, sizeof(tl) - n, " t%u:%u/%ux%u", t, st->fs.textures[t].pixel_format,
-                                  st->fs.textures[t].width, st->fs.textures[t].height);
+      pectin_render_texture_log(p->fs.tex_mask, st->fs.textures, tl);
       logf_("mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s", p->name, ctx->v->serial,
             ctx->dr->vertex_count, ctx->dr->instance_count, tl);
    }

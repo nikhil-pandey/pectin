@@ -499,6 +499,14 @@ _Static_assert(sizeof(struct pectin_stencil_step) == 5 && _Alignof(struct pectin
                offsetof(struct pectin_stencil_draws, steps) == 1, "stencil draw sequence");
 struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t back, bool depth_write);
 
+/* Lend immutable texture slots and separate writable outputs. Tracing reads
+ * selected handles and bound dimensions. Logging reads the format and
+ * dimensions even for selected slots without a handle. */
+bool pectin_render_trace_size(uint32_t width, uint32_t height);
+void pectin_render_trace_bindings(uint32_t mask, uint32_t raster, const struct mfcs_texture textures[MFCS_MAX_TEXTURES],
+                                  uint8_t modes[MFCS_MAX_TEXTURES]);
+void pectin_render_texture_log(uint32_t mask, const struct mfcs_texture textures[MFCS_MAX_TEXTURES], char text[256]);
+
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses
  * a private state copy. Between LOCK and FINISH the compiler lock is held.

@@ -432,7 +432,7 @@ pub struct Texture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pitch: u32,
-    pixel_format: u32,
+    pub(crate) pixel_format: u32,
     swizzle: u32,
     pub(crate) kind: u8,
     pub(crate) layers: u32,
