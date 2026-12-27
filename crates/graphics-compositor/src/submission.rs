@@ -85,3 +85,59 @@ const _: () = {
     assert!(offset_of!(Recovery, last_failure) == 0 && offset_of!(Recovery, next_pause) == 8);
     assert!(offset_of!(Recovery, delay) == 16 && offset_of!(Recovery, failures) == 24);
 };
+
+#[repr(C)]
+pub struct Closing {
+    draws: u32,
+    clear: bool,
+    held: bool,
+    forcing: bool,
+    target: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Closing>() == 8 && align_of::<Closing>() == 4);
+    assert!(offset_of!(Closing, draws) == 0 && offset_of!(Closing, clear) == 4);
+    assert!(offset_of!(Closing, held) == 5 && offset_of!(Closing, forcing) == 6);
+    assert!(offset_of!(Closing, target) == 7);
+};
+
+impl Closing {
+    pub fn can_hold(self) -> bool {
+        self.draws == 0 && self.clear && !self.held && !self.forcing && self.target
+    }
+
+    pub fn empty(self) -> bool {
+        self.draws == 0 && !self.clear
+    }
+}
+
+// Encoding consumes the native job even on overflow. Keep its command list
+// on the caller's stack until submission and receipt publication finish.
+pub fn dispatch(
+    encode: impl FnOnce() -> bool,
+    destroy: impl FnOnce(),
+    wait_dependencies: impl FnOnce() -> bool,
+    submit: impl FnOnce() -> u64,
+    publish: impl FnOnce(u64),
+    fail: impl FnOnce(bool),
+) {
+    let encoded = encode();
+    destroy();
+    if !encoded {
+        fail(true);
+        return;
+    }
+    // A failed wait can return the parts to their owners. Their buffers
+    // are no longer available even if the GPU has already recovered.
+    if !wait_dependencies() {
+        return;
+    }
+    let receipt = submit();
+    if receipt == 0 {
+        fail(false);
+    } else {
+        publish(receipt);
+    }
+}

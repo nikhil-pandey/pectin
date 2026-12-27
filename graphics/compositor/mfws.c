@@ -785,13 +785,149 @@ same_picture_locked(void)
    return same;
 }
 
+/* The command list borrows slot storage until the GPU finishes. The native
+ * recording job can be destroyed immediately after the encoding attempt. */
+struct batch_dispatch {
+   struct mf_submit_cl sub;
+   struct mf_iokit *client;
+   uint64_t render_px;
+   int load;
+   bool used_big, need_post;
+};
+
+static bool
+encode_batch(void *context)
+{
+   struct batch_dispatch *job = context;
+   const struct mf_job *jb = &g_batch.job;
+   const uint64_t target_px = (uint64_t)jb->width * jb->height;
+   const uint64_t render_px = mf_job_render_px(jb);
+   const int job_load = (int)jb->load;
+   mf_perf_record_job(target_px, render_px, job_load);
+   const struct sub_slot *const own = &g_slots[g_queue.current];
+   mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
+   mf_bo_wrote(own->vb, g_batch.vb_used);
+   mf_bo_wrote(own->params, g_batch.param_used);
+   mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
+   mf_bo_wrote(own->upload_lg, g_batch.upload_lg_used);
+   job->render_px = render_px;
+   job->load = job_load;
+   return mf_job_end(&g_batch.job, &job->sub);
+}
+
+static void
+destroy_recording(void *context)
+{
+   (void)context;
+   mf_job_destroy(&g_batch.job);
+}
+
+static bool
+wait_dependencies(void *context)
+{
+   struct batch_dispatch *job = context;
+   job->client = has_async_v2() ? g_dev.backend : NULL;
+   if (!job->client)
+      return true;
+   const uint32_t parts = g_batch.nparts;
+   pectin_visit_slots(g_queue.current, &job->sub, wait_submission);
+   return !g_dead && g_batch.nparts == parts;
+}
+
+static uint64_t
+submit_commands(void *context)
+{
+   struct batch_dispatch *job = context;
+   const uint64_t start = now_us();
+   uint64_t receipt;
+   if (job->client) {
+      job->need_post = false;
+      receipt = mf_iokit_submit_cl_async(job->client, &job->sub, &job->need_post);
+   } else {
+      receipt = g_dev.ops->submit_cl(g_dev.backend, &job->sub) ? MF_PART_DONE : 0;
+   }
+   const uint64_t dt = now_us() - start;
+   g_stats.submit_us += dt;
+   g_stats.sub_us += dt;
+   g_stats.batches++;
+   return receipt;
+}
+
+static void
+submission_failed(void *context, bool overflow)
+{
+   if (overflow) {
+      go_dead("job encoding overflowed");
+      return;
+   }
+   const struct batch_dispatch *job = context;
+   char why[96];
+   snprintf(why, sizeof(why), "%s failed (kr 0x%x, %u draws, target %ux%u)",
+            job->client ? "SUBMIT_CL2" : "SUBMIT_CL", mfws_last_kr(job->client ? job->client : &g_kio),
+            g_batch.draws, g_batch.dst.width, g_batch.dst.height);
+   go_dead(why);
+}
+
+static void
+publish_submission(void *context, uint64_t seq)
+{
+   const struct batch_dispatch *job = context;
+   parts_submitted(&g_batch, seq);
+   synced_record_locked();
+   if (!job->client)
+      return;
+   if (!g_batch.job.copy_only)
+      mf_iokit_note_write(g_batch.dst_bo.handle, seq);
+   if (g_batch.twin_bo.handle)
+      mf_iokit_note_write(g_batch.twin_bo.handle, seq);
+   struct sub_slot *sl = &g_slots[g_queue.current];
+   sl->pending = true;
+   sl->seqno = seq;
+   sl->need_post_sync = job->need_post;
+   sl->dst_bo = g_batch.dst_bo;
+   sl->used_big_cache = job->used_big;
+   sl->draws = g_batch.draws;
+   sl->w = g_batch.dst.width;
+   sl->h = g_batch.dst.height;
+   sl->submit_ns = mf_perf_now_ns();
+   sl->ops = g_batch.ops;
+   sl->ntex = g_batch.nforeign;
+   sl->upl_kb = (g_batch.upload_sm_used + g_batch.upload_lg_used) / 1024u;
+   sl->sync_kb = (uint32_t)(g_batch.job.perf_sync_bytes / 1024u);
+   sl->user_sync = job->sub.prefer_userspace_sync;
+   sl->tex_kb = 0;
+   for (uint32_t i = 0; i < g_batch.nforeign; i++)
+      if (g_batch.foreign[i].handle != g_batch.dst_bo.handle && g_batch.foreign[i].size != ~0u)
+         sl->tex_kb += g_batch.foreign[i].size / 1024u;
+   const int idx = g_queue.current;
+   g_queue = pectin_submitted(g_queue);
+   if (mf_perf_tracing()) {
+      /* traced frame: the job runs alone, so the wait is its GPU time */
+      pectin_visit_slots(idx + 1, NULL, wait_submission);
+      const uint64_t tw = mf_perf_now_ns();
+      mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->w, sl->h,
+                    sl->dst_bo.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
+                    sl->ntex, sl->tex_kb, sl->upl_kb, job->used_big ? "B" : "", sl->sync_kb,
+                    sl->user_sync ? 'U' : 'K', g_batch.blur,
+                    (unsigned long long)((tw - sl->submit_ns) / 1000u));
+   }
+}
+
+static struct pectin_closing
+closing_batch(void)
+{
+   return (struct pectin_closing){
+      .draws = g_batch.draws, .clear = g_batch.job.load == MF_LOAD_CLEAR,
+      .held = g_pclear.active, .forcing = g_pclear_submitting, .target = g_batch.dst.handle != 0,
+   };
+}
+
 static bool
 submit_batch_locked(bool wait_all)
 {
    if (wait_all)
       unpark_locked();
-   if (!wait_all && g_batch.active && g_batch.draws == 0 && g_batch.job.load == MF_LOAD_CLEAR &&
-       !g_pclear.active && !g_pclear_submitting && g_batch.dst.handle && !mfws_off("clearfold")) {
+   if (!wait_all && g_batch.active && pectin_can_hold(closing_batch()) && !mfws_off("clearfold")) {
       g_pclear.active = true;
       g_pclear.dst = g_batch.dst;
       g_pclear.gen = g_batch.gen_before;
@@ -811,104 +947,16 @@ submit_batch_locked(bool wait_all)
    const uint64_t perf_t0 = had_work ? mf_perf_now_ns() : 0;
    if (g_batch.active) {
       g_batch.active = false;
-      const bool used_big = g_big_cache.used_in_batch;
+      struct batch_dispatch job;
+      job.used_big = g_big_cache.used_in_batch;
       g_big_cache.used_in_batch = false;
-      if ((g_batch.draws == 0 && g_batch.job.load != MF_LOAD_CLEAR) || same_picture_locked()) {
+      if (pectin_empty(closing_batch()) || same_picture_locked()) {
          mf_job_destroy(&g_batch.job);
       } else {
-         struct mf_submit_cl sub;
-         const struct mf_job *jb = &g_batch.job;
-         const uint64_t target_px = (uint64_t)jb->width * jb->height;
-         const uint64_t render_px = mf_job_render_px(jb);
-         const int job_load = (int)jb->load;
-         mf_perf_record_job(target_px, render_px, job_load);
-         const struct sub_slot *const own = &g_slots[g_queue.current];
-         mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
-         mf_bo_wrote(own->vb, g_batch.vb_used);
-         mf_bo_wrote(own->params, g_batch.param_used);
-         mf_bo_wrote(own->upload_sm, g_batch.upload_sm_used);
-         mf_bo_wrote(own->upload_lg, g_batch.upload_lg_used);
-         if (!mf_job_end(&g_batch.job, &sub)) {
-            mf_job_destroy(&g_batch.job);
-            go_dead("job encoding overflowed");
-         } else {
-            mf_job_destroy(&g_batch.job);
-            if (has_async_v2()) {
-               struct mf_iokit *kio = (struct mf_iokit *)g_dev.backend;
-               const uint32_t nparts = g_batch.nparts;
-               /* Keep GPU-only producers pending until slot reuse or flush. */
-               pectin_visit_slots(g_queue.current, &sub, wait_submission);
-               if (!g_dead && g_batch.nparts == nparts) {   /* a failed wait gives the parts back */
-                  uint64_t t0 = now_us();
-                  bool need_post = false;
-                  uint64_t seq = mf_iokit_submit_cl_async(kio, &sub, &need_post);
-                  uint64_t dt = now_us() - t0;
-                  g_stats.submit_us += dt;
-                  g_stats.sub_us += dt;
-                  g_stats.batches++;
-                  if (!seq) {
-                     char why[96];
-                     snprintf(why, sizeof(why), "SUBMIT_CL2 failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(kio),
-                              g_batch.draws, g_batch.dst.width, g_batch.dst.height);
-                     go_dead(why);
-                  } else {
-                     parts_submitted(&g_batch, seq);
-                     synced_record_locked();
-                     if (!g_batch.job.copy_only)
-                        mf_iokit_note_write(g_batch.dst_bo.handle, seq);
-                     if (g_batch.twin_bo.handle)
-                        mf_iokit_note_write(g_batch.twin_bo.handle, seq);
-                     struct sub_slot *sl = &g_slots[g_queue.current];
-                     sl->pending = true;
-                     sl->seqno = seq;
-                     sl->need_post_sync = need_post;
-                     sl->dst_bo = g_batch.dst_bo;
-                     sl->used_big_cache = used_big;
-                     sl->draws = g_batch.draws;
-                     sl->w = g_batch.dst.width;
-                     sl->h = g_batch.dst.height;
-                     sl->submit_ns = mf_perf_now_ns();
-                     sl->ops = g_batch.ops;
-                     sl->ntex = g_batch.nforeign;
-                     sl->upl_kb = (g_batch.upload_sm_used + g_batch.upload_lg_used) / 1024u;
-                     sl->sync_kb = (uint32_t)(g_batch.job.perf_sync_bytes / 1024u);
-                     sl->user_sync = sub.prefer_userspace_sync;
-                     sl->tex_kb = 0;
-                     for (uint32_t i = 0; i < g_batch.nforeign; i++)
-                        if (g_batch.foreign[i].handle != g_batch.dst_bo.handle && g_batch.foreign[i].size != ~0u)
-                           sl->tex_kb += g_batch.foreign[i].size / 1024u;
-                     const int idx = g_queue.current;
-                     g_queue = pectin_submitted(g_queue);
-                     if (mf_perf_tracing()) {
-                        /* traced frame: the job runs alone, so the wait is its GPU time */
-                        pectin_visit_slots(idx + 1, NULL, wait_submission);
-                        const uint64_t tw = mf_perf_now_ns();
-                        mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->w, sl->h,
-                                      sl->dst_bo.handle, sl->draws, job_load, (unsigned long long)render_px, sl->ops,
-                                      sl->ntex, sl->tex_kb, sl->upl_kb, used_big ? "B" : "", sl->sync_kb,
-                                      sl->user_sync ? 'U' : 'K', g_batch.blur,
-                                      (unsigned long long)((tw - sl->submit_ns) / 1000u));
-                     }
-                  }
-               }
-            } else {
-               uint64_t t0 = now_us();
-               bool ok = g_dev.ops->submit_cl(g_dev.backend, &sub);
-               uint64_t dt = now_us() - t0;
-               g_stats.submit_us += dt;
-               g_stats.sub_us += dt;
-               g_stats.batches++;
-               if (!ok) {
-                  char why[96];
-                  snprintf(why, sizeof(why), "SUBMIT_CL failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(&g_kio),
-                           g_batch.draws, g_batch.dst.width, g_batch.dst.height);
-                  go_dead(why);
-               } else {
-                  parts_submitted(&g_batch, MF_PART_DONE);
-                  synced_record_locked();
-               }
-            }
-         }
+         pectin_dispatch_batch(&job, (struct pectin_dispatch){
+            .encode = encode_batch, .destroy = destroy_recording, .wait = wait_dependencies,
+            .submit = submit_commands, .publish = publish_submission, .fail = submission_failed,
+         });
       }
    }
    if (wait_all)

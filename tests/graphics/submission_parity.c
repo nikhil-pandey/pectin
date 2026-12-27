@@ -16,8 +16,63 @@ static void compare(struct pectin_slots got, struct pectin_slots expected)
    assert(!memcmp(&got, &expected, sizeof got));
 }
 
+struct recording {
+   bool encoded, ready;
+   uint64_t receipt;
+   char trace[8];
+   unsigned count;
+};
+
+static void note(void *ctx, char event)
+{
+   struct recording *r = ctx;
+   assert(r->count < sizeof(r->trace) - 1);
+   r->trace[r->count++] = event;
+}
+
+static bool encode(void *ctx)
+{
+   note(ctx, 'E');
+   return ((struct recording *)ctx)->encoded;
+}
+static void destroy(void *ctx) { note(ctx, 'D'); }
+static bool wait_dependencies(void *ctx)
+{
+   note(ctx, 'W');
+   return ((struct recording *)ctx)->ready;
+}
+static uint64_t submit(void *ctx)
+{
+   note(ctx, 'S');
+   return ((struct recording *)ctx)->receipt;
+}
+static void publish(void *ctx, uint64_t receipt)
+{
+   assert(receipt && receipt == ((struct recording *)ctx)->receipt);
+   note(ctx, 'P');
+}
+static void fail(void *ctx, bool overflow) { note(ctx, overflow ? 'O' : 'F'); }
+
+static void check_dispatch(void)
+{
+   const struct pectin_dispatch ops = {encode, destroy, wait_dependencies, submit, publish, fail};
+   for (unsigned bits = 0; bits < 32; ++bits) {
+      struct pectin_closing s = {bits & 1, bits & 2, bits & 4, bits & 8, bits & 16};
+      assert(pectin_can_hold(s) == (!s.draws && s.clear && !s.held && !s.forcing && s.target));
+      assert(pectin_empty(s) == (!s.draws && !s.clear));
+   }
+   const uint64_t receipts[] = {0, 1, 0x100000022ull, UINT64_MAX};
+   for (unsigned bits = 0; bits < 16; ++bits) {
+      struct recording r = {.encoded = bits & 1, .ready = bits & 2, .receipt = receipts[bits >> 2]};
+      pectin_dispatch_batch(&r, ops);
+      const char *expected = !r.encoded ? "EDO" : !r.ready ? "EDW" : r.receipt ? "EDWSP" : "EDWSF";
+      assert(!strcmp(r.trace, expected));
+   }
+}
+
 int main(void)
 {
+   check_dispatch();
    for (int start = 0; start <= 24; ++start) {
       n = 0;
       pectin_visit_slots(start, &visited, visit);

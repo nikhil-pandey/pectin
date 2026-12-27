@@ -302,7 +302,8 @@ flowchart TD
     Present --> Batch[Batch order and texture sync]
     Batch --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
-    Slots --> V3D
+    Slots --> Submit[Batch submission and receipts]
+    Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
     VertexShader --> Shader
@@ -340,7 +341,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -657,6 +658,9 @@ batch lifetime and submission.
 - [x] Check slot rotation against `332c57f` for 14,400 slot combinations, 25 wait orders and 768 failure
   transitions, including the pause cap and reset boundary. The existing failure workload and all 131 shared
   jobs passed again. C publishes the resume time atomically and owns the queue lock.
+- [x] Move batch submission order from `20fd91c` into Rust. Check 32 closing states and 16 callback traces,
+  including overflow, failed dependency waits and failed submissions. Both Darwin objects use Rust dispatch.
+  The host failure workload and all 131 shared jobs passed.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
