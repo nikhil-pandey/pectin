@@ -1805,6 +1805,7 @@ rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
 
 #define RP_ARENA_SIZE (256u << 10)
 #define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
+_Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
 #define RP_MAX_SHADOWS 32
 
@@ -3657,21 +3658,14 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
 static bool
 rp_predict_key(const struct mfrp_pipeline *p, struct rp_key *key)
 {
-   if (p->vs.tex_mask || p->vs.smp_mask || (p->fs.tex_mask & ~p->fs.tmu_tex_mask) ||
-       (p->fs.smp_mask & ~p->fs.tmu_smp_mask))
+   if (!pectin_render_predictable(p->vs.tex_mask, p->vs.smp_mask, p->fs.tex_mask, p->fs.smp_mask,
+                                  p->fs.tmu_tex_mask, p->fs.tmu_smp_mask))
       return false;
    struct mfrp_stage_bindings *vb = calloc(2, sizeof(*vb));
    if (!vb)
       return false;
    struct mfrp_stage_bindings *fb = vb + 1;
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-      if (!(p->fs.tex_mask & (1u << t)))
-         continue;
-      fb->textures[t].handle = 1;
-      fb->textures[t].pixel_format = 115;   /* MTLPixelFormatRGBA16Float: the class of every non-32-bit format */
-      fb->textures[t].width = fb->textures[t].height = 1;
-      fb->textures[t].pitch = 8;
-   }
+   pectin_render_predict_bindings(p->fs.tex_mask, fb->textures);
    char err[64];
    memset(key, 0, sizeof(*key));
    const bool ok = rp_stage_key(p, &p->vs, vb, key->vertex.format, key->vertex.swizzle, key->vertex.sampler, "vertex", err, sizeof(err)) &&
@@ -5282,42 +5276,32 @@ rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const str
              uint8_t *tex_key, uint32_t *swz_key, struct sampler_key *smp_key, const char *what, char *err,
              size_t err_size)
 {
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-      if (!(st->tex_mask & (1u << t)))
-         continue;
-      const struct mfcs_texture *bt = &b->textures[t];
-      if (!bt->handle)
-         continue;   /* reads as zero (see unbound_zero) */
-      const struct pectin_metal_texture_key binding =
-         pectin_metal_texture_key(bt, st->info.texture_dim[t], true, true, false);
-      switch (binding.status) {
-      case PECTIN_BIND_UNSUPPORTED:
-         snprintf(err, err_size, "%s: %s texture %u pixel format %u is not supported", p->name, what, t,
-                  bt->pixel_format);
-         return 0;
-      case PECTIN_BIND_ALIGNMENT:
-         snprintf(err, err_size, "%s: %s texture %u is misaligned", p->name, what, t);
-         return 0;
-      case PECTIN_BIND_KIND:
-         snprintf(err, err_size, "%s: %s texture %u is a %s texture, the function takes a %s texture", p->name, what,
-                  t, tex_kind_name(bt->kind), tex_kind_name(binding.expected));
-         return 0;
-      case PECTIN_BIND_SWIZZLE:
-         snprintf(err, err_size, "%s: %s texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, what,
-                  t, bt->swizzle);
-         return 0;
-      }
-      tex_key[t] = binding.format;
-      swz_key[t] = binding.swizzle;
+   const struct pectin_stage_status binding = pectin_render_stage_key(
+      st->tex_mask, st->smp_mask, st->info.inline_sampler_count, st->info.texture_dim,
+      st->info.inline_sampler_bits, b->textures, b->samplers, tex_key, swz_key, smp_key, decode_inline_sampler);
+   if (binding.status == PECTIN_BIND_READY)
+      return 1;
+
+   const unsigned t = binding.slot;
+   const struct mfcs_texture *bt = &b->textures[t];
+   switch (binding.status) {
+   case PECTIN_BIND_UNSUPPORTED:
+      snprintf(err, err_size, "%s: %s texture %u pixel format %u is not supported", p->name, what, t,
+               bt->pixel_format);
+      break;
+   case PECTIN_BIND_ALIGNMENT:
+      snprintf(err, err_size, "%s: %s texture %u is misaligned", p->name, what, t);
+      break;
+   case PECTIN_BIND_KIND:
+      snprintf(err, err_size, "%s: %s texture %u is a %s texture, the function takes a %s texture", p->name, what,
+               t, tex_kind_name(bt->kind), tex_kind_name(binding.expected));
+      break;
+   case PECTIN_BIND_SWIZZLE:
+      snprintf(err, err_size, "%s: %s texture %u swizzle %08x is not a MTLTextureSwizzleChannels", p->name, what,
+               t, bt->swizzle);
+      break;
    }
-   for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
-      if (!(st->smp_mask & (1u << s)))
-         continue;
-      smp_key[s] = pectin_sampler_key(b->samplers[s]);
-   }
-   for (unsigned i = 0; i < st->info.inline_sampler_count && i < MF_AIR_MAX_INLINE_SAMPLERS; i++)
-      decode_inline_sampler(st->info.inline_sampler_bits[i], &smp_key[MFCS_MAX_SAMPLERS + i]);
-   return 1;
+   return 0;
 }
 
 /* Buffers and textures of one stage into the draw's UBO table. */

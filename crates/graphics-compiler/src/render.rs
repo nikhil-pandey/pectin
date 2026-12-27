@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod attributes;
+pub(crate) mod stage;
 
 use crate::texture::format::Native;
 use core::mem::offset_of;

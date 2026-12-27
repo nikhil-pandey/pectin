@@ -294,6 +294,7 @@ flowchart TD
     Coverage --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
+    Bindings --> StageKeys[Render stage keys and variant prediction]
     Bindings --> Tmu[Texture unit selection and coordinate rounding]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
@@ -376,7 +377,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -586,6 +587,11 @@ The memory layout port from `37aced6` matched 65,536 cases including tile dimens
 placement after a flush mailbox. A separate native dispatch run with three dynamic buffers and an imageblock
 matched eight diagnostics, 48 shader hashes and 87 submissions across 26 dispatches. The existing grid and
 partial-group workloads also passed. Verify the captured threadgroup memory results on a Pi.
+
+Render stage keys from `c203d6e` matched 65,536 stage inputs including 40,922 rejections and 65,536
+predictions including 34,903 rejections. The host comparison checked partial keys and diagnostics and
+used the texture fixture's half conversion on both sides. Both Darwin objects reference Rust. Disk reuse,
+deferred configuration and 131 simulated shared jobs passed on Linux ARM64.
 
 The Metal texture catalog and sampler selection from `8caee5f` matched all 105 formats, 561,152 sampler
 keys, 583,744 hardware bindings and 26,880 fragment variants. A separate patched Mesa comparison matched 688

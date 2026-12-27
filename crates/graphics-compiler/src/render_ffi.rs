@@ -301,3 +301,93 @@ unsafe extern "C" fn pectin_render_stencil_discard<'a>(
 extern "C" fn pectin_render_stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
     attributes::stencil_output(step, stencil, sample_mask)
 }
+
+use crate::pass::Texture;
+use crate::render::stage::{self, INLINE, StageKey, StageStatus};
+use crate::texture::{Key as SamplerKey, SLOTS, Sampler};
+
+// SAFETY: Unique value-only implementation of pectin_render_predictable.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_predictable(
+    vertex_textures: u32,
+    vertex_samplers: u32,
+    fragment_textures: u32,
+    fragment_samplers: u32,
+    tmu_textures: u32,
+    tmu_samplers: u32,
+) -> bool {
+    stage::predictable(
+        vertex_textures,
+        vertex_samplers,
+        fragment_textures,
+        fragment_samplers,
+        tmu_textures,
+        tmu_samplers,
+    )
+}
+
+/// # Safety
+/// Lend exclusive access to the 16 zeroed fragment bindings allocated by rp_predict_key.
+// SAFETY: Sole implementation of pectin_render_predict_bindings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_predict_bindings(mask: u32, textures: &mut [Texture; SLOTS]) {
+    stage::predict_bindings(mask, textures)
+}
+
+/// # Safety
+/// Supply live, immutable input arrays. Selected texture handles and sampler valid
+/// flags must be initialized. Bound slots must have complete descriptors and texture
+/// dimensions. Initialize the first min(inline_count, 8) inline words. The decoder
+/// must fill its temporary key synchronously without unwinding or retaining it.
+/// Lend the three separate, initialized output arrays exclusively until return.
+// SAFETY: Sole implementation of pectin_render_stage_key in mfcs_texture.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_stage_key(
+    texture_mask: u32,
+    sampler_mask: u32,
+    inline_count: u32,
+    dimensions: &[MaybeUninit<u8>; SLOTS],
+    inline_bits: &[MaybeUninit<u64>; INLINE],
+    textures: &[MaybeUninit<Texture>; SLOTS],
+    samplers: &[MaybeUninit<Sampler>; SLOTS],
+    formats: &mut [u8; SLOTS],
+    swizzles: &mut [u32; SLOTS],
+    keys: &mut [SamplerKey; SLOTS + INLINE],
+    decode: unsafe extern "C" fn(u64, &mut SamplerKey),
+) -> StageStatus {
+    let inline = inline_bits.iter().take(inline_count as usize).map(|bits| {
+        let mut key = SamplerKey::default();
+        // SAFETY: Only declared inline samplers reach the synchronous Mesa adapter.
+        unsafe { decode(bits.assume_init(), &mut key) };
+        key
+    });
+    StageKey {
+        formats,
+        swizzles,
+        samplers: keys,
+    }
+    .prepare(
+        texture_mask,
+        sampler_mask,
+        |slot| {
+            let texture = &textures[slot];
+            // SAFETY: The shader selects this handle. Unbound slots need no other fields.
+            if unsafe { (*texture.as_ptr()).handle } == 0 {
+                return None;
+            }
+            // SAFETY: This bound texture and its AIR dimension are initialized and immutable.
+            Some(unsafe { (texture.assume_init_ref(), dimensions[slot].assume_init()) })
+        },
+        |slot| {
+            let sampler = &samplers[slot];
+            // SAFETY: The shader selects this validity flag.
+            if unsafe { (*sampler.as_ptr()).valid } == 0 {
+                Sampler::default()
+            } else {
+                // SAFETY: The caller fully initializes valid samplers before the draw.
+                unsafe { sampler.assume_init() }
+            }
+        },
+        inline,
+    )
+}

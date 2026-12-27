@@ -66,6 +66,27 @@ struct sampler_key pectin_sampler_inline(uint64_t bits, float lo, float hi);
 struct pectin_sampler_state pectin_sampler_state(struct sampler_key key, bool present,
                                                   uint32_t channels, uint32_t swizzle);
 
+/* Build the predicted fragment textures in zeroed scratch storage. */
+bool pectin_render_predictable(uint32_t vs_tex, uint32_t vs_smp, uint32_t fs_tex, uint32_t fs_smp,
+                               uint32_t tmu_tex, uint32_t tmu_smp);
+void pectin_render_predict_bindings(uint32_t mask, struct mfcs_texture textures[MFCS_MAX_TEXTURES]);
+
+struct pectin_stage_status {
+   uint8_t status, slot, expected; /* first PECTIN_BIND_* error and its texture slot */
+};
+_Static_assert(sizeof(struct pectin_stage_status) == 3 && _Alignof(struct pectin_stage_status) == 1 &&
+               offsetof(struct pectin_stage_status, status) == 0 && offsetof(struct pectin_stage_status, slot) == 1 &&
+               offsetof(struct pectin_stage_status, expected) == 2, "pectin_stage_status");
+
+/* Initialize selected handles and valid flags, complete bound descriptors and their dimensions,
+ * and the declared inline words. Supply separate zeroed key arrays. The decoder retains no pointers. */
+struct pectin_stage_status pectin_render_stage_key(
+   uint32_t tex_mask, uint32_t smp_mask, uint32_t inline_count,
+   const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],
+   const struct mfcs_texture textures[MFCS_MAX_TEXTURES], const struct mfcs_sampler samplers[MFCS_MAX_SAMPLERS],
+   uint8_t formats[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
+   struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], void (*decode)(uint64_t, struct sampler_key *));
+
 /* The 16 argument samplers are followed by inline samplers, which keep their full keys. */
 void pectin_texture_canonicalize(uint8_t textures[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
                                   struct sampler_key samplers[MFCS_MAX_SAMPLERS], uint32_t texture_mask,

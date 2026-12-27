@@ -18,8 +18,9 @@ const LOD_TOP: u16 = 0xfff;
 const IDENTITY: u32 = 0x0504_0302;
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Sampler {
-    valid: u8,
+    pub(crate) valid: u8,
     min_linear: u8,
     mag_linear: u8,
     addr_s: u8,

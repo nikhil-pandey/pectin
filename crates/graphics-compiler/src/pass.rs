@@ -415,7 +415,7 @@ const TEX_2D_MS: u8 = 6;
 
 #[repr(C)]
 pub struct Texture {
-    handle: u32,
+    pub(crate) handle: u32,
     va: u32,
     offset: u32,
     width: u32,
@@ -436,6 +436,16 @@ pub struct Texture {
 }
 
 impl Texture {
+    // rp_predict_key supplies a zeroed 2D binding. A single row also
+    // passes the OpenCL 1D exception in Texture::key.
+    pub(crate) fn predict(&mut self) {
+        self.handle = 1;
+        self.pixel_format = 115; // RGBA16Float represents the non-wide TMU class.
+        self.width = 1;
+        self.height = 1;
+        self.pitch = 8;
+    }
+
     pub fn bind_depth(&mut self) {
         // Each mip starts with D32F. Preserve its offset past all previous
         // planes. Arrays need a separate image stride to skip stencil.
@@ -625,7 +635,7 @@ pub fn accumulate(previous: u64, boolean: bool, count: u32) -> u64 {
 // kernel. Render stages validate the base image and allow unbound zero reads.
 #[repr(u8)]
 #[derive(Default)]
-enum BindingStatus {
+pub(crate) enum BindingStatus {
     #[default]
     Ready,
     Unsupported,
@@ -640,11 +650,11 @@ enum BindingStatus {
 #[repr(C)]
 #[derive(Default)]
 pub struct TextureKey {
-    status: BindingStatus,
+    pub(crate) status: BindingStatus,
     level: u8,
-    expected: u8,
-    format: u8,
-    swizzle: u32,
+    pub(crate) expected: u8,
+    pub(crate) format: u8,
+    pub(crate) swizzle: u32,
 }
 
 const _: () = {
