@@ -8,6 +8,8 @@ mod ffi;
 mod kept;
 mod kern_ffi;
 mod kern_v3d;
+mod software;
+mod threads;
 
 // The Metal bundle includes the video provider only in its ARM slices.
 #[cfg(target_arch = "aarch64")]

@@ -104,3 +104,23 @@ cc_library(
         "//tests/hevc:kern_iokit",
     ],
 )
+
+cc_library(
+    name = "software_reference",
+    testonly = True,
+    srcs = ["software.c"],
+    hdrs = ["software.h"],
+    local_defines = [
+        "mhs_close=reference_mhs_close",
+        "mhs_give=reference_mhs_give",
+        "mhs_making=reference_mhs_making",
+        "mhs_open=reference_mhs_open",
+        "mhs_resolve=reference_mhs_resolve",
+        "mhs_take=reference_mhs_take",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [
+        ":kept_header",
+        "//tests/hevc:software_headers",
+    ],
+)

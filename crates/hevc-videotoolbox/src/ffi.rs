@@ -4,6 +4,9 @@
     reason = "C owns intrusive links and references to variable-size allocations"
 )]
 
+#[path = "software_ffi.rs"]
+mod software_ffi;
+
 use crate::kept::{self, Entry, MAX_SETS};
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, align_of, offset_of, size_of};
@@ -59,6 +62,7 @@ struct Kept {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(super) struct List {
     first: *mut Kept,
     last: *mut Kept,

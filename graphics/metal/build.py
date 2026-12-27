@@ -242,7 +242,8 @@ def link(arch: str, webkit: Path) -> Path:
     hevc_objs = []
     sources = [] if arch != "arm64" else [
         hevc / "plugin/hook.c",
-        *(hevc / "src" / (name + ".c") for name in ("provider", "engine", "software")),
+        hevc / "src/provider.c",
+        hevc / "src/engine.c",
     ]
     for c in sources:
         o = WORK / f"hevc_{c.stem}.arm64.o"

@@ -286,7 +286,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
+    class Engine,Provider active
 ```
 
 ## Migration order and file map
@@ -308,7 +309,7 @@ table after deletion. Document any boundary change before implementing it.
 | 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | ✓ | ✓ | ✓ | — | — |
-| 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | — | — | — | — | — |
+| 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
 | 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` | — | — | — | — | — |
@@ -373,6 +374,11 @@ The IOKit client port uses `c51e351` as its reference. All ten client operations
 on Linux ARM64 in the three profiles. The stand-in checks method arguments, returned status, mapping lifetime,
 cleanup order, and the byte count of the submission header and FIFO. Live IOKit and hardware remain unverified.
 
+The software session port uses `68f9813` as its reference. In all three profiles, real pthreads and test framework
+symbols exercised session setup, recursion prevention, callback timing, refusal paths and retained object ownership.
+The background case joins before the worker waits. It does not verify a callback waking a blocked worker.
+Real framework loading and asynchronous callbacks still need macOS verification.
+
 The [driver build](../kernel/interfaces/build.py) links the three HEVC commands from a freestanding ARM64 archive.
 It checks the reachable object for runtime dependencies, x18 and floating-point or SIMD registers. The pinned
 compiler warns that `+reserve-x18` will be retired. Recheck register allocation before changing the toolchain.
@@ -436,6 +442,12 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Software decoder initialization.** At `68f9813`, `software.c` ignores errors from pthread key, mutex and condition
+creation and unconditionally releases the specification dictionary. These failures could allow use of invalid
+synchronization storage or a null CoreFoundation reference. The Rust boundary returns a failed resolve or open
+and releases initialized resources. It publishes the framework table only after successful resolution. This is a
+safety requirement for the port. These rare OS resource failures have not been reproduced on the Pi.
 
 **Pacing timestamp limits (open).** At `9811a22`, `pace_seen` in `media/hevc/src/pace.c` compares timestamps using
 `last + JUMP` and `last - JUMP`. These expressions can overflow signed 64-bit arithmetic near the endpoints.

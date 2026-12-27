@@ -12,6 +12,9 @@ rust_static_library(
         "src/neon.rs",
         "src/sand.rs",
         "src/sand_ffi.rs",
+        "src/software.rs",
+        "src/software_ffi.rs",
+        "src/threads.rs",
     ],
     crate_name = "pectin_hevc_videotoolbox",
     edition = "2024",
@@ -37,5 +40,6 @@ test_suite(
         "//tests/hevc:kern_parity",
         "//tests/hevc:sand_c",
         "//tests/hevc:sand_rust",
+        "//tests/hevc:software_parity",
     ],
 )

@@ -124,9 +124,8 @@ cc_library(
     name = "kept_image_release",
     testonly = True,
     srcs = ["kept_image_release.c"],
-    hdrs = ["CoreFoundation/CoreFoundation.h"],
-    strip_include_prefix = ".",
     visibility = ["//media/hevc/src:__pkg__"],
+    deps = [":software_headers"],
 )
 
 # Use the SDK declarations and constants on macOS. Both clients call the
@@ -240,5 +239,47 @@ cc_test(
         "//crates/hevc-decoder",
         "//media/hevc/lib:decoder_reference",
         "//media/hevc/lib:frontend_header",
+    ],
+)
+
+cc_library(
+    name = "software_headers",
+    testonly = True,
+    hdrs = [
+        "software/CoreFoundation/CoreFoundation.h",
+        "software/VideoToolbox/VideoToolbox.h",
+    ],
+    strip_include_prefix = "software",
+    visibility = ["//media/hevc/src:__pkg__"],
+)
+
+cc_library(
+    name = "software_layout",
+    testonly = True,
+    srcs = ["software_layout.c"],
+    deps = select({
+        "@platforms//os:macos": [],
+        "//conditions:default": [":software_headers"],
+    }),
+)
+
+cc_test(
+    name = "software_parity",
+    size = "small",
+    srcs = ["software_parity.c"],
+    copts = ["-UNDEBUG"],
+    # Both decoders look up the same test framework symbols via dlsym.
+    linkopts = select({
+        "@platforms//os:macos": ["-Wl,-export_dynamic"],
+        "//conditions:default": ["-rdynamic", "-ldl", "-pthread"],
+    }),
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":kern_iokit",
+        ":software_headers",
+        ":software_layout",
+        "//crates/hevc-videotoolbox",
+        "//media/hevc/src:kept_header",
+        "//media/hevc/src:software_reference",
     ],
 )
