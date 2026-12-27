@@ -405,3 +405,86 @@ unsafe extern "C" fn pectin_render_params(
         },
     );
 }
+
+use crate::compiler::BUFFERS;
+use crate::pass::bindings;
+use core::mem::offset_of;
+
+// Only the three fields used for source selection cross into Rust.
+// The native adapter retains ownership of the bytes and wrapping inputs.
+#[repr(C)]
+struct Buffer {
+    handle: u32,
+    address: [MaybeUninit<u8>; 12],
+    bytes: *const c_void,
+    bytes_len: u32,
+    metadata: [MaybeUninit<u8>; 20],
+}
+
+const _: () = {
+    assert!(size_of::<Buffer>() == 48 && align_of::<Buffer>() == 8);
+    assert!(offset_of!(Buffer, handle) == 0);
+    assert!(offset_of!(Buffer, bytes) == 16 && offset_of!(Buffer, bytes_len) == 24);
+};
+
+/// # Safety
+/// Lend aligned, immutable descriptor arrays. Each selected buffer supplies
+/// a bytes pointer, its length when non-null and a handle when no bytes are
+/// uploaded. Selected textures supply a handle and, if bound,
+/// the GPU cleanliness and ownership flags.
+/// Keep the locked pass, upload sources and writable UBO tables live in the
+/// context. The callback must run synchronously and must not unwind.
+// SAFETY: Sole implementation matching pectin_bind_stage in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bind_stage(
+    buffer_mask: u32,
+    texture_mask: u32,
+    vertex: bool,
+    read_only: bool,
+    has_zero: bool,
+    buffers: &[MaybeUninit<Buffer>; BUFFERS],
+    textures: &Textures,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, bindings::Binding) -> bool,
+) -> bindings::Status {
+    bindings::Stage {
+        buffers: buffer_mask,
+        textures: texture_mask,
+        vertex,
+        read_only,
+        has_zero,
+    }
+    .bind(
+        |slot| {
+            let b = buffers[slot].as_ptr();
+            // SAFETY: Only selected slots reach this query. A null bytes
+            // pointer needs no length and Rust never follows it.
+            unsafe {
+                if (*b).bytes.is_null() {
+                    0
+                } else {
+                    (*b).bytes_len
+                }
+            }
+        },
+        // SAFETY: Only selected slots without an upload need a handle.
+        |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
+        |slot| {
+            let t = &textures[slot];
+            // SAFETY: The shader selects this handle. Unbound slots need no other fields.
+            if unsafe { (*t.as_ptr()).handle } == 0 {
+                return None;
+            }
+            // SAFETY: Only these flags are needed from the bound texture.
+            Some(unsafe {
+                bindings::TextureFlags {
+                    clean: (*t.as_ptr()).gpu_clean != 0,
+                    owned: (*t.as_ptr()).owned_bo != 0,
+                }
+            })
+        },
+        // SAFETY: Rust borrows only the descriptors. Native code owns all
+        // allocations and writes to the separate UBO tables.
+        |binding| unsafe { perform(context, binding) },
+    )
+}

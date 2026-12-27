@@ -5233,67 +5233,76 @@ rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const str
    return 0;
 }
 
-/* Buffers and textures of one stage into the draw's UBO table. */
-static int
-rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct rp_stage *st,
-              const struct mfrp_stage_bindings *b, unsigned buf_base, unsigned tex_base, struct mf_bo **ubos,
-              uint32_t *offs, const char *what, char *err, size_t err_size)
+struct rp_binding_target {
+   struct mfrp_pass *pass;
+   const struct mfrp_stage_bindings *bindings;
+   struct mf_bo **ubos;
+   uint32_t *offs;
+};
+
+static bool
+rp_bind_ubo(void *context, struct pectin_ubo op)
 {
-   for (unsigned i = 0; i < MFCS_MAX_BUFFERS; i++) {
-      if (!(st->info.buffer_mask & (1u << i)))
-         continue;
-      const struct mfcs_buffer *bb = &b->buffers[i];
-      if (bb->bytes && bb->bytes_len) {
-         struct mf_bo *bo;
-         uint32_t off;
-         void *dst = rp_alloc(ps, bb->bytes_len, &bo, &off);
-         if (!dst) {
-            snprintf(err, err_size, "%s: out of upload memory", p->name);
-            return 0;
-         }
-         memcpy(dst, bb->bytes, bb->bytes_len);
-         ubos[buf_base + i] = bo;
-         offs[buf_base + i] = off;
-      } else if (bb->handle) {
-         ubos[buf_base + i] = rp_wrap_buffer(ps, bb, st->read_only);
-         offs[buf_base + i] = bb->offset;
-         if (!ubos[buf_base + i]) {
-            snprintf(err, err_size, "out of memory");
-            return 0;
-         }
-      } else {
-         /* declared but not bound: the function does not read it on this draw's paths
-          * (unused arguments are declared too); point it at zeroed memory */
-         if (!ps->zero_bo) {
-            void *z = rp_alloc(ps, RP_ZERO_BYTES, &ps->zero_bo, &ps->zero_off);
-            if (!z) {
-               snprintf(err, err_size, "%s: out of upload memory", p->name);
-               return 0;
-            }
-            memset(z, 0, RP_ZERO_BYTES);
-         }
-         ubos[buf_base + i] = ps->zero_bo;
-         offs[buf_base + i] = ps->zero_off;
-      }
+   const struct rp_binding_target *target = context;
+   struct mfrp_pass *ps = target->pass;
+   struct mf_bo **bo = &target->ubos[op.index];
+   uint32_t *off = &target->offs[op.index];
+   switch (op.source) {
+   case RP_UBO_UPLOAD: {
+      const struct mfcs_buffer *b = &target->bindings->buffers[op.slot];
+      void *dst = rp_alloc(ps, b->bytes_len, bo, off);
+      if (!dst)
+         return false;
+      memcpy(dst, b->bytes, b->bytes_len);
+      return true;
    }
-   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
-      if (!(st->tex_mask & (1u << t)) || !b->textures[t].handle)
-         continue;
-      const struct mfcs_texture *bt = &b->textures[t];
-      /* Sampled textures are read-only. Keep the known producer state
-       * when the same BO becomes a TFU source later in the pass.
-       * Any CPU-dirty alias still overrides no_sync in rp_wrap_ex. */
-      ubos[tex_base + t] = rp_wrap_ex(ps, bt->handle, bt->va, tex_byte_span(bt),
-                                     bt->gpu_clean != 0, true, bt->owned_bo && st->read_only);
-      if (ubos[tex_base + t] && tex_base == RP_UBO_VS_TEX) ubos[tex_base + t]->binning = true;
-      if (ubos[tex_base + t] && bt->surface_id) ubos[tex_base + t]->surface_id = bt->surface_id;
-      offs[tex_base + t] = bt->offset;
-      if (!ubos[tex_base + t]) {
-         snprintf(err, err_size, "out of memory");
-         return 0;
-      }
+   case RP_UBO_BUFFER: {
+      const struct mfcs_buffer *b = &target->bindings->buffers[op.slot];
+      *bo = rp_wrap_buffer(ps, b, op.shared_read);
+      *off = b->offset;
+      return *bo != NULL;
    }
-   return 1;
+   case RP_UBO_ALLOCATE_ZERO: {
+      void *z = rp_alloc(ps, RP_ZERO_BYTES, &ps->zero_bo, &ps->zero_off);
+      if (!z)
+         return false;
+      memset(z, 0, RP_ZERO_BYTES);
+      __attribute__((fallthrough));
+   }
+   case RP_UBO_ZERO:
+      *bo = ps->zero_bo;
+      *off = ps->zero_off;
+      return true;
+   case RP_UBO_TEXTURE: {
+      const struct mfcs_texture *t = &target->bindings->textures[op.slot];
+      *bo = rp_wrap_ex(ps, t->handle, t->va, tex_byte_span(t), op.no_sync, true, op.shared_read);
+      if (*bo && op.binning) (*bo)->binning = true;
+      if (*bo && t->surface_id) (*bo)->surface_id = t->surface_id;
+      *off = t->offset;
+      return *bo != NULL;
+   }
+   }
+   return false;
+}
+
+/* Buffers and textures of one stage into the draw's UBO table. */
+static bool
+rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct mfrp_stage_bindings *b,
+              bool vertex, struct mf_bo **ubos, uint32_t *offs, char *err, size_t err_size)
+{
+   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_BUF == 48 &&
+                  RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96, "Rust stage UBO layout");
+   const struct rp_stage *st = vertex ? &p->vs : &p->fs;
+   struct rp_binding_target target = {ps, b, ubos, offs};
+   const uint8_t status = pectin_bind_stage(st->info.buffer_mask, st->tex_mask, vertex, st->read_only,
+                                            ps->zero_bo != NULL, b->buffers, b->textures, &target, rp_bind_ubo);
+   if (status == RP_UBO_READY)
+      return true;
+   if (status == RP_UBO_UPLOAD_FAILED)
+      snprintf(err, err_size, "%s: out of upload memory", p->name);
+   else
+      snprintf(err, err_size, "out of memory");
+   return false;
 }
 
 static const struct mf_surface *
@@ -5637,8 +5646,8 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       ubos[MFCS_PARAM_UBO] = tb;
       offs[MFCS_PARAM_UBO] = toff;
    }
-   if (!rp_bind_stage(ps, p, &p->vs, &st->vs, 0, RP_UBO_VS_TEX, ubos, offs, "vertex", err, err_size) ||
-       !rp_bind_stage(ps, p, &p->fs, &st->fs, RP_UBO_FS_BUF, RP_UBO_FS_TEX, ubos, offs, "fragment", err, err_size))
+   if (!rp_bind_stage(ps, p, &st->vs, true, ubos, offs, err, err_size) ||
+       !rp_bind_stage(ps, p, &st->fs, false, ubos, offs, err, err_size))
       goto out_free;
 
    struct mf_draw d;

@@ -33,6 +33,29 @@ void pectin_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_use
                           const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16],
                           pectin_layout_pitch pitch);
 
+/* Synchronous under the compiler lock. Keep the pass, client data and
+ * 96-entry UBO table live. Only masked slots are visited. For client
+ * buffers rp_wrap_buffer checks ownership before permitting shared reads.
+ * Bound textures must be fully initialized for tex_byte_span in the callback. */
+enum { RP_UBO_UPLOAD, RP_UBO_BUFFER, RP_UBO_ALLOCATE_ZERO, RP_UBO_ZERO, RP_UBO_TEXTURE };
+enum { RP_UBO_READY, RP_UBO_UPLOAD_FAILED, RP_UBO_WRAP_FAILED };
+struct pectin_ubo {
+   uint8_t source, slot, index;
+   bool binning, no_sync, shared_read;
+};
+_Static_assert(sizeof(struct pectin_ubo) == 6 && _Alignof(struct pectin_ubo) == 1 &&
+               offsetof(struct pectin_ubo, source) == 0 && offsetof(struct pectin_ubo, slot) == 1 &&
+               offsetof(struct pectin_ubo, index) == 2 && offsetof(struct pectin_ubo, binning) == 3 &&
+               offsetof(struct pectin_ubo, no_sync) == 4 && offsetof(struct pectin_ubo, shared_read) == 5,
+               "pectin_ubo");
+_Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) == 8 &&
+               offsetof(struct mfcs_buffer, handle) == 0 && offsetof(struct mfcs_buffer, bytes) == 16 &&
+               offsetof(struct mfcs_buffer, bytes_len) == 24, "render stage buffer");
+uint8_t pectin_bind_stage(uint32_t buffer_mask, uint32_t texture_mask, bool vertex, bool read_only, bool has_zero,
+                          const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS],
+                          const struct mfcs_texture textures[MFCS_MAX_TEXTURES], void *context,
+                          bool (*perform)(void *, struct pectin_ubo));
+
 struct pectin_pass_job {
    uint32_t targets, samples, layers, jobs;
    bool depth_stencil;

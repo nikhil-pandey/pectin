@@ -13,6 +13,7 @@ rust_static_library(
         "src/compiler_ffi.rs",
         "src/lib.rs",
         "src/pass.rs",
+        "src/pass/bindings.rs",
         "src/pass/params.rs",
         "src/pass_ffi.rs",
         "src/render.rs",
