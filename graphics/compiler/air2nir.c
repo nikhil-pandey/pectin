@@ -1006,6 +1006,10 @@ store_ptr(struct ctx *c, struct aval *p, nir_def *val, unsigned align)
    if (val->bit_size == 1)
       val = nir_b2i8(b, val);
    if (p->kind == AV_PTR_PRIV) {
+      if (val->bit_size == 64) {
+         fail(c, "store to an unsupported pointer or type");
+         return;
+      }
       priv_store(c, p, val);
    } else if (p->kind == AV_PTR_SHARED) {
       nir_store_shared(b, val, p->offset,
@@ -1543,6 +1547,16 @@ store_elements(struct ctx *c, const struct aval *ptr, nir_def *bytes, nir_def *v
    }
 }
 
+/* Private accesses extract fields from uint words. The global 2x32
+ * intrinsic also accepts one-bit results. Other loads require a byte. */
+static bool
+valid_element_load(const struct aval *p, unsigned n, unsigned bits)
+{
+   return nir_num_components_valid(n) &&
+          (bits == 8 || bits == 16 || bits == 32 || bits == 64 ||
+           (bits == 1 && (p->kind == AV_PTR_PRIV || p->kind == AV_PTR_GLOBAL)));
+}
+
 /* OpenCL C's vloadn, vstoren, vload_half, async_work_group_copy and their relatives */
 static bool
 emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
@@ -1565,6 +1579,10 @@ emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned 
       }
       if (half)
          bits = 16;
+      if (load && !valid_element_load(ptr, n, bits)) {
+         fail(c, "%s with an unsupported vector type", name);
+         return true;
+      }
       /* vloada_half3 steps over four halves, vload3 over three values */
       const unsigned step = (form[0] == 'a' && n == 3 ? 4 : n) * bits / 8;
       nir_def *at = nir_imul_imm(b, nir_u2u32(b, index), step);
@@ -1603,7 +1621,7 @@ emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned 
          n *= 2;
          bits = 32;
       }
-      if (n > NIR_MAX_VEC_COMPONENTS) {
+      if (!valid_element_load(from, n, bits)) {
          fail(c, "%s not supported", name);
          return true;
       }
@@ -2295,10 +2313,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       struct aval *p = get(c, LLVMGetOperand(inst, 0));
       unsigned n, bits;
       bool f;
-      if (p && p->kind == AV_NULL_PTR && type_shape(LLVMTypeOf(inst), &n, &bits, &f) && bits >= 8) {
-         set_def(c, inst, nir_imm_zero(b, n, bits));
-         break;
-      }
       if (p && p->kind == AV_NULL_PTR && LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
          /* a pointer (e.g. a texture of an absent array_ref<texture> argument) read
           * through a null pointer: null, like any other load from it */
@@ -2317,8 +2331,13 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          c->info->reads_addresses = true;
          break;
       }
-      if (!is_mem_ptr(p) || !type_shape(LLVMTypeOf(inst), &n, &bits, &f) || bits < 8) {
+      if ((!is_mem_ptr(p) && (!p || p->kind != AV_NULL_PTR)) ||
+          !type_shape(LLVMTypeOf(inst), &n, &bits, &f) || bits < 8 || !nir_num_components_valid(n)) {
          fail(c, "load from an unsupported pointer or of an unsupported type");
+         break;
+      }
+      if (p->kind == AV_NULL_PTR) {
+         set_def(c, inst, nir_imm_zero(b, n, bits));
          break;
       }
       if (bits == 64) {

@@ -1492,6 +1492,13 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**AIR memory operand shapes.** At `a309e3f`, a 17-lane OpenCL load overran the 16-element array under UBSan.
+A 17-lane LLVM load and a 24-bit asynchronous copy triggered Mesa assertions on vector size and alignment.
+An unsplit 64-bit secondary result stored to a private word shifted a 32-bit mask by 64. Reject these shapes
+before invoking the builders. Preserve one-bit OpenCL loads for private and global pointers, and split ordinary
+64-bit stores into word pairs as before. The corrected C translator matched all 12,116 original serialized
+graphs and diagnostics in the Linux ARM64 memory comparison.
+
 **OpenCL shuffle element widths.** At `83d4b60`, a two-input shuffle with 8-bit and 16-bit elements emitted
 two `bcsel` operations with inconsistent source widths. Mesa requires the selected values to have equal
 widths. The Rust builder rejects mismatched inputs after operand lookup and before emitting any instructions.
