@@ -515,3 +515,149 @@ pub fn coverage(
     }
     Some(out)
 }
+
+// Descriptor fields shared by the in-process lookup and the persistent key.
+// Serialize individual values in native byte order, never C struct padding.
+#[repr(C)]
+struct VertexAttribute {
+    format: u8,
+    buffer: u8,
+    offset: u32,
+}
+
+#[repr(C)]
+pub(crate) struct PipelineState {
+    color: [Color; 8],
+    depth_format: u32,
+    stencil_format: u32,
+    sample_count: u32,
+    alpha_to_coverage: u8,
+    alpha_to_one: u8,
+    opengl: u8,
+    logic_op: u8,
+    has_sample_mask: u8,
+    sample_mask: u8,
+    sample_coverage: f32,
+    rasterization_enabled: u8,
+    has_vertex_desc: u8,
+    attr: [VertexAttribute; 16],
+    layout: [VertexLayout; 31],
+}
+
+pub(crate) struct KeyStage<'a> {
+    pub address: usize,
+    pub size: usize,
+    pub name: &'a [u8],
+    pub constants: Option<&'a Constants>,
+}
+
+#[repr(C)]
+pub(crate) struct Constants {
+    set: [u64; 2],
+    // Constants not selected by the mask need not have been initialized.
+    values: [core::mem::MaybeUninit<[u8; 16]>; 128],
+}
+
+pub(crate) enum KeyPart<'a> {
+    Bytes(&'a [u8]),
+    Constant(&'a core::mem::MaybeUninit<[u8; 16]>),
+}
+
+impl PipelineState {
+    pub(crate) fn share_key(
+        &self,
+        stages: [KeyStage; 2],
+        topology: u8,
+        fs_config: u8,
+        mut put: impl FnMut(KeyPart),
+    ) {
+        use KeyPart::{Bytes, Constant};
+        for stage in &stages {
+            put(Bytes(&stage.address.to_ne_bytes()));
+            put(Bytes(&stage.size.to_ne_bytes()));
+        }
+        for stage in &stages {
+            put(Bytes(stage.name));
+        }
+        for color in &self.color {
+            let f = color.factors;
+            put(Bytes(&color.pixel_format.to_ne_bytes()));
+            put(Bytes(&[
+                color.blend,
+                f.src_rgb,
+                f.dst_rgb,
+                f.op_rgb,
+                f.src_a,
+                f.dst_a,
+                f.op_a,
+                color.write_mask,
+            ]));
+        }
+        put(Bytes(&self.depth_format.to_ne_bytes()));
+        put(Bytes(&self.stencil_format.to_ne_bytes()));
+        put(Bytes(&self.sample_count.to_ne_bytes()));
+        put(Bytes(&[
+            self.alpha_to_coverage,
+            self.alpha_to_one,
+            self.rasterization_enabled,
+            self.has_vertex_desc,
+            topology,
+            fs_config,
+            self.opengl,
+            self.logic_op,
+            self.has_sample_mask,
+            self.sample_mask,
+        ]));
+        put(Bytes(&self.sample_coverage.to_ne_bytes()));
+        for a in &self.attr {
+            put(Bytes(&[a.format]));
+            put(Bytes(&[a.buffer]));
+            put(Bytes(&a.offset.to_ne_bytes()));
+        }
+        for l in &self.layout {
+            put(Bytes(&l.stride.to_ne_bytes()));
+            put(Bytes(&[l.step_function]));
+            put(Bytes(&l.step_rate.to_ne_bytes()));
+        }
+        for stage in stages {
+            let Some(constants) = stage.constants else {
+                put(Bytes(&[0; 16]));
+                continue;
+            };
+            let mut mask = [0; 16];
+            mask[..8].copy_from_slice(&constants.set[0].to_ne_bytes());
+            mask[8..].copy_from_slice(&constants.set[1].to_ne_bytes());
+            put(Bytes(&mask));
+            for (i, value) in constants.values.iter().enumerate() {
+                if constants.set[i / 64] & (1 << (i % 64)) != 0 {
+                    put(Constant(value));
+                }
+            }
+        }
+    }
+}
+
+const _: () = {
+    assert!(size_of::<VertexAttribute>() == 8 && align_of::<VertexAttribute>() == 4);
+    assert!(offset_of!(VertexAttribute, format) == 0);
+    assert!(offset_of!(VertexAttribute, buffer) == 1);
+    assert!(offset_of!(VertexAttribute, offset) == 4);
+    assert!(size_of::<Constants>() == 2064 && align_of::<Constants>() == 8);
+    assert!(offset_of!(Constants, set) == 0 && offset_of!(Constants, values) == 16);
+    assert!(size_of::<PipelineState>() == 624 && align_of::<PipelineState>() == 4);
+    assert!(offset_of!(PipelineState, color) == 0);
+    assert!(offset_of!(PipelineState, depth_format) == 96);
+    assert!(offset_of!(PipelineState, stencil_format) == 100);
+    assert!(offset_of!(PipelineState, sample_count) == 104);
+    assert!(offset_of!(PipelineState, alpha_to_coverage) == 108);
+    assert!(offset_of!(PipelineState, alpha_to_one) == 109);
+    assert!(offset_of!(PipelineState, opengl) == 110);
+    assert!(offset_of!(PipelineState, logic_op) == 111);
+    assert!(offset_of!(PipelineState, has_sample_mask) == 112);
+    assert!(offset_of!(PipelineState, sample_mask) == 113);
+    assert!(offset_of!(PipelineState, sample_coverage) == 116);
+    assert!(offset_of!(PipelineState, rasterization_enabled) == 120);
+    assert!(offset_of!(PipelineState, has_vertex_desc) == 121);
+    assert!(offset_of!(PipelineState, attr) == 124);
+    assert!(offset_of!(PipelineState, layout) == 252);
+};

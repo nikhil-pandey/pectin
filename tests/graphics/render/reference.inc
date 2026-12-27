@@ -317,3 +317,77 @@ rp_want_values_locked(struct reference_pipeline *p, const uint8_t values[RP_MAX_
    p->wanted[at].draws = 1;
    return false;
 }
+
+/* In-process and persistent pipeline key bytes from mfcs.c at 802c3b6. */
+/* the bytes that make two deferred pipeline descriptions the same pipeline */
+struct rp_keybuf {
+   uint8_t *b;
+   size_t n, cap;
+   bool oom;
+};
+
+static void
+rp_kb_put(struct rp_keybuf *k, const void *p, size_t n)
+{
+   if (k->oom)
+      return;
+   if (k->n + n > k->cap) {
+      size_t cap = k->cap ? k->cap * 2 : 1024;
+      while (cap < k->n + n)
+         cap *= 2;
+      uint8_t *b = realloc(k->b, cap);
+      if (!b) {
+         k->oom = true;
+         return;
+      }
+      k->b = b;
+      k->cap = cap;
+   }
+   memcpy(k->b + k->n, p, n);
+   k->n += n;
+}
+
+#define RP_KB(k, v) rp_kb_put((k), &(v), sizeof(v))
+
+static void
+rp_share_key(const struct mfrp_pipeline_desc *d, struct rp_keybuf *k)
+{
+   RP_KB(k, d->vs_bitcode);
+   RP_KB(k, d->vs_size);
+   RP_KB(k, d->fs_bitcode);
+   RP_KB(k, d->fs_size);
+   rp_kb_put(k, d->vs_name ? d->vs_name : "", strlen(d->vs_name ? d->vs_name : "") + 1);
+   rp_kb_put(k, d->fs_name ? d->fs_name : "", strlen(d->fs_name ? d->fs_name : "") + 1);
+   for (unsigned i = 0; i < MFRP_MAX_RTS; i++) {
+      const struct mfrp_color_desc *c = &d->color[i];
+      const uint8_t b[8] = { c->blend, c->src_rgb, c->dst_rgb, c->op_rgb, c->src_a, c->dst_a, c->op_a, c->write_mask };
+      RP_KB(k, c->pixel_format);
+      RP_KB(k, b);
+   }
+   RP_KB(k, d->depth_format);
+   RP_KB(k, d->stencil_format);
+   RP_KB(k, d->sample_count);
+   const uint8_t f[10] = { d->alpha_to_coverage, d->alpha_to_one, d->rasterization_enabled, d->has_vertex_desc,
+                          d->topology_class, d->fs_config, d->opengl, d->logic_op, d->has_sample_mask, d->sample_mask };
+   RP_KB(k, f);
+   RP_KB(k, d->sample_coverage);
+   for (unsigned i = 0; i < MFRP_MAX_ATTRS; i++) {
+      RP_KB(k, d->attr[i].format);
+      RP_KB(k, d->attr[i].buffer);
+      RP_KB(k, d->attr[i].offset);
+   }
+   for (unsigned i = 0; i < MFCS_MAX_BUFFERS; i++) {
+      RP_KB(k, d->layout[i].stride);
+      RP_KB(k, d->layout[i].step_function);
+      RP_KB(k, d->layout[i].step_rate);
+   }
+   for (unsigned s = 0; s < 2; s++) {
+      const struct mfcs_constants *c = s ? d->fs_constants : d->vs_constants;
+      const uint64_t none[2] = { 0, 0 };
+      rp_kb_put(k, c ? c->set : none, sizeof(none));
+      for (unsigned i = 0; c && i < 128; i++)
+         if ((c->set[i >> 6] >> (i & 63)) & 1u)
+            rp_kb_put(k, c->bytes[i], 16);
+   }
+}
+#undef RP_KB

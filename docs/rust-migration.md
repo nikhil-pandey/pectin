@@ -278,6 +278,7 @@ flowchart TD
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal vertex, primitive and blend state]
+    RenderState --> Keys[Pipeline sharing and disk cache keys]
     RenderState --> Specialization[Fragment fields and variant selection]
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> Visibility[Visibility counter layout and accumulation]
@@ -359,7 +360,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -580,6 +581,10 @@ WindowServer tile coverage from `20fd91c` matched 7,980 triangle list and strip 
 fetches individual positions from retained uploads. Rust checks the transform and computes padded pixel
 rectangles. The existing mip cache workload passed its indexed coverage and conservative render list checks.
 Both Darwin architectures reference the Rust calculation.
+
+The pipeline key serializer from `802c3b6` matched 512 byte streams and allocation capacities. The native
+configuration workload wrote the same 17 files byte for byte with both implementations. Native code retains
+the allocation callback and disk digest. Both Darwin objects reference the Rust serializer.
 
 Fragment specialization from `4a3868b` matched 360 field discovery steps, 2,048 value lookups and 512
 variant requests. The native adapter reads the selected buffer bytes and the compiler lock protects demand

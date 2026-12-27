@@ -4,11 +4,54 @@
 #include "mesa_blend.h"
 #include <assert.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "reference.inc"
 
 static unsigned bindings, colors, primitives;
+
+static void
+copy_key(void *context, const void *part, size_t n)
+{
+   rp_kb_put(context, part, n);
+}
+
+static void
+check_pipeline_keys(void)
+{
+   static char long_name[1051];
+   memset(long_name, 'f', sizeof(long_name) - 1);
+   const char *names[] = {NULL, "", "vertex", "\xff" "fragment", long_name};
+   struct mfcs_constants table[2];
+   struct mfrp_pipeline_desc d;
+   for (unsigned round = 0; round < 512; ++round) {
+      for (size_t i = 0; i < sizeof(d); ++i)
+         ((uint8_t *)&d)[i] = (uint8_t)(round * 37 + i * 13);
+      for (size_t i = 0; i < sizeof(table); ++i)
+         ((uint8_t *)table)[i] = (uint8_t)(i * 31 + round);
+      d.vs_name = names[round % 5];
+      d.fs_name = names[round / 5 % 5];
+      d.vs_bitcode = round & 1 ? table : NULL;
+      d.fs_bitcode = round & 1 ? table + 1 : NULL;
+      d.vs_linked = d.fs_linked = NULL;
+      d.vs_constants = round & 2 ? table : NULL;
+      d.fs_constants = (round < 256 || (round & 4)) ? table + 1 : NULL;
+      if (round < 256) {
+         memset(table[0].set, round & 8 ? 0 : 255, 16);
+         table[1].set[0] = table[1].set[1] = 0;
+         table[1].set[round / 64 % 2] = UINT64_C(1) << (round % 64);
+      }
+      struct rp_keybuf old = {0}, key = {0};
+      rp_share_key(&d, &old);
+      pectin_render_share_key(&d, &key, copy_key);
+      assert(!old.oom && !key.oom && key.cap == old.cap && key.n == old.n);
+      assert(!memcmp(old.b, key.b, key.n));
+      free(old.b);
+      free(key.b);
+   }
+   puts("Matched 512 pipeline keys and allocation capacities");
+}
 
 static void
 check_specialization(void)
@@ -217,6 +260,7 @@ check_coverage(void)
 int
 main(void)
 {
+   check_pipeline_keys();
    check_specialization();
    check_coverage();
    check_vertex();

@@ -34,6 +34,44 @@ bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t co
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
 
+/* The writer copies each range synchronously, including opaque function constant bytes. */
+void pectin_render_share_key(const struct mfrp_pipeline_desc *d, void *context,
+                             void (*put)(void *, const void *, size_t));
+
+_Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
+_Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&
+               offsetof(struct mfrp_vertex_attr, format) == 0 && offsetof(struct mfrp_vertex_attr, buffer) == 1 &&
+               offsetof(struct mfrp_vertex_attr, offset) == 4, "mfrp_vertex_attr");
+_Static_assert(sizeof(struct mfcs_constants) == 2064 && _Alignof(struct mfcs_constants) == 8 &&
+               offsetof(struct mfcs_constants, set) == 0 && offsetof(struct mfcs_constants, bytes) == 16,
+               "mfcs_constants");
+_Static_assert(sizeof(struct mfrp_pipeline_desc) == 720 && _Alignof(struct mfrp_pipeline_desc) == 8 &&
+               offsetof(struct mfrp_pipeline_desc, vs_bitcode) == 0 &&
+               offsetof(struct mfrp_pipeline_desc, vs_size) == 8 &&
+               offsetof(struct mfrp_pipeline_desc, vs_name) == 16 &&
+               offsetof(struct mfrp_pipeline_desc, fs_bitcode) == 24 &&
+               offsetof(struct mfrp_pipeline_desc, fs_size) == 32 &&
+               offsetof(struct mfrp_pipeline_desc, fs_name) == 40 &&
+               offsetof(struct mfrp_pipeline_desc, color) == 72 &&
+               offsetof(struct mfrp_pipeline_desc, depth_format) == 168 &&
+               offsetof(struct mfrp_pipeline_desc, stencil_format) == 172 &&
+               offsetof(struct mfrp_pipeline_desc, sample_count) == 176 &&
+               offsetof(struct mfrp_pipeline_desc, alpha_to_coverage) == 180 &&
+               offsetof(struct mfrp_pipeline_desc, alpha_to_one) == 181 &&
+               offsetof(struct mfrp_pipeline_desc, opengl) == 182 &&
+               offsetof(struct mfrp_pipeline_desc, logic_op) == 183 &&
+               offsetof(struct mfrp_pipeline_desc, has_sample_mask) == 184 &&
+               offsetof(struct mfrp_pipeline_desc, sample_mask) == 185 &&
+               offsetof(struct mfrp_pipeline_desc, sample_coverage) == 188 &&
+               offsetof(struct mfrp_pipeline_desc, rasterization_enabled) == 192 &&
+               offsetof(struct mfrp_pipeline_desc, has_vertex_desc) == 193 &&
+               offsetof(struct mfrp_pipeline_desc, attr) == 196 &&
+               offsetof(struct mfrp_pipeline_desc, layout) == 324 &&
+               offsetof(struct mfrp_pipeline_desc, vs_constants) == 696 &&
+               offsetof(struct mfrp_pipeline_desc, fs_constants) == 704 &&
+               offsetof(struct mfrp_pipeline_desc, fs_config) == 712 &&
+               offsetof(struct mfrp_pipeline_desc, topology_class) == 713, "mfrp_pipeline_desc");
+
 struct pectin_position { float v[4]; };
 struct pectin_transform { float m[16]; };
 struct pectin_coverage {

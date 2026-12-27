@@ -163,3 +163,78 @@ unsafe extern "C" fn pectin_render_want(
 ) -> bool {
     specialization::want(wanted, versions, key)
 }
+
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::{MaybeUninit, offset_of};
+use render::{Constants, KeyPart, KeyStage, PipelineState};
+
+#[repr(C)]
+struct Descriptor {
+    vs_bitcode: *const c_void,
+    vs_size: usize,
+    vs_name: *const c_char,
+    fs_bitcode: *const c_void,
+    fs_size: usize,
+    fs_name: *const c_char,
+    linked: MaybeUninit<[usize; 3]>,
+    state: PipelineState,
+    vs_constants: *const Constants,
+    fs_constants: *const Constants,
+    fs_config: u8,
+    topology_class: u8,
+}
+
+/// # Safety
+/// Keep the descriptor and any non-null constant tables and NUL-terminated names
+/// live and immutable until return. The writer must synchronously copy the bytes
+/// into disjoint storage using memcpy, accept opaque constant bytes, retain no
+/// input pointers and never unwind. Supply its exclusive output context.
+// SAFETY: The only implementation of pectin_render_share_key in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_share_key(
+    d: &Descriptor,
+    context: *mut c_void,
+    put: unsafe extern "C" fn(*mut c_void, *const c_void, usize),
+) {
+    let stages = [
+        (d.vs_bitcode, d.vs_size, d.vs_name, d.vs_constants),
+        (d.fs_bitcode, d.fs_size, d.fs_name, d.fs_constants),
+    ]
+    .map(|(module, size, name, table)| KeyStage {
+        address: module.addr(),
+        size,
+        name: if name.is_null() {
+            &[0]
+        } else {
+            // SAFETY: The caller supplies a live, terminated function name.
+            unsafe { CStr::from_ptr(name) }.to_bytes_with_nul()
+        },
+        // SAFETY: The optional table is live and immutable for this serialization.
+        constants: unsafe { table.as_ref() },
+    });
+    d.state
+        .share_key(stages, d.topology_class, d.fs_config, |part| {
+            let (data, len) = match part {
+                KeyPart::Bytes(bytes) => (bytes.as_ptr().cast(), bytes.len()),
+                KeyPart::Constant(value) => (value.as_ptr().cast(), 16),
+            };
+            // SAFETY: The writer copies this live range immediately into its own allocation.
+            unsafe { put(context, data, len) }
+        });
+}
+
+const _: () = {
+    assert!(size_of::<Descriptor>() == 720 && align_of::<Descriptor>() == 8);
+    assert!(offset_of!(Descriptor, vs_bitcode) == 0);
+    assert!(offset_of!(Descriptor, vs_size) == 8);
+    assert!(offset_of!(Descriptor, vs_name) == 16);
+    assert!(offset_of!(Descriptor, fs_bitcode) == 24);
+    assert!(offset_of!(Descriptor, fs_size) == 32);
+    assert!(offset_of!(Descriptor, fs_name) == 40);
+    assert!(offset_of!(Descriptor, vs_constants) == 696);
+    assert!(offset_of!(Descriptor, fs_constants) == 704);
+    assert!(offset_of!(Descriptor, fs_config) == 712);
+    assert!(offset_of!(Descriptor, topology_class) == 713);
+    assert!(offset_of!(Descriptor, linked) == 48);
+    assert!(offset_of!(Descriptor, state) == 72);
+};
