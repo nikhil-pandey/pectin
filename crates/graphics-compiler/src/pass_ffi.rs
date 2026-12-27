@@ -258,3 +258,36 @@ unsafe extern "C" fn pectin_submit_pass(
     // SAFETY: No Rust references into the pass survive any native step.
     resources::submit(share, |step| unsafe { perform(context, step) })
 }
+
+// SAFETY: Unique by-value exports matching mfcs_pass.h. No borrowed storage.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_draw_room(
+    capacity: resources::Capacity,
+    layers: u32,
+) -> resources::DrawRoom {
+    capacity.room(layers)
+}
+
+// SAFETY: Unique implementation with a by-value job and flags.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {
+    job.compact(window_server, disabled)
+}
+
+// SAFETY: Unique implementation with a by-value job and flags.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_keep_mip(job: Job, root: bool, failed: bool, resolve: bool) -> bool {
+    job.keep_mip(root, failed, resolve)
+}
+
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
+    resources::split_aspects(depth, stencil, packed)
+}
+
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
+    resources::invalidate_aspects(store, scratch, same)
+}

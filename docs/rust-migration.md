@@ -284,7 +284,8 @@ flowchart TD
     CompileQueue --> Keys[Pipeline sharing and disk cache keys]
     RenderState --> Specialization[Fragment fields and variant selection]
     RenderState --> Attachments[Render passes and attachments]
-    Attachments --> RenderSubmit[Queue admission, store damage and submission]
+    Attachments --> Split[Draw capacity and split pass storage]
+    Split --> RenderSubmit[Queue admission, store damage and submission]
     RenderSubmit --> Visibility[Visibility counter layout and accumulation]
     Visibility --> V3D
     Attachments --> Coverage[WindowServer triangle and strip bounds]
@@ -371,7 +372,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -630,6 +631,11 @@ before and after the switch. Both Darwin objects reference Rust. Run the thread 
 The visibility counter port from `3e40a83` matched all 32,768 offsets and their misaligned and short-buffer
 cases. The existing clip workload passed counting, boolean accumulation, zero draws and preservation of
 untouched bytes. Native code retains buffer allocation and synchronization.
+
+Render capacity from `9ac1c03` matched 15,420 layer and buffer budgets, 32 depth/stencil combinations and
+65,536 compact-list and mip decisions. Packed depth and stencil still reserve two transient buffers when
+both are missing but use one intermediate surface. Depth/stencil, mip-cache, open-pass and 131 shared-job
+checks passed. Both Darwin objects use the Rust decisions.
 
 Render submission from `b34a30f` matched 4,096 callback traces and 65,536 queue and damage records.
 A failed synchronous submit still checks all copies. Native code holds the compiler lock, submits commands

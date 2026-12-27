@@ -3843,13 +3843,10 @@ rp_in_flight_limit(void)
 static bool
 rp_compact(const struct mfrp_pass_desc *d, uint32_t nrt)
 {
-   if (rp_window_server())
-      return true;
-   const char *test = getenv("MFRP_COMPACT_TEST");
-   if (test && !strcmp(test, "0"))
-      return false;
-   return nrt == 1 && d->samples <= 1 && d->layers <= 1 &&
-          !d->depth.pixel_format && !d->stencil.pixel_format;
+   const bool server = rp_window_server();
+   const char *test = server ? NULL : getenv("MFRP_COMPACT_TEST");
+   const struct pectin_pass_job job = {nrt, d->samples, d->layers, 0, d->depth.pixel_format || d->stencil.pixel_format};
+   return pectin_compact_job(job, server, test && !strcmp(test, "0"));
 }
 
 static struct mf_job_pool *
@@ -4878,18 +4875,13 @@ rp_zs_attachment(struct mfrp_pass *ps, const struct pectin_pass *plan, const str
 static void
 rp_zs_invalidate(const struct mfrp_pass *ps)
 {
+   const struct mf_zs_target *zs = ps->job.zs;
+   const uint8_t store = zs[0].store | (zs[1].store << 1);
+   const uint8_t scratch = (ps->zs_scratch[0] != NULL) | ((ps->zs_scratch[1] != NULL) << 1);
+   const uint8_t invalidate = pectin_invalidate_aspects(store, scratch, zs[0].surf.bo == zs[1].surf.bo);
    for (unsigned i = 0; i < 2; ++i)
-      if (ps->job.zs[i].store && !ps->zs_scratch[i] &&
-          (!i || !ps->job.zs[0].store || ps->job.zs[0].surf.bo != ps->job.zs[i].surf.bo))
-         shadow_cache_invalidate_locked(ps->job.zs[i].surf.bo->handle, 0);
-}
-
-/* indirect-list space a draw needs left over: its records, and at the job's end the generic
- * tile list of every layer (a layered pass: one per layer, under 256 bytes each) */
-static uint32_t
-rp_indirect_room(const struct mfrp_pass *ps)
-{
-   return 64 * 1024 + (ps->layers > 1 ? ps->layers * 256u : 0u);
+      if (invalidate & (1u << i))
+         shadow_cache_invalidate_locked(zs[i].surf.bo->handle, 0);
 }
 
 /* Start the pass's next V3D job. The first job applies the pass's load
@@ -5139,11 +5131,9 @@ rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size
 {
    if (ps->zs_on) {
       struct mf_zs_target intermediate[2] = {0};
+      const uint8_t aspects = pectin_split_aspects(ps->has_depth, ps->has_stencil, ps->zs_fmt == MF_FORMAT_D24S8);
       for (unsigned i = 0; i < 2; ++i) {
-         if (!(i ? ps->has_stencil : ps->has_depth))
-            continue;
-         /* Packed D24S8 scratch already carries both aspects. */
-         if (i && ps->has_depth && ps->zs_fmt == MF_FORMAT_D24S8)
+         if (!(aspects & (1u << i)))
             continue;
          struct mf_zs_target *t = &ps->zs[i];
          if (!t->surf.bo) {
@@ -5972,18 +5962,18 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
     * per transient aspect for storage across a split. The draw's
     * texture copies are counted before they are made: a split frees the
     * finished job's copies. */
-   {
-      const uint32_t budget = MF_MAX_JOB_BOS - (ps->has_depth && !ps->zs[0].surf.bo)
-                                            - (ps->has_stencil && !ps->zs[1].surf.bo);
-      if (ps->job.draw_count) {
-         const bool resources = ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &d) +
-                                   rp_new_shadow_bos(ps, st, v) > budget ||
-                                ps->nshadow + v->nunits > RP_MAX_SHADOWS;
-         if ((resources || !mf_job_has_room(&ps->job, 8192, rp_indirect_room(ps))) &&
-             !rp_split(ps, resources ? MF_RP_RESOURCE : MF_RP_LIST, err, err_size))
-            goto out_free;
-      }
+   _Static_assert(MF_MAX_JOB_BOS == 64 && RP_MAX_SHADOWS == 32, "Rust draw capacity");
+   struct pectin_capacity capacity = {0};
+   if (ps->job.draw_count) {
+      capacity.buffers = ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &d) + rp_new_shadow_bos(ps, st, v);
+      capacity.shadows = ps->nshadow + v->nunits;
+      capacity.transient_depth = ps->has_depth && !ps->zs[0].surf.bo;
+      capacity.transient_stencil = ps->has_stencil && !ps->zs[1].surf.bo;
    }
+   const struct pectin_pass_room room = pectin_pass_draw_room(capacity, ps->layers);
+   if (ps->job.draw_count && (room.resources_full || !mf_job_has_room(&ps->job, 8192, room.indirect)) &&
+       !rp_split(ps, room.resources_full ? MF_RP_RESOURCE : MF_RP_LIST, err, err_size))
+      goto out_free;
    for (uint32_t u = 0; u < v->nunits; u++) {
       const struct rp_unit *un = &v->units[u];
       const struct mfcs_texture *bt = &st->fs.textures[un->tex];
@@ -6013,7 +6003,7 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
       rp_sampler_state(tb, sk, sw, pectin_texture_swizzle(bt->swizzle));
    }
    d.num_textures = v->nunits;
-   if (!mf_job_has_room(&ps->job, 8192, rp_indirect_room(ps))) {
+   if (!mf_job_has_room(&ps->job, 8192, room.indirect)) {
       snprintf(err, err_size, "%s: draw too large for one GPU job", p->name);
       goto out_free;
    }
@@ -6252,8 +6242,7 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
             const struct mf_rt_target *rt = &ps->rts[i];
             if (!rt->surf.bo || !rt->store)
                continue;
-            if (root && !ps->failed && ps->njobs == 1 && ps->nrt == 1 && ps->samples == 1 &&
-                ps->layers == 1 && !ps->zs_on && !rt->resolve.bo)
+            if (pectin_keep_mip(rp_job_shape(ps), root != NULL, ps->failed, rt->resolve.bo != NULL))
                shadow_cache_store_mip_locked(&rt->surf, root, next_gen);
             else
                shadow_cache_invalidate_locked(rt->surf.bo->handle, ps->output.sid);

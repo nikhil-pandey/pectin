@@ -25,6 +25,28 @@ struct pectin_pass_job {
    uint32_t targets, samples, layers, jobs;
    bool depth_stencil;
 };
+struct pectin_capacity {
+   uint32_t buffers, shadows;
+   bool transient_depth, transient_stencil;
+};
+struct pectin_pass_room {
+   uint32_t indirect;
+   bool resources_full;
+};
+_Static_assert(sizeof(struct pectin_capacity) == 12 && _Alignof(struct pectin_capacity) == 4 &&
+               offsetof(struct pectin_capacity, buffers) == 0 && offsetof(struct pectin_capacity, shadows) == 4 &&
+               offsetof(struct pectin_capacity, transient_depth) == 8 &&
+               offsetof(struct pectin_capacity, transient_stencil) == 9, "pectin_capacity");
+_Static_assert(sizeof(struct pectin_pass_room) == 8 && _Alignof(struct pectin_pass_room) == 4 &&
+               offsetof(struct pectin_pass_room, indirect) == 0 && offsetof(struct pectin_pass_room, resources_full) == 4,
+               "pectin_pass_room");
+struct pectin_pass_room pectin_pass_draw_room(struct pectin_capacity, uint32_t layers);
+bool pectin_compact_job(struct pectin_pass_job, bool window_server, bool disabled);
+bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
+/* Bit zero is depth, bit one is stencil. */
+uint8_t pectin_split_aspects(bool depth, bool stencil, bool packed);
+uint8_t pectin_invalidate_aspects(uint8_t store, uint8_t scratch, bool same);
+
 struct pectin_pass_store {
    struct pectin_pass_job job;
    uint32_t handle, offset, stride, width, height, pass_width, pass_height;

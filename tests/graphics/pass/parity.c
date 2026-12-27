@@ -364,6 +364,35 @@ reference_submit(bool share, struct submission_trace *trace)
 }
 
 static void
+check_split(void)
+{
+   const struct pectin_pass_job defaults = {.targets = 1};
+   assert(pectin_compact_job(defaults, false, false));
+   assert(!pectin_compact_job(defaults, false, true));
+   assert(pectin_compact_job(defaults, true, true));
+   for (unsigned layers = 0; layers <= 256; ++layers)
+      for (unsigned flags = 0; flags < 4; ++flags)
+         for (unsigned buffers = 61; buffers <= 65; ++buffers)
+            for (unsigned shadows = 31; shadows <= 33; ++shadows) {
+               struct pectin_capacity c = {buffers, shadows, flags & 1, flags & 2};
+               struct pectin_pass_room room = pectin_pass_draw_room(c, layers);
+               const unsigned budget = MF_MAX_JOB_BOS - c.transient_depth - c.transient_stencil;
+               assert(room.resources_full == (buffers > budget || shadows > 32));
+               assert(room.indirect == 64 * 1024 + (layers > 1 ? layers * 256u : 0u));
+            }
+   for (unsigned flags = 0; flags < 32; ++flags) {
+      const unsigned store = flags & 3, scratch = (flags >> 2) & 3;
+      const bool same = flags & 16, depth = flags & 1, stencil = flags & 2;
+      unsigned invalidate = 0;
+      for (unsigned i = 0; i < 2; ++i)
+         if ((store & (1u << i)) && !(scratch & (1u << i)) && (!i || !(store & 1) || !same))
+            invalidate |= 1u << i;
+      assert(pectin_invalidate_aspects(store, scratch, same) == invalidate);
+      assert(pectin_split_aspects(depth, stencil, same) == depth + 2 * (stencil && !(depth && same)));
+   }
+}
+
+static void
 check_submission(void)
 {
    for (unsigned i = 0; i < 4096; ++i) {
@@ -382,6 +411,10 @@ check_submission(void)
          .store = !(mask & 4096), .load = !(mask & 8192), .resolve = mask & 16384, .raster = !(mask & 32768),
       };
       assert(pectin_partial_store(s) == !mask);
+      const bool server = mask & 32, disabled = mask & 64;
+      assert(pectin_compact_job(s.job, server, disabled) == (server || (!disabled && !(mask & 23))));
+      const bool root = mask & 256, failed = mask & 512;
+      assert(pectin_keep_mip(s.job, root, failed, s.resolve) == (root && !failed && !(mask & 31) && !s.resolve));
       const bool queued = mask & 32, marked = mask & 64;
       const unsigned sid = mask & 128, target = mask & 512 ? sid : 0;
       const bool tracked = !marked || (sid && sid == target && s.handle == s.output_handle);
@@ -394,6 +427,7 @@ check_submission(void)
 int
 main(void)
 {
+   check_split();
    check_submission();
    check_resources();
    check_counters();

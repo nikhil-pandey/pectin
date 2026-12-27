@@ -264,3 +264,70 @@ const _: () = {
     assert!(Step::SubmitSync as u8 == 9);
     assert!(Step::FinishCopies as u8 == 10);
 };
+
+// A split needs storage for transient depth and stencil. Keep the original
+// per-aspect reservation even though packed D24S8 uses only one surface.
+#[repr(C)]
+pub(crate) struct Capacity {
+    buffers: u32,
+    shadows: u32,
+    transient_depth: bool,
+    transient_stencil: bool,
+}
+
+#[repr(C)]
+pub(crate) struct DrawRoom {
+    pub(crate) indirect: u32,
+    pub(crate) resources_full: bool,
+}
+
+impl Capacity {
+    pub(crate) fn room(self, layers: u32) -> DrawRoom {
+        let budget = 64 - u32::from(self.transient_depth) - u32::from(self.transient_stencil);
+        // Reserve space for each layer's generic tile list at job end.
+        let lists = if layers > 1 {
+            layers.wrapping_mul(256)
+        } else {
+            0
+        };
+        DrawRoom {
+            indirect: 65536u32.wrapping_add(lists),
+            resources_full: self.buffers > budget || self.shadows > 32,
+        }
+    }
+}
+
+impl Job {
+    pub(crate) fn compact(&self, window_server: bool, disabled: bool) -> bool {
+        window_server
+            || (!disabled
+                && self.targets == 1
+                && self.samples <= 1
+                && self.layers <= 1
+                && !self.depth_stencil)
+    }
+
+    pub(crate) fn keep_mip(&self, root: bool, failed: bool, resolve: bool) -> bool {
+        root && !failed && self.single() && !resolve
+    }
+}
+
+pub(crate) fn split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
+    u8::from(depth) | (u8::from(stencil && !(depth && packed)) << 1)
+}
+
+pub(crate) fn invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
+    // A combined depth/stencil surface needs one invalidation.
+    let unique = if same && store & 1 != 0 { 1 } else { 3 };
+    store & !scratch & unique
+}
+
+const _: () = {
+    assert!(size_of::<Capacity>() == 12 && align_of::<Capacity>() == 4);
+    assert!(offset_of!(Capacity, buffers) == 0 && offset_of!(Capacity, shadows) == 4);
+    assert!(
+        offset_of!(Capacity, transient_depth) == 8 && offset_of!(Capacity, transient_stencil) == 9
+    );
+    assert!(size_of::<DrawRoom>() == 8 && align_of::<DrawRoom>() == 4);
+    assert!(offset_of!(DrawRoom, indirect) == 0 && offset_of!(DrawRoom, resources_full) == 4);
+};
