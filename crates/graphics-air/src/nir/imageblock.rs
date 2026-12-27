@@ -4,7 +4,7 @@ use super::{
     Builder, Def,
     texture::{Call, Lookup},
 };
-use crate::air2nir::imageblock::{self, Layout, Output, Pixel, Status};
+use crate::air2nir::imageblock::{self, Allocation, Layout, Output, Pixel, Status};
 use crate::llvm::Value;
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
@@ -99,6 +99,8 @@ struct ResultSlot {
 }
 
 const _: () = {
+    assert!(size_of::<Allocation>() == 8 && align_of::<Allocation>() == 4);
+    assert!(offset_of!(Allocation, shared_size) == 4);
     assert!(size_of::<Metadata>() == 48 && align_of::<Metadata>() == 8);
     assert!(offset_of!(Metadata, base) == 8 && offset_of!(Metadata, offsets) == 16);
     assert!(offset_of!(Metadata, targets) == 24 && offset_of!(Metadata, members) == 32);
@@ -108,6 +110,25 @@ const _: () = {
     assert!(offset_of!(ResultSlot, slot) == 16 && offset_of!(ResultSlot, min_w) == 20);
     assert!(offset_of!(ResultSlot, min_h) == 24);
 };
+
+/// # Safety
+/// Supply the argument metadata from a module held live and immutable for the call.
+// SAFETY: Sole definition of mf_air_has_implicit_imageblock in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_has_implicit_imageblock(arguments: Value<'_>) -> bool {
+    imageblock::has_implicit_imageblock(arguments)
+}
+
+// SAFETY: Sole definition of mf_air_allocate_imageblock in air_lower.h.
+#[unsafe(no_mangle)]
+extern "C" fn mf_air_allocate_imageblock(
+    shared_size: u32,
+    min_w: u32,
+    min_h: u32,
+    pixel_bytes: u32,
+) -> Allocation {
+    imageblock::allocate(shared_size, min_w, min_h, pixel_bytes)
+}
 
 /// # Safety
 /// Supply an exclusive builder and a live LLVM call and argument count.

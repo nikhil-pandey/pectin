@@ -2997,18 +2997,7 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
    md_ops(node, md, 4);
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
-   if (stage == MESA_SHADER_COMPUTE) {
-      /* a tile function (tile memory = an implicit imageblock): Apple's 32-wide SIMD-groups */
-      LLVMValueRef ents[64];
-      const unsigned ne = md_ops(md[2], ents, 64);
-      for (unsigned e = 0; e < ne; e++) {
-         LLVMValueRef ops[8];
-         const unsigned n = md_ops(ents[e], ops, 8);
-         const char *k = n > 2 ? md_str(ops[1]) : NULL, *l = n > 2 ? md_str(ops[2]) : NULL;
-         if (k && l && !strcmp(k, "air.imageblock") && !strcmp(l, "implicit"))
-            c.simd32 = true;
-      }
-   }
+   c.simd32 = stage == MESA_SHADER_COMPUTE && mf_air_has_implicit_imageblock(md[2]);
    t_int64 = mf_air_uses_int64(fn);
    c.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
    bind_args(&c, fn, md[2]);
@@ -3018,13 +3007,12 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
    if (!c.failed)
       emit_cfg(&c, fn, &outs);
    if (!c.failed && c.info->imageblock_pixel_bytes && c.ib_base_const) {
-      uint32_t base = (c.b.shader->info.shared_size + 15u) & ~15u;
-      c.info->imageblock_shared_base = base;
-      c.ib_base_const->value[0].u32 = base;
-      uint32_t def_px = c.info->imageblock_min_w * c.info->imageblock_min_h;
-      if (def_px < 256u)
-         def_px = 256u;
-      c.b.shader->info.shared_size = base + ((def_px * c.info->imageblock_pixel_bytes + 15u) & ~15u);
+      const struct mf_air_imageblock_allocation block = mf_air_allocate_imageblock(
+         c.b.shader->info.shared_size, c.info->imageblock_min_w, c.info->imageblock_min_h,
+         c.info->imageblock_pixel_bytes);
+      c.info->imageblock_shared_base = block.base;
+      c.ib_base_const->value[0].u32 = block.base;
+      c.b.shader->info.shared_size = block.shared_size;
    }
    if (!c.failed && c.has_priv) {
       /* private arrays: constant word indices become SSA values, run-time

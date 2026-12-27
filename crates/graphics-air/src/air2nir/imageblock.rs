@@ -2,11 +2,42 @@
 //! Resolve operands in AIR order because lookups can emit instructions.
 
 use super::analysis;
-use crate::llvm::ir::PointerSource;
+use crate::llvm::{MAX_OPS, Value, ir::PointerSource};
 use crate::nir::{
     Builder, Def,
     texture::{Call, Dim, Input, Op, Source, Texel, Texture},
 };
+
+// An implicit imageblock marks a compute kernel as a tile function. Match
+// bind_args' 64-argument prefix before it binds any thread coordinates.
+pub(crate) fn has_implicit_imageblock(arguments: Value<'_>) -> bool {
+    let mut entries = [Value::default(); MAX_OPS];
+    let mut fields = [Value::default(); MAX_OPS];
+    arguments.record(&mut entries).iter().any(|entry| {
+        let [_, kind, layout, ..] = entry.record(&mut fields) else {
+            return false;
+        };
+        kind.string() == Some(b"air.imageblock") && layout.string() == Some(b"implicit")
+    })
+}
+
+#[repr(C)]
+pub(crate) struct Allocation {
+    pub base: u32,
+    pub shared_size: u32,
+}
+
+// Place explicit imageblocks after the shader's shared globals. Dispatch
+// can resize this initial reservation. Keep AIR's unsigned 32-bit arithmetic.
+pub(crate) fn allocate(shared_size: u32, min_w: u32, min_h: u32, pixel_bytes: u32) -> Allocation {
+    let base = shared_size.wrapping_add(15) & !15;
+    let pixels = min_w.wrapping_mul(min_h).max(256);
+    let bytes = pixels.wrapping_mul(pixel_bytes).wrapping_add(15) & !15;
+    Allocation {
+        base,
+        shared_size: base.wrapping_add(bytes),
+    }
+}
 
 // mf_air_imageblock_status in air_lower.h. The translator formats diagnostics.
 #[repr(u32)]

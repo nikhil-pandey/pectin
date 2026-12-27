@@ -295,6 +295,7 @@ flowchart TD
     AirTextures --> Compiler
     AIR --> Numeric[Numeric and vector instructions]
     AIR --> Imageblock[Tile data and imageblock stores]
+    Imageblock --> TileLayout[Tile shader detection and initial reservation]
     AIR --> Simd[SIMD groups and tile shader operations]
     Simd --> TileThread[Metal tile positions and thread indices]
     TileThread --> ThreadValues[Compute and tile thread arguments]
@@ -504,7 +505,7 @@ flowchart TD
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
-    class ScalarConstants,VectorConstants,Cleanup,Compiler integrated
+    class ScalarConstants,VectorConstants,Cleanup,Compiler,TileLayout integrated
     class AIR active
 ```
 
@@ -1177,6 +1178,14 @@ The AIR texture port from `eeec4e2` matched 7,032 fixture comparisons including 
 cases. The harness compares operand identities, serialized NIR, resource dimensions, gradient flags and
 diagnostics. Linux ARM64 used patched Mesa and LLVM 23.1 with LLVM 22 headers supplemented by the two
 branch declarations. Run the same fixtures with the target LLVM on macOS.
+
+Tile detection and initial imageblock reservation from `55f6cd7` matched the C blocks at `cea5d86`.
+The default and optimized archives each matched 3,225 stage decisions and 777,924 allocation checks.
+The temporary native comparison used LLVM 18 metadata, including 122 records from 16 existing modules,
+and scalar stand-ins for the Mesa fields. Both Darwin slices compiled the two imports. The cross-compiled
+graphics objects now match 355 C imports to Rust exports per architecture.
+All 74 Bazel checks passed in each profile. Grid, partial groups, 9,450 hoist shaders, 11,797 flush
+shaders, 4,015 variants and 131 shared jobs passed offline.
 
 Imageblock lowering from `c85ca96` matched 5,868 generated calls and 84 malformed-input checks, including
 serialized instructions, texture slots, tile dimensions and diagnostics. The native fixture compares 108
