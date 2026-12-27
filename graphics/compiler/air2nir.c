@@ -455,7 +455,7 @@ get(struct ctx *c, LLVMValueRef v)
    /* constants: scalars and vectors of scalars */
    unsigned n, bits;
    bool f;
-   if (!type_shape(LLVMTypeOf(v), &n, &bits, &f)) {
+   if (!type_shape(LLVMTypeOf(v), &n, &bits, &f) || !nir_num_components_valid(n)) {
       /* null pointer constant (e.g. ptr addrspace(1) null for unused texture or
        * buffer). An undef/poison pointer may be any pointer, so null too: that is
        * what a texture argument a function constant switched off leaves in the
@@ -482,7 +482,7 @@ get(struct ctx *c, LLVMValueRef v)
    } else if (LLVMIsAConstantAggregateZero(v)) {
       d = bits == 1 ? nir_imm_zero(b, n, 1) : nir_imm_zero(b, n, bits);
    } else if (LLVMGetTypeKind(LLVMTypeOf(v)) == LLVMVectorTypeKind) {
-      nir_def *comps[16];
+      nir_def *comps[NIR_MAX_VEC_COMPONENTS];
       for (unsigned i = 0; i < n; i++) {
          comps[i] = const_scalar(c, LLVMGetAggregateElement(v, i), bits, f);
          if (!comps[i]) {
@@ -526,6 +526,10 @@ getd(struct ctx *c, LLVMValueRef v)
            : a->kind == AV_NULL_PTR ? "null pointer"
            : a->kind == AV_TEXTURE ? "texture" : "sampler", vs);
       LLVMDisposeMessage(vs);
+      return nir_undef(&c->b, 1, 32);
+   }
+   if (a->def && !nir_num_components_valid(a->def->num_components)) {
+      fail(c, "unsupported vector of %u components", a->def->num_components);
       return nir_undef(&c->b, 1, 32);
    }
    return a->def;
@@ -3825,16 +3829,24 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
    case LLVMFRem: set_def(c, inst, nir_frem(b, OPD(0), OPD(1))); break;
    case LLVMFPExt:
    case LLVMFPTrunc: {
-      unsigned n, bits; bool f;
-      type_shape(LLVMTypeOf(inst), &n, &bits, &f);
+      unsigned n, bits;
+      bool f;
+      if (!type_shape(LLVMTypeOf(inst), &n, &bits, &f)) {
+         fail(c, "unsupported cast result type");
+         break;
+      }
       set_def(c, inst, bits == 16 ? nir_f2f16(b, OPD(0)) : nir_f2f32(b, OPD(0)));
       break;
    }
    case LLVMZExt:
    case LLVMSExt:
    case LLVMTrunc: {
-      unsigned n, bits; bool f;
-      type_shape(LLVMTypeOf(inst), &n, &bits, &f);
+      unsigned n, bits;
+      bool f;
+      if (!type_shape(LLVMTypeOf(inst), &n, &bits, &f)) {
+         fail(c, "unsupported cast result type");
+         break;
+      }
       nir_def *s = OPD(0);
       if (!s)
          break;
@@ -3871,7 +3883,8 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
           (x->num_components != dn || x->bit_size != dbits)) {
          /* 64-bit integers are narrowed to 32 bits (type_shape): their bit
           * pattern is not there to reinterpret */
-         if (x->num_components * x->bit_size != dn * dbits || mf_air_raw_bits(st) != x->num_components * x->bit_size ||
+         if (!nir_num_components_valid(dn) || x->bit_size < 8 || dbits < 8 ||
+             x->num_components * x->bit_size != dn * dbits || mf_air_raw_bits(st) != x->num_components * x->bit_size ||
              mf_air_raw_bits(dt) != dn * dbits) {
             fail(c, "bitcast between %u x %u-bit and %u x %u-bit values", x->num_components, x->bit_size, dn, dbits);
             break;
@@ -4016,9 +4029,16 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       LLVMValueRef idx = LLVMGetOperand(inst, 1);
       if (c->failed)
          break;
-      set_def(c, inst, LLVMIsAConstantInt(idx)
-                          ? nir_channel(b, v, (unsigned)LLVMConstIntGetZExtValue(idx))
-                          : nir_vector_extract(b, v, nir_u2u32(b, getd(c, idx))));
+      if (LLVMIsAConstantInt(idx)) {
+         /* nir_swizzle stores each source lane in a byte. */
+         const unsigned lane = (uint8_t)LLVMConstIntGetZExtValue(idx);
+         if (lane >= v->num_components)
+            fail(c, "vector element index %u out of range", lane);
+         else
+            set_def(c, inst, nir_channel(b, v, lane));
+      } else {
+         set_def(c, inst, nir_vector_extract(b, v, nir_u2u32(b, getd(c, idx))));
+      }
       break;
    }
    case LLVMInsertElement: {
@@ -4028,9 +4048,15 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          break;
       /* dynamic index: a select per component (an out-of-range index is
        * poison in LLVM; the vector is left unchanged) */
-      set_def(c, inst, LLVMIsAConstantInt(idx)
-                          ? nir_vector_insert_imm(b, v, s, (unsigned)LLVMConstIntGetZExtValue(idx))
-                          : nir_vector_insert(b, v, s, nir_u2u32(b, getd(c, idx))));
+      if (LLVMIsAConstantInt(idx)) {
+         const unsigned lane = (unsigned)LLVMConstIntGetZExtValue(idx);
+         if (lane >= v->num_components)
+            fail(c, "vector element index %u out of range", lane);
+         else
+            set_def(c, inst, nir_vector_insert_imm(b, v, s, lane));
+      } else {
+         set_def(c, inst, nir_vector_insert(b, v, s, nir_u2u32(b, getd(c, idx))));
+      }
       break;
    }
    case LLVMShuffleVector: {
@@ -4038,8 +4064,12 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       if (c->failed)
          break;
       const unsigned n = LLVMGetNumMaskElements(inst);
-      nir_def *comps[16];
-      for (unsigned i = 0; i < n && i < 16; i++) {
+      if (!nir_num_components_valid(n)) {
+         fail(c, "unsupported shuffle of %u components", n);
+         break;
+      }
+      nir_def *comps[NIR_MAX_VEC_COMPONENTS];
+      for (unsigned i = 0; i < n; i++) {
          int m = LLVMGetMaskValue(inst, i);
          if (m == LLVMGetUndefMaskElem())
             comps[i] = nir_undef(b, 1, x->bit_size);

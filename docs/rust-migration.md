@@ -705,6 +705,14 @@ registration cast a function accepting a surface pointer to one accepting `const
 for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
 All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
 
+**AIR numeric builder preconditions.** At `63519a1`, UBSan reported out-of-bounds accesses on a 17-lane
+constant and a dynamic extract from a 32-lane undefined vector. Other illegal vector widths, effective lane
+indices and sub-byte repacking triggered Mesa assertions or invalid NIR. Unsupported floating-point cast
+destinations left the local bit width unset. Changing its initial value changed the serialized result for
+double and bfloat destinations, while half and float were stable. An i24 truncation triggered a Mesa assertion.
+Reject unsupported shapes before calling the builders. Preserve the original narrowing of immediate indices
+before checking effective lanes. A separate 26-fixture comparison covers these cases.
+
 **Empty AIR phi lists.** At `2c3d612`, the shared-job test under UBSan stopped at each empty phi list in
 `emit_cfg`. Mesa's iteration macro adds the byte count to the data pointer even when both are zero. Index
 the existing elements by count so empty lists perform no pointer arithmetic. This also addresses the earlier
