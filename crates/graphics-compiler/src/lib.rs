@@ -14,6 +14,7 @@ mod resources;
 mod sampling_nir;
 mod shadow;
 mod shadow_ffi;
+mod specialization;
 mod texture;
 mod texture_ffi;
 mod tmu_ffi;

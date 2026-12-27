@@ -15,6 +15,7 @@ rust_static_library(
         "src/sampling_nir.rs",
         "src/shadow.rs",
         "src/shadow_ffi.rs",
+        "src/specialization.rs",
         "src/texture.rs",
         "src/texture/format.rs",
         "src/texture/format/read.rs",

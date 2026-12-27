@@ -249,3 +249,71 @@ reference_coverage(struct pectin_coverage *result, const struct pectin_transform
    memcpy(result->rects, rects, count * sizeof(*rects));
    return true;
 }
+
+/* Fragment specialization from mfcs.c at 4a3868b with NIR and buffer access factored out. */
+struct reference_pipeline {
+   struct rp_field field[RP_MAX_FIELDS];
+   uint32_t nfields, nvalue_variants;
+   struct rp_wanted wanted[8];
+};
+
+static int
+rp_find_field(const struct reference_pipeline *p, uint64_t buffer, uint64_t offset, unsigned bytes)
+{
+   for (uint32_t i = 0; i < p->nfields; i++)
+      if (p->field[i].buffer == buffer && p->field[i].offset == offset && p->field[i].bytes == bytes)
+         return (int)i;
+   return -1;
+}
+
+static void
+reference_record(struct reference_pipeline *p, uint64_t buffer, uint64_t at, unsigned bytes, unsigned components)
+{
+   for (unsigned c = 0; c < components; c++) {
+      const uint64_t offset = at + c * bytes;
+      if (buffer < MFCS_MAX_BUFFERS && offset < 4096 && bytes && bytes <= 4 && p->nfields < RP_MAX_FIELDS &&
+          rp_find_field(p, buffer, offset, bytes) < 0)
+         p->field[p->nfields++] = (struct rp_field){ (uint16_t)offset, (uint8_t)buffer, (uint8_t)bytes };
+   }
+}
+
+static bool
+reference_pack(const struct reference_pipeline *p, const uint32_t *words, uint8_t *values)
+{
+   bool any = false;
+   for (uint32_t i = 0; i < p->nfields; i++) {
+      const struct rp_field *f = &p->field[i];
+      uint32_t v = words[i];
+      const enum rp_value x = !v                                                               ? RP_ZERO
+                              : (f->bytes == 4 && v == 0x3f800000) || (f->bytes == 2 && v == 0x3c00) ? RP_ONE_FLOAT
+                              : v == 1                                                         ? RP_ONE_INT
+                                                                                               : RP_ANY;
+      values[i / 4] |= (uint8_t)(x << i % 4 * 2);
+      any |= x != RP_ANY;
+   }
+   return any;
+}
+
+/* Whether to make a version for these values: not for ones that appear once and are gone. */
+static bool
+rp_want_values_locked(struct reference_pipeline *p, const uint8_t values[RP_MAX_FIELDS / 4])
+{
+   enum { ENOUGH_DRAWS = 8, MAX_VERSIONS = 16 };
+   if (p->nvalue_variants >= MAX_VERSIONS)
+      return false;
+   unsigned at = 0;
+   for (unsigned i = 0; i < 8; i++) {
+      if (p->wanted[i].draws && !memcmp(p->wanted[i].values, values, sizeof(p->wanted[i].values))) {
+         if (++p->wanted[i].draws < ENOUGH_DRAWS)
+            return false;
+         p->wanted[i].draws = 0;
+         p->nvalue_variants++;
+         return true;
+      }
+      if (p->wanted[i].draws < p->wanted[at].draws)
+         at = i;
+   }
+   memcpy(p->wanted[at].values, values, sizeof(p->wanted[at].values));
+   p->wanted[at].draws = 1;
+   return false;
+}

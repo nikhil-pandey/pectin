@@ -103,3 +103,63 @@ unsafe extern "C" fn pectin_render_coverage(
         count: 0,
     })
 }
+
+use crate::specialization::{self, Fields, Key, MAX_FIELDS, Wanted};
+
+/// # Safety
+/// Pass an initialized 128-field array and a separate initialized count.
+/// The translator must have exclusive access to both until return.
+// SAFETY: The sole translator owns the zero-initialized pipeline arrays and count until publication.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_record(
+    fields: &mut Fields,
+    count: &mut u32,
+    buffer: u64,
+    base: u64,
+    bytes: u32,
+    components: u8,
+) {
+    specialization::record(fields, count, buffer, base, bytes, components)
+}
+
+/// # Safety
+/// Keep all 128 fields and the 32-byte key initialized, live and immutable until return.
+// SAFETY: Published fields and the compile key remain immutable during the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_known(
+    fields: &Fields,
+    count: u32,
+    key: &Key,
+    buffer: u64,
+    offset: u64,
+    bytes: u32,
+) -> u8 {
+    specialization::known(fields, count, key, buffer, offset, bytes)
+}
+
+/// # Safety
+/// Keep the 128 fields and 128 words initialized and immutable. Provide exclusive
+/// access to a separate initialized 32-byte key until return.
+// SAFETY: The draw owns the key separately from the initialized scratch words and published fields.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_pack(
+    fields: &Fields,
+    count: u32,
+    words: &[u32; MAX_FIELDS],
+    key: &mut Key,
+) -> bool {
+    specialization::pack(fields, count, words, key)
+}
+
+/// # Safety
+/// Hold the pipeline lock for exclusive access to the eight initialized entries
+/// and separate version count. Keep the disjoint 32-byte key initialized and immutable.
+// SAFETY: The pipeline lock protects the version count and history. The draw owns the key.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_want(
+    wanted: &mut [Wanted; 8],
+    versions: &mut u32,
+    key: &Key,
+) -> bool {
+    specialization::want(wanted, versions, key)
+}

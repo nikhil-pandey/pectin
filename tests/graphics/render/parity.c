@@ -11,6 +11,47 @@
 static unsigned bindings, colors, primitives;
 
 static void
+check_specialization(void)
+{
+   struct reference_pipeline ref = {0}, got = {0};
+   const uint64_t bases[] = { UINT64_MAX, 4095, 4096, 0, 0, 7, 11, 25, 128, 256 };
+   const uint64_t buffers[] = { 31, UINT64_MAX, 30, 0, 1, 2 };
+   for (unsigned b = 0; b < 6; b++)
+      for (unsigned i = 0; i < 10; i++)
+         for (unsigned bytes = 0; bytes <= 5; bytes++) {
+            reference_record(&ref, buffers[b], bases[i], bytes, 4);
+            pectin_render_record(got.field, &got.nfields, buffers[b], bases[i], bytes, 4);
+            assert(got.nfields == ref.nfields && !memcmp(got.field, ref.field, sizeof(ref.field)));
+         }
+   assert(got.nfields == RP_MAX_FIELDS);
+   uint32_t words[RP_MAX_FIELDS];
+   const uint32_t inputs[] = {0, 1, 0x3c00, 0x3f800000, UINT32_MAX, 2, 0x80000000};
+   for (unsigned round = 0; round < 16; round++) {
+      uint8_t actual[32] = {0}, expected[32] = {0};
+      if (round & 1)
+         actual[0] = expected[0] = 0x55;
+      for (unsigned i = 0; i < RP_MAX_FIELDS; i++)
+         words[i] = round < 14 ? inputs[(i + round) % 7] : UINT32_MAX;
+      assert(reference_pack(&ref, words, expected) == pectin_render_pack(got.field, got.nfields, words, actual));
+      assert(!memcmp(actual, expected, sizeof(actual)));
+      for (unsigned i = 0; i < RP_MAX_FIELDS; i++) {
+         struct rp_field f = ref.field[i];
+         assert(pectin_render_known(got.field, got.nfields, actual, f.buffer, f.offset, f.bytes) ==
+                ((expected[i / 4] >> i % 4 * 2) & 3));
+      }
+      assert(pectin_render_known(got.field, got.nfields, actual, 0, 4096, 4) == RP_ANY);
+   }
+   for (unsigned i = 0; i < 512; i++) {
+      uint8_t key[32] = {0};
+      key[31] = i < 256 ? i % 13 : i / 8;
+      assert(rp_want_values_locked(&ref, key) == pectin_render_want(got.wanted, &got.nvalue_variants, key));
+      assert(got.nvalue_variants == ref.nvalue_variants && !memcmp(ref.wanted, got.wanted, sizeof(ref.wanted)));
+   }
+   assert(got.nvalue_variants == 16);
+   puts("Matched 360 field discovery steps, 2048 fragment values and 512 variant requests");
+}
+
+static void
 check_vertex(void)
 {
    for (unsigned f = 0; f <= UINT8_MAX; f++) {
@@ -176,6 +217,7 @@ check_coverage(void)
 int
 main(void)
 {
+   check_specialization();
    check_coverage();
    check_vertex();
    check_blend();

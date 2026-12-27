@@ -5,6 +5,35 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+/* What is known of a value that a fragment function reads from a buffer. */
+enum rp_value { RP_ANY, RP_ZERO, RP_ONE_FLOAT, RP_ONE_INT };
+#define RP_MAX_FIELDS 128
+struct rp_field {
+   uint16_t offset;
+   uint8_t buffer, bytes;
+};
+
+struct rp_wanted {
+   uint8_t values[RP_MAX_FIELDS / 4];
+   uint32_t draws;
+};
+
+_Static_assert(MFCS_MAX_BUFFERS == 31 && RP_MAX_FIELDS == 128, "fragment field limits");
+_Static_assert(sizeof(struct rp_field) == 4 && _Alignof(struct rp_field) == 2 &&
+               offsetof(struct rp_field, offset) == 0 && offsetof(struct rp_field, buffer) == 2 &&
+               offsetof(struct rp_field, bytes) == 3, "rp_field");
+_Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4 &&
+               offsetof(struct rp_wanted, values) == 0 && offsetof(struct rp_wanted, draws) == 32, "rp_wanted");
+
+/* Pass complete, initialized arrays. Only the translator records fields. Hold the pipeline lock for want. */
+void pectin_render_record(struct rp_field fields[RP_MAX_FIELDS], uint32_t *count, uint64_t buffer,
+                          uint64_t base, uint32_t bytes, uint8_t components);
+uint8_t pectin_render_known(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
+                            const uint8_t key[RP_MAX_FIELDS / 4], uint64_t buffer, uint64_t offset, uint32_t bytes);
+bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
+                        const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
+bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
+
 struct pectin_position { float v[4]; };
 struct pectin_transform { float m[16]; };
 struct pectin_coverage {
