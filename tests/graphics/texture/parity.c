@@ -1,0 +1,180 @@
+/* The compiler keys are compared byte for byte, including the eight inline
+ * samplers that follow the argument samplers in the fragment variant. */
+#include "graphics/compiler/mfcs_texture.h"
+#include "mfv3d.h"
+#include <assert.h>
+#include <math.h>
+#include <string.h>
+
+struct mfrp_pipeline {
+   struct {
+      uint32_t tmu_tex_mask, tmu_smp_mask, tmu_tex_smp[MFCS_MAX_TEXTURES];
+   } fs;
+};
+
+struct rp_key {
+   uint32_t raster_fragment_mask;
+   uint8_t fs_tex[MFCS_MAX_TEXTURES];
+   uint32_t fs_swz[MFCS_MAX_TEXTURES];
+   struct sampler_key fs_smp[MFCS_MAX_SAMPLERS + 8];
+};
+
+/* Both implementations receive the same decoded floats. Production uses
+ * Mesa's half conversion in the adapter. */
+static float
+_mesa_half_to_float(uint16_t bits)
+{
+   _Float16 value;
+   memcpy(&value, &bits, sizeof(value));
+   return value;
+}
+
+#include "reference.inc"
+
+static unsigned formats, bindings, samplers, variants;
+
+static void
+compare_binding(const struct sampler_key *key, const uint8_t swizzle[4], uint32_t app)
+{
+   struct mf_texture_binding ref = {0};
+   rp_sampler_state(&ref, key);
+   memcpy(ref.swizzle, swizzle, 4);
+   swz_compose(ref.swizzle, app);
+   uint32_t channels;
+   memcpy(&channels, swizzle, 4);
+   struct pectin_sampler_state state = pectin_sampler_state(key ? *key : (struct sampler_key){0},
+                                                            key != NULL, channels, app);
+   assert(state.min_linear == ref.min_linear && state.mag_linear == ref.mag_linear);
+   assert(state.wrap_s == ref.wrap_s && state.wrap_t == ref.wrap_t && state.border == ref.border);
+   assert(state.mip_filter == ref.mip_filter && state.max_aniso == ref.max_aniso);
+   assert(state.min_lod == ref.min_lod && state.max_lod == ref.max_lod);
+   assert(!memcmp(state.swizzle, ref.swizzle, 4));
+   bindings++;
+}
+
+static void
+compare_format(uint32_t mtl)
+{
+   bool ok;
+   const enum mf_format target = rp_rt_format(mtl, &ok);
+   assert(pectin_texture_target(mtl) == (ok ? target : UINT8_MAX));
+   const struct fmt_desc *ref = fmt_lookup(mtl), *rust = pectin_texture_format(mtl);
+   assert((ref != NULL) == (rust != NULL));
+   if (!ref)
+      return;
+   assert(!memcmp(ref, rust, offsetof(struct fmt_desc, key)));
+   assert(rust->key == ref - k_formats + 1 && pectin_texture_slot(rust->key) == rust);
+   assert(rust->integer == fmt_is_int(ref) && rust->subsampled == fmt_is_subsampled(ref));
+   assert(rust->tmu_only == fmt_is_tmu_only(ref) && rust->inexact == tmu_inexact_format(ref));
+   assert(rust->alignment == (ref->bpp > 4 ? 8 : fmt_is_subsampled(ref) ? 4 : ref->bpp));
+   if (ref->id == F_PACKED16)
+      assert(!memcmp(rust->packed, packed16_bits(ref), sizeof(rust->packed)));
+   formats++;
+
+   enum mf_format sampled;
+   bool wide;
+   uint8_t sw[4];
+   if (!tmu_format(ref, &sampled, sw, &wide)) {
+      assert(rust->tmu == UINT8_MAX && !rust->wide);
+      return;
+   }
+   assert(rust->tmu == sampled && rust->wide == wide && !memcmp(sw, rust->swizzle, 4));
+   // All four-channel combinations, including constants and illegal selectors.
+   for (unsigned i = 0; i < 4096; ++i) {
+      uint32_t app = 0;
+      for (unsigned c = 0; c < 4; c++)
+         app |= ((i >> (3 * c)) & 7) << (8 * c);
+      uint32_t norm = swz_norm(app);
+      assert(pectin_texture_swizzle(app) == norm);
+      if (norm != UINT32_MAX)
+         compare_binding(NULL, sw, norm);
+   }
+}
+
+static void
+compare_samplers(void)
+{
+   static const float lod[] = { -INFINITY, -1, -0.0f, 0.5f / 256, 1, 1.5f, 3, 15.996f, 16, INFINITY, NAN };
+   for (unsigned lo = 0; lo < sizeof(lod) / sizeof(lod[0]); lo++) {
+      for (unsigned hi = 0; hi < sizeof(lod) / sizeof(lod[0]); hi++) {
+         for (unsigned a = 0; a < 256; a++) {
+            struct mfrp_stage_bindings b = {0};
+            for (unsigned i = 0; i < MFCS_MAX_SAMPLERS; i++) {
+               b.samplers[i] = (struct mfcs_sampler){
+                  .valid = i != 0, .min_linear = i & 1, .mag_linear = (i >> 1) & 1,
+                  .addr_s = a % 8, .addr_t = i % 8, .addr_r = a, .normalized = (i >> 2) & 1,
+                  .border = a / 8 % 4, .mip = a / 32 % 4, .compare = i % 8, .max_aniso = a,
+                  .lod_clamp = i & 1, .lod_min = lod[lo], .lod_max = lod[hi],
+               };
+            }
+            struct sampler_key ref[MFCS_MAX_SAMPLERS] = {0};
+            reference_samplers(&b, ref);
+            for (unsigned i = 0; i < MFCS_MAX_SAMPLERS; i++) {
+               struct sampler_key key = pectin_sampler_key(b.samplers[i]);
+               assert(!memcmp(&ref[i], &key, sizeof(key)));
+               compare_binding(&key, (uint8_t[]){2, 3, 0, 1}, 0x05020304);
+               samplers++;
+            }
+         }
+      }
+   }
+
+   for (uint32_t i = 0; i <= UINT16_MAX; i++) {
+      uint64_t bits = i | ((uint64_t)(i & 255) << 16) | ((uint64_t)i << 24) |
+                      ((uint64_t)(UINT16_MAX - i) << 40) | ((uint64_t)(i & 3) << 56);
+      struct sampler_key ref = {0};
+      decode_inline_sampler(bits, &ref);
+      struct sampler_key rust = pectin_sampler_inline(bits, _mesa_half_to_float(bits >> 24),
+                                                      _mesa_half_to_float(bits >> 40));
+      assert(!memcmp(&ref, &rust, sizeof(rust)));
+      samplers++;
+   }
+}
+
+static void
+compare_variants(void)
+{
+   for (unsigned i = 0; i < sizeof(k_formats) / sizeof(k_formats[0]); i++) {
+      for (unsigned mask = 0; mask < 256; mask++) {
+         struct mfrp_pipeline p = {0};
+         p.fs.tmu_tex_mask = (mask & 1) ? 0xffff : 0x5555;
+         p.fs.tmu_smp_mask = (mask & 2) ? 0xffff : 0xaaaa;
+         struct rp_key ref = { .raster_fragment_mask = (mask & 4) ? 0x4444 : 0 };
+         for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
+            p.fs.tmu_tex_smp[t] = 1u << t;
+            if (mask & 8)
+               p.fs.tmu_tex_smp[t] |= 1u << ((t + 1) % 16);
+            ref.fs_tex[t] = (mask & 16) && (t & 1) ? 0 : 1 + (i + t) % formats;
+            ref.fs_swz[t] = 0x05020304;
+         }
+         for (unsigned j = 0; j < MFCS_MAX_SAMPLERS + 8; j++) {
+            ref.fs_smp[j] = (struct sampler_key){
+               .used = 1, .min_linear = (mask >> 5) & 1, .mag_linear = (mask >> 6) & 1,
+               .normalized = (mask >> 7) & 1, .addr_s = 4, .addr_t = 2, .addr_r = 3,
+               .mip = 2, .border = 2, .compare = 6, .aniso = 8, .lod_min = j, .lod_max_c = 9,
+            };
+         }
+         struct rp_key rust = ref;
+         rp_canonical_key(&p, &ref);
+         pectin_texture_canonicalize(rust.fs_tex, rust.fs_swz, rust.fs_smp, p.fs.tmu_tex_mask,
+                                      p.fs.tmu_smp_mask, p.fs.tmu_tex_smp, rust.raster_fragment_mask);
+         assert(!memcmp(&ref, &rust, sizeof(ref)));
+         variants++;
+      }
+   }
+}
+
+int
+main(void)
+{
+   for (uint32_t mtl = 0; mtl <= 1024; mtl++)
+      compare_format(mtl);
+   compare_format(UINT32_MAX);
+   assert(formats == sizeof(k_formats) / sizeof(k_formats[0]));
+   assert(!pectin_texture_slot(0) && !pectin_texture_slot(formats + 1) && !pectin_texture_slot(UINT8_MAX));
+   compare_samplers();
+   compare_variants();
+   printf("PASS %u formats, %u sampler keys, %u hardware bindings, %u fragment variants\n",
+          formats, samplers, bindings, variants);
+   return 0;
+}

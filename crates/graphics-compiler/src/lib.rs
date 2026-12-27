@@ -8,4 +8,6 @@ mod compiler;
 mod compiler_ffi;
 mod shadow;
 mod shadow_ffi;
+mod texture;
+mod texture_ffi;
 mod zstd_stubs;

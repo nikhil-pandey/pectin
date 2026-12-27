@@ -9,6 +9,9 @@ rust_static_library(
         "src/lib.rs",
         "src/shadow.rs",
         "src/shadow_ffi.rs",
+        "src/texture.rs",
+        "src/texture/format.rs",
+        "src/texture_ffi.rs",
         "src/zstd_stubs.rs",
     ],
     crate_name = "pectin_graphics_compiler",
@@ -17,6 +20,7 @@ rust_static_library(
         "//tests/graphics:__pkg__",
         "//tests/graphics/dispatch:__pkg__",
         "//tests/graphics/shadow:__pkg__",
+        "//tests/graphics/texture:__pkg__",
     ],
 )
 
@@ -38,5 +42,6 @@ test_suite(
         "//tests/graphics:zstd_parity",
         "//tests/graphics/dispatch:parity",
         "//tests/graphics/shadow:parity",
+        "//tests/graphics/texture:parity",
     ],
 )

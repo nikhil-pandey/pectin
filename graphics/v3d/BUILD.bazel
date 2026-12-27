@@ -11,6 +11,7 @@ cc_library(
     visibility = [
         "//tests/graphics:__pkg__",
         "//tests/graphics/shadow:__pkg__",
+        "//tests/graphics/texture:__pkg__",
     ],
 )
 

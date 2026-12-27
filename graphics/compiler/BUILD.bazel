@@ -50,9 +50,19 @@ exports_files(
 )
 
 exports_files(
-    [
-        "mfcs.h",
-        "mfcs_shadow.h",
+    ["mfcs.h"],
+    visibility = [
+        "//tests/graphics/shadow:__pkg__",
+        "//tests/graphics/texture:__pkg__",
     ],
+)
+
+exports_files(
+    ["mfcs_shadow.h"],
     visibility = ["//tests/graphics/shadow:__pkg__"],
+)
+
+exports_files(
+    ["mfcs_texture.h"],
+    visibility = ["//tests/graphics/texture:__pkg__"],
 )

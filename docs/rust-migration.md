@@ -269,6 +269,8 @@ flowchart TD
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
+    Compiler --> Catalog[Metal formats and sampler keys]
+    Catalog --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> Device
     Compiler --> Dispatch[Workgroup planning and adaptive slicing]
@@ -321,7 +323,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -501,6 +503,11 @@ Both fused and separate arithmetic matched 6,336 plans, 284 runs and 10,609 subm
 with patched Mesa, 26 offline dispatches matched 46 shader hashes and 85 submission records. The workloads
 used synthetic NIR and dimensions from the grid and partial-group fixtures. Verify live timings and scheduling
 on the Pi.
+
+The Metal texture catalog and sampler selection from `8caee5f` matched all 105 formats, 561,152 sampler
+keys, 583,744 hardware bindings and 26,880 fragment variants. A separate patched Mesa comparison matched 688
+serialized NIR graphs and 152 diagnostics. The mip cache, depth/stencil and open-pass workloads matched C.
+The native adapter and parity harness compiled for ARM64 and Intel macOS. Verify live texture reads on the Pi.
 
 The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The
