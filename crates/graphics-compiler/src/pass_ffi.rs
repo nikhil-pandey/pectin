@@ -507,24 +507,56 @@ use crate::compiler::BUFFERS;
 use crate::pass::bindings;
 use core::mem::offset_of;
 
-// Rust reads only the source selection fields and the vertex stride.
-// The native adapter retains ownership of the bytes and wrapping inputs.
+// The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
-struct Buffer {
+pub(crate) struct Buffer {
     handle: u32,
-    address: [MaybeUninit<u8>; 12],
+    address: [MaybeUninit<u8>; 8],
+    size: u32,
     bytes: *const c_void,
     bytes_len: u32,
     attr_stride: u32,
-    metadata: [MaybeUninit<u8>; 16],
+    metadata: [MaybeUninit<u8>; 8],
+    contents: *const c_void,
 }
 
 const _: () = {
     assert!(size_of::<Buffer>() == 48 && align_of::<Buffer>() == 8);
-    assert!(offset_of!(Buffer, handle) == 0);
+    assert!(offset_of!(Buffer, handle) == 0 && offset_of!(Buffer, size) == 12);
     assert!(offset_of!(Buffer, bytes) == 16 && offset_of!(Buffer, bytes_len) == 24);
-    assert!(offset_of!(Buffer, attr_stride) == 28);
+    assert!(offset_of!(Buffer, attr_stride) == 28 && offset_of!(Buffer, contents) == 40);
 };
+
+/// # Safety
+/// Initialize the upload pointer and, if null, the contents pointer.
+/// A present source must supply its length and keep the selected in-bounds
+/// bytes initialized, readable and unchanged during the copy.
+pub(crate) unsafe fn copy_fragment_value(
+    buffer: &MaybeUninit<Buffer>,
+    offset: usize,
+    out: &mut [u8],
+) -> bool {
+    let b = buffer.as_ptr();
+    // SAFETY: Read only the selected source and its associated length.
+    let (data, size) = unsafe {
+        if !(*b).bytes.is_null() {
+            ((*b).bytes, (*b).bytes_len)
+        } else if !(*b).contents.is_null() {
+            ((*b).contents, (*b).size)
+        } else {
+            return false;
+        }
+    };
+    if offset > size as usize || out.len() > size as usize - offset {
+        return false;
+    }
+    // SAFETY: Only this in-bounds field is initialized. Other mapped bytes
+    // may be untouched, so never borrow the whole buffer.
+    out.copy_from_slice(unsafe {
+        core::slice::from_raw_parts(data.cast::<u8>().add(offset), out.len())
+    });
+    true
+}
 
 /// # Safety
 /// The buffer must have an initialized bytes pointer and a length when non-null.

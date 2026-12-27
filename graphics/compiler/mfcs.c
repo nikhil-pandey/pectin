@@ -3179,13 +3179,26 @@ rp_new_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key, enum rp
    return v;
 }
 
+struct rp_variant_cursor {
+   struct rp_variant *next, *current;
+};
+
+static const struct rp_key *
+rp_variant_next(void *data)
+{
+   struct rp_variant_cursor *cursor = data;
+   cursor->current = cursor->next;
+   if (!cursor->current)
+      return NULL;
+   cursor->next = cursor->current->next;
+   return &cursor->current->key;
+}
+
 static struct rp_variant *
 rp_find_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key)
 {
-   struct rp_variant *v = p->variants;
-   while (v && memcmp(&v->key, key, sizeof(*key)))
-      v = v->next;
-   return v;
+   struct rp_variant_cursor cursor = { .next = p->variants };
+   return pectin_render_find(key, &cursor, rp_variant_next) ? cursor.current : NULL;
 }
 
 struct rp_variant_request {
@@ -3693,19 +3706,7 @@ rp_build_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, co
 static bool
 rp_values_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, struct rp_key *key)
 {
-   uint32_t words[RP_MAX_FIELDS] = {0};
-   for (uint32_t i = 0; i < p->nfields; i++) {
-      const struct rp_field *f = &p->field[i];
-      const struct mfcs_buffer *b = &st->fs.buffers[f->buffer];
-      const uint8_t *data = b->bytes ? b->bytes : b->contents;
-      words[i] = UINT32_MAX; /* absent input never matches zero or one */
-      if (!data || (uint32_t)f->offset + f->bytes > (b->bytes ? b->bytes_len : b->size))
-         continue;
-      uint32_t v = 0;
-      memcpy(&v, data + f->offset, f->bytes);
-      words[i] = v;
-   }
-   return pectin_render_pack(p->field, p->nfields, words, key->fs_values);
+   return pectin_render_values_key(key, p->field, p->nfields, st->fs.buffers);
 }
 
 /* The version of the fragment function for the values of this draw, if it is compiled. 'key' is the general one's. */
@@ -3713,15 +3714,17 @@ static struct rp_variant *
 rp_values_variant(struct mfrp_pipeline *p, const struct mfrp_draw_state *st, const struct rp_key *key)
 {
    struct rp_key k = *key;
-   if (!st->fs_values || !p->nfields || !rp_values_key(p, st, &k))
+   if (!st->fs_values || !rp_values_key(p, st, &k))
       return NULL;
    pthread_mutex_lock(&p->lock);
    struct rp_variant *v = rp_find_variant_locked(p, &k);
-   const bool order = !v && pectin_render_want(p->wanted, &p->nvalue_variants, k.fs_values);
-   if (v && (v->state != RP_V_DONE || !v->ok))
+   const uint8_t action = pectin_render_values_action(&k, v ? v->state : RP_V_MISSING,
+                                                      v && v->state == RP_V_DONE && v->ok,
+                                                      p->wanted, &p->nvalue_variants);
+   if (action != RP_READY)
       v = NULL;
    pthread_mutex_unlock(&p->lock);
-   if (order)
+   if (action == RP_QUEUE)
       rp_queue_compile(p, &k);
    return v;
 }

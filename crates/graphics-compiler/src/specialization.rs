@@ -41,6 +41,15 @@ impl Field {
             bytes: bytes as u8,
         })
     }
+
+    pub(crate) fn read(self, copy: impl FnOnce(usize, usize, &mut [u8]) -> bool) -> Option<u32> {
+        let mut word = [0; 4];
+        let bytes = word.get_mut(..usize::from(self.bytes))?;
+        if bytes.is_empty() || !copy(usize::from(self.buffer), usize::from(self.offset), bytes) {
+            return None;
+        }
+        Some(u32::from_ne_bytes(word))
+    }
 }
 
 pub(crate) fn record(
@@ -88,10 +97,18 @@ pub(crate) fn known(
     }
 }
 
-pub(crate) fn pack(fields: &Fields, count: u32, words: &[u32; MAX_FIELDS], key: &mut Key) -> bool {
+pub(crate) fn pack(
+    fields: &Fields,
+    count: u32,
+    key: &mut Key,
+    mut read: impl FnMut(usize, Field) -> Option<u32>,
+) -> bool {
     let mut any = false;
-    for (i, field) in fields.iter().take(count as usize).enumerate() {
-        let value = match (field.bytes, words[i]) {
+    for (i, &field) in fields.iter().take(count as usize).enumerate() {
+        let Some(word) = read(i, field) else {
+            continue;
+        };
+        let value = match (field.bytes, word) {
             (_, 0) => ZERO,
             (4, 0x3f800000) | (2, 0x3c00) => ONE_FLOAT,
             (_, 1) => ONE_INT,

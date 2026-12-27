@@ -311,7 +311,7 @@ unsafe extern "C" fn pectin_render_pack(
     words: &[u32; MAX_FIELDS],
     key: &mut Key,
 ) -> bool {
-    specialization::pack(fields, count, words, key)
+    specialization::pack(fields, count, key, |i, _| Some(words[i]))
 }
 
 /// # Safety
@@ -581,9 +581,65 @@ unsafe extern "C" fn pectin_render_xr_store<'a>(b: Alu<'a>, rgba: Def<'a>, mask:
 }
 
 use crate::pass::Texture;
+use crate::pass_ffi::{Buffer, copy_fragment_value};
 use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
+use crate::schedule::{Action, Variant};
 use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
+
+/// # Safety
+/// The pipeline lock must pin the list and all initialized, immutable keys.
+/// The synchronous callback advances the native cursor, returning its current
+/// key or null at the end. It may not unwind.
+// SAFETY: Sole implementation of pectin_render_find in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_find(
+    key: &VariantKey,
+    cursor: *mut c_void,
+    next: unsafe extern "C" fn(*mut c_void) -> *const VariantKey,
+) -> bool {
+    key.find(core::iter::from_fn(|| {
+        // SAFETY: Each non-null key is live and immutable under the lock.
+        unsafe { next(cursor).as_ref() }
+    }))
+}
+
+/// # Safety
+/// Lend the initialized fields, immutable buffer descriptors and a disjoint
+/// initialized draw key. Each selected binding initializes bytes, contents
+/// when bytes is null, and the length for a present source. Its in-bounds
+/// field bytes stay initialized, readable and unchanged for this call.
+// SAFETY: Sole implementation of pectin_render_values_key in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_values_key(
+    key: &mut VariantKey,
+    fields: &Fields,
+    count: u32,
+    buffers: &[MaybeUninit<Buffer>; crate::compiler::BUFFERS],
+) -> bool {
+    key.specialize(fields, count, |slot, offset, out| {
+        let Some(buffer) = buffers.get(slot) else {
+            return false;
+        };
+        // SAFETY: Only a selected binding and its in-bounds source bytes are read.
+        unsafe { copy_fragment_value(buffer, offset, out) }
+    })
+}
+
+/// # Safety
+/// Keep the initialized draw key immutable. Hold the pipeline lock for
+/// exclusive access to the separate initialized demand table and version count.
+// SAFETY: Sole implementation of pectin_render_values_action in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_values_action(
+    key: &VariantKey,
+    state: Variant,
+    ok: bool,
+    wanted: &mut [Wanted; 8],
+    versions: &mut u32,
+) -> Action {
+    key.values_action(state, ok, wanted, versions)
+}
 
 // SAFETY: Unique value-only implementation of pectin_render_predictable.
 #[unsafe(no_mangle)]

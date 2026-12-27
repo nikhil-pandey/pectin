@@ -179,6 +179,17 @@ bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t co
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
 
+/* Keep the pipeline locked during lookup and demand tracking. The cursor
+ * supplies immutable keys newest first and stops at the first match. */
+struct rp_key;
+bool pectin_render_find(const struct rp_key *key, void *cursor, const struct rp_key *(*next)(void *));
+uint8_t pectin_render_values_action(const struct rp_key *key, uint8_t state, bool ok,
+                                    struct rp_wanted wanted[8], uint32_t *versions);
+/* The draw owns the key. Lend the complete initialized field array. Each selected source
+ * range must be readable, initialized and unchanged until return. */
+bool pectin_render_values_key(struct rp_key *key, const struct rp_field fields[RP_MAX_FIELDS],
+                              uint32_t count, const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS]);
+
 /* Constant UBO addresses extracted from the current Mesa instruction. */
 struct pectin_fragment_load {
    uint64_t buffer, offset;

@@ -1,6 +1,7 @@
 //! Texture and sampler state baked into each stage of a render variant.
 
 use crate::pass::{BindingStatus, Texture};
+use crate::schedule::{Action, Variant};
 use crate::specialization;
 use crate::texture::{self, INLINE, Key, SLOTS, Sampler, StageKey};
 use core::mem::offset_of;
@@ -116,9 +117,10 @@ impl Bindings {
     }
 }
 
-// Native lookup compares every byte. The C and Rust layouts both name the
+// Lookup compares every byte. The C and Rust layouts both name the
 // reserved bytes so that whole-record copies preserve their zero values.
 #[repr(C)]
+#[derive(PartialEq)]
 pub(crate) struct VariantKey {
     layer_prim: u8,
     points: u8,
@@ -195,6 +197,39 @@ impl VariantKey {
             *dst = byte(i);
         }
         self.stencil_step = stencil;
+    }
+
+    // The list is newest first. A pending or failed match still owns its key.
+    pub(crate) fn find<'a>(&self, mut keys: impl Iterator<Item = &'a Self>) -> bool {
+        keys.any(|key| key == self)
+    }
+
+    pub(crate) fn specialize(
+        &mut self,
+        fields: &specialization::Fields,
+        count: u32,
+        mut copy: impl FnMut(usize, usize, &mut [u8]) -> bool,
+    ) -> bool {
+        specialization::pack(fields, count, &mut self.values, |_, field| {
+            field.read(&mut copy)
+        })
+    }
+
+    // A specialized draw never waits. Only a missing key can accrue demand.
+    pub(crate) fn values_action(
+        &self,
+        state: Variant,
+        ok: bool,
+        wanted: &mut [specialization::Wanted; 8],
+        versions: &mut u32,
+    ) -> Action {
+        match state {
+            Variant::Done if ok => Action::Ready,
+            Variant::Missing if specialization::want(wanted, versions, &self.values) => {
+                Action::Queue
+            }
+            _ => Action::Ignore,
+        }
     }
 }
 
