@@ -23,6 +23,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod color;
+mod color_nir;
 mod compositor;
 mod geometry;
 mod geometry_ffi;

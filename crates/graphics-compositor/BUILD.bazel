@@ -10,6 +10,8 @@ config_setting(
 rust_static_library(
     name = "graphics-compositor",
     srcs = [
+        "src/color.rs",
+        "src/color_nir.rs",
         "src/compositor.rs",
         "src/geometry.rs",
         "src/geometry_ffi.rs",

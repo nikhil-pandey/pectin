@@ -288,6 +288,8 @@ flowchart TD
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
+    Compositor --> Color[Color programs and shader blending]
+    Color --> Shader
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
     Validation --> Geometry[Texture bounds and tile coverage]
@@ -316,7 +318,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -547,7 +549,7 @@ retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sa
 A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
 
 The first `mfws.c` units from `ca71b5d` run in the same archive. The native adapters pass surface geometry and
-draw arguments by value. C still owns the buffer allocations, shader construction, batching and submission.
+draw arguments by value. C still owns the buffer allocations, remaining shader construction, batching and submission.
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.
@@ -556,6 +558,10 @@ draw arguments by value. C still owns the buffer allocations, shader constructio
   compiler settings. See the [vertex initialization fix](#defects-discovered-during-migration).
 - [x] Compare the vertex output bytes and scissor of `2da7fdf` for all 11,412 geometry cases, including
   rejected slots and large strips. The native coordinate expression keeps the target's contraction settings.
+- [x] Port the color programs, matrices, texture functions and shader blending from `2da7fdf`. Patched Mesa
+  matched 1,438 builder cases and 960 complete fragment shaders, including all 4,354,284 serialized bytes.
+  The cold compositor run compiled 109 shaders. The warm run reused all 109. Both Darwin architectures compiled
+  the C adapter and native comparison with the cached SDK.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
