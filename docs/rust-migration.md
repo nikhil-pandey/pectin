@@ -336,7 +336,8 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Scanout[Display pairing and scanout conversion]
-    Scanout --> Present[Display copies and clears]
+    Scanout --> DisplayJobs[Standalone copies and in-job scanout]
+    DisplayJobs --> Present[Display copies and clears]
     Present --> Record[Recording ownership and shared receipts]
     Record --> Drawing[Draw admission, texture binding and blur copies]
     Drawing --> Batch[Batch order and texture sync]
@@ -388,7 +389,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -915,6 +916,11 @@ batch lifetime and submission.
   nine-job comparison matched 254,429 command and upload bytes with `2aef36e` and `479c35e`. The stock test
   decoder inspects at most 1,024 packets. Two 2,670-packet stress cases required a larger diagnostic buffer
   in the local test harness. Hardware pixels remain unverified.
+- [x] Move standalone copies, in-job presentation and detachment from `1cba48f` into Rust. The adapter
+  retains mapped writes and job encoding under the lock. All 288 scanout sequences matched, including
+  damage timing, failed copies, conversions and job creation. The asynchronous trace matched seven jobs,
+  seven waits, five syncs, 21 draws and 40 triangles. Both Darwin objects import Rust. The cold and warm
+  renderer and all 131 shared jobs passed. Verify BGRA and RGBA16F display output on the Pi.
 - [x] Move submission publication and completion tracking from `4b26902` into Rust. Compare 2,400 slot
   publications including parked slots and duplicate waits. A simulated asynchronous backend matched the
   original event log for 83 jobs, 83 waits, 42 cache syncs and two injected failures. All 131 shared jobs

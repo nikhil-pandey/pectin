@@ -6,6 +6,7 @@ use crate::draw_plan::{Progress, Room};
 use crate::params::STRIDE;
 use crate::pipeline::ONEPASS;
 use crate::storage::{Client, Handle, Selected};
+use crate::validation::presentation::MAX_RECTS;
 
 // Content generation, synchronization flags and IOSurface identity may change
 // without changing which raster an open job renders into.
@@ -42,7 +43,7 @@ impl Target {
 #[repr(C)]
 #[derive(Default)]
 pub struct Scanout {
-    client: Client,
+    pub(crate) client: Client,
     offset: u32,
     width: u32,
     height: u32,
@@ -110,14 +111,14 @@ pub struct Output {
 }
 
 #[repr(transparent)]
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Presentation(u32);
 
 impl Presentation {
-    const REJECT: Self = Self(0);
-    const COPY: Self = Self(1);
-    const CONVERT: Self = Self(2);
-    const STANDALONE: Self = Self(3);
+    pub(crate) const REJECT: Self = Self(0);
+    pub(crate) const COPY: Self = Self(1);
+    pub(crate) const CONVERT: Self = Self(2);
+    pub(crate) const STANDALONE: Self = Self(3);
 }
 
 impl Output {
@@ -125,8 +126,14 @@ impl Output {
         self.handle == display && (self.second || self.copy)
     }
 
-    pub fn present(&self, open: Target, source: Target, display: u32, count: i32) -> Presentation {
-        if !(1..=96).contains(&count) || source != open {
+    pub fn present(
+        &self,
+        open: &Target,
+        source: &Target,
+        display: u32,
+        count: i32,
+    ) -> Presentation {
+        if !(1..=MAX_RECTS as i32).contains(&count) || source != open {
             return Presentation::REJECT;
         }
         // BGRA8 can add a store to a rendered batch. For other formats the
@@ -158,8 +165,8 @@ impl Presentation {
 #[repr(C)]
 #[derive(Default)]
 pub struct Conversion {
-    key: u64,
-    streams: Selected,
+    pub(crate) key: u64,
+    pub(crate) streams: Selected,
 }
 
 pub fn conversion(room: &Room, buffers: &[Handle]) -> Conversion {

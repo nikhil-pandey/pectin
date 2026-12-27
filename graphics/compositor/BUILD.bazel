@@ -23,6 +23,7 @@ exports_files(
         "recording.h",
         "rings.h",
         "runtime.h",
+        "scanout.h",
         "schedule.h",
         "stage.h",
         "storage.h",

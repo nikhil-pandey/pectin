@@ -55,7 +55,7 @@ extern "C" fn pectin_presentation(
     display: u32,
     count: i32,
 ) -> Presentation {
-    output.present(open, source, display, count)
+    output.present(&open, &source, display, count)
 }
 
 /// # Safety

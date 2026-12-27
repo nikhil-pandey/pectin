@@ -176,6 +176,7 @@ impl Plan {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Bindings {
     pipeline: Handle,
     vertex: Handle,
@@ -189,6 +190,28 @@ pub struct Bindings {
     width: u32,
     height: u32,
     clip: Rect,
+}
+
+impl Bindings {
+    pub(crate) fn scanout(
+        pipeline: Handle,
+        streams: storage::Selected,
+        vertex_offset: u32,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        Self {
+            pipeline,
+            vertex: streams.vertex,
+            params: streams.params,
+            vertex_offset,
+            param_offset: streams.param_offset,
+            count: 6,
+            width,
+            height,
+            ..Self::default()
+        }
+    }
 }
 
 // Only the 2D prefix of mf_draw is needed. The caller zeroes the whole

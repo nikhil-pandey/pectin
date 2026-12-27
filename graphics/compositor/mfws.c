@@ -5,6 +5,7 @@
 #include "drawing.h"
 #include "rings.h"
 #include "runtime.h"
+#include "scanout.h"
 #include "stage.h"
 #include "validation.h"
 
@@ -1103,120 +1104,87 @@ display_output(void)
    };
 }
 
+static bool
+begin_scanout(const struct mfws_surface *source)
+{
+   return begin_locked(source, MF_LOAD_LOAD, NULL);
+}
+
+static bool
+copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, uint32_t n, bool standalone)
+{
+   struct mf_surface copy;
+   twin_surface_locked(display, &copy);
+   if (standalone)
+      return mf_job_copy_only(&g_batch.job, &copy, touch, n);
+   return mf_job_copy(&g_batch.job, &copy, touch, n);
+}
+
+static struct pectin_draw_room
+scanout_room(struct mf_bo *const **buffers)
+{
+   *buffers = g_batch.job.bos;
+   return draw_room();
+}
+
+static bool
+encode_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
+{
+   memcpy((uint8_t *)bindings->vertex->map + bindings->vertex_offset, quad->vertices, sizeof(quad->vertices));
+   struct mf_draw md;
+   draw_record(&md, *bindings, NULL);
+   if (mf_job_draw(&g_batch.job, &md))
+      return true;
+   go_dead("draw encoding failed");
+   return false;
+}
+
+static void
+store_scanout(const struct mf_rect *touch, uint32_t n)
+{
+   mf_job_cover(&g_batch.job, touch, n, NULL, 0);
+   g_batch.job.color1_store = true;
+}
+
+static void
+destroy_scanout(bool reset_twin)
+{
+   if (reset_twin)
+      memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
+   mf_job_destroy(&g_batch.job);
+}
+
+static const struct pectin_scanout_ops g_scanout = {
+   .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
+   .target = target_key, .scanout = scanout_storage, .begin = begin_scanout, .copy = copy_scanout,
+   .room = scanout_room, .pipeline = get_pipe, .encode = encode_scanout, .store = store_scanout,
+   .destroy = destroy_scanout,
+};
+
 void
 mfws_onepass_forget(uint32_t bgra_handle)
 {
    pthread_mutex_lock(&g_lock);
-   if (g_inited)
-      pectin_order_restore(&g_order);
-   if (g_inited && g_batch.record.active && pectin_display_in_use(display_output(), bgra_handle))
-      flush_locked(); /* its job names the memory that is about to go */
-   pectin_forget_scanout(&g_twins, bgra_handle);
+   pectin_detach_scanout(&g_scanout, g_inited, bgra_handle);
    pthread_mutex_unlock(&g_lock);
-}
-
-/* 'bgra' gets the tiles around 'rects' from 'src', which holds the whole picture. They only pass through the
- * tile buffer: no shader runs, and the old contents of 'bgra' are not read. */
-static int
-copy_tiles_locked(const struct mfws_surface *src, const struct mfws_surface *bgra, int (*rects)[4], int n)
-{
-   if (!g_inited || pectin_ws_dead() || n <= 0 || n > 96 ||
-       !pectin_tile_copy(display_fields(src), display_fields(bgra), n) || mfws_off("tilecopy"))
-      return 0;
-   struct mf_rect touch[96];
-   memcpy(touch, rects, (size_t)n * sizeof(*touch));
-   pectin_order_restore(&g_order);
-   pectin_order_replay(&g_order);
-   (void)submit_batch_locked(PECTIN_QUEUE);
-   if (pectin_ws_dead() || g_pclear.active || !begin_locked(src, MF_LOAD_LOAD, NULL))
-      return 0;
-   struct mf_surface copy;
-   const struct pectin_scanout scanout = scanout_storage(bgra);
-   twin_surface_locked(&scanout, &copy);
-   if (!mf_job_copy_only(&g_batch.job, &copy, touch, (uint32_t)n)) {
-      g_batch.record.active = false;
-      memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
-      mf_job_destroy(&g_batch.job);
-      return 0;
-   }
-   pectin_record_display(&g_batch.record.progress, PECTIN_PRESENT_STANDALONE);
-   return 1;
 }
 
 int
 mfws_copy_tiles(const struct mfws_surface *src, const struct mfws_surface *bgra, int (*rects)[4], int n)
 {
    pthread_mutex_lock(&g_lock);
-   const int r = copy_tiles_locked(src, bgra, rects, n);
+   const bool copied = pectin_copy_scanout(&g_scanout, g_inited, src, bgra, rects, n);
    pthread_mutex_unlock(&g_lock);
-   return r;
-}
-
-static int
-onepass_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4], int n)
-{
-   if (!g_inited || pectin_ws_dead() || !g_batch.record.active)
-      return 0;
-   const uint32_t mode = pectin_presentation(display_output(), target_key(&g_batch.dst), target_key(src),
-                                             bgra_handle, n);
-   if (mode == PECTIN_PRESENT_REJECT)
-      return 0;
-   struct mf_rect touch[96];
-   if (mode == PECTIN_PRESENT_COPY) {
-      const struct pectin_scanout *twin = twin_of(src);
-      if (!twin || twin->client.handle != bgra_handle)
-         return 0;
-      memcpy(touch, rects, (size_t)n * sizeof(*touch));
-      struct mf_surface copy;
-      twin_surface_locked(twin, &copy);
-      if (!mf_job_copy(&g_batch.job, &copy, touch, (uint32_t)n))
-         return 0;
-      pectin_record_display(&g_batch.record.progress, mode);
-      return 1;
-   }
-   if (mfws_off("onepass"))
-      return 0;
-   const struct pectin_draw_room room = draw_room();
-   const struct pectin_conversion conversion = pectin_conversion(&room, g_batch.job.bos);
-   if (!conversion.key)
-      return 0;
-   const struct mf_render_pipeline *p = get_pipe(conversion.key);
-   if (!p)
-      return 0;
-   /* One rectangle over the whole surface: every tile this job renders, for whatever reason, gets the copy. Which
-    * tiles that are is decided by the draws before it and by 'rects'. */
-   const struct pectin_selected streams = conversion.streams;
-   struct mf_bo *vb = streams.vertex;
-   float *o = (float *)((uint8_t *)vb->map + g_batch.record.progress.vb_used);
-   const struct pectin_quad quad = pectin_full_quad(0, 0, (struct pectin_color){0}, true);
-   memcpy(o, quad.vertices, sizeof(quad.vertices));
-   struct mf_draw md;
-   draw_record(&md, (struct pectin_draw_bindings){
-      .pipeline = p, .vertex = vb, .params = streams.params, .vertex_offset = g_batch.record.progress.vb_used,
-      .param_offset = streams.param_offset, .count = 6, .width = src->width, .height = src->height,
-   }, NULL);
-   if (!mf_job_draw(&g_batch.job, &md)) {
-      go_dead("draw encoding failed");
-      g_batch.record.active = false;
-      mf_job_destroy(&g_batch.job);
-      return 0;
-   }
-   memcpy(touch, rects, (size_t)n * sizeof(*touch));
-   mf_job_cover(&g_batch.job, touch, (uint32_t)n, NULL, 0);
-   g_batch.job.color1_store = true;
-   pectin_record_display(&g_batch.record.progress, mode);
-   pectin_ws_drawn(6, false);
-   return 1;
+   return copied;
 }
 
 int
 mfws_onepass(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4], int n)
 {
    pthread_mutex_lock(&g_lock);
-   pectin_order_restore(&g_order);
-   const int r = onepass_locked(src, bgra_handle, rects, n);
+   const bool stored = pectin_present_scanout(&g_scanout, g_inited, src, bgra_handle, rects, n);
    pthread_mutex_unlock(&g_lock);
-   return r;
+   return stored;
 }
 
 int

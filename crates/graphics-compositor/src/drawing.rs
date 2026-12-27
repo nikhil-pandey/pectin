@@ -13,9 +13,6 @@ use crate::submission::SLOTS;
 use crate::validation::Surface;
 use core::ffi::CStr;
 
-const QUEUE: u32 = 0;
-const DRAIN: u32 = 1;
-
 #[repr(C)]
 pub struct Stages {
     op: i32,
@@ -237,10 +234,10 @@ impl Prepared {
         match action {
             Action::Continue => {}
             Action::Queue => {
-                order::submit(jobs, QUEUE);
+                order::submit(jobs, order::QUEUE);
             }
             Action::Drain => {
-                order::submit(jobs, DRAIN);
+                order::submit(jobs, order::DRAIN);
             }
         }
         if runtime::dead() {
@@ -269,7 +266,7 @@ impl Prepared {
             let Some((binding, sample)) =
                 self.bind_one(jobs, textures, slot, stages.formats[slot], pack_small)
             else {
-                order::submit(jobs, DRAIN);
+                order::submit(jobs, order::DRAIN);
                 return Err(Failure::Declined(c"stage-or-foreign"));
             };
             bound.buffers[slot] = binding.buffer;
@@ -354,9 +351,9 @@ pub fn draw(jobs: &mut impl Jobs, alone: bool, record: impl FnOnce() -> bool) ->
     let mut sequence = 0;
     if !alone && !ok {
         runtime::declined();
-        order::submit(jobs, DRAIN);
+        order::submit(jobs, order::DRAIN);
     } else if alone && jobs.state().open.active {
-        order::submit(jobs, QUEUE);
+        order::submit(jobs, order::QUEUE);
         if runtime::dead() {
             ok = false;
         } else if ok && jobs.asynchronous() {

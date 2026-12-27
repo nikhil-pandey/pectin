@@ -11,7 +11,8 @@ use crate::schedule::{self, HeldClear, Status, Taken};
 use crate::submission::Closing;
 use core::ffi::CStr;
 
-const QUEUE: u32 = 0;
+pub(crate) const QUEUE: u32 = 0;
+pub(crate) const DRAIN: u32 = 1;
 const FORCE: u32 = 2;
 const SUBMIT_OPEN: u32 = 4;
 

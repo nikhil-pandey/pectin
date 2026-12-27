@@ -239,32 +239,34 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "drawing", "order", "params", "pipeline", "recording", "validation"] else []) + ([
+        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "drawing", "order", "params", "pipeline", "recording", "scanout", "validation"] else []) + ([
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
             "//graphics/compositor:upload.h",
-        ] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime", "storage"] else []) + ([
+        ] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime", "scanout", "storage"] else []) + ([
             "//graphics/compositor:storage.h",
-        ] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime"] else []) + ([
+        ] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime", "scanout"] else []) + ([
             "//graphics/compositor:submission.h",
-        ] if component in ["drawing", "flight", "order", "recording", "runtime"] else []) + ([
+        ] if component in ["drawing", "flight", "order", "recording", "runtime", "scanout"] else []) + ([
             "//graphics/compositor:flight.h",
             "//graphics/compositor:schedule.h",
-        ] if component in ["drawing", "order", "runtime"] else []) + ([
+        ] if component in ["drawing", "order", "runtime", "scanout"] else []) + ([
             "//graphics/compositor:validation.h",
-        ] if component in ["display", "draw_plan", "drawing", "order", "recording"] else []) + ([
+        ] if component in ["display", "draw_plan", "drawing", "order", "recording", "scanout"] else []) + ([
             "//graphics/compositor:params.h",
             "//graphics/compositor:pipeline.h",
         ] if component == "draw_plan" else []) + ([
             "//graphics/compositor:draw_plan.h",
-        ] if component in ["display", "drawing", "order", "recording"] else []) + ([
+        ] if component in ["display", "drawing", "order", "recording", "scanout"] else []) + ([
             "//graphics/compositor:display.h",
             "//graphics/compositor:picture.h",
-        ] if component in ["drawing", "order", "recording"] else []) + ([
+        ] if component in ["drawing", "order", "recording", "scanout"] else []) + ([
             "//graphics/compositor:recording.h",
-        ] if component in ["drawing", "order"] else []) + ([
+        ] if component in ["drawing", "order", "scanout"] else []) + ([
             "//graphics/compositor:order.h",
-        ] if component == "drawing" else []),
+        ] if component in ["drawing", "scanout"] else []) + ([
+            "//graphics/compositor:runtime.h",
+        ] if component == "scanout" else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",
@@ -274,7 +276,7 @@ cc_test(
         deps = [
             "//crates/graphics-compositor",
             "//tests/graphics/stream:stream_abi",
-        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime", "storage"] else []),
+        ] + (["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "recording", "runtime", "scanout", "storage"] else []),
     )
-    for component in ["batch", "display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "picture", "pipeline", "recording", "rings", "runtime", "schedule", "stage", "storage", "submission", "upload", "validation"]
+    for component in ["batch", "display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "picture", "pipeline", "recording", "rings", "runtime", "scanout", "schedule", "stage", "storage", "submission", "upload", "validation"]
 ]

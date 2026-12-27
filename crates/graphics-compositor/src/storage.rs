@@ -329,9 +329,9 @@ pub struct StreamBuffers {
 #[repr(C)]
 #[derive(Default)]
 pub struct Selected {
-    vertex: Handle,
-    params: Handle,
-    param_offset: u32,
+    pub(crate) vertex: Handle,
+    pub(crate) params: Handle,
+    pub(crate) param_offset: u32,
 }
 
 impl StreamBuffers {

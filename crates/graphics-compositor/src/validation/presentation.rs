@@ -4,6 +4,8 @@
 use super::Surface;
 use crate::compositor::{BGR10A2, BGRA8, RG16U, RGBA8, RGBA16F};
 
+pub(crate) const MAX_RECTS: usize = 96;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Color(pub [f32; 4]);
@@ -73,7 +75,7 @@ impl Surface {
     }
 
     pub fn can_copy_tiles(&self, display: &Self, count: i32) -> bool {
-        (1..=96).contains(&count)
+        (1..=MAX_RECTS as i32).contains(&count)
             && self.fmt == BGRA8
             && self.handle != 0
             && self.display_matches(display)
