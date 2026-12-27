@@ -39,6 +39,8 @@ mod pipeline;
 mod pipeline_ffi;
 mod rings;
 mod rings_ffi;
+mod schedule;
+mod schedule_ffi;
 mod stage;
 mod stage_ffi;
 mod stream;

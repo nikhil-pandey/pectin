@@ -16,6 +16,7 @@ exports_files(
         "picture.h",
         "pipeline.h",
         "rings.h",
+        "schedule.h",
         "stage.h",
         "submission.h",
         "upload.h",

@@ -307,7 +307,8 @@ flowchart TD
     Stream --> Compositor[Compositor]
     Compositor --> Present[Display copies and clears]
     Present --> Batch[Batch order and texture sync]
-    Batch --> Picture[Repeated picture detection]
+    Batch --> Schedule[Held clears, target switches and flushes]
+    Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
     Slots --> Submit[Batch submission and receipts]
     Submit --> V3D
@@ -349,7 +350,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -695,6 +696,9 @@ batch lifetime and submission.
 - [x] Port draw parameter packing and the post-transfer blur crop from `ff22589`. Compare 98,304
   parameter blocks and partially initialized inputs, preserving the unwritten tails of color programs.
   Both Darwin objects reference the Rust writers. All 131 simulated shared jobs passed.
+- [x] Move held clears, target switching and flush decisions from `6396074` to Rust. Check 128 switch
+  combinations, all 24 pending slots, signed zero, NaN and different views of one allocation. The native
+  adapter retains surfaces and executes operations under the lock. All 131 simulated jobs passed.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

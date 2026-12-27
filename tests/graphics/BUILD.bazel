@@ -238,5 +238,5 @@ cc_test(
             "//tests/graphics/stream:stream_abi",
         ],
     )
-    for component in ["batch", "geometry", "params", "picture", "pipeline", "rings", "stage", "submission", "upload", "validation"]
+    for component in ["batch", "geometry", "params", "picture", "pipeline", "rings", "schedule", "stage", "submission", "upload", "validation"]
 ]

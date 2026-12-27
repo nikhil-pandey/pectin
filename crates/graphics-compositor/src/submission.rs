@@ -1,7 +1,7 @@
 //! Submission slot rotation, queue waits and the existing GPU reset policy.
 #![forbid(unsafe_code)]
 
-const SLOTS: i32 = 24;
+pub(crate) const SLOTS: i32 = 24;
 
 #[repr(C)]
 pub struct Slots {

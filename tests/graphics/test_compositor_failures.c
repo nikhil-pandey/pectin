@@ -109,7 +109,7 @@ main(void)
    now += 2 * SECOND;
    CHECK(mfws_clear(1, &dst, clear));
    pthread_mutex_lock(&g_lock);
-   submit_batch_locked(false);
+   submit_batch_locked(PECTIN_QUEUE);
    CHECK(g_pclear.active);
    go_dead("test");
    pthread_mutex_unlock(&g_lock);
