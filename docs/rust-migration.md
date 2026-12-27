@@ -336,6 +336,7 @@ flowchart TD
     SampleNir --> Texels[Texture reads, stores and format conversions]
     Texels --> StorePlan[Memory sample results and image store conversion]
     Texels --> Texture
+    Compiler --> CsSetup[Metal compiler initialization and backend changes]
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> AcquireTexture[Texture keys, layout and refresh timing]
     Shadow --> Transfers[Mip copy order and synchronization]
@@ -433,7 +434,24 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
+    class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
+    class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
+    class Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation integrated
+    class Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers integrated
+    class Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture integrated
+    class Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit integrated
+    class Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory integrated
+    class Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock integrated
+    class Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush integrated
+    class Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll integrated
+    class Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant integrated
+    class Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews integrated
+    class Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement integrated
+    class Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants integrated
+    class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
+    class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
+    class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Compiler,AIR active
 ```
 
@@ -496,7 +514,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 2. Commands | Host verified (Linux ARM64) | Verified driver linkage with synthetic bindings. Check actual hardware jobs. |
 | 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
-| 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
+| 5. V3D | Host verified (Linux ARM64) | Verify IOKit submission, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Host verified (Linux ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux ARM64) | Verify the macOS build, SkyLight shaders, hardware readback and watchdog on the Pi. |
@@ -861,6 +879,11 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Compiler initialization from `3e20cab` matched 41,472 four-call sequences with scripted device operations.
+The comparisons covered cached successes and failures, alternate backends, resource cleanup, scratch
+allocation and optional disk caching. Both Darwin objects reference Rust. Grid, partial groups, open
+passes, mip-cache checks and 131 shared jobs passed offline. Verify real IOKit attachment on the Pi.
 
 Compiler worker scheduling from `bb019e9` matched 14,400 admission decisions and 9,620 mixed queue drains.
 In separate optimized and sanitized runs, eight producers, two cancellers and a simulated worker processed

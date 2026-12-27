@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Run under the compiler lock. Only attach, device and scratch can fail. */
+enum {
+   CS_SETUP_DRAIN, CS_SETUP_CLEAR_SHADOWS, CS_SETUP_BEGIN, CS_SETUP_ATTACH, CS_SETUP_DEVICE,
+   CS_SETUP_SCRATCH, CS_SETUP_READY, CS_SETUP_FAILED, CS_SETUP_CACHE,
+};
+bool pectin_cs_initialize(bool supplied, bool initialized, bool ready, void *context,
+                           bool (*perform)(void *, uint8_t));
+
 enum {
    PECTIN_CS_QUERY, PECTIN_CS_FETCH, PECTIN_CS_SAMPLE, PECTIN_CS_BUFFER_READ, PECTIN_CS_BUFFER_WRITE,
    PECTIN_CS_IMAGE_STORE, PECTIN_CS_LOCAL, PECTIN_CS_SUBGROUP, PECTIN_CS_OTHER,

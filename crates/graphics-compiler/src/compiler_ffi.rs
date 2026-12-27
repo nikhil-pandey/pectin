@@ -589,3 +589,22 @@ unsafe extern "C" fn pectin_cs_release_variants(
         |step, serial| unsafe { perform(context, step, serial) },
     );
 }
+
+/// # Safety
+/// Hold the compiler lock through all synchronous calls. The callback must
+/// not retain the stack context or unwind. The supplied backend and operations
+/// table must remain valid while the native device retains them.
+// SAFETY: Sole implementation of pectin_cs_initialize in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_initialize(
+    supplied: bool,
+    initialized: bool,
+    ready: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, compiler::Setup) -> bool,
+) -> bool {
+    compiler::initialize(supplied, initialized, ready, |step| {
+        // SAFETY: The native wrapper holds the lock until this call returns.
+        unsafe { perform(context, step) }
+    })
+}

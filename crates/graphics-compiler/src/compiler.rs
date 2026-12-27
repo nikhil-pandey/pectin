@@ -735,3 +735,40 @@ const _: () = {
     assert!(BufferAction::Clear as u32 == 2 && BufferAction::Reuse as u32 == 3);
     assert!(BufferAction::TooLarge as u32 == 4 && BufferAction::Unbound as u32 == 5);
 };
+
+#[repr(u8)]
+pub(crate) enum Setup {
+    Drain,
+    ClearShadows,
+    Begin,
+    Attach,
+    Device,
+    Scratch,
+    Ready,
+    Failed,
+    Cache,
+}
+
+// The connection entry point caches either result. Supplying an explicit
+// backend instead always drains outstanding jobs and starts a fresh device.
+pub(crate) fn initialize(
+    supplied: bool,
+    initialized: bool,
+    ready: bool,
+    mut step: impl FnMut(Setup) -> bool,
+) -> bool {
+    use Setup::*;
+    if supplied {
+        step(Drain);
+        step(ClearShadows);
+    } else if initialized {
+        return ready;
+    }
+    step(Begin);
+    let ok = (supplied || step(Attach)) && step(Device) && step(Scratch);
+    step(if ok { Ready } else { Failed });
+    if ok && !supplied {
+        step(Cache);
+    }
+    ok
+}

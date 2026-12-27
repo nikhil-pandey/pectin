@@ -128,42 +128,64 @@ mfcs_write_cache_behind(void)
    mf_shader_cache_write_behind();
 }
 
-int
-mfcs_init(uint32_t conn)
+static void shadow_cache_clear_locked(void);
+
+struct cs_backend {
+   const struct mf_backend_ops *ops;
+   void *backend;
+   uint32_t conn;
+   bool supplied;
+};
+
+static bool
+cs_setup_step(void *data, uint8_t step)
 {
-   pthread_mutex_lock(&g_lock);
-   if (!g_inited) {
+   const struct cs_backend *setup = data;
+   switch (step) {
+   case CS_SETUP_DRAIN: rp_drain_locked(); break;
+   case CS_SETUP_CLEAR_SHADOWS: shadow_cache_clear_locked(); break;
+   case CS_SETUP_BEGIN:
       g_inited = true;
       if (!g_log && getenv("MFCS_LOG"))
          g_log = fopen(getenv("MFCS_LOG"), "a");
-      g_kio_used = &g_kio;
-      g_ok = mf_iokit_attach(&g_kio, conn, g_log) && mf_device_init(&g_dev, &mf_iokit_ops, &g_kio) &&
-             finish_init_locked();
-      logf_("mfcs: init conn 0x%x -> %s", conn, g_ok ? "ready" : "failed");
-      if (g_ok)
-         logf_("mfcs: disk cache %s", mf_device_use_user_cache(&g_dev) ? "enabled" : "unavailable");
+      g_kio_used = setup->ops == &mf_iokit_ops ? setup->backend : NULL;
+      break;
+   case CS_SETUP_ATTACH: return mf_iokit_attach(&g_kio, setup->conn, g_log);
+   case CS_SETUP_DEVICE: return mf_device_init(&g_dev, setup->ops, setup->backend);
+   case CS_SETUP_SCRATCH: return finish_init_locked();
+   case CS_SETUP_READY:
+   case CS_SETUP_FAILED:
+      g_ok = step == CS_SETUP_READY;
+      if (!setup->supplied)
+         logf_("mfcs: init conn 0x%x -> %s", setup->conn, g_ok ? "ready" : "failed");
+      break;
+   case CS_SETUP_CACHE:
+      logf_("mfcs: disk cache %s", mf_device_use_user_cache(&g_dev) ? "enabled" : "unavailable");
+      break;
+   default: abort();
    }
-   int ok = g_ok;
+   return true;
+}
+
+static int
+cs_initialize(struct cs_backend setup)
+{
+   pthread_mutex_lock(&g_lock);
+   const bool ok = pectin_cs_initialize(setup.supplied, g_inited, g_ok, &setup, cs_setup_step);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
 
-static void shadow_cache_clear_locked(void);
+int
+mfcs_init(uint32_t conn)
+{
+   return cs_initialize((struct cs_backend){.ops = &mf_iokit_ops, .backend = &g_kio, .conn = conn});
+}
 
 int
 mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
 {
-   pthread_mutex_lock(&g_lock);
-   rp_drain_locked();
-   shadow_cache_clear_locked();
-   g_inited = true;
-   if (!g_log && getenv("MFCS_LOG"))
-      g_log = fopen(getenv("MFCS_LOG"), "a");
-   g_kio_used = ops == &mf_iokit_ops ? (struct mf_iokit *)backend : NULL;
-   g_ok = mf_device_init(&g_dev, ops, backend) && finish_init_locked();
-   int ok = g_ok;
-   pthread_mutex_unlock(&g_lock);
-   return ok;
+   return cs_initialize((struct cs_backend){.ops = ops, .backend = backend, .supplied = true});
 }
 
 /* ---- formats -------------------------------------------------------------- */
