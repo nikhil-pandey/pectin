@@ -1,0 +1,19 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "bc_parity",
+    size = "small",
+    srcs = [
+        "compiler/nir/nir_builder.h",
+        "parity.c",
+        "//graphics/compiler:air_bc.h",
+        "//graphics/compiler:air_nir_abi.c",
+    ],
+    copts = ["-UNDEBUG"],
+    includes = ["."],
+    visibility = ["//crates/graphics-air:__pkg__"],
+    deps = [
+        "//crates/graphics-air:bc_test",
+        "//graphics/compiler:bc_reference",
+    ],
+)

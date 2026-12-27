@@ -9,7 +9,6 @@ OUT="$PROJECT/build/graphics/out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 CC="$(xcrun -f clang)"
 CXX="$(xcrun -f clang++)"
-AR="$(xcrun -f ar)"
 source "$ROOT/flags.sh"
 
 mkdir -p "$OUT/obj" "$OUT/lib" "$OUT/bin" "$OUT/generated"
@@ -32,7 +31,7 @@ fi
   bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
     --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
     --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" \
-    //crates/graphics-v3d //crates/graphics-compiler //crates/graphics-compositor
+    //crates/graphics-v3d //crates/graphics-air //crates/graphics-compiler //crates/graphics-compositor
 )
 RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
@@ -53,11 +52,9 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   [[ "$ARCH" == arm64 ]] || LLVM_INC="$PROJECT/build/llvm/x86_64/include -I$PROJECT/build/llvm/source/llvm/include"
   "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air2nir.c" -o "$OUT/obj/air2nir.o"
   "$CC" $CFLAGS -c "$ROOT/compiler/air_math.c" -o "$OUT/obj/air_math.o"
-  "$CC" $CFLAGS -c "$ROOT/compiler/air_bc.c" -o "$OUT/obj/air_bc.o"
+  "$CC" $CFLAGS -c "$ROOT/compiler/air_nir_abi.c" -o "$OUT/obj/air_nir_abi.o"
   # stitchable-function reflection from AIR (what Metal asks the device compiler for)
   "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air_stitch.c" -o "$OUT/obj/air_stitch.o"
-  # the inputs of a pipeline's functions, for Metal's pipeline reflection
-  "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air_reflect.c" -o "$OUT/obj/air_reflect.o"
   # The clean-up pass pipeline, linked pass by pass (no PassBuilder). Same
   # flags LLVM itself was built with: C++17, no RTTI, no exceptions.
   "$CXX" $MACHINE -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 -g -std=c++17 -fno-rtti -fno-exceptions \
@@ -65,8 +62,8 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   # Metal compute pipelines from AIR (the Metal plug-in links libair2nir.a)
   "$CC" $CFLAGS -c "$ROOT/compiler/mfcs.c" -o "$OUT/obj/mfcs.o"
   rm -f "$OUT/lib/libair2nir.a"
-  "$AR" rcs "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math.o" "$OUT/obj/air_bc.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
-    "$OUT/obj/air_stitch.o" "$OUT/obj/air_reflect.o"
+  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
+    "$OUT/obj/air_stitch.o" "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
   install -m 644 "$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a" "$OUT/lib/libpectin_graphics_compiler.a"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"

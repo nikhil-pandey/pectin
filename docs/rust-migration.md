@@ -260,6 +260,8 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Reflect[Pipeline reflection]
+    AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> Zstd[LLVM zstd stubs]
     Compiler --> Shader[V3D shader pipeline and cache]
@@ -293,8 +295,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue integrated
-    class V3D,Compiler active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect integrated
+    class V3D,Compiler,AIR active
 ```
 
 ## Migration order and file map
@@ -326,9 +328,9 @@ table after deletion. Document any boundary change before implementing it.
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` | — | — | — | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
-| 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
@@ -430,7 +432,10 @@ every part passes review. The C reference for the extracted functions lives in `
 
 - [x] Image layout and texture transfer descriptors. Compared 66,248 layout cases and 509,214 descriptors.
 - [x] Coverage, clipping, buffer lists, depth attachments, cleanup and submission descriptors.
-- [ ] Job setup, pooling, draw encoding, packet emission and compute dispatch.
+- [x] Six job setup entry points, pooled allocations, binning prologue and branch calls. At `8995a54`, the
+  additional tests compared packet bytes for pooled, layered, multisample and branching jobs. The patched Mesa
+  command-list, packed-dot and prepared shader workloads matched C on Linux ARM64.
+- [ ] Draw encoding, rendering packets and compute dispatch.
 
 The same two patched Mesa workloads matched the C output including all six command-list dumps on Linux ARM64.
 The image layout includes Mesa 26.3.2 tiling rules from `src/broadcom/common/v3d_tiling.c`.
@@ -453,6 +458,16 @@ The Rust library exports the same eight zstd stubs for LLVM as the compiler at `
 unsupported. The parity harness compares return values and output buffers with the C reference. Both Darwin
 architectures passed a synthetic link check with the compiler archive before its consumer. Verify with the full
 Metal bundle and static LLVM on macOS before retiring the reference.
+
+The AIR port from `8995a54` links into `libair2nir.a`. The BC1–5 parity target compares expression graphs,
+including signed channels and constants. An independent run with patched Mesa compared serialized NIR bytes for
+all 112 format and texel combinations on Linux ARM64. The native bridge exposes inline builders and checks
+vector and bitfield ranges even when Mesa assertions are disabled.
+
+The reflection tests compare resource trees and diagnostics with C for 277 scripted metadata cases. Real LLVM
+18.1.8 matched all 81 lookups across 11 existing AIR fixtures using temporary declarations on Linux ARM64.
+The macOS graphics suite assembles those fixtures with the driver's LLVM. Run it and the native Metal
+reflection tests on the target before retiring either C reference.
 
 ### Compositor verification evidence
 
@@ -512,6 +527,12 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Partial job pool allocation (open).** At `8995a54` the native job setup checks the binning buffer to
+decide whether to allocate the pool. A failed first allocation can leave other buffers live and a retry can
+overwrite those pointers. If only the first succeeds, a retry can instead skip missing buffers. This is a
+code inspection finding. The Rust translation preserves the native behavior. Reproduce allocation failures
+and retries before changing ownership.
 
 **Overlapping GPU waits.** At `9d6b2a8`, the display can wait without the compositor lock. The writer wait
 reads a shared error after querying the queue. A concurrent display timeout during that query made a failed

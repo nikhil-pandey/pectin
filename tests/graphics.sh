@@ -49,6 +49,11 @@ done
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
 
+# Compare BC1–5 shader instructions before any optimizer can erase differences.
+xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$root/tests/graphics/test_bc_nir.c" -o bc_nir "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}"
+./bc_nir
+
 # Test the translator's private comparison builder against the V3D optimizer.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
@@ -59,14 +64,25 @@ xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip "$root/tests/graphics/test_uno
 # Assemble synthetic AIR modules with the same LLVM used by the driver.
 read -ra llvm_libs < "$out/llvm-static.libs"
 rm -rf config-cache prepared-cache
+reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
+    reflection_modules+=("$name.bc")
     # This host-only executable links the local LLVM archives.
     xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip "$root/tests/graphics/test_$name.c" -o "$name" \
         "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
         "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
     "./$name"
 done
+
+# Compare C and Rust trees with the driver's LLVM and the same bitcode.
+"$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/fc_null_fragment.ll" -o fc_null_fragment.bc
+xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
+    "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
+    "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "$out/lib/libpectin_graphics_compiler.a" \
+    -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
+./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc
+
 # Retain the instrumented C reference. Stable Rust does not instrument
 # its atomic operations for ThreadSanitizer, so run that check on C only.
 for check in thread address,undefined; do

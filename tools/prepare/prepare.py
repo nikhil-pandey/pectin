@@ -83,7 +83,7 @@ def source_key(build, intel):
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]:
         h.update((ROOT / name).read_bytes())
     for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta",
-                      "crates/graphics-compiler", "crates/graphics-compositor", "crates/graphics-v3d",
+                      "crates/graphics-air", "crates/graphics-compiler", "crates/graphics-compositor", "crates/graphics-v3d",
                       "crates/hevc-commands", "crates/hevc-decoder", "crates/hevc-videotoolbox"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):

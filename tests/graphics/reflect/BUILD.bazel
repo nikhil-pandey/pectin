@@ -1,0 +1,19 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "reflect_parity",
+    size = "small",
+    srcs = [
+        "llvm-c/BitReader.h",
+        "llvm-c/Core.h",
+        "metadata.c",
+        "reflect_parity.c",
+    ],
+    copts = ["-UNDEBUG"],
+    includes = ["."],
+    visibility = ["//crates/graphics-air:__pkg__"],
+    deps = [
+        "//crates/graphics-air:reflect_test",
+        "//graphics/compiler:reflect_reference",
+    ],
+)

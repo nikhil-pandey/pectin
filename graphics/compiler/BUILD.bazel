@@ -6,3 +6,29 @@ cc_library(
     textual_hdrs = ["mfcs_zstd_stubs.c"],
     visibility = ["//tests/graphics:__pkg__"],
 )
+
+cc_library(
+    name = "reflect_reference",
+    testonly = True,
+    textual_hdrs = [
+        "air_metadata.h",
+        "air_reflect.c",
+        "air_reflect.h",
+    ],
+    visibility = ["//tests/graphics/reflect:__pkg__"],
+)
+
+exports_files(
+    [
+        "air_bc.h",
+        "air_nir_abi.c",
+    ],
+    visibility = ["//tests/graphics/bc:__pkg__"],
+)
+
+cc_library(
+    name = "bc_reference",
+    testonly = True,
+    textual_hdrs = ["air_bc.c"],
+    visibility = ["//tests/graphics/bc:__pkg__"],
+)

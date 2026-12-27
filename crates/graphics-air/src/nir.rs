@@ -1,0 +1,101 @@
+//! Mesa exposes the NIR builders as C inline functions. Use opaque, scoped
+//! handles for the definitions belonging to this builder.
+#![allow(unsafe_code, reason = "Mesa generated NIR builders and air_bc.h")]
+
+use core::ffi::c_void;
+use core::marker::PhantomData;
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct Def<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
+
+// Mesa uses one-bit predicates. Passing one to a numeric immediate builder
+// reaches an unreachable path in nir_const_value_for_float.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct Pred<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Builder<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
+
+// SAFETY: The corresponding wrappers in air_nir_abi.c borrow b and its
+// definitions synchronously. Results remain owned by the same shader.
+macro_rules! builders {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ident;)*) => {
+        impl<'a> Builder<'a> {
+            $(
+                pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
+                    unsafe extern "C" {
+                        #[link_name = concat!("pectin_nir_bc_", stringify!($name))]
+                        fn emit<'a>(b: *mut c_void, $($arg: $ty),*) -> $out<'a>;
+                    }
+                    // SAFETY: Only this module can construct handles. All
+                    // definitions in this call borrow the same shader.
+                    unsafe { emit(self.0, $($arg),*) }
+                }
+            )*
+        }
+    };
+}
+
+builders! {
+    imm_false() -> Pred;
+    imm_float(value: f32) -> Def;
+    imm_vec3(x: f32, y: f32, z: f32) -> Def;
+    b2f32(x: Pred<'a>) -> Def;
+    u2f32(x: Def<'a>) -> Def;
+    i2f32(x: Def<'a>) -> Def;
+    inot(x: Pred<'a>) -> Pred;
+    fmul_imm(x: Def<'a>, value: f64) -> Def;
+    iadd_imm(x: Def<'a>, value: i64) -> Def;
+    imul_imm(x: Def<'a>, value: i64) -> Def;
+    isub_imm(value: u64, x: Def<'a>) -> Def;
+    iand_imm(x: Def<'a>, value: u64) -> Def;
+    ieq_imm(x: Def<'a>, value: u64) -> Pred;
+    uge_imm(x: Def<'a>, value: u64) -> Pred;
+    ult_imm(x: Def<'a>, value: u64) -> Pred;
+    ishl_imm(x: Def<'a>, bits: u32) -> Def;
+    ushr_imm(x: Def<'a>, bits: u32) -> Def;
+    channel(x: Def<'a>, index: u32) -> Def;
+    replicate3(x: Def<'a>) -> Def;
+    ubitfield_extract_imm(x: Def<'a>, offset: u32, width: u32) -> Def;
+    ibitfield_extract_imm(x: Def<'a>, offset: u32, width: u32) -> Def;
+    insert_alpha(x: Def<'a>, element: Def<'a>) -> Def;
+    iand(x: Pred<'a>, y: Pred<'a>) -> Pred;
+    ior(x: Def<'a>, y: Def<'a>) -> Def;
+    ishl(x: Def<'a>, y: Def<'a>) -> Def;
+    ushr(x: Def<'a>, y: Def<'a>) -> Def;
+    uge(x: Def<'a>, y: Def<'a>) -> Pred;
+    ilt(x: Def<'a>, y: Def<'a>) -> Pred;
+    fmul(x: Def<'a>, y: Def<'a>) -> Def;
+    fmax(x: Def<'a>, y: Def<'a>) -> Def;
+    flrp(x: Def<'a>, y: Def<'a>, t: Def<'a>) -> Def;
+    bcsel(cond: Pred<'a>, x: Def<'a>, y: Def<'a>) -> Def;
+    vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) -> Def;
+    vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
+}
+
+/// # Safety
+/// Supply an exclusive builder and live 32-bit NIR definitions in its shader.
+/// As specified in air_bc.h, BC1/4 require two words and BC2/3/5 four.
+/// Both coordinate arguments must be scalar texel indices in 0..4.
+// SAFETY: Sole implementation of the mf_bc_texel declaration in air_bc.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_bc_texel(
+    b: *mut c_void,
+    kind: u32,
+    signed: bool,
+    block: *mut c_void,
+    x: *mut c_void,
+    y: *mut c_void,
+) -> *mut c_void {
+    crate::bc::texel(
+        Builder(b, PhantomData),
+        kind,
+        signed,
+        Def(block, PhantomData),
+        Def(x, PhantomData),
+        Def(y, PhantomData),
+    )
+    .0
+}
