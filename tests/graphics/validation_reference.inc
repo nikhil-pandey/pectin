@@ -118,3 +118,63 @@ reference_texture(const struct mfws_draw *d, struct stage_draw n, int t)
    }
    return NULL;
 }
+
+/* Display eligibility and clear geometry from mfws.c at f1935f6. */
+static bool reference_pair(const struct mfws_surface *src, const struct mfws_surface *bgra)
+{
+   const bool ok = bgra->handle && (src->fmt == MFWS_FMT_RGBA16F || src->fmt == MFWS_FMT_BGRA8) && bgra->fmt == MFWS_FMT_BGRA8 && bgra->bpp == 4 &&
+                   bgra->width == src->width && bgra->height == src->height && bgra->handle != src->handle &&
+                   (uint64_t)bgra->bo_offset + (uint64_t)bgra->pitch * bgra->height <= bgra->len;
+   return ok;
+}
+
+static bool reference_tiles(const struct mfws_surface *src, const struct mfws_surface *bgra, int n)
+{
+   if (n <= 0 || n > 96 || src->fmt != MFWS_FMT_BGRA8 ||
+       bgra->fmt != MFWS_FMT_BGRA8 || src->width != bgra->width || src->height != bgra->height ||
+       !src->handle || !bgra->handle || src->handle == bgra->handle)
+      return 0;
+   return true;
+}
+
+static void reference_copy(float *o)
+{
+   enum { VERTEX_STRIDE = 40 };
+   memset(o, 0, 6 * VERTEX_STRIDE);
+   static const float xy[6][2] = { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { 1, -1 }, { -1, -1 } };
+   for (int i = 0; i < 6; i++)
+      memcpy(o + i * (VERTEX_STRIDE / 4), xy[i], sizeof(xy[i]));
+}
+
+static int reference_clear(const struct mfws_surface *dst, const float rgba[4], float result[4], struct mfws_vertex *vertices)
+{
+   if (!dst->width || !dst->height) return 0;
+   float c[4];
+   for (int i = 0; i < 4; i++)
+      c[i] = rgba[i] < 0.0f ? 0.0f : (rgba[i] > 1.0f ? 1.0f : rgba[i]);
+   memcpy(result, c, sizeof(c));
+   const int dfmt = dst->fmt;
+   const bool f16_zero = dfmt == MFWS_FMT_RGBA16F && c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f && c[3] == 0.0f;
+   const bool all_zero = c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f && c[3] == 0.0f;
+   if (dfmt == MFWS_FMT_RG16U && !all_zero)
+      return 0; /* only zero clears for unsigned integer targets */
+   const bool can_hw_clear = dfmt == MFWS_FMT_BGRA8 || dfmt == MFWS_FMT_RGBA8 || f16_zero ||
+                             dfmt == MFWS_FMT_RG16U || dfmt == MFWS_FMT_BGR10A2;
+   const uint32_t dbpp = dfmt == MFWS_FMT_RGBA16F ? 8u : 4u;
+   if (can_hw_clear && dst->handle && dst->va && dst->bpp != 1 && dst->width <= 8192 && dst->height <= 8192 &&
+       dst->pitch >= dst->width * dbpp && (dst->bo_offset & 3u) == 0 &&
+       (uint64_t)dst->bo_offset + (uint64_t)dst->pitch * dst->height <= dst->len) {
+      return PECTIN_CLEAR_HW;
+   }
+   const float w = (float)dst->width, h = (float)dst->height;
+   const struct mfws_vertex v[6] = {
+      { 0.0f, 0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+      { w,    0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+      { 0.0f, h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+      { w,    0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+      { w,    h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+      { 0.0f, h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
+   };
+   memcpy(vertices, v, sizeof(v));
+   return PECTIN_CLEAR_DRAW;
+}

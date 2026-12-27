@@ -39,6 +39,7 @@ rust_static_library(
         "src/texture/ycc.rs",
         "src/upload_ffi.rs",
         "src/validation.rs",
+        "src/validation/presentation.rs",
         "src/validation_ffi.rs",
     ],
     crate_name = "pectin_graphics_compositor",

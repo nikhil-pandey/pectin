@@ -88,4 +88,51 @@ validate_texture(const struct mfws_draw *d, const struct stage_draw *n, int t)
 {
    return pectin_validate_texture(surface_fields(&d->tex[t], n->fmt[t], true), n->op, t, d->dst.handle);
 }
+
+struct pectin_color { float rgba[4]; };
+struct pectin_clear { struct pectin_color color; uint32_t action; };
+struct pectin_quad { struct mfws_vertex vertices[6]; };
+enum { PECTIN_CLEAR_REJECT, PECTIN_CLEAR_DRAW, PECTIN_CLEAR_HW };
+_Static_assert(sizeof(struct pectin_color) == 16 && _Alignof(struct pectin_color) == 4 &&
+               offsetof(struct pectin_color, rgba) == 0, "clear color");
+_Static_assert(sizeof(struct pectin_clear) == 20 && _Alignof(struct pectin_clear) == 4 &&
+               offsetof(struct pectin_clear, color) == 0 && offsetof(struct pectin_clear, action) == 16, "clear");
+_Static_assert(sizeof(struct pectin_quad) == 240 && _Alignof(struct pectin_quad) == 4 &&
+               offsetof(struct pectin_quad, vertices) == 0 && sizeof(struct mfws_vertex) == 40 &&
+               offsetof(struct mfws_vertex, x) == 0 && offsetof(struct mfws_vertex, y) == 4 &&
+               offsetof(struct mfws_vertex, r) == 24 && offsetof(struct mfws_vertex, g) == 28 &&
+               offsetof(struct mfws_vertex, b) == 32 && offsetof(struct mfws_vertex, a) == 36, "full quad");
+
+struct pectin_clear pectin_plan_clear(struct pectin_surface dst, struct pectin_color input);
+struct pectin_quad pectin_full_quad(uint32_t width, uint32_t height, struct pectin_color color, bool copy);
+bool pectin_display_pair(struct pectin_surface src, struct pectin_surface display);
+bool pectin_tile_copy(struct pectin_surface src, struct pectin_surface display, int count);
+
+static inline struct pectin_surface
+display_fields(const struct mfws_surface *s)
+{
+   return (struct pectin_surface){.handle = s->handle, .width = s->width, .height = s->height, .fmt = s->fmt};
+}
+
+static inline struct pectin_surface
+display_storage(const struct mfws_surface *s)
+{
+   struct pectin_surface result = display_fields(s);
+   if (s->handle) {
+      result.offset = s->bo_offset;
+      result.pitch = s->pitch;
+      result.len = s->len;
+      result.bpp = s->bpp;
+   }
+   return result;
+}
+
+static inline struct pectin_clear
+plan_clear(const struct mfws_surface *s, const float rgba[4])
+{
+   struct pectin_surface dst = display_storage(s);
+   if (s->handle)
+      dst.va = s->va;
+   return pectin_plan_clear(dst, (struct pectin_color){{rgba[0], rgba[1], rgba[2], rgba[3]}});
+}
 #endif

@@ -1738,9 +1738,7 @@ mfws_onepass_pair(const struct mfws_surface *src, const struct mfws_surface *bgr
    for (uint32_t i = 0; i < sizeof(g_twins) / sizeof(g_twins[0]); i++)
       if (g_twins[i].bgra.handle && g_twins[i].src.handle == src->handle && g_twins[i].src.va == src->va)
          at = i;
-   const bool ok = bgra->handle && (src->fmt == MFWS_FMT_RGBA16F || src->fmt == MFWS_FMT_BGRA8) && bgra->fmt == MFWS_FMT_BGRA8 && bgra->bpp == 4 &&
-                   bgra->width == src->width && bgra->height == src->height && bgra->handle != src->handle &&
-                   (uint64_t)bgra->bo_offset + (uint64_t)bgra->pitch * bgra->height <= bgra->len;
+   const bool ok = pectin_display_pair(display_fields(src), display_storage(bgra));
    if (ok) {
       if (at == ~0u)
          at = g_twin_next++ % (sizeof(g_twins) / sizeof(g_twins[0]));
@@ -1790,9 +1788,8 @@ copy_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4
 static int
 copy_tiles_locked(const struct mfws_surface *src, const struct mfws_surface *bgra, int (*rects)[4], int n)
 {
-   if (!g_inited || g_dead || n <= 0 || n > 96 || src->fmt != MFWS_FMT_BGRA8 ||
-       bgra->fmt != MFWS_FMT_BGRA8 || src->width != bgra->width || src->height != bgra->height ||
-       !src->handle || !bgra->handle || src->handle == bgra->handle || mfws_off("tilecopy"))
+   if (!g_inited || g_dead || n <= 0 || n > 96 ||
+       !pectin_tile_copy(display_fields(src), display_fields(bgra), n) || mfws_off("tilecopy"))
       return 0;
    struct mf_rect touch[96];
    for (int i = 0; i < n; i++)
@@ -1840,10 +1837,8 @@ onepass_locked(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects
    const struct draw_streams streams = draw_streams(6 * VERTEX_STRIDE, PARAM_STRIDE);
    struct mf_bo *vb = streams.vertex;
    float *o = (float *)((uint8_t *)vb->map + g_batch.vb_used);
-   memset(o, 0, 6 * VERTEX_STRIDE);
-   static const float xy[6][2] = { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { 1, -1 }, { -1, -1 } };
-   for (int i = 0; i < 6; i++)
-      memcpy(o + i * (VERTEX_STRIDE / 4), xy[i], sizeof(xy[i]));
+   const struct pectin_quad quad = pectin_full_quad(0, 0, (struct pectin_color){0}, true);
+   memcpy(o, quad.vertices, sizeof(quad.vertices));
    struct mf_draw md;
    memset(&md, 0, sizeof(md));
    md.pipeline = p;
@@ -1896,26 +1891,16 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
 {
    if (!mfws_enabled() || !dst || !rgba || !dst->width || !dst->height)
       return 0;
-   float c[4];
-   for (int i = 0; i < 4; i++)
-      c[i] = rgba[i] < 0.0f ? 0.0f : (rgba[i] > 1.0f ? 1.0f : rgba[i]);
-   const int dfmt = dst->fmt;
-   const bool f16_zero = dfmt == MFWS_FMT_RGBA16F && c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f && c[3] == 0.0f;
-   const bool all_zero = c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f && c[3] == 0.0f;
-   if (dfmt == MFWS_FMT_RG16U && !all_zero)
-      return 0; /* only zero clears for unsigned integer targets */
-   const bool can_hw_clear = dfmt == MFWS_FMT_BGRA8 || dfmt == MFWS_FMT_RGBA8 || f16_zero ||
-                             dfmt == MFWS_FMT_RG16U || dfmt == MFWS_FMT_BGR10A2;
-   const uint32_t dbpp = dfmt == MFWS_FMT_RGBA16F ? 8u : 4u;
-   if (can_hw_clear && dst->handle && dst->va && dst->bpp != 1 && dst->width <= 8192 && dst->height <= 8192 &&
-       dst->pitch >= dst->width * dbpp && (dst->bo_offset & 3u) == 0 &&
-       (uint64_t)dst->bo_offset + (uint64_t)dst->pitch * dst->height <= dst->len) {
+   const struct pectin_clear plan = plan_clear(dst, rgba);
+   if (plan.action == PECTIN_CLEAR_REJECT)
+      return 0;
+   if (plan.action == PECTIN_CLEAR_HW) {
       pthread_mutex_lock(&g_lock);
       if (init_locked(conn)) {
          switch_target_locked(dst, NULL, 0, NULL);
          if (g_batch.active && g_batch.draws > 0)
             submit_batch_locked(false);
-         if (!g_dead && !g_batch.active && begin_locked(dst, MF_LOAD_CLEAR, c)) {
+         if (!g_dead && !g_batch.active && begin_locked(dst, MF_LOAD_CLEAR, plan.color.rgba)) {
             g_stats.draws++;
             g_stats.hw_clears++;
             pthread_mutex_unlock(&g_lock);
@@ -1924,7 +1909,7 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
          if (!g_dead && g_batch.active && same_surface(&g_batch.dst, dst) && g_batch.draws == 0) {
             g_batch.job.load = MF_LOAD_CLEAR;
             g_batch.job.render_bbox_only = false;
-            memcpy(g_batch.job.clear_color, c, sizeof(c));
+            memcpy(g_batch.job.clear_color, plan.color.rgba, sizeof(plan.color.rgba));
             g_stats.draws++;
             g_stats.hw_clears++;
             pthread_mutex_unlock(&g_lock);
@@ -1933,15 +1918,7 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
       }
       pthread_mutex_unlock(&g_lock);
    }
-   const float w = (float)dst->width, h = (float)dst->height;
-   const struct mfws_vertex v[6] = {
-      { 0.0f, 0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-      { w,    0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-      { 0.0f, h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-      { w,    0.0f, 0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-      { w,    h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-      { 0.0f, h,    0, 0, 0, 0, c[0], c[1], c[2], c[3] },
-   };
+   const struct pectin_quad quad = pectin_full_quad(dst->width, dst->height, plan.color, false);
    struct mfws_draw d;
    memset(&d, 0, sizeof(d));
    d.dst = *dst;
@@ -1952,7 +1929,7 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
    d.clip_y0 = 0;
    d.clip_x1 = (int)dst->width;
    d.clip_y1 = (int)dst->height;
-   d.verts = v;
+   d.verts = quad.vertices;
    d.count = 6;
    return mfws_draw(conn, &d);
 }

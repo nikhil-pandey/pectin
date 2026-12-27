@@ -1,6 +1,7 @@
 #include "validation.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 #include "validation_reference.inc"
 
@@ -29,8 +30,58 @@ static void check_bounds(struct mfws_draw *d, struct stage_draw n, int t, struct
    compare(reference_target(&target, n), validate_target(&target, &n));
 }
 
+static void check_display(void)
+{
+   const float colors[][4] = {
+      {0, 0, 0, 0}, {-1, -0.0f, 0, -2}, {1, 2, -1, 0.5f}, {NAN, -INFINITY, INFINITY, 0},
+   };
+   const int counts[] = {-1, 0, 1, 96, 97};
+   float positions[60];
+   reference_copy(positions);
+   struct pectin_quad copy = pectin_full_quad(0, 0, (struct pectin_color){0}, true);
+   assert(!memcmp(positions, &copy, sizeof(copy)));
+
+   for (int fmt = -1; fmt <= MFWS_FMT_RG16U + 1; ++fmt) {
+      for (unsigned bits = 0; bits < 512; ++bits) {
+         struct mfws_surface dst = surface();
+         dst.fmt = fmt;
+         if (bits & 1) dst.handle = 0;
+         if (bits & 2) dst.va = 0;
+         if (bits & 4) dst.bo_offset = 1;
+         if (bits & 8) dst.pitch = 31;
+         if (bits & 16) dst.bpp = 1;
+         if (bits & 32) dst.width = 8193;
+         if (bits & 64) dst.height = 8193;
+         if (bits & 128) dst.len = UINT32_MAX;
+         if (bits & 256) dst.bo_offset = UINT32_MAX - 3;
+         for (unsigned k = 0; k < sizeof colors / sizeof colors[0]; ++k) {
+            float color[4];
+            struct mfws_vertex vertices[6];
+            int action = reference_clear(&dst, colors[k], color, vertices);
+            struct pectin_clear plan = plan_clear(&dst, colors[k]);
+            assert((int)plan.action == action);
+            assert(!memcmp(color, plan.color.rgba, sizeof color));
+            if (action == PECTIN_CLEAR_DRAW) {
+               struct pectin_quad quad = pectin_full_quad(dst.width, dst.height, plan.color, false);
+               assert(!memcmp(vertices, quad.vertices, sizeof vertices));
+            }
+         }
+         for (int f = 0; f <= MFWS_FMT_RGBA16F; ++f) {
+            struct mfws_surface src = surface();
+            src.fmt = f;
+            src.handle = (bits >> 1) % 3;
+            assert(pectin_display_pair(display_fields(&src), display_storage(&dst)) == reference_pair(&src, &dst));
+            for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; ++i)
+               assert(pectin_tile_copy(display_fields(&src), display_fields(&dst), counts[i]) ==
+                      reference_tiles(&src, &dst, counts[i]));
+         }
+      }
+   }
+}
+
 int main(void)
 {
+   check_display();
    const int taps[] = {-1, 0, 1, 8, 9, 101, 102, 164, 165};
    struct mfws_draw d = {.dst = surface()};
    struct stage_draw n = {.ntex = 2, .used = {true, true}};

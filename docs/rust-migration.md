@@ -297,7 +297,8 @@ flowchart TD
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
-    Compositor --> Batch[Batch order and texture sync]
+    Compositor --> Present[Display copies and clears]
+    Present --> Batch[Batch order and texture sync]
     Batch --> Picture[Repeated picture detection]
     Picture --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
@@ -335,7 +336,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -638,6 +639,9 @@ batch lifetime and submission.
 - [x] Finish fragment shader construction from `9d21b0c` in Rust. The native Mesa suite compares 302
   complete shaders in addition to 2,268 builder cases. A separate full C comparison matched 2,747 serialized
   shaders (10,247,780 bytes). The simulated kernel accepted all 131 shared jobs.
+- [x] Compare 38,912 clear plans, 58,368 display pairs and 291,840 tile copy decisions from `f1935f6`.
+  Verify the six vertices for the existing clear draw and clip-space copy. All 131 simulated jobs passed
+  with the Rust pass planner and display changes together.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 
