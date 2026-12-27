@@ -5845,23 +5845,23 @@ rp_draw_fixed(struct rp_draw_context *ctx, uint32_t slot)
    const struct mfrp_draw_state *st = ctx->st;
    const struct mfrp_draw *dr = ctx->dr;
    const struct mf_draw *d = &ctx->draw;
-   if (pectin_fixed_draw((struct pectin_bound_draw){
-          .viewport = {d->vp_x, d->vp_y, d->vp_w, d->vp_h}, .width = ps->width, .height = ps->height,
-          .vertices = dr->vertex_count, .stride = d->vb.stride, .instances = dr->instance_count,
-          .primitive = dr->primitive, .index_type = dr->indexed ? dr->index_type : 0,
-          .offset = dr->vertex_start || dr->base_vertex || dr->base_instance,
-       }) && ctx->ubos[2] && ctx->ubos[2] != ps->zero_bo &&
-       (!st->vs.buffers[2].bytes || st->vs.buffers[2].bytes_len >= 64)) {
-      ps->qc[slot] = (struct rp_qc_bounds){
-         .strip = dr->primitive == 4,
-         .vertex = d->vb.bo, .matrix = ctx->ubos[2], .index = d->index_bo,
-         .voff = d->vb.offset, .moff = ctx->offs[2], .ioff = d->index_offset, .n = dr->vertex_count,
-         .index_bytes = dr->indexed ? (dr->index_type ? 4u : 2u) : 0,
-         .vertex_bytes = st->vs.buffers[1].bytes ? st->vs.buffers[1].bytes_len : st->vs.buffers[1].size
-      };
-      return true;
-   }
-   return false;
+   const struct pectin_bound_draw draw = {
+      .viewport = {d->vp_x, d->vp_y, d->vp_w, d->vp_h}, .width = ps->width, .height = ps->height,
+      .vertices = dr->vertex_count, .stride = d->vb.stride, .instances = dr->instance_count,
+      .primitive = dr->primitive, .index_type = dr->indexed ? dr->index_type : 0,
+      .offset = dr->vertex_start || dr->base_vertex || dr->base_instance,
+   };
+   const struct pectin_fixed_layout layout = pectin_fixed_layout(
+      draw, dr->indexed, ctx->ubos[2] != NULL, ctx->ubos[2] == ps->zero_bo, st->vs.buffers);
+   if (!layout.valid)
+      return false;
+   ps->qc[slot] = (struct rp_qc_bounds){
+      .strip = layout.strip,
+      .vertex = d->vb.bo, .matrix = ctx->ubos[2], .index = d->index_bo,
+      .voff = d->vb.offset, .moff = ctx->offs[2], .ioff = d->index_offset, .n = dr->vertex_count,
+      .index_bytes = layout.index_bytes, .vertex_bytes = layout.vertex_bytes
+   };
+   return true;
 }
 
 static void
@@ -6058,12 +6058,10 @@ rp_read_position(const void *context, uint32_t i)
    if (source->indices) {
       ix = 0;
       memcpy(&ix, source->indices + i * source->index_bytes, source->index_bytes);
-      if (ix == (source->index_bytes == 2 ? 0xffffu : 0xffffffffu))
-         return (struct pectin_position){0};
    }
-   const uint64_t off = 48ull * ix;
+   const uint32_t off = pectin_position_offset(ix, source->index_bytes, source->vertex_bytes);
    struct pectin_position pos = {0};
-   if (off + sizeof(pos) <= source->vertex_bytes)
+   if (off != UINT32_MAX)
       memcpy(&pos, source->vertices + off, sizeof(pos));
    return pos;
 }
@@ -6080,7 +6078,7 @@ rp_cover_draw(struct mfrp_pass *ps, const struct rp_qc_bounds *q, mfrp_ws_lookup
    if (!q->n)
       return false;
    const uint8_t *vp = rp_qc_input(q->vertex, q->voff, q->vertex_bytes, lookup, ctx);
-   const uint8_t *mp = rp_qc_input(q->matrix, q->moff, 64, lookup, ctx);
+   const uint8_t *mp = rp_qc_input(q->matrix, q->moff, sizeof(struct pectin_transform), lookup, ctx);
    const uint8_t *ip = rp_qc_input(q->index, q->ioff, q->index_bytes * q->n, lookup, ctx);
    if (!vp || !mp || (q->index_bytes && !ip))
       return false;

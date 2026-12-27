@@ -422,6 +422,8 @@ impl Job {
 
 // WindowServer's known transform reads one matrix and 48-byte vertices.
 // Only triangle lists and strips with a full-surface viewport use this path.
+const FIXED_STRIDE: u32 = 48;
+
 #[repr(C)]
 pub(crate) struct BoundDraw {
     viewport: [f32; 4],
@@ -435,6 +437,15 @@ pub(crate) struct BoundDraw {
     offset: bool,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct FixedLayout {
+    vertex_bytes: u32,
+    index_bytes: u8,
+    strip: bool,
+    valid: bool,
+}
+
 impl BoundDraw {
     pub(crate) fn fixed(&self) -> bool {
         matches!(self.primitive, 3 | 4)
@@ -442,9 +453,49 @@ impl BoundDraw {
             && self.instances == 1
             && (3..=192).contains(&self.vertices)
             && self.index_type <= 1
-            && self.stride == 48
+            && self.stride == FIXED_STRIDE
             && self.viewport == [0.0, 0.0, self.width as f32, self.height as f32]
     }
+
+    pub(crate) fn layout(
+        &self,
+        indexed: bool,
+        has_matrix: bool,
+        zero_matrix: bool,
+        matrix_upload: impl FnOnce() -> Option<u32>,
+        vertex_bytes: impl FnOnce() -> u32,
+    ) -> FixedLayout {
+        // Retained buffers are checked when mapped. For setBytes even an
+        // empty upload must be distinguished from a retained buffer.
+        if !self.fixed()
+            || !has_matrix
+            || zero_matrix
+            || matrix_upload().is_some_and(|n| n < size_of::<crate::render::Transform>() as u32)
+        {
+            return FixedLayout::default();
+        }
+        FixedLayout {
+            vertex_bytes: vertex_bytes(),
+            index_bytes: match (indexed, self.index_type) {
+                (false, _) => 0,
+                (true, 0) => 2,
+                (true, _) => 4,
+            },
+            strip: self.primitive == 4,
+            valid: true,
+        }
+    }
+}
+
+// Reject restart indices and require just the position, since the remaining
+// attributes of a referenced vertex can be unwritten.
+pub(crate) fn position_offset(index: u32, index_bytes: u32, vertex_bytes: u32) -> Option<u32> {
+    if (index_bytes == 2 && index == u32::from(u16::MAX)) || index == u32::MAX {
+        return None;
+    }
+    let offset = index.checked_mul(FIXED_STRIDE)?;
+    let end = offset.checked_add(size_of::<crate::render::Position>() as u32)?;
+    (end <= vertex_bytes).then_some(offset)
 }
 
 // A full-surface scissor offers no tighter bound than the pass itself.
@@ -459,6 +510,11 @@ const _: () = {
     assert!(offset_of!(BoundDraw, stride) == 28 && offset_of!(BoundDraw, instances) == 32);
     assert!(offset_of!(BoundDraw, primitive) == 36 && offset_of!(BoundDraw, index_type) == 37);
     assert!(offset_of!(BoundDraw, offset) == 38);
+    assert!(size_of::<FixedLayout>() == 8 && align_of::<FixedLayout>() == 4);
+    assert!(
+        offset_of!(FixedLayout, vertex_bytes) == 0 && offset_of!(FixedLayout, index_bytes) == 4
+    );
+    assert!(offset_of!(FixedLayout, strip) == 5 && offset_of!(FixedLayout, valid) == 6);
 };
 
 pub(crate) fn split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {

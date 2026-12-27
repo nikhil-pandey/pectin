@@ -452,6 +452,12 @@ extern "C" fn pectin_fixed_draw(draw: resources::BoundDraw) -> bool {
 
 // SAFETY: Sole scalar implementation declared in mfcs_pass.h.
 #[unsafe(no_mangle)]
+extern "C" fn pectin_position_offset(index: u32, index_bytes: u32, vertex_bytes: u32) -> u32 {
+    resources::position_offset(index, index_bytes, vertex_bytes).unwrap_or(u32::MAX)
+}
+
+// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
 extern "C" fn pectin_partial_clip(
     width: u32,
     height: u32,
@@ -679,16 +685,41 @@ pub(crate) unsafe fn copy_fragment_value(
 
 /// # Safety
 /// The buffer must have an initialized bytes pointer and a length when non-null.
-unsafe fn upload_len(buffer: &MaybeUninit<Buffer>) -> u32 {
+unsafe fn upload_len(buffer: &MaybeUninit<Buffer>) -> Option<u32> {
     let b = buffer.as_ptr();
     // SAFETY: A null pointer needs no length. Rust never follows the pointer.
     unsafe {
         if (*b).bytes.is_null() {
-            0
+            None
         } else {
-            (*b).bytes_len
+            Some((*b).bytes_len)
         }
     }
+}
+
+/// # Safety
+/// Lend the immutable, aligned vertex binding array. For a recognized draw
+/// with a bound, nonzero matrix, slot 2 must supply its bytes pointer and
+/// length if non-null. If that check succeeds, slot 1 must supply its bytes
+/// pointer and the associated upload length or native buffer size.
+// SAFETY: Sole implementation matching pectin_fixed_layout in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fixed_layout(
+    draw: resources::BoundDraw,
+    indexed: bool,
+    has_matrix: bool,
+    zero_matrix: bool,
+    buffers: &[MaybeUninit<Buffer>; BUFFERS],
+) -> resources::FixedLayout {
+    draw.layout(
+        indexed,
+        has_matrix,
+        zero_matrix,
+        // SAFETY: Only a bound matrix reaches this query. Its bytes stay native.
+        || unsafe { upload_len(&buffers[2]) },
+        // SAFETY: Only the selected length is required on the accepted draw.
+        || unsafe { upload_len(&buffers[1]).unwrap_or_else(|| (*buffers[1].as_ptr()).size) },
+    )
 }
 
 /// # Safety
@@ -720,7 +751,7 @@ unsafe extern "C" fn pectin_bind_stage(
     }
     .bind(
         // SAFETY: Selected slots supply the pointer and any required length.
-        |slot| unsafe { upload_len(&buffers[slot]) },
+        |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0),
         // SAFETY: Only selected slots without an upload need a handle.
         |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
         |slot| {
@@ -773,7 +804,7 @@ unsafe extern "C" fn pectin_bind_vertices(
             )
         },
         // SAFETY: Selected slots supply the pointer and any required length.
-        |slot| unsafe { upload_len(&buffers[slot]) != 0 },
+        |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0) != 0,
         // SAFETY: Only selected slots without an upload need a handle.
         |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
         // SAFETY: The caller retains the pass and writable draw buffers.

@@ -328,6 +328,7 @@ flowchart TD
     Visibility --> V3D
     Attachments --> Coverage[WindowServer triangle and strip bounds]
     Coverage --> Bounds[WindowServer coverage eligibility and scissor limits]
+    Bounds --> DrawLayout[Matrix eligibility and indexed position offsets]
     Bounds --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
@@ -477,7 +478,7 @@ flowchart TD
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
-    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues integrated
+    class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout integrated
     class Compiler,AIR active
 ```
 
@@ -781,6 +782,12 @@ WindowServer tile coverage from `20fd91c` matched 7,980 triangle list and strip 
 fetches individual positions from retained uploads. Rust checks the transform and computes padded pixel
 rectangles. The existing mip cache workload passed its indexed coverage and conservative render list checks.
 Both Darwin architectures reference the Rust calculation.
+
+The fixed draw layout from `6f9dfd0` matched the C functions at `72ea412` for 81,920 draw decisions,
+66,048 unaligned position reads and 82,944 offset checks in optimized and native sanitizer comparisons.
+The temporary comparison covered matrix uploads, zero buffers, index widths, restart indices and the
+reported vertex length directly. The existing separated-triangle fixture starts with a prepared layout.
+Its 12 modes passed with offline V3D. C retains the mapped buffer reads.
 
 WindowServer coverage eligibility from `4303980` matched 1,296 scissor rectangles, 9,216 draw shapes
 and 65,536 pass decisions. The native adapter only considers a matrix upload after the fixed-position

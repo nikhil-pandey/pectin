@@ -100,6 +100,21 @@ _Static_assert(sizeof(struct pectin_bound_draw) == 40 && _Alignof(struct pectin_
                offsetof(struct pectin_bound_draw, primitive) == 36 && offsetof(struct pectin_bound_draw, index_type) == 37 &&
                offsetof(struct pectin_bound_draw, offset) == 38, "pectin_bound_draw");
 bool pectin_fixed_draw(struct pectin_bound_draw);
+struct pectin_fixed_layout {
+   uint32_t vertex_bytes;
+   uint8_t index_bytes;
+   bool strip, valid;
+};
+_Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin_fixed_layout) == 4 &&
+               offsetof(struct pectin_fixed_layout, vertex_bytes) == 0 && offsetof(struct pectin_fixed_layout, index_bytes) == 4 &&
+               offsetof(struct pectin_fixed_layout, strip) == 5 && offsetof(struct pectin_fixed_layout, valid) == 6,
+               "pectin_fixed_layout");
+/* Lend the vertex bindings for this call. Only selected slots need their
+ * upload pointer and length, or the retained vertex buffer's size. */
+struct pectin_fixed_layout pectin_fixed_layout(struct pectin_bound_draw, bool indexed, bool has_matrix, bool zero_matrix,
+                                              const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS]);
+/* UINT32_MAX rejects a restart index or a position outside the supplied span. */
+uint32_t pectin_position_offset(uint32_t index, uint32_t index_bytes, uint32_t vertex_bytes);
 bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
 /* Bit zero is depth, bit one is stencil. */
 uint8_t pectin_split_aspects(bool depth, bool stencil, bool packed);
