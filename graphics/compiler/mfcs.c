@@ -1068,23 +1068,32 @@ place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
    return true;
 }
 
+static bool
+cs_cleanup_pass(void *shader, uint8_t pass)
+{
+   nir_shader *s = shader;
+   bool progress = false;
+   switch (pass) {
+   case CS_LOWER_VARS_TO_SSA: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
+   case CS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
+   case CS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
+   case CS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
+   case CS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
+   case CS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
+   case CS_CONVERT_TO_LCSSA: nir_convert_to_lcssa(s, true, true); break;
+   case CS_DIVERGENCE_ANALYSIS: nir_divergence_analysis(s); break;
+   case CS_REMOVE_DEAD_VARIABLES: NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL); break;
+   default: abort();
+   }
+   return progress;
+}
+
 /* does a loop run for a different number of rounds from thread to thread? */
 static bool
 cs_has_uneven_loop(const nir_shader *tmpl)
 {
    nir_shader *c = nir_shader_clone(NULL, tmpl);
-   NIR_PASS(_, c, nir_lower_vars_to_ssa);
-   bool progress;
-   do {
-      progress = false;
-      NIR_PASS(progress, c, nir_opt_copy_prop);
-      NIR_PASS(progress, c, nir_opt_remove_phis);
-      NIR_PASS(progress, c, nir_opt_constant_folding);
-      NIR_PASS(progress, c, nir_opt_dead_cf);
-      NIR_PASS(progress, c, nir_opt_dce);
-   } while (progress);
-   nir_convert_to_lcssa(c, true, true);
-   nir_divergence_analysis(c);
+   pectin_cs_cleanup(CS_CLEANUP_DIVERGENCE, c, cs_cleanup_pass);
    bool yes = false;
    nir_foreach_function_impl(impl, c) {
       struct wg_context ctx = {.impl = impl, .scan = WG_DIVERGENCE};
@@ -1135,20 +1144,10 @@ apply_variant_step(void *data, struct pectin_cs_step step)
    case CS_IMAGE:
       s->info.shared_size = step.image_end;
       break;
-   case CS_HOIST: {
-      /* Expose uniform guards after nir_lower_goto_ifs. */
-      bool progress;
-      do {
-         progress = false;
-         NIR_PASS(progress, s, nir_opt_remove_phis);
-         NIR_PASS(progress, s, nir_opt_constant_folding);
-         NIR_PASS(progress, s, nir_opt_dead_cf);
-         NIR_PASS(progress, s, nir_opt_dce);
-      } while (progress);
-      NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL);
+   case CS_HOIST:
+      pectin_cs_cleanup(CS_CLEANUP_HOIST, s, cs_cleanup_pass);
       hoist_imageblock_flushes(s, key->local);
       break;
-   }
    case CS_GUARD:
       guard_grid(s);
       break;

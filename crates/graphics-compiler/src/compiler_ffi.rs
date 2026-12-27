@@ -262,6 +262,21 @@ unsafe extern "C" fn pectin_cs_stage_key(
 use crate::compiler::variant::{self, Step, Variant};
 
 /// # Safety
+/// Supply a valid cleanup mode and an exclusive live compute shader. The
+/// callback must apply each Mesa pass synchronously without retaining the
+/// shader or unwinding, and report progress for the optimization passes.
+// SAFETY: Unique implementation of pectin_cs_cleanup in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_cleanup(
+    mode: variant::Cleanup,
+    shader: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, variant::CleanupPass) -> bool,
+) {
+    // SAFETY: The caller lends the shader for this sequence of passes.
+    mode.run(|pass| unsafe { apply(shader, pass) });
+}
+
+/// # Safety
 /// Supply a live, initialized texture key array for all MFCS_MAX_TEXTURES slots.
 // SAFETY: Unique implementation of pectin_cs_forbidden in mfcs_dispatch.h.
 #[unsafe(no_mangle)]

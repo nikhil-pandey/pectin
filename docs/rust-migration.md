@@ -34,6 +34,10 @@ can also contain C logic. Audit their consumers individually instead of treating
 The [migration record](#migration-record) tracks implementation and verification separately. The file map includes
 future packages. A listed destination does not imply the corresponding port has been verified.
 
+Of 36 baseline C paths, 30 have reviewed, host-checked Rust implementations selected by production callers.
+The AIR translator is partially ported. The five CPU and hook paths remain open. No row has passed the target
+and retirement gates. Each path counts once regardless of size.
+
 ## Rust safety
 
 Start with safe types, checked conversions, slices and explicit ownership. A pointer in the original C code, a
@@ -374,6 +378,7 @@ flowchart TD
     Dispatch --> Variant[Compute shader variant preparation]
     Variant --> VariantCache[Compute creation, lookup and release]
     Dispatch --> Completion[Compute submission and cleanup]
+    Variant --> Cleanup[Compute pass order and convergence]
     Variant --> Hoist[Imageblock flush hoisting]
     Hoist --> ConstantWalk[Imageblock scalar constants]
     Variant --> SizeLoads[Imageblock and workgroup size loads]
@@ -481,8 +486,8 @@ flowchart TD
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
-    class ScalarConstants integrated
-    class Compiler,AIR active
+    class ScalarConstants,Cleanup,Compiler integrated
+    class AIR active
 ```
 
 ## Migration order and file map
@@ -520,7 +525,7 @@ table after deletion. Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `drawing.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs` | ✓ | ✓ | ✓ | — | — |
@@ -655,6 +660,17 @@ archive exposes the private writer count. A separate Linux ARM64 comparison usin
 and failures. The hardware client in the Metal bundle and GPU test tool still needs real IOKit verification.
 
 ### Compiler verification evidence
+
+The compute and render compiler now selects Rust for the portable stages in the checklist. The host and wiring
+checks for `mfcs.c` cover those stages. The C translation unit still supplies the public entry points, Mesa graph
+access and mutation, native half-float conversion, atomics, locks, buffer ownership, job submission and diagnostics.
+Two original helpers remain for the independent scalar and mip fixtures. Do not remove the native adapters with
+the references. The target gate still requires the Metal bundle, device submission and output checks on the Pi.
+
+Compute cleanup from `d9890bb` matched 36,864 scripted progress patterns. Each round runs all four common
+passes. Divergence analysis adds copy propagation before them. Independent references matched 160 coarsening
+shaders and 4,015 variant cases. The 9,450 hoist cases, partial groups and 131 offline shared jobs passed.
+Both Darwin architectures compiled the callback interface.
 
 The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
 unsupported. The parity harness compares return values and output buffers with the C reference. Both Darwin

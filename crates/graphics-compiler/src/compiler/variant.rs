@@ -211,6 +211,58 @@ impl Variant {
     }
 }
 
+#[repr(u8)]
+#[expect(dead_code, reason = "Cleanup modes are supplied by mfcs.c")]
+pub(crate) enum Cleanup {
+    Divergence,
+    Hoist,
+}
+
+#[repr(u8)]
+pub(crate) enum CleanupPass {
+    LowerVarsToSsa,
+    CopyPropagation,
+    RemovePhis,
+    ConstantFolding,
+    DeadControlFlow,
+    DeadCode,
+    ConvertToLcssa,
+    DivergenceAnalysis,
+    RemoveDeadVariables,
+}
+
+impl Cleanup {
+    pub(crate) fn run(self, mut apply: impl FnMut(CleanupPass) -> bool) {
+        use CleanupPass::*;
+
+        let divergence = matches!(self, Self::Divergence);
+        if divergence {
+            apply(LowerVarsToSsa);
+        }
+        // Run every pass in each round, even if an earlier pass made progress.
+        loop {
+            let mut progress = divergence && apply(CopyPropagation);
+            progress |= apply(RemovePhis);
+            progress |= apply(ConstantFolding);
+            progress |= apply(DeadControlFlow);
+            progress |= apply(DeadCode);
+            if !progress {
+                break;
+            }
+        }
+        match self {
+            Self::Divergence => {
+                apply(ConvertToLcssa);
+                apply(DivergenceAnalysis);
+            }
+            Self::Hoist => {
+                // Expose uniform guards after nir_lower_goto_ifs.
+                apply(RemoveDeadVariables);
+            }
+        }
+    }
+}
+
 // Preserve the whole-group stride and index even in a partial group. The
 // reported threads_per_threadgroup uses the same dimensions here. Apple GPUs
 // instead use the partial group's own size for that value and the index.

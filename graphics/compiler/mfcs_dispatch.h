@@ -114,6 +114,15 @@ _Static_assert(sizeof(struct pectin_cs_step) == 12 && _Alignof(struct pectin_cs_
 
 uint32_t pectin_cs_forbidden(const uint8_t formats[16], uint32_t exact, uint32_t writes, uint32_t raster);
 
+/* Apply each pass synchronously to the private clone. Optimization passes
+ * report progress so Rust can repeat the full sequence until stable. */
+enum { CS_CLEANUP_DIVERGENCE, CS_CLEANUP_HOIST };
+enum {
+   CS_LOWER_VARS_TO_SSA, CS_COPY_PROP, CS_REMOVE_PHIS, CS_CONSTANT_FOLDING, CS_DEAD_CF,
+   CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES,
+};
+void pectin_cs_cleanup(uint8_t mode, void *shader, bool (*apply)(void *, uint8_t pass));
+
 /* All callbacks are synchronous. Only translation acquires the compiler
  * lock during creation. The scan reports a barrier in a loop. */
 enum {
