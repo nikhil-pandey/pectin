@@ -420,3 +420,98 @@ const _: () = {
     assert!(offset_of!(Stencil, write_mask) == 5);
     assert!(offset_of!(Stencil, reference) == 6);
 };
+
+// WindowServer's fixed-position shader consumes four floats out of each
+// 48-byte vertex. The remaining attributes need not be initialized.
+#[repr(C)]
+pub struct Position(pub [f32; 4]);
+
+#[repr(C)]
+pub struct Transform(pub [f32; 16]);
+
+#[repr(C)]
+pub struct Coverage {
+    pub rects: [[i32; 4]; 64],
+    pub count: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Position>() == 16 && align_of::<Position>() == 4);
+    assert!(size_of::<Transform>() == 64 && align_of::<Transform>() == 4);
+    assert!(size_of::<Coverage>() == 1028 && align_of::<Coverage>() == 4);
+    assert!(offset_of!(Coverage, rects) == 0 && offset_of!(Coverage, count) == 1024);
+};
+
+/// Bound each triangle separately, or the entire strip as one rectangle.
+/// Reject the whole draw if any vertex cannot be bounded conservatively.
+pub fn coverage(
+    Transform(m): Transform,
+    width: u32,
+    height: u32,
+    n: u32,
+    strip: bool,
+    mut position: impl FnMut(u32) -> Position,
+) -> Option<Coverage> {
+    if !(3..=192).contains(&n)
+        || [3, 7, 8, 9, 11].into_iter().any(|i| m[i] != 0.0)
+        || m[15] != 1.0
+        || !m.iter().all(|x| (-8.0..=8.0).contains(x))
+    {
+        return None;
+    }
+
+    let mut out = Coverage {
+        rects: [[0; 4]; 64],
+        count: 0,
+    };
+    let mut lo = [0.0_f64; 2];
+    let mut hi = lo;
+    for i in 0..n {
+        let Position([x, y, z, w]) = position(i);
+        // Bound source magnitudes too so flushing a tiny scale to zero
+        // cannot move the vertex by a pixel.
+        if w != 1.0
+            || !(-65536.0..=65536.0).contains(&x)
+            || !(-65536.0..=65536.0).contains(&y)
+            || !(-8192.0..=8192.0).contains(&z)
+        {
+            return None;
+        }
+        for j in 0..2 {
+            let a = f64::from(m[j]) * f64::from(x);
+            let b = f64::from(m[j + 4]) * f64::from(y);
+            if !(-8.0..=8.0).contains(&a) || !(-8.0..=8.0).contains(&b) {
+                return None;
+            }
+            let clip = a + b + f64::from(m[j + 12]);
+            if !(-2.0..=2.0).contains(&clip) {
+                return None;
+            }
+            let pos = if j == 0 {
+                (1.0 + clip) * 0.5 * f64::from(width)
+            } else {
+                (1.0 - clip) * 0.5 * f64::from(height)
+            };
+            if i == 0 || (!strip && i % 3 == 0) {
+                lo[j] = pos;
+                hi[j] = pos;
+            } else {
+                lo[j] = lo[j].min(pos);
+                hi[j] = hi[j].max(pos);
+            }
+        }
+        let complete = if strip { i + 1 == n } else { i % 3 == 2 };
+        if complete {
+            // Absolute terms sum to at most 24. Float rounding contributes
+            // < 24*4*2^-23*4096 < 0.05 pixels. Pad for viewport and subpixel rounding.
+            out.rects[out.count as usize] = [
+                (lo[0] - 2.0) as i32,
+                (lo[1] - 2.0) as i32,
+                (hi[0] + 3.0) as i32,
+                (hi[1] + 3.0) as i32,
+            ];
+            out.count += 1;
+        }
+    }
+    Some(out)
+}

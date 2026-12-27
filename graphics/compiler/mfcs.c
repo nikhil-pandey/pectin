@@ -9305,6 +9305,31 @@ rp_qc_input(const struct mf_bo *bo, uint32_t off, uint32_t need, mfrp_ws_lookup 
    return map && off <= n && need <= n - off ? map + off : NULL;
 }
 
+struct rp_position_source {
+   const uint8_t *vertices, *indices;
+   uint32_t index_bytes, vertex_bytes;
+};
+
+/* Fetch only the referenced position. Padding and unused attributes can
+ * be unwritten. An invalid index returns a position with non-unit w. */
+static struct pectin_position
+rp_read_position(const void *context, uint32_t i)
+{
+   const struct rp_position_source *source = context;
+   uint32_t ix = i;
+   if (source->indices) {
+      ix = 0;
+      memcpy(&ix, source->indices + i * source->index_bytes, source->index_bytes);
+      if (ix == (source->index_bytes == 2 ? 0xffffu : 0xffffffffu))
+         return (struct pectin_position){0};
+   }
+   const uint64_t off = 48ull * ix;
+   struct pectin_position pos = {0};
+   if (off + sizeof(pos) <= source->vertex_bytes)
+      memcpy(&pos, source->vertices + off, sizeof(pos));
+   return pos;
+}
+
 /* Keep a separate extent for each triangle in a list. A strip uses one
  * conservative extent. Coordinates refer to uploaded data, including indices. */
 static bool
@@ -9321,61 +9346,14 @@ rp_cover_draw(struct mfrp_pass *ps, const struct rp_qc_bounds *q, mfrp_ws_lookup
    const uint8_t *ip = rp_qc_input(q->index, q->ioff, q->index_bytes * q->n, lookup, ctx);
    if (!vp || !mp || (q->index_bytes && !ip))
       return false;
-   float m[16];
-   memcpy(m, mp, sizeof(m));
-   /* Require an affine 2D transform with exactly unit w. No perspective
-    * division or positional displacement by z. */
-   if (m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1 || m[8] != 0 || m[9] != 0)
+   struct pectin_transform transform;
+   memcpy(&transform, mp, sizeof(transform));
+   const struct rp_position_source source = {vp, ip, q->index_bytes, q->vertex_bytes};
+   const struct pectin_coverage coverage = pectin_render_coverage(
+      transform, ps->width, ps->height, q->n, q->strip, &source, rp_read_position);
+   if (!coverage.count)
       return false;
-   for (unsigned j = 0; j < 16; ++j)
-      if (!(m[j] >= -8 && m[j] <= 8))
-         return false;
-   struct mf_rect rects[64];
-   unsigned count = 0;
-   double lo[2] = {0}, hi[2] = {0};
-   for (unsigned i = 0; i < q->n; ++i) {
-      uint32_t ix = i;
-      if (ip) {
-         ix = 0;
-         memcpy(&ix, ip + i * q->index_bytes, q->index_bytes);
-         if (ix == (q->index_bytes == 2 ? 0xffffu : 0xffffffffu))
-            return false;
-      }
-      const uint64_t off = 48ull * ix;
-      if (off + 16 > q->vertex_bytes)
-         return false;
-      float v[4];
-      memcpy(v, vp + off, sizeof(v));
-      /* Bound source magnitudes as well as products. Flush-to-zero of
-       * tiny scales cannot move a vertex by a pixel in this domain. */
-      if (v[3] != 1 || !(v[0] >= -65536 && v[0] <= 65536 && v[1] >= -65536 && v[1] <= 65536 &&
-                         v[2] >= -8192 && v[2] <= 8192))
-         return false;
-      for (unsigned j = 0; j < 2; ++j) {
-         const double a = (double)m[j] * v[0], b = (double)m[j + 4] * v[1];
-         if (!(a >= -8 && a <= 8 && b >= -8 && b <= 8))
-            return false;
-         const double clip = a + b + m[j + 12];
-         if (!(clip >= -2 && clip <= 2))
-            return false;
-         const double pos = j ? (1 - clip) * 0.5 * ps->height : (1 + clip) * 0.5 * ps->width;
-         if (i == 0 || (!q->strip && i % 3 == 0)) {
-            lo[j] = hi[j] = pos;
-         } else {
-            if (pos < lo[j]) lo[j] = pos;
-            if (pos > hi[j]) hi[j] = pos;
-         }
-      }
-      if (q->strip ? i + 1 == q->n : i % 3 == 2) {
-         /* Absolute terms sum to at most 24, hence float rounding is
-          * below 24*4*2^-23*4096 < 0.05 pixels. Round outward and pad
-          * for viewport conversion and subpixel rasterization. */
-         rects[count++] = (struct mf_rect){
-            (int)(lo[0] - 2), (int)(lo[1] - 2), (int)(hi[0] + 3), (int)(hi[1] + 3)
-         };
-      }
-   }
-   mf_job_cover(&ps->job, rects, count, NULL, 0);
+   mf_job_cover(&ps->job, coverage.rects, coverage.count, NULL, 0);
    return true;
 }
 

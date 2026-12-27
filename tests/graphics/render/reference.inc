@@ -197,3 +197,55 @@ reference_primitive(struct pectin_shader_io io, uint8_t metal, bool vertex_only,
    key.restart = restart ? restart == 2 : metal == 2 || metal == 4;
    return key;
 }
+
+/* rp_cover_draw's coordinate calculation from 20fd91c with packed test inputs. */
+static bool
+reference_coverage(struct pectin_coverage *result, const struct pectin_transform *transform,
+                   uint32_t width, uint32_t height, unsigned n, bool strip, const struct pectin_position *positions)
+{
+   const float *m = transform->m;
+   /* Require an affine 2D transform with exactly unit w. No perspective
+    * division or positional displacement by z. */
+   if (m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1 || m[8] != 0 || m[9] != 0)
+      return false;
+   for (unsigned j = 0; j < 16; ++j)
+      if (!(m[j] >= -8 && m[j] <= 8))
+         return false;
+   struct mf_rect rects[64];
+   unsigned count = 0;
+   double lo[2] = {0}, hi[2] = {0};
+   for (unsigned i = 0; i < n; ++i) {
+      const float *v = positions[i].v;
+      /* Bound source magnitudes as well as products. Flush-to-zero of
+       * tiny scales cannot move a vertex by a pixel in this domain. */
+      if (v[3] != 1 || !(v[0] >= -65536 && v[0] <= 65536 && v[1] >= -65536 && v[1] <= 65536 &&
+                         v[2] >= -8192 && v[2] <= 8192))
+         return false;
+      for (unsigned j = 0; j < 2; ++j) {
+         const double a = (double)m[j] * v[0], b = (double)m[j + 4] * v[1];
+         if (!(a >= -8 && a <= 8 && b >= -8 && b <= 8))
+            return false;
+         const double clip = a + b + m[j + 12];
+         if (!(clip >= -2 && clip <= 2))
+            return false;
+         const double pos = j ? (1 - clip) * 0.5 * height : (1 + clip) * 0.5 * width;
+         if (i == 0 || (!strip && i % 3 == 0)) {
+            lo[j] = hi[j] = pos;
+         } else {
+            if (pos < lo[j]) lo[j] = pos;
+            if (pos > hi[j]) hi[j] = pos;
+         }
+      }
+      if (strip ? i + 1 == n : i % 3 == 2) {
+         /* Absolute terms sum to at most 24, hence float rounding is
+          * below 24*4*2^-23*4096 < 0.05 pixels. Round outward and pad
+          * for viewport conversion and subpixel rasterization. */
+         rects[count++] = (struct mf_rect){
+            (int)(lo[0] - 2), (int)(lo[1] - 2), (int)(hi[0] + 3), (int)(hi[1] + 3)
+         };
+      }
+   }
+   result->count = count;
+   memcpy(result->rects, rects, count * sizeof(*rects));
+   return true;
+}

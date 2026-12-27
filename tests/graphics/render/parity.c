@@ -3,6 +3,7 @@
 #include "graphics/compiler/mfcs_render.h"
 #include "mesa_blend.h"
 #include <assert.h>
+#include <math.h>
 #include <string.h>
 
 #include "reference.inc"
@@ -132,9 +133,50 @@ check_stencil(void)
    }
 }
 
+static struct pectin_position
+read_position(const void *context, uint32_t i)
+{
+   const struct pectin_position *positions = context;
+   return positions[i];
+}
+
+static void
+check_coverage(void)
+{
+   const struct pectin_transform identity = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+   const float values[] = {-INFINITY, -65536, -8192, -8, -2, -1, -0.0f, 0.125f, 1, 2, 8, 8192, 65536, INFINITY, NAN};
+   struct pectin_position vertices[192];
+   for (unsigned i = 0; i < 192; i++)
+      vertices[i] = (struct pectin_position){{(int)(i % 17) / 8.0f - 1, (int)(i % 33) / 16.0f - 1, 0, 1}};
+   unsigned cases = 0;
+   for (unsigned n = 3; n <= 192; n++) {
+      for (unsigned strip = 0; strip < 2; strip++) {
+         for (unsigned k = 0; k <= 20; k++) {
+            struct pectin_transform matrix = identity;
+            struct pectin_position saved = vertices[n - 1];
+            float value = values[n % (sizeof(values) / sizeof(values[0]))];
+            if (k < 16)
+               matrix.m[k] = value;
+            else if (k < 20)
+               vertices[n - 1].v[k - 16] = value;
+            const unsigned width = n % 2 ? 8192 : 1729, height = n % 2 ? 877 : 8192;
+            struct pectin_coverage expected = {0};
+            bool ok = reference_coverage(&expected, &matrix, width, height, n, strip, vertices);
+            struct pectin_coverage got = pectin_render_coverage(matrix, width, height, n, strip, vertices, read_position);
+            assert(ok == (got.count != 0) && expected.count == got.count);
+            assert(!memcmp(expected.rects, got.rects, got.count * sizeof(*got.rects)));
+            vertices[n - 1] = saved;
+            cases++;
+         }
+      }
+   }
+   printf("Matched %u WindowServer coverage cases\n", cases);
+}
+
 int
 main(void)
 {
+   check_coverage();
    check_vertex();
    check_blend();
    check_primitives();

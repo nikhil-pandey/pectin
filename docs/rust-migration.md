@@ -275,7 +275,8 @@ flowchart TD
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal vertex, primitive and blend state]
     RenderState --> Attachments[Render passes and attachments]
-    Attachments --> V3D
+    Attachments --> Coverage[WindowServer triangle and strip bounds]
+    Coverage --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
@@ -341,7 +342,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -532,6 +533,11 @@ The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 3
 pipeline descriptors, including 268 rejections. The target, clip, argument buffer, mip cache, depth/stencil
 and open-pass tests matched C. Both Darwin architectures compiled and linked the parity harness. The
 configuration test requires Mach thread priority information.
+
+WindowServer tile coverage from `20fd91c` matched 7,980 triangle list and strip cases. The native adapter
+fetches individual positions from retained uploads. Rust checks the transform and computes padded pixel
+rectangles. The existing mip cache workload passed its indexed coverage and conservative render list checks.
+Both Darwin architectures reference the Rust calculation.
 
 The pass planner from `3c9b1d9` matched 2,717 plans including independent depth and stencil formats,
 23,618 target records, 18,416 diagnostics and 13,056 texture views. Replaying 6,132 pass descriptions

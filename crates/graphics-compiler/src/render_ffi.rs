@@ -1,4 +1,4 @@
-//! Value-only C exports for graphics/compiler/mfcs_render.h.
+//! C exports for graphics/compiler/mfcs_render.h.
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
 use crate::render::{
@@ -77,4 +77,29 @@ extern "C" fn pectin_render_primitive(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_stencil(face: MetalStencil, reference: u32) -> Stencil {
     face.face(reference)
+}
+
+/// # Safety
+/// The caller must keep the uploaded buffers and context live during the call.
+/// The callback must accept indices below n and return initialized coordinates
+/// (w = 0 on failure) without unwinding or retaining the context.
+// SAFETY: Unique export matching mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_coverage(
+    matrix: render::Transform,
+    width: u32,
+    height: u32,
+    n: u32,
+    strip: bool,
+    context: *const core::ffi::c_void,
+    read: unsafe extern "C" fn(*const core::ffi::c_void, u32) -> render::Position,
+) -> render::Coverage {
+    render::coverage(matrix, width, height, n, strip, |i| {
+        // SAFETY: For i < n the stack context and retained uploads are live until read returns.
+        unsafe { read(context, i) }
+    })
+    .unwrap_or(render::Coverage {
+        rects: [[0; 4]; 64],
+        count: 0,
+    })
 }

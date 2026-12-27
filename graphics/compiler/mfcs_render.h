@@ -5,6 +5,28 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+struct pectin_position { float v[4]; };
+struct pectin_transform { float m[16]; };
+struct pectin_coverage {
+   struct mf_rect rects[64];
+   uint32_t count; /* zero if the draw cannot be bounded */
+};
+
+struct pectin_coverage pectin_render_coverage(struct pectin_transform matrix, uint32_t width, uint32_t height,
+                                             uint32_t n, bool strip, const void *context,
+                                             struct pectin_position (*read)(const void *, uint32_t));
+
+_Static_assert(sizeof(struct pectin_position) == 16 && _Alignof(struct pectin_position) == 4 &&
+               sizeof(struct pectin_transform) == 64 && _Alignof(struct pectin_transform) == 4,
+               "position and transform");
+_Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
+               offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
+               offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12,
+               "mf_rect");
+_Static_assert(sizeof(struct pectin_coverage) == 1028 && _Alignof(struct pectin_coverage) == 4 &&
+               offsetof(struct pectin_coverage, rects) == 0 && offsetof(struct pectin_coverage, count) == 1024,
+               "pectin_coverage");
+
 struct pectin_vertex_format {
    uint8_t kind, scaled, components;   /* zero components for unsupported formats */
 };
