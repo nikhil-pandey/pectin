@@ -15,7 +15,7 @@ use crate::storage::Buffer;
 use core::ffi::{CStr, c_char, c_void};
 
 #[repr(C)]
-struct Native {
+pub(crate) struct Native {
     open: *mut Recording,
     parked: *mut Recording,
     queue: *mut Queue,
@@ -34,9 +34,19 @@ struct Native {
     elapsed: unsafe extern "C" fn(u64),
 }
 
-// Constructed only by the locked entry points below. One driver owns access
-// to the pointed-to storage. The function table itself is immutable.
-struct Driver<'a>(&'a Native);
+// The function table is immutable. Only state() borrows the globals, so a
+// native callback can use a nested driver once the state borrow ends.
+pub(crate) struct Driver<'a>(&'a Native);
+
+impl Native {
+    /// # Safety
+    /// Hold g_lock for this driver's lifetime. Grant exclusive access to the
+    /// state between synchronous native callbacks as specified by order.h.
+    /// Nested access may occur only while no state borrow is live.
+    pub(crate) unsafe fn driver(&self) -> Driver<'_> {
+        Driver(self)
+    }
+}
 
 impl Jobs for Driver<'_> {
     fn state(&mut self) -> State<'_> {

@@ -185,3 +185,23 @@ unsafe extern "C" fn pectin_vertices(
     unsafe { clip.write(rect) };
     written as u32
 }
+
+// SAFETY: Unique geometry.h export with checked by-value arguments.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_blur_source(source: geometry::BlurSource) -> bool {
+    source.eligible()
+}
+
+/// # Safety
+/// Exclusively lend the initialized crop. Supply a synchronous RGBA16F
+/// size query which cannot access the crop, reenter or unwind.
+// SAFETY: Unique definition matching geometry.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_measure_blur(
+    out: &mut geometry::Crop,
+    bounds: Rect,
+    size: unsafe extern "C" fn(u32, u32) -> u32,
+) -> bool {
+    // SAFETY: The caller's query accepts the clipped footprint dimensions.
+    out.measure(bounds, |w, h| unsafe { size(w, h) })
+}

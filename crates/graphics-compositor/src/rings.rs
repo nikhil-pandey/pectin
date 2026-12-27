@@ -67,6 +67,15 @@ impl Reservation {
 }
 
 impl Usage {
+    pub(crate) fn new((vertex, params): (u32, u32), small: u32, large: u32) -> Self {
+        Self {
+            vertex,
+            params,
+            small,
+            large,
+        }
+    }
+
     pub fn streams(self, vertices: u32, params: u32) -> Streams {
         let params_compact = self.params.wrapping_add(params) <= UPLOAD - PARAMS;
         Streams {

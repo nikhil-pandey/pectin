@@ -43,7 +43,7 @@ struct Flight {
 pub struct Queue {
     pub(crate) slots: Slots,
     pub(crate) pending: Pending,
-    cache_readers: Pending,
+    pub(crate) cache_readers: Pending,
     jobs: [Flight; SLOTS as usize],
 }
 
@@ -56,6 +56,10 @@ pub enum Wait {
 }
 
 impl Queue {
+    pub(crate) fn producing(&self, slot: usize, handle: u32) -> bool {
+        self.pending[slot] && self.jobs[slot].target.handle == handle
+    }
+
     // Only successful asynchronous submissions enter this queue. The native
     // job will be reused, so snapshot its destination and diagnostic fields.
     pub fn publish(&mut self, target: Buffer, sources: &Foreign, job: Publication) -> i32 {

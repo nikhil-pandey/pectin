@@ -216,3 +216,75 @@ pub fn scissor(mut clip: Rect, points: impl Iterator<Item = Point>) -> Option<Re
     }
     (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
 }
+
+// The measured TFU path is for the sixteen bilinear taps of a symmetric
+// four-tap kernel. The crop includes the halo and native tile alignment.
+#[repr(C)]
+pub struct BlurSource {
+    taps: i32,
+    symmetry: i32,
+    dst_width: u32,
+    dst_height: u32,
+    handle: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    offset: u32,
+    format: i32,
+    clean: bool,
+    normalized: bool,
+    linear: bool,
+}
+
+impl BlurSource {
+    pub fn eligible(&self) -> bool {
+        self.taps == 4
+            && self.symmetry == 2
+            && self.dst_width == 64
+            && self.dst_height == 64
+            && self.handle != 0
+            && self.clean
+            && self.normalized
+            && self.linear
+            && self.format == crate::compositor::RGBA16F_RAW
+            && (self.pitch | self.offset) & 63 == 0
+            && (1..=8192).contains(&self.width)
+            && (1..=8192).contains(&self.height)
+    }
+}
+
+#[repr(C)]
+pub struct Crop {
+    pub x: u32,
+    pub y: u32,
+    width: u32,
+    height: u32,
+    pub bytes: u32,
+}
+
+impl Crop {
+    pub fn measure(&mut self, bounds: Rect, size: impl FnOnce(u32, u32) -> u32) -> bool {
+        self.x = bounds.x0 as u32;
+        self.y = bounds.y0 as u32;
+        self.width = bounds.x1.wrapping_sub(bounds.x0) as u32;
+        self.height = bounds.y1.wrapping_sub(bounds.y0) as u32;
+        self.bytes = size(self.width, self.height);
+        self.width <= 80 && self.height <= 80 && self.bytes != 0
+    }
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<BlurSource>() == 44 && align_of::<BlurSource>() == 4);
+    assert!(offset_of!(BlurSource, taps) == 0 && offset_of!(BlurSource, symmetry) == 4);
+    assert!(offset_of!(BlurSource, dst_width) == 8 && offset_of!(BlurSource, dst_height) == 12);
+    assert!(offset_of!(BlurSource, handle) == 16 && offset_of!(BlurSource, width) == 20);
+    assert!(offset_of!(BlurSource, height) == 24 && offset_of!(BlurSource, pitch) == 28);
+    assert!(offset_of!(BlurSource, offset) == 32 && offset_of!(BlurSource, format) == 36);
+    assert!(offset_of!(BlurSource, clean) == 40 && offset_of!(BlurSource, normalized) == 41);
+    assert!(offset_of!(BlurSource, linear) == 42);
+    assert!(size_of::<Crop>() == 20 && align_of::<Crop>() == 4);
+    assert!(offset_of!(Crop, x) == 0 && offset_of!(Crop, y) == 4);
+    assert!(offset_of!(Crop, width) == 8 && offset_of!(Crop, height) == 12);
+    assert!(offset_of!(Crop, bytes) == 16);
+};

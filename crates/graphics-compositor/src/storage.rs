@@ -36,11 +36,11 @@ pub struct Buffer {
 #[derive(Default)]
 pub struct Client {
     pub(crate) handle: u32,
-    va: u32,
+    pub(crate) va: u32,
     size: u32,
     surface_id: u32,
-    generation: u64,
-    clean: bool,
+    pub(crate) generation: u64,
+    pub(crate) clean: bool,
     no_post_sync: bool,
 }
 
@@ -92,7 +92,7 @@ pub fn raster(format: i32, offset: u32, alpha: u32) -> Raster {
 
 #[repr(C)]
 pub struct Foreign {
-    buffers: [Buffer; FOREIGN],
+    pub(crate) buffers: [Buffer; FOREIGN],
     generations: [u64; FOREIGN],
     count: u32,
 }
@@ -151,8 +151,9 @@ impl Foreign {
 // Old client addresses are identities only. Row comparisons always use the
 // current client's pointers, even when the same address has been recycled.
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Source {
-    image: Image,
+    pub(crate) image: Image,
     pitch: u32,
     alpha_pitch: u32,
     cpu: usize,
@@ -175,18 +176,20 @@ impl Source {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Binding {
-    buffer: Handle,
-    offset: u32,
-    pitch: u32,
-    alpha_offset: u32,
-    alpha_pitch: u32,
+    pub(crate) buffer: Handle,
+    pub(crate) offset: u32,
+    pub(crate) pitch: u32,
+    pub(crate) alpha_offset: u32,
+    pub(crate) alpha_pitch: u32,
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Snapshot {
-    source: Source,
-    binding: Binding,
+    pub(crate) source: Source,
+    pub(crate) binding: Binding,
 }
 
 // Only the newest matching entry is compared. If its texels differ, the
@@ -202,9 +205,9 @@ pub fn find(entries: &[Snapshot], source: &Source) -> Option<usize> {
 pub struct Stage {
     pub(crate) kind: u32,
     pub(crate) bytes: u32,
-    pitch: u32,
-    alpha_offset: u32,
-    alpha_pitch: u32,
+    pub(crate) pitch: u32,
+    pub(crate) alpha_offset: u32,
+    pub(crate) alpha_pitch: u32,
 }
 
 pub(crate) const RING: u32 = 1;
@@ -235,16 +238,27 @@ pub fn stage(image: Image, have_big: bool) -> Stage {
 #[derive(Default)]
 pub struct Storage {
     pool: u32,
-    offset: u32,
+    pub(crate) offset: u32,
     allocate: u32,
 }
+
+impl Storage {
+    pub(crate) fn large(&self) -> bool {
+        self.pool == LARGE
+    }
+
+    pub(crate) fn cache(&self) -> bool {
+        self.pool == BIG
+    }
+}
+
+const LARGE: u32 = 3;
+const BIG: u32 = 4;
 
 impl Stage {
     pub fn place(&self, usage: Usage, pack_small: bool, capacity: u32) -> Storage {
         const COMPACT: u32 = 1;
         const SMALL: u32 = 2;
-        const LARGE: u32 = 3;
-        const BIG: u32 = 4;
         if self.kind == CACHE {
             let size = rings::cache_capacity(u64::from(self.bytes));
             return Storage {

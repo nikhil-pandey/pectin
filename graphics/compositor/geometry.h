@@ -56,26 +56,51 @@ emit_vertices(const struct mfws_draw *d, float *output, struct mf_rect *clip)
                           output, clip);
 }
 
+struct pectin_blur_source {
+   int taps, symmetry;
+   uint32_t dst_width, dst_height, handle, width, height, pitch, offset;
+   int format;
+   bool clean, normalized, linear;
+};
+_Static_assert(sizeof(struct pectin_blur_source) == 44 && _Alignof(struct pectin_blur_source) == 4 &&
+               offsetof(struct pectin_blur_source, taps) == 0 && offsetof(struct pectin_blur_source, symmetry) == 4 &&
+               offsetof(struct pectin_blur_source, dst_width) == 8 && offsetof(struct pectin_blur_source, dst_height) == 12 &&
+               offsetof(struct pectin_blur_source, handle) == 16 && offsetof(struct pectin_blur_source, width) == 20 &&
+               offsetof(struct pectin_blur_source, height) == 24 && offsetof(struct pectin_blur_source, pitch) == 28 &&
+               offsetof(struct pectin_blur_source, offset) == 32 && offsetof(struct pectin_blur_source, format) == 36 &&
+               offsetof(struct pectin_blur_source, clean) == 40 && offsetof(struct pectin_blur_source, normalized) == 41 &&
+               offsetof(struct pectin_blur_source, linear) == 42, "blur source");
+_Static_assert(sizeof(struct blur_region) == 20 && _Alignof(struct blur_region) == 4 &&
+               offsetof(struct blur_region, x) == 0 && offsetof(struct blur_region, y) == 4 &&
+               offsetof(struct blur_region, w) == 8 && offsetof(struct blur_region, h) == 12 &&
+               offsetof(struct blur_region, size) == 16, "blur crop");
+
+bool pectin_blur_source(struct pectin_blur_source);
+bool pectin_measure_blur(struct blur_region *, struct mf_rect, uint32_t (*size)(uint32_t, uint32_t));
+
+static uint32_t
+blur_size(uint32_t w, uint32_t h)
+{
+   return mf_surface_uif_size_fmt(w, h, MF_FORMAT_RGBA16F);
+}
+
 static bool
 blur_region(const struct mfws_draw *d, struct blur_region *r)
 {
    const struct mfws_surface *s = &d->tex[0];
-   if (d->blur_taps != 4 || d->blur_sym != 2 || d->dst.width != 64 || d->dst.height != 64 ||
-       !s->handle || !s->gpu_clean || !s->normalized || s->fmt != MFWS_FMT_RGBA16F_RAW || !s->linear ||
-       ((s->pitch | s->bo_offset) & 63) || !s->width || !s->height ||
-       s->width > 8192 || s->height > 8192 || mfws_off("blurtmu"))
+   const struct pectin_blur_source source = {
+      .taps = d->blur_taps, .symmetry = d->blur_sym, .dst_width = d->dst.width, .dst_height = d->dst.height,
+      .handle = s->handle, .width = s->width, .height = s->height, .pitch = s->pitch,
+      .offset = s->handle ? s->bo_offset : 0, .format = s->fmt, .clean = s->handle && s->gpu_clean,
+      .normalized = s->normalized, .linear = s->linear,
+   };
+   if (!pectin_blur_source(source) || mfws_off("blurtmu"))
       return false;
    struct mf_rect rect;
    if (!pectin_footprint(d->verts, d->vok, d->count, d->blur_off, d->blur_taps, s->width, s->height,
                          s->normalized, scale_and_add, &rect))
       return false;
-   r->x = rect.x0;
-   r->y = rect.y0;
-   r->w = rect.x1 - rect.x0;
-   r->h = rect.y1 - rect.y0;
-   r->size = mf_surface_uif_size_fmt(r->w, r->h, MF_FORMAT_RGBA16F);
-   /* Preserve the measured limit for 16 bilinear taps on 64x64, including halo and alignment. */
-   return r->w <= 80 && r->h <= 80 && r->size != 0;
+   return pectin_measure_blur(r, rect, blur_size);
 }
 
 static void

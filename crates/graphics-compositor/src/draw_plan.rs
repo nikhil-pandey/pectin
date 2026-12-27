@@ -19,10 +19,10 @@ const BLUR_BIT: u32 = 1 << stage::BLUR;
 
 #[repr(C)]
 pub struct Inputs {
-    stages: [Stage; 2],
-    hits: [bool; 2],
-    big_miss: bool,
-    reservation: Reservation,
+    pub(crate) stages: [Stage; 2],
+    pub(crate) hits: [bool; 2],
+    pub(crate) big_miss: bool,
+    pub(crate) reservation: Reservation,
 }
 
 impl Inputs {
@@ -267,6 +267,10 @@ pub struct Progress {
 }
 
 impl Progress {
+    pub(crate) fn stream_bytes(&self) -> (u32, u32) {
+        (self.vertex_bytes, self.param_bytes)
+    }
+
     pub(crate) fn add_part(&mut self, draws: u32) {
         self.draws = self.draws.wrapping_add(draws);
         self.ops |= 1 << 30;
@@ -304,17 +308,18 @@ pub fn blur_reach(offsets: &[[f32; 2]], width: u32, height: u32) -> i32 {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Sample {
-    generation: u64,
-    handle: u32,
-    va: u32,
-    offset: u32,
+    pub(crate) generation: u64,
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) offset: u32,
     pub pitch: u32,
-    width: u32,
+    pub(crate) width: u32,
     pub height: u32,
-    format: i32,
-    clean: bool,
-    cached: bool,
+    pub(crate) format: i32,
+    pub(crate) clean: bool,
+    pub(crate) cached: bool,
 }
 
 pub type Bytes<'a> = &'a [MaybeUninit<u8>];

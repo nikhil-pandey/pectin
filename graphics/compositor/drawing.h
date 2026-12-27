@@ -1,0 +1,115 @@
+/* Locked draw operations. The native renderer projects active fields from
+ * one live draw. All callbacks are synchronous, retain no client pointers
+ * and leave g_lock held. Texture metadata is disjoint from order.h storage.
+ * Inline wrappers and mappings stay live until the job retires. */
+#ifndef PECTIN_DRAWING_H
+#define PECTIN_DRAWING_H
+#include "order.h"
+
+struct pectin_texture_fields {
+   struct pectin_surface surface;
+   struct pectin_source source;
+};
+struct pectin_client_texture {
+   struct pectin_client client;
+   uint32_t offset, pitch, alpha_offset, alpha_pitch;
+};
+struct pectin_prepared {
+   struct pectin_draw_inputs inputs;
+   struct pectin_source sources[2];
+};
+struct pectin_bound {
+   struct mf_bo *buffers[2];
+   uint32_t offsets[2], pitch[2], alpha_offset[2], alpha_pitch[2];
+   struct pectin_sample samples[2];
+};
+struct pectin_texture_ops {
+   const struct pectin_order *order;
+   struct pectin_foreign *foreign;
+   const struct pectin_history *synced;
+   struct pectin_snapshot *uploads, *cache;
+   const uint32_t *capacity;
+   struct pectin_texture_fields (*fields)(const void *, uint32_t slot, int format);
+   struct pectin_client_texture (*texture)(const void *, uint32_t slot);
+   bool (*matches)(const void *, uint32_t slot, int format, struct pectin_binding);
+   struct mf_bo *(*allocate)(struct pectin_storage);
+   bool (*copy)(const void *, uint32_t slot, int format, struct pectin_binding, bool cache);
+   bool (*held_matches)(const void *);
+   bool (*begin)(const void *);
+   void (*wait)(int slot);
+};
+struct pectin_binding_status { const char *reason; bool ready; };
+struct blur_region { uint32_t x, y, w, h, size; };
+struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
+struct pectin_draw_result { int status; uint64_t sequence; };
+
+/* Supply normalized stages, two initialized read references, and disjoint
+ * zeroed output records. Binding may replace the current job, invalidating
+ * the previous room, buffer list and per-job upload snapshots. */
+const char *pectin_prepare_textures(const struct pectin_texture_ops *, const void *, const struct stage_draw *,
+                                    uint32_t target, struct pectin_prepared *);
+struct pectin_binding_status pectin_bind_textures(const struct pectin_texture_ops *, const void *,
+   const struct stage_draw *, uint32_t target, const struct mfws_ref reads[2], const struct pectin_prepared *,
+   const struct pectin_draw_plan *, const struct pectin_draw_room *, struct mf_bo *const *, struct pectin_bound *);
+struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, const struct pectin_bound *,
+                                            struct blur_region, uint32_t capacity);
+struct pectin_draw_result pectin_submit_draw(const struct pectin_order *, uint32_t conn, const void *draw,
+                                             bool alone, bool (*record)(uint32_t, const void *));
+
+_Static_assert(MFWS_OPEN == -1, "open drawing status");
+#define CHECK_LAYOUT(type, size, alignment) \
+   _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
+#define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
+CHECK_LAYOUT(stage_draw, 28, 4);
+CHECK_FIELD(stage_draw, op, 0);
+CHECK_FIELD(stage_draw, in, 4);
+CHECK_FIELD(stage_draw, ntex, 12);
+CHECK_FIELD(stage_draw, used, 16);
+CHECK_FIELD(stage_draw, fmt, 20);
+CHECK_LAYOUT(pectin_texture_fields, 136, 8);
+CHECK_FIELD(pectin_texture_fields, surface, 0);
+CHECK_FIELD(pectin_texture_fields, source, 88);
+CHECK_LAYOUT(pectin_client_texture, 48, 8);
+CHECK_FIELD(pectin_client_texture, client, 0);
+CHECK_FIELD(pectin_client_texture, offset, 32);
+CHECK_FIELD(pectin_client_texture, pitch, 36);
+CHECK_FIELD(pectin_client_texture, alpha_offset, 40);
+CHECK_FIELD(pectin_client_texture, alpha_pitch, 44);
+CHECK_LAYOUT(pectin_prepared, 152, 8);
+CHECK_FIELD(pectin_prepared, inputs, 0);
+CHECK_FIELD(pectin_prepared, sources, 56);
+CHECK_LAYOUT(pectin_bound, 128, 8);
+CHECK_FIELD(pectin_bound, buffers, 0);
+CHECK_FIELD(pectin_bound, offsets, 16);
+CHECK_FIELD(pectin_bound, pitch, 24);
+CHECK_FIELD(pectin_bound, alpha_offset, 32);
+CHECK_FIELD(pectin_bound, alpha_pitch, 40);
+CHECK_FIELD(pectin_bound, samples, 48);
+CHECK_LAYOUT(pectin_texture_ops, 112, 8);
+CHECK_FIELD(pectin_texture_ops, order, 0);
+CHECK_FIELD(pectin_texture_ops, foreign, 8);
+CHECK_FIELD(pectin_texture_ops, synced, 16);
+CHECK_FIELD(pectin_texture_ops, uploads, 24);
+CHECK_FIELD(pectin_texture_ops, cache, 32);
+CHECK_FIELD(pectin_texture_ops, capacity, 40);
+CHECK_FIELD(pectin_texture_ops, fields, 48);
+CHECK_FIELD(pectin_texture_ops, texture, 56);
+CHECK_FIELD(pectin_texture_ops, matches, 64);
+CHECK_FIELD(pectin_texture_ops, allocate, 72);
+CHECK_FIELD(pectin_texture_ops, copy, 80);
+CHECK_FIELD(pectin_texture_ops, held_matches, 88);
+CHECK_FIELD(pectin_texture_ops, begin, 96);
+CHECK_FIELD(pectin_texture_ops, wait, 104);
+CHECK_LAYOUT(pectin_binding_status, 16, 8);
+CHECK_FIELD(pectin_binding_status, reason, 0);
+CHECK_FIELD(pectin_binding_status, ready, 8);
+CHECK_LAYOUT(pectin_blur_copy, 8, 4);
+CHECK_FIELD(pectin_blur_copy, offset, 0);
+CHECK_FIELD(pectin_blur_copy, ready, 4);
+CHECK_FIELD(pectin_blur_copy, allocate, 5);
+CHECK_LAYOUT(pectin_draw_result, 16, 8);
+CHECK_FIELD(pectin_draw_result, status, 0);
+CHECK_FIELD(pectin_draw_result, sequence, 8);
+#undef CHECK_LAYOUT
+#undef CHECK_FIELD
+#endif

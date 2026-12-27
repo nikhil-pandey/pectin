@@ -12,6 +12,7 @@ exports_files(
         "batch.h",
         "display.h",
         "draw_plan.h",
+        "drawing.h",
         "flight.h",
         "geometry.h",
         "mfws.h",

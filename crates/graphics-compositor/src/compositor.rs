@@ -31,7 +31,7 @@ pub fn bytes_per_pixel(fmt: i32) -> u32 {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Image {
     pub width: u32,
     pub height: u32,

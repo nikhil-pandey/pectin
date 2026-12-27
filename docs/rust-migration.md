@@ -332,7 +332,8 @@ flowchart TD
     Compositor --> Scanout[Display pairing and scanout conversion]
     Scanout --> Present[Display copies and clears]
     Present --> Record[Recording ownership and shared receipts]
-    Record --> Batch[Batch order and texture sync]
+    Record --> Drawing[Draw admission, texture binding and blur copies]
+    Drawing --> Batch[Batch order and texture sync]
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
     Picture --> Slots[Submission slots, waits and GPU recovery]
@@ -381,7 +382,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -848,6 +849,11 @@ batch lifetime and submission.
   submission sequences and 1,024 dependency cases. The 72-job parking run matched all 72 waits and 42 syncs
   after overwriting the open job's inline slots. Async, shared and diagnostic traces matched. The offline
   renderer, 2,571 shader comparisons and 131 shared jobs passed. Both Darwin objects reference Rust.
+- [x] Move draw admission, upload reuse, cache publication and blur preparation from `e9054f9` to Rust.
+  Native code retains raw row copies, GPU allocation and submission. Compare the binding and producer wait
+  decisions against the C reference. The 83-job async, 72-job parking, five-job sharing and RGBA16F blur
+  traces matched, including injected failures. All 2,571 shader comparisons and 131 shared jobs passed.
+  Both Darwin objects import the Rust entry points. Verify live blur and texture reuse on the Pi.
 - [x] Move batch submission order from `20fd91c` into Rust. Check 32 closing states and 16 callback traces,
   including overflow, failed dependency waits and failed submissions. Both Darwin objects use Rust dispatch.
   The host failure workload and all 131 shared jobs passed.
