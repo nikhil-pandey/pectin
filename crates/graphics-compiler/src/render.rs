@@ -921,6 +921,7 @@ pub(crate) struct KeyStage<'a> {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Constants {
     set: [u64; 2],
     // Constants not selected by the mask need not have been initialized.

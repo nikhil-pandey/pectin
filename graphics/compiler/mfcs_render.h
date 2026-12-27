@@ -275,6 +275,16 @@ _Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pecti
 struct pectin_pipeline_key pectin_render_share_key(const struct mfrp_pipeline_desc *d, bool disk);
 void pectin_release_key(struct pectin_pipeline_key key);
 
+/* Save both terminated names in the unpublished pipeline. Under the registry
+ * lock, advance over immutable local keys. Retain a match before unlocking.
+ * A miss initializes the private descriptor with the pipeline's stable storage.
+ * Only the constant rows selected by the two masks need initialized bytes. */
+bool pectin_deferred_names(const struct mfrp_pipeline_desc *d, char names[2][128]);
+struct mfrp_pipeline *pectin_share_deferred(struct mfrp_pipeline *head, const struct pectin_pipeline_key *key,
+                                             const struct pectin_pipeline_key *(*next)(struct mfrp_pipeline **),
+                                             const struct mfrp_pipeline_desc *d, struct mfrp_pipeline_desc *out,
+                                             const char names[2][128], struct mfcs_constants tables[2]);
+
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&
                offsetof(struct mfrp_vertex_attr, format) == 0 && offsetof(struct mfrp_vertex_attr, buffer) == 1 &&
@@ -289,6 +299,8 @@ _Static_assert(sizeof(struct mfrp_pipeline_desc) == 720 && _Alignof(struct mfrp_
                offsetof(struct mfrp_pipeline_desc, fs_bitcode) == 24 &&
                offsetof(struct mfrp_pipeline_desc, fs_size) == 32 &&
                offsetof(struct mfrp_pipeline_desc, fs_name) == 40 &&
+               offsetof(struct mfrp_pipeline_desc, vs_linked) == 48 &&
+               offsetof(struct mfrp_pipeline_desc, fs_linked) == 56 &&
                offsetof(struct mfrp_pipeline_desc, vs_linked_count) == 64 &&
                offsetof(struct mfrp_pipeline_desc, fs_linked_count) == 68 &&
                offsetof(struct mfrp_pipeline_desc, color) == 72 &&

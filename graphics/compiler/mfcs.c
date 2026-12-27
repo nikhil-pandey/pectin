@@ -3549,48 +3549,31 @@ rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
    return true;
 }
 
+static const struct pectin_pipeline_key *
+rp_next_share_key(struct mfrp_pipeline **cursor)
+{
+   struct mfrp_pipeline *p = *cursor;
+   *cursor = p->share_next;
+   return &p->share_key;
+}
+
 static struct mfrp_pipeline *
 rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
    const struct pectin_pipeline_key k = pectin_render_share_key(d, false);
-   if (!k.b || strlen(d->vs_name) >= sizeof(p->dname[0]) || strlen(d->fs_name) >= sizeof(p->dname[1]) ||
-       !(p->ddesc = malloc(sizeof(*p->ddesc)))) {
-      snprintf(err, err_size, !k.b || p->ddesc == NULL ? "out of memory" : "function name too long");
-      pectin_release_key(k);
-      pthread_mutex_lock(&g_lock);
-      rp_destroy_locked(p);
-      pthread_mutex_unlock(&g_lock);
-      return NULL;
+   struct mfrp_pipeline *q = NULL;
+   if (!k.b || !pectin_deferred_names(d, p->dname) || !(p->ddesc = malloc(sizeof(*p->ddesc)))) {
+      snprintf(err, err_size, "out of memory");
+      goto discard;
    }
    pthread_mutex_lock(&g_rp_share_lock);
-   struct mfrp_pipeline *q = g_rp_share;
-   while (q && (q->share_key.n != k.n || memcmp(q->share_key.b, k.b, k.n)))
-      q = q->share_next;
+   q = pectin_share_deferred(g_rp_share, &k, rp_next_share_key, d, p->ddesc, p->dname, p->dconst);
    if (q) {
       pthread_mutex_lock(&q->lock);
       q->refs = pectin_pipeline_refs(q->refs, RP_REF_SHARE);
       pthread_mutex_unlock(&q->lock);
       pthread_mutex_unlock(&g_rp_share_lock);
-      pectin_release_key(k);
-      pthread_mutex_lock(&g_lock);
-      rp_destroy_locked(p);
-      pthread_mutex_unlock(&g_lock);
-      return q;
-   }
-   *p->ddesc = *d;
-   snprintf(p->dname[0], sizeof(p->dname[0]), "%s", d->vs_name);
-   snprintf(p->dname[1], sizeof(p->dname[1]), "%s", d->fs_name);
-   p->ddesc->vs_name = p->dname[0];
-   p->ddesc->fs_name = p->dname[1];
-   p->ddesc->vs_linked = p->ddesc->fs_linked = NULL;
-   p->ddesc->vs_linked_count = p->ddesc->fs_linked_count = 0;
-   if (d->vs_constants) {
-      p->dconst[0] = *d->vs_constants;
-      p->ddesc->vs_constants = &p->dconst[0];
-   }
-   if (d->fs_constants) {
-      p->dconst[1] = *d->fs_constants;
-      p->ddesc->fs_constants = &p->dconst[1];
+      goto discard;
    }
    p->share_key = k;
    p->xlate = RP_X_PENDING;
@@ -3599,6 +3582,13 @@ rp_deferred_create(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, 
    pthread_mutex_unlock(&g_rp_share_lock);
    rp_queue_translate(p);
    return p;
+
+discard:
+   pectin_release_key(k);
+   pthread_mutex_lock(&g_lock);
+   rp_destroy_locked(p);
+   pthread_mutex_unlock(&g_lock);
+   return q;
 }
 
 void

@@ -298,6 +298,7 @@ flowchart TD
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
     VertexFinish --> RenderCompile[Variant compilation and vertex shader reuse]
     Acquisition --> Keys[Pipeline sharing and disk cache keys]
+    Keys --> Deferred[Deferred descriptor ownership and pipeline reuse]
     Keys --> KeyStorage[Pipeline key allocation and lifetime]
     KeyStorage --> Templates[Restore and publish serialized shader pairs]
     Templates --> TranslatePipeline[Render pipeline creation, translation and fixed position selection]
@@ -452,6 +453,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
+    class Deferred integrated
     class Compiler,AIR active
 ```
 
@@ -776,6 +778,12 @@ Vertex stage completion from `dd1370e` matched the callback order and results in
 status, prediction, sharing and success. The integrated Linux ARM64 configuration, polling, clip and argument
 buffer workloads matched the prior traces. With parallel vertex work disabled, 768 descriptors matched the
 original pipeline state and diagnostics. Both Darwin objects reference Rust and 131 shared jobs passed offline.
+
+Deferred pipeline sharing from `90f4328` matched 4,120 creation attempts, including 3,072 reuses and 18
+failures. A separate comparison ran 16 creators through 256 synchronized rounds. Both implementations
+queued 1,024 translations for 4,096 calls and released every entry after each round. These checks used
+native locks and simulated queueing and teardown. The Linux ARM64 integration run matched all 17 cache
+files, polling, clip and argument buffers. Both Darwin objects reference the Rust lookup and name copy.
 
 Deferred translation and variant scheduling from `b5613de` matched 18 translation, 176 variant and 80
 polling traces. Native code retains locks, condition variables, resource ownership and thread priority.
@@ -1289,8 +1297,8 @@ and compare the cursor end in a wider type. The check did not allocate or copy o
 whether the callers can actually overlap during startup before changing synchronization.
 
 **Deferred pipeline name diagnostic (open).** At `6fa0bb5`, a function name of 128 bytes or more short-circuits
-the descriptor allocation. The null descriptor then selects the out-of-memory message. This was identified by
-inspection. Keep the original diagnostic during migration.
+the descriptor allocation. The null descriptor then selects the out-of-memory message. The deferred pipeline
+comparison reproduced this diagnostic in both implementations. Keep it unchanged during migration.
 
 **Concurrent variant requests (open).** At `1ff2872`, a draw poll releases the pipeline lock between
 its final variant lookup and insertion in `rp_queue_compile`. Two concurrent pollers could enqueue the

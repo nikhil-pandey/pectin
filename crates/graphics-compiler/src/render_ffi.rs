@@ -364,7 +364,7 @@ struct Descriptor {
     fs_bitcode: *const c_void,
     fs_size: usize,
     fs_name: *const c_char,
-    linked: MaybeUninit<[usize; 2]>,
+    linked: MaybeUninit<[*const c_void; 2]>,
     vs_linked_count: u32,
     fs_linked_count: u32,
     state: PipelineState,
@@ -466,6 +466,86 @@ unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> Owne
         len,
         capacity,
     }
+}
+
+/// # Safety
+/// Lend the two terminated names of an unlinked deferred descriptor and
+/// its new pipeline's disjoint, zeroed name buffers until return.
+// SAFETY: Sole implementation of pectin_deferred_names in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_deferred_names(d: &Descriptor, names: &mut templates::Names) -> bool {
+    let source = [d.vs_name, d.fs_name].map(|name| {
+        // SAFETY: Both stages have a live, terminated name for this call.
+        unsafe { CStr::from_ptr(name) }.to_bytes_with_nul()
+    });
+    templates::save_names(source, names)
+}
+
+impl OwnedKey {
+    /// # Safety
+    /// Lend a live successful serialization from pectin_render_share_key
+    /// with initialized mask-selected rows, immutable for this borrow.
+    unsafe fn as_bytes(&self) -> &[u8] {
+        // SAFETY: Serialization omits padding and every unselected row.
+        unsafe { core::slice::from_raw_parts(self.bytes.cast(), self.len) }
+    }
+}
+
+/// # Safety
+/// Hold the registry lock until retaining the returned pipeline or publishing
+/// the new one. The synchronous cursor must advance over live, immutable local
+/// keys without unwinding or retaining its argument. All keys must satisfy
+/// OwnedKey::as_bytes. Lend the descriptor and optional constant tables, plus
+/// disjoint fresh descriptor storage and the new pipeline's zeroed tables and
+/// saved names. Keep that storage and the bitcode stable until destruction.
+// SAFETY: Sole implementation of pectin_share_deferred in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_share_deferred(
+    mut head: *mut c_void,
+    key: &OwnedKey,
+    next: unsafe extern "C" fn(*mut *mut c_void) -> *const OwnedKey,
+    d: &Descriptor,
+    out: *mut Descriptor,
+    names: &templates::Names,
+    tables: &mut [Constants; 2],
+) -> *mut c_void {
+    let candidates = core::iter::from_fn(|| {
+        if head.is_null() {
+            return None;
+        }
+        let pipeline = head;
+        // SAFETY: The registry lock pins this record and its immutable key.
+        let bytes = unsafe { (*next(&mut head)).as_bytes() };
+        Some((pipeline, bytes))
+    });
+    // SAFETY: The caller retains the newly serialized key across the lookup.
+    if let Some(pipeline) = templates::shared_pipeline(unsafe { key.as_bytes() }, candidates) {
+        return pipeline;
+    }
+
+    // SAFETY: malloc supplied disjoint, aligned storage for one descriptor.
+    // Copy the record including padding before rebasing its borrowed fields.
+    let copy = unsafe {
+        out.copy_from_nonoverlapping(d, 1);
+        &mut *out
+    };
+    copy.vs_name = names[0].as_ptr().cast();
+    copy.fs_name = names[1].as_ptr().cast();
+    copy.linked.write([core::ptr::null(); 2]);
+    copy.vs_linked_count = 0;
+    copy.fs_linked_count = 0;
+    for (slot, table) in [&mut copy.vs_constants, &mut copy.fs_constants]
+        .into_iter()
+        .zip(tables)
+    {
+        // SAFETY: Each non-null pointer is a live table. MaybeUninit copies
+        // inactive rows without interpreting them as initialized bytes.
+        if let Some(source) = unsafe { slot.as_ref() } {
+            *table = *source;
+            *slot = table;
+        }
+    }
+    core::ptr::null_mut()
 }
 
 /// # Safety

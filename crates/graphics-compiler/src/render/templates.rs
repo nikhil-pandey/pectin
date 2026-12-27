@@ -96,6 +96,29 @@ const _: () = {
     assert!(size_of::<usize>() == 8);
 };
 
+pub(crate) type Names = [[u8; 128]; 2];
+
+// Keep the terminator and the original bytes, including non-UTF-8 names.
+// A failed length check skips allocation and takes the original OOM path.
+pub(crate) fn save_names(names: [&[u8]; 2], storage: &mut Names) -> bool {
+    for (name, slot) in names.into_iter().zip(storage) {
+        let Some(dst) = slot.get_mut(..name.len()) else {
+            return false;
+        };
+        dst.copy_from_slice(name);
+    }
+    true
+}
+
+// The first byte-identical local key wins. The registry lock pins the list
+// through the subsequent retain or publication of a new pipeline.
+pub(crate) fn shared_pipeline<'a, P>(
+    key: &[u8],
+    mut candidates: impl Iterator<Item = (P, &'a [u8])>,
+) -> Option<P> {
+    candidates.find_map(|(pipeline, bytes)| (bytes == key).then_some(pipeline))
+}
+
 /// Presence of AIR modules and linked functions in one pipeline descriptor.
 pub(crate) struct Stages {
     pub vertex: bool,
