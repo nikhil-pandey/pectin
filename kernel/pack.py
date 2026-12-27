@@ -609,6 +609,8 @@ def main():
     uart_reg, uart_len = dt_offs["/device-tree/arm-io/uart0/reg"]
     if uart_reg % 4 or uart_len != 16:
         raise ValueError("Invalid PL011 register layout")
+    # A property's 32-byte name and its size precede the value.
+    serial_device = dt_offs["/device-tree/defaults/serial-device"][0] - 36
     off_fdt, length = dt_offs["/device-tree/chosen/firmware-fdt"]
     if off_fdt % 4 or dt_blob[off_fdt:off_fdt + length] != bytes(16):
         raise ValueError("Invalid firmware device tree reservation")
@@ -1278,7 +1280,11 @@ mbox_done:
 {layout.transfer("records", TC_PA, KC_PA)}
 {layout.transfer("tree", DT_PA, BA_PA)}
     /* XNU uses the same PL011 as the boot console. The reg address is
-     * relative to arm-io. A silent route has no usable range. */
+     * relative to arm-io. A silent route has no usable range, which tells
+     * the drivers not to log. XNU itself would still map that empty range
+     * and program the UART, even without serial=, and fault before it has a
+     * console. It skips the UART if /defaults names no serial-device, so
+     * shorten that name to "serial". */
     ldr     x9, ={hex(DT_PA + uart_reg)}
     and     x10, x20, #0xfffffffff
     str     w10, [x9]
@@ -1286,6 +1292,9 @@ mbox_done:
     str     w10, [x9, #4]
     cbnz    x20, console_recorded
     str     wzr, [x9, #8]
+    ldr     x9, ={hex(DT_PA + serial_device)}
+    ldr     w10, ={hex(int.from_bytes(b"al", "little"))}
+    str     w10, [x9, #4]
 console_recorded:
 {id_patch_asm}
 {fdt_patch_asm}
