@@ -1955,6 +1955,14 @@ simd_type_flags(const char *suffix, bool *is_float, bool *is_signed)
    *is_signed = !*is_float && (starts(suffix, ".s.") || strstr(suffix, ".s.") != NULL);
 }
 
+/* AIR suffixes can disagree with operand types. Mesa has no 8-bit
+ * float conversion. Predicates bypass floating-point conversion. */
+static bool
+simd_float_width(const nir_def *v)
+{
+   return v->bit_size == 1 || v->bit_size == 16 || v->bit_size == 32 || v->bit_size == 64;
+}
+
 /* Emit a subgroup shuffle over a scalar or vector (32-bit lane registers on V3D). */
 static nir_def *
 emit_simd_shuffle(nir_builder *b, nir_def *val, nir_def *lane_idx, bool is_float)
@@ -2143,6 +2151,10 @@ emit_simd32_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
       }
       res = ballot ? nir_u2uN(b, acc, result_bits(LLVMTypeOf(inst))) : nir_ine_imm(b, acc, 0);
    } else {
+      if (is_float && !simd_float_width(v)) {
+         fail(c, "%s with 32-wide SIMD-groups (a tile function's) is not supported", name);
+         return true;
+      }
       const bool incl = starts(base, "prefix_inclusive_"), excl = starts(base, "prefix_exclusive_");
       const char *red = incl || excl ? base + 17 : base;
       nir_op rop = nir_num_opcodes;
@@ -2220,6 +2232,10 @@ emit_simd32_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
          /* (data, filling_data, delta, modulo): within each modulo-lane segment */
          LLVMValueRef lf = LLVMGetOperand(inst, 1);
          nir_def *fill = getd(c, lf);
+         if (is_float && !simd_float_width(fill)) {
+            fail(c, "%s with 32-wide SIMD-groups (a tile function's) is not supported", name);
+            return true;
+         }
          nir_def *delta = nir_u2u32(b, getd(c, LLVMGetOperand(inst, 2)));
          nir_def *mod = nir_u2u32(b, getd(c, LLVMGetOperand(inst, 3)));
          uint32_t foff = 0;
@@ -2335,6 +2351,8 @@ emit_simd_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned narg
          return true;
       bool is_float = false, is_signed = false;
       simd_type_flags(dot, &is_float, &is_signed);
+      if (is_float && !simd_float_width(val))
+         return false;
       nir_op rop = nir_num_opcodes;
       if (starts(red_tail, "sum."))
          rop = is_float ? nir_op_fadd : nir_op_iadd;
@@ -2374,6 +2392,8 @@ emit_simd_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned narg
          return true;
       bool is_float = false, is_signed = false;
       simd_type_flags(strchr(base, '.'), &is_float, &is_signed);
+      if (is_float && !simd_float_width(val))
+         return false;
       const unsigned orig_bits = val->bit_size;
       nir_def *w = subgroup_widen(b, val, is_float, is_signed);
       nir_def *res;
@@ -2397,6 +2417,8 @@ emit_simd_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned narg
          return true;
       bool is_float = false, is_signed = false;
       simd_type_flags(strchr(base, '.'), &is_float, &is_signed);
+      if (is_float && !simd_float_width(val))
+         return false;
       nir_def *arg32 = nir_u2u32(b, arg);
       if (!is_quad) {
          // Let V3D perform relative indexing and scalarize vector shuffles.
@@ -2432,12 +2454,14 @@ emit_simd_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned narg
       /* simd_shuffle_and_fill_{down,up}(data, filling_data, delta, modulo) */
       nir_def *data = getd(c, LLVMGetOperand(inst, 0));
       nir_def *fill = getd(c, LLVMGetOperand(inst, 1));
+      bool is_float = false, is_signed = false;
+      simd_type_flags(strchr(base, '.'), &is_float, &is_signed);
+      if (is_float && (!simd_float_width(data) || !simd_float_width(fill)))
+         return false;
       nir_def *delta = nir_u2u32(b, getd(c, LLVMGetOperand(inst, 2)));
       nir_def *mod = nir_u2u32(b, getd(c, LLVMGetOperand(inst, 3)));
       if (c->failed)
          return true;
-      bool is_float = false, is_signed = false;
-      simd_type_flags(strchr(base, '.'), &is_float, &is_signed);
       nir_def *lane = nir_load_subgroup_invocation(b);
       /* modulo is always a power of 2 in Metal (2, 4, 8, 16, 32); clamp to subgroup size 16 */
       mod = nir_umin(b, mod, nir_imm_int(b, 16));

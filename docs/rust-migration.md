@@ -802,6 +802,11 @@ registration cast a function accepting a surface pointer to one accepting `const
 for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
 All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
 
+**AIR SIMD operand widths.** At `0071066`, an eight-bit integer operand with a floating-point SIMD
+suffix reached an unsupported Mesa float conversion. The optimized reference emitted an invalid shader.
+Check the operand and any shuffle fill value before conversion. Keep the one-bit predicate path and the
+existing unsupported-operation diagnostics. The corrected C and Rust paths matched all 12 width checks.
+
 **AIR texture shapes.** At `3e40a83`, adding a layer to four coordinates exceeded a four-element
 stack array. Five-component store values and coordinates hit Mesa padding assertions. Debug validation
 rejected a missing array dimension and null-texture results with 17 lanes or 24-bit elements. Reject
