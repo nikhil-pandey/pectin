@@ -17,8 +17,9 @@ type Context = *const c_void;
 type Shader<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 
 // A definition belongs to one shader. Distinguish one-bit predicates from
-// 32-bit scalar/vector operands. Option represents absent sources and lets
-// us check for null on allocation failure before using a callback result.
+// scalar/vector operands. Texture arithmetic uses 32-bit components. Point
+// coordinate loads retain their input width. Option lets us check for null
+// sources and callback results before using a definition.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub(crate) struct Def<'a>(NonNull<c_void>, Shader<'a>);
@@ -29,9 +30,17 @@ pub(crate) struct Pred<'a>(NonNull<c_void>, Shader<'a>);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct Builder<'a> {
+pub(crate) struct Alu<'a> {
     nir: Ptr,
     ops: &'a Ops<'a>,
+}
+
+// Render attributes need only arithmetic and the parameter block. Texture
+// operations additionally borrow their slot and lowering context.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Builder<'a> {
+    alu: Alu<'a>,
     lower: Context,
     format: Option<&'a Format>,
     slot: u32,
@@ -39,6 +48,14 @@ pub(crate) struct Builder<'a> {
     pub(crate) swizzle: u32,
     pub(crate) render: bool,
     mip_table: bool,
+}
+
+impl<'a> core::ops::Deref for Builder<'a> {
+    type Target = Alu<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.alu
+    }
 }
 
 // SAFETY: Each signature and slot agrees with SAMPLE_BUILDERS. The
@@ -61,7 +78,7 @@ macro_rules! builders {
             $(assert!(offset_of!(Ops, $name) == 8 * $index);)*
         };
 
-        impl<'a> Builder<'a> {
+        impl<'a> Alu<'a> {
             $(
                 pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
                     // SAFETY: The entry point borrows this builder, its table and
@@ -166,22 +183,25 @@ builders! {
     87 ishr(x: Def<'a>, y: Def<'a>) -> Def;
     88 ishr_imm(x: Def<'a>, y: u32) -> Def;
     89 frcp(x: Def<'a>) -> Def;
+    90 fsub_imm(x: f64, y: Def<'a>) -> Def;
 }
 
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 776 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, param) == 720);
-    assert!(offset_of!(Ops, constant_zero) == 728);
-    assert!(offset_of!(Ops, mip_slot) == 736);
-    assert!(offset_of!(Ops, load) == 744);
-    assert!(offset_of!(Ops, store) == 752);
-    assert!(offset_of!(Ops, push_if) == 760);
-    assert!(offset_of!(Ops, pop_if) == 768);
+    assert!(size_of::<Ops>() == 784 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, param) == 728);
+    assert!(offset_of!(Ops, constant_zero) == 736);
+    assert!(offset_of!(Ops, mip_slot) == 744);
+    assert!(offset_of!(Ops, load) == 752);
+    assert!(offset_of!(Ops, store) == 760);
+    assert!(offset_of!(Ops, push_if) == 768);
+    assert!(offset_of!(Ops, pop_if) == 776);
     assert!(size_of::<Builder>() == 48 && align_of::<Builder>() == 8);
-    assert!(offset_of!(Builder, nir) == 0);
-    assert!(offset_of!(Builder, ops) == 8);
+    assert!(size_of::<Alu>() == 16 && align_of::<Alu>() == 8);
+    assert!(offset_of!(Alu, nir) == 0);
+    assert!(offset_of!(Alu, ops) == 8);
+    assert!(offset_of!(Builder, alu) == 0);
     assert!(offset_of!(Builder, lower) == 16);
     assert!(offset_of!(Builder, format) == 24);
     assert!(offset_of!(Builder, slot) == 32);
@@ -229,6 +249,15 @@ pub(crate) struct Sample<'a> {
     pub(crate) query: bool,
 }
 
+impl<'a> Alu<'a> {
+    pub(crate) fn parameter(self, offset: u32, words: u32) -> Def<'a> {
+        assert!((1..=4).contains(&words));
+        // SAFETY: This is the borrowed shader's parameter block. The width is
+        // checked above, and the offset becomes a shader constant.
+        unsafe { (self.ops.param)(self.nir, offset, words) }.expect("Mesa returned null for param")
+    }
+}
+
 impl<'a> Builder<'a> {
     pub(crate) fn format(self) -> &'a Format {
         self.format.expect("only texture queries can lack a format")
@@ -240,13 +269,6 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn size_offset(self) -> u32 {
         self.size_offset
-    }
-
-    pub(crate) fn parameter(self, offset: u32, words: u32) -> Def<'a> {
-        assert!((1..=4).contains(&words));
-        // SAFETY: This is the borrowed shader's parameter block. The width is
-        // checked above, and the offset becomes a shader constant.
-        unsafe { (self.ops.param)(self.nir, offset, words) }.expect("Mesa returned null for param")
     }
 
     pub(crate) fn is_zero(self, value: Def<'a>) -> bool {

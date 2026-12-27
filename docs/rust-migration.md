@@ -280,6 +280,7 @@ flowchart TD
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal vertex, primitive and blend state]
+    RenderState --> Attributes[Base vertex, point coordinates and stencil output]
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> Keys[Pipeline sharing and disk cache keys]
     RenderState --> Specialization[Fragment fields and variant selection]
@@ -373,7 +374,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -623,6 +624,11 @@ and priority overrides. The Linux configuration subset passed. Verify Mach prior
 The pipeline key serializer from `802c3b6` matched 512 byte streams and allocation capacities. The native
 configuration workload wrote the same 17 files byte for byte with both implementations. Native code retains
 the allocation callback and disk digest. Both Darwin objects reference the Rust serializer.
+
+Render attribute lowering from `92bde56` matched 680 serialized shaders (550,972 bytes), including point
+size and positioning, base vertex, flipped point coordinates and stencil output. Both Darwin objects import
+the Rust builders. The shared arithmetic adapter also passed 936 sampling, 4,403 texel, 2,245 TMU and 11,797
+imageblock comparisons. Check real point and stencil output on the Pi.
 
 Fragment specialization from `4a3868b` matched 360 field discovery steps, 2,048 value lookups and 512
 variant requests. The native adapter reads the selected buffer bytes and the compiler lock protects demand

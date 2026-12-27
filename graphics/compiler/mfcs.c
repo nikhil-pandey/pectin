@@ -1769,7 +1769,25 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
 _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the parameter slots");
 #define RP_PARAM_BASE_VERTEX PARAM_GRID   /* render stages have no grid: int baseVertex of the draw */
 
-/* V3D has no base-vertex system value: read the draw's baseVertex from the parameter block */
+/* Mesa owns graph traversal, cursor lifetimes, variable types and metadata.
+ * Rust supplies the render expressions and stencil output policy. */
+struct pectin_point_size {
+   nir_def *size, *hidden;
+};
+
+_Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
+_Static_assert(sizeof(struct pectin_point_size) == 16 && _Alignof(struct pectin_point_size) == 8 &&
+               offsetof(struct pectin_point_size, size) == 0 && offsetof(struct pectin_point_size, hidden) == 8,
+               "pectin_point_size");
+
+enum { RP_KEEP_OUTPUT, RP_TEMP_OUTPUT, RP_CLEAR_WRITTEN };
+nir_def *pectin_render_base_vertex(struct pectin_nir_alu);
+struct pectin_point_size pectin_render_point_size(struct pectin_nir_alu, nir_def *size);
+nir_def *pectin_render_point_position(struct pectin_nir_alu, nir_def *position, nir_def *hidden);
+nir_def *pectin_render_point_coord(struct pectin_nir_alu, nir_def *coord);
+nir_def *pectin_render_stencil_discard(struct pectin_nir_alu, nir_def *value, uint32_t step);
+uint8_t pectin_render_stencil_output(uint32_t step, bool stencil, bool sample_mask);
+
 static bool
 rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
@@ -1777,19 +1795,10 @@ rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
    if (in->intrinsic != nir_intrinsic_load_base_vertex)
       return false;
    b->cursor = nir_before_instr(&in->instr);
-   nir_def_replace(&in->def, param(b, RP_PARAM_BASE_VERTEX, 1));
+   nir_def_replace(&in->def, pectin_render_base_vertex(nir_alu_builder(b)));
    return true;
 }
 
-/* [[point_size]] in a point draw, as Apple's GPUs draw it (tests/mfcs/pt_capture.m): sizes
- * from 511 up, +inf and NaN make 511-pixel points; sizes below 1/16 (0 and negative ones) make
- * none. V3D takes the size from the VPM as it is, after the compiler's clamp to at least 1
- * (vir.c: nir_lower_point_size(1, 0)), so the clamp at the top is made here and a point too
- * small to cover anything is moved out of the clip volume: at x = -4w a 1-pixel point lies
- * 1.5 viewport widths left of the viewport, which bounds the clip window (mf_job_draw). Sizes
- * from 1/16 to 1 draw 1-pixel points on V3D; Apple's cover the pixel centres they enclose
- * (none, or one). Negative sizes: Apple draws a malformed square below and right of the
- * vertex; not reproduced. */
 static void
 rp_lower_point_size(nir_shader *vs)
 {
@@ -1800,20 +1809,24 @@ rp_lower_point_size(nir_shader *vs)
       return;
    nir_function_impl *impl = nir_shader_get_entrypoint(vs);
    nir_builder b = nir_builder_at(nir_after_impl(impl));
-   nir_def *sz = nir_load_var(&b, ps);
-   const unsigned bits = sz->bit_size;
+   const struct pectin_nir_alu alu = nir_alu_builder(&b);
+   nir_def *size = nir_load_var(&b, ps);
+   if (!size)
+      abort();
+   const unsigned bits = size->bit_size;
    if (bits != 32)
-      sz = nir_f2f32(&b, sz);
-   sz = nir_bcsel(&b, nir_fneu(&b, sz, sz), nir_imm_float(&b, 511.0f), nir_fmin(&b, sz, nir_imm_float(&b, 511.0f)));
-   nir_def *none = nir_flt_imm(&b, sz, 1.0f / 16.0f);
-   nir_store_var(&b, ps, bits != 32 ? nir_f2fN(&b, sz, bits) : sz, 0x1);
-   nir_def *p = nir_load_var(&b, pos);
-   nir_store_var(&b, pos, nir_bcsel(&b, none, nir_imm_vec4(&b, -4.0f, -4.0f, 0.5f, 1.0f), p), 0xf);
+      size = nir_f2f32(&b, size);
+   if (!size)
+      abort();
+   const struct pectin_point_size point = pectin_render_point_size(alu, size);
+   nir_store_var(&b, ps, bits != 32 ? nir_f2fN(&b, point.size, bits) : point.size, 0x1);
+   nir_def *position = nir_load_var(&b, pos);
+   if (!position)
+      abort();
+   nir_store_var(&b, pos, pectin_render_point_position(alu, position, point.hidden), 0xf);
    nir_progress(true, impl, nir_metadata_control_flow);
 }
 
-/* V3D's fragment shaders cannot write stencil. The draw is made in steps: step 0 draws everything else and
- * clears the stencil, step 1 + n draws only where bit n of the returned value is set, and sets that bit. */
 static void
 rp_lower_stencil(nir_shader *fs, unsigned step)
 {
@@ -1821,14 +1834,18 @@ rp_lower_stencil(nir_shader *fs, unsigned step)
    nir_variable *var = nir_find_variable_with_location(fs, nir_var_shader_out, FRAG_RESULT_STENCIL);
    if (step && var) {
       nir_builder b = nir_builder_at(nir_after_impl(impl));
-      nir_demote_if(&b, nir_ieq_imm(&b, nir_iand_imm(&b, nir_load_var(&b, var), 1u << (step - 1)), 0));
+      nir_def *value = nir_load_var(&b, var);
+      if (!value)
+         abort();
+      nir_demote_if(&b, pectin_render_stencil_discard(nir_alu_builder(&b), value, step));
       fs->info.fs.uses_discard = true;
    }
    nir_foreach_shader_out_variable_safe(out, fs) {
-      if (out != var && !step)
+      const uint8_t action = pectin_render_stencil_output(step, out == var, out->data.location == FRAG_RESULT_SAMPLE_MASK);
+      if (action == RP_KEEP_OUTPUT)
          continue;
       out->data.mode = nir_var_shader_temp;
-      if (out->data.location != FRAG_RESULT_SAMPLE_MASK)
+      if (action == RP_CLEAR_WRITTEN)
          fs->info.outputs_written &= ~BITFIELD64_BIT(out->data.location);
    }
    nir_progress(true, impl, nir_metadata_control_flow);
@@ -1837,18 +1854,17 @@ rp_lower_stencil(nir_shader *fs, unsigned step)
    NIR_PASS(_, fs, nir_lower_vars_to_ssa);
 }
 
-/* [[point_coord]] with its origin at the lower left corner (the render pass's pointCoordYFlipEnabled) */
 static bool
 rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
+   (void)data;
    if (in->intrinsic != nir_intrinsic_load_deref)
       return false;
    const nir_variable *var = nir_intrinsic_get_var(in, 0);
    if (!var || var->data.mode != nir_var_shader_in || var->data.location != VARYING_SLOT_PNTC || in->def.num_components != 2)
       return false;
    b->cursor = nir_after_instr(&in->instr);
-   nir_def *flipped = nir_vec2(b, nir_channel(b, &in->def, 0), nir_fsub_imm(b, 1.0, nir_channel(b, &in->def, 1)));
-   nir_def_rewrite_uses_after(&in->def, flipped);
+   nir_def_rewrite_uses_after(&in->def, pectin_render_point_coord(nir_alu_builder(b), &in->def));
    return true;
 }
 

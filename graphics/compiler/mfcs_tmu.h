@@ -107,7 +107,7 @@ static void
 apply_tmu(struct pectin_sample_builder builder, struct lower_ctx *lc, nir_tex_instr *t,
           struct sampler_key key, struct pectin_texture_plan plan)
 {
-   nir_builder *b = builder.nir;
+   nir_builder *b = builder.alu.nir;
    const unsigned slot = t->texture_index;
    if (plan.unit == *lc->nunits) {
       lc->units[plan.unit] = (struct rp_unit){ slot, plan.sampler };

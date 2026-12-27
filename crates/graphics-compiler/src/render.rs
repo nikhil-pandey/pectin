@@ -1,6 +1,8 @@
 //! Metal render pipeline state shared by compilation and draw encoding.
 #![forbid(unsafe_code)]
 
+pub(crate) mod attributes;
+
 use crate::texture::format::Native;
 use core::mem::offset_of;
 
