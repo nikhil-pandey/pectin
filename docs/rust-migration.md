@@ -1038,6 +1038,12 @@ original bounds algorithm. Valid vertices overwrite both values. Verify the full
 by zero in group planning. Reject that invalid plan before division. The Metal caller in `device.m` already
 normalizes zero dimensions to one. A zero number of groups still succeeds without submitting work.
 
+**Threadgroup offset vectors.** At `e9054f9`, Mesa accepted a synthetic eight-component, 32-bit load
+from the threadgroup offset table. UBSan stopped at the fifth write in `place_tg_buffers`, which used a
+four-element temporary. Size the temporary for `NIR_MAX_VEC_COMPONENTS` before translating the slot check.
+The corrected C pass and the Rust path passed Mesa validation and UBSan. AIR normally emits scalar loads.
+No hardware failure has been observed.
+
 **GPU test buffer allocation.** At `ca71b5d`, several workloads dereference newly allocated buffers without
 checking the handle or mapping, starting with the quad's vertices. Rust checks the handle, mapped capacity
 and alignment before borrowing any words. An unusable mapping returns setup status 2. This is a safety

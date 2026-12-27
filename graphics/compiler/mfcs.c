@@ -1060,7 +1060,7 @@ place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
       return false;
    }
    b->cursor = nir_before_instr(instr);
-   nir_def *c[4];
+   nir_def *c[NIR_MAX_VEC_COMPONENTS];
    for (unsigned i = 0; i < in->def.num_components; i++)
       c[i] = nir_imm_int(b, (int)tp->layout.offsets[(o - CS_PARAM_TG) / 4u + i]);
    nir_def_replace(&in->def, nir_vec(b, c, in->def.num_components));
