@@ -1,5 +1,6 @@
 /* Check arithmetic from air2nir.c before Mesa optimization can hide differences. */
 #include "air_lower.h"
+#include "air_math.h"
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir_builtin_builder.h"
 #include "compiler/nir/nir_format_convert.h"
@@ -12,12 +13,14 @@
 
 #include "air_lower_reference.inc"
 
-enum operation { SHIFT, COUNT, HYPERBOLIC, PACK, FCMP, ICMP };
+enum operation { SHIFT, COUNT, HYPERBOLIC, PACK, FCMP, ICMP, CONVERT, INTRINSIC };
 
 struct probe {
    enum operation op;
    unsigned bits, width, variant;
    const char *format;
+   unsigned count, result_bits;
+   bool compared_fast_root, opencl;
 };
 
 static struct blob
@@ -48,6 +51,23 @@ build(struct probe p, uint32_t flags, bool rust)
    case ICMP:
       r = rust ? mf_air_icmp(&b, p.variant, x, y) : icmp(&b, p.variant, x, y);
       break;
+   case CONVERT:
+      r = rust ? mf_air_convert(&b, x, p.format[0], p.format[1], p.result_bits)
+               : convert(&b, x, p.format[0], p.format[1], p.result_bits);
+      break;
+   case INTRINSIC: {
+      nir_def *args[4] = {x, y};
+      if (starts(p.format, "llvm.is.fpclass."))
+         args[1] = nir_imm_int(&b, p.variant);
+      for (unsigned i = 2; i < p.count && i < 4; i++)
+         args[i] = nir_undef(&b, p.width, p.bits);
+      const unsigned bits = p.result_bits ? p.result_bits : p.bits;
+      r = rust ? mf_air_intrinsic(&b, p.format, args, p.count, bits, p.width, p.variant,
+                                  p.compared_fast_root, p.opencl)
+               : intrinsic(&b, p.format, args, p.count, bits, p.width, p.variant,
+                           p.compared_fast_root, p.opencl);
+      break;
+   }
    }
    if (b.fp_math_ctrl != flags) {
       fprintf(stderr, "operation %u changed caller FP flags\n", p.op);
@@ -75,13 +95,75 @@ compare(struct probe p)
       struct blob rust = build(p, flags[i], true);
       if (c.out_of_memory || rust.out_of_memory || !c.size || c.size != rust.size ||
           memcmp(c.data, rust.data, c.size)) {
-         fprintf(stderr, "operation %u %ux%u variant %u %s FP flags %x NIR mismatch (%zu vs %zu bytes)\n",
-                 p.op, p.width, p.bits, p.variant, p.format ? p.format : "", flags[i], c.size, rust.size);
+         fprintf(stderr, "operation %u %ux%u variant %u %s result bits %u FP flags %x NIR mismatch (%zu vs %zu bytes)\n",
+                 p.op, p.width, p.bits, p.variant, p.format ? p.format : "", p.result_bits, flags[i], c.size, rust.size);
          exit(1);
       }
       blob_finish(&c);
       blob_finish(&rust);
       comparisons++;
+   }
+}
+
+static void
+compare_intrinsics(unsigned width, unsigned bits)
+{
+   static const struct { const char *name; unsigned count; } floats[] = {
+      {"air.fwidth.", 1}, {"air.dfdx.", 1}, {"air.dfdy.", 1}, {"air.sqrt.", 1},
+      {"air.rsqrt.", 1}, {"air.fabs.", 1}, {"air.floor.", 1}, {"air.ceil.", 1},
+      {"air.trunc.", 1}, {"air.rint.", 1}, {"air.round.", 1}, {"air.fmod.", 2},
+      {"air.fract.", 1}, {"air.log2.", 1}, {"air.exp2.", 1}, {"air.ldexp.", 2},
+      {"air.pow.", 2}, {"air.powr.", 2}, {"air.exp.", 1}, {"air.exp10.", 1},
+      {"air.log.", 1}, {"air.log10.", 1}, {"air.sin.", 1}, {"air.cos.", 1},
+      {"air.atan2.", 2}, {"air.acos.", 1}, {"air.asin.", 1}, {"air.tan.", 1},
+      {"air.tanh.", 1}, {"air.sinh.", 1}, {"air.cosh.", 1}, {"air.atanh.", 1},
+      {"air.sinpi.", 1}, {"air.cospi.", 1}, {"air.tanpi.", 1}, {"air.atan.", 1},
+      {"air.step.", 2}, {"air.fmax.", 2}, {"air.fmin.", 2}, {"air.fmax3.", 3},
+      {"air.fmin3.", 3}, {"air.dot.", 2}, {"air.saturate.", 1}, {"air.clamp.", 3},
+      {"air.mix.", 3}, {"air.sign.", 1}, {"air.fma.", 3}, {"air.hypot.", 2},
+      {"llvm.fmuladd.", 3}, {"llvm.fma.", 3}, {"llvm.fabs.", 1}, {"llvm.copysign.", 2},
+      {"llvm.minnum.", 2}, {"llvm.minimum.", 2}, {"llvm.maxnum.", 2}, {"llvm.maximum.", 2},
+      {"llvm.floor.", 1}, {"llvm.ceil.", 1}, {"llvm.trunc.", 1}, {"llvm.rint.", 1},
+      {"llvm.roundeven.", 1}, {"llvm.sqrt.", 1},
+   };
+   static const struct { const char *name; unsigned count; } integers[] = {
+      {"air.abs.s.", 1}, {"air.max.s.", 2}, {"air.max.u.", 2}, {"air.min.s.", 2},
+      {"air.min.u.", 2}, {"air.clamp.s.", 3}, {"air.clamp.u.", 3}, {"air.reverse_bits.", 1},
+      {"air.rotate.", 2}, {"air.ctz.", 1}, {"air.clz.", 1}, {"air.popcount.", 1},
+      {"llvm.usub.sat.", 2}, {"llvm.uadd.sat.", 2}, {"llvm.umax.", 2}, {"llvm.umin.", 2},
+      {"llvm.smax.", 2}, {"llvm.smin.", 2}, {"llvm.abs.", 1}, {"air.add_sat.s.", 2},
+   };
+   if (bits == 1) {
+      compare((struct probe){INTRINSIC, bits, width, .format = "air.any.", .count = 1});
+      compare((struct probe){INTRINSIC, bits, width, .format = "air.all.", .count = 1});
+      return;
+   }
+   for (unsigned i = 0; i < ARRAY_SIZE(integers); i++)
+      compare((struct probe){INTRINSIC, bits, width, 0, integers[i].name, integers[i].count});
+   if (bits != 16 && bits != 32)
+      return;
+   for (unsigned i = 0; i < ARRAY_SIZE(floats); i++)
+      compare((struct probe){INTRINSIC, bits, width, 0, floats[i].name, floats[i].count});
+   compare((struct probe){INTRINSIC, bits, width, 0, "air.is_uniform.", 1, 1});
+   compare((struct probe){INTRINSIC, bits, width, 0, "air.pow.", 2, .opencl = true});
+   static const unsigned masks[] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 0x3ff};
+   for (unsigned i = 0; i < ARRAY_SIZE(masks); i++)
+      compare((struct probe){INTRINSIC, bits, width, masks[i], "llvm.is.fpclass.", 2, 1});
+}
+
+static void
+compare_conversions(unsigned width, unsigned from, unsigned to)
+{
+   static const char *kinds[] = {"ss", "su", "us", "uu", "sf", "uf", "fs", "fu", "ff"};
+   for (unsigned i = 0; i < ARRAY_SIZE(kinds); i++) {
+      const char *k = kinds[i];
+      if ((k[0] == 'f' && from != 16 && from != 32) || (k[1] == 'f' && to != 16 && to != 32))
+         continue;
+      compare((struct probe){CONVERT, from, width, .format = k, .result_bits = to});
+      char name[64];
+      snprintf(name, sizeof(name), "air.convert.%c.%c%u.%c.%c%u",
+               k[1], k[1] == 'f' ? 'f' : 'i', to, k[0], k[0] == 'f' ? 'f' : 'i', from);
+      compare((struct probe){INTRINSIC, from, width, 0, name, 1, to});
    }
 }
 
@@ -94,6 +176,9 @@ int main(void)
       unsigned width = widths[i];
       for (unsigned j = 0; j < ARRAY_SIZE(bits); j++) {
          unsigned size = bits[j];
+         compare_intrinsics(width, size);
+         for (unsigned k = 0; k < ARRAY_SIZE(bits); k++)
+            compare_conversions(width, size, bits[k]);
          for (unsigned p = LLVMIntEQ; p <= LLVMIntSLE; p++)
             compare((struct probe){ICMP, size, width, p});
          if (size == 1)
@@ -122,8 +207,30 @@ int main(void)
       {"air.pack.unknown.", 4}, {"air.unpack.unknown.", 1},
    };
    for (unsigned i = 0; i < ARRAY_SIZE(formats); i++)
-      for (unsigned size = 16; size <= 32; size *= 2)
+      for (unsigned size = 16; size <= 32; size *= 2) {
          compare((struct probe){PACK, size, formats[i].width, .format = formats[i].name});
+         compare((struct probe){INTRINSIC, size, formats[i].width, 0, formats[i].name, 1, size});
+      }
+   for (unsigned size = 16; size <= 32; size *= 2) {
+      compare((struct probe){INTRINSIC, size, 3, 0, "air.pack.unorm.rgb565.", 1, 16});
+      compare((struct probe){INTRINSIC, size, 4, 0, "air.pack.unorm4x8.", 1, 32});
+      compare((struct probe){INTRINSIC, size, 4, 0, "air.pack.snorm4x8.", 1, 32});
+      compare((struct probe){INTRINSIC, 32, 1, 0, "air.unpack.unorm4x8.", 1, size});
+      compare((struct probe){INTRINSIC, 32, 1, 0, "air.unpack.snorm4x8.", 1, size});
+   }
+   compare((struct probe){INTRINSIC, 32, 1, 0, "air.sqrt.f32", 1, .compared_fast_root = true});
+   compare((struct probe){INTRINSIC, 32, 1, 0, "air.extract_bits.u.i32", 3});
+   compare((struct probe){INTRINSIC, 32, 1, 0, "air.mad24.s.i32", 4});
+   compare((struct probe){INTRINSIC, 32, 4, 0, "air.convert.s.v4i8.u.v4i32.sat", 1, 8});
+   compare((struct probe){INTRINSIC, 32, 4, 0, "air.convert.u.v4i16.f.v4f32.sat", 1, 16});
+   static const char *rounding[] = {"rte", "rtp", "rtn", "rtz"};
+   for (unsigned i = 0; i < ARRAY_SIZE(rounding); i++) {
+      char name[64];
+      snprintf(name, sizeof(name), "air.convert.s.i32.f.f32.%s", rounding[i]);
+      compare((struct probe){INTRINSIC, 32, 1, 0, name, 1, 32});
+   }
+   compare((struct probe){INTRINSIC, 32, 1, 0, "air.unsupported.f32", 0});
+   compare((struct probe){INTRINSIC, 16, 2, 0, "llvm.unknown.v2f16", 1});
    glsl_type_singleton_decref();
    printf("PASS %u AIR arithmetic NIR comparisons\n", comparisons);
    return 0;

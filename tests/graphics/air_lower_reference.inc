@@ -183,3 +183,337 @@ icmp(nir_builder *b, LLVMIntPredicate p, nir_def *x, nir_def *y)
    default:         return NULL;
    }
 }
+
+/* From graphics/compiler/air2nir.c at 0ba96e3. Supply LLVM query results as
+ * arguments and return the computed definition directly, or NULL for a miss. */
+/* Numeric conversion between kinds 'f'/'s'/'u' (source k, destination dk)
+ * and a destination bit size; bool (1-bit) on either side as Metal does it. */
+static nir_def *
+convert(nir_builder *b, nir_def *x, char k, char dk, unsigned bits)
+{
+   if (bits == 1 && x->bit_size == 1)
+      return x;
+   if (bits == 1)
+      return k == 'f' ? nir_fneu(b, x, nir_imm_floatN_t(b, 0, x->bit_size))
+                      : nir_ine(b, x, nir_imm_intN_t(b, 0, x->bit_size));
+   if (x->bit_size == 1)
+      return dk == 'f' ? nir_b2fN(b, x, bits) : nir_b2iN(b, x, bits);
+   if (k == 'f')
+      return dk == 'f' ? nir_f2fN(b, x, bits) : dk == 's' ? nir_f2iN(b, x, bits) : nir_f2uN(b, x, bits);
+   if (dk == 'f')
+      return k == 's' ? nir_i2fN(b, x, bits) : nir_u2fN(b, x, bits);
+   return k == 's' ? nir_i2iN(b, x, bits) : nir_u2uN(b, x, bits);
+}
+
+/* Derivatives work on 32-bit values only: V3D keeps a half in the low 16 bits of a
+ * register, and nir_lower_bit_size does not widen the ddx/ddy intrinsics, so FDX/FDY
+ * would difference the raw half bit patterns. */
+static nir_def *
+deriv(nir_builder *b, nir_def *v, bool y)
+{
+   if (v->bit_size != 16)
+      return y ? nir_ddy(b, v) : nir_ddx(b, v);
+   nir_def *w = nir_f2f32(b, v);
+   return nir_f2f16(b, y ? nir_ddy(b, w) : nir_ddx(b, w));
+}
+
+static nir_def *
+intrinsic(nir_builder *b, const char *name, nir_def *const *a, unsigned nargs,
+          unsigned result_bits, unsigned width, unsigned mask, bool compared_fast_root,
+          bool opencl)
+{
+   nir_def *d = NULL;
+   if (starts(name, "air.convert.") && strlen(name) > 16) {
+      /* air.convert.<dk>.<dtype>.<sk>.<stype> */
+      const char dk = name[12];
+      const char *q = strchr(name + 14, '.');
+      const char sk = q ? q[1] : 0;
+      if ((dk == 'f' || dk == 's' || dk == 'u') && (sk == 'f' || sk == 's' || sk == 'u')) {
+         /* OpenCL's have a rounding direction and can clamp */
+         const char *round = strstr(name, ".rt");
+         const unsigned to = result_bits;
+         if (dk != 'f' && sk != 'f' && strstr(name, ".sat")) {
+            return mf_air_int_sat(b, a[0], sk == 's', dk == 's', to);
+         }
+         if (dk != 'f' && sk == 'f' && a[0]->bit_size == 32 && ((round && round[3] != 'z') || strstr(name, ".sat"))) {
+            return mf_air_float_to_int(b, a[0], round ? round[3] : 'z', dk == 's', to);
+         }
+         return convert(b, a[0], sk, dk, result_bits);
+      }
+   }
+   if (starts(name, "air.unpack.unorm4x8.") && !strstr(name, ".srgb.")) {
+      d = nir_unpack_unorm_4x8(b, nir_u2u32(b, a[0]));
+      if (result_bits == 16)
+         d = nir_f2f16(b, d);
+      return d;
+   }
+   if (starts(name, "air.pack.") || starts(name, "air.unpack.")) {
+      d = emit_pack(b, name, a[0]);
+      if (d) {
+         return result_bits == 16 && d->bit_size == 32 && starts(name, "air.unpack.") ? nir_f2f16(b, d) : d;
+      }
+   }
+   if (starts(name, "air.fwidth."))
+      d = nir_fadd(b, nir_fabs(b, deriv(b, a[0], false)), nir_fabs(b, deriv(b, a[0], true)));
+   else if (starts(name, "air.sqrt.")) {
+      d = nir_fsqrt(b, a[0]);
+      if (compared_fast_root) {
+         /* V3D lowers sqrt to rcp(rsqrt(x)). For integer n in [1,4096],
+          * n*n is exactly representable in fp32, so equality proves the
+          * exact root. Preserve the normal result for every other input. */
+         nir_def *c = nir_fmin(b, nir_fmax(b, d, nir_imm_float(b, 1.0f)), nir_imm_float(b, 4096.0f));
+         nir_def *n = nir_fround_even(b, c);
+         d = nir_bcsel(b, nir_feq(b, nir_fmul(b, n, n), a[0]), n, d);
+      }
+   } else if (starts(name, "air.rsqrt."))
+      d = nir_frsq(b, a[0]);
+   else if (starts(name, "air.fabs."))
+      d = nir_fabs(b, a[0]);
+   else if (starts(name, "air.abs.s."))
+      d = nir_iabs(b, a[0]);
+   else if (starts(name, "air.max.s."))
+      d = nir_imax(b, a[0], a[1]);
+   else if (starts(name, "air.max.u."))
+      d = nir_umax(b, a[0], a[1]);
+   else if (starts(name, "air.min.s."))
+      d = nir_imin(b, a[0], a[1]);
+   else if (starts(name, "air.min.u."))
+      d = nir_umin(b, a[0], a[1]);
+   else if (starts(name, "air.clamp.s."))
+      d = nir_imin(b, nir_imax(b, a[0], a[1]), a[2]);
+   else if (starts(name, "air.clamp.u."))
+      d = nir_umin(b, nir_umax(b, a[0], a[1]), a[2]);
+   else if (starts(name, "air.pack.unorm4x8."))
+      d = nir_pack_unorm_4x8(b, a[0]->bit_size == 16 ? nir_f2f32(b, a[0]) : a[0]);
+   else if (starts(name, "air.pack.unorm.rgb565.")) {
+      /* pack_{float,half}_to_unorm565: x in bits 4:0, y 10:5, z 15:11, each
+       * saturated and rounded to nearest (measured on the M5 Max: host-verify/pack565) */
+      static const unsigned bits565[3] = { 5, 6, 5 };
+      nir_def *f = a[0]->bit_size == 16 ? nir_f2f32(b, a[0]) : a[0];
+      nir_def *u = nir_format_float_to_unorm(b, nir_trim_vector(b, f, 3), bits565);
+      d = nir_u2u16(b, nir_format_pack_uint(b, u, bits565, 3));
+   } else if (starts(name, "air.pack.snorm4x8."))
+      d = nir_pack_snorm_4x8(b, a[0]->bit_size == 16 ? nir_f2f32(b, a[0]) : a[0]);
+   else if (starts(name, "air.unpack.snorm4x8.")) {
+      d = nir_unpack_snorm_4x8(b, nir_u2u32(b, a[0]));
+      if (result_bits == 16)
+         d = nir_f2f16(b, d);
+   } else if (!strcmp(name, "air.extract_bits.u.i32")) {
+      d = nir_ubitfield_extract(b, a[0], a[1], a[2]);
+   } else if (starts(name, "air.reverse_bits.")) {
+      if (a[0]->bit_size == 32) {
+         d = nir_bitfield_reverse(b, a[0]);
+      } else if (a[0]->bit_size == 16) {
+         d = nir_u2u16(b, nir_ushr_imm(b, nir_bitfield_reverse(b, nir_u2u32(b, a[0])), 16));
+      } else if (a[0]->bit_size == 8) {
+         d = nir_u2u8(b, nir_ushr_imm(b, nir_bitfield_reverse(b, nir_u2u32(b, a[0])), 24));
+      } else {
+         return NULL;
+      }
+   } else if (starts(name, "air.rotate.")) {
+      /* Metal rotate(v, i): bitwise rotate left by (i mod bit_size) */
+      const unsigned bits = a[0]->bit_size;
+      nir_def *sh = nir_iand_imm(b, shift_count(b, a[1]), (int64_t)(bits - 1));
+      nir_def *rsh = nir_iand_imm(b, nir_ineg(b, sh), (int64_t)(bits - 1));
+      d = nir_ior(b, nir_ishl(b, a[0], sh), nir_ushr(b, a[0], rsh));
+   } else if (starts(name, "air.ctz."))
+      d = air_bit_op(b, a[0], AIR_CTZ);
+   else if (starts(name, "air.clz."))
+      d = air_bit_op(b, a[0], AIR_CLZ);
+   else if (starts(name, "air.popcount."))
+      d = air_bit_op(b, a[0], AIR_POPCOUNT);
+   else if (starts(name, "air.floor."))
+      d = nir_ffloor(b, a[0]);
+   else if (starts(name, "air.ceil."))
+      d = nir_fceil(b, a[0]);
+   else if (starts(name, "air.trunc."))
+      d = nir_ftrunc(b, a[0]);
+   else if (starts(name, "air.rint."))
+      d = nir_fround_even(b, a[0]);
+   else if (starts(name, "air.round.")) {
+      /* Metal round(): halfway cases round away from zero (exact for f16 & f32,
+       * avoids the 0.49999997 + 0.5 rounding-up pitfall). A zero result is +0.0. */
+      nir_def *x = a[0];
+      nir_def *t = nir_ftrunc(b, x);
+      nir_def *rem = nir_fabs(b, nir_fsub(b, x, t));
+      nir_def *half = nir_imm_floatN_t(b, 0.5, x->bit_size);
+      nir_def *one = nir_imm_floatN_t(b, 1.0, x->bit_size);
+      const uint64_t sign_bit = 1ull << (x->bit_size - 1);
+      nir_def *signed_one = nir_ior(b, one, nir_iand_imm(b, x, (int64_t)sign_bit));
+      d = nir_fadd(b, t, nir_bcsel(b, nir_fge(b, rem, half), signed_one, nir_imm_floatN_t(b, 0.0, x->bit_size)));
+   } else if (starts(name, "air.fmod."))
+      /* Metal fmod(x, y) = x - y * trunc(x / y) (preserves sign of x) */
+      d = nir_fsub(b, a[0], nir_fmul(b, a[1], nir_ftrunc(b, nir_fdiv(b, a[0], a[1]))));
+   else if (starts(name, "air.fract."))
+      d = nir_ffract(b, a[0]);
+   else if (starts(name, "air.log2."))
+      d = nir_flog2(b, a[0]);
+   else if (starts(name, "air.exp2."))
+      d = nir_fexp2(b, a[0]);
+   else if (starts(name, "air.ldexp."))
+      d = nir_ldexp(b, a[0], nir_i2i32(b, a[1]));
+   else if (opencl && starts(name, "air.pow."))
+      d = mf_air_math(b, "pow", a, 2, false);
+   else if (starts(name, "air.pow.") || starts(name, "air.powr."))
+      d = nir_fpow(b, a[0], a[1]);
+   else if (starts(name, "air.exp."))
+      d = nir_fexp2(b, nir_fmul_imm(b, a[0], 1.4426950408889634));
+   else if (starts(name, "air.exp10."))
+      d = nir_fexp2(b, nir_fmul_imm(b, a[0], 3.321928094887362));
+   else if (starts(name, "air.log."))
+      d = nir_fmul_imm(b, nir_flog2(b, a[0]), 0.6931471805599453);
+   else if (starts(name, "air.log10."))
+      d = nir_fmul_imm(b, nir_flog2(b, a[0]), 0.30102999566398120);
+   else if (starts(name, "llvm.is.fpclass.")) {
+      /* test mask: 0 sNaN, 1 qNaN, 2 -inf, 3 -normal, 4 -subnormal, 5 -0, 6 +0, 7 +subnormal, 8 +normal, 9 +inf */
+      const unsigned bs = a[0]->bit_size, mb = bs == 16 ? 10 : 23, eb = bs == 16 ? 5 : 8;
+      nir_def *x = a[0];
+      nir_def *e = nir_iand_imm(b, nir_ushr_imm(b, x, mb), (1 << eb) - 1);
+      nir_def *m = nir_iand_imm(b, x, (1ll << mb) - 1);
+      nir_def *neg = nir_ine_imm(b, nir_ushr_imm(b, x, bs - 1), 0);
+      nir_def *emax = nir_ieq_imm(b, e, (1 << eb) - 1), *ezero = nir_ieq_imm(b, e, 0);
+      nir_def *mzero = nir_ieq_imm(b, m, 0);
+      nir_def *nan = nir_iand(b, emax, nir_inot(b, mzero));
+      nir_def *qbit = nir_ine_imm(b, nir_iand_imm(b, m, 1ll << (mb - 1)), 0);
+      nir_def *cls[10] = {
+         nir_iand(b, nan, nir_inot(b, qbit)), nir_iand(b, nan, qbit),
+         nir_iand(b, neg, nir_iand(b, emax, mzero)),
+         nir_iand(b, neg, nir_inot(b, nir_ior(b, emax, ezero))),
+         nir_iand(b, neg, nir_iand(b, ezero, nir_inot(b, mzero))),
+         nir_iand(b, neg, nir_iand(b, ezero, mzero)),
+         nir_iand(b, nir_inot(b, neg), nir_iand(b, ezero, mzero)),
+         nir_iand(b, nir_inot(b, neg), nir_iand(b, ezero, nir_inot(b, mzero))),
+         nir_iand(b, nir_inot(b, neg), nir_inot(b, nir_ior(b, emax, ezero))),
+         nir_iand(b, nir_inot(b, neg), nir_iand(b, emax, mzero)),
+      };
+      d = nir_imm_false(b);
+      if (x->num_components > 1)
+         d = nir_imm_zero(b, x->num_components, 1);
+      for (unsigned i = 0; i < 10; i++)
+         if (mask & (1u << i))
+            d = nir_ior(b, d, cls[i]);
+   } else if (starts(name, "llvm.fmuladd.") || starts(name, "llvm.fma."))
+      /* no FMA on V3D (see air.fma below) */
+      d = nir_fadd(b, nir_fmul(b, a[0], a[1]), a[2]);
+   else if (starts(name, "llvm.fabs."))
+      d = nir_fabs(b, a[0]);
+   else if (starts(name, "llvm.copysign.")) {
+      const uint64_t sign = 1ull << (a[0]->bit_size - 1);
+      d = nir_ior(b, nir_iand_imm(b, a[0], (int64_t)(sign - 1)), nir_iand_imm(b, a[1], (int64_t)sign));
+   } else if (starts(name, "llvm.minnum.") || starts(name, "llvm.minimum."))
+      d = nir_fmin(b, a[0], a[1]);
+   else if (starts(name, "llvm.maxnum.") || starts(name, "llvm.maximum."))
+      d = nir_fmax(b, a[0], a[1]);
+   else if (starts(name, "llvm.floor."))
+      d = nir_ffloor(b, a[0]);
+   else if (starts(name, "llvm.ceil."))
+      d = nir_fceil(b, a[0]);
+   else if (starts(name, "llvm.trunc."))
+      d = nir_ftrunc(b, a[0]);
+   else if (starts(name, "llvm.rint.") || starts(name, "llvm.roundeven."))
+      d = nir_fround_even(b, a[0]);
+   else if (starts(name, "llvm.sqrt."))
+      d = nir_fsqrt(b, a[0]);
+   else if (starts(name, "air.sin."))
+      d = nir_fsin(b, a[0]);
+   else if (starts(name, "air.cos."))
+      d = nir_fcos(b, a[0]);
+   else if (starts(name, "air.atan2."))
+      d = nir_atan2(b, a[0], a[1]);
+   else if (starts(name, "air.acos.") || starts(name, "air.asin.")) {
+      /* acos(x) = atan2(sqrt(1 - x^2), x), asin(x) = atan2(x, sqrt(1 - x^2)) */
+      nir_def *x = a[0];
+      nir_def *r = nir_fsqrt(b, nir_fsub(b, nir_imm_floatN_t(b, 1.0, x->bit_size), nir_fmul(b, x, x)));
+      d = starts(name, "air.acos.") ? nir_atan2(b, r, x) : nir_atan2(b, x, r);
+   } else if (starts(name, "air.tan."))
+      d = nir_fdiv(b, nir_fsin(b, a[0]), nir_fcos(b, a[0]));
+   else if (starts(name, "air.tanh.") || starts(name, "air.sinh.") || starts(name, "air.cosh."))
+      d = hyperbolic(b, a[0], name[4] == 't' ? 't' : name[4] == 's' ? 's' : 'c');
+   else if (starts(name, "air.atanh."))
+      d = nir_fmul_imm(b, nir_flog2(b, nir_fdiv(b, nir_fadd_imm(b, a[0], 1.0), nir_fsub_imm(b, 1.0, a[0]))), 0.5 * 0.6931471805599453);
+   else if (starts(name, "air.sinpi.") || starts(name, "air.cospi.") || starts(name, "air.tanpi.")) {
+      /* reduce to one period first, so that large arguments keep their fraction */
+      nir_def *x = a[0]->bit_size == 16 ? nir_f2f32(b, a[0]) : a[0];
+      x = nir_fmul_imm(b, nir_fsub(b, x, nir_fmul_imm(b, nir_fround_even(b, nir_fmul_imm(b, x, 0.5)), 2.0)), M_PI);
+      d = name[4] == 's' ? nir_fsin(b, x) : name[4] == 'c' ? nir_fcos(b, x) : nir_fdiv(b, nir_fsin(b, x), nir_fcos(b, x));
+      if (a[0]->bit_size == 16)
+         d = nir_f2f16(b, d);
+   } else if (starts(name, "air.is_uniform.")) {
+      /* asks whether the compiler knows the value to be the same in the whole SIMD-group and only
+       * picks between two equivalent ways to compute; "not known" is always a correct answer */
+      d = nir_imm_zero(b, width, result_bits);
+   } else if (starts(name, "llvm.usub.sat."))
+      d = nir_isub(b, nir_umax(b, a[0], a[1]), a[1]);
+   else if (starts(name, "llvm.uadd.sat."))
+      d = nir_iadd(b, nir_umin(b, a[0], nir_inot(b, a[1])), a[1]);
+   else if (starts(name, "air.atan."))
+      d = nir_atan(b, a[0]);
+   else if (starts(name, "air.step."))
+      d = nir_sge(b, a[1], a[0]);
+   else if (starts(name, "air.fast_fmax.") || starts(name, "air.fmax."))
+      d = nir_fmax(b, a[0], a[1]);
+   else if (starts(name, "air.fast_fmin.") || starts(name, "air.fmin."))
+      d = nir_fmin(b, a[0], a[1]);
+   else if (starts(name, "air.fmax3."))
+      d = nir_fmax(b, nir_fmax(b, a[0], a[1]), a[2]);
+   else if (starts(name, "air.fmin3."))
+      d = nir_fmin(b, nir_fmin(b, a[0], a[1]), a[2]);
+   else if (starts(name, "llvm.umax."))
+      d = nir_umax(b, a[0], a[1]);
+   else if (starts(name, "llvm.umin."))
+      d = nir_umin(b, a[0], a[1]);
+   else if (starts(name, "llvm.smax."))
+      d = nir_imax(b, a[0], a[1]);
+   else if (starts(name, "llvm.smin."))
+      d = nir_imin(b, a[0], a[1]);
+   else if (starts(name, "llvm.abs."))
+      d = nir_iabs(b, a[0]);
+   else if (starts(name, "air.dot."))
+      d = nir_fdot(b, a[0], a[1]);
+   else if (starts(name, "air.fast_saturate.") || starts(name, "air.saturate."))
+      d = nir_fsat(b, a[0]);
+   else if (starts(name, "air.fast_clamp.") || starts(name, "air.clamp."))
+      d = nir_fmin(b, nir_fmax(b, a[0], a[1]), a[2]);
+   else if (starts(name, "air.mix."))
+      d = nir_flrp(b, a[0], a[1], a[2]);
+   else if (starts(name, "air.fast_rsqrt."))
+      d = nir_frsq(b, a[0]);
+   else if (starts(name, "air.fast_fabs."))
+      d = nir_fabs(b, a[0]);
+   else if (starts(name, "air.fast_floor."))
+      d = nir_ffloor(b, a[0]);
+   else if (starts(name, "air.fast_fract."))
+      d = nir_ffract(b, a[0]);
+   else if (starts(name, "air.fast_pow."))
+      d = nir_fpow(b, a[0], a[1]);
+   else if (starts(name, "air.sign."))
+      d = nir_fsign(b, a[0]);
+   else if (starts(name, "air.dfdx."))
+      d = deriv(b, a[0], false);
+   else if (starts(name, "air.dfdy."))
+      d = deriv(b, a[0], true);
+   else if (starts(name, "air.fast_fma.") || starts(name, "air.fma."))
+      /* V3D 7.1 has half multiply and add. Emit them separately as
+       * the hardware has no fused multiply-add instruction. */
+      d = nir_fadd(b, nir_fmul(b, a[0], a[1]), a[2]);
+   else if (starts(name, "air.convert.f.f32.s.i32") || starts(name, "air.convert.f.v"))
+      d = a[0]->bit_size == 1 ? nir_b2f32(b, a[0]) : nir_i2f32(b, a[0]);
+   else if (starts(name, "air.convert.s.i32.f.f32"))
+      d = nir_f2i32(b, a[0]);
+   else if (starts(name, "air.any."))
+      d = nir_bany(b, a[0]);
+   else if (starts(name, "air.all."))
+      d = nir_ball(b, a[0]);
+   else if (!starts(name, "air.")) {
+      return NULL;
+   } else {
+      /* air.<function>[.s|.u].<type> */
+      char op[32];
+      const char *type = strchr(name + 4, '.');
+      if (type && type - name - 4 < (ptrdiff_t)sizeof(op)) {
+         snprintf(op, sizeof(op), "%.*s", (int)(type - name - 4), name + 4);
+         d = mf_air_math(b, op, a, nargs, starts(type, ".s."));
+      }
+   }
+   return d;
+}

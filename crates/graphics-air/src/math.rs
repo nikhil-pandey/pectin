@@ -13,6 +13,16 @@ pub(crate) use float::gamma_sign;
 pub(crate) use integer::{float_to_int, int_sat, round_half};
 pub(crate) use remainder::remainder;
 
+// Only a list of exactly three operands adds the third to a 24-bit product.
+// The other arithmetic builders use at most the first three operands.
+pub(crate) fn operand_count(op: &[u8], count: usize) -> usize {
+    if count > 3 && matches!(op, b"mul24" | b"mad24") {
+        2
+    } else {
+        count.min(3)
+    }
+}
+
 pub(crate) fn math<'a>(
     b: Builder<'a>,
     op: &[u8],

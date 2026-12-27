@@ -1,34 +1,133 @@
 //! air_lower.h exports and Mesa builders used only by the translator.
 
-use super::{Builder, Def, Pred, math::pectin_nir_restore};
-use crate::air2nir::{self, BitOp};
+use super::{
+    Builder, Def, Pred,
+    math::{int_width, pectin_nir_restore},
+};
+use crate::air2nir::{self, BitOp, intrinsic};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
+use core::slice;
+
+fn float_width(bits: u32) -> bool {
+    matches!(bits, 16 | 32 | 64)
+}
+
+impl<'a> Def<'a> {
+    pub(crate) fn predicate(self) -> Pred<'a> {
+        assert_eq!(self.bits(), 1);
+        Pred(self.0, self.1)
+    }
+}
+
+impl<'a> Pred<'a> {
+    pub(crate) fn def(self) -> Def<'a> {
+        Def(self.0, self.1)
+    }
+}
 
 builders! {
     "pectin_nir_math_";
+    imm_float_n(value: f64, bits: u32) -> Def if float_width(bits);
+    imm_zero(width: u32, bits: u32) -> Def if matches!(width, 1..=5 | 8 | 16) && int_width(bits);
+    b2f(x: Pred<'a>, bits: u32) -> Def if float_width(bits);
+    f2f(x: Def<'a>, bits: u32) -> Def if x.float_width() && float_width(bits);
+    f2i(x: Def<'a>, bits: u32) -> Def if x.float_width() && matches!(bits, 8 | 16 | 32 | 64);
+    f2u(x: Def<'a>, bits: u32) -> Def if x.float_width() && matches!(bits, 8 | 16 | 32 | 64);
+    i2f(x: Def<'a>, bits: u32) -> Def if float_width(bits);
+    u2f(x: Def<'a>, bits: u32) -> Def if float_width(bits);
+    atan(x: Def<'a>) -> Def if x.float_width();
+    atan2(y: Def<'a>, x: Def<'a>) -> Def if x.float_width() && x.bits() == y.bits();
+    ball(x: Pred<'a>) -> Pred;
+    bany(x: Pred<'a>) -> Pred;
     bit_count(x: Def<'a>) -> Def;
+    bitfield_reverse(x: Def<'a>) -> Def;
+    ddx(x: Def<'a>) -> Def;
+    ddy(x: Def<'a>) -> Def;
+    fcos(x: Def<'a>) -> Def;
+    fdot(x: Def<'a>, y: Def<'a>) -> Def if x.components() == y.components();
+    ffract(x: Def<'a>) -> Def;
     find_lsb(x: Def<'a>) -> Def;
+    fpow(x: Def<'a>, y: Def<'a>) -> Def;
+    frsq(x: Def<'a>) -> Def;
     fsat(x: Def<'a>) -> Def;
+    ftrunc(x: Def<'a>) -> Def;
     imm_true() -> Pred;
     ine(x: Def<'a>, y: Def<'a>) -> Pred;
+    ldexp(x: Def<'a>, y: Def<'a>) -> Def;
+    sge(x: Def<'a>, y: Def<'a>) -> Def;
+    ubitfield_extract(x: Def<'a>, offset: Def<'a>, bits: Def<'a>) -> Def;
     uclz(x: Def<'a>) -> Def;
     u2u64(x: Def<'a>) -> Def;
     unpack_64_2x32_split_x(x: Def<'a>) -> Def if x.bits() == 64;
     unpack_64_2x32_split_y(x: Def<'a>) -> Def if x.bits() == 64;
     pack_snorm_2x16(x: Def<'a>) -> Def if x.components() == 2;
+    pack_snorm_4x8(x: Def<'a>) -> Def if x.components() == 4;
     pack_unorm_2x16(x: Def<'a>) -> Def if x.components() == 2;
     pack_unorm_4x8(x: Def<'a>) -> Def if x.components() == 4;
     unpack_snorm_2x16(x: Def<'a>) -> Def;
+    unpack_snorm_4x8(x: Def<'a>) -> Def;
     unpack_unorm_2x16(x: Def<'a>) -> Def;
     unpack_unorm_4x8(x: Def<'a>) -> Def;
     rgb10a2_unorm(x: Def<'a>) -> Def if x.components() == 4;
     rgb10a2_float(x: Def<'a>) -> Def if x.components() == 4;
     rgb10a2_pack(x: Def<'a>) -> Def if x.components() == 4;
     rgb10a2_unpack(x: Def<'a>) -> Def;
+    rgb565_unorm(x: Def<'a>) -> Def if x.components() == 3;
+    rgb565_pack(x: Def<'a>) -> Def if x.components() == 3;
     rgb(x: Def<'a>) -> Def if x.components() >= 3;
     format_linear_to_srgb(x: Def<'a>) -> Def;
     format_srgb_to_linear(x: Def<'a>) -> Def;
+}
+
+/// # Safety
+/// Supply an exclusive builder, a live input in its shader and the corresponding
+/// scalar kinds ('s', 'u', 'f') and destination bit size from emit_inst.
+// SAFETY: Sole definition of mf_air_convert in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_convert<'a>(
+    b: Builder<'a>,
+    x: Def<'a>,
+    from: c_char,
+    to: c_char,
+    bits: u32,
+) -> Def<'a> {
+    intrinsic::convert(b, x, from.to_ne_bytes()[0], to.to_ne_bytes()[0], bits)
+}
+
+/// # Safety
+/// Supply an exclusive builder, a NUL-terminated normalized name and a readable
+/// array holding the first min(count, 4) live operands from the same shader.
+/// The operands and result shape must match the indicated AIR or LLVM intrinsic.
+// SAFETY: Sole definition of mf_air_intrinsic in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_intrinsic<'a>(
+    b: Builder<'a>,
+    name: *const c_char,
+    args: *const Def<'a>,
+    count: u32,
+    bits: u32,
+    width: u32,
+    fpclass_mask: u32,
+    compared_fast_root: bool,
+    opencl: bool,
+) -> *mut c_void {
+    // SAFETY: Both borrows end before returning to emit_call. Its local
+    // four-element array is live and aligned even for a zero-argument call.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    // SAFETY: emit_call initializes exactly this many input slots.
+    let args = unsafe { slice::from_raw_parts(args, count.min(4) as usize) };
+    if !int_width(bits) || args.iter().any(|x| x.0.is_null()) {
+        return null_mut();
+    }
+    let call = intrinsic::Call {
+        bits,
+        width,
+        fpclass_mask,
+        compared_fast_root,
+        opencl,
+    };
+    intrinsic::emit(b, name, args, call).map_or(null_mut(), |v| v.0)
 }
 
 // SAFETY: air_math_abi.c saves the builder's FP controls as a uint32_t.

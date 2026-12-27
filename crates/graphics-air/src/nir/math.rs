@@ -20,7 +20,7 @@ pub(crate) enum LocalType {
     Uint,
 }
 
-fn int_width(bits: u32) -> bool {
+pub(super) fn int_width(bits: u32) -> bool {
     matches!(bits, 1 | 8 | 16 | 32 | 64)
 }
 
@@ -232,15 +232,9 @@ unsafe extern "C" fn mf_air_math<'a>(
     }
     // SAFETY: The name and operand array are borrowed only for this call.
     let op = unsafe { CStr::from_ptr(op) }.to_bytes();
-    // The native 24-bit operations add operand three only for exactly
-    // three arguments. Extra operands leave the product unchanged.
-    let used = if count > 3 && matches!(op, b"mul24" | b"mad24") {
-        2
-    } else {
-        count.min(3)
-    };
+    let used = math::operand_count(op, count as usize);
     // SAFETY: At most the first three caller-provided arguments are read.
-    let args = unsafe { slice::from_raw_parts(a, used as usize) };
+    let args = unsafe { slice::from_raw_parts(a, used) };
     math::math(b, op, args, signed).map_or(null_mut(), |result| result.0)
 }
 

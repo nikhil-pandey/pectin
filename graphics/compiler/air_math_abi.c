@@ -1,4 +1,4 @@
-/* Mesa's inline builders, generated opcodes and private fields for nir/math.rs. */
+/* Mesa's inline builders, generated opcodes and private fields for nir/math.rs and nir/air2nir.rs. */
 #include "air_math.h"
 #include "compiler/nir/nir_format_convert.h"
 
@@ -12,8 +12,14 @@ typedef nir_def *value;
 #define BINARY(name) OP(name)(nir_builder *b, value x, value y) { return nir_##name(b, x, y); }
 #define IMM(name, T) OP(name)(nir_builder *b, value x, T y) { return nir_##name(b, x, y); }
 
+UNARY(atan)
 UNARY(b2i32)
+UNARY(ball)
+UNARY(bany)
 UNARY(bit_count)
+UNARY(bitfield_reverse)
+UNARY(ddx)
+UNARY(ddy)
 UNARY(f2f16)
 UNARY(f2f32)
 UNARY(f2i32)
@@ -22,21 +28,26 @@ UNARY(f2u32)
 UNARY(f2u64)
 UNARY(fabs)
 UNARY(fceil)
+UNARY(fcos)
 UNARY(fexp2)
 UNARY(ffloor)
+UNARY(ffract)
 UNARY(find_lsb)
 UNARY(flog2)
 UNARY(fneg)
 UNARY(frcp)
 UNARY(fround_even)
+UNARY(frsq)
 UNARY(fsat)
 UNARY(fsign)
 UNARY(fsin)
 UNARY(fsqrt)
+UNARY(ftrunc)
 UNARY(i2i32)
 UNARY(iabs)
 UNARY(ineg)
 UNARY(pack_snorm_2x16)
+UNARY(pack_snorm_4x8)
 UNARY(pack_unorm_2x16)
 UNARY(pack_unorm_4x8)
 UNARY(u2u32)
@@ -46,15 +57,19 @@ UNARY(ufind_msb)
 UNARY(unpack_64_2x32_split_x)
 UNARY(unpack_64_2x32_split_y)
 UNARY(unpack_snorm_2x16)
+UNARY(unpack_snorm_4x8)
 UNARY(unpack_unorm_2x16)
 UNARY(unpack_unorm_4x8)
+BINARY(atan2)
 BINARY(fadd)
 BINARY(fdiv)
+BINARY(fdot)
 BINARY(feq)
 BINARY(fge)
 BINARY(flt)
 BINARY(fmin)
 BINARY(fneu)
+BINARY(fpow)
 BINARY(fsub)
 BINARY(iadd)
 BINARY(ieq)
@@ -66,6 +81,8 @@ BINARY(imul_high)
 BINARY(ine)
 BINARY(isub)
 BINARY(ixor)
+BINARY(ldexp)
+BINARY(sge)
 BINARY(udiv)
 BINARY(ult)
 BINARY(umax)
@@ -80,9 +97,21 @@ OP(fsub_imm)(nir_builder *b, double x, value y) { return nir_fsub_imm(b, x, y); 
 OP(imm_int)(nir_builder *b, int32_t x) { return nir_imm_int(b, x); }
 OP(imm_true)(nir_builder *b) { return nir_imm_true(b); }
 OP(imm_int_n)(nir_builder *b, uint64_t x, uint32_t bits) { return nir_imm_intN_t(b, x, bits); }
+OP(imm_float_n)(nir_builder *b, double x, uint32_t bits) { return nir_imm_floatN_t(b, x, bits); }
+OP(imm_zero)(nir_builder *b, uint32_t n, uint32_t bits) { return nir_imm_zero(b, n, bits); }
+OP(b2f)(nir_builder *b, value x, uint32_t bits) { return nir_b2fN(b, x, bits); }
 OP(b2i)(nir_builder *b, value x, uint32_t bits) { return nir_b2iN(b, x, bits); }
+OP(f2f)(nir_builder *b, value x, uint32_t bits) { return nir_f2fN(b, x, bits); }
+OP(f2i)(nir_builder *b, value x, uint32_t bits) { return nir_f2iN(b, x, bits); }
+OP(f2u)(nir_builder *b, value x, uint32_t bits) { return nir_f2uN(b, x, bits); }
+OP(i2f)(nir_builder *b, value x, uint32_t bits) { return nir_i2fN(b, x, bits); }
 OP(i2i)(nir_builder *b, value x, uint32_t bits) { return nir_i2iN(b, x, bits); }
+OP(u2f)(nir_builder *b, value x, uint32_t bits) { return nir_u2fN(b, x, bits); }
 OP(u2u)(nir_builder *b, value x, uint32_t bits) { return nir_u2uN(b, x, bits); }
+OP(ubitfield_extract)(nir_builder *b, value x, value offset, value bits)
+{
+   return nir_ubitfield_extract(b, x, offset, bits);
+}
 
 /* Rust distinguishes predicates and numeric definitions. */
 OP(pred_channel)(nir_builder *b, value x, uint32_t i) { return nir_channel(b, x, i); }
@@ -94,7 +123,10 @@ OP(or)(nir_builder *b, value x, value y) { return nir_ior(b, x, y); }
 OP(xor)(nir_builder *b, value x, value y) { return nir_ixor(b, x, y); }
 
 /* The format helpers use the vector width to read the channel sizes.
- * The Rust caller checks this before passing a four-vector. */
+ * The Rust caller checks this before passing the vector. */
+static const unsigned rgb565[] = {5, 6, 5};
+OP(rgb565_unorm)(nir_builder *b, value x) { return nir_format_float_to_unorm(b, x, rgb565); }
+OP(rgb565_pack)(nir_builder *b, value x) { return nir_format_pack_uint(b, x, rgb565, 3); }
 static const unsigned rgb10a2[] = {10, 10, 10, 2};
 OP(rgb10a2_unorm)(nir_builder *b, value x) { return nir_format_float_to_unorm(b, x, rgb10a2); }
 OP(rgb10a2_float)(nir_builder *b, value x) { return nir_format_unorm_to_float(b, x, rgb10a2); }

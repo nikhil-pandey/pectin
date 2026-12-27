@@ -28,5 +28,12 @@ nir_def *mf_air_hyperbolic(nir_builder *b, nir_def *v, char which);
 nir_def *mf_air_pack(nir_builder *b, const char *name, nir_def *v);
 nir_def *mf_air_fcmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
 nir_def *mf_air_icmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
+nir_def *mf_air_convert(nir_builder *b, nir_def *x, char from, char to, uint32_t bits);
+
+/* name is normalized by emit_call. args holds the first min(count, 4) operands.
+ * Return NULL when no arithmetic intrinsic matches. */
+nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,
+                          uint32_t bits, uint32_t width, uint32_t fpclass_mask, bool compared_fast_root,
+                          bool opencl);
 
 #endif

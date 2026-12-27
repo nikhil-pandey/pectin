@@ -23,6 +23,7 @@ rust_static_library(
     name = "graphics-air",
     srcs = REFLECT_SRCS + [
         "src/air2nir.rs",
+        "src/air2nir/intrinsic.rs",
         "src/bc.rs",
         "src/lib.rs",
         "src/math.rs",

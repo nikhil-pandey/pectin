@@ -5,6 +5,8 @@ use crate::math::sign_of;
 use crate::nir::{Builder, Def, Pred};
 use core::f64::consts::LOG2_E;
 
+pub(crate) mod intrinsic;
+
 // LLVM shift counts have the value's width. V3D itself widens narrow
 // counts but NIR needs the low 32 bits before splitting a 64-bit shift.
 pub(crate) fn shift_count<'a>(b: Builder<'a>, n: Def<'a>) -> Def<'a> {
@@ -98,7 +100,7 @@ pub(crate) fn hyperbolic<'a>(b: Builder<'a>, v: Def<'a>, which: u8) -> Def<'a> {
     }
 }
 
-// Other formats are handled by emit_call. The original builder widens the
+// Other formats are handled by intrinsic::emit. The original builder widens the
 // operand before determining whether the format is handled here.
 pub(crate) fn pack<'a>(b: Builder<'a>, name: &[u8], value: Def<'a>) -> Option<Def<'a>> {
     let (packing, format) = if let Some(format) = name.strip_prefix(b"air.pack.") {

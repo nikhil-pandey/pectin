@@ -260,7 +260,8 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
-    AIR --> Lower[Comparisons and arithmetic builders]
+    AIR --> Intrinsics[Arithmetic intrinsics and casts]
+    Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
     AIR --> Stitch[Stitching and function constants]
     AIR --> Reflect[Pipeline reflection]
@@ -309,7 +310,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics integrated
     class V3D,Compiler,AIR,Compositor active
 ```
 
@@ -510,7 +511,11 @@ Six builders from `air2nir.c` at `ca71b5d` now use Rust for shifts, bit counts, 
 and integer and floating-point comparisons. On Linux ARM64, patched Mesa matched all 1,296 serialized NIR
 cases and both versions passed the 64 unordered comparison cases. The host used temporary predicate declarations
 checked against LLVM 18.1.8. The native build checks these values against the driver's LLVM headers.
-The remaining translator still runs in C.
+
+The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
+serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
+Linux ARM64 used patched Mesa, temporary LLVM declarations and supplied query results. LLVM use-graph queries,
+instruction traversal and the rest of the translator still run in C. Verify the full translation on macOS.
 
 ### Compositor verification evidence
 
