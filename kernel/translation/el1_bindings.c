@@ -1,6 +1,7 @@
 // C linkage for the header-only operations shared with the host CPU suites.
 // Keep the actual instruction and GIC policies in their existing headers.
 #include "a76.h"
+#include "complex_float.h"
 #include "flag_sites.h"
 #include "gic.h"
 #include "kept_sites.h"
@@ -46,6 +47,15 @@ int el1_is_float(uint32_t word, int translated) {
 
 uint32_t el1_float(uint32_t word, struct float_operands *operands, uint32_t fpcr, int translated) {
     return float_registers(word, operands, fpcr, translated);
+}
+
+// Return a register number or a value outside the register file for an unrelated word.
+uint32_t el1_complex_vm(uint32_t word) {
+    return complex_operation(word) == ComplexNone ? 32u : complex_vm(word);
+}
+
+uint32_t el1_complex_float(uint32_t word, struct float_operands *operands, uint32_t fpcr) {
+    return complex_float(word, operands, fpcr);
 }
 
 uint32_t el1_flags(uint32_t word, uint32_t nzcv, uint64_t reg, int translated) {

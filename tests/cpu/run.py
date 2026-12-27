@@ -1,4 +1,4 @@
-"""Run CPU entry and the EL1 fast path on an emulated Cortex-A76, without Apple media."""
+"""Run CPU entry, the EL1 fast path and the emulated instructions on an emulated Cortex-A76, without Apple media."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -18,9 +18,9 @@ tests = root / "tests/cpu"
 compiler = ["aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-mcpu=cortex-a76", "-mgeneral-regs-only"]
 
 
-def run(image, machine, expected, seconds):
+def run(image, machine, expected, seconds, *options):
     command = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a76",
-               "-nodefaults", "-display", "none", "-serial", "stdio", "-nic", "none", "-kernel", image]
+               "-nodefaults", "-display", "none", "-serial", "stdio", "-nic", "none", "-kernel", image, *options]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as vm, selectors.DefaultSelector() as poll:
         try:
             poll.register(vm.stdout, selectors.EVENT_READ)
@@ -53,26 +53,38 @@ def entry(work):
     return run(image, "virt,virtualization=on", b"PASS CPU entry and frame\n", 5)
 
 
-def fast_path(work):
-    # The C reference and production platform_float receive the same random
-    # register frames and are compared against the same header-only oracle.
-    expected = b"PASS fast path for undefined instructions\n"
-    sources = [tests / "fast_path_entry.S", tests / "fast_path.c",
-               translation / "fast_path.S", translation / "x86_float.S"]
-    build = [*compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-ffixed-x18", "-mstrict-align",
+def run_el1(work, name, expected, seconds, *options, sources, flags, c_sources=(), rust_flags=()):
+    """Run each workload against the C reference and the production Rust archive."""
+    build = [*compiler, *flags, "-Wall", "-Wextra", "-ffixed-x18", "-mstrict-align",
              "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments"]
-    reference = work / "fast_path_c.elf"
-    subprocess.run([*build, *sources, "-o", reference], check=True)
-    run(reference, "virt", expected, 30)
+    reference = work / f"{name}_c.elf"
+    subprocess.run([*build, *sources, *c_sources, "-o", reference], check=True)
+    run(reference, "virt", expected, seconds, *options)
 
-    image = work / "fast_path_rust.elf"
-    archive = build_archive("kernel-el1")
+    image = work / f"{name}_rust.elf"
     subprocess.run([*build, "-DPECTIN_RUST_EL1", "-ffunction-sections", "-fdata-sections",
-                    "-Wl,--gc-sections", *sources, translation / "el1_bindings.c", archive, "-o", image],
-                   check=True)
-    return run(image, "virt", expected, 30)
+                    "-Wl,--gc-sections", *rust_flags, *sources, tests / "thread_stubs.c",
+                    translation / "el1_bindings.c", archive.result(), "-o", image], check=True)
+    return run(image, "virt", expected, seconds, *options)
+
+
+def fast_path(work):
+    # Both implementations receive the same random register frames and use the same header-only oracle.
+    return run_el1(work, "fast_path", b"PASS fast path for undefined instructions\n", 30,
+                   flags=["-O2", "-Werror"],
+                   sources=[tests / "fast_path_entry.S", tests / "fast_path.c",
+                            translation / "fast_path.S", translation / "x86_float.S"])
+
+
+def emulation(work):
+    return run_el1(work, "emulation", b"PASS unaligned atomics and runs of complex instructions\n", 120, "-smp", "4",
+                   flags=["-Os", "-Werror", "-fno-pic"], rust_flags=["-Wl,--wrap=user_swap"],
+                   sources=[tests / "emulation_entry.S", tests / "emulation.c", translation / "x86_float.S",
+                            translation / "complex_float.S", translation / "unaligned.S"],
+                   c_sources=[translation / "el1_shim.c", translation / "float_path.c"])
 
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
-    for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path)):
+    archive = pool.submit(build_archive, "kernel-el1")
+    for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation)):
         print(result)

@@ -1,5 +1,6 @@
-//! 26B131 EL1 compatibility, ported from kernel/translation/controller.c
-//! and el1_shim.c. Includes work derived from Cam396's Project Malum.
+//! 26B131 EL1 compatibility, ported from kernel/translation/controller.c,
+//! el1_shim.c, float_path.c and unaligned.c. Includes work derived from
+//! Cam396's Project Malum.
 //! See ACKNOWLEDGMENTS.md and third_party/licenses/cam396.txt.
 
 #![no_std]
@@ -24,3 +25,7 @@ mod instructions;
 mod memory;
 #[cfg(target_arch = "aarch64")]
 mod shim;
+#[cfg(target_arch = "aarch64")]
+mod unaligned;
+#[cfg(target_arch = "aarch64")]
+mod user_access;

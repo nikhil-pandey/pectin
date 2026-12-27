@@ -10,6 +10,9 @@ xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wno-format -Ikernel/translation 
 "$work/arithmetic"
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wno-format -Ikernel/translation tests/cpu/x86_float.c \
     kernel/translation/x86_float.S -o "$work/x86_float"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/translation tests/cpu/complex_float.c \
+    kernel/translation/complex_float.S -o "$work/complex_float"
+"$work/complex_float"
 "$work/x86_float"
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/translation tests/cpu/rosetta_hook.c \
     tools/rosetta/hook.c kernel/translation/x86_float.S -o "$work/rosetta_hook"

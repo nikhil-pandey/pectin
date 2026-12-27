@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 12 | 7 |
-| [Fixed and improved](fixed/README.md) | 42 | 18 |
+| [Open](open/README.md) | 13 | 7 |
+| [Fixed and improved](fixed/README.md) | 43 | 18 |
 
 Start with [the confirmed GPU diagnostic abort](open/002-gpu-output-failure.md) for a host reproduction.
 For playback, investigate [queue contention](open/003-hevc-queue-lock.md) and

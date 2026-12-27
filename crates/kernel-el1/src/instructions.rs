@@ -27,6 +27,8 @@ unsafe extern "C" {
     safe fn el1_instruction(word: u32) -> u32;
     safe fn el1_is_float(word: u32, translated: i32) -> i32;
     fn el1_float(word: u32, operands: &mut Operands, fpcr: u32, translated: i32) -> u32;
+    safe fn el1_complex_vm(word: u32) -> u32;
+    fn el1_complex_float(word: u32, operands: &mut Operands, fpcr: u32) -> u32;
     safe fn el1_flags(word: u32, nzcv: u32, reg: u64, translated: i32) -> u32;
     safe fn el1_vector_op(word: u32) -> u32;
     fn el1_sha512_result(op: u32, d: &Vector, n: &Vector, m: &Vector, result: &mut Vector);
@@ -41,7 +43,19 @@ pub fn is_float(word: u32, translated: bool) -> bool {
     el1_is_float(word, translated.into()) != 0
 }
 
+pub fn complex_vm(word: u32) -> Option<u32> {
+    let vm = el1_complex_vm(word);
+    (vm < 32).then_some(vm)
+}
+
 impl Masked {
+    pub fn complex_float(&self, word: u32, operands: &mut Operands, fpcr: u32) -> u32 {
+        // SAFETY: complex_float.h validates the instruction and works on
+        // exclusive snapshots. complex_float.S saves the live FP state while
+        // the caller holds IRQ and FIQ masked around the vector operation.
+        unsafe { el1_complex_float(word, operands, fpcr) }
+    }
+
     pub fn float(&self, word: u32, operands: &mut Operands, fpcr: u32, translated: bool) -> u32 {
         // SAFETY: EL1 owns all three initialized operands. x86_float.S saves
         // and restores live FP state while the caller has IRQ and FIQ masked.

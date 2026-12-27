@@ -4,6 +4,7 @@ use crate::context::Context;
 use crate::hardware::El1;
 use crate::instructions::{self, Operands, VectorOp};
 use crate::memory::{self, Fault};
+use crate::unaligned;
 
 #[repr(i32)]
 pub enum Status {
@@ -66,6 +67,29 @@ fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
         return Ok(());
     }
 
+    if instructions::complex_vm(word).is_some() {
+        // FCMA and FHM often occur in long runs. Check for a valid SIMD
+        // context before reading any register, including on a single step.
+        let single_step = state.cpsr & (1 << 21) != 0;
+        let (neon, resume) = state.neon_and_pc().ok_or(Fault::Unhandled)?;
+        for word in instruction.words(single_step) {
+            let Some(vm) = instructions::complex_vm(word) else {
+                break;
+            };
+            let mut operands = Operands {
+                vd: neon.read(word),
+                vn: neon.read(word >> 5),
+                vm: neon.read(vm),
+            };
+            let result =
+                el1.masked(|masked| masked.complex_float(word, &mut operands, neon.fpcr()));
+            neon.write(word, operands.vd);
+            neon.add_flags(result >> 8 & 255);
+            *resume = resume.wrapping_add(4);
+        }
+        return Ok(());
+    }
+
     if let Some(flags) =
         instructions::flags(word, state.cpsr >> 28, state.reg(word >> 5), translated)
     {
@@ -81,7 +105,7 @@ fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
             state.set_reg(word, 0);
         }
     } else if word & 0x3f20_0c00 == 0x1900_0000 {
-        rcpc(el1, state, word)?;
+        rcpc(el1, state, word, translated)?;
     } else if let Some(op) = VectorOp::decode(word) {
         let neon = state.neon().ok_or(Fault::Unhandled)?;
         // Snapshot the inputs before writing either half of an aliased Q register.
@@ -148,7 +172,7 @@ fn float(el1: &El1, state: &mut Context, word: u32, translated: bool) -> Result<
     Ok(())
 }
 
-fn rcpc(el1: &El1, state: &mut Context, word: u32) -> Result<(), Fault> {
+fn rcpc(el1: &El1, state: &mut Context, word: u32, translated: bool) -> Result<(), Fault> {
     let operation = (word >> 22) & 3;
     let width = 1 << (word >> 30);
     if (operation == 3 && width >= 4) || (operation == 2 && width == 8) {
@@ -157,6 +181,14 @@ fn rcpc(el1: &El1, state: &mut Context, word: u32) -> Result<(), Fault> {
     let offset = i64::from(((word >> 12) & 511) ^ 256) - 256;
     let address = state.base(word >> 5).wrapping_add_signed(offset);
     let store = operation == 0;
+    if !translated && unaligned::is_unaligned_atomic(unaligned::without_tag(address), width) {
+        // Preserve the original FAR, including the tag, for the alignment handler.
+        const ALIGNMENT_FAULT: u64 = 0x21;
+        return Err(Fault::Abort {
+            address,
+            syndrome: memory::syndrome(ALIGNMENT_FAULT << 1, store),
+        });
+    }
     let mut value = if store { state.reg(word) } else { 0 };
     if store {
         memory::barrier();

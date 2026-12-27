@@ -44,7 +44,7 @@ class ControllerBindings(unittest.TestCase):
         symbols = {"__ZN13AppleARMGICv219initSharedInterfaceEv": el1.VIRT_BASE,
                    "__ZN13AppleARMGICv219initBankedInterfaceEv": el1.VIRT_BASE + 12}
         sites = el1.interrupt_sites(symbols)
-        self.assertEqual(len(sites), 7)
+        self.assertEqual(len(sites), 9)
         pair = tuple(site for site in sites if site.handler.startswith("gic_configure_"))
         self.assertEqual([el1.off(s.address) for s in pair], [4, 16])
         image = struct.pack("<5I", 0xd503245f, 0xb940a808, 0, 0xd503245f, 0x52808008)
@@ -59,6 +59,29 @@ class ControllerBindings(unittest.TestCase):
                 el1.interrupt_sites({key: symbols[key]})
         with self.assertRaisesRegex(ValueError, "Overlapping"):
             el1.check_fresh(image, (pair[0], pair[0]))
+
+
+class RecoverableFaults(unittest.TestCase):
+    def test_free_an_entry_for_the_platform(self):
+        first = el1.COPYOUT_4
+        image = bytearray(el1.off(first) + 64)
+        struct.pack_into("<9I", image, el1.off(first), 0xb9000020, 0xd2800000, 0x910003bf, 0xa8c17bfd, 0xd65f03c0,
+                         0xd503237f, 0xa9bf7bfd, 0x910003fd, 0xf9000020)
+        table = el1.off(el1.SHARED_ENTRIES)
+        entries = lambda: [value + el1.RECOVER_TABLE for value in struct.unpack_from("<6q", image, table)]
+        separate = [first, first + 4, el1.RECOVERY, first + 32, first + 36, el1.RECOVERY]
+        struct.pack_into("<6q", image, table, *(address - el1.RECOVER_TABLE for address in separate))
+        el1.check_recover_entries(image)
+        for offset in (table, table + 40, el1.off(first) + 20):
+            changed = image.copy()
+            changed[offset] ^= 1
+            with self.assertRaisesRegex(ValueError, "recoverable faults"):
+                el1.check_recover_entries(changed)
+
+        start, end = el1.SHIM_VA + 0x100, el1.SHIM_VA + 0x180
+        platform = el1.Platform(b"", b"", {"user_access_start": start, "user_access_end": end}, ())
+        image[table:table + 48] = platform.recover_entries()
+        self.assertEqual(entries(), [first, first + 36, el1.RECOVERY, start, end, el1.RECOVERY])
 
 
 class TranslationBoundary(unittest.TestCase):

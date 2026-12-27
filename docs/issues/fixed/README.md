@@ -74,3 +74,4 @@ reference when evaluating the effect of the rewrite.
 | ID | Change | Area | Fix | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
 | P053 | [Storage fixture called through an incompatible function type](053-storage-callback.md) | Test | Import of `4df8cad` | Confirmed | Host only |
+| P055 | [Unaligned emulation fixture overran its expected bytes](055-emulation-buffer.md) | Test | Import of `03ea77b` | Confirmed | Host only |

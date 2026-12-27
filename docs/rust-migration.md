@@ -36,7 +36,8 @@ can also contain C logic. Audit their consumers individually instead of treating
 All 36 baseline C paths have reviewed, host-checked Rust implementations selected by production callers.
 The [migration record](#migration-record) describes the native code that remains at each interface. Each source
 path counts once, including mixed implementations that still call LLVM, Mesa or shared C headers.
-All 36 target and retirement checks remain open. Keep the references until the corresponding target checks pass.
+Upstream `03ea77b` added two C paths to the original 36. Both use the existing EL1 crate.
+All 38 target and retirement checks remain open. Keep the references until the corresponding target checks pass.
 
 ## Rust safety
 
@@ -557,6 +558,8 @@ table after deletion. Document any boundary change before implementing it.
 | 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/translation/float_path.c` | `kernel-el1/src/entry.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/translation/unaligned.c` | `kernel-el1/src/unaligned.rs`, `user_access.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
 
@@ -1502,6 +1505,29 @@ and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS
   across 118 instruction forms. The freestanding comparison matched 70,659,200 emitted words. The linked
   hook used 2,460 bytes at synthetic addresses. Check the available `__TEXT` padding in both Apple translators,
   their SHA-256 signatures and Intel application execution before retiring the reference.
+
+### Upstream changes after the baseline
+
+The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open for 26B131 on the Pi 5.
+
+- `bc4962e` adds the display tone operation to the [Rust color builder](../crates/graphics-compositor/src/color.rs).
+  The [C shader reference](../tests/graphics/color_reference.inc) and [pipeline reference](../tests/graphics/pipeline_reference.inc)
+  retain the selector and expression. The 25 release compositor checks and 2,723 NIR comparisons passed, including
+  all six opcode positions and composed SDR and HDR programs. The offline renderer passed cold and warm with 25
+  batched draws each. Check pixels on both displays with a matching Metal bundle and kernel.
+- `03ea77b` splits out `float_path.c`. The existing Rust `platform_float` entry already calls the shared
+  `float_registers` helper with the current thread's translation flag. The [shim](../crates/kernel-el1/src/shim.rs)
+  dispatches runs of complex instructions through `complex_float.h` and its assembly, stopping at a 4 KiB boundary
+  or after one instruction when single-stepping. The [alignment handler](../crates/kernel-el1/src/unaligned.rs)
+  decodes and retries in Rust. The [boundary](../crates/kernel-el1/src/user_access.rs) calls XNU and the original
+  assembly for recoverable user accesses. Read-only 16-byte loads retain the two-read limitation of the reference.
+  [QEMU](../tests/cpu/run.py) passed the C and Rust fast paths and four-core emulation workload, including
+  page changes during access. See [P055](issues/fixed/055-emulation-buffer.md) for the fixture correction.
+  The host compared 4,288,000 complex and widening results. Check live fault recovery and Accelerate on the Pi.
+- The first link with the shared header helpers at `-O2` exceeded 16 KiB by 512 bytes before coherency code.
+  At `-Os`, the Rust-linked support section used 15,488 bytes and the coherency code used 380, leaving 516.
+  The 40-byte dispatch area is separate. Nine synthetic routes resolved. Check the final image against the
+  release kernel and measure the fast path on hardware.
 
 ### Verification checklist for each port
 

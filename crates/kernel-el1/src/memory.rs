@@ -31,7 +31,7 @@ type Resolve = unsafe extern "C" fn(*mut c_void, u64, i32, *mut *mut u8) -> i32;
 // SAFETY: el1.py binds the XNU direct-map routine and driver's first data
 // word. The remaining declarations match el1_bindings.c and scalar.h.
 unsafe extern "C" {
-    fn phystokv(physical: u64) -> u64;
+    fn xnu_phystokv(physical: u64) -> u64;
     static mut pectin_kept_sites: *mut u64;
     safe fn el1_kept_slot(physical: u64) -> u32;
     fn el1_unused_flagm(page: *const u32, site: u32) -> i32;
@@ -67,6 +67,19 @@ fn physical(par: u64, va: u64) -> u64 {
     (par & 0x0000_ffff_ffff_f000) | (va & 4095)
 }
 
+fn translate_user(address: u64, write: bool) -> u64 {
+    if write {
+        translate!("s1e0w", address)
+    } else {
+        translate!("s1e0r", address)
+    }
+}
+
+// DABT_EL0, IL=1, WnR and the six PAR_EL1 fault status bits (saved_state.h).
+pub fn syndrome(par: u64, store: bool) -> u32 {
+    (0x24 << 26) | (1 << 25) | (u32::from(store) << 6) | ((par >> 1) as u32 & 63)
+}
+
 fn fetch(pc: u64, failure: &mut u64) -> u64 {
     let par = translate!("s1e0r", pc);
     if par & 1 == 0 && physical(par, pc) != 0 {
@@ -82,6 +95,10 @@ fn fetch(pc: u64, failure: &mut u64) -> u64 {
 }
 
 impl El1 {
+    pub fn at_el0(&self, address: u64, write: bool) -> u64 {
+        translate_user(address, write)
+    }
+
     pub fn instruction(&self, pc: u64) -> Result<Instruction, Fault> {
         let mut failure = 0;
         let mut pa = fetch(pc, &mut failure);
@@ -100,7 +117,7 @@ impl El1 {
             });
         }
         // SAFETY: pa came from a successful translation of the trapping PC.
-        let kva = unsafe { phystokv(pa) };
+        let kva = unsafe { xnu_phystokv(pa) };
         if kva == 0 || kva & 3 != 0 {
             return Err(Fault::Unhandled);
         }
@@ -151,14 +168,9 @@ unsafe extern "C" fn resolve(
     store: i32,
     result: *mut *mut u8,
 ) -> i32 {
-    let par = if store != 0 {
-        translate!("s1e0w", address)
-    } else {
-        translate!("s1e0r", address)
-    };
+    let par = translate_user(address, store != 0);
     if par & 1 != 0 {
-        // DABT_EL0, IL=1, WnR and the six PAR_EL1 fault status bits.
-        let syndrome = (0x24 << 26) | (1 << 25) | ((store as u32) << 6) | ((par >> 1) as u32 & 63);
+        let syndrome = syndrome(par, store != 0);
         // SAFETY: This slot belongs exclusively to this scalar_access call.
         unsafe {
             fault
@@ -168,7 +180,7 @@ unsafe extern "C" fn resolve(
         return 2;
     }
     // SAFETY: The probe above validated this access for the current user.
-    let kva = unsafe { phystokv(physical(par, address)) };
+    let kva = unsafe { xnu_phystokv(physical(par, address)) };
     // SAFETY: scalar.h owns this out-parameter and uses the direct-map alias
     // only when non-null, for the aligned access or current byte span.
     unsafe { result.write(kva as *mut u8) };
@@ -219,6 +231,20 @@ unsafe fn replace_flag(kva: u64, expected: u32) -> bool {
 }
 
 impl Instruction {
+    // Reread even the first word, as another thread may have changed the code.
+    pub fn words(&self, single_step: bool) -> impl Iterator<Item = u32> + '_ {
+        let bytes = if single_step {
+            4
+        } else {
+            4096 - (self.pc & 4095)
+        };
+        (0..bytes).step_by(4).map(|offset| {
+            // SAFETY: The aligned instruction and its direct-map alias share
+            // the low 12 bits. Every load stays in this translated 4 KiB span.
+            unsafe { read_instruction(self.kva + offset) }
+        })
+    }
+
     pub fn rewrite_page(&self) -> bool {
         let page = self.kva & !PAGE_MASK;
         if translate!("s1e1w", page) & 1 != 0 {

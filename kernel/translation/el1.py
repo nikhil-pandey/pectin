@@ -43,6 +43,20 @@ EL0_SYNC = InterruptSite(0xFFFFFE0009EC8400, 0x140015B7, "platform_el0_sync")
 XNU_EL0_SYNC = 0xFFFFFE0009ECDADC
 IRQ = InterruptSite(0xFFFFFE000A0A7E38, 0xD0005EA8, "platform_irq")
 
+# handle_user_abort calls the first for an alignment fault. The second is the comparison with the highest known
+# fault code in handle_kernel_abort (unaligned.S).
+XNU_ALIGNMENT_FAULT = 0xFFFFFE000A0A70B8
+ALIGNMENT_FAULT = InterruptSite(0xFFFFFE000A0A5688, 0x9400068C, "platform_alignment_fault", call=True)
+KERNEL_FAULT = InterruptSite(0xFFFFFE000A0A6008, 0x7100C07F, "platform_kernel_fault")
+
+# XNU's copyio_recover_table: {first, end, recovery} of code that may fault on a program's memory, relative to the
+# table. It has no free entry, so the neighboring copies of 4 and 8 bytes to a program share one.
+RECOVER_TABLE = 0xFFFFFE0007040E20
+RECOVERY = 0xFFFFFE0009ED52FC
+COPYOUT_4 = 0xFFFFFE0009ED5548
+COPYOUT_8 = COPYOUT_4 + 0x20
+SHARED_ENTRIES = RECOVER_TABLE + 8 * 24
+
 
 def interrupt_sites(symbols):
     # The 26B131 shared and banked loops issue stores without the mapped
@@ -54,7 +68,7 @@ def interrupt_sites(symbols):
         return InterruptSite(symbols[name] + 4, expected, handler)
 
     return (
-        FIQ, IRQ, EL0_SYNC,
+        FIQ, IRQ, EL0_SYNC, ALIGNMENT_FAULT, KERNEL_FAULT,
         InterruptSite(0xFFFFFE000A0A81B0, 0xD538C814, "platform_ack", call=True),
         InterruptSite(0xFFFFFE000A0A81D0, 0xD518C834, "platform_finish", call=True),
         interface("initSharedInterface", 0xB940A808, "gic_configure_shared"),
@@ -98,6 +112,8 @@ class Platform:
             raise ValueError("The driver build changed the linked platform")
         if image[off(HOOK_VA):off(FALL_VA)] != self.dispatch:
             raise ValueError("The driver build changed exception dispatch")
+        if image[off(SHARED_ENTRIES):off(SHARED_ENTRIES) + 48] != self.recover_entries():
+            raise ValueError("The driver build changed the table of recoverable faults")
         for address, instruction in self.routes():
             if rd32(image, address) != instruction:
                 raise ValueError(f"Interrupt route changed at {address:#x}")
@@ -106,8 +122,13 @@ class Platform:
         for site in self.sites:
             yield site.address, branch(site.address, self.symbols[site.handler], link=site.call)
 
+    def recover_entries(self):
+        return recover_entries((COPYOUT_4, COPYOUT_8 + 4),
+                               (self.symbols["user_access_start"], self.symbols["user_access_end"]))
+
     def bind(self, image):
         check_fresh(image, self.sites)
+        check_recover_entries(image)
         start = off(SHIM_VA)
         if len(self.dispatch) != FALL_VA - HOOK_VA:
             raise ValueError("Invalid dispatch size")
@@ -118,13 +139,20 @@ class Platform:
         for address, instruction in self.routes():
             wr32(image, address, instruction)
         image[off(HOOK_VA):off(FALL_VA)] = self.dispatch
+        image[off(SHARED_ENTRIES):off(SHARED_ENTRIES) + 48] = self.recover_entries()
         one_time_patches(image)
         self.verify(image)
 
 
+def recover_entries(*ranges):
+    return struct.pack("<6q", *(address - RECOVER_TABLE for first, end in ranges
+                                for address in (first, end, RECOVERY)))
+
+
 def support_object(work: Path) -> Path:
-    """Pull in exactly the entries used by interrupts.S, fast_path.S and the GIC routes."""
-    entries = ("pectin_arm64e_el1_shim", "platform_float", "gic_configure_shared", "gic_configure_banked",
+    """Pull in exactly the entries used by interrupts.S, fast_path.S and the exception and GIC routes."""
+    entries = ("pectin_arm64e_el1_shim", "platform_float", "platform_alignment_fault",
+               "gic_configure_shared", "gic_configure_banked",
                "pectin_gicv2_pe_fiq_init", "pectin_gic_read_iar0", "pectin_gic_write_eoir0",
                "pectin_gicv2_sleh_irq_hook")
     archive = build_archive("kernel-el1")
@@ -144,19 +172,25 @@ def link(work: Path, sites: tuple[InterruptSite, ...]) -> Platform:
                        xnu_el0_sync=XNU_EL0_SYNC, pectin_kept_sites=KEPT_SITES_VA,
                        ptov_table=PTOV_TABLE, real_phys_size=REAL_PHYS_SIZE,
                        gphys_base=GPHYS_BASE, gvirt_base=GVIRT_BASE,
-                       phystokv=0xfffffe000a09e740, cpu_to_processor=0xfffffe000a09b8d8,
+                       cpu_to_processor=0xfffffe000a09b8d8,
                        thread_bind=0xfffffe0009f5fa5c, rtclock_intr=0xfffffe000a0b17e4,
                        gic_controller=0xfffffe000ac7d8d0, gic_distributor=0xfffffe000ac7d8f8,
-                       gic_interface=0xfffffe000ac7d900)
+                       gic_interface=0xfffffe000ac7d900,
+                       xnu_phystokv=0xfffffe000a09e740, xnu_copyin=0xfffffe000a09909c,
+                       xnu_user_abort=0xfffffe000a0a52b8,
+                       xnu_alignment_fault=XNU_ALIGNMENT_FAULT, xnu_kernel_fault=KERNEL_FAULT.address + 8,
+                       xnu_recover_fault=0xfffffe000a0a6020, xnu_unknown_fault=0xfffffe000a0a64e4)
     program = work / "platform.elf"
     binary = program.with_suffix(".bin")
-    subprocess.run(["aarch64-elf-gcc", "-mcpu=cortex-a76", "-O2", "-Wall", "-Wextra",
+    # Keep the shared header helpers small enough for the coherency code
+    # that follows .support in the same 16 KiB reservation.
+    subprocess.run(["aarch64-elf-gcc", "-mcpu=cortex-a76", "-Os", "-Wall", "-Wextra",
                     "-mgeneral-regs-only", "-ffixed-x18", "-ffreestanding", "-nostdlib", "-fno-pic",
                     "-fno-stack-protector", "-fno-tree-loop-distribute-patterns", "-static", "-no-pie", "-Wl,--build-id=none",
                     *[f"-Wl,--defsym={key}={value:#x}" for key, value in definitions.items()],
                     "-T", SRC / "platform.ld", support_object(work), SRC / "el1_bindings.c",
                     SRC / "interrupts.S", SRC / "fast_path.S", SRC / "x86_float.S",
-                    "-o", program], check=True)
+                    SRC / "complex_float.S", SRC / "unaligned.S", "-o", program], check=True)
     names = subprocess.check_output(["aarch64-elf-nm", "--defined-only", "--extern-only",
                                      "--format=posix", program], text=True)
     symbols = {key: int(address, 16) for key, kind, address, *_ in
@@ -178,6 +212,16 @@ def check_fresh(image, sites):
             raise ValueError(f"Invalid instruction location for {site.handler}")
         if rd32(image, site.address) != site.original:
             raise ValueError(f"Unexpected instruction for {site.handler} at {site.address:#x}")
+
+
+def check_recover_entries(image):
+    # str w0, [x1]; mov x0, #0; mov sp, x29; ldp x29, x30, [sp], #16; ret; pacibsp; stp; mov x29, sp; str x0, [x1]
+    copyout = (0xB9000020, 0xD2800000, 0x910003BF, 0xA8C17BFD, 0xD65F03C0,
+               0xD503237F, 0xA9BF7BFD, 0x910003FD, 0xF9000020)
+    if (any(rd32(image, COPYOUT_4 + 4 * i) != word for i, word in enumerate(copyout)) or
+            image[off(SHARED_ENTRIES):off(SHARED_ENTRIES) + 48] !=
+            recover_entries((COPYOUT_4, COPYOUT_4 + 4), (COPYOUT_8, COPYOUT_8 + 4))):
+        raise ValueError("Unexpected table of recoverable faults")
 
 
 def one_time_patches(kc: bytearray) -> None:

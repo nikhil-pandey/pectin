@@ -1,6 +1,6 @@
 # Acknowledgments
 
-Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md) and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
+Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](kernel/translation/complex_float.h) and [unaligned atomic](kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
 
 The Rust ports retain that credit for the parts derived from Project Malum. Pectin's
 [EL1 controller](kernel/translation/controller.c) and [exception shim](kernel/translation/el1_shim.c)
@@ -8,6 +8,11 @@ now live in [kernel-el1](crates/kernel-el1/src/), the [resident EL2 code](kernel
 [kernel-el2](crates/kernel-el2/src/) and the [Rosetta instruction hook](tools/rosetta/hook.c) in
 [rosetta-hook](crates/rosetta-hook/src/). These translations of the C sources at `735551f` retain the
 assembly entry points, interrupt and firmware interfaces, and floating-point emulation marks.
+
+The [Rust alignment handler](crates/kernel-el1/src/unaligned.rs) and [complex instruction dispatch](crates/kernel-el1/src/shim.rs)
+adapt Pectin's [unaligned.c](kernel/translation/unaligned.c) and [el1_shim.c](kernel/translation/el1_shim.c) at
+[`03ea77b`](https://github.com/Cosmo/pectin/commit/03ea77ba20b14832c48d4f58e1d1756a1b1821a8).
+These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
 
 Thank you to the ravynOS community and the developers of the open-source projects below.
 

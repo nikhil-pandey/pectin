@@ -78,13 +78,17 @@ impl Context {
     }
 
     pub fn neon(&mut self) -> Option<&mut Neon> {
+        self.neon_and_pc().map(|(neon, _)| neon)
+    }
+
+    pub fn neon_and_pc(&mut self) -> Option<(&mut Neon, &mut u64)> {
         // SAFETY: The EL0 frame includes the initialized NEON flavor field.
         if unsafe { ptr::read_volatile(&self.neon_flavor) } != 0x17 {
             return None;
         }
         // SAFETY: The 26B131 arm_context_t contract above requires all Q and
         // FP slots to be initialized for this flavor. The entry owns the frame.
-        Some(unsafe { self.neon.assume_init_mut() })
+        Some((unsafe { self.neon.assume_init_mut() }, &mut self.pc))
     }
 }
 

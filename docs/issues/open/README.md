@@ -34,3 +34,4 @@ though the Rust arithmetic is defined there.
 | ID | Issue | Area | Seen at | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
 | P054 | [Rejected HDMI format may leave stale stream state](054-hdmi-format-refresh.md) | Audio | `d97d442` | Inspected | Pending |
+| P056 | [Clang 18 emits an unresolved display copy](056-display-link.md) | Build | `5c1c86f` | Confirmed | Host only |
