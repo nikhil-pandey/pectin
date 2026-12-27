@@ -5062,6 +5062,12 @@ rp_pass_free_locked(struct mfrp_pass *ps)
    free(ps);
 }
 
+static struct pectin_pass_job
+rp_job_shape(const struct mfrp_pass *ps)
+{
+   return (struct pectin_pass_job){ps->nrt, ps->samples, ps->layers, ps->njobs, ps->zs_on};
+}
+
 /* Damage brackets the actual GPU write, including a queued job's lifetime.
  * A failed store invalidates the region even if a different thread has
  * already consumed the first mark. */
@@ -5073,12 +5079,14 @@ rp_mark_store(const struct mfrp_pass *ps, bool ok)
    const struct mf_rt_target *rt = &ps->job.rt[0];
    const struct mf_surface *s = &rt->surf;
    struct mf_rect r = {0};
-   if (ok && !ps->failed && ps->njobs == 1 && ps->nrt == 1 && ps->samples == 1 &&
-       ps->layers == 1 && !ps->zs_on && rt->store && rt->load == MF_LOAD_LOAD &&
-       !rt->resolve.bo && s->bo && s->bo->handle == out->handle && !s->offset &&
-       s->tiling == MF_TILING_RASTER && s->stride == out->pitch &&
-       s->width == out->width && s->height == out->height &&
-       ps->width == out->width && ps->height == out->height)
+   if (ok && !ps->failed && s->bo && pectin_partial_store((struct pectin_pass_store){
+          .job = rp_job_shape(ps), .handle = s->bo->handle, .offset = s->offset, .stride = s->stride,
+          .width = s->width, .height = s->height, .pass_width = ps->width, .pass_height = ps->height,
+          .output_handle = out->handle, .output_pitch = out->pitch,
+          .output_width = out->width, .output_height = out->height,
+          .store = rt->store, .load = rt->load == MF_LOAD_LOAD, .resolve = rt->resolve.bo != NULL,
+          .raster = s->tiling == MF_TILING_RASTER,
+       }))
       r = ps->job.store_bounds;
    out->mark(out->sid, out->width, out->height, r.x0, r.y0, r.x1, r.y1);
 }
@@ -5492,10 +5500,10 @@ static bool
 rp_can_queue(const struct mfrp_pass *ps)
 {
    const struct mf_bo *target = ps->job.rt[0].surf.bo;
-   const bool tracked = !ps->output.mark || (target && ps->output.sid &&
-      ps->output.sid == target->surface_id && ps->output.handle == target->handle);
-   return rp_queues(ps) && tracked && ps->nrt == 1 && !ps->zs_on && ps->samples == 1 && ps->layers == 1 &&
-          ps->njobs == 1;
+   const bool tracked = ps->output.mark != NULL;
+   const bool check = tracked && target && ps->output.sid;
+   return pectin_job_can_queue(rp_job_shape(ps), rp_queues(ps), tracked, ps->output.sid, ps->output.handle,
+                               check ? target->surface_id : 0, check ? target->handle : 0);
 }
 
 static void
@@ -5507,69 +5515,98 @@ rp_in_flight(struct mfrp_pass *ps)
    __atomic_add_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
 }
 
+/* Keep the native timestamp queries adjacent to the operations they time. */
+static bool
+rp_submit_async(struct mfrp_pass *ps, struct mf_submit_cl *sub)
+{
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+   /* A traced pass runs alone, so that its copies and its job can be timed apart. */
+   const bool traced = mf_perf_tracing();
+   uint64_t start = mf_perf_now_ns(), copies = 0;
+   if (traced) {
+      rp_drain_locked();
+      start = mf_perf_now_ns();
+      if (!rp_copies_ok(ps)) __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
+      copies = mf_perf_now_ns() - start;
+      start += copies;
+   }
+#endif
+   ps->receipt = mf_iokit_submit_cl_async(g_kio_used, sub, &ps->post_sync);
+   if (!ps->receipt)
+      return false;
+   for (const struct rp_chunk *c = ps->wraps; c; c = c->next)
+      for (uint32_t b = 0; b < c->used; ++b)
+         if (!c->bo[b].shared_read) mf_iokit_note_write(c->bo[b].handle, ps->receipt);
+   ps->submitted = *sub;
+   rp_in_flight(ps);
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+   if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
+#endif
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+   if (traced) {
+      mf_iokit_wait_seqno(g_kio_used, ps->receipt);
+      mf_perf_trace("G%ux%u/c%llu:%llu", ps->width, ps->height, (unsigned long long)(copies / 1000u),
+                    (unsigned long long)((mf_perf_now_ns() - start) / 1000u));
+   }
+#endif
+   return true;
+}
+
+struct rp_submission {
+   struct mfrp_pass *pass;
+   struct mf_submit_cl *commands;
+};
+
+static bool
+rp_submit_step(void *data, uint8_t step)
+{
+   const struct rp_submission *submission = data;
+   struct mfrp_pass *ps = submission->pass;
+   switch (step) {
+   case RP_FLUSH_EARLIER:
+      if (ps->share && g_submit_jobs)
+         g_submit_jobs();
+      return true;
+   case RP_WAIT_INPUTS: return rp_wait_inputs(ps);
+   case RP_MARK:
+   case RP_INVALIDATE:
+      rp_mark_store(ps, step == RP_MARK);
+      return true;
+   case RP_CAN_QUEUE: return rp_can_queue(ps);
+   case RP_MAKE_ROOM:
+      if (in_flight_count == rp_in_flight_limit())
+         rp_retire_locked();
+      return true;
+   case RP_JOIN:
+      if (!g_call_job(ps->share, &ps->job, &ps->receipt))
+         return false;
+      ps->shared = true;
+      return true;
+   case RP_TRACK_SHARED:
+      rp_in_flight(ps);
+      return true;
+   case RP_SUBMIT_ASYNC: return rp_submit_async(ps, submission->commands);
+   case RP_SUBMIT_SYNC: return g_dev.ops->submit_cl(g_dev.backend, submission->commands);
+   case RP_FINISH_COPIES: return rp_copies_ok(ps);
+   default: abort();
+   }
+}
+
 /* The pass's draws become part of the compositor's job on the same surface. */
 static bool
 rp_share(struct mfrp_pass *ps)
 {
-   if (!ps->share || !g_call_job || ps->writes_memory || ps->failed || !rp_can_queue(ps) || !rp_wait_inputs(ps))
+   if (!ps->share || !g_call_job || ps->writes_memory || ps->failed)
       return false;
-   if (in_flight_count == rp_in_flight_limit()) rp_retire_locked();
-   if (!g_call_job(ps->share, &ps->job, &ps->receipt))
-      return false;
-   ps->shared = true;
-   rp_mark_store(ps, true);
-   rp_in_flight(ps);
-   return true;
+   struct rp_submission submission = {ps, NULL};
+   return pectin_submit_pass(true, &submission, rp_submit_step);
 }
 
 static bool
 rp_submit_render(struct mfrp_pass *ps, struct mf_submit_cl *sub)
 {
-   if (ps->share && g_submit_jobs)
-      g_submit_jobs();   /* earlier draws to the same surface */
-   if (!rp_wait_inputs(ps))
-      return false;
-   rp_mark_store(ps, true);
-   if (rp_can_queue(ps)) {
-      if (in_flight_count == rp_in_flight_limit()) rp_retire_locked();
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-      /* A traced pass runs alone, so that its copies and its job can be timed apart. */
-      const bool traced = mf_perf_tracing();
-      uint64_t start = mf_perf_now_ns(), copies = 0;
-      if (traced) {
-         rp_drain_locked();
-         start = mf_perf_now_ns();
-         if (!rp_copies_ok(ps)) __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
-         copies = mf_perf_now_ns() - start;
-         start += copies;
-      }
-#endif
-      ps->receipt = mf_iokit_submit_cl_async(g_kio_used, sub, &ps->post_sync);
-      if (!ps->receipt) {
-         rp_mark_store(ps, false);
-         return false;
-      }
-      for (const struct rp_chunk *c = ps->wraps; c; c = c->next)
-         for (uint32_t b = 0; b < c->used; ++b)
-            if (!c->bo[b].shared_read) mf_iokit_note_write(c->bo[b].handle, ps->receipt);
-      ps->submitted = *sub;
-      rp_in_flight(ps);
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-      if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
-#endif
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-      if (traced) {
-         mf_iokit_wait_seqno(g_kio_used, ps->receipt);
-         mf_perf_trace("G%ux%u/c%llu:%llu", ps->width, ps->height, (unsigned long long)(copies / 1000u),
-                       (unsigned long long)((mf_perf_now_ns() - start) / 1000u));
-      }
-#endif
-      return true;
-   }
-   bool ok = g_dev.ops->submit_cl(g_dev.backend, sub);
-   ok &= rp_copies_ok(ps);
-   rp_mark_store(ps, ok);
-   return ok;
+   struct rp_submission submission = {ps, sub};
+   return pectin_submit_pass(false, &submission, rp_submit_step);
 }
 
 void

@@ -21,6 +21,48 @@ _Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct p
 struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
                                              bool render, bool read, bool write);
 
+struct pectin_pass_job {
+   uint32_t targets, samples, layers, jobs;
+   bool depth_stencil;
+};
+struct pectin_pass_store {
+   struct pectin_pass_job job;
+   uint32_t handle, offset, stride, width, height, pass_width, pass_height;
+   uint32_t output_handle, output_pitch, output_width, output_height;
+   bool store, load, resolve, raster;
+};
+enum {
+   RP_FLUSH_EARLIER, RP_WAIT_INPUTS, RP_MARK, RP_INVALIDATE, RP_CAN_QUEUE, RP_MAKE_ROOM,
+   RP_JOIN, RP_TRACK_SHARED, RP_SUBMIT_ASYNC, RP_SUBMIT_SYNC, RP_FINISH_COPIES,
+};
+
+_Static_assert(sizeof(struct pectin_pass_job) == 20 && _Alignof(struct pectin_pass_job) == 4 &&
+               offsetof(struct pectin_pass_job, targets) == 0 && offsetof(struct pectin_pass_job, samples) == 4 &&
+               offsetof(struct pectin_pass_job, layers) == 8 && offsetof(struct pectin_pass_job, jobs) == 12 &&
+               offsetof(struct pectin_pass_job, depth_stencil) == 16, "pectin_pass_job");
+_Static_assert(sizeof(struct pectin_pass_store) == 68 && _Alignof(struct pectin_pass_store) == 4 &&
+               offsetof(struct pectin_pass_store, job) == 0 &&
+               offsetof(struct pectin_pass_store, handle) == 20 &&
+               offsetof(struct pectin_pass_store, offset) == 24 &&
+               offsetof(struct pectin_pass_store, stride) == 28 &&
+               offsetof(struct pectin_pass_store, width) == 32 &&
+               offsetof(struct pectin_pass_store, height) == 36 &&
+               offsetof(struct pectin_pass_store, pass_width) == 40 &&
+               offsetof(struct pectin_pass_store, pass_height) == 44 &&
+               offsetof(struct pectin_pass_store, output_handle) == 48 &&
+               offsetof(struct pectin_pass_store, output_pitch) == 52 &&
+               offsetof(struct pectin_pass_store, output_width) == 56 &&
+               offsetof(struct pectin_pass_store, output_height) == 60 &&
+               offsetof(struct pectin_pass_store, store) == 64 &&
+               offsetof(struct pectin_pass_store, load) == 65 &&
+               offsetof(struct pectin_pass_store, resolve) == 66 &&
+               offsetof(struct pectin_pass_store, raster) == 67, "pectin_pass_store");
+
+bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uint32_t sid, uint32_t handle,
+                          uint32_t target_sid, uint32_t target_handle);
+bool pectin_partial_store(struct pectin_pass_store);
+bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
+
 #define RP_MAX_POOLS 16
 struct pectin_pools {
    uint16_t allocated, compact, busy;

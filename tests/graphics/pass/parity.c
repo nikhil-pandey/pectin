@@ -317,9 +317,84 @@ check_resources(void)
    }
 }
 
+struct submission_trace {
+   unsigned flags, count;
+   uint8_t steps[10];
+};
+
+static bool
+record_step(void *data, uint8_t step)
+{
+   struct submission_trace *trace = data;
+   assert(trace->count < sizeof(trace->steps));
+   trace->steps[trace->count++] = step;
+   return (trace->flags & (1u << step)) != 0;
+}
+
+/* Preserve the native short circuits, including checking copies after a failed synchronous submission. */
+static bool
+reference_submit(bool share, struct submission_trace *trace)
+{
+   if (share) {
+      if (!record_step(trace, RP_CAN_QUEUE) || !record_step(trace, RP_WAIT_INPUTS))
+         return false;
+      record_step(trace, RP_MAKE_ROOM);
+      if (!record_step(trace, RP_JOIN))
+         return false;
+      record_step(trace, RP_MARK);
+      record_step(trace, RP_TRACK_SHARED);
+      return true;
+   }
+   record_step(trace, RP_FLUSH_EARLIER);
+   if (!record_step(trace, RP_WAIT_INPUTS))
+      return false;
+   record_step(trace, RP_MARK);
+   if (record_step(trace, RP_CAN_QUEUE)) {
+      record_step(trace, RP_MAKE_ROOM);
+      if (!record_step(trace, RP_SUBMIT_ASYNC)) {
+         record_step(trace, RP_INVALIDATE);
+         return false;
+      }
+      return true;
+   }
+   bool ok = record_step(trace, RP_SUBMIT_SYNC);
+   ok &= record_step(trace, RP_FINISH_COPIES);
+   record_step(trace, ok ? RP_MARK : RP_INVALIDATE);
+   return ok;
+}
+
+static void
+check_submission(void)
+{
+   for (unsigned i = 0; i < 4096; ++i) {
+      struct submission_trace a = {.flags = i >> 1}, b = a;
+      const bool before = reference_submit(i & 1, &a);
+      assert(pectin_submit_pass(i & 1, &b, record_step) == before);
+      assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
+   }
+   for (unsigned mask = 0; mask < 65536; mask++) {
+      const struct pectin_pass_store s = {
+         .job = {1 + (mask & 1), 1 + (mask & 2), 1 + (mask & 4), 1 + (mask & 8), mask & 16},
+         .handle = 7, .offset = mask & 32, .stride = 256, .width = 64 + (mask & 1024), .height = 48 + (mask & 2048),
+         .pass_width = 64 + (mask & 64), .pass_height = 48 + (mask & 128),
+         .output_handle = 7 + (mask & 256), .output_pitch = 256 + (mask & 512),
+         .output_width = 64, .output_height = 48,
+         .store = !(mask & 4096), .load = !(mask & 8192), .resolve = mask & 16384, .raster = !(mask & 32768),
+      };
+      assert(pectin_partial_store(s) == !mask);
+      const bool queued = mask & 32, marked = mask & 64;
+      const unsigned sid = mask & 128, target = mask & 512 ? sid : 0;
+      const bool tracked = !marked || (sid && sid == target && s.handle == s.output_handle);
+      assert(pectin_job_can_queue(s.job, queued, marked, sid, s.output_handle, target, s.handle) ==
+             (queued && tracked && !(mask & 31)));
+   }
+   puts("Matched 4096 submission traces and 65536 queue and damage records");
+}
+
 int
 main(void)
 {
+   check_submission();
    check_resources();
    check_counters();
    check_attachments();

@@ -220,3 +220,41 @@ unsafe extern "C" fn pectin_metal_texture_key(
 ) -> crate::pass::TextureKey {
     texture.key(dimension, render, read, write)
 }
+
+use crate::resources::{self, Job, Step, Store};
+use core::ffi::c_void;
+
+// SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_job_can_queue(
+    job: Job,
+    queued: bool,
+    tracked: bool,
+    sid: u32,
+    handle: u32,
+    target_sid: u32,
+    target_handle: u32,
+) -> bool {
+    job.queues(queued, tracked, sid, handle, target_sid, target_handle)
+}
+
+// SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_partial_store(store: Store) -> bool {
+    store.partial()
+}
+
+/// # Safety
+/// Hold the compiler lock. Supply a live native pass and, for direct submission,
+/// its command list. The callback performs the requested step synchronously,
+/// must not unwind, and must keep the context and pass alive until return.
+// SAFETY: Sole implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_submit_pass(
+    share: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+) -> bool {
+    // SAFETY: No Rust references into the pass survive any native step.
+    resources::submit(share, |step| unsafe { perform(context, step) })
+}

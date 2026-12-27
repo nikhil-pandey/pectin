@@ -103,3 +103,164 @@ const _: () = {
     assert!(offset_of!(Access, handle) == 0 && offset_of!(Access, offset) == 4);
     assert!(offset_of!(Access, surface_id) == 8 && offset_of!(Access, shared_read) == 12);
 };
+
+// Only a single, non-layered color pass can be queued or report partial
+// damage. The latter additionally needs an exact load/store view.
+#[repr(C)]
+pub(crate) struct Job {
+    targets: u32,
+    samples: u32,
+    layers: u32,
+    jobs: u32,
+    depth_stencil: bool,
+}
+
+impl Job {
+    fn single(&self) -> bool {
+        self.targets == 1
+            && self.samples == 1
+            && self.layers == 1
+            && self.jobs == 1
+            && !self.depth_stencil
+    }
+
+    pub(crate) fn queues(
+        &self,
+        queued: bool,
+        tracked: bool,
+        sid: u32,
+        handle: u32,
+        target_sid: u32,
+        target_handle: u32,
+    ) -> bool {
+        queued
+            && self.single()
+            && (!tracked || (sid != 0 && sid == target_sid && handle == target_handle))
+    }
+}
+
+#[repr(C)]
+pub(crate) struct Store {
+    job: Job,
+    handle: u32,
+    offset: u32,
+    stride: u32,
+    width: u32,
+    height: u32,
+    pass_width: u32,
+    pass_height: u32,
+    output_handle: u32,
+    output_pitch: u32,
+    output_width: u32,
+    output_height: u32,
+    store: bool,
+    load: bool,
+    resolve: bool,
+    raster: bool,
+}
+
+impl Store {
+    pub(crate) fn partial(&self) -> bool {
+        self.job.single()
+            && self.store
+            && self.load
+            && !self.resolve
+            && self.raster
+            && self.handle == self.output_handle
+            && self.offset == 0
+            && self.stride == self.output_pitch
+            && self.width == self.output_width
+            && self.height == self.output_height
+            && self.pass_width == self.output_width
+            && self.pass_height == self.output_height
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum Step {
+    FlushEarlier,
+    WaitInputs,
+    Mark,
+    Invalidate,
+    CanQueue,
+    MakeRoom,
+    Join,
+    TrackShared,
+    SubmitAsync,
+    SubmitSync,
+    FinishCopies,
+}
+
+pub(crate) fn submit(share: bool, mut perform: impl FnMut(Step) -> bool) -> bool {
+    use Step::*;
+    if share {
+        if !perform(CanQueue) || !perform(WaitInputs) {
+            return false;
+        }
+        perform(MakeRoom);
+        if !perform(Join) {
+            return false;
+        }
+        perform(Mark);
+        perform(TrackShared);
+        return true;
+    }
+
+    perform(FlushEarlier);
+    if !perform(WaitInputs) {
+        return false;
+    }
+    perform(Mark);
+    if perform(CanQueue) {
+        perform(MakeRoom);
+        if !perform(SubmitAsync) {
+            perform(Invalidate);
+            return false;
+        }
+        return true;
+    }
+    // Complete queued texture copies even if submission itself failed.
+    let submitted = perform(SubmitSync);
+    let copied = perform(FinishCopies);
+    let ok = submitted && copied;
+    perform(if ok { Mark } else { Invalidate });
+    ok
+}
+
+const _: () = {
+    assert!(size_of::<Job>() == 20 && align_of::<Job>() == 4);
+    assert!(offset_of!(Job, targets) == 0 && offset_of!(Job, samples) == 4);
+    assert!(
+        offset_of!(Job, layers) == 8
+            && offset_of!(Job, jobs) == 12
+            && offset_of!(Job, depth_stencil) == 16
+    );
+    assert!(size_of::<Store>() == 68 && align_of::<Store>() == 4);
+    assert!(offset_of!(Store, job) == 0);
+    assert!(offset_of!(Store, handle) == 20);
+    assert!(offset_of!(Store, offset) == 24);
+    assert!(offset_of!(Store, stride) == 28);
+    assert!(offset_of!(Store, width) == 32);
+    assert!(offset_of!(Store, height) == 36);
+    assert!(offset_of!(Store, pass_width) == 40);
+    assert!(offset_of!(Store, pass_height) == 44);
+    assert!(offset_of!(Store, output_handle) == 48);
+    assert!(offset_of!(Store, output_pitch) == 52);
+    assert!(offset_of!(Store, output_width) == 56);
+    assert!(offset_of!(Store, output_height) == 60);
+    assert!(offset_of!(Store, store) == 64);
+    assert!(offset_of!(Store, load) == 65);
+    assert!(offset_of!(Store, resolve) == 66);
+    assert!(offset_of!(Store, raster) == 67);
+    assert!(Step::FlushEarlier as u8 == 0);
+    assert!(Step::WaitInputs as u8 == 1);
+    assert!(Step::Mark as u8 == 2);
+    assert!(Step::Invalidate as u8 == 3);
+    assert!(Step::CanQueue as u8 == 4);
+    assert!(Step::MakeRoom as u8 == 5);
+    assert!(Step::Join as u8 == 6);
+    assert!(Step::TrackShared as u8 == 7);
+    assert!(Step::SubmitAsync as u8 == 8);
+    assert!(Step::SubmitSync as u8 == 9);
+    assert!(Step::FinishCopies as u8 == 10);
+};
