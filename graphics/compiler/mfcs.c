@@ -2545,58 +2545,56 @@ mfrp_pipeline_destroy(struct mfrp_pipeline *p)
    rp_unref(p);
 }
 
+struct rp_fragment {
+   const struct mfrp_pipeline *p;
+   const struct rp_key *key;
+   struct rp_stage stage;
+   uint8_t digest[32];
+};
+
+_Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8, "fragment constants");
+
+static bool
+rp_fragment_load(const nir_intrinsic_instr *in, struct pectin_fragment_load *load)
+{
+   if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]) || !nir_src_is_const(in->src[1]))
+      return false;
+   *load = (struct pectin_fragment_load){
+      nir_src_as_uint(in->src[0]), nir_src_as_uint(in->src[1]), in->def.bit_size, in->def.num_components,
+   };
+   return true;
+}
+
 /* Loads from the configuration in fragment buffer 0 become its values. */
 static bool
 rp_config_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
-   const struct rp_key *key = data;
-   if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]) || nir_src_as_uint(in->src[0]) != 0 ||
-       !nir_src_is_const(in->src[1]))
-      return false;
-   const unsigned bytes = in->def.bit_size / 8, n = in->def.num_components;
-   const uint64_t at = nir_src_as_uint(in->src[1]);
-   if (!bytes || at + (uint64_t)bytes * n > key->fs_config_size)
-      return false;
+   const struct rp_fragment *ctx = data;
+   struct pectin_fragment_load load;
    nir_const_value v[NIR_MAX_VEC_COMPONENTS];
-   memset(v, 0, sizeof(v));
-   for (unsigned c = 0; c < n; c++)
-      memcpy(&v[c], key->fs_config + at + c * bytes, bytes);
+   if (!rp_fragment_load(in, &load) ||
+       !pectin_fragment_config(load, ctx->key->fs_config, ctx->key->fs_config_size, v))
+      return false;
    b->cursor = nir_before_instr(&in->instr);
-   nir_def_replace(&in->def, nir_build_imm(b, n, in->def.bit_size, v));
+   nir_def_replace(&in->def, nir_build_imm(b, load.components, load.bits, v));
    return true;
-}
-
-struct rp_values {
-   const struct mfrp_pipeline *p;
-   const struct rp_key *key;
-};
-
-static enum rp_value
-rp_known_value(const struct rp_values *k, const nir_intrinsic_instr *in, unsigned c)
-{
-   const unsigned bytes = in->def.bit_size / 8;
-   return (enum rp_value)pectin_render_known(k->p->field, k->p->nfields, k->key->fs_values,
-                                              nir_src_as_uint(in->src[0]), nir_src_as_uint(in->src[1]) + c * bytes,
-                                              bytes);
 }
 
 /* Loads of known values become these values. */
 static bool
 rp_values_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
-   const struct rp_values *k = data;
-   if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]) || !nir_src_is_const(in->src[1]))
+   const struct rp_fragment *ctx = data;
+   struct pectin_fragment_load load;
+   uint8_t values[NIR_MAX_VEC_COMPONENTS];
+   if (!rp_fragment_load(in, &load) ||
+       !pectin_fragment_values(load, ctx->p->field, ctx->p->nfields, ctx->key->fs_values, values))
       return false;
-   const unsigned n = in->def.num_components, bits = in->def.bit_size;
-   unsigned known = 0;
-   for (unsigned c = 0; c < n; c++)
-      known += rp_known_value(k, in, c) != RP_ANY;
-   if (!known)
-      return false;
+   const unsigned n = load.components, bits = load.bits;
    b->cursor = nir_before_instr(&in->instr);
    nir_def *v[NIR_MAX_VEC_COMPONENTS];
    for (unsigned c = 0; c < n; c++) {
-      const enum rp_value x = rp_known_value(k, in, c);
+      const enum rp_value x = values[c];
       if (x == RP_ANY)
          v[c] = nir_load_ubo(b, 1, bits, in->src[0].ssa, nir_iadd_imm(b, in->src[1].ssa, c * (bits / 8)),
                              .access = nir_intrinsic_access(in), .align_mul = bits / 8, .align_offset = 0,
@@ -2608,48 +2606,59 @@ rp_values_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
    return true;
 }
 
-static void
-rp_fold(nir_shader *s)
+static bool
+rp_fragment_step(void *data, uint8_t step)
 {
-   bool progress;
-   do {
-      progress = false;
-      NIR_PASS(progress, s, nir_opt_constant_folding);
-      NIR_PASS(progress, s, nir_opt_dead_cf);
-      NIR_PASS(progress, s, nir_opt_remove_phis);
-      NIR_PASS(progress, s, nir_opt_copy_prop);
-      /* Folding leaves what it replaced, and would fold it again. */
-      NIR_PASS(progress, s, nir_opt_dce);
-   } while (progress);
-}
-
-/* What the configuration and the known values decide is decided here, so that the other cases never reach the
- * compiler. Deciding one branch or loop can make the address of another load constant. The passes that are slow on a
- * large shader run once the dead cases are gone. */
-static void
-rp_apply_config(const struct mfrp_pipeline *p, nir_shader *s, const struct rp_key *key)
-{
-   struct rp_values values = { p, key };
-   bool known = false;
-   for (unsigned i = 0; i < sizeof(key->fs_values); i++)
-      known |= key->fs_values[i] != 0;
-   if (!key->fs_config_size && !known)
-      return;
-   bool more;
-   do {
-      bool loads;
-      do {
-         loads = false;
-         if (key->fs_config_size)
-            NIR_PASS(loads, s, nir_shader_intrinsics_pass, rp_config_instr, nir_metadata_control_flow, (void *)key);
-         if (known)
-            NIR_PASS(loads, s, nir_shader_intrinsics_pass, rp_values_instr, nir_metadata_control_flow, &values);
-         rp_fold(s);
-      } while (loads);
-      more = false;
-      NIR_PASS(more, s, nir_opt_algebraic);
-      NIR_PASS(more, s, nir_opt_cse);
-   } while (more);
+   struct rp_fragment *ctx = data;
+   struct rp_stage *stage = &ctx->stage;
+   nir_shader *s = stage->tmpl;
+   bool progress = false;
+   switch (step) {
+   case RP_FS_READ: {
+      struct mesa_blake3 h;
+      _mesa_blake3_init(&h);
+      _mesa_blake3_update(&h, "configuration", 13);
+      _mesa_blake3_update(&h, ctx->p->digest, sizeof(ctx->p->digest));
+      _mesa_blake3_update(&h, ctx->key->fs_config, ctx->key->fs_config_size);
+      _mesa_blake3_final(&h, ctx->digest);
+      size_t n = 0;
+      void *bytes = mf_air_cache_read(&g_dev, ctx->digest, &n);
+      if (!bytes)
+         return false;
+      struct blob_reader reader;
+      blob_reader_init(&reader, bytes, n);
+      stage->tmpl = nir_deserialize(NULL, ctx->p->fs.options, &reader);
+      free(bytes);
+      return true;
+   }
+   case RP_FS_CLONE:
+      stage->tmpl = rp_clone_template(&ctx->p->fs);
+      NIR_PASS(_, stage->tmpl, nir_lower_returns);
+      break;
+   case RP_FS_CONFIG:
+      NIR_PASS(progress, s, nir_shader_intrinsics_pass, rp_config_instr, nir_metadata_control_flow, ctx);
+      break;
+   case RP_FS_VALUES:
+      NIR_PASS(progress, s, nir_shader_intrinsics_pass, rp_values_instr, nir_metadata_control_flow, ctx);
+      break;
+   case RP_FS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
+   case RP_FS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
+   case RP_FS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
+   case RP_FS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
+   case RP_FS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
+   case RP_FS_ALGEBRAIC: NIR_PASS(progress, s, nir_opt_algebraic); break;
+   case RP_FS_CSE: NIR_PASS(progress, s, nir_opt_cse); break;
+   case RP_FS_PACK:
+      return rp_pack_template(stage);
+   case RP_FS_STORE:
+      mf_air_cache_write(&g_dev, ctx->digest, stage->packed.data, stage->packed.size);
+      stage->tmpl = rp_clone_template(stage);
+      break;
+   case RP_FS_FINISH:
+      blob_finish(&stage->packed);
+      break;
+   }
+   return progress;
 }
 
 #ifndef RP_LARGE_FUNCTION
@@ -2660,23 +2669,16 @@ rp_apply_config(const struct mfrp_pipeline *p, nir_shader *s, const struct rp_ke
 static void
 rp_find_fields(struct mfrp_pipeline *p)
 {
-   if (p->fs.info.instructions < RP_LARGE_FUNCTION)
+   struct rp_fragment ctx = { .p = p };
+   if (!pectin_fragment_fields(p->fs.info.instructions, RP_LARGE_FUNCTION, &ctx, rp_fragment_step))
       return;
-   nir_shader *s = rp_clone_template(&p->fs);
-   NIR_PASS(_, s, nir_lower_returns);
-   rp_fold(s);
+   nir_shader *s = ctx.stage.tmpl;
    nir_foreach_function_impl(impl, s) {
       nir_foreach_block(block, impl) {
          nir_foreach_instr(instr, block) {
-            if (instr->type != nir_instr_type_intrinsic)
-               continue;
-            const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-            if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]) ||
-                !nir_src_is_const(in->src[1]))
-               continue;
-            const uint64_t buffer = nir_src_as_uint(in->src[0]), at = nir_src_as_uint(in->src[1]);
-            const unsigned bytes = in->def.bit_size / 8;
-            pectin_render_record(p->field, &p->nfields, buffer, at, bytes, in->def.num_components);
+            struct pectin_fragment_load load;
+            if (instr->type == nir_instr_type_intrinsic && rp_fragment_load(nir_instr_as_intrinsic(instr), &load))
+               pectin_render_record(p->field, &p->nfields, load.buffer, load.offset, load.bits / 8, load.components);
          }
       }
    }
@@ -2688,38 +2690,9 @@ rp_find_fields(struct mfrp_pipeline *p)
 static nir_shader *
 rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
 {
-   const bool stored = key->fs_config_size && p->cacheable;
-   uint8_t digest[32];
-   if (stored) {
-      struct mesa_blake3 h;
-      _mesa_blake3_init(&h);
-      _mesa_blake3_update(&h, "configuration", 13);
-      _mesa_blake3_update(&h, p->digest, sizeof(p->digest));
-      _mesa_blake3_update(&h, key->fs_config, key->fs_config_size);
-      _mesa_blake3_final(&h, digest);
-      size_t n = 0;
-      void *data = mf_air_cache_read(&g_dev, digest, &n);
-      if (data) {
-         struct blob_reader reader;
-         blob_reader_init(&reader, data, n);
-         nir_shader *s = nir_deserialize(NULL, p->fs.options, &reader);
-         free(data);
-         return s;
-      }
-   }
-   nir_shader *s = rp_clone_template(&p->fs);
-   NIR_PASS(_, s, nir_lower_returns);
-   rp_apply_config(p, s, key);
-   if (stored) {
-      struct rp_stage small = { .tmpl = s };
-      if (rp_pack_template(&small)) {
-         mf_air_cache_write(&g_dev, digest, small.packed.data, small.packed.size);
-         /* the same form as when it is read back, so that both find the same program */
-         s = rp_clone_template(&small);
-      }
-      blob_finish(&small.packed);
-   }
-   return s;
+   struct rp_fragment ctx = { .p = p, .key = key };
+   pectin_fragment_shader(p->cacheable, key->fs_config_size, key->fs_values, &ctx, rp_fragment_step);
+   return ctx.stage.tmpl;
 }
 
 /* fragment [[buffer(n)]] -> UBO RP_UBO_FS_BUF + n */

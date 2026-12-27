@@ -138,6 +138,36 @@ bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t co
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
 
+/* Constant UBO addresses extracted from the current Mesa instruction. */
+struct pectin_fragment_load {
+   uint64_t buffer, offset;
+   uint8_t bits, components;
+};
+_Static_assert(sizeof(struct pectin_fragment_load) == 24 && _Alignof(struct pectin_fragment_load) == 8 &&
+               offsetof(struct pectin_fragment_load, buffer) == 0 && offsetof(struct pectin_fragment_load, offset) == 8 &&
+               offsetof(struct pectin_fragment_load, bits) == 16 && offsetof(struct pectin_fragment_load, components) == 17,
+               "fragment load");
+_Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
+               "fragment specialization");
+
+/* Supply separate output storage for 16 eight-byte constants or 16 value tags.
+ * On false the instruction and the output stay untouched. */
+bool pectin_fragment_config(struct pectin_fragment_load, const uint8_t config[MFRP_MAX_CONFIG],
+                            uint8_t size, void *constants);
+bool pectin_fragment_values(struct pectin_fragment_load, const struct rp_field fields[RP_MAX_FIELDS],
+                            uint32_t count, const uint8_t key[RP_MAX_FIELDS / 4], uint8_t values[16]);
+
+/* The caller owns the private shader and executes each step synchronously.
+ * Read reports a cache hit, pack reports success and NIR passes report progress. */
+enum {
+   RP_FS_READ = 0, RP_FS_CLONE = 1, RP_FS_CONFIG = 2, RP_FS_VALUES = 3, RP_FS_CONSTANT_FOLDING = 4,
+   RP_FS_DEAD_CF = 5, RP_FS_REMOVE_PHIS = 6, RP_FS_COPY_PROP = 7, RP_FS_DCE = 8, RP_FS_ALGEBRAIC = 9,
+   RP_FS_CSE = 10, RP_FS_PACK = 11, RP_FS_STORE = 12, RP_FS_FINISH = 13,
+};
+bool pectin_fragment_fields(uint32_t instructions, uint32_t threshold, void *context, bool (*apply)(void *, uint8_t));
+void pectin_fragment_shader(bool cacheable, uint8_t size, const uint8_t key[RP_MAX_FIELDS / 4],
+                            void *context, bool (*apply)(void *, uint8_t));
+
 /* Serialized stage sizes precede the two native mf_air_info records.
  * Payload size excludes this header and both records. */
 struct pectin_template_header {

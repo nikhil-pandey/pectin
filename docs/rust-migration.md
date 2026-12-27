@@ -299,6 +299,7 @@ flowchart TD
     Keys --> KeyStorage[Pipeline key allocation and lifetime]
     KeyStorage --> Templates[Restore and publish serialized shader pairs]
     RenderState --> Specialization[Fragment fields and variant selection]
+    Specialization --> ConfigLoads[Fragment load substitution, folding and cache selection]
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> CreatePass[Pass creation, attachment binding and pool retries]
     CreatePass --> Split[Draw capacity and split pass storage]
@@ -421,7 +422,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -848,6 +849,12 @@ Render barriers and late attachment stores from `039ee0d` matched 8,192 native o
 truncated diagnostics. The pass fixture checks 64 split traces plus empty and failed jobs and eight store
 masks. Both Darwin objects use the Rust decisions. Depth and stencil transfers, open passes, targets and
 131 shared jobs passed offline.
+
+Fragment configuration and specialization from `c8f5666` matched 2,688 field lists, 28,224 serialized shaders
+and 16,384 pass and cache traces. The render fixture checks constant lanes, mixed scalar values, discovery
+thresholds and cache hits and misses. Rust bounds source slices before copying, so impossible overflowing
+loads are left unchanged. Both Darwin objects call all four exports. Linux ARM64 configuration, clip, polling,
+argument buffers, 17 cache files and 131 shared jobs matched.
 
 Metal pipeline ownership from `4f4654f` passed 2,448 schedules with creator and queue references released
 in different orders. Both Darwin objects import the Rust transition function. Linux ARM64 polling, configuration,

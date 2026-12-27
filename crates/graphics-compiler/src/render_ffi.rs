@@ -228,6 +228,79 @@ unsafe extern "C" fn pectin_render_known(
 }
 
 /// # Safety
+/// Lend all 64 initialized configuration bytes and exclusive, disjoint
+/// storage for 16 eight-byte Mesa constants. Only read the output on success.
+// SAFETY: Sole implementation of pectin_fragment_config in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fragment_config(
+    load: specialization::Load,
+    config: &specialization::Config,
+    size: u8,
+    out: &mut MaybeUninit<specialization::Constants>,
+) -> bool {
+    let Some(constants) = load.config(config, size) else {
+        return false;
+    };
+    out.write(constants);
+    true
+}
+
+/// # Safety
+/// Keep the initialized fields and key immutable and lend exclusive,
+/// disjoint storage for 16 lane tags. Only read the output on success.
+// SAFETY: Sole implementation of pectin_fragment_values in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fragment_values(
+    load: specialization::Load,
+    fields: &Fields,
+    count: u32,
+    key: &Key,
+    out: &mut MaybeUninit<specialization::Values>,
+) -> bool {
+    let Some(values) = load.values(fields, count, key) else {
+        return false;
+    };
+    out.write(values);
+    true
+}
+
+type FragmentOp = unsafe extern "C" fn(*mut c_void, specialization::Step) -> bool;
+
+/// # Safety
+/// The callback must synchronously perform clone and folding steps on the
+/// caller's private shader, without retaining the context or unwinding.
+// SAFETY: Sole implementation of pectin_fragment_fields in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fragment_fields(
+    instructions: u32,
+    threshold: u32,
+    context: *mut c_void,
+    apply: FragmentOp,
+) -> bool {
+    // SAFETY: rp_find_fields keeps its translation context live until return.
+    specialization::find_fields(instructions, threshold, |step| unsafe {
+        apply(context, step)
+    })
+}
+
+/// # Safety
+/// Lend the initialized immutable key. The callback must perform each step
+/// synchronously on the caller's private shader without retaining the context
+/// or unwinding. It may only read the key.
+// SAFETY: Sole implementation of pectin_fragment_shader in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_fragment_shader(
+    cacheable: bool,
+    size: u8,
+    key: &Key,
+    context: *mut c_void,
+    apply: FragmentOp,
+) {
+    // SAFETY: rp_fragment_shader retains its private context and immutable key.
+    specialization::fragment(cacheable, size, key, |step| unsafe { apply(context, step) })
+}
+
+/// # Safety
 /// Keep the 128 fields and 128 words initialized and immutable. Provide exclusive
 /// access to a separate initialized 32-byte key until return.
 // SAFETY: The draw owns the key separately from the initialized scratch words and published fields.

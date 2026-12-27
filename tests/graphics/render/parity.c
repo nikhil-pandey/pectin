@@ -863,6 +863,64 @@ check_coverage(void)
    printf("Matched %u WindowServer coverage cases\n", cases);
 }
 
+struct fragment_trace {
+   uint8_t steps[16], count;
+   bool hit;
+};
+
+static bool
+fragment_step(void *context, uint8_t step)
+{
+   struct fragment_trace *t = context;
+   assert(t->count < sizeof(t->steps));
+   t->steps[t->count++] = step;
+   return step == RP_FS_PACK || (step == RP_FS_READ && t->hit);
+}
+
+static void
+check_fragment_loads(void)
+{
+   uint8_t config[MFRP_MAX_CONFIG], lanes[16][8];
+   for (unsigned i = 0; i < sizeof(config); ++i)
+      config[i] = i + 1;
+   for (unsigned bytes = 1; bytes <= 8; bytes *= 2) {
+      for (unsigned n = 1; n <= 16; ++n) {
+         for (unsigned at = 0; at <= sizeof(config); ++at) {
+            struct pectin_fragment_load load = {0, at, 8 * bytes, n};
+            memset(lanes, 0xff, sizeof(lanes));
+            bool ok = pectin_fragment_config(load, config, sizeof(config), lanes);
+            assert(ok == (at + n * bytes <= sizeof(config)));
+            for (unsigned i = 0; i < 16; ++i)
+               for (unsigned j = 0; j < 8; ++j)
+                  assert(lanes[i][j] == (!ok ? 255 : i < n && j < bytes ? config[at + i * bytes + j] : 0));
+         }
+      }
+   }
+   const struct rp_field fields[RP_MAX_FIELDS] = {{.offset = 8, .buffer = 1, .bytes = 4}};
+   const uint8_t key[RP_MAX_FIELDS / 4] = {RP_ONE_FLOAT};
+   const struct pectin_fragment_load load = {1, 4, 32, 3};
+   uint8_t values[16];
+   assert(pectin_fragment_values(load, fields, 1, key, values));
+   assert(values[0] == RP_ANY && values[1] == RP_ONE_FLOAT && values[2] == RP_ANY);
+   assert(!pectin_fragment_config(load, config, sizeof(config), lanes));
+
+   struct fragment_trace t = {0};
+   assert(!pectin_fragment_fields(249, 250, &t, fragment_step) && !t.count);
+   assert(pectin_fragment_fields(250, 250, &t, fragment_step));
+   const uint8_t fold[] = {RP_FS_CLONE, RP_FS_CONSTANT_FOLDING, RP_FS_DEAD_CF, RP_FS_REMOVE_PHIS,
+                           RP_FS_COPY_PROP, RP_FS_DCE};
+   assert(t.count == sizeof(fold) && !memcmp(t.steps, fold, sizeof(fold)));
+   t = (struct fragment_trace){0};
+   pectin_fragment_shader(true, 4, key, &t, fragment_step);
+   const uint8_t miss[] = {RP_FS_READ, RP_FS_CLONE, RP_FS_CONFIG, RP_FS_VALUES, RP_FS_CONSTANT_FOLDING,
+                           RP_FS_DEAD_CF, RP_FS_REMOVE_PHIS, RP_FS_COPY_PROP, RP_FS_DCE, RP_FS_ALGEBRAIC,
+                           RP_FS_CSE, RP_FS_PACK, RP_FS_STORE, RP_FS_FINISH};
+   assert(t.count == sizeof(miss) && !memcmp(t.steps, miss, sizeof(miss)));
+   t = (struct fragment_trace){.hit = true};
+   pectin_fragment_shader(true, 4, key, &t, fragment_step);
+   assert(t.count == 1 && t.steps[0] == RP_FS_READ);
+}
+
 struct template_trace {
    uint8_t steps[3], count;
    unsigned failures;
@@ -981,6 +1039,7 @@ int
 main(void)
 {
    check_pipeline_lifetime();
+   check_fragment_loads();
    check_templates();
    check_constants();
    check_vertex_finish();

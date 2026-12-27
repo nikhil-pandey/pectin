@@ -128,3 +128,139 @@ pub(crate) fn want(wanted: &mut [Wanted; 8], versions: &mut u32, key: &Key) -> b
     };
     false
 }
+
+pub(crate) type Config = [u8; 64];
+pub(crate) type Constants = [[u8; 8]; 16];
+pub(crate) type Values = [u8; 16];
+
+/// A UBO load with a constant buffer index and byte offset.
+#[repr(C)]
+pub(crate) struct Load {
+    buffer: u64,
+    offset: u64,
+    bits: u8,
+    components: u8,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Load>() == 24 && align_of::<Load>() == 8);
+    assert!(offset_of!(Load, buffer) == 0 && offset_of!(Load, offset) == 8);
+    assert!(offset_of!(Load, bits) == 16 && offset_of!(Load, components) == 17);
+};
+
+impl Load {
+    // Configuration bytes replace a whole load or leave it untouched. Each
+    // Mesa constant occupies eight bytes, including for narrow loads.
+    pub(crate) fn config(self, config: &Config, size: u8) -> Option<Constants> {
+        let bytes = usize::from(self.bits / 8);
+        if self.buffer != 0 || !(1..=8).contains(&bytes) {
+            return None;
+        }
+        let mut constants = [[0; 8]; 16];
+        let lanes = constants.get_mut(..usize::from(self.components))?;
+        let source = config
+            .get(..usize::from(size))?
+            .get(self.offset as usize..)?;
+        let source = source.get(..lanes.len() * bytes)?;
+        for (lane, data) in lanes.iter_mut().zip(source.chunks_exact(bytes)) {
+            lane[..bytes].copy_from_slice(data);
+        }
+        Some(constants)
+    }
+
+    // With known values we can split a load, retaining scalar UBO reads
+    // only for the unknown lanes.
+    pub(crate) fn values(self, fields: &Fields, count: u32, key: &Key) -> Option<Values> {
+        let bytes = u32::from(self.bits / 8);
+        let mut values = [ANY; 16];
+        let lanes = values.get_mut(..usize::from(self.components))?;
+        for (index, value) in lanes.iter_mut().enumerate() {
+            let offset = self.offset.wrapping_add(index as u64 * u64::from(bytes));
+            *value = known(fields, count, key, self.buffer, offset, bytes);
+        }
+        lanes.iter().any(|&value| value != ANY).then_some(values)
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum Step {
+    Read = 0,
+    Clone = 1,
+    Config = 2,
+    Values = 3,
+    ConstantFolding = 4,
+    DeadControlFlow = 5,
+    RemovePhis = 6,
+    CopyPropagation = 7,
+    DeadCode = 8,
+    Algebraic = 9,
+    Cse = 10,
+    Pack = 11,
+    Store = 12,
+    Finish = 13,
+}
+
+fn fold(apply: &mut impl FnMut(Step) -> bool) {
+    // Run every pass even after progress. Folding leaves the instructions
+    // it replaced, so DCE must remove them before the next iteration.
+    loop {
+        let mut progress = apply(Step::ConstantFolding);
+        progress |= apply(Step::DeadControlFlow);
+        progress |= apply(Step::RemovePhis);
+        progress |= apply(Step::CopyPropagation);
+        progress |= apply(Step::DeadCode);
+        if !progress {
+            break;
+        }
+    }
+}
+
+pub(crate) fn find_fields(
+    instructions: u32,
+    threshold: u32,
+    mut apply: impl FnMut(Step) -> bool,
+) -> bool {
+    if instructions < threshold {
+        return false;
+    }
+    apply(Step::Clone);
+    fold(&mut apply);
+    true
+}
+
+pub(crate) fn fragment(cacheable: bool, size: u8, key: &Key, mut apply: impl FnMut(Step) -> bool) {
+    let configured = size != 0;
+    let stored = configured && cacheable;
+    if stored && apply(Step::Read) {
+        return;
+    }
+    apply(Step::Clone);
+    let known = key.iter().any(|&byte| byte != 0);
+    if configured || known {
+        // Folding a branch or loop can expose another constant address.
+        // Wait for the dead cases to disappear before the expensive passes.
+        loop {
+            loop {
+                let mut loads = configured && apply(Step::Config);
+                loads |= known && apply(Step::Values);
+                fold(&mut apply);
+                if !loads {
+                    break;
+                }
+            }
+            let mut more = apply(Step::Algebraic);
+            more |= apply(Step::Cse);
+            if !more {
+                break;
+            }
+        }
+    }
+    if stored {
+        if apply(Step::Pack) {
+            // Reload the packed shader so the program key matches a disk hit.
+            apply(Step::Store);
+        }
+        apply(Step::Finish);
+    }
+}
