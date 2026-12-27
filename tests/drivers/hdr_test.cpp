@@ -119,12 +119,51 @@ void tinted_pointer() {
     for (unsigned i = 0; i < 3; ++i) assert(near(out >> (16 - 8 * i) & 255, pq(expected[i] * 200), 1.5));
 }
 
+// The table that the IOMobileFramebuffer of macOS 27.2.1 makes for a contrast, from one that changes nothing.
+double contrast_table(double level, unsigned at) {
+    const int low = int(256 * level / 2), high = int(256 * (1 - level / 2));
+    if (int(at) < low) return 0;
+    return int(at) < high ? floor((at - low) * 256.0 / (high - low)) / 256 : 1;
+}
+
+void contrast() {
+    using namespace tint;
+    uint32_t level = 7;
+    const auto sent = [&](float v) { return read_contrast(&v, sizeof(v), level); };
+    for (float bad : {-0.5f, 1.0001f, float(INFINITY), float(NAN), -float(NAN)}) assert(!sent(bad) && level == 7);
+    float half = 0.5f;
+    assert(!read_contrast(&half, 3, level) && !read_contrast(&half, 8, level) && !read_contrast(nullptr, 4, level));
+    for (int i = 0; i <= 1000; ++i) assert(sent(i / 1000.0f) && level == uint32_t(i / 1000.0f * 65536));
+    assert(sent(-0.0f) && !level && sent(1e-30f) && !level && sent(1e-42f) && !level && sent(1.0f) && level == Colors::full);
+
+    for (int step = 0; step <= 20; ++step) {
+        const double c = step / 20.0;
+        const Light plain(Colors(Matrix::identity(), uint32_t(c * 65536))), inverse(Colors(Matrix::identity(), uint32_t(c * 65536), true));
+        assert(plain.on == (step != 0) && inverse.on);
+        for (unsigned code = 0; code < 256; ++code) {
+            const double want = 255 * clamp(0.5 + (code / 255.0 - 0.5) / fmax(1 - c, 1 / 256.0));
+            assert(near(plain.tone(code), want, 0.51) && inverse.tone(code) == plain.tone(255 - code));
+            // At the highest levels one step of the table is most of the way from black to white.
+            if (c <= 0.9) assert(near(plain.tone(code) / 255.0, contrast_table(c, code), 2.0 / 256 / (1 - c)));
+        }
+    }
+    const Light invert(Colors(Matrix::identity(), 0, true));
+    assert(hdr::sdr_pointer(0x80ff0040, invert) == 0x8000ffbf && hdr::pointer(0xff000000, 200, invert) == hdr::pointer(0xffffffff, 200));
+    // Black is as warm as white after the inversion, which comes first.
+    const Light warm_inverse(Colors(fixed(warm), 0, true));
+    assert(hdr::sdr_pointer(0xff000000, warm_inverse) == hdr::sdr_pointer(0xffffffff, Light(fixed(warm))));
+    for (uint32_t code = 0; code < 256; ++code)   // no other rounding than that of the contrast itself
+        assert((hdr::sdr_pointer(0xff000000 | code, Light(Colors(Matrix::identity(), 20000))) & 255) ==
+               Light(Colors(Matrix::identity(), 20000)).tone(code));
+}
+
 } // namespace
 
 int main() {
     tint_request();
     color_filter();
     tinted_pointer();
+    contrast();
     // A 1440p HDR monitor: HDMI block with 30 and 36 bits, HDR metadata, BT.2020.
     uint8_t cta[128] = {2, 3, 0, 0x70, 0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x38, 0x44,
                         0xe3, 0x05, 0xc0, 0x00, 0xe6, 0x06, 0x05, 0x01, 0x62, 0x62, 0x00};

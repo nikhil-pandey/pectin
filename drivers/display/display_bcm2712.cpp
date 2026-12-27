@@ -64,7 +64,6 @@ inline constexpr uint32_t kMaxModes = 32u;
 inline constexpr uint32_t kTimingIdBase = 1000u;
 inline constexpr uint32_t kColorIdBase  = 100u;
 inline constexpr uint32_t kColorIdHdr   = 101u;
-inline constexpr uint32_t kGammaTableSize = 0xc0cu;
 
 struct DisplayState {
     FramebufferDesc fb{};
@@ -111,9 +110,6 @@ struct DisplayState {
     uint32_t timing_id_base = kTimingIdBase;  /* TimingElements IDs; new range for a new mode list */
     IOMemoryDescriptor *fb_md_retired = nullptr;  /* previous framebuffer, freed one change later */
     IOMemoryMap *fb_map_retired = nullptr;
-    uint32_t color_remap_mode = 0u;
-    uint8_t *gamma_table = nullptr;
-    bool gamma_valid = false;
     bool hvs_cursor_ready = false;
     bool blanked = false;
     uint32_t hvs_ch = 0u;
@@ -976,20 +972,24 @@ void set_hdr_white(DisplayState &d, uint64_t scale) noexcept {
 /* The caller holds g_swaps_lock. */
 void tints_changed_locked() noexcept { kpi_IOLockWakeup(g_swaps_lock, &g_tints, false); }
 
-/* The desktop and the pointer are converted with one matrix for Night Shift and the color filter. The hardware has none
- * that works on linear light. Without a matrix, the client is gone and its colors with it. */
-void set_tint(DisplayState &d, const void *client, tint::Displays::Source source, const tint::Matrix *from) noexcept {
+/* The desktop and the pointer are converted with one matrix for Night Shift and the color filter, and with the contrast and
+ * inversion of Accessibility. The hardware has no matrix that works on linear light. Source `gone`: the client has closed
+ * and its colors go with it. */
+void set_tint(DisplayState &d, const void *client, tint::Displays::Source source, const tint::Matrix *from,
+              uint32_t value = 0u) noexcept {
     if (!g_swaps_lock || !d.fb_lock) return;
     const uint32_t which = d.secondary ? 1u : 0u;
     const auto id = reinterpret_cast<uintptr_t>(client);
     kpi_IOLockLock(g_swaps_lock);
-    const bool changed = from ? g_tints.give(which, source, *from, id, now_usec()) : g_tints.leave(which, id, now_usec());
+    const uint64_t now = now_usec();
+    const bool changed = source == tint::Displays::gone ? g_tints.leave(which, id, now)
+                       : from ? g_tints.give(which, source, *from, id, now) : g_tints.give(which, source, value, id, now);
     if (changed) tints_changed_locked();
-    const tint::Matrix matrix = g_tints.display[which].matrix;
+    const tint::Colors colors = g_tints.display[which].colors;
     kpi_IOLockUnlock(g_swaps_lock);
     if (!changed) return;
     kpi_IOLockLock(d.fb_lock);
-    d.pointer_tint = tint::Light(matrix);
+    d.pointer_tint = tint::Light(colors);
     commit_planes_locked(d, true);
     kpi_IOLockUnlock(d.fb_lock);
 }
@@ -1776,7 +1776,7 @@ IOReturn mfb_uc_clientClose(void *self) noexcept {
         }
         kpi_IOLockUnlock(st->lock);
     }
-    set_tint(d, self, tint::Displays::night_shift, nullptr);
+    set_tint(d, self, tint::Displays::gone, nullptr);
     kpi_IOService_terminate(static_cast<IOService *>(self), 0u);
     return kIOReturnSuccess;
 }
@@ -2024,35 +2024,6 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
             }
             break;
         }
-        case 17u: {  /* SetGammaTable (0xc0c bytes) */
-            if (!args->structureInput || args->structureInputSize < kGammaTableSize) {
-                ret = kIOReturnBadArgument;
-            } else {
-                if (!d.gamma_table) {
-                    d.gamma_table = static_cast<uint8_t *>(kpi_IOMallocData(kGammaTableSize));
-                }
-                if (d.gamma_table) {
-                    mem_copy(d.gamma_table, args->structureInput, kGammaTableSize);
-                    d.gamma_valid = true;
-                }
-                ret = kIOReturnSuccess;
-            }
-            break;
-        }
-        case 27u: {  /* GetGammaTable (0xc0c bytes) */
-            if (!args->structureOutput || args->structureOutputSize < kGammaTableSize) {
-                ret = kIOReturnBadArgument;
-            } else {
-                if (d.gamma_table && d.gamma_valid) {
-                    mem_copy(args->structureOutput, d.gamma_table, kGammaTableSize);
-                } else {
-                    mem_zero(args->structureOutput, kGammaTableSize);
-                }
-                args->structureOutputSize = kGammaTableSize;
-                ret = kIOReturnSuccess;
-            }
-            break;
-        }
         case 23u: {  /* SetDigitalOutMode(color_id, timing_id) */
             if (!args->scalarInput || args->scalarInputCount < 2u) {
                 ret = kIOReturnBadArgument;
@@ -2111,11 +2082,22 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
             ret = kIOReturnSuccess;
             break;
         }
-        case 51u: {  /* SetColorRemapMode */
+        case 51u: {  /* SetColorRemapMode: 1 inverts. macOS 27.2 sends 3 and 4 only for a grayscale it no longer offers. */
             if (!args->scalarInput || args->scalarInputCount < 1u) {
                 ret = kIOReturnBadArgument;
+            } else if (args->scalarInput[0] > 1u) {
+                ret = kIOReturnUnsupported;
             } else {
-                d.color_remap_mode = static_cast<uint32_t>(args->scalarInput[0]);
+                set_tint(d, self, tint::Displays::inversion, nullptr, static_cast<uint32_t>(args->scalarInput[0]));
+                ret = kIOReturnSuccess;
+            }
+            break;
+        }
+        case 84u: {  /* SetContrast */
+            uint32_t level = 0u;
+            ret = kIOReturnBadArgument;
+            if (tint::read_contrast(args->structureInput, args->structureInputSize, level)) {
+                set_tint(d, self, tint::Displays::contrast, nullptr, level);
                 ret = kIOReturnSuccess;
             }
             break;
@@ -2282,7 +2264,6 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
         case 50u:  /* SetBrightnessCorrection */
         case 66u:  /* SPLCSetBrightness */
         case 73u:  /* SetTagMask */
-        case 84u:  /* SetContrast */
         case 87u:  /* AnnounceNextSwapPTS */
         case 88u:  /* MapDisplayType (macOS 27 WindowServer hook) */
         case 89u:  /* SetClamshellState */
@@ -2294,7 +2275,7 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
         case 80u:  /* GetLinkQuality */
         case 82u:  /* GetProtectionOptions (0 = no HDCP required) */
             if (args->scalarOutput && args->scalarOutputCount >= 1u) {
-                args->scalarOutput[0] = (selector == 57u) ? static_cast<uint64_t>(d.color_remap_mode) : 0ULL;
+                args->scalarOutput[0] = selector == 57u && g_tints.display[d.secondary ? 1u : 0u].colors.inverted ? 1ULL : 0ULL;
                 args->scalarOutputCount = 1u;
             }
             ret = kIOReturnSuccess;
@@ -3858,14 +3839,14 @@ int32_t tint_wait(task_t task, uintptr_t owner, const uint32_t (&given_up)[2], u
          : result == tint::Wait::closed ? kIOReturnNotOpen : kIOReturnAborted;
 }
 
-uint32_t tint_of(uint32_t display, tint::Matrix &matrix, uint32_t &hdr_white) noexcept {
+uint32_t tint_of(uint32_t display, tint::Colors &colors, uint32_t &hdr_white) noexcept {
     const auto &d = display ? g_secondary : g_primary;
     hdr_white = d.fb.hdr_white;
-    matrix = tint::Matrix::identity();
+    colors = {};
     if (!g_swaps_lock) return 0u;
     kpi_IOLockLock(g_swaps_lock);
     const auto &wanted = g_tints.display[display ? 1u : 0u];
-    matrix = wanted.matrix;
+    colors = wanted.colors;
     const uint32_t id = wanted.id;
     kpi_IOLockUnlock(g_swaps_lock);
     return id;
@@ -3926,7 +3907,7 @@ ScanoutResult direct_acquire(task_t task, uintptr_t owner, uint32_t display, uin
             d.direct_seq = 0ULL;
             d.direct_time = now_usec();
             lost = d.conversions.acquire();
-            d.direct_tint = out.tint = tint_of(display, out.matrix, out.hdr_white);
+            d.direct_tint = out.tint = tint_of(display, out.colors, out.hdr_white);
             d.again.begin(again);
         }
     }

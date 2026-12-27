@@ -11,7 +11,7 @@ static int reference_cprog_ok(uint32_t prog)
 {
    for (int k = 0; k < MFWS_CPROG_OPS; k++) {
       const unsigned op = (prog >> (5 * k)) & 31u;
-      if (!(op <= 6 || (op >= 13 && op <= 17) || op == 20))
+      if (!(op <= 6 || (op >= 13 && op <= 17) || op == 20 || op == MFWS_CP_TONE))
          return 0;
    }
    return 1;

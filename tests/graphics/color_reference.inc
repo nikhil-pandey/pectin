@@ -112,6 +112,10 @@ color_opcode(nir_builder *b, unsigned op, nir_def *c, int off)
       nir_def *lim = nir_channel(b, p0, 2);
       return nir_fmin(b, nir_fmul(b, v, nir_fdiv(b, nir_fmul(b, t, lim), m)), lim);
    }
+   case MFWS_CP_TONE: {
+      nir_def *p = P4(0);
+      return nir_fsat(b, nir_fadd(b, nir_fmul(b, c, nir_channel(b, p, 0)), nir_channel(b, p, 1)));
+   }
    default: return c;
    }
 #undef P3

@@ -456,9 +456,10 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                      *                 display has another tint than macOS wants. The inputs are changes given up for
                      *                 each display. Needs a connection of its own: display::tint_wait().
                      *                 (9, ...): like 0, for that picture. Shown without a swap.
-                     *                 (10, 0, 0, 0, display) -> tint, nits of white, matrix.
+                     *                 (10, 0, 0, 0, display) -> tint, nits of white, matrix, tone.
                      *                 (11, surface, conversion, pitch, tint, display): shows that picture again from its new
-                     *                 conversion, or without one. 0 and 9 -> also the tint and the matrix (32.32, by rows). */
+                     *                 conversion, or without one. 0 and 9 -> also the tint, the matrix (32.32, by rows) and
+                     *                 the tone (contrast in 16.16, bit 31 inverts). */
             if (!args->scalarInput || args->scalarInputCount < 3u) return kIOReturnBadArgument;
             const auto *in = args->scalarInput;
             for (uint32_t i = 0; i < args->scalarInputCount && i < 6u; ++i) {
@@ -494,13 +495,14 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                 return ret;
             }
             if (in[0] == 10u) {
-                if (args->scalarInputCount < 5u || !args->scalarOutput || args->scalarOutputCount < 11u) return kIOReturnBadArgument;
-                display::tint::Matrix matrix;
+                if (args->scalarInputCount < 5u || !args->scalarOutput || args->scalarOutputCount < 12u) return kIOReturnBadArgument;
+                display::tint::Colors colors;
                 uint32_t white = 0u;
-                args->scalarOutput[0] = display::tint_of(static_cast<uint32_t>(in[4]), matrix, white);
+                args->scalarOutput[0] = display::tint_of(static_cast<uint32_t>(in[4]), colors, white);
                 args->scalarOutput[1] = white;
-                for (uint32_t i = 0; i < 9u; ++i) args->scalarOutput[2u + i] = static_cast<uint64_t>(matrix.m[i]);
-                args->scalarOutputCount = 11u;
+                for (uint32_t i = 0; i < 9u; ++i) args->scalarOutput[2u + i] = static_cast<uint64_t>(colors.matrix.m[i]);
+                args->scalarOutput[11] = colors.tone();
+                args->scalarOutputCount = 12u;
                 return kIOReturnSuccess;
             }
             if (in[0] == 11u) {
@@ -539,7 +541,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             }
             const bool again = in[0] == 9u;
             if ((in[0] != 0u && !again) || args->scalarInputCount < 5u || !args->scalarOutput ||
-                args->scalarOutputCount < 14u) {
+                args->scalarOutputCount < 15u) {
                 return kIOReturnBadArgument;
             }
             display::ScanoutBuffer buf;
@@ -565,8 +567,9 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             args->scalarOutput[2] = buf.size;
             args->scalarOutput[3] = res.handle;
             args->scalarOutput[4] = buf.tint;
-            for (uint32_t i = 0; i < 9u; ++i) args->scalarOutput[5u + i] = static_cast<uint64_t>(buf.matrix.m[i]);
-            args->scalarOutputCount = 14u;
+            for (uint32_t i = 0; i < 9u; ++i) args->scalarOutput[5u + i] = static_cast<uint64_t>(buf.colors.matrix.m[i]);
+            args->scalarOutput[14] = buf.colors.tone();
+            args->scalarOutputCount = 15u;
             return kIOReturnSuccess;
         }
         default:

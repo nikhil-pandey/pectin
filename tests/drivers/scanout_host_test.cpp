@@ -508,9 +508,9 @@ static void display_tints() {
         d.show(0, 4, 0, 0);
         assert(d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0) && d.stale(0));
         assert(d.give(0, Displays::night_shift, shade(Matrix::one / 4), 70, 0));
-        assert(d.display[0].matrix == shade(Matrix::one / 8) && d.display[1].matrix == Matrix::identity());
+        assert(d.display[0].colors == shade(Matrix::one / 8) && d.display[1].colors == Matrix::identity());
         assert(!d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0));
-        assert(d.give(0, Displays::filter, Matrix::identity(), 70, 0) && d.display[0].matrix == shade(Matrix::one / 4));
+        assert(d.give(0, Displays::filter, Matrix::identity(), 70, 0) && d.display[0].colors == shade(Matrix::one / 4));
         assert(d.give(0, Displays::night_shift, Matrix::identity(), 70, 0) && !d.display[0].id && !d.stale(0));
 
         // The colors go with their client, but not with another one.
@@ -519,7 +519,19 @@ static void display_tints() {
         d.give(1, Displays::filter, shade(3), 71, 0);
         assert(!d.leave(0, 71, 0) && !d.leave(0, 0, 0) && d.display[0].id);
         assert(d.leave(0, 70, 0) && !d.display[0].id && d.display[1].id && !d.leave(0, 70, 0));
-        assert(d.give(0, Displays::filter, shade(5), 72, 0) && d.display[0].matrix == shade(5));
+        assert(d.give(0, Displays::filter, shade(5), 72, 0) && d.display[0].colors == shade(5));
+    }
+    {   // Contrast and inversion are part of the same colors, next to a matrix, and go with the client as well.
+        Displays d;
+        d.show(0, 5, 0, 0);
+        assert(!d.give(0, Displays::contrast, 0u, 70, 0) && !d.give(0, Displays::inversion, 0u, 70, 0) && !d.stale(0));
+        assert(d.give(0, Displays::inversion, 1u, 70, 0) && d.stale(0) && d.display[0].id);
+        assert(d.give(0, Displays::contrast, 9u, 70, 0) && d.give(0, Displays::filter, shade(4), 70, 0));
+        assert(d.display[0].colors == Colors(shade(4), 9, true) && !(d.display[0].colors == Colors(shade(4), 9)));
+        assert(d.display[0].colors.tone() == (9u | 1u << 31));
+        assert(d.give(0, Displays::inversion, 0u, 70, 0) && d.give(0, Displays::filter, Matrix::identity(), 70, 0));
+        assert(d.display[0].id && d.display[0].colors == Colors(Matrix::identity(), 9));
+        assert(d.leave(0, 70, 0) && !d.display[0].id && d.display[0].colors == Colors{});
     }
     {   // The waiting thread: woken by a change, kept off by a picture of macOS, sent home by a closed client.
         Displays d;

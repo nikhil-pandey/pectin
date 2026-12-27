@@ -356,7 +356,7 @@ main(void)
    compare((struct probe){PROGRAM, 0});
    /* Keep the opcode set independent of the Rust selector, including in release builds. */
    for (unsigned op = 0; op < 32; op++) {
-      const bool supported = op <= 6 || (op >= 13 && op <= 17) || op == 20;
+      const bool supported = op <= 6 || (op >= 13 && op <= 17) || op == 20 || op == MFWS_CP_TONE;
       for (unsigned i = 0; i < MFWS_CPROG_OPS; i++) {
          const uint32_t program = op << (5 * i);
          if (mfws_cprog_ok(program) != supported) {
@@ -368,6 +368,8 @@ main(void)
       }
    }
    programs(5u | (1u << 5) | (6u << 10));
+   programs(MFWS_CP_TONE | (5u << 5) | (1u << 10) | (6u << 15));
+   programs(MFWS_CP_TONE | (5u << 5) | (1u << 10) | (16u << 15));
    programs(15u | (1u << 5) | (17u << 10) | (20u << 15) | (1u << 20) | (16u << 25));
    compare((struct probe){MATRIX});
    compare((struct probe){ROUND});

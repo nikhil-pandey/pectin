@@ -82,8 +82,8 @@ struct ScanoutBuffer {
     uint64_t phys;    /* physical address of `index` */
     uint32_t size;    /* stride * height */
     uint32_t hdr_white;   /* as in FramebufferDesc: holds 10-bit PQ pixels when not 0 */
-    uint32_t tint;        /* number of the matrix that the picture has to be converted with, see tint::Displays */
-    tint::Matrix matrix;
+    uint32_t tint;        /* number of the colors that the picture has to be converted with, see tint::Displays */
+    tint::Colors colors;
 };
 /* Waits (up to timeout_us) until the previous flip has been taken over by the display. */
 ScanoutResult scanout_acquire(uintptr_t owner, uint64_t timeout_us, ScanoutBuffer &out) noexcept;
@@ -102,8 +102,8 @@ ScanoutResult direct_acquire(void *task, uintptr_t owner, uint32_t display, uint
  * on a connection that it does not draw with. */
 int32_t tint_wait(void *task, uintptr_t owner, const uint32_t (&given_up)[2], uint32_t &display, uint32_t &sid,
                   uint32_t &change) noexcept;
-/* The matrix of a display, its number and the nits of white in HDR10. */
-uint32_t tint_of(uint32_t display, tint::Matrix &matrix, uint32_t &hdr_white) noexcept;
+/* The colors of a display, their number and the nits of white in HDR10. */
+uint32_t tint_of(uint32_t display, tint::Colors &colors, uint32_t &hdr_white) noexcept;
 /* Copies the picture on the screen again, after its conversion has changed. */
 int32_t show_again(void *task, uintptr_t owner, uint32_t display, uint32_t sid) noexcept;
 void direct_forget(uint32_t sid) noexcept;

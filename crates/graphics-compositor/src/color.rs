@@ -9,10 +9,11 @@ use core::f64::consts::{LN_2, LOG2_E};
 const LOG_FLOOR: f32 = f32::from_bits(0x1f80_0000); // 2^-64
 
 const PROGRAM_OPS: u32 = 6;
+const TONE: u32 = 31; // MFWS_CP_TONE in mfws.h, applied before linearization.
 
 // The compositor has no texture-backed curve or cube instructions.
 pub(crate) fn program_supported(program: u32) -> bool {
-    (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20))
+    (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20 | TONE))
 }
 
 impl<'a> Builder<'a> {
@@ -167,6 +168,11 @@ impl<'a> Builder<'a> {
                 let t = b.power(b.fmul(t, b.channel(p1, 3)), b.channel(p3, 3));
                 let limit = b.channel(p0, 2);
                 b.fmin(b.fmul(v, b.fdiv(b.fmul(t, limit), m)), limit)
+            }
+            TONE => {
+                let p = p4(0);
+                let scaled = b.fmul(c, b.channel(p, 0));
+                b.fsat(b.fadd(scaled, b.channel(p, 1)))
             }
             _ => c,
         }

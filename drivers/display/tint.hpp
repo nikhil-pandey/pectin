@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-// The colors that macOS gives a whole display, for Night Shift and for the Color Filters in Accessibility.
+// The colors that macOS gives a whole display: Night Shift, and in Accessibility the Color Filters, the display contrast
+// and Invert Colors.
 namespace pectin::display::tint {
 
 // Rows for red, green and blue out, signed 32.32. It applies to linear light.
@@ -76,14 +77,54 @@ inline Request read_filter(const void *data, uint32_t bytes, Matrix &out) noexce
     return read(location, filter.m, sizeof(filter.m), out);
 }
 
+// IOMobileFramebufferSetContrast: a float from 0 to 1, here 16.16. The kernel has no floating point.
+inline bool read_contrast(const void *data, uint32_t bytes, uint32_t &out) noexcept {
+    uint32_t bits;
+    if (!data || bytes != sizeof(bits)) return false;
+    __builtin_memcpy(&bits, data, sizeof(bits));
+    if (bits == 1u << 31) bits = 0;       // -0
+    if (bits > 0x3f800000u) return false;   // above 1, negative or not a number
+    const uint32_t down = 134u - (bits >> 23);
+    out = down < 32 ? ((bits & 0x7fffffu) | 0x800000u) >> down : 0;
+    return true;
+}
+
+// Everything that changes the picture of one display. Contrast and inversion work on the sRGB signal and come first.
+struct Colors {
+    static constexpr uint32_t full = 65536;   // the highest contrast: only black and white are left of each channel
+    Matrix matrix;
+    uint32_t contrast;
+    bool inverted;
+
+    constexpr Colors(const Matrix &from = Matrix::identity(), uint32_t level = 0, bool invert = false) noexcept
+        : matrix(from), contrast(level), inverted(invert) {}
+
+    constexpr bool operator==(const Colors &other) const noexcept {
+        return matrix == other.matrix && tone() == other.tone();
+    }
+    // For the Metal driver.
+    constexpr uint32_t tone() const noexcept { return contrast | uint32_t{inverted} << 31; }
+};
+
 // The same for the pointer, which the CPU draws: 16.16 on light from 0 to 65535.
 struct Light {
     int32_t m[9] = {65536, 0, 0, 0, 65536, 0, 0, 0, 65536};
-    bool on = false;
+    uint32_t contrast = 0;
+    bool inverted = false, on = false;
 
     constexpr Light() noexcept = default;
-    constexpr explicit Light(const Matrix &from) noexcept : on(!(from == Matrix::identity())) {
-        for (unsigned i = 0; i < 9; ++i) m[i] = static_cast<int32_t>(from.m[i] >> 16);
+    constexpr explicit Light(const Colors &from) noexcept
+        : contrast(from.contrast), inverted(from.inverted), on(!(from == Colors{})) {
+        for (unsigned i = 0; i < 9; ++i) m[i] = static_cast<int32_t>(from.matrix.m[i] >> 16);
+    }
+
+    // An 8-bit sRGB code with the contrast. macOS cuts off half of the level at either end and stretches the rest.
+    constexpr uint32_t tone(uint32_t code) const noexcept {
+        const int32_t rest = static_cast<int32_t>(Colors::full - contrast);
+        const int64_t left = rest < 256 ? 256 : rest;   // a step of the 256 in macOS's table is the steepest
+        const int64_t from = (2 * static_cast<int64_t>(code) - 255) * (inverted ? -65536 : 65536);
+        const int64_t out = 255 * left + from + left;
+        return out <= 0 ? 0 : out >= 510 * left ? 255 : static_cast<uint32_t>(out / (2 * left));
     }
 
     constexpr void apply(uint32_t (&rgb)[3]) const noexcept {
@@ -98,7 +139,8 @@ struct Light {
 
 // Which matrix each display should have, and which one its picture was made with. macOS changes the matrix without
 // drawing a still desktop again, so WindowServer's Metal driver waits here and does that. A number stands for a
-// matrix. Displays with the same matrix share it, as a mirrored picture is converted once. 0 is the identity.
+// matrix with its contrast and inversion. Displays with the same ones share it, as a mirrored picture is converted once.
+// 0 changes nothing.
 struct Displays {
     static constexpr uint32_t none = 2;
     // When macOS draws anyway, its picture comes this soon after the matrix.
@@ -106,12 +148,12 @@ struct Displays {
     // A picture that is drawn or handed over goes first. After this long its swap does not come any more.
     static constexpr uint64_t abandoned_us = 1000000;
 
-    enum Source { night_shift, filter };
+    enum Source { night_shift, filter, contrast, inversion, gone };
 
     struct {
         Matrix from[2] = {Matrix::identity(), Matrix::identity()};   // by Source
         uintptr_t client = 0;                                        // sent the last of them
-        Matrix matrix = Matrix::identity();                          // both together
+        Colors colors;                                               // all together
         uint32_t id = 0;
         uint32_t surface = 0, shown = 0;   // on the screen, 0: nothing that can be drawn again
         uint32_t change = 0;               // counts the matrices, as the identity always has the same number
@@ -119,15 +161,15 @@ struct Displays {
     } display[2];
     uint32_t issued = 0;
 
-    bool set(uint32_t which, const Matrix &matrix, uint64_t now) noexcept {
+    bool set(uint32_t which, const Colors &colors, uint64_t now) noexcept {
         auto &d = display[which];
         const auto &other = display[which ^ 1u];
-        if (d.matrix == matrix) return false;
+        if (d.colors == colors) return false;
         if (!stale(which)) d.since = now;
-        d.matrix = matrix;
+        d.colors = colors;
         ++d.change;
-        if (matrix == Matrix::identity()) d.id = 0;
-        else if (matrix == other.matrix) d.id = other.id;
+        if (colors == Colors{}) d.id = 0;
+        else if (colors == other.colors) d.id = other.id;
         else d.id = ++issued ? issued : ++issued;
         return true;
     }
@@ -137,17 +179,27 @@ struct Displays {
         auto &d = display[which];
         d.from[source] = matrix;
         d.client = client;
-        return set(which, d.from[night_shift].after(d.from[filter]), now);
+        return set(which, {d.from[night_shift].after(d.from[filter]), d.colors.contrast, d.colors.inverted}, now);
     }
 
-    // The matrices go with the client that sent them. A new WindowServer assumes a display without any and sends
+    // The contrast as 16.16, or whether the colors are inverted.
+    bool give(uint32_t which, Source source, uint32_t value, uintptr_t client, uint64_t now) noexcept {
+        auto &d = display[which];
+        d.client = client;
+        Colors next = d.colors;
+        if (source == contrast) next.contrast = value;
+        else next.inverted = value != 0;
+        return set(which, next, now);
+    }
+
+    // The colors go with the client that sent them. A new WindowServer assumes a display without any and sends
     // nothing until one changes.
     bool leave(uint32_t which, uintptr_t client, uint64_t now) noexcept {
         auto &d = display[which];
         if (!client || d.client != client) return false;
         d.client = 0;
         d.from[night_shift] = d.from[filter] = Matrix::identity();
-        return set(which, Matrix::identity(), now);
+        return set(which, {}, now);
     }
 
     void show(uint32_t which, uint32_t surface, uint32_t id, uint64_t now) noexcept {

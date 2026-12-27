@@ -258,28 +258,48 @@ struct mfws_draw {
 
 #define MFWS_CPROG_OPS 6
 #define MFWS_CPROG_FLOATS (MFWS_CPROG_OPS * 7 * 4)
+#define MFWS_CP_TONE 31   /* not one of QuartzCore's: c * p0.x + p0.y, cut off below 0 and above 1 */
+/* What macOS makes of a display's colours: contrast (0 to 1) and inversion of the sRGB signal, then a matrix by rows in
+ * linear light. */
+struct mfws_tint { float matrix[9], contrast; int inverted; };
 /* The colour program that turns a finished desktop picture into what a display gets. For an HDR display WindowServer
  * draws in BT.2020 with the sRGB curve, so only the curve changes. white: nits of 1.0 in HDR10, 0 for SDR.
- * matrix: what macOS makes of the display's colours in linear light, by rows, or NULL. The target clamps to [0, 1]. */
-static inline void mfws_display_colors(struct mfws_surface *tex, float white, const float matrix[9],
+ * tint: NULL for the colours as they are. The target clamps to [0, 1]. */
+static inline void mfws_display_colors(struct mfws_surface *tex, float white, const struct mfws_tint *tint,
                                        float params[MFWS_CPROG_FLOATS])
 {
+   static const float same[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
    static const float decode[5] = { 2.4f, 1.0f / 1.055f, 0.055f / 1.055f, 1.0f / 12.92f, 0.04045f };
    /* 1.055 ^ 2.4 */
    static const float encode[7] = { 1.0f / 2.4f, 1.13711902f, 0.0f, 12.92f, 0.0031308f, -0.055f, 0.0f };
    for (int i = 0; i < MFWS_CPROG_FLOATS; i++)
       params[i] = 0.0f;
+   tex->cprog = 0;
+   tex->cparams = params;
+   int step = 0, matrix = 0;
+   if (tint) {
+      for (int i = 0; i < 9; i++)
+         matrix |= tint->matrix[i] != same[i];
+      if (tint->contrast > 0.0f || tint->inverted) {
+         /* macOS cuts off half of the contrast at either end and stretches the rest, in a table of 256 steps */
+         const float rest = 1.0f - tint->contrast, scale = 1.0f / (rest > 1.0f / 256.0f ? rest : 1.0f / 256.0f);
+         params[0] = tint->inverted ? -scale : scale;
+         params[1] = 0.5f - 0.5f * params[0];
+         tex->cprog = MFWS_CP_TONE;
+         step = 1;
+         if (!matrix && white <= 0.0f)
+            return;
+      }
+   }
    for (int i = 0; i < 5; i++)
       for (int c = 0; c < 3; c++)
-         params[4 * i + c] = decode[i];
-   tex->cprog = 5u;
-   int step = 1;
+         params[28 * step + 4 * i + c] = decode[i];
+   tex->cprog |= 5u << (5 * step++);
    if (matrix) {
       for (int row = 0; row < 3; row++)
          for (int c = 0; c < 3; c++)
-            params[28 + 4 * c + row] = matrix[3 * row + c];
-      tex->cprog |= 1u << 5;
-      step = 2;
+            params[28 * step + 4 * c + row] = tint->matrix[3 * row + c];
+      tex->cprog |= 1u << (5 * step++);
    }
    if (white > 0.0f) {
       params[28 * step] = white / 10000.0f;
@@ -290,7 +310,6 @@ static inline void mfws_display_colors(struct mfws_surface *tex, float white, co
             params[28 * step + 4 * i + c] = encode[i];
       tex->cprog |= 6u << (5 * step);
    }
-   tex->cparams = params;
 }
 /* Can mfws run this colour program? The opcodes that read curves or cubes from textures are not done. */
 int mfws_cprog_ok(uint32_t prog);

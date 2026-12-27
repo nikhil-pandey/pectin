@@ -564,7 +564,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
     NSUInteger _rvLvlOff[RV_MAX_LEVELS], _rvLvlPitch[RV_MAX_LEVELS];
     /* GPU-to-GPU dirty tracking & persistent UIF shadow cache generation (always on root) */
     float _hdrWhite; // nits of 1.0 in an HDR display's buffer (BGR10A2)
-    const float *_tint; // while a picture is converted for a display: its color matrix by rows, NULL without one
+    const struct mfws_tint *_tint; // while a picture is converted for a display: its colors, NULL without any
     uint8_t _cpuDirty;
     uint8_t _gpuNeedsCpuSync;
     uint32_t _lastIosurfSeed;
@@ -11457,17 +11457,19 @@ static kern_return_t rv_direct_call(uint64_t op, uint32_t sid, uint64_t a, uint6
     uint32_t n = out ? 4u : 0u;
     return IOConnectCallScalarMethod(gDev.conn, PECTIN_DIRECT_SCANOUT, in, 5u, out, out ? &n : NULL);
 }
-/* The colors macOS wants on a display: the kernel's number for the matrix, 0 for none, and the matrix by rows. */
-struct rv_tint { uint32_t id; float matrix[9]; };
-static struct rv_tint rv_tint_read(uint64_t id, const uint64_t matrix[9]) {
+/* The colors macOS wants on a display, and the kernel's number for them, 0 for none. */
+struct rv_tint { uint32_t id; struct mfws_tint colors; };
+static struct rv_tint rv_tint_read(uint64_t id, const uint64_t from[10]) {   /* the matrix and the tone */
     struct rv_tint tint = {.id = (uint32_t)id};
-    for (int i = 0; i < 9; ++i) tint.matrix[i] = (float)((double)(int64_t)matrix[i] / 4294967296.0);
+    for (int i = 0; i < 9; ++i) tint.colors.matrix[i] = (float)((double)(int64_t)from[i] / 4294967296.0);
+    tint.colors.contrast = (float)(from[9] & 0x7fffffffu) / 65536.0f;
+    tint.colors.inverted = (from[9] >> 31) & 1;
     return tint;
 }
 static struct rv_tint rv_tint_of(unsigned which) {
     const uint64_t in[5] = {10, 0, 0, 0, which};
-    uint64_t out[11] = {0};
-    uint32_t n = 11;
+    uint64_t out[12] = {0};
+    uint32_t n = 12;
     if (IOConnectCallScalarMethod(gDev.conn, PECTIN_DIRECT_SCANOUT, in, 5u, out, &n) != KERN_SUCCESS) return (struct rv_tint){0};
     return rv_tint_read(out[0], out + 2);
 }
@@ -11477,7 +11479,7 @@ static struct rv_direct rv_direct_target(PectinV3DDevice *dev, uint32_t sid, uin
     static PectinV3DTexture *textures[2][2][2];
     static double retry[2];
     struct rv_direct none = {.white = (again > 0 ? &gSecondDisplay : &gDisplay)->mode.white, .which = again > 0};
-    uint64_t out[14] = {0};
+    uint64_t out[15] = {0};
     if (rv_off_word("directdisplay")) return none;
     if (again >= 0) out[0] = (uint64_t)again;
     else if (rv_direct_call(7, sid, 0, 0, 0, out) != KERN_SUCCESS || out[0] > 1u) return none;
@@ -11492,7 +11494,7 @@ static struct rv_direct rv_direct_target(PectinV3DDevice *dev, uint32_t sid, uin
     const uint64_t bytes = (uint64_t)mode.pitch * mode.height;
     if (now < retry[which] || (pitch & 3u) || pitch < w * 4u || (uint64_t)pitch * h > bytes || !display->cpu[0]) return none;
     const uint64_t in[6] = {again >= 0 ? 9 : 0, sid, w, h, pitch, which};
-    uint32_t n = 14;
+    uint32_t n = 15;
     const kern_return_t kr = IOConnectCallScalarMethod(gDev.conn, PECTIN_DIRECT_SCANOUT, in, 6u, out, &n);
     if (kr != KERN_SUCCESS) {
         none.busy = kr == (kern_return_t)0xe00002d5;   /* kIOReturnBusy: only this frame */
@@ -11604,7 +11606,7 @@ static enum rv_again rv_tint_convert_locked(PectinV3DDevice *dev, PectinV3DTextu
     if (target.lost) memset(gConversions, 0, sizeof(gConversions));
     if (target.busy) return RV_AGAIN_LATER;
     if (target.texture) {
-        target.texture->_tint = target.tint.id ? target.tint.matrix : NULL;
+        target.texture->_tint = target.tint.id ? &target.tint.colors : NULL;
         const int drawn = rv_gpu_copy_alone(source, target.texture, &seq);
         target.texture->_tint = NULL;
         /* rv_sd_take is left to the next picture of macOS. */
@@ -11624,7 +11626,7 @@ static enum rv_again rv_tint_convert_locked(PectinV3DDevice *dev, PectinV3DTextu
             own->texture->_hdrWhite = (float)target.white;
         }
         own->sid = sid;
-        own->texture->_tint = tint.id ? tint.matrix : NULL;
+        own->texture->_tint = tint.id ? &tint.colors : NULL;
         const int drawn = rv_gpu_copy_alone(source, own->texture, &seq);
         own->texture->_tint = NULL;
         if (drawn != 1) return drawn == MFWS_OPEN ? RV_AGAIN_LATER : RV_AGAIN_FAILED;
@@ -11779,7 +11781,7 @@ static void pectin_stage_dual_scanout(PectinV3DDevice *device, PectinV3DTexture 
     }
     PectinV3DTexture *stage = direct ? direct : slot->texture;
     if (stage) {
-        stage->_tint = tint.id ? tint.matrix : NULL;
+        stage->_tint = tint.id ? &tint.colors : NULL;
         int rects[RV_SD_MAX_RECTS][4];
         int nrects = rv_sd_take(sid, width, height, IOSurfaceGetSeed(source->_iosurface), fresh, rects);
         if (rv_off_word("stagedamage")) nrects = -1;

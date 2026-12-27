@@ -127,8 +127,9 @@ constexpr uint32_t pq(uint32_t light) noexcept {
 // PQ codes, so alpha changes too: black lets as much of a white desktop through as in SDR.
 constexpr uint32_t pointer(uint32_t bgra, uint32_t white, const tint::Light &tint = {}) noexcept {
     constexpr uint32_t bt2020[3][3] = {{41115, 21580, 2841}, {4529, 60261, 746}, {1074, 5768, 58694}};
-    const uint32_t from[3] = {detail::curves.light[bgra >> 16 & 255], detail::curves.light[bgra >> 8 & 255],
-                              detail::curves.light[bgra & 255]};
+    const uint32_t from[3] = {detail::curves.light[tint.tone(bgra >> 16 & 255)],
+                              detail::curves.light[tint.tone(bgra >> 8 & 255)],
+                              detail::curves.light[tint.tone(bgra & 255)]};
     const uint32_t through = detail::pq(detail::curves.light[255 - (bgra >> 24)] * white);
     uint32_t out = 255 - through * 255 / detail::pq(65535u * white);
     uint32_t light[3]{};
@@ -145,8 +146,8 @@ constexpr uint32_t pointer(uint32_t bgra, uint32_t white, const tint::Light &tin
 // The same pixel for an SDR display.
 constexpr uint32_t sdr_pointer(uint32_t bgra, const tint::Light &tint) noexcept {
     if (!tint.on) return bgra;
-    uint32_t light[3] = {detail::curves.light[bgra >> 16 & 255], detail::curves.light[bgra >> 8 & 255],
-                         detail::curves.light[bgra & 255]};
+    uint32_t light[3] = {detail::curves.light[tint.tone(bgra >> 16 & 255)],
+                         detail::curves.light[tint.tone(bgra >> 8 & 255)], detail::curves.light[tint.tone(bgra & 255)]};
     tint.apply(light);
     uint32_t out = bgra >> 24;
     for (uint32_t part : light) {
