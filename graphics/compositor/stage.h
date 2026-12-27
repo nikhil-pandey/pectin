@@ -5,6 +5,51 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* Shader-side blend (SB_HW: the TLB blends, or nothing) */
+enum { SB_HW = 0, SB_REPLACE, SB_SOVER, SB_STATE, SB_PLUSD, SB_VCM, SB_CDG, SB_SDFU, SB_DRK, SB_ADC };
+
+enum { PECTIN_REJECT, PECTIN_SKIP, PECTIN_DRAW };
+struct pectin_raster {
+   int status, sb, hw, custom, f[6];
+   uint32_t wm, wdis;
+   int x0, y0, x1, y1;
+   uint32_t ntri;
+};
+
+struct pectin_blend_state { uint8_t bytes[6]; };
+
+_Static_assert(sizeof(struct pectin_blend_state) == 6 && _Alignof(struct pectin_blend_state) == 1 &&
+               offsetof(struct pectin_blend_state, bytes) == 0, "blend state");
+_Static_assert(sizeof(struct pectin_raster) == 68 && _Alignof(struct pectin_raster) == 4, "raster plan");
+_Static_assert(offsetof(struct pectin_raster, status) == 0, "raster.status");
+_Static_assert(offsetof(struct pectin_raster, sb) == 4, "raster.sb");
+_Static_assert(offsetof(struct pectin_raster, hw) == 8, "raster.hw");
+_Static_assert(offsetof(struct pectin_raster, custom) == 12, "raster.custom");
+_Static_assert(offsetof(struct pectin_raster, f) == 16, "raster.f");
+_Static_assert(offsetof(struct pectin_raster, wm) == 40, "raster.wm");
+_Static_assert(offsetof(struct pectin_raster, wdis) == 44, "raster.wdis");
+_Static_assert(offsetof(struct pectin_raster, x0) == 48, "raster.x0");
+_Static_assert(offsetof(struct pectin_raster, y0) == 52, "raster.y0");
+_Static_assert(offsetof(struct pectin_raster, x1) == 56, "raster.x1");
+_Static_assert(offsetof(struct pectin_raster, y1) == 60, "raster.y1");
+_Static_assert(offsetof(struct pectin_raster, ntri) == 64, "raster.ntri");
+
+struct pectin_raster pectin_raster_plan(int fmt, int blend, struct pectin_blend_state state, uint8_t write_mask,
+                                        int x0, int y0, int x1, int y1, uint32_t width, uint32_t height,
+                                        uint32_t count, bool strip, uint32_t triangle_limit);
+
+static inline struct pectin_raster
+raster_plan(const struct mfws_draw *d, uint32_t triangle_limit)
+{
+   struct pectin_blend_state state = {0};
+   if (d->blend == MFWS_BLEND_STATE)
+      for (int i = 0; i < 6; ++i)
+         state.bytes[i] = d->blend_state[i];
+   return pectin_raster_plan(d->dst.fmt, d->blend, state, d->write_mask, d->clip_x0, d->clip_y0,
+                             d->clip_x1, d->clip_y1, d->dst.width, d->dst.height, d->count, d->strip,
+                             triangle_limit);
+}
+
 /* Normalised draw: the stage model */
 struct stage_draw {
    int op, in[2];

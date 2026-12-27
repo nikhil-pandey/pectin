@@ -2,6 +2,7 @@
 #include "mfws.h"
 #include "upload.h"
 #include "stage.h"
+#include "validation.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -482,8 +483,6 @@ struct draw_params {
 _Static_assert(CPROG_BYTES <= PARAM_STRIDE, "PARAM_STRIDE too small for a colour program");
 _Static_assert(sizeof(struct draw_params) <= PARAM_STRIDE, "PARAM_STRIDE too small");
 
-/* Shader-side blend (SB_HW: the TLB blends, or nothing) */
-enum { SB_HW = 0, SB_REPLACE, SB_SOVER, SB_STATE, SB_PLUSD, SB_VCM, SB_CDG, SB_SDFU, SB_DRK, SB_ADC };
 
 /* 64-bit pipeline key:
  *   op 5 | in0 5 | in1 5 | fmt0 4 | lin0 1 | fmt1 4 | lin1 1 | hw blend 1 | xr10 target 1 |
@@ -3152,23 +3151,6 @@ stage_upload(const struct mfws_surface *s, int fmt, bool pack_small, uint32_t *o
    return bo;
 }
 
-/* MFWS_FMT_YCC_2P plane 1: a whole chroma plane (1 .. width x 1 .. height samples), byte pairs at even
- * offsets (a pair never straddles a 32-bit word), inside the BO (bo) or present on the CPU */
-static bool
-ycc2p_plane1_ok(const struct mfws_surface *s, bool bo)
-{
-   if (s->fmt == MFWS_FMT_X420 && ((s->pitch & 3u) || (s->alpha_pitch & 3u) ||
-       (bo && (s->alpha_off & 3u)) || s->c_width > s->alpha_pitch / 4u))
-      return false;
-   if (!s->c_width || !s->c_height || s->c_width > s->width || s->c_height > s->height ||
-       s->alpha_pitch < s->c_width * 2u || (s->alpha_pitch & 1u))
-      return false;
-   if (!bo)
-      return s->alpha_cpu != NULL;
-   return (s->alpha_off & 1u) == 0 &&
-          (uint64_t)s->bo_offset + (uint64_t)s->alpha_off + (uint64_t)s->alpha_pitch * s->c_height <= s->len;
-}
-
 /* what sample_ycc2p takes for granted about the map to RGB; true for every Y'CbCr matrix */
 static bool
 ycc2p_plain(const float m[12])
@@ -3203,148 +3185,7 @@ struct blur_region {
    uint32_t x, y, w, h, size;
 };
 
-/* The part of tex[0] that an image draw or a blur reads, with a pixel around it for the bilinear filter */
-static void
-read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
-{
-   const struct mfws_surface *s = &d->tex[0];
-   float x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY, dx = 0, dy = 0;
-   if (!s->handle || s->next_mix > 0.0f || !d->count)
-      return;
-   for (unsigned i = 0; i < d->count; i++) {
-      const float u = d->verts[i].u0, v = d->verts[i].v0;
-      if (!isfinite(u) || !isfinite(v))
-         return;
-      x0 = fminf(x0, u); x1 = fmaxf(x1, u);
-      y0 = fminf(y0, v); y1 = fmaxf(y1, v);
-   }
-   for (int k = 0; blur && k < d->blur_taps; k++) {
-      dx = fmaxf(dx, fabsf(d->blur_off[2 * k]));
-      dy = fmaxf(dy, fabsf(d->blur_off[2 * k + 1]));
-   }
-   const float w = s->width, h = s->height, sx = s->normalized ? w : 1, sy = s->normalized ? h : 1;
-   /* coordinates outside read the nearest edge */
-   a->rect = (struct mf_rect){ (int)fminf(w - 1, fmaxf(0, floorf((x0 - dx) * sx) - 1)),
-                               (int)fminf(h - 1, fmaxf(0, floorf((y0 - dy) * sy) - 1)),
-                               (int)fminf(w, fmaxf(1, ceilf((x1 + dx) * sx) + 1)),
-                               (int)fminf(h, fmaxf(1, ceilf((y1 + dy) * sy) + 1)) };
-   a->of = s;
-}
-
-/* The affine UV extrema are at vertices. Include both signs of every
- * tap and one extra pixel on each side for bilinear filtering. Keep
- * the TFU source aligned to 64 bytes and preserve the original pitch. */
-static bool
-blur_region(const struct mfws_draw *d, struct blur_region *r)
-{
-   const struct mfws_surface *s = &d->tex[0];
-   if (d->blur_taps != 4 || d->blur_sym != 2 || d->dst.width != 64 || d->dst.height != 64 ||
-       !s->handle || !s->gpu_clean || !s->normalized || s->fmt != MFWS_FMT_RGBA16F_RAW || !s->linear ||
-       ((s->pitch | s->bo_offset) & 63) || !s->width || !s->height ||
-       s->width > 8192 || s->height > 8192 || mfws_off("blurtmu"))
-      return false;
-   float x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
-   float dx = 0, dy = 0;
-   for (unsigned i = 0; i < d->count; i++) {
-      if (d->vok && !d->vok[i])
-         continue;
-      float u = d->verts[i].u0, v = d->verts[i].v0;
-      if (!isfinite(u) || !isfinite(v))
-         return false;
-      x0 = fminf(x0, u); x1 = fmaxf(x1, u);
-      y0 = fminf(y0, v); y1 = fmaxf(y1, v);
-   }
-   for (int k = 0; k < d->blur_taps; k++) {
-      dx = fmaxf(dx, fabsf(d->blur_off[2*k]));
-      dy = fmaxf(dy, fabsf(d->blur_off[2*k+1]));
-   }
-   float sx = s->normalized ? s->width : 1, sy = s->normalized ? s->height : 1;
-   r->x = (uint32_t)fminf(s->width-1, fmaxf(0, (x0-dx)*sx-1)) & ~7u;
-   r->y = (uint32_t)fminf(s->height-1, fmaxf(0, (y0-dy)*sy-1));
-   uint32_t endx = (uint32_t)fminf(s->width, fmaxf(1, ceilf((x1+dx)*sx+1)));
-   uint32_t endy = (uint32_t)fminf(s->height, fmaxf(1, ceilf((y1+dy)*sy+1)));
-   if (endx <= r->x || endy <= r->y)
-      return false;
-   r->w = endx - r->x;
-   r->h = endy - r->y;
-   r->size = mf_surface_uif_size_fmt(r->w, r->h, MF_FORMAT_RGBA16F);
-   /* 16 bilinear taps on 64x64. Both boards win at 1:1, diverge at 2:1
-    * and lose at 4:1. Include the observed +/-3px halo and alignment. */
-   return r->w <= 80 && r->h <= 80 && r->size != 0;
-}
-
-/* ---- tilecover: which tiles a draw touches, and which it overwrites ----
- * A pass that loads its target used to load and store every tile in the bounding box of its draws. The
- * display pass draws scattered rectangles (three windows and a thin repair copy span 800k pixels and touch
- * 340k), and its first draw, the opaque desktop picture, overwrites what was loaded. Pixel i is written when
- * its centre i + 0.5 lies inside, so a 1/16 pixel margin is far above the rasteriser's 1/256 grid. */
-#define COVER_EPS 0.0625f
-
-/* the corner (bit 0: right, bit 1: bottom) vertex v sits on, or -1 */
-static int
-cover_corner(const struct mfws_vertex *v, const float b[4])
-{
-   const int x = v->x == b[2] ? 1 : v->x == b[0] ? 0 : -1, y = v->y == b[3] ? 2 : v->y == b[1] ? 0 : -1;
-   return x < 0 || y < 0 ? -1 : x + y;
-}
-
-static void
-cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int y0, int x1, int y1)
-{
-   static struct mf_rect touch[512], full[256];  /* under g_lock */
-   uint32_t nt = 0, nf = 0;
-   const struct mf_rect all = { x0, y0, x1, y1 };
-   if (ntri > 512) {
-      mf_job_cover(&g_batch.job, &all, 1, NULL, 0);
-      return;
-   }
-   int prev_miss = -1;        /* the corner the previous triangle leaves out, when it can start a rectangle */
-   float pb[4] = { 0 };
-   for (uint32_t t = 0; t < ntri; t++) {
-      const uint32_t s = d->strip ? t : t * 3;
-      if (d->vok && (!d->vok[s] || !d->vok[s + 1] || !d->vok[s + 2])) {
-         prev_miss = -1;
-         continue;
-      }
-      const struct mfws_vertex *v = &d->verts[s];
-      float b[4] = { v[0].x, v[0].y, v[0].x, v[0].y };
-      bool ok = true;
-      for (int k = 0; k < 3; k++) {
-         ok = ok && fabsf(v[k].x) < 1e6f && fabsf(v[k].y) < 1e6f; /* false for NaN */
-         b[0] = fminf(b[0], v[k].x); b[1] = fminf(b[1], v[k].y);
-         b[2] = fmaxf(b[2], v[k].x); b[3] = fmaxf(b[3], v[k].y);
-      }
-      if (!ok) {
-         mf_job_cover(&g_batch.job, &all, 1, NULL, 0);
-         return;
-      }
-      struct mf_rect r = { (int)ceilf(b[0] - 0.5f - COVER_EPS), (int)ceilf(b[1] - 0.5f - COVER_EPS),
-                           (int)floorf(b[2] - 0.5f + COVER_EPS) + 1, (int)floorf(b[3] - 0.5f + COVER_EPS) + 1 };
-      r.x0 = r.x0 > x0 ? r.x0 : x0; r.y0 = r.y0 > y0 ? r.y0 : y0;
-      r.x1 = r.x1 < x1 ? r.x1 : x1; r.y1 = r.y1 < y1 ? r.y1 : y1;
-      if (r.x0 < r.x1 && r.y0 < r.y1)
-         touch[nt++] = r;
-      if (!opaque)
-         continue;
-      /* two triangles on the corners of one box that leave out opposite corners fill the box */
-      const int c0 = cover_corner(&v[0], b), c1 = cover_corner(&v[1], b), c2 = cover_corner(&v[2], b);
-      int miss = -1;
-      if (c0 >= 0 && c1 >= 0 && c2 >= 0 && c0 != c1 && c1 != c2 && c0 != c2 && b[0] < b[2] && b[1] < b[3])
-         miss = 6 - c0 - c1 - c2;
-      if (miss >= 0 && prev_miss == 3 - miss && !memcmp(b, pb, sizeof(b)) && nf < 256) {
-         struct mf_rect f = { (int)ceilf(b[0] - 0.5f + COVER_EPS), (int)ceilf(b[1] - 0.5f + COVER_EPS),
-                              (int)floorf(b[2] - 0.5f - COVER_EPS) + 1, (int)floorf(b[3] - 0.5f - COVER_EPS) + 1 };
-         f.x0 = f.x0 > x0 ? f.x0 : x0; f.y0 = f.y0 > y0 ? f.y0 : y0;
-         f.x1 = f.x1 < x1 ? f.x1 : x1; f.y1 = f.y1 < y1 ? f.y1 : y1;
-         if (f.x0 < f.x1 && f.y0 < f.y1)
-            full[nf++] = f;
-         miss = -1;
-      }
-      prev_miss = miss;
-      memcpy(pb, b, sizeof(pb));
-   }
-   mf_job_cover(&g_batch.job, touch, nt, full, nf);
-}
+#include "geometry.h"
 
 static int
 draw_locked(const struct mfws_draw *d)
@@ -3358,39 +3199,9 @@ draw_locked(const struct mfws_draw *d)
    const bool xr1p = dfmt == MFWS_FMT_XR10_1P;
    const bool xr = dfmt == MFWS_FMT_XR10 || xr2p || xr1p;
    const bool f16 = dfmt == MFWS_FMT_RGBA16F;
-   for (int t = 0; t < ntex; t++)
-      if (n.used[t] && n.fmt[t] == MFWS_FMT_RG16U)
-         return decline("uint-tex", d);
-   if (n.op == MFWS_OP_COPY_CLAMP &&
-       ((d->blend != MFWS_BLEND_NONE && d->blend != MFWS_BLEND_SOVER) || d->copy_edge < 0 || d->copy_edge > 4))
-      return decline("copy-clamp-args", d);
-   if (n.op == MFWS_OP_CS_CAP_DS && (d->blend != MFWS_BLEND_NONE || d->copy_edge < 0 || d->copy_edge > 2))
-      return decline("cs-cap-ds-args", d);
-   if (n.op == MFWS_OP_HDR_BACKDROP_QUARTER &&
-       (!f16 || n.fmt[0] != MFWS_FMT_RGBA16F_RAW || d->blend != MFWS_BLEND_NONE ||
-        (d->copy_edge != 0 && d->copy_edge != 1)))
-      return decline("hdr-backdrop-args", d);
-   if (n.op == MFWS_OP_CS_BLUR &&
-       ((d->blend != MFWS_BLEND_NONE && d->blend != MFWS_BLEND_SOVER) ||
-        !(d->blur_taps == 0 || (d->blur_taps >= 1 && d->blur_taps <= 8) ||
-          (d->blur_taps >= 102 && d->blur_taps <= 164))))
-      return decline("cs-blur-args", d);
-   if (n.op == MFWS_OP_SDF_OUT && (!f16 || (d->blend != MFWS_BLEND_NONE && d->blend != MFWS_BLEND_SDFU)))
-      return decline("sdf-out-target", d);
-   if (d->blend == MFWS_BLEND_SDFU && n.op != MFWS_OP_SDF_OUT)
-      return decline("sdfu-op", d);
-   const bool hdr10 = dfmt == MFWS_FMT_BGR10A2;
-   if (hdr10 && (n.op != MFWS_OP_COPY_CLAMP || d->blend != MFWS_BLEND_NONE))
-      return decline("hdr10-op", d);
-   const uint32_t dbpp = f16 ? 8u : 4u;
-   if (!d->dst.handle || !d->dst.va || (dfmt != MFWS_FMT_BGRA8 && dfmt != MFWS_FMT_RGBA8 && !xr && !f16 && !hdr10) ||
-       d->dst.bpp == 1 || d->dst.width > 8192 || d->dst.height > 8192 || d->dst.pitch < d->dst.width * dbpp ||
-       (d->dst.bo_offset & 3u) != 0 ||
-       (uint64_t)d->dst.bo_offset + (uint64_t)d->dst.pitch * d->dst.height > d->dst.len ||
-       (xr2p && (d->dst.alpha_pitch < d->dst.width ||
-                 (uint64_t)d->dst.bo_offset + (uint64_t)d->dst.alpha_off +
-                 (uint64_t)d->dst.alpha_pitch * d->dst.height > d->dst.len)))
-      return decline("dst-bounds", d);
+   const char *reason = validate_target(d, &n);
+   if (reason)
+      return decline(reason, d);
    /* first, as the sizes below depend on what the batch has uploaded */
    struct read_area area = { 0 };
    if (n.op == MFWS_OP_IMG || n.op == MFWS_OP_BLUR)
@@ -3407,47 +3218,10 @@ draw_locked(const struct mfws_draw *d)
       if (!n.used[t])
          continue;
       const struct mfws_surface *ts = &d->tex[t];
-      if (n.op == MFWS_OP_VBLUR && t == 0) {
-         if (n.fmt[t] != MFWS_FMT_RGBA32F || ts->width < 2 || ts->height < 2)
-            return decline("vblur-sat", d);
-      } else {
-         if (n.fmt[t] < MFWS_FMT_BGRA8 || n.fmt[t] > MFWS_FMT_X420 || n.fmt[t] == MFWS_FMT_RGBA32F)
-            return decline("tex-fmt", d);
-         /* Y'CbCr textures are converted only by sample() (the QuartzCore stage inputs); the blur, copy,
-          * SDF and glass passes fetch raw texels and must not see them */
-         if (mfws_fmt_is_ycc(n.fmt[t]) &&
-             !(n.op == MFWS_OP_IMG || n.op == MFWS_OP_MUA || n.op == MFWS_OP_M1A || n.op == MFWS_OP_SHADOW ||
-               n.op == MFWS_OP_PNC || n.op == MFWS_OP_BDS || n.op == MFWS_OP_BVC || n.op == MFWS_OP_VCM ||
-               n.op == MFWS_OP_LRP || n.op == MFWS_OP_ADD || n.op == MFWS_OP_SPL || n.op == MFWS_OP_S1A))
-            return decline("ycc-op", d);
-      }
-      if (!ts->width || !ts->height || ts->pitch < ts->width * pectin_fmt_bpp(n.fmt[t]))
-         return decline("tex-dims", d);
-      if (ts->handle) {
-         if (!ts->va || (ts->bo_offset & 3u) != 0 ||
-             (uint64_t)ts->bo_offset + (uint64_t)ts->pitch * ts->height > ts->len)
-            return decline("tex-bo-bounds", d);
-         if (n.fmt[t] == MFWS_FMT_XR10_2P) {
-            if (ts->alpha_pitch < ts->width ||
-                (uint64_t)ts->bo_offset + (uint64_t)ts->alpha_off + (uint64_t)ts->alpha_pitch * ts->height > ts->len)
-               return decline("xr10-2p-bo-bounds", d);
-         }
-         if (mfws_fmt_ycc_planes(n.fmt[t]) && !ycc2p_plane1_ok(ts, true))
-            return decline("ycc-2p-bo-bounds", d);
-         if (ts->handle == d->dst.handle)
-            return decline("tex-alias-dst", d); /* sampling the target being drawn */
-         if (ts->next_mix > 0.0f &&
-             (!ts->normalized || !ts->linear || mfws_fmt_has_plane1(n.fmt[t]) || !ts->next_width || !ts->next_height ||
-              ts->next_pitch < ts->next_width * pectin_fmt_bpp(n.fmt[t]) || (ts->next_offset & 3u) != 0 ||
-              (uint64_t)ts->bo_offset + ts->next_offset + (uint64_t)ts->next_pitch * ts->next_height > ts->len))
-            return decline("tex-level-bounds", d);
-      } else {
-         if (!ts->cpu || (uint64_t)ts->pitch * ts->height > ts->len || ts->next_mix > 0.0f)
-            return decline("tex-cpu-bounds", d);
-         if (n.fmt[t] == MFWS_FMT_XR10_2P && (!ts->alpha_cpu || ts->alpha_pitch < ts->width))
-            return decline("xr10-2p-cpu", d);
-         if (mfws_fmt_ycc_planes(n.fmt[t]) && !ycc2p_plane1_ok(ts, false))
-            return decline("ycc-2p-cpu", d);
+      reason = validate_texture(d, &n, t);
+      if (reason)
+         return decline(reason, d);
+      if (!ts->handle) {
          const uint64_t need = upload_bytes_need(ts, n.fmt[t], NULL, NULL, NULL);
          if (need == 0 || need > BIG_CACHE_MAX)
             return decline("tex-too-big", d);
@@ -3473,74 +3247,15 @@ draw_locked(const struct mfws_draw *d)
    }
    if (need_sm > UPLOAD_SM_SIZE || need_lg > UPLOAD_LG_SIZE)
       return decline("upload-ring-cap", d);
-   /* blend: the TLB (none / src-over / Metal state with add, sub, rsub), else in the shader */
-   struct {
-      bool custom;
-      int f[6];
-   } bl = { false, { 0 } };
-   int sb = SB_HW, hw = 0;
    const uint8_t *st = d->blend_state;
-   if (d->blend == MFWS_BLEND_STATE)
-      for (int k = 0; k < 6; k++)
-         if (st[k] > ((k % 3) == 2 ? 4 : 10))
-            return 0;
-   if (xr || (f16 && d->blend != MFWS_BLEND_NONE)) {
-      static const int map[] = { SB_REPLACE, SB_SOVER, SB_STATE, SB_PLUSD, SB_VCM, SB_CDG, SB_SDFU, SB_DRK, SB_ADC };
-      sb = map[d->blend];
-   } else if (f16) {
-      sb = SB_HW;
-      hw = 0;
-   } else if (d->blend == MFWS_BLEND_PLUS_DARKER) {
-      sb = SB_PLUSD;
-   } else if (d->blend == MFWS_BLEND_VCM) {
-      sb = SB_VCM;
-   } else if (d->blend == MFWS_BLEND_CDG) {
-      sb = SB_CDG;
-   } else if (d->blend == MFWS_BLEND_DRK) {
-      sb = SB_DRK;
-   } else if (d->blend == MFWS_BLEND_ADC) {
-      sb = SB_ADC;
-   } else if (d->blend == MFWS_BLEND_STATE) {
-      bl.custom = true;
-      bl.f[0] = pectin_v3d_factor(st[0]); bl.f[1] = pectin_v3d_factor(st[1]); bl.f[2] = pectin_v3d_mode(st[2]);
-      bl.f[3] = pectin_v3d_factor(st[3]); bl.f[4] = pectin_v3d_factor(st[4]); bl.f[5] = pectin_v3d_mode(st[5]);
-      for (int k = 0; k < 6; k++)
-         if (bl.f[k] < 0)
-            bl.custom = false;
-      if (bl.custom)
-         hw = 1;
-      else
-         sb = SB_STATE; /* min / max: in the shader */
-   } else {
-      hw = d->blend == MFWS_BLEND_SOVER;
-   }
-   /* Metal write mask (R 8, G 4, B 2, A 1) -> V3D per-channel disable bits (shader .r = bit 0);
-    * BGR10_XR: the shader keeps masked channels, and alpha does not exist */
-   const unsigned wm = d->write_mask ? d->write_mask & 15u : 15u;
-   uint8_t wdis = (uint8_t)(((wm & 8u) ? 0 : 1) | ((wm & 4u) ? 0 : 2) | ((wm & 2u) ? 0 : 4) | ((wm & 1u) ? 0 : 8));
-   if (xr) {
-      if (!(wm & ((xr2p || xr1p) ? 15u : 14u)))
-         return 1;
-      wdis = 0;
-   }
-   if (wdis == 15)
-      return 1; /* nothing written */
-
-   int x0 = d->clip_x0 < 0 ? 0 : d->clip_x0, y0 = d->clip_y0 < 0 ? 0 : d->clip_y0;
-   int x1 = d->clip_x1 > (int)d->dst.width ? (int)d->dst.width : d->clip_x1;
-   int y1 = d->clip_y1 > (int)d->dst.height ? (int)d->dst.height : d->clip_y1;
-   if (x0 >= x1 || y0 >= y1)
-      return 1; /* fully clipped: nothing to draw, same as the CPU path */
-
-   /* triangles */
-   uint32_t ntri = 0;
-   if (d->count >= 3)
-      ntri = d->strip ? d->count - 2 : d->count / 3;
-   if (!ntri)
-      return 1;
-   if (ntri > VB_SIZE / (3 * VERTEX_STRIDE))
-      return 0;
-   const uint32_t vbytes = ntri * 3 * VERTEX_STRIDE;
+   const struct pectin_raster bl = raster_plan(d, VB_SIZE / (3 * VERTEX_STRIDE));
+   if (bl.status != PECTIN_DRAW)
+      return bl.status == PECTIN_SKIP;
+   const int hw = bl.hw, sb = bl.sb;
+   const uint8_t wdis = bl.wdis;
+   const unsigned wm = bl.wm;
+   int x0 = bl.x0, y0 = bl.y0, x1 = bl.x1, y1 = bl.y1;
+   const uint32_t ntri = bl.ntri, vbytes = ntri * 3 * VERTEX_STRIDE;
 
    uint32_t extra = 0u;
    if (n.op == MFWS_OP_BLUR) {

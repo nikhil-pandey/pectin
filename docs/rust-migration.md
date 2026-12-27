@@ -286,7 +286,9 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Stages[Draw stages and blend selection]
-    Stages --> Upload[Surface layout and upload]
+    Stages --> Validation[Surface checks and raster state]
+    Validation --> Geometry[Texture bounds and tile coverage]
+    Geometry --> Upload[Surface layout and upload]
     Upload --> V3D
     Device --> Queue[IOKit GPU queue]
     Queue --> Drivers
@@ -310,7 +312,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry integrated
     class V3D,Compiler,AIR,Compositor active
 ```
 
@@ -531,6 +533,9 @@ draw arguments by value. C still owns the buffer allocations, shader constructio
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.
+- [x] At `0ba96e3`, compare 438,480 destination and texture checks including the first decline reason,
+  50,228 raster plans and 11,412 geometry cases. Keep native blur padding arithmetic under the original
+  compiler settings. See the [vertex initialization fix](#defects-discovered-during-migration).
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

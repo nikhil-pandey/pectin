@@ -24,8 +24,12 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod compositor;
+mod geometry;
+mod geometry_ffi;
 mod stage;
 mod stage_ffi;
 mod stream;
 mod stream_ffi;
 mod upload_ffi;
+mod validation;
+mod validation_ffi;

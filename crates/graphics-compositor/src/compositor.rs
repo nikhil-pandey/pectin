@@ -1,17 +1,23 @@
-//! CPU surface uploads for WindowServer. Format values come from mfws.h.
+//! Surface formats and CPU uploads for WindowServer. Format values come from mfws.h.
 #![forbid(unsafe_code)]
 
-const R8: i32 = 2;
-const RG8: i32 = 3;
-const RGBA16F: i32 = 5;
-const RGBA16F_RAW: i32 = 6;
-const RGBA32F: i32 = 7;
-const XR10_2P: i32 = 8;
-const RGBA16U: i32 = 10;
-const YCC422: i32 = 12;
-const YCC422_YF: i32 = 13;
-const YCC_2P: i32 = 14;
-const X420: i32 = 15;
+pub const BGRA8: i32 = 0;
+pub const RGBA8: i32 = 1;
+pub const R8: i32 = 2;
+pub const RG8: i32 = 3;
+pub const XR10: i32 = 4;
+pub const RGBA16F: i32 = 5;
+pub const RGBA16F_RAW: i32 = 6;
+pub const RGBA32F: i32 = 7;
+pub const XR10_2P: i32 = 8;
+pub const XR10_1P: i32 = 9;
+pub const RGBA16U: i32 = 10;
+pub const BGR10A2: i32 = 11;
+pub const YCC422: i32 = 12;
+pub const YCC422_YF: i32 = 13;
+pub const YCC_2P: i32 = 14;
+pub const X420: i32 = 15;
+pub const RG16U: i32 = 16;
 const BIG_CACHE_MAX: u32 = 64 << 20;
 
 pub fn bytes_per_pixel(fmt: i32) -> u32 {

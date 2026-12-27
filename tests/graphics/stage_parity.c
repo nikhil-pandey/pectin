@@ -22,8 +22,52 @@ compare(const struct mfws_draw *draw)
    }
 }
 
+static void compare_raster(const struct mfws_draw *d)
+{
+   struct pectin_raster expected;
+   int status = reference_raster(d, &expected);
+   struct pectin_raster actual = raster_plan(d, (512u << 10) / (3 * 40u));
+   assert(status == actual.status);
+   if (status == PECTIN_DRAW)
+      assert(!memcmp(&expected, &actual, sizeof(expected)));
+}
+
+static void check_raster(void)
+{
+   struct mfws_draw d = {.dst = {.width = 640, .height = 480}, .clip_x0 = -3, .clip_y0 = 2,
+                         .clip_x1 = 400, .clip_y1 = 512, .count = 6};
+   for (d.dst.fmt = 0; d.dst.fmt <= MFWS_FMT_RG16U; ++d.dst.fmt) {
+      for (d.blend = 0; d.blend <= MFWS_BLEND_ADC; ++d.blend) {
+         for (int mask = 0; mask <= 255; ++mask) {
+            d.write_mask = mask;
+            compare_raster(&d);
+         }
+         d.write_mask = 0;
+         for (unsigned i = 0; i < 6; ++i) {
+            for (unsigned v = 0; v <= 11; ++v) {
+               d.blend_state[i] = v;
+               compare_raster(&d);
+            }
+            d.blend_state[i] = 0;
+         }
+      }
+   }
+   d.dst.fmt = MFWS_FMT_RGBA8;
+   d.blend = MFWS_BLEND_NONE;
+   uint32_t counts[] = {0, 1, 2, 3, 4, 5, 4371, 4372, 13107, 13110, UINT32_MAX};
+   for (d.strip = 0; d.strip <= 1; ++d.strip)
+      for (unsigned i = 0; i < sizeof(counts) / sizeof(*counts); ++i) {
+         d.count = counts[i];
+         d.clip_x1 = 640;
+         compare_raster(&d);
+         d.clip_x1 = 0;
+         compare_raster(&d);
+      }
+}
+
 int main(void)
 {
+   check_raster();
    for (int value = -2; value < 16; ++value) {
       assert(v3d_factor(value) == pectin_v3d_factor(value));
       assert(v3d_mode(value) == pectin_v3d_mode(value));

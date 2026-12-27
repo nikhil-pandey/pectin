@@ -200,16 +200,17 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ],
+        ] + (["//graphics/compositor:stage.h"] if component == "validation" else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",
         ],
+        linkopts = ["-lm"],
         visibility = ["//crates/graphics-compositor:__pkg__"],
         deps = [
             "//crates/graphics-compositor",
             "//tests/graphics/stream:stream_abi",
         ],
     )
-    for component in ["stage", "upload"]
+    for component in ["geometry", "stage", "upload", "validation"]
 ]

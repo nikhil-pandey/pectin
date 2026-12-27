@@ -1,0 +1,91 @@
+/* Only pass fields active for the selected surface. No client pointers
+ * or uninitialized padding are interpreted by Rust. */
+#ifndef PECTIN_VALIDATION_H
+#define PECTIN_VALIDATION_H
+#include "stage.h"
+#include <stddef.h>
+
+struct pectin_surface {
+   uint32_t handle, va, offset, width, height, pitch, len, bpp;
+   int fmt;
+   uint32_t cpu, alpha_cpu, alpha_offset, alpha_pitch, chroma_width, chroma_height;
+   uint32_t mip, normalized, linear, next_width, next_height, next_pitch, next_offset;
+};
+
+_Static_assert(sizeof(struct pectin_surface) == 88 && _Alignof(struct pectin_surface) == 4, "surface layout");
+_Static_assert(offsetof(struct pectin_surface, handle) == 0, "surface.handle");
+_Static_assert(offsetof(struct pectin_surface, va) == 4, "surface.va");
+_Static_assert(offsetof(struct pectin_surface, offset) == 8, "surface.offset");
+_Static_assert(offsetof(struct pectin_surface, width) == 12, "surface.width");
+_Static_assert(offsetof(struct pectin_surface, height) == 16, "surface.height");
+_Static_assert(offsetof(struct pectin_surface, pitch) == 20, "surface.pitch");
+_Static_assert(offsetof(struct pectin_surface, len) == 24, "surface.len");
+_Static_assert(offsetof(struct pectin_surface, bpp) == 28, "surface.bpp");
+_Static_assert(offsetof(struct pectin_surface, fmt) == 32, "surface.fmt");
+_Static_assert(offsetof(struct pectin_surface, cpu) == 36, "surface.cpu");
+_Static_assert(offsetof(struct pectin_surface, alpha_cpu) == 40, "surface.alpha_cpu");
+_Static_assert(offsetof(struct pectin_surface, alpha_offset) == 44, "surface.alpha_offset");
+_Static_assert(offsetof(struct pectin_surface, alpha_pitch) == 48, "surface.alpha_pitch");
+_Static_assert(offsetof(struct pectin_surface, chroma_width) == 52, "surface.chroma_width");
+_Static_assert(offsetof(struct pectin_surface, chroma_height) == 56, "surface.chroma_height");
+_Static_assert(offsetof(struct pectin_surface, mip) == 60, "surface.mip");
+_Static_assert(offsetof(struct pectin_surface, normalized) == 64, "surface.normalized");
+_Static_assert(offsetof(struct pectin_surface, linear) == 68, "surface.linear");
+_Static_assert(offsetof(struct pectin_surface, next_width) == 72, "surface.next_width");
+_Static_assert(offsetof(struct pectin_surface, next_height) == 76, "surface.next_height");
+_Static_assert(offsetof(struct pectin_surface, next_pitch) == 80, "surface.next_pitch");
+_Static_assert(offsetof(struct pectin_surface, next_offset) == 84, "surface.next_offset");
+
+const char *pectin_validate_target(struct pectin_surface dst, int op, int blend, int edge, int taps, int first,
+                                   int second);
+const char *pectin_validate_texture(struct pectin_surface src, int op, int index, uint32_t target);
+
+static inline struct pectin_surface
+surface_fields(const struct mfws_surface *s, int fmt, bool texture)
+{
+   struct pectin_surface value = {
+      .handle = s->handle, .va = s->handle ? s->va : 0, .offset = s->handle ? s->bo_offset : 0,
+      .width = s->width, .height = s->height, .pitch = s->pitch, .len = s->len,
+      .bpp = texture ? 0 : s->bpp, .fmt = fmt,
+   };
+   if (fmt == MFWS_FMT_XR10_2P || (texture && mfws_fmt_ycc_planes(fmt))) {
+      value.alpha_pitch = s->alpha_pitch;
+      if (s->handle)
+         value.alpha_offset = s->alpha_off;
+      else if (texture)
+         value.alpha_cpu = s->alpha_cpu != NULL;
+      if (mfws_fmt_ycc_planes(fmt)) {
+         value.chroma_width = s->c_width;
+         value.chroma_height = s->c_height;
+      }
+   }
+   if (texture) {
+      value.cpu = !s->handle && s->cpu;
+      value.mip = s->next_mix > 0.0f;
+      if (s->handle && value.mip) {
+         value.normalized = !!s->normalized;
+         value.linear = !!s->linear;
+         value.next_width = s->next_width;
+         value.next_height = s->next_height;
+         value.next_pitch = s->next_pitch;
+         value.next_offset = s->next_offset;
+      }
+   }
+   return value;
+}
+
+static inline const char *
+validate_target(const struct mfws_draw *d, const struct stage_draw *n)
+{
+   const bool edge = n->op == MFWS_OP_COPY_CLAMP || n->op == MFWS_OP_CS_CAP_DS ||
+                     n->op == MFWS_OP_HDR_BACKDROP_QUARTER;
+   return pectin_validate_target(surface_fields(&d->dst, d->dst.fmt, false), n->op, d->blend, edge ? d->copy_edge : 0,
+                                  n->op == MFWS_OP_CS_BLUR ? d->blur_taps : 0, n->fmt[0], n->fmt[1]);
+}
+
+static inline const char *
+validate_texture(const struct mfws_draw *d, const struct stage_draw *n, int t)
+{
+   return pectin_validate_texture(surface_fields(&d->tex[t], n->fmt[t], true), n->op, t, d->dst.handle);
+}
+#endif

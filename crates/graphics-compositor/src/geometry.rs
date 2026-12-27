@@ -1,0 +1,179 @@
+//! Texture footprints and tile coverage for WindowServer draws.
+#![forbid(unsafe_code)]
+
+use crate::geometry_ffi::{ceilf, floorf};
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Rect {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
+    assert!(offset_of!(Rect, x0) == 0 && offset_of!(Rect, y0) == 4);
+    assert!(offset_of!(Rect, x1) == 8 && offset_of!(Rect, y1) == 12);
+};
+
+pub type Point = [f32; 2];
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    low: Point,
+    high: Point,
+}
+
+impl Bounds {
+    fn include(&mut self, point: Point) {
+        for (i, value) in point.into_iter().enumerate() {
+            self.low[i] = self.low[i].min(value);
+            self.high[i] = self.high[i].max(value);
+        }
+    }
+
+    fn corner(self, point: Point) -> Option<u8> {
+        let mut corner = 0;
+        for (i, value) in point.into_iter().enumerate() {
+            if value == self.high[i] {
+                corner |= 1 << i;
+            } else if value != self.low[i] {
+                return None;
+            }
+        }
+        Some(corner)
+    }
+
+    fn missing(self, vertices: [Point; 3]) -> Option<u8> {
+        let [a, b, c] = vertices.map(|p| self.corner(p));
+        let (a, b, c) = (a?, b?, c?);
+        if a == b || b == c || a == c || self.low[0] >= self.high[0] || self.low[1] >= self.high[1]
+        {
+            return None;
+        }
+        Some(6 - a - b - c)
+    }
+
+    fn bits(self) -> [[u32; 2]; 2] {
+        [self.low, self.high].map(|pair| pair.map(f32::to_bits))
+    }
+
+    fn clipped(self, clip: Rect, margin: f32) -> Option<Rect> {
+        let start = |x: f32| ceilf(x - 0.5 - margin) as i32;
+        let end = |x: f32| floorf(x - 0.5 + margin) as i32 + 1;
+        let r = Rect {
+            x0: start(self.low[0]).max(clip.x0),
+            y0: start(self.low[1]).max(clip.y0),
+            x1: end(self.high[0]).min(clip.x1),
+            y1: end(self.high[1]).min(clip.y1),
+        };
+        (r.x0 < r.x1 && r.y0 < r.y1).then_some(r)
+    }
+}
+
+// Pixel centers are at i + 0.5. Expand touched bounds and shrink fully
+// covered bounds by 1/16 pixel, above the rasterizer's 1/256 pixel grid.
+const MARGIN: f32 = 0.0625;
+pub const MAX_TRIANGLES: usize = 512;
+
+pub fn cover(
+    triangles: impl Iterator<Item = Option<[Point; 3]>>,
+    opaque: bool,
+    clip: Rect,
+    touch: &mut [Rect; MAX_TRIANGLES],
+    full: &mut [Rect; MAX_TRIANGLES / 2],
+) -> Option<(usize, usize)> {
+    let mut previous = None;
+    let (mut nt, mut nf) = (0, 0);
+    for triangle in triangles {
+        let Some(vertices) = triangle else {
+            previous = None;
+            continue;
+        };
+        let mut bounds = Bounds {
+            low: vertices[0],
+            high: vertices[0],
+        };
+        for point in vertices {
+            if !point.iter().all(|x| x.abs() < 1e6) {
+                return None;
+            }
+            bounds.include(point);
+        }
+        if let Some(r) = bounds.clipped(clip, MARGIN) {
+            touch[nt] = r;
+            nt += 1;
+        }
+        if !opaque {
+            continue;
+        }
+        let Some(missing) = bounds.missing(vertices) else {
+            previous = None;
+            continue;
+        };
+        // Only adjacent triangles with identical boxes and opposite
+        // missing corners can replace a load with a full overwrite.
+        if previous == Some((3 - missing, bounds.bits())) {
+            if let Some(r) = bounds.clipped(clip, -MARGIN) {
+                full[nf] = r;
+                nf += 1;
+            }
+            previous = None;
+        } else {
+            previous = Some((missing, bounds.bits()));
+        }
+    }
+    Some((nt, nf))
+}
+
+pub fn footprint(
+    coordinates: impl Iterator<Item = Point>,
+    offsets: &[Point],
+    size: [u32; 2],
+    normalized: bool,
+    // The blur path uses the same contraction settings as the native draw code.
+    blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
+) -> Option<Rect> {
+    let mut bounds = Bounds {
+        low: [f32::INFINITY; 2],
+        high: [f32::NEG_INFINITY; 2],
+    };
+    for uv in coordinates {
+        if !uv.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        bounds.include(uv);
+    }
+    let mut radius = [0.0_f32; 2];
+    for offset in offsets {
+        for i in 0..2 {
+            radius[i] = radius[i].max(offset[i].abs());
+        }
+    }
+    let axis = |i: usize| {
+        let extent = size[i] as f32;
+        let scale = if normalized { extent } else { 1.0 };
+        let low = bounds.low[i] - radius[i];
+        let high = bounds.high[i] + radius[i];
+        let (start, end) = match blur_scale {
+            Some(pad) => (pad(low, scale, -1.0), ceilf(pad(high, scale, 1.0))),
+            None => (floorf(low * scale) - 1.0, ceilf(high * scale) + 1.0),
+        };
+        (
+            start.max(0.0).min(extent - 1.0) as i32,
+            end.max(1.0).min(extent) as i32,
+        )
+    };
+    let (mut x0, x1) = axis(0);
+    let (y0, y1) = axis(1);
+    if blur_scale.is_some() {
+        x0 &= !7; // 64-byte alignment for the RGBA16F TFU source
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+    }
+    Some(Rect { x0, y0, x1, y1 })
+}

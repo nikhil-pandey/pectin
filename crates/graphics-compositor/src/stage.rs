@@ -1,25 +1,28 @@
 //! WindowServer fragment shorthands and stage selection from mfws.h.
 #![forbid(unsafe_code)]
 
-const COLOR: i32 = 0;
-const IMG: i32 = 1;
-const MUA: i32 = 2;
-const M1A: i32 = 3;
-const SHADOW: i32 = 4;
-const PNC: i32 = 5;
-const BDS: i32 = 6;
-const GLASS: i32 = 7;
-const BVC: i32 = 8;
-const LRP: i32 = 10;
-const ADD: i32 = 11;
-const BLUR: i32 = 14;
-const VBLUR: i32 = 15;
-const COPY_CLAMP: i32 = 19;
-const GLASS_TEX: i32 = 20;
-const CS_CAP_DS: i32 = 21;
-const CS_BLUR: i32 = 22;
-const HDR_BACKDROP_QUARTER: i32 = 23;
-
+pub const COLOR: i32 = 0;
+pub const IMG: i32 = 1;
+pub const MUA: i32 = 2;
+pub const M1A: i32 = 3;
+pub const SHADOW: i32 = 4;
+pub const PNC: i32 = 5;
+pub const BDS: i32 = 6;
+pub const GLASS: i32 = 7;
+pub const BVC: i32 = 8;
+pub const VCM: i32 = 9;
+pub const LRP: i32 = 10;
+pub const ADD: i32 = 11;
+pub const SPL: i32 = 12;
+pub const S1A: i32 = 13;
+pub const BLUR: i32 = 14;
+pub const VBLUR: i32 = 15;
+pub const SDF_OUT: i32 = 16;
+pub const COPY_CLAMP: i32 = 19;
+pub const GLASS_TEX: i32 = 20;
+pub const CS_CAP_DS: i32 = 21;
+pub const CS_BLUR: i32 = 22;
+pub const HDR_BACKDROP_QUARTER: i32 = 23;
 const TEX: i32 = 0;
 const AAAA: i32 = 2;
 const WHITE: i32 = 6;
@@ -123,4 +126,114 @@ impl Stages {
         inputs: [0, 0],
         count: -1,
     };
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Raster {
+    status: i32,
+    shader_blend: i32,
+    hardware_blend: i32,
+    custom: i32,
+    factors: [i32; 6],
+    mask: u32,
+    disabled: u32,
+    clip: crate::geometry::Rect,
+    triangles: u32,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Raster>() == 68 && align_of::<Raster>() == 4);
+    assert!(offset_of!(Raster, status) == 0 && offset_of!(Raster, shader_blend) == 4);
+    assert!(offset_of!(Raster, hardware_blend) == 8 && offset_of!(Raster, custom) == 12);
+    assert!(offset_of!(Raster, factors) == 16 && offset_of!(Raster, mask) == 40);
+    assert!(offset_of!(Raster, disabled) == 44 && offset_of!(Raster, clip) == 48);
+    assert!(offset_of!(Raster, triangles) == 64);
+};
+
+pub struct Draw {
+    pub format: i32,
+    pub blend: i32,
+    pub state: [u8; 6],
+    pub mask: u8,
+    pub clip: crate::geometry::Rect,
+    pub target: [u32; 2],
+    pub vertices: u32,
+    pub strip: bool,
+}
+
+impl Draw {
+    pub fn raster(&self, triangle_limit: u32) -> Raster {
+        use crate::compositor::{RGBA16F, XR10, XR10_1P, XR10_2P};
+        const NONE: i32 = 0;
+        const SOURCE_OVER: i32 = 1;
+        const STATE: i32 = 2;
+        const SKIP: i32 = 1;
+        const DRAW: i32 = 2;
+        let mut plan = Raster::default();
+        if self.blend == STATE
+            && self
+                .state
+                .iter()
+                .enumerate()
+                .any(|(i, &v)| v > if i % 3 == 2 { 4 } else { 10 })
+        {
+            return plan;
+        }
+
+        let xr = matches!(self.format, XR10 | XR10_1P | XR10_2P);
+        // SB_REPLACE through SB_ADC follow the Metal blend order after SB_HW.
+        if xr || (self.format == RGBA16F && self.blend != NONE) {
+            plan.shader_blend = self.blend + 1;
+        } else if self.blend == STATE {
+            plan.factors = core::array::from_fn(|i| {
+                let v = i32::from(self.state[i]);
+                if i % 3 == 2 { mode(v) } else { factor(v) }
+            });
+            if plan.factors.iter().all(|&f| f >= 0) {
+                plan.hardware_blend = 1;
+                plan.custom = 1;
+            } else {
+                plan.shader_blend = STATE + 1; // min and max
+            }
+        } else if self.blend == SOURCE_OVER {
+            plan.hardware_blend = 1;
+        } else if self.blend != NONE && self.blend != 6 {
+            // SDF union is restricted to RGBA16F during validation.
+            plan.shader_blend = self.blend + 1;
+        }
+
+        plan.mask = if self.mask == 0 {
+            15
+        } else {
+            u32::from(self.mask & 15)
+        };
+        let channels = if self.format == XR10 { 14 } else { 15 };
+        if plan.mask & channels == 0 {
+            plan.status = SKIP;
+            return plan;
+        }
+        if !xr {
+            // Metal writes R at bit 3. V3D disables R at bit 0.
+            plan.disabled = (!plan.mask).reverse_bits() >> 28;
+        }
+        plan.clip = crate::geometry::Rect {
+            x0: self.clip.x0.max(0),
+            y0: self.clip.y0.max(0),
+            x1: self.clip.x1.min(self.target[0] as i32),
+            y1: self.clip.y1.min(self.target[1] as i32),
+        };
+        plan.triangles = if self.strip {
+            self.vertices.saturating_sub(2)
+        } else {
+            self.vertices / 3
+        };
+        if plan.clip.x0 >= plan.clip.x1 || plan.clip.y0 >= plan.clip.y1 || plan.triangles == 0 {
+            plan.status = SKIP;
+        } else if plan.triangles <= triangle_limit {
+            plan.status = DRAW;
+        }
+        plan
+    }
 }

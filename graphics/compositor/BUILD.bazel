@@ -9,9 +9,11 @@ exports_files(
 
 exports_files(
     [
+        "geometry.h",
         "mfws.h",
         "stage.h",
         "upload.h",
+        "validation.h",
     ],
     visibility = ["//tests/graphics:__pkg__"],
 )
