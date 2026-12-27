@@ -136,10 +136,16 @@ _Static_assert(sizeof(struct pectin_pass_store) == 68 && _Alignof(struct pectin_
                offsetof(struct pectin_pass_store, resolve) == 66 &&
                offsetof(struct pectin_pass_store, raster) == 67, "pectin_pass_store");
 
+bool pectin_pass_queues(bool ticket, bool queued_compute);
+bool pectin_job_can_share(bool surface, bool callback, bool writes_memory, bool failed);
 bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uint32_t sid, uint32_t handle,
                           uint32_t target_sid, uint32_t target_handle);
 bool pectin_partial_store(struct pectin_pass_store);
 bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
+/* After an async submission, lend one immutable wrapper chunk at a time
+ * under the compiler lock. The writer callback returns synchronously. */
+void pectin_note_writes(const struct mf_bo *wrappers, uint32_t count, uint64_t receipt,
+                        void (*note)(uint32_t, uint64_t));
 
 /* Synchronous steps under the compiler lock. Keep the native context and
  * pass alive through the call. Mirror preparation and mip storage require

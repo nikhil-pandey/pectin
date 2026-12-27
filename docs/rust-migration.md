@@ -317,6 +317,7 @@ flowchart TD
     CreatePass --> UploadArena[Render upload alignment and buffer growth]
     Split --> RenderSubmit[Queue admission, store damage and submission]
     RenderSubmit --> Retirement[Receipt completion, pass retirement and storage waits]
+    RenderSubmit --> Writer[Job sharing and writer tracking]
     Retirement --> FaultCode[Metal command buffer error codes and messages]
     RenderSubmit --> Finish[Pass splits and final job completion]
     Finish --> Visibility[Visibility counter layout and accumulation]
@@ -464,7 +465,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode integrated
+    class SplitTargets,WideInt,FaultCode,Writer integrated
     class Compiler,AIR active
 ```
 
@@ -855,6 +856,10 @@ Render pass creation from `2114b54` matched 4,096 accepted descriptors and 4,097
 truncated diagnostics and allocation cleanup. The pass test exercises sparse attachments, late resolves,
 pool retries and failure ordering. Both Darwin objects call Rust. Open passes, depth/stencil, targets,
 clip, argument buffers, mip cache and 131 shared jobs passed on Linux ARM64.
+
+Queued render admission and writer tracking from `05c6652` passed 65,536 temporary binding sequences
+including duplicate handles, empty chunks, shared reads and every eligibility combination. Both Darwin
+objects use Rust. Offline checks passed mip-cache dependencies, open passes and 131 shared jobs.
 
 Metal fault mapping from `57c357e` matched all 65,537 probed codes and retained diagnostic strings.
 The existing display and render callers use the same native signature. Supplemental cross-compiles using

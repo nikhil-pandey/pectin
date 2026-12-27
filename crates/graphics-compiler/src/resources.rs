@@ -188,6 +188,26 @@ const _: () = {
     assert!(offset_of!(Access, surface_id) == 8 && offset_of!(Access, shared_read) == 12);
 };
 
+// Shadow copies and renders both need a completion ticket and a backend
+// that supports queued work. A render also checks the job shape below.
+pub(crate) fn pass_queues(ticket: bool, queued_compute: bool) -> bool {
+    ticket && queued_compute
+}
+
+pub(crate) fn can_share(surface: bool, callback: bool, writes_memory: bool, failed: bool) -> bool {
+    surface && callback && !writes_memory && !failed
+}
+
+// Preserve wrapper order, including distinct bindings of the same handle.
+// Only a proven shared read can skip writer tracking.
+pub(crate) fn note_writes(bindings: &[Binding], mut note: impl FnMut(u32)) {
+    for bo in bindings {
+        if !bo.shared_read {
+            note(bo.handle);
+        }
+    }
+}
+
 // Only a single, non-layered color pass can be queued or report partial
 // damage. The latter additionally needs an exact load/store view.
 #[repr(C)]

@@ -353,6 +353,41 @@ unsafe extern "C" fn pectin_metal_texture_key(
 use crate::resources::{self, Job, Step, Store};
 use core::ffi::c_void;
 
+// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_queues(ticket: bool, queued_compute: bool) -> bool {
+    resources::pass_queues(ticket, queued_compute)
+}
+
+// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_job_can_share(
+    surface: bool,
+    callback: bool,
+    writes_memory: bool,
+    failed: bool,
+) -> bool {
+    resources::can_share(surface, callback, writes_memory, failed)
+}
+
+/// # Safety
+/// Hold the compiler lock and lend the submitted pass's aligned, initialized
+/// wrapper prefix, non-null even when empty and immutable through return.
+/// Supply the job's nonzero receipt and a synchronous, non-unwinding callback.
+// SAFETY: Sole implementation of pectin_note_writes in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_note_writes(
+    wrappers: *const Binding,
+    count: u32,
+    receipt: u64,
+    note: unsafe extern "C" fn(u32, u64),
+) {
+    // SAFETY: The locked pass owns this chunk through the last callback.
+    let bindings = unsafe { core::slice::from_raw_parts(wrappers, count as usize) };
+    // SAFETY: The callback records the submitted job without touching its wrappers.
+    resources::note_writes(bindings, |handle| unsafe { note(handle, receipt) });
+}
+
 // SAFETY: Unique by-value implementation matching mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_job_can_queue(

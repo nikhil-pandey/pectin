@@ -4835,7 +4835,7 @@ rp_job_begin(struct mfrp_pass *ps, bool all_load)
 static bool
 rp_queues(const struct mfrp_pass *ps)
 {
-   return ps->ticket && g_kio_used && g_kio_used->queued_compute;
+   return pectin_pass_queues(ps->ticket != NULL, g_kio_used && g_kio_used->queued_compute);
 }
 
 struct rp_copy_job {
@@ -4990,8 +4990,7 @@ rp_submit_async(struct mfrp_pass *ps, struct mf_submit_cl *sub)
    if (!ps->receipt)
       return false;
    for (const struct rp_chunk *c = ps->wraps; c; c = c->next)
-      for (uint32_t b = 0; b < c->used; ++b)
-         if (!c->bo[b].shared_read) mf_iokit_note_write(c->bo[b].handle, ps->receipt);
+      pectin_note_writes(c->bo, c->used, ps->receipt, mf_iokit_note_write);
    ps->submitted = *sub;
    rp_in_flight(ps);
 #if PECTIN_GRAPHICS_DIAGNOSTICS
@@ -5051,7 +5050,7 @@ rp_submit_step(void *data, uint8_t step)
 static bool
 rp_share(struct mfrp_pass *ps)
 {
-   if (!ps->share || !g_call_job || ps->writes_memory || ps->failed)
+   if (!pectin_job_can_share(ps->share != NULL, g_call_job != NULL, ps->writes_memory, ps->failed))
       return false;
    struct rp_submission submission = {ps, NULL};
    return pectin_submit_pass(true, &submission, rp_submit_step);
