@@ -319,7 +319,7 @@ check_resources(void)
 
 struct submission_trace {
    unsigned flags, count;
-   uint8_t steps[10];
+   uint8_t steps[12]; /* full split including mirror preparation */
 };
 
 static bool
@@ -361,6 +361,77 @@ reference_submit(bool share, struct submission_trace *trace)
    ok &= record_step(trace, RP_FINISH_COPIES);
    record_step(trace, ok ? RP_MARK : RP_INVALIDATE);
    return ok;
+}
+
+/* The native split stops at the first failure. Final jobs still report a
+ * failed encoding, submission or visibility readback to the timing hooks. */
+static bool
+reference_split(bool prepare, struct submission_trace *trace)
+{
+   if (!record_step(trace, RP_PRESERVE_TARGETS))
+      return false;
+   if (prepare) {
+      record_step(trace, RP_DRAIN);
+      record_step(trace, RP_PREPARE_MIRRORS);
+   }
+   if (!record_step(trace, RP_COPY_SHADOWS))
+      return false;
+   if (!record_step(trace, RP_ENCODE))
+      return false;
+   if (!record_step(trace, RP_SUBMIT))
+      return false;
+   record_step(trace, RP_RECORD_SPLIT);
+   record_step(trace, RP_INVALIDATE_COLORS);
+   record_step(trace, RP_INVALIDATE_DEPTH_STENCIL);
+   record_step(trace, RP_RELEASE_SHADOWS);
+   return record_step(trace, RP_RESTART);
+}
+
+static bool
+reference_finish(bool mip, struct submission_trace *trace)
+{
+   if (!record_step(trace, RP_COPY_SHADOWS))
+      return false;
+   bool ok = true;
+   const bool shared = !mip && record_step(trace, RP_TRY_SHARE);
+   if (!shared && !record_step(trace, RP_ENCODE))
+      ok = false;
+   else if (!shared && !record_step(trace, RP_SUBMIT))
+      ok = false;
+   else if (!record_step(trace, RP_VISIBILITY))
+      ok = false;
+   else {
+      record_step(trace, RP_INVALIDATE_DEPTH_STENCIL);
+      record_step(trace, RP_PUBLISH_TIME);
+      record_step(trace, RP_CACHE_COLORS);
+   }
+   record_step(trace, ok ? RP_RECORD_FINAL : RP_RECORD_FAILURE);
+   return ok;
+}
+
+static void
+check_completion(void)
+{
+   const uint8_t split[] = {RP_PRESERVE_TARGETS, RP_COPY_SHADOWS, RP_ENCODE, RP_SUBMIT, RP_RESTART};
+   const uint8_t finish[] = {RP_COPY_SHADOWS, RP_TRY_SHARE, RP_ENCODE, RP_SUBMIT, RP_VISIBILITY};
+   for (unsigned mask = 0; mask < 32; ++mask) {
+      struct submission_trace intermediate = {0}, final = {0};
+      for (unsigned i = 0; i < COUNT(split); ++i) {
+         if (mask & (1u << i)) {
+            intermediate.flags |= 1u << split[i];
+            final.flags |= 1u << finish[i];
+         }
+      }
+      for (unsigned enabled = 0; enabled <= 1; ++enabled) {
+         struct submission_trace a = intermediate, b = a;
+         assert(reference_split(enabled, &a) == pectin_split_pass(enabled, &b, record_step));
+         assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
+         a = b = final;
+         assert(reference_finish(enabled, &a) == pectin_finish_pass(enabled, &b, record_step));
+         assert(a.count == b.count && !memcmp(a.steps, b.steps, a.count));
+      }
+   }
+   puts("Matched 64 split and 64 final job traces");
 }
 
 static void
@@ -429,6 +500,7 @@ main(void)
 {
    check_split();
    check_submission();
+   check_completion();
    check_resources();
    check_counters();
    check_attachments();

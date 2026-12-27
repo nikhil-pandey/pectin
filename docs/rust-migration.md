@@ -288,7 +288,8 @@ flowchart TD
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> Split[Draw capacity and split pass storage]
     Split --> RenderSubmit[Queue admission, store damage and submission]
-    RenderSubmit --> Visibility[Visibility counter layout and accumulation]
+    RenderSubmit --> Finish[Pass splits and final job completion]
+    Finish --> Visibility[Visibility counter layout and accumulation]
     Visibility --> V3D
     Attachments --> Coverage[WindowServer triangle and strip bounds]
     Coverage --> V3D
@@ -378,7 +379,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -661,6 +662,11 @@ checks passed. Both Darwin objects use the Rust decisions.
 Render submission from `b34a30f` matched 4,096 callback traces and 65,536 queue and damage records.
 A failed synchronous submit still checks all copies. Native code holds the compiler lock, submits commands
 and times traced work. Both Darwin objects reference Rust. The mip-cache, open-pass and shared-job tests passed.
+
+Split and final job sequencing from `c203d6e` matched 128 callback traces. Rust orders target preservation,
+mirror preparation, copies, visibility, timing and restart. The native adapter retains the pass until the
+sequence returns and frees only unqueued jobs. Both Darwin objects reference Rust. Clip, visibility,
+depth/stencil, mip-cache, open-pass and 131 shared-job checks passed with the combined compiler and compositor.
 
 The pass planner from `3c9b1d9` matched 2,717 plans including independent depth and stencil formats,
 23,618 target records, 18,416 diagnostics and 13,056 texture views. Replaying 6,132 pass descriptions

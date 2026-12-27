@@ -291,3 +291,35 @@ extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> 
 extern "C" fn pectin_invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
     resources::invalidate_aspects(store, scratch, same)
 }
+
+/// # Safety
+/// Lend a live context satisfying the callback's requirements. Each step
+/// must run synchronously without unwinding. The production callback
+/// requires the compiler lock, a live pass and, when prepare is set,
+/// a live mirror upload callback.
+// SAFETY: Sole implementation of pectin_split_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_split_pass(
+    prepare: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> bool {
+    // SAFETY: Native code retains the context. Rust never borrows its contents.
+    resources::split(prepare, |step| unsafe { perform(context, step) })
+}
+
+/// # Safety
+/// Lend a live context satisfying the callback's requirements. Each step
+/// must run synchronously without unwinding. The production callback
+/// requires the compiler lock and a live pass for the entire call,
+/// including its root texture when mip is set.
+// SAFETY: Sole implementation of pectin_finish_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_finish_pass(
+    mip: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> bool {
+    // SAFETY: Native code retains the context. Rust never borrows its contents.
+    resources::finish(mip, |step| unsafe { perform(context, step) })
+}

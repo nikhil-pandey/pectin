@@ -85,6 +85,17 @@ bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uin
 bool pectin_partial_store(struct pectin_pass_store);
 bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
 
+/* Synchronous steps under the compiler lock. Keep the native context and
+ * pass alive through the call. Mirror preparation and mip storage require
+ * the corresponding callback and root texture, respectively. */
+enum {
+   RP_PRESERVE_TARGETS, RP_DRAIN, RP_PREPARE_MIRRORS, RP_COPY_SHADOWS, RP_TRY_SHARE, RP_ENCODE,
+   RP_SUBMIT, RP_VISIBILITY, RP_RECORD_SPLIT, RP_INVALIDATE_COLORS, RP_INVALIDATE_DEPTH_STENCIL,
+   RP_RELEASE_SHADOWS, RP_RESTART, RP_PUBLISH_TIME, RP_CACHE_COLORS, RP_RECORD_FINAL, RP_RECORD_FAILURE,
+};
+bool pectin_split_pass(bool prepare, void *context, bool (*perform)(void *, uint8_t));
+bool pectin_finish_pass(bool mip, void *context, bool (*perform)(void *, uint8_t));
+
 #define RP_MAX_POOLS 16
 struct pectin_pools {
    uint16_t allocated, compact, busy;

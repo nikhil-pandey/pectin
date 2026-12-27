@@ -331,3 +331,86 @@ const _: () = {
     assert!(size_of::<DrawRoom>() == 8 && align_of::<DrawRoom>() == 4);
     assert!(offset_of!(DrawRoom, indirect) == 0 && offset_of!(DrawRoom, resources_full) == 4);
 };
+
+// The compiler lock spans the entire sequence. Native code owns the pass,
+// its command list and all GPU resources, including any deferred cleanup.
+#[repr(u8)]
+pub(crate) enum FinishStep {
+    PreserveTargets,
+    Drain,
+    PrepareMirrors,
+    CopyShadows,
+    TryShare,
+    Encode,
+    Submit,
+    Visibility,
+    RecordSplit,
+    InvalidateColors,
+    InvalidateDepthStencil,
+    ReleaseShadows,
+    Restart,
+    PublishTime,
+    CacheColors,
+    RecordFinal,
+    RecordFailure,
+}
+
+pub(crate) fn split(prepare: bool, mut perform: impl FnMut(FinishStep) -> bool) -> bool {
+    use FinishStep::*;
+    if !perform(PreserveTargets) {
+        return false;
+    }
+    // A capacity split can precede endEncoding. Drain before uploading
+    // host mirrors, since a mirror may itself be the source of a TFU copy.
+    if prepare {
+        perform(Drain);
+        perform(PrepareMirrors);
+    }
+    if !perform(CopyShadows) || !perform(Encode) || !perform(Submit) {
+        return false;
+    }
+    perform(RecordSplit);
+    // Intermediate jobs store even targets discarded at the end of the pass.
+    perform(InvalidateColors);
+    perform(InvalidateDepthStencil);
+    perform(ReleaseShadows);
+    perform(Restart)
+}
+
+pub(crate) fn finish(mip: bool, mut perform: impl FnMut(FinishStep) -> bool) -> bool {
+    use FinishStep::*;
+    if !perform(CopyShadows) {
+        return false;
+    }
+    let shared = !mip && perform(TryShare);
+    let submitted = shared || (perform(Encode) && perform(Submit));
+    let ok = submitted && perform(Visibility);
+    if ok {
+        perform(InvalidateDepthStencil);
+        perform(PublishTime);
+        perform(CacheColors);
+    }
+    // Timing starts after the copies and includes a failed final job.
+    perform(if ok { RecordFinal } else { RecordFailure });
+    ok
+}
+
+const _: () = {
+    assert!(FinishStep::PreserveTargets as u8 == 0);
+    assert!(FinishStep::Drain as u8 == 1);
+    assert!(FinishStep::PrepareMirrors as u8 == 2);
+    assert!(FinishStep::CopyShadows as u8 == 3);
+    assert!(FinishStep::TryShare as u8 == 4);
+    assert!(FinishStep::Encode as u8 == 5);
+    assert!(FinishStep::Submit as u8 == 6);
+    assert!(FinishStep::Visibility as u8 == 7);
+    assert!(FinishStep::RecordSplit as u8 == 8);
+    assert!(FinishStep::InvalidateColors as u8 == 9);
+    assert!(FinishStep::InvalidateDepthStencil as u8 == 10);
+    assert!(FinishStep::ReleaseShadows as u8 == 11);
+    assert!(FinishStep::Restart as u8 == 12);
+    assert!(FinishStep::PublishTime as u8 == 13);
+    assert!(FinishStep::CacheColors as u8 == 14);
+    assert!(FinishStep::RecordFinal as u8 == 15);
+    assert!(FinishStep::RecordFailure as u8 == 16);
+};

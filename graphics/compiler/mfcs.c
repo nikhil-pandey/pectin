@@ -5069,10 +5069,10 @@ mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void 
    ps->prepare_ctx = ctx;
 }
 
-/* Preserve colour, depth and stencil across jobs in the same pass.
- * Called with g_lock held, before the next draw makes its texture copies. */
-static int
-rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size)
+/* The split job stores its samples and any transient depth/stencil
+ * aspects. The following job loads them and retains the original stores. */
+static bool
+rp_preserve_targets(struct mfrp_pass *ps, char *err, size_t err_size)
 {
    if (ps->zs_on) {
       struct mf_zs_target intermediate[2] = {0};
@@ -5087,7 +5087,7 @@ rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size
                                    i ? MF_FORMAT_S8 : ps->zs_fmt);
             if (!scratch.bytes || !(ps->zs_scratch[i] = rp_bo_take_locked(scratch.bytes, false, "mfrp_zs"))) {
                snprintf(err, err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
-               return 0;
+               return false;
             }
             t->layer_stride = scratch.layer_stride;
             mf_surface_init_uif(&t->surf, ps->zs_scratch[i], 0, scratch.width, scratch.height, scratch.format);
@@ -5104,44 +5104,29 @@ rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size
          ps->job.rt[i].store = true;
       memset(&ps->job.rt[i].resolve, 0, sizeof(ps->job.rt[i].resolve));
    }
-   struct mf_submit_cl sub;
-   const uint32_t draws = ps->job.draw_count, bos = ps->job.bo_count;
-   /* A capacity split can execute inside mfrp_draw, before endEncoding.
-    * A texture's source may itself be a mirror, so prepare before TFU. */
-   if (ps->prepare_split) {
-      /* A split can upload host mirrors before the usual end-of-pass
-       * dependency check. This callback runs with the backend locked. */
-      rp_drain_locked();
-      ps->prepare_split(ps->prepare_ctx);
-   }
-   if (!rp_copy_shadows(ps, err, err_size))
-      return 0;
-   const uint64_t t0 = mf_perf_now_ns();
-   if (ps->job.failed || !mf_job_end(&ps->job, &sub)) {
-      snprintf(err, err_size, "render job encoding failed (%u BOs)", bos);
-      return 0;
-   }
-   if (!rp_submit_render(ps, &sub)) {
-      snprintf(err, err_size, "render job submit failed (kr 0x%x)", rp_last_kr());
-      return 0;
-   }
-   mf_perf_record_mfrp(mf_perf_now_ns() - t0, &ps->job, reason, 0);
-   ps->gpu_us += rp_last_job_us();
-   ps->draws_done += draws;
-   /* Splitting a pass stores all targets, even those discarded at the end of the pass. */
-   for (uint32_t i = 0; i < ps->nrt; i++)
-      if (ps->rts[i].surf.bo)
-         shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
-   rp_zs_invalidate(ps);
-   /* the job has finished (submissions are synchronous): release shadow pins / uncached BOs */
-   rp_release_shadows_locked(ps);
-   logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs, draws, bos);
-   mf_job_destroy(&ps->job);
-   if (!rp_job_begin(ps)) {
-      snprintf(err, err_size, "render job set-up failed (%ux%u, %u targets)", ps->width, ps->height, ps->nrt);
-      return 0;
-   }
-   return 1;
+   return true;
+}
+
+struct rp_completion {
+   struct mfrp_pass *pass;
+   enum mf_rp_end reason;
+   char *err;
+   size_t err_size;
+   struct mf_submit_cl commands;
+   uint64_t start;
+   uint32_t draws, bos;
+   const struct mfcs_texture *root;
+   uint64_t next_gen, *gpu_us;
+};
+
+static bool rp_finish_step(void *data, uint8_t step);
+
+/* Called with g_lock held, before the next draw makes its texture copies. */
+static int
+rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size)
+{
+   struct rp_completion job = {.pass = ps, .reason = reason, .err = err, .err_size = err_size};
+   return pectin_split_pass(ps->prepare_split != NULL, &job, rp_finish_step);
 }
 
 struct mfrp_pass *
@@ -6136,6 +6121,116 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
    return 1;
 }
 
+static void
+rp_record_final(struct mfrp_pass *ps, uint64_t start, bool ok)
+{
+   const uint64_t ns = mf_perf_now_ns() - start;
+   mf_perf_record_mfrp(ns, ok ? &ps->job : NULL, MF_RP_FINAL, ps->shared || ps->receipt ? in_flight_count : 0);
+   if (mf_perf_tracing() && ps->rts[0].surf.bo) {
+      mf_perf_trace("P%ux%u/h%u/d%u:%llu", ps->width, ps->height, ps->rts[0].surf.bo->handle,
+                    ps->draws_done + ps->job.draw_count, (unsigned long long)(ns / 1000));
+      /* The final job of this pass: RT0 load action, clip union, emitted/grid supertiles. */
+      if (ok)
+         mf_perf_trace("R%u/b%u,%u,%u,%u/s%u,%u", ps->job.rt[0].load,
+                       ps->job.bb_x0, ps->job.bb_y0, ps->job.bb_x1, ps->job.bb_y1,
+                       ps->job.perf_st_emit, ps->job.perf_st_grid);
+   }
+}
+
+static bool
+rp_finish_step(void *data, uint8_t step)
+{
+   struct rp_completion *job = data;
+   struct mfrp_pass *ps = job->pass;
+   switch (step) {
+   case RP_PRESERVE_TARGETS:
+      if (!rp_preserve_targets(ps, job->err, job->err_size))
+         return false;
+      /* Splits report the counts before preparation and encoding. */
+      job->draws = ps->job.draw_count;
+      job->bos = ps->job.bo_count;
+      return true;
+   case RP_DRAIN:
+      rp_drain_locked();
+      return true;
+   case RP_PREPARE_MIRRORS:
+      ps->prepare_split(ps->prepare_ctx);
+      return true;
+   case RP_COPY_SHADOWS:
+      if (!rp_copy_shadows(ps, job->err, job->err_size))
+         return false;
+      job->start = mf_perf_now_ns();
+      return true;
+   case RP_TRY_SHARE: return rp_share(ps);
+   case RP_ENCODE: {
+      const bool split = job->reason != MF_RP_FINAL;
+      if ((split && ps->job.failed) || !mf_job_end(&ps->job, &job->commands)) {
+         snprintf(job->err, job->err_size, "render job encoding failed (%u BOs)", split ? job->bos : ps->job.bo_count);
+         return false;
+      }
+      return true;
+   }
+   case RP_SUBMIT:
+      if (!rp_submit_render(ps, &job->commands)) {
+         snprintf(job->err, job->err_size, "render job submit failed (kr 0x%x)", rp_last_kr());
+         return false;
+      }
+      return true;
+   case RP_VISIBILITY:
+      if (!rp_write_visibility_locked(ps)) {
+         snprintf(job->err, job->err_size, "visibility results could not be read back");
+         return false;
+      }
+      return true;
+   case RP_RECORD_SPLIT:
+      mf_perf_record_mfrp(mf_perf_now_ns() - job->start, &ps->job, job->reason, 0);
+      ps->gpu_us += rp_last_job_us();
+      ps->draws_done += job->draws;
+      return true;
+   case RP_INVALIDATE_COLORS:
+      for (uint32_t i = 0; i < ps->nrt; i++)
+         if (ps->rts[i].surf.bo)
+            shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
+      return true;
+   case RP_INVALIDATE_DEPTH_STENCIL:
+      rp_zs_invalidate(ps);
+      return true;
+   case RP_RELEASE_SHADOWS:
+      rp_release_shadows_locked(ps);
+      return true;
+   case RP_RESTART:
+      logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs,
+            job->draws, job->bos);
+      mf_job_destroy(&ps->job);
+      if (!rp_job_begin(ps)) {
+         snprintf(job->err, job->err_size, "render job set-up failed (%ux%u, %u targets)", ps->width, ps->height, ps->nrt);
+         return false;
+      }
+      return true;
+   case RP_PUBLISH_TIME:
+      if (!ps->shared && !ps->receipt) ps->gpu_us += rp_last_job_us();
+      if (job->gpu_us)
+         *job->gpu_us = ps->gpu_us;
+      return true;
+   case RP_CACHE_COLORS:
+      for (uint32_t i = 0; i < ps->nrt; i++) {
+         const struct mf_rt_target *rt = &ps->rts[i];
+         if (!rt->surf.bo || !rt->store)
+            continue;
+         if (pectin_keep_mip(rp_job_shape(ps), job->root != NULL, ps->failed, rt->resolve.bo != NULL))
+            shadow_cache_store_mip_locked(&rt->surf, job->root, job->next_gen);
+         else
+            shadow_cache_invalidate_locked(rt->surf.bo->handle, ps->output.sid);
+      }
+      return true;
+   case RP_RECORD_FINAL:
+   case RP_RECORD_FAILURE:
+      rp_record_final(ps, job->start, step == RP_RECORD_FINAL);
+      return true;
+   default: abort();
+   }
+}
+
 int
 mfrp_pass_end(struct mfrp_pass *ps, uint64_t *gpu_us, char *err, size_t err_size)
 {
@@ -6152,49 +6247,11 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
    if (!ps)
       return 0;
    pthread_mutex_lock(&g_lock);
-   int ok = 1;
-   struct mf_submit_cl sub;
-   if (!rp_copy_shadows(ps, err, err_size))
-      ok = 0;
-   if (ok) {
-      const uint64_t t0 = mf_perf_now_ns();
-      const bool shared = !root && rp_share(ps);
-      if (!shared && !mf_job_end(&ps->job, &sub)) {
-         snprintf(err, err_size, "render job encoding failed (%u BOs)", ps->job.bo_count);
-         ok = 0;
-      } else if (!shared && !rp_submit_render(ps, &sub)) {
-         snprintf(err, err_size, "render job submit failed (kr 0x%x)", rp_last_kr());
-         ok = 0;
-      } else if (!rp_write_visibility_locked(ps)) {
-         snprintf(err, err_size, "visibility results could not be read back");
-         ok = 0;
-      } else {
-         rp_zs_invalidate(ps);
-         if (!ps->shared && !ps->receipt) ps->gpu_us += rp_last_job_us();
-         if (gpu_us)
-            *gpu_us = ps->gpu_us;
-         for (uint32_t i = 0; i < ps->nrt; i++) {
-            const struct mf_rt_target *rt = &ps->rts[i];
-            if (!rt->surf.bo || !rt->store)
-               continue;
-            if (pectin_keep_mip(rp_job_shape(ps), root != NULL, ps->failed, rt->resolve.bo != NULL))
-               shadow_cache_store_mip_locked(&rt->surf, root, next_gen);
-            else
-               shadow_cache_invalidate_locked(rt->surf.bo->handle, ps->output.sid);
-         }
-      }
-      const uint64_t ns = mf_perf_now_ns() - t0;
-      mf_perf_record_mfrp(ns, ok ? &ps->job : NULL, MF_RP_FINAL, ps->shared || ps->receipt ? in_flight_count : 0);
-      if (mf_perf_tracing() && ps->rts[0].surf.bo) {
-         mf_perf_trace("P%ux%u/h%u/d%u:%llu", ps->width, ps->height, ps->rts[0].surf.bo->handle,
-                       ps->draws_done + ps->job.draw_count, (unsigned long long)(ns / 1000));
-         /* The final job of this pass: RT0 load action, clip union, emitted/grid supertiles. */
-         if (ok)
-            mf_perf_trace("R%u/b%u,%u,%u,%u/s%u,%u", ps->job.rt[0].load,
-                          ps->job.bb_x0, ps->job.bb_y0, ps->job.bb_x1, ps->job.bb_y1,
-                          ps->job.perf_st_emit, ps->job.perf_st_grid);
-      }
-   }
+   struct rp_completion job = {
+      .pass = ps, .reason = MF_RP_FINAL, .err = err, .err_size = err_size,
+      .root = root, .next_gen = next_gen, .gpu_us = gpu_us,
+   };
+   const int ok = pectin_finish_pass(root != NULL, &job, rp_finish_step);
    const bool queued = ps->shared || ps->receipt;
    logf_("mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)", ps->width, ps->height,
          ps->draws_done + ps->job.draw_count, ps->njobs, ps->job.bo_count, ok ? "done" : err,
