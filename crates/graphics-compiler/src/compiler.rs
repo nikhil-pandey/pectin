@@ -45,7 +45,7 @@ pub struct Slice {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct RunResult {
     us: u64,
     slices: u32,
@@ -265,6 +265,84 @@ pub fn run(
     }
     result.ok = 1;
     result
+}
+
+// One dispatch shares its bindings across all workgroup boxes. A failed
+// binding can still leave pinned shadows and either allocation to release.
+pub(crate) struct Submission {
+    pub ready: bool,
+    pub boxes: u32,
+    pub shadows: u32,
+    pub writes: u32,
+    pub log_textures: Option<u32>,
+}
+
+#[repr(u8)]
+pub(crate) enum SubmitStep {
+    Begin,
+    Record,
+    ReleaseShadow,
+    FreeBuffers,
+    Invalidate,
+    LogDispatch,
+    LogTexture,
+    LogError,
+}
+
+impl Submission {
+    pub(crate) fn finish(
+        self,
+        mut run_box: impl FnMut(u32) -> RunResult,
+        mut apply: impl FnMut(SubmitStep, u32, RunResult),
+    ) -> bool {
+        use SubmitStep::*;
+
+        let mut total = RunResult {
+            ok: self.ready.into(),
+            ..RunResult::default()
+        };
+        if self.ready {
+            apply(Begin, 0, total);
+            for index in 0..self.boxes {
+                let result = run_box(index);
+                // Retain the failing variant's estimate and count the failed
+                // slice in the dispatch-wide diagnostic.
+                total = RunResult {
+                    us: total.us.wrapping_add(result.us),
+                    slices: total.slices.wrapping_add(result.slices),
+                    ..result
+                };
+                if total.ok == 0 {
+                    break;
+                }
+            }
+            apply(Record, 0, total);
+        }
+
+        for index in 0..self.shadows {
+            apply(ReleaseShadow, index, total);
+        }
+        apply(FreeBuffers, 0, total);
+
+        if total.ok != 0 {
+            for slot in 0..crate::texture::SLOTS as u32 {
+                if self.writes & (1 << slot) != 0 {
+                    apply(Invalidate, slot, total);
+                }
+            }
+            if let Some(mask) = self.log_textures {
+                apply(LogDispatch, 0, total);
+                for slot in 0..crate::texture::SLOTS as u32 {
+                    if mask & (1 << slot) != 0 {
+                        apply(LogTexture, slot, total);
+                    }
+                }
+            }
+        } else {
+            apply(LogError, 0, total);
+        }
+        total.ok != 0
+    }
 }
 
 // Metal aligns dynamic threadgroup buffers after the kernel's own storage.

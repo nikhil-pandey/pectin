@@ -311,9 +311,81 @@ check_usage(void)
    printf("PASS %u resource and barrier sequences\n", checked);
 }
 
+/* Record callback order and accumulated timing across the workgroup boxes.
+ * A failed setup may already own shadows. A failed box counts its last slice. */
+struct completion_trace {
+   unsigned fail_at, calls, count;
+   unsigned events[72];
+   struct pectin_cs_result recorded;
+};
+
+static void
+trace_step(void *data, uint8_t step, uint32_t index, struct pectin_cs_result total)
+{
+   struct completion_trace *trace = data;
+   assert(trace->count < 72 && index < 16);
+   trace->events[trace->count++] = 16 * step + index;
+   if (step == CS_RECORD)
+      trace->recorded = total;
+}
+
+static struct pectin_cs_result
+trace_box(void *data, uint32_t index)
+{
+   struct completion_trace *trace = data;
+   assert(index == trace->calls && index < 8);
+   trace->calls++;
+   trace_step(data, 255, index, (struct pectin_cs_result){0});
+   return (struct pectin_cs_result){.us = 100 + index, .slices = 2, .us_per_wg = 3 + index,
+                                     .peak_us = 8 + index, .ok = index != trace->fail_at};
+}
+
+static void
+compare_completion(void)
+{
+   for (unsigned i = 0; i < 8192; ++i) {
+      const bool ready = i & 1, logging = i & 2;
+      const unsigned boxes = 1 + ((i >> 2) & 7), shadows = (i >> 5) % 17;
+      const uint32_t writes = (i * 2654435761u) & 0xffffu, used = writes | (i >> 2);
+      struct completion_trace trace = {.fail_at = (i >> 9) & 15};
+      const bool ok = pectin_cs_finish(ready, boxes, shadows, writes, used, logging, &trace, trace_box, trace_step);
+      assert(ok == (ready && trace.fail_at >= boxes));
+      unsigned at = 0;
+      if (ready) {
+         assert(trace.events[at++] == 16 * CS_BEGIN);
+         const unsigned runs = ok ? boxes : trace.fail_at + 1;
+         for (unsigned j = 0; j < runs; ++j)
+            assert(trace.events[at++] == 16 * 255 + j);
+         assert(trace.events[at++] == 16 * CS_RECORD);
+         assert(trace.recorded.ok == ok && trace.recorded.slices == 2 * runs);
+         assert(trace.recorded.us == 100 * runs + runs * (runs - 1) / 2);
+         assert(trace.recorded.us_per_wg == 2 + runs && trace.recorded.peak_us == 7 + runs);
+      }
+      for (unsigned j = 0; j < shadows; ++j)
+         assert(trace.events[at++] == 16 * CS_RELEASE_SHADOW + j);
+      assert(trace.events[at++] == 16 * CS_FREE_BUFFERS);
+      if (ok) {
+         for (unsigned j = 0; j < 16; ++j)
+            if (writes & (1u << j))
+               assert(trace.events[at++] == 16 * CS_INVALIDATE + j);
+         if (logging) {
+            assert(trace.events[at++] == 16 * CS_LOG_DISPATCH);
+            for (unsigned j = 0; j < 16; ++j)
+               if (used & (1u << j))
+                  assert(trace.events[at++] == 16 * CS_LOG_TEXTURE + j);
+         }
+      } else {
+         assert(trace.events[at++] == 16 * CS_LOG_ERROR);
+      }
+      assert(at == trace.count);
+   }
+   puts("PASS 8192 compute completion traces");
+}
+
 int
 main(void)
 {
+   compare_completion();
    check_usage();
    compare_memory();
    compare_buffers();

@@ -1311,6 +1311,81 @@ cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
    return true;
 }
 
+struct cs_submission {
+   struct mf_compute_dispatch *dispatch;
+   struct variant **variants;
+   const struct pectin_cs_plan *plan;
+   struct cs_shadow_ref *shadows;
+   struct mf_bo *used_wraps, **used;
+   const struct mfcs_texture *textures;
+   const char *name;
+   char *err;
+   size_t err_size;
+   uint64_t start;
+};
+
+static struct pectin_cs_result
+cs_run_box(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   struct variant *v = job->variants[index];
+   job->dispatch->pipeline = &v->cp;
+   const struct pectin_cs_result result = pectin_cs_run(
+      job->plan->boxes[index], cs_size(v->cp.local_size), v->uneven, v->us_per_wg, v->peak_us,
+      cs_submit, job->dispatch, cs_decay);
+   v->us_per_wg = result.us_per_wg;
+   v->peak_us = result.peak_us;
+   return result;
+}
+
+static void
+cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_result total)
+{
+   struct cs_submission *job = context;
+   const struct mf_compute_dispatch *d = job->dispatch;
+   const uint32_t *whole = job->plan->whole;
+   switch (step) {
+   case CS_BEGIN:
+      job->start = mf_perf_now_ns();
+      break;
+   case CS_RECORD:
+      if (!total.ok)
+         snprintf(job->err, job->err_size,
+                  "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
+                  job->name, rp_last_kr(), total.slices, d->all_x, d->all_y, d->all_z,
+                  whole[0], whole[1], whole[2], total.us_per_wg);
+      mf_perf_record_csd(mf_perf_now_ns() - job->start, job->name);
+      break;
+   case CS_RELEASE_SHADOW:
+      shadow_ref_release_locked(&job->shadows[index]);
+      break;
+   case CS_FREE_BUFFERS:
+      free(job->used_wraps);
+      free(job->used);
+      break;
+   case CS_INVALIDATE: {
+      const struct mfcs_texture *t = &job->textures[index];
+      if (t->handle)
+         shadow_cache_invalidate_locked(t->handle, t->surface_id);
+      break;
+   }
+   case CS_LOG_DISPATCH:
+      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->name, d->all_x, d->all_y, d->all_z,
+            whole[0], whole[1], whole[2], (unsigned long long)total.us, total.slices > job->plan->count ? " sliced" : "");
+      break;
+   case CS_LOG_TEXTURE: {
+      const struct mfcs_texture *t = &job->textures[index];
+      logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", index, t->handle, t->va,
+            t->offset, t->width, t->height, t->pitch, t->pixel_format);
+      break;
+   }
+   case CS_LOG_ERROR:
+      logf_("mfcs: %s", job->err);
+      break;
+   default: abort();
+   }
+}
+
 void
 mfcs_log_failure(const char *what)
 {
@@ -1578,48 +1653,12 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    d.all_x = plan.groups[0];
    d.all_y = plan.groups[1];
    d.all_z = plan.groups[2];
-   uint64_t job_us = 0;
-   unsigned slices = 0;
-   if (ok) {
-      const uint64_t t0 = mf_perf_now_ns();
-      for (unsigned i = 0; i < plan.count && ok; i++) {
-         v = variants[i];
-         d.pipeline = &v->cp;
-         const struct pectin_cs_result result = pectin_cs_run(plan.boxes[i], cs_size(v->cp.local_size), v->uneven,
-                                                               v->us_per_wg, v->peak_us, cs_submit, &d, cs_decay);
-         v->us_per_wg = result.us_per_wg;
-         v->peak_us = result.peak_us;
-         slices += result.slices;
-         job_us += result.us;
-         ok = result.ok;
-      }
-      if (!ok) {
-         snprintf(err, err_size, "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
-                  p->name, rp_last_kr(), slices, d.all_x, d.all_y, d.all_z, plan.whole[0], plan.whole[1], plan.whole[2],
-                  v->us_per_wg);
-      }
-      mf_perf_record_csd(mf_perf_now_ns() - t0, p->name);
-   }
-   for (uint32_t k = 0; k < ncs_sh; k++)
-      shadow_ref_release_locked(&cs_sh[k]);
-   free(used_wraps);
-   free(used);
-   if (ok && p->usage.tex_write_mask) {
-      for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++)
-         if ((p->usage.tex_write_mask & (1u << t)) && bind->textures[t].handle)
-            shadow_cache_invalidate_locked(bind->textures[t].handle, bind->textures[t].surface_id);
-   }
-   if (ok && g_log) {
-      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", p->name, d.all_x, d.all_y, d.all_z,
-            plan.whole[0], plan.whole[1], plan.whole[2], (unsigned long long)job_us, slices > plan.count ? " sliced" : "");
-      for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++)
-         if (used_tex & (1u << t))
-            logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", t, bind->textures[t].handle,
-                  bind->textures[t].va, bind->textures[t].offset, bind->textures[t].width, bind->textures[t].height,
-                  bind->textures[t].pitch, bind->textures[t].pixel_format);
-   }
-   else
-      logf_("mfcs: %s", err);
+   struct cs_submission job = {
+      .dispatch = &d, .variants = variants, .plan = &plan, .shadows = cs_sh, .used_wraps = used_wraps, .used = used,
+      .textures = bind->textures, .name = p->name, .err = err, .err_size = err_size,
+   };
+   ok = pectin_cs_finish(ok, plan.count, ncs_sh, p->usage.tex_write_mask, used_tex, g_log != NULL,
+                         &job, cs_run_box, cs_finish_step);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }

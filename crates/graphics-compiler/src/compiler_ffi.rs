@@ -73,6 +73,41 @@ unsafe extern "C" fn pectin_cs_run(
     )
 }
 
+/// # Safety
+/// Hold the compiler lock and supply a live dispatch context, a compiled
+/// variant for each box, and exactly the acquired prefix of the shadow array.
+/// Both callbacks must run synchronously without unwinding. The box callback
+/// retains all resources. The step callback releases only the indicated
+/// shadow or buffer arrays and must leave the other context fields live.
+// SAFETY: Unique implementation of pectin_cs_finish in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_finish(
+    ready: bool,
+    boxes: u32,
+    shadows: u32,
+    writes: u32,
+    used: u32,
+    logging: bool,
+    context: *mut c_void,
+    run_box: unsafe extern "C" fn(*mut c_void, u32) -> RunResult,
+    apply: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
+) -> bool {
+    compiler::Submission {
+        ready,
+        boxes,
+        shadows,
+        writes,
+        log_textures: logging.then_some(used),
+    }
+    .finish(
+        // SAFETY: Only compiled indices are selected, before releasing any bindings.
+        |index| unsafe { run_box(context, index) },
+        // SAFETY: Each acquired shadow is released once, then both allocations.
+        // Later callbacks use only live textures and diagnostic fields.
+        |step, index, total| unsafe { apply(context, step, index, total) },
+    )
+}
+
 // SAFETY: Unique scalar export declared in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_image_end(base: u32, width: u32, height: u32, bytes: u32) -> u32 {

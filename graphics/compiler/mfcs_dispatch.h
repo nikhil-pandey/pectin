@@ -196,4 +196,13 @@ struct pectin_cs_result pectin_cs_run(struct pectin_cs_box box, struct pectin_cs
                                       bool uneven, float us_per_wg, float peak_us,
                                       pectin_cs_submit submit, void *context, float (*decay)(float, float));
 
+/* Run compiled boxes synchronously under the compiler lock. The shadow
+ * count includes only successfully acquired references, even on failure. */
+enum {
+   CS_BEGIN, CS_RECORD, CS_RELEASE_SHADOW, CS_FREE_BUFFERS, CS_INVALIDATE, CS_LOG_DISPATCH, CS_LOG_TEXTURE, CS_LOG_ERROR,
+};
+bool pectin_cs_finish(bool ready, uint32_t boxes, uint32_t shadows, uint32_t writes, uint32_t used, bool logging,
+                      void *context, struct pectin_cs_result (*run_box)(void *, uint32_t),
+                      void (*apply)(void *, uint8_t, uint32_t, struct pectin_cs_result));
+
 #endif

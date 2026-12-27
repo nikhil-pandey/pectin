@@ -316,6 +316,7 @@ flowchart TD
     Usage --> Barriers[Workgroup barriers and divergent loop exits]
     Barriers --> Dispatch[Workgroup planning and adaptive slicing]
     Dispatch --> Variant[Compute shader variant preparation]
+    Dispatch --> Completion[Compute submission and cleanup]
     Variant --> Hoist[Imageblock flush hoisting]
     Hoist --> Rounds[Workgroup coarsening and uniformity]
     Rounds --> Flush[Compute imageblock copies]
@@ -391,7 +392,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -616,6 +617,12 @@ The [dispatch test](../tests/graphics/dispatch/parity.c) matched 128,296 binding
 request checked without allocating it. Separate optimized and sanitized runs matched all 65,536 scratch bytes,
 buffer views, read-only masks and diagnostics across 811 completed and 7,381 rejected dispatch loops.
 Both Darwin objects import the Rust function. Verify mapped client buffers on the Pi.
+
+Compute submission from `89549d6` keeps timing, allocation release and native diagnostics under the compiler
+lock. Rust sequences workgroup boxes, accounts for failed slices and releases acquired resources in order.
+The dispatch fixture checks 8,192 completion traces. A separate C comparison matched 1,639 setup failures,
+1,368 submission failures and 5,185 successes, including 65,328 releases and 16,486 invalidations. All 85
+offline submission records matched. Both Darwin objects reference Rust. Verify live scheduling on the Pi.
 
 Compute and render parameter packing from `dc83be0` matched 4,096 blocks of each kind, including empty
 and sparse tables, unbound render slots, repeated levels and relative mip offsets. The parity test uses a
