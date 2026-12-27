@@ -55,21 +55,15 @@ pub const TF_MIX: i32 = 4;
 pub const TF_CMA: i32 = 6;
 pub const TF_CM4: i32 = 8;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Stages {
-    op: i32,
-    inputs: [i32; 2],
-    count: i32,
+pub(crate) struct Inputs {
+    pub op: i32,
+    pub kinds: [i32; 2],
+    pub count: usize,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Stages>() == 16 && align_of::<Stages>() == 4);
-    assert!(offset_of!(Stages, op) == 0);
-    assert!(offset_of!(Stages, inputs) == 4);
-    assert!(offset_of!(Stages, count) == 12);
-};
+pub(crate) fn textured(kind: i32) -> bool {
+    matches!(kind, TEX..=RRRG | GGGG..=RRR1 | DFR..=ARX)
+}
 
 pub fn normalise(
     fs: i32,
@@ -78,7 +72,7 @@ pub fn normalise(
     texfn: i32,
     taps: i32,
     symmetry: i32,
-) -> Option<Stages> {
+) -> Option<Inputs> {
     let (op, mut inputs) = match fs {
         0 if (COLOR..=HDR_BACKDROP_QUARTER).contains(&op) => (op, inputs),
         1 => (COLOR, [0, 0]),
@@ -124,10 +118,10 @@ pub fn normalise(
     inputs
         .iter()
         .all(|i| (0..INPUT_COUNT).contains(i))
-        .then_some(Stages {
+        .then_some(Inputs {
             op,
-            inputs,
-            count: count as i32,
+            kinds: inputs,
+            count,
         })
 }
 
@@ -142,14 +136,6 @@ pub fn mode(value: i32) -> i32 {
         0..=2 => value, // add, subtract, reverse subtract
         _ => -1,
     }
-}
-
-impl Stages {
-    pub const INVALID: Self = Self {
-        op: 0,
-        inputs: [0, 0],
-        count: -1,
-    };
 }
 
 pub(crate) const SKIP: i32 = 1;

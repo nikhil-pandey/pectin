@@ -68,6 +68,13 @@ static void check_raster(void)
 int main(void)
 {
    check_raster();
+   /* record_draw checked the blend range immediately after normalise. */
+   struct mfws_draw color = {.fs = MFWS_FS_COLOR};
+   for (color.blend = MFWS_BLEND_NONE - 1; color.blend <= MFWS_BLEND_ADC + 1; ++color.blend) {
+      struct stage_draw stages;
+      assert(reference_normalise(&color, &stages));
+      assert(normalise(&color, &stages) == (color.blend >= MFWS_BLEND_NONE && color.blend <= MFWS_BLEND_ADC));
+   }
    for (int value = -2; value < 16; ++value) {
       assert(v3d_factor(value) == pectin_v3d_factor(value));
       assert(v3d_mode(value) == pectin_v3d_mode(value));

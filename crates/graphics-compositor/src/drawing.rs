@@ -25,6 +25,36 @@ pub struct Stages {
 }
 
 impl Stages {
+    pub(crate) fn resolve(
+        inputs: crate::stage::Inputs,
+        texture: impl Fn(usize) -> (i32, u32),
+        blend: impl FnOnce() -> i32,
+    ) -> Option<Self> {
+        use crate::compositor::{BGRA8, R8};
+        let mut stages = Self {
+            op: inputs.op,
+            inputs: inputs.kinds,
+            count: 0,
+            used: [false; 2],
+            formats: [0; 2],
+        };
+        for slot in 0..inputs.count {
+            if crate::stage::textured(inputs.kinds[slot]) {
+                let (format, bpp) = texture(slot);
+                stages.count = slot as i32 + 1;
+                stages.used[slot] = true;
+                // Older clients use one byte per pixel with the default format.
+                stages.formats[slot] = if format == BGRA8 && bpp == 1 {
+                    R8
+                } else {
+                    format
+                };
+            }
+        }
+        // MFWS_BLEND_NONE through MFWS_BLEND_ADC.
+        (0..=8).contains(&blend()).then_some(stages)
+    }
+
     fn slots(&self) -> impl Iterator<Item = usize> + '_ {
         (0..2).filter(|&slot| self.used[slot])
     }

@@ -127,6 +127,37 @@ fn program_id(table: &mut [u32; 31], program: u32) -> u64 {
     0
 }
 
+pub(crate) fn program_index(key: u64, slot: usize) -> Option<usize> {
+    // Zero means no color program. IDs 1 through 31 address the dense table.
+    let id = (key >> (47 + 5 * slot)) & 31;
+    (id as usize).checked_sub(1)
+}
+
+pub(crate) fn programs(table: &[u32; 31], key: u64) -> [u32; 2] {
+    [0, 1].map(|slot| program_index(key, slot).map_or(0, |index| table[index]))
+}
+
+// Only the two-plane linear filter assumes a plain Y′CbCr conversion
+// matrix. Inspect its active coefficients and diagnostic switch lazily.
+pub(crate) fn video_texels(
+    [width, height]: [u32; 2],
+    [chroma_width, chroma_height]: [u32; 2],
+    pitch: u32,
+    matrix: impl Fn(usize) -> f32,
+    disabled: impl FnOnce() -> bool,
+) -> bool {
+    width < 8
+        || height < 2
+        || chroma_width < 3
+        || chroma_height < 3
+        || matrix(0) != matrix(4)
+        || matrix(0) != matrix(8)
+        || matrix(1) != 0.0
+        || matrix(10) != 0.0
+        || pitch & 3 != 0
+        || disabled()
+}
+
 pub fn texture_key(
     table: &mut [u32; 31],
     second: bool,

@@ -60,12 +60,6 @@ _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(stage_draw, 28, 4);
-CHECK_FIELD(stage_draw, op, 0);
-CHECK_FIELD(stage_draw, in, 4);
-CHECK_FIELD(stage_draw, ntex, 12);
-CHECK_FIELD(stage_draw, used, 16);
-CHECK_FIELD(stage_draw, fmt, 20);
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);

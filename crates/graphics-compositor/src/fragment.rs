@@ -89,7 +89,7 @@ impl<'a> Fragment<'a> {
     }
 
     fn has_program(&self, slot: usize) -> bool {
-        (self.key >> (47 + slot * 5)) & 31 != 0
+        crate::pipeline::program_index(self.key, slot).is_some()
     }
 
     fn extra(&self) -> u32 {
@@ -140,8 +140,7 @@ impl<'a> Fragment<'a> {
         let zero = b.imm_float(0.0);
         // mfws_in_textured in mfws.h. DFR and DFA are ordinary texture
         // inputs here. Their distance decoding belongs to the SDF passes.
-        if matches!(kind, stage::TEX..=stage::RRRG | stage::GGGG..=stage::RRR1 | stage::DFR..=stage::ARX)
-        {
+        if stage::textured(kind) {
             return b.textured_input(kind, self.format(slot), self.texture_color(slot), one);
         }
         let u = b.channel(self.uv[slot], 0);

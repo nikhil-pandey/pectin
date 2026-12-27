@@ -285,13 +285,6 @@ ubo_load(nir_builder *b, unsigned ncomp, unsigned index, nir_def *off)
 #define KEY_ONEPASS (1ull << 60) /* the whole key of the pipeline that copies RT0 to RT1 */
 static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 
-/* what sample_ycc2p takes for granted about the map to RGB; true for every Y'CbCr matrix */
-static bool
-ycc2p_plain(const float m[12])
-{
-   return m[0] == m[4] && m[0] == m[8] && m[1] == 0.0f && m[10] == 0.0f;
-}
-
 #include "pipeline.h"
 
 #include "color_nir.h"
@@ -308,9 +301,7 @@ static nir_shader *
 build_fs(uint64_t key)
 {
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_fs");
-   /* Resolve the two program IDs under g_lock. The builder borrows no global state. */
-   const unsigned first = KEY_CPROG(key, 0), second = KEY_CPROG(key, 1);
-   pectin_build_fragment(color_builder(&b), key, first ? g_cprogs[first - 1] : 0, second ? g_cprogs[second - 1] : 0);
+   pectin_build_fragment(color_builder(&b), key, g_cprogs);
    return b.shader;
 }
 
@@ -983,7 +974,7 @@ record_draw(uint32_t conn, const void *draw)
       return false;
    const struct mfws_draw *d = draw;
    struct stage_draw stages;
-   if (!normalise(d, &stages) || d->blend < MFWS_BLEND_NONE || d->blend > MFWS_BLEND_ADC)
+   if (!normalise(d, &stages))
       return decline("normalise/blend", d);
    const char *reason = validate_target(d, &stages);
    if (reason)

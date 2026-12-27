@@ -30,6 +30,32 @@ unsafe extern "C" fn pectin_texture_key(
     pipeline::texture_key(table, second, program, clamp, texels, mip)
 }
 
+/// # Safety
+/// The caller lends a two-plane texture's inline matrix. Only coefficients
+/// reached by the filter checks must be initialized. The switch reader
+/// accepts a static, nul-terminated name and returns synchronously.
+// SAFETY: Unique definition of the pipeline.h export.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_video_texels(
+    width: u32,
+    height: u32,
+    chroma_width: u32,
+    chroma_height: u32,
+    pitch: u32,
+    matrix: &[core::mem::MaybeUninit<f32>; 12],
+    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
+) -> bool {
+    pipeline::video_texels(
+        [width, height],
+        [chroma_width, chroma_height],
+        pitch,
+        // SAFETY: The filter checks only initialized coefficients in their original order.
+        |i| unsafe { matrix[i].assume_init() },
+        // SAFETY: The switch name is immutable and lives for the whole call.
+        || unsafe { off(c"videofilter".as_ptr()) },
+    )
+}
+
 type Compile = unsafe extern "C" fn(u32, u64, CompilePlan) -> bool;
 
 /// # Safety

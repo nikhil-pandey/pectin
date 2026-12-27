@@ -58,16 +58,32 @@ struct stage_draw {
    int fmt[2];
 };
 
-struct pectin_stages {
-   int op, in[2], count; /* count = -1 for an unsupported draw */
+_Static_assert(sizeof(struct stage_draw) == 28 && _Alignof(struct stage_draw) == 4, "stage layout");
+_Static_assert(offsetof(struct stage_draw, op) == 0 && offsetof(struct stage_draw, in) == 4 &&
+               offsetof(struct stage_draw, ntex) == 12 && offsetof(struct stage_draw, used) == 16 &&
+               offsetof(struct stage_draw, fmt) == 20, "stage fields");
+
+struct pectin_texture_format {
+   int format;
+   uint32_t bpp;
 };
 
-_Static_assert(sizeof(struct pectin_stages) == 16 && _Alignof(struct pectin_stages) == 4, "pectin_stages layout");
-_Static_assert(offsetof(struct pectin_stages, op) == 0, "pectin_stages.op");
-_Static_assert(offsetof(struct pectin_stages, in) == 4, "pectin_stages.in");
-_Static_assert(offsetof(struct pectin_stages, count) == 12, "pectin_stages.count");
+_Static_assert(sizeof(struct pectin_texture_format) == 8 && _Alignof(struct pectin_texture_format) == 4 &&
+               offsetof(struct pectin_texture_format, format) == 0 && offsetof(struct pectin_texture_format, bpp) == 4,
+               "texture format");
+_Static_assert(MFWS_BLEND_NONE == 0 && MFWS_BLEND_ADC == 8, "blend range");
 
-struct pectin_stages pectin_stages(int fs, int op, int first, int second, int texfn, int taps, int symmetry);
+static inline struct pectin_texture_format
+stage_format(const void *draw, uint32_t slot)
+{
+   const struct mfws_draw *d = draw;
+   const struct mfws_surface *s = &d->tex[slot];
+   return (struct pectin_texture_format){s->fmt, s->fmt == MFWS_FMT_BGRA8 ? s->bpp : 0};
+}
+
+bool pectin_stages(int fs, int op, int first, int second, int texfn, int taps, int symmetry, const void *draw,
+                   struct pectin_texture_format (*texture)(const void *, uint32_t), const int *blend,
+                   struct stage_draw *stages);
 int pectin_v3d_factor(int factor);
 int pectin_v3d_mode(int mode);
 
@@ -76,20 +92,8 @@ normalise(const struct mfws_draw *d, struct stage_draw *n)
 {
    const bool explicit_stages = d->fs == 0;
    const bool blur = explicit_stages && d->op == MFWS_OP_BLUR;
-   struct pectin_stages stages = pectin_stages(d->fs, explicit_stages ? d->op : 0,
-                                               explicit_stages ? d->in[0] : 0, explicit_stages ? d->in[1] : 0,
-                                               d->texfn, blur ? d->blur_taps : 0, blur ? d->blur_sym : 0);
-   if (stages.count < 0)
-      return false;
-   *n = (struct stage_draw){.op = stages.op, .in = {stages.in[0], stages.in[1]}};
-   for (int i = 0; i < stages.count; ++i) {
-      if (mfws_in_textured(n->in[i])) {
-         const struct mfws_surface *s = &d->tex[i];
-         n->ntex = i + 1;
-         n->used[i] = true;
-         n->fmt[i] = s->fmt == MFWS_FMT_BGRA8 && s->bpp == 1 ? MFWS_FMT_R8 : s->fmt;
-      }
-   }
-   return true;
+   return pectin_stages(d->fs, explicit_stages ? d->op : 0,
+                         explicit_stages ? d->in[0] : 0, explicit_stages ? d->in[1] : 0,
+                         d->texfn, blur ? d->blur_taps : 0, blur ? d->blur_sym : 0, d, stage_format, &d->blend, n);
 }
 #endif

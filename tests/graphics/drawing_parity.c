@@ -6,7 +6,6 @@
 #include <string.h>
 
 static bool mfws_off(const char *name) { return false; }
-static bool ycc2p_plain(const float m[12]) { return true; }
 #include "pipeline.h"
 
 static struct pectin_recording open, parked;

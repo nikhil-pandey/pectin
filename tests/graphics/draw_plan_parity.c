@@ -5,7 +5,6 @@
 #include <stdio.h>
 
 static bool mfws_off(const char *name) { (void)name; return false; }
-static bool ycc2p_plain(const float m[12]) { (void)m; return true; }
 
 #include "pipeline.h"
 #include "draw_plan_reference.inc"

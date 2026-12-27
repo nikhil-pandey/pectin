@@ -63,6 +63,8 @@ _Static_assert(offsetof(struct pectin_pipeline, glass_matrix) == 104, "pipeline.
 _Static_assert(offsetof(struct pectin_pipeline, glass_complement) == 108, "pipeline.glass_complement");
 
 uint64_t pectin_pipeline_key(struct pectin_pipeline settings);
+bool pectin_video_texels(uint32_t width, uint32_t height, uint32_t chroma_width, uint32_t chroma_height,
+                          uint32_t pitch, const float matrix[12], bool (*off)(const char *));
 uint64_t pectin_texture_key(uint32_t table[31], bool second, uint32_t program, bool clamp, bool texels, bool mip);
 
 static inline struct pectin_pipeline
@@ -114,8 +116,7 @@ texture_key(uint32_t table[31], const struct mfws_surface *s, int fmt, bool seco
 {
    const uint32_t program = s->cparams && mfws_cprog_ok(s->cprog) ? s->cprog : 0;
    const bool texels = s->linear && mfws_fmt_ycc_planes(fmt) &&
-      (s->width < 8 || s->height < 2 || s->c_width < 3 || s->c_height < 3 || !ycc2p_plain(s->ycc) ||
-       (s->pitch & 3u) || mfws_off("videofilter"));
+      pectin_video_texels(s->width, s->height, s->c_width, s->c_height, s->pitch, s->ycc, mfws_off);
    return pectin_texture_key(table, second, program, program && s->cclamp, texels, s->next_mix > 0.0f);
 }
 static inline uint64_t

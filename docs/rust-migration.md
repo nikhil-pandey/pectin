@@ -376,6 +376,7 @@ flowchart TD
     BatchFinish --> Submit[Batch submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
+    Pipeline --> StageSelection[Stage formats, blend range and YCC filters]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
     VertexShader --> Shader
     Pipeline --> Sampling[Texture sampling and conversion]
@@ -416,7 +417,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -1023,6 +1024,10 @@ batch lifetime and submission.
   matched. An injected failure starting a hardware clear retained the original draw path and reacquired
   the lock. That trace matched three submissions, three waits, two syncs, five draws and three hardware clears.
   The offline renderer, failure recovery and 131 shared jobs passed. Both Darwin objects call Rust.
+- [x] Port shader program lookup, active texture formats, blend validation and YCC filter decisions from
+  `203d427` after the submission changes. Match 497,664 filter decisions, 195,000 stage and blend cases
+  and 3,072 program pairs. The stage fixture includes both invalid blend boundaries. All 2,571 NIR checks,
+  seven traces, failure recovery, offline rendering and 131 shared jobs passed. Both Darwin objects use Rust.
 - [x] Move startup, closed-batch scheduling, failure recovery and receipt accounting from `203d427` into
   Rust. The direct comparison matched 2,336 startup and 16,384 batch sequences, including 72 allocation
   failure positions, 1,240 asynchronous submissions and 1,984 synchronous submissions. Both Darwin objects

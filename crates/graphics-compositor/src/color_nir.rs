@@ -387,11 +387,12 @@ unsafe extern "C" fn pectin_build_vertex(b: Builder<'_>) {
 
 /// # Safety
 /// Supply a fresh, exclusive fragment builder, the immutable color_ops table
-/// and the two program words resolved for this key. No pointer is retained.
+/// and a shared, initialized program table under g_lock. The builder only
+/// receives the two program words selected by the key.
 // SAFETY: Sole definition of the corresponding color_nir.h declaration.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_build_fragment(b: Builder<'_>, key: u64, program0: u32, program1: u32) {
-    b.build_fragment(key, [program0, program1]);
+unsafe extern "C" fn pectin_build_fragment(b: Builder<'_>, key: u64, programs: &[u32; 31]) {
+    b.build_fragment(key, crate::pipeline::programs(programs, key));
 }
 
 export!(pectin_fragment_stages(b, key: u64, program0: u32, program1: u32, color: Def<'a>,
