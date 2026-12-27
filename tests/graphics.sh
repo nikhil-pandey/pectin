@@ -19,6 +19,7 @@ OUT="$out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 source "$ROOT/flags.sh"
 read -ra libs < "$out/mesa.libs"
+graphics_libs=("$out/lib/libmfv3d.a" "$out/lib/libpectin_graphics_compositor.a")
 # Compile the command dumper only for the offline tests. Mesa's decoder
 # references both packet revisions even on a V3D 7.1 device.
 mesa="$out/../mesa/src/broadcom"
@@ -36,7 +37,7 @@ xcrun ar rcs libdiagnostics.a validation.o decoder.o clif.o dump42.o dump71.o
 for name in mip_cache depth_stencil open_passes queue compositor_failures; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+        "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
 
@@ -54,15 +55,20 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
     # This host-only executable links the local LLVM archives.
     xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+        "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
         "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
     "./$name"
 done
+# Retain the instrumented C reference. Stable Rust does not instrument
+# its atomic operations for ThreadSanitizer, so run that check on C only.
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize="$check" -fno-sanitize-recover=all \
-        -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$ROOT/compositor/stream.c" -o stream
-    TSAN_OPTIONS=halt_on_error=1 ./stream
+        -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$ROOT/compositor/stream.c" -o stream_c
+    TSAN_OPTIONS=halt_on_error=1 ./stream_c
 done
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "${graphics_libs[@]}" -o stream
+./stream
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
         -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" -o tint_wait
@@ -71,13 +77,13 @@ done
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" "$ROOT/compositor/mfws.c" "$ROOT/v3d/mfv3d_job.c" -o shared_jobs \
-    "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+    "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
 for name in prepared register_intervals byte_dot v3d71_cl mfws; do
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+        "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     if [[ "$name" == mfws ]]; then
         python3 -B - <<'REPLAY'
 import subprocess

@@ -79,6 +79,7 @@ record(void *who)
    return NULL;
 }
 
+#ifdef __APPLE__
 static void *
 look(void *arg)
 {
@@ -115,9 +116,11 @@ stream_thread(void)
    return MACH_PORT_NULL;
 }
 
+#endif
 int
 main(void)
 {
+#ifdef __APPLE__
    /* the stream runs at the fixed priority of the thread that starts it */
    thread_extended_policy_data_t fixed = { .timeshare = 0 };
    thread_precedence_policy_data_t by = { .importance = 12 };
@@ -125,6 +128,7 @@ main(void)
                             THREAD_EXTENDED_POLICY_COUNT));
    CHECK(!thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_PRECEDENCE_POLICY, (thread_policy_t)&by,
                             THREAD_PRECEDENCE_POLICY_COUNT));
+#endif
    CHECK(mf_stream_start(run) && mf_stream_start(run));
    CHECK(!mf_stream_here());
    mf_stream_drain();
@@ -132,6 +136,7 @@ main(void)
    mf_stream_drain();
    last[0] = 0;
    ran = 0;
+#ifdef __APPLE__
    policy_t mine, its;
    const integer_t p = priority(pthread_mach_thread_np(pthread_self()), &mine), q = priority(stream_thread(), &its);
    if (mine == POLICY_RR)
@@ -153,6 +158,7 @@ main(void)
    last[0] = 0;
    ran = 0;
 
+#endif
    /* an operation that nobody is woken for runs when someone waits */
    usleep(5000);
    number(0, 1);

@@ -30,3 +30,34 @@ cc_library(
     textual_hdrs = ["src/broadcom/common/v3d_device_info.c"],
     visibility = ["//visibility:public"],
 )
+
+# Test-only Mesa declarations used by the native V3D surface reference.
+# Keep its packet enums and microtile dimensions tied to the pinned source.
+genrule(
+    name = "job_declarations",
+    testonly = True,
+    srcs = [
+        "src/broadcom/cle/gen_pack_header.py",
+        "src/broadcom/cle/v3d_packet.xml",
+        "src/broadcom/common/v3d_tfu.h",
+        "src/broadcom/common/v3d_tiling.c",
+        "src/broadcom/common/v3d_tiling.h",
+    ],
+    outs = ["mesa_job.h"],
+    cmd = """
+        python3 $(location src/broadcom/cle/gen_pack_header.py) $(location src/broadcom/cle/v3d_packet.xml) 71 |
+            sed -n '/^enum V3D71_/,/^};/p' > $@
+        cat $(location src/broadcom/common/v3d_tfu.h) >> $@
+        sed -n '/^enum v3d_tiling_mode {/,/^};/p' $(location src/broadcom/common/v3d_tiling.h) >> $@
+        sed -n '/^v3d_utile_.*(int cpp)/,/^}/p' $(location src/broadcom/common/v3d_tiling.c) |
+            sed 's/^v3d_utile_/static uint32_t v3d_utile_/' >> $@
+    """,
+)
+
+cc_library(
+    name = "job_headers",
+    testonly = True,
+    hdrs = [":job_declarations"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)

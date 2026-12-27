@@ -6,6 +6,7 @@
 
 use crate::abi::{BackendOps, Buffer, Device};
 use crate::device::{Counters, Pass, Trace, copy_name, page_aligned};
+use crate::job::render::Job;
 use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::null_mut;
@@ -40,7 +41,6 @@ unsafe extern "C" {
     static pectin_v3d_info_size: usize;
     safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
     fn pectin_v3d_has_draw_index(info: *const c_void) -> bool;
-    fn pectin_v3d_read_pass(job: *const c_void, queued: bool, pass: *mut Pass);
     fn mf_perf_trace(fmt: *const c_char, ...);
     static pectin_v3d_clock: c_int;
     #[cfg(target_os = "macos")]
@@ -395,13 +395,30 @@ extern "C" fn mf_perf_record_shadow_tfu(ns: u64) {
 /// target alive, and for successful jobs supply initialized command lists.
 // SAFETY: mfv3d.h passes enum mf_rp_end as a 32-bit scalar.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const c_void, reason: u32, pending: u32) {
+unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, pending: u32) {
     with_frame(|frame| {
         let mut pass = Pass::default();
         if !job.is_null() {
-            // SAFETY: The bridge reads only the promised job fields and
-            // writes to a separate, initialized local projection.
-            unsafe { pectin_v3d_read_pass(job, pending != 0, &mut pass) };
+            // SAFETY: Read only the initialized fields. A queued job retains
+            // its first render target even when encoding failed.
+            if pending != 0 {
+                // SAFETY: The retained BO's surface identifier is stable.
+                unsafe {
+                    let bo = (*job).rt[0].surf.bo;
+                    pass.has_surface = !bo.is_null() && (*bo).surface_id != 0;
+                }
+            }
+            // SAFETY: The caller lends the list metadata for a successful job.
+            unsafe {
+                if !(*job).failed {
+                    pass.valid = true;
+                    pass.bcl = (*job).bcl.offset();
+                    pass.indirect = (*job).indirect.offset();
+                    pass.rcl = (*job).rcl.offset();
+                    pass.emit = (*job).perf_st_emit;
+                    pass.grid = (*job).perf_st_grid;
+                }
+            }
         }
         frame.counters.render_pass(ns, pass, reason, pending);
     });

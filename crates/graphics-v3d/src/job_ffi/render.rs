@@ -1,0 +1,345 @@
+//! Native render-job storage, buffer ownership and borrowed rectangle lists.
+
+use crate::abi::{Buffer, Device, SubmitCl};
+use crate::device_ffi::{mf_bo_destroy, mf_perf_record_sync};
+use crate::job::Surface;
+use crate::job::render::{DepthTarget, Grid, Job, LOAD, Pool, Rect, Sync};
+use core::ptr::null_mut;
+
+// SAFETY: mfv3d_device_abi.c calls the same header-only pectin_grid as the Metal
+// renderer. It takes two tile counts by value and returns a four-word grid.
+unsafe extern "C" {
+    safe fn pectin_v3d_supertile_grid(x: u32, y: u32) -> Grid;
+}
+
+fn grid(job: &Job) -> Grid {
+    pectin_v3d_supertile_grid(job.draw_tiles_x, job.draw_tiles_y)
+}
+
+/// # Safety
+/// The caller lends an initialized array valid and immutable for 'a. A zero
+/// count accepts a null pointer. The 32-bit count fits an LP64 slice.
+unsafe fn rectangles<'a>(rects: *const Rect, count: u32) -> &'a [Rect] {
+    if count == 0 {
+        return &[];
+    }
+    // SAFETY: Nonempty lists have count contiguous, aligned mf_rect elements.
+    unsafe { core::slice::from_raw_parts(rects, count as usize) }
+}
+
+/// # Safety
+/// Supply a live BO and the exclusive, initialized job. Existing BO handles
+/// and the incoming handle must stay readable while the list is examined.
+unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
+    let count = job.bo_count as usize;
+    let Some(buffers) = job.bos.get(..count) else {
+        job.failed = true;
+        return;
+    };
+    // SAFETY: The incoming and previously registered descriptors are live.
+    // Read only the handle, since other BO fields may change independently.
+    let handle = unsafe { (*bo).handle };
+    for &known in buffers {
+        // SAFETY: Only the job's initialized, retained list prefix is inspected.
+        if known == bo || (handle != 0 && unsafe { (*known).handle } == handle) {
+            return;
+        }
+    }
+    if let Some(slot) = job.bos.get_mut(count) {
+        *slot = bo;
+        job.bo_count += 1;
+    } else {
+        job.failed = true;
+    }
+}
+
+/// # Safety
+/// Supply an exclusive initialized job and a retained BO. The caller keeps
+/// referenced buffers live through submission and GPU completion.
+// SAFETY: mfv3d_cl.h's generated relocation callback targets this symbol.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_add_bo(job: *mut Job, bo: *mut Buffer) {
+    // SAFETY: Packet emission serializes job changes and retains all BOs.
+    unsafe { add_buffer(&mut *job, bo) }
+}
+
+/// # Safety
+/// Lend an initialized job and its two control lists for the call.
+// SAFETY: Unique mfv3d.h entry point, reading only control-list metadata.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_has_room(job: *const Job, bcl: u32, indirect: u32) -> bool {
+    // SAFETY: The job is shared and stable for this query.
+    unsafe { &*job }.has_room(bcl, indirect)
+}
+
+/// # Safety
+/// Lend an exclusive initialized job and two readable targets. All non-null
+/// BOs must remain live until the job and its GPU work are finished.
+// SAFETY: The fixed-size array decays to a pointer in mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_set_zs_targets(
+    job: *mut Job,
+    targets: *const [DepthTarget; 2],
+    format: u32,
+    clear_depth: f32,
+    clear_stencil: u8,
+) {
+    // SAFETY: Copy both targets before taking the exclusive job borrow.
+    let targets = unsafe { targets.read() };
+    // SAFETY: This caller owns all mutation of the job before submission.
+    let job = unsafe { &mut *job };
+    job.has_zs = true;
+    job.zs_format = format;
+    job.clear_depth = clear_depth;
+    job.clear_stencil = clear_stencil;
+    job.zs = targets;
+    for target in targets {
+        if !target.surf.bo.is_null() {
+            // SAFETY: The caller retains the target's buffer and job BOs.
+            unsafe { add_buffer(job, target.surf.bo) }
+        }
+    }
+}
+
+/// # Safety
+/// Supply an exclusive, initialized job. If present, zs describes a live
+/// surface whose BO the caller retains through GPU completion.
+// SAFETY: Unique mfv3d.h attachment entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_set_zs(
+    job: *mut Job,
+    zs: *const Surface,
+    mut format: u32,
+    load: u32,
+    store: bool,
+    clear_depth: f32,
+    clear_stencil: u8,
+) {
+    let mut targets = [DepthTarget::default(); 2];
+    // SAFETY: A null descriptor denotes transient depth/stencil.
+    if let Some(&surf) = unsafe { zs.as_ref() } {
+        format = surf.format;
+        targets[0] = DepthTarget {
+            surf,
+            load: load == LOAD,
+            store,
+            ..DepthTarget::default()
+        };
+    }
+    // SAFETY: Targets are local initialized records copied during this call.
+    unsafe { mf_job_set_zs_targets(job, &targets, format, clear_depth, clear_stencil) }
+}
+
+/// # Safety
+/// Supply an initialized job, with all pending GPU uses retired. Non-pooled
+/// control lists and tile BOs are exclusively owned by this job and must
+/// belong to its device. Pooled BOs remain the pool owner's responsibility.
+// SAFETY: Unique mfv3d.h job cleanup entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_destroy(job: *mut Job) {
+    // SAFETY: The caller owns the job through completion of cleanup.
+    let job = unsafe { &mut *job };
+    if !job.pooled {
+        for bo in [
+            job.bcl_bo,
+            job.rcl_bo,
+            job.indirect_bo,
+            job.tile_alloc,
+            job.tile_state,
+        ] {
+            // SAFETY: Each allocation belongs to this device, or is null
+            // after partial setup. No submitted work still references it.
+            unsafe { mf_bo_destroy(job.dev, bo) }
+        }
+    }
+    job.bcl_bo = null_mut();
+    job.rcl_bo = null_mut();
+    job.indirect_bo = null_mut();
+    job.tile_alloc = null_mut();
+    job.tile_state = null_mut();
+}
+
+/// # Safety
+/// Return an exclusive pool to its allocating device after every job using
+/// it has retired. Each non-null BO is a distinct pool-owned allocation.
+// SAFETY: Unique mfv3d.h pool cleanup entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
+    // SAFETY: The caller initialized the pool and holds it exclusively.
+    let p = unsafe { &*pool };
+    for bo in [p.bcl, p.rcl, p.indirect, p.tile_alloc, p.tile_state] {
+        // SAFETY: These are retired allocations from dev, or null.
+        unsafe { mf_bo_destroy(dev, bo) }
+    }
+    // SAFETY: All fields are pointer or integer words. Reset the complete
+    // native allocation, including its tail padding, for pool reuse.
+    unsafe { pool.write_bytes(0, 1) }
+}
+
+/// # Safety
+/// Lend the initialized job for the duration of the native RCL query.
+// SAFETY: Private entry point used by mfv3d_job.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_v3d_cover_usable(job: *const Job) -> bool {
+    // SAFETY: The native encoder supplies a stable job while computing coverage.
+    unsafe { &*job }.cover_usable()
+}
+
+/// # Safety
+/// Lend the initialized job and one readable rectangle for the call.
+// SAFETY: Unique mfv3d.h coverage query.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_touches(job: *const Job, rect: *const Rect) -> bool {
+    // SAFETY: Both inputs stay live and immutable for this query.
+    let job = unsafe { &*job };
+    // SAFETY: Only read the caller's rectangle when coverage is available.
+    !job.cover_usable() || job.touches(grid(job), unsafe { rect.read() })
+}
+
+/// # Safety
+/// Lend an initialized, exclusive job and two disjoint-from-job rectangle
+/// arrays of the requested lengths. Empty arrays may be null.
+// SAFETY: Unique mfv3d.h coverage update.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_cover(
+    job: *mut Job,
+    touch: *const Rect,
+    ntouch: u32,
+    full: *const Rect,
+    nfull: u32,
+) {
+    // SAFETY: The caller mutates this job only through the encoder.
+    let job = unsafe { &mut *job };
+    if job.tile_cover {
+        // SAFETY: The two rectangle lists are shared only for this call.
+        let (touch, full) = unsafe { (rectangles(touch, ntouch), rectangles(full, nfull)) };
+        job.cover(grid(job), touch, full);
+    }
+}
+
+/// # Safety
+/// Lend a stable initialized job for this query.
+// SAFETY: Unique mfv3d.h coverage query.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_render_px(job: *const Job) -> u64 {
+    // SAFETY: The immutable job borrow ends before return.
+    let job = unsafe { &*job };
+    job.render_pixels(|| grid(job))
+}
+
+/// # Safety
+/// Supply an exclusive, initialized job and a readable copy surface. Retain
+/// all BOs through completion and lend n rectangles outside the job.
+unsafe fn copy_target(
+    job: *mut Job,
+    copy: *const Surface,
+    rects: *const Rect,
+    count: u32,
+    only: bool,
+) -> bool {
+    // SAFETY: Copy the surface before borrowing the initialized job.
+    let Some(&copy) = (unsafe { copy.as_ref() }) else {
+        return false;
+    };
+    // SAFETY: Job mutation is exclusive before submission.
+    let job = unsafe { &mut *job };
+    if !job.can_copy(&copy, only) || copy.bo.is_null() || job.color.bo.is_null() {
+        return false;
+    }
+    // SAFETY: Both surface BOs are retained and their handles immutable.
+    if unsafe { (*copy.bo).handle == (*job.color.bo).handle } {
+        return false;
+    }
+    // SAFETY: Retain the copy target in the job's list. Its owner keeps it live.
+    unsafe { add_buffer(job, copy.bo) }
+    // SAFETY: The borrowed list is valid and does not overlap the mutable job.
+    let rects = unsafe { rectangles(rects, count) };
+    job.attach_copy(grid(job), copy, rects, only);
+    true
+}
+
+/// # Safety
+/// See copy_target for the required job, surface and rectangle lifetimes.
+// SAFETY: Unique mfv3d.h combined render-and-copy entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_copy(
+    job: *mut Job,
+    copy: *const Surface,
+    rects: *const Rect,
+    count: u32,
+) -> bool {
+    // SAFETY: Forward the caller's borrows unchanged.
+    unsafe { copy_target(job, copy, rects, count, false) }
+}
+
+/// # Safety
+/// See copy_target for the required job, surface and rectangle lifetimes.
+// SAFETY: Unique mfv3d.h copy-only entry point.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_copy_only(
+    job: *mut Job,
+    copy: *const Surface,
+    rects: *const Rect,
+    count: u32,
+) -> bool {
+    // SAFETY: Forward the caller's borrows unchanged.
+    unsafe { copy_target(job, copy, rects, count, true) }
+}
+
+/// # Safety
+/// Lend two distinct, exclusive initialized jobs after mf_job_call has
+/// checked compatible grids, attachments and a nonempty part bounding box.
+// SAFETY: Private mfv3d_job.c entry point after the native branch packet.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
+    // SAFETY: The parent encoder owns both the caller and called list.
+    let (job, part) = unsafe { (&mut *job, &mut *part) };
+    job.merge_coverage(grid(job), part);
+}
+
+/// # Safety
+/// Supply an exclusively owned, successfully encoded job and the separate
+/// zeroed submit record from mf_job_end. Its control-list BOs are exclusively
+/// writable until submission. Every referenced BO must have live metadata
+/// through GPU completion. No mapping is accessed here.
+// SAFETY: The native encoder calls this only after successful RCL emission.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_v3d_finish_submission(
+    job: *mut Job,
+    submit: *mut SubmitCl,
+    bcl_start: u32,
+    bcl_end: u32,
+) -> bool {
+    // SAFETY: Both descriptors are initialized and exclusively lent.
+    let (job, submit) = unsafe { (&mut *job, &mut *submit) };
+    let Some(buffers) = job.bos.get(..job.bo_count as usize) else {
+        return false;
+    };
+    submit.bcl_start = bcl_start;
+    submit.bcl_end = bcl_end;
+    // SAFETY: The native encoder retains the three required job BOs.
+    unsafe {
+        submit.rcl_start = (*job.rcl_bo).offset;
+        submit.qma = (*job.tile_alloc).offset;
+        submit.qms = (*job.tile_alloc).size;
+        submit.qts = (*job.tile_state).offset;
+    }
+    submit.rcl_end = submit.rcl_start.wrapping_add(job.rcl.offset());
+    for (bo, written) in job.uploads() {
+        // SAFETY: Completed CL writes precede publishing the upload range.
+        unsafe { (*bo).upload_bytes = written }
+    }
+    let mut sync = Sync::default();
+    for (index, &bo) in buffers.iter().enumerate() {
+        // SAFETY: Registered buffers stay live, with stable metadata while
+        // the caller composes the submission. No CPU mapping is borrowed.
+        sync.record(submit, index, unsafe { &*bo });
+    }
+    if sync.synced != 0 || sync.skipped != 0 {
+        mf_perf_record_sync(0, sync.synced, sync.skipped, 0, 0);
+    }
+    job.perf_sync_bytes = sync.synced;
+    job.perf_skip_bytes = sync.skipped;
+    submit.bo_handle_count = job.bo_count;
+    true
+}

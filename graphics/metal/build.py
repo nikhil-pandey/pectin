@@ -216,7 +216,7 @@ def link(arch: str, webkit: Path) -> Path:
     hevc = PROJECT / "media/hevc"
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
-    mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_mesa.a"]
+    mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_graphics_compositor.a", out / "lib/libpectin_mesa.a"]
     res_dir = subprocess.check_output([CLANG, "-print-resource-dir"], text=True).strip()
     res_inc = f"{res_dir}/include"
 
@@ -254,7 +254,8 @@ def link(arch: str, webkit: Path) -> Path:
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
     link_libs = [str(TBD / name) for name in TBDS]
     lib_mtime = mfws_libs[0].stat().st_mtime
-    mfws_srcs = [GRAPHICS / "compositor" / name for name in ("mfws.h", "mfws.c", "stream.h", "stream.c")]
+    mfws_srcs = [GRAPHICS / "compositor" / name for name in ("mfws.h", "mfws.c", "stream.h", "stream_abi.c")]
+    mfws_srcs.extend((PROJECT / "crates/graphics-compositor/src").rglob("*.rs"))
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]
     if stale:
         raise RuntimeError(

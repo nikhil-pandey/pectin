@@ -32,19 +32,21 @@ fi
   bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
     --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
     --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" \
-    //crates/graphics-v3d //crates/graphics-compiler
+    //crates/graphics-v3d //crates/graphics-compiler //crates/graphics-compositor
 )
 RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
+COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
 OBJS=()
-for f in mfv3d_device_abi mfv3d_shader mfv3d_job mfv3d_iokit mfws stream; do
+for f in mfv3d_device_abi mfv3d_shader mfv3d_job mfv3d_iokit mfws stream_abi; do
   dir=v3d
-  case "$f" in mfws|stream) dir=compositor ;; esac
+  case "$f" in mfws|stream_abi) dir=compositor ;; esac
   "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"
   OBJS+=("$OUT/obj/$f.o")
 done
 rm -f "$OUT/lib/libmfv3d.a"
 xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$V3D"
+install -m 644 "$COMPOSITOR" "$OUT/lib/libpectin_graphics_compositor.a"
 
 LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"

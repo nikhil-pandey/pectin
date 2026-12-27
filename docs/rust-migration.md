@@ -263,10 +263,12 @@ flowchart TD
     AIR --> Compiler[Shader compiler]
     Compiler --> Zstd[LLVM zstd stubs]
     Compiler --> V3D[V3D shaders and jobs]
-    V3D --> Device[V3D device and buffers]
+    V3D --> Layout[Image layout and transfer descriptors]
+    Layout --> Device[V3D device and buffers]
     GPU[GPU test tool] --> V3D
     GPU --> Offline[Offline V3D backend]
-    Metal --> Compositor[Compositor and stream]
+    Metal --> Stream[Command stream]
+    Stream --> Compositor[Compositor]
     Compositor --> V3D
     Device --> Drivers
     Drivers --> Display[Display]
@@ -289,7 +291,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout integrated
     class V3D,Compiler active
 ```
 
@@ -329,7 +331,7 @@ table after deletion. Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
-| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | — | — | — | — | — |
+| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` | — | — | — | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/main.rs` | — | — | — | — | — |
 | 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | — | — | — | — | — |
@@ -354,7 +356,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
 | 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
-| 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
+| 7. Compositor | In progress | Existing stream and shared-job tests, WindowServer, scaling and display output. |
 | 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
 
@@ -421,12 +423,31 @@ Mesa layout access. The command-list and packed-dot workloads produced byte-iden
 with both the default and optimized Rust archives. The optimized workload used C sanitizers with leak checks
 disabled. Real device submission still needs a Pi.
 
+The initial job port from `10a5fc7` covers the following parts of `mfv3d_job.c`. Keep the file row open until
+every part passes review. The C reference for the extracted functions lives in `tests/graphics/job_reference.inc`.
+
+- [x] Image layout and texture transfer descriptors. Compared 66,248 layout cases and 509,214 descriptors.
+- [x] Coverage, clipping, buffer lists, depth attachments, cleanup and submission descriptors.
+- [ ] Job setup, pooling, draw encoding, packet emission and compute dispatch.
+
+The same two patched Mesa workloads matched the C output including all six command-list dumps on Linux ARM64.
+The image layout includes Mesa 26.3.2 tiling rules from `src/broadcom/common/v3d_tiling.c`.
+
 ### Compiler verification evidence
 
 The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
 unsupported. The parity harness compares return values and output buffers with the C reference. Both Darwin
 architectures passed a synthetic link check with the compiler archive before its consumer. Verify with the full
 Metal bundle and static LLVM on macOS before retiring the reference.
+
+### Compositor verification evidence
+
+The command stream from `10a5fc7` runs in `libpectin_graphics_compositor.a`. Native locks, thread creation,
+priority and dispatch use `stream_abi.c`. The same stream test ran against C and Rust on Linux ARM64 using
+test-only pthread and semaphore adapters. It covers wraparound, wakeups, retries, nested waits and 160,000
+records from four producers. Mach priority and thread suspension checks run only on macOS. The native suite
+retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sanitizer instrumentation.
+A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
 
 ### Verification checklist for each port
 

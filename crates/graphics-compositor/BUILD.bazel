@@ -1,0 +1,48 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+config_setting(
+    name = "metal",
+    constraint_values = ["@platforms//os:macos"],
+    values = {"compilation_mode": "opt"},
+)
+
+rust_static_library(
+    name = "graphics-compositor",
+    srcs = [
+        "src/lib.rs",
+        "src/stream.rs",
+        "src/stream_ffi.rs",
+    ],
+    crate_name = "pectin_graphics_compositor",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": [
+            "-Cpanic=abort",
+            "-Cembed-bitcode=yes",
+            "-Clto=fat",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//tests/graphics/stream:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":graphics-compositor"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":graphics-compositor"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/graphics/stream:stream_c",
+        "//tests/graphics/stream:stream_rust",
+    ],
+)

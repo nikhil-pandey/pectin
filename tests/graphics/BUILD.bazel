@@ -77,3 +77,26 @@ cc_test(
         "@mesa//:drm_headers",
     ],
 )
+
+cc_test(
+    name = "job_parity",
+    size = "small",
+    srcs = [
+        "job_parity.c",
+        "job_reference.inc",
+    ],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = [
+        ":device_mesa",
+        "//crates/graphics-v3d",
+        "//graphics/v3d:device_abi",
+        "//graphics/v3d:offline_headers",
+        "@mesa//:job_headers",
+    ],
+)
+
+exports_files(
+    ["test_stream.c"],
+    visibility = ["//tests/graphics/stream:__pkg__"],
+)

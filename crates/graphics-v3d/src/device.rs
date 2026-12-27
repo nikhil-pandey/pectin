@@ -112,7 +112,6 @@ pub(crate) struct Counters {
 
 // Only these fields of mf_job are used by the frame recorder. A failed job
 // can still be queued, but its lists and supertile counts are unavailable.
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Pass {
     pub bcl: u32,
@@ -124,9 +123,8 @@ pub(crate) struct Pass {
     pub has_surface: bool,
 }
 
-// Match LP64 graphics/v3d/mfv3d.h and mfv3d_device_abi.c.
+// Match LP64 graphics/v3d/mfv3d.h.
 const _: () = {
-    assert!(size_of::<Pass>() == 24 && align_of::<Pass>() == 4);
     assert!(size_of::<FlushCaller>() == 24 && offset_of!(FlushCaller, ns) == 16);
     assert!(size_of::<Counters>() == 632 && align_of::<Counters>() == 8);
     assert!(offset_of!(Counters, mem_hits) == 40);

@@ -1,0 +1,36 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_library(
+    name = "linux_headers",
+    testonly = True,
+    hdrs = [
+        "dispatch/dispatch.h",
+        "mach/mach.h",
+        "os/lock.h",
+    ],
+    includes = ["."],
+)
+
+[
+    cc_test(
+        name = "stream_" + lang,
+        size = "small",
+        srcs = [
+            "//graphics/compositor:stream.h",
+            "//graphics/compositor:" + source,
+            "//tests/graphics:test_stream.c",
+        ],
+        copts = ["-Igraphics/compositor"],
+        linkopts = ["-pthread"],
+        visibility = ["//crates/graphics-compositor:__pkg__"],
+        deps = libs + select({
+            "@platforms//os:linux": [":linux_headers"],
+            "//conditions:default": [],
+        }),
+    )
+    for lang, source, libs in [
+        ("c", "stream.c", []),
+        ("rust", "stream_abi.c", ["//crates/graphics-compositor"]),
+    ]
+]

@@ -1,6 +1,7 @@
-/* Native declarations for crates/graphics-v3d/src/device_ffi.rs.
+/* Native declarations for the Rust V3D device and job encoder.
  * Keep platform macros, Mesa's inline helper and printf varargs in C. */
 #include "mfv3d.h"
+#include "grid.h"
 #include "broadcom/common/v3d_device_info.h"
 #include "drm-uapi/v3d_drm.h"
 
@@ -50,23 +51,9 @@ mf_perf_trace(const char *fmt, ...)
       pectin_v3d_trace_append(event, (size_t)n < sizeof(event) ? (size_t)n : sizeof(event) - 1);
 }
 
-/* Keep the native job layout with the encoder until it is ported. */
-struct pectin_v3d_pass {
-   uint32_t bcl, indirect, rcl, emit, grid;
-   bool valid, has_surface;
-};
-
-void
-pectin_v3d_read_pass(const struct mf_job *job, bool queued, struct pectin_v3d_pass *pass)
+/* Same inline grid calculation as Metal. The render list permits 255 supertiles. */
+PectinGrid
+pectin_v3d_supertile_grid(uint32_t x, uint32_t y)
 {
-   if (queued && job->rt[0].surf.bo)
-      pass->has_surface = job->rt[0].surf.bo->surface_id != 0;
-   if (job->failed)
-      return;
-   pass->valid = true;
-   pass->bcl = (uintptr_t)job->bcl.next - (uintptr_t)job->bcl.base;
-   pass->indirect = (uintptr_t)job->indirect.next - (uintptr_t)job->indirect.base;
-   pass->rcl = (uintptr_t)job->rcl.next - (uintptr_t)job->rcl.base;
-   pass->emit = job->perf_st_emit;
-   pass->grid = job->perf_st_grid;
+   return pectin_grid(x, y, 255);
 }

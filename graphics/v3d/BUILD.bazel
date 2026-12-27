@@ -3,6 +3,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 cc_library(
     name = "offline_headers",
     hdrs = [
+        "grid.h",
         "mfv3d.h",
         "mfv3d_offline.h",
     ],
