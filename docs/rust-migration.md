@@ -295,7 +295,8 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Batch[Batch order and texture sync]
-    Batch --> V3D
+    Batch --> Picture[Repeated picture detection]
+    Picture --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> Sampling[Texture sampling and conversion]
     Sampling --> Fragment[Stage inputs, shadows and distance fields]
@@ -330,7 +331,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -614,6 +615,9 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
 - [x] Compare 1,176 draw ring states against `ef59039`, including 569,184 paired texture reservations,
   25,872 placements and 51 cache capacity boundaries. All 131 simulated jobs passed again with the Rust
   render state and draw ring ports linked together. The native caller compiled for both Darwin targets.
+- [x] Port picture eligibility, source decisions and generation history from `009ddcf`. Compare 4,096
+  history updates, including slot collisions, intervening writes and changed content. Keep raw byte hashing
+  native because unsampled client texels can be unwritten. Rust only borrows the locked history.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

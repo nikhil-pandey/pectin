@@ -255,7 +255,7 @@ def link(arch: str, webkit: Path) -> Path:
     link_libs = [str(TBD / name) for name in TBDS]
     lib_mtime = mfws_libs[0].stat().st_mtime
     compositor_inputs = (
-        "mfws.h", "mfws.c", "batch.h", "color_nir.h", "geometry.h", "pipeline.h", "rings.h",
+        "mfws.h", "mfws.c", "batch.h", "color_nir.h", "geometry.h", "picture.h", "pipeline.h", "rings.h",
         "stage.h", "upload.h", "validation.h", "stream.h", "stream_abi.c",
     )
     mfws_srcs = [GRAPHICS / "compositor" / name for name in compositor_inputs]

@@ -12,6 +12,7 @@ exports_files(
         "batch.h",
         "geometry.h",
         "mfws.h",
+        "picture.h",
         "pipeline.h",
         "rings.h",
         "stage.h",

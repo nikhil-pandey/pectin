@@ -1,6 +1,7 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
 #include "batch.h"
+#include "picture.h"
 #include "rings.h"
 #include "upload.h"
 #include "stage.h"
@@ -102,7 +103,7 @@ static struct batch g_batch;
 static struct batch g_parked;
 /* What the compositor last drew into a small image. QuartzCore renders its labels and icons again for every picture,
  * mostly with the same result. An identical batch is dropped while nobody else has written the image. */
-static struct drawn { uint32_t handle; uint64_t hash, gen; } g_drawn[256];
+static struct drawn g_drawn[256];
 
 struct sub_slot {
    struct mf_job_pool pool;
@@ -1437,6 +1438,8 @@ switch_target_locked(const struct mfws_surface *dst, const struct mfws_surface *
       submit_batch_locked(false);
 }
 
+/* Uploaded client storage may include unwritten texels. Keep the native
+ * byte operation here so Rust never borrows those rows as initialized slices. */
 static uint64_t
 hash_bytes(uint64_t h, const void *data, size_t n)
 {
@@ -1457,17 +1460,15 @@ hash_bytes(uint64_t h, const void *data, size_t n)
 static bool
 same_picture_locked(void)
 {
-   if (!g_batch.hash || g_batch.job.load != MF_LOAD_CLEAR || g_batch.nparts || g_batch.job.failed ||
-       !g_batch.gen_before || !g_batch.gen_after || mfws_off("samepic"))
+   if (!pectin_picture_eligible(g_batch.hash, g_batch.job.load == MF_LOAD_CLEAR, g_batch.nparts,
+                                g_batch.job.failed, g_batch.gen_before, g_batch.gen_after) || mfws_off("samepic"))
       return false;
    const struct mfws_surface *t = &g_batch.dst;
    const uint32_t shape[] = { t->va, t->bo_offset, t->width, t->height, t->pitch, (uint32_t)t->fmt, t->alpha_off,
                               t->alpha_pitch, g_batch.draws };
    uint64_t h = hash_bytes(g_batch.hash, shape, sizeof(shape));
    h = hash_bytes(h, g_batch.job.clear_color, sizeof(g_batch.job.clear_color));
-   struct drawn *e = &g_drawn[t->handle % (sizeof(g_drawn) / sizeof(g_drawn[0]))];
-   const bool same = e->handle == t->handle && e->hash == h && e->gen == g_batch.gen_before;
-   *e = (struct drawn){ t->handle, h, g_batch.gen_after };
+   const bool same = pectin_picture_record(g_drawn, t->handle, h, g_batch.gen_before, g_batch.gen_after);
    if (mf_perf_tracing())
       mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.draws);
    return same;
@@ -1707,7 +1708,7 @@ begin_locked(const struct mfws_surface *dst, enum mf_load_action load, const flo
    g_batch.active = true;
    g_batch.gen_before = held_gen ? held_gen : dst->gen;
    g_batch.gen_after = 0;
-   g_batch.hash = dst->surface_id || (uint64_t)dst->width * dst->height > 256 * 1024 ? 0 : 1;
+   g_batch.hash = pectin_picture_start(dst->surface_id, dst->width, dst->height);
    g_batch.nforeign = 0;
    g_batch.vb_used = g_batch.param_used = 0;
    g_batch.upload_sm_used = g_batch.upload_lg_used = 0;
@@ -2297,7 +2298,8 @@ draw_locked(const struct mfws_draw *d)
          const struct mfws_surface *s = &d->tex[t];
          if (!n.used[t])
             continue;
-         if (use_big[t] || (staged[t] ? mfws_fmt_has_plane1(n.fmt[t]) : !s->gen || !s->gpu_clean)) {
+         if (!pectin_picture_source(use_big[t], staged[t], mfws_fmt_has_plane1(n.fmt[t]),
+                                    !staged[t] && s->gen && s->gpu_clean)) {
             h = 0;
          } else if (staged[t]) {
             for (uint32_t y = 0; y < s->height; y++)
