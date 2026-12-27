@@ -6,4 +6,6 @@
 
 mod compiler;
 mod compiler_ffi;
+mod shadow;
+mod shadow_ffi;
 mod zstd_stubs;

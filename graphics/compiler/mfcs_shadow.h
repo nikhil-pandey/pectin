@@ -1,0 +1,89 @@
+/* Private interface for pooled buffers and tiled texture copies in mfcs.c.
+ * The caller holds g_lock. Rust sees only initialized value records and
+ * returns indices into the caller's arrays. No GPU pointer crosses this ABI. */
+#ifndef PECTIN_MFCS_SHADOW_H
+#define PECTIN_MFCS_SHADOW_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define RP_BO_POOL_MAX 24u
+#define RP_SHADOW_CACHE_MAX 64u
+#define PECTIN_SHADOW_LEVELS 15u
+
+struct pectin_bo_pool {
+   uint32_t size[RP_BO_POOL_MAX];
+   uint32_t count, mapped;
+};
+
+/* UINT32_MAX means allocate a new BO on take, or destroy the returned BO
+ * on give. Otherwise give removes this many buffers from the front. */
+uint32_t pectin_bo_take(const struct pectin_bo_pool *pool, uint32_t bytes, bool mapped);
+uint32_t pectin_bo_give(const struct pectin_bo_pool *pool, uint32_t bytes);
+
+struct pectin_shadow_key {
+   uint64_t gen;
+   uint32_t handle, width, height, format, levels;
+   uint32_t level_offset[PECTIN_SHADOW_LEVELS], level_pitch[PECTIN_SHADOW_LEVELS];
+};
+
+struct pectin_mip_store {
+   uint64_t next_gen;
+   uint32_t offset, stride, width, height, layers, is_2d, raster;
+   uint32_t level_width[PECTIN_SHADOW_LEVELS], level_height[PECTIN_SHADOW_LEVELS];
+};
+
+uint32_t pectin_shadow_dirty(uint32_t dirty, uint32_t levels);
+/* A miss returns UINT32_MAX. A hit returns the levels to refresh. */
+uint32_t pectin_shadow_lookup(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *view,
+                              uint32_t dirty, uint32_t pins);
+/* Zero means evict this entry. Otherwise mark the returned levels dirty. */
+uint32_t pectin_shadow_store(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *root,
+                             const struct pectin_mip_store *store);
+
+struct pectin_shadow_slot {
+   uint64_t lru_tick;
+   uint32_t handle, offset, surface_id, bytes, pins;
+};
+
+struct pectin_shadow_removals {
+   uint32_t count;
+   uint8_t index[RP_SHADOW_CACHE_MAX]; /* each index is relative to the list after earlier removals */
+};
+
+/* The scratch array describes the cache in order. The planner can compact
+ * the scratch slots while selecting the next entry. */
+struct pectin_shadow_removals pectin_shadow_evict(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
+                                                 uint32_t count, uint32_t need, uint32_t handle, uint32_t offset);
+struct pectin_shadow_removals pectin_shadow_invalidate(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
+                                                      uint32_t count, uint32_t handle, uint32_t surface_id);
+bool pectin_shadow_cacheable(uint64_t gen, uint32_t need);
+bool pectin_shadow_fits(uint32_t count, uint64_t used, uint32_t bytes);
+
+_Static_assert(sizeof(struct pectin_bo_pool) == 104 && _Alignof(struct pectin_bo_pool) == 4 &&
+               offsetof(struct pectin_bo_pool, size) == 0 && offsetof(struct pectin_bo_pool, count) == 96 &&
+               offsetof(struct pectin_bo_pool, mapped) == 100, "pectin_bo_pool");
+_Static_assert(sizeof(struct pectin_shadow_key) == 152 && _Alignof(struct pectin_shadow_key) == 8 &&
+               offsetof(struct pectin_shadow_key, gen) == 0 && offsetof(struct pectin_shadow_key, handle) == 8 &&
+               offsetof(struct pectin_shadow_key, width) == 12 && offsetof(struct pectin_shadow_key, height) == 16 &&
+               offsetof(struct pectin_shadow_key, format) == 20 && offsetof(struct pectin_shadow_key, levels) == 24 &&
+               offsetof(struct pectin_shadow_key, level_offset) == 28 &&
+               offsetof(struct pectin_shadow_key, level_pitch) == 88, "pectin_shadow_key");
+_Static_assert(sizeof(struct pectin_mip_store) == 160 && _Alignof(struct pectin_mip_store) == 8 &&
+               offsetof(struct pectin_mip_store, next_gen) == 0 && offsetof(struct pectin_mip_store, offset) == 8 &&
+               offsetof(struct pectin_mip_store, stride) == 12 && offsetof(struct pectin_mip_store, width) == 16 &&
+               offsetof(struct pectin_mip_store, height) == 20 && offsetof(struct pectin_mip_store, layers) == 24 &&
+               offsetof(struct pectin_mip_store, is_2d) == 28 && offsetof(struct pectin_mip_store, raster) == 32 &&
+               offsetof(struct pectin_mip_store, level_width) == 36 &&
+               offsetof(struct pectin_mip_store, level_height) == 96, "pectin_mip_store");
+_Static_assert(sizeof(struct pectin_shadow_slot) == 32 && _Alignof(struct pectin_shadow_slot) == 8 &&
+               offsetof(struct pectin_shadow_slot, lru_tick) == 0 && offsetof(struct pectin_shadow_slot, handle) == 8 &&
+               offsetof(struct pectin_shadow_slot, offset) == 12 && offsetof(struct pectin_shadow_slot, surface_id) == 16 &&
+               offsetof(struct pectin_shadow_slot, bytes) == 20 && offsetof(struct pectin_shadow_slot, pins) == 24,
+               "pectin_shadow_slot");
+_Static_assert(sizeof(struct pectin_shadow_removals) == 68 && _Alignof(struct pectin_shadow_removals) == 4 &&
+               offsetof(struct pectin_shadow_removals, count) == 0 &&
+               offsetof(struct pectin_shadow_removals, index) == 4, "pectin_shadow_removals");
+
+#endif

@@ -48,3 +48,11 @@ exports_files(
     ["mfcs_dispatch.h"],
     visibility = ["//tests/graphics/dispatch:__pkg__"],
 )
+
+exports_files(
+    [
+        "mfcs.h",
+        "mfcs_shadow.h",
+    ],
+    visibility = ["//tests/graphics/shadow:__pkg__"],
+)

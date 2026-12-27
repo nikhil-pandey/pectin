@@ -1,0 +1,246 @@
+//! Reuse of transient GPU buffers and cached raster-to-tiled texture copies.
+//! Native callers hold the compiler lock and retain all GPU allocations.
+#![forbid(unsafe_code)]
+
+use core::mem::offset_of;
+
+const POOL_CAPACITY: usize = 24;
+const POOL_BYTES: u64 = 64 << 20;
+const LEVELS: usize = 15;
+pub const CAPACITY: usize = 64;
+const CACHE_BYTES: u64 = 128 << 20;
+
+#[repr(C)]
+pub struct BufferPool {
+    size: [u32; POOL_CAPACITY],
+    count: u32,
+    mapped: u32,
+}
+
+impl BufferPool {
+    fn sizes(&self) -> &[u32] {
+        &self.size[..(self.count as usize).min(POOL_CAPACITY)]
+    }
+
+    pub fn take(&self, bytes: u32, mapped: bool) -> Option<u32> {
+        // Keep GPU-only buffers unmapped. Prefer the first exact match and
+        // reject large buffers that would waste more than half their capacity.
+        let mut best = None;
+        let mut best_size = u32::MAX;
+        for (i, &size) in self.sizes().iter().enumerate() {
+            if size < bytes || (self.mapped & (1 << i) != 0) != mapped {
+                continue;
+            }
+            if size > bytes.wrapping_mul(2) && size > 256 << 10 {
+                continue;
+            }
+            if size < best_size {
+                best = Some(i as u32);
+                best_size = size;
+                if size == bytes {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    pub fn give(&self, bytes: u32) -> Option<u32> {
+        if u64::from(bytes) > POOL_BYTES / 2 {
+            return None;
+        }
+        let sizes = self.sizes();
+        let mut total = u64::from(bytes) + sizes.iter().copied().map(u64::from).sum::<u64>();
+        for (i, &size) in sizes.iter().enumerate() {
+            if sizes.len() - i < POOL_CAPACITY && total <= POOL_BYTES {
+                return Some(i as u32);
+            }
+            total -= u64::from(size);
+        }
+        Some(sizes.len() as u32)
+    }
+}
+
+#[repr(C)]
+pub struct Key {
+    generation: u64,
+    handle: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+    levels: u32,
+    level_offset: [u32; LEVELS],
+    level_pitch: [u32; LEVELS],
+}
+
+#[repr(C)]
+pub struct MipStore {
+    next_generation: u64,
+    offset: u32,
+    stride: u32,
+    width: u32,
+    height: u32,
+    layers: u32,
+    is_2d: u32,
+    raster: u32,
+    level_width: [u32; LEVELS],
+    level_height: [u32; LEVELS],
+}
+
+pub fn dirty_for_view(dirty: u32, levels: u32) -> u32 {
+    if levels == 1 { dirty & 1 } else { dirty }
+}
+
+impl Key {
+    fn matches(&self, view: &Self) -> bool {
+        let levels = view.levels as usize;
+        // A level-zero view can share a full tiled chain. A chain requires
+        // every raster offset and pitch, including level zero, to agree.
+        (1..=LEVELS).contains(&levels)
+            && (levels == 1 || self.levels == view.levels)
+            && self.generation == view.generation
+            && self.handle == view.handle
+            && self.width == view.width
+            && self.height == view.height
+            && self.format == view.format
+            && self.level_offset[..levels] == view.level_offset[..levels]
+            && self.level_pitch[..levels] == view.level_pitch[..levels]
+    }
+
+    pub fn lookup(&self, view: &Self, dirty: u32, pins: u32) -> Option<u32> {
+        let refresh = dirty_for_view(dirty, view.levels);
+        // Never modify a copy held by another reader.
+        (view.generation != 0 && self.matches(view) && (refresh == 0 || pins == 0))
+            .then_some(refresh)
+    }
+
+    pub fn changed_levels(&self, root: &Self, store: &MipStore) -> u32 {
+        if root.generation == 0
+            || store.next_generation == 0
+            || root.generation == store.next_generation
+            || store.is_2d == 0
+            || store.layers > 1
+            || root.levels <= 1
+            || store.raster == 0
+            || !self.matches(root)
+        {
+            return 0;
+        }
+        let mut changed = 0;
+        for level in 0..root.levels as usize {
+            if self.level_offset[level] == store.offset
+                && self.level_pitch[level] == store.stride
+                && store.level_width[level] == store.width
+                && store.level_height[level] == store.height
+            {
+                changed |= 1 << level;
+            }
+        }
+        changed
+    }
+}
+
+pub fn cacheable(generation: u64, need: u32) -> bool {
+    generation != 0 && u64::from(need) <= CACHE_BYTES / 2
+}
+
+pub fn fits(count: u32, used: u64, bytes: u32) -> bool {
+    (count as usize) < CAPACITY && used.saturating_add(u64::from(bytes)) <= CACHE_BYTES
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Slot {
+    lru_tick: u64,
+    handle: u32,
+    offset: u32,
+    surface_id: u32,
+    bytes: u32,
+    pins: u32,
+}
+
+#[repr(C)]
+pub struct Removals {
+    count: u32,
+    index: [u8; CAPACITY],
+}
+
+impl Removals {
+    fn remove(&mut self, slots: &mut [Slot], index: usize) {
+        self.index[self.count as usize] = index as u8;
+        self.count += 1;
+        slots.copy_within(index + 1.., index);
+    }
+}
+
+fn remove_matching(slots: &mut [Slot], matches: impl Fn(&Slot) -> bool) -> Removals {
+    let mut plan = Removals {
+        count: 0,
+        index: [0; CAPACITY],
+    };
+    let mut i = 0;
+    let mut count = slots.len();
+    while i < count {
+        if matches(&slots[i]) {
+            plan.remove(&mut slots[..count], i);
+            count -= 1;
+        } else {
+            i += 1;
+        }
+    }
+    plan
+}
+
+pub fn invalidate(slots: &mut [Slot], handle: u32, surface_id: u32) -> Removals {
+    remove_matching(slots, |slot| {
+        (handle != 0 || surface_id != 0)
+            && (slot.handle == handle || (surface_id != 0 && slot.surface_id == surface_id))
+    })
+}
+
+pub fn evict(slots: &mut [Slot], need: u32, handle: u32, offset: u32) -> Removals {
+    // Preserve release order: the returned BOs enter a FIFO pool.
+    let mut plan = remove_matching(slots, |slot| {
+        slot.pins == 0 && slot.handle == handle && slot.offset == offset
+    });
+    let mut count = slots.len() - plan.count as usize;
+    let mut used = slots[..count].iter().map(|s| u64::from(s.bytes)).sum();
+    while count > 0 && !fits(count as u32, used, need) {
+        let victim = slots[..count]
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.pins == 0 && slot.lru_tick < u64::MAX)
+            .min_by_key(|(_, slot)| slot.lru_tick);
+        let Some((index, slot)) = victim else {
+            break;
+        };
+        used -= u64::from(slot.bytes);
+        plan.remove(&mut slots[..count], index);
+        count -= 1;
+    }
+    plan
+}
+
+// Match graphics/compiler/mfcs_shadow.h on both host architectures.
+const _: () = {
+    assert!(size_of::<BufferPool>() == 104 && align_of::<BufferPool>() == 4);
+    assert!(offset_of!(BufferPool, size) == 0 && offset_of!(BufferPool, count) == 96);
+    assert!(offset_of!(BufferPool, mapped) == 100);
+    assert!(size_of::<Key>() == 152 && align_of::<Key>() == 8);
+    assert!(offset_of!(Key, generation) == 0 && offset_of!(Key, handle) == 8);
+    assert!(offset_of!(Key, width) == 12 && offset_of!(Key, height) == 16);
+    assert!(offset_of!(Key, format) == 20 && offset_of!(Key, levels) == 24);
+    assert!(offset_of!(Key, level_offset) == 28 && offset_of!(Key, level_pitch) == 88);
+    assert!(size_of::<MipStore>() == 160 && align_of::<MipStore>() == 8);
+    assert!(offset_of!(MipStore, next_generation) == 0 && offset_of!(MipStore, offset) == 8);
+    assert!(offset_of!(MipStore, stride) == 12 && offset_of!(MipStore, width) == 16);
+    assert!(offset_of!(MipStore, height) == 20 && offset_of!(MipStore, layers) == 24);
+    assert!(offset_of!(MipStore, is_2d) == 28 && offset_of!(MipStore, raster) == 32);
+    assert!(offset_of!(MipStore, level_width) == 36 && offset_of!(MipStore, level_height) == 96);
+    assert!(size_of::<Slot>() == 32 && align_of::<Slot>() == 8);
+    assert!(offset_of!(Slot, lru_tick) == 0 && offset_of!(Slot, handle) == 8);
+    assert!(offset_of!(Slot, offset) == 12 && offset_of!(Slot, surface_id) == 16);
+    assert!(offset_of!(Slot, bytes) == 20 && offset_of!(Slot, pins) == 24);
+    assert!(size_of::<Removals>() == 68 && align_of::<Removals>() == 4);
+    assert!(offset_of!(Removals, count) == 0 && offset_of!(Removals, index) == 4);
+};

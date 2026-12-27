@@ -268,6 +268,8 @@ flowchart TD
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
+    Compiler --> Shadow[Texture cache and buffer reuse]
+    Shadow --> Device
     Compiler --> Dispatch[Workgroup planning and adaptive slicing]
     Dispatch --> Compute
     Compiler --> Zstd[LLVM zstd stubs]
@@ -494,6 +496,12 @@ Both fused and separate arithmetic matched 6,336 plans, 284 runs and 10,609 subm
 with patched Mesa, 26 offline dispatches matched 46 shader hashes and 85 submission records. The workloads
 used synthetic NIR and dimensions from the grid and partial-group fixtures. Verify live timings and scheduling
 on the Pi.
+
+The shared render and compute cache from `b9d1b4a` uses Rust to select transient buffers, match or remove
+cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The
+comparison covered 7,200 pool decisions, 12,480 removal plans, 20,160 lookups and 2,520 mip stores. Linux
+ARM64 replayed the existing mip cache, depth/stencil and open-pass tests with patched Mesa. Both Darwin
+architectures compiled `mfcs.c` and linked the cache harness against the SDK. Run it on macOS before retirement.
 
 The AIR port from `8995a54` links into `libair2nir.a`. The BC1–5 parity target compares expression graphs,
 including signed channels and constants. An independent run with patched Mesa compared serialized NIR bytes for

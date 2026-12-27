@@ -41,7 +41,8 @@ bash "$root/tools/graphics/gpu_test/build.sh"
 for name in mip_cache depth_stencil open_passes compositor_failures; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+        "$out/lib/libpectin_graphics_compiler.a" "${graphics_libs[@]}" libdiagnostics.a \
+        "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
 
