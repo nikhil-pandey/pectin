@@ -285,8 +285,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace integrated
-    class Commands,Check,Decoder,Kept,Sand active
+    class Pace,Commands,Check,Decoder,Kept,Sand integrated
 ```
 
 ## Migration order and file map
@@ -298,16 +297,16 @@ table after deletion. Document any boundary change before implementing it.
 | Phase | Existing source | Rust destination | Reviewed | Host | Production wiring | Target | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `media/hevc/src/pace.c` | `hevc-decoder/src/pace.rs` | ✓ | ✓ | ✓ | — | — |
-| 2 | `drivers/video/hevc_layout.c` | `hevc-commands/src/layout.rs` | — | — | — | — | — |
-| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` | — | — | — | — | — |
-| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` | — | — | — | — | — |
-| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` | — | — | — | — | — |
-| 3 | `media/hevc/lib/params.c` | `hevc-decoder/src/params.rs` | — | — | — | — | — |
-| 3 | `media/hevc/lib/slice.c` | `hevc-decoder/src/slice.rs` | — | — | — | — | — |
-| 3 | `media/hevc/lib/emit.c` | `hevc-decoder/src/emit.rs` | — | — | — | — | — |
-| 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` | — | — | — | — | — |
-| 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` | — | — | — | — | — |
-| 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | — | — | — | — | — |
+| 2 | `drivers/video/hevc_layout.c` | `hevc-commands/src/layout.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` | ✓ | ✓ | ✓ | — | — |
+| 3 | `media/hevc/lib/params.c` | `hevc-decoder/src/params.rs` | ✓ | ✓ | ✓ | — | — |
+| 3 | `media/hevc/lib/slice.c` | `hevc-decoder/src/slice.rs` | ✓ | ✓ | ✓ | — | — |
+| 3 | `media/hevc/lib/emit.c` | `hevc-decoder/src/emit.rs` | ✓ | ✓ | ✓ | — | — |
+| 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` | ✓ | ✓ | ✓ | — | — |
+| 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` | ✓ | ✓ | ✓ | — | — |
+| 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` | ✓ | ✓ | ✓ | — | — |
 | 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` | — | — | — | — | — |
 | 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` | — | — | — | — | — |
 | 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` | — | — | — | — | — |
@@ -345,14 +344,43 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | --- | --- | --- |
 | 0. Foundation | In progress | Workspace and toolchain pins in place. CI, cache reuse and zero PR writes still need verification. |
 | 1. Pacing | Host verified (Linux ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
-| 2. Commands | In progress | Layout checks, command acceptance and rejection, kernel and user-space linkage. |
-| 3. Decoder | In progress | HEVC contexts and command stream match the reference. Retain table attribution. |
-| 4. Video | In progress | Pixel conversion, plugin loading, VideoToolbox integration and actual playback. |
+| 2. Commands | Host verified (Linux ARM64) | Verified driver linkage with synthetic bindings. Check actual hardware jobs. |
+| 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
+| 4. Video | In progress | Replay and SAND passed host comparisons. Verify real CoreFoundation ownership and playback. |
 | 5. V3D | Planned | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
 | 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
+
+### HEVC verification evidence
+
+The native baseline for commands, decoding, sample replay and conversion is `390e70a`. On Linux ARM64, run
+`bazel test //crates/...` in the default profile and with each of `--config=release` and `--config=sanitize`.
+Sanitizers instrument native C. The SAND comparison requires ARM64. The source files under `media/` and
+`drivers/video/` remain available as test references.
+
+| Area | Host comparison |
+| --- | --- |
+| Layout | 7,776,252 calls including boundaries and errors, comparing all output words |
+| Register writes and FIFO | Both C copies matched Rust for 60 register plans and 48,678 streams, including 13,619 rejections |
+| Decoder | 1,536 CABAC cases, 7 pictures, 2,603 FIFO words and 7 outputs, including tests for truncation, retries and resync |
+| Replay | 29,699 samples, parameter set retention, image release counts and the 48 MiB limit |
+| SAND | 4,000 guarded pictures and 14,700,006 samples, including padding and band boundaries |
+
+The [driver build](../kernel/interfaces/build.py) links the three HEVC commands from a freestanding ARM64 archive.
+It checks the reachable object for runtime dependencies, x18 and floating-point or SIMD registers. The pinned
+compiler warns that `+reserve-x18` will be retired. Recheck register allocation before changing the toolchain.
+A compile-only comparison using Clang 22 and synthetic bindings produced 439,172 bytes of executable code versus
+439,236 in C. Read-only data and writable data including BSS stayed at 72,840 and 24,565 bytes respectively.
+Synthetic bindings cannot validate addresses in the target kernel or the native Wi-Fi configuration.
+
+The [Metal build](../graphics/metal/build.py) links the commands, decoder and VideoToolbox archives in the ARM64
+slice. The optimized macOS decoder uses `no_std`, abort-on-panic and link-time optimization so its bounds checks do
+not pull in a hosted panic runtime with thread-local storage. A Darwin ARM64 smoke link against stub system symbols
+verified private HEVC symbols and no thread-local sections. It does not cover the SDK, signing, ARM64e conversion or
+actual playback. The NEON converter retains the pixel layout and traversal order. Advisory prefetch hints are omitted
+because stable Rust lacks a matching intrinsic. Measure timing on hardware before retiring the C reference.
 
 ### Verification checklist for each port
 

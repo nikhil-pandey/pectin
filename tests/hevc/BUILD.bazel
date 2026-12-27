@@ -51,3 +51,161 @@ cc_test(
         "//media/hevc/src:pace_header",
     ],
 )
+
+cc_test(
+    name = "layout_c",
+    size = "small",
+    srcs = ["layout.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+    deps = [
+        "//drivers/video:commands_headers",
+        "//drivers/video:layout_reference",
+    ],
+)
+
+cc_test(
+    name = "layout_rust",
+    size = "small",
+    srcs = [
+        "commands_layout.c",
+        "layout.c",
+    ],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+    deps = [
+        "//crates/hevc-commands",
+        "//drivers/video:commands_headers",
+    ],
+)
+
+cc_library(
+    name = "layout_workload",
+    testonly = True,
+    srcs = ["layout.c"],
+    copts = ["-UNDEBUG"],
+    local_defines = [
+        "hfe_sizes(...)=checked_sizes(__VA_ARGS__)",
+    ],
+    deps = ["//drivers/video:commands_headers"],
+)
+
+cc_test(
+    name = "layout_parity",
+    size = "small",
+    timeout = "moderate",  # The native sanitizer run takes about 50 s on ARM64.
+    srcs = ["layout_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+    deps = [
+        ":layout_workload",
+        "//crates/hevc-commands",
+        "//drivers/video:commands_headers",
+        "//drivers/video:commands_reference",
+    ],
+)
+
+cc_test(
+    name = "commands_parity",
+    size = "small",
+    srcs = ["commands_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+    deps = [
+        "//crates/hevc-commands",
+        "//drivers/video:commands_reference",
+        "//media/hevc/lib:commands_reference",
+        "//media/hevc/lib:frontend_header",
+    ],
+)
+
+# Supply a counted release for test image tokens on hosts without VideoToolbox.
+cc_library(
+    name = "kept_image_release",
+    testonly = True,
+    srcs = ["kept_image_release.c"],
+    hdrs = ["CoreFoundation/CoreFoundation.h"],
+    strip_include_prefix = ".",
+    visibility = ["//media/hevc/src:__pkg__"],
+)
+
+cc_test(
+    name = "kept_parity",
+    size = "small",
+    srcs = [
+        "kept_parity.c",
+        "video_layout.c",
+    ],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":kept_image_release",
+        "//crates/hevc-videotoolbox",
+        "//media/hevc/src:kept_header",
+        "//media/hevc/src:kept_reference",
+        "//media/hevc/src:sand_header",
+    ],
+)
+
+cc_test(
+    name = "sand_c",
+    size = "small",
+    srcs = [
+        "sand_check.c",
+        "sand_check.h",
+    ],
+    local_defines = ["sand_convert=reference_sand_convert"],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        "//media/hevc/src:sand_header",
+        "//media/hevc/src:sand_reference",
+    ],
+)
+
+cc_test(
+    name = "sand_rust",
+    size = "small",
+    srcs = [
+        "sand_check.c",
+        "sand_check.h",
+    ],
+    local_defines = ["SAND_PARITY"],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [
+        ":kept_image_release",
+        "//crates/hevc-videotoolbox",
+        "//media/hevc/src:sand_header",
+        "//media/hevc/src:sand_reference",
+    ],
+)
+
+cc_test(
+    name = "contexts_parity",
+    size = "small",
+    srcs = [
+        "contexts.c",
+        "decoder_layout.c",
+    ],
+    local_defines = ["PECTIN_COMPARE_CONTEXTS"],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        "//crates/hevc-decoder:contexts",
+        "//media/hevc/lib:contexts_reference",
+        "//media/hevc/lib:frontend_header",
+    ],
+)
+
+cc_test(
+    name = "decoder_parity",
+    size = "small",
+    srcs = ["decoder_parity.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        "//crates/hevc-decoder",
+        "//media/hevc/lib:decoder_reference",
+        "//media/hevc/lib:frontend_header",
+    ],
+)

@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pacing:
-    name: HEVC pacing (${{ matrix.os }})
+  hevc:
+    name: HEVC (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -29,12 +29,12 @@ jobs:
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           cache-save: false
-      - name: Check C and Rust pacing through the native interface
-        run: bazel test --config=ci //crates/hevc-decoder:tests
-      - name: Check optimized pacing
-        run: bazel test --config=ci --config=release //crates/hevc-decoder:tests
+      - name: Check C and Rust HEVC code through the native interface
+        run: bazel test --config=ci //crates/...
+      - name: Check optimized HEVC code
+        run: bazel test --config=ci --config=release //crates/...
       - name: Check native code with AddressSanitizer and UndefinedBehaviorSanitizer
-        run: bazel test --config=ci --config=sanitize //crates/hevc-decoder:tests
+        run: bazel test --config=ci --config=sanitize //crates/...
 
   host:
     name: Apple silicon host tests

@@ -195,18 +195,20 @@ def build_slices(slices: list, binary: Path) -> None:
         raise ValueError(f"Unexpected Metal architectures: {arches.strip()}")
 
 
-def build_decoder() -> Path:
-    """Build the native Rust archive without inheriting remote cache or reporting settings."""
+def build_hevc() -> list[Path]:
+    """Build all ARM64 HEVC archives without inheriting remote cache or reporting settings."""
+    components = ("hevc-commands", "hevc-decoder", "hevc-videotoolbox")
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--action_env=MACOSX_DEPLOYMENT_TARGET=15.0",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76",
         "--symlink_prefix=build/graphics/bazel-",
-        "//crates/hevc-decoder",
+        *(f"//crates/{name}" for name in components),
     ], cwd=PROJECT, check=True)
     # Keep host tests from redirecting the production link to a debug archive.
-    archive = WORK.parent / "bazel-bin/crates/hevc-decoder/libpectin_hevc_decoder.a"
-    return archive.resolve(strict=True)
+    crates = WORK.parent / "bazel-bin/crates"
+    return [(crates / name / f"libpectin_{name.replace('-', '_')}.a").resolve(strict=True)
+            for name in components]
 
 
 def link(arch: str, webkit: Path) -> Path:
@@ -237,11 +239,11 @@ def link(arch: str, webkit: Path) -> Path:
         "-I", str(GRAPHICS / "compositor"), "-I", str(GRAPHICS / "compiler"),
         "-c", str(SRC_M), "-o", str(obj),
     ], check=True)
-    # Compile the same surface and buffer planner as the kernel driver.
     hevc_objs = []
-    sources = [] if arch != "arm64" else [PROJECT / "drivers/video/hevc_layout.c",
-              hevc / "plugin" / "hook.c", *(hevc / "src" / (n + ".c") for n in ("provider", "engine", "kept", "software", "sand", "kern_v3d")),
-              *(hevc / "lib" / (n + ".c") for n in ("params", "slice", "decoder", "emit"))]
+    sources = [] if arch != "arm64" else [
+        hevc / "plugin/hook.c",
+        *(hevc / "src" / (name + ".c") for name in ("provider", "engine", "software", "kern_v3d")),
+    ]
     for c in sources:
         o = WORK / f"hevc_{c.stem}.arm64.o"
         subprocess.run(["xcrun", "clang", "-std=gnu11", "-target", "arm64-apple-macos15.0", "-mcpu=cortex-a76", "-O2",
@@ -249,8 +251,9 @@ def link(arch: str, webkit: Path) -> Path:
             "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-fno-stack-protector", "-c", str(c), "-o", str(o)], check=True)
         hevc_objs.append(str(o))
     if arch == "arm64":
-        # Resolve engine.c's pace_* calls without exporting them from the plug-in.
-        hevc_objs.extend(["-load_hidden", str(build_decoder())])
+        # Keep the native HEVC interface private to the plug-in.
+        for archive in build_hevc():
+            hevc_objs.extend(["-load_hidden", str(archive)])
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
     link_libs = [str(TBD / name) for name in TBDS]
     lib_mtime = mfws_libs[0].stat().st_mtime

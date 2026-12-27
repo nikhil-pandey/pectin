@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -54,9 +55,6 @@ SOURCES = [
     "hevc_irq_bus.cpp",
     "hevc_engine.cpp",
     "hevc_service.cpp",
-    "hevc_check.c",
-    "hevc_regs.c",
-    "hevc_layout.c",
     "rtc_bcm2712.cpp",
     "nvram_controller.cpp",
     "aon_gpio.cpp",
@@ -253,6 +251,37 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
+def build_hevc_commands(root: Path, build: Path) -> Path:
+    """Link only the freestanding HEVC entry points into the driver."""
+    subprocess.run([
+        "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
+        "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
+        "--platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat",
+        "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-feature=+reserve-x18",
+        "--@rules_rust//rust/settings:extra_rustc_flag=-Copt-level=s",
+        "--@rules_rust//rust/settings:extra_rustc_flag=-Cpanic=abort",
+        "//crates/hevc-commands",
+    ], cwd=root, check=True)
+    archive = root / "build/kernel/bazel-bin/crates/hevc-commands/libpectin_hevc_commands.a"
+    obj = build / "hevc_commands.o"
+    subprocess.run([
+        "ld.lld", "-r", "--gc-sections", "-u", "hfe_sizes", "-u", "hfe_registers",
+        "-u", "hfe_check_fifo", archive.resolve(strict=True), "-o", obj,
+    ], check=True)
+
+    # XNU reserves x18 and exceptions do not save FP/SIMD state. Check the
+    # reachable code, including anything pulled in from the Rust toolchain.
+    symbols = subprocess.check_output(["llvm-nm", obj], text=True)
+    if re.search(r"\bU\s|rust_begin_unwind|rust_eh_personality", symbols):
+        raise ValueError(f"Unexpected HEVC kernel runtime dependency in {obj}")
+    disassembly = subprocess.check_output(["llvm-objdump", "-d", "--no-show-raw-insn", obj], text=True)
+    for line in disassembly.splitlines():
+        instruction = re.match(r"\s*[0-9a-f]+:\s+(.*)", line)
+        if instruction and re.search(r"\b(?:[wx]18|[bhsdqvz][0-9]+)\b|<unknown>", instruction[1]):
+            raise ValueError(f"Unsupported HEVC kernel instruction: {line}")
+    return obj
+
+
 def main() -> None:
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser()
@@ -279,7 +308,8 @@ def main() -> None:
             'and cannot patch or emit deployable hardware images.'
         )
 
-    missing_tools = [t for t in ('clang++', 'ld.lld', 'llvm-objcopy', 'llvm-nm') if shutil.which(t) is None]
+    tools = ('clang++', 'ld.lld', 'llvm-objcopy', 'llvm-nm', 'llvm-objdump', 'bazelisk')
+    missing_tools = [t for t in tools if shutil.which(t) is None]
     if missing_tools:
         raise SystemExit(
             f'ERROR: missing required toolchain binaries in PATH: {", ".join(missing_tools)}'
@@ -306,15 +336,15 @@ def main() -> None:
                         "--kc", str(args.kc_ref), "--out-dir", str(build),
                         "--wcl-verifier", str(here.parents[1] / "tests/wifi/verify_wifi_native_wcl.py")], check=True)
 
-    # 2. Compile C++20 and the C11 units of the HEVC driver with strict warnings
-    objs: list[Path] = []
+    # 2. Compile the freestanding Rust and C++20 driver objects.
     root = here.parents[1]
+    objs = [build_hevc_commands(root, build)]
     source_dirs = [here.parent / "runtime", root / "platform/bcm2712",
                    *sorted(d for d in (root / "drivers").rglob("*") if d.is_dir())]
     units = {}
     for directory in source_dirs:
         for unit in directory.iterdir():
-            if unit.suffix in (".cpp", ".c"):
+            if unit.suffix == ".cpp":
                 if unit.name in units:
                     raise ValueError(f"Duplicate compilation unit {unit.name}")
                 units[unit.name] = unit
@@ -362,18 +392,13 @@ def main() -> None:
         "v3d_service.cpp", "v3d71_hw.cpp",
         "cyw43455_firmware.cpp", "wifi_native_registry.cpp",
         "wifi_native_join_worker.cpp", "wifi_native_wpa2.cpp",
-        "hevc_engine.cpp", "hevc_service.cpp", "hevc_check.c", "hevc_regs.c", "hevc_layout.c",
+        "hevc_engine.cpp", "hevc_service.cpp",
     }
     active_sources = [s for s in SOURCES if not (native_wifi and s == "cyw43455_debug.cpp")]
     for src_name in (*active_sources, *(NATIVE_WIFI_SOURCES if native_wifi else ())):
         obj = build / (Path(src_name).stem + ".o")
         opt = ["-Oz"] if src_name in compact else ["-Os"] if src_name in size_opt_sources else []
-        unit_flags = cflags
-        if src_name.endswith(".c"):
-            cpp_only = {"-std=c++20", "-nostdinc++", "-fno-exceptions", "-fno-rtti",
-                        "-fno-threadsafe-statics", "-fno-use-cxa-atexit"}
-            unit_flags = [f for f in cflags if f not in cpp_only] + ["-x", "c", "-std=c11"]
-        subprocess.run([*unit_flags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
+        subprocess.run([*cflags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
         objs.append(obj)
 
     # 3. Link into exact RX (FairPlayIOKit __TEXT_EXEC) and RW (FairPlayIOKit __DATA) addresses
@@ -480,7 +505,7 @@ SECTIONS {{
     assert rw_span <= KEXT_RW_MAX, f"RW overflow: {rw_span:#x} > {KEXT_RW_MAX:#x}"
 
     print(
-        f"[pectin:kext] Built clean C++20 suite: RX={len(rx_bytes)}B @ {KEXT_RX_VA:#x} | "
+        f"[pectin:kext] Built driver suite: RX={len(rx_bytes)}B @ {KEXT_RX_VA:#x} | "
         f"RO={len(ro_bytes)}B @ {KEXT_RO_VA:#x} | "
         f"RW(data+bss)={rw_span}B ({len(rw_bytes)}B init) @ {KEXT_RW_VA:#x} | "
         f"entry={entry_va:#x}"

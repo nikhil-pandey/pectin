@@ -1,0 +1,73 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+exports_files(
+    ["cabac.h"],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
+)
+
+cc_library(
+    name = "frontend_header",
+    hdrs = ["hevcfe.h"],
+    visibility = ["//tests/hevc:__pkg__"],
+)
+
+cc_library(
+    name = "contexts_reference",
+    testonly = True,
+    hdrs = [
+        "cabac.h",
+        "internal.h",
+    ],
+    textual_hdrs = ["emit.c"],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":frontend_header"],
+)
+
+cc_library(
+    name = "commands_reference",
+    testonly = True,
+    srcs = [
+        "check.c",
+        "emit.c",
+    ],
+    hdrs = [
+        "cabac.h",
+        "check.h",
+        "internal.h",
+    ],
+    local_defines = [
+        "hfe_check_fifo=media_check_fifo",
+        "hfe_registers=media_registers",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":frontend_header"],
+)
+
+cc_library(
+    name = "decoder_reference",
+    testonly = True,
+    srcs = [
+        "decoder.c",
+        "emit.c",
+        "params.c",
+        "slice.c",
+    ],
+    hdrs = [
+        "cabac.h",
+        "internal.h",
+    ],
+    local_defines = [
+        "hfe_active_sps=reference_active_sps",
+        "hfe_finish=reference_finish",
+        "hfe_flush=reference_flush",
+        "hfe_init=reference_init",
+        "hfe_nal=reference_nal",
+        "hfe_next_output=reference_next_output",
+        "hfe_release=reference_release",
+        "hfe_resync=reference_resync",
+        "hfe_starts_picture=reference_starts_picture",
+        "hfe_status_text=reference_status_text",
+    ],
+    visibility = ["//tests/hevc:__pkg__"],
+    deps = [":frontend_header"],
+)
