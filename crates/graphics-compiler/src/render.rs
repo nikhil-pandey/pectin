@@ -84,6 +84,7 @@ pub struct VertexLayout {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct VertexBinding {
     stride: u32,
     divisor: u32,
@@ -119,6 +120,81 @@ impl VertexBinding {
         };
         self
     }
+}
+
+#[repr(u8)]
+#[derive(Default)]
+pub(crate) enum VertexStatus {
+    #[default]
+    Ready,
+    Full,
+    Unbound,
+    UploadFailed,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct VertexSlots {
+    divisors: [u32; 16],
+    slots: [u8; 16],
+    count: u8,
+    status: VertexStatus,
+    buffer: u8,
+}
+
+const _: () = {
+    assert!(size_of::<VertexSlots>() == 84 && align_of::<VertexSlots>() == 4);
+    assert!(offset_of!(VertexSlots, divisors) == 0 && offset_of!(VertexSlots, slots) == 64);
+    assert!(offset_of!(VertexSlots, count) == 80 && offset_of!(VertexSlots, status) == 81);
+    assert!(offset_of!(VertexSlots, buffer) == 82);
+};
+
+/// Visit attributes in location order. A new slot is bound immediately so an
+/// earlier upload failure takes precedence over any later invalid binding.
+pub(crate) fn bind_vertices(
+    count: u32,
+    indices: &[u8; 16],
+    layout: impl Fn(usize) -> (VertexLayout, u32),
+    upload: impl Fn(usize) -> bool,
+    bound: impl Fn(usize) -> bool,
+    mut bind: impl FnMut(u8, u8, u32, bool) -> bool,
+) -> VertexSlots {
+    let mut result = VertexSlots::default();
+    let mut binding = VertexBinding::default();
+    let Some(attributes) = indices.get(..count as usize) else {
+        result.status = VertexStatus::Full;
+        return result;
+    };
+    for (i, &buffer) in attributes.iter().enumerate() {
+        let index = usize::from(buffer);
+        if index >= crate::compiler::BUFFERS {
+            result.status = VertexStatus::Unbound;
+            result.buffer = buffer;
+            break;
+        }
+        let (layout, stride) = layout(index);
+        binding = binding.bind(buffer, layout, stride);
+        if binding.slot == u8::MAX {
+            result.status = VertexStatus::Full;
+            break;
+        }
+        if binding.fresh {
+            let upload = upload(index);
+            if !upload && !bound(index) {
+                result.status = VertexStatus::Unbound;
+                result.buffer = buffer;
+                break;
+            }
+            if !bind(buffer, binding.slot, binding.stride, upload) {
+                result.status = VertexStatus::UploadFailed;
+                break;
+            }
+        }
+        result.slots[i] = binding.slot;
+        result.divisors[i] = binding.divisor;
+        result.count += 1;
+    }
+    result
 }
 
 // Both mf_fs_ms.blend and mf_draw_rt use the same six bytes. Software

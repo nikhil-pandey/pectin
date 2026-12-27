@@ -441,7 +441,7 @@ use crate::compiler::BUFFERS;
 use crate::pass::bindings;
 use core::mem::offset_of;
 
-// Only the three fields used for source selection cross into Rust.
+// Rust reads only the source selection fields and the vertex stride.
 // The native adapter retains ownership of the bytes and wrapping inputs.
 #[repr(C)]
 struct Buffer {
@@ -449,14 +449,30 @@ struct Buffer {
     address: [MaybeUninit<u8>; 12],
     bytes: *const c_void,
     bytes_len: u32,
-    metadata: [MaybeUninit<u8>; 20],
+    attr_stride: u32,
+    metadata: [MaybeUninit<u8>; 16],
 }
 
 const _: () = {
     assert!(size_of::<Buffer>() == 48 && align_of::<Buffer>() == 8);
     assert!(offset_of!(Buffer, handle) == 0);
     assert!(offset_of!(Buffer, bytes) == 16 && offset_of!(Buffer, bytes_len) == 24);
+    assert!(offset_of!(Buffer, attr_stride) == 28);
 };
+
+/// # Safety
+/// The buffer must have an initialized bytes pointer and a length when non-null.
+unsafe fn upload_len(buffer: &MaybeUninit<Buffer>) -> u32 {
+    let b = buffer.as_ptr();
+    // SAFETY: A null pointer needs no length. Rust never follows the pointer.
+    unsafe {
+        if (*b).bytes.is_null() {
+            0
+        } else {
+            (*b).bytes_len
+        }
+    }
+}
 
 /// # Safety
 /// Lend aligned, immutable descriptor arrays. Each selected buffer supplies
@@ -486,18 +502,8 @@ unsafe extern "C" fn pectin_bind_stage(
         has_zero,
     }
     .bind(
-        |slot| {
-            let b = buffers[slot].as_ptr();
-            // SAFETY: Only selected slots reach this query. A null bytes
-            // pointer needs no length and Rust never follows it.
-            unsafe {
-                if (*b).bytes.is_null() {
-                    0
-                } else {
-                    (*b).bytes_len
-                }
-            }
-        },
+        // SAFETY: Selected slots supply the pointer and any required length.
+        |slot| unsafe { upload_len(&buffers[slot]) },
         // SAFETY: Only selected slots without an upload need a handle.
         |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
         |slot| {
@@ -517,5 +523,43 @@ unsafe extern "C" fn pectin_bind_stage(
         // SAFETY: Rust borrows only the descriptors. Native code owns all
         // allocations and writes to the separate UBO tables.
         |binding| unsafe { perform(context, binding) },
+    )
+}
+
+use crate::render::{self, VertexLayout, VertexSlots};
+
+/// # Safety
+/// Lend aligned, immutable arrays of pipeline indices, layouts and buffers.
+/// Selected slots supply a layout, attribute stride, bytes pointer, length
+/// for non-null bytes and handle when no bytes are uploaded. The synchronous
+/// callback owns the separate draw buffers and locked pass. Keep the context
+/// and upload sources live for this call and do not unwind.
+// SAFETY: Sole implementation matching pectin_bind_vertices in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bind_vertices(
+    count: u32,
+    indices: &[u8; 16],
+    layouts: &[MaybeUninit<VertexLayout>; BUFFERS],
+    buffers: &[MaybeUninit<Buffer>; BUFFERS],
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, u8, u8, u32, bool) -> bool,
+) -> VertexSlots {
+    render::bind_vertices(
+        count,
+        indices,
+        // SAFETY: Only selected, in-range slots reach these reads. The layout
+        // contains only integers and the buffer need not be fully initialized.
+        |slot| unsafe {
+            (
+                layouts[slot].assume_init_read(),
+                (*buffers[slot].as_ptr()).attr_stride,
+            )
+        },
+        // SAFETY: Selected slots supply the pointer and any required length.
+        |slot| unsafe { upload_len(&buffers[slot]) != 0 },
+        // SAFETY: Only selected slots without an upload need a handle.
+        |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
+        // SAFETY: The caller retains the pass and writable draw buffers.
+        |buffer, slot, stride, upload| unsafe { perform(context, buffer, slot, stride, upload) },
     )
 }

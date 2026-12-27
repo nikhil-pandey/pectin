@@ -51,7 +51,8 @@ _Static_assert(sizeof(struct pectin_ubo) == 6 && _Alignof(struct pectin_ubo) == 
                "pectin_ubo");
 _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) == 8 &&
                offsetof(struct mfcs_buffer, handle) == 0 && offsetof(struct mfcs_buffer, bytes) == 16 &&
-               offsetof(struct mfcs_buffer, bytes_len) == 24, "render stage buffer");
+               offsetof(struct mfcs_buffer, bytes_len) == 24 && offsetof(struct mfcs_buffer, attr_stride) == 28,
+               "render stage buffer");
 uint8_t pectin_bind_stage(uint32_t buffer_mask, uint32_t texture_mask, bool vertex, bool read_only, bool has_zero,
                           const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS],
                           const struct mfcs_texture textures[MFCS_MAX_TEXTURES], void *context,

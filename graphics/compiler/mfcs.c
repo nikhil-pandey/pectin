@@ -5437,6 +5437,59 @@ mfrp_debug_last_vb_stride(void)
    return g_last_vb_stride;
 }
 
+struct rp_vertex_target {
+   struct mfrp_pass *pass;
+   const struct mfcs_buffer *buffers;
+   struct mf_draw *draw;
+};
+
+static bool
+rp_bind_vertex_buffer(void *context, uint8_t buffer, uint8_t slot, uint32_t stride, bool upload)
+{
+   const struct rp_vertex_target *target = context;
+   const struct mfcs_buffer *b = &target->buffers[buffer];
+   struct mf_vertex_buffer *vb = slot == 0 ? &target->draw->vb : &target->draw->extra_vbs[slot - 1];
+   if (upload) {
+      void *dst = rp_alloc(target->pass, b->bytes_len, &vb->bo, &vb->offset);
+      if (!dst)
+         return false;
+      memcpy(dst, b->bytes, b->bytes_len);
+   } else {
+      /* As in rp_draw, a null wrapper is left for draw encoding. */
+      vb->bo = rp_wrap_buffer(target->pass, b, true);
+      vb->offset = b->offset;
+   }
+   vb->stride = stride;
+   if (slot == 0)
+      g_last_vb_stride = stride;
+   return true;
+}
+
+static bool
+rp_bind_vertices(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct mfcs_buffer *buffers,
+                 struct mf_draw *d, char *err, size_t err_size)
+{
+   _Static_assert(ARRAY_SIZE(d->extra_vbs) == 4 && ARRAY_SIZE(d->attr_vb) == MFRP_MAX_ATTRS &&
+                  ARRAY_SIZE(d->attr_divisor) == MFRP_MAX_ATTRS && ARRAY_SIZE(d->attr_offsets) == MFRP_MAX_ATTRS &&
+                  ARRAY_SIZE(d->attr_type) == MFRP_MAX_ATTRS, "Rust vertex slots");
+   struct rp_vertex_target target = {ps, buffers, d};
+   const struct pectin_vertex_slots result = pectin_bind_vertices(p->nattrs, p->attr_buf, p->layout, buffers,
+                                                                   &target, rp_bind_vertex_buffer);
+   memcpy(d->attr_vb, result.slots, result.count * sizeof(*d->attr_vb));
+   memcpy(d->attr_divisor, result.divisors, result.count * sizeof(*d->attr_divisor));
+   memcpy(d->attr_offsets, p->attr_off, result.count * sizeof(*d->attr_offsets));
+   memcpy(d->attr_type, p->attr_type, result.count * sizeof(*d->attr_type));
+   if (result.status == RP_VERTEX_READY)
+      return true;
+   if (result.status == RP_VERTEX_FULL)
+      snprintf(err, err_size, "%s: attributes from more than 5 vertex buffers", p->name);
+   else if (result.status == RP_VERTEX_UNBOUND)
+      snprintf(err, err_size, "%s: vertex buffer %u is not bound", p->name, result.buffer);
+   else
+      snprintf(err, err_size, "%s: out of upload memory", p->name);
+   return false;
+}
+
 /* The binding retains the native surface and all unrelated state. */
 static void
 rp_sampler_state(struct mf_texture_binding *tb, const struct sampler_key *k, const uint8_t sw[4], uint32_t app)
@@ -5747,47 +5800,8 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    }
    rp_set_raster(&d, st, dr);
    /* vertex attributes: Metal buffer slot -> vertex buffer slot (main + 4 extra) */
-   {
-      struct pectin_vertex_binding binding = {0};
-      for (unsigned i = 0; i < p->nattrs; i++) {
-         const unsigned bi = p->attr_buf[i];
-         const struct mfcs_buffer *bb = &st->vs.buffers[bi];
-         binding = pectin_render_binding(binding, bi, p->layout[bi], bb->attr_stride);
-         const uint8_t s = binding.slot;
-         if (s == UINT8_MAX) {
-            snprintf(err, err_size, "%s: attributes from more than 5 vertex buffers", p->name);
-            goto out_free;
-         }
-         if (binding.fresh) {
-            struct mf_vertex_buffer *vb = s == 0 ? &d.vb : &d.extra_vbs[s - 1];
-            if (bb->bytes && bb->bytes_len) {
-               struct mf_bo *bo;
-               uint32_t off;
-               void *dst = rp_alloc(ps, bb->bytes_len, &bo, &off);
-               if (!dst) {
-                  snprintf(err, err_size, "%s: out of upload memory", p->name);
-                  goto out_free;
-               }
-               memcpy(dst, bb->bytes, bb->bytes_len);
-               vb->bo = bo;
-               vb->offset = off;
-            } else if (bb->handle) {
-               vb->bo = rp_wrap_buffer(ps, bb, true);
-               vb->offset = bb->offset;
-            } else {
-               snprintf(err, err_size, "%s: vertex buffer %u is not bound", p->name, bi);
-               goto out_free;
-            }
-            vb->stride = binding.stride;
-            if (s == 0)
-               g_last_vb_stride = vb->stride;
-         }
-         d.attr_vb[i] = s;
-         d.attr_offsets[i] = p->attr_off[i];
-         d.attr_type[i] = p->attr_type[i];
-         d.attr_divisor[i] = binding.divisor;
-      }
-   }
+   if (!rp_bind_vertices(ps, p, st->vs.buffers, &d, err, err_size))
+      goto out_free;
    /* A draw that would not fit the current job (buffer list, control list
     * space, sampled-texture copies) goes to the next job. Reserve one BO
     * per transient aspect for storage across a split. The draw's

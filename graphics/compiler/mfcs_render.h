@@ -161,6 +161,24 @@ struct pectin_vertex_binding {
    bool fresh;
 };
 
+enum { RP_VERTEX_READY, RP_VERTEX_FULL, RP_VERTEX_UNBOUND, RP_VERTEX_UPLOAD_FAILED };
+struct pectin_vertex_slots {
+   uint32_t divisors[MFRP_MAX_ATTRS];
+   uint8_t slots[MFRP_MAX_ATTRS];
+   uint8_t count, status, buffer; /* completed attributes, status and unbound Metal index */
+};
+_Static_assert(sizeof(struct pectin_vertex_slots) == 84 && _Alignof(struct pectin_vertex_slots) == 4 &&
+               offsetof(struct pectin_vertex_slots, divisors) == 0 && offsetof(struct pectin_vertex_slots, slots) == 64 &&
+               offsetof(struct pectin_vertex_slots, count) == 80 && offsetof(struct pectin_vertex_slots, status) == 81 &&
+               offsetof(struct pectin_vertex_slots, buffer) == 82, "pectin_vertex_slots");
+/* Under the compiler lock, bind each new slot synchronously before visiting
+ * the next attribute. Only selected layouts and buffers need to be initialized. */
+struct pectin_vertex_slots pectin_bind_vertices(uint32_t count, const uint8_t indices[MFRP_MAX_ATTRS],
+                                                const struct mfrp_vertex_layout layouts[MFCS_MAX_BUFFERS],
+                                                const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS], void *context,
+                                                bool (*bind)(void *, uint8_t buffer, uint8_t slot,
+                                                             uint32_t stride, bool upload));
+
 struct pectin_shader_blend {
    uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
 };

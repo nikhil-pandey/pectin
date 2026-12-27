@@ -167,6 +167,45 @@ check_specialization(void)
    puts("Matched 360 field discovery steps, 2048 fragment values and 512 variant requests");
 }
 
+struct vertex_calls {
+   unsigned count;
+   bool fail_upload;
+   uint8_t buffers[5];
+   uint32_t strides[5];
+};
+
+static bool
+record_vertex(void *context, uint8_t buffer, uint8_t slot, uint32_t stride, bool upload)
+{
+   struct vertex_calls *calls = context;
+   assert(slot == calls->count && slot < 5 && upload == (buffer & 1));
+   calls->count++;
+   calls->buffers[slot] = buffer;
+   calls->strides[slot] = stride;
+   return !upload || !calls->fail_upload;
+}
+
+static void
+check_vertex_uploads(void)
+{
+   const uint8_t indices[MFRP_MAX_ATTRS] = {0, 0, 1, 2};
+   struct mfrp_vertex_layout layouts[MFCS_MAX_BUFFERS] = {0};
+   struct mfcs_buffer sources[MFCS_MAX_BUFFERS] = {
+      [0] = {.handle = 42, .bytes = NULL, .bytes_len = 99},
+      [1] = {.handle = 43, .bytes = indices, .bytes_len = sizeof(indices)},
+   };
+   struct vertex_calls calls = {0};
+   struct pectin_vertex_slots draw = pectin_bind_vertices(3, indices, layouts, sources, &calls, record_vertex);
+   assert(draw.status == RP_VERTEX_READY && draw.count == 3 && calls.count == 2);
+   assert(draw.slots[0] == 0 && draw.slots[1] == 0 && draw.slots[2] == 1);
+   calls = (struct vertex_calls){0};
+   draw = pectin_bind_vertices(4, indices, layouts, sources, &calls, record_vertex);
+   assert(draw.status == RP_VERTEX_UNBOUND && draw.buffer == 2 && draw.count == 3 && calls.count == 2);
+   calls = (struct vertex_calls){.fail_upload = true};
+   draw = pectin_bind_vertices(4, indices, layouts, sources, &calls, record_vertex);
+   assert(draw.status == RP_VERTEX_UPLOAD_FAILED && draw.count == 2 && calls.count == 2);
+}
+
 static void
 check_vertex(void)
 {
@@ -178,17 +217,31 @@ check_vertex(void)
    }
    /* Reuse a buffer after filling all five slots, then request a sixth. */
    const uint8_t buffers[] = {30, 0, 0, 5, 30, 17, 8, 17, 9};
+   uint8_t indices[MFRP_MAX_ATTRS] = {0};
+   memcpy(indices, buffers, sizeof(buffers));
    for (unsigned mode = 0; mode < 32; mode++) {
-      struct pectin_vertex_binding binding = {0};
-      int slots[5] = {-1, -1, -1, -1, -1};
-      for (unsigned i = 0; i < sizeof(buffers); i++) {
-         uint8_t buffer = buffers[i];
-         const struct mfrp_vertex_layout layout = {
+      struct mfrp_vertex_layout layouts[MFCS_MAX_BUFFERS] = {0};
+      struct mfcs_buffer sources[MFCS_MAX_BUFFERS] = {0};
+      for (unsigned buffer = 0; buffer < MFCS_MAX_BUFFERS; buffer++) {
+         layouts[buffer] = (struct mfrp_vertex_layout){
             .stride = mode & 4 ? MFRP_STRIDE_DYNAMIC : 12 * buffer,
             .step_function = mode & 3,
             .step_rate = mode & 8 ? 0 : mode & 16 ? UINT32_MAX : 7,
          };
-         uint32_t dynamic_stride = 512 + buffer;
+         sources[buffer] = (struct mfcs_buffer){
+            .handle = 1, .bytes = indices, .bytes_len = buffer & 1, .attr_stride = 512 + buffer,
+         };
+      }
+      struct vertex_calls calls = {0};
+      const struct pectin_vertex_slots draw = pectin_bind_vertices(sizeof(buffers), indices, layouts, sources,
+                                                                    &calls, record_vertex);
+      assert(draw.status == RP_VERTEX_FULL && calls.count == 5);
+      struct pectin_vertex_binding binding = {0};
+      int slots[5] = {-1, -1, -1, -1, -1};
+      for (unsigned i = 0; i < sizeof(buffers); i++) {
+         uint8_t buffer = buffers[i];
+         const struct mfrp_vertex_layout layout = layouts[buffer];
+         uint32_t dynamic_stride = sources[buffer].attr_stride;
          binding = pectin_render_binding(binding, buffer, layout, dynamic_stride);
          int slot = -1;
          for (int k = 0; k < 5; k++)
@@ -198,8 +251,12 @@ check_vertex(void)
             }
          assert(binding.slot == (uint8_t)slot);
          bindings++;
-         if (slot < 0)
+         if (slot < 0) {
+            assert(draw.count == i);
             break;
+         }
+         assert(draw.slots[i] == slot && draw.divisors[i] == binding.divisor);
+         assert(calls.buffers[slot] == buffer && calls.strides[slot] == binding.stride);
          assert(binding.fresh == (slots[slot] < 0));
          slots[slot] = buffer;
          assert(binding.stride == (layout.stride == MFRP_STRIDE_DYNAMIC ? dynamic_stride : layout.stride));
@@ -414,6 +471,7 @@ main(void)
    check_specialization();
    check_coverage();
    check_vertex();
+   check_vertex_uploads();
    check_blend();
    check_primitives();
    check_raster();
