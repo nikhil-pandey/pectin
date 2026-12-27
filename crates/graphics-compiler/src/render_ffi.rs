@@ -252,6 +252,49 @@ struct Descriptor {
 }
 
 /// # Safety
+/// Only the translator may update stage and attribute fields until publication.
+/// Other threads may hold the pipeline or wait on its condition. Lend a live, aligned, immutable
+/// descriptor with fetched color formats and, when there are vertex inputs, the
+/// descriptor flag. Initialize each selected format, its buffer when supported,
+/// the step of each valid buffer and the offset of each accepted attribute.
+/// Callbacks must run synchronously without unwinding or retaining pointers.
+/// The queries inspect the live stage records and shader. The writer must
+/// append to the pipeline's initially empty 16-entry attribute arrays.
+// SAFETY: Sole implementation of pectin_render_inputs in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_inputs(
+    inputs: render::ShaderInputs,
+    d: *const Descriptor,
+    pipeline: *mut c_void,
+    indirect: unsafe extern "C" fn(*const c_void) -> bool,
+    float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
+    append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
+) -> render::InputStatus {
+    if let Err(status) = inputs.validate(
+        // SAFETY: Only called for deferred pipelines with both stages live.
+        || unsafe { indirect(pipeline) },
+        // SAFETY: Only fetched colors below eight are read.
+        |i| unsafe { (*d).state.color[i].pixel_format != 0 },
+        // SAFETY: A nonzero input mask requires this flag.
+        || unsafe { (*d).state.has_vertex_desc != 0 },
+    ) {
+        return status;
+    }
+    inputs.attributes(
+        // SAFETY: Only selected locations below 16 are visited.
+        |i| unsafe { (*d).state.attr[i].format },
+        // SAFETY: Only supported formats need a buffer.
+        |i| unsafe { (*d).state.attr[i].buffer },
+        // SAFETY: The selected buffer has been checked against the 31-slot limit.
+        |slot| unsafe { (*d).state.layout[slot].step_function },
+        // SAFETY: The shader is live and the selected location is below 16.
+        |i| unsafe { float_input(pipeline, i) },
+        // SAFETY: Each validated location appends once, at most 16 entries.
+        |i, kind, components| unsafe { append(pipeline, d, i, kind, components) },
+    )
+}
+
+/// # Safety
 /// Keep the descriptor and any non-null constant tables and NUL-terminated names
 /// live and immutable until return. The writer must synchronously copy the bytes
 /// into disjoint storage using memcpy, accept opaque constant bytes, retain no

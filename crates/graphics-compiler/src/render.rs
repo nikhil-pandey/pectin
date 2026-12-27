@@ -77,9 +77,139 @@ pub fn vertex_format(metal: u8) -> VertexFormat {
 }
 
 #[repr(C)]
+pub(crate) struct ShaderInputs {
+    vertex_inputs: u32,
+    fetch: u32,
+    outputs: u32,
+    vertex: bool,
+    fragment: bool,
+    deferred: bool,
+    alpha_to_coverage: bool,
+    alpha_to_one: bool,
+    msaa: bool,
+}
+
+#[repr(u8)]
+enum InputError {
+    Ready,
+    WrongStages,
+    IndirectResources,
+    MissingColor,
+    AlphaOutputs,
+    MultisampleFetch,
+    MissingDescriptor,
+    UnsupportedFormat,
+    ConstantStep,
+}
+
+#[repr(C)]
+pub(crate) struct InputStatus {
+    error: InputError,
+    index: u8,
+}
+
+const _: () = {
+    assert!(size_of::<ShaderInputs>() == 20 && align_of::<ShaderInputs>() == 4);
+    assert!(offset_of!(ShaderInputs, vertex_inputs) == 0);
+    assert!(offset_of!(ShaderInputs, fetch) == 4 && offset_of!(ShaderInputs, outputs) == 8);
+    assert!(offset_of!(ShaderInputs, vertex) == 12 && offset_of!(ShaderInputs, fragment) == 13);
+    assert!(offset_of!(ShaderInputs, deferred) == 14);
+    assert!(offset_of!(ShaderInputs, alpha_to_coverage) == 15);
+    assert!(offset_of!(ShaderInputs, alpha_to_one) == 16 && offset_of!(ShaderInputs, msaa) == 17);
+    assert!(size_of::<InputStatus>() == 2 && align_of::<InputStatus>() == 1);
+    assert!(offset_of!(InputStatus, error) == 0 && offset_of!(InputStatus, index) == 1);
+};
+
+impl ShaderInputs {
+    pub(crate) fn validate(
+        &self,
+        indirect: impl FnOnce() -> bool,
+        has_color: impl Fn(usize) -> bool,
+        has_descriptor: impl FnOnce() -> bool,
+    ) -> Result<(), InputStatus> {
+        use InputError::*;
+        let fail = |error| Err(InputStatus { error, index: 0 });
+        if !self.vertex || !self.fragment {
+            return fail(WrongStages);
+        }
+        // Compositor draws neither look up argument textures nor list indirect buffers.
+        if self.deferred && indirect() {
+            return fail(IndirectResources);
+        }
+        for index in 0..8 {
+            if self.fetch & (1 << index) != 0 && !has_color(index as usize) {
+                return Err(InputStatus {
+                    error: MissingColor,
+                    index,
+                });
+            }
+        }
+        // Metal takes coverage from output 0 before replacing its alpha alone.
+        // V3D replaces all outputs, and shader lowering would run before coverage.
+        if self.alpha_to_coverage && self.alpha_to_one && self.outputs & !1 != 0 {
+            return fail(AlphaOutputs);
+        }
+        // A 4x tile buffer read returns all four samples.
+        if self.msaa && self.fetch != 0 {
+            return fail(MultisampleFetch);
+        }
+        if self.vertex_inputs != 0 && !has_descriptor() {
+            return fail(MissingDescriptor);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn attributes(
+        &self,
+        metal: impl Fn(usize) -> u8,
+        buffer: impl Fn(usize) -> u8,
+        step: impl Fn(usize) -> u8,
+        float_input: impl Fn(u8) -> bool,
+        mut append: impl FnMut(u8, u8, u8),
+    ) -> InputStatus {
+        use InputError::*;
+        for index in 0..16 {
+            if self.vertex_inputs & (1 << index) == 0 {
+                continue;
+            }
+            let format = vertex_format(metal(index as usize));
+            if format.components == 0 {
+                return InputStatus {
+                    error: UnsupportedFormat,
+                    index,
+                };
+            }
+            let slot = buffer(index as usize);
+            if slot >= 31 {
+                return InputStatus {
+                    error: UnsupportedFormat,
+                    index,
+                };
+            }
+            if step(slot as usize) == 0 {
+                return InputStatus {
+                    error: ConstantStep,
+                    index,
+                };
+            }
+            let kind = if format.scaled != 0 && float_input(index) {
+                format.scaled
+            } else {
+                format.kind
+            };
+            append(index, kind, format.components);
+        }
+        InputStatus {
+            error: Ready,
+            index: 0,
+        }
+    }
+}
+
+#[repr(C)]
 pub struct VertexLayout {
     stride: u32,
-    step_function: u8,
+    pub(crate) step_function: u8,
     step_rate: u32,
 }
 
@@ -212,7 +342,7 @@ pub struct Blend {
 
 #[repr(C)]
 pub struct Color {
-    pixel_format: u32,
+    pub(crate) pixel_format: u32,
     blend: u8,
     factors: Blend,
     write_mask: u8,
@@ -652,15 +782,15 @@ pub fn coverage(
 // Descriptor fields shared by the in-process lookup and the persistent key.
 // Serialize individual values in native byte order, never C struct padding.
 #[repr(C)]
-struct VertexAttribute {
-    format: u8,
-    buffer: u8,
+pub(crate) struct VertexAttribute {
+    pub(crate) format: u8,
+    pub(crate) buffer: u8,
     offset: u32,
 }
 
 #[repr(C)]
 pub(crate) struct PipelineState {
-    color: [Color; 8],
+    pub(crate) color: [Color; 8],
     depth_format: u32,
     stencil_format: u32,
     sample_count: u32,
@@ -672,9 +802,9 @@ pub(crate) struct PipelineState {
     sample_mask: u8,
     sample_coverage: f32,
     rasterization_enabled: u8,
-    has_vertex_desc: u8,
-    attr: [VertexAttribute; 16],
-    layout: [VertexLayout; 31],
+    pub(crate) has_vertex_desc: u8,
+    pub(crate) attr: [VertexAttribute; 16],
+    pub(crate) layout: [VertexLayout; 31],
 }
 
 pub(crate) struct KeyStage<'a> {

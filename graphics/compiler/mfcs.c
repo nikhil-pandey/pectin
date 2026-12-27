@@ -2159,6 +2159,82 @@ rp_outside_view(nir_shader *vs)
 }
 
 static bool
+rp_indirect_resources(const struct mfrp_pipeline *p)
+{
+   return p->vs.info.arg_resource_count || p->fs.info.arg_resource_count ||
+          p->vs.info.reads_addresses || p->fs.info.reads_addresses;
+}
+
+static bool
+rp_float_input(const struct mfrp_pipeline *p, uint8_t loc)
+{
+   nir_variable *input = nir_find_variable_with_location(p->vs.tmpl, nir_var_shader_in, VERT_ATTRIB_GENERIC0 + loc);
+   return input && glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT;
+}
+
+static void
+rp_append_attribute(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d,
+                    uint8_t loc, uint8_t type, uint8_t components)
+{
+   const unsigned n = p->nattrs++;
+   p->attr_loc[n] = loc;
+   p->attr_type[n] = type;
+   p->attr_comps[n] = components;
+   p->attr_buf[n] = d->attr[loc].buffer;
+   p->attr_off[n] = d->attr[loc].offset;
+}
+
+static bool
+rp_validate_inputs(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
+{
+   const struct pectin_shader_inputs inputs = {
+      .vertex_inputs = p->vs.info.vertex_input_mask,
+      .fetch = p->fs.info.fb_fetch_mask,
+      .outputs = p->fs.info.render_target_mask,
+      .vertex = p->vs.info.stage == MESA_SHADER_VERTEX,
+      .fragment = p->fs.info.stage == MESA_SHADER_FRAGMENT,
+      .deferred = d->defer_translation,
+      .alpha_to_coverage = p->ms.alpha_to_coverage,
+      .alpha_to_one = p->ms.alpha_to_one,
+      .msaa = p->samples == 4,
+   };
+   const struct pectin_input_status status = pectin_render_inputs(
+      inputs, d, p, rp_indirect_resources, rp_float_input, rp_append_attribute);
+   const unsigned i = status.index;
+   switch (status.error) {
+   case PECTIN_INPUT_READY:
+      return true;
+   case PECTIN_INPUT_WRONG_STAGES:
+      snprintf(err, err_size, "%s / %s are not a vertex and a fragment function", d->vs_name, d->fs_name);
+      break;
+   case PECTIN_INPUT_INDIRECT_RESOURCES:
+      snprintf(err, err_size, "%s: textures or addresses in an argument buffer", p->name);
+      break;
+   case PECTIN_INPUT_MISSING_COLOR:
+      snprintf(err, err_size, "%s reads colour attachment %u, which the pipeline does not have", d->fs_name, i);
+      break;
+   case PECTIN_INPUT_ALPHA_OUTPUTS:
+      snprintf(err, err_size, "%s: alpha to coverage with alpha to one and more than one colour output is not "
+               "supported", d->fs_name);
+      break;
+   case PECTIN_INPUT_MULTISAMPLE_FETCH:
+      snprintf(err, err_size, "%s reads colour attachments (framebuffer fetch) in a 4x multisampled pipeline, "
+               "which is not supported", d->fs_name);
+      break;
+   case PECTIN_INPUT_MISSING_DESCRIPTOR:
+      snprintf(err, err_size, "%s has [[stage_in]] attributes but the pipeline has no vertex descriptor", d->vs_name);
+      break;
+   case PECTIN_INPUT_UNSUPPORTED_FORMAT:
+      snprintf(err, err_size, "vertex attribute %u: format %u is not supported", i, d->attr[i].format);
+      break;
+   case PECTIN_INPUT_CONSTANT_STEP:
+      snprintf(err, err_size, "vertex attribute %u: constant step function is not supported", i);
+      break;
+   }
+   return false;
+}
+
+static bool
 rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
    __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
@@ -2194,71 +2270,8 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
    p->vertex_only = !d->rasterization_enabled;
    if (p->vertex_only)
       rp_outside_view(p->vs.tmpl);
-   if (p->vs.info.stage != MESA_SHADER_VERTEX || p->fs.info.stage != MESA_SHADER_FRAGMENT) {
-      snprintf(err, err_size, "%s / %s are not a vertex and a fragment function", d->vs_name, d->fs_name);
+   if (!rp_validate_inputs(p, d, err, err_size))
       return false;
-   }
-   if (d->defer_translation && (p->vs.info.arg_resource_count || p->fs.info.arg_resource_count ||
-                                p->vs.info.reads_addresses || p->fs.info.reads_addresses)) {
-      /* the compositor's draws do not look the textures up or list the buffers in their job */
-      snprintf(err, err_size, "%s: textures or addresses in an argument buffer", p->name);
-      return false;
-   }
-   for (unsigned i = 0; i < 8; i++) {
-      if ((p->fs.info.fb_fetch_mask & (1u << i)) && (i >= MFRP_MAX_RTS || !d->color[i].pixel_format)) {
-         snprintf(err, err_size, "%s reads colour attachment %u, which the pipeline does not have", d->fs_name, i);
-         return false;
-      }
-   }
-   if (p->ms.alpha_to_coverage && p->ms.alpha_to_one && (p->fs.info.render_target_mask & ~1u)) {
-      /* Metal: coverage from output 0's alpha, then that alpha written as 1, the other outputs'
-       * alpha kept; V3D's alpha to one is every output's or (lowered in the shader) before the
-       * coverage is taken */
-      snprintf(err, err_size, "%s: alpha to coverage with alpha to one and more than one colour output is not "
-               "supported", d->fs_name);
-      return false;
-   }
-   if (p->samples == 4 && p->fs.info.fb_fetch_mask) {
-      /* the TLB read of a 4x tile buffer returns the four samples; which one a fragment should
-       * see (and whether it runs per sample) is not worked out for Metal's programmable blending */
-      snprintf(err, err_size, "%s reads colour attachments (framebuffer fetch) in a 4x multisampled pipeline, "
-               "which is not supported", d->fs_name);
-      return false;
-   }
-   if (p->vs.info.vertex_input_mask) {
-      if (!d->has_vertex_desc) {
-         snprintf(err, err_size, "%s has [[stage_in]] attributes but the pipeline has no vertex descriptor",
-                  d->vs_name);
-         return false;
-      }
-      for (unsigned loc = 0; loc < MFRP_MAX_ATTRS; loc++) {
-         if (!(p->vs.info.vertex_input_mask & (1u << loc)))
-            continue;
-         const struct mfrp_vertex_attr *a = &d->attr[loc];
-         const struct pectin_vertex_format format = pectin_render_vertex_format(a->format);
-         if (!format.components || a->buffer >= MFCS_MAX_BUFFERS) {
-            snprintf(err, err_size, "vertex attribute %u: format %u is not supported", loc, a->format);
-            return false;
-         }
-         if (d->layout[a->buffer].step_function == 0) {
-            snprintf(err, err_size, "vertex attribute %u: constant step function is not supported", loc);
-            return false;
-         }
-         const unsigned n = p->nattrs++;
-         p->attr_loc[n] = (uint8_t)loc;
-         uint8_t type = format.kind;
-         if (format.scaled) {
-            nir_variable *input = nir_find_variable_with_location(p->vs.tmpl, nir_var_shader_in,
-                                                                   VERT_ATTRIB_GENERIC0 + loc);
-            if (input && glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT)
-               type = format.scaled;
-         }
-         p->attr_type[n] = type;
-         p->attr_comps[n] = format.components;
-         p->attr_buf[n] = a->buffer;
-         p->attr_off[n] = a->offset;
-      }
-   }
    /* These 26B131 vertex shaders always return buffer(2)'s float4x4 times
     * attribute(0) as position. Only trust the inspected AIR, never a shader
     * name or a guessed layout. */

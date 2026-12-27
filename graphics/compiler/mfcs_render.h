@@ -150,6 +150,47 @@ _Static_assert(sizeof(struct pectin_coverage) == 1028 && _Alignof(struct pectin_
                offsetof(struct pectin_coverage, rects) == 0 && offsetof(struct pectin_coverage, count) == 1024,
                "pectin_coverage");
 
+struct pectin_shader_inputs {
+   uint32_t vertex_inputs, fetch, outputs;
+   bool vertex, fragment, deferred, alpha_to_coverage, alpha_to_one, msaa;
+};
+
+enum {
+   PECTIN_INPUT_READY,
+   PECTIN_INPUT_WRONG_STAGES,
+   PECTIN_INPUT_INDIRECT_RESOURCES,
+   PECTIN_INPUT_MISSING_COLOR,
+   PECTIN_INPUT_ALPHA_OUTPUTS,
+   PECTIN_INPUT_MULTISAMPLE_FETCH,
+   PECTIN_INPUT_MISSING_DESCRIPTOR,
+   PECTIN_INPUT_UNSUPPORTED_FORMAT,
+   PECTIN_INPUT_CONSTANT_STEP,
+};
+
+struct pectin_input_status {
+   uint8_t error, index;
+};
+
+_Static_assert(sizeof(struct pectin_shader_inputs) == 20 && _Alignof(struct pectin_shader_inputs) == 4 &&
+               offsetof(struct pectin_shader_inputs, vertex_inputs) == 0 &&
+               offsetof(struct pectin_shader_inputs, fetch) == 4 && offsetof(struct pectin_shader_inputs, outputs) == 8 &&
+               offsetof(struct pectin_shader_inputs, vertex) == 12 && offsetof(struct pectin_shader_inputs, fragment) == 13 &&
+               offsetof(struct pectin_shader_inputs, deferred) == 14 &&
+               offsetof(struct pectin_shader_inputs, alpha_to_coverage) == 15 &&
+               offsetof(struct pectin_shader_inputs, alpha_to_one) == 16 && offsetof(struct pectin_shader_inputs, msaa) == 17,
+               "pectin_shader_inputs");
+_Static_assert(sizeof(struct pectin_input_status) == 2 && _Alignof(struct pectin_input_status) == 1 &&
+               offsetof(struct pectin_input_status, error) == 0 && offsetof(struct pectin_input_status, index) == 1,
+               "pectin_input_status");
+
+/* The translator has exclusive access to stage and attribute fields until publication.
+ * Query only active inputs and append accepted attributes in location order, stopping
+ * at the first diagnostic. Other threads may retain a deferred pipeline. */
+struct pectin_input_status pectin_render_inputs(
+   struct pectin_shader_inputs, const struct mfrp_pipeline_desc *, struct mfrp_pipeline *,
+   bool (*indirect)(const struct mfrp_pipeline *), bool (*float_input)(const struct mfrp_pipeline *, uint8_t),
+   void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t));
+
 struct pectin_vertex_format {
    uint8_t kind, scaled, components;   /* zero components for unsupported formats */
 };

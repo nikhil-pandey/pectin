@@ -206,6 +206,79 @@ check_vertex_uploads(void)
    assert(draw.status == RP_VERTEX_UPLOAD_FAILED && draw.count == 2 && calls.count == 2);
 }
 
+/* The shader input boundary treats this record as an opaque callback context. */
+struct mfrp_pipeline {
+   unsigned accepted;
+   bool indirect;
+};
+
+static bool
+input_indirect(const struct mfrp_pipeline *p)
+{
+   return p->indirect;
+}
+
+static bool
+input_float(const struct mfrp_pipeline *p, uint8_t loc)
+{
+   return loc & 1;
+}
+
+static void
+accept_input(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, uint8_t loc, uint8_t kind, uint8_t components)
+{
+   uint8_t original = 0;
+   assert(loc < 16 && p->accepted < (1u << loc));
+   assert(components == rp_vertex_format(d->attr[loc].format, &original));
+   const uint8_t scaled = reference_scaled(original);
+   assert(kind == (scaled && input_float(p, loc) ? scaled : original));
+   p->accepted |= 1u << loc;
+}
+
+static void
+check_inputs(void)
+{
+   struct mfrp_pipeline_desc d = {.has_vertex_desc = 1};
+   struct pectin_shader_inputs stages = {.vertex = true, .fragment = true};
+   struct mfrp_pipeline p = {0};
+   for (unsigned i = 0; i < 16; ++i) {
+      d.attr[i].format = i % 2 ? 3 : 31;
+      d.attr[i].buffer = i;
+      d.layout[i].step_function = 1;
+   }
+   for (unsigned mask = 0; mask <= UINT16_MAX; ++mask) {
+      stages.vertex_inputs = mask;
+      p.accepted = 0;
+      struct pectin_input_status status = pectin_render_inputs(stages, &d, &p, input_indirect, input_float, accept_input);
+      assert(status.error == PECTIN_INPUT_READY && p.accepted == mask);
+   }
+   /* Make multiple checks fail and remove one failure at a time. */
+   stages.vertex = false;
+   stages.deferred = stages.msaa = stages.alpha_to_coverage = stages.alpha_to_one = true;
+   stages.fetch = stages.outputs = 2;
+   p.indirect = true;
+   d.has_vertex_desc = 0;
+   d.attr[4].format = 0;
+   d.layout[4].step_function = 0;
+   for (unsigned error = PECTIN_INPUT_WRONG_STAGES; error <= PECTIN_INPUT_CONSTANT_STEP; ++error) {
+      p.accepted = 0;
+      struct pectin_input_status status = pectin_render_inputs(stages, &d, &p, input_indirect, input_float, accept_input);
+      assert(status.error == error);
+      assert(p.accepted == (error >= PECTIN_INPUT_UNSUPPORTED_FORMAT ? 15u : 0u));
+      switch (error) {
+      case PECTIN_INPUT_WRONG_STAGES: stages.vertex = true; break;
+      case PECTIN_INPUT_INDIRECT_RESOURCES: p.indirect = false; break;
+      case PECTIN_INPUT_MISSING_COLOR: assert(status.index == 1); d.color[1].pixel_format = 70; break;
+      case PECTIN_INPUT_ALPHA_OUTPUTS: stages.alpha_to_one = false; break;
+      case PECTIN_INPUT_MULTISAMPLE_FETCH: stages.msaa = false; break;
+      case PECTIN_INPUT_MISSING_DESCRIPTOR: d.has_vertex_desc = 1; break;
+      case PECTIN_INPUT_UNSUPPORTED_FORMAT: assert(status.index == 4); d.attr[4].format = 31; break;
+      case PECTIN_INPUT_CONSTANT_STEP: assert(status.index == 4); break;
+      }
+   }
+   puts("Matched 65536 shader input masks and eight ordered diagnostics");
+}
+
 static void
 check_vertex(void)
 {
@@ -472,6 +545,7 @@ main(void)
    check_coverage();
    check_vertex();
    check_vertex_uploads();
+   check_inputs();
    check_blend();
    check_primitives();
    check_raster();
