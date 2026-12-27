@@ -341,6 +341,7 @@ flowchart TD
     ComputeKeys --> PreDispatch[Dispatch validation and memory diagnostics]
     PreDispatch --> DispatchLocked
     Bindings --> Tmu[Texture unit selection and coordinate rounding]
+    Tmu --> BindingPolicy[Sampler state, alias checks and mip selection]
     Tmu --> SampleNir[Raw texture samples, gathers and mip selection]
     SampleNir --> Texels[Texture reads, stores and format conversions]
     Texels --> StorePlan[Memory sample results and image store conversion]
@@ -465,7 +466,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets,WideInt,FaultCode,Writer integrated
+    class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy integrated
     class Compiler,AIR active
 ```
 
@@ -973,6 +974,11 @@ including failures. Fixed-position selection matched 131,584 checks using inject
 shader identities on macOS. Both Darwin objects use the three Rust exports. Integrated runs matched 81,923
 stage inputs, 768 pipeline descriptors, polling, clip, argument buffers and 17 shader cache files. All 131
 shared jobs passed offline.
+
+Shared sampler binding from `ac33de7` matched 131,072 paired render and compute inputs, including
+13,963 supported bindings. The comparisons checked active texture and buffer aliases, sampler state,
+level selection and write ownership. Both Darwin objects call Rust. Offline tests matched 2,245 TMU
+and 4,403 texel shaders and passed grid, partial groups, reads, OpenCL, mip cache and 131 shared jobs.
 
 Texture cache transitions from `45e7643` passed a temporary check across 8,192 tables of zero to 64 entries.
 It compared selection with the scalar lookup and checked compaction, generation changes, pinning, failed

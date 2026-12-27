@@ -23,6 +23,42 @@ struct pectin_texture_plan {
    bool wide, rect, zero_lod, quantize, round;
 };
 
+struct pectin_tmu_binding {
+   struct pectin_sampler_state state;
+   uint32_t levels;
+   uint8_t format, owned_bo;
+   bool sampled, needs_mips;
+};
+_Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin_tmu_binding) == 4 &&
+               offsetof(struct pectin_tmu_binding, state) == 0 && offsetof(struct pectin_tmu_binding, levels) == 16 &&
+               offsetof(struct pectin_tmu_binding, format) == 20 && offsetof(struct pectin_tmu_binding, owned_bo) == 21 &&
+               offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
+               "pectin_tmu_binding");
+
+/* Lend the original argument and inline sampler keys and selected binding.
+ * A fetch also reads active texture and written buffer handles. A format
+ * of UINT8_MAX rejects the binding before any shadow is acquired. */
+struct pectin_tmu_binding pectin_cs_texture(
+   struct rp_unit unit, const struct mfcs_texture textures[MFCS_MAX_TEXTURES],
+   const struct sampler_key samplers[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS],
+   const uint32_t swizzles[MFCS_MAX_TEXTURES], struct compute_fetches fetches, uint32_t active,
+   const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS], uint32_t written);
+struct pectin_tmu_binding pectin_draw_texture(
+   struct rp_unit unit, const struct mfcs_texture *texture,
+   const struct sampler_key samplers[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS], bool read_only);
+
+/* Project the Rust catalog for the native format and TMU reference checks. */
+static inline int
+tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is32)
+{
+   *is32 = f->wide;
+   if (f->tmu == UINT8_MAX)
+      return 0;
+   *mf = f->tmu;
+   memcpy(sw, f->swizzle, 4);
+   return 1;
+}
+
 nir_def *pectin_texture_result(struct pectin_texture_op, struct pectin_sample_builder, nir_def *value,
                                uint8_t components, uint8_t bits);
 enum {

@@ -63,6 +63,7 @@ pub(crate) struct StageKey<'a> {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct State {
     min_lod: u16,
     max_lod: u16,

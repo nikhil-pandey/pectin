@@ -2,8 +2,9 @@
 //! and emit the V3D adjustments to Metal sampling coordinates.
 #![forbid(unsafe_code)]
 
-use super::format::{Format, UNSUPPORTED};
-use super::{Key, ONE_D, SLOTS, THREE_D};
+use super::format::{self, Format, UNSUPPORTED};
+use super::{INLINE, Key, ONE_D, SLOTS, State, THREE_D, normalize};
+use crate::pass::Texture;
 use crate::sampling_nir::{Builder, Def};
 use core::mem::offset_of;
 
@@ -52,8 +53,94 @@ pub(crate) struct Instruction {
 
 #[repr(C)]
 pub(crate) struct Unit {
-    texture: u8,
+    pub(crate) texture: u8,
     sampler: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Binding {
+    state: State,
+    levels: u32,
+    format: u8,
+    owned_bo: u8,
+    sampled: bool,
+    needs_mips: bool,
+}
+
+const _: () = {
+    assert!(size_of::<Binding>() == 24 && align_of::<Binding>() == 4);
+    assert!(offset_of!(Binding, state) == 0 && offset_of!(Binding, levels) == 16);
+    assert!(offset_of!(Binding, format) == 20 && offset_of!(Binding, owned_bo) == 21);
+    assert!(offset_of!(Binding, sampled) == 22 && offset_of!(Binding, needs_mips) == 23);
+};
+
+impl Binding {
+    pub(crate) fn invalid() -> Self {
+        Self {
+            format: UNSUPPORTED,
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) enum Stage<'a> {
+    Compute {
+        swizzle: u32,
+        base_only: &'a dyn Fn() -> bool,
+    },
+    Fragment {
+        read_only: bool,
+    },
+}
+
+impl Unit {
+    pub(crate) fn bind(
+        self,
+        texture: &Texture,
+        samplers: &[Key; SLOTS + INLINE],
+        stage: Stage<'_>,
+    ) -> Binding {
+        let Some(format) = format::lookup(texture.pixel_format).filter(|f| f.tmu != UNSUPPORTED)
+        else {
+            return Binding::invalid();
+        };
+        let sampled = self.sampler != FETCH_SAMPLER;
+        let key = if sampled {
+            let Some(key) = samplers.get(usize::from(self.sampler)) else {
+                return Binding::invalid();
+            };
+            *key
+        } else {
+            Key::default()
+        };
+        // Only a compute fetch may prove that no alias needs the other levels.
+        // Draws use the original sampler and swizzle before variant simplification.
+        let (swizzle, owned_bo, needs_mips) = match stage {
+            Stage::Compute { swizzle, base_only } => (
+                swizzle,
+                texture.owned_bo,
+                if sampled { key.mip != 0 } else { !base_only() },
+            ),
+            Stage::Fragment { read_only } => (
+                normalize(texture.swizzle),
+                if read_only { texture.owned_bo } else { 0 },
+                !sampled || key.mip != 0,
+            ),
+        };
+        Binding {
+            state: key.state(sampled, format.swizzle, swizzle),
+            levels: if needs_mips {
+                texture.levels
+            } else {
+                texture.levels.min(1)
+            },
+            format: format.tmu,
+            owned_bo,
+            sampled,
+            needs_mips,
+        }
+    }
 }
 
 #[repr(u8)]
@@ -429,7 +516,7 @@ impl Fetches {
     }
 
     pub(crate) fn base_copy(
-        self,
+        &self,
         slot: u32,
         view: View,
         textures: &[u32; SLOTS],

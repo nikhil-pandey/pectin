@@ -614,7 +614,7 @@ extern "C" fn pectin_fragment_ubo(index: u32) -> u32 {
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
 pub(crate) struct Buffer {
-    handle: u32,
+    pub(crate) handle: u32,
     address: [MaybeUninit<u8>; 8],
     size: u32,
     bytes: *const c_void,

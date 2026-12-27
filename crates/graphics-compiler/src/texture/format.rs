@@ -136,7 +136,7 @@ pub struct Format {
     subsampled: u8,
     tmu_only: u8,
     pub(crate) inexact: u8,
-    swizzle: [u8; 4],
+    pub(super) swizzle: [u8; 4],
     packed: [[u8; 2]; 4],
 }
 

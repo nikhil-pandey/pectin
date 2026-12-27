@@ -1,16 +1,21 @@
-//! Native instruction traversal and texture planner exports from mfcs_tmu.h.
+//! Native instruction traversal, texture planning and unit bindings from mfcs_tmu.h.
 #![allow(
     unsafe_code,
-    reason = "Borrow the native unit list and synchronously visit Mesa instructions"
+    reason = "Borrow native units and selected bindings and synchronously visit Mesa instructions"
 )]
 
+use crate::compiler::BUFFERS;
+use crate::pass::Texture;
+use crate::pass_ffi::Buffer;
 use crate::sampling_nir::{Builder, Def};
 use crate::texture::{
-    Key,
+    INLINE, Key, SLOTS,
     format::Format,
-    tmu::{self, Instruction, Plan, Unit, Usage},
+    tmu::{self, Binding, Instruction, Plan, Stage, Unit, Usage},
 };
+use crate::texture_ffi::selected_texture;
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 
 type Visit = unsafe extern "C" fn(*mut c_void, Instruction);
 type Walk = unsafe extern "C" fn(*mut c_void, *mut c_void, Visit);
@@ -78,6 +83,74 @@ unsafe extern "C" fn pectin_texture_plan(
         unbound_zero,
         compute,
     })
+}
+
+/// # Safety
+/// Lend the immutable compute descriptors and initialized variant keys and swizzles.
+/// The unit selects an initialized handle and a complete descriptor if bound.
+/// For a fetch, each active texture and written buffer also supplies a handle.
+// SAFETY: Sole implementation of pectin_cs_texture in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_texture(
+    unit: Unit,
+    textures: &[MaybeUninit<Texture>; SLOTS],
+    samplers: &[Key; SLOTS + INLINE],
+    swizzles: &[u32; SLOTS],
+    fetches: tmu::Fetches,
+    active: u32,
+    buffers: &[MaybeUninit<Buffer>; BUFFERS],
+    written: u32,
+) -> Binding {
+    let slot = usize::from(unit.texture);
+    let Some(texture) = textures.get(slot).and_then(|t| {
+        // SAFETY: Only the texture selected by this unit is borrowed.
+        unsafe { selected_texture(t) }
+    }) else {
+        return Binding::invalid();
+    };
+    let base_only = || {
+        let textures = core::array::from_fn(|i| {
+            if active & (1 << i) == 0 {
+                return 0;
+            }
+            // SAFETY: Only active texture handles are initialized.
+            unsafe { (*textures[i].as_ptr()).handle }
+        });
+        let buffers = core::array::from_fn(|i| {
+            if written & (1 << i) == 0 {
+                return 0;
+            }
+            // SAFETY: Only the handle of a written buffer is needed.
+            unsafe { (*buffers[i].as_ptr()).handle }
+        });
+        fetches.base_copy(slot as u32, texture.into(), &textures, &buffers)
+    };
+    unit.bind(
+        texture,
+        samplers,
+        Stage::Compute {
+            swizzle: swizzles[slot],
+            base_only: &base_only,
+        },
+    )
+}
+
+/// # Safety
+/// Lend the selected texture and the draw's original, initialized sampler
+/// keys without mutation. Only bound textures require a complete descriptor.
+// SAFETY: Sole implementation of pectin_draw_texture in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_draw_texture(
+    unit: Unit,
+    texture: &MaybeUninit<Texture>,
+    samplers: &[Key; SLOTS + INLINE],
+    read_only: bool,
+) -> Binding {
+    // SAFETY: This slot's handle is initialized, as is any bound descriptor.
+    let Some(texture) = (unsafe { selected_texture(texture) }) else {
+        return Binding::invalid();
+    };
+    unit.bind(texture, samplers, Stage::Fragment { read_only })
 }
 
 /// # Safety

@@ -81,18 +81,28 @@ unsafe extern "C" fn pectin_texture_canonicalize(
 }
 
 /// # Safety
-/// Supply a selected slot with an initialized handle. For a nonzero handle
-/// the entire descriptor and AIR dimension must also be initialized.
-pub(crate) unsafe fn bound_texture<'a>(
-    texture: &'a MaybeUninit<Texture>,
-    dimension: &MaybeUninit<u8>,
-) -> Option<(&'a Texture, u8)> {
+/// Supply a selected slot with an initialized handle and, for a nonzero
+/// handle, an initialized descriptor.
+pub(crate) unsafe fn selected_texture(texture: &MaybeUninit<Texture>) -> Option<&Texture> {
     // SAFETY: Only the handle is required for an unbound texture.
     if unsafe { (*texture.as_ptr()).handle } == 0 {
         return None;
     }
-    // SAFETY: The slot is bound and its dimension and descriptor are initialized.
-    Some(unsafe { (texture.assume_init_ref(), dimension.assume_init()) })
+    // SAFETY: Bound slots supply the complete descriptor.
+    Some(unsafe { texture.assume_init_ref() })
+}
+
+/// # Safety
+/// Supply a selected slot as for selected_texture and initialize the AIR
+/// dimension when the texture is bound.
+pub(crate) unsafe fn bound_texture<'a>(
+    texture: &'a MaybeUninit<Texture>,
+    dimension: &MaybeUninit<u8>,
+) -> Option<(&'a Texture, u8)> {
+    // SAFETY: This slot is selected and supplies a descriptor if bound.
+    let texture = unsafe { selected_texture(texture) }?;
+    // SAFETY: The slot is bound, so its dimension is initialized.
+    Some((texture, unsafe { dimension.assume_init() }))
 }
 
 /// # Safety

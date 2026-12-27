@@ -691,19 +691,6 @@ uif_param(const struct mfcs_texture *t)
 
 #include "mfcs_sample.h"
 
-/* TMU texture type for a format: mf_format, channel swizzle (V3D values),
- * 32-bit return (no filtering of 32-bit floats on V3D). 0 = memory path. */
-static int
-tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is32)
-{
-   *is32 = f->wide;
-   if (f->tmu == UINT8_MAX)
-      return 0;
-   *mf = f->tmu;
-   memcpy(sw, f->swizzle, 4);
-   return 1;
-}
-
 _Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY == 2 &&
                MF_AIR_TEX_CUBE == 3 && MF_AIR_TEX_2D_ARRAY == 4 && MF_AIR_TEX_3D == 5 &&
                MF_AIR_TEX_CUBE_ARRAY == 6 && MF_AIR_TEX_2D_DEPTH == 7 && MF_AIR_TEX_2D_ARRAY_DEPTH == 8 &&
@@ -1393,8 +1380,7 @@ static int shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf
                                           struct cs_shadow_ref *out, char *err, size_t err_size);
 static void shadow_ref_release_locked(struct cs_shadow_ref *ref);
 static void shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid);
-static void rp_sampler_state(struct mf_texture_binding *tb, const struct sampler_key *k,
-                             const uint8_t sw[4], uint32_t app);
+static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
 static struct mf_bo *
 wrap_bo_ex(struct mf_bo *bo, uint32_t handle, uint32_t va, uint32_t size, bool no_sync, bool no_post_sync)
@@ -1444,10 +1430,7 @@ struct cs_submission {
    struct mf_compute_dispatch *dispatch;
    struct mf_bo *bos, *used_wraps, **used;
    struct cs_shadow_ref *shadows;
-   /* Native state retained from cs_view through cs_bind_unit. */
-   enum mf_format format;
-   uint8_t swizzle[4];
-   const struct sampler_key *sampler;
+   struct pectin_tmu_binding binding; /* cs_view through cs_bind_unit */
    char *err;
    size_t err_size;
    uint64_t start;
@@ -1656,17 +1639,14 @@ cs_view(void *context, uint32_t unit, uint32_t used, struct pectin_job_view *vie
    struct cs_submission *job = context;
    const struct variant *v = job->variants[0];
    const struct rp_unit *un = &v->units[unit];
-   const struct mfcs_texture *bt = &job->bindings->textures[un->tex];
-   const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-   bool is32;
-   if (!bt->handle || !f || !tmu_format(f, &job->format, job->swizzle, &is32)) {
+   job->binding = pectin_cs_texture(*un, job->bindings->textures, job->key->smp, job->key->tex_swz,
+                                    v->fetches, used, job->bindings->buffers, job->pipeline->usage.buf_write_mask);
+   if (job->binding.format == UINT8_MAX) {
       snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
       return false;
    }
-   job->sampler = un->smp == 0xff ? NULL : &job->key->smp[un->smp];
-   *view = job_view(bt, job->format);
-   return job->sampler ? job->sampler->mip != 0 :
-      !base_copy_only(v->fetches, un->tex, job->bindings, used, job->pipeline->usage.buf_write_mask);
+   *view = job_view(&job->bindings->textures[un->tex], job->binding.format);
+   return job->binding.needs_mips;
 }
 
 static bool
@@ -1678,12 +1658,12 @@ cs_bind_unit(void *context, uint32_t unit, uint32_t slot, bool acquire, uint32_t
    if (acquire) {
       struct mfcs_texture effective = job->bindings->textures[tex];
       effective.levels = levels;
-      if (!shadow_acquire_and_copy_locked(&effective, job->format, ref, job->err, job->err_size))
+      if (!shadow_acquire_and_copy_locked(&effective, job->binding.format, ref, job->err, job->err_size))
          return false;
    }
    struct mf_texture_binding *tb = &job->dispatch->textures[unit];
    tb->surface = &ref->dst;
-   rp_sampler_state(tb, job->sampler, job->swizzle, job->key->tex_swz[tex]);
+   rp_sampler_state(tb, job->binding.state);
    return true;
 }
 
@@ -5544,12 +5524,8 @@ rp_bind_vertices(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const stru
 
 /* The binding retains the native surface and all unrelated state. */
 static void
-rp_sampler_state(struct mf_texture_binding *tb, const struct sampler_key *k, const uint8_t sw[4], uint32_t app)
+rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state)
 {
-   uint32_t channels;
-   memcpy(&channels, sw, 4);
-   const struct pectin_sampler_state state = pectin_sampler_state(k ? *k : (struct sampler_key){0},
-                                                                  k != NULL, channels, app);
    tb->sampler_explicit = true;
    tb->min_linear = state.min_linear;
    tb->mag_linear = state.mag_linear;
@@ -5841,30 +5817,26 @@ rp_draw_texture(struct rp_draw_context *ctx, uint32_t u)
    struct mfrp_pipeline *p = st->pipeline;
    const struct rp_unit *un = &ctx->v->units[u];
    const struct mfcs_texture *bt = &st->fs.textures[un->tex];
-   const struct fmt_desc *f = fmt_lookup(bt->pixel_format);
-   enum mf_format mf;
-   uint8_t sw[4];
-   bool is32;
-   if (!bt->handle || !f || !tmu_format(f, &mf, sw, &is32)) {
+   const struct pectin_tmu_binding binding = pectin_draw_texture(*un, bt, ctx->samplers, p->fs.read_only);
+   if (binding.format == UINT8_MAX) {
       snprintf(ctx->err, ctx->err_size, "%s: texture %u changed format", p->name, un->tex);
       return false;
    }
-   struct mf_texture_binding *tb = &ctx->draw.textures[u];
-   const struct sampler_key *sk = un->smp == 0xff ? NULL : &ctx->samplers[un->smp];
    if (g_log) {
+      const struct sampler_key *sk = binding.sampled ? &ctx->samplers[un->smp] : NULL;
       logf_("mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
             u, un->tex, bt->pixel_format, bt->width, bt->height, bt->pitch, bt->offset, bt->handle,
-            un->smp == 0xff ? -1 : un->smp, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
+            sk ? un->smp : -1, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
             sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
    }
    struct mfcs_texture bt_eff = *bt;
-   if (!p->fs.read_only) bt_eff.owned_bo = 0;
-   if (un->smp != 0xff && (!sk || sk->mip == 0) && bt_eff.levels > 1)
-      bt_eff.levels = 1;
-   tb->surface = rp_shadow(ctx->ps, &bt_eff, mf, ctx->err, ctx->err_size);
+   bt_eff.owned_bo = binding.owned_bo;
+   bt_eff.levels = binding.levels;
+   struct mf_texture_binding *tb = &ctx->draw.textures[u];
+   tb->surface = rp_shadow(ctx->ps, &bt_eff, binding.format, ctx->err, ctx->err_size);
    if (!tb->surface)
       return false;
-   rp_sampler_state(tb, sk, sw, pectin_texture_swizzle(bt->swizzle));
+   rp_sampler_state(tb, binding.state);
    return true;
 }
 
