@@ -7,9 +7,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent
+sys.path.insert(0, str(SRC.parents[1] / "tools"))
+from freestanding import build_archive, verify_code
 
 VIRT_BASE = 0xFFFFFE0007004000
 SHIM_VA = 0xFFFFFE0008D80000
@@ -119,6 +122,19 @@ class Platform:
         self.verify(image)
 
 
+def support_object(work: Path) -> Path:
+    """Pull in exactly the entries used by interrupts.S, fast_path.S and the GIC routes."""
+    entries = ("pectin_arm64e_el1_shim", "platform_float", "gic_configure_shared", "gic_configure_banked",
+               "pectin_gicv2_pe_fiq_init", "pectin_gic_read_iar0", "pectin_gic_write_eoir0",
+               "pectin_gicv2_sleh_irq_hook")
+    archive = build_archive("kernel-el1")
+    obj = work / "el1.o"
+    subprocess.run(["ld.lld", "-r", "--gc-sections", *[f"--undefined={name}" for name in entries],
+                    archive, "-o", obj], check=True)
+    verify_code(obj, relocatable=True)
+    return obj
+
+
 def link(work: Path, sites: tuple[InterruptSite, ...]) -> Platform:
     """Let the target linker own code layout, interrupt continuations and padding."""
     definitions = dict(platform_base=SHIM_VA, platform_size=SHIM_REGION,
@@ -127,15 +143,19 @@ def link(work: Path, sites: tuple[InterruptSite, ...]) -> Platform:
                        irq_dispatch=IRQ.address + 8, irq_done=0xfffffe000a0a7e64,
                        xnu_el0_sync=XNU_EL0_SYNC, pectin_kept_sites=KEPT_SITES_VA,
                        ptov_table=PTOV_TABLE, real_phys_size=REAL_PHYS_SIZE,
-                       gphys_base=GPHYS_BASE, gvirt_base=GVIRT_BASE)
+                       gphys_base=GPHYS_BASE, gvirt_base=GVIRT_BASE,
+                       phystokv=0xfffffe000a09e740, cpu_to_processor=0xfffffe000a09b8d8,
+                       thread_bind=0xfffffe0009f5fa5c, rtclock_intr=0xfffffe000a0b17e4,
+                       gic_controller=0xfffffe000ac7d8d0, gic_distributor=0xfffffe000ac7d8f8,
+                       gic_interface=0xfffffe000ac7d900)
     program = work / "platform.elf"
     binary = program.with_suffix(".bin")
     subprocess.run(["aarch64-elf-gcc", "-mcpu=cortex-a76", "-O2", "-Wall", "-Wextra",
                     "-mgeneral-regs-only", "-ffixed-x18", "-ffreestanding", "-nostdlib", "-fno-pic",
                     "-fno-stack-protector", "-fno-tree-loop-distribute-patterns", "-static", "-no-pie", "-Wl,--build-id=none",
                     *[f"-Wl,--defsym={key}={value:#x}" for key, value in definitions.items()],
-                    "-T", SRC / "platform.ld", SRC / "el1_shim.c",
-                    SRC / "controller.c", SRC / "interrupts.S", SRC / "fast_path.S", SRC / "x86_float.S",
+                    "-T", SRC / "platform.ld", support_object(work), SRC / "el1_bindings.c",
+                    SRC / "interrupts.S", SRC / "fast_path.S", SRC / "x86_float.S",
                     "-o", program], check=True)
     names = subprocess.check_output(["aarch64-elf-nm", "--defined-only", "--extern-only",
                                      "--format=posix", program], text=True)

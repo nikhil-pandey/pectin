@@ -7,6 +7,16 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef PECTIN_RUST_EL2
+struct power_call pectin_power_request(uint64_t, uint64_t, unsigned);
+uint64_t pectin_wake_result(uint64_t);
+int pectin_should_report(uint16_t *);
+#define power_request pectin_power_request
+#define wake_result pectin_wake_result
+#define should_report pectin_should_report
+#endif
+
 #if __ARM_FEATURE_SHA512
 #include <arm_neon.h>
 

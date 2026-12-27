@@ -5,9 +5,13 @@ import os
 import selectors
 import time
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tools"))
+from freestanding import build_archive
+
 shim = root / "kernel/shim"
 translation = root / "kernel/translation"
 tests = root / "tests/cpu"
@@ -50,12 +54,23 @@ def entry(work):
 
 
 def fast_path(work):
-    image = work / "fast_path.elf"
-    subprocess.run([*compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-ffixed-x18", "-mstrict-align",
-                    "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments", tests / "fast_path_entry.S",
-                    tests / "fast_path.c", translation / "fast_path.S", translation / "x86_float.S",
-                    "-o", image], check=True)
-    return run(image, "virt", b"PASS fast path for undefined instructions\n", 30)
+    # The C reference and production platform_float receive the same random
+    # register frames and are compared against the same header-only oracle.
+    expected = b"PASS fast path for undefined instructions\n"
+    sources = [tests / "fast_path_entry.S", tests / "fast_path.c",
+               translation / "fast_path.S", translation / "x86_float.S"]
+    build = [*compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-ffixed-x18", "-mstrict-align",
+             "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments"]
+    reference = work / "fast_path_c.elf"
+    subprocess.run([*build, *sources, "-o", reference], check=True)
+    run(reference, "virt", expected, 30)
+
+    image = work / "fast_path_rust.elf"
+    archive = build_archive("kernel-el1")
+    subprocess.run([*build, "-DPECTIN_RUST_EL1", "-ffunction-sections", "-fdata-sections",
+                    "-Wl,--gc-sections", *sources, translation / "el1_bindings.c", archive, "-o", image],
+                   check=True)
+    return run(image, "virt", expected, 30)
 
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:

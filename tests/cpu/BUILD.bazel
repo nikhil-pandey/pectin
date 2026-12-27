@@ -1,0 +1,46 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "platform_c",
+    size = "small",
+    srcs = ["platform.c"],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/kernel-el2:__pkg__"],
+    deps = [
+        "//kernel/shim:firmware_headers",
+        "//kernel/translation:platform_headers",
+    ],
+)
+
+cc_test(
+    name = "platform_rust",
+    size = "small",
+    srcs = ["platform.c"],
+    copts = ["-UNDEBUG"],
+    local_defines = ["PECTIN_RUST_EL2"],
+    visibility = ["//crates/kernel-el2:__pkg__"],
+    deps = [
+        "//crates/kernel-el2",
+        "//kernel/shim:firmware_headers",
+        "//kernel/translation:platform_headers",
+    ],
+)
+
+[
+    cc_test(
+        name = "rosetta_hook_" + implementation,
+        size = "medium",
+        srcs = ["rosetta_hook.c"],
+        copts = ["-O2", "-UNDEBUG"],
+        target_compatible_with = ["@platforms//cpu:aarch64"],
+        visibility = ["//crates/rosetta-hook:__pkg__"],
+        deps = [
+            "//kernel/translation:x86_float",
+            hook,
+        ],
+    )
+    for implementation, hook in [
+        ("c", "//tools/rosetta:hook_reference"),
+        ("rust", "//crates/rosetta-hook"),
+    ]
+]

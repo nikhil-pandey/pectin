@@ -31,12 +31,10 @@ The baseline is revision `2aef36e` for macOS 27.2.1 (26B131). It has 36 tracked 
 64 C test files. The map accounts for all 36 source paths, including a duplicate pair. Headers and included fragments
 can also contain C logic. Audit their consumers individually instead of treating the file extension as the migration unit.
 
-The [migration record](#migration-record) tracks implementation and verification separately. The file map includes
-future packages. A listed destination does not imply the corresponding port has been verified.
-
-Of 36 baseline C paths, 31 have reviewed, host-checked Rust implementations selected by production callers.
-The five CPU and hook paths remain open. No row has passed the target
-and retirement gates. Each path counts once regardless of size.
+All 36 baseline C paths have reviewed, host-checked Rust implementations selected by production callers.
+The [migration record](#migration-record) describes the native code that remains at each interface. Each source
+path counts once, including mixed implementations that still call LLVM, Mesa or shared C headers.
+All 36 target and retirement checks remain open. Keep the references until the corresponding target checks pass.
 
 ## Rust safety
 
@@ -194,7 +192,7 @@ crates/
 
 ### Initial package boundaries
 
-The C migration uses 12 planned packages. The table describes responsibilities and allowed integration points.
+The C migration uses 12 packages. The table describes responsibilities and allowed integration points.
 Derive actual Bazel dependencies from callers as each module moves.
 
 | Package | Responsibility and boundary |
@@ -268,15 +266,16 @@ before removing private headers or fragments.
 ## System checklist
 
 Green means a reviewed Rust implementation passed host checks and the production build selects it.
-Uncolored components are pending or provide context. A check in the file map records a specific gate. Only mark a port migrated
+Uncolored components provide context. A check in the file map records a specific gate. Only mark a port migrated
 after target verification and removal of the old production code. Keep the diagram,
 file map and verification record together in each port commit.
 
 ```mermaid
 flowchart TD
     Installer[Installer or manual build] --> Translate[Host instruction translation]
-    Translate --> Boot[Boot image and EL2 shim]
-    Boot --> EL1[EL1 controller and shim]
+    Translate --> Boot[Boot image]
+    Boot --> EL2[Resident EL2 services]
+    EL2 --> EL1[EL1 controller and shim]
     EL1 --> Drivers[Kernel drivers]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
@@ -511,7 +510,7 @@ flowchart TD
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
     class ScalarConstants,VectorConstants,Cleanup,Compiler,TileLayout,ShuffleWidth integrated
-    class AIR,Linking,Interface,Globals,Atomics integrated
+    class AIR,Linking,Interface,Globals,Atomics,Translate,EL2,EL1,Rosetta integrated
 ```
 
 ## Migration order and file map
@@ -553,11 +552,11 @@ table after deletion. Document any boundary change before implementing it.
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `drawing.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs` | ✓ | ✓ | ✓ | — | — |
-| 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | — | — | — | — | — |
-| 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | — | — | — | — | — |
-| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` | — | — | — | — | — |
-| 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` | — | — | — | — | — |
-| 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` | — | — | — | — | — |
+| 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
 
 ## Migration record
 
@@ -577,7 +576,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 6. Compilers | Host verified (Linux ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
 | 7. Compositor | Host verified (Linux ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux ARM64) | Verify the macOS build, SkyLight shaders, hardware readback and watchdog on the Pi. |
-| 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
+| 9. CPU and hooks | Host verified (Linux ARM64) | Check the 26B131 kernel digest and signed translators on macOS, then boot, interrupts and Intel apps on the Pi. |
 
 ### HEVC verification evidence
 
@@ -1472,6 +1471,36 @@ The [graphics suite](../tests/graphics.sh) retains the corrected C tool at `20bc
 - [ ] Run the macOS build with the real SkyLight pipeline from `test_air2nir`. Verify the signal probe, device
       counters, watchdog timeouts, pixel tolerances and both compute results on the reference Pi.
 
+### CPU and hook verification evidence
+
+Compared with `735551f` on Linux ARM64. The kernel builder and Rosetta installer select Bazel archives for
+`aarch64-unknown-none-softfloat`. The [build helper](../tools/freestanding.py) checks for panic code, FP and
+SIMD instructions and use of x18 where reserved. Assembly still owns register frames and entry points.
+Rust 1.100.0 warns that the `+reserve-x18` flag will be retired. Recheck the register reservation when
+updating the toolchain. The optimized freestanding build and lint checks passed. All 86 host tests passed in
+each of the default, release and native sanitizer configurations. The host converter cross-linked for ARM64
+and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS. Execution on macOS is pending.
+
+- The [host converter](../crates/tools-cpu-translate/src/main.rs) matched 9,306,112 instruction words, short
+  final blocks, I/O failures and inherited SIGPIPE behavior. The [C adapter](../kernel/translation/host_abi.c)
+  supplies stdio and the shared A76 instruction rules. Its target check is the translated 26B131 kernel digest
+  on an Apple silicon build host.
+- The [EL1 shim](../crates/kernel-el1/src/shim.rs) and [controller](../crates/kernel-el1/src/controller.rs)
+  link with the shared header algorithms through [el1_bindings.c](../kernel/translation/el1_bindings.c).
+  QEMU 10.1 passed the entry and frame workload and the C and Rust fast paths. The linked support section used
+  12,736 bytes plus a 380-byte coherency block in 16 KiB. The dispatch table matched byte for byte at seven
+  synthetic sites. The linker rejected an undersized reservation. Verify XNU exceptions and live interrupts.
+- The [EL2 services](../crates/kernel-el2/src/resident.rs) passed the host power and diagnostic workload
+  across 256 CPU IDs and 99,999 sampling decisions. The BCM2712 image used 8,721 packed bytes and 9,024 resident
+  bytes of 64 KiB, with entry at `0x40080000` and vectors at `0x40080800`. For diagnostic builds,
+  `PECTIN_EL2_SRC_DIR` supplies `cpu.S` and `resident.ld`. The builder always uses the checkout's Rust archive.
+  The QEMU entry test uses mock callbacks. Verify startup, secondary CPUs, power calls and interrupt routing
+  on the reference Pi.
+- The [Rosetta hook](../crates/rosetta-hook/src/lib.rs) passed the C and Rust workloads for 396,576 marks
+  across 118 instruction forms. The freestanding comparison matched 70,659,200 emitted words. The linked
+  hook used 2,460 bytes at synthetic addresses. Check the available `__TEXT` padding in both Apple translators,
+  their SHA-256 signatures and Intel application execution before retiring the reference.
+
 ### Verification checklist for each port
 
 - [ ] Run the existing workload on the reference and the port. Check the ABI and compare observable outputs.
@@ -1521,6 +1550,11 @@ changing that boundary. At the baseline the two HEVC check sources are byte-iden
 build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
 
 ### Defects discovered during migration
+
+**Rosetta instruction history.** At `735551f`, UBSan caught `hook.c` reading four bytes before the buffer
+in `can_borrow` when the only preceding instruction was `0x6e040fe0` or `0x2efe1fe0` before `0x1e212800`.
+The Rust hook checks for the preceding pair before borrowing temporary registers. A short history takes the
+existing single-mark path for EL1 emulation.
 
 **Null atomic loads.** At `735551f`, null loads of `<17 x i32>` or `i24` reached Mesa builders with invalid
 vector lengths or element widths. Debug Mesa rejected them. Rust checks the shape before building a zero value.

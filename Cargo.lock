@@ -34,5 +34,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pectin-kernel-el1"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-kernel-el2"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-rosetta-hook"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-tools-cpu-translate"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-tools-gpu-test"
 version = "0.1.0"

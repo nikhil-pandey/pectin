@@ -1,4 +1,7 @@
-// The start of the hook. emit_word jumps here and then only appends an instruction, see hook.c.
+// emit_word jumps here. The Rust hook calls append for each replacement instruction.
+    .section .text.entry, "ax"
+    .globl  hook_entry
+hook_entry:
     b       hook
 append:
     .globl  append

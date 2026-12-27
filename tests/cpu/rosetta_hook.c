@@ -1,10 +1,15 @@
-// Checks which instructions tools/rosetta/hook.c changes, that the shim knows each marked one, and that the
-// replacements give the results of the shim. They run on this Mac, whose default FP mode is the one of the
-// Cortex-A76.
+// Check which instructions the hook changes, that the shim knows each marked one, and that the
+// replacements give the results of the shim. Run the emitted words on an ARM64 host.
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include "x86_float.h"
 #include <assert.h>
+#ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
 #include <pthread.h>
+#endif
+#include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -104,7 +109,11 @@ __asm__(".text\n.balign 4\n"
     ".macro all op, base\n"
     ".irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n"
     "\\op q\\n, [\\base, #16*\\n]\n.endr\n.endm\n"
+#ifdef __APPLE__
     "_execute:\n"
+#else
+    "execute:\n"
+#endif
     "stp x29, x30, [sp, #-112]!\nstp d8, d9, [sp, #16]\nstp d10, d11, [sp, #32]\nstp d12, d13, [sp, #48]\n"
     "stp d14, d15, [sp, #64]\nstp x21, x22, [sp, #80]\nstr x23, [sp, #96]\n"
     "mov x22, x1\nmrs x23, fpcr\nldr x9, [x1, #512]\nldr x10, [x1, #520]\nldr x11, [x1, #528]\n"
@@ -129,10 +138,18 @@ static uint32_t emulate(uint32_t w, uint64_t v[32][2], uint32_t fpcr) {
 static unsigned long traps;
 static void undefined(int number, siginfo_t *info, void *context) {
     (void)number, (void)info;
-    mcontext_t state = ((ucontext_t *)context)->uc_mcontext;
     ++traps;
+#ifdef __APPLE__
+    mcontext_t state = ((ucontext_t *)context)->uc_mcontext;
     state->__ns.__fpsr |= emulate(*(uint32_t *)state->__ss.__pc, (uint64_t (*)[2])state->__ns.__v, state->__ns.__fpcr);
     state->__ss.__pc += 4;
+#else
+    mcontext_t *state = &((ucontext_t *)context)->uc_mcontext;
+    struct fpsimd_context *fp = (void *)state->__reserved;
+    assert(fp->head.magic == FPSIMD_MAGIC);
+    fp->fpsr |= emulate(*(uint32_t *)state->pc, (uint64_t (*)[2])fp->vregs, fp->fpcr);
+    state->pc += 4;
+#endif
 }
 
 static uint64_t number(int wide) {
@@ -169,13 +186,22 @@ static struct state *random_state(int wide) {
 static uint32_t *executable;
 static const uint32_t *prepare(const uint32_t *before, unsigned count, uint32_t w, unsigned words) {
     struct code code = {executable, 0, 1024};
+#ifdef __APPLE__
     pthread_jit_write_protect_np(0);
+#else
+    assert(mprotect(executable, 16384, PROT_READ | PROT_WRITE) == 0);
+#endif
     for (unsigned i = 0; i < count; ++i) hook(&code, before[i]);
     hook(&code, w);
     assert(code.size / 4 == words + count);
     append(&code, LEAVE);
+#ifdef __APPLE__
     pthread_jit_write_protect_np(1);
     sys_icache_invalidate(executable, code.size);
+#else
+    assert(mprotect(executable, 16384, PROT_READ | PROT_EXEC) == 0);
+    __builtin___clear_cache((char *)executable, (char *)executable + code.size);
+#endif
     return executable;
 }
 
@@ -191,7 +217,9 @@ static void check_result(uint32_t w, unsigned words, unsigned times) {
         if (rounding && want.fpsr & FPSR_IOC) got.fpsr &= ~(uint64_t)FPSR_IXC | want.fpsr;
         if (memcmp(in.v[30], want.v[30], 32) || memcmp(got.v, want.v, 30 * 16) || got.nzcv != in.nzcv || got.fpsr != want.fpsr) {
             const uint32_t d = w & 31, n = w >> 5 & 31, m = w >> 16 & 31;
-            printf("FAIL %08x: n %016llx %016llx m %016llx %016llx\n got %016llx %016llx flags %llx\nwant %016llx %016llx flags %llx\n",
+            printf("FAIL %08x: n %016" PRIx64 " %016" PRIx64 " m %016" PRIx64 " %016" PRIx64
+                   "\n got %016" PRIx64 " %016" PRIx64 " flags %" PRIx64
+                   "\nwant %016" PRIx64 " %016" PRIx64 " flags %" PRIx64 "\n",
                    w, in.v[n][1], in.v[n][0], in.v[m][1], in.v[m][0], got.v[d][1], got.v[d][0], got.fpsr,
                    want.v[d][1], want.v[d][0], want.fpsr);
             __builtin_trap();
@@ -300,7 +328,11 @@ int main(void) {
     const unsigned long changed = check_marks();
     check_parity();
     check_borrowing();
+#ifdef __APPLE__
     executable = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
+#else
+    executable = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+#endif
     assert(executable != MAP_FAILED);
     sigaction(SIGILL, &(struct sigaction){.sa_sigaction = undefined, .sa_flags = SA_SIGINFO}, NULL);
     const unsigned forms = check_results();

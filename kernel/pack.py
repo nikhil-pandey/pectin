@@ -7,6 +7,8 @@ from pathlib import Path
 
 if os.environ.get("PECTIN_PROBES_DIR"): sys.path.insert(0, os.environ["PECTIN_PROBES_DIR"])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from freestanding import build_archive, verify_code
 from image import BootArguments, ImageLayout, align64
 from appledt import DeviceTree, Property
 from usb_bridge import add_usb_bridge
@@ -82,6 +84,25 @@ def load_bluetooth_hcd() -> tuple[bytes, bytes]:
         raise SystemExit(f"Unexpected Bluetooth HCD bytes in {source}")
     return payload, struct.pack("<QQII", BT_HCD_PA, len(payload), zlib.crc32(payload), 0)
 
+def build_el2() -> bytes:
+    # A local diagnostic copy can supply the vector assembly and resident map.
+    source = Path(os.environ.get("PECTIN_EL2_SRC_DIR", SRC))
+    archive = build_archive("kernel-el2")
+    program = WORK / "vma2_el2_pi5.elf"
+    binary = program.with_suffix(".bin")
+    subprocess.run([
+        "aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-mcpu=cortex-a76",
+        "-static", "-no-pie", "-Wl,--build-id=none,--gc-sections",
+        "-T", source / "resident.ld",
+        f"-Wl,--defsym=resident_base={EL2_PA},--defsym=resident_bytes={EL2_BYTES}",
+        source / "cpu.S", archive, "-o", program,
+    ], check=True)
+    # cpu.S saves and restores x18 along with every other general register.
+    verify_code(program, reserve_x18=False)
+    subprocess.run(["aarch64-elf-objcopy", "-O", "binary", program, binary], check=True)
+    return binary.read_bytes()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=WORK / "kernel_2712_macos27.img")
@@ -156,22 +177,8 @@ def main():
         print(f"[pectin:pack] Wi-Fi firmware: PA={WIFI_FW_PA:#x}, bytes={len(wifi_payload)}, "
               f"CRC32={zlib.crc32(wifi_payload):08x}, reserved_end={BT_HCD_PA:#x}")
 
-    # 1. Compile vma2_el2_pi5.bin with -DTARGET_PI5 (RP1 UART0 @ 0x1c00030000 + Aff1 PSCI)
-    # PECTIN_EL2_SRC_DIR: build the EL2 stub from another directory (local diagnostic copy).
-    el2_src = Path(os.environ.get("PECTIN_EL2_SRC_DIR", str(SRC)))
-    ld_script = el2_src / "resident.ld"
-    subprocess.run([
-        "aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-Os", "-Wall", "-Wextra", "-Werror", "-mcpu=cortex-a76",
-        "-DTARGET_PI5", "-Wl,-T," + str(ld_script),
-        f"-Wl,--defsym=resident_base={EL2_PA},--defsym=resident_bytes={EL2_BYTES}",
-        str(el2_src / "cpu.S"), str(el2_src / "el2.c"),
-        "-o", str(WORK / "vma2_el2_pi5.elf")
-    ], check=True)
-    subprocess.run([
-        "aarch64-elf-objcopy", "-O", "binary",
-        str(WORK / "vma2_el2_pi5.elf"), str(WORK / "vma2_el2_pi5.bin")
-    ], check=True)
-    el2_blob = (WORK / "vma2_el2_pi5.bin").read_bytes()
+    # 1. Link the resident EL2 services for BCM2712.
+    el2_blob = build_el2()
     print(f"[pectin:pack] Built vma2_el2_pi5.bin: {len(el2_blob)} bytes")
 
     # 2. Patch Apple DeviceTree.vma2macosap.bin for REAL Raspberry Pi 5 (BCM2712)

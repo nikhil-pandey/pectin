@@ -37,9 +37,13 @@ def run(script, *args):
 def prepare_kernel(source, reference, platform):
     """Produce the two inputs needed by the interface generator from one work copy."""
     image = bytearray(source)
-    tool = reference.parent / "a76-host"
-    subprocess.run(["xcrun", "clang", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    KERNEL / "translation/host.c", "-o", tool], check=True)
+    (ROOT / "build/kernel").mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
+        "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/host-bazel-",
+        "//crates/tools-cpu-translate",
+    ], cwd=ROOT, check=True)
+    tool = ROOT / "build/kernel/host-bazel-bin/crates/tools-cpu-translate/tools-cpu-translate"
     map_instructions(image, lambda span: subprocess.check_output([tool], input=span))
     applied = Counter()
     compatibility_26b131.apply_version_rules(image, applied)

@@ -10,8 +10,9 @@ For a new drive, use the [guided installer](../tools/prepare/README.md). It sele
 
 - Xcode with the macOS SDK and command-line tools, Python 3.10 or later (`python3 --version`), Git, Meson, Ninja, CMake (for Metal in Intel apps) and the device tree compiler (`dtc`).
 - Homebrew LLVM and LLD under `/opt/homebrew`, GNU Make as `gmake` and the `aarch64-elf-` GCC and binutils tools.
-- [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the Rust HEVC driver and Metal plug-in archives. The first build downloads
-  the pinned Bazel and Rust toolchains. Run `bazelisk test //crates/...` to compare against C.
+- [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the host instruction translator, EL1 and EL2 code,
+  optional Rosetta hook, HEVC driver and Metal plug-in. The first build downloads the pinned Bazel and Rust
+  toolchains. Run `bazelisk test //crates/...` to compare against C.
 - Paths without spaces for both the repository and the input directory.
 
 Run commands from the repository root. Place the inputs under `inputs/` or set `PECTIN_INPUTS` to an absolute path. Keep these files outside version control.
@@ -205,7 +206,7 @@ Update the kernel and `PectinMetal.bundle` together, as for every build. The old
 
 ### Interrupt delivery
 
-The BCM2712 GIC-400 signals interrupts to each core directly, and macOS takes them without help from the [EL2 code](../kernel/shim/el2.c). EL2 only configures the interrupt controller and routes peripheral interrupts when a driver registers one.
+The BCM2712 GIC-400 signals interrupts to each core directly, and macOS takes them without help from the [EL2 code](../crates/kernel-el2/src/resident.rs). EL2 only configures the interrupt controller and routes peripheral interrupts when a driver registers one.
 
 - **No relay.** Earlier builds trapped idle cores in EL2 and passed interrupts on from there, because every core stopped receiving them about 1.4 seconds into startup. The cause was the `iosurface-mapper` in Apple's virtual machine device tree. Its registers fall on unrelated BCM2712 hardware, and its driver wrote there. The [image builder](../kernel/pack.py) detaches that node. Native delivery then [passed on the reference Pi 5](status.md#interrupts-under-load), so the relay was removed. A board that loses interrupts has no fallback.
 - **Peripheral interrupts go to every running core.** The first core to respond takes each one, so the others can wake for nothing. Sending them all to one core avoids that, but the one Pi 5 startup tried that way hung while resetting the USB startup disk. The USB devices were also connected differently, so the cause is not isolated.

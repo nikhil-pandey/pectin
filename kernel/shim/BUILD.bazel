@@ -1,0 +1,12 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "firmware_headers",
+    testonly = True,
+    hdrs = [
+        "power.h",
+        "sampling.h",
+    ],
+    includes = ["."],
+    visibility = ["//tests/cpu:__pkg__"],
+)

@@ -24,9 +24,11 @@ static volatile uint32_t code[2] __attribute__((aligned(4096)));
 static struct user after;
 static unsigned slow, cases, failures;
 
+#ifndef PECTIN_RUST_EL1
 uint32_t platform_float(uint32_t w, struct float_operands *operands, uint32_t fpcr) {
     return float_registers(w, operands, fpcr, TRANSLATED);
 }
+#endif
 
 void *memcpy(void *to, const void *from, unsigned long size) {
     for (unsigned long i = 0; i < size; ++i) ((volatile char *)to)[i] = ((const char *)from)[i];

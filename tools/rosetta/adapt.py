@@ -1,7 +1,7 @@
 """Adapt Apple's Rosetta 2 to the Cortex-A76.
 
 Apple cores have a mode for x86 floating point that the Cortex-A76 lacks. The patch makes both translators,
-the one for programs and the one that runs ahead of time, replace the instructions that need it, see hook.c.
+the one for programs and the one that runs ahead of time, replace the instructions that need it (crates/rosetta-hook).
 Apple's translations of the system libraries still contain them, so the installer makes new ones.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +12,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+
+from freestanding import build_archive, verify_code
 
 HERE = Path(__file__).resolve().parent
 RUNTIME, AOT = FILES = ("libexec/oah/libRosettaRuntime", "lib/libRosettaAot.dylib")
@@ -27,13 +29,14 @@ EMIT_WORD = [
 ]
 
 
-def hook(address, emit_word):
-    # Rosetta keeps its thread state in x18.
+def hook(address, emit_word, archive):
     with tempfile.TemporaryDirectory() as directory:
         program = Path(directory) / "hook"
-        subprocess.run(["aarch64-elf-gcc", "-Os", "-ffreestanding", "-mgeneral-regs-only", "-ffixed-x18",
-                        "-fno-jump-tables", "-nostdlib", "-static", "-Wl,--build-id=none,-e,0", f"-Wl,-Ttext={address:#x}",
-                        f"-Wl,--defsym=emit_word={emit_word:#x}", HERE / "hook.S", HERE / "hook.c", "-o", program], check=True)
+        subprocess.run(["aarch64-elf-gcc", "-nostdlib", "-static", "-Wl,--build-id=none,--gc-sections",
+                        f"-Wl,--defsym=hook_base={address:#x},--defsym=emit_word={emit_word:#x}",
+                        "-T", HERE / "hook.ld", HERE / "hook.S", archive, "-o", program], check=True)
+        # Rosetta keeps thread state in x18 and expects the FP registers to survive.
+        verify_code(program)
         code = program.with_suffix(".bin")
         subprocess.run(["aarch64-elf-objcopy", "-O", "binary", "-j", ".text", program, code], check=True)
         return code.read_bytes()
@@ -69,7 +72,7 @@ def text_segment(data, start):
     raise ValueError("Rosetta has no __TEXT segment")
 
 
-def patch(data):
+def patch(data, archive):
     start = arm64_slice(data)
     sections_end, segment_end = text_segment(data, start)
     pattern = b"".join(rb"[\s\S]{3}[\x94-\x97]" if word is None else re.escape(struct.pack("<I", word)) for word in EMIT_WORD)
@@ -77,7 +80,7 @@ def patch(data):
     if len(found) != 1 or found[0] % 4:
         raise ValueError("Unknown version of Rosetta")
     emit_word, address = found[0], (sections_end + 15) & ~15
-    code = hook(address, emit_word)
+    code = hook(address, emit_word, archive)
     end = address + len(code)
     if end > segment_end or any(data[start + address:start + end]):
         raise ValueError("No room for the hook in this version of Rosetta")
@@ -108,10 +111,11 @@ def install(source, target):
     shutil.rmtree(target, ignore_errors=True)
     if not translators(source):
         return []
+    archive = build_archive("rosetta-hook", "-Cjump-tables=no")
     for name in FILES:
         output = target / name
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(patch((source / name).read_bytes()))
+        output.write_bytes(patch((source / name).read_bytes(), archive))
         output.chmod(0o755)
         # libRosettaRuntime names no macOS version, so codesign on macOS 15 would put a SHA-1 signature first.
         # The kernel's trust cache takes the first one, but macOS uses SHA-256.

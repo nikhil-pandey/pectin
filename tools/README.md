@@ -6,6 +6,7 @@ Run the examples from the repository root. The table shows which tools run on th
 | --- | --- | --- |
 | Prepare an external drive | [pectin-prepare](prepare/README.md) on an Apple silicon Mac | Guide a new installation or build the runtime without writing a drive. |
 | Find, inspect or mount BOOT | [pectin-boot](storage/boot/README.md) on the Pi | List drives or read status without setup. Select a drive or use the current macOS drive. Mounting requires explicit setup. |
+| Translate kernel instructions | [Host converter](../crates/tools-cpu-translate/src/main.rs) on the build Mac | The [kernel builder](../kernel/build.py) pipes file-backed instructions through the converter. It writes to standard output and needs no administrator privileges. |
 | Adapt Rosetta 2 | [adapt.py](rosetta/adapt.py) on the Mac | The kernel build and the installer use it to prepare [Intel app support](../docs/rosetta.md). |
 | Prepare the Intel system libraries | [libraries.py](rosetta/libraries.py) on the Mac | Makes the `Rosetta` folder for an [existing installation](../docs/rosetta.md#existing-installations). |
 | Regenerate the boot logo | [boot_logo.swift](graphics/boot_logo.swift) on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |

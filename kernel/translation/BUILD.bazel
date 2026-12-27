@@ -1,0 +1,35 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "host_abi",
+    srcs = ["host_abi.c"],
+    hdrs = ["a76.h"],
+    visibility = ["//crates/tools-cpu-translate:__pkg__"],
+)
+
+cc_library(
+    name = "platform_headers",
+    testonly = True,
+    hdrs = [
+        "a76.h",
+        "gic.h",
+        "lanes.h",
+        "scalar.h",
+    ],
+    includes = ["."],
+    visibility = ["//tests/cpu:__pkg__"],
+)
+
+cc_library(
+    name = "x86_float",
+    testonly = True,
+    srcs = ["x86_float.S"],
+    hdrs = [
+        "flagm.h",
+        "rounding.h",
+        "x86_float.h",
+    ],
+    includes = ["."],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//tests/cpu:__pkg__"],
+)

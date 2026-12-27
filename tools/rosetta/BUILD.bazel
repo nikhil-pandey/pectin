@@ -1,0 +1,8 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "hook_reference",
+    testonly = True,
+    srcs = ["hook.c"],
+    visibility = ["//tests/cpu:__pkg__"],
+)
