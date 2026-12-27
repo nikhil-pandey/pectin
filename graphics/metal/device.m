@@ -7480,6 +7480,8 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (indexed) vid = (int64_t)((it == 1u) ? ((const uint32_t *)ip)[k] : (uint32_t)((const uint16_t *)ip)[k]) + bv;
         else vid = (int64_t)(vstart + k);
         vok[k] = 0;
+        /* The compositor bounds reads across every UV pair, even for rejected vertices. */
+        verts[k].u0 = verts[k].v0 = 0.0f;
         if (vid < 0) continue;
         float pos[4], tc0[4], tc1[4], col[4];
         tc0[0] = tc0[1] = tc1[0] = tc1[1] = 0.0f;

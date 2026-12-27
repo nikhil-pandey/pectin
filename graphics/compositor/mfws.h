@@ -248,6 +248,7 @@ struct mfws_draw {
    int unbounded;             /* RGBA16F target of an unbounded-range ("Xhfcu") QuartzCore pipeline: the
                                * destination is read and written without clamping RGB to [0, 1] */
    int clip_x0, clip_y0, clip_x1, clip_y1;
+   /* Image and blur read tracking requires initialized u0 and v0 even when vok marks a slot invalid. */
    const struct mfws_vertex *verts;
    const uint8_t *vok;        /* per-vertex "valid" flags (may be NULL) */
    uint32_t count;

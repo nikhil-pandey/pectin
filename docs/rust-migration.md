@@ -607,6 +607,12 @@ removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
 
+**Rejected vertex coordinates.** At `67b3fab`, the vertex loop in `graphics/metal/device.m` leaves texture
+coordinates unwritten when an index is negative, an attribute fetch fails or projection rejects a vertex.
+The compositor's `read_area` scans every first UV pair, including rejected slots. Initialize those two values
+before the first rejection so neither implementation reads indeterminate floats. Keep the validity mask and the
+original bounds algorithm. Valid vertices overwrite both values. Verify the full Metal draw path on macOS.
+
 **Zero threads per group.** At `0ba96e3`, a direct `mfcs_dispatch` call with a zero axis in `tpg` can divide
 by zero in group planning. Reject that invalid plan before division. The Metal caller in `device.m` already
 normalizes zero dimensions to one. A zero number of groups still succeeds without submitting work.
