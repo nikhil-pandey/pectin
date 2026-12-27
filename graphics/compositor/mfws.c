@@ -1,6 +1,7 @@
 /* mfws.c - see mfws.h. */
 #include "mfws.h"
 #include "batch.h"
+#include "params.h"
 #include "submission.h"
 #include "picture.h"
 #include "rings.h"
@@ -26,7 +27,6 @@
 
 #define VB_SIZE (512u << 10)        /* vertex ring per batch (13k verts; keeps cache sync small) */
 #define PARAM_SIZE (148u << 10)     /* per-draw texture parameters (148 draws/batch) */
-#define PARAM_STRIDE 1024u
 #define UPLOAD_SM_SIZE (1u << 20)   /* whole small draws or individual small inputs */
 #define UPLOAD_LG_SIZE (10u << 20)  /* staging ring for large CPU-only textures (<= 10 MiB) */
 #define BIG_CACHE_MAX (64u << 20)   /* persistent cached BO for >10 MiB CPU textures (4K wallpaper / SAT) */
@@ -386,61 +386,7 @@ ubo_load(nir_builder *b, unsigned ncomp, unsigned index, nir_def *off)
                        .range_base = 0, .range = ~0u);
 }
 
-/* Per-draw parameter block (UBO 1, PARAM_STRIDE bytes per draw).
- * Texture t's memory is UBO 2+t. */
-struct tex_params {
-   float sx, sy, fw, fh;
-   int32_t w, h, pitch;
-   int32_t last2;             /* 2-plane Y'CbCr: the row offset of the last two words that hold luma */
-};
-/* The next smaller mip level of a texture. */
-struct level_params {
-   int32_t w, h, pitch, offset; /* offset: bytes after the level that tex_params describes */
-};
-struct draw_params {
-   struct tex_params tex[2];
-   int32_t blend[8];          /* Metal src rgb, dst rgb, op rgb, src a, dst a, op a, write mask (R8 G4 B2 A1) */
-   float vcm[20], vcm_p[2];   /* op BVC / VCM */
-   int32_t vcm_ok, pad0;
-   float bvcm[20], bvcm_p[2]; /* blend VCM */
-   int32_t bvcm_ok, pad1;
-   float tf[12];              /* texture function */
-   float st[2][12];           /* MFWS_IN_RRG / RSD per stage */
-   float glass[3];
-   int32_t glass_ok;
-   float blur_crop[4];  /* pixel origin and inverse extent of tiled source */
-   float blur_off[16];        /* MFWS_OP_BLUR: up to 8 (du, dv) tap offsets */
-   float blur_w[8];           /* MFWS_OP_BLUR: per-tap weights */
-   float blur_edr;            /* MFWS_OP_BLUR / CS_BLUR: RGB EDR scale */
-   int32_t cs_outside;        /* MFWS_OP_CS_BLUR: outside != 0 */
-   int32_t cs_n;              /* MFWS_OP_CS_CAP_DS / CS_BLUR: loop trip count */
-   float cs_inv_n2;           /* MFWS_OP_CS_BLUR: 1 / (n*n) or 1 / (m*m) */
-   int32_t alpha_off[2];      /* MFWS_FMT_XR10_2P / YCC_2P: plane-1 byte offset in UBO 2+t */
-   int32_t alpha_pitch[2];    /* MFWS_FMT_XR10_2P / YCC_2P: plane-1 row pitch in bytes */
-   float vb[14];              /* MFWS_OP_VBLUR: VariableBlurUniforms */
-   float vb_edr;              /* MFWS_OP_VBLUR: edr_scale */
-   float pad_vb;
-   float hk[28];              /* MFWS_OP_SDF_DKF / SDF_RIM parameters */
-   float sdf_k;               /* MFWS_BLEND_SDFU smoothing width */
-   float next_mix[2];         /* how much of the next mip level to take */
-   float pad_sdf;
-   float copy_rc[4];          /* MFWS_OP_COPY_CLAMP: inclusive clamp rect (x0, y0, x1, y1) */
-   float glass_cm[12];        /* MFWS_OP_GLASS_TEX: face_cm0..2 (3x4 rows) */
-   float glass_op, glass_mlc; /* MFWS_OP_GLASS_TEX: face_opacity, max_luma_complement */
-   int32_t glass_cm_ok, pad_gcm;
-   float ycc[2][12];          /* MFWS_FMT_YCC422* / YCC_2P: per texture 3x4 map (Y', Cb, Cr, 1) -> RGB, rows R, G, B */
-   float ycc2p[2][4];         /* MFWS_FMT_YCC_2P: c_width / width, c_height / height, c_width - 1, c_height - 1 */
-   struct level_params next[2];
-};
-#define POFF(f) ((int)offsetof(struct draw_params, f))
-/* The colour program of texture t: one more block of PARAM_STRIDE bytes per textured stage that has one */
-#define CPROG_BYTES (MFWS_CPROG_OPS * 7 * 16)
-_Static_assert(CPROG_BYTES <= PARAM_STRIDE, "PARAM_STRIDE too small for a colour program");
-_Static_assert(sizeof(struct draw_params) <= PARAM_STRIDE, "PARAM_STRIDE too small");
-
-
 /* Pipeline fields used by the native compiler and draw adapters. */
-#define KEY_CPROG(k, s) ((unsigned)(((k) >> ((s) ? 52 : 47)) & 31u))
 #define KEY_ONEPASS (1ull << 60) /* the whole key of the pipeline that copies RT0 to RT1 */
 static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 
@@ -1383,13 +1329,11 @@ draw_locked(const struct mfws_draw *d)
    }
    if (!pectin_ring_fits(reservation))
       return decline("upload-ring-cap", d);
-   const uint8_t *st = d->blend_state;
    const struct pectin_raster bl = raster_plan(d, VB_SIZE / (3 * VERTEX_STRIDE));
    if (bl.status != PECTIN_DRAW)
       return bl.status == PECTIN_SKIP;
    const int hw = bl.hw, sb = bl.sb;
    const uint8_t wdis = bl.wdis;
-   const unsigned wm = bl.wm;
    const uint32_t ntri = bl.ntri, vbytes = ntri * 3 * VERTEX_STRIDE;
 
    const uint64_t key = pipeline_key(d, &n, hw, sb);
@@ -1472,96 +1416,7 @@ draw_locked(const struct mfws_draw *d)
 
    /* texture parameters */
    struct draw_params *dp = (struct draw_params *)((uint8_t *)params->map + streams.param_offset);
-   memset(dp, 0, PARAM_STRIDE);
-   for (int t = 0; t < ntex; t++) {
-      if (!n.used[t])
-         continue;
-      const struct mfws_surface *s = &d->tex[t];
-      struct tex_params *tp = &dp->tex[t];
-      const uint32_t tw = (n.op == MFWS_OP_VBLUR && t == 0) ? (s->width - 1u) : s->width;
-      const uint32_t th = (n.op == MFWS_OP_VBLUR && t == 0) ? (s->height - 1u) : s->height;
-      tp->sx = s->normalized ? (float)tw : 1.0f;
-      tp->sy = s->normalized ? (float)th : 1.0f;
-      tp->fw = (float)tw;
-      tp->fh = (float)th;
-      tp->w = (int32_t)tw;
-      tp->h = (int32_t)th;
-      tp->pitch = (int32_t)tex_pitch[t];
-      if (s->next_mix > 0.0f) {
-         dp->next[t] = (struct level_params){ (int32_t)s->next_width, (int32_t)s->next_height, (int32_t)s->next_pitch,
-                                              (int32_t)s->next_offset };
-         dp->next_mix[t] = s->next_mix;
-      }
-      dp->alpha_off[t] = (int32_t)tex_aoff[t];
-      dp->alpha_pitch[t] = (int32_t)tex_apitch[t];
-      if (mfws_fmt_is_ycc(n.fmt[t]))
-         memcpy(dp->ycc[t], s->ycc, sizeof(dp->ycc[t]));
-      if (mfws_fmt_ycc_planes(n.fmt[t])) {
-         dp->ycc2p[t][0] = (float)s->c_width / (float)s->width;
-         dp->ycc2p[t][1] = (float)s->c_height / (float)s->height;
-         dp->ycc2p[t][2] = (float)(s->c_width - 1u);
-         dp->ycc2p[t][3] = (float)(s->c_height - 1u);
-         tp->last2 = (int32_t)(((s->width - 1u) * (n.fmt[t] == MFWS_FMT_X420 ? 2u : 1u)) & ~3u) - 4;
-      }
-   }
-   for (int t = 0, k = 1; t < ntex; t++)
-      if (KEY_CPROG(cp_key, t))
-         memcpy((uint8_t *)dp + PARAM_STRIDE * k++, d->tex[t].cparams, CPROG_BYTES);
-   for (int k = 0; k < 6; k++)
-      dp->blend[k] = st[k];
-   dp->blend[6] = (int32_t)wm;
-   if (n.op == MFWS_OP_BVC || n.op == MFWS_OP_VCM) {
-      memcpy(dp->vcm, d->vcm, sizeof(dp->vcm));
-      memcpy(dp->vcm_p, d->vcm_p, sizeof(dp->vcm_p));
-      dp->vcm_ok = d->vcm_ok != 0;
-   }
-   if (sb == SB_VCM) {
-      memcpy(dp->bvcm, d->bvcm, sizeof(dp->bvcm));
-      memcpy(dp->bvcm_p, d->bvcm_p, sizeof(dp->bvcm_p));
-      dp->bvcm_ok = d->bvcm_ok != 0;
-   }
-   memcpy(dp->tf, d->tf, sizeof(dp->tf));
-   memcpy(dp->st, d->st, sizeof(dp->st));
-   memcpy(dp->glass, d->glass, sizeof(dp->glass));
-   dp->glass_ok = d->glass_ok != 0;
-   if (n.op == MFWS_OP_GLASS_TEX) {
-      memcpy(dp->glass_cm, d->glass_cm, sizeof(dp->glass_cm));
-      dp->glass_op = d->glass_op;
-      dp->glass_mlc = d->glass_mlc;
-      dp->glass_cm_ok = d->glass_cm_ok != 0;
-      dp->cs_n = 4;
-   }
-   if (n.op == MFWS_OP_BLUR || n.op == MFWS_OP_CS_CAP_DS || n.op == MFWS_OP_CS_BLUR) {
-      memcpy(dp->blur_off, d->blur_off, sizeof(dp->blur_off));
-      memcpy(dp->blur_w, d->blur_w, sizeof(dp->blur_w));
-      dp->blur_edr = d->blur_edr;
-      if (n.op == MFWS_OP_BLUR) {
-         dp->cs_n = d->blur_taps;
-      } else if (n.op == MFWS_OP_CS_CAP_DS) {
-         dp->cs_n = d->copy_edge == 1 ? 4 : 16;
-      } else if (n.op == MFWS_OP_CS_BLUR) {
-         dp->cs_outside = d->copy_edge ? 1 : 0;
-         if (d->blur_taps >= 1 && d->blur_taps <= 8) {
-            dp->cs_n = d->blur_taps * 2;
-         } else if (d->blur_taps >= 102) {
-            int dn = d->blur_taps - 100;
-            dp->cs_n = (dn & 1) ? dn : (dn / 2);
-            dp->cs_inv_n2 = 1.0f / (float)(dp->cs_n * dp->cs_n);
-         }
-      }
-   }
-   if (n.op == MFWS_OP_VBLUR) {
-      memcpy(dp->vb, d->vb, sizeof(dp->vb));
-      dp->vb_edr = d->vb_edr;
-   }
-   if (d->texfn == MFWS_TF_CM4) {
-      memcpy(dp->hk, d->hk, 20 * sizeof(float));
-   } else if (n.op == MFWS_OP_SDF_OUT || n.op == MFWS_OP_SDF_RIM || n.op == MFWS_OP_SDF_DKF) {
-      memcpy(dp->hk, d->hk, sizeof(dp->hk));
-      dp->sdf_k = d->sdf_k;
-   }
-   if (n.op == MFWS_OP_COPY_CLAMP || n.op == MFWS_OP_CS_BLUR || n.op == MFWS_OP_HDR_BACKDROP_QUARTER)
-      memcpy(dp->copy_rc, d->copy_rc, sizeof(dp->copy_rc));
+   write_params(dp, param_need, d, &n, cp_key, sb, bl.wm, tex_pitch, tex_aoff, tex_apitch);
 
    struct mf_draw md;
    memset(&md, 0, sizeof(md));
@@ -1592,8 +1447,7 @@ draw_locked(const struct mfws_draw *d)
       if (!mf_tfu_raster_to_uif(&g_dev, &raster, &uif, &tfu) ||
           !g_dev.ops->submit_tfu(g_dev.backend, &tfu))
          return decline("blur-uif-copy", d);
-      dp->blur_crop[0] = crop.x; dp->blur_crop[1] = crop.y;
-      dp->blur_crop[2] = 1.0f / crop.w; dp->blur_crop[3] = 1.0f / crop.h;
+      pectin_blur_crop(dp, crop.x, crop.y, crop.w, crop.h);
       md.num_textures = 1;
       md.textures[0] = (struct mf_texture_binding){ .surface = &uif, .linear_filter = true, .clamp_to_edge = true };
    }

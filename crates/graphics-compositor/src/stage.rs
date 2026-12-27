@@ -53,7 +53,7 @@ pub const ARX: i32 = 24;
 const INPUT_COUNT: i32 = 25;
 pub const TF_MIX: i32 = 4;
 pub const TF_CMA: i32 = 6;
-const TF_CM4: i32 = 8;
+pub const TF_CM4: i32 = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

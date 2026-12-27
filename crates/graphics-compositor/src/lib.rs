@@ -31,6 +31,8 @@ mod compositor;
 mod fragment;
 mod geometry;
 mod geometry_ffi;
+mod params;
+mod params_ffi;
 mod picture;
 mod picture_ffi;
 mod pipeline;

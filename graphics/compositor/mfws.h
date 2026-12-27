@@ -198,7 +198,8 @@ struct mfws_surface {
                                * each component as stored / 255 (range offsets and matrix folded in) */
    /* QuartzCore's colour program for this image (CA::ColorProgram, "N3Oc3mtc4..." in the pipeline name), applied
     * to the filtered RGB: up to six opcodes of 5 bits, the first in bits 0-4; 0 = none. For Y'CbCr and gradients.
-    * cparams: 7 float4 per opcode, valid during the call. cclamp: saturate afterwards (fc_clamp_color).
+    * When present, cparams must provide MFWS_CPROG_FLOATS slots during the call, 7 float4 per opcode.
+    * Unused slots may be uninitialized. cclamp saturates afterwards (fc_clamp_color).
     * COPY_CLAMP takes the texture as opaque. */
    uint32_t cprog;
    const float *cparams;

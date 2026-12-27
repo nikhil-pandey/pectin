@@ -226,7 +226,7 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ] + (["//graphics/compositor:stage.h"] if component in ["pipeline", "validation"] else []),
+        ] + (["//graphics/compositor:stage.h"] if component in ["params", "pipeline", "validation"] else []),
         copts = [
             "-Igraphics/compositor",
             "-UNDEBUG",
@@ -238,5 +238,5 @@ cc_test(
             "//tests/graphics/stream:stream_abi",
         ],
     )
-    for component in ["batch", "geometry", "picture", "pipeline", "rings", "stage", "submission", "upload", "validation"]
+    for component in ["batch", "geometry", "params", "picture", "pipeline", "rings", "stage", "submission", "upload", "validation"]
 ]
