@@ -1732,14 +1732,30 @@ tex_dest_type_from_name(const char *name, bool is_float)
    return strstr(name, ".s.") ? nir_type_int32 : nir_type_uint32;
 }
 
+static nir_def *
+null_texel(struct ctx *c, unsigned n, unsigned bits)
+{
+   if (!nir_num_components_valid(n) ||
+       (bits != 1 && bits != 8 && bits != 16 && bits != 32 && bits != 64)) {
+      fail(c, "unsupported texture vector shape");
+      return NULL;
+   }
+   return nir_imm_zero(&c->b, n, bits);
+}
+
 /* Append an integer array layer (converted to float for sample/gather or kept int for txf) */
 static nir_def *
-append_coord_layer(nir_builder *b, nir_def *coord, nir_def *layer, bool as_float)
+append_coord_layer(struct ctx *c, nir_def *coord, nir_def *layer, bool as_float)
 {
+   if (coord->num_components >= 4) {
+      fail(c, "unsupported texture vector shape");
+      return NULL;
+   }
+   nir_builder *b = &c->b;
    nir_def *l = as_float ? nir_u2f32(b, nir_u2u32(b, layer)) : nir_u2u32(b, layer);
    unsigned nc = coord->num_components;
    nir_def *comps[4];
-   for (unsigned i = 0; i < nc && i < 3; i++)
+   for (unsigned i = 0; i < nc; i++)
       comps[i] = nir_channel(b, coord, i);
    comps[nc] = l;
    return nir_vec(b, comps, nc + 1);
@@ -1780,7 +1796,7 @@ sample_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim, bool is_
    bool rf = true;
    type_shape(ret_v, &rn, &rbits, &rf);
    if (tex->res == ~0u)
-      return nir_imm_zero(b, rn, rbits);
+      return null_texel(c, rn, rbits);
 
    LLVMValueRef offset = NULL;
    if (di.has_offset) {
@@ -1806,7 +1822,9 @@ sample_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim, bool is_
       coord = nir_f2f32(b, coord);
    unsigned ncoord = di.base_dims;
    if (di.is_array) {
-      coord = append_coord_layer(b, coord, layer, true);
+      coord = append_coord_layer(c, coord, layer, true);
+      if (!coord)
+         return NULL;
       ncoord = di.base_dims + 1;
    }
    const bool non_fs = b->shader->info.stage != MESA_SHADER_FRAGMENT;
@@ -1892,7 +1910,7 @@ gather_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim, bool is_
    bool rf = true;
    type_shape(ret_v, &rn, &rbits, &rf);
    if (tex->res == ~0u)
-      return nir_imm_zero(b, rn, rbits);
+      return null_texel(c, rn, rbits);
 
    LLVMValueRef offset = NULL;
    if (di.has_offset) {
@@ -1913,7 +1931,9 @@ gather_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim, bool is_
       coord = nir_f2f32(b, coord);
    unsigned ncoord = di.base_dims;
    if (di.is_array) {
-      coord = append_coord_layer(b, coord, layer, true);
+      coord = append_coord_layer(c, coord, layer, true);
+      if (!coord)
+         return NULL;
       ncoord = di.base_dims + 1;
    }
    unsigned nsrcs = 1 + (!zero_off ? 1 : 0) + (is_compare ? 1 : 0);
@@ -1981,7 +2001,7 @@ read_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim)
       bool rf = true;
       type_shape(ret_v, &rn, &rbits, &rf);
       if (tex->res == ~0u)
-         return nir_imm_zero(b, rn, rbits);
+         return null_texel(c, rn, rbits);
       if (tex->res < 16)
          c->info->texture_dim[tex->res] = (uint8_t)dim;
       if (coord->bit_size != 32)
@@ -2026,18 +2046,20 @@ read_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim)
    bool rf = true;
    type_shape(ret_v, &rn, &rbits, &rf);
    if (tex->res == ~0u)
-      return nir_imm_zero(b, rn, rbits);
-   if (tex->res < 16)
-      c->info->texture_dim[tex->res] = (uint8_t)dim;
+      return null_texel(c, rn, rbits);
    if (coord->bit_size != 32)
       coord = nir_u2u32(b, coord);
    unsigned ncoord = is_cube_face ? 2 : di.base_dims;
    if (cube_index)
       layer = nir_iadd(b, nir_imul_imm(b, nir_u2u32(b, cube_index), 6), nir_u2u32(b, layer));
    if (di.is_array || is_cube_face) {
-      coord = append_coord_layer(b, coord, layer, false);
+      coord = append_coord_layer(c, coord, layer, false);
+      if (!coord)
+         return NULL;
       ncoord += 1;
    }
+   if (tex->res < 16)
+      c->info->texture_dim[tex->res] = (uint8_t)dim;
    nir_tex_instr *t = nir_tex_instr_create(b->shader, 2);
    /* Cube texelFetch uses 2D-array addressing (x, y, face) on V3D TMU */
    t->sampler_dim = is_cube_face ? GLSL_SAMPLER_DIM_2D : di.glsl_dim;
@@ -2085,14 +2107,21 @@ write_tex(struct ctx *c, LLVMValueRef call, const char *name, int dim)
    if (tex->res == ~0u)
       return;
    nir_builder *b = &c->b;
-   if (tex->res < 16)
-      c->info->texture_dim[tex->res] = (uint8_t)dim;
    if (coord->bit_size != 32)
       coord = nir_u2u32(b, coord);
    if (cube_index)
       layer = nir_iadd(b, nir_imul_imm(b, nir_u2u32(b, cube_index), 6), nir_u2u32(b, layer));
-   if (di.is_array || is_cube_face)
-      coord = append_coord_layer(b, coord, layer, false);
+   if (di.is_array || is_cube_face) {
+      coord = append_coord_layer(c, coord, layer, false);
+      if (!coord)
+         return;
+   }
+   if (coord->num_components > 4 || val->num_components > 4) {
+      fail(c, "unsupported texture vector shape");
+      return;
+   }
+   if (tex->res < 16)
+      c->info->texture_dim[tex->res] = (uint8_t)dim;
    nir_def *c4 = nir_pad_vec4(b, coord);
    nir_def *lod32 = lod ? (lod->bit_size == 32 ? lod : nir_u2u32(b, lod)) : nir_imm_int(b, 0);
    const bool is_signed = strstr(name, ".s.") != NULL;
@@ -2146,6 +2175,10 @@ query_tex_size(struct ctx *c, LLVMValueRef call, int dim, unsigned comp)
    t->src[0] = nir_tex_src_for_ssa(nir_tex_src_lod, lod ? nir_i2i32(b, lod) : nir_imm_int(b, 0));
    nir_def_init(&t->instr, &t->def, nres, 32);
    nir_builder_instr_insert(b, &t->instr);
+   if (nres > 1 && comp >= nres) {
+      fail(c, "unsupported texture vector shape");
+      return NULL;
+   }
    return nres > 1 ? nir_channel(b, &t->def, comp) : &t->def;
 }
 

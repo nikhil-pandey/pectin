@@ -752,6 +752,12 @@ registration cast a function accepting a surface pointer to one accepting `const
 for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
 All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
 
+**AIR texture shapes.** At `3e40a83`, adding a layer to four coordinates exceeded a four-element
+stack array. Five-component store values and coordinates hit Mesa padding assertions. Debug validation
+rejected a missing array dimension and null-texture results with 17 lanes or 24-bit elements. Reject
+these shapes before building NIR. The original, corrected C and Rust translators matched across 7,658
+generated calls. The corrected C and Rust paths also matched on 112 boundary comparisons.
+
 **AIR numeric builder preconditions.** At `63519a1`, UBSan reported out-of-bounds accesses on a 17-lane
 constant and a dynamic extract from a 32-lane undefined vector. Other illegal vector widths, effective lane
 indices and sub-byte repacking triggered Mesa assertions or invalid NIR. Unsupported floating-point cast
