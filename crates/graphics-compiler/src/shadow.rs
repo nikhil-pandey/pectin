@@ -2,6 +2,7 @@
 //! Native callers hold the compiler lock and retain all GPU allocations.
 #![forbid(unsafe_code)]
 
+use crate::pass::Texture;
 use core::mem::offset_of;
 
 const POOL_CAPACITY: usize = 24;
@@ -141,6 +142,31 @@ pub fn dirty_for_view(dirty: u32, levels: u32) -> u32 {
 }
 
 impl Key {
+    pub(crate) fn new(texture: &Texture, format: u32) -> Self {
+        let levels = texture.levels.max(1);
+        let mut level_offset = [0; LEVELS];
+        let mut level_pitch = [0; LEVELS];
+        // The base image comes from the view even when it belongs to a
+        // larger chain. Reject oversized chains during layout, after lookup.
+        level_offset[0] = texture.offset;
+        level_pitch[0] = texture.pitch;
+        let count = levels as usize;
+        if count <= LEVELS {
+            level_offset[1..count].copy_from_slice(&texture.level_offset[1..count]);
+            level_pitch[1..count].copy_from_slice(&texture.level_pitch[1..count]);
+        }
+        Self {
+            generation: texture.generation,
+            handle: texture.handle,
+            width: texture.width,
+            height: texture.height,
+            format,
+            levels,
+            level_offset,
+            level_pitch,
+        }
+    }
+
     fn matches(&self, view: &Self) -> bool {
         let levels = view.levels as usize;
         // A level-zero view can share a full tiled chain. A chain requires
@@ -188,6 +214,56 @@ impl Key {
         changed
     }
 }
+
+#[repr(u8)]
+enum Layout {
+    Cached,
+    Single,
+    Chain,
+    Invalid,
+}
+
+#[repr(C)]
+pub(crate) struct Acquisition {
+    copy_now: u32,
+    layout: Layout,
+    deferred: bool,
+    hit: bool,
+}
+
+impl Acquisition {
+    pub(crate) fn plan(levels: u32, dirty: u32, render: bool) -> Self {
+        // Lookup returns the view's dirty mask, or all ones for a miss.
+        // Compute refreshes synchronously and counts a successful refresh
+        // as a hit. Render reserves the source first, then counts a miss
+        // and leaves the cache entry invalid until the deferred copy runs.
+        let cached = dirty != u32::MAX;
+        let layout = if cached {
+            Layout::Cached
+        } else if levels > LEVELS as u32 {
+            Layout::Invalid
+        } else if levels > 1 {
+            Layout::Chain
+        } else {
+            Layout::Single
+        };
+        let deferred = render && dirty != 0;
+        Self {
+            copy_now: if render { 0 } else { dirty },
+            layout,
+            deferred,
+            hit: cached && !deferred,
+        }
+    }
+}
+
+const _: () = {
+    assert!(Layout::Cached as u8 == 0 && Layout::Single as u8 == 1);
+    assert!(Layout::Chain as u8 == 2 && Layout::Invalid as u8 == 3);
+    assert!(size_of::<Acquisition>() == 8 && align_of::<Acquisition>() == 4);
+    assert!(offset_of!(Acquisition, copy_now) == 0 && offset_of!(Acquisition, layout) == 4);
+    assert!(offset_of!(Acquisition, deferred) == 5 && offset_of!(Acquisition, hit) == 6);
+};
 
 pub fn cacheable(generation: u64, need: u32) -> bool {
     generation != 0 && u64::from(need) <= CACHE_BYTES / 2

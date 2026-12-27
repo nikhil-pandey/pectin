@@ -54,6 +54,21 @@ unsafe extern "C" fn pectin_bo_give(pool: &BufferPool, bytes: u32) -> u32 {
     pool.give(bytes).unwrap_or(u32::MAX)
 }
 
+/// # Safety
+/// Lend one aligned, initialized, immutable bound texture for the call.
+/// Only the descriptor is read. No GPU memory is accessed.
+// SAFETY: Unique implementation of pectin_shadow_key in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_key(texture: &crate::pass::Texture, format: u32) -> Key {
+    Key::new(texture, format)
+}
+
+// SAFETY: Unique value-only implementation of pectin_shadow_acquire in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_shadow_acquire(levels: u32, dirty: u32, render: bool) -> shadow::Acquisition {
+    shadow::Acquisition::plan(levels, dirty, render)
+}
+
 // SAFETY: Unique value-only implementation of pectin_shadow_dirty in mfcs_shadow.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_shadow_dirty(dirty: u32, levels: u32) -> u32 {

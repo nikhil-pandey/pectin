@@ -4044,23 +4044,6 @@ shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid)
    shadow_cache_remove_locked(pectin_shadow_invalidate(slots, g_shadow_cache_n, handle, sid));
 }
 
-static struct pectin_shadow_key
-shadow_key(const struct mfcs_texture *bt, enum mf_format mf)
-{
-   struct pectin_shadow_key key = {
-      .gen = bt->gen, .handle = bt->handle, .width = bt->width, .height = bt->height,
-      .format = mf, .levels = bt->levels > 1 ? bt->levels : 1,
-      .level_offset = { bt->offset }, .level_pitch = { bt->pitch },
-   };
-   if (key.levels <= MFCS_MAX_LEVELS) {
-      for (uint32_t l = 1; l < key.levels; l++) {
-         key.level_offset[l] = bt->level_offset[l];
-         key.level_pitch[l] = bt->level_pitch[l];
-      }
-   }
-   return key;
-}
-
 static struct shadow_cache_ent *
 shadow_cache_find_locked(const struct pectin_shadow_key *view, uint32_t *dirty)
 {
@@ -4088,7 +4071,7 @@ shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_tex
       }
       uint32_t changed = 0;
       if (root && e->valid) {
-         const struct pectin_shadow_key key = shadow_key(root, rt->format);
+         const struct pectin_shadow_key key = pectin_shadow_key(root, rt->format);
          struct pectin_mip_store store = {
             .next_gen = next_gen, .offset = rt->offset, .stride = rt->stride,
             .width = rt->width, .height = rt->height, .layers = root->layers,
@@ -4212,77 +4195,6 @@ tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface 
    }
    mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
    return ok;
-}
-
-static int
-shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
-                               struct cs_shadow_ref *out, char *err, size_t err_size)
-{
-   memset(out, 0, sizeof(*out));
-   const struct pectin_shadow_key key = shadow_key(bt, mf);
-   const uint32_t lvls = key.levels;
-   uint32_t dirty;
-   struct shadow_cache_ent *ent = shadow_cache_find_locked(&key, &dirty);
-   if (ent) {
-      if (dirty) {
-         struct mf_bo raster;
-         struct mf_surface src;
-         wrap_bo_ex(&raster, bt->handle, bt->va, tex_byte_span(bt), bt->gpu_clean != 0, true);
-         mf_surface_init_raster(&src, &raster, bt->offset, bt->width, bt->height, bt->pitch, mf);
-         if (!tfu_fill_shadow_locked(&src, &ent->dst, lvls, dirty, ent->key.level_offset,
-                                     ent->key.level_pitch, &ent->mt, bt->width, bt->height,
-                                     bt->pixel_format, NULL, err, err_size)) {
-            ent->valid = false;
-            return 0;
-         }
-         ent->dirty_levels &= ~dirty;
-      }
-      ent->lru_tick = ++g_shadow_lru;
-      ent->pins++;
-      mf_perf_record_shadow_hit();
-      out->cache_ent = ent;
-      out->dst = ent->dst;
-      out->dst.levels = lvls;
-      return 1;
-   }
-   mf_perf_record_shadow_miss();
-
-   struct mf_miptree mt;
-   const bool mipped = lvls > 1;
-   if (mipped && (lvls > MFCS_MAX_LEVELS || !mf_miptree_layout(&mt, bt->width, bt->height, mf, lvls))) {
-      snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, lvls);
-      return 0;
-   }
-   const uint32_t need = mipped ? mt.size : mf_surface_uif_size_fmt(bt->width, bt->height, mf);
-   const bool cacheable = shadow_cache_prepare_locked(&key, need);
-
-   struct mf_bo *dst_bo = rp_bo_take_locked(need, false, "mfrp_tex");
-   if (!dst_bo) {
-      snprintf(err, err_size, "out of GPU memory for a %ux%u texture copy", bt->width, bt->height);
-      return 0;
-   }
-   struct mf_surface dst_surf;
-   if (mipped)
-      mf_surface_init_miptree_level(&dst_surf, dst_bo, 0, &mt, 0, mf);
-   else
-      mf_surface_init_uif(&dst_surf, dst_bo, 0, bt->width, bt->height, mf);
-
-   struct mf_bo src_bo;
-   wrap_bo_ex(&src_bo, bt->handle, bt->va, tex_byte_span(bt), bt->gpu_clean != 0, true);
-   struct mf_surface src_surf;
-   mf_surface_init_raster(&src_surf, &src_bo, bt->offset, bt->width, bt->height, bt->pitch, mf);
-   if (!tfu_fill_shadow_locked(&src_surf, &dst_surf, lvls, UINT32_MAX, key.level_offset, key.level_pitch, &mt,
-                               bt->width, bt->height, bt->pixel_format, NULL, err, err_size)) {
-      rp_bo_give_locked(dst_bo);
-      return 0;
-   }
-
-   if (cacheable)
-      out->cache_ent = shadow_cache_insert_locked(&key, bt->surface_id, &dst_surf, &mt, true);
-   if (!out->cache_ent)
-      out->uncached_bo = dst_bo;
-   out->dst = dst_surf;
-   return 1;
 }
 
 static void
@@ -5418,10 +5330,130 @@ rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct 
    return false;
 }
 
+/* A render pass owns deferred sources and copies. Compute returns a reference
+ * to a completed copy. All allocations and cache pins stay under g_lock. */
+static const struct mf_surface *
+shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf,
+                      struct cs_shadow_ref *compute, char *err, size_t err_size)
+{
+   const struct pectin_shadow_key key = pectin_shadow_key(bt, mf);
+   uint32_t dirty = UINT32_MAX;
+   struct shadow_cache_ent *ent = shadow_cache_find_locked(&key, &dirty);
+   const struct pectin_shadow_acquisition plan = pectin_shadow_acquire(key.levels, dirty, ps != NULL);
+   struct mf_miptree mt = {0};
+   if (plan.layout != PECTIN_SHADOW_CACHED) {
+      mf_perf_record_shadow_miss();
+      if (plan.layout == PECTIN_SHADOW_INVALID ||
+          (plan.layout == PECTIN_SHADOW_CHAIN && !mf_miptree_layout(&mt, bt->width, bt->height, mf, key.levels))) {
+         snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, key.levels);
+         return NULL;
+      }
+   }
+
+   struct mf_bo *src = NULL;
+   if (plan.deferred) {
+      src = rp_wrap_ex(ps, bt->handle, bt->va, tex_byte_span(bt), bt->gpu_clean != 0, true, bt->owned_bo);
+      if (src && bt->surface_id) src->surface_id = bt->surface_id;
+      if (ent && !src) {
+         snprintf(err, err_size, "could not bind raster mip chain");
+         return NULL;
+      }
+   }
+
+   struct mf_surface dst;
+   bool cacheable = false;
+   if (ent) {
+      dst = ent->dst;
+   } else {
+      const bool mipped = plan.layout == PECTIN_SHADOW_CHAIN;
+      const uint32_t need = mipped ? mt.size : mf_surface_uif_size_fmt(bt->width, bt->height, mf);
+      /* A miss prepares the cache even if the render source could not be wrapped. */
+      cacheable = shadow_cache_prepare_locked(&key, need);
+      struct mf_bo *bo = plan.deferred && !src ? NULL : rp_bo_take_locked(need, false, "mfrp_tex");
+      if (!bo) {
+         snprintf(err, err_size, "out of GPU memory for a %ux%u texture copy", bt->width, bt->height);
+         return NULL;
+      }
+      if (mipped)
+         mf_surface_init_miptree_level(&dst, bo, 0, &mt, 0, mf);
+      else
+         mf_surface_init_uif(&dst, bo, 0, bt->width, bt->height, mf);
+   }
+
+   const struct pectin_shadow_key *raster = ent ? &ent->key : &key;
+   const struct mf_miptree *tree = ent ? &ent->mt : &mt;
+   if (plan.copy_now) {
+      struct mf_bo src_bo;
+      struct mf_surface source;
+      wrap_bo_ex(&src_bo, bt->handle, bt->va, tex_byte_span(bt), bt->gpu_clean != 0, true);
+      mf_surface_init_raster(&source, &src_bo, bt->offset, bt->width, bt->height, bt->pitch, mf);
+      if (!tfu_fill_shadow_locked(&source, &dst, key.levels, plan.copy_now, raster->level_offset,
+                                  raster->level_pitch, tree, bt->width, bt->height, bt->pixel_format,
+                                  NULL, err, err_size)) {
+         if (ent)
+            ent->valid = false;
+         else
+            rp_bo_give_locked(dst.bo);
+         return NULL;
+      }
+      if (ent)
+         ent->dirty_levels &= ~plan.copy_now;
+   }
+
+   if (ent) {
+      ent->lru_tick = ++g_shadow_lru;
+      ent->pins++;
+      dst.levels = key.levels;
+      if (plan.hit) {
+         mf_perf_record_shadow_hit();
+      } else {
+         mf_perf_record_shadow_miss();
+         ent->valid = false; /* stays invalid on abort or a failed transfer */
+      }
+   } else if (cacheable) {
+      ent = shadow_cache_insert_locked(&key, bt->surface_id, &dst, &mt, !plan.deferred);
+   }
+
+   if (compute) {
+      compute->cache_ent = ent;
+      if (!ent)
+         compute->uncached_bo = dst.bo;
+      compute->dst = dst;
+      return &compute->dst;
+   }
+
+   struct rp_shadow *sh = &ps->shadow[ps->nshadow++];
+   memset(sh, 0, sizeof(*sh));
+   sh->handle = bt->handle;
+   sh->offset = bt->offset;
+   sh->pitch = bt->pitch;
+   sh->width = bt->width;
+   sh->height = bt->height;
+   sh->mtl = bt->pixel_format;
+   sh->levels = key.levels;
+   sh->dst = dst;
+   sh->cache_ent = ent;
+   sh->needs_copy = plan.deferred;
+   if (plan.deferred) {
+      mf_surface_init_raster(&sh->src, src, bt->offset, bt->width, bt->height, bt->pitch, mf);
+      sh->mt = *tree;
+      memcpy(sh->level_offset, raster->level_offset, sizeof(sh->level_offset));
+      memcpy(sh->level_pitch, raster->level_pitch, sizeof(sh->level_pitch));
+   }
+   return &sh->dst;
+}
+
+static int
+shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
+                               struct cs_shadow_ref *out, char *err, size_t err_size)
+{
+   memset(out, 0, sizeof(*out));
+   return shadow_acquire_locked(NULL, bt, mf, out, err, err_size) != NULL;
+}
+
 static const struct mf_surface *
 rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf, char *err, size_t err_size)
 {
-   const uint32_t lvls = bt->levels > 1 ? bt->levels : 1;
    struct pectin_job_view copies[32];
    rp_job_views(ps, copies, true);
    const uint32_t slot = pectin_job_lookup(copies, ps->nshadow, job_view(bt, mf));
@@ -5431,90 +5463,7 @@ rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf
       snprintf(err, err_size, "more than %u sampled textures in one render pass", RP_MAX_SHADOWS);
       return NULL;
    }
-   /* A complete hit is read-only. Only refresh a tiled copy with no other readers. */
-   const struct pectin_shadow_key key = shadow_key(bt, mf);
-   uint32_t dirty;
-   struct shadow_cache_ent *ent = shadow_cache_find_locked(&key, &dirty);
-   if (ent) {
-      struct mf_bo *src = NULL;
-      if (dirty) {
-         src = rp_wrap_ex(ps, bt->handle, bt->va, tex_byte_span(bt),
-                          bt->gpu_clean != 0, true, bt->owned_bo);
-         if (src && bt->surface_id) src->surface_id = bt->surface_id;
-         if (!src) {
-            snprintf(err, err_size, "could not bind raster mip chain");
-            return NULL;
-         }
-      }
-      ent->lru_tick = ++g_shadow_lru;
-      ent->pins++;
-      struct rp_shadow *sh = &ps->shadow[ps->nshadow++];
-      memset(sh, 0, sizeof(*sh));
-      sh->handle = bt->handle;
-      sh->offset = bt->offset;
-      sh->pitch = bt->pitch;
-      sh->width = bt->width;
-      sh->height = bt->height;
-      sh->mtl = bt->pixel_format;
-      sh->levels = lvls;
-      sh->dst = ent->dst;
-      sh->dst.levels = lvls;
-      sh->cache_ent = ent;
-      if (src) {
-         mf_perf_record_shadow_miss();
-         mf_surface_init_raster(&sh->src, src, bt->offset, bt->width, bt->height, bt->pitch, mf);
-         sh->mt = ent->mt;
-         memcpy(sh->level_offset, ent->key.level_offset, sizeof(sh->level_offset));
-         memcpy(sh->level_pitch, ent->key.level_pitch, sizeof(sh->level_pitch));
-         sh->needs_copy = true;
-         ent->valid = false; /* stays invalid on abort or a failed transfer */
-      } else {
-         mf_perf_record_shadow_hit();
-      }
-      return &sh->dst;
-   }
-   mf_perf_record_shadow_miss();
-
-   struct mf_miptree mt;
-   const bool mipped = lvls > 1;
-   if (mipped && (lvls > MFCS_MAX_LEVELS || !mf_miptree_layout(&mt, bt->width, bt->height, mf, lvls))) {
-      snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, lvls);
-      return NULL;
-   }
-   struct mf_bo *src = rp_wrap_ex(ps, bt->handle, bt->va, tex_byte_span(bt),
-                                  bt->gpu_clean != 0, true, bt->owned_bo);
-   if (src && bt->surface_id) src->surface_id = bt->surface_id;
-   const uint32_t need = mipped ? mt.size : mf_surface_uif_size_fmt(bt->width, bt->height, mf);
-   const bool cacheable = shadow_cache_prepare_locked(&key, need);
-   struct mf_bo *dst = src ? rp_bo_take_locked(need, false, "mfrp_tex") : NULL;
-   if (!dst) {
-      snprintf(err, err_size, "out of GPU memory for a %ux%u texture copy", bt->width, bt->height);
-      return NULL;
-   }
-   struct rp_shadow *sh = &ps->shadow[ps->nshadow++];
-   memset(sh, 0, sizeof(*sh));
-   sh->handle = bt->handle;
-   sh->offset = bt->offset;
-   sh->pitch = bt->pitch;
-   sh->width = bt->width;
-   sh->height = bt->height;
-   sh->mtl = bt->pixel_format;
-   mf_surface_init_raster(&sh->src, src, bt->offset, bt->width, bt->height, bt->pitch, mf);
-   sh->levels = lvls;
-   memcpy(sh->level_offset, key.level_offset, sizeof(sh->level_offset));
-   memcpy(sh->level_pitch, key.level_pitch, sizeof(sh->level_pitch));
-   if (mipped) {
-      sh->mt = mt;
-      mf_surface_init_miptree_level(&sh->dst, dst, 0, &mt, 0, mf);
-   } else {
-      mf_surface_init_uif(&sh->dst, dst, 0, bt->width, bt->height, mf);
-   }
-   sh->needs_copy = true;
-   if (cacheable) {
-      /* Becomes valid once rp_copy_shadows completes the TFU transfer. */
-      sh->cache_ent = shadow_cache_insert_locked(&key, bt->surface_id, &sh->dst, &mt, false);
-   }
-   return &sh->dst;
+   return shadow_acquire_locked(ps, bt, mf, NULL, err, err_size);
 }
 
 static uint32_t g_last_vb_stride;

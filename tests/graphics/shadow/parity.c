@@ -185,6 +185,14 @@ compare_views(unsigned levels, unsigned level, unsigned variant)
    };
    memcpy(view.level_offset, root.level_offset, sizeof(view.level_offset));
    memcpy(view.level_pitch, root.level_pitch, sizeof(view.level_pitch));
+   const struct pectin_shadow_key key = pectin_shadow_key(&root, rt.format);
+   assert(key.gen == view.gen && key.handle == view.handle && key.width == view.width && key.height == view.height);
+   assert(key.format == view.format && key.levels == view.levels);
+   for (unsigned i = 0; i < MFCS_MAX_LEVELS; ++i) {
+      bool used = !i || (root.levels <= MFCS_MAX_LEVELS && i < root.levels);
+      assert(key.level_offset[i] == (used ? view.level_offset[i] : 0));
+      assert(key.level_pitch[i] == (used ? view.level_pitch[i] : 0));
+   }
    const uint32_t masks[] = { 0, 1, 1u << level, (1u << levels) - 1 };
    for (unsigned i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
       entry.dirty_levels = masks[i];
@@ -193,6 +201,16 @@ compare_views(unsigned levels, unsigned level, unsigned variant)
       for (unsigned pins = 0; pins <= 1; pins++) {
          bool hit = root.gen && shadow_cache_matches(&entry, &root, rt.format, root.levels) && !(dirty && pins);
          assert(pectin_shadow_lookup(&cached, &view, entry.dirty_levels, pins) == (hit ? dirty : UINT32_MAX));
+         for (unsigned render = 0; render <= 1; ++render) {
+            struct pectin_shadow_acquisition plan =
+               pectin_shadow_acquire(root.levels, hit ? dirty : UINT32_MAX, render);
+            unsigned layout = root.levels > MFCS_MAX_LEVELS ? PECTIN_SHADOW_INVALID :
+                              root.levels > 1 ? PECTIN_SHADOW_CHAIN : PECTIN_SHADOW_SINGLE;
+            assert(plan.layout == (hit ? PECTIN_SHADOW_CACHED : layout));
+            assert(plan.copy_now == (render ? 0 : hit ? dirty : UINT32_MAX));
+            assert(plan.deferred == (render && (!hit || dirty)));
+            assert(plan.hit == (hit && (!render || !dirty)));
+         }
          ++view_cases;
       }
    }

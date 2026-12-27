@@ -1,6 +1,6 @@
 /* Private interface for pooled buffers and tiled texture copies in mfcs.c.
  * The caller holds g_lock. Rust sees only initialized value records and
- * returns indices into the caller's arrays. No GPU pointer crosses this ABI. */
+ * returns plans or indices into native arrays. No GPU pointer crosses this ABI. */
 #ifndef PECTIN_MFCS_SHADOW_H
 #define PECTIN_MFCS_SHADOW_H
 
@@ -59,6 +59,23 @@ struct pectin_shadow_key {
    uint32_t handle, width, height, format, levels;
    uint32_t level_offset[PECTIN_SHADOW_LEVELS], level_pitch[PECTIN_SHADOW_LEVELS];
 };
+
+struct mfcs_texture;
+struct pectin_shadow_key pectin_shadow_key(const struct mfcs_texture *texture, uint32_t format);
+
+enum { PECTIN_SHADOW_CACHED, PECTIN_SHADOW_SINGLE, PECTIN_SHADOW_CHAIN, PECTIN_SHADOW_INVALID };
+struct pectin_shadow_acquisition {
+   uint32_t copy_now;
+   uint8_t layout;
+   bool deferred, hit;
+};
+_Static_assert(sizeof(struct pectin_shadow_acquisition) == 8 && _Alignof(struct pectin_shadow_acquisition) == 4 &&
+               offsetof(struct pectin_shadow_acquisition, copy_now) == 0 &&
+               offsetof(struct pectin_shadow_acquisition, layout) == 4 &&
+               offsetof(struct pectin_shadow_acquisition, deferred) == 5 &&
+               offsetof(struct pectin_shadow_acquisition, hit) == 6, "pectin_shadow_acquisition");
+/* Supply the lookup result, including UINT32_MAX on a miss. */
+struct pectin_shadow_acquisition pectin_shadow_acquire(uint32_t levels, uint32_t dirty, bool render);
 
 struct pectin_mip_store {
    uint64_t next_gen;
