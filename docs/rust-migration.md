@@ -876,6 +876,18 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**AIR specialization inputs.** At `1172e4d`, short metadata records could reuse stale operands and invalid
+predicate records reached a node-only LLVM API. Check lengths and node types before reading. Truncate wide
+integer metadata explicitly to the low 64 bits used by release LLVM and check full array lengths. Repeated
+uses in a single call could erase it twice. Keep the 64-use cap and process each call once. Check cast shapes
+before calling LLVM and skip identity replacements that return the call itself in unreachable code. These
+cases violate LLVM API requirements. All 572 baseline comparisons matched after the corrections.
+
+**Normalization via operand bundles (open).** At `1172e4d`, a call to another function with a reference to
+`air.normalize_function_constant_predicate.i8` in its deoptimization bundle was replaced with a predicate
+conversion. The LLVM verifier accepts this input. Both C and Rust select users by instruction kind without
+checking the callee. Preserve this behavior during migration and investigate separately.
+
 **Imageblock merge order.** At `1172e4d`, hoisting a flush out of a conditional inserted the mailbox
 barrier ahead of live merge phis. An index used after the conditional passed Mesa validation and SSA
 dominance checks before hoisting and failed validation immediately afterwards. Insert after the phis

@@ -154,12 +154,24 @@ md_ops(LLVMValueRef node, LLVMValueRef *ops, unsigned max)
    return n;
 }
 
+/* LLVM's signed and unsigned accessors require representable values.
+ * For wider metadata keep the low word returned by release builds. */
+static LLVMValueRef
+md_int_word(LLVMValueRef v)
+{
+   if (!v || !LLVMIsAConstantInt(v))
+      return NULL;
+   LLVMTypeRef type = LLVMTypeOf(v);
+   if (LLVMGetIntTypeWidth(type) > 64)
+      return LLVMConstTrunc(v, LLVMInt64TypeInContext(LLVMGetTypeContext(type)));
+   return v;
+}
+
 static int64_t
 md_int(LLVMValueRef v, int64_t dflt)
 {
-   if (v && LLVMIsAConstantInt(v))
-      return LLVMConstIntGetSExtValue(v);
-   return dflt;
+   LLVMValueRef word = md_int_word(v);
+   return word ? LLVMConstIntGetSExtValue(word) : dflt;
 }
 
 /* An integer attribute that is either a constant or a function-constant
@@ -170,16 +182,13 @@ md_int(LLVMValueRef v, int64_t dflt)
 static bool
 md_int_expr(LLVMValueRef v, int64_t *out)
 {
-   if (v && LLVMIsAConstantInt(v)) {
-      *out = LLVMConstIntGetSExtValue(v);
-      return true;
-   }
-   LLVMValueRef init = v && LLVMIsAGlobalVariable(v) ? LLVMGetInitializer(v) : NULL;
-   if (init && LLVMIsAConstantInt(init)) {
-      *out = LLVMConstIntGetSExtValue(init);
-      return true;
-   }
-   return false;
+   if (v && LLVMIsAGlobalVariable(v))
+      v = LLVMGetInitializer(v);
+   LLVMValueRef word = md_int_word(v);
+   if (!word)
+      return false;
+   *out = LLVMConstIntGetSExtValue(word);
+   return true;
 }
 
 /* index of MDString 'key' in ops[], or -1 */
@@ -551,10 +560,10 @@ fc_predicate(struct ctx *c, LLVMValueRef *ops, unsigned *n, unsigned at)
    const char *k = *n > at + 2 ? md_str(ops[at]) : NULL;
    if (!k || strcmp(k, "air.function_constant"))
       return 1;
-   LLVMValueRef pops[4];
-   LLVMValueRef pred = md_ops(ops[at + 1], pops, 4) >= 1 ? pops[0] : NULL;
-   LLVMValueRef pv = pred && LLVMIsAGlobalVariable(pred) ? LLVMGetInitializer(pred) : NULL;
-   if (!pv || !LLVMIsAConstantInt(pv)) {
+   LLVMValueRef node = ops[at + 1], pops[4];
+   LLVMValueRef pred = node && LLVMIsAMDNode(node) && md_ops(node, pops, 4) >= 1 ? pops[0] : NULL;
+   LLVMValueRef pv = pred && LLVMIsAGlobalVariable(pred) ? md_int_word(LLVMGetInitializer(pred)) : NULL;
+   if (!pv) {
       fail(c, "function-constant predicate did not fold");
       return -1;
    }
@@ -871,7 +880,7 @@ bind_args(struct ctx *c, LLVMValueRef fn, LLVMValueRef args_md)
          int64_t rt = -1;
          unsigned nc, bits;
          bool f;
-         if (!md_int_expr(ops[2], &rt) || rt < 0 || rt >= 8 || !type_shape(ty, &nc, &bits, &f) || !f) {
+         if (n < 3 || !md_int_expr(ops[2], &rt) || rt < 0 || rt >= 8 || !type_shape(ty, &nc, &bits, &f) || !f) {
             fail(c, "unsupported render_target input (index %lld)", (long long)rt);
             return;
          }
@@ -1089,7 +1098,7 @@ make_outputs(struct ctx *c, LLVMTypeRef ret, LLVMValueRef outs_md, struct output
          o->var[o->n++] = NULL; /* struct member stays; its value is not stored */
          continue;
       }
-      const char *kind = md_str(ops[0]);
+      const char *kind = nops ? md_str(ops[0]) : NULL;
       LLVMTypeRef ty = is_struct ? LLVMStructGetTypeAtIndex(ret, e) : ret;
       if (kind && !strcmp(kind, "air.clip_distance") && b->shader->info.stage == MESA_SHADER_VERTEX) {
          const int idx = md_find(ops, nops, "air.clip_distance_array_size");
@@ -1124,7 +1133,7 @@ make_outputs(struct ctx *c, LLVMTypeRef ret, LLVMValueRef outs_md, struct output
          var->data.location = varying_slot(c, md_str(ops[1]) ? md_str(ops[1]) : "?");
       } else if (!strcmp(kind, "air.render_target")) {
          int64_t rti = -1;
-         if (!md_int_expr(ops[1], &rti) || rti < 0 || rti >= 8) {
+         if (nops < 2 || !md_int_expr(ops[1], &rti) || rti < 0 || rti >= 8) {
             fail(c, "unsupported render_target output (index %lld)", (long long)rti);
             return;
          }
@@ -2971,7 +2980,7 @@ fc_const(LLVMTypeRef t, const uint8_t *raw)
    LLVMTypeKind k = LLVMGetTypeKind(t);
    if (k == LLVMVectorTypeKind || k == LLVMArrayTypeKind) {
       LLVMTypeRef et = LLVMGetElementType(t);
-      const unsigned n = k == LLVMVectorTypeKind ? LLVMGetVectorSize(t) : LLVMGetArrayLength(t);
+      const uint64_t n = k == LLVMVectorTypeKind ? LLVMGetVectorSize(t) : LLVMGetArrayLength2(t);
       unsigned esz;
       switch (LLVMGetTypeKind(et)) {
       case LLVMIntegerTypeKind: esz = (LLVMGetIntTypeWidth(et) + 7) / 8; break;
@@ -3007,6 +3016,55 @@ fc_const(LLVMTypeRef t, const uint8_t *raw)
    }
    default:
       return NULL;
+   }
+}
+
+/* A call can refer to the same value more than once, e.g. in an operand
+ * bundle. Keep the original 64-use limit and erase each instruction once. */
+static unsigned
+fc_distinct_calls(LLVMValueRef *calls, unsigned count)
+{
+   unsigned n = 0;
+   for (unsigned i = 0; i < count; i++) {
+      unsigned j = 0;
+      while (j < n && calls[j] != calls[i])
+         j++;
+      if (j == n)
+         calls[n++] = calls[i];
+   }
+   return n;
+}
+
+/* LLVM scalar and vector casts require matching element counts. */
+static bool
+fc_cast_types(LLVMValueRef call, LLVMTypeKind *from, LLVMTypeKind *to)
+{
+   if (!LLVMGetNumArgOperands(call))
+      return false;
+   LLVMTypeRef src = LLVMTypeOf(LLVMGetOperand(call, 0)), dst = LLVMTypeOf(call);
+   *from = LLVMGetTypeKind(src);
+   *to = LLVMGetTypeKind(dst);
+   if (*from == LLVMVectorTypeKind || *from == LLVMScalableVectorTypeKind) {
+      if (*from != *to || LLVMGetVectorSize(src) != LLVMGetVectorSize(dst))
+         return false;
+      *from = LLVMGetTypeKind(LLVMGetElementType(src));
+      *to = LLVMGetTypeKind(LLVMGetElementType(dst));
+   }
+   return true;
+}
+
+static unsigned
+fc_float_width(LLVMTypeKind kind)
+{
+   switch (kind) {
+   case LLVMHalfTypeKind:
+   case LLVMBFloatTypeKind: return 16;
+   case LLVMFloatTypeKind: return 32;
+   case LLVMDoubleTypeKind: return 64;
+   case LLVMX86_FP80TypeKind: return 80;
+   case LLVMFP128TypeKind:
+   case LLVMPPC_FP128TypeKind: return 128;
+   default: return 0;
    }
 }
 
@@ -3063,7 +3121,10 @@ specialize(struct ctx *c, const struct mf_air_constants *fc)
          if (!strcmp(cn, "air.is_function_constant_defined"))
             calls[nc++] = user;
       }
+      nc = fc_distinct_calls(calls, nc);
       for (unsigned k = 0; k < nc; k++) {
+         if (LLVMGetTypeKind(LLVMTypeOf(calls[k])) != LLVMIntegerTypeKind)
+            continue;
          LLVMReplaceAllUsesWith(calls[k], LLVMConstInt(LLVMTypeOf(calls[k]), defined, 0));
          LLVMInstructionEraseFromParent(calls[k]);
       }
@@ -3083,7 +3144,12 @@ specialize(struct ctx *c, const struct mf_air_constants *fc)
          if (LLVMIsACallInst(user))
             calls[nc++] = user;
       }
+      nc = fc_distinct_calls(calls, nc);
       for (unsigned i = 0; i < nc; i++) {
+         LLVMTypeKind from, to;
+         if (!fc_cast_types(calls[i], &from, &to) || to != LLVMIntegerTypeKind ||
+             (from != LLVMIntegerTypeKind && from != LLVMPointerTypeKind))
+            continue;
          LLVMPositionBuilderBefore(bld, calls[i]);
          LLVMValueRef x = LLVMGetOperand(calls[i], 0);
          LLVMValueRef ne = LLVMBuildICmp(bld, LLVMIntNE, x, LLVMConstNull(LLVMTypeOf(x)), "");
@@ -3106,6 +3172,15 @@ specialize(struct ctx *c, const struct mf_air_constants *fc)
             if (strncmp(cn, "air.convert.", 12) || strlen(cn) <= 16)
                continue;
             const char dk = cn[12], *q = strchr(cn + 14, '.'), sk = q ? q[1] : 0;
+            LLVMTypeKind from, to;
+            if (!fc_cast_types(i, &from, &to) ||
+                (sk == 'f' ? !fc_float_width(from) : from != LLVMIntegerTypeKind) ||
+                (dk == 'f' ? !fc_float_width(to) : to != LLVMIntegerTypeKind))
+               continue;
+            /* FPExt and FPTrunc require a strict width change. LLVM
+             * eliminates identity casts, but not half <-> bfloat. */
+            if (sk == 'f' && dk == 'f' && from != to && fc_float_width(from) == fc_float_width(to))
+               continue;
             LLVMValueRef x = LLVMGetOperand(i, 0), y;
             LLVMTypeRef t = LLVMTypeOf(i);
             LLVMPositionBuilderBefore(bld, i);
@@ -3117,7 +3192,9 @@ specialize(struct ctx *c, const struct mf_air_constants *fc)
                  : dk == 's' ? LLVMBuildFPToSI(bld, x, t, "") : LLVMBuildFPToUI(bld, x, t, "");
             else
                y = NULL;
-            if (!y)
+            /* An identity cast returns its operand. In unreachable code
+             * a call can itself be that operand. */
+            if (!y || y == i)
                continue;
             LLVMReplaceAllUsesWith(i, y);
             LLVMInstructionEraseFromParent(i);
