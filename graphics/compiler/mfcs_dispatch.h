@@ -1,0 +1,82 @@
+/* Private interface for the Metal compute dispatch planner. */
+#ifndef PECTIN_MFCS_DISPATCH_H
+#define PECTIN_MFCS_DISPATCH_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct pectin_cs_size {
+   uint32_t axis[3];
+};
+
+/* All groups in a box run the same compiled variant. */
+struct pectin_cs_box {
+   uint32_t first[3], groups[3], local[3];
+   uint32_t bounded, coarsened;
+};
+
+struct pectin_cs_plan {
+   uint32_t whole[3];   /* whole workgroup size, zero if unsupported */
+   uint32_t groups[3];  /* hardware workgroup count after retiling */
+   uint32_t grid[3];    /* [[threads_per_grid]] */
+   uint32_t count;
+   struct pectin_cs_box boxes[8];
+};
+
+struct pectin_cs_slice {
+   uint32_t base[3], groups[3];
+   uint32_t not_first, not_last;
+};
+
+struct pectin_cs_result {
+   uint64_t us;
+   uint32_t slices;
+   float us_per_wg, peak_us;
+   uint32_t ok;
+};
+
+_Static_assert(sizeof(struct pectin_cs_size) == 12 && _Alignof(struct pectin_cs_size) == 4 &&
+               offsetof(struct pectin_cs_size, axis) == 0, "pectin_cs_size");
+_Static_assert(sizeof(struct pectin_cs_box) == 44 && _Alignof(struct pectin_cs_box) == 4 &&
+               offsetof(struct pectin_cs_box, first) == 0 && offsetof(struct pectin_cs_box, groups) == 12 &&
+               offsetof(struct pectin_cs_box, local) == 24 && offsetof(struct pectin_cs_box, bounded) == 36 &&
+               offsetof(struct pectin_cs_box, coarsened) == 40, "pectin_cs_box");
+_Static_assert(sizeof(struct pectin_cs_plan) == 392 && _Alignof(struct pectin_cs_plan) == 4 &&
+               offsetof(struct pectin_cs_plan, whole) == 0 && offsetof(struct pectin_cs_plan, groups) == 12 &&
+               offsetof(struct pectin_cs_plan, grid) == 24 && offsetof(struct pectin_cs_plan, count) == 36 &&
+               offsetof(struct pectin_cs_plan, boxes) == 40, "pectin_cs_plan");
+_Static_assert(sizeof(struct pectin_cs_slice) == 32 && _Alignof(struct pectin_cs_slice) == 4 &&
+               offsetof(struct pectin_cs_slice, base) == 0 && offsetof(struct pectin_cs_slice, groups) == 12 &&
+               offsetof(struct pectin_cs_slice, not_first) == 24 && offsetof(struct pectin_cs_slice, not_last) == 28,
+               "pectin_cs_slice");
+_Static_assert(sizeof(struct pectin_cs_result) == 24 && _Alignof(struct pectin_cs_result) == 8 &&
+               offsetof(struct pectin_cs_result, us) == 0 && offsetof(struct pectin_cs_result, slices) == 8 &&
+               offsetof(struct pectin_cs_result, us_per_wg) == 12 && offsetof(struct pectin_cs_result, peak_us) == 16 &&
+               offsetof(struct pectin_cs_result, ok) == 20, "pectin_cs_result");
+
+static inline struct pectin_cs_size
+cs_size(const uint32_t dims[3])
+{
+   return (struct pectin_cs_size){ { dims[0], dims[1], dims[2] } };
+}
+
+struct pectin_cs_plan pectin_cs_plan(struct pectin_cs_size groups, struct pectin_cs_size threads,
+                                      struct pectin_cs_size grid, bool bounded, bool retile_ok,
+                                      bool coarsen_ok, bool has_barrier);
+
+/* Preserve graphics/flags.sh contraction. Clang fuses this multiply-add on
+ * ARM64 and rounds twice on Intel, which can change the next slice size. */
+static inline float
+cs_decay(float previous, float top)
+{
+   return previous + (top - previous) * 0.1f;
+}
+
+/* The caller owns the context. Each synchronous submission reports elapsed time on success. */
+typedef bool (*pectin_cs_submit)(void *context, struct pectin_cs_slice slice, uint64_t *us);
+struct pectin_cs_result pectin_cs_run(struct pectin_cs_box box, struct pectin_cs_size physical,
+                                      bool uneven, float us_per_wg, float peak_us,
+                                      pectin_cs_submit submit, void *context, float (*decay)(float, float));
+
+#endif

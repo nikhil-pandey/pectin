@@ -1,5 +1,6 @@
 /* mfcs.c - Metal compute pipelines from AIR on V3D 7.1 (CSD). See mfcs.h. */
 #include "mfcs.h"
+#include "mfcs_dispatch.h"
 #include "texture_access.h"
 
 #include <pthread.h>
@@ -335,7 +336,7 @@ struct rp_unit {
 struct variant_key {
    uint32_t raster_reads;
    uint32_t local[3];
-   uint32_t whole[3];             /* of a whole group; local is smaller for a partial one (cs_boxes) */
+   uint32_t whole[3];             /* of a whole group; local is smaller for a partial one (pectin_cs_plan) */
    uint8_t bounded;               /* dispatchThreads: guard against the thread count */
    uint8_t coarsened;             /* virtual threadgroup > 256 coarsened onto 256x1x1 HW WG */
    uint16_t ib_w, ib_h;           /* explicit compute imageblock dimensions (0 = none) */
@@ -4361,7 +4362,6 @@ lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
    return true;
 }
 
-#define CS_SLICE_US 20000.0f
 static struct variant *
 get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
 {
@@ -4526,85 +4526,6 @@ decode_inline_sampler(uint64_t bits, struct sampler_key *k)
                (unsigned)((bits >> 20) & 15) + 1);
 }
 
-/* Split or coarsen the Metal threadgroup to fit V3D's 256-thread hardware workgroup limit. */
-static bool
-choose_local(const struct mfcs_pipeline *p, const uint32_t tpg[3], uint32_t local[3], uint8_t *coarsened)
-{
-   const uint32_t total = tpg[0] * tpg[1] * tpg[2];
-   *coarsened = 0;
-   if (total <= V3D_MAX_WG) {
-      for (int i = 0; i < 3; i++)
-         local[i] = tpg[i];
-      return true;
-   }
-   if (p->retile_ok) {
-      uint32_t budget = V3D_MAX_WG;
-      for (int i = 0; i < 3; i++) {
-         uint32_t best = 1;
-         for (uint32_t d = 1; d <= tpg[i] && d <= budget; d++)
-            if (tpg[i] % d == 0)
-               best = d;
-         local[i] = best;
-         budget /= best;
-      }
-      return true;
-   }
-   if (p->coarsen_ok && total <= MFCS_MAX_COARSEN_WG) {
-      for (int i = 0; i < 3; i++)
-         local[i] = tpg[i];
-      *coarsened = 1;
-      return true;
-   }
-   return false;
-}
-
-/* Groups of one size: 'groups' of them from 'first' on, run by variant v. */
-struct cs_box {
-   uint32_t first[3], groups[3];
-   struct variant *v;
-};
-
-/* The boxes of a dispatch of wg workgroups; 0: a variant failed. It is one box, except where a grid of
- * threads cuts groups that have a barrier. V3D's barrier waits for every hardware thread of the group, and
- * one whose 16 threads are all past the grid would skip it behind guard_grid(): the others wait until the
- * GPU is reset. So these run without the guard: along each axis the whole groups, then the partial one at
- * its own size. All variants are compiled before the first box runs. Groups of more than 256 threads too,
- * with a barrier or without: coarsen_workgroup() does not leave out the threads past the grid. */
-static unsigned
-cs_boxes(struct mfcs_pipeline *p, const struct variant_key *key, const uint32_t wg[3], const uint32_t *grid,
-         struct cs_box box[8], char *err, size_t err_size)
-{
-   const uint32_t *tpg = key->whole;
-   if (!grid || !(p->has_barrier || key->coarsened) ||
-       !(grid[0] % tpg[0] || grid[1] % tpg[1] || grid[2] % tpg[2])) {
-      box[0] = (struct cs_box){ .groups = { wg[0], wg[1], wg[2] }, .v = get_variant(p, key, err, err_size) };
-      return box[0].v ? 1 : 0;
-   }
-   unsigned n = 0;
-   for (unsigned partial = 0; partial < 8; partial++) {   /* bit i: the last group along axis i */
-      struct variant_key k = *key;
-      struct cs_box *b = &box[n];
-      bool empty = false;
-      k.bounded = 0;
-      for (unsigned i = 0; i < 3; i++) {
-         const bool last = partial >> i & 1;
-         b->first[i] = last ? grid[i] / tpg[i] : 0;
-         b->groups[i] = last ? 1 : grid[i] / tpg[i];
-         if (last)
-            k.local[i] = grid[i] % tpg[i];
-         empty |= !b->groups[i] || !k.local[i];
-      }
-      if (empty)
-         continue;
-      k.coarsened = k.local[0] * k.local[1] * k.local[2] > V3D_MAX_WG;
-      b->v = get_variant(p, &k, err, err_size);
-      if (!b->v)
-         return 0;
-      n++;
-   }
-   return n;
-}
-
 struct shadow_cache_ent;
 struct cs_shadow_ref {
    struct shadow_cache_ent *cache_ent;
@@ -4660,81 +4581,23 @@ wrap_bo(struct mf_bo *bo, uint32_t handle, uint32_t va)
    return wrap_bo_ex(bo, handle, va, ~0u, false, false);
 }
 
-/* Split long dispatches to keep the shared compute queue responsive and avoid the
- * 500 ms GPU watchdog. For data-dependent loops, bound slice size using the peak
- * workgroup cost because an earlier slice may have done much less work. */
-#define CS_SAFE_US 200000.0f
-#define CS_UNEVEN_THREADS (256u * 1024u)
+/* Rust owns the slice schedule. The native dispatch and its bindings stay
+ * live under g_lock until this synchronous sequence of submissions ends. */
 static bool
-cs_run_sliced(const struct cs_box *box, struct mf_compute_dispatch *d, uint64_t *us, unsigned *slices)
+cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
 {
-   struct variant *v = box->v;
-   const uint32_t nx = box->groups[0], ny = box->groups[1], nz = box->groups[2];
-   const uint64_t all = (uint64_t)nx * ny * nz;
-   d->pipeline = &v->cp;
-   uint64_t done = 0, last = 0;
-   float top = 0;   /* peak time per workgroup */
-   while (done < all) {
-      uint64_t want = v->us_per_wg > 0 ? (uint64_t)(CS_SLICE_US / v->us_per_wg) : all <= 4 ? all : (all + 63) / 64;
-      if (last && want > last * 8)
-         want = last * 8;
-      if (v->uneven && all * d->pipeline->local_size[0] * d->pipeline->local_size[1] * d->pipeline->local_size[2] >= CS_UNEVEN_THREADS) {
-         const uint64_t most = last ? (all + 7) / 8 : (all + 63) / 64;
-         if (want > most)
-            want = most;
-      }
-      if (v->uneven && v->peak_us > 0 && want > (uint64_t)(CS_SAFE_US / v->peak_us))
-         want = (uint64_t)(CS_SAFE_US / v->peak_us);
-      if (want < 1)
-         want = 1;
-      if (want > 1u << 22)
-         want = 1u << 22;
-      /* Each axis is limited to 65,535 groups. Split at row and layer boundaries. */
-      const uint32_t x = (uint32_t)(done % nx), y = (uint32_t)(done / nx % ny), z = (uint32_t)(done / nx / ny);
-      d->base_x = box->first[0] + x;
-      d->base_y = box->first[1] + y;
-      d->base_z = box->first[2] + z;
-      d->wg_x = nx - x;
-      d->wg_y = d->wg_z = 1;
-      if (x || want < nx || nx > 65535) {
-         if (want < d->wg_x)
-            d->wg_x = (uint32_t)want;
-         if (d->wg_x > 65535)
-            d->wg_x = 65535;
-      } else if (y || want < (uint64_t)nx * ny || ny > 65535) {
-         d->wg_y = want / nx < ny - y ? (uint32_t)(want / nx) : ny - y;
-         if (d->wg_y > 65535)
-            d->wg_y = 65535;
-      } else {
-         const uint64_t layers = want / nx / ny;
-         d->wg_y = ny;
-         d->wg_z = layers < nz - z ? (uint32_t)layers : nz - z;
-         if (d->wg_z > 65535)
-            d->wg_z = 65535;
-      }
-      const uint64_t n = (uint64_t)d->wg_x * d->wg_y * d->wg_z;
-      d->not_first = done != 0;
-      d->not_last = done + n < all;
-      ++*slices;
-      if (!mf_compute_run(&g_dev, d)) {
-         v->us_per_wg = v->us_per_wg > 0 ? v->us_per_wg * 8 : CS_SLICE_US;
-         return false;
-      }
-      const uint64_t t = rp_last_job_us();
-      const float per = (float)(t > 81 ? t - 80 : 1) / (float)n;   /* (submitting takes about 80 us) */
-      /* Raise the cost estimate immediately, but lower it only after the entire dispatch. */
-      if (per > v->us_per_wg)
-         v->us_per_wg = per;
-      if (per > top)
-         top = per;
-      if (per > v->peak_us)
-         v->peak_us = per;
-      *us += t;
-      done += n;
-      last = n;
-   }
-   if (top < v->us_per_wg)
-      v->us_per_wg += (top - v->us_per_wg) * 0.1f;
+   struct mf_compute_dispatch *d = context;
+   d->base_x = slice.base[0];
+   d->base_y = slice.base[1];
+   d->base_z = slice.base[2];
+   d->wg_x = slice.groups[0];
+   d->wg_y = slice.groups[1];
+   d->wg_z = slice.groups[2];
+   d->not_first = slice.not_first;
+   d->not_last = slice.not_last;
+   if (!mf_compute_run(&g_dev, d))
+      return false;
+   *us = rp_last_job_us();
    return true;
 }
 
@@ -4755,16 +4618,17 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    }
    if (!tgs[0] || !tgs[1] || !tgs[2])
       return 1;
-   struct variant_key key;
-   memset(&key, 0, sizeof(key));
-   if (!choose_local(p, tpg, key.local, &key.coarsened)) {
+   const struct pectin_cs_plan plan = pectin_cs_plan(cs_size(tgs), cs_size(tpg),
+      grid ? cs_size(grid) : (struct pectin_cs_size){0}, grid != NULL, p->retile_ok, p->coarsen_ok, p->has_barrier);
+   if (!plan.whole[0]) {
       snprintf(err, err_size, "%s: threadgroup %ux%ux%u exceeds 256 threads and the kernel cannot be "
                "re-tiled or coarsened%s%s", p->name, tpg[0], tpg[1], tpg[2], p->bar_in_loop ? ", barrier in a loop" : "",
                p->bar_if_phi ? ", barrier in an unsupported if" : "");
       return 0;
    }
-   memcpy(key.whole, key.local, sizeof(key.whole));
-   key.bounded = grid != NULL;
+   struct variant_key key;
+   memset(&key, 0, sizeof(key));
+   memcpy(key.whole, plan.whole, sizeof(key.whole));
    if (p->info.tile_rt_mask && (!bind->imageblock_width || !bind->imageblock_height)) {
       snprintf(err, err_size, "%s: a tile function needs the tile size (imageblock_width/height)", p->name);
       return 0;
@@ -4911,25 +4775,31 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
                                (p->tex_read_mask & ~p->tex_write_mask & (1u << i)));
       }
    }
-   uint32_t wg[3];
-   for (unsigned i = 0; i < 3; i++)
-      wg[i] = tgs[i] * (key.coarsened ? 1 : tpg[i] / key.local[i]);
-   struct cs_box box[8];
-   const unsigned nboxes = cs_boxes(p, &key, wg, grid, box, err, err_size);
-   if (!nboxes) {
+   /* Compile every variant before submitting the first box. */
+   struct variant *variants[8];
+   unsigned compiled = 0;
+   for (; compiled < plan.count; ++compiled) {
+      const struct pectin_cs_box *box = &plan.boxes[compiled];
+      memcpy(key.local, box->local, sizeof(key.local));
+      key.bounded = box->bounded;
+      key.coarsened = box->coarsened;
+      variants[compiled] = get_variant(p, &key, err, err_size);
+      if (!variants[compiled])
+         break;
+   }
+   if (!compiled || compiled != plan.count) {
       pthread_mutex_unlock(&g_lock);
       if (!err[0])
          snprintf(err, err_size, "%s: out of memory", p->name);
       return 0;
    }
-   struct variant *v = box[0].v;   /* (every box has the same texture units) */
+   struct variant *v = variants[0];   /* every box has the same texture units */
 
    /* parameter block + setBytes data in the scratch BO */
    uint8_t *sc = g_scratch->map;
    memset(sc, 0, CS_PARAM_BYTES);
    uint32_t *pw = (uint32_t *)sc;
-   for (int i = 0; i < 3; i++)
-      pw[PARAM_GRID / 4 + i] = grid ? grid[i] : tgs[i] * tpg[i];
+   memcpy(&pw[PARAM_GRID / 4], plan.grid, sizeof(plan.grid));
    pw[CS_PARAM_IB / 4 + 0] = key.ib_w;
    pw[CS_PARAM_IB / 4 + 1] = key.ib_h;
    for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
@@ -5085,20 +4955,27 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       memcpy(tb->swizzle, sw, 4);
    }
    d.num_textures = ok ? v->nunits : 0;
-   d.all_x = wg[0];
-   d.all_y = wg[1];
-   d.all_z = wg[2];
+   d.all_x = plan.groups[0];
+   d.all_y = plan.groups[1];
+   d.all_z = plan.groups[2];
    uint64_t job_us = 0;
    unsigned slices = 0;
    if (ok) {
       const uint64_t t0 = mf_perf_now_ns();
-      for (unsigned i = 0; i < nboxes && ok; i++) {
-         v = box[i].v;
-         ok = cs_run_sliced(&box[i], &d, &job_us, &slices);
+      for (unsigned i = 0; i < plan.count && ok; i++) {
+         v = variants[i];
+         d.pipeline = &v->cp;
+         const struct pectin_cs_result result = pectin_cs_run(plan.boxes[i], cs_size(v->cp.local_size), v->uneven,
+                                                               v->us_per_wg, v->peak_us, cs_submit, &d, cs_decay);
+         v->us_per_wg = result.us_per_wg;
+         v->peak_us = result.peak_us;
+         slices += result.slices;
+         job_us += result.us;
+         ok = result.ok;
       }
       if (!ok) {
          snprintf(err, err_size, "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
-                  p->name, rp_last_kr(), slices, d.all_x, d.all_y, d.all_z, key.local[0], key.local[1], key.local[2],
+                  p->name, rp_last_kr(), slices, d.all_x, d.all_y, d.all_z, plan.whole[0], plan.whole[1], plan.whole[2],
                   v->us_per_wg);
       }
       mf_perf_record_csd(mf_perf_now_ns() - t0, p->name);
@@ -5114,7 +4991,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    }
    if (ok && g_log) {
       logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", p->name, d.all_x, d.all_y, d.all_z,
-            key.local[0], key.local[1], key.local[2], (unsigned long long)job_us, slices > nboxes ? " sliced" : "");
+            plan.whole[0], plan.whole[1], plan.whole[2], (unsigned long long)job_us, slices > plan.count ? " sliced" : "");
       for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++)
          if (used_tex & (1u << t))
             logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", t, bind->textures[t].handle,

@@ -43,3 +43,8 @@ cc_library(
     textual_hdrs = ["air_bc.c"],
     visibility = ["//tests/graphics/bc:__pkg__"],
 )
+
+exports_files(
+    ["mfcs_dispatch.h"],
+    visibility = ["//tests/graphics/dispatch:__pkg__"],
+)

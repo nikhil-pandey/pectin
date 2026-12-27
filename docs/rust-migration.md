@@ -266,6 +266,8 @@ flowchart TD
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
+    Compiler --> Dispatch[Workgroup planning and adaptive slicing]
+    Dispatch --> Compute
     Compiler --> Zstd[LLVM zstd stubs]
     Compiler --> Shader[V3D shader pipeline and cache]
     Shader --> V3D[V3D draw jobs]
@@ -307,7 +309,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch integrated
     class V3D,Compiler,AIR,Compositor active
 ```
 
@@ -479,6 +481,13 @@ unsupported. The parity harness compares return values and output buffers with t
 architectures passed a synthetic link check with the compiler archive before its consumer. Verify with the full
 Metal bundle and static LLVM on macOS before retiring the reference.
 
+Workgroup planning and adaptive slicing from `mfcs.c` at `0ba96e3` use the Rust compiler archive.
+The C adapter owns submission and evaluates the timing decay expression with the original compiler settings.
+Both fused and separate arithmetic matched 6,336 plans, 284 runs and 10,609 submission slices. On Linux ARM64
+with patched Mesa, 26 offline dispatches matched 46 shader hashes and 85 submission records. The workloads
+used synthetic NIR and dimensions from the grid and partial-group fixtures. Verify live timings and scheduling
+on the Pi.
+
 The AIR port from `8995a54` links into `libair2nir.a`. The BC1–5 parity target compares expression graphs,
 including signed channels and constants. An independent run with patched Mesa compared serialized NIR bytes for
 all 112 format and texel combinations on Linux ARM64. The native bridge exposes inline builders and checks
@@ -592,6 +601,10 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`, the same 136-byte record as
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
+
+**Zero threads per group.** At `0ba96e3`, a direct `mfcs_dispatch` call with a zero axis in `tpg` can divide
+by zero in group planning. Reject that invalid plan before division. The Metal caller in `device.m` already
+normalizes zero dimensions to one. A zero number of groups still succeeds without submitting work.
 
 **GPU test buffer allocation.** At `ca71b5d`, several workloads dereference newly allocated buffers without
 checking the handle or mapping, starting with the quad's vertices. Rust checks the handle, mapped capacity
