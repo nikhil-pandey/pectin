@@ -1,8 +1,25 @@
-//! LLVM arithmetic, numeric casts, and vector lane operations in emit_inst.
+//! LLVM scalar constants, arithmetic, numeric casts and vector lane operations.
 
 use super::{intrinsic::convert, shift_count};
-use crate::llvm::ir::opcode::*;
+use crate::llvm::{Value, ir::opcode::*};
 use crate::nir::{Builder, Def, MAX_COMPONENTS};
+
+pub(crate) fn const_scalar<'a>(b: Builder<'a>, value: Value<'_>, bits: u32) -> Option<Def<'a>> {
+    if let Some(number) = value.constant_float() {
+        return matches!(bits, 16 | 32 | 64).then(|| b.imm_float_n(number, bits));
+    }
+    if let Some(number) = value.constant_uint() {
+        return Some(match (bits, number) {
+            (1, 0) => b.imm_false().def(),
+            (1, _) => b.imm_true().def(),
+            _ => b.imm_int_n(number, bits),
+        });
+    }
+    if value.undef_or_poison() {
+        return Some(b.undef_scalar(bits));
+    }
+    value.null_constant().then(|| b.imm_zero(1, bits))
+}
 
 pub(crate) fn binary<'a>(b: Builder<'a>, op: u32, x: Def<'a>, y: Def<'a>) -> Option<Def<'a>> {
     Some(match op {

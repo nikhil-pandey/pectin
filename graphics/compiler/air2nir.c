@@ -238,27 +238,6 @@ new_val(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
    return a;
 }
 
-static nir_def *
-const_scalar(struct ctx *c, LLVMValueRef v, unsigned bits, bool is_float)
-{
-   nir_builder *b = &c->b;
-   if (LLVMIsAConstantFP(v)) {
-      LLVMBool lossy;
-      return nir_imm_floatN_t(b, LLVMConstRealGetDouble(v, &lossy), bits);
-   }
-   if (LLVMIsAConstantInt(v)) {
-      if (bits == 1)
-         return nir_imm_bool(b, LLVMConstIntGetZExtValue(v) != 0);
-      return nir_imm_intN_t(b, LLVMConstIntGetZExtValue(v), bits);
-   }
-   if (LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v))
-      return nir_undef(b, 1, bits);
-   if (LLVMIsAConstantAggregateZero(v) || LLVMIsNull(v))
-      return nir_imm_zero(b, 1, bits);
-   (void)is_float;
-   return NULL;
-}
-
 static nir_def *getd(struct ctx *c, LLVMValueRef v);
 static bool starts(const char *s, const char *p);
 static struct aval *const_table(struct ctx *c, LLVMValueRef g, const char *gname);
@@ -404,7 +383,7 @@ get(struct ctx *c, LLVMValueRef v)
    } else if (LLVMGetTypeKind(LLVMTypeOf(v)) == LLVMVectorTypeKind) {
       nir_def *comps[NIR_MAX_VEC_COMPONENTS];
       for (unsigned i = 0; i < n; i++) {
-         comps[i] = const_scalar(c, LLVMGetAggregateElement(v, i), bits, f);
+         comps[i] = mf_air_const_scalar(b, LLVMGetAggregateElement(v, i), bits);
          if (!comps[i]) {
             b->cursor = saved;
             fail(c, "unsupported vector constant element");
@@ -413,7 +392,7 @@ get(struct ctx *c, LLVMValueRef v)
       }
       d = nir_vec(b, comps, n);
    } else {
-      d = const_scalar(c, v, bits, f);
+      d = mf_air_const_scalar(b, v, bits);
    }
    b->cursor = saved;
    if (!d) {

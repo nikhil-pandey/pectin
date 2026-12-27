@@ -1,17 +1,12 @@
 //! LLVM type and constant queries for AIR texture arguments.
 
 use super::{Handle, Instruction, LLVMGetTypeKind, LLVMTypeOf, Type, Value, read_type};
-use core::ffi::c_int;
 
-// SAFETY: LLVM-C Core.h exposes borrowed types and values. The caller owns
-// the int output slot for LLVMConstRealGetDouble's conversion status.
+// SAFETY: LLVM-C Core.h exposes borrowed types and values.
 unsafe extern "C" {
     fn LLVMGetAggregateElement(value: Handle, index: u32) -> Handle;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
     fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
-    fn LLVMIsAConstantFP(value: Handle) -> Handle;
-    fn LLVMConstRealGetDouble(value: Handle, lossy: *mut c_int) -> f64;
-    fn LLVMIsAConstantAggregateZero(value: Handle) -> Handle;
 }
 
 impl Instruction<'_> {
@@ -68,19 +63,10 @@ impl Value<'_> {
     }
 
     pub(crate) fn zero_offset(self) -> bool {
-        // SAFETY: The class query accepts any live operand.
-        self.present()
-            && (!unsafe { LLVMIsAConstantAggregateZero(self.0) }.is_null()
-                || self.constant_uint() == Some(0))
+        self.aggregate_zero() || self.constant_uint() == Some(0)
     }
 
     pub(crate) fn zero_float(self) -> bool {
-        // SAFETY: Convert only a verified floating-point constant, giving
-        // LLVM a temporary writable LLVMBool.
-        unsafe {
-            self.present()
-                && !LLVMIsAConstantFP(self.0).is_null()
-                && LLVMConstRealGetDouble(self.0, &mut 0) == 0.0
-        }
+        self.constant_float() == Some(0.0)
     }
 }

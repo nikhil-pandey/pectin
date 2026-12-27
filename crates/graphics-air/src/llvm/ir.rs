@@ -34,6 +34,10 @@ unsafe extern "C" {
     fn LLVMGetUser(usage: Handle) -> Handle;
     fn LLVMIsAInstruction(value: Handle) -> Handle;
     fn LLVMIsAConstantPointerNull(value: Handle) -> Handle;
+    fn LLVMIsAConstantFP(value: Handle) -> Handle;
+    fn LLVMConstRealGetDouble(value: Handle, lossy: *mut c_int) -> f64;
+    fn LLVMIsAConstantAggregateZero(value: Handle) -> Handle;
+    fn LLVMIsNull(value: Handle) -> c_int;
     fn LLVMIsAUndefValue(value: Handle) -> Handle;
     fn LLVMIsAPoisonValue(value: Handle) -> Handle;
     fn LLVMIsAArgument(value: Handle) -> Handle;
@@ -153,6 +157,35 @@ pub(crate) enum PointerSource<'m> {
 }
 
 impl<'m> Value<'m> {
+    pub(crate) fn constant_float(self) -> Option<f64> {
+        // SAFETY: Convert only a verified floating-point constant, giving
+        // LLVM a temporary writable LLVMBool for its conversion status.
+        unsafe {
+            if !self.present() || LLVMIsAConstantFP(self.0).is_null() {
+                return None;
+            }
+            Some(LLVMConstRealGetDouble(self.0, &mut 0))
+        }
+    }
+
+    pub(crate) fn undef_or_poison(self) -> bool {
+        // SAFETY: Both class queries accept every live value.
+        self.present()
+            && unsafe {
+                !LLVMIsAUndefValue(self.0).is_null() || !LLVMIsAPoisonValue(self.0).is_null()
+            }
+    }
+
+    fn aggregate_zero(self) -> bool {
+        // SAFETY: The class query accepts every live value.
+        self.present() && !unsafe { LLVMIsAConstantAggregateZero(self.0) }.is_null()
+    }
+
+    pub(crate) fn null_constant(self) -> bool {
+        // SAFETY: LLVMIsNull expects a live constant.
+        self.aggregate_zero() || (self.constant() && unsafe { LLVMIsNull(self.0) != 0 })
+    }
+
     pub(crate) fn pointer_source(self) -> PointerSource<'m> {
         if !self.present() {
             return PointerSource::Other;
@@ -162,8 +195,7 @@ impl<'m> Value<'m> {
         unsafe {
             if !LLVMIsAConstantPointerNull(self.0).is_null() {
                 PointerSource::Null
-            } else if !LLVMIsAUndefValue(self.0).is_null() || !LLVMIsAPoisonValue(self.0).is_null()
-            {
+            } else if self.undef_or_poison() {
                 PointerSource::Undef
             } else if !LLVMIsAArgument(self.0).is_null()
                 || !LLVMIsAGlobalVariable(self.0).is_null()

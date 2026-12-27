@@ -281,6 +281,7 @@ flowchart TD
     ArithmeticCalls --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
+    Math --> ScalarConstants[Numeric scalar constants]
     AIR --> Stitch[Stitching and function constant tables]
     Compiler --> PackConstants[Pack scalar and raw function constants]
     PackConstants --> Constants
@@ -480,6 +481,7 @@ flowchart TD
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
     class SplitTargets,WideInt,FaultCode,Writer,BindingPolicy,MipSlot,ConstantWalk,SizeLoads,TileThread integrated
     class XrStore,Unsampled,TextureLayout,InlineSlots,StencilWord,ThreadValues,DrawLayout,ShadowOrder integrated
+    class ScalarConstants integrated
     class Compiler,AIR active
 ```
 
@@ -1176,6 +1178,12 @@ OpenCL queries from `8501d09` matched 8,352 bytes of serialized NIR and buffer m
 covering all seven grid vectors, constant and dynamic indices, work dimensions and both channel queries.
 The final clamp and extraction use the original Mesa expression. Both Darwin objects reference Rust.
 OpenCL, grid, partial groups, texture reads, arithmetic and 131 shared jobs passed on Linux ARM64.
+
+AIR scalar literal lowering from `7e81b58` matched 69,531 constant lookups and 36,456,232 serialized
+NIR bytes against `6f9dfd0` per debug and release run. Temporary cases included every half bit pattern,
+signed zero, NaNs, one- through 64-bit integers, narrowed integers, undefined and poison lanes, cache hits
+and two unsupported constant diagnostics. A missing lane handle reaches the existing failure diagnostic
+without passing a null value to LLVM. Legal AIR inputs are unchanged.
 
 The arithmetic call dispatcher from `802c3b6` matched 7,056 generated and SIMD cases, including OpenCL
 precedence, secondary stores, diagnostics and name normalization. The native fixture checks 150 calls.

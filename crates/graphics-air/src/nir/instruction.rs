@@ -2,6 +2,7 @@
 
 use super::{Builder, Def, math::int_width};
 use crate::air2nir::instruction::{self, Index};
+use crate::llvm::Value;
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use core::slice;
@@ -28,6 +29,22 @@ builders! {
         vector_width(v.components()) && x.components() == 1 && i.components() == 1;
     vector_insert_imm(v: Def<'a>, x: Def<'a>, i: u32) -> Def if
         vector_width(v.components()) && x.components() == 1 && i < v.components();
+}
+
+/// # Safety
+/// Supply an exclusive builder, a live immutable LLVM constant or a null
+/// lane handle, and its bit width after AIR type lowering.
+// SAFETY: Sole definition of air_lower.h's mf_air_const_scalar.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_const_scalar(
+    b: Builder<'_>,
+    value: Value<'_>,
+    bits: u32,
+) -> *mut c_void {
+    if !int_width(bits) {
+        return null_mut();
+    }
+    instruction::const_scalar(b, value, bits).map_or(null_mut(), |v| v.0)
 }
 
 /// # Safety
