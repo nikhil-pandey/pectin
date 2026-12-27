@@ -39,6 +39,36 @@ struct pectin_large_pool {
    uint32_t owners[8], next;
 };
 
+/* The pool belongs to the locked compositor. Operations run synchronously
+ * and cannot reenter the pool. A wait can change the queue and recordings.
+ * Only cache allocations require a valid mapping at creation. */
+struct pectin_upload_pool {
+   struct pectin_large_pool large;
+   struct mf_bo *small[24];
+   bool attempted[24];
+   struct mf_bo *cache;
+   uint32_t capacity;
+};
+struct pectin_upload_ops {
+   void (*wait)(int slot);
+   struct mf_bo *(*create)(uint32_t bytes, const char *name, const char *label, bool cache);
+   void (*destroy)(struct mf_bo *);
+};
+struct mf_bo *pectin_allocate_upload(struct pectin_upload_pool *, const struct pectin_upload_ops *,
+                                     struct pectin_storage, uint32_t slot, bool using_large, struct mf_bo *compact);
+
+/* Pointers from the current draw only. Cached source addresses are identity
+ * keys and cannot be used to access a previous client's storage. */
+struct pectin_upload_data {
+   struct pectin_image image;
+   uint32_t pitch, second_pitch;
+   const void *pixels, *second;
+};
+struct mf_iokit;
+bool pectin_same_upload(struct pectin_binding, struct pectin_upload_data);
+bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *,
+                         bool (*sync)(struct mf_iokit *, const struct mf_bo *));
+
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
 struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
 _Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_selected) == 8 &&
@@ -69,6 +99,13 @@ target_storage(const struct mfws_surface *s)
       .handle = s->handle, .va = s->va, .size = s->len,
       .clean = s->gpu_clean != 0, .no_post_sync = s->no_post_sync != 0,
    };
+}
+
+static inline struct pectin_upload_data
+upload_data(const struct mfws_surface *s, int fmt)
+{
+   const void *second = mfws_fmt_has_plane1(fmt) ? s->alpha_cpu : NULL;
+   return (struct pectin_upload_data){upload_image(s, fmt), s->pitch, second ? s->alpha_pitch : 0, s->cpu, second};
 }
 
 static inline struct pectin_source
@@ -146,6 +183,22 @@ CHECK_FIELD(pectin_large_pool, buffers, 0);
 CHECK_FIELD(pectin_large_pool, slots, 64);
 CHECK_FIELD(pectin_large_pool, owners, 256);
 CHECK_FIELD(pectin_large_pool, next, 288);
+CHECK_LAYOUT(pectin_upload_pool, 528, 8);
+CHECK_FIELD(pectin_upload_pool, large, 0);
+CHECK_FIELD(pectin_upload_pool, small, 296);
+CHECK_FIELD(pectin_upload_pool, attempted, 488);
+CHECK_FIELD(pectin_upload_pool, cache, 512);
+CHECK_FIELD(pectin_upload_pool, capacity, 520);
+CHECK_LAYOUT(pectin_upload_ops, 24, 8);
+CHECK_FIELD(pectin_upload_ops, wait, 0);
+CHECK_FIELD(pectin_upload_ops, create, 8);
+CHECK_FIELD(pectin_upload_ops, destroy, 16);
+CHECK_LAYOUT(pectin_upload_data, 48, 8);
+CHECK_FIELD(pectin_upload_data, image, 0);
+CHECK_FIELD(pectin_upload_data, pitch, 20);
+CHECK_FIELD(pectin_upload_data, second_pitch, 24);
+CHECK_FIELD(pectin_upload_data, pixels, 32);
+CHECK_FIELD(pectin_upload_data, second, 40);
 CHECK_LAYOUT(pectin_stream_buffers, 24, 8);
 CHECK_FIELD(pectin_stream_buffers, compact, 0);
 CHECK_FIELD(pectin_stream_buffers, vertex, 8);

@@ -7,7 +7,7 @@ pub(crate) const VERTEX_CAPACITY: u32 = 512 << 10;
 const PARAMS: u32 = 2048;
 const UPLOAD: u32 = PARAMS + 4 * 1024;
 const PAGE: u32 = 16 * 1024;
-const SMALL: u32 = 1 << 20;
+pub(crate) const SMALL: u32 = 1 << 20;
 const CUTOFF: u32 = 256 << 10;
 pub(crate) const LARGE: u32 = 10 << 20;
 

@@ -5,10 +5,12 @@
     reason = "Native recording storage and shared render-pass receipts"
 )]
 
+use crate::batch::SyncHistory;
 use crate::display::Target;
+use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::{self, MAX_UPLOADS, Receipt, Recording};
-use crate::storage::Snapshot;
+use crate::storage::{Foreign, Snapshot};
 use crate::submission::Slots;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -88,6 +90,28 @@ unsafe fn deliver(receipt: Receipt, value: u64) {
 unsafe extern "C" fn pectin_publish_parts(state: &mut Recording, value: u64) {
     // SAFETY: Each still-owned receipt is delivered once before losing its address.
     state.publish(|receipt| unsafe { deliver(receipt, value) });
+}
+
+/// # Safety
+/// Supply the order.h controller under g_lock after a successful submit.
+/// The closed recording owns valid pending receipts as in mfws.h. The
+/// initialized source wrappers and exclusive history are disjoint from
+/// controller state and remain untouched during the diagnostic query.
+// SAFETY: Unique recording.h definition.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_publish_recording(
+    order: &Native,
+    sources: &Foreign,
+    synced: &mut SyncHistory,
+    target: u32,
+    receipt: u64,
+) {
+    // SAFETY: The controller is exclusively available between callbacks.
+    let mut jobs = unsafe { order.driver() };
+    recording::submitted(&mut jobs, sources, synced, target, |address| {
+        // SAFETY: Each shared pass keeps its receipt live until this release.
+        unsafe { deliver(address, receipt) }
+    });
 }
 
 /// # Safety

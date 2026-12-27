@@ -2,10 +2,12 @@
 //! but only one recording owns the receipts of the AIR passes it contains.
 #![forbid(unsafe_code)]
 
+use crate::batch::SyncHistory;
 use crate::display::Target;
 use crate::draw_plan::Progress;
+use crate::order::Jobs;
 use crate::picture::{self, Drawn};
-use crate::storage::Snapshot;
+use crate::storage::{Foreign, Snapshot};
 use crate::submission::Slots;
 use core::ptr::NonNull;
 
@@ -129,6 +131,22 @@ impl Recording {
         let hash = mix(self.hash, &self.target.picture_shape(self.progress.draws));
         let hash = mix(hash, &color.map(f32::to_bits));
         picture::record(history, self.target.handle, hash, self.before, self.after)
+    }
+}
+
+// Successful submission releases shared passes before recording any CPU
+// textures that were synchronized by this job. The same ordering applies
+// to the synchronous backend, which does not publish a queue slot.
+pub fn submitted(
+    jobs: &mut impl Jobs,
+    sources: &Foreign,
+    synced: &mut SyncHistory,
+    target: u32,
+    deliver: impl FnMut(Receipt),
+) {
+    jobs.state().open.publish(deliver);
+    if !jobs.off(c"synctrack") {
+        sources.record(synced, target);
     }
 }
 

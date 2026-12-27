@@ -78,6 +78,21 @@ impl Image {
         }
     }
 
+    // Compare active bytes only. A mismatch in the first plane ends the
+    // lookup before accessing any alpha or chroma rows.
+    pub fn matches(
+        self,
+        first: impl FnOnce(u32, u32) -> bool,
+        second: impl FnOnce(u32, u32) -> bool,
+    ) -> bool {
+        first(
+            self.width.wrapping_mul(bytes_per_pixel(self.fmt)),
+            self.height,
+        ) && (!self.two_planes()
+            || self.second_rows() == 0
+            || second(self.second_bytes(), self.second_rows()))
+    }
+
     // Failure before the second plane leaves the caller's output fields untouched.
     pub fn layout(self) -> Option<Layout> {
         let bpp = bytes_per_pixel(self.fmt);

@@ -27,6 +27,9 @@ bool pectin_can_share(const struct pectin_recording *, struct pectin_target_key,
 /* After mf_job_call succeeds, lend the aligned receipt until its release store. */
 void pectin_record_part(struct pectin_recording *, uint64_t *receipt, uint32_t draws);
 void pectin_publish_parts(struct pectin_recording *, uint64_t value);
+struct pectin_order;
+void pectin_publish_recording(const struct pectin_order *, const struct pectin_foreign *, struct pectin_history *,
+                               uint32_t target, uint64_t receipt);
 void pectin_lose_recordings(struct pectin_recording *, struct pectin_recording *, struct pectin_slots *, struct drawn[256]);
 void pectin_transfer_recording(struct pectin_recording *source, struct pectin_slots *, bool restoring);
 bool pectin_close_recording(struct pectin_recording *, bool *cache_used);

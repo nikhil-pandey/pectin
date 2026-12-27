@@ -6,7 +6,7 @@ use crate::batch::{Content, SyncHistory};
 use crate::compositor::{BGR10A2, Image, RG16U, RGBA8, RGBA16F, XR10, XR10_1P, XR10_2P};
 use crate::rings::{self, Usage};
 use crate::submission::SLOTS;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::ptr::NonNull;
 
 const FOREIGN: usize = 40;
@@ -21,7 +21,7 @@ pub struct Buffer {
     pub(crate) handle: u32,
     offset: u32,
     pub(crate) size: u32,
-    map: Handle,
+    pub(crate) map: Handle,
     no_sync: bool,
     pub(crate) no_post_sync: bool,
     client_mapped: bool,
@@ -252,13 +252,13 @@ impl Storage {
     }
 }
 
+const COMPACT: u32 = 1;
+const SMALL: u32 = 2;
 const LARGE: u32 = 3;
 const BIG: u32 = 4;
 
 impl Stage {
     pub fn place(&self, usage: Usage, pack_small: bool, capacity: u32) -> Storage {
-        const COMPACT: u32 = 1;
-        const SMALL: u32 = 2;
         if self.kind == CACHE {
             let size = rings::cache_capacity(u64::from(self.bytes));
             return Storage {
@@ -312,6 +312,78 @@ impl LargePool {
         self.owners[i] = slot;
         self.slots[slot as usize] = self.buffers[i];
         self.next = ((i + 1) % LARGE_BUFFERS) as u32;
+    }
+}
+
+// Small buffers belong to one submission slot. The large ring and the
+// persistent picture cache are shared. Only the cache is replaced in place.
+#[repr(C)]
+pub struct UploadPool {
+    large: LargePool,
+    small: [Handle; SLOTS as usize],
+    attempted: [bool; SLOTS as usize],
+    cache: Handle,
+    capacity: u32,
+}
+
+pub struct UploadSlot {
+    pub index: u32,
+    pub using_large: bool,
+    pub compact: Handle,
+}
+
+impl UploadPool {
+    pub fn acquire(
+        &mut self,
+        plan: Storage,
+        slot: UploadSlot,
+        wait: impl FnOnce(i32),
+        create: impl FnOnce(u32, &CStr, &CStr, bool) -> Handle,
+        destroy: impl FnOnce(NonNull<c_void>),
+    ) -> Handle {
+        let i = slot.index as usize;
+        match plan.pool {
+            COMPACT => slot.compact,
+            SMALL => {
+                // A small-buffer allocation is attempted at most once per slot,
+                // including on failure. Large allocations can be retried.
+                if !self.attempted[i] {
+                    self.attempted[i] = true;
+                    self.small[i] = create(rings::SMALL, c"mfws_upload_sm", c"small upload", false);
+                }
+                self.small[i]
+            }
+            LARGE if slot.using_large => self.large.slots[i],
+            LARGE => {
+                if let Some(owner) = self.large.wait_for() {
+                    wait(owner as i32);
+                }
+                let next = self.large.next as usize;
+                if self.large.buffers[next].is_none() {
+                    self.large.buffers[next] =
+                        create(rings::LARGE, c"mfws_upload_lg", c"large upload", false);
+                }
+                let buffer = self.large.buffers[next]?;
+                self.large.bind(slot.index);
+                Some(buffer)
+            }
+            BIG => {
+                if plan.allocate != 0 {
+                    // Admission drained any cache readers and staging cleared
+                    // the snapshot. A failed replacement leaves no capacity.
+                    if let Some(old) = self.cache.take() {
+                        destroy(old);
+                    }
+                    self.capacity = 0;
+                    self.cache = create(plan.allocate, c"mfws_big_cache", c"big cache", true);
+                    if self.cache.is_some() {
+                        self.capacity = plan.allocate;
+                    }
+                }
+                self.cache
+            }
+            _ => None,
+        }
     }
 }
 
@@ -436,4 +508,8 @@ const _: () = {
     assert!(offset_of!(LargePool, slots) == 64);
     assert!(offset_of!(LargePool, owners) == 256);
     assert!(offset_of!(LargePool, next) == 288);
+    assert!(size_of::<UploadPool>() == 528 && align_of::<UploadPool>() == 8);
+    assert!(offset_of!(UploadPool, large) == 0 && offset_of!(UploadPool, small) == 296);
+    assert!(offset_of!(UploadPool, attempted) == 488 && offset_of!(UploadPool, cache) == 512);
+    assert!(offset_of!(UploadPool, capacity) == 520);
 };

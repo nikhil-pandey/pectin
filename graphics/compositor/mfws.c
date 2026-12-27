@@ -72,13 +72,12 @@ static struct drawn g_drawn[256];
 struct sub_slot {
    struct mf_job_pool pool;
    struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
-   struct mf_bo *compact, *vb, *params, *upload_sm;
-   bool upload_sm_tried;
+   struct mf_bo *compact, *vb, *params;
 };
 static struct sub_slot g_slots[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
 static struct pectin_flights g_queue = {.slots.parked = -1};
-static struct pectin_large_pool g_large;
+static struct pectin_upload_pool g_uploads;
 _Static_assert(NLARGE == 8 && MAX_FOREIGN == 40, "storage.rs capacities");
 
 // Cache maintenance operates on whole buffer objects. Pack the beginning
@@ -109,8 +108,6 @@ stream_buffers(void)
 }
 
 static struct {
-   struct mf_bo *bo;
-   uint32_t cap;
    struct pectin_snapshot snapshot;
    bool used_in_batch;
 } g_big_cache;
@@ -408,7 +405,6 @@ wait_all_locked(void)
 static struct mfws_surface g_clear_dst; /* native surface for replay while g_pclear.active */
 
 static const struct pectin_order g_order;
-static void synced_record_locked(void);
 static bool begin_locked(const struct mfws_surface *dst, const float clear[4]);
 
 static bool
@@ -547,8 +543,8 @@ encode_batch(void *context)
    mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
    mf_bo_wrote(own->vb, g_batch.record.progress.vb_used);
    mf_bo_wrote(own->params, g_batch.record.progress.param_used);
-   mf_bo_wrote(own->upload_sm, g_batch.record.small);
-   mf_bo_wrote(g_large.slots[g_queue.slots.current], g_batch.record.large);
+   mf_bo_wrote(g_uploads.small[g_queue.slots.current], g_batch.record.small);
+   mf_bo_wrote(g_uploads.large.slots[g_queue.slots.current], g_batch.record.large);
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
@@ -600,12 +596,21 @@ submission_failed(void *context, bool overflow)
    go_dead(why);
 }
 
+/* ---- synctrack: textures already cache-synced at their current content ----
+ * A texture the CPU wrote is not GPU-clean (gpu_clean = 0) until the GPU writes it, so every job that
+ * samples it cache-synced (cleaned) the whole BO again: the desktop picture, 14-15 MB, once per frame.
+ * One clean after the last CPU write is enough. A successful submit cleans each BO it does not mark
+ * no_sync (userspace pre-sync, or the kernel's K_V2_FLAG_CACHE_SYNC), so record (handle, va, gen) then;
+ * a later sample of the same BO at the same generation needs no sync. Any CPU write or IOSurface seed
+ * change gives the texture a new generation (rv_tex_mark_cpu_wrote / rv_tex_refresh_iosurf), and a
+ * freshly imported BO has a new handle, so neither can match a stale entry. */
+static struct pectin_history g_synced;
+
 static void
 publish_submission(void *context, uint64_t seq)
 {
    const struct batch_dispatch *job = context;
-   pectin_publish_parts(&g_batch.record, seq);
-   synced_record_locked();
+   pectin_publish_recording(&g_order, &g_batch.foreign, &g_synced, g_batch.dst_bo.handle, seq);
    if (!job->client)
       return;
    if (!g_batch.job.copy_only)
@@ -744,23 +749,6 @@ begin_locked(const struct mfws_surface *dst, const float clear[4])
    return pectin_begin_pooled(&g_pool, dst, clear);
 }
 
-/* ---- synctrack: textures already cache-synced at their current content ----
- * A texture the CPU wrote is not GPU-clean (gpu_clean = 0) until the GPU writes it, so every job that
- * samples it cache-synced (cleaned) the whole BO again: the desktop picture, 14-15 MB, once per frame.
- * One clean after the last CPU write is enough. A successful submit cleans each BO it does not mark
- * no_sync (userspace pre-sync, or the kernel's K_V2_FLAG_CACHE_SYNC), so record (handle, va, gen) then;
- * a later sample of the same BO at the same generation needs no sync. Any CPU write or IOSurface seed
- * change gives the texture a new generation (rv_tex_mark_cpu_wrote / rv_tex_refresh_iosurf), and a
- * freshly imported BO has a new handle, so neither can match a stale entry. */
-static struct pectin_history g_synced;
-
-static void
-synced_record_locked(void)
-{
-   if (!mfws_off("synctrack"))
-      pectin_record_sources(&g_batch.foreign, &g_synced, g_batch.dst_bo.handle);
-}
-
 static struct pectin_texture_fields
 texture_fields(const void *draw, uint32_t slot, int fmt)
 {
@@ -784,92 +772,50 @@ client_texture(const void *draw, uint32_t slot)
    };
 }
 
-/* Cached client addresses are identities only. Read the current draw's
- * mapped storage even if an old address has been recycled. */
 static bool
 same_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding)
 {
    const struct mfws_draw *d = draw;
-   const struct mfws_surface *s = &d->tex[slot];
-   const uint8_t *packed = (const uint8_t *)binding.bo->map + binding.offset;
-   if (!pectin_same_rows(packed, binding.pitch, s->cpu, s->pitch, s->width * pectin_fmt_bpp(fmt), s->height))
-      return false;
-   if (mfws_fmt_has_plane1(fmt) && plane1_rows(s, fmt))
-      return pectin_same_rows(packed + binding.alpha_offset, binding.alpha_pitch, s->alpha_cpu, s->alpha_pitch,
-                              plane1_row_bytes(s, fmt), plane1_rows(s, fmt));
-   return true;
+   return pectin_same_upload(binding, upload_data(&d->tex[slot], fmt));
 }
 
 static struct mf_bo *
-cache_buffer(uint32_t allocate)
+create_upload(uint32_t bytes, const char *name, const char *label, bool cache)
 {
-   if (!allocate)
-      return g_big_cache.bo;
-   if (g_big_cache.bo)
-      mf_bo_destroy(&g_dev, g_big_cache.bo);
-   g_big_cache.cap = 0;
-   g_big_cache.bo = mf_bo_create(&g_dev, allocate, "mfws_big_cache");
-   if (!g_big_cache.bo || !g_big_cache.bo->map) {
-      logf_("mfws: big cache BO (%u bytes) alloc failed", allocate);
-      if (g_big_cache.bo)
-         mf_bo_destroy(&g_dev, g_big_cache.bo);
-      g_big_cache.bo = NULL;
+   struct mf_bo *bo = mf_bo_create(&g_dev, bytes, name);
+   if (!bo || (cache && !bo->map)) {
+      logf_("mfws: %s BO (%u bytes) alloc failed", label, bytes);
+      if (bo)
+         mf_bo_destroy(&g_dev, bo);
       return NULL;
    }
-   g_big_cache.bo->no_sync = true;
-   g_big_cache.cap = allocate;
-   logf_("mfws: big cache BO allocated (%u MiB)", allocate >> 20);
-   return g_big_cache.bo;
+   if (cache) {
+      bo->no_sync = true;
+      logf_("mfws: big cache BO allocated (%u MiB)", bytes >> 20);
+   }
+   return bo;
+}
+
+static void
+destroy_upload(struct mf_bo *bo)
+{
+   mf_bo_destroy(&g_dev, bo);
 }
 
 static struct mf_bo *
 upload_buffer(struct pectin_storage plan)
 {
+   static const struct pectin_upload_ops ops = {wait_slot_locked, create_upload, destroy_upload};
    const int slot = g_queue.slots.current;
-   struct sub_slot *sl = &g_slots[slot];
-   switch (plan.pool) {
-   case PECTIN_POOL_COMPACT:
-      return sl->compact;
-   case PECTIN_POOL_SMALL:
-      if (!sl->upload_sm_tried) {
-         sl->upload_sm_tried = true;
-         sl->upload_sm = mf_bo_create(&g_dev, UPLOAD_SM_SIZE, "mfws_upload_sm");
-         if (!sl->upload_sm)
-            logf_("mfws: small upload BO (%u bytes) alloc failed", UPLOAD_SM_SIZE);
-      }
-      return sl->upload_sm;
-   case PECTIN_POOL_LARGE: {
-      if (g_batch.record.large)
-         return g_large.slots[slot];
-      const uint32_t owner = pectin_large_wait(&g_large);
-      if (owner != UINT32_MAX)
-         wait_slot_locked(owner);
-      struct mf_bo **bo = &g_large.buffers[g_large.next];
-      if (!*bo)
-         *bo = mf_bo_create(&g_dev, UPLOAD_LG_SIZE, "mfws_upload_lg");
-      if (!*bo) {
-         logf_("mfws: large upload BO (%u bytes) alloc failed", UPLOAD_LG_SIZE);
-         return NULL;
-      }
-      pectin_bind_large(&g_large, slot);
-      return *bo;
-   }
-   case PECTIN_POOL_BIG:
-      return cache_buffer(plan.allocate);
-   default:
-      return NULL;
-   }
+   return pectin_allocate_upload(&g_uploads, &ops, plan, slot, g_batch.record.large != 0, g_slots[slot].compact);
 }
 
 static bool
 copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding, bool cache)
 {
    const struct mfws_draw *d = draw;
-   if (!binding.bo->map)
-      return false;
-   copy_surface_planes((uint8_t *)binding.bo->map + binding.offset, &d->tex[slot], fmt,
-                       binding.pitch, binding.alpha_offset, binding.alpha_pitch);
-   return !cache || g_dev.ops != &mf_iokit_ops || mf_iokit_cache_sync(g_dev.backend, binding.bo);
+   return pectin_copy_upload(binding, upload_data(&d->tex[slot], fmt), cache, g_dev.backend,
+                             g_dev.ops == &mf_iokit_ops ? mf_iokit_cache_sync : NULL);
 }
 
 static bool
@@ -888,7 +834,7 @@ begin_draw(const void *draw)
 
 static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
-   .cache = &g_big_cache.snapshot, .capacity = &g_big_cache.cap, .fields = texture_fields, .texture = client_texture,
+   .cache = &g_big_cache.snapshot, .capacity = &g_uploads.capacity, .fields = texture_fields, .texture = client_texture,
    .matches = same_upload, .allocate = upload_buffer, .copy = copy_upload, .held_matches = matches_held_target,
    .begin = begin_draw, .wait = wait_slot_locked,
 };
