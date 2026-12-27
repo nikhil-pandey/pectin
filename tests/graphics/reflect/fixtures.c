@@ -15,6 +15,7 @@
 #include "simd_parity.inc"
 #include "imageblock_parity.inc"
 #include "call_parity.inc"
+#include "specialize_parity.inc"
 
 extern int compare_reflection(const void *, size_t, const char *, size_t);
 
@@ -205,6 +206,7 @@ int main(int argc, char **argv) {
         assert(!LLVMParseBitcodeInContext2(context, buffer, &module));
         const char *bytes = LLVMGetBufferStart(buffer);
         size_t length = LLVMGetBufferSize(buffer);
+        compare_specialization(module);
         compare_reflection(bytes, length, NULL, 128);
         compare_reflection(bytes, length, "missing", 128);
         lookups += 2;
@@ -231,6 +233,7 @@ int main(int argc, char **argv) {
         LLVMContextDispose(context);
     }
     glsl_type_singleton_decref();
+    printf("PASS AIR function constant specialization matched for %u cases\n", specialization_checks);
     printf("PASS AIR SIMD lowering matched for %u calls\n", simd_checks);
     printf("PASS AIR imageblock lowering matched for %u calls\n", imageblock_checks);
     printf("PASS AIR arithmetic dispatch matched for %u calls\n", call_checks);

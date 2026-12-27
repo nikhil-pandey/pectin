@@ -1,7 +1,8 @@
-//! Read-only AIR queries. Values and their byte strings borrow the parsed module.
+//! AIR queries borrow the parsed module. The specialization adapter also
+//! edits an exclusively borrowed module provided by the translator.
 #![allow(
     unsafe_code,
-    reason = "LLVM's C API exposes opaque borrowed values and caller-sized operand arrays"
+    reason = "LLVM's C API exposes opaque handles, mutable IR and caller-sized operand arrays"
 )]
 
 use crate::storage::{Allocation, OutOfMemory, Storage};
@@ -43,6 +44,18 @@ unsafe extern "C" {
     fn LLVMGetOperand(value: Handle, index: u32) -> Handle;
     fn LLVMIsAFunction(value: Handle) -> Handle;
     fn LLVMGetValueName2(value: Handle, length: *mut usize) -> *const u8;
+}
+
+// SAFETY: The LLVM-C type and integer accessors borrow opaque handles.
+// The scripted metadata backend has only signed 64-bit values.
+#[cfg(not(test))]
+unsafe extern "C" {
+    fn LLVMTypeOf(value: Handle) -> Handle;
+    fn LLVMGetIntTypeWidth(ty: Handle) -> u32;
+    fn LLVMGetTypeContext(ty: Handle) -> Handle;
+    fn LLVMInt64TypeInContext(context: Handle) -> Handle;
+    fn LLVMConstTrunc(value: Handle, dest: Handle) -> Handle;
+    fn LLVMConstIntGetZExtValue(value: Handle) -> u64;
 }
 
 pub(super) enum ParseError {
@@ -197,15 +210,41 @@ impl<'m> Value<'m> {
     }
 
     pub(super) fn int(self, default: i64) -> i64 {
-        // SAFETY: Query only live values and read a signed AIR integer only
-        // after verifying that it is a ConstantInt.
+        self.integer().unwrap_or(default)
+    }
+
+    fn integer_word(self) -> Option<Handle> {
+        // SAFETY: The class inquiry accepts any live value.
+        if !self.present() || unsafe { LLVMIsAConstantInt(self.0) }.is_null() {
+            return None;
+        }
+        // SAFETY: Both LLVM accessors require a representable value.
+        // Truncating a wide ConstantInt to i64 in the same context yields
+        // another ConstantInt with the low word used by release builds.
+        #[cfg(not(test))]
         unsafe {
-            if self.present() && !LLVMIsAConstantInt(self.0).is_null() {
-                LLVMConstIntGetSExtValue(self.0)
-            } else {
-                default
+            let ty = LLVMTypeOf(self.0);
+            if LLVMGetIntTypeWidth(ty) > 64 {
+                return Some(LLVMConstTrunc(
+                    self.0,
+                    LLVMInt64TypeInContext(LLVMGetTypeContext(ty)),
+                ));
             }
         }
+        Some(self.0)
+    }
+
+    pub(crate) fn integer(self) -> Option<i64> {
+        let word = self.integer_word()?;
+        // SAFETY: This is a live integer constant of at most 64 bits.
+        Some(unsafe { LLVMConstIntGetSExtValue(word) })
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn constant_uint(self) -> Option<u64> {
+        let word = self.integer_word()?;
+        // SAFETY: This is a live integer constant of at most 64 bits.
+        Some(unsafe { LLVMConstIntGetZExtValue(word) })
     }
 
     pub(super) fn function_name(self) -> Option<&'m [u8]> {

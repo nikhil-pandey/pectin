@@ -1,4 +1,4 @@
-/* Read-only LLVM queries used during AIR translation. */
+/* LLVM analysis and function-constant specialization during AIR translation. */
 #ifndef MF_AIR_ANALYSIS_H
 #define MF_AIR_ANALYSIS_H
 
@@ -10,7 +10,10 @@
 /* Check the stable LLVM-C discriminants used by llvm/ir.rs against the
  * specific LLVM linked into each slice of the driver. */
 _Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
-               LLVMIntegerTypeKind == 8 && LLVMStructTypeKind == 10 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13,
+               LLVMDoubleTypeKind == 3 && LLVMX86_FP80TypeKind == 4 && LLVMFP128TypeKind == 5 &&
+               LLVMPPC_FP128TypeKind == 6 && LLVMIntegerTypeKind == 8 && LLVMStructTypeKind == 10 &&
+               LLVMArrayTypeKind == 11 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13 &&
+               LLVMScalableVectorTypeKind == 17 && LLVMBFloatTypeKind == 18,
                "LLVM type kinds");
 _Static_assert(sizeof(LLVMOpcode) == 4 && LLVMSwitch == 3 && LLVMCondBr == 71 &&
                LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
@@ -28,11 +31,41 @@ _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkO
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
                "LLVM global linkage");
 
+/* Specialization mutates the caller's module before globalopt. Only
+ * initialized rows of the optional constants are read. On failure the name
+ * and type borrow the module until the translator formats its diagnostic. */
+struct mf_air_constants;
+enum mf_air_specialization_status {
+   MF_AIR_FC_DONE,
+   MF_AIR_FC_LIMIT,
+   MF_AIR_FC_MALFORMED,
+   MF_AIR_FC_INDEX,
+   MF_AIR_FC_UNSUPPORTED,
+};
+struct mf_air_specialization {
+   uint32_t status;
+   int64_t detail;
+   LLVMValueRef name;
+   LLVMTypeRef type;
+};
+_Static_assert(sizeof(struct mf_air_specialization) == 32 && _Alignof(struct mf_air_specialization) == 8 &&
+               offsetof(struct mf_air_specialization, detail) == 8 &&
+               offsetof(struct mf_air_specialization, name) == 16 &&
+               offsetof(struct mf_air_specialization, type) == 24, "AIR specialization result");
+struct mf_air_specialization mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
+                                               uint64_t declared[2]);
+bool mf_air_static_init_evaluated(LLVMModuleRef module);
+/* An active predicate removes two metadata entries from the writable array.
+ * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
+int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
+
 /* All handles borrow a live, immutable LLVM module for the call. The shape
  * query always writes the component count. For non-numeric types it leaves
  * the caller's bit width and floating-point flag untouched. */
 bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bits, bool *is_float);
 unsigned mf_air_raw_bits(LLVMTypeRef t);
+/* An integer attribute or the initializer left by a folded constructor. */
+bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_uses_int64(LLVMValueRef fn);
 bool mf_air_stores_device_memory(LLVMValueRef fn);
 bool mf_air_global_is_fixed_table(LLVMValueRef global);

@@ -1,6 +1,9 @@
-//! Borrow the translator's LLVM module for the read-only queries in air_analysis.h.
+//! LLVM queries for air_analysis.h. Only specialize edits the borrowed module.
 
-use super::{Handle, LLVMGetOperand, LLVMIsAConstantExpr, LLVMIsAFunction, Value};
+use super::{
+    Handle, LLVMGetIntTypeWidth, LLVMGetOperand, LLVMIsAConstantExpr, LLVMIsAFunction, LLVMTypeOf,
+    Value,
+};
 use crate::air2nir::analysis;
 use core::ffi::{c_char, c_int};
 use core::iter::from_fn;
@@ -8,17 +11,16 @@ use core::marker::PhantomData;
 use core::ptr::{null, null_mut};
 
 pub(crate) mod flow;
+pub(crate) mod specialize;
 pub(crate) mod texture;
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
 // the driver's headers. LLVMBool and the operand count are C int.
 unsafe extern "C" {
-    fn LLVMTypeOf(value: Handle) -> Handle;
     fn LLVMGetTypeKind(ty: Handle) -> u32;
     fn LLVMGetVectorSize(ty: Handle) -> u32;
     fn LLVMGetElementType(ty: Handle) -> Handle;
-    fn LLVMGetIntTypeWidth(ty: Handle) -> u32;
     fn LLVMGetPointerAddressSpace(ty: Handle) -> u32;
     fn LLVMGetFirstBasicBlock(function: Handle) -> Handle;
     fn LLVMGetNextBasicBlock(block: Handle) -> Handle;
@@ -196,7 +198,8 @@ impl<'m> Value<'m> {
         let mut inst: Handle = null_mut();
         from_fn(move || {
             // SAFETY: All non-null cursors come from LLVM's iterators. The
-            // module stays immutable while the function is borrowed.
+            // cursor advances before yielding. Specialization may erase
+            // only the just-yielded instruction, preserving both cursors.
             unsafe {
                 while inst.is_null() {
                     if block.is_null() {

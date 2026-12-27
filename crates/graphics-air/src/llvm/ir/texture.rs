@@ -1,7 +1,6 @@
 //! LLVM type and constant queries for AIR texture arguments.
 
 use super::{Handle, Instruction, LLVMGetTypeKind, LLVMTypeOf, Type, Value, read_type};
-use crate::llvm::LLVMIsAConstantInt;
 use core::ffi::c_int;
 
 // SAFETY: LLVM-C Core.h exposes borrowed types and values. The caller owns
@@ -13,10 +12,6 @@ unsafe extern "C" {
     fn LLVMIsAConstantFP(value: Handle) -> Handle;
     fn LLVMConstRealGetDouble(value: Handle, lossy: *mut c_int) -> f64;
     fn LLVMIsAConstantAggregateZero(value: Handle) -> Handle;
-    fn LLVMGetTypeContext(ty: Handle) -> Handle;
-    fn LLVMInt64TypeInContext(context: Handle) -> Handle;
-    fn LLVMConstTrunc(value: Handle, dest: Handle) -> Handle;
-    fn LLVMConstIntGetZExtValue(value: Handle) -> u64;
 }
 
 impl Instruction<'_> {
@@ -55,24 +50,6 @@ impl Value<'_> {
 
     pub(crate) fn is_float(self) -> bool {
         self.has_type(2)
-    }
-
-    pub(crate) fn constant_uint(self) -> Option<u64> {
-        // SAFETY: Truncating a constant integer to i64 in its own context
-        // folds to a constant integer. Keep the low bits used by AIR even
-        // for wide operands, without exceeding the accessor's u64 range.
-        unsafe {
-            if !self.present() || LLVMIsAConstantInt(self.0).is_null() {
-                return None;
-            }
-            let ty = LLVMTypeOf(self.0);
-            let value = if super::LLVMGetIntTypeWidth(ty) > 64 {
-                LLVMConstTrunc(self.0, LLVMInt64TypeInContext(LLVMGetTypeContext(ty)))
-            } else {
-                self.0
-            };
-            Some(LLVMConstIntGetZExtValue(value))
-        }
     }
 
     pub(crate) fn constant_lane(self, index: u32) -> Option<u32> {

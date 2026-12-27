@@ -6,8 +6,8 @@ use crate::storage::{Allocation, Storage};
 use core::mem::MaybeUninit;
 
 pub(super) const NAME_MAX: usize = 64;
-pub(super) const LIMIT: usize = 128;
-pub(super) const WIDTH: usize = 16;
+pub(crate) const LIMIT: usize = 128;
+pub(crate) const WIDTH: usize = 16;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Declaration<'m> {

@@ -86,6 +86,7 @@ for name in clip config bits grid partial_groups argument_buffer targets address
 done
 
 # Compare C and Rust trees with the driver's LLVM and the same bitcode.
+"$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/specialization.ll" -o specialization.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/pointer_walks.ll" -o pointer_walks.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/simd.ll" -o simd.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/imageblock.ll" -o imageblock.bc
@@ -102,7 +103,8 @@ xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_
     "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
     "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "$out/lib/libpectin_graphics_compiler.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
-./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc simd.bc imageblock.bc arithmetic.bc
+./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \
+    simd.bc imageblock.bc arithmetic.bc specialization.bc
 
 # Retain the instrumented C reference. Stable Rust does not instrument
 # its atomic operations for ThreadSanitizer, so run that check on C only.

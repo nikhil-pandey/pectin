@@ -13,6 +13,7 @@ pub(crate) mod instruction;
 pub(crate) mod intrinsic;
 pub(crate) mod pointer;
 pub(crate) mod simd;
+pub(crate) mod specialize;
 pub(crate) mod texture;
 
 // LLVM shift counts have the value's width. V3D itself widens narrow

@@ -1,7 +1,7 @@
 //! Serialize AIR stitching metadata for Metal's MTLStitchingReflectionDeserializer.
 //! See graphics/compiler/air_stitch.h and tests/graphics/test_air_stitch.c.
 
-mod constants;
+pub(crate) mod constants;
 mod ffi;
 mod types;
 
