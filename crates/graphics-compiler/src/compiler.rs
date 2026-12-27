@@ -394,3 +394,119 @@ const _: () = {
     assert!(size_of::<Placement>() == 128 && align_of::<Placement>() == 4);
     assert!(offset_of!(Placement, offsets) == 0 && offset_of!(Placement, total) == 124);
 };
+
+// What a compute shader actually uses, including accesses through dynamic
+// buffer indices. One hardware lane runs every round of its virtual thread.
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct Usage {
+    buf_used_mask: u32,
+    buf_write_mask: u32,
+    tex_read_mask: u32,
+    tex_write_mask: u32,
+    tex_query_mask: u32,
+    smp_mask: u32,
+    retile_ok: bool,
+    coarsen_ok: bool,
+    has_subgroup: bool,
+    has_barrier: bool,
+    bar_in_loop: bool,
+    bar_if_phi: bool,
+}
+
+// Native adapter identifies Mesa operations with resource operands. Other
+// intrinsics use Mesa's spelling, including target-specific shared operations.
+#[repr(u8)]
+pub(crate) enum Access {
+    Query,
+    Fetch,
+    Sample,
+    BufferRead,
+    BufferWrite,
+    ImageStore,
+    Local,
+    Subgroup,
+    Other,
+}
+
+impl Usage {
+    pub(crate) fn new(shared_size: u32, buffers: u32) -> Self {
+        Self {
+            retile_ok: shared_size == 0 && buffers == 0,
+            coarsen_ok: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn barriers(&mut self, found: bool, in_loop: bool, bad_jump: bool) {
+        self.has_barrier |= found;
+        self.bar_in_loop |= in_loop;
+        self.bar_if_phi |= bad_jump;
+        self.coarsen_ok = !self.bar_if_phi;
+    }
+
+    pub(crate) fn track(&mut self, access: Access, index: Option<u32>, sampler: u32, name: &[u8]) {
+        let bit = index.map(|i| 1 << (i & 31));
+        match access {
+            Access::Query => self.tex_query_mask |= bit.unwrap_or(0),
+            Access::Fetch | Access::Sample => {
+                self.tex_read_mask |= bit.unwrap_or(0);
+                if matches!(access, Access::Sample) {
+                    self.smp_mask |= 1 << (sampler & 31);
+                }
+            }
+            Access::BufferRead | Access::BufferWrite => {
+                let mask = bit.unwrap_or(u32::MAX);
+                self.buf_used_mask |= mask;
+                if matches!(access, Access::BufferWrite) {
+                    self.buf_write_mask |= mask;
+                }
+            }
+            Access::ImageStore => self.tex_write_mask |= bit.unwrap_or(0),
+            Access::Local => self.retile_ok = false,
+            Access::Subgroup => {
+                self.retile_ok = false;
+                self.has_subgroup = true;
+            }
+            Access::Other => {
+                let contains = |part: &[u8]| name.windows(part.len()).any(|s| s == part);
+                self.has_subgroup |= [
+                    b"subgroup".as_slice(),
+                    b"quad",
+                    b"shuffle",
+                    b"ballot",
+                    b"vote",
+                ]
+                .into_iter()
+                .any(contains);
+                self.retile_ok &= !self.has_subgroup && !contains(b"shared");
+            }
+        }
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Usage>() == 32 && align_of::<Usage>() == 4);
+    assert!(size_of::<Access>() == 1);
+    assert!(Access::Query as u8 == 0);
+    assert!(Access::Fetch as u8 == 1);
+    assert!(Access::Sample as u8 == 2);
+    assert!(Access::BufferRead as u8 == 3);
+    assert!(Access::BufferWrite as u8 == 4);
+    assert!(Access::ImageStore as u8 == 5);
+    assert!(Access::Local as u8 == 6);
+    assert!(Access::Subgroup as u8 == 7);
+    assert!(Access::Other as u8 == 8);
+    assert!(offset_of!(Usage, buf_used_mask) == 0);
+    assert!(offset_of!(Usage, buf_write_mask) == 4);
+    assert!(offset_of!(Usage, tex_read_mask) == 8);
+    assert!(offset_of!(Usage, tex_write_mask) == 12);
+    assert!(offset_of!(Usage, tex_query_mask) == 16);
+    assert!(offset_of!(Usage, smp_mask) == 20);
+    assert!(offset_of!(Usage, retile_ok) == 24);
+    assert!(offset_of!(Usage, coarsen_ok) == 25);
+    assert!(offset_of!(Usage, has_subgroup) == 26);
+    assert!(offset_of!(Usage, has_barrier) == 27);
+    assert!(offset_of!(Usage, bar_in_loop) == 28);
+    assert!(offset_of!(Usage, bar_if_phi) == 29);
+};

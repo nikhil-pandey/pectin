@@ -184,6 +184,15 @@ compare(enum scenario scenario, unsigned variant, const uint32_t size[3])
 {
    nir_shader *native = make_shader(scenario, variant);
    nir_shader *rust = nir_shader_clone(NULL, native);
+   struct mfcs_pipeline a_pipeline = { .tmpl = native };
+   struct mfcs_pipeline b_pipeline = { .tmpl = rust };
+   reference_scan_template(&a_pipeline);
+   scan_template(&b_pipeline);
+   /* Compare every field, excluding trailing padding. */
+   if (memcmp(&a_pipeline.usage, &b_pipeline.usage, offsetof(struct pectin_cs_usage, bar_if_phi) + 1)) {
+      fprintf(stderr, "resource scan mismatch scenario=%u variant=%u\n", scenario, variant);
+      exit(1);
+   }
    bool before = reference_coarsen_workgroup(native, size);
    bool after = coarsen_workgroup(rust, size);
    struct blob a, b;

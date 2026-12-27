@@ -225,11 +225,7 @@ struct mfcs_pipeline {
    nir_shader *tmpl;
    struct mf_air_info info;
    char name[128];
-   bool retile_ok;
-   bool coarsen_ok;
-   bool has_subgroup, has_barrier, bar_in_loop, bar_if_phi;
-   uint32_t buf_used_mask, buf_write_mask;   /* buffers the code touches / writes (declared ones may be neither) */
-   uint32_t tex_read_mask, tex_write_mask, tex_query_mask, smp_mask;
+   struct pectin_cs_usage usage;
    uint32_t exact_tex_mask;   /* mfcs_pipeline_set_exact_sampling */
    struct variant *variants;
    uint32_t nvariants;
@@ -303,48 +299,48 @@ cf_list_has_wg_barrier(struct exec_list *list, bool *in_loop, bool inside_loop, 
    return found;
 }
 
-/* What the kernel uses: textures read / written / queried, samplers, and
- * whether it depends on the threadgroup shape (re-tileable vs coarsenable). */
+/* Project Mesa instructions into the resource operands needed by the Rust planner. */
 static void
 scan_template(struct mfcs_pipeline *p)
 {
-   bool shape = p->tmpl->info.shared_size > 0 || p->info.tg_buffer_mask;
-   bool has_subgroup = false;
-   bool has_barrier = false, bar_in_loop = false, bar_if_phi = false;
+   struct pectin_cs_usage *u = &p->usage;
+   *u = pectin_cs_usage(p->tmpl->info.shared_size, p->info.tg_buffer_mask);
    nir_foreach_function_impl(impl, p->tmpl) {
-      has_barrier |= cf_list_has_wg_barrier(&impl->body, &bar_in_loop, false, &bar_if_phi);
+      bool in_loop = false, bad_jump = false;
+      const bool barrier = cf_list_has_wg_barrier(&impl->body, &in_loop, false, &bad_jump);
+      pectin_cs_barriers(u, barrier, in_loop, bad_jump);
       nir_foreach_block(block, impl) {
          nir_foreach_instr(instr, block) {
             if (instr->type == nir_instr_type_tex) {
                nir_tex_instr *t = nir_instr_as_tex(instr);
-               if (t->op == nir_texop_txs || t->op == nir_texop_query_levels) {
-                  p->tex_query_mask |= 1u << (t->texture_index & 31);
-               } else {
-                  p->tex_read_mask |= 1u << (t->texture_index & 31);
-                  if (t->op != nir_texop_txf && t->op != nir_texop_txf_ms)
-                     p->smp_mask |= 1u << (t->sampler_index & 31);
-               }
+               const uint8_t op = t->op == nir_texop_txs || t->op == nir_texop_query_levels ? PECTIN_CS_QUERY
+                                : t->op == nir_texop_txf || t->op == nir_texop_txf_ms ? PECTIN_CS_FETCH
+                                : PECTIN_CS_SAMPLE;
+               pectin_cs_track(u, op, true, t->texture_index, op == PECTIN_CS_SAMPLE ? t->sampler_index : 0, NULL);
                continue;
             }
             if (instr->type != nir_instr_type_intrinsic)
                continue;
             nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+            const nir_src *index = NULL;
+            const char *name = NULL;
+            uint8_t op;
             switch (in->intrinsic) {
             case nir_intrinsic_load_ubo:
             case nir_intrinsic_load_ssbo:
             case nir_intrinsic_get_ssbo_size:
-               p->buf_used_mask |= nir_src_is_const(in->src[0]) ? 1u << (nir_src_as_uint(in->src[0]) & 31) : ~0u;
+               op = PECTIN_CS_BUFFER_READ;
+               index = &in->src[0];
                break;
             case nir_intrinsic_store_ssbo:
             case nir_intrinsic_ssbo_atomic:
-            case nir_intrinsic_ssbo_atomic_swap: {
-               const nir_src *bi = &in->src[in->intrinsic == nir_intrinsic_store_ssbo ? 1 : 0];
-               p->buf_write_mask |= nir_src_is_const(*bi) ? 1u << (nir_src_as_uint(*bi) & 31) : ~0u;
+            case nir_intrinsic_ssbo_atomic_swap:
+               op = PECTIN_CS_BUFFER_WRITE;
+               index = &in->src[in->intrinsic == nir_intrinsic_store_ssbo ? 1 : 0];
                break;
-            }
             case nir_intrinsic_image_store:
-               if (nir_src_is_const(in->src[0]))
-                  p->tex_write_mask |= 1u << (nir_src_as_uint(in->src[0]) & 31);
+               op = PECTIN_CS_IMAGE_STORE;
+               index = &in->src[0];
                break;
             case nir_intrinsic_load_local_invocation_id:
             case nir_intrinsic_load_local_invocation_index:
@@ -354,40 +350,24 @@ scan_template(struct mfcs_pipeline *p)
             case nir_intrinsic_barrier:
             case nir_intrinsic_load_shared:
             case nir_intrinsic_store_shared:
-               shape = true;
+               op = PECTIN_CS_LOCAL;
                break;
             case nir_intrinsic_load_subgroup_id:
             case nir_intrinsic_load_num_subgroups:
             case nir_intrinsic_load_subgroup_invocation:
             case nir_intrinsic_load_subgroup_size:
-               shape = true;
-               has_subgroup = true;
+               op = PECTIN_CS_SUBGROUP;
                break;
             default:
-               if (nir_intrinsic_infos[in->intrinsic].name) {
-                  const char *nm = nir_intrinsic_infos[in->intrinsic].name;
-                  if (strstr(nm, "shared"))
-                     shape = true;
-                  if (strstr(nm, "subgroup") || strstr(nm, "quad") ||
-                      strstr(nm, "shuffle") || strstr(nm, "ballot") || strstr(nm, "vote")) {
-                     shape = true;
-                     has_subgroup = true;
-                  }
-               }
+               op = PECTIN_CS_OTHER;
+               name = nir_intrinsic_infos[in->intrinsic].name;
                break;
             }
+            const bool fixed = index && nir_src_is_const(*index);
+            pectin_cs_track(u, op, fixed, fixed ? (uint32_t)nir_src_as_uint(*index) : 0, 0, name);
          }
       }
    }
-   p->buf_used_mask |= p->buf_write_mask;
-   p->retile_ok = !shape;
-   /* SIMD-group operations are fine: a hardware thread keeps its lane for every virtual thread
-    * (vidx = k * 256 + hardware index), so one round of the k loop is whole virtual SIMD-groups */
-   p->coarsen_ok = !bar_if_phi;
-   p->has_subgroup = has_subgroup;
-   p->has_barrier = has_barrier;
-   p->bar_in_loop = bar_in_loop;
-   p->bar_if_phi = bar_if_phi;
 }
 
 struct mfcs_pipeline *
@@ -443,12 +423,12 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
    }
    snprintf(p->name, sizeof(p->name), "%s", name);
    scan_template(p);
-   if (p->bar_in_loop && g_log && getenv("MFCS_LOG_NIR"))
+   if (p->usage.bar_in_loop && g_log && getenv("MFCS_LOG_NIR"))
       nir_print_shader(p->tmpl, g_log);
    logf_("mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, "
          "samplers 0x%x (+%u inline), %s", name, p->info.instructions, p->info.buffer_mask,
-         p->tex_read_mask, p->tex_write_mask, p->tex_query_mask, p->smp_mask,
-         p->info.inline_sampler_count, p->retile_ok ? "re-tileable" : "fixed threadgroup shape");
+         p->usage.tex_read_mask, p->usage.tex_write_mask, p->usage.tex_query_mask, p->usage.smp_mask,
+         p->info.inline_sampler_count, p->usage.retile_ok ? "re-tileable" : "fixed threadgroup shape");
    return p;
 }
 
@@ -519,13 +499,13 @@ mfcs_pipeline_max_threads(const struct mfcs_pipeline *p)
 {
    /* with SIMD-group operations larger groups work (MetalPerformanceShaders dispatches 2 x 256 without
     * asking), but an app that asks gets the size the hardware runs in one go */
-   return p && (p->retile_ok || (p->coarsen_ok && !p->has_subgroup)) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+   return p && (p->usage.retile_ok || (p->usage.coarsen_ok && !p->usage.has_subgroup)) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
 }
 
 uint32_t
 mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
 {
-   return p && (p->retile_ok || p->coarsen_ok) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+   return p && (p->usage.retile_ok || p->usage.coarsen_ok) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
 }
 
 uint32_t
@@ -561,7 +541,7 @@ mfcs_pipeline_tile_rt_mask(const struct mfcs_pipeline *p)
 uint32_t
 mfcs_pipeline_tex_write_mask(const struct mfcs_pipeline *p)
 {
-   return p ? p->tex_write_mask : 0;
+   return p ? p->usage.tex_write_mask : 0;
 }
 
 int
@@ -1871,7 +1851,7 @@ get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, s
       .fetches = &v->fetches,
       .nunits = &v->nunits,
       .tex32 = &tex32,
-      .tmu_forbidden_mask = p->tex_write_mask | exact_mem | key->raster_reads,
+      .tmu_forbidden_mask = p->usage.tex_write_mask | exact_mem | key->raster_reads,
       .max_units = MF_CS_MAX_TEXTURES,
       .ib_w = key->ib_w,
       .ib_h = key->ib_h,
@@ -2061,11 +2041,11 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    if (!tgs[0] || !tgs[1] || !tgs[2])
       return 1;
    const struct pectin_cs_plan plan = pectin_cs_plan(cs_size(tgs), cs_size(tpg),
-      grid ? cs_size(grid) : (struct pectin_cs_size){0}, grid != NULL, p->retile_ok, p->coarsen_ok, p->has_barrier);
+      grid ? cs_size(grid) : (struct pectin_cs_size){0}, grid != NULL, p->usage.retile_ok, p->usage.coarsen_ok, p->usage.has_barrier);
    if (!plan.whole[0]) {
       snprintf(err, err_size, "%s: threadgroup %ux%ux%u exceeds 256 threads and the kernel cannot be "
-               "re-tiled or coarsened%s%s", p->name, tpg[0], tpg[1], tpg[2], p->bar_in_loop ? ", barrier in a loop" : "",
-               p->bar_if_phi ? ", barrier in an unsupported if" : "");
+               "re-tiled or coarsened%s%s", p->name, tpg[0], tpg[1], tpg[2], p->usage.bar_in_loop ? ", barrier in a loop" : "",
+               p->usage.bar_if_phi ? ", barrier in an unsupported if" : "");
       return 0;
    }
    struct variant_key key;
@@ -2104,7 +2084,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       key.ib_h = (uint16_t)memory.height;
       memcpy(key.tg_len, memory.lengths, sizeof(key.tg_len));
    }
-   const uint32_t used_tex = p->tex_read_mask | p->tex_write_mask | p->tex_query_mask;
+   const uint32_t used_tex = p->usage.tex_read_mask | p->usage.tex_write_mask | p->usage.tex_query_mask;
    for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
       if (!(used_tex & (1u << t)))
          continue;
@@ -2114,7 +2094,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
          return 0;
       }
       const struct pectin_metal_texture_key binding = pectin_metal_texture_key(
-         bt, p->info.texture_dim[t], false, p->tex_read_mask & (1u << t), p->tex_write_mask & (1u << t));
+         bt, p->info.texture_dim[t], false, p->usage.tex_read_mask & (1u << t), p->usage.tex_write_mask & (1u << t));
       const unsigned l = binding.level;
       switch (binding.status) {
       case PECTIN_BIND_UNSUPPORTED:
@@ -2145,14 +2125,14 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
          return 0;
       }
       const struct fmt_desc *f = pectin_texture_slot(binding.format);
-      if (f && f->id == F_RGBA16F && ((p->tex_read_mask & ~p->tex_write_mask) & (1u << t)) &&
+      if (f && f->id == F_RGBA16F && ((p->usage.tex_read_mask & ~p->usage.tex_write_mask) & (1u << t)) &&
           prefer_raster_reads(bt, tgs, tpg, grid))
          key.raster_reads |= 1u << t;
       key.tex_fmt[t] = binding.format;
       key.tex_swz[t] = binding.swizzle;
    }
    for (unsigned s = 0; s < MFCS_MAX_SAMPLERS; s++) {
-      if (!(p->smp_mask & (1u << s)))
+      if (!(p->usage.smp_mask & (1u << s)))
          continue;
       const struct mfcs_sampler *bs = &bind->samplers[s];
       if (!bs->valid) {
@@ -2173,12 +2153,12 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       for (unsigned i = 0; i < MFCS_MAX_BUFFERS; ++i) {
          const struct mfcs_buffer *b = &bind->buffers[i];
          rp_wait_access_locked(b->handle, b->va, b->owned_bo &&
-                               (p->buf_used_mask & ~p->buf_write_mask & (1u << i)));
+                               (p->usage.buf_used_mask & ~p->usage.buf_write_mask & (1u << i)));
       }
       for (unsigned i = 0; i < MFCS_MAX_TEXTURES; ++i) {
          const struct mfcs_texture *t = &bind->textures[i];
          rp_wait_access_locked(t->handle, t->va, t->owned_bo &&
-                               (p->tex_read_mask & ~p->tex_write_mask & (1u << i)));
+                               (p->usage.tex_read_mask & ~p->usage.tex_write_mask & (1u << i)));
       }
    }
    /* Compile every variant before submitting the first box. */
@@ -2262,11 +2242,11 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
          bo = wrap_bo_ex(&bos[i], bb->handle, bb->va, bb->size, false, false);
          off = bb->offset;
          sz = bb->size;
-      } else if (!(p->buf_write_mask & (1u << i)) && (!(p->buf_used_mask & (1u << i)) || zero_off ||
+      } else if (!(p->usage.buf_write_mask & (1u << i)) && (!(p->usage.buf_used_mask & (1u << i)) || zero_off ||
                                                       sc_off + CS_ZERO_BYTES <= SCRATCH_SIZE)) {
          /* declared but not bound (MetalPerformanceShaders does not bind what a variant leaves
           * unused): zeroes if the code has a path that reads it, as for draws */
-         if ((p->buf_used_mask & (1u << i)) && !zero_off) {
+         if ((p->usage.buf_used_mask & (1u << i)) && !zero_off) {
             memset(sc + sc_off, 0, CS_ZERO_BYTES);
             zero_off = sc_off;
             sc_off += CS_ZERO_BYTES;
@@ -2290,7 +2270,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
          d.ssbo_readonly_mask |= 1ull << i;
    }
    for (unsigned t = 0; t < MFCS_MAX_TEXTURES && ok; t++) {
-      if (!((p->tex_read_mask | p->tex_write_mask) & (1u << t)))
+      if (!((p->usage.tex_read_mask | p->usage.tex_write_mask) & (1u << t)))
          continue;
       const struct mfcs_texture *bt = &bind->textures[t];
       uint32_t span = tex_byte_span(bt);
@@ -2298,7 +2278,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
                                                      bt->gpu_clean != 0, bt->no_post_sync != 0);
       d.ssbo_offset[MFCS_TEX_SSBO_BASE + t] = bt->offset;
       d.ssbo_size[MFCS_TEX_SSBO_BASE + t] = span;
-      if (!(p->tex_write_mask & (1u << t)) && (MFCS_TEX_SSBO_BASE + t) < 64)
+      if (!(p->usage.tex_write_mask & (1u << t)) && (MFCS_TEX_SSBO_BASE + t) < 64)
          d.ssbo_readonly_mask |= 1ull << (MFCS_TEX_SSBO_BASE + t);
    }
    struct mf_bo *used_wraps = NULL, **used = NULL;
@@ -2332,7 +2312,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       }
       const struct sampler_key *sk = un->smp == 0xff ? NULL : &key.smp[un->smp];
       const bool need_mips = sk ? sk->mip != 0 :
-         !base_copy_only(v->fetches, un->tex, bind, used_tex, p->buf_write_mask);
+         !base_copy_only(v->fetches, un->tex, bind, used_tex, p->usage.buf_write_mask);
       struct mfcs_texture bt_eff = *bt;
       if (!need_mips && bt_eff.levels > 1)
          bt_eff.levels = 1;
@@ -2387,9 +2367,9 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       shadow_ref_release_locked(&cs_sh[k]);
    free(used_wraps);
    free(used);
-   if (ok && p->tex_write_mask) {
+   if (ok && p->usage.tex_write_mask) {
       for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++)
-         if ((p->tex_write_mask & (1u << t)) && bind->textures[t].handle)
+         if ((p->usage.tex_write_mask & (1u << t)) && bind->textures[t].handle)
             shadow_cache_invalidate_locked(bind->textures[t].handle, bind->textures[t].surface_id);
    }
    if (ok && g_log) {
@@ -2667,7 +2647,7 @@ mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 {
    uint32_t tmu, smp, tex_smp[MFCS_MAX_TEXTURES];
    rp_scan_tmu(p->tmpl, MF_CS_MAX_TEXTURES, &tmu, &smp, tex_smp);
-   return p->tex_read_mask & ~tmu;
+   return p->usage.tex_read_mask & ~tmu;
 }
 
 /* Applications and WindowServer keep many specialized PSOs. Retain their

@@ -6,6 +6,36 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum {
+   PECTIN_CS_QUERY, PECTIN_CS_FETCH, PECTIN_CS_SAMPLE, PECTIN_CS_BUFFER_READ, PECTIN_CS_BUFFER_WRITE,
+   PECTIN_CS_IMAGE_STORE, PECTIN_CS_LOCAL, PECTIN_CS_SUBGROUP, PECTIN_CS_OTHER,
+};
+
+struct pectin_cs_usage {
+   uint32_t buf_used_mask, buf_write_mask;
+   uint32_t tex_read_mask, tex_write_mask, tex_query_mask, smp_mask;
+   bool retile_ok, coarsen_ok, has_subgroup, has_barrier, bar_in_loop, bar_if_phi;
+};
+
+_Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs_usage) == 4 &&
+               offsetof(struct pectin_cs_usage, buf_used_mask) == 0 &&
+               offsetof(struct pectin_cs_usage, buf_write_mask) == 4 &&
+               offsetof(struct pectin_cs_usage, tex_read_mask) == 8 &&
+               offsetof(struct pectin_cs_usage, tex_write_mask) == 12 &&
+               offsetof(struct pectin_cs_usage, tex_query_mask) == 16 &&
+               offsetof(struct pectin_cs_usage, smp_mask) == 20 &&
+               offsetof(struct pectin_cs_usage, retile_ok) == 24 &&
+               offsetof(struct pectin_cs_usage, coarsen_ok) == 25 &&
+               offsetof(struct pectin_cs_usage, has_subgroup) == 26 &&
+               offsetof(struct pectin_cs_usage, has_barrier) == 27 &&
+               offsetof(struct pectin_cs_usage, bar_in_loop) == 28 &&
+               offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
+
+struct pectin_cs_usage pectin_cs_usage(uint32_t shared_size, uint32_t buffers);
+void pectin_cs_barriers(struct pectin_cs_usage *, bool found, bool in_loop, bool bad_jump);
+void pectin_cs_track(struct pectin_cs_usage *, uint8_t access, bool fixed, uint32_t index,
+                     uint32_t sampler, const char *name);
+
 struct pectin_cs_size {
    uint32_t axis[3];
 };

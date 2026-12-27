@@ -219,9 +219,54 @@ compare_memory(void)
    }
 }
 
+static void
+check_usage(void)
+{
+   static const char *const names[] = { NULL, "shared_atomic", "shuffle", "ballot", "vote_any",
+      "quad_broadcast", "load_subgroup_size", "other", "shared_subgroup" };
+   unsigned checked = 0;
+   for (unsigned flags = 0; flags < 32; flags++) {
+      for (unsigned index = 0; index < 96; index++) {
+         struct pectin_cs_usage u = pectin_cs_usage(flags & 1, flags & 2);
+         assert(u.retile_ok == !(flags & 3) && u.coarsen_ok);
+         pectin_cs_barriers(&u, flags & 4, flags & 8, flags & 16);
+         pectin_cs_barriers(&u, false, false, false);
+         assert(u.has_barrier == !!(flags & 4) && u.bar_in_loop == !!(flags & 8));
+         assert(u.bar_if_phi == !!(flags & 16) && u.coarsen_ok == !(flags & 16));
+         const uint32_t bit = 1u << (index & 31);
+         pectin_cs_track(&u, PECTIN_CS_QUERY, true, index, 0, NULL);
+         assert(u.tex_query_mask == bit && !u.tex_read_mask && !u.smp_mask);
+         pectin_cs_track(&u, PECTIN_CS_FETCH, true, index, 0, NULL);
+         assert(u.tex_read_mask == bit && !u.smp_mask);
+         pectin_cs_track(&u, PECTIN_CS_SAMPLE, true, index + 1, index + 2, NULL);
+         assert(u.tex_read_mask == (bit | (1u << ((index + 1) & 31))) && u.smp_mask == (1u << ((index + 2) & 31)));
+         pectin_cs_track(&u, PECTIN_CS_IMAGE_STORE, false, index, 0, NULL);
+         assert(!u.tex_write_mask);
+         pectin_cs_track(&u, PECTIN_CS_IMAGE_STORE, true, index, 0, NULL);
+         assert(u.tex_write_mask == bit);
+         pectin_cs_track(&u, PECTIN_CS_BUFFER_READ, flags & 1, index, 0, NULL);
+         assert(!u.buf_write_mask && u.buf_used_mask == (flags & 1 ? bit : UINT32_MAX));
+         pectin_cs_track(&u, PECTIN_CS_BUFFER_WRITE, flags & 2, index, 0, NULL);
+         assert(u.buf_write_mask == (flags & 2 ? bit : UINT32_MAX));
+         assert(u.buf_used_mask == ((flags & 3) == 3 ? bit : UINT32_MAX));
+         const unsigned n = index % 9;
+         pectin_cs_track(&u, PECTIN_CS_OTHER, false, 0, 0, names[n]);
+         assert(u.has_subgroup == (n >= 2 && n != 7));
+         assert(u.retile_ok == (!(flags & 3) && (n == 0 || n == 7)));
+         pectin_cs_track(&u, PECTIN_CS_LOCAL, false, 0, 0, NULL);
+         assert(!u.retile_ok);
+         pectin_cs_track(&u, PECTIN_CS_SUBGROUP, false, 0, 0, NULL);
+         assert(!u.retile_ok && u.has_subgroup);
+         checked++;
+      }
+   }
+   printf("PASS %u resource and barrier sequences\n", checked);
+}
+
 int
 main(void)
 {
+   check_usage();
    compare_memory();
    static const uint32_t sizes[][3] = {
       {1, 1, 1}, {4, 4, 4}, {16, 8, 2}, {32, 16, 1}, {32, 32, 1}, {257, 1, 1},

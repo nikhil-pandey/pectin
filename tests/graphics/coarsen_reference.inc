@@ -1062,3 +1062,91 @@ is_uniform_ssa(nir_def *d, int depth)
    }
    return false;
 }
+
+/* Original scan at e0b17f6 with usage fields grouped into one record. */
+/* What the kernel uses: textures read / written / queried, samplers, and
+ * whether it depends on the threadgroup shape (re-tileable vs coarsenable). */
+static void
+reference_scan_template(struct mfcs_pipeline *p)
+{
+   bool shape = p->tmpl->info.shared_size > 0 || p->info.tg_buffer_mask;
+   bool has_subgroup = false;
+   bool has_barrier = false, bar_in_loop = false, bar_if_phi = false;
+   nir_foreach_function_impl(impl, p->tmpl) {
+      has_barrier |= cf_list_has_wg_barrier(&impl->body, &bar_in_loop, false, &bar_if_phi);
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type == nir_instr_type_tex) {
+               nir_tex_instr *t = nir_instr_as_tex(instr);
+               if (t->op == nir_texop_txs || t->op == nir_texop_query_levels) {
+                  p->usage.tex_query_mask |= 1u << (t->texture_index & 31);
+               } else {
+                  p->usage.tex_read_mask |= 1u << (t->texture_index & 31);
+                  if (t->op != nir_texop_txf && t->op != nir_texop_txf_ms)
+                     p->usage.smp_mask |= 1u << (t->sampler_index & 31);
+               }
+               continue;
+            }
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+            switch (in->intrinsic) {
+            case nir_intrinsic_load_ubo:
+            case nir_intrinsic_load_ssbo:
+            case nir_intrinsic_get_ssbo_size:
+               p->usage.buf_used_mask |= nir_src_is_const(in->src[0]) ? 1u << (nir_src_as_uint(in->src[0]) & 31) : ~0u;
+               break;
+            case nir_intrinsic_store_ssbo:
+            case nir_intrinsic_ssbo_atomic:
+            case nir_intrinsic_ssbo_atomic_swap: {
+               const nir_src *bi = &in->src[in->intrinsic == nir_intrinsic_store_ssbo ? 1 : 0];
+               p->usage.buf_write_mask |= nir_src_is_const(*bi) ? 1u << (nir_src_as_uint(*bi) & 31) : ~0u;
+               break;
+            }
+            case nir_intrinsic_image_store:
+               if (nir_src_is_const(in->src[0]))
+                  p->usage.tex_write_mask |= 1u << (nir_src_as_uint(in->src[0]) & 31);
+               break;
+            case nir_intrinsic_load_local_invocation_id:
+            case nir_intrinsic_load_local_invocation_index:
+            case nir_intrinsic_load_workgroup_id:
+            case nir_intrinsic_load_num_workgroups:
+            case nir_intrinsic_load_workgroup_size:
+            case nir_intrinsic_barrier:
+            case nir_intrinsic_load_shared:
+            case nir_intrinsic_store_shared:
+               shape = true;
+               break;
+            case nir_intrinsic_load_subgroup_id:
+            case nir_intrinsic_load_num_subgroups:
+            case nir_intrinsic_load_subgroup_invocation:
+            case nir_intrinsic_load_subgroup_size:
+               shape = true;
+               has_subgroup = true;
+               break;
+            default:
+               if (nir_intrinsic_infos[in->intrinsic].name) {
+                  const char *nm = nir_intrinsic_infos[in->intrinsic].name;
+                  if (strstr(nm, "shared"))
+                     shape = true;
+                  if (strstr(nm, "subgroup") || strstr(nm, "quad") ||
+                      strstr(nm, "shuffle") || strstr(nm, "ballot") || strstr(nm, "vote")) {
+                     shape = true;
+                     has_subgroup = true;
+                  }
+               }
+               break;
+            }
+         }
+      }
+   }
+   p->usage.buf_used_mask |= p->usage.buf_write_mask;
+   p->usage.retile_ok = !shape;
+   /* SIMD-group operations are fine: a hardware thread keeps its lane for every virtual thread
+    * (vidx = k * 256 + hardware index), so one round of the k loop is whole virtual SIMD-groups */
+   p->usage.coarsen_ok = !bar_if_phi;
+   p->usage.has_subgroup = has_subgroup;
+   p->usage.has_barrier = has_barrier;
+   p->usage.bar_in_loop = bar_in_loop;
+   p->usage.bar_if_phi = bar_if_phi;
+}
