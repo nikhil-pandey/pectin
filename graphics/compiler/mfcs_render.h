@@ -5,6 +5,62 @@
 #include "mfcs.h"
 #include "mfv3d.h"
 
+/* A variant is compiled once, by whichever thread gets to it first: a
+ * background compile thread (variants predicted at pipeline creation) or a
+ * draw that needs it. Others wait for it (mfrp_pipeline.cond). */
+enum rp_variant_state {
+   RP_V_QUEUED,      /* waiting for a compile thread; a draw may take it over */
+   RP_V_COMPILING,
+   RP_V_DONE,        /* ok says whether it compiled */
+};
+
+enum rp_xlate {
+   RP_X_DONE = 0,     /* translated (every pipeline made without defer_translation) */
+   RP_X_PENDING,      /* not translated, not queued (made, or its queued job was cancelled) */
+   RP_X_QUEUED,       /* waiting for a compile thread; mfrp_draw may take it over */
+   RP_X_RUNNING,
+   RP_X_FAILED,       /* xlate_err says why */
+};
+
+struct rp_job {
+   struct rp_job *next;
+   struct mfrp_pipeline *p;
+   struct rp_variant *v;
+};
+
+struct pectin_compile_queue {
+   struct rp_job *head, *tail;
+};
+
+enum { RP_V_MISSING = 3 };
+enum { RP_POLL, RP_DRAW, RP_PREDICT, RP_WORKER, RP_CANCEL, RP_ENQUEUE };
+enum { RP_READY, RP_FAILED, RP_WAIT, RP_RUN, RP_QUEUE, RP_IGNORE, RP_RESET, RP_RELEASE, RP_FORGET, RP_CREATE };
+
+_Static_assert(RP_POLL == 0 && RP_DRAW == 1 && RP_PREDICT == 2 && RP_WORKER == 3 &&
+               RP_CANCEL == 4 && RP_ENQUEUE == 5, "schedule requests");
+_Static_assert(RP_READY == 0 && RP_FAILED == 1 && RP_WAIT == 2 && RP_RUN == 3 && RP_QUEUE == 4 &&
+               RP_IGNORE == 5 && RP_RESET == 6 && RP_RELEASE == 7 && RP_FORGET == 8 && RP_CREATE == 9,
+               "schedule actions");
+_Static_assert(sizeof(struct rp_job) == 24 && _Alignof(struct rp_job) == 8 &&
+               offsetof(struct rp_job, next) == 0 && offsetof(struct rp_job, p) == 8 &&
+               offsetof(struct rp_job, v) == 16, "rp_job");
+_Static_assert(sizeof(struct pectin_compile_queue) == 16 && _Alignof(struct pectin_compile_queue) == 8 &&
+               offsetof(struct pectin_compile_queue, head) == 0 && offsetof(struct pectin_compile_queue, tail) == 8,
+               "pectin_compile_queue");
+_Static_assert(RP_X_DONE == 0 && RP_X_PENDING == 1 && RP_X_QUEUED == 2 && RP_X_RUNNING == 3 && RP_X_FAILED == 4,
+               "translation states");
+_Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V_MISSING == 3, "variant states");
+
+uint8_t pectin_translation_action(uint8_t state, uint8_t request, bool destroyed);
+uint8_t pectin_variant_action(uint8_t state, uint8_t request, bool ok, bool destroyed);
+uint32_t pectin_compile_threads(int setting, uint32_t configured, int (*active)(void));
+
+/* Under the queue lock, push transfers a new zero-linked job to the queue.
+ * Pop returns the oldest job. Drain transfers the whole list for cancellation. */
+void pectin_compile_push(struct pectin_compile_queue *, struct rp_job *);
+struct rp_job *pectin_compile_pop(struct pectin_compile_queue *);
+struct rp_job *pectin_compile_drain(struct pectin_compile_queue *);
+
 /* What is known of a value that a fragment function reads from a buffer. */
 enum rp_value { RP_ANY, RP_ZERO, RP_ONE_FLOAT, RP_ONE_INT };
 #define RP_MAX_FIELDS 128

@@ -11,6 +11,79 @@
 
 static unsigned bindings, colors, primitives;
 
+static int active_cpus, queries;
+
+static int
+read_cpus(void)
+{
+   queries++;
+   return active_cpus;
+}
+
+/* Expected decisions from the locked branches in mfcs.c at 4b26902. */
+static void
+check_schedule(void)
+{
+   for (unsigned flags = 0; flags < 4; ++flags) {
+      const bool destroyed = flags & 1, ok = flags & 2;
+      for (unsigned x = RP_X_DONE; x <= RP_X_FAILED; ++x) {
+         const bool queued = x == RP_X_QUEUED;
+         const unsigned status = x == RP_X_DONE ? RP_READY : x == RP_X_FAILED ? RP_FAILED : RP_WAIT;
+         assert(pectin_translation_action(x, RP_POLL, destroyed) == (x == RP_X_PENDING ? RP_QUEUE : status));
+         assert(pectin_translation_action(x, RP_DRAW, destroyed) == (x == RP_X_PENDING || queued ? RP_RUN : status));
+         assert(pectin_translation_action(x, RP_WORKER, destroyed) ==
+                (queued ? (destroyed ? RP_RESET : RP_RUN) : RP_IGNORE));
+         assert(pectin_translation_action(x, RP_CANCEL, destroyed) == (queued ? RP_RESET : RP_IGNORE));
+         assert(pectin_translation_action(x, RP_ENQUEUE, destroyed) ==
+                (x == RP_X_PENDING && !destroyed ? RP_QUEUE : RP_IGNORE));
+      }
+      for (unsigned v = RP_V_QUEUED; v <= RP_V_MISSING; ++v) {
+         const unsigned poll = v == RP_V_MISSING ? RP_QUEUE : v != RP_V_DONE ? RP_WAIT : ok ? RP_READY : RP_FAILED;
+         const unsigned take = v == RP_V_MISSING ? RP_CREATE : v == RP_V_QUEUED ? RP_RUN : RP_IGNORE;
+         const unsigned draw = v == RP_V_COMPILING ? RP_WAIT : v == RP_V_DONE ? RP_READY : take;
+         assert(pectin_variant_action(v, RP_POLL, ok, destroyed) == poll);
+         assert(pectin_variant_action(v, RP_DRAW, ok, destroyed) == draw);
+         assert(pectin_variant_action(v, RP_PREDICT, ok, destroyed) == take);
+         assert(pectin_variant_action(v, RP_WORKER, ok, destroyed) ==
+                (v == RP_V_QUEUED ? (destroyed ? RP_RELEASE : RP_RUN) : RP_IGNORE));
+         assert(pectin_variant_action(v, RP_CANCEL, ok, destroyed) == (v == RP_V_QUEUED ? RP_FORGET : RP_IGNORE));
+      }
+   }
+   for (int setting = -1; setting <= 17; ++setting)
+      for (unsigned limit = 0; limit <= 16; ++limit)
+         for (active_cpus = -1; active_cpus <= 8; ++active_cpus) {
+            queries = 0;
+            const bool override = setting >= 1 && setting <= 16;
+            unsigned expected = active_cpus < 1 ? 2 : active_cpus > 4 ? 4 : active_cpus;
+            if (override || limit)
+               expected = override ? (unsigned)setting : limit;
+            assert(pectin_compile_threads(setting, limit, read_cpus) == expected);
+            assert(queries == (!override && !limit));
+         }
+
+   struct pectin_compile_queue queue = {0};
+   for (unsigned n = 0; n <= 32; ++n) {
+      for (unsigned popped = 0; popped <= n; ++popped) {
+         struct rp_job jobs[33] = {0};
+         for (unsigned i = 0; i < n; ++i)
+            pectin_compile_push(&queue, &jobs[i]);
+         for (unsigned i = 0; i < popped; ++i)
+            assert(pectin_compile_pop(&queue) == &jobs[i]);
+         assert(queue.tail == (popped < n ? &jobs[n - 1] : NULL));
+         struct rp_job *detached = pectin_compile_drain(&queue);
+         assert(!queue.head && !queue.tail);
+         pectin_compile_push(&queue, &jobs[n]);
+         for (unsigned i = popped; i < n; ++i) {
+            assert(detached == &jobs[i]);
+            detached = detached->next;
+         }
+         assert(!detached && pectin_compile_pop(&queue) == &jobs[n]);
+         assert(!pectin_compile_pop(&queue));
+      }
+   }
+   puts("Matched 180 compile decisions, 3230 thread limits and 561 queue drains");
+}
+
 static void
 copy_key(void *context, const void *part, size_t n)
 {
@@ -260,6 +333,7 @@ check_coverage(void)
 int
 main(void)
 {
+   check_schedule();
    check_pipeline_keys();
    check_specialization();
    check_coverage();

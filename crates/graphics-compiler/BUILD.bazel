@@ -15,6 +15,8 @@ rust_static_library(
         "src/render_ffi.rs",
         "src/resources.rs",
         "src/sampling_nir.rs",
+        "src/schedule.rs",
+        "src/schedule_ffi.rs",
         "src/shadow.rs",
         "src/shadow_ffi.rs",
         "src/specialization.rs",

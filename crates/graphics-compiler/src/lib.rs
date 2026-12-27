@@ -14,6 +14,8 @@ mod render;
 mod render_ffi;
 mod resources;
 mod sampling_nir;
+mod schedule;
+mod schedule_ffi;
 mod shadow;
 mod shadow_ffi;
 mod specialization;

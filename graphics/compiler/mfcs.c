@@ -2543,15 +2543,6 @@ struct rp_key {
    uint8_t fs_values[RP_MAX_FIELDS / 4];   /* two bits for each mfrp_pipeline.field: enum rp_value */
 };
 
-/* A variant is compiled once, by whichever thread gets to it first: a
- * background compile thread (variants predicted at pipeline creation) or a
- * draw that needs it. Others wait for it (mfrp_pipeline.cond). */
-enum rp_variant_state {
-   RP_V_QUEUED,      /* waiting for a compile thread; a draw may take it over */
-   RP_V_COMPILING,
-   RP_V_DONE,        /* ok says whether it compiled */
-};
-
 struct rp_variant {
    struct rp_key key;
    struct mf_render_pipeline rp;
@@ -2615,14 +2606,6 @@ struct mfrp_pipeline {
    size_t share_key_size;
    uint32_t app_refs;
    struct mfrp_pipeline *share_next;
-};
-
-enum rp_xlate {
-   RP_X_DONE = 0,     /* translated (every pipeline made without defer_translation) */
-   RP_X_PENDING,      /* not translated, not queued (made, or its queued job was cancelled) */
-   RP_X_QUEUED,       /* waiting for a compile thread; mfrp_draw may take it over */
-   RP_X_RUNNING,
-   RP_X_FAILED,       /* xlate_err says why */
 };
 
 static void
@@ -3766,7 +3749,8 @@ rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, siz
    struct rp_variant *v = p->variants;
    while (v && memcmp(&v->key, key, sizeof(*key)))
       v = v->next;
-   if (!v) {
+   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_DRAW, false, false);
+   if (action == RP_CREATE) {
       v = rp_new_variant_locked(p, key, RP_V_COMPILING);
       if (!v) {
          pthread_mutex_unlock(&p->lock);
@@ -3776,13 +3760,13 @@ rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, siz
       pthread_mutex_unlock(&p->lock);
       rp_run_variant(p, v);
       pthread_mutex_lock(&p->lock);
-   } else if (v->state == RP_V_QUEUED) {
+   } else if (action == RP_RUN) {
       v->state = RP_V_COMPILING;
       v->runner = pthread_self();
       pthread_mutex_unlock(&p->lock);
       rp_run_variant(p, v);
       pthread_mutex_lock(&p->lock);
-   } else if (v->state == RP_V_COMPILING) {
+   } else if (action == RP_WAIT) {
       const uint64_t t0 = rp_now_us();
       while (v->state != RP_V_DONE)
          rp_wait_locked(p, v->runner);
@@ -3797,33 +3781,25 @@ rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, siz
 
 /* ---- background compiles ---------------------------------------------------- */
 
-struct rp_job {
-   struct rp_job *next;
-   struct mfrp_pipeline *p;
-   struct rp_variant *v;
-};
-
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-static struct rp_job *g_rpq_head, *g_rpq_tail;
+static struct pectin_compile_queue g_rpq;
 static unsigned g_rpq_threads, g_rpq_idle;
+
+static int
+rp_active_cpus(void)
+{
+   int ncpu = 0;
+   size_t len = sizeof(ncpu);
+   return sysctlbyname("hw.activecpu", &ncpu, &len, NULL, 0) == 0 ? ncpu : 0;
+}
 
 static unsigned
 rp_compile_threads(void)
 {
    const char *e = getenv("MFRP_COMPILE_THREADS");
-   if (e && *e) {
-      const int n = atoi(e);
-      if (n >= 1 && n <= 16)
-         return (unsigned)n;
-   }
-   if (g_rp_thread_limit)
-      return g_rp_thread_limit;
-   int ncpu = 0;
-   size_t len = sizeof(ncpu);
-   if (sysctlbyname("hw.activecpu", &ncpu, &len, NULL, 0) != 0 || ncpu < 1)
-      ncpu = 2;
-   return ncpu > 4 ? 4u : (unsigned)ncpu;
+   const int setting = e && *e ? atoi(e) : 0;
+   return pectin_compile_threads(setting, g_rp_thread_limit, rp_active_cpus);
 }
 
 static void rp_run_translate(struct mfrp_pipeline *p);
@@ -3834,15 +3810,12 @@ rp_compile_worker(void *arg)
    (void)arg;
    pthread_mutex_lock(&g_rpq_lock);
    for (;;) {
-      while (!g_rpq_head) {
+      while (!g_rpq.head) {
          g_rpq_idle++;
          pthread_cond_wait(&g_rpq_cond, &g_rpq_lock);
          g_rpq_idle--;
       }
-      struct rp_job *j = g_rpq_head;
-      g_rpq_head = j->next;
-      if (!g_rpq_head)
-         g_rpq_tail = NULL;
+      struct rp_job *j = pectin_compile_pop(&g_rpq);
       pthread_mutex_unlock(&g_rpq_lock);
 
       struct mfrp_pipeline *p = j->p;
@@ -3851,36 +3824,53 @@ rp_compile_worker(void *arg)
       if (!v) {
          /* a deferred pipeline's translation */
          pthread_mutex_lock(&p->lock);
-         const bool tmine = p->xlate == RP_X_QUEUED && !p->destroyed;
-         if (tmine)
+         const uint8_t action = pectin_translation_action(p->xlate, RP_WORKER, p->destroyed);
+         if (action == RP_RUN)
             rp_translating_locked(p);
-         else if (p->xlate == RP_X_QUEUED)
+         else if (action == RP_RESET)
             p->xlate = RP_X_PENDING;
          pthread_mutex_unlock(&p->lock);
-         if (tmine)
+         if (action == RP_RUN)
             rp_run_translate(p);
          rp_unref(p);
          pthread_mutex_lock(&g_rpq_lock);
          continue;
       }
       pthread_mutex_lock(&p->lock);
-      const bool mine = v->state == RP_V_QUEUED && !p->destroyed;
-      if (mine) {
+      const uint8_t action = pectin_variant_action(v->state, RP_WORKER, false, p->destroyed);
+      if (action == RP_RUN) {
          v->state = RP_V_COMPILING;
-      v->runner = pthread_self();
-      } else if (v->state == RP_V_QUEUED) {
+         v->runner = pthread_self();
+      } else if (action == RP_RELEASE) {
          /* the pipeline was released before its compile started */
          v->state = RP_V_DONE;
          v->ok = false;
          snprintf(v->err, sizeof(v->err), "%s: released before it was compiled", p->name);
       }
       pthread_mutex_unlock(&p->lock);
-      if (mine)
+      if (action == RP_RUN)
          rp_run_variant(p, v);
       rp_unref(p);
       pthread_mutex_lock(&g_rpq_lock);
    }
    return NULL;
+}
+
+/* The original diagnostic depends on the worker count before unlocking. */
+static bool
+rp_enqueue(struct rp_job *j)
+{
+   pthread_mutex_lock(&g_rpq_lock);
+   pectin_compile_push(&g_rpq, j);
+   if (!g_rpq_idle && g_rpq_threads < rp_compile_threads()) {
+      pthread_t t;
+      if (rp_thread_start(&t, rp_compile_worker, NULL, true))
+         g_rpq_threads++;
+   }
+   const bool no_thread = g_rpq_threads == 0;
+   pthread_cond_signal(&g_rpq_cond);
+   pthread_mutex_unlock(&g_rpq_lock);
+   return no_thread;
 }
 
 /* Queues the compile of p's variant for 'key' on the compile threads. */
@@ -3901,20 +3891,7 @@ rp_queue_compile(struct mfrp_pipeline *p, const struct rp_key *key)
    }
    j->p = p;
    j->v = v;
-   pthread_mutex_lock(&g_rpq_lock);
-   if (g_rpq_tail)
-      g_rpq_tail->next = j;
-   else
-      g_rpq_head = j;
-   g_rpq_tail = j;
-   if (!g_rpq_idle && g_rpq_threads < rp_compile_threads()) {
-      pthread_t t;
-      if (rp_thread_start(&t, rp_compile_worker, NULL, true))
-         g_rpq_threads++;
-   }
-   const bool no_thread = g_rpq_threads == 0;
-   pthread_cond_signal(&g_rpq_cond);
-   pthread_mutex_unlock(&g_rpq_lock);
+   const bool no_thread = rp_enqueue(j);
    if (no_thread)
       logf_("mfrp: %s: no compile thread, compiled at its first draw", p->name);
 }
@@ -3929,7 +3906,7 @@ rp_queue_translate(struct mfrp_pipeline *p)
    if (!j)
       return;
    pthread_mutex_lock(&p->lock);
-   const bool go = p->xlate == RP_X_PENDING && !p->destroyed;
+   const bool go = pectin_translation_action(p->xlate, RP_ENQUEUE, p->destroyed) == RP_QUEUE;
    if (go) {
       p->xlate = RP_X_QUEUED;
       p->refs++;
@@ -3940,20 +3917,7 @@ rp_queue_translate(struct mfrp_pipeline *p)
       return;
    }
    j->p = p;
-   pthread_mutex_lock(&g_rpq_lock);
-   if (g_rpq_tail)
-      g_rpq_tail->next = j;
-   else
-      g_rpq_head = j;
-   g_rpq_tail = j;
-   if (!g_rpq_idle && g_rpq_threads < rp_compile_threads()) {
-      pthread_t t;
-      if (rp_thread_start(&t, rp_compile_worker, NULL, true))
-         g_rpq_threads++;
-   }
-   const bool no_thread = g_rpq_threads == 0;
-   pthread_cond_signal(&g_rpq_cond);
-   pthread_mutex_unlock(&g_rpq_lock);
+   const bool no_thread = rp_enqueue(j);
    if (no_thread)
       logf_("mfrp: %s: no compile thread, translated at its first draw", p->name);
 }
@@ -3991,9 +3955,10 @@ rp_run_translate(struct mfrp_pipeline *p)
    while (v && memcmp(&v->key, &pk, sizeof(pk)))
       v = v->next;
    struct rp_variant *mine = NULL;
-   if (!v)
+   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_PREDICT, false, false);
+   if (action == RP_CREATE)
       mine = rp_new_variant_locked(p, &pk, RP_V_COMPILING);
-   else if (v->state == RP_V_QUEUED) {
+   else if (action == RP_RUN) {
       v->state = RP_V_COMPILING;
       v->runner = pthread_self();
       mine = v;
@@ -4010,14 +3975,15 @@ rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
 {
    pthread_mutex_lock(&p->lock);
    for (;;) {
-      if (p->xlate == RP_X_DONE)
+      const uint8_t action = pectin_translation_action(p->xlate, RP_DRAW, false);
+      if (action == RP_READY)
          break;
-      if (p->xlate == RP_X_FAILED) {
+      if (action == RP_FAILED) {
          snprintf(err, err_size, "%s", p->xlate_err);
          pthread_mutex_unlock(&p->lock);
          return false;
       }
-      if (p->xlate == RP_X_PENDING || p->xlate == RP_X_QUEUED) {
+      if (action == RP_RUN) {
          rp_translating_locked(p);
          pthread_mutex_unlock(&p->lock);
          rp_run_translate(p);
@@ -4162,8 +4128,7 @@ unsigned
 mfrp_cancel_background(void)
 {
    pthread_mutex_lock(&g_rpq_lock);
-   struct rp_job *j = g_rpq_head;
-   g_rpq_head = g_rpq_tail = NULL;
+   struct rp_job *j = pectin_compile_drain(&g_rpq);
    pthread_mutex_unlock(&g_rpq_lock);
    unsigned n = 0;
    while (j) {
@@ -4171,11 +4136,11 @@ mfrp_cancel_background(void)
       struct mfrp_pipeline *p = j->p;
       pthread_mutex_lock(&p->lock);
       if (!j->v) {
-         if (p->xlate == RP_X_QUEUED) {
+         if (pectin_translation_action(p->xlate, RP_CANCEL, false) == RP_RESET) {
             p->xlate = RP_X_PENDING;
             n++;
          }
-      } else if (j->v->state == RP_V_QUEUED) {
+      } else if (pectin_variant_action(j->v->state, RP_CANCEL, false, false) == RP_FORGET) {
          /* not started: forgotten (a later draw asks for it again) */
          for (struct rp_variant **pv = &p->variants; *pv; pv = &(*pv)->next)
             if (*pv == j->v) {
@@ -4218,7 +4183,7 @@ mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, 
    if (queued) {
       uint32_t n = 0;
       pthread_mutex_lock(&g_rpq_lock);
-      for (const struct rp_job *j = g_rpq_head; j; j = j->next)
+      for (const struct rp_job *j = g_rpq.head; j; j = j->next)
          n++;
       pthread_mutex_unlock(&g_rpq_lock);
       *queued = n;
@@ -4322,14 +4287,14 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
    }
    /* a deferred pipeline: translated on a compile thread first */
    pthread_mutex_lock(&p->lock);
-   const int xs = p->xlate;
-   if (xs == RP_X_FAILED)
+   const uint8_t translation = pectin_translation_action(p->xlate, RP_POLL, false);
+   if (translation == RP_FAILED)
       snprintf(err, err_size, "%s", p->xlate_err);
    pthread_mutex_unlock(&p->lock);
-   if (xs == RP_X_FAILED)
+   if (translation == RP_FAILED)
       return -1;
-   if (xs != RP_X_DONE) {
-      if (xs == RP_X_PENDING)
+   if (translation != RP_READY) {
+      if (translation == RP_QUEUE)
          rp_queue_translate(p);
       pthread_mutex_lock(&g_rpq_lock);
       const bool none = g_rpq_threads == 0;
@@ -4349,20 +4314,13 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
    struct rp_variant *v = p->variants;
    while (v && memcmp(&v->key, &key, sizeof(key)))
       v = v->next;
-   int r;
-   if (!v)
-      r = 2;
-   else if (v->state != RP_V_DONE)
-      r = 0;
-   else if (v->ok)
-      r = 1;
-   else {
+   const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_POLL,
+                                                v && v->state == RP_V_DONE && v->ok, false);
+   if (action == RP_FAILED)
       snprintf(err, err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
-      r = -1;
-   }
    pthread_mutex_unlock(&p->lock);
-   if (r != 2)
-      return r;
+   if (action != RP_QUEUE)
+      return action == RP_READY ? 1 : action == RP_FAILED ? -1 : 0;
    /* not asked for yet: queue it, unless another caller just did */
    pthread_mutex_lock(&p->lock);
    v = p->variants;
