@@ -189,60 +189,13 @@ md_find(LLVMValueRef *ops, unsigned n, const char *key)
 /* ---- types --------------------------------------------------------------- */
 
 /* The function being translated uses the upper halves of 64-bit integers (mf_air_uses_int64): they stay
- * 64-bit values and lower_int64() splits them at the end. Per thread: shaders compile in parallel. */
+ * 64-bit values and mf_air_lower_int64() splits them at the end. Per thread: shaders compile in parallel. */
 static _Thread_local bool t_int64;
 
 static bool
 type_shape(LLVMTypeRef t, unsigned *ncomp, unsigned *bits, bool *is_float)
 {
    return mf_air_type_shape(t, t_int64, ncomp, bits, is_float);
-}
-
-static bool
-def_is_64(nir_def *d, void *found)
-{
-   if (d->bit_size == 64)
-      *(bool *)found = true;
-   return true;
-}
-
-/* V3D has 32-bit registers and its compiler takes the low half of a 64-bit value without a word:
- * split them all here. False if one is left. */
-static bool
-lower_int64(nir_shader *s)
-{
-   NIR_PASS(_, s, nir_lower_vars_to_ssa);
-   NIR_PASS(_, s, nir_lower_alu_to_scalar, NULL, NULL);
-   /* undefined: any value will do, and a constant folds */
-   nir_foreach_function_impl(impl, s)
-      nir_foreach_block(block, impl)
-         nir_foreach_instr_safe(instr, block) {
-            if (instr->type != nir_instr_type_undef || nir_instr_as_undef(instr)->def.bit_size != 64)
-               continue;
-            nir_def *u = &nir_instr_as_undef(instr)->def;
-            nir_builder b = nir_builder_at(nir_before_instr(instr));
-            nir_def_replace(u, nir_imm_zero(&b, u->num_components, 64));
-         }
-   NIR_PASS(_, s, nir_lower_all_phis_to_scalar);
-   bool progress = true;
-   for (unsigned i = 0; progress && i < 16; i++) {
-      progress = false;
-      NIR_PASS(progress, s, nir_lower_64bit_phis);
-      NIR_PASS(progress, s, nir_lower_int64);
-      NIR_PASS(progress, s, nir_opt_constant_folding);
-      NIR_PASS(progress, s, nir_opt_algebraic);
-      NIR_PASS(progress, s, nir_lower_alu_to_scalar, NULL, NULL);
-      NIR_PASS(progress, s, nir_opt_copy_prop);
-      NIR_PASS(progress, s, nir_opt_dce);
-   }
-   bool left = false;
-   nir_foreach_function_impl(impl, s)
-      nir_foreach_block(block, impl)
-         nir_foreach_instr(instr, block)
-            nir_foreach_def(instr, def_is_64, &left);
-   if (left && getenv("MFCS_LOG_INT64"))
-      nir_print_shader(s, stderr);
-   return !left;
 }
 
 static const struct glsl_type *
@@ -3265,8 +3218,11 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
       NIR_PASS(_, c.b.shader, nir_lower_subgroups, &sg_opts);
    }
 
-   if (!c.failed && t_int64 && !lower_int64(c.b.shader))
+   if (!c.failed && t_int64 && !mf_air_lower_int64(c.b.shader)) {
+      if (getenv("MFCS_LOG_INT64"))
+         nir_print_shader(c.b.shader, stderr);
       fail(&c, "a 64-bit integer operation has no 32-bit form");
+   }
 
    if (!c.failed && c.has_gradients)   /* V3D takes a level only */
       NIR_PASS(_, c.b.shader, nir_lower_tex, &(nir_lower_tex_options){ .lower_txd = true });

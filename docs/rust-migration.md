@@ -264,6 +264,7 @@ flowchart TD
     Pointers --> Addresses[Pointer comparisons, selects and phi stores]
     AIR --> Flow[Block order and SIMD barrier uniformity]
     Flow --> Unroll[Private array loop unrolling]
+    Flow --> WideInt[64-bit arithmetic pass order and convergence]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
@@ -462,7 +463,7 @@ flowchart TD
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
     class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot,ShuffleCL integrated
-    class SplitTargets integrated
+    class SplitTargets,WideInt integrated
     class Compiler,AIR active
 ```
 
@@ -1038,6 +1039,11 @@ The native test suite compares these outputs alongside the BC workloads.
 The stitching port from `423e26b` shares the LLVM reader with reflection. LLVM 18.1.8 on Linux ARM64 matched
 169 stitching records and 12 function-constant tables against the C reference, with all 81 reflection lookups
 rechecked. Run the Apple compiler oracle and signed Metal bundle on macOS before retiring the C reference.
+
+64-bit arithmetic lowering from `4aaa463` matched all 244,132 bytes from 384 temporary shaders in both
+debug and release comparisons. Both paths accepted 270 and rejected the same 114 with remaining wide
+values. The shared pass interface also matched 180 private-array shaders. Both Darwin objects call Rust.
+Bit operations, rounding, OpenCL, grid, partial groups and 131 shared jobs passed on Linux ARM64.
 
 Private array loop selection and pass ordering from `c203d6e` matched 180 original shaders and 226,840
 serialized bytes in both release and debug Mesa runs. The compiler still tries at most eight rounds with

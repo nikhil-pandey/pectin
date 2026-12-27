@@ -432,20 +432,57 @@ pectin_air_unroll_passes(nir_shader *s, uint32_t limit, void (*run)(void *))
    s->options = own;
 }
 
+/* Pass numbers match Pass in nir/passes.rs. */
 bool
 pectin_air_optimize(nir_shader *s, uint8_t pass)
 {
    bool progress = false;
    switch (pass) {
-   case 0: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
-   case 1: NIR_PASS(_, s, nir_lower_alu_to_scalar, NULL, NULL); break;
-   case 2: NIR_PASS(_, s, nir_opt_copy_prop); break;
-   case 3: NIR_PASS(_, s, nir_opt_constant_folding); break;
-   case 4: NIR_PASS(_, s, nir_opt_algebraic); break;
-   case 5: NIR_PASS(_, s, nir_opt_cse); break;
-   case 6: NIR_PASS(_, s, nir_opt_dce); break;
+   case 0: NIR_PASS(progress, s, nir_lower_vars_to_ssa); break;
+   case 1: NIR_PASS(progress, s, nir_lower_alu_to_scalar, NULL, NULL); break;
+   case 2: NIR_PASS(progress, s, nir_opt_copy_prop); break;
+   case 3: NIR_PASS(progress, s, nir_opt_constant_folding); break;
+   case 4: NIR_PASS(progress, s, nir_opt_algebraic); break;
+   case 5: NIR_PASS(progress, s, nir_opt_cse); break;
+   case 6: NIR_PASS(progress, s, nir_opt_dce); break;
    case 7: NIR_PASS(progress, s, nir_opt_loop_unroll); break;
+   case 8: NIR_PASS(progress, s, nir_lower_all_phis_to_scalar); break;
+   case 9: NIR_PASS(progress, s, nir_lower_64bit_phis); break;
+   case 10: NIR_PASS(progress, s, nir_lower_int64); break;
    default: abort();
    }
    return progress;
+}
+
+void
+pectin_air_zero_undef64(nir_shader *s)
+{
+   nir_foreach_function_impl(impl, s)
+      nir_foreach_block(block, impl)
+         nir_foreach_instr_safe(instr, block) {
+            if (instr->type != nir_instr_type_undef || nir_instr_as_undef(instr)->def.bit_size != 64)
+               continue;
+            nir_def *u = &nir_instr_as_undef(instr)->def;
+            nir_builder b = nir_builder_at(nir_before_instr(instr));
+            nir_def_replace(u, nir_imm_zero(&b, u->num_components, 64));
+         }
+}
+
+static bool
+def_is_64(nir_def *d, void *found)
+{
+   if (d->bit_size == 64)
+      *(bool *)found = true;
+   return true;
+}
+
+bool
+pectin_air_has_64bit_defs(nir_shader *s)
+{
+   bool left = false;
+   nir_foreach_function_impl(impl, s)
+      nir_foreach_block(block, impl)
+         nir_foreach_instr(instr, block)
+            nir_foreach_def(instr, def_is_64, &left);
+   return left;
 }

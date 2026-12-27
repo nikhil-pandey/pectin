@@ -1,4 +1,4 @@
-//! Scoped access to Mesa control flow during private-array unrolling.
+//! Scoped access to Mesa control flow and shader optimization passes.
 use super::{PhantomData, c_void};
 
 type Raw = *mut c_void;
@@ -12,6 +12,8 @@ unsafe extern "C" {
     fn pectin_air_loop_control(node: Raw, allow: bool);
     fn pectin_air_unroll_passes(shader: Raw, limit: u32, run: unsafe extern "C" fn(Raw));
     fn pectin_air_optimize(shader: Raw, pass: Pass) -> bool;
+    fn pectin_air_zero_undef64(shader: Raw);
+    fn pectin_air_has_64bit_defs(shader: Raw) -> bool;
 }
 
 #[repr(u8)]
@@ -24,6 +26,9 @@ pub(crate) enum Pass {
     Cse,
     Dce,
     Unroll,
+    ScalarPhis,
+    SplitPhis64,
+    LowerInt64,
 }
 
 pub(crate) struct Shader(Raw);
@@ -47,6 +52,17 @@ impl Shader {
     pub(crate) fn optimize(&mut self, pass: Pass) -> bool {
         // SAFETY: No node handles survive this exclusive borrow.
         unsafe { pectin_air_optimize(self.0, pass) }
+    }
+
+    pub(crate) fn zero_undef64(&mut self) {
+        // SAFETY: The exclusive borrow prevents other uses of definitions
+        // while Mesa replaces them with constants of the same shape.
+        unsafe { pectin_air_zero_undef64(self.0) }
+    }
+
+    pub(crate) fn has_64bit_defs(&self) -> bool {
+        // SAFETY: Mesa only inspects definitions in this live shader.
+        unsafe { pectin_air_has_64bit_defs(self.0) }
     }
 }
 
@@ -102,4 +118,13 @@ unsafe extern "C" fn mf_air_unroll(shader: Raw) {
         // shader's original options before its stack frame goes away.
         unsafe { pectin_air_unroll_passes(shader, 64, run) }
     }
+}
+
+/// # Safety
+/// Lend a valid, exclusive NIR shader with an entry point and compiler
+/// options. Discard any handles to definitions that lowering may replace.
+// SAFETY: Sole implementation of mf_air_lower_int64 in air_lower.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_lower_int64(shader: Raw) -> bool {
+    crate::air2nir::lower_int64(&mut Shader(shader))
 }

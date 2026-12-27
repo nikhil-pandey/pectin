@@ -17,6 +17,7 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
                "LLVM real predicates");
 
 void mf_air_unroll(nir_shader *shader);
+bool mf_air_lower_int64(nir_shader *shader);
 
 enum air_bit_kind {
    AIR_CTZ,

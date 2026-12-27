@@ -2,7 +2,7 @@
 //! allow matrix accumulators to become SSA values instead of branch trees.
 #![forbid(unsafe_code)]
 
-use crate::nir::unroll::{List, Node, Pass, Shader};
+use crate::nir::passes::{List, Node, Pass, Shader};
 
 #[derive(Default)]
 struct Facts {

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::math::sign_of;
+use crate::nir::passes::{Pass, Shader};
 use crate::nir::{Builder, Def, Pred};
 use core::f64::consts::LOG2_E;
 
@@ -17,6 +18,28 @@ pub(crate) mod simd;
 pub(crate) mod specialize;
 pub(crate) mod texture;
 pub(crate) mod unroll;
+
+// The V3D compiler silently takes the low half of a 64-bit value. Split
+// all such values and reject the shader if any remain after lowering.
+pub(crate) fn lower_int64(shader: &mut Shader) -> bool {
+    use Pass::*;
+    shader.optimize(Ssa);
+    shader.optimize(Scalar);
+    // Any value is valid for undef. A constant can fold away.
+    shader.zero_undef64();
+    shader.optimize(ScalarPhis);
+
+    for _ in 0..16 {
+        let mut progress = false;
+        for pass in [SplitPhis64, LowerInt64, Fold, Algebraic, Scalar, Copy, Dce] {
+            progress |= shader.optimize(pass);
+        }
+        if !progress {
+            break;
+        }
+    }
+    !shader.has_64bit_defs()
+}
 
 // LLVM shift counts have the value's width. V3D itself widens narrow
 // counts but NIR needs the low 32 bits before splitting a 64-bit shift.
