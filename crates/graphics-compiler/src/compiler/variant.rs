@@ -2,7 +2,7 @@
 
 use super::{Dimensions, MAX_GROUP, Usage, image_end};
 use crate::coarsen_ffi::{Def, Emit};
-use crate::pass::{BindingStatus, Texture};
+use crate::pass::{BindingStatus, Diagnostic, Texture};
 use crate::texture::{Key, SLOTS, Sampler, StageKey, format, tmu};
 use core::mem::offset_of;
 
@@ -22,6 +22,25 @@ const _: () = {
     assert!(offset_of!(KeyStatus, expected) == 2 && offset_of!(KeyStatus, level) == 3);
     assert!(offset_of!(KeyStatus, raster_reads) == 4);
 };
+
+impl KeyStatus {
+    pub(super) fn finish<'a>(
+        self,
+        raster_reads: &mut u32,
+        texture: impl FnOnce(usize) -> &'a Texture,
+    ) -> Option<Diagnostic> {
+        if matches!(self.status, BindingStatus::Ready) {
+            *raster_reads = self.raster_reads;
+            return None;
+        }
+        Some(
+            self.status
+                .diagnostic(self.slot, self.expected, self.level, false, || {
+                    texture(usize::from(self.slot))
+                }),
+        )
+    }
+}
 
 pub(crate) struct Dispatch<'a> {
     pub usage: &'a Usage,

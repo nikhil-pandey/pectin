@@ -1,9 +1,8 @@
 //! Ordered creation of a Metal render pass. Native code owns each resource
 //! from the moment it is allocated and unwinds the partial pass on error.
 
-use super::{Attachment, Diagnostic, Formats, MAX_LAYERS, Pass, Status, Target};
+use super::{Attachment, Diagnostic, Formats, MAX_LAYERS, Pass, Status, Target, error};
 use core::mem::offset_of;
-use std::io::Write;
 
 #[repr(C)]
 pub(crate) struct Descriptor {
@@ -30,12 +29,6 @@ pub(crate) enum Surface {
     Resolve,
     Depth,
     Stencil,
-}
-
-fn error(message: core::fmt::Arguments<'_>) -> Diagnostic {
-    let mut text = [0; 192];
-    let _ = (&mut text[..191]).write_fmt(message);
-    Diagnostic { text }
 }
 
 impl Descriptor {

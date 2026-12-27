@@ -234,6 +234,41 @@ bool pectin_cs_finish(bool ready, uint32_t boxes, uint32_t shadows, uint32_t wri
                       void *context, struct pectin_cs_result (*run_box)(void *, uint32_t),
                       void (*apply)(void *, uint8_t, uint32_t, struct pectin_cs_result));
 
+/* Supply NULL usage for an unavailable backend or pipeline. Read group
+ * counts through the first zero before accessing other dimensions. Project
+ * inputs only for a valid plan. Zero unused block fields and supply lengths
+ * only for active slots. Stage data follows the pectin_cs_stage_key contract.
+ * The callbacks are synchronous. Submit holds the compiler lock and returns
+ * NO_VARIANT only when compilation produced no diagnostic. It may write the
+ * per-box key fields but must retain neither the plan nor the key. */
+struct mfcs_texture;
+struct mfcs_sampler;
+struct sampler_key;
+struct variant_key;
+struct pectin_pass_diagnostic;
+struct pectin_cs_inputs {
+   struct pectin_image_block block;
+   uint32_t shared, mask;
+   const uint32_t *bound, *required, *inline_count;
+   const uint8_t *dimensions;
+   const uint64_t *bits;
+   const struct mfcs_texture *textures;
+   const struct mfcs_sampler *samplers;
+};
+_Static_assert(sizeof(struct pectin_cs_inputs) == 96 && _Alignof(struct pectin_cs_inputs) == 8 &&
+               offsetof(struct pectin_cs_inputs, block) == 0 && offsetof(struct pectin_cs_inputs, shared) == 28 &&
+               offsetof(struct pectin_cs_inputs, mask) == 32 && offsetof(struct pectin_cs_inputs, bound) == 40 &&
+               offsetof(struct pectin_cs_inputs, required) == 48 && offsetof(struct pectin_cs_inputs, inline_count) == 56 &&
+               offsetof(struct pectin_cs_inputs, dimensions) == 64 && offsetof(struct pectin_cs_inputs, bits) == 72 &&
+               offsetof(struct pectin_cs_inputs, textures) == 80 && offsetof(struct pectin_cs_inputs, samplers) == 88,
+               "pectin_cs_inputs");
+
+bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *groups, const uint32_t *local,
+                        const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
+                        void (*decode)(uint64_t, struct sampler_key *),
+                        uint8_t (*submit)(void *, const struct pectin_cs_plan *, struct variant_key *),
+                        struct pectin_pass_diagnostic *diagnostic);
+
 /* Execute under the compiler lock. The immutable operation table and the
  * native context must outlive all synchronous callbacks. Only declared
  * slots are projected. The parameter upload returns the first variant's

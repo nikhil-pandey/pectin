@@ -1180,7 +1180,7 @@ apply_variant_step(void *data, struct pectin_cs_step step)
 }
 
 /* Every byte participates in lookup, including sampler_key.pad_. */
-_Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES &&
+_Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES && _Alignof(struct variant_key) == 4 &&
                offsetof(struct variant_key, raster_reads) == 0 && offsetof(struct variant_key, local) == 4 &&
                offsetof(struct variant_key, whole) == 16 && offsetof(struct variant_key, bounded) == 28 &&
                offsetof(struct variant_key, coarsened) == 29 && offsetof(struct variant_key, ib_w) == 30 &&
@@ -1679,73 +1679,46 @@ cs_publish(void *context, uint64_t read_only, uint32_t units)
    return g_log != NULL;
 }
 
-int
-mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
-              const uint32_t tpg[3], const uint32_t *grid, char *err, size_t err_size)
-{
-   err[0] = 0;
-   if (!p || !g_ok) {
-      snprintf(err, err_size, "mfcs: not initialised");
-      return 0;
-   }
-   if (!tgs[0] || !tgs[1] || !tgs[2])
-      return 1;
-   const struct pectin_cs_plan plan = pectin_cs_plan(cs_size(tgs), cs_size(tpg),
-      grid ? cs_size(grid) : (struct pectin_cs_size){0}, grid != NULL, p->usage.retile_ok, p->usage.coarsen_ok, p->usage.has_barrier);
-   if (!plan.whole[0]) {
-      snprintf(err, err_size, "%s: threadgroup %ux%ux%u exceeds 256 threads and the kernel cannot be "
-               "re-tiled or coarsened%s%s", p->name, tpg[0], tpg[1], tpg[2], p->usage.bar_in_loop ? ", barrier in a loop" : "",
-               p->usage.bar_if_phi ? ", barrier in an unsupported if" : "");
-      return 0;
-   }
-   struct variant_key key;
-   memset(&key, 0, sizeof(key));
-   memcpy(key.whole, plan.whole, sizeof(key.whole));
-   _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
-   if (p->info.imageblock_pixel_bytes || p->info.tile_rt_mask || p->info.tg_buffer_mask) {
-      struct pectin_image_block block = {0};
-      if (p->info.imageblock_pixel_bytes || p->info.tile_rt_mask) {
-         block = (struct pectin_image_block){
-            bind->imageblock_width, bind->imageblock_height, p->info.imageblock_min_w, p->info.imageblock_min_h,
-            p->info.imageblock_pixel_bytes, p->info.imageblock_shared_base, p->info.tile_rt_mask,
-         };
-      }
-      const struct pectin_cs_memory memory = pectin_cs_memory(
-         block, cs_size(tpg), p->info.tg_buffer_mask ? p->tmpl->info.shared_size : 0,
-         p->info.tg_buffer_mask, bind->threadgroup_length, p->info.tg_buffer_size);
-      switch (memory.status) {
-      case PECTIN_CS_TILE_SIZE:
-         snprintf(err, err_size, "%s: a tile function needs the tile size (imageblock_width/height)", p->name);
-         return 0;
-      case PECTIN_CS_DIMENSIONS:
-         snprintf(err, err_size, "%s: invalid imageblock dimensions %ux%u", p->name, memory.width, memory.height);
-         return 0;
-      case PECTIN_CS_LENGTH:
-         snprintf(err, err_size, "%s: threadgroup buffer %u has no length (setThreadgroupMemoryLength:atIndex:%u)",
-                  p->name, memory.slot, memory.slot);
-         return 0;
-      case PECTIN_CS_LIMIT:
-         snprintf(err, err_size, "%s: %u bytes of threadgroup memory (threadgroup buffer %u: %u) exceed the "
-                  "device's %u (maxThreadgroupMemoryLength)", p->name, memory.total, memory.slot, memory.length,
-                  MFCS_MAX_THREADGROUP_MEMORY);
-         return 0;
-      }
-      key.ib_w = (uint16_t)memory.width;
-      key.ib_h = (uint16_t)memory.height;
-      memcpy(key.tg_len, memory.lengths, sizeof(key.tg_len));
-   }
-   const struct pectin_cs_key_status stage = pectin_cs_stage_key(
-      &p->usage, tgs, tpg, grid, p->info.inline_sampler_count, p->info.texture_dim,
-      p->info.inline_sampler_bits, bind->textures, bind->samplers, key.tex_fmt, key.tex_swz, key.smp,
-      decode_inline_sampler);
-   if (stage.status != PECTIN_BIND_READY) {
-      const struct pectin_pass_diagnostic reason = pectin_binding_diagnostic(
-         stage.status, stage.slot, stage.expected, stage.level, false, &bind->textures[stage.slot]);
-      snprintf(err, err_size, "%s: %s", p->name, reason.text);
-      return 0;
-   }
-   key.raster_reads = stage.raster_reads;
+struct cs_request {
+   struct mfcs_pipeline *pipeline;
+   const struct mfcs_bindings *bindings;
+   char *err;
+   size_t err_size;
+};
 
+/* Do not inspect bindings until a nonempty dispatch has a valid workgroup
+ * plan. Only declared imageblocks and dynamic buffers need their storage. */
+static struct pectin_cs_inputs
+cs_inputs(void *context)
+{
+   const struct cs_request *request = context;
+   const struct mfcs_bindings *bind = request->bindings;
+   const struct mf_air_info *info = &request->pipeline->info;
+   _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
+   struct pectin_cs_inputs in = {
+      .mask = info->tg_buffer_mask, .inline_count = &info->inline_sampler_count,
+      .dimensions = info->texture_dim, .bits = info->inline_sampler_bits,
+      .textures = bind->textures, .samplers = bind->samplers,
+   };
+   if (info->imageblock_pixel_bytes || info->tile_rt_mask) {
+      in.block = (struct pectin_image_block){
+         bind->imageblock_width, bind->imageblock_height, info->imageblock_min_w, info->imageblock_min_h,
+         info->imageblock_pixel_bytes, info->imageblock_shared_base, info->tile_rt_mask,
+      };
+   }
+   if (in.mask) {
+      in.shared = request->pipeline->tmpl->info.shared_size;
+      in.bound = bind->threadgroup_length;
+      in.required = info->tg_buffer_size;
+   }
+   return in;
+}
+
+static uint8_t
+cs_dispatch_boxes(void *context, const struct pectin_cs_plan *plan, struct variant_key *key)
+{
+   const struct cs_request *request = context;
+   struct mfcs_pipeline *p = request->pipeline;
    pthread_mutex_lock(&g_lock);
    /* The kernel restricts joint render/compute dispatch to disjoint sets of pinned allocations. */
    const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
@@ -1753,8 +1726,8 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    struct mf_compute_dispatch d;
    struct cs_shadow_ref shadows[MF_CS_MAX_TEXTURES] = {0};
    struct cs_submission job = {
-      .pipeline = p, .bindings = bind, .plan = &plan, .key = &key, .dispatch = &d,
-      .bos = bos, .shadows = shadows, .err = err, .err_size = err_size,
+      .pipeline = p, .bindings = request->bindings, .plan = plan, .key = key, .dispatch = &d,
+      .bos = bos, .shadows = shadows, .err = request->err, .err_size = request->err_size,
    };
    static const struct pectin_cs_operations ops = {
       .prepare = cs_prepare_step, .params = cs_params, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
@@ -1762,11 +1735,24 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .publish = cs_publish, .run_box = cs_run_box, .finish = cs_finish_step,
    };
    const uint8_t result = pectin_cs_dispatch_locked(p->usage, p->info.buffer_mask, p->info.reads_addresses,
-                                                    pending, pending && g_kio_used->queued_compute, plan.count, &job, &ops);
+                                                    pending, pending && g_kio_used->queued_compute, plan->count, &job, &ops);
    pthread_mutex_unlock(&g_lock);
-   if (result == PECTIN_CS_NO_VARIANT && !err[0])
-      snprintf(err, err_size, "%s: out of memory", p->name);
-   return result == PECTIN_CS_COMPLETE;
+   return result == PECTIN_CS_NO_VARIANT && request->err[0] ? PECTIN_CS_FAILED : result;
+}
+
+int
+mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
+              const uint32_t tpg[3], const uint32_t *grid, char *err, size_t err_size)
+{
+   err[0] = 0;
+   const struct pectin_cs_usage *usage = p && g_ok ? &p->usage : NULL;
+   struct cs_request request = {.pipeline = p, .bindings = bind, .err = err, .err_size = err_size};
+   struct pectin_pass_diagnostic reason = {0};
+   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &request, cs_inputs, decode_inline_sampler,
+                                            cs_dispatch_boxes, &reason);
+   if (reason.text[0])
+      snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
+   return complete;
 }
 
 /* ======================================================================== *

@@ -11,6 +11,7 @@ rust_static_library(
         "src/compiler.rs",
         "src/compiler/dispatch.rs",
         "src/compiler/pipeline.rs",
+        "src/compiler/prepare.rs",
         "src/compiler/variant.rs",
         "src/compiler_ffi.rs",
         "src/lib.rs",

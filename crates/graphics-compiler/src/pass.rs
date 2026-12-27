@@ -153,6 +153,13 @@ pub struct Diagnostic {
     text: [u8; 192],
 }
 
+pub(crate) fn error(message: core::fmt::Arguments<'_>) -> Diagnostic {
+    use std::io::Write;
+    let mut text = [0; 192];
+    let _ = (&mut text[..191]).write_fmt(message);
+    Diagnostic { text }
+}
+
 impl Target {
     pub fn diagnostic(&self, a: &Attachment, index: u32) -> Diagnostic {
         use std::io::Write;

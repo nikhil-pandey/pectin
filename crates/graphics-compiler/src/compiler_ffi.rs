@@ -313,6 +313,113 @@ unsafe extern "C" fn pectin_cs_buffer(
 use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome};
 use crate::shadow::JobView;
 
+use crate::compiler::prepare::{self, VariantKey};
+use crate::pass::Diagnostic;
+
+// The C projection runs after group planning. Inactive imageblock fields
+// are zero. Only kernels with dynamic buffers supply the two length arrays.
+#[repr(C)]
+struct Inputs {
+    block: compiler::ImageBlock,
+    shared: u32,
+    mask: u32,
+    bound: *const u32,
+    required: *const u32,
+    inline_count: *const u32,
+    dimensions: *const [MaybeUninit<u8>; SLOTS],
+    bits: *const [MaybeUninit<u64>; INLINE],
+    textures: *const [MaybeUninit<Texture>; SLOTS],
+    samplers: *const [MaybeUninit<Sampler>; SLOTS],
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Inputs>() == 96 && align_of::<Inputs>() == 8);
+    assert!(offset_of!(Inputs, block) == 0 && offset_of!(Inputs, shared) == 28);
+    assert!(offset_of!(Inputs, mask) == 32 && offset_of!(Inputs, bound) == 40);
+    assert!(offset_of!(Inputs, required) == 48 && offset_of!(Inputs, inline_count) == 56);
+    assert!(offset_of!(Inputs, dimensions) == 64 && offset_of!(Inputs, bits) == 72);
+    assert!(offset_of!(Inputs, textures) == 80 && offset_of!(Inputs, samplers) == 88);
+};
+
+/// # Safety
+/// A null usage means unavailable. Otherwise supply readable group counts
+/// through the first zero. For nonempty work supply an initialized usage,
+/// three local dimensions and either null or three grid dimensions. Keep
+/// them and all projected inputs aligned, live and immutable through binding.
+/// The input callback must meet the memory and stage-key contracts above
+/// for the slots visited. Keep the native context live, the zeroed diagnostic
+/// exclusive and all callbacks synchronous and non-unwinding. Submit may
+/// mutate the key's per-box fields but must retain neither borrowed pointer
+/// and must return a valid Outcome.
+// SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_dispatch(
+    usage: *const Usage,
+    groups: *const u32,
+    local: *const [u32; 3],
+    grid: *const [u32; 3],
+    context: *mut c_void,
+    inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
+    decode: unsafe extern "C" fn(u64, &mut Key),
+    submit: unsafe extern "C" fn(*mut c_void, &Plan, &mut VariantKey) -> Outcome,
+    diagnostic: &mut Diagnostic,
+) -> bool {
+    prepare::dispatch(
+        !usage.is_null(),
+        // SAFETY: Read at most three counts, stopping at the first zero.
+        |axis| unsafe { *groups.add(axis) },
+        // SAFETY: Only a ready, nonempty request reaches these fields.
+        || unsafe { (&*usage, *local, grid.as_ref().copied()) },
+        |dispatch, key| {
+            // SAFETY: A valid workgroup plan allows the native projection.
+            let input = unsafe { inputs(context) };
+            // SAFETY: Only selected slots of the two live arrays are read.
+            let memory = unsafe {
+                pectin_cs_memory(
+                    input.block,
+                    Size {
+                        axis: *dispatch.local,
+                    },
+                    input.shared,
+                    input.mask,
+                    input.bound,
+                    input.required,
+                )
+            };
+            key.bind(
+                memory,
+                // SAFETY: Only after memory validation may we read the inline
+                // count and borrow the stage inputs. The key arrays are fresh.
+                |stage| unsafe {
+                    pectin_cs_stage_key(
+                        dispatch.usage,
+                        dispatch.groups,
+                        dispatch.local,
+                        dispatch.grid,
+                        *input.inline_count,
+                        &*input.dimensions,
+                        &*input.bits,
+                        &*input.textures,
+                        &*input.samplers,
+                        stage.formats,
+                        stage.swizzles,
+                        stage.samplers,
+                        decode,
+                    )
+                },
+                // SAFETY: Only the validated bound slot whose format or
+                // layout failed is inspected. Missing bindings need no fields.
+                |slot| unsafe { (*input.textures)[slot].assume_init_ref() },
+            )
+        },
+        // SAFETY: Both stack records remain live throughout the locked
+        // synchronous callback. The prepared key is exclusively borrowed.
+        |plan, key| unsafe { submit(context, plan, key) },
+        diagnostic,
+    )
+}
+
 #[repr(C)]
 struct Operations {
     prepare: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
