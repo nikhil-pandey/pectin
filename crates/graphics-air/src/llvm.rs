@@ -125,7 +125,7 @@ impl Drop for Module {
 pub(super) const MAX_OPS: usize = 64;
 
 #[repr(transparent)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Value<'m>(Handle, PhantomData<&'m Module>);
 
 impl<'m> Value<'m> {

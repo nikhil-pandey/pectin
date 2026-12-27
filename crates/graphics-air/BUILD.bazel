@@ -24,11 +24,13 @@ rust_static_library(
     srcs = REFLECT_SRCS + [
         "src/air2nir.rs",
         "src/air2nir/analysis.rs",
+        "src/air2nir/flow.rs",
         "src/air2nir/intrinsic.rs",
         "src/air2nir/pointer.rs",
         "src/bc.rs",
         "src/lib.rs",
         "src/llvm/ir.rs",
+        "src/llvm/ir/flow.rs",
         "src/llvm/pointer.rs",
         "src/math.rs",
         "src/math/float.rs",

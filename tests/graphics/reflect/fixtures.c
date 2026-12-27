@@ -10,6 +10,7 @@
 #include "graphics/compiler/air_analysis.h"
 #include "analysis_reference.inc"
 #include "pointer_reference.inc"
+#include "flow_reference.inc"
 
 extern int compare_reflection(const void *, size_t, const char *, size_t);
 
@@ -119,13 +120,51 @@ static void compare_value(LLVMValueRef fn, LLVMValueRef value) {
     }
 }
 
+static unsigned block_orders, uniformity_checks;
+
+static bool visit_block(void *data, LLVMBasicBlockRef block) {
+    struct hash_table *seen = data;
+    if (_mesa_hash_table_search(seen, block))
+        return false;
+    _mesa_hash_table_insert(seen, block, block);
+    return true;
+}
+
+static void compare_order(LLVMValueRef fn) {
+    unsigned capacity = LLVMCountBasicBlocks(fn);
+    struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
+    LLVMBasicBlockRef *expected = ralloc_array(seen, LLVMBasicBlockRef, capacity);
+    LLVMBasicBlockRef *actual = ralloc_array(seen, LLVMBasicBlockRef, capacity);
+    unsigned count = llvm_rpo(fn, expected, capacity, seen);
+    assert(count && count == mf_air_block_order(fn, actual, capacity, seen, visit_block));
+    assert(_mesa_hash_table_num_entries(seen) == count);
+    for (unsigned i = 0; i < count; ++i)
+        assert(expected[i] == actual[i]);
+    _mesa_hash_table_destroy(seen, NULL);
+    ++block_orders;
+}
+
+static void compare_uniformity(LLVMBasicBlockRef block) {
+    const uint64_t masks[] = { 0, 1, 0xaaaaaaaaaaaaaaaaull, UINT64_MAX };
+    for (unsigned i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
+        struct uniform_context c = { .s32_uniform_args = masks[i] };
+        bool cycle, actual_cycle;
+        bool expected = s32_block_uniform(&c, block, &cycle);
+        bool actual = mf_air_block_uniform(block, masks[i], &actual_cycle);
+        assert(expected == actual && cycle == actual_cycle);
+        ++uniformity_checks;
+    }
+}
+
 static unsigned compare_function(LLVMValueRef fn) {
+    compare_order(fn);
     assert(uses_int64(fn) == mf_air_uses_int64(fn));
     assert(stores_device_memory(fn) == mf_air_stores_device_memory(fn));
     for (unsigned i = 0; i < LLVMCountParams(fn); ++i)
         compare_value(fn, LLVMGetParam(fn, i));
     unsigned instructions = 0;
     for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
+        compare_uniformity(bb);
         for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst; inst = LLVMGetNextInstruction(inst)) {
             compare_value(fn, inst);
             for (int i = 0; i < LLVMGetNumOperands(inst); ++i)
@@ -180,5 +219,7 @@ int main(int argc, char **argv) {
     printf("PASS AIR reflection matched for %u lookups in %d modules\n", lookups, argc - 1);
     printf("PASS AIR analysis matched for %u instructions and %u globals\n", instructions, globals);
     printf("PASS AIR pointer analysis matched for %u walks\n", pointer_walks);
+    printf("PASS AIR control flow matched for %u block orders and %u uniformity checks\n",
+           block_orders, uniformity_checks);
     return 0;
 }

@@ -7,6 +7,8 @@ use core::iter::from_fn;
 use core::marker::PhantomData;
 use core::ptr::{null, null_mut};
 
+pub(crate) mod flow;
+
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
 // the driver's headers. LLVMBool and the operand count are C int.
@@ -44,6 +46,8 @@ unsafe extern "C" {
 
 // LLVMOpcode and LLVMLinkage from llvm-c/Core.h.
 pub(crate) mod opcode {
+    pub const SWITCH: u32 = 3;
+    pub const ADD: u32 = 8;
     pub const FADD: u32 = 9;
     pub const FSUB: u32 = 11;
     pub const UDIV: u32 = 14;
@@ -52,20 +56,28 @@ pub(crate) mod opcode {
     pub const SREM: u32 = 18;
     pub const LSHR: u32 = 21;
     pub const ASHR: u32 = 22;
+    pub const XOR: u32 = 25;
     pub const LOAD: u32 = 27;
     pub const STORE: u32 = 28;
     pub const GET_ELEMENT_PTR: u32 = 29;
+    pub const TRUNC: u32 = 30;
     pub const FP_TO_UI: u32 = 33;
     pub const FP_TO_SI: u32 = 34;
     pub const UI_TO_FP: u32 = 35;
     pub const SI_TO_FP: u32 = 36;
+    pub const FP_EXT: u32 = 38;
     pub const BITCAST: u32 = 41;
+    pub const ICMP: u32 = 42;
     pub const FCMP: u32 = 43;
     pub const PHI: u32 = 44;
     pub const CALL: u32 = 45;
     pub const SELECT: u32 = 46;
+    pub const EXTRACT_ELEMENT: u32 = 50;
+    pub const INSERT_VALUE: u32 = 54;
     pub const ADDR_SPACE_CAST: u32 = 60;
+    pub const FNEG: u32 = 66;
     pub const FREEZE: u32 = 68;
+    pub const COND_BR: u32 = 71;
 }
 
 pub(crate) mod linkage {

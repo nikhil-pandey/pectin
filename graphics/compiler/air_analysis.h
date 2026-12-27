@@ -12,11 +12,17 @@
 _Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
                LLVMIntegerTypeKind == 8 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13,
                "LLVM type kinds");
-_Static_assert(sizeof(LLVMOpcode) == 4 && LLVMFAdd == 9 && LLVMFSub == 11 && LLVMUDiv == 14 &&
-               LLVMSDiv == 15 && LLVMURem == 17 && LLVMSRem == 18 && LLVMLShr == 21 && LLVMAShr == 22 &&
-               LLVMLoad == 27 && LLVMStore == 28 && LLVMGetElementPtr == 29 && LLVMFPToUI == 33 && LLVMFPToSI == 34 &&
-               LLVMUIToFP == 35 && LLVMSIToFP == 36 && LLVMBitCast == 41 && LLVMFCmp == 43 &&
-               LLVMPHI == 44 && LLVMCall == 45 && LLVMSelect == 46 && LLVMAddrSpaceCast == 60 && LLVMFreeze == 68,
+_Static_assert(sizeof(LLVMOpcode) == 4 && LLVMSwitch == 3 && LLVMCondBr == 71 &&
+               LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
+               LLVMFMul == 13 && LLVMUDiv == 14 && LLVMSDiv == 15 && LLVMFDiv == 16 && LLVMURem == 17 &&
+               LLVMSRem == 18 && LLVMFRem == 19 && LLVMShl == 20 && LLVMLShr == 21 && LLVMAShr == 22 &&
+               LLVMAnd == 23 && LLVMOr == 24 && LLVMXor == 25 && LLVMLoad == 27 && LLVMStore == 28 &&
+               LLVMGetElementPtr == 29 && LLVMTrunc == 30 && LLVMZExt == 31 && LLVMSExt == 32 &&
+               LLVMFPToUI == 33 && LLVMFPToSI == 34 && LLVMUIToFP == 35 && LLVMSIToFP == 36 &&
+               LLVMFPTrunc == 37 && LLVMFPExt == 38 && LLVMBitCast == 41 && LLVMICmp == 42 && LLVMFCmp == 43 &&
+               LLVMPHI == 44 && LLVMCall == 45 && LLVMSelect == 46 && LLVMExtractElement == 50 &&
+               LLVMInsertElement == 51 && LLVMShuffleVector == 52 && LLVMExtractValue == 53 &&
+               LLVMInsertValue == 54 && LLVMAddrSpaceCast == 60 && LLVMFNeg == 66 && LLVMFreeze == 68,
                "LLVM instruction opcodes");
 _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkOnceODRLinkage == 3 &&
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
@@ -33,6 +39,17 @@ bool mf_air_global_is_fixed_table(LLVMValueRef global);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 /* A borrowed static string, or NULL for a plain address. */
 const char *mf_air_opaque_use(LLVMValueRef pointer);
+
+/* Block order visits reachable blocks once in reverse postorder. The callback
+ * marks a block in a fresh set and returns true on its first visit. The output
+ * has capacity slots. A zero result reports failure. */
+typedef bool (*mf_air_visit_block)(void *seen, LLVMBasicBlockRef block);
+unsigned mf_air_block_order(LLVMValueRef fn, LLVMBasicBlockRef *out, unsigned capacity,
+                            void *seen, mf_air_visit_block visit);
+
+/* For emulated 32-lane SIMD groups, all threads must reach a barrier equally
+ * often. Bits in uniform_args denote threadgroup-uniform function arguments. */
+bool mf_air_block_uniform(LLVMBasicBlockRef block, uint64_t uniform_args, bool *in_cycle);
 
 enum aval_kind {
    AV_VALUE,

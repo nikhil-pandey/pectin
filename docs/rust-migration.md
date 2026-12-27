@@ -260,6 +260,7 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Flow[Block order and SIMD barrier uniformity]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
@@ -323,7 +324,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -555,6 +556,13 @@ resolution. A separate temporary stress module matched 12,456 walks. The query h
 and UBSan. A supplemental translation comparison matched 41 serialized shaders and nine rejections. It used
 temporary LLVM branch declarations and disabled the UBSan pointer-overflow check after a diagnostic in Mesa’s
 empty list iteration. Verify the full translator with matching LLVM headers on macOS.
+
+Block ordering and SIMD barrier checks use the corrected C reference at `2c3d612`. The host compared 69
+orders and 1,048 uniformity and cycle results across 20 modules. Temporary boundary fixtures matched 15 more
+orders and 5,208 checks. The translation comparison matched 70 serialized outputs and 30 rejections with
+the earlier pointer-overflow exclusion. After the [empty-list fix](#defects-discovered-during-migration),
+all 131 simulated shared jobs passed with that check enabled. Rust uses a temporary traversal stack and
+reports allocation failure to the translator.
 
 ### Compositor verification evidence
 
