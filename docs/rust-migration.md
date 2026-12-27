@@ -528,6 +528,11 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**GPU test baseline.** The tool at `423e26b` fails to compile because the final counter query uses the
+removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`, the same 136-byte record as
+`mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
+patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
+
 **Partial job pool allocation (open).** At `8995a54` the native job setup checks the binning buffer to
 decide whether to allocate the pool. A failed first allocation can leave other buffers live and a retry can
 overwrite those pointers. If only the first succeeds, a retry can instead skip missing buffers. This is a

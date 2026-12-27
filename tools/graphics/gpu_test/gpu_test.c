@@ -1422,7 +1422,7 @@ main(int argc, char **argv)
    mf_bo_destroy(&dev, fb_bo);
    mf_device_finish(&dev);
    if (!g_offline) {
-      struct mf_iokit_devinfo after;
+      PectinGpuInfo after;
       size_t sz = sizeof(after);
       if (IOConnectCallStructMethod(kio.conn, 0, NULL, 0, &after, &sz) == KERN_SUCCESS)
          printf("\nkernel job counters: cl %llu -> %llu, tfu %llu -> %llu; BOs still held: %u\n",
