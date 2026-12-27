@@ -3,7 +3,7 @@
 
 #include "avi_image.hpp"
 #include "hdmi_packets.hpp"
-#include "stereo_image.hpp"
+#include "audio_image.hpp"
 #include "word_wait.hpp"
 
 namespace pectin::operations {
@@ -16,9 +16,9 @@ struct Slot { Address at; uint64_t bytes; };
 struct TrustedImage {
     const uint32_t (&words)[9];
     explicit constexpr TrustedImage(const avi_image::Image& image) noexcept : words(image.words) {}
-    explicit constexpr TrustedImage(const stereo_image::Image& image) noexcept : words(image.words) {}
+    explicit constexpr TrustedImage(const audio_image::Image& image) noexcept : words(image.words) {}
     TrustedImage(const avi_image::Image&&) = delete;
-    TrustedImage(const stereo_image::Image&&) = delete;
+    TrustedImage(const audio_image::Image&&) = delete;
 };
 
 template<class Inhibit, class Release>
@@ -76,9 +76,9 @@ constexpr Transfer prepared(Avi input, auto send) noexcept {
 }
 constexpr Transfer prepared(Audio input, auto send) noexcept {
     hdmi_packets::AudioFrame frame;
-    stereo_image::Image image;
+    audio_image::Image image;
     if (!hdmi_packets::audio_frame(input.hz, frame) ||
-        !stereo_image::encode(frame.bytes, image)) return {};
+        !audio_image::encode(frame.bytes, image)) return {};
     return send(image.words);
 }
 

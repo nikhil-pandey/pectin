@@ -18,3 +18,8 @@ xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
     -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/audio \
     tests/drivers/volume_test.cpp -o "$work/volume"
 "$work/volume"
+xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -Idrivers/display -Idrivers/audio -Iplatform/bcm2712 \
+    tests/drivers/hdmi_formats_test.cpp -o "$work/formats"
+"$work/formats"

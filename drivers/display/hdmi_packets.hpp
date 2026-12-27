@@ -103,8 +103,10 @@ constexpr uint32_t recommended_n(Ratio tmds_hz, uint32_t sample_hz) noexcept {
 }
 
 // The stream supplies the LPCM format, sample rate and sample width.
-constexpr AudioFrame stereo_frame() noexcept {
-    AudioFrame frame{{0x84, 1, 10, 0, 1}};
+// The last byte names the speakers: stereo, 5.1 or 7.1 as defined by CTA-861.
+constexpr AudioFrame lpcm_frame(uint32_t channels) noexcept {
+    const uint8_t speakers = channels == 8 ? 0x13 : channels == 6 ? 0x0b : 0;
+    AudioFrame frame{{0x84, 1, 10, 0, static_cast<uint8_t>(channels - 1), 0, 0, speakers}};
     detail::checksum(frame);
     return frame;
 }
@@ -112,7 +114,7 @@ constexpr AudioFrame stereo_frame() noexcept {
 // All bool-returning builders leave out unchanged on failure.
 constexpr bool audio_frame(uint32_t sample_hz, AudioFrame& out) noexcept {
     if (!supported_rate(sample_hz)) return false;
-    out = stereo_frame();
+    out = lpcm_frame(2);
     return true;
 }
 

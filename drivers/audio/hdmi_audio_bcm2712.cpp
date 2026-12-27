@@ -40,31 +40,36 @@ constexpr uint32_t kMaiCtl = 0x00, kMaiThr = 0x04, kMaiFmt = 0x08, kMaiData = 0x
 constexpr uint32_t kChannelMap = 0xa4, kMaiConfig = 0xa8, kAudioPacket = 0xc0;
 constexpr uint32_t kPacketConfig = 0xc4, kPacketStatus = 0xcc, kCrp = 0xd0;
 constexpr uint32_t kCts0 = 0xd4, kCts1 = 0xd8, kScheduler = 0xe8;
+constexpr uint32_t kHorizontalA = 0xec, kHorizontalB = 0xf0; // Active width and front porch, sync and back porch.
+constexpr uint32_t kColorDepth = 0x18c;
 constexpr uint32_t kHotplug = 0x1c8;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28, kPhyVco = 0x2c;
 constexpr uint32_t kRmOffset = 0x18;
 struct MaiImages {
-    uint32_t enable, reset, running, c0_thresholds;
+    uint32_t enable, reset, c0_thresholds;
     bool valid;
 };
 constexpr auto kMai = [] {
     MaiImages images{};
-    static_assert(kChannels == 2);
     images.valid = mai::pack_thresholds(28, 28, 16, 16, images.c0_thresholds);
     images.enable = mai::enable;
     images.reset = mai::reset | mai::errorf | mai::errore | mai::flush | mai::dlate;
-    uint32_t channels{};
-    images.valid = images.valid && mai::pack_raw_channel(kChannels, channels);
-    images.running = mai::whole_sample | mai::channel_alignment | channels | mai::enable;
     return images;
 }();
 static_assert(kMai.valid);
 constexpr uint32_t kMaiEnable = kMai.enable;
 
-// The two low nibbles route the left and right samples to slots 0 and 1.
-constexpr uint32_t kStereoMap = 0x10;
-constexpr uint32_t kStereoConfig = 0x0c000003;
-constexpr uint32_t kStereoPacket = 0x21002003;
+constexpr uint32_t mai_running(uint32_t channels) noexcept {
+    uint32_t count{};
+    (void)mai::pack_raw_channel(channels, count);
+    return mai::whole_sample | mai::channel_alignment | count | mai::enable;
+}
+
+// One bit per channel, and one nibble that sends each sample to the slot with the same number.
+constexpr uint32_t channel_mask(uint32_t channels) noexcept { return (1u << channels) - 1; }
+constexpr uint32_t channel_map(uint32_t channels) noexcept { return 0x76543210u & (~0u >> (32 - 4 * channels)); }
+constexpr uint32_t kMaiChannels = 0x0c000000;
+constexpr uint32_t kPacketChannels = 0x21002000;
 constexpr uint32_t kStartRecovery = 0x01000000u;
 constexpr uint32_t kEndRecovery = 0x02000000u;
 
@@ -109,12 +114,14 @@ platform::UncachedDmaRegion g_buffer;
 uint32_t g_hvs_version;
 uint32_t g_sink_state;
 uint32_t g_sink_port;
-uint32_t g_dma_config;
+uint32_t g_dma_config, g_dma_request;
 const char *g_controller_compatible;
 uint8_t g_boot_edid[512];
 size_t g_boot_edid_length;
 char g_sink_name[32];
-uint8_t g_sink_rates, g_iec_rate = 2;
+LpcmRates g_sink_rates;
+uint8_t g_iec_rate = 2, g_word_length = 2;
+uint8_t g_channels = kMaxChannels; // prepare checks the ring at its largest size.
 uint32_t g_running_rm, g_running_vco, g_running_sink_state;
 restoration::RecordLoan<pectin::packet::words_per_group> g_packet_return;
 bool g_quiesced, g_enable_only, g_armed;
@@ -287,7 +294,7 @@ bool write_packet(const AudioInfoFrame &info) noexcept {
 namespace transaction = pectin::audio::stream_transaction;
 constexpr uint32_t kMaiBytes = kMaiSmp + sizeof(uint32_t);
 constexpr uint32_t kAudioCoreBytes = 0x200;
-constexpr transaction::Endpoints stereo_registers{
+constexpr transaction::Endpoints stream_registers{
     .divider = {0, kMaiSmp}, .control = {0, kMaiCtl}, .format = {0, kMaiFmt},
     .thresholds = {0, kMaiThr}, .config = {1, kMaiConfig}, .mapping = {1, kChannelMap},
     .packet = {1, kAudioPacket}, .recovery = {1, kCrp}, .cts0 = {1, kCts0}, .cts1 = {1, kCts1},
@@ -299,7 +306,7 @@ bool restore_audio_info_frame() noexcept {
     if (!g_quiesced) {
         // The slot can change owners without a generation change. Never disable a foreign packet.
         if (!g_owned || !expected_packet(observed) || !set_loan_enabled(false)) return false;
-        const auto stopped = transaction::quiesce<kMaiBytes, kAudioCoreBytes, stereo_registers>(
+        const auto stopped = transaction::quiesce<kMaiBytes, kAudioCoreBytes, stream_registers>(
             g_mai, g_hdmi, same_stream_link, kMai.reset, kEndRecovery);
         // Retirement after the final store must not repeat the shutdown.
         if (stopped.step != 2) return false;
@@ -339,9 +346,9 @@ bool finish_packet_return() noexcept {
     return true;
 }
 
-bool enable_audio_info_frame() noexcept {
+bool enable_audio_info_frame(uint32_t channels) noexcept {
     const auto idle = wait_bits(WaitScope::stream, g_hdmi, kPacketStatus, kAudioSlotMask, 0, 1000);
-    if (idle.status != outcome::matched || !write_packet(stereo_info_frame()) ||
+    if (idle.status != outcome::matched || !write_packet(info_frame(channels)) ||
         !set_loan_enabled(true)) return false;
     const auto started = wait_bits(WaitScope::stream, g_hdmi, kPacketStatus, kAudioSlotMask, kAudioSlotMask, 1000);
     AudioInfoFrame observed;
@@ -375,8 +382,8 @@ bool enabled() noexcept {
 void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32_t hvs_version,
                        const char *monitor) noexcept {
     if (!enabled() || port >= sizeof(kPorts) / sizeof(kPorts[0]) || length > sizeof(g_boot_edid)) return;
-    const uint8_t rates = edid_lpcm_rates(edid, length);
-    if ((hvs_version != 0x53 && hvs_version != 0x54) || rates == 0) {
+    const LpcmRates rates = hdmi_packets::lpcm_rates(edid, length);
+    if ((hvs_version != 0x53 && hvs_version != 0x54) || rates == LpcmRates{}) {
         klog("[pectin:audio] HDMI%u EDID/capability or HVS revision unsupported\n", port);
         return;
     }
@@ -391,7 +398,14 @@ void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32
 
 const char *sink_name() noexcept { return g_sink_name[0] ? g_sink_name : "HDMI"; }
 const char *controller_compatible() noexcept { return g_controller_compatible; }
-uint8_t sink_rates() noexcept { return g_sink_rates; }
+
+static void (*g_sink_cb)(void *) noexcept = nullptr;
+static void *g_sink_ctx = nullptr;
+
+void set_sink_callback(void (*cb)(void *) noexcept, void *ctx) noexcept {
+    __atomic_store_n(&g_sink_ctx, ctx, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_sink_cb, cb, __ATOMIC_RELEASE);
+}
 
 void invalidate_link() noexcept {
     const uint32_t previous = __atomic_fetch_or(&g_sink_state, kSinkInvalidated, __ATOMIC_RELEASE);
@@ -409,8 +423,8 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
     for (size_t i = 0; same_edid && i < length; ++i) same_edid = edid[i] == g_boot_edid[i];
     if (same_edid && sink_ready(previous)) return;
     if (!same_edid) {
-        const uint8_t rates = edid_lpcm_rates(edid, length);
-        if (rates == 0) {
+        const LpcmRates rates = hdmi_packets::lpcm_rates(edid, length);
+        if (rates == LpcmRates{}) {
             invalidate_link();
             return;
         }
@@ -423,9 +437,10 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
     const uint32_t generation = (previous & ~kSinkFlags) + kSinkGenerationStep;
     if (__atomic_compare_exchange_n(&g_sink_state, &previous, generation | kSinkReady,
                                     false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        vlog("[pectin:audio] HDMI%u %s (rates=0x%02x)\n", g_sink_port,
-             same_edid ? "reconnected with the same EDID" : "hot-plugged with new EDID",
-             g_sink_rates);
+        vlog("[pectin:audio] HDMI%u %s\n", g_sink_port,
+             same_edid ? "reconnected with the same EDID" : "hot-plugged with new EDID");
+        if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
+            cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
     }
 }
 
@@ -496,6 +511,21 @@ void set_wrap_callback(void (*cb)(void *, uint64_t) noexcept, void *ctx) noexcep
 
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 
+static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_sink_port].mai_offset + kMaiData; }
+
+// Fill the ring with silence and point the descriptor behind it at the part that these channels use.
+static bool describe_ring() noexcept {
+    DmaControlBlock block{};
+    const uint64_t at = g_buffer.phys + kMaxDmaBytes;
+    if (!dma_block(g_buffer.phys, at, ring_fifo(), g_dma_request, dma_bytes(g_channels), block, g_dma_irq_enabled))
+        return false;
+    mem_copy(reinterpret_cast<void *>(g_buffer.uncached_va + kMaxDmaBytes), &block, sizeof(block));
+    constexpr int32_t silence[kMaxChannels]{};
+    for (uint32_t i = 0; i < kRingFrames; ++i) write_frame(i, silence);
+    write_barrier();
+    return true;
+}
+
 bool prepare() noexcept {
     if (!sink_ready(__atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE))) return false;
     uint32_t dma_request = 0;
@@ -511,34 +541,31 @@ bool prepare() noexcept {
         !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
         !link_ok() || !idle_dma() || (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
-        !g_buffer.alloc(kDmaBytes + sizeof(DmaControlBlock), kHostPageSize)) return false;
+        !g_buffer.alloc(kMaxDmaBytes + sizeof(DmaControlBlock), kHostPageSize)) return false;
     setup_dma10_irq();
-    DmaControlBlock block{};
-    const uint64_t fifo = kHdAudio + port.mai_offset + kMaiData;
     const uint32_t fdt_dreq = dma_request & 31u;
     const uint32_t dreq = resolve_dreq(g_sink_port, g_hvs_version, fdt_dreq);
     if (dreq != fdt_dreq) {
         klog("[pectin:audio] HDMI%u BCM2712 D0 silicon overriding C0 FDT DREQ %u -> %u\n",
              g_sink_port, fdt_dreq, dreq);
     }
-    if (!dma_block(g_buffer.phys, g_buffer.phys + kDmaBytes, fifo, dreq, block, g_dma_irq_enabled)) {
+    g_dma_request = dreq;
+    if (!describe_ring()) {
         g_buffer.release();
         return false;
     }
     g_dma_config = kDmaProtection | (dma_request & kDmaRequestCsFlags);
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
-         g_sink_port, g_controller_compatible, dreq, static_cast<unsigned long long>(fifo));
-    mem_copy(reinterpret_cast<void *>(g_buffer.uncached_va + kDmaBytes), &block, sizeof(block));
-    for (uint32_t i = 0; i < kRingFrames; ++i) write_frame(i, 0, 0);
-    write_barrier();
+         g_sink_port, g_controller_compatible, dreq, static_cast<unsigned long long>(ring_fifo()));
     return true;
 }
 
 static bool stop_locked() noexcept;
 
 namespace {
-struct StereoStart {
+struct StreamStart {
     const PcmRate &rate;
+    const StreamFormat &format;
     uint32_t cts, tmds;
     bool configured = false;
 
@@ -551,19 +578,19 @@ struct StereoStart {
     }
     bool program() noexcept {
         const transaction::Words settings{
-            .divider = rate.mai_divider, .reset = kMai.reset, .run = kMai.running,
+            .divider = rate.mai_divider, .reset = kMai.reset, .run = mai_running(format.channels),
             .format = rate.mai_format(), .thresholds = mai_thresholds(),
-            .config = kStereoConfig, .mapping = kStereoMap,
-            .packet = kStereoPacket, .recovery_n = recovery_request(rate), .cts = cts,
+            .config = kMaiChannels | channel_mask(format.channels), .mapping = channel_map(format.channels),
+            .packet = kPacketChannels | channel_mask(format.channels), .recovery_n = recovery_request(rate), .cts = cts,
         };
-        const auto result = transaction::setup<kMaiBytes, kAudioCoreBytes, stereo_registers>(
+        const auto result = transaction::setup<kMaiBytes, kAudioCoreBytes, stream_registers>(
             g_mai, g_hdmi, same_stream_link, settings);
         configured = result.status == operations::Status::complete;
         return configured;
     }
-    bool verify_packet() const noexcept { return enable_audio_info_frame(); }
+    bool verify_packet() const noexcept { return enable_audio_info_frame(format.channels); }
     bool publish() const noexcept {
-        g_dma.wr32(kDmaCb, static_cast<uint32_t>((g_buffer.phys + kDmaBytes) >> 5));
+        g_dma.wr32(kDmaCb, static_cast<uint32_t>((g_buffer.phys + kMaxDmaBytes) >> 5));
         return true;
     }
     bool enable() const noexcept {
@@ -582,13 +609,27 @@ struct StereoStart {
         return state.status == outcome::matched;
     }
     void report() const noexcept {
-        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz TMDS=%u Hz\n", g_sink_port, rate.hz, tmds);
+        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
+             g_sink_port, rate.hz, format.channels, format.bits, tmds);
     }
     void cleanup() const noexcept { (void)stop_locked(); }
 };
 } // namespace
 
-bool start(uint32_t rate_hz) noexcept {
+bool offered_rates(LpcmRates &out) noexcept {
+    hdmi_access::Guard lock;
+    const uint32_t state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
+    uint32_t mode[7];
+    if (!lock || !active_link(state) ||
+        !generation_sample::collect(state, current_sink, mode,
+            Sample{g_rm, kRmOffset}, Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
+            Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
+    const auto &[rm, ref, post, vco, line_a, line_b, depth] = mode;
+    out = fitting_rates(g_sink_rates, packets_per_second(tmds_clock(rm, vco, ref, post), line_a, line_b, depth));
+    return true;
+}
+
+bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
@@ -614,20 +655,22 @@ bool start(uint32_t rate_hz) noexcept {
         return false;
     }
 
-    uint32_t transmitter[5];
+    uint32_t transmitter[8];
     if (!generation_sample::collect(sink_state, current_sink, transmitter,
             Sample{g_hdmi, kPacketConfig}, Sample{g_rm, kRmOffset},
-            Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco})) return false;
-    const auto &[config, rm, ref, post, vco] = transmitter;
+            Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
+            Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
+    const auto &[config, rm, ref, post, vco, line_a, line_b, depth] = transmitter;
     const uint32_t tmds = tmds_clock(rm, vco, ref, post);
     if (!idle_dma(/*report_busy=*/true)) return false;
     if ((config & kPacketEnable) == 0) {
         vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
         return false;
     }
-    const PcmRate *rate = supported_rate(g_sink_rates, rate_hz);
-    if (!rate) {
-        vlog("[pectin:audio] start rejected: PCM rate %u Hz unavailable\n", rate_hz);
+    const PcmRate *rate = supported_format(g_sink_rates, format);
+    if (!rate || !fits_link(format.channels, format.hz, packets_per_second(tmds, line_a, line_b, depth))) {
+        vlog("[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
+             format.hz, format.channels, format.bits);
         return false;
     }
     uint32_t cts = 0;
@@ -655,9 +698,13 @@ bool start(uint32_t rate_hz) noexcept {
     }
     g_owned = true;
     __atomic_store_n(&g_iec_rate, rate->iec_code, __ATOMIC_RELAXED);
-    for (uint32_t i = 0; i < kRingFrames; ++i) write_frame(i, 0, 0);
-    write_barrier();
-    StereoStart stream{*rate, cts, tmds};
+    __atomic_store_n(&g_word_length, iec_word_length(format.bits), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_channels, format.channels, __ATOMIC_RELAXED);
+    if (!describe_ring()) {
+        (void)stop_locked();
+        return false;
+    }
+    StreamStart stream{*rate, format, cts, tmds};
     return transaction::start(stream);
 }
 
@@ -700,9 +747,9 @@ bool dma_frame(uint32_t &frame) noexcept {
     const uint32_t source = g_dma.rd32(kDmaSrc);
     const uint32_t info = g_dma.rd32(kDmaSrcInfo);
     const uint64_t pos = dma4_channel::source_address(source, info);
-    if (pos < g_buffer.phys || pos > g_buffer.phys + kDmaBytes) return false;
+    if (pos < g_buffer.phys || pos > g_buffer.phys + dma_bytes(g_channels)) return false;
     // An end-of-descriptor read before reload still belongs to the old loop.
-    const uint64_t index = (pos - g_buffer.phys) / (kChannels * sizeof(uint32_t));
+    const uint64_t index = (pos - g_buffer.phys) / (g_channels * sizeof(uint32_t));
     frame = index == kRingFrames ? kRingFrames - 1 : static_cast<uint32_t>(index);
     return true;
 }
@@ -730,11 +777,15 @@ void log_transport_state(bool hdmi_active) noexcept {
          ctl, threshold, format, divider, packets);
 }
 
-void write_frame(uint32_t frame, int16_t left, int16_t right) noexcept {
+void write_frame(uint32_t frame, const int32_t *samples) noexcept {
     auto *ring = reinterpret_cast<volatile uint32_t *>(g_buffer.uncached_va);
     const uint8_t iec_rate = __atomic_load_n(&g_iec_rate, __ATOMIC_RELAXED);
-    ring[frame * kChannels] = subframe(left, frame, 0, iec_rate);
-    ring[frame * kChannels + 1] = subframe(right, frame, 1, iec_rate);
+    const uint8_t word_length = __atomic_load_n(&g_word_length, __ATOMIC_RELAXED);
+    const uint32_t channels = __atomic_load_n(&g_channels, __ATOMIC_RELAXED);
+    for (uint32_t channel = 0; channel < channels; ++channel) {
+        const uint32_t slot = hdmi_slot(channel);
+        ring[frame * channels + slot] = subframe(samples[channel], frame, slot, iec_rate, word_length);
+    }
 }
 
 void write_barrier() noexcept {

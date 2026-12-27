@@ -28,3 +28,9 @@ though the Rust arithmetic is defined there.
 | P045 | [A failed layered pipeline may retain compiled programs](045-layered-program-cleanup.md) | Memory | `ab88ef7` | Inspected | Host only |
 | P050 | [A callback during an HEVC format switch may deadlock](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Inspected | Pending |
 | P052 | [HEVC timestamp extremes still need a defined comparison](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Calculated | Host only |
+
+## Upstream integration
+
+| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P054 | [Rejected HDMI format may leave stale stream state](054-hdmi-format-refresh.md) | Audio | `d97d442` | Inspected | Pending |

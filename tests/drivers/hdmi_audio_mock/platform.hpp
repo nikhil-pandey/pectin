@@ -28,7 +28,7 @@ struct MmioRegion {
 };
 
 namespace platform {
-alignas(kHostPageSize) inline uint32_t ring[32768];
+alignas(kHostPageSize) inline uint32_t ring[64 * 192 * 8 + 8]; // Eight channels and the DMA descriptor
 struct UncachedDmaRegion {
     uint64_t phys{}, uncached_va{};
     bool valid() const noexcept { return phys != 0; }

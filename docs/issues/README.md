@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 11 | 6 |
+| [Open](open/README.md) | 12 | 7 |
 | [Fixed and improved](fixed/README.md) | 42 | 18 |
 
 Start with [the confirmed GPU diagnostic abort](open/002-gpu-output-failure.md) for a host reproduction.
@@ -62,6 +62,7 @@ Record each result separately, including passes that leave a suspected failure u
 | GPU diagnostic and allocation failures | [P007](fixed/007-gpu-depth-pipeline.md), [P041](fixed/041-gpu-buffer-checks.md), [P042](open/042-job-pool-retry.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
+| HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |
 
 The [hardware results](../status.md) describe particular builds and boards. Keep the
 [migration checklist](../rust-migration.md#verification-checklist-for-each-port) for whole-component verification.

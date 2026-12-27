@@ -21,8 +21,12 @@ template<class... Args> void log(const char *format, Args... args) { capture(1, 
 }
 #include "hdmi_audio_bcm2712.cpp"
 
-static_assert(pectin::hdmi_audio::kMai.running == 0x3028);
-static_assert(pectin::hdmi_audio::kStereoMap == 0x10);
+static_assert(pectin::hdmi_audio::mai_running(2) == 0x3028);
+static_assert(pectin::hdmi_audio::mai_running(6) == 0x3068);
+static_assert(pectin::hdmi_audio::mai_running(8) == 0x3088);
+static_assert(pectin::hdmi_audio::channel_map(2) == 0x10);
+static_assert(pectin::hdmi_audio::channel_map(6) == 0x543210);
+static_assert(pectin::hdmi_audio::channel_map(8) == 0x76543210);
 static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x53, 10) == 10);
 static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x53, 17) == 17);
 static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x54, 10) == 12);
@@ -45,6 +49,9 @@ static_assert([] {
 using namespace pectin;
 using namespace pectin::hdmi_audio;
 namespace {
+// Most cases are about the packet and the link, so they play 16-bit stereo.
+bool start(uint32_t hz) { return start(StreamFormat{hz, 2, 16}); }
+constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};
 constexpr uint64_t expected_dma_base = 0x1000010a00ULL;
 static_assert(hdmi_dma::registers.address == expected_dma_base);
 enum class Event {
@@ -84,12 +91,14 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     regs[h.phy.base + kPhyRef] = 0x2036;
     regs[h.phy.base + kPhyPost] = 9;
     regs[h.phy.base + kPhyVco] = 0x407;
+    regs[h.hdmi.base + kHorizontalA] = 88u << 16 | 1920; // 1080p at 60 Hz
+    regs[h.hdmi.base + kHorizontalB] = 148u << 16 | 44;
     for (unsigned i = 0; i < 9; ++i) regs[h.packet.base + kAudioSlotOffset + 4*i] = 123 + i;
     g_sink_state = kSinkReady;
     g_boot_edid_length = 128;
     g_sink_port = port;
     g_hvs_version = chip;
-    g_sink_rates = 0x7f;
+    g_sink_rates = kEverything;
     g_owned = g_ungated = g_dma_stuck = false;
     g_packet_return = {};
     g_enable_only = g_armed = g_quiesced = false;
@@ -189,16 +198,17 @@ void check_pcm_ring() {
     constexpr Rate rates[] = {
         {32000, 3}, {44100, 0}, {48000, 2}, {88200, 8}, {96000, 10}, {176400, 12}, {192000, 14}
     };
-    static_assert(kRingFrames % 192 == 0 && kChannels == 2);
+    static_assert(kRingFrames % 192 == 0);
     using platform::ring;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54}) {
         prepare_case(port, chip, false);
-        const auto descriptor = ring + 2 * kRingFrames;
+        const auto descriptor = ring + 8 * kRingFrames;
         unsigned char saved[sizeof(DmaControlBlock)];
-        std::memcpy(saved, descriptor, sizeof saved);
         for (const auto rate : rates) {
             trial = {};
             assert(start(rate.hz) && trial.starts == 1);
+            std::memcpy(saved, descriptor, sizeof saved);
+            assert(descriptor[5] == 2 * 4 * kRingFrames);
             const uint8_t status[24]{4, 0, 0, rate.status, 2};
             const auto check = [&](unsigned frame, int16_t left, int16_t right) {
                 const auto index = frame % 192;
@@ -213,7 +223,8 @@ void check_pcm_ring() {
                 const unsigned frame = (i + kRingFrames - 1) % kRingFrames;
                 const auto left = static_cast<int16_t>(i);
                 const auto right = static_cast<int16_t>(i ^ 0xaaaa);
-                write_frame(frame, left, right);
+                const int32_t samples[2]{left * 256, right * 256};
+                write_frame(frame, samples);
                 check(frame, left, right);
             }
             assert(std::memcmp(saved, descriptor, sizeof saved) == 0);
@@ -225,6 +236,97 @@ void check_pcm_ring() {
 }
 }
 
+namespace {
+unsigned g_sink_changes;
+void count_sink_change(void *) noexcept { ++g_sink_changes; }
+
+// Surround: every slot, the registers and the packet that tells the receiver about it.
+void check_surround() {
+    constexpr struct { uint8_t bits, status; } sizes[] = {{16, 0x02}, {20, 0x0a}, {24, 0x0b}};
+    constexpr struct { uint8_t channels; uint32_t control, mask, map, info[3]; } layouts[] = {
+        {2, 0x3028, 0x03, 0x10, {0x000a0184, 0x0170, 0}},
+        {6, 0x3068, 0x3f, 0x543210, {0x000a0184, 0x0561, 0x0b}},
+        {8, 0x3088, 0xff, 0x76543210, {0x000a0184, 0x0757, 0x13}},
+    };
+    constexpr unsigned slots[] = {0, 1, 3, 2, 4, 5, 6, 7}; // Center and LFE change places.
+    using platform::ring;
+    for (unsigned port : {0, 1}) for (const auto &layout : layouts) for (const auto size : sizes) {
+        prepare_case(port, 0x54, true);
+        const auto n = layout.channels;
+        for (uint32_t hz : {48000, 192000}) {
+            trial = {};
+            assert(start(StreamFormat{hz, n, size.bits}));
+            assert(ring[8 * kRingFrames + 5] == kRingFrames * n * 4);
+            assert(regs[g_mai.base + kMaiCtl] == layout.control);
+            assert(regs[g_mai.base + kMaiFmt] == (2u << 16 | (hz == 48000 ? 9u : 15u) << 8));
+            assert(regs[g_hdmi.base + kMaiConfig] == (0x0c000000 | layout.mask));
+            assert(regs[g_hdmi.base + kAudioPacket] == (0x21002000 | layout.mask));
+            assert(regs[g_hdmi.base + kChannelMap] == layout.map);
+            for (unsigned i = 0; i < 9; ++i)
+                assert(regs[g_packet.base + kAudioSlotOffset + 4 * i] == (i < 3 ? layout.info[i] : 0));
+            const uint8_t status[24]{4, 0, 0, uint8_t(hz == 48000 ? 2 : 14), size.status};
+            const auto check = [&](unsigned frame, unsigned channel, int32_t sample) {
+                const unsigned slot = n > 2 ? slots[channel] : channel;
+                const uint32_t word = ring[frame * n + slot];
+                const unsigned index = frame % 192;
+                assert((word & 15) == (slot ? 4u : index ? 2u : 8u));
+                assert((word >> 4 & 0xffffff) == (uint32_t(sample) & 0xffffff));
+                assert((word >> 28 & 3) == 0 && (word >> 30 & 1) == (status[index / 8] >> (index % 8) & 1u));
+                assert(__builtin_parity(word >> 4) == 0);
+            };
+            for (unsigned frame = 0; frame < kRingFrames; ++frame)
+                for (unsigned channel = 0; channel < n; ++channel) check(frame, channel, 0);
+            for (unsigned frame = 0; frame < kRingFrames; ++frame) {
+                int32_t samples[8];
+                for (unsigned channel = 0; channel < n; ++channel)
+                    samples[channel] = (int32_t((frame * 8 + channel) * 2654435761u) >> (32 - size.bits)) *
+                                       (1 << (24 - size.bits));
+                write_frame(frame, samples);
+                for (unsigned channel = 0; channel < n; ++channel) check(frame, channel, samples[channel]);
+            }
+            for (unsigned frame : {0u, 1u, kRingFrames - 1, kRingFrames}) {
+                const uint64_t at = g_buffer.phys + uint64_t{frame} * n * 4;
+                regs[g_dma.base + kDmaSrc] = uint32_t(at);
+                regs[g_dma.base + kDmaSrcInfo] = uint32_t(at >> 32);
+                uint32_t position;
+                assert(dma_frame(position) && position == (frame == kRingFrames ? kRingFrames - 1 : frame));
+            }
+            assert(stop());
+        }
+    }
+
+    // A mode with a short blanking, such as 1440p with reduced blanking, has room for fewer packets.
+    prepare_case(0, 0x54, true);
+    LpcmRates rates;
+    assert(offered_rates(rates) && rates == kEverything);
+    regs[g_hdmi.base + kHorizontalA] = 8u << 16 | 2560;
+    regs[g_hdmi.base + kHorizontalB] = 40u << 16 | 32;
+    trial = {};
+    assert(offered_rates(rates) && rates == (LpcmRates{{{0x7f, 0x7f, 0x7f}}}));
+    assert(!start(StreamFormat{48000, 8, 24}) && !trial.other_writes && !g_owned);
+    assert(start(StreamFormat{192000, 2, 24}) && stop());
+    regs[g_hdmi.base + kHotplug] = 0;
+    assert(!offered_rates(rates));
+
+    // Only formats that the monitor lists.
+    prepare_case(0, 0x54, true);
+    g_sink_rates = {{{0x04, 0, 0x04}, {0x04, 0, 0}}};
+    assert(!start(StreamFormat{48000, 2, 20}) && !start(StreamFormat{48000, 8, 16}) && !start(StreamFormat{48000, 6, 24}) && !start(StreamFormat{0, 2, 16}));
+    assert(!start(StreamFormat{48000, 4, 16}) && !start(StreamFormat{96000, 6, 16}) && !trial.other_writes);
+    assert(start(StreamFormat{48000, 6, 16}) && stop());
+
+    set_sink_callback(count_sink_change, nullptr);
+    reconnect_sink(0, g_boot_edid, g_boot_edid_length);
+    assert(g_sink_changes == 0);
+    invalidate_link();
+    assert(g_sink_changes == 0);
+    reconnect_sink(0, g_boot_edid, g_boot_edid_length);
+    assert(g_sink_changes == 1);
+    set_sink_callback(nullptr, nullptr);
+    std::puts("PASS stereo, 5.1 and 7.1 at 16, 20 and 24 bits, and modes without room for them");
+}
+}
+
 int main() {
     lock_available = false;
     prepare_case(0, 0x53, true);
@@ -233,6 +335,7 @@ int main() {
     assert(regs == untouched && !mock_lock.held);
     lock_available = true;
     check_pcm_ring();
+    check_surround();
     unsigned cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})
     for (bool armed : {false, true}) for (auto rate : kPcmRates) {
@@ -252,7 +355,7 @@ int main() {
             };
             // Disconnect after each presence or transmitter read. Even an
             // immediate reconnect to the same EDID must invalidate this start.
-            for (unsigned word = 1; word <= 7; ++word) {
+            for (unsigned word = 1; word <= 10; ++word) {
                 change(false, Event::fault, word);
                 assert(trial.hits == word && !trial.words && !trial.resets);
             }

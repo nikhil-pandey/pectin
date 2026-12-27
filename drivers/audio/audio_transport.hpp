@@ -38,23 +38,17 @@ struct Subframe {
     Preamble preamble;
 };
 
-struct StereoFrame {
-    Subframe left;
-    Subframe right;
-};
-
 inline constexpr size_t frames_per_block = 192;
 
-enum class Channel { left, right };
-
-constexpr Subframe encode_subframe(int16_t sample, const ChannelStatus& status,
-                                   size_t frame_index, Channel channel) noexcept {
+// The sample has 24 bits. Shorter ones fill the high bits.
+constexpr Subframe encode_subframe(int32_t sample, const ChannelStatus& status,
+                                   size_t frame_index, bool first_channel) noexcept {
     const size_t index = frame_index % frames_per_block;
-    const Preamble preamble = channel == Channel::right ? Preamble::W
+    const Preamble preamble = !first_channel ? Preamble::W
                             : index == 0 ? Preamble::B : Preamble::M;
     const uint32_t c = (status.bytes[index / 8] >> (index % 8)) & 1u;
-    const uint32_t pcm = static_cast<uint16_t>(sample);
-    const uint32_t bits = (pcm << 12) | (c << 30);
+    const uint32_t pcm = static_cast<uint32_t>(sample) & 0xffffffu;
+    const uint32_t bits = (pcm << 4) | (c << 30);
 
     // Fold slots 4 through 30 into one parity bit.
     uint32_t parity = bits ^ (bits >> 16);
@@ -63,15 +57,6 @@ constexpr Subframe encode_subframe(int16_t sample, const ChannelStatus& status,
     parity ^= parity >> 2;
     parity ^= parity >> 1;
     return {bits | ((parity & 1u) << 31), preamble};
-}
-
-// Keep a shared stereo frame index across buffer boundaries.
-constexpr StereoFrame encode_frame(int16_t left, int16_t right,
-                                   const ChannelStatus& left_status,
-                                   const ChannelStatus& right_status,
-                                   size_t frame_index) noexcept {
-    return {encode_subframe(left, left_status, frame_index, Channel::left),
-            encode_subframe(right, right_status, frame_index, Channel::right)};
 }
 
 struct alignas(32) Dma4Block {

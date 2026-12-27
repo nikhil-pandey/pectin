@@ -51,7 +51,7 @@ The results on this page apply to the Pi 5 unless a row names another board.
 | Two displays | Works | For example **4K at 60 Hz and 1440p at 144 Hz**. |
 | Display settings | Works | Resolution, refresh rate and scaling in System Settings, including ultrawide at 120 Hz. |
 | Hot-plugging | Works | Without a display, macOS uses a virtual 1080p desktop. |
-| HDMI audio | Partial | With volume keys and mute. |
+| HDMI audio | Partial | With volume keys and mute. 5.1 and 7.1 are untested. |
 
 ## Graphics
 

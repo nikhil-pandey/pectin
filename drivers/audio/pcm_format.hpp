@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-#ifndef STEREO_FORMAT_HPP
-#define STEREO_FORMAT_HPP
+#ifndef PCM_FORMAT_HPP
+#define PCM_FORMAT_HPP
 
 #include <stdint.h>
 
-namespace stereo_format {
+namespace pcm_format {
 
 [[nodiscard]] constexpr bool encode(uint32_t hz, uint32_t& out) noexcept {
     uint32_t code;
@@ -19,11 +19,11 @@ namespace stereo_format {
     default: return false;
     }
 
-    constexpr uint32_t channels = 2;
-    out = (channels << 16) | (code << 8);
+    constexpr uint32_t pcm = 2; // The sample type. MAI takes the channel count in its control register.
+    out = (pcm << 16) | (code << 8);
     return true;
 }
 
-} // namespace stereo_format
+} // namespace pcm_format
 
 #endif

@@ -6,8 +6,19 @@
 
 namespace pectin::hdmi_packets {
 
+// Rates that a sink takes per channel count (2, 6 or 8) and sample size (16, 20 or 24 bits),
+// as bits 0..6 in CTA order, 32 through 192 kHz.
+struct LpcmRates {
+    uint8_t rates[3][3];
+
+    constexpr bool operator==(const LpcmRates&) const = default;
+};
+inline constexpr uint8_t kLpcmChannels[] = {2, 6, 8};
+inline constexpr uint8_t kLpcmBits[] = {16, 20, 24};
+
 struct EdidAudio {
-    uint8_t rates;  // Bits 0..6 in CTA order, 32 through 192 kHz.
+    LpcmRates lpcm; // By channel count alone. See lpcm_rates for the speakers.
+    uint16_t speakers; // The first two bytes of the Speaker Allocation Data Block.
     bool complete; // All blocks declared by a trusted base are present.
     bool malformed; // Detected error within the fields examined.
 };
@@ -34,6 +45,10 @@ constexpr void audio_collection(const uint8_t* block, EdidAudio& result) noexcep
         }
         const auto* payload = block + pos;
         pos += length;
+        if (header >> 5 == 4) {
+            if (length >= 1) result.speakers |= payload[0];
+            if (length >= 2) result.speakers |= static_cast<uint16_t>(payload[1] << 8);
+        }
         if (header >> 5 != 1) continue;
         if (!length || length % 3) {
             if constexpr (profile == Profile::inspection) result.malformed = true;
@@ -47,7 +62,11 @@ constexpr void audio_collection(const uint8_t* block, EdidAudio& result) noexcep
             } else if ((sad[0] & 0x80) || (sad[1] & 0x80) || (sad[2] & 0xf8)) {
                 result.malformed = true;
             }
-            if ((sad[0] & 7) && (sad[2] & 1)) result.rates |= sad[1] & 0x7f;
+            // A descriptor names the most channels, so it covers smaller counts as well.
+            for (size_t c = 0; c < sizeof(kLpcmChannels); ++c)
+                for (size_t b = 0; b < sizeof(kLpcmBits); ++b)
+                    if ((sad[0] & 7) + 1 >= kLpcmChannels[c] && (sad[2] >> b & 1))
+                        result.lpcm.rates[c][b] |= sad[1] & 0x7f;
         }
     }
 }
@@ -57,8 +76,8 @@ constexpr EdidAudio parse_edid(const uint8_t* bytes, size_t size) noexcept {
     if (!bytes || size < 128) return {};
     constexpr uint8_t header[] = {0, 255, 255, 255, 255, 255, 255, 0};
     for (size_t i = 0; i < sizeof(header); ++i)
-        if (bytes[i] != header[i]) return {0, false, true};
-    if (!block_checksum(bytes)) return {0, false, true};
+        if (bytes[i] != header[i]) return {{}, 0, false, true};
+    if (!block_checksum(bytes)) return {{}, 0, false, true};
 
     const size_t declared = 1u + bytes[126];
     const size_t available = size / 128;
@@ -81,7 +100,7 @@ constexpr EdidAudio parse_edid(const uint8_t* bytes, size_t size) noexcept {
         } else if (invalid_end) {
             continue; // Reject even the flag in compatibility mode.
         }
-        if (block[3] & 0x40) result.rates |= 7;
+        if (block[3] & 0x40) result.lpcm.rates[0][0] |= 7;
         if constexpr (profile == Profile::inspection) {
             if (block[1] == 2) continue; // No collection in revision 2.
             if (invalid_end) {
@@ -101,13 +120,22 @@ constexpr EdidAudio inspect_edid(const uint8_t* bytes, size_t size) noexcept {
     return detail::parse_edid<detail::Profile::inspection>(bytes, size);
 }
 
-constexpr uint8_t stereo_rates(const uint8_t* bytes, size_t size) noexcept {
-    return inspect_edid(bytes, size).rates;
+// 5.1 needs a front pair, LFE, center and one more pair. 7.1 needs two more. The pairs behind and beside the
+// listener have moved between bits in CTA-861, so any of the three counts.
+constexpr bool has_speakers(uint16_t speakers, unsigned channels) noexcept {
+    if (channels <= 2) return true;
+    const unsigned pairs = (speakers >> 3 & 1) + (speakers >> 6 & 1) + (speakers >> 11 & 1);
+    return (speakers & 7) == 7 && pairs >= (channels - 4) / 2;
 }
 
 // Ignore extensions with invalid offsets and audio descriptors with bit 7 set in byte 1.
-constexpr uint8_t compatible_stereo_rates(const uint8_t* bytes, size_t size) noexcept {
-    return detail::parse_edid<detail::Profile::compatibility>(bytes, size).rates;
+constexpr LpcmRates lpcm_rates(const uint8_t* bytes, size_t size) noexcept {
+    const auto audio = detail::parse_edid<detail::Profile::compatibility>(bytes, size);
+    LpcmRates out = audio.lpcm;
+    for (size_t c = 0; c < sizeof(kLpcmChannels); ++c)
+        if (!has_speakers(audio.speakers, kLpcmChannels[c]))
+            for (auto& rates : out.rates[c]) rates = 0;
+    return out;
 }
 
 } // namespace pectin::hdmi_packets
