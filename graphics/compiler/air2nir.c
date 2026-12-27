@@ -29,20 +29,6 @@ int mf_air_run_cleanup_passes(LLVMModuleRef mod);
 #include "util/hash_table.h"
 #include "util/ralloc.h"
 
-enum aval_kind {
-   AV_VALUE,
-   AV_AGG,
-   AV_PTR_UBO,
-   AV_PTR_SSBO,
-   AV_PTR_SHARED,
-   AV_PTR_PRIV,      /* thread-private memory (alloca): words of a function_temp array */
-   AV_PTR_GLOBAL,    /* a pointer read from an argument buffer: 'offset' is the GPU address (V3D's
-                      * address space is 32 bits), 0 = null */
-   AV_NULL_PTR,
-   AV_TEXTURE,
-   AV_SAMPLER,
-};
-
 struct aval {
    enum aval_kind kind;
    nir_def *def;          /* AV_VALUE */
@@ -1580,240 +1566,43 @@ const_table(struct ctx *c, LLVMValueRef g, const char *gname)
    return a;
 }
 
-/* Which memory a pointer-typed phi/select points into: follows GEPs, casts,
- * selects and phis back to the argument / global / alloca they derive from.
- * 1 = found (kind/res/priv in 'out'), 0 = no constraint (cycle or null),
- * -1 = unsupported. */
-static int
-ptr_root(struct ctx *c, LLVMValueRef v, struct aval *out, struct hash_table *seen, unsigned depth)
+/* The LLVM graph is immutable, but resolving a global or a constant
+ * expression can emit NIR and populate the translator's value cache. */
+struct pointer_walk {
+   struct ctx *c;
+   struct hash_table *seen;
+};
+
+static bool
+pointer_lookup(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *out)
 {
+   struct ctx *c = ((struct pointer_walk *)data)->c;
    struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
-   if (he) {
-      struct aval *a = he->data;
-      if (a->kind == AV_NULL_PTR)
-         return 0;
-      if (!is_mem_ptr(a) || a->cand)
-         return -1;
-      out->kind = a->kind;
-      out->res = a->res;
-      out->priv = a->priv;
-      return 1;
-   }
-   if (_mesa_hash_table_search(seen, v) || depth > 256)
-      return 0;
-   _mesa_hash_table_insert(seen, v, v);
-   if (LLVMIsAConstantPointerNull(v) || LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v))
-      return 0; /* null adds no buffer; undef may be taken as the other incoming pointer */
-   if (LLVMIsAArgument(v) || LLVMIsAGlobalVariable(v) || LLVMIsAConstantExpr(v)) {
-      struct aval *a = get(c, v);
-      if (!a)
-         return -1;
-      if (a->kind == AV_NULL_PTR)
-         return 0;
-      if (!is_mem_ptr(a) || a->cand)
-         return -1;
-      out->kind = a->kind;
-      out->res = a->res;
-      out->priv = a->priv;
-      return 1;
-   }
-   if (!LLVMIsAInstruction(v))
-      return -1;
-   LLVMValueRef ops[64];
-   unsigned nops = 0;
-   switch (LLVMGetInstructionOpcode(v)) {
-   case LLVMLoad:   /* a pointer in an argument buffer */
-      out->kind = AV_PTR_GLOBAL;
-      out->res = 0;
-      out->priv = NULL;
-      return 1;
-   case LLVMGetElementPtr:
-   case LLVMBitCast:
-   case LLVMAddrSpaceCast:
-      ops[nops++] = LLVMGetOperand(v, 0);
-      break;
-   case LLVMSelect:
-      ops[nops++] = LLVMGetOperand(v, 1);
-      ops[nops++] = LLVMGetOperand(v, 2);
-      break;
-   case LLVMPHI:
-      for (unsigned i = 0, n = LLVMCountIncoming(v); i < n && nops < 64; i++)
-         ops[nops++] = LLVMGetIncomingValue(v, i);
-      break;
-   default:
-      return -1;
-   }
-   int found = 0;
-   for (unsigned i = 0; i < nops; i++) {
-      struct aval r;
-      memset(&r, 0, sizeof(r));
-      const int k = ptr_root(c, ops[i], &r, seen, depth + 1);
-      if (k < 0)
-         return -1;
-      if (!k)
-         continue;
-      if (found && (r.kind != out->kind || r.res != out->res || r.priv != out->priv))
-         return -1;
-      out->kind = r.kind;
-      out->res = r.res;
-      out->priv = r.priv;
-      found = 1;
-   }
+   const struct aval *a = he ? he->data : resolve ? get(c, v) : NULL;
+   if (!a)
+      return false;
+   *out = (struct mf_air_pointer){ a->kind, a->res, a->priv, a->cand, a->nn != NULL };
+   return true;
+}
+
+static bool
+pointer_seen(void *data, LLVMValueRef v, bool record)
+{
+   struct hash_table *seen = ((struct pointer_walk *)data)->seen;
+   if (_mesa_hash_table_search(seen, v))
+      return true;
+   if (record)
+      _mesa_hash_table_insert(seen, v, v);
+   return false;
+}
+
+static bool
+pointer_query(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_query query, struct mf_air_pointer *out)
+{
+   struct pointer_walk walk = { c, _mesa_pointer_hash_table_create(NULL) };
+   bool found = mf_air_query_pointer(v, query, &walk, pointer_lookup, pointer_seen, out);
+   _mesa_hash_table_destroy(walk.seen, NULL);
    return found;
-}
-
-static bool
-ptr_root_of(struct ctx *c, LLVMValueRef v, struct aval *out)
-{
-   struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
-   memset(out, 0, sizeof(*out));
-   const int k = ptr_root(c, v, out, seen, 0);
-   _mesa_hash_table_destroy(seen, NULL);
-   return k > 0;
-}
-
-/* the buffers a pointer-typed phi can point into (bits), followed back like ptr_root; false if one of
- * them is not a buffer. */
-static bool
-ptr_cand_rec(struct ctx *c, LLVMValueRef v, uint64_t *mask, struct hash_table *seen, unsigned depth)
-{
-   struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
-   const struct aval *a = he ? he->data : NULL;
-   if (!a && (LLVMIsAConstantPointerNull(v) || LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v)))
-      return true;
-   if (!a && (LLVMIsAArgument(v) || LLVMIsAGlobalVariable(v) || LLVMIsAConstantExpr(v)) && !(a = get(c, v)))
-      return false;
-   if (a) {
-      *mask |= ptr_cand(a);
-      return a->kind == AV_NULL_PTR || ptr_cand(a);
-   }
-   if (_mesa_hash_table_search(seen, v))
-      return true;
-   if (depth > 256 || !LLVMIsAInstruction(v))
-      return false;
-   _mesa_hash_table_insert(seen, v, v);
-   switch (LLVMGetInstructionOpcode(v)) {
-   case LLVMGetElementPtr:
-   case LLVMBitCast:
-   case LLVMAddrSpaceCast:
-      return ptr_cand_rec(c, LLVMGetOperand(v, 0), mask, seen, depth + 1);
-   case LLVMSelect:
-      return ptr_cand_rec(c, LLVMGetOperand(v, 1), mask, seen, depth + 1) &&
-             ptr_cand_rec(c, LLVMGetOperand(v, 2), mask, seen, depth + 1);
-   case LLVMPHI:
-      for (unsigned i = 0, n = LLVMCountIncoming(v); i < n; i++)
-         if (!ptr_cand_rec(c, LLVMGetIncomingValue(v, i), mask, seen, depth + 1))
-            return false;
-      return true;
-   default:
-      return false;
-   }
-}
-
-static uint64_t
-ptr_cand_of(struct ctx *c, LLVMValueRef v)
-{
-   struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
-   uint64_t mask = 0;
-   const bool ok = ptr_cand_rec(c, v, &mask, seen, 0);
-   _mesa_hash_table_destroy(seen, NULL);
-   return ok && util_bitcount64(mask) <= MAX_CAND ? mask : 0;
-}
-
-/* True when every pointer 'v' can be (through GEPs, casts, selects and phis) is
- * a null pointer: an argument bound as AV_NULL_PTR or a null constant. */
-static bool
-ptr_null_rec(struct ctx *c, LLVMValueRef v, struct hash_table *seen, unsigned depth)
-{
-   struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
-   if (he)
-      return ((struct aval *)he->data)->kind == AV_NULL_PTR;
-   if (_mesa_hash_table_search(seen, v))
-      return true; /* a cycle adds no other root */
-   if (depth > 256)
-      return false;
-   _mesa_hash_table_insert(seen, v, v);
-   if (LLVMIsAConstantPointerNull(v) || LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v))
-      return true;
-   if (!LLVMIsAInstruction(v))
-      return false;
-   switch (LLVMGetInstructionOpcode(v)) {
-   case LLVMGetElementPtr:
-   case LLVMBitCast:
-   case LLVMAddrSpaceCast:
-      return ptr_null_rec(c, LLVMGetOperand(v, 0), seen, depth + 1);
-   case LLVMSelect:
-      return ptr_null_rec(c, LLVMGetOperand(v, 1), seen, depth + 1) &&
-             ptr_null_rec(c, LLVMGetOperand(v, 2), seen, depth + 1);
-   case LLVMPHI:
-      for (unsigned i = 0, n = LLVMCountIncoming(v); i < n; i++)
-         if (!ptr_null_rec(c, LLVMGetIncomingValue(v, i), seen, depth + 1))
-            return false;
-      return true;
-   default:
-      return false;
-   }
-}
-
-/* True when pointer 'v' may be null: some GEP / cast / select / phi path leads to
- * a null pointer (constant, absent argument) or to a pointer that may be null. */
-static bool
-ptr_may_null_rec(struct ctx *c, LLVMValueRef v, struct hash_table *seen, unsigned depth)
-{
-   struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
-   if (he) {
-      const struct aval *a = he->data;
-      return a->kind == AV_NULL_PTR || (is_mem_ptr(a) && a->nn);
-   }
-   if (_mesa_hash_table_search(seen, v))
-      return false;
-   if (depth > 256)
-      return true;
-   _mesa_hash_table_insert(seen, v, v);
-   if (LLVMIsAConstantPointerNull(v))
-      return true;
-   if (LLVMIsAUndefValue(v) || LLVMIsAPoisonValue(v))
-      return false; /* undef may be taken as any pointer: the other incoming one */
-   if (LLVMIsAArgument(v) || LLVMIsAGlobalVariable(v) || LLVMIsAConstantExpr(v)) {
-      const struct aval *a = get(c, v);
-      return a && a->kind == AV_NULL_PTR;
-   }
-   if (!LLVMIsAInstruction(v))
-      return false;
-   switch (LLVMGetInstructionOpcode(v)) {
-   case LLVMGetElementPtr:
-   case LLVMBitCast:
-   case LLVMAddrSpaceCast:
-      return ptr_may_null_rec(c, LLVMGetOperand(v, 0), seen, depth + 1);
-   case LLVMSelect:
-      return ptr_may_null_rec(c, LLVMGetOperand(v, 1), seen, depth + 1) ||
-             ptr_may_null_rec(c, LLVMGetOperand(v, 2), seen, depth + 1);
-   case LLVMPHI:
-      for (unsigned i = 0, n = LLVMCountIncoming(v); i < n; i++)
-         if (ptr_may_null_rec(c, LLVMGetIncomingValue(v, i), seen, depth + 1))
-            return true;
-      return false;
-   default:
-      return false;
-   }
-}
-
-static bool
-ptr_may_null(struct ctx *c, LLVMValueRef v)
-{
-   struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
-   const bool r = ptr_may_null_rec(c, v, seen, 0);
-   _mesa_hash_table_destroy(seen, NULL);
-   return r;
-}
-
-static bool
-ptr_root_all_null(struct ctx *c, LLVMValueRef v)
-{
-   struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
-   const bool r = ptr_null_rec(c, v, seen, 0);
-   _mesa_hash_table_destroy(seen, NULL);
-   return r;
 }
 
 /* ---- instructions ---------------------------------------------------------- */
@@ -4704,24 +4493,21 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
              LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
             /* pointer phi: all incoming pointers derive from the same buffer
              * (checked), so the phi is over the byte offset */
-            struct aval root;
-            if (ptr_root_all_null(c, inst)) {
+            struct mf_air_pointer root;
+            if (pointer_query(c, inst, MF_AIR_ALL_NULL, NULL)) {
                /* every incoming pointer is null (absent function-constant arguments) */
                new_val(c, inst, AV_NULL_PTR)->res = ~0u;
                continue;
             }
-            uint64_t many = 0;
-            if (!ptr_root_of(c, inst, &root)) {
-               if (!(many = ptr_cand_of(c, inst))) {
-                  fail(c, "phi of pointers into different (or unknown) buffers");
-                  break;
-               }
-               memset(&root, 0, sizeof(root));
-               root.kind = AV_PTR_SSBO;
-               root.res = (unsigned)u_bit_scan64(&(uint64_t){ many });
+            if (!pointer_query(c, inst, MF_AIR_POINTER_ROOT, &root) &&
+                !pointer_query(c, inst, MF_AIR_CANDIDATES, &root)) {
+               fail(c, "phi of pointers into different (or unknown) buffers");
+               break;
             }
+            const uint64_t many = root.cand;
             nir_variable *v = nir_local_variable_create(impl, glsl_uint_type(), "pphi");
-            nir_variable *nnv = root.kind != AV_PTR_GLOBAL && ptr_may_null(c, inst)
+            nir_variable *nnv = root.kind != AV_PTR_GLOBAL &&
+                                 pointer_query(c, inst, MF_AIR_MAY_NULL, NULL)
                                    ? nir_local_variable_create(impl, glsl_bool_type(), "pphi_nn") : NULL;
             nir_variable *wv = many ? nir_local_variable_create(impl, glsl_uint_type(), "pphi_which") : NULL;
             util_dynarray_append(&c->phis, ((struct phi_var){ .phi = inst, .var = v, .which = wv, .nn = nnv }));

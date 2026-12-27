@@ -3,6 +3,8 @@
 #define MF_AIR_ANALYSIS_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <llvm-c/Core.h>
 
 /* Check the stable LLVM-C discriminants used by llvm/ir.rs against the
@@ -12,9 +14,9 @@ _Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTy
                "LLVM type kinds");
 _Static_assert(sizeof(LLVMOpcode) == 4 && LLVMFAdd == 9 && LLVMFSub == 11 && LLVMUDiv == 14 &&
                LLVMSDiv == 15 && LLVMURem == 17 && LLVMSRem == 18 && LLVMLShr == 21 && LLVMAShr == 22 &&
-               LLVMLoad == 27 && LLVMStore == 28 && LLVMFPToUI == 33 && LLVMFPToSI == 34 &&
+               LLVMLoad == 27 && LLVMStore == 28 && LLVMGetElementPtr == 29 && LLVMFPToUI == 33 && LLVMFPToSI == 34 &&
                LLVMUIToFP == 35 && LLVMSIToFP == 36 && LLVMBitCast == 41 && LLVMFCmp == 43 &&
-               LLVMPHI == 44 && LLVMCall == 45 && LLVMSelect == 46 && LLVMFreeze == 68,
+               LLVMPHI == 44 && LLVMCall == 45 && LLVMSelect == 46 && LLVMAddrSpaceCast == 60 && LLVMFreeze == 68,
                "LLVM instruction opcodes");
 _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkOnceODRLinkage == 3 &&
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
@@ -31,5 +33,54 @@ bool mf_air_global_is_fixed_table(LLVMValueRef global);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 /* A borrowed static string, or NULL for a plain address. */
 const char *mf_air_opaque_use(LLVMValueRef pointer);
+
+enum aval_kind {
+   AV_VALUE,
+   AV_AGG,
+   AV_PTR_UBO,
+   AV_PTR_SSBO,
+   AV_PTR_SHARED,
+   AV_PTR_PRIV,      /* thread-private memory (alloca): words of a function_temp array */
+   AV_PTR_GLOBAL,    /* a pointer read from an argument buffer: 'offset' is the GPU address (V3D's
+                      * address space is 32 bits), 0 = null */
+   AV_NULL_PTR,
+   AV_TEXTURE,
+   AV_SAMPLER,
+};
+
+/* Only the pointer fields of an aval cross the boundary. The shader owns
+ * the private variable, which is compared by identity and never dereferenced. */
+struct mf_air_pointer {
+   enum aval_kind kind;
+   unsigned res;
+   void *priv;
+   uint64_t cand;
+   bool nn;
+};
+
+enum mf_air_pointer_query {
+   MF_AIR_ALL_NULL,
+   MF_AIR_POINTER_ROOT,
+   MF_AIR_CANDIDATES,
+   MF_AIR_MAY_NULL,
+};
+
+_Static_assert(sizeof(enum aval_kind) == 4 && AV_PTR_UBO == 2 && AV_PTR_SSBO == 3 &&
+               AV_PTR_SHARED == 4 && AV_PTR_PRIV == 5 && AV_PTR_GLOBAL == 6 && AV_NULL_PTR == 7,
+               "AIR pointer kinds");
+_Static_assert(sizeof(struct mf_air_pointer) == 32 && _Alignof(struct mf_air_pointer) == 8 &&
+               offsetof(struct mf_air_pointer, kind) == 0 && offsetof(struct mf_air_pointer, res) == 4 &&
+               offsetof(struct mf_air_pointer, priv) == 8 && offsetof(struct mf_air_pointer, cand) == 16 &&
+               offsetof(struct mf_air_pointer, nn) == 24, "AIR pointer layout");
+_Static_assert(sizeof(enum mf_air_pointer_query) == 4 && MF_AIR_ALL_NULL == 0 && MF_AIR_POINTER_ROOT == 1 &&
+               MF_AIR_CANDIDATES == 2 && MF_AIR_MAY_NULL == 3, "AIR pointer queries");
+
+/* Each synchronous walk has a fresh seen set. Both callbacks borrow the
+ * translator and leave LLVM untouched. Only a resolving lookup can call get().
+ * Root and candidate queries write out on success. Null queries ignore out. */
+typedef bool (*mf_air_pointer_lookup)(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *out);
+typedef bool (*mf_air_pointer_seen)(void *data, LLVMValueRef v, bool record);
+bool mf_air_query_pointer(LLVMValueRef v, enum mf_air_pointer_query query, void *data,
+                          mf_air_pointer_lookup lookup, mf_air_pointer_seen seen, struct mf_air_pointer *out);
 
 #endif

@@ -1,6 +1,6 @@
 //! Borrow the translator's LLVM module for the read-only queries in air_analysis.h.
 
-use super::{Handle, LLVMGetOperand, LLVMIsAFunction, Value};
+use super::{Handle, LLVMGetOperand, LLVMIsAConstantExpr, LLVMIsAFunction, Value};
 use crate::air2nir::analysis;
 use core::ffi::{c_char, c_int};
 use core::iter::from_fn;
@@ -28,6 +28,11 @@ unsafe extern "C" {
     fn LLVMGetNextUse(usage: Handle) -> Handle;
     fn LLVMGetUser(usage: Handle) -> Handle;
     fn LLVMIsAInstruction(value: Handle) -> Handle;
+    fn LLVMIsAConstantPointerNull(value: Handle) -> Handle;
+    fn LLVMIsAUndefValue(value: Handle) -> Handle;
+    fn LLVMIsAPoisonValue(value: Handle) -> Handle;
+    fn LLVMIsAArgument(value: Handle) -> Handle;
+    fn LLVMIsAGlobalVariable(value: Handle) -> Handle;
     fn LLVMIsAMemSetInst(value: Handle) -> Handle;
     fn LLVMIsAMemCpyInst(value: Handle) -> Handle;
     fn LLVMIsAMemMoveInst(value: Handle) -> Handle;
@@ -49,6 +54,7 @@ pub(crate) mod opcode {
     pub const ASHR: u32 = 22;
     pub const LOAD: u32 = 27;
     pub const STORE: u32 = 28;
+    pub const GET_ELEMENT_PTR: u32 = 29;
     pub const FP_TO_UI: u32 = 33;
     pub const FP_TO_SI: u32 = 34;
     pub const UI_TO_FP: u32 = 35;
@@ -58,6 +64,7 @@ pub(crate) mod opcode {
     pub const PHI: u32 = 44;
     pub const CALL: u32 = 45;
     pub const SELECT: u32 = 46;
+    pub const ADDR_SPACE_CAST: u32 = 60;
     pub const FREEZE: u32 = 68;
 }
 
@@ -111,7 +118,40 @@ pub(crate) struct Instruction<'m> {
     value: Value<'m>,
 }
 
+pub(crate) enum PointerSource<'m> {
+    Null,
+    Undef,
+    ArgumentOrConstant,
+    Instruction(Instruction<'m>),
+    Other,
+}
+
 impl<'m> Value<'m> {
+    pub(crate) fn pointer_source(self) -> PointerSource<'m> {
+        if !self.present() {
+            return PointerSource::Other;
+        }
+        // SAFETY: These LLVMIsA queries accept every live value. Only the
+        // checked instruction case produces an Instruction handle.
+        unsafe {
+            if !LLVMIsAConstantPointerNull(self.0).is_null() {
+                PointerSource::Null
+            } else if !LLVMIsAUndefValue(self.0).is_null() || !LLVMIsAPoisonValue(self.0).is_null()
+            {
+                PointerSource::Undef
+            } else if !LLVMIsAArgument(self.0).is_null()
+                || !LLVMIsAGlobalVariable(self.0).is_null()
+                || !LLVMIsAConstantExpr(self.0).is_null()
+            {
+                PointerSource::ArgumentOrConstant
+            } else if !LLVMIsAInstruction(self.0).is_null() {
+                PointerSource::Instruction(Instruction { value: self })
+            } else {
+                PointerSource::Other
+            }
+        }
+    }
+
     pub(crate) fn scalar(self) -> Scalar {
         if !self.present() {
             return Scalar::Other;
@@ -182,7 +222,7 @@ impl<'m> Instruction<'m> {
     }
 
     pub(crate) fn opcode(self) -> u32 {
-        // SAFETY: Only the instruction and use iterators construct Instruction.
+        // SAFETY: Instruction is constructed only for verified LLVM instructions.
         unsafe { LLVMGetInstructionOpcode(self.value.0) }
     }
 

@@ -260,6 +260,7 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
@@ -319,7 +320,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -539,6 +540,13 @@ memory writes and uses of values. On Linux ARM64 the native fixture harness with
 23.1 runtime compared 2,136 instructions, 16 globals and 106 reflection lookups across 19 modules. These checks
 use the actual LLVM API separately from the portable Bazel reflection tests. C still owns the translator's
 instruction loop, LLVM module lifetime and NIR emission outside the ported operations.
+
+Four pointer queries from `2bcf1b8` now run in Rust during control-flow translation. The LLVM 23.1 host
+comparison matched 13,644 walks in 20 modules, including cyclic phis, different buffers and lazy global
+resolution. A separate temporary stress module matched 12,456 walks. The query harness ran with native ASan
+and UBSan. A supplemental translation comparison matched 41 serialized shaders and nine rejections. It used
+temporary LLVM branch declarations and disabled the UBSan pointer-overflow check after a diagnostic in Mesa’s
+empty list iteration. Verify the full translator with matching LLVM headers on macOS.
 
 ### Compositor verification evidence
 

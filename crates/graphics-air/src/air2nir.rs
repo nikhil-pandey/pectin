@@ -7,6 +7,7 @@ use core::f64::consts::LOG2_E;
 
 pub(crate) mod analysis;
 pub(crate) mod intrinsic;
+pub(crate) mod pointer;
 
 // LLVM shift counts have the value's width. V3D itself widens narrow
 // counts but NIR needs the low 32 bits before splitting a 64-bit shift.
