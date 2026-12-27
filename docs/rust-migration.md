@@ -660,6 +660,11 @@ removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
 
+**Empty AIR phi lists.** At `2c3d612`, the shared-job test under UBSan stopped at each empty phi list in
+`emit_cfg`. Mesa's iteration macro adds the byte count to the data pointer even when both are zero. Index
+the existing elements by count so empty lists perform no pointer arithmetic. This also addresses the earlier
+translation harness diagnostic. Nonempty lists retain their storage and traversal order.
+
 **AIR loop uniformity.** At `6867c23`, MemorySanitizer reported a read of uninitialized stack storage in
 `s32_uniform`. Branch traversal skips a slot before checking the condition for cycles. With a loop conditioned
 on `threadID < 32`, placing that condition in the skipped slot changed the result from varying to uniform.

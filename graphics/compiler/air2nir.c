@@ -4612,7 +4612,8 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    }
 
    /* phi stores at the end of each predecessor */
-   util_dynarray_foreach(&c->phis, struct phi_var, pv) {
+   for (unsigned j = 0; j < util_dynarray_num_elements(&c->phis, struct phi_var); ++j) {
+      struct phi_var *pv = util_dynarray_element(&c->phis, struct phi_var, j);
       if (c->failed)
          break;
       LLVMValueRef phi = pv->phi;
@@ -4659,7 +4660,8 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    }
 
    /* struct phis: member stores */
-   util_dynarray_foreach(&c->aggphis, struct phi_var, pv) {
+   for (unsigned j = 0; j < util_dynarray_num_elements(&c->aggphis, struct phi_var); ++j) {
+      struct phi_var *pv = util_dynarray_element(&c->aggphis, struct phi_var, j);
       if (c->failed)
          break;
       LLVMValueRef phi = pv->phi;
