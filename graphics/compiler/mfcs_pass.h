@@ -167,12 +167,37 @@ _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&
                offsetof(struct mf_bo, size) == 8 && offsetof(struct mf_bo, no_sync) == 24 &&
                offsetof(struct mf_bo, no_post_sync) == 25 && offsetof(struct mf_bo, shared_read) == 27 &&
-               offsetof(struct mf_bo, surface_id) == 68, "render buffer wrapper");
+               offsetof(struct mf_bo, binning) == 28 && offsetof(struct mf_bo, surface_id) == 68,
+               "render buffer wrapper");
 /* A missing pool or binding returns UINT32_MAX. Borrow one chunk at a time. */
 uint32_t pectin_pick_pool(struct pectin_pools pools, bool compact, uint32_t limit);
 bool pectin_conflicts(struct pectin_access access, const struct mf_bo *wrappers, uint32_t count);
 uint32_t pectin_merge_binding(struct pectin_access access, struct mf_bo *wrappers, uint32_t count,
                               uint32_t size, bool no_sync, bool no_post_sync);
+
+/* Under the compiler lock, retire the oldest pass before freeing it.
+ * Reads return the queue receipt or fault. Copy and render completion
+ * return success. Arguments carry the render sequence, store success
+ * or ticket fault respectively. All callbacks return synchronously. */
+enum {
+   RP_RETIRE_CLEAR_FAULT, RP_RETIRE_COPIES, RP_RETIRE_RECEIPT, RP_RETIRE_SUBMIT,
+   RP_RETIRE_RENDER, RP_RETIRE_MARK, RP_RETIRE_INVALIDATE, RP_RETIRE_READ_FAULT,
+   RP_RETIRE_FAIL, RP_RETIRE_DEQUEUE,
+};
+typedef uint64_t (*pectin_retire_step)(void *pass, uint8_t step, uint64_t value);
+uint64_t pectin_pass_receipt(void *pass, pectin_retire_step perform);
+void pectin_retire_pass(void *pass, pectin_retire_step perform);
+bool pectin_complete_copies(uint64_t receipts[MFCS_MAX_LEVELS], uint32_t levels, uint32_t handle,
+                             bool (*wait)(uint64_t), void (*invalidate)(uint32_t, uint32_t));
+
+/* Query the locked queue by index. No query overlaps retirement. A wait
+ * on an input chunk can retire earlier passes, never the chunk's owner. */
+typedef bool (*pectin_pass_conflicts)(uint32_t index, struct pectin_access access);
+void pectin_wait_storage(struct pectin_access access, uint32_t pending, uint32_t (*output)(uint32_t),
+                         pectin_pass_conflicts conflicts, void (*retire)(void));
+bool pectin_resource_idle(uint32_t handle, uint32_t pending, pectin_pass_conflicts conflicts);
+bool pectin_wait_inputs(const struct mf_bo *wrappers, uint32_t count,
+                        void (*storage)(struct pectin_access), bool (*writer)(uint32_t));
 
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 struct pectin_counter {

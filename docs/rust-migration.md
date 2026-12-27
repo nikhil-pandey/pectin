@@ -293,6 +293,7 @@ flowchart TD
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> Split[Draw capacity and split pass storage]
     Split --> RenderSubmit[Queue admission, store damage and submission]
+    RenderSubmit --> Retirement[Receipt completion, pass retirement and storage waits]
     RenderSubmit --> Finish[Pass splits and final job completion]
     Finish --> Visibility[Visibility counter layout and accumulation]
     Visibility --> V3D
@@ -398,7 +399,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -749,6 +750,11 @@ before and after the switch. Both Darwin objects reference Rust. Run the thread 
 The visibility counter port from `3e40a83` matched all 32,768 offsets and their misaligned and short-buffer
 cases. The existing clip workload passed counting, boolean accumulation, zero draws and preservation of
 untouched bytes. Native code retains buffer allocation and synchronization.
+
+Pass retirement from `212bf17` matched 256 retirement and receipt traces, 2,048 storage waits and idle queries,
+copy failures and input ordering. The mip-cache test passes its original arguments as one access record.
+Both Darwin objects reference all six exports. Mip cache, open passes, depth/stencil, targets, clip and
+131 shared jobs passed offline on Linux ARM64. Verify actual queue completion and atomic publication on the Pi.
 
 Render capacity from `9ac1c03` matched 15,420 layer and buffer budgets, 32 depth/stencil combinations and
 65,536 compact-list and mip decisions. Packed depth and stencil still reserve two transient buffers when

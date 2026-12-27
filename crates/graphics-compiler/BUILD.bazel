@@ -22,6 +22,7 @@ rust_static_library(
         "src/render/stage.rs",
         "src/render_ffi.rs",
         "src/resources.rs",
+        "src/resources/retirement.rs",
         "src/sampling_nir.rs",
         "src/sampling_nir/imageblock.rs",
         "src/schedule.rs",

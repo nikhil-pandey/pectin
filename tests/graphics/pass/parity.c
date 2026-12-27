@@ -318,6 +318,197 @@ check_resources(void)
    }
 }
 
+/* Retirement order in mfcs.c at 212bf17. A copy error never skips waiting
+ * for the render, and a missing shared receipt forces just one submission. */
+struct retirement {
+   uint64_t receipt, published, sequence, mark, failure;
+   uint32_t fault;
+   bool copied, rendered;
+   unsigned count;
+   uint8_t steps[12];
+};
+
+static uint64_t
+retire_step(void *context, uint8_t step, uint64_t value)
+{
+   struct retirement *r = context;
+   assert(r->count < COUNT(r->steps));
+   r->steps[r->count++] = step;
+   switch (step) {
+   case RP_RETIRE_COPIES: return r->copied;
+   case RP_RETIRE_RECEIPT: return r->receipt;
+   case RP_RETIRE_SUBMIT: r->receipt = r->published; break;
+   case RP_RETIRE_RENDER: r->sequence = value; return r->rendered;
+   case RP_RETIRE_MARK: r->mark = value; break;
+   case RP_RETIRE_READ_FAULT: return r->fault;
+   case RP_RETIRE_FAIL: r->failure = value; break;
+   }
+   return 0;
+}
+
+static void
+check_retirement(void)
+{
+   const uint64_t receipts[] = {0, 1, UINT64_MAX - 1, MF_PART_FAILED};
+   unsigned traces = 0;
+   for (unsigned i = 0; i < COUNT(receipts); ++i)
+      for (unsigned j = 0; j < COUNT(receipts); ++j)
+         for (unsigned flags = 0; flags < 16; ++flags) {
+            struct retirement r = {
+               .receipt = receipts[i], .published = receipts[j], .copied = flags & 1,
+               .rendered = flags & 2, .fault = flags >> 2,
+            };
+            const uint64_t receipt = r.receipt ? r.receipt : r.published;
+            const bool accepted = receipt && receipt != MF_PART_FAILED;
+            const bool ok = accepted && r.copied && r.rendered;
+            struct retirement probe = r;
+            assert(pectin_pass_receipt(&probe, retire_step) == (receipt ? receipt : MF_PART_FAILED));
+            assert(probe.count == (r.receipt ? 1 : 3));
+
+            uint8_t steps[12] = {RP_RETIRE_CLEAR_FAULT, RP_RETIRE_COPIES, RP_RETIRE_RECEIPT};
+            unsigned n = 3;
+            if (!r.receipt) {
+               steps[n++] = RP_RETIRE_SUBMIT;
+               steps[n++] = RP_RETIRE_RECEIPT;
+            }
+            if (accepted) steps[n++] = RP_RETIRE_RENDER;
+            steps[n++] = RP_RETIRE_MARK;
+            if (!ok) {
+               steps[n++] = RP_RETIRE_INVALIDATE;
+               steps[n++] = RP_RETIRE_READ_FAULT;
+               steps[n++] = RP_RETIRE_FAIL;
+            }
+            steps[n++] = RP_RETIRE_DEQUEUE;
+            pectin_retire_pass(&r, retire_step);
+            assert(n == r.count && !memcmp(r.steps, steps, n));
+            assert(r.mark == ok && r.sequence == (accepted ? receipt : 0));
+            assert(r.failure == (ok ? 0 : r.fault ? r.fault : 4));
+            ++traces;
+         }
+   printf("Matched %u retirement traces and shared receipt queries\n", traces);
+}
+
+static struct mf_bo pending[RP_MAX_POOLS - 1];
+static unsigned events[64], nevents;
+
+static void
+record_event(unsigned event)
+{
+   assert(nevents < COUNT(events));
+   events[nevents++] = event;
+}
+
+static uint32_t
+pending_output(uint32_t index)
+{
+   record_event(100 + index);
+   return index % 4 == 0 ? 9 : 0;
+}
+
+static bool
+pending_conflict(uint32_t index, struct pectin_access access)
+{
+   record_event(200 + index);
+   return pectin_conflicts(access, &pending[index], 1);
+}
+
+static void
+retire_oldest(void)
+{
+   record_event(300);
+}
+
+static void
+check_waits(void)
+{
+   unsigned cases = 0;
+   for (unsigned i = 0; i < COUNT(pending); ++i)
+      pending[i] = (struct mf_bo){
+         .handle = 1 + i % 4, .offset = 64, .shared_read = i & 4, .surface_id = i % 3 ? 0 : 8,
+      };
+   for (unsigned n = 0; n <= COUNT(pending); ++n)
+      for (unsigned bits = 0; bits < 128; ++bits) {
+         const uint32_t handle = bits & 7, sid = bits & 8 ? 8 + ((bits >> 4) & 1) : 0;
+         const struct pectin_access access = {handle, bits & 32 ? 64 : 0, sid, bits & 64};
+         nevents = 0;
+         if (handle || sid) {
+            for (unsigned i = n; i; --i) {
+               if ((sid && sid == pending_output(i - 1)) || pending_conflict(i - 1, access)) {
+                  while (i--) retire_oldest();
+                  break;
+               }
+            }
+         }
+         unsigned expected[COUNT(events)], count = nevents;
+         memcpy(expected, events, sizeof(expected));
+         nevents = 0;
+         pectin_wait_storage(access, n, pending_output, pending_conflict, retire_oldest);
+         assert(nevents == count && !memcmp(events, expected, count * sizeof(*events)));
+
+         unsigned first = 0;
+         while (first < n && pending[first].handle != handle) ++first;
+         nevents = 0;
+         assert(pectin_resource_idle(handle, n, pending_conflict) == (first == n));
+         assert(nevents == (handle ? first + (first < n) : 0));
+         for (unsigned i = 0; i < nevents; ++i) assert(events[i] == 200 + i);
+         ++cases;
+      }
+   printf("Matched %u storage waits and idle queries\n", cases);
+}
+
+static bool
+wait_copy(uint64_t sequence)
+{
+   record_event(sequence);
+   return sequence != 2 && sequence != 5;
+}
+
+static void
+invalidate_copy(uint32_t handle, uint32_t sid)
+{
+   assert(handle == 17 && !sid);
+   record_event(100);
+}
+
+static void
+wait_storage(struct pectin_access access)
+{
+   assert(access.offset == 64 && access.shared_read && access.surface_id == 12);
+   record_event(access.handle);
+}
+
+static bool
+wait_writer(uint32_t handle)
+{
+   record_event(handle + 100);
+   return handle != 4;
+}
+
+static void
+check_copy_and_input_waits(void)
+{
+   uint64_t receipts[MFCS_MAX_LEVELS] = {1, 2, 0, 4, 5, 6, 7};
+   const unsigned copies[] = {1, 2, 100, 4, 5, 100, 6};
+   nevents = 0;
+   assert(!pectin_complete_copies(receipts, 6, 17, wait_copy, invalidate_copy));
+   assert(nevents == COUNT(copies) && !memcmp(events, copies, sizeof(copies)));
+   for (unsigned i = 0; i < 6; ++i) assert(!receipts[i]);
+   assert(receipts[6] == 7);
+   assert(pectin_complete_copies(receipts, 6, 17, wait_copy, invalidate_copy));
+   assert(nevents == COUNT(copies));
+
+   struct mf_bo inputs[5];
+   for (unsigned i = 0; i < COUNT(inputs); ++i)
+      inputs[i] = (struct mf_bo){
+         .handle = i + 1, .offset = 64, .shared_read = true, .surface_id = 12,
+         .no_sync = i & 1, .binning = i & 2,
+      };
+   const unsigned waits[] = {1, 3, 103, 4, 104};
+   nevents = 0;
+   assert(!pectin_wait_inputs(inputs, COUNT(inputs), wait_storage, wait_writer));
+   assert(nevents == COUNT(waits) && !memcmp(events, waits, sizeof(waits)));
+}
+
 struct submission_trace {
    unsigned flags, count;
    uint8_t steps[12]; /* full split including mirror preparation */
@@ -575,6 +766,9 @@ main(void)
    check_submission();
    check_completion();
    check_resources();
+   check_retirement();
+   check_waits();
+   check_copy_and_input_waits();
    check_counters();
    check_attachments();
    check_images();

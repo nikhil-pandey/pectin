@@ -563,3 +563,113 @@ unsafe extern "C" fn pectin_bind_vertices(
         |buffer, slot, stride, upload| unsafe { perform(context, buffer, slot, stride, upload) },
     )
 }
+
+use crate::resources::retirement;
+
+type Retire = unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64;
+type Conflicts = unsafe extern "C" fn(u32, Access) -> bool;
+
+/// # Safety
+/// Lend a live queued pass under the compiler lock. The callback must
+/// synchronously acquire its receipt or submit the compositor job without
+/// unwinding or releasing the pass.
+// SAFETY: Sole implementation of pectin_pass_receipt in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_receipt(pass: *mut c_void, perform: Retire) -> u64 {
+    // SAFETY: Native code retains the pass and handles both atomic reads.
+    retirement::receipt(|step, value| unsafe { perform(pass, step, value) })
+}
+
+/// # Safety
+/// Supply the oldest queued pass under the compiler lock and keep it alive
+/// through return. The synchronous, non-unwinding callback must perform the
+/// native operations in mfcs_pass.h, including dequeue without freeing.
+// SAFETY: Sole implementation of pectin_retire_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_retire_pass(pass: *mut c_void, perform: Retire) {
+    // SAFETY: The callback owns all access to the pass and queue.
+    retirement::retire(|step, value| unsafe { perform(pass, step, value) })
+}
+
+/// # Safety
+/// Lend the shadow's initialized 15-entry receipt array exclusively under
+/// the compiler lock. The validated mip count selects its active prefix.
+/// Both callbacks must be synchronous, must not unwind and must not touch
+/// the receipt block. The handle belongs to the shadow being checked.
+// SAFETY: Sole implementation of pectin_complete_copies in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_complete_copies(
+    receipts: &mut [u64; 15],
+    levels: u32,
+    handle: u32,
+    wait: unsafe extern "C" fn(u64) -> bool,
+    invalidate: unsafe extern "C" fn(u32, u32),
+) -> bool {
+    retirement::copies(
+        receipts,
+        levels,
+        // SAFETY: Only live queued copies reach the wait callback.
+        |sequence| unsafe { wait(sequence) },
+        // SAFETY: The cache is locked and disjoint from the receipt array.
+        || unsafe { invalidate(handle, 0) },
+    )
+}
+
+/// # Safety
+/// Hold the compiler lock for all callbacks. Supply the live queue length
+/// and read-only queries for each pass. Each retirement consumes its oldest
+/// pass. All callbacks must be synchronous and non-unwinding.
+// SAFETY: Sole implementation of pectin_wait_storage in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wait_storage(
+    access: Access,
+    pending: u32,
+    output: unsafe extern "C" fn(u32) -> u32,
+    conflicts: Conflicts,
+    retire: unsafe extern "C" fn(),
+) {
+    access.wait(
+        pending,
+        // SAFETY: All lookups use live indices before the first removal.
+        |index| unsafe { output(index) },
+        // SAFETY: The read-only query borrows a single live pass.
+        |index, access| unsafe { conflicts(index, access) },
+        // SAFETY: No lookup survives retirement. At most pending passes are consumed.
+        || unsafe { retire() },
+    )
+}
+
+/// # Safety
+/// Lend the locked queue length and a synchronous, non-unwinding read-only
+/// query valid for each queued pass.
+// SAFETY: Sole implementation of pectin_resource_idle in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_resource_idle(handle: u32, pending: u32, conflicts: Conflicts) -> bool {
+    // SAFETY: All lookups use live indices and leave the queue intact.
+    Access::idle(handle, pending, |index, access| unsafe {
+        conflicts(index, access)
+    })
+}
+
+/// # Safety
+/// Lend the initialized wrapper prefix of the pass being recorded, aligned
+/// and immutable for the call. The synchronous, non-unwinding waits may
+/// retire older passes but must not mutate or free these wrappers.
+// SAFETY: Sole implementation of pectin_wait_inputs in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wait_inputs(
+    wrappers: *const Binding,
+    count: u32,
+    storage: unsafe extern "C" fn(Access),
+    writer: unsafe extern "C" fn(u32) -> bool,
+) -> bool {
+    // SAFETY: The locked pass owns the initialized chunk through all waits.
+    let bindings = unsafe { core::slice::from_raw_parts(wrappers, count as usize) };
+    retirement::wait_inputs(
+        bindings,
+        // SAFETY: Only older passes can retire while this call holds the compiler lock.
+        |access| unsafe { storage(access) },
+        // SAFETY: The backend remains live through the synchronous writer waits.
+        |handle| unsafe { writer(handle) },
+    )
+}

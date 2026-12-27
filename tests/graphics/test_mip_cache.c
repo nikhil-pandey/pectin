@@ -208,7 +208,7 @@ static void desktop(void)
    CHECK(rp_submit_render(desktop_pass(&ticket, 22, 2), &cl));
    CHECK(completed == start && ticket.outstanding == 2 && marks[1] == 1 && marks[2] == 1);
    /* Different import of the first surface. The unrelated second job stays pending. */
-   rp_wait_storage_locked(31, 0, false, 1);
+   rp_wait_storage_locked((struct pectin_access){.handle = 31, .surface_id = 1});
    CHECK(completed == start + 1 && marks[1] == 2 && marks[2] == 1);
    struct mfrp_pass *next = desktop_pass(&ticket, 32, 2);
    CHECK(rp_wrap_buffer(next, &(struct mfcs_buffer){.handle=40, .surface_id=3}, true));

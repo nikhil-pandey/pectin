@@ -4583,20 +4583,21 @@ rp_mark_store(const struct mfrp_pass *ps, bool ok)
    out->mark(out->sid, out->width, out->height, r.x0, r.y0, r.x1, r.y1);
 }
 
-/* The outcome of the pass's queued texture copies. They ran before its render job. */
+static bool
+rp_wait_copy(uint64_t sequence)
+{
+   return mf_iokit_wait_seqno(g_kio_used, sequence);
+}
+
+/* Check every queued copy even after a failed transfer. */
 static bool
 rp_copies_ok(struct mfrp_pass *ps)
 {
    bool ok = true;
    for (uint32_t i = 0; i < ps->nshadow_copied; i++) {
       struct rp_shadow *sh = &ps->shadow[i];
-      for (uint32_t l = 0; l < sh->levels; l++) {
-         if (sh->receipts[l] && !mf_iokit_wait_seqno(g_kio_used, sh->receipts[l])) {
-            shadow_cache_invalidate_locked(sh->handle, 0);
-            ok = false;
-         }
-         sh->receipts[l] = 0;
-      }
+      ok &= pectin_complete_copies(sh->receipts, sh->levels, sh->handle, rp_wait_copy,
+                                   shadow_cache_invalidate_locked);
    }
    return ok;
 }
@@ -4619,40 +4620,55 @@ mfrp_pass_share(struct mfrp_pass *ps, const void *surface)
    ps->share = surface;
 }
 
-/* The queue number of a submitted pass. A shared one is sent off now if that has not happened. */
+/* Keep the atomic accesses next to their native owners. The compositor
+ * can publish a shared receipt while another thread holds g_lock. */
 static uint64_t
-rp_receipt(struct mfrp_pass *ps)
+rp_retire_step(void *context, uint8_t step, uint64_t value)
 {
-   uint64_t receipt = __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
-   if (!receipt) {
+   _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
+                  "Rust render retirement status");
+   struct mfrp_pass *ps = context;
+   switch (step) {
+   case RP_RETIRE_CLEAR_FAULT:
+      __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
+      break;
+   case RP_RETIRE_COPIES: return rp_copies_ok(ps);
+   case RP_RETIRE_RECEIPT: return __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
+   case RP_RETIRE_SUBMIT:
       g_submit_jobs();
-      receipt = __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
+      break;
+   case RP_RETIRE_RENDER: return mf_iokit_finish_cl(g_kio_used, &ps->submitted, value, ps->post_sync);
+   case RP_RETIRE_MARK:
+      rp_mark_store(ps, value != 0);
+      break;
+   case RP_RETIRE_INVALIDATE:
+      for (uint32_t i = 0; i < ps->nrt; i++)
+         if (ps->rts[i].surf.bo) shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
+      break;
+   case RP_RETIRE_READ_FAULT: return __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
+   case RP_RETIRE_FAIL: {
+      uint32_t none = PECTIN_FAULT_NONE;
+      __atomic_compare_exchange_n(&ps->ticket->fault, &none, (uint32_t)value, false,
+                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+      __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
+      break;
    }
-   return receipt ? receipt : MF_PART_FAILED;
+   case RP_RETIRE_DEQUEUE:
+      --in_flight_count;
+      memmove(in_flight, in_flight + 1, in_flight_count * sizeof(in_flight[0]));
+      __atomic_sub_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
+      __atomic_sub_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
+      break;
+   default: abort();
+   }
+   return 0;
 }
 
 static void
 rp_retire_locked(void)
 {
    struct mfrp_pass *ps = in_flight[0];
-   __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
-   bool ok = rp_copies_ok(ps);
-   const uint64_t receipt = rp_receipt(ps);
-   ok &= receipt != MF_PART_FAILED && mf_iokit_finish_cl(g_kio_used, &ps->submitted, receipt, ps->post_sync);
-   rp_mark_store(ps, ok);
-   if (!ok) {
-      for (uint32_t i = 0; i < ps->nrt; i++)
-         if (ps->rts[i].surf.bo) shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
-      uint32_t none = PECTIN_FAULT_NONE;
-      const uint32_t last = __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
-      const uint32_t fault = last ? last : PECTIN_FAULT_OTHER;
-      __atomic_compare_exchange_n(&ps->ticket->fault, &none, fault, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-      __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
-   }
-   --in_flight_count;
-   memmove(in_flight, in_flight + 1, in_flight_count * sizeof(in_flight[0]));
-   __atomic_sub_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
-   __atomic_sub_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
+   pectin_retire_pass(ps, rp_retire_step);
    rp_pass_free_locked(ps);
 }
 
@@ -4671,30 +4687,31 @@ mfrp_desktop_barrier(void)
    pthread_mutex_unlock(&g_lock);
 }
 
-/* Search newest first, including earlier aliases after a matching read.
- * Only two reads of one owned allocation may pass each other. CPU access,
- * destruction and unknown bindings require exclusive access. */
-static void
-rp_wait_storage_locked(uint32_t handle, uint32_t va, bool shared_read, uint32_t sid)
+static uint32_t
+rp_pending_output(uint32_t index)
 {
-   if (!handle && !sid) return;
-   const struct pectin_access access = {handle, va, sid, shared_read};
-   for (unsigned i = in_flight_count; i; --i) {
-      const struct mfrp_pass *ps = in_flight[i - 1];
-      bool conflict = sid && sid == ps->output.sid;
-      for (const struct rp_chunk *c = ps->wraps; !conflict && c; c = c->next)
-         conflict = pectin_conflicts(access, c->bo, c->used);
-      if (conflict) {
-         while (i--) rp_retire_locked();
-         return;
-      }
-   }
+   return in_flight[index]->output.sid;
+}
+
+static bool
+rp_pending_conflicts(uint32_t index, struct pectin_access access)
+{
+   for (const struct rp_chunk *c = in_flight[index]->wraps; c; c = c->next)
+      if (pectin_conflicts(access, c->bo, c->used))
+         return true;
+   return false;
+}
+
+static void
+rp_wait_storage_locked(struct pectin_access access)
+{
+   pectin_wait_storage(access, in_flight_count, rp_pending_output, rp_pending_conflicts, rp_retire_locked);
 }
 
 static void
 rp_wait_access_locked(uint32_t handle, uint32_t va, bool shared_read)
 {
-   rp_wait_storage_locked(handle, va, shared_read, 0);
+   rp_wait_storage_locked((struct pectin_access){handle, va, 0, shared_read});
 }
 
 static void
@@ -4724,12 +4741,8 @@ int
 mfrp_resource_idle(uint32_t handle)
 {
    if (!handle || !in_flight_count) return true;
-   const struct pectin_access access = {.handle = handle};
-   bool idle = true;
    pthread_mutex_lock(&g_lock);
-   for (unsigned i = 0; idle && i < in_flight_count; ++i)
-      for (const struct rp_chunk *c = in_flight[i]->wraps; idle && c; c = c->next)
-         idle = !pectin_conflicts(access, c->bo, c->used);
+   const bool idle = pectin_resource_idle(handle, in_flight_count, rp_pending_conflicts);
    pthread_mutex_unlock(&g_lock);
    return idle;
 }
@@ -4739,7 +4752,7 @@ mfrp_wait_surface(uint32_t handle, uint32_t sid)
 {
    if (!in_flight_count) return;
    pthread_mutex_lock(&g_lock);
-   rp_wait_storage_locked(handle, 0, false, sid);
+   rp_wait_storage_locked((struct pectin_access){.handle = handle, .surface_id = sid});
    pthread_mutex_unlock(&g_lock);
 }
 
@@ -4910,14 +4923,15 @@ rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
             continue;
          for (uint32_t k = 0; k < prior->nshadow; ++k)
             if (prior->shadow[k].dst.bo->handle == sh->dst.bo->handle) {
-               (void)rp_receipt(prior);
+               (void)pectin_pass_receipt(prior, rp_retire_step);
                break;
             }
       }
       /* A queued copy runs after the jobs submitted before it. A direct one, and a sync by the CPU, wait. */
       const struct pectin_copy_mode mode = pectin_shadow_mode(rp_queues(ps), sh->dst.bo->no_sync, sh->src.bo->no_sync);
       if (mode.wait)
-         rp_wait_storage_locked(sh->handle, sh->src.bo->offset, sh->src.bo->shared_read, sh->src.bo->surface_id);
+         rp_wait_storage_locked((struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id,
+                                                        sh->src.bo->shared_read});
       const uint32_t dirty = sh->cache_ent ? pectin_shadow_dirty(sh->cache_ent->dirty_levels, sh->levels) : 0;
       if (!tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, dirty ? dirty : UINT32_MAX,
                                   sh->level_offset, sh->level_pitch,
@@ -4970,25 +4984,20 @@ mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
       ps->rts[0].surf.bo->surface_id = output.sid;
 }
 
-/* The pass can submit intermediate jobs while recording a draw. Every store
- * needs to participate, even if the encoder is discarded before pass_end. */
+static bool
+rp_wait_writer(uint32_t handle)
+{
+   return mf_iokit_wait_writer(g_kio_used, handle);
+}
+
+/* Another encoder can submit between draws. Recheck all client allocations
+ * before each store, including intermediate jobs submitted before pass_end. */
 static bool
 rp_wait_inputs(const struct mfrp_pass *ps)
 {
-   // All client allocations are in wraps. Recheck here because another
-   // encoder can submit between two draws. Job-private allocations remain
-   // in the pool and are never handed out until the receipt is complete.
-   // The kernel renders in submission order, but it can start this job's
-   // geometry step while the previous job still renders. Wait for memory
-   // that step may access, and for memory the CPU syncs before the job.
    for (const struct rp_chunk *c = ps->wraps; c && g_kio_used; c = c->next)
-      for (uint32_t b = 0; b < c->used; ++b) {
-         const struct mf_bo *bo = &c->bo[b];
-         if (bo->binning || !bo->no_sync)
-            rp_wait_storage_locked(bo->handle, bo->offset, bo->shared_read, bo->surface_id);
-         if (bo->binning && !mf_iokit_wait_writer(g_kio_used, bo->handle))
-            return false;
-      }
+      if (!pectin_wait_inputs(c->bo, c->used, rp_wait_storage_locked, rp_wait_writer))
+         return false;
    return true;
 }
 

@@ -1,6 +1,8 @@
 //! Render-pass pool choice and client buffer dependencies under the compiler lock.
 #![forbid(unsafe_code)]
 
+pub(crate) mod retirement;
+
 use core::mem::{MaybeUninit, offset_of};
 
 #[repr(C)]
@@ -42,11 +44,13 @@ pub struct Binding {
     no_post_sync: bool,
     client: u8,
     shared_read: bool,
-    private: [MaybeUninit<u8>; 40],
+    binning: bool,
+    private: [MaybeUninit<u8>; 39],
     surface_id: u32,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Access {
     handle: u32,
     offset: u32,
@@ -98,7 +102,7 @@ const _: () = {
     assert!(offset_of!(Binding, handle) == 0 && offset_of!(Binding, offset) == 4);
     assert!(offset_of!(Binding, size) == 8 && offset_of!(Binding, no_sync) == 24);
     assert!(offset_of!(Binding, no_post_sync) == 25 && offset_of!(Binding, shared_read) == 27);
-    assert!(offset_of!(Binding, surface_id) == 68);
+    assert!(offset_of!(Binding, binning) == 28 && offset_of!(Binding, surface_id) == 68);
     assert!(size_of::<Access>() == 16 && align_of::<Access>() == 4);
     assert!(offset_of!(Access, handle) == 0 && offset_of!(Access, offset) == 4);
     assert!(offset_of!(Access, surface_id) == 8 && offset_of!(Access, shared_read) == 12);
