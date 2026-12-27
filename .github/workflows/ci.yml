@@ -15,18 +15,21 @@ concurrency:
 
 jobs:
   rust:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.BUILDBUDDY_ENABLED != 'true'
     name: Rust parity (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy:
+    strategy: &rust-strategy
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &rust-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+      - &rust-bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           cache-save: false
       - name: Check C and Rust through the native interfaces
@@ -35,6 +38,38 @@ jobs:
         run: bazel test --config=ci --config=release //crates/...
       - name: Check native code with AddressSanitizer and UndefinedBehaviorSanitizer
         run: bazel test --config=ci --config=sanitize //crates/...
+
+  rust-trusted:
+    name: Trusted Rust parity (${{ matrix.os }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.BUILDBUDDY_ENABLED == 'true'
+    # Restrict this environment to the main branch before adding the key.
+    environment: buildbuddy
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy: *rust-strategy
+    steps:
+      - *rust-checkout
+      - *rust-bazel
+      - name: Run public Rust checks and populate BuildBuddy
+        shell: bash
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          set -euo pipefail
+          : "${BUILDBUDDY_API_KEY:?Set the buildbuddy environment secret before enabling uploads}"
+          umask 077
+          auth=$(mktemp "$RUNNER_TEMP/buildbuddy.XXXXXXXX")
+          trap 'rm -f "$auth"' EXIT
+          printf 'build:buildbuddy-auth --remote_header=x-buildbuddy-api-key=%s\n' "$BUILDBUDDY_API_KEY" > "$auth"
+          printf 'build:buildbuddy-auth --bes_header=x-buildbuddy-api-key=%s\n' "$BUILDBUDDY_API_KEY" >> "$auth"
+          unset BUILDBUDDY_API_KEY
+          run_public_checks() {
+            bazel --bazelrc="$auth" test --noannounce_rc --config=ci --config=buildbuddy --remote_upload_local_results \
+              "$@" //crates/...
+          }
+          run_public_checks
+          run_public_checks --config=release
+          run_public_checks --config=sanitize
 
   host:
     name: Apple silicon host tests

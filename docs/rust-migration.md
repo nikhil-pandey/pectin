@@ -121,6 +121,23 @@ Keep the lockfiles fixed in CI. Pin compatible versions when implementing the fo
 - Confirm reuse with a cold build, an unchanged repeat and a one-crate edit. Inspect cache hits and rebuilt dependents
   in BuildBuddy. Check that a PR produces zero shared writes. Never reuse cached results as evidence of a fresh Pi run.
 
+For local public-source builds, put both lines below in the ignored `user.bazelrc` with a read-only
+BuildBuddy key. Keep the file private. The profile requires this configuration and enables authenticated
+build events as well as cache reads. Use `bazel test --config=buildbuddy //crates/...` to opt in. Avoid
+printing rc contents or enabling `--announce_rc` when credentials are present.
+
+```text
+build:buildbuddy-auth --remote_header=x-buildbuddy-api-key=READ_ONLY_KEY
+build:buildbuddy-auth --bes_header=x-buildbuddy-api-key=READ_ONLY_KEY
+```
+
+To enable trusted publishing, first create the `buildbuddy` GitHub environment and restrict deployments to
+the `main` branch. Store `BUILDBUDDY_API_KEY` with cache write access only in that environment. Set the
+repository variable `BUILDBUDDY_ENABLED` to `true` last. The protected push job replaces the ordinary Rust
+matrix for those pushes. It fails if the credential is missing and removes the temporary rc file on exit.
+PRs and manual runs use the ordinary matrix without the environment or a remote endpoint. Native jobs never
+select this profile. Leave publishing disabled until the environment restriction is in place.
+
 Start with Linux x86-64, Linux ARM64 and macOS ARM64 for portable crates. Select compatible platforms explicitly for
 Apple frameworks, host tools and freestanding targets. Run rustfmt and Clippy through Bazel alongside existing host
 checks. Keep the native suites visible until their coverage is accounted for. Add the existing QEMU CPU checks when

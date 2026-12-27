@@ -3,10 +3,17 @@ common --disk_cache=~/.cache/bazel-disk-cache
 common --disk_cache_gc_max_size=20G
 common --test_output=errors
 
-# Authenticated BuildBuddy endpoints belong in user.bazelrc or trusted CI settings.
+# Keep credentials in ignored user.bazelrc or the protected CI environment.
 # Only trusted post-merge jobs may override the read-only default.
 common --remote_upload_local_results=false
 common --remote_cache_compression
+
+# Opt in only for public targets with authenticated cache and build events.
+build:buildbuddy --config=buildbuddy-auth
+build:buildbuddy --remote_cache=grpcs://remote.buildbuddy.io
+build:buildbuddy --bes_backend=grpcs://remote.buildbuddy.io
+build:buildbuddy --bes_results_url=https://app.buildbuddy.io/invocation/
+build:buildbuddy --remote_upload_local_results=false
 
 build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect,@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:lint --output_groups=+clippy_checks,+rustfmt_checks
