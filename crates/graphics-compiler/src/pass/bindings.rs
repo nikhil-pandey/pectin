@@ -3,6 +3,21 @@ use crate::compiler::BUFFERS;
 use crate::texture::SLOTS;
 use core::mem::offset_of;
 
+// Slot 31 holds the parameter block. Each stage reserves the same gap
+// between its Metal buffers and textures in the shared draw table.
+const TEXTURE_BASE: u8 = BUFFERS as u8 + 1;
+const FRAGMENT_BASE: u8 = TEXTURE_BASE + SLOTS as u8;
+
+// Only fragment [[buffer(n)]] loads need a new index. Leave the parameter
+// block and all other UBO references untouched.
+pub(crate) fn fragment_ubo(index: u32) -> u32 {
+    if index < BUFFERS as u32 {
+        u32::from(FRAGMENT_BASE) + index
+    } else {
+        index
+    }
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Source {
@@ -25,6 +40,8 @@ pub(crate) struct Binding {
 
 const _: () = {
     assert!(BUFFERS == 31 && SLOTS == 16);
+    assert!(TEXTURE_BASE == 32 && FRAGMENT_BASE == 48);
+    assert!(FRAGMENT_BASE + TEXTURE_BASE == 80);
     assert!(size_of::<Binding>() == 6 && align_of::<Binding>() == 1);
     assert!(offset_of!(Binding, source) == 0 && offset_of!(Binding, slot) == 1);
     assert!(offset_of!(Binding, index) == 2 && offset_of!(Binding, binning) == 3);
@@ -59,9 +76,7 @@ impl Stage {
         texture: impl Fn(usize) -> Option<TextureFlags>,
         mut perform: impl FnMut(Binding) -> bool,
     ) -> Status {
-        // Slot 31 holds the parameter block. Fragment buffers start after
-        // the vertex texture slots, leaving the same gap before their textures.
-        let base = if self.vertex { 0 } else { 48 };
+        let base = if self.vertex { 0 } else { FRAGMENT_BASE };
         for slot in 0..BUFFERS {
             if self.buffers & (1 << slot) == 0 {
                 continue;
@@ -102,7 +117,7 @@ impl Stage {
             if !perform(Binding {
                 source: Source::Texture,
                 slot: slot as u8,
-                index: base + 32 + slot as u8,
+                index: base + TEXTURE_BASE + slot as u8,
                 binning: self.vertex,
                 no_sync: t.clean,
                 shared_read: t.owned && self.read_only,

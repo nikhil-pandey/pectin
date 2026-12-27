@@ -348,6 +348,8 @@ flowchart TD
     Transfers --> CopyShadows[Deferred copies, earlier readers and cache publication]
     Shadow --> JobViews[In-job texture copy reuse and capacity]
     Shadow --> Resources[Job pools and buffer conflicts]
+    Resources --> PoolSizes[In-flight limits and command buffer sizes]
+    StageBuffers --> FragmentSlot[Fragment buffer remapping]
     Resources --> Device
     Compiler --> Usage[Compute resources and workgroup constraints]
     Usage --> Barriers[Workgroup barriers and divergent loop exits]
@@ -457,7 +459,7 @@ flowchart TD
     class DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs integrated
     class VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows integrated
     class TranslatePipeline,RenderCompile,StorePlan,VariantKeys,PreDispatch,Lookup,Admission,CsSetup integrated
-    class Deferred,BindingTrace,Query,CacheState,WorkItems integrated
+    class Deferred,BindingTrace,Query,CacheState,WorkItems,PoolSizes,FragmentSlot integrated
     class Compiler,AIR active
 ```
 
@@ -877,6 +879,11 @@ The pass planner from `3c9b1d9` matched 2,717 plans including independent depth 
 23,618 target records, 18,416 diagnostics and 13,056 texture views. Replaying 6,132 pass descriptions
 with offline V3D geometry matched all 411,869 bytes, covering 567 accepted passes and 5,565 rejections.
 The native adapter retains the GPU resources, geometry queries and tiled copies.
+
+Pool preparation and fragment uniform indices from `78728fe` matched 1,048,576 selection and sizing plans
+and 65,537 indices. The shader rewrite and stage bindings share one Rust layout. Both Darwin objects use
+the Rust plan, queue limit and remap functions. Open passes, depth and stencil, targets, mip cache,
+configuration, draw polling, clip, argument buffers and 131 shared jobs passed on Linux ARM64.
 
 The render pool and resource rules from `6396074` matched 1,048,576 pool choices and 4,096 binding and
 conflict cases. The mip cache and open-pass tests exercised GPU address aliases, readers and writers, and

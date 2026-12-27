@@ -34,6 +34,9 @@ void pectin_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_use
                           const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16],
                           pectin_layout_pitch pitch);
 
+/* Map constant fragment buffer indices to the table populated by pectin_bind_stage. */
+uint32_t pectin_fragment_ubo(uint32_t index);
+
 /* Synchronous under the compiler lock. Keep the pass, client data and
  * 96-entry UBO table live. Only masked slots are visited. For client
  * buffers rp_wrap_buffer checks ownership before permitting shared reads.
@@ -165,6 +168,16 @@ struct pectin_upload pectin_pass_upload(uint32_t count, uint32_t used, uint32_t 
 struct pectin_pools {
    uint16_t allocated, compact, busy;
 };
+struct pectin_pool_plan {
+   uint32_t index, binning, indirect;
+   bool initialize;
+};
+_Static_assert(sizeof(struct pectin_pool_plan) == 16 && _Alignof(struct pectin_pool_plan) == 4 &&
+               offsetof(struct pectin_pool_plan, index) == 0 && offsetof(struct pectin_pool_plan, binning) == 4 &&
+               offsetof(struct pectin_pool_plan, indirect) == 8 && offsetof(struct pectin_pool_plan, initialize) == 12,
+               "render pool plan");
+struct pectin_pool_plan pectin_pool_plan(struct pectin_pools pools, bool compact, bool window_server);
+uint32_t pectin_in_flight_limit(bool window_server);
 struct pectin_access {
    uint32_t handle, offset, surface_id;
    bool shared_read;

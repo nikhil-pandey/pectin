@@ -46,6 +46,26 @@ pub(crate) fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Upload
     }
 }
 
+// Keep one pool available for encoding the next job. Applications can
+// still have more passes open than they have submissions in flight.
+pub(crate) fn in_flight_limit(window_server: bool) -> u32 {
+    if window_server { 15 } else { 3 }
+}
+
+#[repr(C)]
+pub(crate) struct PoolPlan {
+    index: u32,
+    binning: u32,
+    indirect: u32,
+    initialize: bool,
+}
+
+const _: () = {
+    assert!(size_of::<PoolPlan>() == 16 && align_of::<PoolPlan>() == 4);
+    assert!(offset_of!(PoolPlan, index) == 0 && offset_of!(PoolPlan, binning) == 4);
+    assert!(offset_of!(PoolPlan, indirect) == 8 && offset_of!(PoolPlan, initialize) == 12);
+};
+
 #[repr(C)]
 pub struct Pools {
     allocated: u16,
@@ -54,7 +74,26 @@ pub struct Pools {
 }
 
 impl Pools {
-    pub fn pick(self, compact: bool, limit: u32) -> Option<u32> {
+    pub(crate) fn plan(self, compact: bool, window_server: bool) -> PoolPlan {
+        let mut plan = PoolPlan {
+            index: u32::MAX,
+            binning: 0,
+            indirect: 0,
+            initialize: false,
+        };
+        if let Some(index) = self.pick(compact, in_flight_limit(window_server)) {
+            let bit = 1 << index;
+            plan.index = index;
+            plan.initialize = self.allocated & bit == 0 || (self.compact & bit != 0) != compact;
+            if plan.initialize && !compact {
+                plan.binning = 1 << 20;
+                plan.indirect = 8 << 20;
+            }
+        }
+        plan
+    }
+
+    pub fn pick(&self, compact: bool, limit: u32) -> Option<u32> {
         let idle = self.allocated & !self.busy;
         let matched = idle & if compact { self.compact } else { !self.compact };
         if matched != 0 {

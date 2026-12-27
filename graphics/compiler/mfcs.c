@@ -1789,7 +1789,6 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
  * ======================================================================== */
 
 #define RP_UBO_VS_TEX 32
-#define RP_UBO_FS_BUF 48
 #define RP_UBO_FS_TEX 80
 #define RP_NUM_UBOS 96
 #define RP_PARAM_BYTES (PARAM_TEX + 16 * 2 * MFCS_MAX_TEXTURES)
@@ -2735,7 +2734,7 @@ rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
    return ctx.stage.tmpl;
 }
 
-/* fragment [[buffer(n)]] -> UBO RP_UBO_FS_BUF + n */
+/* Rewrite constant indices even when the byte offset is dynamic. */
 static void
 rp_remap_fs_buffers(nir_shader *s)
 {
@@ -2748,11 +2747,12 @@ rp_remap_fs_buffers(nir_shader *s)
             nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
             if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]))
                continue;
-            const unsigned idx = nir_src_as_uint(in->src[0]);
-            if (idx >= MFCS_MAX_BUFFERS)
+            const uint32_t idx = nir_src_as_uint(in->src[0]);
+            const uint32_t ubo = pectin_fragment_ubo(idx);
+            if (ubo == idx)
                continue;
             b.cursor = nir_before_instr(instr);
-            nir_src_rewrite(&in->src[0], nir_imm_int(&b, (int)(RP_UBO_FS_BUF + idx)));
+            nir_src_rewrite(&in->src[0], nir_imm_int(&b, (int)ubo));
          }
       }
       nir_progress(true, impl, nir_metadata_control_flow);
@@ -3974,7 +3974,8 @@ rp_window_server(void)
 static unsigned
 rp_in_flight_limit(void)
 {
-   return (rp_window_server() ? RP_MAX_POOLS : RP_APP_POOLS) - 1;
+   _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
+   return pectin_in_flight_limit(rp_window_server());
 }
 
 /* A capacity break stores the current attachment and reloads it. Keep
@@ -4001,10 +4002,11 @@ rp_pool_get(bool compact)
       else if (g_rp_pools[i] && !g_rp_pools[i]->bcl_size)
          pools.compact |= 1u << i;
    }
-   const unsigned pick = pectin_pick_pool(pools, compact, rp_in_flight_limit());
+   const struct pectin_pool_plan plan = pectin_pool_plan(pools, compact, rp_window_server());
+   const unsigned pick = plan.index;
    if (pick == UINT32_MAX)
       return NULL;
-   if (!g_rp_pools[pick] || ((pools.compact >> pick) & 1u) != compact) {
+   if (plan.initialize) {
       if (g_rp_pools[pick]) {
          mf_job_pool_finish(&g_dev, g_rp_pools[pick]);
       } else {
@@ -4012,10 +4014,8 @@ rp_pool_get(bool compact)
          if (!g_rp_pools[pick])
             return NULL;
       }
-      if (!compact) {
-         g_rp_pools[pick]->bcl_size = 1u << 20;
-         g_rp_pools[pick]->indirect_size = 8u << 20;
-      }
+      g_rp_pools[pick]->bcl_size = plan.binning;
+      g_rp_pools[pick]->indirect_size = plan.indirect;
    }
    g_rp_pool_busy[pick] = true;
    return g_rp_pools[pick];
@@ -5356,8 +5356,8 @@ static bool
 rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct mfrp_stage_bindings *b,
               bool vertex, struct mf_bo **ubos, uint32_t *offs, char *err, size_t err_size)
 {
-   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_BUF == 48 &&
-                  RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96, "Rust stage UBO layout");
+   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96,
+                  "Rust stage UBO layout");
    const struct rp_stage *st = vertex ? &p->vs : &p->fs;
    struct rp_binding_target target = {ps, b, ubos, offs};
    const uint8_t status = pectin_bind_stage(st->info.buffer_mask, st->tex_mask, vertex, st->read_only,

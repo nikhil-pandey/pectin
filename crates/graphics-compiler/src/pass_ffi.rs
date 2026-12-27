@@ -238,6 +238,22 @@ extern "C" fn pectin_pick_pool(pools: Pools, compact: bool, limit: u32) -> u32 {
     pools.pick(compact, limit).unwrap_or(u32::MAX)
 }
 
+// SAFETY: Unique value-only export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pool_plan(
+    pools: Pools,
+    compact: bool,
+    window_server: bool,
+) -> resources::PoolPlan {
+    pools.plan(compact, window_server)
+}
+
+// SAFETY: Unique value-only export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_in_flight_limit(window_server: bool) -> u32 {
+    resources::in_flight_limit(window_server)
+}
+
 /// # Safety
 /// The pass owner supplies a live chunk of count initialized client wrappers,
 /// aligned and immutable for this call, including a valid pointer for count zero.
@@ -506,6 +522,12 @@ unsafe extern "C" fn pectin_render_params(
 use crate::compiler::BUFFERS;
 use crate::pass::bindings;
 use core::mem::offset_of;
+
+// SAFETY: Sole value-only implementation of pectin_fragment_ubo in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_fragment_ubo(index: u32) -> u32 {
+    bindings::fragment_ubo(index)
+}
 
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
