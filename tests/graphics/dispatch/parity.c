@@ -145,9 +145,84 @@ compare_run(const uint32_t groups[3], bool uneven, float estimate, float peak, u
    submitted += count;
 }
 
+/* Dimension, length and placement rules in mfcs.c at 37aced6. */
+static void
+compare_memory(void)
+{
+   const uint32_t sizes[] = {0, 1, 15, 16, 17, 32752, 32768, 32769, UINT32_MAX};
+   for (unsigned i = 0; i < 65536; ++i) {
+      const struct pectin_cs_size threads = {{i % 33, i % 31, 1}};
+      struct pectin_image_block b = {
+         .width = i & 1 ? i % 1031 : 0, .height = i & 2 ? i % 1027 : 0,
+         .min_width = i & 4 ? 8 : 0, .min_height = i & 8 ? 16 : 0,
+         .pixel_bytes = i & 16 ? 4 : 0, .base = i % 53, .tile = i & 32,
+      };
+      const uint32_t mask = i & 64 ? 1u << (i % 31) : i & 128 ? 0x40000005u : 0;
+      uint32_t bound[31], required[31];
+      for (unsigned n = 0; n < 31; ++n) {
+         bound[n] = sizes[(i + n) % 9];
+         required[n] = i & 256 ? n + 1 : 0;
+      }
+      uint32_t own = i % 300;
+      struct pectin_cs_memory m = pectin_cs_memory(b, threads, own, mask, bound, required);
+      if (b.tile && (!b.width || !b.height)) {
+         assert(m.status == PECTIN_CS_TILE_SIZE);
+         continue;
+      }
+      if (b.pixel_bytes || b.tile) {
+         uint32_t w = b.width ? b.width : threads.axis[0], h = b.height ? b.height : threads.axis[1];
+         if (b.min_width > w) w = b.min_width;
+         if (b.min_height > h) h = b.min_height;
+         assert(m.width == w && m.height == h);
+         if (!w || !h || w > 1024 || h > 1024) {
+            assert(m.status == PECTIN_CS_DIMENSIONS);
+            continue;
+         }
+         if (b.pixel_bytes) {
+            own = b.base + ((w * h * b.pixel_bytes + 15u) & ~15u);
+            assert(pectin_image_end(b.base, w, h, b.pixel_bytes) == own);
+         }
+      } else {
+         assert(!m.width && !m.height);
+      }
+      uint32_t total = (own + 15u) & ~15u, status = PECTIN_CS_READY;
+      for (unsigned n = 0; n < 31; ++n) {
+         if (!(mask & (1u << n))) {
+            assert(!m.lengths[n]);
+            continue;
+         }
+         uint32_t len = bound[n] < required[n] ? required[n] : bound[n];
+         if (!len) {
+            status = PECTIN_CS_LENGTH;
+            assert(m.slot == n);
+            break;
+         }
+         len = (len + 15u) & ~15u;
+         total += len;
+         if (len > 32768 || total > 32768) {
+            status = PECTIN_CS_LIMIT;
+            assert(m.slot == n && m.length == len);
+            break;
+         }
+         assert(m.lengths[n] == len);
+      }
+      assert(m.status == status && m.total == total);
+      if (status == PECTIN_CS_READY) {
+         struct pectin_cs_placement layout = pectin_cs_place(own + 16, m.lengths);
+         uint32_t offset = (own + 16 + 15u) & ~15u;
+         for (unsigned n = 0; n < 31; ++n) {
+            assert(layout.offsets[n] == offset);
+            offset += m.lengths[n];
+         }
+         assert(layout.total == offset);
+      }
+   }
+}
+
 int
 main(void)
 {
+   compare_memory();
    static const uint32_t sizes[][3] = {
       {1, 1, 1}, {4, 4, 4}, {16, 8, 2}, {32, 16, 1}, {32, 32, 1}, {257, 1, 1},
       {1024, 1, 1}, {1025, 1, 1}, {33, 9, 5}, {5, 13, 3}, {8, 8, 16},

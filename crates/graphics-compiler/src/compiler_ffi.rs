@@ -72,3 +72,39 @@ unsafe extern "C" fn pectin_cs_run(
         |old, top| decay(old, top),
     )
 }
+
+// SAFETY: Unique scalar export declared in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_image_end(base: u32, width: u32, height: u32, bytes: u32) -> u32 {
+    compiler::image_end(base, width, height, bytes)
+}
+
+/// # Safety
+/// Both arrays must be readable for the duration of the call at each
+/// active slot. Inactive slots need not have been initialized.
+// SAFETY: Unique definition matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_memory(
+    block: compiler::ImageBlock,
+    threads: Size,
+    shared: u32,
+    mask: u32,
+    bound: *const u32,
+    required: *const u32,
+) -> compiler::Memory {
+    compiler::memory(block, threads.axis, shared, mask, |slot| {
+        // SAFETY: Only active slots below MFCS_MAX_TG_BUFFERS are queried.
+        unsafe { (*bound.add(slot), *required.add(slot)) }
+    })
+}
+
+/// # Safety
+/// Lend the aligned, initialized length array in the variant key for the call.
+// SAFETY: Unique definition matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_place(
+    shared: u32,
+    lengths: &[u16; compiler::BUFFERS],
+) -> compiler::Placement {
+    compiler::place(shared, lengths)
+}

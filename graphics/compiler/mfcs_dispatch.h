@@ -10,6 +10,37 @@ struct pectin_cs_size {
    uint32_t axis[3];
 };
 
+struct pectin_image_block {
+   uint32_t width, height, min_width, min_height, pixel_bytes, base, tile;
+};
+
+enum { PECTIN_CS_READY, PECTIN_CS_TILE_SIZE, PECTIN_CS_DIMENSIONS, PECTIN_CS_LENGTH, PECTIN_CS_LIMIT };
+struct pectin_cs_memory {
+   uint32_t status, width, height, total, slot, length;
+   uint16_t lengths[31];
+};
+struct pectin_cs_placement {
+   uint32_t offsets[31], total;
+};
+_Static_assert(sizeof(struct pectin_image_block) == 28 && _Alignof(struct pectin_image_block) == 4 &&
+               offsetof(struct pectin_image_block, width) == 0 && offsetof(struct pectin_image_block, height) == 4 &&
+               offsetof(struct pectin_image_block, min_width) == 8 && offsetof(struct pectin_image_block, min_height) == 12 &&
+               offsetof(struct pectin_image_block, pixel_bytes) == 16 && offsetof(struct pectin_image_block, base) == 20 &&
+               offsetof(struct pectin_image_block, tile) == 24, "pectin_image_block");
+_Static_assert(sizeof(struct pectin_cs_memory) == 88 && _Alignof(struct pectin_cs_memory) == 4 &&
+               offsetof(struct pectin_cs_memory, status) == 0 && offsetof(struct pectin_cs_memory, width) == 4 &&
+               offsetof(struct pectin_cs_memory, height) == 8 && offsetof(struct pectin_cs_memory, total) == 12 &&
+               offsetof(struct pectin_cs_memory, slot) == 16 && offsetof(struct pectin_cs_memory, length) == 20 &&
+               offsetof(struct pectin_cs_memory, lengths) == 24, "pectin_cs_memory");
+_Static_assert(sizeof(struct pectin_cs_placement) == 128 && _Alignof(struct pectin_cs_placement) == 4 &&
+               offsetof(struct pectin_cs_placement, offsets) == 0 && offsetof(struct pectin_cs_placement, total) == 124,
+               "pectin_cs_placement");
+
+uint32_t pectin_image_end(uint32_t base, uint32_t width, uint32_t height, uint32_t bytes);
+struct pectin_cs_memory pectin_cs_memory(struct pectin_image_block block, struct pectin_cs_size threads,
+                                         uint32_t shared, uint32_t mask, const uint32_t *bound, const uint32_t *required);
+struct pectin_cs_placement pectin_cs_place(uint32_t shared, const uint16_t lengths[31]);
+
 /* All groups in a box run the same compiled variant. */
 struct pectin_cs_box {
    uint32_t first[3], groups[3], local[3];

@@ -264,3 +264,133 @@ pub fn run(
     result.ok = 1;
     result
 }
+
+// Metal aligns dynamic threadgroup buffers after the kernel's own storage.
+// Preserve the native uint32_t arithmetic, including overflow during rounding.
+pub const BUFFERS: usize = 31;
+const MAX_MEMORY: u32 = 32768;
+
+fn aligned(bytes: u32) -> u32 {
+    bytes.wrapping_add(15) & !15
+}
+
+#[repr(C)]
+pub struct ImageBlock {
+    width: u32,
+    height: u32,
+    min_width: u32,
+    min_height: u32,
+    pixel_bytes: u32,
+    base: u32,
+    tile: u32,
+}
+
+#[repr(u32)]
+#[derive(Default)]
+enum MemoryStatus {
+    #[default]
+    Ready,
+    MissingTileSize,
+    InvalidDimensions,
+    MissingLength,
+    OverLimit,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Memory {
+    status: MemoryStatus,
+    width: u32,
+    height: u32,
+    total: u32,
+    slot: u32,
+    length: u32,
+    lengths: [u16; BUFFERS],
+}
+
+pub fn image_end(base: u32, width: u32, height: u32, bytes: u32) -> u32 {
+    base.wrapping_add(aligned(width.wrapping_mul(height).wrapping_mul(bytes)))
+}
+
+pub fn memory(
+    block: ImageBlock,
+    threads: [u32; 3],
+    shared: u32,
+    mask: u32,
+    mut lengths: impl FnMut(usize) -> (u32, u32),
+) -> Memory {
+    let mut plan = Memory::default();
+    if block.tile != 0 && (block.width == 0 || block.height == 0) {
+        plan.status = MemoryStatus::MissingTileSize;
+        return plan;
+    }
+    let mut own = shared;
+    if block.pixel_bytes != 0 || block.tile != 0 {
+        let axis =
+            |bound: u32, local: u32, min: u32| (if bound == 0 { local } else { bound }).max(min);
+        plan.width = axis(block.width, threads[0], block.min_width);
+        plan.height = axis(block.height, threads[1], block.min_height);
+        if !(1..=1024).contains(&plan.width) || !(1..=1024).contains(&plan.height) {
+            plan.status = MemoryStatus::InvalidDimensions;
+            return plan;
+        }
+        if block.pixel_bytes != 0 {
+            own = image_end(block.base, plan.width, plan.height, block.pixel_bytes);
+        }
+    }
+    plan.total = aligned(own);
+    for slot in 0..BUFFERS {
+        if mask & (1 << slot) == 0 {
+            continue;
+        }
+        let (bound, required) = lengths(slot);
+        let length = bound.max(required);
+        if length == 0 {
+            plan.status = MemoryStatus::MissingLength;
+            plan.slot = slot as u32;
+            break;
+        }
+        let length = aligned(length);
+        plan.total = plan.total.wrapping_add(length);
+        if length > MAX_MEMORY || plan.total > MAX_MEMORY {
+            plan.status = MemoryStatus::OverLimit;
+            plan.slot = slot as u32;
+            plan.length = length;
+            break;
+        }
+        plan.lengths[slot] = length as u16;
+    }
+    plan
+}
+
+#[repr(C)]
+pub struct Placement {
+    offsets: [u32; BUFFERS],
+    total: u32,
+}
+
+pub fn place(shared: u32, lengths: &[u16; BUFFERS]) -> Placement {
+    // NIR lowering can add a flush mailbox after dispatch planning.
+    let mut total = aligned(shared);
+    let offsets = from_fn(|slot| {
+        let offset = total;
+        total = total.wrapping_add(u32::from(lengths[slot]));
+        offset
+    });
+    Placement { offsets, total }
+}
+
+const _: () = {
+    assert!(size_of::<ImageBlock>() == 28 && align_of::<ImageBlock>() == 4);
+    assert!(offset_of!(ImageBlock, width) == 0 && offset_of!(ImageBlock, height) == 4);
+    assert!(offset_of!(ImageBlock, min_width) == 8 && offset_of!(ImageBlock, min_height) == 12);
+    assert!(offset_of!(ImageBlock, pixel_bytes) == 16 && offset_of!(ImageBlock, base) == 20);
+    assert!(offset_of!(ImageBlock, tile) == 24);
+    assert!(size_of::<Memory>() == 88 && align_of::<Memory>() == 4);
+    assert!(offset_of!(Memory, status) == 0 && offset_of!(Memory, width) == 4);
+    assert!(offset_of!(Memory, height) == 8 && offset_of!(Memory, total) == 12);
+    assert!(offset_of!(Memory, slot) == 16 && offset_of!(Memory, length) == 20);
+    assert!(offset_of!(Memory, lengths) == 24);
+    assert!(size_of::<Placement>() == 128 && align_of::<Placement>() == 4);
+    assert!(offset_of!(Placement, offsets) == 0 && offset_of!(Placement, total) == 124);
+};

@@ -3560,8 +3560,7 @@ pack_16bit_shared_io(nir_builder *b, nir_instr *instr, void *data)
 /* The shared-memory offsets of the [[threadgroup(n)]] buffer arguments (air2nir reads them from
  * the parameter block at MF_AIR_TG_PARAM_OFF): constants of the variant. */
 struct tg_place {
-   uint32_t base;
-   uint32_t off[MFCS_MAX_TG_BUFFERS];
+   struct pectin_cs_placement layout;
    unsigned left;
 };
 
@@ -3588,7 +3587,7 @@ place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
    b->cursor = nir_before_instr(instr);
    nir_def *c[4];
    for (unsigned i = 0; i < in->def.num_components; i++)
-      c[i] = nir_imm_int(b, (int)tp->off[(o - CS_PARAM_TG) / 4u + i]);
+      c[i] = nir_imm_int(b, (int)tp->layout.offsets[(o - CS_PARAM_TG) / 4u + i]);
    nir_def_replace(&in->def, nir_vec(b, c, in->def.num_components));
    return true;
 }
@@ -3707,8 +3706,8 @@ get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, s
       NIR_PASS(_, s, nir_shader_intrinsics_pass, lower_partial_group, nir_metadata_control_flow,
                (void *)key->whole);
    if (p->info.imageblock_pixel_bytes && key->ib_w && key->ib_h) {
-      uint32_t ib_bytes = ((uint32_t)key->ib_w * key->ib_h * p->info.imageblock_pixel_bytes + 15u) & ~15u;
-      s->info.shared_size = p->info.imageblock_shared_base + ib_bytes;
+      s->info.shared_size = pectin_image_end(p->info.imageblock_shared_base, key->ib_w, key->ib_h,
+                                              p->info.imageblock_pixel_bytes);
    }
    if (lc.has_ib_flush && !key->bounded) {
       /* Clean up trivial path_conditional phis and dead derefs left by
@@ -3753,13 +3752,8 @@ get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, s
    if (p->info.tg_buffer_mask) {
       /* [[threadgroup(n)]] buffers: after all of the kernel's own threadgroup memory (globals,
        * imageblock, flush mailbox), in index order, at the lengths this variant is for */
-      struct tg_place tp = { .base = (s->info.shared_size + 15u) & ~15u };
-      uint32_t off = tp.base;
-      for (unsigned n = 0; n < MFCS_MAX_TG_BUFFERS; n++) {
-         tp.off[n] = off;
-         off += key->tg_len[n];
-      }
-      s->info.shared_size = off;
+      struct tg_place tp = { .layout = pectin_cs_place(s->info.shared_size, key->tg_len) };
+      s->info.shared_size = tp.layout.total;
       s->info.shared_memory_explicit_layout = true;
       NIR_PASS(_, s, nir_shader_instructions_pass, place_tg_buffers, nir_metadata_control_flow, &tp);
       if (tp.left) {
@@ -3894,53 +3888,38 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    struct variant_key key;
    memset(&key, 0, sizeof(key));
    memcpy(key.whole, plan.whole, sizeof(key.whole));
-   if (p->info.tile_rt_mask && (!bind->imageblock_width || !bind->imageblock_height)) {
-      snprintf(err, err_size, "%s: a tile function needs the tile size (imageblock_width/height)", p->name);
-      return 0;
-   }
-   if (p->info.imageblock_pixel_bytes || p->info.tile_rt_mask) {
-      uint32_t ibw = bind->imageblock_width ? bind->imageblock_width : tpg[0];
-      uint32_t ibh = bind->imageblock_height ? bind->imageblock_height : tpg[1];
-      if (p->info.imageblock_min_w > ibw)
-         ibw = p->info.imageblock_min_w;
-      if (p->info.imageblock_min_h > ibh)
-         ibh = p->info.imageblock_min_h;
-      if (!ibw || !ibh || ibw > 1024 || ibh > 1024) {
-         snprintf(err, err_size, "%s: invalid imageblock dimensions %ux%u", p->name, ibw, ibh);
+   _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
+   if (p->info.imageblock_pixel_bytes || p->info.tile_rt_mask || p->info.tg_buffer_mask) {
+      struct pectin_image_block block = {0};
+      if (p->info.imageblock_pixel_bytes || p->info.tile_rt_mask) {
+         block = (struct pectin_image_block){
+            bind->imageblock_width, bind->imageblock_height, p->info.imageblock_min_w, p->info.imageblock_min_h,
+            p->info.imageblock_pixel_bytes, p->info.imageblock_shared_base, p->info.tile_rt_mask,
+         };
+      }
+      const struct pectin_cs_memory memory = pectin_cs_memory(
+         block, cs_size(tpg), p->info.tg_buffer_mask ? p->tmpl->info.shared_size : 0,
+         p->info.tg_buffer_mask, bind->threadgroup_length, p->info.tg_buffer_size);
+      switch (memory.status) {
+      case PECTIN_CS_TILE_SIZE:
+         snprintf(err, err_size, "%s: a tile function needs the tile size (imageblock_width/height)", p->name);
+         return 0;
+      case PECTIN_CS_DIMENSIONS:
+         snprintf(err, err_size, "%s: invalid imageblock dimensions %ux%u", p->name, memory.width, memory.height);
+         return 0;
+      case PECTIN_CS_LENGTH:
+         snprintf(err, err_size, "%s: threadgroup buffer %u has no length (setThreadgroupMemoryLength:atIndex:%u)",
+                  p->name, memory.slot, memory.slot);
+         return 0;
+      case PECTIN_CS_LIMIT:
+         snprintf(err, err_size, "%s: %u bytes of threadgroup memory (threadgroup buffer %u: %u) exceed the "
+                  "device's %u (maxThreadgroupMemoryLength)", p->name, memory.total, memory.slot, memory.length,
+                  MFCS_MAX_THREADGROUP_MEMORY);
          return 0;
       }
-      key.ib_w = (uint16_t)ibw;
-      key.ib_h = (uint16_t)ibh;
-   }
-   if (p->info.tg_buffer_mask) {
-      /* threadgroup buffers: the lengths bound (setThreadgroupMemoryLength:atIndex:, rounded up to
-       * 16 bytes as Metal requires), at least what the argument's type needs; all of the
-       * dispatch's threadgroup memory within maxThreadgroupMemoryLength */
-      uint32_t own = p->tmpl->info.shared_size;
-      if (p->info.imageblock_pixel_bytes && key.ib_w && key.ib_h)
-         own = p->info.imageblock_shared_base +
-               (((uint32_t)key.ib_w * key.ib_h * p->info.imageblock_pixel_bytes + 15u) & ~15u);
-      uint32_t total = (own + 15u) & ~15u;
-      for (unsigned n = 0; n < MFCS_MAX_TG_BUFFERS; n++) {
-         if (!(p->info.tg_buffer_mask & (1u << n)))
-            continue;
-         uint32_t len = bind->threadgroup_length[n];
-         if (len < p->info.tg_buffer_size[n])
-            len = p->info.tg_buffer_size[n];
-         if (!len) {
-            snprintf(err, err_size, "%s: threadgroup buffer %u has no length (setThreadgroupMemoryLength:atIndex:%u)",
-                     p->name, n, n);
-            return 0;
-         }
-         len = (len + 15u) & ~15u;
-         total += len;
-         if (len > MFCS_MAX_THREADGROUP_MEMORY || total > MFCS_MAX_THREADGROUP_MEMORY) {
-            snprintf(err, err_size, "%s: %u bytes of threadgroup memory (threadgroup buffer %u: %u) exceed the "
-                     "device's %u (maxThreadgroupMemoryLength)", p->name, total, n, len, MFCS_MAX_THREADGROUP_MEMORY);
-            return 0;
-         }
-         key.tg_len[n] = (uint16_t)len;
-      }
+      key.ib_w = (uint16_t)memory.width;
+      key.ib_h = (uint16_t)memory.height;
+      memcpy(key.tg_len, memory.lengths, sizeof(key.tg_len));
    }
    const uint32_t used_tex = p->tex_read_mask | p->tex_write_mask | p->tex_query_mask;
    for (unsigned t = 0; t < MFCS_MAX_TEXTURES; t++) {
