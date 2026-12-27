@@ -293,7 +293,8 @@ flowchart TD
     Finish --> Visibility[Visibility counter layout and accumulation]
     Visibility --> V3D
     Attachments --> Coverage[WindowServer triangle and strip bounds]
-    Coverage --> V3D
+    Coverage --> Bounds[WindowServer coverage eligibility and scissor limits]
+    Bounds --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
     Bindings --> StageKeys[Render stage keys and variant prediction]
@@ -387,7 +388,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -669,6 +670,11 @@ WindowServer tile coverage from `20fd91c` matched 7,980 triangle list and strip 
 fetches individual positions from retained uploads. Rust checks the transform and computes padded pixel
 rectangles. The existing mip cache workload passed its indexed coverage and conservative render list checks.
 Both Darwin architectures reference the Rust calculation.
+
+WindowServer coverage eligibility from `4303980` matched 1,296 scissor rectangles, 9,216 draw shapes
+and 65,536 pass decisions. The native adapter only considers a matrix upload after the fixed-position
+checks succeed. Both Darwin objects import the Rust rules. The mip cache fixture passed disjoint coverage,
+mixed clips and the 64-draw limit. Verify the emitted tiles on hardware.
 
 The compile queue from `4b26902` matched 180 scheduling decisions, 3,230 thread limits and 561 queue drains.
 A native comparison held 33 jobs per round and varied how many had already started. Cancellation, retained

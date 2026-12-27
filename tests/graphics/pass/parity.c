@@ -464,9 +464,43 @@ check_split(void)
    }
 }
 
+/* WindowServer bounds from mfcs.c at 4303980. Include partial and full
+ * scissors, unsupported indices and the edges of both draw limits. */
+static void
+check_bounds(void)
+{
+   const uint32_t edges[] = {0, 1, 15, 16, 17, UINT32_MAX};
+   unsigned clips = 0, shapes = 0;
+   for (unsigned i = 0; i < 1296; ++i) {
+      unsigned x = edges[i % 6], y = edges[i / 6 % 6], right = edges[i / 36 % 6], bottom = edges[i / 216];
+      bool clip = x < right && y < bottom && right <= 16 && bottom <= 16 &&
+                  (x || y || right < 16 || bottom < 16);
+      assert(pectin_partial_clip(16, 16, x, y, right, bottom) == clip);
+      ++clips;
+   }
+   const uint32_t counts[] = {0, 2, 3, 4, 192, 193};
+   for (unsigned flags = 0; flags < 256; ++flags) {
+      for (unsigned primitive = 0; primitive < 6; ++primitive) {
+         for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
+            const struct pectin_bound_draw d = {
+               .viewport = {flags & 1, flags & 2, 640 + (flags & 4), 480 + (flags & 8)},
+               .width = 640, .height = 480, .vertices = counts[i], .stride = 48 + (flags & 16),
+               .instances = 1 + (flags & 32), .primitive = primitive,
+               .index_type = flags & 64 ? 2 : i % 2, .offset = flags & 128,
+            };
+            bool fixed = !flags && (primitive == 3 || primitive == 4) && counts[i] >= 3 && counts[i] <= 192;
+            assert(pectin_fixed_draw(d) == fixed);
+            ++shapes;
+         }
+      }
+   }
+   printf("Matched %u scissor and %u fixed-position draw decisions\n", clips, shapes);
+}
+
 static void
 check_submission(void)
 {
+   check_bounds();
    for (unsigned i = 0; i < 4096; ++i) {
       struct submission_trace a = {.flags = i >> 1}, b = a;
       const bool before = reference_submit(i & 1, &a);
@@ -487,6 +521,9 @@ check_submission(void)
       assert(pectin_compact_job(s.job, server, disabled) == (server || (!disabled && !(mask & 23))));
       const bool root = mask & 256, failed = mask & 512;
       assert(pectin_keep_mip(s.job, root, failed, s.resolve) == (root && !failed && !(mask & 31) && !s.resolve));
+      const unsigned draws = (mask >> 5) & 127;
+      assert(pectin_can_bound(s.job, draws, 8192 + !!(mask & 4096), 8192 + !!(mask & 8192), !(mask & 16384)) ==
+             (!(mask & (31 | 4096 | 8192 | 16384)) && draws && draws <= 64));
       const bool queued = mask & 32, marked = mask & 64;
       const unsigned sid = mask & 128, target = mask & 512 ? sid : 0;
       const bool tracked = !marked || (sid && sid == target && s.handle == s.output_handle);

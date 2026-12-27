@@ -268,6 +268,37 @@ extern "C" fn pectin_pass_draw_room(
     capacity.room(layers)
 }
 
+// SAFETY: Unique by-value implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_can_bound(
+    job: Job,
+    draws: u32,
+    width: u32,
+    height: u32,
+    bbox_only: bool,
+) -> bool {
+    job.can_bound(draws, width, height, bbox_only)
+}
+
+// SAFETY: Sole implementation taking an initialized by-value draw projection.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_fixed_draw(draw: resources::BoundDraw) -> bool {
+    draw.fixed()
+}
+
+// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_partial_clip(
+    width: u32,
+    height: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> bool {
+    resources::partial_clip(width, height, x0, y0, x1, y1)
+}
+
 // SAFETY: Unique implementation with a by-value job and flags.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {

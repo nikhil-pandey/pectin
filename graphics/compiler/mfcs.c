@@ -5433,9 +5433,7 @@ rp_canonical_key(const struct mfrp_pipeline *p, struct rp_key *key)
 static void
 rp_record_clip(const struct mfrp_pass *ps, struct rp_qc_bounds *q, const struct mf_draw *d)
 {
-   if (d->has_scissor && d->sc_x0 < d->sc_x1 && d->sc_y0 < d->sc_y1 &&
-       d->sc_x1 <= ps->width && d->sc_y1 <= ps->height &&
-       (d->sc_x0 || d->sc_y0 || d->sc_x1 < ps->width || d->sc_y1 < ps->height))
+   if (d->has_scissor && pectin_partial_clip(ps->width, ps->height, d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1))
       q->clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
 }
 
@@ -5851,10 +5849,12 @@ rp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct mfr
    if (!p->vs.read_only || !p->fs.read_only)
       ps->writes_memory = true;
    if (p->qc_fixed_position && ps->job.draw_count <= ARRAY_SIZE(ps->qc) && ps->njobs == 1 &&
-       (dr->primitive == 3 || dr->primitive == 4) && !dr->vertex_start && !dr->base_vertex &&
-       !dr->base_instance && dr->instance_count == 1 && dr->vertex_count >= 3 && dr->vertex_count <= 192 &&
-       (!dr->indexed || dr->index_type <= 1) && d.vb.stride == 48 && d.vp_x == 0 && d.vp_y == 0 &&
-       d.vp_w == ps->width && d.vp_h == ps->height && ubos[2] && ubos[2] != ps->zero_bo &&
+       pectin_fixed_draw((struct pectin_bound_draw){
+          .viewport = {d.vp_x, d.vp_y, d.vp_w, d.vp_h}, .width = ps->width, .height = ps->height,
+          .vertices = dr->vertex_count, .stride = d.vb.stride, .instances = dr->instance_count,
+          .primitive = dr->primitive, .index_type = dr->indexed ? dr->index_type : 0,
+          .offset = dr->vertex_start || dr->base_vertex || dr->base_instance,
+       }) && ubos[2] && ubos[2] != ps->zero_bo &&
        (!st->vs.buffers[2].bytes || st->vs.buffers[2].bytes_len >= 64)) {
       ps->qc[ps->job.draw_count - 1] = (struct rp_qc_bounds){
          .strip = dr->primitive == 4,
@@ -5948,10 +5948,9 @@ rp_cover_draw(struct mfrp_pass *ps, const struct rp_qc_bounds *q, mfrp_ws_lookup
 void
 mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
 {
-   if (!ps || !lookup || ps->failed || ps->njobs != 1 || !ps->job.draw_count ||
-       ps->job.draw_count > ARRAY_SIZE(ps->qc) || ps->nrt != 1 || ps->samples != 1 ||
-       ps->layers != 1 || ps->zs_on || !ps->job.render_bbox_only ||
-       ps->width > 8192 || ps->height > 8192)
+   _Static_assert(RP_BOUND_DRAWS == 64, "Rust WindowServer draw limit");
+   if (!ps || !lookup || ps->failed ||
+       !pectin_can_bound(rp_job_shape(ps), ps->job.draw_count, ps->width, ps->height, ps->job.render_bbox_only))
       return;
    struct mf_job *job = &ps->job;
    job->tile_cover = true;

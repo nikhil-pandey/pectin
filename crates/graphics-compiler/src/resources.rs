@@ -298,6 +298,10 @@ impl Capacity {
 }
 
 impl Job {
+    pub(crate) fn can_bound(&self, draws: u32, width: u32, height: u32, bbox_only: bool) -> bool {
+        self.single() && bbox_only && (1..=64).contains(&draws) && width <= 8192 && height <= 8192
+    }
+
     pub(crate) fn compact(&self, window_server: bool, disabled: bool) -> bool {
         window_server
             || (!disabled
@@ -311,6 +315,47 @@ impl Job {
         root && !failed && self.single() && !resolve
     }
 }
+
+// WindowServer's known transform reads one matrix and 48-byte vertices.
+// Only triangle lists and strips with a full-surface viewport use this path.
+#[repr(C)]
+pub(crate) struct BoundDraw {
+    viewport: [f32; 4],
+    width: u32,
+    height: u32,
+    vertices: u32,
+    stride: u32,
+    instances: u32,
+    primitive: u8,
+    index_type: u8,
+    offset: bool,
+}
+
+impl BoundDraw {
+    pub(crate) fn fixed(&self) -> bool {
+        matches!(self.primitive, 3 | 4)
+            && !self.offset
+            && self.instances == 1
+            && (3..=192).contains(&self.vertices)
+            && self.index_type <= 1
+            && self.stride == 48
+            && self.viewport == [0.0, 0.0, self.width as f32, self.height as f32]
+    }
+}
+
+// A full-surface scissor offers no tighter bound than the pass itself.
+pub(crate) fn partial_clip(width: u32, height: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    x0 < x1 && y0 < y1 && x1 <= width && y1 <= height && (x0, y0, x1, y1) != (0, 0, width, height)
+}
+
+const _: () = {
+    assert!(size_of::<BoundDraw>() == 40 && align_of::<BoundDraw>() == 4);
+    assert!(offset_of!(BoundDraw, viewport) == 0 && offset_of!(BoundDraw, width) == 16);
+    assert!(offset_of!(BoundDraw, height) == 20 && offset_of!(BoundDraw, vertices) == 24);
+    assert!(offset_of!(BoundDraw, stride) == 28 && offset_of!(BoundDraw, instances) == 32);
+    assert!(offset_of!(BoundDraw, primitive) == 36 && offset_of!(BoundDraw, index_type) == 37);
+    assert!(offset_of!(BoundDraw, offset) == 38);
+};
 
 pub(crate) fn split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
     u8::from(depth) | (u8::from(stencil && !(depth && packed)) << 1)
