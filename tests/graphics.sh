@@ -91,6 +91,13 @@ done
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/imageblock.ll" -o imageblock.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/arithmetic.ll" -o arithmetic.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/fc_null_fragment.ll" -o fc_null_fragment.bc
+# Compile the specialized fragment through the V3D backend with the table absent and present.
+xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
+    "$root/tests/graphics/test_air2nir_fc.c" -o air2nir_fc \
+    "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+    "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+./air2nir_fc .
+
 xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
     "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "$out/lib/libpectin_graphics_compiler.a" \
