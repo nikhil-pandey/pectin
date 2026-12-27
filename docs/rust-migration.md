@@ -288,7 +288,8 @@ flowchart TD
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
-    Compositor --> Color[Color programs and shader blending]
+    Compositor --> Pipeline[Fragment pipeline keys]
+    Pipeline --> Color[Color programs and shader blending]
     Color --> Shader
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
@@ -318,7 +319,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -562,6 +563,8 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
   matched 1,438 builder cases and 960 complete fragment shaders, including all 4,354,284 serialized bytes.
   The cold compositor run compiled 109 shaders. The warm run reused all 109. Both Darwin architectures compiled
   the C adapter and native comparison with the cached SDK.
+- [x] Compare 98,352 pipeline selections against `2bcf1b8`, including the picture hash input, texture bits,
+  color parameter count and the 31-entry program table. Compile the native caller for both Darwin architectures.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

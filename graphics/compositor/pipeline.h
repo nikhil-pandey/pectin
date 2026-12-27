@@ -1,0 +1,100 @@
+/* Private projection of the active draw arguments used in shader selection. */
+#ifndef PECTIN_PIPELINE_H
+#define PECTIN_PIPELINE_H
+#include "stage.h"
+
+struct pectin_pipeline {
+   int op;
+   uint32_t inputs[2], formats[2], linear[2];
+   int target;
+   uint32_t hardware_blend, shader_blend, texture_fn;
+   int taps;
+   uint32_t divide_alpha, symmetry;
+   float variable[4];
+   uint32_t edge, trim;
+   float copy[4];
+   uint32_t size[2], glass_matrix;
+   float glass_complement;
+};
+
+_Static_assert(sizeof(struct pectin_pipeline) == 112 && _Alignof(struct pectin_pipeline) == 4, "pipeline");
+_Static_assert(offsetof(struct pectin_pipeline, op) == 0, "pipeline.op");
+_Static_assert(offsetof(struct pectin_pipeline, inputs) == 4, "pipeline.inputs");
+_Static_assert(offsetof(struct pectin_pipeline, formats) == 12, "pipeline.formats");
+_Static_assert(offsetof(struct pectin_pipeline, linear) == 20, "pipeline.linear");
+_Static_assert(offsetof(struct pectin_pipeline, target) == 28, "pipeline.target");
+_Static_assert(offsetof(struct pectin_pipeline, hardware_blend) == 32, "pipeline.hardware_blend");
+_Static_assert(offsetof(struct pectin_pipeline, shader_blend) == 36, "pipeline.shader_blend");
+_Static_assert(offsetof(struct pectin_pipeline, texture_fn) == 40, "pipeline.texture_fn");
+_Static_assert(offsetof(struct pectin_pipeline, taps) == 44, "pipeline.taps");
+_Static_assert(offsetof(struct pectin_pipeline, divide_alpha) == 48, "pipeline.divide_alpha");
+_Static_assert(offsetof(struct pectin_pipeline, symmetry) == 52, "pipeline.symmetry");
+_Static_assert(offsetof(struct pectin_pipeline, variable) == 56, "pipeline.variable");
+_Static_assert(offsetof(struct pectin_pipeline, edge) == 72, "pipeline.edge");
+_Static_assert(offsetof(struct pectin_pipeline, trim) == 76, "pipeline.trim");
+_Static_assert(offsetof(struct pectin_pipeline, copy) == 80, "pipeline.copy");
+_Static_assert(offsetof(struct pectin_pipeline, size) == 96, "pipeline.size");
+_Static_assert(offsetof(struct pectin_pipeline, glass_matrix) == 104, "pipeline.glass_matrix");
+_Static_assert(offsetof(struct pectin_pipeline, glass_complement) == 108, "pipeline.glass_complement");
+
+uint64_t pectin_pipeline_key(struct pectin_pipeline settings);
+uint64_t pectin_texture_key(uint32_t table[31], bool second, uint32_t program, bool clamp, bool texels, bool mip);
+
+static inline uint64_t
+pipeline_key(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
+{
+   struct pectin_pipeline p = {
+      .op = n->op, .inputs = {n->in[0], n->in[1]}, .formats = {n->fmt[0], n->fmt[1]},
+      .linear = {n->used[0] && d->tex[0].linear, n->used[1] && d->tex[1].linear},
+      .target = d->dst.fmt, .hardware_blend = hw, .shader_blend = sb, .texture_fn = d->texfn,
+   };
+   switch (n->op) {
+   case MFWS_OP_BLUR:
+   case MFWS_OP_CS_BLUR:
+      p.divide_alpha = !!d->blur_div_a;
+      p.taps = d->blur_taps;
+      if (n->op == MFWS_OP_BLUR) p.symmetry = d->blur_sym;
+      break;
+   case MFWS_OP_VBLUR:
+      p.variable[0] = d->vb[2];
+      for (int i = 0; i < 3; ++i) p.variable[i + 1] = d->vb[i + 9];
+      break;
+   case MFWS_OP_COPY_CLAMP:
+   case MFWS_OP_CS_CAP_DS:
+   case MFWS_OP_HDR_BACKDROP_QUARTER:
+      p.edge = d->copy_edge;
+      if (n->op == MFWS_OP_COPY_CLAMP && (p.edge & 7) == 1 && n->fmt[0] == MFWS_FMT_RGBA16F_RAW && !mfws_off("copytrim")) {
+         p.trim = 1;
+         for (int i = 0; i < 4; ++i) p.copy[i] = d->copy_rc[i];
+         p.size[0] = d->tex[0].width;
+         p.size[1] = d->tex[0].height;
+      }
+      break;
+   case MFWS_OP_GLASS_TEX:
+      p.glass_matrix = !!d->glass_cm_ok;
+      if (p.glass_matrix) p.glass_complement = d->glass_mlc;
+      break;
+   }
+   return pectin_pipeline_key(p);
+}
+
+static inline uint64_t
+texture_key(uint32_t table[31], const struct mfws_surface *s, int fmt, bool second)
+{
+   const uint32_t program = s->cparams && mfws_cprog_ok(s->cprog) ? s->cprog : 0;
+   const bool texels = s->linear && mfws_fmt_ycc_planes(fmt) &&
+      (s->width < 8 || s->height < 2 || s->c_width < 3 || s->c_height < 3 || !ycc2p_plain(s->ycc) ||
+       (s->pitch & 3u) || mfws_off("videofilter"));
+   return pectin_texture_key(table, second, program, program && s->cclamp, texels, s->next_mix > 0.0f);
+}
+static inline uint64_t
+texture_keys(uint32_t table[31], const struct mfws_draw *d, const struct stage_draw *n, uint32_t *blocks)
+{
+   uint64_t key = 0;
+   for (int t = 0; t < n->ntex; ++t)
+      if (n->used[t])
+         key |= texture_key(table, &d->tex[t], n->fmt[t], t != 0);
+   *blocks = (KEY_CPROG(key, 0) != 0) + (KEY_CPROG(key, 1) != 0);
+   return key;
+}
+#endif

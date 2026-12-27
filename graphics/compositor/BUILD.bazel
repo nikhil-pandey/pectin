@@ -11,6 +11,7 @@ exports_files(
     [
         "geometry.h",
         "mfws.h",
+        "pipeline.h",
         "stage.h",
         "upload.h",
         "validation.h",

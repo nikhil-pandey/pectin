@@ -1,0 +1,144 @@
+//! Stable fragment pipeline bits decoded by the KEY_* macros in mfws.c.
+#![forbid(unsafe_code)]
+
+use crate::compositor::{RGBA16F, XR10, XR10_1P, XR10_2P};
+use crate::stage::{BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, VBLUR};
+
+#[repr(C)]
+pub struct Pipeline {
+    op: i32,
+    inputs: [u32; 2],
+    formats: [u32; 2],
+    linear: [u32; 2],
+    target: i32,
+    hardware_blend: u32,
+    shader_blend: u32,
+    texture_fn: u32,
+    taps: i32,
+    divide_alpha: u32,
+    symmetry: u32,
+    variable: [f32; 4],
+    edge: u32,
+    trim: u32,
+    copy: [f32; 4],
+    size: [u32; 2],
+    glass_matrix: u32,
+    glass_complement: f32,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Pipeline>() == 112 && align_of::<Pipeline>() == 4);
+    assert!(offset_of!(Pipeline, op) == 0);
+    assert!(offset_of!(Pipeline, inputs) == 4);
+    assert!(offset_of!(Pipeline, formats) == 12);
+    assert!(offset_of!(Pipeline, linear) == 20);
+    assert!(offset_of!(Pipeline, target) == 28);
+    assert!(offset_of!(Pipeline, hardware_blend) == 32);
+    assert!(offset_of!(Pipeline, shader_blend) == 36);
+    assert!(offset_of!(Pipeline, texture_fn) == 40);
+    assert!(offset_of!(Pipeline, taps) == 44);
+    assert!(offset_of!(Pipeline, divide_alpha) == 48);
+    assert!(offset_of!(Pipeline, symmetry) == 52);
+    assert!(offset_of!(Pipeline, variable) == 56);
+    assert!(offset_of!(Pipeline, edge) == 72);
+    assert!(offset_of!(Pipeline, trim) == 76);
+    assert!(offset_of!(Pipeline, copy) == 80);
+    assert!(offset_of!(Pipeline, size) == 96);
+    assert!(offset_of!(Pipeline, glass_matrix) == 104);
+    assert!(offset_of!(Pipeline, glass_complement) == 108);
+};
+
+impl Pipeline {
+    fn extra(&self) -> u32 {
+        match self.op {
+            BLUR => self.divide_alpha | (self.symmetry << 1),
+            VBLUR => {
+                let [factor, r, g, b] = self.variable;
+                let divisor = if factor == 2.0 {
+                    2
+                } else {
+                    u32::from(factor == 1.0)
+                };
+                divisor | (u32::from(r > 0.0 || g > 0.0 || b > 0.0) << 2)
+            }
+            COPY_CLAMP => {
+                let [w, h] = self.size;
+                if self.trim != 0
+                    && self.copy == [0.0, 0.0, w.wrapping_sub(1) as f32, h.wrapping_sub(1) as f32]
+                {
+                    5
+                } else {
+                    self.edge & 7
+                }
+            }
+            GLASS_TEX => {
+                u32::from(self.inputs[0] == crate::stage::TEX as u32)
+                    | (self.glass_matrix << 1)
+                    | (u32::from(self.glass_matrix != 0 && self.glass_complement > 0.0) << 2)
+            }
+            CS_CAP_DS => self.edge & 3,
+            HDR_BACKDROP_QUARTER => self.edge,
+            CS_BLUR => {
+                let mode = match self.taps {
+                    0 => 0,
+                    ..=8 => 1,
+                    n if n & 1 != 0 => 2,
+                    _ => 3,
+                };
+                mode | self.divide_alpha << 2
+            }
+            _ => 0,
+        }
+    }
+
+    // This base key also contributes to the picture hash. Texture programs,
+    // the mip flags and the tiled blur flag belong only in the pipeline cache.
+    pub fn key(&self) -> u64 {
+        let xr = matches!(self.target, XR10 | XR10_1P | XR10_2P);
+        self.op as u64
+            | u64::from(self.inputs[0]) << 5
+            | u64::from(self.inputs[1]) << 10
+            | u64::from(self.formats[0]) << 15
+            | u64::from(self.linear[0]) << 19
+            | u64::from(self.formats[1]) << 20
+            | u64::from(self.linear[1]) << 24
+            | u64::from(self.hardware_blend) << 25
+            | u64::from(xr) << 26
+            | u64::from(self.shader_blend) << 27
+            | u64::from(self.texture_fn) << 31
+            | u64::from(self.extra()) << 35
+            | u64::from(self.target == RGBA16F) << 40
+            | u64::from(self.target == XR10_2P) << 41
+            | u64::from(self.target == XR10_1P) << 42
+    }
+}
+
+// A zero slot ends the dense table. Program zero is never inserted.
+fn program_id(table: &mut [u32; 31], program: u32) -> u64 {
+    if program != 0 {
+        for (index, slot) in table.iter_mut().enumerate() {
+            if *slot == program || *slot == 0 {
+                *slot = program;
+                return index as u64 + 1;
+            }
+        }
+    }
+    0
+}
+
+pub fn texture_key(
+    table: &mut [u32; 31],
+    second: bool,
+    program: u32,
+    clamp: bool,
+    texels: bool,
+    mip: bool,
+) -> u64 {
+    let id = program_id(table, program);
+    let t = u32::from(second);
+    (id << (47 + 5 * t))
+        | u64::from(id != 0 && clamp) << (57 + t)
+        | u64::from(texels) << 59
+        | u64::from(mip) << (61 + t)
+}

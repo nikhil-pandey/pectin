@@ -28,6 +28,8 @@ mod color_nir;
 mod compositor;
 mod geometry;
 mod geometry_ffi;
+mod pipeline;
+mod pipeline_ffi;
 mod stage;
 mod stage_ffi;
 mod stream;
