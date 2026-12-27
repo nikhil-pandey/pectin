@@ -4376,8 +4376,11 @@ rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only
 static void *
 rp_alloc(struct mfrp_pass *ps, uint32_t size, struct mf_bo **bo, uint32_t *off)
 {
+   /* Both the upload alignment and the backend's page rounding must fit. */
+   if (size > UINT32_MAX - 4095u)
+      return NULL;
    size = (size + 255u) & ~255u;
-   if (!ps->narena || ps->arena_used + size > ps->arena[ps->narena - 1]->size) {
+   if (!ps->narena || (uint64_t)ps->arena_used + size > ps->arena[ps->narena - 1]->size) {
       if (ps->narena >= 64)
          return NULL;
       const uint32_t sz = size > RP_ARENA_SIZE ? size : RP_ARENA_SIZE;

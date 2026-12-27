@@ -1196,6 +1196,11 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**Render upload bounds.** At `23629e6`, the 256-byte upload alignment, 4 KiB backend rounding and
+cursor addition used 32-bit arithmetic. A bounded arithmetic check showed that a rounded reservation
+could be smaller than the requested copy. Reject requests whose page-rounded size cannot be represented
+and compare the cursor end in a wider type. The check did not allocate or copy oversized buffers.
+
 **Compositor initialization flag (open).** At `203d427`, some callers read `g_inited` before acquiring
 `g_lock` while setup writes it under that lock. The publication point remains native and unchanged. Check
 whether the callers can actually overlap during startup before changing synchronization.
