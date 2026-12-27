@@ -21,7 +21,7 @@ pub(crate) struct Resource<'a> {
 }
 
 impl Resource<'_> {
-    fn texture(&self) -> Option<u32> {
+    pub(super) fn texture(&self) -> Option<u32> {
         match self.kind {
             7 => Some(NULL), // absent buffer and texture arguments both use a null pointer
             8 => Some(self.slot),

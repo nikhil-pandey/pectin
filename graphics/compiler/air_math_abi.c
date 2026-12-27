@@ -328,3 +328,42 @@ void pectin_nir_after_def(nir_builder *b, value x, nir_cursor *saved)
    b->cursor = nir_after_instr_and_phis(nir_def_instr(x));
 }
 void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cursor = *saved; }
+
+/* Imageblock intrinsics in nir/imageblock.rs. */
+OP(workgroup_id)(nir_builder *b) { return nir_load_workgroup_id(b); }
+OP(workgroup_size)(nir_builder *b) { return nir_load_workgroup_size(b); }
+IMM(trim_vector, uint32_t)
+
+void
+pectin_nir_tile_store(nir_builder *b, uint32_t slot, value coord, value pixel)
+{
+   nir_image_store(b, nir_imm_int(b, slot), nir_pad_vec4(b, coord), nir_imm_int(b, 0), nir_pad_vec4(b, pixel),
+                   nir_imm_int(b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .image_array = false,
+                   .format = PIPE_FORMAT_R32G32B32A32_FLOAT, .src_type = nir_type_float32);
+   if (slot + 1 > b->shader->info.num_images)
+      b->shader->info.num_images = slot + 1;
+   b->shader->info.writes_memory = true;
+}
+
+void
+pectin_nir_slice_store(nir_builder *b, uint32_t slot, value dst_size, value member, value origin, value lod,
+                       bool is_float, uint32_t bits, uint32_t count)
+{
+   /* The subpass format encodes the entire pixel type for decode_ib_flush_fmt in mfcs.c. */
+   static const enum pipe_format formats[2][2][4] = {
+      {
+         { PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT },
+         { PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32_UINT, PIPE_FORMAT_R32G32B32A32_UINT },
+      },
+      {
+         { PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT },
+         { PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT },
+      },
+   };
+   nir_image_store(b, nir_imm_int(b, slot), dst_size, member, origin, lod,
+                   .image_dim = GLSL_SAMPLER_DIM_SUBPASS, .format = formats[is_float][bits == 32][count - 1],
+                   .src_type = nir_type_uint32);
+   if (slot + 1 > b->shader->info.num_images)
+      b->shader->info.num_images = slot + 1;
+   b->shader->info.writes_memory = true;
+}

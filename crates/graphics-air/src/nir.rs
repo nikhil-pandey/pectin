@@ -94,6 +94,8 @@ impl Def<'_> {
 #[cfg(not(test))]
 mod air2nir;
 #[cfg(not(test))]
+mod imageblock;
+#[cfg(not(test))]
 mod instruction;
 #[cfg(not(test))]
 mod math;

@@ -64,7 +64,7 @@ const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root,
 
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
- * optional non-null predicate in def. The callback borrows the translator
+ * optional texture predicate or AV_PTR_SHARED byte offset in def. It borrows the translator
  * only for this call and leaves the LLVM module unmodified. */
 struct mf_air_texture_operand {
    nir_def *def;
@@ -93,6 +93,52 @@ typedef struct mf_air_texture_operand (*mf_air_texture_lookup)(void *data, LLVMV
  * sample plus status. An empty AV_VALUE is an image write. */
 bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
                          void *data, mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
+
+/* Imageblock argument metadata belongs to the translator. The optional
+ * size and base definitions and all results belong to the current shader. */
+struct mf_air_imageblock {
+   nir_def *size, *base;
+   const uint32_t *offsets, *targets;
+   uint32_t members, pixel_bytes, texture_mask;
+};
+enum mf_air_imageblock_status {
+   MF_IB_OTHER,
+   MF_IB_VALUE,
+   MF_IB_SHARED,
+   MF_IB_NULL,
+   MF_IB_STORE,
+   MF_IB_NO_ARGUMENT,
+   MF_IB_OPERANDS,
+   MF_IB_VARIABLE,
+   MF_IB_MEMBER,
+   MF_IB_CONFLICT,
+   MF_IB_COORD,
+   MF_IB_INTEGER,
+   MF_IB_SAMPLE,
+   MF_IB_ARITY,
+   MF_IB_PIXEL,
+   MF_IB_TEXTURE,
+   MF_IB_SLICE,
+};
+struct mf_air_imageblock_result {
+   nir_def *value;
+   uint32_t status, detail, slot, min_w, min_h;
+};
+_Static_assert(sizeof(struct mf_air_imageblock) == 48 && _Alignof(struct mf_air_imageblock) == 8 &&
+               offsetof(struct mf_air_imageblock, base) == 8 && offsetof(struct mf_air_imageblock, offsets) == 16 &&
+               offsetof(struct mf_air_imageblock, targets) == 24 && offsetof(struct mf_air_imageblock, members) == 32 &&
+               offsetof(struct mf_air_imageblock, pixel_bytes) == 36 &&
+               offsetof(struct mf_air_imageblock, texture_mask) == 40, "AIR imageblock metadata");
+_Static_assert(sizeof(struct mf_air_imageblock_result) == 32 && _Alignof(struct mf_air_imageblock_result) == 8 &&
+               offsetof(struct mf_air_imageblock_result, status) == 8 &&
+               offsetof(struct mf_air_imageblock_result, detail) == 12 &&
+               offsetof(struct mf_air_imageblock_result, slot) == 16 &&
+               offsetof(struct mf_air_imageblock_result, min_w) == 20 &&
+               offsetof(struct mf_air_imageblock_result, min_h) == 24, "AIR imageblock result");
+
+struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValueRef inst, uint32_t count, bool int64,
+                                                       const struct mf_air_imageblock *block, void *data,
+                                                       mf_air_texture_lookup lookup);
 
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */

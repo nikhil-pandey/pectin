@@ -140,7 +140,7 @@ impl<'a> Builder<'a> {
 }
 
 #[repr(C)]
-struct Operand<'a> {
+pub(super) struct Operand<'a> {
     def: Def<'a>,
     kind: u32,
     slot: u32,
@@ -166,11 +166,11 @@ const _: () = {
     assert!(offset_of!(ResultSlot, dimension) == 24 && offset_of!(ResultSlot, gradients) == 25);
 };
 
-type Lookup<'a> = unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>;
+pub(super) type Lookup<'a> = unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>;
 
 pub(crate) struct Call<'a> {
-    data: *mut c_void,
-    lookup: Lookup<'a>,
+    pub(super) data: *mut c_void,
+    pub(super) lookup: Lookup<'a>,
     pub inst: Instruction<'a>,
     pub count: u32,
     pub fragment: bool,
@@ -201,16 +201,25 @@ impl<'a> Call<'a> {
         (!def.0.is_null()).then_some(def)
     }
 
-    pub(crate) fn resource(&mut self, index: u32) -> Option<Resource<'a>> {
+    fn binding(&mut self, index: u32) -> Option<Operand<'a>> {
         let value = self.operand(index)?;
-        // SAFETY: This operand belongs to the call's immutable module. The
-        // callback returns a slot and optional shader-owned predicate.
-        let operand = unsafe { (self.lookup)(self.data, value, false) };
+        // SAFETY: The operand belongs to this immutable module. A resource
+        // lookup returns its slot and an optional shader-owned definition.
+        Some(unsafe { (self.lookup)(self.data, value, false) })
+    }
+
+    pub(crate) fn shared_offset(&mut self, index: u32) -> Option<Def<'a>> {
+        let operand = self.binding(index)?;
+        (operand.kind == 4 && !operand.def.0.is_null()).then_some(operand.def)
+    }
+
+    pub(crate) fn resource(&mut self, index: u32) -> Option<Resource<'a>> {
+        let operand = self.binding(index)?;
         let nn = operand.def;
         Some(Resource {
             kind: operand.kind,
             slot: operand.slot,
-            nonnull: (!nn.0.is_null()).then_some(Pred(nn.0, nn.1)),
+            nonnull: (operand.kind == 8 && !nn.0.is_null()).then_some(Pred(nn.0, nn.1)),
         })
     }
 }
@@ -220,7 +229,7 @@ impl<'a> Call<'a> {
 /// builder, a synchronous lookup bound to that builder and a writable output.
 /// LLVM values must stay alive and immutable. Resolving a plain operand must
 /// return a definition from this shader or NULL on failure. Resource lookups
-/// supply an optional one-bit predicate in the same slot.
+/// supply an optional texture predicate or shared pointer offset in def.
 // SAFETY: Sole definition of mf_air_texture_call in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_texture_call<'a>(
