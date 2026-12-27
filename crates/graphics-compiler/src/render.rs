@@ -5,6 +5,7 @@ pub(crate) mod attributes;
 pub(crate) mod draw;
 pub(crate) mod raster;
 pub(crate) mod stage;
+pub(crate) mod templates;
 mod xr;
 
 use crate::texture::format::Native;

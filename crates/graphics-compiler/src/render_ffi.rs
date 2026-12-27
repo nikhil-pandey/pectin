@@ -573,3 +573,58 @@ unsafe extern "C" fn pectin_render_draw_batch(
         || unsafe { budget(context) },
     )
 }
+
+use crate::render::templates::{self, Header};
+
+type TemplateOp = unsafe extern "C" fn(*mut c_void, templates::Step) -> bool;
+
+/// # Safety
+/// Keep the validated header, payload and empty pipeline live through each
+/// synchronous Mesa operation. Reset can run after either partial operation.
+// SAFETY: Sole implementation of pectin_restore_templates in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_restore_templates(
+    header: Header,
+    payload: usize,
+    vertex: i32,
+    fragment: i32,
+    context: *mut c_void,
+    apply: TemplateOp,
+) -> bool {
+    // SAFETY: Native code owns both shaders and all backing storage.
+    header.restore(payload, vertex, fragment, |step| unsafe {
+        apply(context, step)
+    })
+}
+
+/// # Safety
+/// Supply the live pair of translated shaders exclusively through the
+/// synchronous callback. It must not unwind or retain the stack context.
+// SAFETY: Sole implementation of pectin_finish_templates in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_finish_templates(
+    hit: bool,
+    cacheable: bool,
+    context: *mut c_void,
+    apply: TemplateOp,
+) -> bool {
+    // SAFETY: Each shader is consumed at most once during the call.
+    templates::finish(hit, cacheable, |step| unsafe { apply(context, step) })
+}
+
+/// # Safety
+/// Lend aligned, writable storage for one cache header.
+// SAFETY: Sole implementation of pectin_template_header in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_template_header(
+    vertex: usize,
+    fragment: usize,
+    varyings: u32,
+    out: &mut MaybeUninit<Header>,
+) -> bool {
+    let Some(header) = Header::store(vertex, fragment, varyings) else {
+        return false;
+    };
+    out.write(header);
+    true
+}

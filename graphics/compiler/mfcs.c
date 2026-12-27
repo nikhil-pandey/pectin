@@ -1995,21 +1995,64 @@ static struct mfrp_pipeline *g_rp_share;
 static uint64_t g_rp_ntranslations, g_rp_ncompiles;
 static unsigned g_rp_thread_limit;
 
-/* The AIR of both stages translated into the pipeline's NIR templates, and what the draws need
- * from them (attributes, texture masks); false + err if it does not translate or does not fit the
- * pipeline. Runs in mfrp_pipeline_create, or on a compile thread for defer_translation. */
-/* One entry per linked pair of QuartzCore stages. Never store pointers,
- * Metal resources or unresolved descriptor addresses. Only the deferred
- * (WS) path uses this cache. All sizes covered by the payload checksum. */
+/* Store the translated stage pair without pointers or descriptor addresses. */
 struct rp_disk_pair {
-   uint32_t vs_size, fs_size, varying_count;
-   uint32_t reserved; /* Explicit zero in the original alignment gap, included in the cache checksum. */
+   struct pectin_template_header header;
    struct mf_air_info vs, fs;
 };
-_Static_assert(offsetof(struct rp_disk_pair, vs) == 16, "AIR cache header");
+_Static_assert(sizeof(struct rp_disk_pair) == 1424 && offsetof(struct rp_disk_pair, vs) == 16 &&
+               offsetof(struct rp_disk_pair, fs) == 720, "AIR cache header");
 
 static bool
 rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32]);
+
+_Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
+               "template stage identifiers and varying limit");
+
+struct rp_templates {
+   struct mfrp_pipeline *pipeline;
+   struct mf_air_varyings *vary;
+   const struct rp_disk_pair *pair;
+};
+
+static bool
+rp_restore_template(void *data, uint8_t step)
+{
+   struct rp_templates *ctx = data;
+   struct mfrp_pipeline *p = ctx->pipeline;
+   const struct rp_disk_pair *pair = ctx->pair;
+   switch (step) {
+   case RP_TEMPLATE_COPY: {
+      const uint8_t *bytes = (const uint8_t *)(pair + 1);
+      blob_init(&p->vs.packed);
+      blob_init(&p->fs.packed);
+      blob_write_bytes(&p->vs.packed, bytes, pair->header.vs_size);
+      blob_write_bytes(&p->fs.packed, bytes + pair->header.vs_size, pair->header.fs_size);
+      return !p->vs.packed.out_of_memory && !p->fs.packed.out_of_memory;
+   }
+   case RP_TEMPLATE_CLONE:
+      p->vs.info = pair->vs;
+      p->fs.info = pair->fs;
+      ctx->vary->count = pair->header.varying_count;
+      p->vs.options = p->fs.options = mf_nir_options(&g_dev);
+      p->vs.tmpl = rp_clone_template(&p->vs);
+      p->fs.tmpl = rp_clone_template(&p->fs);
+      return p->vs.tmpl && p->fs.tmpl;
+   case RP_TEMPLATE_RESET:
+      ralloc_free(p->vs.tmpl);
+      ralloc_free(p->fs.tmpl);
+      memset(&p->vs.info, 0, sizeof(p->vs.info));
+      memset(&p->fs.info, 0, sizeof(p->fs.info));
+      p->vs.tmpl = p->fs.tmpl = NULL;
+      ctx->vary->count = 0;
+      blob_finish(&p->vs.packed);
+      blob_finish(&p->fs.packed);
+      blob_init(&p->vs.packed);
+      blob_init(&p->fs.packed);
+      return true;
+   default: return false;
+   }
+}
 
 static bool
 rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_varyings *vary)
@@ -2018,40 +2061,10 @@ rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_va
    struct rp_disk_pair *pair = mf_air_cache_read(&g_dev, digest, &n);
    if (!pair)
       return false;
-   if (n <= sizeof(*pair) || !pair->vs_size || !pair->fs_size ||
-       sizeof(*pair) + (size_t)pair->vs_size + pair->fs_size != n ||
-       pair->vs.stage != MESA_SHADER_VERTEX || pair->fs.stage != MESA_SHADER_FRAGMENT ||
-       pair->varying_count > MF_AIR_MAX_VARYINGS) {
-      free(pair);
-      return false;
-   }
-   const uint8_t *bytes = (const uint8_t *)(pair + 1);
-   blob_init(&p->vs.packed);
-   blob_init(&p->fs.packed);
-   blob_write_bytes(&p->vs.packed, bytes, pair->vs_size);
-   blob_write_bytes(&p->fs.packed, bytes + pair->vs_size, pair->fs_size);
-   bool ok = !p->vs.packed.out_of_memory && !p->fs.packed.out_of_memory;
-   if (ok) {
-      p->vs.info = pair->vs;
-      p->fs.info = pair->fs;
-      vary->count = pair->varying_count;
-      p->vs.options = p->fs.options = mf_nir_options(&g_dev);
-      p->vs.tmpl = rp_clone_template(&p->vs);
-      p->fs.tmpl = rp_clone_template(&p->fs);
-      ok = p->vs.tmpl && p->fs.tmpl;
-   }
-   if (!ok) {
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      memset(&p->vs.info, 0, sizeof(p->vs.info));
-      memset(&p->fs.info, 0, sizeof(p->fs.info));
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      vary->count = 0;
-      blob_finish(&p->vs.packed);
-      blob_finish(&p->fs.packed);
-      blob_init(&p->vs.packed);
-      blob_init(&p->fs.packed);
-   }
+   struct rp_templates ctx = {p, vary, pair};
+   const bool ok = n > sizeof(*pair) &&
+      pectin_restore_templates(pair->header, n - sizeof(*pair), pair->vs.stage, pair->fs.stage,
+                               &ctx, rp_restore_template);
    free(pair);
    return ok;
 }
@@ -2059,21 +2072,40 @@ rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_va
 static void
 rp_disk_write(const struct mfrp_pipeline *p, const uint8_t digest[32], uint32_t count)
 {
-   if (p->vs.packed.size + p->fs.packed.size > (8u << 20))
+   struct rp_disk_pair pair;
+   if (!pectin_template_header(p->vs.packed.size, p->fs.packed.size, count, &pair.header))
       return;
-   struct rp_disk_pair pair = { .vs_size = p->vs.packed.size, .fs_size = p->fs.packed.size,
-                                .varying_count = count, .reserved = 0 };
    /* Preserve the initialized object representations, including internal padding. */
    memcpy(&pair.vs, &p->vs.info, sizeof(pair.vs));
    memcpy(&pair.fs, &p->fs.info, sizeof(pair.fs));
    struct blob data;
    blob_init(&data);
    blob_write_bytes(&data, &pair, sizeof(pair));
-   blob_write_bytes(&data, p->vs.packed.data, pair.vs_size);
-   blob_write_bytes(&data, p->fs.packed.data, pair.fs_size);
+   blob_write_bytes(&data, p->vs.packed.data, pair.header.vs_size);
+   blob_write_bytes(&data, p->fs.packed.data, pair.header.fs_size);
    if (!data.out_of_memory)
       mf_air_cache_write(&g_dev, digest, data.data, data.size);
    blob_finish(&data);
+}
+
+static bool
+rp_finish_template(void *data, uint8_t step)
+{
+   struct rp_templates *ctx = data;
+   struct mfrp_pipeline *p = ctx->pipeline;
+   switch (step) {
+   case RP_TEMPLATE_RELEASE:
+      ralloc_free(p->vs.tmpl);
+      ralloc_free(p->fs.tmpl);
+      p->vs.tmpl = p->fs.tmpl = NULL;
+      return true;
+   case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
+   case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
+   case RP_TEMPLATE_STORE:
+      rp_disk_write(p, p->digest, ctx->vary->count);
+      return true;
+   default: return false;
+   }
 }
 
 /* A Metal render pipeline without a fragment function still tests and writes
@@ -2261,18 +2293,11 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
          p->vs.info.instructions, p->fs.info.instructions, vary.count, p->nrt, p->vs.info.buffer_mask,
          p->fs.info.buffer_mask, p->vs.tex_mask, p->fs.tex_mask, p->fs.info.fb_fetch_mask, p->nattrs,
          (unsigned long long)(t_air / 1000));
-   if (hit) {
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      return true;
-   }
-   if (!rp_pack_template(&p->vs) || !rp_pack_template(&p->fs)) {
+   struct rp_templates ctx = {p, &vary, NULL};
+   if (!pectin_finish_templates(hit, p->cacheable, &ctx, rp_finish_template)) {
       snprintf(err, err_size, "out of memory storing translated shader");
       return false;
    }
-   if (p->cacheable)
-      rp_disk_write(p, p->digest, vary.count);
    return true;
 }
 

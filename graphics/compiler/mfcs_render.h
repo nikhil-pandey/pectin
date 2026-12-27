@@ -125,6 +125,25 @@ bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t co
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
 
+/* Serialized stage sizes precede the two native mf_air_info records.
+ * Payload size excludes this header and both records. */
+struct pectin_template_header {
+   uint32_t vs_size, fs_size, varying_count, reserved;
+};
+_Static_assert(sizeof(struct pectin_template_header) == 16 && _Alignof(struct pectin_template_header) == 4 &&
+               offsetof(struct pectin_template_header, vs_size) == 0 &&
+               offsetof(struct pectin_template_header, fs_size) == 4 &&
+               offsetof(struct pectin_template_header, varying_count) == 8 &&
+               offsetof(struct pectin_template_header, reserved) == 12, "template header");
+enum {
+   RP_TEMPLATE_COPY = 0, RP_TEMPLATE_CLONE = 1, RP_TEMPLATE_RESET = 2, RP_TEMPLATE_RELEASE = 3,
+   RP_TEMPLATE_PACK_VS = 4, RP_TEMPLATE_PACK_FS = 5, RP_TEMPLATE_STORE = 6,
+};
+bool pectin_restore_templates(struct pectin_template_header header, size_t payload, int vertex, int fragment,
+                              void *context, bool (*apply)(void *, uint8_t));
+bool pectin_finish_templates(bool hit, bool cacheable, void *context, bool (*apply)(void *, uint8_t));
+bool pectin_template_header(size_t vertex, size_t fragment, uint32_t varyings, struct pectin_template_header *out);
+
 /* Supply a disjoint AIR table and four or sixteen initialized bytes per
  * selected word or raw row. An empty mask leaves the output untouched. */
 bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);

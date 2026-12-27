@@ -22,6 +22,7 @@ rust_static_library(
         "src/render/draw.rs",
         "src/render/raster.rs",
         "src/render/stage.rs",
+        "src/render/templates.rs",
         "src/render/xr.rs",
         "src/render_ffi.rs",
         "src/resources.rs",

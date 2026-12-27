@@ -295,6 +295,7 @@ flowchart TD
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
     Acquisition --> Keys[Pipeline sharing and disk cache keys]
+    Keys --> Templates[Restore and publish serialized shader pairs]
     RenderState --> Specialization[Fragment fields and variant selection]
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> CreatePass[Pass creation, attachment binding and pool retries]
@@ -412,7 +413,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -720,6 +721,12 @@ The compile queue from `4b26902` matched 180 scheduling decisions, 3,230 thread 
 A native comparison held 33 jobs per round and varied how many had already started. Cancellation, retained
 variants and reference counts matched across 64 rounds. Native pthreads retain the locks, condition variables
 and priority overrides. The Linux configuration subset passed. Verify Mach priorities on macOS.
+
+Template restoration and publication from `203d427` matched 512 header and restoration combinations and
+32 completion sequences. Each version loaded the other version's disk entry without recompiling. The native
+fixture retained the 1,424-byte prefix, 700-byte vertex shader and 1,504-byte fragment shader. All 17 files
+in the configuration workload matched byte for byte. Both Darwin objects use Rust. The Linux ARM64 polling,
+clip, argument buffer and 131 shared-job checks passed.
 
 Vertex stage completion from `dd1370e` matched the callback order and results in 128 combinations of worker
 status, prediction, sharing and success. The integrated Linux ARM64 configuration, polling, clip and argument

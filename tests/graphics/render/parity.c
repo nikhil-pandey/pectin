@@ -864,6 +864,58 @@ check_coverage(void)
    printf("Matched %u WindowServer coverage cases\n", cases);
 }
 
+struct template_trace {
+   uint8_t steps[3], count;
+   unsigned failures;
+};
+
+static bool
+template_step(void *context, uint8_t step)
+{
+   struct template_trace *t = context;
+   assert(t->count < sizeof(t->steps));
+   t->steps[t->count++] = step;
+   return !(t->failures & (1u << step));
+}
+
+static void
+check_templates(void)
+{
+   struct pectin_template_header h;
+   assert(pectin_template_header(1, (8u << 20) - 1, 32, &h));
+   assert(h.vs_size == 1 && h.fs_size == (8u << 20) - 1 && h.varying_count == 32 && !h.reserved);
+   assert(!pectin_template_header(1, 8u << 20, 32, &h));
+   for (unsigned flags = 0; flags < 512; ++flags) {
+      h = (struct pectin_template_header){flags & 1 ? 0 : 41, flags & 2 ? 0 : 59, flags & 4 ? 33 : 32,
+                                          flags & 8 ? 0 : UINT32_MAX};
+      struct template_trace t = {.failures = flags >> 7};
+      unsigned payload = h.vs_size + h.fs_size + !!(flags & 16);
+      bool ok = pectin_restore_templates(h, payload, flags & 32 ? 4 : 0, flags & 64 ? 0 : 4, &t, template_step);
+      if (flags & (1 | 2 | 4 | 16 | 32 | 64)) {
+         assert(!ok && !t.count);
+         continue;
+      }
+      assert(t.steps[0] == RP_TEMPLATE_COPY && ok == !t.failures);
+      if (!(t.failures & 1)) assert(t.steps[1] == RP_TEMPLATE_CLONE);
+      if (!ok) assert(t.steps[t.count - 1] == RP_TEMPLATE_RESET);
+      assert(t.count == (t.failures == 2 ? 3 : 2));
+   }
+   for (unsigned flags = 0; flags < 32; ++flags) {
+      bool hit = flags & 1, cacheable = flags & 2;
+      struct template_trace t = {.failures = (flags >> 2) << RP_TEMPLATE_PACK_VS};
+      bool ok = pectin_finish_templates(hit, cacheable, &t, template_step);
+      assert(ok == (hit || !(flags & 12)));
+      if (hit) {
+         assert(t.count == 1 && t.steps[0] == RP_TEMPLATE_RELEASE);
+         continue;
+      }
+      assert(t.steps[0] == RP_TEMPLATE_PACK_VS);
+      assert(t.count == (flags & 4 ? 1 : ok && cacheable ? 3 : 2));
+      if (!(flags & 4)) assert(t.steps[1] == RP_TEMPLATE_PACK_FS);
+      if (ok && cacheable) assert(t.steps[2] == RP_TEMPLATE_STORE);
+   }
+}
+
 static void
 check_constants(void)
 {
@@ -899,6 +951,7 @@ check_constants(void)
 int
 main(void)
 {
+   check_templates();
    check_constants();
    check_vertex_finish();
    check_schedule();
