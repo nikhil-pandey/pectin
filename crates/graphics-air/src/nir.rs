@@ -102,6 +102,10 @@ mod instruction;
 #[cfg(not(test))]
 mod math;
 #[cfg(not(test))]
+mod memory;
+#[cfg(not(test))]
+pub(crate) use memory::PrivateArray;
+#[cfg(not(test))]
 mod opencl;
 #[cfg(not(test))]
 pub(crate) mod passes;

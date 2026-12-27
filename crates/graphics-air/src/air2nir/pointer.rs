@@ -9,6 +9,7 @@ use crate::llvm::{
 };
 
 pub(crate) mod lower;
+pub(crate) mod memory;
 
 // enum aval_kind in air_analysis.h and the limit for SSBO candidates.
 const UBO: u32 = 2;

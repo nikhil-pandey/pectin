@@ -283,6 +283,7 @@ flowchart TD
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
     Pointers --> Addresses[Pointer comparisons, selects and phi stores]
+    Addresses --> MemoryOps[Loads, stores and memory intrinsics]
     AIR --> Flow[Block order and SIMD barrier uniformity]
     Flow --> Unroll[Private array loop unrolling]
     Flow --> WideInt[64-bit arithmetic pass order and convergence]
@@ -491,7 +492,7 @@ flowchart TD
     class Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation integrated
     class Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers integrated
     class Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture integrated
-    class Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit integrated
+    class Output,Numeric,Attachments,Present,Addresses,MemoryOps,VertexShader,Slots,Submit integrated
     class Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory integrated
     class Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock integrated
     class Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush integrated
@@ -680,6 +681,14 @@ archive exposes the private writer count. A separate Linux ARM64 comparison usin
 and failures. The hardware client in the Metal bundle and GPU test tool still needs real IOKit verification.
 
 ### Compiler verification evidence
+
+AIR memory lowering uses Rust for private arrays, buffer and global accesses, OpenCL vector pieces and
+LLVM memset, memcpy and memmove. The C caller supplies shader-owned addresses and LLVM alignment.
+At `7fcae42`, the Linux ARM64 comparison matched 12,116 serialized graphs, diagnostics and memory flags
+with release and debug Mesa, plus 17 boundary fixtures and both one-bit address cases. The shared builders
+matched 13,098 recorded SIMD cases. The existing 19,780 AIR lowering comparisons and V3D ordered and
+unordered optimizations passed. Native comparisons used ASan and UBSan, LLVM 22 headers with temporary
+branch declarations and the LLVM 23.1 runtime. Verify the full Metal build on macOS.
 
 The compute and render compiler now selects Rust for the portable stages in the checklist. The host and wiring
 checks for `mfcs.c` cover those stages. The C translation unit still supplies the public entry points, Mesa graph

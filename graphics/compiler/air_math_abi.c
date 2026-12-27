@@ -304,15 +304,6 @@ BINARY(shuffle_down)
 BINARY(shuffle_up)
 IMM(replicate, uint32_t)
 
-OP(load_shared)(nir_builder *b, uint32_t width, value address)
-{
-   return nir_load_shared(b, width, 32, address, .align_mul = 4, .align_offset = 0);
-}
-void pectin_nir_store_shared(nir_builder *b, value x, value address)
-{
-   nir_store_shared(b, x, address, .write_mask = nir_component_mask(x->num_components),
-                    .align_mul = 4, .align_offset = 0);
-}
 void pectin_nir_barrier(nir_builder *b, bool workgroup, bool ssbo)
 {
    nir_barrier(b, .execution_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_NONE,
@@ -487,4 +478,53 @@ pectin_air_has_64bit_defs(nir_shader *s)
          nir_foreach_instr(instr, block)
             nir_foreach_def(instr, def_is_64, &left);
    return left;
+}
+
+/* Mesa inline builders for nir/memory.rs. The private array dereference
+ * stays live for both halves of a narrow read-modify-write. */
+BINARY(pack_64_2x32_split)
+IMM(channels, uint32_t)
+bool pectin_nir_compute(nir_builder *b) { return b->shader->info.stage == MESA_SHADER_COMPUTE; }
+nir_deref_instr *
+pectin_nir_math_private_word(nir_builder *b, nir_variable *array, value offset)
+{
+   return nir_build_deref_array(b, nir_build_deref_var(b, array), nir_ushr_imm(b, offset, 2));
+}
+OP(load_word)(nir_builder *b, nir_deref_instr *word) { return nir_load_deref(b, word); }
+void pectin_nir_store_word(nir_builder *b, nir_deref_instr *word, value v) { nir_store_deref(b, word, v, 1); }
+
+OP(load_ubo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)
+{
+   return nir_load_ubo(b, n, bits, index, off, .align_mul = align, .align_offset = 0,
+                       .range_base = 0, .range = ~0u);
+}
+OP(load_ssbo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)
+{
+   return nir_load_ssbo(b, n, bits, index, off, .align_mul = align, .align_offset = 0);
+}
+OP(load_shared)(nir_builder *b, value off, uint32_t n, uint32_t bits, uint32_t align)
+{
+   return nir_load_shared(b, n, bits, off, .align_mul = align, .align_offset = 0);
+}
+OP(load_global)(nir_builder *b, value addr, uint32_t n, uint32_t bits, uint32_t align)
+{
+   return nir_load_global_2x32(b, n, bits, addr, .align_mul = align, .align_offset = 0);
+}
+
+void pectin_nir_store_ssbo(nir_builder *b, value v, value index, value off, uint32_t align)
+{
+   nir_store_ssbo(b, v, index, off, .write_mask = nir_component_mask(v->num_components),
+                  .align_mul = align, .align_offset = 0);
+   b->shader->info.writes_memory = true;
+}
+void pectin_nir_store_shared(nir_builder *b, value v, value off, uint32_t align)
+{
+   nir_store_shared(b, v, off, .write_mask = nir_component_mask(v->num_components),
+                    .align_mul = align, .align_offset = 0);
+}
+void pectin_nir_store_global(nir_builder *b, value v, value addr, uint32_t align)
+{
+   nir_store_global_2x32(b, v, addr, .write_mask = nir_component_mask(v->num_components),
+                         .align_mul = align, .align_offset = 0);
+   b->shader->info.writes_memory = true;
 }

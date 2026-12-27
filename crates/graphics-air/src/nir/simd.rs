@@ -50,7 +50,6 @@ builders! {
     exclusive_scan(x: Def<'a>, op: Reduction) -> Def;
     combine(op: Reduction, left: Def<'a>, right: Def<'a>) -> Def;
     replicate(x: Def<'a>, width: u32) -> Def if x.components() == 1 && matches!(width, 1..=5 | 8 | 16);
-    load_shared(width: u32, address: Def<'a>) -> Def if matches!(width, 1..=5 | 8 | 16);
 }
 
 pub(crate) enum Barrier {
@@ -67,7 +66,6 @@ type Cursor = MaybeUninit<[u64; 2]>;
 // shader and the caller's cursor storage. None retains a Rust pointer.
 unsafe extern "C" {
     fn pectin_nir_barrier(b: Builder<'_>, workgroup: bool, ssbo: bool);
-    fn pectin_nir_store_shared<'a>(b: Builder<'a>, x: Def<'a>, address: Def<'a>);
     fn pectin_nir_shared_size(b: Builder<'_>) -> u32;
     fn pectin_nir_set_shared_size(b: Builder<'_>, size: u32);
     fn pectin_nir_in_entry<'a>(b: Builder<'a>, x: Def<'a>) -> bool;
@@ -86,12 +84,6 @@ impl<'a> Builder<'a> {
                 !matches!(scope, Barrier::Shared),
             )
         }
-    }
-
-    pub(crate) fn store_shared(self, value: Def<'a>, address: Def<'a>) {
-        // SAFETY: Both definitions belong to this shader. Mesa derives
-        // the write mask from the live vector's component count.
-        unsafe { pectin_nir_store_shared(self, value, address) }
     }
 
     pub(crate) fn shared_size(self) -> u32 {

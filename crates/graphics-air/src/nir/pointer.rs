@@ -9,7 +9,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{null, null_mut};
 
 #[repr(C)]
-struct RawAddress<'a> {
+pub(super) struct RawAddress<'a> {
     root: Pointer,
     offset: Def<'a>,
     nn: Pred<'a>,
@@ -24,7 +24,7 @@ const _: () = {
 };
 
 impl<'a> RawAddress<'a> {
-    fn decode(self) -> Address<'a> {
+    pub(super) fn decode(self) -> Address<'a> {
         Address {
             root: self.root,
             offset: (!self.offset.0.is_null()).then_some(self.offset),

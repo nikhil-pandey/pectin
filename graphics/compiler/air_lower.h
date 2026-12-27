@@ -72,6 +72,21 @@ const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root,
  * Return the table index, or UINT32_MAX if no slot is available. */
 uint32_t mf_air_inline_sampler_slot(uint64_t bits, uint64_t (*slots)[8], uint32_t *count);
 
+/* Memory operands belong to this shader. A private address names a
+ * function-local uint array. A non-NULL byte displacement selects OpenCL
+ * vector accesses in pieces of at most four lanes. Ordinary accesses use
+ * the supplied power-of-two alignment, or four bytes for zero.
+ * LLVM stores and OpenCL vector operations split 64-bit elements into
+ * word pairs. Stores of a builtin's second result keep the native width.
+ * Stores and transfers set writes_addresses on a global write and return
+ * a static diagnostic on failure. A non-NULL byte selects memset. */
+nir_def *mf_air_load(nir_builder *b, struct mf_air_address src, uint32_t n, uint32_t bits,
+                      uint32_t align, nir_def *bytes);
+const char *mf_air_store(nir_builder *b, struct mf_air_address dst, nir_def *value,
+                         uint32_t align, nir_def *bytes, bool split64, bool *writes_addresses);
+const char *mf_air_transfer(nir_builder *b, struct mf_air_address dst, struct mf_air_address src,
+                            nir_def *byte, bool moving, uint32_t len, uint32_t align, bool *writes_addresses);
+
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
  * optional texture predicate or AV_PTR_SHARED byte offset in def. It borrows the translator

@@ -925,58 +925,7 @@ make_outputs(struct ctx *c, LLVMTypeRef ret, LLVMValueRef outs_md, struct output
    }
 }
 
-/* ---- thread-private memory (alloca) -------------------------------------------
- *
- * What SROA leaves behind (arrays indexed with a run-time index, mostly) lives
- * in a function_temp uint[] variable: byte offsets address its 32-bit words,
- * narrower values are bit fields of a word. Indirect indices are lowered to
- * selects after translation (nir_lower_indirect_derefs_to_if_else_trees), then to SSA. */
-
-static nir_deref_instr *
-priv_word(struct ctx *c, nir_variable *var, nir_def *byte_off)
-{
-   nir_builder *b = &c->b;
-   return nir_build_deref_array(b, nir_build_deref_var(b, var), nir_ushr_imm(b, byte_off, 2));
-}
-
-static nir_def *
-priv_load(struct ctx *c, const struct aval *p, unsigned n, unsigned bits)
-{
-   nir_builder *b = &c->b;
-   nir_def *comps[16];
-   for (unsigned i = 0; i < n && i < 16; i++) {
-      nir_def *off = nir_iadd_imm(b, p->offset, i * (bits / 8));
-      nir_def *w = nir_load_deref(b, priv_word(c, p->priv, off));
-      if (bits == 32) {
-         comps[i] = w;
-      } else {
-         nir_def *sh = nir_imul_imm(b, nir_iand_imm(b, off, 3), 8);
-         comps[i] = nir_u2uN(b, nir_ushr(b, w, sh), bits);
-      }
-   }
-   return n == 1 ? comps[0] : nir_vec(b, comps, n);
-}
-
-static void
-priv_store(struct ctx *c, const struct aval *p, nir_def *val)
-{
-   nir_builder *b = &c->b;
-   const unsigned bits = val->bit_size;
-   for (unsigned i = 0; i < val->num_components; i++) {
-      nir_def *off = nir_iadd_imm(b, p->offset, i * (bits / 8));
-      nir_deref_instr *d = priv_word(c, p->priv, off);
-      nir_def *v = nir_channel(b, val, i);
-      if (bits == 32) {
-         nir_store_deref(b, d, v, 1);
-         continue;
-      }
-      nir_def *sh = nir_imul_imm(b, nir_iand_imm(b, off, 3), 8);
-      nir_def *mask = nir_ishl(b, nir_imm_int(b, (int)((1u << bits) - 1)), sh);
-      nir_def *old = nir_load_deref(b, d);
-      nir_def *nw = nir_ior(b, nir_iand(b, old, nir_inot(b, mask)), nir_ishl(b, nir_u2u32(b, v), sh));
-      nir_store_deref(b, d, nw, 1);
-   }
-}
+/* ---- memory -------------------------------------------------------------- */
 
 static nir_def *
 global_addr(nir_builder *b, const struct aval *p)
@@ -984,85 +933,21 @@ global_addr(nir_builder *b, const struct aval *p)
    return nir_vec2(b, p->offset, nir_imm_int(b, 0));
 }
 
-/* Store 'val' through a device / threadgroup / thread-private pointer. */
 static void
-store_ptr(struct ctx *c, struct aval *p, nir_def *val, unsigned align)
+store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
 {
-   nir_builder *b = &c->b;
-   if (p->kind == AV_PTR_GLOBAL && b->shader->info.stage != MESA_SHADER_COMPUTE) {
-      fail(c, "store through a pointer from an argument buffer outside a kernel");
-      return;
-   }
-   if (p->nn) {
-      /* would need a branch around the store; the translator emits unstructured
-       * NIR here, so it is reported rather than written to the wrong buffer */
-      fail(c, "store through a pointer that may be null");
-      return;
-   }
-   if (p->cand) {
-      fail(c, "store through a pointer into one of several buffers");
-      return;
-   }
-   if (val->bit_size == 1)
-      val = nir_b2i8(b, val);
-   if (p->kind == AV_PTR_PRIV) {
-      if (val->bit_size == 64) {
-         fail(c, "store to an unsupported pointer or type");
-         return;
-      }
-      priv_store(c, p, val);
-   } else if (p->kind == AV_PTR_SHARED) {
-      nir_store_shared(b, val, p->offset,
-                       .write_mask = nir_component_mask(val->num_components),
-                       .align_mul = align ? align : 4, .align_offset = 0);
-   } else if (p->kind == AV_PTR_GLOBAL) {
-      nir_store_global_2x32(b, val, global_addr(b, p),
-                            .write_mask = nir_component_mask(val->num_components),
-                            .align_mul = align ? align : 4, .align_offset = 0);
-      b->shader->info.writes_memory = true;
-      c->info->writes_addresses = true;
-   } else {
-      nir_store_ssbo(b, val, nir_imm_int(b, p->res), p->offset,
-                     .write_mask = nir_component_mask(val->num_components),
-                     .align_mul = align ? align : 4, .align_offset = 0);
-      b->shader->info.writes_memory = true;
-   }
+   const char *error = mf_air_store(&c->b, address(p), val, align, NULL, false, &c->info->writes_addresses);
+   if (error)
+      fail(c, "%s", error);
 }
 
-/* Load n x bits through a device / constant / threadgroup / thread-private pointer. */
 static nir_def *
 load_ptr(struct ctx *c, const struct aval *p, unsigned n, unsigned bits, unsigned align)
 {
-   nir_builder *b = &c->b;
-   nir_def *ld;
-   if (p->kind == AV_PTR_PRIV) {
-      ld = priv_load(c, p, n, bits);
-   } else if (p->kind == AV_PTR_SHARED) {
-      ld = nir_load_shared(b, n, bits, p->offset, .align_mul = align ? align : 4, .align_offset = 0);
-   } else if (p->kind == AV_PTR_GLOBAL) {
-      ld = nir_load_global_2x32(b, n, bits, global_addr(b, p), .align_mul = align ? align : 4, .align_offset = 0);
-   } else if (p->kind == AV_PTR_SSBO && p->cand) {
-      /* read every buffer it can be (the ones it is not at offset 0) and keep the right value */
-      ld = NULL;
-      u_foreach_bit64(res, p->cand) {
-         nir_def *is = nir_ieq_imm(b, p->which, res);
-         nir_def *v = nir_load_ssbo(b, n, bits, nir_imm_int(b, res), nir_bcsel(b, is, p->offset, nir_imm_int(b, 0)),
-                                    .align_mul = align ? align : 4, .align_offset = 0);
-         ld = ld ? nir_bcsel(b, is, v, ld) : v;
-      }
-   } else if (p->kind == AV_PTR_SSBO) {
-      ld = nir_load_ssbo(b, n, bits, nir_imm_int(b, p->res), p->offset,
-                         .align_mul = align ? align : 4, .align_offset = 0);
-   } else {
-      ld = nir_load_ubo(b, n, bits, nir_imm_int(b, p->res), p->offset,
-                        .align_mul = align ? align : 4, .align_offset = 0,
-                        .range_base = 0, .range = ~0u);
-   }
-   /* through a pointer that may be null: the memory read uses offset 0 of the
-    * other side's buffer when null (always valid), and the result is 0 then */
-   if (p->nn && ld)
-      ld = nir_bcsel(b, p->nn, ld, nir_imm_zero(b, ld->num_components, ld->bit_size));
-   return ld;
+   nir_def *value = mf_air_load(&c->b, address(p), n, bits, align, NULL);
+   if (!value)
+      fail(c, "load from an unsupported pointer or of an unsupported type");
+   return value;
 }
 
 /* ---- llvm.memset / llvm.memcpy / llvm.memmove ---------------------------------
@@ -1125,53 +1010,11 @@ emit_mem_intrinsic(struct ctx *c, LLVMValueRef inst, const char *name)
       const unsigned sa = call_arg_align(inst, 1);
       align = sa < align ? sa : align;
    }
-   nir_def *word = NULL;
-   if (is_set)
-      word = nir_imul_imm(b, nir_u2u32(b, byte), 0x01010101);
-   /* chunks: 16 and 4 bytes while the alignment allows, then single bytes */
-   const unsigned nchunk_max = (unsigned)len;
-   uint32_t *coff = malloc(nchunk_max * sizeof(*coff));
-   uint8_t *csz = malloc(nchunk_max);
-   nir_def **cval = is_move ? calloc(nchunk_max, sizeof(*cval)) : NULL;
-   unsigned nchunk = 0;
-   for (uint64_t i = 0; i < len;) {
-      unsigned sz = 1;
-      if (align >= 4 && len - i >= 16)
-         sz = 16;
-      else if (align >= 4 && len - i >= 4)
-         sz = 4;
-      coff[nchunk] = (uint32_t)i;
-      csz[nchunk++] = (uint8_t)sz;
-      i += sz;
-   }
-   const unsigned acc_align = align >= 4 ? 4 : 1;
-   for (int pass = is_move ? 0 : 1; pass < 2 && !c->failed; pass++) {
-      for (unsigned k = 0; k < nchunk && !c->failed; k++) {
-         const unsigned n = csz[k] == 1 ? 1 : csz[k] / 4, bits = csz[k] == 1 ? 8 : 32;
-         nir_def *v;
-         if (is_set) {
-            v = bits == 8 ? byte : nir_replicate(b, word, n);
-         } else if (cval && pass == 1) {
-            v = cval[k];
-         } else if (src->kind == AV_NULL_PTR) {
-            v = nir_imm_zero(b, n, bits);
-         } else {
-            struct aval s = *src;
-            s.offset = nir_iadd_imm(b, src->offset, coff[k]);
-            v = load_ptr(c, &s, n, bits, acc_align);
-         }
-         if (pass == 0) {
-            cval[k] = v;   /* memmove: every byte is read before any is written */
-            continue;
-         }
-         struct aval d = *dst;
-         d.offset = nir_iadd_imm(b, dst->offset, coff[k]);
-         store_ptr(c, &d, v, acc_align);
-      }
-   }
-   free(coff);
-   free(csz);
-   free(cval);
+   struct mf_air_address source = src ? address(src) : (struct mf_air_address){0};
+   const char *error = mf_air_transfer(b, address(dst), source, byte, is_move, (uint32_t)len,
+                                       align, &c->info->writes_addresses);
+   if (error)
+      fail(c, "%s", error);
    return true;
 }
 
@@ -1501,50 +1344,12 @@ atomic_swap(nir_builder *b, const struct aval *p, nir_def *expected, nir_def *de
                                .atomic_op = nir_atomic_op_cmpxchg);
 }
 
-/* A device, threadgroup, thread-private or constant pointer moved by 'bytes', 'count' values of 'n' x 'bits' bits
- * read there. The pieces are at most four components. */
-static nir_def *
-load_elements(struct ctx *c, const struct aval *ptr, nir_def *bytes, unsigned n, unsigned bits)
-{
-   nir_def *out[NIR_MAX_VEC_COMPONENTS];
-   if (bits == 64) {
-      for (unsigned i = 0; i < n; i++) {
-         struct aval p = *ptr;
-         p.offset = nir_iadd_imm(&c->b, nir_iadd(&c->b, ptr->offset, bytes), i * 8);
-         nir_def *v = load_ptr(c, &p, 2, 32, 4);
-         out[i] = nir_pack_64_2x32_split(&c->b, nir_channel(&c->b, v, 0), nir_channel(&c->b, v, 1));
-      }
-      return nir_vec(&c->b, out, n);
-   }
-   for (unsigned i = 0; i < n; i += 4) {
-      struct aval p = *ptr;
-      p.offset = nir_iadd_imm(&c->b, nir_iadd(&c->b, ptr->offset, bytes), i * bits / 8);
-      const unsigned m = n - i < 4 ? n - i : 4;
-      nir_def *v = load_ptr(c, &p, m, bits, bits / 8);
-      for (unsigned k = 0; k < m; k++)
-         out[i + k] = nir_channel(&c->b, v, k);
-   }
-   return nir_vec(&c->b, out, n);
-}
-
 static void
 store_elements(struct ctx *c, const struct aval *ptr, nir_def *bytes, nir_def *v)
 {
-   const unsigned n = v->num_components, size = v->bit_size / 8;
-   if (size == 8) {
-      for (unsigned i = 0; i < n; i++) {
-         struct aval p = *ptr;
-         nir_def *q = nir_channel(&c->b, v, i);
-         p.offset = nir_iadd_imm(&c->b, nir_iadd(&c->b, ptr->offset, bytes), i * 8);
-         store_ptr(c, &p, nir_vec2(&c->b, nir_unpack_64_2x32_split_x(&c->b, q), nir_unpack_64_2x32_split_y(&c->b, q)), 4);
-      }
-      return;
-   }
-   for (unsigned i = 0; i < n; i += 4) {
-      struct aval p = *ptr;
-      p.offset = nir_iadd_imm(&c->b, nir_iadd(&c->b, ptr->offset, bytes), i * size);
-      store_ptr(c, &p, nir_channels(&c->b, v, nir_component_mask(n - i < 4 ? n - i : 4) << i), size);
-   }
+   const char *error = mf_air_store(&c->b, address(ptr), v, 0, bytes, true, &c->info->writes_addresses);
+   if (error)
+      fail(c, "%s", error);
 }
 
 /* Private accesses extract fields from uint words. The global 2x32
@@ -1587,8 +1392,11 @@ emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned 
       const unsigned step = (form[0] == 'a' && n == 3 ? 4 : n) * bits / 8;
       nir_def *at = nir_imul_imm(b, nir_u2u32(b, index), step);
       if (load) {
-         nir_def *r = load_elements(c, ptr, at, n, bits);
-         set_def(c, inst, half ? nir_f2f32(b, r) : r);
+         nir_def *r = mf_air_load(b, address(ptr), n, bits, 0, at);
+         if (r)
+            set_def(c, inst, half ? nir_f2f32(b, r) : r);
+         else
+            fail(c, "%s with an unsupported pointer", name);
          return true;
       }
       if (half) {
@@ -1636,8 +1444,11 @@ emit_opencl_memory(struct ctx *c, LLVMValueRef inst, const char *name, unsigned 
       nir_def *packed = nir_imul_imm(b, i, size);
       nir_def *spread = stride ? nir_imul(b, packed, nir_u2u32(b, stride)) : packed;
       const bool gather = from->kind != AV_PTR_SHARED;   /* the stride is the device side's */
-      nir_def *v = load_elements(c, from, gather ? spread : packed, n, bits);
-      store_elements(c, to, gather ? packed : spread, v);
+      nir_def *v = mf_air_load(b, address(from), n, bits, 0, gather ? spread : packed);
+      if (v)
+         store_elements(c, to, gather ? packed : spread, v);
+      else
+         fail(c, "%s not supported", name);
       nir_store_var(b, iv, nir_iadd(b, i, step), 1);
       mf_loop_end(b, &loop);
       set_def(c, inst, nir_imm_int(b, 0));   /* the event: only air.wait_wg_events takes it */
@@ -1805,8 +1616,10 @@ emit_atomic_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
          return true;
       }
       nir_def *exp_val = exp_ptr->kind == AV_PTR_PRIV
-         ? priv_load(c, exp_ptr, 1, 32)
+         ? load_ptr(c, exp_ptr, 1, 32, 4)
          : atomic_load(b, exp_ptr);
+      if (!exp_val)
+         return true;
       nir_def *old = atomic_swap(b, ptr, exp_val, desired);
       if (!is_local)
          b->shader->info.writes_memory = true;
@@ -2034,8 +1847,11 @@ load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampl
    }
    struct aval *a = new_val(c, inst, sampler ? AV_SAMPLER : AV_TEXTURE);
    a->res = slot;
-   if (!sampler)
-      a->nn = nir_ine_imm(&c->b, load_ptr(c, p, 1, 32, 4), 0);
+   if (!sampler) {
+      nir_def *value = load_ptr(c, p, 1, 32, 4);
+      if (value)
+         a->nn = nir_ine_imm(&c->b, value, 0);
+   }
 }
 
 static void
@@ -2336,24 +2152,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          fail(c, "load from an unsupported pointer or of an unsupported type");
          break;
       }
-      if (p->kind == AV_NULL_PTR) {
-         set_def(c, inst, nir_imm_zero(b, n, bits));
-         break;
-      }
-      if (bits == 64) {
-         nir_def *q[16];
-         for (unsigned i = 0; i < n && i < 16; i++) {
-            struct aval e = *p;
-            e.offset = nir_iadd_imm(b, p->offset, 8 * i);
-            nir_def *w = load_ptr(c, &e, 2, 32, 4);
-            if (!w)
-               break;
-            q[i] = nir_pack_64_2x32_split(b, nir_channel(b, w, 0), nir_channel(b, w, 1));
-         }
-         if (!c->failed)
-            set_def(c, inst, n == 1 ? q[0] : nir_vec(b, q, n));
-         break;
-      }
       set_def(c, inst, load_ptr(c, p, n, bits, LLVMGetAlignment(inst)));
       break;
    }
@@ -2369,16 +2167,10 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          fail(c, "store to an unsupported pointer or type");
          break;
       }
-      if (val->bit_size == 64) {
-         for (unsigned i = 0; i < val->num_components && !c->failed; i++) {
-            struct aval e = *p;
-            nir_def *q = nir_channel(b, val, i);
-            e.offset = nir_iadd_imm(b, p->offset, 8 * i);
-            store_ptr(c, &e, nir_vec2(b, nir_unpack_64_2x32_split_x(b, q), nir_unpack_64_2x32_split_y(b, q)), 4);
-         }
-         break;
-      }
-      store_ptr(c, p, val, LLVMGetAlignment(inst));
+      const char *error = mf_air_store(b, address(p), val, LLVMGetAlignment(inst), NULL,
+                                       true, &c->info->writes_addresses);
+      if (error)
+         fail(c, "%s", error);
       break;
    }
    case LLVMCall:

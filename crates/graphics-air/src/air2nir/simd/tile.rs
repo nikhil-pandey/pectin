@@ -57,7 +57,7 @@ fn address<'a>(b: Builder<'a>, slot: Def<'a>, width: u32, offset: u32) -> Def<'a
 fn load<'a>(b: Builder<'a>, offset: u32, width: u32, index: Def<'a>) -> Def<'a> {
     let base = b.iand_imm(b.local_index(), u64::from(!31u32));
     let slot = b.iadd(base, b.iand_imm(index, 31));
-    b.load_shared(width, address(b, slot, width, offset))
+    b.load_shared(address(b, slot, width, offset), width, 32, 4)
 }
 
 fn identity<'a>(b: Builder<'a>, reduction: Reduction, width: u32) -> Def<'a> {
@@ -147,7 +147,7 @@ impl<'a> Call<'a, '_> {
             } else {
                 kind.widen(b, value)
             };
-            b.store_shared(wide, address(b, b.local_index(), width, offset));
+            b.store_shared(wide, address(b, b.local_index(), width, offset), 4);
             b.barrier(Barrier::Shared);
         };
         if hoist {
