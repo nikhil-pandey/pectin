@@ -29,6 +29,11 @@ graphics: mesa llvm
 	$(if $(INTEL),bash graphics/build.sh $(INTEL))
 	python3 -B graphics/metal/build.py $(if $(INTEL),--intel)
 
+.PHONY: gpu-test
+gpu-test: mesa
+	bash graphics/build.sh
+	bash tools/graphics/gpu_test/build.sh
+
 mesa:
 	bash third_party/mesa/build.sh
 	$(if $(INTEL),bash third_party/mesa/build.sh $(INTEL))

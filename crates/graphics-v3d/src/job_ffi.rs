@@ -47,7 +47,8 @@ extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
     job::uif_size(width, height, job::format::RGBA8_UNORM)
 }
 
-// SAFETY: Private scalar helper for the two native texture-state packers in mfv3d_job.c.
+// SAFETY: Test-only comparison against the original native texture padding.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_v3d_surface_ub_pad(height: u32, format: u32) -> u32 {
     job::uif_pad(height, format)

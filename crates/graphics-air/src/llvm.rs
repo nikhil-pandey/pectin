@@ -4,8 +4,7 @@
     reason = "LLVM's C API exposes opaque borrowed values and caller-sized operand arrays"
 )]
 
-use super::ffi::{Allocation, Storage};
-use super::{Error, Result};
+use crate::storage::{Allocation, OutOfMemory, Storage};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::marker::PhantomData;
 use core::ptr::null_mut;
@@ -41,6 +40,11 @@ unsafe extern "C" {
     fn LLVMGetValueName2(value: Handle, length: *mut usize) -> *const u8;
 }
 
+pub(super) enum ParseError {
+    Bitcode,
+    Memory,
+}
+
 pub(super) struct Module {
     context: Handle,
     buffer: Handle,
@@ -48,7 +52,7 @@ pub(super) struct Module {
 }
 
 impl Module {
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
         // SAFETY: The context has no inputs and the buffer copies this entire
         // initialized byte slice. Parse borrows both and writes one module.
         unsafe {
@@ -62,24 +66,24 @@ impl Module {
                 module: null_mut(),
             };
             if owner.context.is_null() || owner.buffer.is_null() {
-                return Err(Error::Memory);
+                return Err(ParseError::Memory);
             }
             if LLVMParseBitcodeInContext2(owner.context, owner.buffer, &mut owner.module) != 0
                 || owner.module.is_null()
             {
-                return Err(Error::Bitcode);
+                return Err(ParseError::Bitcode);
             }
             Ok(owner)
         }
     }
 
-    pub(super) fn functions<'a>(
-        &'a self,
-        stage: &CStr,
+    pub(super) fn named<'m, 'a>(
+        &'m self,
+        name: &CStr,
         storage: &'a Storage,
-    ) -> Result<&'a [Value<'a>]> {
+    ) -> Result<&'a [Value<'m>], OutOfMemory> {
         // SAFETY: The module and NUL-terminated name are live and immutable.
-        let count = unsafe { LLVMGetNamedMetadataNumOperands(self.module, stage.as_ptr()) };
+        let count = unsafe { LLVMGetNamedMetadataNumOperands(self.module, name.as_ptr()) };
         if count == 0 {
             return Ok(&[]);
         }
@@ -87,7 +91,7 @@ impl Module {
         // SAFETY: The module has not changed since the count query. Value has
         // the layout of LLVMValueRef and every returned handle borrows self.
         unsafe {
-            LLVMGetNamedMetadataOperands(self.module, stage.as_ptr(), values.as_mut_ptr().cast());
+            LLVMGetNamedMetadataOperands(self.module, name.as_ptr(), values.as_mut_ptr().cast());
         }
         Ok(values)
     }
@@ -129,7 +133,7 @@ impl<'m> Value<'m> {
         self.present() && !unsafe { LLVMIsAMDNode(self.0) }.is_null()
     }
 
-    fn count(self) -> usize {
+    pub(super) fn count(self) -> usize {
         if !self.is_node() {
             return 0;
         }
@@ -137,7 +141,7 @@ impl<'m> Value<'m> {
         unsafe { LLVMGetMDNodeNumOperands(self.0) as usize }
     }
 
-    pub(super) fn operands(self, storage: &Storage) -> Result<&[Self]> {
+    pub(super) fn operands(self, storage: &Storage) -> Result<&[Self], OutOfMemory> {
         let count = self.count();
         if count == 0 {
             return Ok(&[]);

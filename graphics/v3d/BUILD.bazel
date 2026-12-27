@@ -112,3 +112,8 @@ cc_library(
         "@mesa//:drm_headers",
     ],
 )
+
+exports_files(
+    ["mfv3d_job_abi.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+)

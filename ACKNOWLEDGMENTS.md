@@ -10,6 +10,9 @@ Thank you to the ravynOS community and the developers of the open-source project
 - The [Rust binning commands](crates/graphics-v3d/src/job/pack.rs) and [job setup](crates/graphics-v3d/src/job/setup.rs)
   follow Mesa 26.3.2 `src/broadcom/cle/v3d_packet.xml`, `src/broadcom/vulkan/v3dvx_cmd_buffer.c` and
   `src/gallium/drivers/v3d/v3d_job.c` through Pectin's native job encoder. The Mesa MIT notices above apply.
+- [Rust compute dispatch](crates/graphics-v3d/src/compute.rs) adapts Mesa 26.3.2 `v3dv_cmd_buffer.c`,
+  `nir_to_vir.c` and `src/broadcom/common/v3d_csd.h`. The [shared texture and sampler encoder](crates/graphics-v3d/src/job/texture.rs)
+  adapts `v3dvx_image.c`, `v3dvx_device.c` and `src/broadcom/cle/v3d_packet.xml` through the same native encoder.
 - **LLVM** provides the compiler infrastructure for [Metal shader translation](graphics/compiler/). The [LLVM and compiler-rt notices](third_party/licenses/llvm.txt) include the Unicode, OpenBSD, MD5 and xxHash notices for the statically linked LLVM Support library.
 - **Trusted Firmware-A** provides the Raspberry Pi startup code used by the [timebase patch](third_party/tf-a/timebase.patch). See the [TF-A 2.16.0 notices](third_party/licenses/tf-a.txt) and [runtime component notices](third_party/licenses/tf-a-runtime.txt).
 - **RPi-Distro** packages the [Wi-Fi firmware](https://github.com/RPi-Distro/firmware-nonfree/blob/ebc0604ca8fdb9be70de35de546a665c4b150788/debian/copyright#L597-L599) and [Bluetooth firmware](https://github.com/RPi-Distro/bluez-firmware/blob/6851250bf9d51ff50e3c5b2cf2111e2419d4335b/debian/copyright#L6-L12). See the [Cypress terms](third_party/licenses/cypress.txt) and [Broadcom notice](third_party/licenses/broadcom.txt).

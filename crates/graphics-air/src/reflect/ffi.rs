@@ -4,10 +4,10 @@
     reason = "Metal borrows and adjusts a tree of native arrays until mf_air_reflection_free"
 )]
 
-use super::{Error, Reflection, Result, Type, reflect};
-use core::cell::Cell;
+use super::{Reflection, Result, Type, reflect};
+use crate::storage::{Allocation, Storage};
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{align_of, size_of};
+use core::mem::size_of;
 use core::ptr::{self, null_mut};
 use core::slice;
 
@@ -17,73 +17,11 @@ unsafe extern "C" {
     fn free(ptr: *mut c_void);
 }
 
-struct Block {
-    next: *mut Block,
-}
-
-// Each allocation has its own header. No reallocation can invalidate a
-// previously published element or string, even when the owner itself moves.
-#[derive(Default)]
-pub(super) struct Storage(Cell<*mut Block>);
-
-pub(super) struct Allocation<'a, T>(pub(super) &'a mut [T]);
-
 impl Storage {
-    pub(super) fn array<T: Copy + Default>(&self, count: usize) -> Result<Allocation<'_, T>> {
-        if align_of::<T>() > align_of::<Block>() {
-            return Err(Error::Memory);
-        }
-        let bytes = size_of::<T>()
-            .checked_mul(count)
-            .and_then(|n| n.checked_add(size_of::<Block>()))
-            .filter(|&n| n <= isize::MAX as usize)
-            .ok_or(Error::Memory)?;
-        // SAFETY: malloc aligns the header, which has the alignment of a pointer.
-        let block = unsafe { malloc(bytes).cast::<Block>() };
-        if block.is_null() {
-            return Err(Error::Memory);
-        }
-        // SAFETY: The checked allocation holds a header and count aligned items.
-        // Only the header is ever accessed through the list. Each returned slice
-        // borrows a distinct fresh payload until Storage drops. Copy excludes
-        // destructors and every item is initialized before forming the slice.
-        unsafe {
-            block.write(Block {
-                next: self.0.replace(block),
-            });
-            let items = block.add(1).cast::<T>();
-            for i in 0..count {
-                items.add(i).write(T::default());
-            }
-            Ok(Allocation(slice::from_raw_parts_mut(items, count)))
-        }
-    }
-
-    pub(super) fn string(&self, value: &[u8]) -> Result<*const c_char> {
-        let Allocation(bytes) = self.array::<u8>(value.len() + 1)?;
-        bytes[..value.len()].copy_from_slice(value);
-        Ok(bytes.as_ptr().cast())
-    }
-
     pub(super) fn element(&self, value: Type) -> Result<*const Type> {
         let Allocation(element) = self.array(1)?;
         element[0] = value;
         Ok(element.as_ptr())
-    }
-}
-
-impl Drop for Storage {
-    fn drop(&mut self) {
-        let mut block = self.0.get();
-        while !block.is_null() {
-            // SAFETY: Every node was linked once by array. The owner now has
-            // exclusive access and reads the next pointer before releasing it.
-            unsafe {
-                let next = (*block).next;
-                free(block.cast());
-                block = next;
-            }
-        }
     }
 }
 

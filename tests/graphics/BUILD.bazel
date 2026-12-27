@@ -39,13 +39,19 @@ cc_library(
         "device/util/os_misc.h",
     ],
     strip_include_prefix = "device",
-    deps = ["@mesa//:device_info"],
+    deps = [
+        "@mesa//:compute_headers",
+        "@mesa//:device_info",
+    ],
 )
 
 cc_library(
     name = "device_mesa",
     testonly = True,
-    srcs = ["device_mesa.c"],
+    srcs = [
+        "device_mesa.c",
+        "//graphics/v3d:mfv3d_job_abi.c",
+    ],
     hdrs = ["device_mesa.h"],
     copts = ["-UNDEBUG"],
     deps = [
@@ -79,9 +85,31 @@ cc_test(
 )
 
 cc_test(
+    name = "compute_parity",
+    size = "small",
+    srcs = [
+        "compute_parity.c",
+        "compute_reference.inc",
+        "job_packets.h",
+    ],
+    copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
+    deps = [
+        ":device_headers",
+        ":device_mesa",
+        "//crates/graphics-v3d:backend_test",
+        "//graphics/v3d:device_abi",
+        "//graphics/v3d:job_packets",
+        "//graphics/v3d:offline_headers",
+        "@mesa//:job_headers",
+    ],
+)
+
+cc_test(
     name = "job_parity",
     size = "small",
     srcs = [
+        "job_packets.h",
         "job_parity.c",
         "job_reference.inc",
     ],

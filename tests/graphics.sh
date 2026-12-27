@@ -20,18 +20,9 @@ SDK="$(xcrun --sdk macosx --show-sdk-path)"
 source "$ROOT/flags.sh"
 read -ra libs < "$out/mesa.libs"
 graphics_libs=("$out/lib/libmfv3d.a" "$out/lib/libpectin_graphics_compositor.a")
-# Compile the command dumper only for the offline tests. Mesa's decoder
-# references both packet revisions even on a V3D 7.1 device.
-mesa="$out/../mesa/src/broadcom"
-decoder=(-include "$root/tests/graphics/clif_output.h" -DWITH_LIBEXPAT)
-xcrun clang $CFLAGS "${decoder[@]}" -c "$mesa/cle/v3d_decoder.c" -o decoder.o
-xcrun clang $CFLAGS "${decoder[@]}" -c "$mesa/clif/clif_dump.c" -o clif.o
-for version in 42 71; do
-    xcrun clang $CFLAGS -UV3D_VERSION -DV3D_VERSION="$version" "${decoder[@]}" \
-        -c "$mesa/clif/v3dx_dump.c" -o "dump$version.o"
-done
-xcrun clang $CFLAGS -I"$root/tests/graphics" -c "$root/tests/graphics/command_decoder.c" -o validation.o
-xcrun ar rcs libdiagnostics.a validation.o decoder.o clif.o dump42.o dump71.o
+# Build the same command decoder used by the standalone GPU diagnostic.
+bash "$root/tools/graphics/gpu_test/build.sh"
+"$out/bin/pectin-gpu-test" --offline
 
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes compositor_failures; do
@@ -49,10 +40,12 @@ done
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
 
-# Compare BC1–5 shader instructions before any optimizer can erase differences.
-xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-    "$root/tests/graphics/test_bc_nir.c" -o bc_nir "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}"
-./bc_nir
+# Compare serialized NIR before optimization can erase differences.
+for name in bc_nir math_nir; do
+    xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
+        "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}"
+    "./$name"
+done
 
 # Test the translator's private comparison builder against the V3D optimizer.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"

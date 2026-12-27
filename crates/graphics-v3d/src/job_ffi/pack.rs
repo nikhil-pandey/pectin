@@ -1,7 +1,8 @@
 //! Short-lived access to command-list storage before GPU submission.
 
 use crate::job::pack::Commands;
-use crate::job::render::ControlList;
+use crate::job::render::{ControlList, Job};
+use crate::job::texture::{Offsets, TextureBinding};
 use core::mem::MaybeUninit;
 
 /// # Safety
@@ -23,4 +24,35 @@ pub(super) unsafe fn encode(list: &mut ControlList, emit: impl FnOnce(&mut Comma
     emit(&mut commands);
     list.next = list.base.wrapping_add(commands.offset);
     !commands.failed
+}
+
+/// # Safety
+/// The caller lends an exclusive, stationary job while recording a draw.
+/// Keep the immutable binding, surface and BO metadata live during encoding,
+/// and retain the BO contents through completion. As for encode, the indirect
+/// list is exclusively writable and is not in use by the GPU.
+// SAFETY: Private draw encoder entry point in mfv3d_job.c. Both outputs are
+// byte offsets within the job's indirect control list.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_v3d_texture_state(
+    raw: *mut Job,
+    binding: *const TextureBinding,
+) -> Offsets {
+    // SAFETY: Draw bindings are immutable and disjoint from the mutable job.
+    let (job, binding) = unsafe { (&mut *raw, &*binding) };
+    // SAFETY: Each active binding retains the surface and its buffer.
+    let surface = unsafe { &*binding.surface };
+    // SAFETY: Read only the VA and register this BO for the lifetime of the job.
+    let address = unsafe {
+        super::render::add_buffer(job, surface.bo);
+        (*surface.bo).offset.wrapping_add(surface.offset)
+    };
+    let mut offsets = Offsets::default();
+    // SAFETY: The caller owns the indirect list and its mapping during the draw.
+    job.failed |= !unsafe {
+        encode(&mut job.indirect, |commands| {
+            offsets = binding.emit(commands, surface, address);
+        })
+    };
+    offsets
 }

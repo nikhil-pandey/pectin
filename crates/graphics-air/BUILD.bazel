@@ -8,9 +8,15 @@ config_setting(
 )
 
 REFLECT_SRCS = [
+    "src/llvm.rs",
+    "src/metadata.rs",
     "src/reflect.rs",
     "src/reflect/ffi.rs",
-    "src/reflect/llvm.rs",
+    "src/stitch.rs",
+    "src/stitch/constants.rs",
+    "src/stitch/ffi.rs",
+    "src/stitch/types.rs",
+    "src/storage.rs",
 ]
 
 rust_static_library(
@@ -18,7 +24,13 @@ rust_static_library(
     srcs = REFLECT_SRCS + [
         "src/bc.rs",
         "src/lib.rs",
+        "src/math.rs",
+        "src/math/float.rs",
+        "src/math/integer.rs",
+        "src/math/remainder.rs",
+        "src/math/trig.rs",
         "src/nir.rs",
+        "src/nir/math.rs",
     ],
     crate_name = "pectin_graphics_air",
     edition = "2024",
@@ -74,5 +86,6 @@ test_suite(
         ":rustfmt",
         "//tests/graphics/bc:bc_parity",
         "//tests/graphics/reflect:reflect_parity",
+        "//tests/graphics/reflect:stitch_parity",
     ],
 )

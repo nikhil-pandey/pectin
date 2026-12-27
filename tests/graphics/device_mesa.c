@@ -6,7 +6,8 @@
 #include "common/v3d_device_info.c"
 
 #define ARRAY_SIZE(values) (sizeof(values) / sizeof((values)[0]))
-#include "common/choose_tile_size.h"
+#define MIN2(a, b) ((a) < (b) ? (a) : (b))
+#include "common/job_sizing.h"
 
 struct compiler_state compiler_state;
 struct v3d_compiler { unsigned id; };

@@ -18,16 +18,18 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-# Keep the native tile-size selection with the identity probe. This section
-# depends only on the public device record and ARRAY_SIZE.
+# Keep native workgroup and tile-size selection with the identity probe.
+# Both helpers depend only on the public device record, MIN2 and ARRAY_SIZE.
 genrule(
-    name = "choose_tile_size",
+    name = "job_sizing",
     testonly = True,
     srcs = ["src/broadcom/common/v3d_util.c"],
-    outs = ["src/broadcom/common/choose_tile_size.h"],
+    outs = ["src/broadcom/common/job_sizing.h"],
     cmd = """
-        sed -n '/^#define V3D71_TLB_COLOR_SIZE /,/^v3d_choose_tile_size(/p;
-                /^v3d_choose_tile_size(/,/^}/ { /^v3d_choose_tile_size(/!p; }' $< > $@
+        echo 'uint32_t' > $@
+        sed -n '/^v3d_csd_choose_workgroups_per_supergroup(/,/^}/p;
+                /^#define V3D71_TLB_COLOR_SIZE /,/^v3d_choose_tile_size(/p;
+                /^v3d_choose_tile_size(/,/^}/ { /^v3d_choose_tile_size(/!p; }' $< >> $@
     """,
 )
 
@@ -38,10 +40,39 @@ cc_library(
     hdrs = [
         "src/broadcom/common/v3d_device_info.h",
         "src/broadcom/common/v3d_limits.h",
-        ":choose_tile_size",
+        ":job_sizing",
     ],
     strip_include_prefix = "src/broadcom",
     textual_hdrs = ["src/broadcom/common/v3d_device_info.c"],
+    visibility = ["//visibility:public"],
+)
+
+# Keep native uniform types and program data from the same Mesa revision
+# that builds the production dispatch metadata accessor.
+genrule(
+    name = "compute_declarations",
+    testonly = True,
+    srcs = [
+        "src/broadcom/common/v3d_csd.h",
+        "src/broadcom/common/v3d_util.h",
+        "src/broadcom/compiler/v3d_compiler.h",
+    ],
+    outs = ["mesa_compute.h"],
+    cmd = """
+        cat $(location src/broadcom/common/v3d_csd.h) > $@
+        echo 'uint32_t' >> $@
+        sed -n '/^v3d_csd_choose_workgroups_per_supergroup(/,/wg_size);/p' $(location src/broadcom/common/v3d_util.h) >> $@
+        sed -n '/^enum quniform_contents {/,/^};/p; /^struct v3d_uniform_list {/,/^};/p;
+                /^struct v3d_prog_data {/,/^};/p; /^struct v3d_compute_prog_data {/,/^};/p' \
+            $(location src/broadcom/compiler/v3d_compiler.h) >> $@
+    """,
+)
+
+cc_library(
+    name = "compute_headers",
+    testonly = True,
+    hdrs = [":compute_declarations"],
+    includes = ["."],
     visibility = ["//visibility:public"],
 )
 
@@ -65,7 +96,7 @@ genrule(
         cat $(location src/broadcom/common/v3d_tfu.h) >> $@
         sed -n '/^enum v3d_tiling_mode {/,/^};/p' $(location src/broadcom/common/v3d_tiling.h) >> $@
         sed -n '/^v3d_utile_.*(int cpp)/,/^}/p' $(location src/broadcom/common/v3d_tiling.c) |
-            sed 's/^v3d_utile_/static uint32_t v3d_utile_/' >> $@
+            sed 's/^v3d_utile_/static inline uint32_t v3d_utile_/' >> $@
         echo 'void' >> $@
         sed -n '/^v3d_choose_tile_size(/,/height);/p' $(location src/broadcom/common/v3d_util.h) >> $@
         echo 'static inline uint8_t' >> $@
@@ -73,7 +104,7 @@ genrule(
     """,
 )
 
-# Retain the generated BCL packers used by the native job reference without
+# Retain the generated state and BCL packers used by the native job reference without
 # pulling in NIR or the generated Mesa configuration headers.
 genrule(
     name = "job_packets",
@@ -85,7 +116,8 @@ genrule(
     outs = ["cle/v3d_packet_v71_pack.h"],
     cmd = """
         python3 $(location src/broadcom/cle/gen_pack_header.py) $(location src/broadcom/cle/v3d_packet.xml) 71 |
-            sed -n -E '/^#define V3D71_(NUMBER_OF_LAYERS|TILE_BINNING_MODE_CFG|FLUSH_VCD_CACHE|OCCLUSION_QUERY_COUNTER|START_TILE_BINNING|RETURN_FROM_SUB_LIST|BRANCH_TO_SUB_LIST)_opcode /,/^#define V3D71_.*_length /p' > $@
+            sed -n -E '/^#define V3D71_(NUMBER_OF_LAYERS|TILE_BINNING_MODE_CFG|FLUSH_VCD_CACHE|OCCLUSION_QUERY_COUNTER|START_TILE_BINNING|RETURN_FROM_SUB_LIST|BRANCH_TO_SUB_LIST)_opcode /,/^#define V3D71_.*_length /p;
+                       /^struct V3D71_(TEXTURE_SHADER_STATE|SAMPLER_STATE) /,/^#define V3D71_.*_length /p' > $@
     """,
 )
 

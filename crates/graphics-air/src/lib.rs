@@ -24,6 +24,16 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod bc;
+#[cfg(not(test))]
+mod llvm;
+#[cfg(not(test))]
+mod math;
+#[cfg(not(test))]
+mod metadata;
 mod nir;
 #[cfg(not(test))]
 mod reflect;
+#[cfg(not(test))]
+mod stitch;
+#[cfg(not(test))]
+mod storage;

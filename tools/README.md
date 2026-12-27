@@ -10,7 +10,19 @@ Run the examples from the repository root. The table shows which tools run on th
 | Prepare the Intel system libraries | [libraries.py](rosetta/libraries.py) on the Mac | Makes the `Rosetta` folder for an [existing installation](../docs/rosetta.md#existing-installations). |
 | Regenerate the boot logo | [boot_logo.swift](graphics/boot_logo.swift) on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |
 | Inspect a Metal library | [metallib.py](graphics/metallib.py) with Python 3 | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
-| Examine V3D command generation | [GPU test source](graphics/gpu_test/gpu_test.c) | The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
+| Examine V3D command generation | [GPU test](#gpu-test) | The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
+
+## GPU test
+
+On an Apple silicon Mac with the graphics build prerequisites, run `make gpu-test`. This builds the diagnostic
+without running it. To encode and validate commands without contacting a GPU, run
+`build/graphics/out/bin/pectin-gpu-test --offline`. The offline check requires no administrator privileges.
+The optional `--air FILE` reads a serialized pipeline and `--dump DIR` writes command dumps to that directory.
+
+Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its
+own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
+The [Rust argument parser and watchdog](../crates/tools-gpu-test/src/) call the
+[native workloads](graphics/gpu_test/gpu_test.c).
 
 ## Regenerate the boot logo
 

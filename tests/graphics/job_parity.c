@@ -16,13 +16,7 @@ void mf_job_add_bo(struct mf_job *job, struct mf_bo *bo);
 #include "broadcom/common/v3d_device_info.h"
 
 /* The native reference uses Mesa's generated packers with its own BO list. */
-static inline uint64_t
-util_bitpack_uint(uint64_t value, uint32_t start, uint32_t end)
-{
-   assert(value < (UINT64_C(1) << (end - start + 1)));
-   return value << start;
-}
-
+#include "job_packets.h"
 #define mf_job_add_bo reference_job_add_bo
 #define mf_cl_reserve reference_cl_reserve
 #include "mfv3d_cl.h"

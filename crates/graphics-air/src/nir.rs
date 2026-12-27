@@ -1,6 +1,9 @@
 //! Mesa exposes the NIR builders as C inline functions. Use opaque, scoped
 //! handles for the definitions belonging to this builder.
-#![allow(unsafe_code, reason = "Mesa generated NIR builders and air_bc.h")]
+#![allow(
+    unsafe_code,
+    reason = "Mesa generated NIR builders, air_bc.h and air_math.h"
+)]
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -15,23 +18,27 @@ pub(crate) struct Def<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 #[derive(Clone, Copy)]
 pub(crate) struct Pred<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 
+#[repr(transparent)]
 #[derive(Clone, Copy)]
 pub(crate) struct Builder<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 
-// SAFETY: The corresponding wrappers in air_nir_abi.c borrow b and its
+// SAFETY: The wrappers in air_nir_abi.c and air_math_abi.c borrow b and its
 // definitions synchronously. Results remain owned by the same shader.
 macro_rules! builders {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ident;)*) => {
+    ($prefix:literal; $($name:ident($($arg:ident: $ty:ty),*) -> $out:ident $(if $check:expr)?;)*) => {
         impl<'a> Builder<'a> {
             $(
                 pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
                     unsafe extern "C" {
-                        #[link_name = concat!("pectin_nir_bc_", stringify!($name))]
+                        #[link_name = concat!($prefix, stringify!($name))]
                         fn emit<'a>(b: *mut c_void, $($arg: $ty),*) -> $out<'a>;
                     }
+                    $(assert!($check);)?
                     // SAFETY: Only this module can construct handles. All
                     // definitions in this call borrow the same shader.
-                    unsafe { emit(self.0, $($arg),*) }
+                    let result = unsafe { emit(self.0, $($arg),*) };
+                    assert!(!result.0.is_null());
+                    result
                 }
             )*
         }
@@ -39,6 +46,7 @@ macro_rules! builders {
 }
 
 builders! {
+    "pectin_nir_bc_";
     imm_false() -> Pred;
     imm_float(value: f32) -> Def;
     imm_vec3(x: f32, y: f32, z: f32) -> Def;
@@ -46,7 +54,7 @@ builders! {
     u2f32(x: Def<'a>) -> Def;
     i2f32(x: Def<'a>) -> Def;
     inot(x: Pred<'a>) -> Pred;
-    fmul_imm(x: Def<'a>, value: f64) -> Def;
+    fmul_imm(x: Def<'a>, value: f64) -> Def if x.float_width();
     iadd_imm(x: Def<'a>, value: i64) -> Def;
     imul_imm(x: Def<'a>, value: i64) -> Def;
     isub_imm(value: u64, x: Def<'a>) -> Def;
@@ -74,6 +82,19 @@ builders! {
     vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) -> Def;
     vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
 }
+
+// The BC expression recorder uses only 32-bit numbers.
+#[cfg(test)]
+impl Def<'_> {
+    fn float_width(self) -> bool {
+        true
+    }
+}
+
+#[cfg(not(test))]
+mod math;
+#[cfg(not(test))]
+pub(crate) use math::{LocalType, MAX_COMPONENTS};
 
 /// # Safety
 /// Supply an exclusive builder and live 32-bit NIR definitions in its shader.

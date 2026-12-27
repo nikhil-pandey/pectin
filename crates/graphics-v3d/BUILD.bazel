@@ -15,6 +15,7 @@ DEVICE_SRCS = [
     "src/job/pack.rs",
     "src/job/render.rs",
     "src/job/setup.rs",
+    "src/job/texture.rs",
     "src/job_ffi.rs",
     "src/job_ffi/pack.rs",
     "src/job_ffi/render.rs",
@@ -28,6 +29,8 @@ IOKIT_SRCS = [
 ]
 
 BACKEND_SRCS = DEVICE_SRCS + [
+    "src/compute.rs",
+    "src/compute_ffi.rs",
     "src/lib.rs",
     "src/offline.rs",
     "src/offline_ffi.rs",
@@ -94,6 +97,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/graphics:compute_parity",
         "//tests/graphics:device_parity",
         "//tests/graphics:job_parity",
         "//tests/graphics:offline_parity",

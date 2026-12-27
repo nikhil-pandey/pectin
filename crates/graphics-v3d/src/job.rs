@@ -501,3 +501,4 @@ pub(crate) fn transfer(
 pub(crate) mod pack;
 pub(crate) mod render;
 pub(crate) mod setup;
+pub(crate) mod texture;

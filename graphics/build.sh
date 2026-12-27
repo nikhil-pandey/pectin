@@ -37,7 +37,7 @@ RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
 COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
 OBJS=()
-for f in mfv3d_device_abi mfv3d_shader_abi mfv3d_job mfv3d_iokit_abi mfws stream_abi; do
+for f in mfv3d_device_abi mfv3d_shader_abi mfv3d_job_abi mfv3d_job mfv3d_iokit_abi mfws stream_abi; do
   dir=v3d
   case "$f" in mfws|stream_abi) dir=compositor ;; esac
   "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"
@@ -51,10 +51,8 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"
   [[ "$ARCH" == arm64 ]] || LLVM_INC="$PROJECT/build/llvm/x86_64/include -I$PROJECT/build/llvm/source/llvm/include"
   "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air2nir.c" -o "$OUT/obj/air2nir.o"
-  "$CC" $CFLAGS -c "$ROOT/compiler/air_math.c" -o "$OUT/obj/air_math.o"
+  "$CC" $CFLAGS -c "$ROOT/compiler/air_math_abi.c" -o "$OUT/obj/air_math_abi.o"
   "$CC" $CFLAGS -c "$ROOT/compiler/air_nir_abi.c" -o "$OUT/obj/air_nir_abi.o"
-  # stitchable-function reflection from AIR (what Metal asks the device compiler for)
-  "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air_stitch.c" -o "$OUT/obj/air_stitch.o"
   # The clean-up pass pipeline, linked pass by pass (no PassBuilder). Same
   # flags LLVM itself was built with: C++17, no RTTI, no exceptions.
   "$CXX" $MACHINE -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 -g -std=c++17 -fno-rtti -fno-exceptions \
@@ -62,8 +60,8 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   # Metal compute pipelines from AIR (the Metal plug-in links libair2nir.a)
   "$CC" $CFLAGS -c "$ROOT/compiler/mfcs.c" -o "$OUT/obj/mfcs.o"
   rm -f "$OUT/lib/libair2nir.a"
-  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
-    "$OUT/obj/air_stitch.o" "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
+  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math_abi.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
+    "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
   install -m 644 "$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a" "$OUT/lib/libpectin_graphics_compiler.a"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"

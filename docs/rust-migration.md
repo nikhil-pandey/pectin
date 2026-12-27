@@ -260,15 +260,22 @@ flowchart TD
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
     Metal --> AIR[AIR parsing and lowering]
+    AIR --> Math[Arithmetic and control flow]
+    AIR --> Stitch[Stitching and function constants]
     AIR --> Reflect[Pipeline reflection]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> Zstd[LLVM zstd stubs]
     Compiler --> Shader[V3D shader pipeline and cache]
-    Shader --> V3D[V3D jobs]
+    Shader --> V3D[V3D draw jobs]
+    Shader --> Compute[Compute dispatch]
+    Compute --> Texture[Texture and sampler state]
+    V3D --> Texture
+    Texture --> Device
     V3D --> Layout[Image layout and transfer descriptors]
     Layout --> Device[V3D device and buffers]
-    GPU[GPU test tool] --> V3D
+    GpuCli[Diagnostic CLI and watchdog] --> GPU[GPU workloads]
+    GPU --> V3D
     GPU --> Offline[Offline V3D backend]
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
@@ -295,8 +302,8 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect integrated
-    class V3D,Compiler,AIR active
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,Math,Stitch,Compute,Texture integrated
+    class V3D,Compiler,AIR,GPU active
 ```
 
 ## Migration order and file map
@@ -329,9 +336,9 @@ table after deletion. Document any boundary change before implementing it.
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | — | — | — | — | — |
+| 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` | — | — | — | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` | — | — | — | — | — |
@@ -361,7 +368,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 5. V3D | In progress | Offline command validation, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | In progress | Existing graphics and Metal suites, reference scenes and compute output. |
 | 7. Compositor | In progress | Existing stream and shared-job tests, WindowServer, scaling and display output. |
-| 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
+| 8. GPU tool | In progress | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
 | 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
 
 ### HEVC verification evidence
@@ -435,7 +442,10 @@ every part passes review. The C reference for the extracted functions lives in `
 - [x] Six job setup entry points, pooled allocations, binning prologue and branch calls. At `8995a54`, the
   additional tests compared packet bytes for pooled, layered, multisample and branching jobs. The patched Mesa
   command-list, packed-dot and prepared shader workloads matched C on Linux ARM64.
-- [ ] Draw encoding, rendering packets and compute dispatch.
+- [x] Compute dispatch and shared texture and sampler state from `423e26b`. All 651 paired compute cases
+  matched. The GPU test tool reproduced the native offline log and all 11 command-list dumps, including
+  vector-add and shared-memory barrier submission checks. No GPU executed the commands.
+- [ ] Draw encoding and rendering packets.
 
 The same two patched Mesa workloads matched the C output including all six command-list dumps on Linux ARM64.
 The image layout includes Mesa 26.3.2 tiling rules from `src/broadcom/common/v3d_tiling.c`.
@@ -469,6 +479,14 @@ The reflection tests compare resource trees and diagnostics with C for 277 scrip
 The macOS graphics suite assembles those fixtures with the driver's LLVM. Run it and the native Metal
 reflection tests on the target before retiring either C reference.
 
+The math port from `423e26b` implements the twelve arithmetic and control-flow exports. A patched Mesa run
+matched the serialized C output for 1,586 cases, including wider operand lists for 24-bit multiplication.
+The native test suite compares these outputs alongside the BC workloads.
+
+The stitching port from `423e26b` shares the LLVM reader with reflection. LLVM 18.1.8 on Linux ARM64 matched
+169 stitching records and 12 function-constant tables against the C reference, with all 81 reflection lookups
+rechecked. Run the Apple compiler oracle and signed Metal bundle on macOS before retiring the C reference.
+
 ### Compositor verification evidence
 
 The command stream from `10a5fc7` runs in `libpectin_graphics_compositor.a`. Native locks, thread creation,
@@ -477,6 +495,17 @@ test-only pthread and semaphore adapters. It covers wraparound, wakeups, retries
 records from four producers. Mach priority and thread suspension checks run only on macOS. The native suite
 retains the fully instrumented C ThreadSanitizer run. The Rust archive has no sanitizer instrumentation.
 A synthetic link checked the twelve stream and thread exports on both Darwin architectures.
+
+### GPU diagnostic verification evidence
+
+- [x] Command-line parsing, timeout tracking and pixel reference helpers.
+- [ ] Shader construction, input loading, memory probe, submissions and workload comparisons.
+
+The first slice at `20bc2cf` uses a Rust static library linked by the native diagnostic while C still owns the
+Mesa workloads. The remaining CLI entry moves to `main.rs` when the tool can link independently. On Linux ARM64
+the optimized Rust archive reproduced the corrected C tool's complete offline output, 11 CLIF files and four
+invalid argument cases. The optional AIR file was absent. The [GPU test instructions](../tools/README.md#gpu-test)
+cover the new native build target. Run it on macOS, then exercise device access and watchdog timeouts on the Pi.
 
 ### Verification checklist for each port
 

@@ -21,7 +21,7 @@ impl<'a> Commands<'a> {
 
     // Like mf_cl_reserve, a failed packet leaves the cursor in place. A
     // smaller packet that follows it can still fit, but the job has failed.
-    fn emit(&mut self, packet: &[u8]) {
+    pub(super) fn emit(&mut self, packet: &[u8]) {
         let end = self.offset + packet.len();
         let Some(out) = self.bytes.get_mut(self.offset..end) else {
             self.failed = true;
@@ -29,6 +29,12 @@ impl<'a> Commands<'a> {
         };
         out.write_copy_of_slice(packet);
         self.offset = end;
+    }
+
+    pub(super) fn align_state(&mut self) -> u32 {
+        let padding = self.offset.wrapping_neg() & 31;
+        self.emit(&[0; 31][..padding]);
+        self.offset as u32
     }
 
     pub(crate) fn prologue(

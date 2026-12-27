@@ -24,6 +24,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod abi;
+mod compute;
+mod compute_ffi;
 mod device;
 mod device_ffi;
 #[cfg(not(test))]

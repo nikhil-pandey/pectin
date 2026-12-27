@@ -1,21 +1,14 @@
 //! Metal resource bindings and vertex attributes from AIR function metadata.
 //! See graphics/compiler/air_reflect.h for the tree Metal consumes.
 mod ffi;
-mod llvm;
 
+use crate::llvm::{MAX_OPS, Module, ParseError, Value};
+use crate::metadata::{
+    ARRAY, FLOAT, FLOAT2X2, HALF, HALF2X2, POINTER, SAMPLER, SCALARS, STRUCT, TEXTURE,
+};
+use crate::storage::{Allocation, OutOfMemory, Storage};
 use core::ffi::{c_char, c_int};
 use core::mem::{align_of, offset_of, size_of};
-use ffi::{Allocation, Storage};
-use llvm::{MAX_OPS, Module, Value};
-
-// MTLDataType values from graphics/compiler/air_metadata.h.
-const STRUCT: u32 = 1;
-const ARRAY: u32 = 2;
-const FLOAT: u32 = 3;
-const HALF: u32 = 16;
-const TEXTURE: u32 = 58;
-const SAMPLER: u32 = 59;
-const POINTER: u32 = 60;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -106,6 +99,21 @@ enum Error {
     Memory,
 }
 
+impl From<OutOfMemory> for Error {
+    fn from(_: OutOfMemory) -> Self {
+        Self::Memory
+    }
+}
+
+impl From<ParseError> for Error {
+    fn from(error: ParseError) -> Self {
+        match error {
+            ParseError::Memory => Self::Memory,
+            ParseError::Bitcode => Self::Bitcode,
+        }
+    }
+}
+
 impl Error {
     fn message(&self) -> &'static [u8] {
         match self {
@@ -120,28 +128,14 @@ type Result<T> = core::result::Result<T, Error>;
 
 fn numeric_type(name: &[u8]) -> u32 {
     let name = name.strip_prefix(b"packed_").unwrap_or(name);
-    let kinds: &[(&[u8], u32)] = &[
-        (b"float", FLOAT),
-        (b"half", HALF),
-        (b"int", 29),
-        (b"uint", 33),
-        (b"short", 37),
-        (b"ushort", 41),
-        (b"char", 45),
-        (b"uchar", 49),
-        (b"bool", 53),
-        (b"long", 81),
-        (b"ulong", 85),
-        (b"bfloat", 121),
-    ];
-    for &(prefix, base) in kinds {
+    for &(prefix, base, _) in SCALARS {
         match name.strip_prefix(prefix) {
             Some([]) => return base,
             Some([width @ b'2'..=b'4']) => return base + u32::from(width - b'1'),
             Some([cols @ b'2'..=b'4', b'x', rows @ b'2'..=b'4'])
                 if matches!(base, FLOAT | HALF) =>
             {
-                let first_matrix = if base == FLOAT { 7 } else { 20 };
+                let first_matrix = if base == FLOAT { FLOAT2X2 } else { HALF2X2 };
                 return first_matrix + u32::from((cols - b'2') * 3 + (rows - b'2'));
             }
             _ => {}
@@ -391,7 +385,7 @@ fn reflect(bytes: &[u8], function: Option<&[u8]>, storage: &Storage) -> Result<R
     let module = Module::parse(bytes)?;
     let scratch = Storage::default();
     for stage in [c"air.vertex", c"air.fragment", c"air.kernel"] {
-        let functions = module.functions(stage, &scratch)?;
+        let functions = module.named(stage, &scratch)?;
         for entry in functions {
             let mut record = [Value::default(); MAX_OPS];
             let [value, _, inputs, ..] = entry.record(&mut record) else {

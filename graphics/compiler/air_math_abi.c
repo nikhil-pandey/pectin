@@ -1,0 +1,125 @@
+/* Mesa's inline builders, generated opcodes and private fields for nir/math.rs. */
+#include "air_math.h"
+
+_Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.rs");
+_Static_assert(sizeof(struct mf_loop) == 2 * sizeof(nir_block *) &&
+               offsetof(struct mf_loop, exit) == sizeof(nir_block *), "mf_loop ABI");
+
+typedef nir_def *value;
+#define OP(name) value pectin_nir_math_##name
+#define UNARY(name) OP(name)(nir_builder *b, value x) { return nir_##name(b, x); }
+#define BINARY(name) OP(name)(nir_builder *b, value x, value y) { return nir_##name(b, x, y); }
+#define IMM(name, T) OP(name)(nir_builder *b, value x, T y) { return nir_##name(b, x, y); }
+
+UNARY(b2i32)
+UNARY(f2f16)
+UNARY(f2f32)
+UNARY(f2i32)
+UNARY(f2i64)
+UNARY(f2u32)
+UNARY(f2u64)
+UNARY(fabs)
+UNARY(fceil)
+UNARY(fexp2)
+UNARY(ffloor)
+UNARY(flog2)
+UNARY(fneg)
+UNARY(frcp)
+UNARY(fround_even)
+UNARY(fsign)
+UNARY(fsin)
+UNARY(fsqrt)
+UNARY(i2i32)
+UNARY(iabs)
+UNARY(ineg)
+UNARY(u2u32)
+UNARY(ufind_msb)
+BINARY(fadd)
+BINARY(fdiv)
+BINARY(feq)
+BINARY(fge)
+BINARY(flt)
+BINARY(fmin)
+BINARY(fneu)
+BINARY(fsub)
+BINARY(iadd)
+BINARY(ieq)
+BINARY(ige)
+BINARY(imax)
+BINARY(imin)
+BINARY(imul)
+BINARY(imul_high)
+BINARY(isub)
+BINARY(ixor)
+BINARY(udiv)
+BINARY(ult)
+BINARY(umax)
+BINARY(umin)
+BINARY(umul_high)
+IMM(fadd_imm, double)
+IMM(ilt_imm, uint64_t)
+IMM(ine_imm, uint64_t)
+IMM(ior_imm, uint64_t)
+IMM(ishr_imm, uint32_t)
+OP(fsub_imm)(nir_builder *b, double x, value y) { return nir_fsub_imm(b, x, y); }
+OP(imm_int)(nir_builder *b, int32_t x) { return nir_imm_int(b, x); }
+OP(imm_int_n)(nir_builder *b, uint64_t x, uint32_t bits) { return nir_imm_intN_t(b, x, bits); }
+OP(b2i)(nir_builder *b, value x, uint32_t bits) { return nir_b2iN(b, x, bits); }
+OP(i2i)(nir_builder *b, value x, uint32_t bits) { return nir_i2iN(b, x, bits); }
+OP(u2u)(nir_builder *b, value x, uint32_t bits) { return nir_u2uN(b, x, bits); }
+
+/* Rust distinguishes predicates and numeric definitions. */
+OP(pred_channel)(nir_builder *b, value x, uint32_t i) { return nir_channel(b, x, i); }
+OP(equal_pred)(nir_builder *b, value x, value y) { return nir_ieq(b, x, y); }
+OP(select_pred)(nir_builder *b, value p, value x, value y) { return nir_bcsel(b, p, x, y); }
+OP(bit_and)(nir_builder *b, value x, value y) { return nir_iand(b, x, y); }
+OP(bit_not)(nir_builder *b, value x) { return nir_inot(b, x); }
+OP(or)(nir_builder *b, value x, value y) { return nir_ior(b, x, y); }
+OP(xor)(nir_builder *b, value x, value y) { return nir_ixor(b, x, y); }
+
+uint32_t pectin_nir_bits(value x) { return x->bit_size; }
+uint32_t pectin_nir_components(value x) { return x->num_components; }
+OP(vector)(nir_builder *b, value *values, uint32_t n) { return nir_vec(b, values, n); }
+
+uint32_t
+pectin_nir_precise(nir_builder *b)
+{
+   uint32_t saved = b->fp_math_ctrl;
+   b->fp_math_ctrl |= nir_fp_exact | nir_fp_preserve_sz_inf_nan;
+   return saved;
+}
+
+void pectin_nir_restore(nir_builder *b, uint32_t flags) { b->fp_math_ctrl = flags; }
+
+nir_variable *
+pectin_nir_local(nir_builder *b, uint32_t kind, uint32_t width, const char *name)
+{
+   /* LocalType in nir/math.rs. */
+   static const enum glsl_base_type types[] = { GLSL_TYPE_FLOAT, GLSL_TYPE_INT, GLSL_TYPE_UINT };
+   return nir_local_variable_create(nir_shader_get_entrypoint(b->shader), glsl_vector_type(types[kind], width), name);
+}
+
+OP(load)(nir_builder *b, nir_variable *var) { return nir_load_var(b, var); }
+void pectin_nir_store(nir_builder *b, nir_variable *var, value x)
+{
+   nir_store_var(b, var, x, nir_component_mask(x->num_components));
+}
+
+bool pectin_nir_structured(nir_builder *b) { return b->impl->structured; }
+
+nir_block *
+pectin_nir_append_block(nir_builder *b)
+{
+   nir_block *block = nir_block_create(b->impl);
+   exec_list_push_tail(&b->impl->body, &block->cf_node.node);
+   block->cf_node.parent = &b->impl->cf_node;
+   return block;
+}
+
+void pectin_nir_goto(nir_builder *b, nir_block *target) { nir_goto(b, target); }
+void pectin_nir_goto_if(nir_builder *b, nir_block *target, value cond, nir_block *other)
+{
+   nir_goto_if(b, target, cond, other);
+}
+void pectin_nir_after_block(nir_builder *b, nir_block *block) { b->cursor = nir_after_block(block); }
+void pectin_nir_break_if(nir_builder *b, value done) { nir_break_if(b, done); }
