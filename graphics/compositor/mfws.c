@@ -1611,9 +1611,16 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
 {
    if (!g_inited)
       return;
-   if (mfws_off("clearkeep")) {
-      mfws_flush();
-      return;
+   if (PECTIN_GRAPHICS_DIAGNOSTICS) {
+      /* All switch reads share the same cache under g_lock. Release it
+       * before calling mfws_flush, which acquires the lock itself. */
+      pthread_mutex_lock(&g_lock);
+      const bool flush = mfws_off("clearkeep");
+      pthread_mutex_unlock(&g_lock);
+      if (flush) {
+         mfws_flush();
+         return;
+      }
    }
    const uint64_t t0 = mf_perf_now_ns();
    pthread_mutex_lock(&g_lock);

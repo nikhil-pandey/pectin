@@ -888,6 +888,12 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
+**Compositor diagnostic cache.** At `9ac1c03`, `mfws_flush_for` could refresh the shared switch buffer
+and deadline outside the mutex used by the other readers. Concurrent refreshes would violate the Rust
+adapter's exclusive borrow. Lock only the diagnostic lookup and unlock before calling `mfws_flush`.
+With diagnostic file reads enabled, 24 callers resumed at the pause deadline under four environment
+settings. Each run observed one refresh at that deadline. Normal builds skip the lookup and extra lock.
+
 **AIR specialization inputs.** At `1172e4d`, short metadata records could reuse stale operands and invalid
 predicate records reached a node-only LLVM API. Check lengths and node types before reading. Truncate wide
 integer metadata explicitly to the low 64 bits used by release LLVM and check full array lengths. Repeated
