@@ -871,6 +871,11 @@ removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`
 `mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
 patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
 
+**Shared receipt access.** At `7c55f82`, two pass completion checks read the receipt before checking whether
+the job was shared. The compositor can publish a shared receipt under its own lock while the compiler
+holds the compiler lock. Check the shared flag first in both conditions so neither reads a concurrently
+published value. The retirement path still loads the actual receipt with acquire ordering.
+
 **Shared-job callback.** At `89854e2`, UBSan rejected the compositor call from the Metal renderer. The
 registration cast a function accepting a surface pointer to one accepting `const void *`. Use a typed adapter
 for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.

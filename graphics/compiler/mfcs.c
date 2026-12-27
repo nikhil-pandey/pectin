@@ -6692,7 +6692,7 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
          ok = 0;
       } else {
          rp_zs_invalidate(ps);
-         if (!ps->receipt && !ps->shared) ps->gpu_us += rp_last_job_us();
+         if (!ps->shared && !ps->receipt) ps->gpu_us += rp_last_job_us();
          if (gpu_us)
             *gpu_us = ps->gpu_us;
          for (uint32_t i = 0; i < ps->nrt; i++) {
@@ -6707,7 +6707,7 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
          }
       }
       const uint64_t ns = mf_perf_now_ns() - t0;
-      mf_perf_record_mfrp(ns, ok ? &ps->job : NULL, MF_RP_FINAL, ps->receipt || ps->shared ? in_flight_count : 0);
+      mf_perf_record_mfrp(ns, ok ? &ps->job : NULL, MF_RP_FINAL, ps->shared || ps->receipt ? in_flight_count : 0);
       if (mf_perf_tracing() && ps->rts[0].surf.bo) {
          mf_perf_trace("P%ux%u/h%u/d%u:%llu", ps->width, ps->height, ps->rts[0].surf.bo->handle,
                        ps->draws_done + ps->job.draw_count, (unsigned long long)(ns / 1000));
