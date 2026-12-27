@@ -1762,6 +1762,11 @@ emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigne
             res = nir_f2f16(b, res);
          set_def(c, inst, res);
       } else {
+         /* nir_pad_vec4 cannot trim, and Mesa only converts 16/32/64-bit floats. */
+         if (val->num_components > 4 || (val->bit_size != 16 && val->bit_size != 32 && val->bit_size != 64)) {
+            fail(c, "%s: unexpected operands", name);
+            return true;
+         }
          if (val->bit_size != 32)
             val = nir_f2f32(b, val);
          nir_block *join = mf_if_begin(&c->b, inside);
@@ -1866,6 +1871,12 @@ emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigne
          return true;
       if (!slice || slice->kind != AV_PTR_SHARED) {
          fail(c, "%s with non-imageblock slice pointer", name);
+         return true;
+      }
+      /* The deferred store reads three coordinate pairs and one scalar mip level. */
+      if (origin->num_components < 2 || size->num_components < 2 || dst->num_components < 2 ||
+          lod->num_components != 1) {
+         fail(c, "%s: unexpected operands", name);
          return true;
       }
       origin = nir_u2u32(b, origin);

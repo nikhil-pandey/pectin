@@ -828,6 +828,11 @@ All 131 simulated jobs passed with native function-type and pointer-overflow che
 into a fixed four-element array. The V3D builder only accepts up to four components. Reject wider inputs
 before assembling the vector. The corrected C and Rust paths report the same failure for five components.
 
+**AIR imageblock stores.** At `479c35e`, Mesa rejected a five-lane implicit store, one-bit and eight-bit
+values converted to float, three scalar coordinate operands and a vector mip level. Validate the shape before
+constructing the affected instructions and use the existing unexpected-operands diagnostic. All seven cases
+passed the debug validator with the corrected C implementation.
+
 **AIR SIMD operand widths.** At `0071066`, an eight-bit integer operand with a floating-point SIMD
 suffix reached an unsupported Mesa float conversion. The optimized reference emitted an invalid shader.
 Check the operand and any shuffle fill value before conversion. Keep the one-bit predicate path and the
