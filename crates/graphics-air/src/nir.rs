@@ -94,6 +94,8 @@ impl Def<'_> {
 #[cfg(not(test))]
 mod air2nir;
 #[cfg(not(test))]
+mod instruction;
+#[cfg(not(test))]
 mod math;
 #[cfg(not(test))]
 pub(crate) use math::{LocalType, MAX_COMPONENTS};

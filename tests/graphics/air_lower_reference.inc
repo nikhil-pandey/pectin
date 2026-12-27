@@ -517,3 +517,97 @@ intrinsic(nir_builder *b, const char *name, nir_def *const *a, unsigned nargs,
    }
    return d;
 }
+
+/* emit_inst at 0ba904a with LLVM operands and type queries supplied by the
+ * harness. Return the definition that set_def would have stored. */
+static nir_def *
+binary_instruction(nir_builder *b, LLVMOpcode op, nir_def *x, nir_def *y)
+{
+   switch (op) {
+   case LLVMFAdd: return nir_fadd(b, x, y);
+   case LLVMFSub: return nir_fsub(b, x, y);
+   case LLVMFMul: return nir_fmul(b, x, y);
+   case LLVMFDiv: return nir_fdiv(b, x, y);
+   case LLVMAdd:  return nir_iadd(b, x, y);
+   case LLVMSub:  return nir_isub(b, x, y);
+   case LLVMMul:  return nir_imul(b, x, y);
+   case LLVMAnd:  return nir_iand(b, x, y);
+   case LLVMOr:   return nir_ior(b, x, y);
+   case LLVMXor:  return nir_ixor(b, x, y);
+   case LLVMShl:  return nir_ishl(b, x, shift_count(b, y));
+   case LLVMLShr: return nir_ushr(b, x, shift_count(b, y));
+   case LLVMAShr: return nir_ishr(b, x, shift_count(b, y));
+   case LLVMUDiv: return nir_udiv(b, x, y);
+   case LLVMSDiv: return nir_idiv(b, x, y);
+   case LLVMURem: return nir_umod(b, x, y);
+   case LLVMSRem: return nir_irem(b, x, y);
+   case LLVMFRem: return nir_frem(b, x, y);
+   default: return NULL;
+   }
+}
+
+static nir_def *
+unary_instruction(nir_builder *b, LLVMOpcode op, nir_def *s, unsigned bits)
+{
+   switch (op) {
+   case LLVMFNeg: return nir_fneg(b, s);
+   case LLVMSIToFP:
+   case LLVMUIToFP:
+   case LLVMFPToSI:
+   case LLVMFPToUI: {
+      const char k = op == LLVMSIToFP ? 's' : op == LLVMUIToFP ? 'u' : 'f';
+      const char dk = op == LLVMFPToSI ? 's' : op == LLVMFPToUI ? 'u' : 'f';
+      return convert(b, s, k, dk, bits);
+   }
+   case LLVMFPExt:
+   case LLVMFPTrunc:
+      return bits == 16 ? nir_f2f16(b, s) : nir_f2f32(b, s);
+   case LLVMZExt:
+   case LLVMSExt:
+   case LLVMTrunc:
+      if (s->bit_size == 1 && bits == 1)
+         return s;
+      if (s->bit_size == 1)
+         return op == LLVMSExt ? nir_ineg(b, nir_b2iN(b, s, bits)) : nir_b2iN(b, s, bits);
+      if (bits == 1)
+         return nir_ine_imm(b, nir_iand_imm(b, s, 1), 0);
+      return op == LLVMSExt ? nir_i2iN(b, s, bits) : nir_u2uN(b, s, bits);
+   default: return NULL;
+   }
+}
+
+static nir_def *
+bitcast_instruction(nir_builder *b, nir_def *x, unsigned dn, unsigned dbits,
+                    unsigned source_size, unsigned dest_size)
+{
+   if (x->num_components == dn && x->bit_size == dbits)
+      return x;
+   if (x->num_components * x->bit_size != dn * dbits || source_size != x->num_components * x->bit_size ||
+       dest_size != dn * dbits)
+      return NULL;
+   return nir_bitcast_vector(b, x, dbits);
+}
+
+static nir_def *
+element_instruction(nir_builder *b, nir_def *v, nir_def *s, nir_def *idx, unsigned lane)
+{
+   if (s)
+      return idx ? nir_vector_insert(b, v, s, nir_u2u32(b, idx)) : nir_vector_insert_imm(b, v, s, lane);
+   return idx ? nir_vector_extract(b, v, nir_u2u32(b, idx)) : nir_channel(b, v, lane);
+}
+
+static nir_def *
+shuffle_instruction(nir_builder *b, nir_def *x, nir_def *y, const int32_t *mask, unsigned n, int32_t undef)
+{
+   nir_def *comps[16];
+   for (unsigned i = 0; i < n && i < 16; i++) {
+      int m = mask[i];
+      if (m == undef)
+         comps[i] = nir_undef(b, 1, x->bit_size);
+      else if ((unsigned)m < x->num_components)
+         comps[i] = nir_channel(b, x, m);
+      else
+         comps[i] = nir_channel(b, y, m - x->num_components);
+   }
+   return n == 1 ? comps[0] : nir_vec(b, comps, n);
+}

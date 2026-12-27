@@ -13,7 +13,10 @@
 
 #include "air_lower_reference.inc"
 
-enum operation { SHIFT, COUNT, HYPERBOLIC, PACK, FCMP, ICMP, CONVERT, INTRINSIC };
+enum operation {
+   SHIFT, COUNT, HYPERBOLIC, PACK, FCMP, ICMP, CONVERT, INTRINSIC,
+   BINARY, UNARY, BITCAST, ELEMENT, SHUFFLE,
+};
 
 struct probe {
    enum operation op;
@@ -21,6 +24,8 @@ struct probe {
    const char *format;
    unsigned count, result_bits;
    bool compared_fast_root, opencl;
+   unsigned source_size, dest_size, index_bits;
+   bool insert;
 };
 
 static struct blob
@@ -55,6 +60,34 @@ build(struct probe p, uint32_t flags, bool rust)
       r = rust ? mf_air_convert(&b, x, p.format[0], p.format[1], p.result_bits)
                : convert(&b, x, p.format[0], p.format[1], p.result_bits);
       break;
+   case BINARY:
+      r = rust ? mf_air_binary(&b, p.variant, x, y) : binary_instruction(&b, p.variant, x, y);
+      break;
+   case UNARY:
+      r = rust ? mf_air_unary(&b, p.variant, x, p.result_bits)
+               : unary_instruction(&b, p.variant, x, p.result_bits);
+      break;
+   case BITCAST:
+      r = rust ? mf_air_bitcast(&b, x, p.count, p.result_bits, p.source_size, p.dest_size)
+               : bitcast_instruction(&b, x, p.count, p.result_bits, p.source_size, p.dest_size);
+      break;
+   case ELEMENT: {
+      nir_def *s = p.insert ? nir_undef(&b, 1, p.bits) : NULL;
+      nir_def *idx = p.index_bits ? nir_undef(&b, 1, p.index_bits) : NULL;
+      r = rust ? mf_air_element(&b, x, s, idx, p.variant)
+               : element_instruction(&b, x, s, idx, p.variant);
+      break;
+   }
+   case SHUFFLE: {
+      int32_t mask[NIR_MAX_VEC_COMPONENTS];
+      for (unsigned i = 0; i < p.count; i++) {
+         unsigned lane = (i + p.variant) % (2 * p.width + 1);
+         mask[i] = lane == 2 * p.width ? -1 : (int32_t)lane;
+      }
+      r = rust ? mf_air_shuffle(&b, x, y, mask, p.count, -1)
+               : shuffle_instruction(&b, x, y, mask, p.count, -1);
+      break;
+   }
    case INTRINSIC: {
       nir_def *args[4] = {x, y};
       if (starts(p.format, "llvm.is.fpclass."))
@@ -102,6 +135,57 @@ compare(struct probe p)
       blob_finish(&c);
       blob_finish(&rust);
       comparisons++;
+   }
+}
+
+static void
+compare_instructions(unsigned width, unsigned bits)
+{
+   const unsigned integers[] = { LLVMAdd, LLVMSub, LLVMMul, LLVMUDiv, LLVMSDiv, LLVMURem, LLVMSRem,
+                                 LLVMShl, LLVMLShr, LLVMAShr, LLVMAnd, LLVMOr, LLVMXor };
+   const unsigned floats[] = { LLVMFAdd, LLVMFSub, LLVMFMul, LLVMFDiv, LLVMFRem };
+   for (unsigned i = 0; i < ARRAY_SIZE(integers); i++)
+      if (bits != 1 || integers[i] >= LLVMAnd)
+         compare((struct probe){BINARY, bits, width, integers[i]});
+   if (bits == 16 || bits == 32) {
+      for (unsigned i = 0; i < ARRAY_SIZE(floats); i++)
+         compare((struct probe){BINARY, bits, width, floats[i]});
+      compare((struct probe){UNARY, bits, width, LLVMFNeg, .result_bits = bits});
+      compare((struct probe){UNARY, bits, width, bits == 16 ? LLVMFPExt : LLVMFPTrunc,
+                             .result_bits = bits == 16 ? 32 : 16});
+   }
+   const unsigned sizes[] = {1, 8, 16, 32, 64};
+   for (unsigned i = 0; i < ARRAY_SIZE(sizes); i++) {
+      unsigned to = sizes[i];
+      if (to == 16 || to == 32) {
+         compare((struct probe){UNARY, bits, width, LLVMSIToFP, .result_bits = to});
+         compare((struct probe){UNARY, bits, width, LLVMUIToFP, .result_bits = to});
+      }
+      if (bits == 16 || bits == 32) {
+         compare((struct probe){UNARY, bits, width, LLVMFPToSI, .result_bits = to});
+         compare((struct probe){UNARY, bits, width, LLVMFPToUI, .result_bits = to});
+      }
+      if (to <= bits)
+         compare((struct probe){UNARY, bits, width, LLVMTrunc, .result_bits = to});
+      if (to >= bits) {
+         compare((struct probe){UNARY, bits, width, LLVMSExt, .result_bits = to});
+         compare((struct probe){UNARY, bits, width, LLVMZExt, .result_bits = to});
+      }
+      unsigned size = width * bits;
+      if (bits >= 8 && to >= 8 && size % to == 0 && nir_num_components_valid(size / to))
+         compare((struct probe){BITCAST, bits, width, .count = size / to, .result_bits = to,
+                                .source_size = size, .dest_size = size});
+   }
+   for (unsigned insert = 0; insert < 2; insert++) {
+      for (unsigned lane = 0; lane < width; lane++)
+         compare((struct probe){ELEMENT, bits, width, lane, .insert = insert});
+      for (unsigned index_bits = 16; index_bits <= 64; index_bits *= 2)
+         compare((struct probe){ELEMENT, bits, width, .index_bits = index_bits, .insert = insert});
+   }
+   /* Cross the boundary between the input vectors and include undef lanes. */
+   for (unsigned lane = 0; lane <= 2 * width; lane++) {
+      compare((struct probe){SHUFFLE, bits, width, lane, .count = 1});
+      compare((struct probe){SHUFFLE, bits, width, lane, .count = width});
    }
 }
 
@@ -176,6 +260,7 @@ int main(void)
       unsigned width = widths[i];
       for (unsigned j = 0; j < ARRAY_SIZE(bits); j++) {
          unsigned size = bits[j];
+         compare_instructions(width, size);
          compare_intrinsics(width, size);
          for (unsigned k = 0; k < ARRAY_SIZE(bits); k++)
             compare_conversions(width, size, bits[k]);
@@ -197,6 +282,10 @@ int main(void)
    }
    compare((struct probe){ICMP, 32, 1, 42});
    compare((struct probe){FCMP, 32, 1, 16});
+   /* A narrowed i64 cannot be repacked into a different shape. */
+   compare((struct probe){BITCAST, 32, 1, .count = 2, .result_bits = 32, .source_size = 64, .dest_size = 64});
+   compare((struct probe){BITCAST, 32, 1, .count = 2, .result_bits = 16, .source_size = 64, .dest_size = 32});
+   compare((struct probe){BITCAST, 32, 1, .count = 2, .result_bits = 16, .source_size = 32, .dest_size = 64});
 
    static const struct { const char *name; unsigned width; } formats[] = {
       {"air.pack.snorm2x16.", 2}, {"air.unpack.snorm2x16.", 1},

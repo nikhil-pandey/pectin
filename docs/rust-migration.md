@@ -264,6 +264,7 @@ flowchart TD
     AIR --> Flow[Block order and SIMD barrier uniformity]
     AIR --> Pointers[Pointer roots and nullability]
     AIR --> Analysis[LLVM type and use analysis]
+    AIR --> Numeric[Numeric and vector instructions]
     AIR --> Intrinsics[Arithmetic intrinsics and casts]
     Intrinsics --> Lower[Comparisons and arithmetic builders]
     AIR --> Math[Arithmetic and control flow]
@@ -333,7 +334,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -578,6 +579,13 @@ orders and 5,208 checks. The translation comparison matched 70 serialized output
 the earlier pointer-overflow exclusion. After the [empty-list fix](#defects-discovered-during-migration),
 all 131 simulated shared jobs passed with that check enabled. Rust uses a temporary traversal stack and
 reports allocation failure to the translator.
+
+The 32 numeric and vector instructions use the corrected reference at `b48fdca`. Patched Mesa matched
+12,148 serialized graphs, including 4,502 new cases. Direct translation matched 237 outputs and 38 diagnostics
+under native ASan and UBSan. The additional 130 boundary translations matched the corrected C version.
+The latter debug harness disabled pointer-overflow instrumentation only in Mesa's serializer. The separate
+debug validator objects to the original narrow shift counts before V3D widens them. Preserve those counts
+during this port. The 64 V3D optimizer comparisons passed.
 
 ### Compositor verification evidence
 

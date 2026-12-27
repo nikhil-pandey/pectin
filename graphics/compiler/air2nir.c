@@ -3796,48 +3796,27 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
                          (flags & LLVMFastMathNoInfs ? 0 : nir_fp_preserve_inf);
    }
 #define OPD(i) getd(c, LLVMGetOperand(inst, i))
+   /* LLVM's arithmetic and bitwise binary operators form one contiguous
+    * range, checked against the driver's headers in air_analysis.h. */
+   if (op >= LLVMAdd && op <= LLVMXor) {
+      nir_def *x = OPD(0), *y = OPD(1);
+      if (x && y)
+         set_def(c, inst, mf_air_binary(b, op, x, y));
+      return;
+   }
    switch (op) {
-   case LLVMFAdd: set_def(c, inst, nir_fadd(b, OPD(0), OPD(1))); break;
-   case LLVMFSub: set_def(c, inst, nir_fsub(b, OPD(0), OPD(1))); break;
-   case LLVMFMul: set_def(c, inst, nir_fmul(b, OPD(0), OPD(1))); break;
-   case LLVMFDiv: set_def(c, inst, nir_fdiv(b, OPD(0), OPD(1))); break;
-   case LLVMFNeg: set_def(c, inst, nir_fneg(b, OPD(0))); break;
-   case LLVMAdd:  set_def(c, inst, nir_iadd(b, OPD(0), OPD(1))); break;
-   case LLVMSub:  set_def(c, inst, nir_isub(b, OPD(0), OPD(1))); break;
-   case LLVMMul:  set_def(c, inst, nir_imul(b, OPD(0), OPD(1))); break;
-   case LLVMAnd:  set_def(c, inst, nir_iand(b, OPD(0), OPD(1))); break;
-   case LLVMOr:   set_def(c, inst, nir_ior(b, OPD(0), OPD(1))); break;
-   case LLVMXor:  set_def(c, inst, nir_ixor(b, OPD(0), OPD(1))); break;
-   case LLVMShl:  set_def(c, inst, nir_ishl(b, OPD(0), mf_air_shift_count(b, OPD(1)))); break;
-   case LLVMLShr: set_def(c, inst, nir_ushr(b, OPD(0), mf_air_shift_count(b, OPD(1)))); break;
-   case LLVMAShr: set_def(c, inst, nir_ishr(b, OPD(0), mf_air_shift_count(b, OPD(1)))); break;
+   case LLVMFNeg:
    case LLVMSIToFP:
    case LLVMUIToFP:
    case LLVMFPToSI:
    case LLVMFPToUI: {
-      nir_def *s = OPD(0);
-      const char k = op == LLVMSIToFP ? 's' : op == LLVMUIToFP ? 'u' : 'f';
-      const char dk = op == LLVMFPToSI ? 's' : op == LLVMFPToUI ? 'u' : 'f';
-      if (s)
-         set_def(c, inst, mf_air_convert(b, s, k, dk, result_bits(LLVMTypeOf(inst))));
+      nir_def *x = OPD(0);
+      if (x)
+         set_def(c, inst, mf_air_unary(b, op, x, result_bits(LLVMTypeOf(inst))));
       break;
    }
-   case LLVMUDiv: set_def(c, inst, nir_udiv(b, OPD(0), OPD(1))); break;
-   case LLVMSDiv: set_def(c, inst, nir_idiv(b, OPD(0), OPD(1))); break;
-   case LLVMURem: set_def(c, inst, nir_umod(b, OPD(0), OPD(1))); break;
-   case LLVMSRem: set_def(c, inst, nir_irem(b, OPD(0), OPD(1))); break;
-   case LLVMFRem: set_def(c, inst, nir_frem(b, OPD(0), OPD(1))); break;
    case LLVMFPExt:
-   case LLVMFPTrunc: {
-      unsigned n, bits;
-      bool f;
-      if (!type_shape(LLVMTypeOf(inst), &n, &bits, &f)) {
-         fail(c, "unsupported cast result type");
-         break;
-      }
-      set_def(c, inst, bits == 16 ? nir_f2f16(b, OPD(0)) : nir_f2f32(b, OPD(0)));
-      break;
-   }
+   case LLVMFPTrunc:
    case LLVMZExt:
    case LLVMSExt:
    case LLVMTrunc: {
@@ -3847,17 +3826,9 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          fail(c, "unsupported cast result type");
          break;
       }
-      nir_def *s = OPD(0);
-      if (!s)
-         break;
-      if (s->bit_size == 1 && bits == 1)
-         set_def(c, inst, s);   /* a NIR bool, whatever the AIR type it came from */
-      else if (s->bit_size == 1)
-         set_def(c, inst, op == LLVMSExt ? nir_ineg(b, nir_b2iN(b, s, bits)) : nir_b2iN(b, s, bits));
-      else if (bits == 1)
-         set_def(c, inst, nir_ine_imm(b, nir_iand_imm(b, s, 1), 0));
-      else
-         set_def(c, inst, op == LLVMSExt ? nir_i2iN(b, s, bits) : nir_u2uN(b, s, bits));
+      nir_def *x = OPD(0);
+      if (x)
+         set_def(c, inst, mf_air_unary(b, op, x, bits));
       break;
    }
    case LLVMBitCast: {
@@ -3873,23 +3844,15 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       nir_def *x = OPD(0);
       if (c->failed)
          break;
-      /* a value bitcast that changes the vector shape (e.g. <2 x float> ->
-       * <4 x half>, a packed half4 passed as float2) repacks the bits;
-       * same-shape casts (float <-> int) need no instruction */
       unsigned sn, sbits, dn, dbits;
       bool sf, df;
-      if (LLVMGetTypeKind(st) != LLVMPointerTypeKind && LLVMGetTypeKind(dt) != LLVMPointerTypeKind &&
-          type_shape(st, &sn, &sbits, &sf) && type_shape(dt, &dn, &dbits, &df) &&
-          (x->num_components != dn || x->bit_size != dbits)) {
-         /* 64-bit integers are narrowed to 32 bits (type_shape): their bit
-          * pattern is not there to reinterpret */
-         if (!nir_num_components_valid(dn) || x->bit_size < 8 || dbits < 8 ||
-             x->num_components * x->bit_size != dn * dbits || mf_air_raw_bits(st) != x->num_components * x->bit_size ||
-             mf_air_raw_bits(dt) != dn * dbits) {
+      if (type_shape(st, &sn, &sbits, &sf) && type_shape(dt, &dn, &dbits, &df)) {
+         nir_def *cast = mf_air_bitcast(b, x, dn, dbits, mf_air_raw_bits(st), mf_air_raw_bits(dt));
+         if (!cast) {
             fail(c, "bitcast between %u x %u-bit and %u x %u-bit values", x->num_components, x->bit_size, dn, dbits);
             break;
          }
-         x = nir_bitcast_vector(b, x, dbits);
+         x = cast;
       }
       set_def(c, inst, x);
       break;
@@ -4024,39 +3987,24 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       set_def(c, inst, nir_bcsel(b, cond, x, y));
       break;
    }
-   case LLVMExtractElement: {
-      nir_def *v = OPD(0);
-      LLVMValueRef idx = LLVMGetOperand(inst, 1);
-      if (c->failed)
-         break;
-      if (LLVMIsAConstantInt(idx)) {
-         /* nir_swizzle stores each source lane in a byte. */
-         const unsigned lane = (uint8_t)LLVMConstIntGetZExtValue(idx);
-         if (lane >= v->num_components)
-            fail(c, "vector element index %u out of range", lane);
-         else
-            set_def(c, inst, nir_channel(b, v, lane));
-      } else {
-         set_def(c, inst, nir_vector_extract(b, v, nir_u2u32(b, getd(c, idx))));
-      }
-      break;
-   }
+   case LLVMExtractElement:
    case LLVMInsertElement: {
-      nir_def *v = OPD(0), *s = OPD(1);
-      LLVMValueRef idx = LLVMGetOperand(inst, 2);
+      const bool insert = op == LLVMInsertElement;
+      nir_def *v = OPD(0), *element = insert ? OPD(1) : NULL;
+      LLVMValueRef idx = LLVMGetOperand(inst, insert ? 2 : 1);
       if (c->failed)
          break;
-      /* dynamic index: a select per component (an out-of-range index is
-       * poison in LLVM; the vector is left unchanged) */
-      if (LLVMIsAConstantInt(idx)) {
-         const unsigned lane = (unsigned)LLVMConstIntGetZExtValue(idx);
-         if (lane >= v->num_components)
-            fail(c, "vector element index %u out of range", lane);
-         else
-            set_def(c, inst, nir_vector_insert_imm(b, v, s, lane));
-      } else {
-         set_def(c, inst, nir_vector_insert(b, v, s, nir_u2u32(b, getd(c, idx))));
-      }
+      const bool immediate = LLVMIsAConstantInt(idx) != NULL;
+      nir_def *index = immediate ? NULL : getd(c, idx);
+      unsigned lane = immediate ? (unsigned)LLVMConstIntGetZExtValue(idx) : 0;
+      /* nir_swizzle stores each source lane in a byte. */
+      if (!insert)
+         lane = (uint8_t)lane;
+      nir_def *d = mf_air_element(b, v, element, index, lane);
+      if (d)
+         set_def(c, inst, d);
+      else
+         fail(c, "vector element index %u out of range", lane);
       break;
    }
    case LLVMShuffleVector: {
@@ -4064,21 +4012,14 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       if (c->failed)
          break;
       const unsigned n = LLVMGetNumMaskElements(inst);
-      if (!nir_num_components_valid(n)) {
+      int32_t mask[NIR_MAX_VEC_COMPONENTS];
+      for (unsigned i = 0; i < n && i < NIR_MAX_VEC_COMPONENTS; i++)
+         mask[i] = LLVMGetMaskValue(inst, i);
+      nir_def *d = mf_air_shuffle(b, x, y, mask, n, LLVMGetUndefMaskElem());
+      if (d)
+         set_def(c, inst, d);
+      else
          fail(c, "unsupported shuffle of %u components", n);
-         break;
-      }
-      nir_def *comps[NIR_MAX_VEC_COMPONENTS];
-      for (unsigned i = 0; i < n; i++) {
-         int m = LLVMGetMaskValue(inst, i);
-         if (m == LLVMGetUndefMaskElem())
-            comps[i] = nir_undef(b, 1, x->bit_size);
-         else if ((unsigned)m < x->num_components)
-            comps[i] = nir_channel(b, x, m);
-         else
-            comps[i] = nir_channel(b, y, m - x->num_components);
-      }
-      set_def(c, inst, n == 1 ? comps[0] : nir_vec(b, comps, n));
       break;
    }
    case LLVMExtractValue: {
