@@ -28,6 +28,7 @@ mod batch_ffi;
 mod color;
 mod color_nir;
 mod compositor;
+mod fragment;
 mod geometry;
 mod geometry_ffi;
 mod pipeline;

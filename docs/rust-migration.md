@@ -296,7 +296,8 @@ flowchart TD
     Batch --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
     Pipeline --> Sampling[Texture sampling and conversion]
-    Sampling --> Color[Color programs and shader blending]
+    Sampling --> Fragment[Stage inputs, shadows and distance fields]
+    Fragment --> Color[Color programs and shader blending]
     Color --> Shader
     Compositor --> Stages[Draw stages and blend selection]
     Stages --> Validation[Surface checks and raster state]
@@ -326,7 +327,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -598,6 +599,9 @@ draw arguments by value. C still owns the buffer allocations, remaining shader c
   The shared-job test passed 131 jobs on Linux ARM64 with native ASan and UBSan. It used the existing
   simulated kernel, temporary macOS API adapters and the equivalent LLVM pass string from
   `air2nir_passes.cpp` on the clip fixture. Verify the native C++ passes and IOKit on macOS.
+- [x] Port the stage inputs, masks, paired composition, rounded shadows and distance fields from `8caee5f`.
+  Patched Mesa matched all 465 added NIR cases with the Bazel archive. A separate comparison matched all
+  2,747 complete shaders (10,247,780 bytes) with both hosted Rust and the abort-on-panic LTO configuration.
 - [x] Run the offline compositor and failure recovery tests against patched Mesa on Linux ARM64.
 - [ ] Verify WindowServer rendering and hardware pixel comparisons on the Pi.
 

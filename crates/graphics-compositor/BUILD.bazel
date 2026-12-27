@@ -15,6 +15,8 @@ rust_static_library(
         "src/color.rs",
         "src/color_nir.rs",
         "src/compositor.rs",
+        "src/fragment.rs",
+        "src/fragment/sdf.rs",
         "src/geometry.rs",
         "src/geometry_ffi.rs",
         "src/lib.rs",

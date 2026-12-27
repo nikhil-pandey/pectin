@@ -17,7 +17,7 @@ impl<'a> Builder<'a> {
         )
     }
 
-    fn with_alpha(self, rgb: Def<'a>, alpha: Def<'a>) -> Def<'a> {
+    pub(crate) fn with_alpha(self, rgb: Def<'a>, alpha: Def<'a>) -> Def<'a> {
         self.vec4(
             self.channel(rgb, 0),
             self.channel(rgb, 1),

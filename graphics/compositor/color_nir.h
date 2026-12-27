@@ -65,6 +65,14 @@ color_tlb_color(nir_builder *b, unsigned target, unsigned component)
    return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)target), .base = 0, .component = component);
 }
 
+static void
+color_demote_if(nir_builder *b, nir_def *predicate)
+{
+   if (predicate->bit_size != 1 || predicate->num_components != 1)
+      abort();
+   nir_demote_if(b, predicate);
+}
+
 /* Type-check the signatures in color_nir.rs against Mesa's nir_builder.h
  * and generated nir_builder_opcodes.h when populating the table. */
 #define COLOR_BUILDERS(X)                                                       \
@@ -132,46 +140,58 @@ color_tlb_color(nir_builder *b, unsigned target, unsigned component)
    X(61, color_texture_load, unsigned, unsigned, nir_def *)                     \
    X(62, color_texture_txl, nir_def *)                                          \
    X(63, color_tlb_color, unsigned, unsigned)                                   \
-   X(64, nir_fge, nir_def *, nir_def *)
+   X(64, nir_fge, nir_def *, nir_def *)                                         \
+   X(65, nir_fneu, nir_def *, nir_def *)                                        \
+   X(66, nir_ddx, nir_def *)                                                    \
+   X(67, nir_ddy, nir_def *)
 
 struct pectin_color_ops {
 #define FIELD(i, fn, ...) nir_def *(*fn)(nir_builder *, __VA_ARGS__);
    COLOR_BUILDERS(FIELD)
 #undef FIELD
+   void (*demote_if)(nir_builder *, nir_def *);
    uint32_t blend, bvcm, bvcm_ok, sdf_k, tf, hk;
    uint32_t tex, alpha_off, alpha_pitch, ycc, ycc2p, next, next_mix, blur_crop;
+   uint32_t st, vcm, vcm_ok, param_stride;
 };
 
 #define CHECK(i, fn, ...) _Static_assert(offsetof(struct pectin_color_ops, fn) == (i) * 8, #fn);
 COLOR_BUILDERS(CHECK)
 #undef CHECK
 #define OFFSET(name, offset) _Static_assert(offsetof(struct pectin_color_ops, name) == offset, #name)
-OFFSET(blend, 520);
-OFFSET(bvcm, 524);
-OFFSET(bvcm_ok, 528);
-OFFSET(sdf_k, 532);
-OFFSET(tf, 536);
-OFFSET(hk, 540);
-OFFSET(tex, 544);
-OFFSET(alpha_off, 548);
-OFFSET(alpha_pitch, 552);
-OFFSET(ycc, 556);
-OFFSET(ycc2p, 560);
-OFFSET(next, 564);
-OFFSET(next_mix, 568);
-OFFSET(blur_crop, 572);
+OFFSET(demote_if, 544);
+OFFSET(blend, 552);
+OFFSET(bvcm, 556);
+OFFSET(bvcm_ok, 560);
+OFFSET(sdf_k, 564);
+OFFSET(tf, 568);
+OFFSET(hk, 572);
+OFFSET(tex, 576);
+OFFSET(alpha_off, 580);
+OFFSET(alpha_pitch, 584);
+OFFSET(ycc, 588);
+OFFSET(ycc2p, 592);
+OFFSET(next, 596);
+OFFSET(next_mix, 600);
+OFFSET(blur_crop, 604);
+OFFSET(st, 608);
+OFFSET(vcm, 612);
+OFFSET(vcm_ok, 616);
+OFFSET(param_stride, 620);
 #undef OFFSET
-_Static_assert(sizeof(struct pectin_color_ops) == 576 && _Alignof(struct pectin_color_ops) == 8, "color ops");
+_Static_assert(sizeof(struct pectin_color_ops) == 624 && _Alignof(struct pectin_color_ops) == 8, "color ops");
 
 static const struct pectin_color_ops color_ops = {
 #define CALLBACK(i, fn, ...) .fn = fn,
    COLOR_BUILDERS(CALLBACK)
 #undef CALLBACK
+   .demote_if = color_demote_if,
    .blend = POFF(blend), .bvcm = POFF(bvcm), .bvcm_ok = POFF(bvcm_ok),
    .sdf_k = POFF(sdf_k), .tf = POFF(tf), .hk = POFF(hk),
    .tex = POFF(tex), .alpha_off = POFF(alpha_off), .alpha_pitch = POFF(alpha_pitch),
    .ycc = POFF(ycc), .ycc2p = POFF(ycc2p), .next = POFF(next),
    .next_mix = POFF(next_mix), .blur_crop = POFF(blur_crop),
+   .st = POFF(st), .vcm = POFF(vcm), .vcm_ok = POFF(vcm_ok), .param_stride = PARAM_STRIDE,
 };
 #undef COLOR_BUILDERS
 
@@ -213,4 +233,21 @@ nir_def *pectin_texture_sample(struct pectin_color_builder, unsigned slot, int f
 nir_def *pectin_texture_blur(struct pectin_color_builder, nir_def *uv);
 nir_def *pectin_texture_dst(struct pectin_color_builder, bool xr, bool f16, bool xr2p, bool xr1p, bool raw);
 nir_def *pectin_texture_box(struct pectin_color_builder, nir_def *u, nir_def *v, nir_def *radius);
+
+_Static_assert(sizeof(((struct draw_params *)0)->st[0]) == 48 && POFF(tex) == 0, "stage parameters");
+_Static_assert(MFWS_IN_TEX == 0 && MFWS_IN_XRG == 1 && MFWS_IN_AAAA == 2 && MFWS_IN_RRRR == 3 &&
+               MFWS_IN_RRRG == 4 && MFWS_IN_BLK == 5 && MFWS_IN_WHT == 6 && MFWS_IN_ZERO == 7 &&
+               MFWS_IN_CIR == 8 && MFWS_IN_SQR == 9 && MFWS_IN_DST == 10 && MFWS_IN_RRG == 11 &&
+               MFWS_IN_RSD == 12 && MFWS_IN_GGGG == 13 && MFWS_IN_BBBB == 14 && MFWS_IN_INV == 15 &&
+               MFWS_IN_AAA1 == 16 && MFWS_IN_RRR1 == 17 && MFWS_IN_REF == 18 && MFWS_IN_DFR == 19 &&
+               MFWS_IN_DFA == 20 && MFWS_IN_SXR == 21 && MFWS_IN_SAR == 22 && MFWS_IN_ARA == 23 &&
+               MFWS_IN_ARX == 24 && MFWS_IN_COUNT == 25, "fragment inputs");
+_Static_assert(MFWS_OP_COLOR == 0 && MFWS_OP_IMG == 1 && MFWS_OP_MUA == 2 && MFWS_OP_M1A == 3 &&
+               MFWS_OP_SHADOW == 4 && MFWS_OP_PNC == 5 && MFWS_OP_BDS == 6 && MFWS_OP_BVC == 8 &&
+               MFWS_OP_VCM == 9 && MFWS_OP_LRP == 10 && MFWS_OP_ADD == 11 && MFWS_OP_SPL == 12 &&
+               MFWS_OP_S1A == 13 && MFWS_OP_SDF_OUT == 16 && MFWS_OP_SDF_RIM == 17 && MFWS_OP_SDF_DKF == 18,
+               "fragment operations");
+nir_def *pectin_fragment_footprint(struct pectin_color_builder, nir_def *coordinate);
+nir_def *pectin_fragment_stages(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1,
+                                nir_def *color, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *alpha, nir_def *dst);
 #endif

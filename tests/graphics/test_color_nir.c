@@ -24,9 +24,29 @@
 #undef tlb_dst
 #undef vblur_box
 
+#define footprint reference_footprint
+#define color_program reference_color_program
+#define sample reference_sample
+#include "fragment_reference.inc"
+#undef footprint
+#undef color_program
+#undef sample
+
+/* Keep testing the standalone color program separately from its stage. */
+static nir_def *
+color_program(nir_builder *b, uint64_t key, unsigned s, nir_def *t)
+{
+   const unsigned id = KEY_CPROG(key, s);
+   if (!id)
+      return t;
+   const unsigned block = PARAM_STRIDE * (s && KEY_CPROG(key, 0) ? 2 : 1);
+   const bool premultiplied = !mfws_fmt_is_ycc((int)KEY_FMT(key, s)) && KEY_IN(key, s) != MFWS_IN_XRG;
+   return pectin_color_program(color_builder(b), t, g_cprogs[id - 1], block, premultiplied, KEY_CCLAMP(key, s));
+}
+
 enum operation {
    PROGRAM, COPY, MATRIX, TEXTURE, ROUND, BLEND,
-   FETCH, FETCH_ZERO, BILINEAR, SAMPLE, BLUR, TILE, BOX,
+   FETCH, FETCH_ZERO, BILINEAR, SAMPLE, BLUR, TILE, BOX, STAGES,
 };
 struct probe {
    enum operation operation;
@@ -114,6 +134,18 @@ build(struct probe p, bool rust)
       result = (rust ? vblur_box : reference_vblur_box)(&b, u, v, scale);
       break;
    }
+   case STAGES: {
+      nir_def *uv0 = nir_undef(&b, 2, 32), *uv1 = nir_undef(&b, 2, 32);
+      nir_def *one = nir_imm_float(&b, 1.0f);
+      g_ycc_texels = KEY_YCC_TEXELS(p.key);
+      g_next[0] = KEY_NEXT(p.key, 0);
+      g_next[1] = KEY_NEXT(p.key, 1);
+      g_cprogs[0] = 5u | (1u << 5) | (6u << 10);
+      g_cprogs[1] = 15u | (1u << 5) | (17u << 10) | (20u << 15) | (1u << 20) | (16u << 25);
+      result = (rust ? fragment_stages : reference_fragment_stages)(
+         &b, p.key, src, uv0, uv1, one, scale, key_reads_dst(p.key) ? dst : NULL);
+      break;
+   }
    }
    nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "color");
    out->data.location = FRAG_RESULT_DATA0;
@@ -188,6 +220,43 @@ textures(void)
    }
 }
 
+static void
+fragments(void)
+{
+   const uint64_t mix = MFWS_OP_IMG | ((uint64_t)MFWS_TF_MIX << 31);
+   const uint64_t programs = (1ull << 47) | (2ull << 52) | (3ull << 57);
+   const uint64_t formats[] = {MFWS_FMT_BGRA8, MFWS_FMT_RG8, MFWS_FMT_YCC422, MFWS_FMT_YCC_2P};
+   /* Exercise every stage input in both positions, including RG8 alpha swizzles,
+    * program block selection, and the two sets of shape parameters. */
+   for (unsigned slot = 0; slot < 2; slot++) {
+      for (uint64_t in = 0; in < MFWS_IN_COUNT; in++) {
+         for (unsigned i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+            uint64_t key = mix | (in << (slot ? 10 : 5)) | (formats[i] << (slot ? 20 : 15));
+            compare((struct probe){STAGES, .key = key});
+            key |= (1ull << (slot ? 24 : 19)) | (1ull << (61 + slot)) | (1ull << 59);
+            compare((struct probe){STAGES, .key = key | programs});
+         }
+      }
+   }
+   for (uint64_t op = MFWS_OP_COLOR; op <= MFWS_OP_S1A; op++) {
+      if (op == MFWS_OP_GLASS)
+         continue;
+      uint64_t key = op | ((uint64_t)MFWS_IN_XRG << 5) | ((uint64_t)MFWS_IN_RRG << 10);
+      compare((struct probe){STAGES, .key = key});
+      compare((struct probe){STAGES, .key = key | ((uint64_t)SB_ADC << 27) | programs});
+   }
+   for (uint64_t tf = MFWS_TF_NONE; tf <= MFWS_TF_CM4; tf++)
+      compare((struct probe){STAGES, .key = MFWS_OP_IMG | (tf << 31) | (2ull << 52)});
+   const uint64_t inputs[] = {MFWS_IN_TEX, MFWS_IN_RSD, MFWS_IN_REF, MFWS_IN_DFR, MFWS_IN_DFA};
+   for (uint64_t op = MFWS_OP_SDF_OUT; op <= MFWS_OP_SDF_DKF; op++) {
+      for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+         uint64_t key = op | (inputs[i] << 5);
+         compare((struct probe){STAGES, .key = key});
+         compare((struct probe){STAGES, .key = key | ((uint64_t)MFWS_FMT_RGBA16F_RAW << 15) | (1ull << 19)});
+      }
+   }
+}
+
 int
 main(void)
 {
@@ -211,6 +280,9 @@ main(void)
    cases = 0;
    textures();
    printf("PASS %u compositor texture NIR comparisons\n", cases);
+   cases = 0;
+   fragments();
+   printf("PASS %u compositor fragment NIR comparisons\n", cases);
    glsl_type_singleton_decref();
    return 0;
 }

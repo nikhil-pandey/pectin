@@ -37,6 +37,7 @@ macro_rules! builders {
         #[repr(C)]
         struct Ops<'a> {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Ptr,)*
+            demote_if: unsafe extern "C" fn(Ptr, Pred<'a>),
             offsets: Offsets,
         }
 
@@ -126,6 +127,9 @@ builders! {
     62 texture_txl(xy: Def<'a>) -> Def;
     63 tlb_color(target: u32, component: u32) -> Def;
     64 fge(x: Def<'a>, y: Def<'a>) -> Pred;
+    65 fneu(x: Def<'a>, y: Def<'a>) -> Pred;
+    66 ddx(x: Def<'a>) -> Def;
+    67 ddy(x: Def<'a>) -> Def;
 }
 
 #[repr(C)]
@@ -144,9 +148,19 @@ pub(crate) struct Offsets {
     pub next: u32,
     pub next_mix: u32,
     pub blur_crop: u32,
+    pub st: u32,
+    pub vcm: u32,
+    pub vcm_ok: u32,
+    pub param_stride: u32,
 }
 
 impl<'a> Builder<'a> {
+    pub(crate) fn demote_if(self, predicate: Pred<'a>) {
+        // SAFETY: The predicate belongs to this builder. The adapter checks
+        // Mesa's scalar boolean requirement before inserting the intrinsic.
+        unsafe { (self.ops.demote_if)(self.nir, predicate) };
+    }
+
     // Mesa masks its unsigned immediate down to the operand width.
     pub(crate) fn iadd_imm(self, x: Def<'a>, delta: i32) -> Def<'a> {
         self.iadd_bits(x, delta as u64)
@@ -160,21 +174,26 @@ impl<'a> Builder<'a> {
 const _: () = {
     assert!(size_of::<Builder>() == 16 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, nir) == 0 && offset_of!(Builder, ops) == 8);
-    assert!(size_of::<Ops>() == 576 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, offsets.blend) == 520);
-    assert!(offset_of!(Ops, offsets.bvcm) == 524);
-    assert!(offset_of!(Ops, offsets.bvcm_ok) == 528);
-    assert!(offset_of!(Ops, offsets.sdf_k) == 532);
-    assert!(offset_of!(Ops, offsets.tf) == 536);
-    assert!(offset_of!(Ops, offsets.hk) == 540);
-    assert!(offset_of!(Ops, offsets.tex) == 544);
-    assert!(offset_of!(Ops, offsets.alpha_off) == 548);
-    assert!(offset_of!(Ops, offsets.alpha_pitch) == 552);
-    assert!(offset_of!(Ops, offsets.ycc) == 556);
-    assert!(offset_of!(Ops, offsets.ycc2p) == 560);
-    assert!(offset_of!(Ops, offsets.next) == 564);
-    assert!(offset_of!(Ops, offsets.next_mix) == 568);
-    assert!(offset_of!(Ops, offsets.blur_crop) == 572);
+    assert!(size_of::<Ops>() == 624 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, demote_if) == 544);
+    assert!(offset_of!(Ops, offsets.blend) == 552);
+    assert!(offset_of!(Ops, offsets.bvcm) == 556);
+    assert!(offset_of!(Ops, offsets.bvcm_ok) == 560);
+    assert!(offset_of!(Ops, offsets.sdf_k) == 564);
+    assert!(offset_of!(Ops, offsets.tf) == 568);
+    assert!(offset_of!(Ops, offsets.hk) == 572);
+    assert!(offset_of!(Ops, offsets.tex) == 576);
+    assert!(offset_of!(Ops, offsets.alpha_off) == 580);
+    assert!(offset_of!(Ops, offsets.alpha_pitch) == 584);
+    assert!(offset_of!(Ops, offsets.ycc) == 588);
+    assert!(offset_of!(Ops, offsets.ycc2p) == 592);
+    assert!(offset_of!(Ops, offsets.next) == 596);
+    assert!(offset_of!(Ops, offsets.next_mix) == 600);
+    assert!(offset_of!(Ops, offsets.blur_crop) == 604);
+    assert!(offset_of!(Ops, offsets.st) == 608);
+    assert!(offset_of!(Ops, offsets.vcm) == 612);
+    assert!(offset_of!(Ops, offsets.vcm_ok) == 616);
+    assert!(offset_of!(Ops, offsets.param_stride) == 620);
 };
 
 // SAFETY: Each export is the sole definition of its color_nir.h declaration.
@@ -183,8 +202,9 @@ macro_rules! export {
         /// # Safety
         /// Supply an exclusive live nir_builder, the immutable color_ops table
         /// and live 32-bit definitions of the declared widths from that shader.
-        /// Only the second texture outside MIX may be null. Coordinates are
-        /// scalars except for the UV vector. Texture slots are 0 or 1.
+        /// UV pairs have two components. Other coordinates, one and alpha
+        /// are scalar. Texture slots are 0 or 1. Only the second texture
+        /// outside MIX and an unused destination may be null.
         /// No pointer is retained.
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $name<'a>($b: Builder<'a>, $($arg: $ty),*) -> Def<'a> {
@@ -215,3 +235,17 @@ export!(pectin_texture_blur(b, uv: Def<'a>) => b.blur_sample(uv));
 export!(pectin_texture_dst(b, xr: bool, f16: bool, xr2p: bool, xr1p: bool, raw: bool) =>
     b.tlb_dst(xr, f16, xr2p, xr1p, raw));
 export!(pectin_texture_box(b, u: Def<'a>, v: Def<'a>, radius: Def<'a>) => b.vblur_box(u, v, radius));
+
+export!(pectin_fragment_footprint(b, coordinate: Def<'a>) => b.footprint(coordinate));
+export!(pectin_fragment_stages(b, key: u64, program0: u32, program1: u32, color: Def<'a>,
+    uv0: Def<'a>, uv1: Def<'a>, one: Def<'a>, alpha: Def<'a>, dst: Def<'a>) =>
+    crate::fragment::Fragment {
+        builder: b,
+        key,
+        programs: [program0, program1],
+        color,
+        uv: [uv0, uv1],
+        one,
+        alpha,
+        destination: (!dst.0.is_null()).then_some(dst),
+    }.build());
