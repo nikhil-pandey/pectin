@@ -3,12 +3,8 @@
 
 mod cube;
 
-use super::{Key, LOD_TOP};
+use super::{CUBE, Key, LOD_TOP, ONE_D, THREE_D};
 use crate::sampling_nir::{Builder, Def, Pred, Sample};
-
-const ONE_D: u8 = 1;
-const THREE_D: u8 = 3;
-const CUBE: u8 = 4;
 
 const MIRROR_CLAMP: u8 = 1;
 const REPEAT: u8 = 2;

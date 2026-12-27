@@ -34,6 +34,9 @@ pub(crate) struct Builder<'a> {
     format: Option<&'a Format>,
     slot: u32,
     size_offset: u32,
+    pub(crate) swizzle: u32,
+    pub(crate) render: bool,
+    mip_table: bool,
 }
 
 // SAFETY: Each signature and slot agrees with SAMPLE_BUILDERS. The
@@ -44,11 +47,12 @@ macro_rules! builders {
         struct Ops<'a> {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Option<$out<'a>>,)*
             param: unsafe extern "C" fn(Ptr, u32, u32) -> Option<Def<'a>>,
-            levels: unsafe extern "C" fn(Ptr, Context, u32) -> Option<Def<'a>>,
-            mip: unsafe extern "C" fn(Ptr, Context, u32, Option<Def<'a>>) -> Option<Def<'a>>,
-            layers: unsafe extern "C" fn(Ptr, Context, u32, bool, Option<Def<'a>>) -> Option<Def<'a>>,
-            offset: unsafe extern "C" fn(Ptr, &Format, Def<'a>, Option<Def<'a>>, Def<'a>, Def<'a>) -> Option<Def<'a>>,
-            fetch: unsafe extern "C" fn(Ptr, Context, &Format, u32, Def<'a>, Def<'a>, Def<'a>, Def<'a>, Def<'a>) -> Option<Def<'a>>,
+            constant_zero: unsafe extern "C" fn(Def<'a>) -> bool,
+            mip_slot: unsafe extern "C" fn(Context, u32) -> u32,
+            load: unsafe extern "C" fn(Ptr, Context, u32, u32, Def<'a>, u32) -> Option<Def<'a>>,
+            store: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>, Def<'a>, u32),
+            push_if: unsafe extern "C" fn(Ptr, Pred<'a>) -> Ptr,
+            pop_if: unsafe extern "C" fn(Ptr, Ptr),
         }
 
         const _: () = {
@@ -130,42 +134,73 @@ builders! {
     57 ieq_imm(x: Def<'a>, y: u64) -> Pred;
     58 ult_imm(x: Def<'a>, y: u64) -> Pred;
     59 fge_imm(x: Def<'a>, y: f64) -> Pred;
+    60 imul(x: Def<'a>, y: Def<'a>) -> Def;
+    61 ushr(x: Def<'a>, y: Def<'a>) -> Def;
+    62 ixor(x: Def<'a>, y: Def<'a>) -> Def;
+    63 bit_and(x: Def<'a>, y: Def<'a>) -> Def;
+    64 bit_or(x: Def<'a>, y: Def<'a>) -> Def;
+    65 ult(x: Def<'a>, y: Def<'a>) -> Pred;
+    66 ushr_imm(x: Def<'a>, y: u32) -> Def;
+    67 iand_imm(x: Def<'a>, y: u64) -> Def;
+    68 umin_imm(x: Def<'a>, y: u64) -> Def;
+    69 ubitfield_extract_imm(x: Def<'a>, offset: u32, bits: u32) -> Def;
+    70 ibitfield_extract_imm(x: Def<'a>, offset: u32, bits: u32) -> Def;
+    71 mov(x: Def<'a>) -> Def;
+    72 unpack_unorm_4x8(x: Def<'a>) -> Def;
+    73 unpack_half_2x16(x: Def<'a>) -> Def;
+    74 unpack_unorm_2x16(x: Def<'a>) -> Def;
+    75 format_unpack_r9g9b9e5(x: Def<'a>) -> Def;
+    76 format_unpack_11f11f10f(x: Def<'a>) -> Def;
+    77 format_srgb_to_linear(x: Def<'a>) -> Def;
+    78 format_linear_to_srgb(x: Def<'a>) -> Def;
+    79 fsat(x: Def<'a>) -> Def;
+    80 pack_unorm_4x8(x: Def<'a>) -> Def;
+    81 pack_unorm_2x16(x: Def<'a>) -> Def;
+    82 format_pack_r9g9b9e5(x: Def<'a>) -> Def;
+    83 format_pack_11f11f10f(x: Def<'a>) -> Def;
+    84 pack_half_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
+    85 mip_load(offset: Def<'a>) -> Def;
+    86 bc(kind: u32, signed: bool, block: Def<'a>, x: Def<'a>, y: Def<'a>) -> Def;
 }
 
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 528 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, param) == 480);
-    assert!(offset_of!(Ops, levels) == 488);
-    assert!(offset_of!(Ops, mip) == 496);
-    assert!(offset_of!(Ops, layers) == 504);
-    assert!(offset_of!(Ops, offset) == 512);
-    assert!(offset_of!(Ops, fetch) == 520);
-    assert!(size_of::<Builder>() == 40 && align_of::<Builder>() == 8);
+    assert!(size_of::<Ops>() == 752 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, param) == 696);
+    assert!(offset_of!(Ops, constant_zero) == 704);
+    assert!(offset_of!(Ops, mip_slot) == 712);
+    assert!(offset_of!(Ops, load) == 720);
+    assert!(offset_of!(Ops, store) == 728);
+    assert!(offset_of!(Ops, push_if) == 736);
+    assert!(offset_of!(Ops, pop_if) == 744);
+    assert!(size_of::<Builder>() == 48 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, nir) == 0);
     assert!(offset_of!(Builder, ops) == 8);
     assert!(offset_of!(Builder, lower) == 16);
     assert!(offset_of!(Builder, format) == 24);
     assert!(offset_of!(Builder, slot) == 32);
     assert!(offset_of!(Builder, size_offset) == 36);
-    assert!(size_of::<Sample>() == 112 && align_of::<Sample>() == 8);
+    assert!(offset_of!(Builder, swizzle) == 40);
+    assert!(offset_of!(Builder, render) == 44);
+    assert!(offset_of!(Builder, mip_table) == 45);
+    assert!(size_of::<Sample>() == 120 && align_of::<Sample>() == 8);
     assert!(offset_of!(Sample, builder) == 0);
-    assert!(offset_of!(Sample, coord) == 40);
-    assert!(offset_of!(Sample, offset) == 48);
-    assert!(offset_of!(Sample, comparison) == 56);
-    assert!(offset_of!(Sample, lod) == 64);
-    assert!(offset_of!(Sample, bias) == 72);
-    assert!(offset_of!(Sample, minimum) == 80);
-    assert!(offset_of!(Sample, sampler) == 88);
-    assert!(offset_of!(Sample, dimension) == 104);
-    assert!(offset_of!(Sample, array_channel) == 105);
-    assert!(offset_of!(Sample, component) == 106);
-    assert!(offset_of!(Sample, offset_channels) == 107);
-    assert!(offset_of!(Sample, explicit_lod) == 108);
-    assert!(offset_of!(Sample, implicit_lod) == 109);
-    assert!(offset_of!(Sample, gather) == 110);
-    assert!(offset_of!(Sample, query) == 111);
+    assert!(offset_of!(Sample, coord) == 48);
+    assert!(offset_of!(Sample, offset) == 56);
+    assert!(offset_of!(Sample, comparison) == 64);
+    assert!(offset_of!(Sample, lod) == 72);
+    assert!(offset_of!(Sample, bias) == 80);
+    assert!(offset_of!(Sample, minimum) == 88);
+    assert!(offset_of!(Sample, sampler) == 96);
+    assert!(offset_of!(Sample, dimension) == 112);
+    assert!(offset_of!(Sample, array_channel) == 113);
+    assert!(offset_of!(Sample, component) == 114);
+    assert!(offset_of!(Sample, offset_channels) == 115);
+    assert!(offset_of!(Sample, explicit_lod) == 116);
+    assert!(offset_of!(Sample, implicit_lod) == 117);
+    assert!(offset_of!(Sample, gather) == 118);
+    assert!(offset_of!(Sample, query) == 119);
 };
 
 #[repr(C)]
@@ -191,69 +226,60 @@ pub(crate) struct Sample<'a> {
 
 impl<'a> Builder<'a> {
     pub(crate) fn format(self) -> &'a Format {
-        self.format.expect("only LOD queries can lack a format")
+        self.format.expect("only texture queries can lack a format")
     }
 
-    pub(crate) fn size(self) -> Def<'a> {
-        // SAFETY: The adapter computed this two-word parameter offset for this slot.
-        unsafe { (self.ops.param)(self.nir, self.size_offset, 2) }
-            .expect("Mesa returned null for param")
+    pub(crate) fn slot(self) -> u32 {
+        self.slot
     }
 
-    pub(crate) fn levels(self) -> Def<'a> {
-        // SAFETY: The slot and context belong to the borrowed builder.
-        unsafe { (self.ops.levels)(self.nir, self.lower, self.slot) }
-            .expect("Mesa returned null for levels")
+    pub(crate) fn size_offset(self) -> u32 {
+        self.size_offset
     }
 
-    pub(crate) fn mip(self, lod: Option<Def<'a>>) -> Def<'a> {
-        // SAFETY: The context and mip mask remain live, and a null level means level zero.
-        unsafe { (self.ops.mip)(self.nir, self.lower, self.slot, lod) }
-            .expect("Mesa returned null for mip")
+    pub(crate) fn parameter(self, offset: u32, words: u32) -> Def<'a> {
+        assert!((1..=4).contains(&words));
+        // SAFETY: This is the borrowed shader's parameter block. The width is
+        // checked above, and the offset becomes a shader constant.
+        unsafe { (self.ops.param)(self.nir, offset, words) }.expect("Mesa returned null for param")
     }
 
-    pub(crate) fn layers(self, volume: bool, lod: Option<Def<'a>>) -> Def<'a> {
-        // SAFETY: The slot is valid for this context. Any level belongs to the same shader.
-        unsafe { (self.ops.layers)(self.nir, self.lower, self.slot, volume, lod) }
-            .expect("Mesa returned null for layers")
+    pub(crate) fn is_zero(self, value: Def<'a>) -> bool {
+        // SAFETY: The definition and its parent instruction remain live.
+        unsafe { (self.ops.constant_zero)(value) }
     }
 
-    pub(crate) fn offset(
-        self,
-        base: Def<'a>,
-        layer: Option<Def<'a>>,
-        height: Def<'a>,
-        pitch: Def<'a>,
-    ) -> Def<'a> {
-        // SAFETY: The format and operands are live for this builder. A null layer leaves base unchanged.
-        unsafe { (self.ops.offset)(self.nir, self.format(), base, layer, height, pitch) }
-            .expect("Mesa returned null for offset")
-    }
-
-    pub(crate) fn fetch(
-        self,
-        x: Def<'a>,
-        y: Def<'a>,
-        width: Def<'a>,
-        pitch: Def<'a>,
-        base: Def<'a>,
-    ) -> Def<'a> {
-        // SAFETY: lower_instr checked memory-path support for this format and slot.
-        // All operands belong to this shader and remain live through the call.
-        unsafe {
-            (self.ops.fetch)(
-                self.nir,
-                self.lower,
-                self.format(),
-                self.slot,
-                x,
-                y,
-                width,
-                pitch,
-                base,
-            )
+    pub(crate) fn render_mip_offset(self) -> Option<u32> {
+        if !self.mip_table {
+            return None;
         }
-        .expect("Mesa returned null for fetch")
+        // SAFETY: sample_builder checks for a live mip mask and in-range
+        // texture slot. The lower context owns the mask for this call.
+        Some(unsafe { (self.ops.mip_slot)(self.lower, self.slot) })
+    }
+
+    pub(crate) fn load(self, address: Def<'a>, words: u32) -> Def<'a> {
+        assert!(matches!(words, 1 | 2 | 4));
+        // SAFETY: The lower context and slot belong to this builder. Mesa
+        // receives a supported width and its matching power-of-two alignment.
+        unsafe { (self.ops.load)(self.nir, self.lower, words, self.slot, address, words * 4) }
+            .expect("Mesa returned null for load")
+    }
+
+    pub(crate) fn store(self, index: Def<'a>, address: Def<'a>, value: Def<'a>, bytes: u32) {
+        // SAFETY: The adapter checks the width and component count before
+        // narrowing a word or emitting the SSBO store in this shader.
+        unsafe { (self.ops.store)(self.nir, index, address, value, bytes) }
+    }
+
+    pub(crate) fn when(self, condition: Pred<'a>, body: impl FnOnce()) {
+        // SAFETY: The condition is a one-bit predicate in this shader. The
+        // only safe interface for nesting another branch also closes it.
+        let branch = unsafe { (self.ops.push_if)(self.nir, condition) };
+        assert!(!branch.is_null());
+        body();
+        // SAFETY: Close the matching branch on the same builder.
+        unsafe { (self.ops.pop_if)(self.nir, branch) }
     }
 }
 
@@ -271,4 +297,115 @@ impl<'a> Builder<'a> {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn pectin_sample_lower<'a>(sample: &Sample<'a>) -> Def<'a> {
     sample.lower()
+}
+
+/// # Safety
+/// Supply the live, exclusive builder and callbacks from `sample_builder`
+/// under the same conditions as `pectin_sample_lower`. Any LOD must be a
+/// scalar integer in the same shader.
+// SAFETY: Sole implementation of pectin_texel_mip in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_mip<'a>(b: Builder<'a>, lod: Option<Def<'a>>) -> Def<'a> {
+    b.mip(lod)
+}
+
+/// # Safety
+/// Supply the exclusive builder and callbacks described by `pectin_sample_lower`.
+/// Level queries need no format.
+// SAFETY: Sole implementation of pectin_texel_levels in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_levels(b: Builder<'_>) -> Def<'_> {
+    b.levels()
+}
+
+/// # Safety
+/// Supply the builder and optional level described by `pectin_texel_mip`.
+/// The component count and dimensions must describe a texture size query.
+// SAFETY: Sole implementation of pectin_texel_size in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_size<'a>(
+    b: Builder<'a>,
+    lod: Option<Def<'a>>,
+    dimension: u8,
+    array: bool,
+    count: u8,
+) -> Def<'a> {
+    b.dimensions(lod, dimension, array, count)
+}
+
+/// # Safety
+/// Supply the builder and optional level described by `pectin_texel_mip`, a
+/// bound memory format and a live integer coordinate with the indicated axes.
+// SAFETY: Sole implementation of pectin_texel_read in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_read<'a>(
+    b: Builder<'a>,
+    coord: Def<'a>,
+    lod: Option<Def<'a>>,
+    dimension: u8,
+    array: bool,
+) -> Def<'a> {
+    b.read(coord, lod, dimension, array)
+}
+
+/// # Safety
+/// Supply the builder and format described by `pectin_texel_read`, two live
+/// integer coordinates and an optional scalar sample index in that shader.
+// SAFETY: Sole implementation of pectin_texel_read_ms in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_read_ms<'a>(
+    b: Builder<'a>,
+    coord: Def<'a>,
+    sample: Option<Def<'a>>,
+) -> Def<'a> {
+    b.read_ms(coord, sample)
+}
+
+/// # Safety
+/// Supply the builder and format described by `pectin_texel_read` and a live
+/// 32-bit value with the given component count in the same shader.
+// SAFETY: Sole implementation of pectin_texel_swizzle in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_swizzle<'a>(
+    b: Builder<'a>,
+    value: Def<'a>,
+    count: u8,
+) -> Def<'a> {
+    b.read_swizzle(value, count)
+}
+
+/// # Safety
+/// Supply the builder, format, level and coordinate described by
+/// `pectin_texel_read` and a four-component 32-bit value in a compute shader.
+/// A failed native conversion can pass null and terminates the process.
+// SAFETY: Sole implementation of pectin_texel_write in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_write<'a>(
+    b: Builder<'a>,
+    coord: Def<'a>,
+    lod: Def<'a>,
+    value: Option<Def<'a>>,
+    dimension: u8,
+    array: bool,
+) {
+    let value = value.expect("Mesa returned null converting the texel value");
+    b.write(coord, lod, value, dimension, array);
+}
+
+/// # Safety
+/// Supply the compute builder, format and value described by `pectin_texel_write`
+/// with scalar SSBO index and byte address definitions in that shader.
+/// Native builder results may be null on allocation failure.
+// SAFETY: Sole implementation of pectin_texel_write_at in mfcs_sample.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_texel_write_at<'a>(
+    b: Builder<'a>,
+    index: Option<Def<'a>>,
+    address: Option<Def<'a>>,
+    value: Option<Def<'a>>,
+) {
+    let index = index.expect("Mesa returned null for the imageblock SSBO index");
+    let address = address.expect("Mesa returned null for the imageblock address");
+    let value = value.expect("Mesa returned null for the imageblock value");
+    b.write_at(index, address, value);
 }

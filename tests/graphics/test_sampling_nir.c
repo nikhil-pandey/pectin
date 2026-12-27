@@ -1,6 +1,7 @@
 /* Compare raw-memory samples, gathers and LOD queries before NIR optimization. */
 #include "mfcs.c"
 #include "mfv3d_offline.h"
+#include "texel_reference.inc"
 #include "sampling_reference.inc"
 
 struct shape {
@@ -64,7 +65,7 @@ build(struct probe p, bool rust, uint32_t *mip_used)
       .ubo = fragment, .tex_mem_base = RP_UBO_FS_TEX, .tex_param_base = fragment ? MFCS_MAX_TEXTURES : 0,
       .mip_used = fragment ? mip_used : NULL, .mip_slot_base = 2,
    };
-   nir_def *result = rust ? lower_sample(&b, &lc, tex, format, 3, &key, coord)
+   nir_def *result = rust ? lower_sample(sample_builder(&b, &lc, format, 3), tex, &key, coord)
                           : reference_sample(&b, &lc, tex, format, 3, &key, coord);
    nir_mov(&b, result);
    nir_validate_shader(b.shader, "raw texture sample");

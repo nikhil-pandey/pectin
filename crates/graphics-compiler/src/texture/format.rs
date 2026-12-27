@@ -2,6 +2,9 @@
 //! The key is one-based and its order is part of the cached shader variant.
 #![forbid(unsafe_code)]
 
+mod read;
+mod write;
+
 use core::mem::offset_of;
 
 // Native identifiers from graphics/v3d/mfv3d.h. The parity test checks the
@@ -230,6 +233,14 @@ const fn format(metal: u32, kind: Kind, bytes: u8, alpha: bool) -> Format {
 }
 
 impl Format {
+    pub(super) fn bytes(&self) -> u32 {
+        self.bytes.into()
+    }
+
+    pub(super) fn block_compressed(&self) -> bool {
+        matches!(self.kind, Bc)
+    }
+
     pub(super) fn is_integer(&self) -> bool {
         self.integer != 0
     }

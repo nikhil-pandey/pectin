@@ -5,6 +5,11 @@ use core::mem::offset_of;
 
 pub mod format;
 mod sampling;
+mod texel;
+
+const ONE_D: u8 = 1;
+const THREE_D: u8 = 3;
+const CUBE: u8 = 4;
 
 pub const SLOTS: usize = 16;
 const LOD_TOP: u16 = 0xfff;

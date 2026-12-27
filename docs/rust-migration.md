@@ -283,7 +283,8 @@ flowchart TD
     Coverage --> V3D
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> SampleNir[Raw texture samples, gathers and mip selection]
-    SampleNir --> Texture
+    SampleNir --> Texels[Texture reads, stores and format conversions]
+    Texels --> Texture
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> Device
@@ -351,7 +352,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels integrated
     class Compiler,AIR,Compositor active
 ```
 
@@ -544,8 +545,13 @@ The native adapter and parity harness compiled for ARM64 and Intel macOS. Verify
 
 Raw-memory sampling from `5a0441a` matched 936 serialized shaders (4,257,652 bytes) and mip masks.
 An additional instruction replay matched 688 graphs and 152 diagnostics. All 131 simulated shared jobs passed.
-Mesa supplies the builder operations. The adapter checks all 66 callback return values before using a definition.
+Mesa supplies the builder operations. The initial adapter checked all 66 callback returns before using a definition.
 An unexpected null aborts the host process. No normal operation returned null in these comparisons.
+
+The texel port from `58bfa93` extends the Mesa table to 94 slots. All 4,403 serialized shaders across
+67 formats matched C, including 5,083,808 bytes and the mip masks. The original 936 sampling comparisons
+and 131 simulated shared jobs passed again. The standard native suite compares serialized output with
+Mesa debug checks disabled. Verify hardware texture reads and writes on the Pi.
 
 The render state port from `6867c23` matched 256 vertex formats, 288 bindings, 322,944 color records,
 98,304 primitive cases and 256 stencil faces. The Linux ARM64 harness matched 695,456 bytes across 768 AIR
