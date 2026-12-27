@@ -1,16 +1,8 @@
 //! Render variant compilation. Only the native callbacks touch Mesa shaders,
 //! worker storage, clocks or the pipeline's lock.
 use super::{Variant, VertexResult, VertexStep, finish_vertex};
-use crate::texture::{INLINE, Key, SLOTS};
+pub(crate) use crate::render::stage::Bindings;
 use core::mem::offset_of;
-
-#[repr(C)]
-#[derive(PartialEq)]
-pub(crate) struct Bindings {
-    formats: [u8; SLOTS],
-    swizzles: [u32; SLOTS],
-    samplers: [Key; SLOTS + INLINE],
-}
 
 #[repr(C)]
 #[derive(Default)]
@@ -204,9 +196,6 @@ pub(crate) fn run(
 }
 
 const _: () = {
-    assert!(size_of::<Bindings>() == 464 && align_of::<Bindings>() == 4);
-    assert!(offset_of!(Bindings, formats) == 0 && offset_of!(Bindings, swizzles) == 16);
-    assert!(offset_of!(Bindings, samplers) == 80);
     assert!(size_of::<Candidate>() == 5 && align_of::<Candidate>() == 1);
     assert!(offset_of!(Candidate, state) == 0 && offset_of!(Candidate, layer) == 1);
     assert!(offset_of!(Candidate, points) == 2 && offset_of!(Candidate, current) == 3);

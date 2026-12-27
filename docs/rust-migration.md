@@ -318,6 +318,7 @@ flowchart TD
     Compiler --> Catalog[Metal formats and sampler keys]
     Catalog --> Bindings[Compute and render texture bindings]
     Bindings --> StageKeys[Render stage keys and variant prediction]
+    StageKeys --> VariantKeys[Assemble prediction, poll and draw keys]
     Bindings --> ComputeKeys[Compute texture and sampler keys]
     StageKeys --> BindingErrors[Texture and sampler diagnostics]
     ComputeKeys --> BindingErrors
@@ -428,7 +429,7 @@ flowchart TD
     Software --> Display
     classDef integrated fill:#238636,color:#fff
     classDef active fill:#0969da,color:#fff
-    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline,RenderCompile,StorePlan integrated
+    class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software,Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader,Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute,Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation,Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers,Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture,Output,Numeric,Attachments,Present,Addresses,VertexShader,Slots,Submit,Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory,Texels,Bindings,Storage,Simd,Tmu,Specialization,DrawPlan,Imageblock,Keys,Scanout,Rounds,Usage,ArithmeticCalls,Flight,CompileQueue,Flush,Record,RenderSubmit,Constants,Hoist,Split,Runtime,Attributes,Unroll,Barriers,StageKeys,Order,Finish,Blocks,Transfers,Drawing,Variant,Scratch,StencilDraws,StageBuffers,ComputeKeys,Bounds,DisplayJobs,MetalRaster,JobViews,Completion,VertexSlots,EncodeDraw,Limits,Inputs,Acquisition,Colors,Retirement,Pool,VertexFinish,AcquireTexture,CreatePass,XR,Waits,BindingErrors,PackConstants,DrawBatch,UploadSync,Templates,KeyStorage,BatchFinish,DispatchLocked,StageSelection,PipelineRefs,VariantCache,TextureKeys,PassActions,ConfigLoads,Compositor,FrameReport,UploadArena,CopyShadows,TranslatePipeline,RenderCompile,StorePlan,VariantKeys integrated
     class Compiler,AIR active
 ```
 
@@ -856,6 +857,12 @@ Function constant packing from `9c05ecd` matched 262 AIR tables, including every
 128-entry mask, scalar zero extension, full raw rows and empty masks. Both Darwin objects import the Rust
 packer. The Linux ARM64 configuration, polling, clip and argument buffer traces matched the reference.
 All 131 shared jobs passed offline. Check the Metal scalar and vector callers on macOS.
+
+Render key assembly from `916c4fc` matched 8,192 draws, polls, predictions and configurations each,
+including 2,878 draws retaining original samplers that differ from the canonical key. C and Rust explicitly
+preserve the four reserved bytes. The vertex sharing and stage selection code use one binding layout. Both
+Darwin objects import the key builders. Configuration, polling, clip, argument buffers, 17 cache files,
+targets, depth and stencil, open passes and 131 shared jobs passed offline.
 
 Texture results and image stores from `0d9b9a2` matched 4,403 serialized shaders across 67 formats, then
 matched again with 16-bit store inputs in a private fixture. Another comparison checked 2,144 write plans

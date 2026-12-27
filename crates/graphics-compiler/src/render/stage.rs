@@ -1,7 +1,8 @@
 //! Texture and sampler state baked into each stage of a render variant.
 
 use crate::pass::{BindingStatus, Texture};
-use crate::texture::{Key, SLOTS, Sampler, StageKey};
+use crate::specialization;
+use crate::texture::{self, INLINE, Key, SLOTS, Sampler, StageKey};
 use core::mem::offset_of;
 
 // Vertex resources require exact bindings. Only the TMU classes of the
@@ -34,13 +35,14 @@ pub(crate) struct StageStatus {
     status: BindingStatus,
     slot: u8,
     expected: u8,
+    fragment: bool,
 }
 
 const _: () = {
-    assert!(size_of::<StageStatus>() == 3 && align_of::<StageStatus>() == 1);
+    assert!(size_of::<StageStatus>() == 4 && align_of::<StageStatus>() == 1);
     assert!(offset_of!(StageStatus, status) == 0);
     assert!(offset_of!(StageStatus, slot) == 1);
-    assert!(offset_of!(StageStatus, expected) == 2);
+    assert!(offset_of!(StageStatus, expected) == 2 && offset_of!(StageStatus, fragment) == 3);
 };
 
 impl StageKey<'_> {
@@ -66,6 +68,7 @@ impl StageKey<'_> {
                     status: key.status,
                     slot: slot as u8,
                     expected: key.expected,
+                    fragment: false,
                 };
             }
             self.formats[slot] = key.format;
@@ -82,3 +85,131 @@ impl StageKey<'_> {
         StageStatus::default()
     }
 }
+
+#[repr(C)]
+pub(crate) struct KeyState {
+    pub raster_mask: u32,
+    tmu_textures: u32,
+    tmu_samplers: u32,
+    layer_prim: u8,
+    points: u8,
+    prediction: bool,
+}
+
+pub(crate) type Samplers = [Key; SLOTS + INLINE];
+
+#[repr(C)]
+#[derive(Default, PartialEq)]
+pub(crate) struct Bindings {
+    formats: [u8; SLOTS],
+    swizzles: [u32; SLOTS],
+    samplers: Samplers,
+}
+
+impl Bindings {
+    fn stage(&mut self) -> StageKey<'_> {
+        StageKey {
+            formats: &mut self.formats,
+            swizzles: &mut self.swizzles,
+            samplers: &mut self.samplers,
+        }
+    }
+}
+
+// Native lookup compares every byte. The C and Rust layouts both name the
+// reserved bytes so that whole-record copies preserve their zero values.
+#[repr(C)]
+pub(crate) struct VariantKey {
+    layer_prim: u8,
+    points: u8,
+    stencil_step: u8,
+    reserved: u8,
+    raster_mask: u32,
+    vertex: Bindings,
+    fragment: Bindings,
+    config_size: u8,
+    config: specialization::Config,
+    values: specialization::Key,
+    tail: [u8; 3],
+}
+
+impl VariantKey {
+    pub(crate) fn new(raster_mask: u32, fragment_textures: u32) -> Self {
+        Self {
+            layer_prim: 0,
+            points: 0,
+            stencil_step: 0,
+            reserved: 0,
+            raster_mask: raster_mask & fragment_textures,
+            vertex: Bindings::default(),
+            fragment: Bindings::default(),
+            config_size: 0,
+            config: [0; 64],
+            values: specialization::Key::default(),
+            tail: [0; 3],
+        }
+    }
+
+    pub(crate) fn prepare(
+        &mut self,
+        state: KeyState,
+        texture_samplers: &[u32; SLOTS],
+        mut bind: impl FnMut(usize, StageKey<'_>) -> StageStatus,
+        save_samplers: impl FnOnce(&Samplers),
+    ) -> StageStatus {
+        let mut result = bind(0, self.vertex.stage());
+        if matches!(result.status, BindingStatus::Ready) {
+            result = bind(1, self.fragment.stage());
+            result.fragment = true;
+        }
+        let ready = matches!(result.status, BindingStatus::Ready);
+        // Background prediction records the primitive even for a rejected key.
+        if ready || state.prediction {
+            self.layer_prim = state.layer_prim;
+            self.points = state.points;
+        }
+        if ready {
+            // The hardware needs every sampler field. Only argument samplers
+            // are eligible for simplification in the shader variant.
+            save_samplers(&self.fragment.samplers);
+            let (arguments, _) = self.fragment.samplers.as_chunks_mut::<SLOTS>();
+            texture::canonicalize(
+                &mut self.fragment.formats,
+                &mut self.fragment.swizzles,
+                &mut arguments[0],
+                state.tmu_textures,
+                state.tmu_samplers,
+                texture_samplers,
+                self.raster_mask,
+            );
+        }
+        result
+    }
+
+    pub(crate) fn configure(&mut self, size: u8, stencil: u8, mut byte: impl FnMut(usize) -> u8) {
+        self.config_size = size.min(self.config.len() as u8);
+        for (i, dst) in self.config[..usize::from(self.config_size)]
+            .iter_mut()
+            .enumerate()
+        {
+            *dst = byte(i);
+        }
+        self.stencil_step = stencil;
+    }
+}
+
+const _: () = {
+    assert!(size_of::<KeyState>() == 16 && align_of::<KeyState>() == 4);
+    assert!(offset_of!(KeyState, raster_mask) == 0 && offset_of!(KeyState, tmu_textures) == 4);
+    assert!(offset_of!(KeyState, tmu_samplers) == 8 && offset_of!(KeyState, layer_prim) == 12);
+    assert!(offset_of!(KeyState, points) == 13 && offset_of!(KeyState, prediction) == 14);
+    assert!(size_of::<Bindings>() == 464 && align_of::<Bindings>() == 4);
+    assert!(offset_of!(Bindings, formats) == 0 && offset_of!(Bindings, swizzles) == 16);
+    assert!(offset_of!(Bindings, samplers) == 80);
+    assert!(size_of::<VariantKey>() == 1036 && align_of::<VariantKey>() == 4);
+    assert!(offset_of!(VariantKey, layer_prim) == 0 && offset_of!(VariantKey, points) == 1);
+    assert!(offset_of!(VariantKey, stencil_step) == 2 && offset_of!(VariantKey, raster_mask) == 4);
+    assert!(offset_of!(VariantKey, vertex) == 8 && offset_of!(VariantKey, fragment) == 472);
+    assert!(offset_of!(VariantKey, config_size) == 936 && offset_of!(VariantKey, config) == 937);
+    assert!(offset_of!(VariantKey, values) == 1001 && offset_of!(VariantKey, tail) == 1033);
+};

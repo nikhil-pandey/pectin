@@ -73,20 +73,46 @@ void pectin_render_predict_bindings(uint32_t mask, struct mfcs_texture textures[
 
 struct pectin_stage_status {
    uint8_t status, slot, expected; /* first PECTIN_BIND_* error and its texture slot */
+   bool fragment;
 };
-_Static_assert(sizeof(struct pectin_stage_status) == 3 && _Alignof(struct pectin_stage_status) == 1 &&
+_Static_assert(sizeof(struct pectin_stage_status) == 4 && _Alignof(struct pectin_stage_status) == 1 &&
                offsetof(struct pectin_stage_status, status) == 0 && offsetof(struct pectin_stage_status, slot) == 1 &&
-               offsetof(struct pectin_stage_status, expected) == 2, "pectin_stage_status");
+               offsetof(struct pectin_stage_status, expected) == 2 && offsetof(struct pectin_stage_status, fragment) == 3,
+               "pectin_stage_status");
 
-/* Initialize selected handles and valid flags, complete bound descriptors and their dimensions,
- * and the first min(inline_count, 8) inline words. Supply separate zeroed key arrays.
- * The decoder retains no pointers. */
-struct pectin_stage_status pectin_render_stage_key(
-   uint32_t tex_mask, uint32_t smp_mask, uint32_t inline_count,
-   const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],
-   const struct mfcs_texture textures[MFCS_MAX_TEXTURES], const struct mfcs_sampler samplers[MFCS_MAX_SAMPLERS],
-   uint8_t formats[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
-   struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], void (*decode)(uint64_t, struct sampler_key *));
+struct pectin_key_state {
+   uint32_t raster_mask, tmu_textures, tmu_samplers;
+   uint8_t layer_prim, points;
+   bool prediction;
+};
+struct pectin_key_stage {
+   uint32_t tex_mask, smp_mask, inline_count;
+   const uint8_t *dimensions;
+   const uint64_t *inline_bits;
+   const struct mfcs_texture *textures;
+   const struct mfcs_sampler *samplers;
+};
+_Static_assert(sizeof(struct pectin_key_state) == 16 && _Alignof(struct pectin_key_state) == 4 &&
+               offsetof(struct pectin_key_state, raster_mask) == 0 && offsetof(struct pectin_key_state, tmu_textures) == 4 &&
+               offsetof(struct pectin_key_state, tmu_samplers) == 8 && offsetof(struct pectin_key_state, layer_prim) == 12 &&
+               offsetof(struct pectin_key_state, points) == 13 && offsetof(struct pectin_key_state, prediction) == 14,
+               "render variant state");
+_Static_assert(sizeof(struct pectin_key_stage) == 48 && _Alignof(struct pectin_key_stage) == 8 &&
+               offsetof(struct pectin_key_stage, tex_mask) == 0 && offsetof(struct pectin_key_stage, smp_mask) == 4 &&
+               offsetof(struct pectin_key_stage, inline_count) == 8 && offsetof(struct pectin_key_stage, dimensions) == 16 &&
+               offsetof(struct pectin_key_stage, inline_bits) == 24 && offsetof(struct pectin_key_stage, textures) == 32 &&
+               offsetof(struct pectin_key_stage, samplers) == 40, "render variant stage");
+
+/* Lend vertex and fragment arrays for this call. Initialize selected handles and valid flags,
+ * complete bound descriptors and their dimensions, and the first min(inline_count, 8) words.
+ * The decoder retains no pointers. The exclusive key and optional sampler outputs are disjoint. */
+struct rp_key;
+struct pectin_stage_status pectin_render_key(
+   struct rp_key *key, struct pectin_key_state state, const struct pectin_key_stage stages[2],
+   const uint32_t texture_samplers[MFCS_MAX_TEXTURES], struct sampler_key *original,
+   void (*decode)(uint64_t, struct sampler_key *));
+/* Only the first min(size, MFRP_MAX_CONFIG) bytes must be initialized. */
+void pectin_render_config_key(struct rp_key *key, uint8_t size, const uint8_t config[MFRP_MAX_CONFIG], uint8_t stencil);
 
 struct pectin_cs_usage;
 struct pectin_cs_key_status {
@@ -98,8 +124,8 @@ _Static_assert(sizeof(struct pectin_cs_key_status) == 8 && _Alignof(struct pecti
                offsetof(struct pectin_cs_key_status, expected) == 2 && offsetof(struct pectin_cs_key_status, level) == 3 &&
                offsetof(struct pectin_cs_key_status, raster_reads) == 4, "pectin_cs_key_status");
 
-/* Same binding and key storage requirements as pectin_render_stage_key. Supply
- * the original dispatch dimensions. A null grid selects groups times local. */
+/* Same binding inputs as pectin_render_key. Supply separate zeroed key arrays
+ * and the original dispatch dimensions. A null grid selects groups times local. */
 struct pectin_cs_key_status pectin_cs_stage_key(
    const struct pectin_cs_usage *usage, const uint32_t groups[3], const uint32_t local[3], const uint32_t *grid,
    uint32_t inline_count, const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],

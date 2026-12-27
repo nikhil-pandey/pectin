@@ -581,8 +581,8 @@ unsafe extern "C" fn pectin_render_xr_store<'a>(b: Alu<'a>, rgba: Def<'a>, mask:
 }
 
 use crate::pass::Texture;
-use crate::render::stage::{self, StageStatus};
-use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler, StageKey};
+use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
+use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 
 // SAFETY: Unique value-only implementation of pectin_render_predictable.
@@ -613,43 +613,84 @@ unsafe extern "C" fn pectin_render_predict_bindings(mask: u32, textures: &mut [T
     stage::predict_bindings(mask, textures)
 }
 
-/// # Safety
-/// Supply live, immutable input arrays. Selected texture handles and sampler valid
-/// flags must be initialized. Bound slots must have complete descriptors and texture
-/// dimensions. Initialize the first min(inline_count, 8) inline words. The decoder
-/// must fill its temporary key synchronously without unwinding or retaining it.
-/// Lend the three separate, initialized output arrays exclusively until return.
-// SAFETY: Sole implementation of pectin_render_stage_key in mfcs_texture.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_stage_key(
+#[repr(C)]
+struct StageInputs<'a> {
     texture_mask: u32,
     sampler_mask: u32,
     inline_count: u32,
-    dimensions: &[MaybeUninit<u8>; SLOTS],
-    inline_bits: &[MaybeUninit<u64>; INLINE],
-    textures: &[MaybeUninit<Texture>; SLOTS],
-    samplers: &[MaybeUninit<Sampler>; SLOTS],
-    formats: &mut [u8; SLOTS],
-    swizzles: &mut [u32; SLOTS],
-    keys: &mut [SamplerKey; SLOTS + INLINE],
+    dimensions: &'a [MaybeUninit<u8>; SLOTS],
+    inline_bits: &'a [MaybeUninit<u64>; INLINE],
+    textures: &'a [MaybeUninit<Texture>; SLOTS],
+    samplers: &'a [MaybeUninit<Sampler>; SLOTS],
+}
+
+const _: () = {
+    assert!(size_of::<StageInputs>() == 48 && align_of::<StageInputs>() == 8);
+    assert!(
+        offset_of!(StageInputs, texture_mask) == 0 && offset_of!(StageInputs, sampler_mask) == 4
+    );
+    assert!(
+        offset_of!(StageInputs, inline_count) == 8 && offset_of!(StageInputs, dimensions) == 16
+    );
+    assert!(offset_of!(StageInputs, inline_bits) == 24 && offset_of!(StageInputs, textures) == 32);
+    assert!(offset_of!(StageInputs, samplers) == 40);
+};
+
+/// # Safety
+/// Both stages and all their arrays remain immutable and live until return.
+/// Initialize selected handles and valid flags, bound descriptors and their
+/// dimensions, the first min(inline_count, 8) words, and all TMU masks.
+/// The synchronous decoder fills each temporary key without retaining it.
+/// Lend exclusive disjoint output storage for the key and any sampler snapshot.
+// SAFETY: Sole implementation of pectin_render_key in mfcs_texture.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_key(
+    output: &mut MaybeUninit<VariantKey>,
+    state: KeyState,
+    stages: &[StageInputs<'_>; 2],
+    texture_samplers: &[u32; SLOTS],
+    samplers: Option<&mut MaybeUninit<Samplers>>,
     decode: unsafe extern "C" fn(u64, &mut SamplerKey),
 ) -> StageStatus {
-    // SAFETY: The caller supplies the declared prefix and decoder until return.
-    let inline = unsafe { inline_samplers(inline_bits, inline_count, decode) };
-    StageKey {
-        formats,
-        swizzles,
-        samplers: keys,
-    }
-    .prepare(
-        texture_mask,
-        sampler_mask,
-        // SAFETY: Only selected slots reach these readers. Bound slots are initialized.
-        |slot| unsafe { bound_texture(&textures[slot], &dimensions[slot]) },
-        // SAFETY: The selected flag and any valid sampler are initialized.
-        |slot| unsafe { bound_sampler(&samplers[slot]) }.unwrap_or_default(),
-        inline,
+    let key = output.write(VariantKey::new(state.raster_mask, stages[1].texture_mask));
+    key.prepare(
+        state,
+        texture_samplers,
+        |index, stage| {
+            let input = &stages[index];
+            // SAFETY: Only declared inline words are decoded during this call.
+            let inline = unsafe { inline_samplers(input.inline_bits, input.inline_count, decode) };
+            stage.prepare(
+                input.texture_mask,
+                input.sampler_mask,
+                // SAFETY: Only selected slots reach the readers. Bound slots are initialized.
+                |slot| unsafe { bound_texture(&input.textures[slot], &input.dimensions[slot]) },
+                // SAFETY: The selected flag and any valid sampler are initialized.
+                |slot| unsafe { bound_sampler(&input.samplers[slot]) }.unwrap_or_default(),
+                inline,
+            )
+        },
+        |original| {
+            if let Some(samplers) = samplers {
+                samplers.write(*original);
+            }
+        },
     )
+}
+
+/// # Safety
+/// Lend the initialized key exclusively. Keep the disjoint 64-byte input
+/// live and immutable, with its first min(size, 64) bytes initialized.
+// SAFETY: Sole implementation of pectin_render_config_key in mfcs_texture.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_config_key(
+    key: &mut VariantKey,
+    size: u8,
+    config: &[MaybeUninit<u8>; 64],
+    stencil: u8,
+) {
+    // SAFETY: configure visits only the declared, capacity-limited prefix.
+    key.configure(size, stencil, |i| unsafe { config[i].assume_init() });
 }
 
 /// # Safety

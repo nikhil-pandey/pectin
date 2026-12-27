@@ -1911,7 +1911,7 @@ struct rp_stage {
    /* fragment: texture slots every access of which can go to the TMU, and the
     * argument samplers used only with such slots (their state is not compiled in) */
    uint32_t tmu_tex_mask, tmu_smp_mask;
-   /* fragment: the argument samplers each such slot is sampled with (rp_canonical_key) */
+   /* fragment: the argument samplers each such slot is sampled with (pectin_texture_canonicalize) */
    uint32_t tmu_tex_smp[MFCS_MAX_TEXTURES];
 };
 
@@ -1935,6 +1935,7 @@ struct rp_key {
     * [[point_coord]]: rp_lower_point_size, FS compiled with is_points; 2 with rp_flip_point_coord */
    uint8_t points;
    uint8_t stencil_step;   /* mfrp_draw_state.stencil_step */
+   uint8_t reserved;          /* explicit padding for bytewise comparison */
    uint32_t raster_fragment_mask;
    struct vertex_bindings vertex;
    uint8_t fs_tex[MFCS_MAX_TEXTURES];
@@ -1943,7 +1944,16 @@ struct rp_key {
    uint8_t fs_config_size;
    uint8_t fs_config[MFRP_MAX_CONFIG];   /* mfrp_draw_state.fs_config */
    uint8_t fs_values[RP_MAX_FIELDS / 4];   /* two bits for each mfrp_pipeline.field: enum rp_value */
+   uint8_t tail[3];
 };
+
+_Static_assert(sizeof(struct rp_key) == 1036 && _Alignof(struct rp_key) == 4 &&
+               offsetof(struct rp_key, layer_prim) == 0 && offsetof(struct rp_key, points) == 1 &&
+               offsetof(struct rp_key, stencil_step) == 2 && offsetof(struct rp_key, raster_fragment_mask) == 4 &&
+               offsetof(struct rp_key, vertex) == 8 && offsetof(struct rp_key, fs_tex) == 472 &&
+               offsetof(struct rp_key, fs_swz) == 488 && offsetof(struct rp_key, fs_smp) == 552 &&
+               offsetof(struct rp_key, fs_config_size) == 936 && offsetof(struct rp_key, fs_config) == 937 &&
+               offsetof(struct rp_key, fs_values) == 1001 && offsetof(struct rp_key, tail) == 1033, "render variant key");
 
 struct rp_variant {
    struct rp_key key;
@@ -2107,10 +2117,6 @@ rp_unref(struct mfrp_pipeline *p)
 }
 
 static bool rp_predict_key(const struct mfrp_pipeline *p, struct rp_key *key);
-static int rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const struct mfrp_stage_bindings *b,
-                        uint8_t *tex_key, uint32_t *swz_key, struct sampler_key *smp_key, const char *what, char *err,
-                        size_t err_size);
-static void rp_canonical_key(const struct mfrp_pipeline *p, struct rp_key *key);
 static void rp_queue_compile(struct mfrp_pipeline *p, const struct rp_key *key);
 
 _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linked_function) &&
@@ -3646,14 +3652,6 @@ rp_shader_io(const struct mfrp_pipeline *p)
    };
 }
 
-static void
-rp_predict_prim(const struct mfrp_pipeline *p, struct rp_key *key)
-{
-   const struct pectin_primitive prim = pectin_render_predict(rp_shader_io(p), p->topology_class);
-   key->points = prim.points;
-   key->layer_prim = prim.layer_prim;
-}
-
 int
 mfrp_can_join(struct mfrp_pipeline *p)
 {
@@ -3667,9 +3665,42 @@ mfrp_can_join(struct mfrp_pipeline *p)
 static void
 rp_config_key(const struct mfrp_draw_state *st, struct rp_key *key)
 {
-   key->fs_config_size = MIN2(st->fs_config_size, MFRP_MAX_CONFIG);
-   memcpy(key->fs_config, st->fs_config, key->fs_config_size);
-   key->stencil_step = st->stencil_step;
+   pectin_render_config_key(key, st->fs_config_size, st->fs_config, st->stencil_step);
+}
+
+static struct pectin_key_stage
+rp_key_stage(const struct rp_stage *stage, const struct mfrp_stage_bindings *bindings)
+{
+   return (struct pectin_key_stage){
+      .tex_mask = stage->tex_mask, .smp_mask = stage->smp_mask, .inline_count = stage->info.inline_sampler_count,
+      .dimensions = stage->info.texture_dim, .inline_bits = stage->info.inline_sampler_bits,
+      .textures = bindings->textures, .samplers = bindings->samplers,
+   };
+}
+
+static bool
+rp_build_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, const struct mfrp_stage_bindings *vb,
+             const struct mfrp_stage_bindings *fb, struct pectin_primitive prim, struct rp_key *key,
+             struct sampler_key *original, char *err, size_t err_size)
+{
+   const struct pectin_key_stage stages[2] = { rp_key_stage(&p->vs, vb), rp_key_stage(&p->fs, fb) };
+   const struct pectin_key_state state = {
+      .raster_mask = st ? st->raster_fragment_mask : 0,
+      .tmu_textures = p->fs.tmu_tex_mask, .tmu_samplers = p->fs.tmu_smp_mask,
+      .layer_prim = prim.layer_prim, .points = prim.points, .prediction = !st,
+   };
+   const struct pectin_stage_status binding =
+      pectin_render_key(key, state, stages, p->fs.tmu_tex_smp, original, decode_inline_sampler);
+   if (binding.status != PECTIN_BIND_READY) {
+      const struct mfcs_texture *texture = &stages[binding.fragment].textures[binding.slot];
+      const struct pectin_pass_diagnostic reason =
+         pectin_binding_diagnostic(binding.status, binding.slot, binding.expected, 0, true, texture);
+      snprintf(err, err_size, "%s: %s %s", p->name, binding.fragment ? "fragment" : "vertex", reason.text);
+      return false;
+   }
+   if (st)
+      rp_config_key(st, key);
+   return true;
 }
 
 /* Which of the values that the fragment function reads are 0 or 1 in this draw. */
@@ -3725,16 +3756,9 @@ rp_poll_variant(void *data)
    const struct mfrp_draw_state *st = poll->st;
    struct mfrp_pipeline *p = st->pipeline;
    struct rp_key *key = &poll->key;
-   memset(key, 0, sizeof(*key));
-   key->raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
-   if (!rp_stage_key(p, &p->vs, &st->vs, key->vertex.format, key->vertex.swizzle, key->vertex.sampler,
-                     "vertex", poll->err, poll->err_size) ||
-       !rp_stage_key(p, &p->fs, &st->fs, key->fs_tex, key->fs_swz, key->fs_smp,
-                     "fragment", poll->err, poll->err_size))
+   const struct pectin_primitive prim = pectin_render_predict(rp_shader_io(p), p->topology_class);
+   if (!rp_build_key(p, st, &st->vs, &st->fs, prim, key, NULL, poll->err, poll->err_size))
       return RP_FAILED;
-   rp_predict_prim(p, key);
-   rp_config_key(st, key);
-   rp_canonical_key(p, key);
    pthread_mutex_lock(&p->lock);
    struct rp_variant *v = rp_find_variant_locked(p, key);
    const uint8_t action = pectin_variant_action(v ? v->state : RP_V_MISSING, RP_POLL,
@@ -3799,7 +3823,7 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
 
 /* The key of the variant a pipeline's draws will most likely use, if it can
  * be told without the draw's bindings: fragment textures all sampled through
- * the TMU (keyed by class only: rp_canonical_key), with their argument
+ * the TMU (keyed by class only: pectin_texture_canonicalize), with their argument
  * samplers in the default (normalised) coordinate mode, and no vertex-stage
  * textures (keyed by their exact formats). A draw with other bindings simply
  * compiles its own variant. */
@@ -3815,13 +3839,9 @@ rp_predict_key(const struct mfrp_pipeline *p, struct rp_key *key)
    struct mfrp_stage_bindings *fb = vb + 1;
    pectin_render_predict_bindings(p->fs.tex_mask, fb->textures);
    char err[64];
-   memset(key, 0, sizeof(*key));
-   const bool ok = rp_stage_key(p, &p->vs, vb, key->vertex.format, key->vertex.swizzle, key->vertex.sampler, "vertex", err, sizeof(err)) &&
-                   rp_stage_key(p, &p->fs, fb, key->fs_tex, key->fs_swz, key->fs_smp, "fragment", err, sizeof(err));
+   const struct pectin_primitive prim = pectin_render_predict(rp_shader_io(p), p->topology_class);
+   const bool ok = rp_build_key(p, NULL, vb, fb, prim, key, NULL, err, sizeof(err));
    free(vb);
-   rp_predict_prim(p, key);
-   if (ok)
-      rp_canonical_key(p, key);
    return ok;
 }
 
@@ -5285,23 +5305,6 @@ mfrp_pass_abort(struct mfrp_pass *ps)
    pthread_mutex_unlock(&g_lock);
 }
 
-static int
-rp_stage_key(const struct mfrp_pipeline *p, const struct rp_stage *st, const struct mfrp_stage_bindings *b,
-             uint8_t *tex_key, uint32_t *swz_key, struct sampler_key *smp_key, const char *what, char *err,
-             size_t err_size)
-{
-   const struct pectin_stage_status binding = pectin_render_stage_key(
-      st->tex_mask, st->smp_mask, st->info.inline_sampler_count, st->info.texture_dim,
-      st->info.inline_sampler_bits, b->textures, b->samplers, tex_key, swz_key, smp_key, decode_inline_sampler);
-   if (binding.status == PECTIN_BIND_READY)
-      return 1;
-
-   const struct pectin_pass_diagnostic reason = pectin_binding_diagnostic(
-      binding.status, binding.slot, binding.expected, 0, true, &b->textures[binding.slot]);
-   snprintf(err, err_size, "%s: %s %s", p->name, what, reason.text);
-   return 0;
-}
-
 struct rp_binding_target {
    struct mfrp_pass *pass;
    const struct mfrp_stage_bindings *bindings;
@@ -5592,13 +5595,6 @@ rp_sampler_state(struct mf_texture_binding *tb, const struct sampler_key *k, con
    memcpy(tb->swizzle, state.swizzle, 4);
 }
 
-static void
-rp_canonical_key(const struct mfrp_pipeline *p, struct rp_key *key)
-{
-   pectin_texture_canonicalize(key->fs_tex, key->fs_swz, key->fs_smp, p->fs.tmu_tex_mask, p->fs.tmu_smp_mask,
-                                p->fs.tmu_tex_smp, key->raster_fragment_mask);
-}
-
 /* The hardware clip window intersects this scissor with the viewport.
  * A draw whose vertex transform we don't know can cover at most this area. */
 static void
@@ -5720,19 +5716,7 @@ rp_draw_prepare(struct rp_draw_context *ctx)
       return false;
    }
    ctx->prim = prim;
-   struct rp_key *key = &ctx->key;
-   memset(key, 0, sizeof(*key));
-   key->raster_fragment_mask = st->raster_fragment_mask & p->fs.tex_mask;
-   if (!rp_stage_key(p, &p->vs, &st->vs, key->vertex.format, key->vertex.swizzle, key->vertex.sampler, "vertex", err, err_size) ||
-       !rp_stage_key(p, &p->fs, &st->fs, key->fs_tex, key->fs_swz, key->fs_smp, "fragment", err, err_size))
-      return false;
-   key->layer_prim = prim.layer_prim;
-   key->points = prim.points;
-   /* TMU units need the original sampler state, before canonicalization. */
-   memcpy(ctx->samplers, key->fs_smp, sizeof(ctx->samplers));
-   rp_config_key(st, key);
-   rp_canonical_key(p, key);
-   return true;
+   return rp_build_key(p, st, &st->vs, &st->fs, prim, &ctx->key, ctx->samplers, err, err_size);
 }
 
 static bool
