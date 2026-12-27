@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Apple silicon host tests
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The full test target requires a built runtime and local firmware.
+      - name: Kernel, notices and boot tools
+        run: make test-fileset test-notices test-boot
+
+      - name: Installer
+        run: |
+          swift test --package-path tools/prepare
+          python3 -B tools/prepare/test_prepare.py
+
+      - name: Metal packaging and HEVC
+        run: make test-slice test-hevc
+
+      - name: Standalone driver tests
+        run: |
+          for suite in bluetooth cam cpu_dvfs cpu_interface ethernet pwrbtn rtc sdhci usb; do
+            echo "Running $suite"
+            sh "tests/drivers/run_${suite}_tests.sh"
+          done

@@ -1,5 +1,7 @@
 # Working on Pectin
 
+Pectin is migrating to Rust. Follow the [Rust migration rules and plan](docs/rust-migration.md) for every port.
+
 Pectin runs macOS directly on Raspberry Pi hardware. It adapts Apple's kernelcache and injects drivers into a separate boot image. Additional user-space components, such as the Metal driver, are installed separately. Apple's original system files remain untouched.
 
 The standard Raspberry Pi 5 with 8 GB of RAM is our reference board. **A change that works there is good to go.** When possible, also test on other models such as the CM5, Pi 500 and Pi 500+, and vary the RAM size and boot drive.
@@ -45,6 +47,8 @@ Hardware discovered at runtime should work out of the box without opt-in boot ar
 
 ## Before implementing
 
+- During the C-to-Rust migration, preserve behavior and run the existing tests against Rust. Defer optimization,
+  including new hardware acceleration. Isolate and record only fixes required for a correct port. Track other bugs separately.
 - **Explain non-obvious tradeoffs, constraints and departures from existing patterns before coding. Get the user's approval before choosing a fallback.**
 - Start from a documented requirement, reproduced failure or verified interface. Check exact names, case, values, units and layouts against specifications, SDK headers, Raspberry Pi hardware documentation and—when matching macOS behavior—a reference Mac running the target build. Resolve uncertainty with a focused test or diagnostic. Avoid speculative code paths.
 - Preserve platform identity, compatibility with existing disks, AMFI enforcement and user consent. Investigate failed integrity checks before changing expected values.
@@ -52,24 +56,40 @@ Hardware discovered at runtime should work out of the box without opt-in boot ar
 
 ## Project structure
 
-Group code by responsibility and lifetime. Separate build-time work from runtime work. Choose languages and file boundaries to suit the interface. Follow nearby conventions.
+Group code by responsibility and lifetime. Separate build tools, user-space components and kernel code. Keep portable
+logic independent of platform integration. Existing native sources remain authoritative until their ports are verified.
+
+Put first-party Rust packages directly under `crates/<subsystem>-<component>/`. Keep the workspace flat. Use modules
+inside a crate for implementation details. Split crates only for distinct responsibilities or compilation boundaries.
+Use kebab-case directories, `pectin-<name>` Cargo packages and snake_case Rust modules.
 
 | Area | Responsibility |
 | --- | --- |
-| [kernel/](kernel/) | Kernel translation, ABI bindings, driver injection, startup and image assembly |
-| [config/](config/) and [platform/](platform/) | Firmware profiles, shared board support and device trees |
-| [drivers/](drivers/) | Kernel drivers grouped by hardware subsystem |
-| [graphics/](graphics/) and [media/](media/) | User-space graphics, shader compilation, compositing and video decoding |
-| [tools/](tools/README.md) | Installer and utilities grouped by subsystem. Document where each runs, what it changes and required privileges. |
+| [kernel/](kernel/) and `crates/kernel-*` | CPU compatibility, ABI bindings, driver injection, startup and image assembly |
+| [config/](config/), [platform/](platform/) and `crates/platform-*` | Firmware profiles, shared board support and device trees |
+| [drivers/](drivers/) and `crates/driver-*` | Kernel drivers grouped by hardware subsystem |
+| [graphics/](graphics/) and `crates/graphics-*` | Metal, shader compilation, compositing and GPU submission |
+| [media/](media/) and `crates/hevc-*` | HEVC command processing, decoding and VideoToolbox integration |
+| [tools/rosetta/](tools/rosetta/) and `crates/rosetta-*` | Intel application compatibility |
+| [tools/](tools/README.md) and `crates/tools-*` | Installer and utilities. Document where each runs, what it changes and required privileges. |
+| [third_party/](third_party/) | External build recipes, patches and license texts |
 | [tests/](tests/) and [docs/](docs/) | Regression tests, hardware probes, guides and measured limitations |
 
 Follow the language's filename conventions and nearby examples, such as `snake_case` for C++ and `UpperCamelCase` for Swift types and their files. When a custom identifier is genuinely needed, use `pectin` for the project and C++ namespace, `Pectin` for globally registered classes, `PECTIN_` for environment variables and `pectin_` for boot arguments. Trace callers and persistent identifiers before renaming inherited symbols.
+
+## Rust build and validation
+
+Build and test every crate with Bazel. Keep Cargo and Bazel lockfiles in sync. Declare precise inputs for cache reuse.
+Only trusted post-merge builds may populate shared caches. PR gates must never write to them. Keep private inputs,
+signing and lab work off BuildBuddy. Follow the [cache and CI policy](docs/rust-migration.md#cache-and-ci-policy).
 
 ## Third-party work and licenses
 
 The [MIT license](LICENSE) covers original Pectin code and documentation. Third-party material retains its own terms. Read [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) and the [distribution notes](docs/runtime.md#runtime-distribution) before importing or replacing material.
 
 - **Dependencies.** Discuss new dependencies with maintainers before adopting them in place of independent work. Keep upstream archives external. Pin and verify inputs, track patches and build scripts in [third_party/](third_party/), and keep manual builds and [installer downloads](tools/prepare/sources.py) in sync.
+- **Rust crates.** Declare published dependencies in Cargo manifests and resolve them through Bazel. Keep vendored
+  material under `third_party/`. Review licenses and bundled notices when dependency versions or features change.
 - **Adaptations.** Record the upstream path and revision or digest, Pectin destination, retained material and modifications. Link both implementations when comparing them. Review mixed files function by function. Renaming or translating code leaves its origin unchanged. Preserve credit when authorship is uncertain.
 - **Independent implementations.** Design from verified interfaces and observable requirements. Record influential references even when no code is copied.
 - **Attribution.** Preserve copyright, license and modification notices alongside adapted material. Update `ACKNOWLEDGMENTS.md` for significant contributions and required credits. Retain Cam396's Project Malum credit for the kernelcache approach and reused work.

@@ -1,0 +1,327 @@
+# Pectin Rust migration
+
+## Non-negotiable rules
+
+1. **Bazel owns every new crate.** Add its Bazel build and applicable test targets in the same change. Cargo provides
+   workspace metadata, dependency resolution and editor support. A Cargo-only build does not qualify a port.
+2. **Keep `crates/` flat.** Put each first-party Rust package in `crates/<subsystem>-<component>/`. Nest modules
+   inside the crate. Move functionality as it is ported. Create no empty crates or nested workspaces.
+3. **Preserve behavior.** The first migration covers the C implementations listed below. Leave C++, Objective-C,
+   assembly, Swift, Python and the native build in place except for the wiring needed to consume a verified port.
+   Defer features, performance work, unrelated cleanup and redesigns.
+4. **Fix only proven bugs that must be resolved to complete a correct port.** Record the evidence and isolate the
+   fix from the translation. Track other defects separately. Never silently change a test expectation, hash or ABI.
+5. **Preserve the tests and run them against Rust.** Keep existing fixtures, inputs, assertions and hardware probes.
+   Change only the wiring needed to exercise the replacement. Preserve implementation-specific checks in Rust when
+   the original test cannot reach them through the public interface. Keep the native reference until parity is verified.
+6. **Maximize legitimate cache reuse.** Pin toolchains, declare precise inputs, keep actions deterministic and share
+   eligible results through BuildBuddy. **No PR gate may populate a shared cache**, including same-repository PRs,
+   retries and merge checks on untrusted revisions. Only trusted post-merge builds may publish shared results.
+7. **Keep tooling in its proper home.** Use Bazel rules for build steps, Rust modules for implementation and the
+   existing native entry points for integration. Do not scatter Python helpers, shell wrappers or generated files
+   around the tree. Add a standalone tool only for a real, documented responsibility.
+8. **Keep the checkout self-contained.** Preserve attribution and packaged notices. Keep private references, credentials,
+   Apple media, firmware, local inputs and lab data out of Git and shared build services.
+
+## Scope and status
+
+The baseline is revision `2aef36e` for macOS 27.2.1 (26B131). It has 36 tracked `.c` files outside `tests/` and
+64 C test files. The map accounts for all 36 source paths, including a duplicate pair. Headers and included fragments
+can also contain C logic. Audit their consumers individually instead of treating the file extension as the migration unit.
+
+This is a plan. All phases start **planned**. No crate, build target or hardware result is implied by its appearance
+below. Update the [migration record](#migration-record) as each component lands.
+
+## Phase 0 — Build foundation
+
+Start with infrastructure only. Keep the existing [Makefile](../Makefile), installer and production build operational.
+Do not Bazelize the C++ tree. Introduce the first real package with the pacing port. Until a Rust target exists,
+report only the infrastructure checks that ran. An empty target pattern is not a successful Rust test run.
+
+| File | Responsibility |
+| --- | --- |
+| `.bazelversion`, `MODULE.bazel`, `MODULE.bazel.lock` | Pin Bazel, Bzlmod dependencies, Rust rules and toolchains. |
+| `BUILD.bazel`, `REPO.bazel` | Export shared build inputs and keep local output trees out of package discovery. |
+| `.bazelrc` | Configure local caching, BuildBuddy, lint, CI and release profiles. Allow ignored `user.bazelrc` overrides. |
+| `Cargo.toml`, `Cargo.lock` | One virtual workspace with `crates/*` members, shared metadata, lints and dependency versions. |
+| `rust-toolchain.toml`, `rustfmt.toml` | Match Bazel's Rust version and formatting policy. |
+| `.gitignore` | Exclude Bazel symlinks, Cargo output and local configuration. Commit both lockfiles. |
+| `.github/workflows/ci.yml` | Preserve native checks and add Bazel checks for supported Rust targets. |
+
+Use [rules_rs](https://github.com/hermeticbuild/rules_rs) with `crate.from_cargo` for Cargo dependencies. Keep crate
+versions and features in Cargo manifests. Declare local target dependencies and non-Rust inputs explicitly in Bazel.
+Keep the lockfiles fixed in CI. Pin compatible versions when implementing the foundation.
+
+### Cache and CI policy
+
+| Context | Read shared cache | Write shared cache | Build events |
+| --- | --- | --- | --- |
+| Local development | Opt in with read-only access | Never | Opt in for eligible targets |
+| PR and pre-merge checks | Only if safe without exposing secrets | Never | No authenticated uploads from untrusted code |
+| Trusted push to `main` | Yes | Eligible public-source actions only | Authenticated BuildBuddy results |
+| Private inputs, signing and physical lab work | No | Never | Local only |
+
+- Use a bounded local disk cache. Give PR jobs an isolated writable cache that is discarded with the job. Disable
+  shared cache saves in CI actions and wrappers, including post-job saves. Never share a writable runner cache with PRs.
+- For PRs, disable remote execution and set `--remote_upload_local_results=false`. Enforce read-only access on the
+  service as well. A PR can change build flags. Give it no write-capable credentials. Run without remote access when
+  reads would require exposing a secret. Never check out untrusted code in a privileged workflow.
+- Use [BuildBuddy authentication](https://www.buildbuddy.io/docs/guide-auth/) separately for the remote cache and
+  Build Event Service. Keep credentials in ignored local settings or trusted CI secrets. Keep anonymous reporting off.
+  Restrict remote use to builds whose inputs, command lines, logs and outputs are suitable for sharing.
+- Split actions at meaningful dependency boundaries. Avoid whole-repository globs, absolute checkout paths, timestamps,
+  incidental environment variables and per-commit stamping in reusable actions. Keep build outputs in declared locations.
+  Share flags between equivalent jobs. Keep architecture, SDK, profile and ABI differences in the action inputs.
+- Confirm reuse with a cold build, an unchanged repeat and a one-crate edit. Inspect cache hits and rebuilt dependents
+  in BuildBuddy. Check that a PR produces zero shared writes. Never reuse cached results as evidence of a fresh Pi run.
+
+Start with Linux x86-64, Linux ARM64 and macOS ARM64 for portable crates. Select compatible platforms explicitly for
+Apple frameworks, host tools and freestanding targets. Run rustfmt and Clippy through Bazel alongside existing host
+checks. Keep the native suites visible until their coverage is accounted for. Add the existing QEMU CPU checks when
+the cross-toolchain is available. Keep hardware and signing jobs isolated from PR code.
+
+Once the packages exist, use these commands for development, CI and release builds.
+
+```sh
+bazel build //crates/...
+bazel test //crates/hevc-decoder:tests
+bazel test --config=ci //...
+bazel build --config=release //crates/...
+```
+
+`//...` covers Bazel targets only. It does not imply that the full runtime or the Pi has been tested.
+
+## Repository layout
+
+Group crates by responsibility and lifetime. The prefix identifies the subsystem within one flat workspace.
+Use a crate for a distinct responsibility, dependency boundary or compilation environment. Use snake_case modules
+under `src/` for related implementation details. A source file, test case or migration phase alone does not warrant
+a new crate. Extract shared code only when concrete consumers need it. Give it a domain name and an owner.
+
+| Convention | Pacing pilot |
+| --- | --- |
+| Directory and Bazel package | `crates/hevc-decoder/` |
+| Cargo package and Rust import | `pectin-hevc-decoder` and `pectin_hevc_decoder` |
+| Bazel library and test targets | `//crates/hevc-decoder` and `//crates/hevc-decoder:tests` |
+| First module | `src/pace.rs`, declared by `src/lib.rs` |
+
+Each package owns its `BUILD.bazel`, `Cargo.toml` and `src/`. Libraries start at `src/lib.rs` and executable tools
+at `src/main.rs`. The first port adds only the decoder package and its pacing module. Phase 3 adds the remaining
+decoder modules. The V3D example shows how a larger package grows without another workspace level.
+
+```text
+crates/
+  hevc-decoder/
+    BUILD.bazel
+    Cargo.toml
+    src/
+      lib.rs
+      pace.rs
+  graphics-v3d/
+    BUILD.bazel
+    Cargo.toml
+    src/
+      lib.rs
+      device.rs
+      iokit.rs
+      job.rs
+      offline.rs
+      shader.rs
+```
+
+### Initial package boundaries
+
+The C migration uses 12 planned packages. The table describes responsibilities and allowed integration points.
+Derive actual Bazel dependencies from callers as each module moves.
+
+| Package | Responsibility and boundary |
+| --- | --- |
+| `graphics-air` | Translate Apple shader bitcode through LLVM and Mesa. Keep the C++ compiler passes native. |
+| `graphics-compiler` | Coordinate Metal compilation and the existing LLVM compatibility symbols. Use `graphics-air` for translation. |
+| `graphics-compositor` | Compose desktop surfaces and manage the compositor stream in macOS user space. |
+| `graphics-v3d` | Encode GPU jobs and expose the IOKit and offline backends. The kernel GPU driver stays in `drivers/gpu/`. |
+| `hevc-commands` | Validate hardware commands and layouts shared across kernel and user space. Keep this code freestanding. |
+| `hevc-decoder` | Own portable frame pacing, bitstream parsing and command generation. Keep Apple frameworks out. |
+| `hevc-videotoolbox` | Connect the engine, plugin, video surfaces and decoder to macOS. Call pacing through the decoder. |
+| `kernel-el1` | Handle kernel-level CPU compatibility and the interrupt controller under EL1 linker constraints. |
+| `kernel-el2` | Provide resident EL2 services under their own entry, register and image-size constraints. |
+| `rosetta-hook` | Preserve the specialized runtime contract with the existing assembly hook. |
+| `tools-cpu-translate` | Convert instruction streams on the build host. Preserve the command's binary input and output. |
+| `tools-gpu-test` | Exercise the V3D backend offline on a Mac or on the physical Pi GPU. |
+
+### Dependency rules
+
+- Keep build-host tools, diagnostic executables and test helpers out of production library dependencies. A tool may
+  use the same portable library as a runtime component. Build each for its own target.
+- Keep kernel, driver and platform code freestanding. They may consume portable logic compatible with their target.
+  Do not pull in user-space frameworks, host tools or an allocator through a transitive dependency.
+- Keep macOS integration at the edges. For example, the video engine supplies timestamps and decoding costs to
+  `hevc-decoder`. The pacing module has no dependency on the engine, VideoToolbox or the GPU.
+- Keep kernel and user-space implementations behind their existing interfaces. Share only the necessary layouts
+  and portable logic. Avoid cyclic dependencies and catch-all `common`, `core` or `utils` packages.
+
+### What stays outside crates
+
+The tree shows the end of the C phase. `+` adds a path, `=` keeps it, `~` keeps it with integration or source
+changes, and `-` retires a directory only after its last consumer moves. The file map below gives every replacement.
+
+```text
+Pectin/
+  ~ .github/workflows/ci.yml    Native and Bazel checks
+  + crates/                     First-party Rust packages
+  = assets/                     Images and documentation assets
+  = config/                     Firmware profiles and boot arguments
+  ~ docs/                       Migration history, architecture and hardware results
+  ~ drivers/                    C++ drivers, headers and shared native interfaces
+  ~ graphics/                   Metal, Objective-C, C++, shaders, headers and packaging
+  ~ kernel/                     Assembly, linker scripts, Python tools, ABI bindings and C++ runtime
+  ~ media/hevc/                 Shared headers, reference tables and pinned SPI inputs
+    - plugin/                   Retire after hook.c moves and plugin initialization is verified
+  = platform/                   Board support and device-tree tools
+  ~ tests/                      Existing fixtures, host suites, QEMU and physical Pi probes
+  = third_party/                Dependency builds, patches, compatibility headers and license texts
+  ~ tools/                      Installer, storage tools, Rosetta assembly and preparation utilities
+    - graphics/gpu_test/        Retire after the command moves and documented callers are updated
+  ~ Makefile                    Existing entry points and native test linkage
+  = pectin-prepare              Keep the installer command and user experience
+  ~ README.md                   Build and development instructions
+  ~ AGENTS.md                   Project conventions and pointer to this specification
+  ~ ACKNOWLEDGMENTS.md          Keep credits and update source links
+  = LICENSE                     Existing licensing
+```
+
+Keep `inputs/`, `build/`, `target/` and `bazel-*` local. Keep LLVM, Mesa and Trusted Firmware-A integration in
+`third_party/`, including Mesa's compatibility headers and patches. Resolve published Rust dependencies through Cargo
+and Bazel. Discuss new dependencies before adoption. If vendoring is justified, put external material in
+`third_party/`. Keep adapted code's notices with the implementation even when the destination is a first-party crate.
+Follow [ACKNOWLEDGMENTS.md](../ACKNOWLEDGMENTS.md) and the [distribution rules](runtime.md#runtime-distribution).
+
+Keep public headers, cross-language layouts, generated shader data, HEVC tables, `.metal` sources and assembly in
+place while consumed. In particular, `graphics/metal/device.m` includes `mfws_glue.inc` and `stage_damage.inc`.
+Review `mfws_hdr_backdrop.inc` with `mfws.c`. Remove private headers or fragments only after tracing all consumers,
+including tests, generators and packaging scripts.
+
+## Migration order and file map
+
+Each destination is relative to `crates/`. Each row means port the implementation, switch its callers and retire the
+old source after verification. A shared destination requires checking both consumers. Keep the source path in this
+table after deletion. Document any boundary change before implementing it.
+
+| Phase | Existing source | Rust destination |
+| --- | --- | --- |
+| 1 | `media/hevc/src/pace.c` | `hevc-decoder/src/pace.rs` |
+| 2 | `drivers/video/hevc_layout.c` | `hevc-commands/src/layout.rs` |
+| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` |
+| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` |
+| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` |
+| 3 | `media/hevc/lib/params.c` | `hevc-decoder/src/params.rs` |
+| 3 | `media/hevc/lib/slice.c` | `hevc-decoder/src/slice.rs` |
+| 3 | `media/hevc/lib/emit.c` | `hevc-decoder/src/emit.rs` |
+| 3 | `media/hevc/lib/decoder.c` | `hevc-decoder/src/decoder.rs` |
+| 4 | `media/hevc/src/kept.c` | `hevc-videotoolbox/src/kept.rs` |
+| 4 | `media/hevc/src/sand.c` | `hevc-videotoolbox/src/sand.rs` |
+| 4 | `media/hevc/src/software.c` | `hevc-videotoolbox/src/software.rs` |
+| 4 | `media/hevc/src/kern_v3d.c` | `hevc-videotoolbox/src/kern_v3d.rs` |
+| 4 | `media/hevc/src/engine.c` | `hevc-videotoolbox/src/engine.rs` |
+| 4 | `media/hevc/src/provider.c` | `hevc-videotoolbox/src/provider.rs` |
+| 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` |
+| 5 | `graphics/v3d/mfv3d_offline.c` | `graphics-v3d/src/offline.rs` |
+| 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs` |
+| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs` |
+| 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs` |
+| 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` |
+| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bitcode.rs` |
+| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` |
+| 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` |
+| 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs` |
+| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` |
+| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs` |
+| 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/main.rs` |
+| 9 | `kernel/translation/host.c` | `tools-cpu-translate/src/main.rs` |
+| 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` |
+| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` |
+| 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` |
+| 9 | `tools/rosetta/hook.c` | `rosetta-hook/src/lib.rs` |
+
+## Migration record
+
+Advance individual components through **planned → in progress → host verified → Pi verified → migrated**. Mark a
+blocked component with the reason. For host-only work, explain why Pi verification is inapplicable. Split rows when
+components advance separately. Record the exact source revision, change link, checks, hardware configuration and issue
+links as work proceeds. Keep raw logs and private inputs outside the repository.
+
+| Phase | Status | Evidence required to complete the phase |
+| --- | --- | --- |
+| 0. Foundation | Planned | Locked toolchains, clean checkout, cache reuse and zero PR writes. |
+| 1. Pacing | Planned | Existing HEVC pacing cases pass against both implementations. Verify playback on the Pi. |
+| 2. Commands | Planned | Layout checks, command acceptance and rejection, kernel and user-space linkage. |
+| 3. Decoder | Planned | HEVC contexts and command stream match the reference. Retain table attribution. |
+| 4. Video | Planned | Pixel conversion, plugin loading, VideoToolbox integration and actual playback. |
+| 5. V3D | Planned | Offline command validation, buffer lifetimes and rendered output on the Pi. |
+| 6. Compilers | Planned | Existing graphics and Metal suites, reference scenes and compute output. |
+| 7. Compositor | Planned | Existing stream and shared-job tests, WindowServer, scaling and display output. |
+| 8. GPU tool | Planned | Preserve CLI options, exit codes, offline validation and physical GPU execution. |
+| 9. CPU and hooks | Planned | Translation checks, QEMU entry and fast paths, image limits, boot and Rosetta on the Pi. |
+
+### How to port one component
+
+1. **Establish the reference.** Trace callers, build scripts, tests, generated inputs and licensing. Record the
+   starting revision and existing failures. Identify exported symbols, layouts, ownership and observable error cases.
+2. **Translate the smallest coherent unit.** Preserve integer widths, signedness, rounding, byte order, state changes,
+   synchronization and failure behavior. Use `core` and `#![no_std]` for freestanding code. Start pacing with zero
+   third-party Rust dependencies. Use `std` only where the host environment supports it. Add no executor by default.
+3. **Keep the boundary narrow.** Preserve C calling conventions and exported symbols. Use `#[repr(C)]` for shared
+   structures and verify size, alignment and offsets. Document unsafe operations and their preconditions. Prevent
+   unwinding through native callers. Verify register restrictions, section layout and code size for injected objects.
+4. **Run the same workload twice.** Build the original and Rust versions separately. Compare exact bytes for
+   deterministic outputs and use the existing tolerances elsewhere. Confirm the Rust-linked test actually uses the
+   replacement. Keep crate-local checks beside the Rust code and cross-language or hardware suites under `tests/`.
+5. **Wire the production artifact.** Have the existing native build consume the Bazel-produced object or library for
+   the correct architecture. Keep signing and packaging in their current sequence. Update manual and installer builds
+   together. Recheck notices and signatures, then run the applicable runtime verification.
+6. **Verify and retire.** Validate hardware-dependent changes on the reference Pi 5 with 8 GB. Record the macOS build,
+   boot drive and relevant peripherals. Check other boards when available. Remove the superseded implementation and
+   stale build references once verified. Leave no permanent dual path, selection flag or silent fallback.
+
+For the pilot, port only `media/hevc/src/pace.c` to `crates/hevc-decoder/src/pace.rs`. Keep [pace.h](../media/hevc/src/pace.h)
+and its three entry points `pace_seen`, `pace_took` and `pace_wants`. The native engine continues calling this API.
+Link [the existing pacing test](../tests/hevc/pace.c) once per implementation. Preserve its frame decisions and timing
+arithmetic. Update [the Metal bundle build](../graphics/metal/build.py) only at integration.
+
+Some tests include implementation files directly. For example, [contexts.c](../tests/hevc/contexts.c) includes
+`emit.c`, and [test_queue.c](../tests/graphics/test_queue.c) includes `mfv3d_iokit.c`. Preserve the assertions when
+changing that boundary. At the baseline the two HEVC check sources are byte-identical. Verify their consumers and
+build contexts before sharing one implementation. Preserve the Mesa provenance of `mfv3d_job.c` through translation.
+
+### Defects discovered during migration
+
+Treat a mismatch as a porting error until the evidence establishes otherwise. If C behavior is undefined or the
+expected result is unclear, pause that component and consult the documented interface or a focused reproduction.
+Record the source revision, function, trigger, expected and observed results, impact, and verification in the migration
+record or a linked issue. Keep any necessary correction in a separate reviewable change. Defer unrelated fixes and
+performance ideas. Do not weaken integrity checks or silently adopt new expected values to make a port pass.
+
+## After the C migration
+
+Reassess scope before migrating C++ drivers, Objective-C integration, Python utilities or header-only algorithms.
+The following names illustrate where future work would belong. They do not authorize ports or reserve empty crates.
+The same flat layout applies. A future native NVMe port would live at `crates/driver-nvme/`.
+
+| Existing area | Possible future packages under `crates/` |
+| --- | --- |
+| Display, sound, camera and GPU drivers | `driver-display`, `driver-audio`, `driver-camera`, `driver-gpu`, `driver-hevc` |
+| Network, radio and USB drivers | `driver-ethernet`, `driver-wifi`, `driver-bluetooth`, `driver-usb` |
+| Storage and persistence | `driver-nvme`, `driver-sdhci`, `driver-nvram` |
+| Header buses and serial | `driver-gpio`, `driver-i2c`, `driver-spi`, `driver-serial` |
+| Power and monitoring | `driver-power`, `driver-rtc`, `driver-sensors` |
+| Metal integration | `graphics-metal` |
+| Kernel interfaces and runtime | `kernel-abi`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
+| Shared board support | `platform-bcm2712`, `platform-mailbox`, `platform-rp1` |
+| Host-side image preparation | `tools-device-tree`, `tools-image-builder`, `tools-kernel-pack` |
+
+Keep native interfaces and required resources with their consumers. Retire directories only when empty and
+unreferenced. Documentation, firmware configuration, third-party integration, the installer and independent
+system tests keep their own homes outside `crates/`.
