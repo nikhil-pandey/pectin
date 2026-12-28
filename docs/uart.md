@@ -12,6 +12,11 @@ For [boot messages on HDMI](runtime.md#verbose-startup-on-hdmi), keep `quiet` an
 4. **Unmount BOOT.** With the Pi off, reconnect the drive if needed and attach a [USB serial probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html).
 5. On the receiving computer, set the serial terminal to **115200 baud, 8N1, no flow control**. Start recording before powering on the Pi.
 
+On macOS or Linux, [pctl](../crates/tools-lab/README.md) can configure the Debug Probe and show UART alongside
+kernel trials and your notes. From the checkout root, run `bazel build //crates/tools-lab:pctl` and then
+`bazel-bin/crates/tools-lab/pctl logs -f`. Check that capture has started before powering on the Pi.
+If another terminal owns the probe, its output stays in that terminal. Only one reader should open the port.
+
 ## Choose how much to log
 
 | macOS logs | Serial options in `cmdline.txt` |

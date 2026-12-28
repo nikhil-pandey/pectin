@@ -1,8 +1,8 @@
 ---
 name: pectin-debug-probe
 description: >-
-  Capture Raspberry Pi 5 UART with a Raspberry Pi Debug Probe on macOS. Use for silent boots, recovery IP discovery,
-  one-time boot verification, or Pectin panic triage before SSH is available.
+  Capture Raspberry Pi 5 UART with a Raspberry Pi Debug Probe on macOS or Linux. Use for silent boots,
+  recovery IP discovery, one-time boot verification, or Pectin panic triage before SSH is available.
 ---
 
 # Follow a Pi boot on UART
@@ -13,33 +13,32 @@ an optional [Comet KVM](../pectin-comet/SKILL.md) for remote video and input.
 
 ## Attach one reader
 
-Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to the Mac
+Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to the controller
 over USB. With Pi power off, connect the probe's **U** port to the Pi 5 dedicated three-pin debug UART (UART10).
-The **D** port is SWD. Leave the Mac and probe powered across Pi resets. UART works independently of networking and HDMI.
+The **D** port is SWD. Keep the controller and probe powered across resets. UART works without networking or HDMI.
 
-On the Mac, identify the probe using `system_profiler SPUSBDataType` and `ls /dev/cu.usbmodem*`. The device suffix
-may change. If several devices match, confirm the mapping before opening one. Set `PORT` to the confirmed callout
-device and run `lsof "$PORT"`. A second reader can consume bytes from the first.
-
-- If another process is listening, reuse its log or terminal output. Leave the listener running. For an existing
-  Rex capture, inspect the relevant layout once and use explicit identifiers from that session. A read-only example
-  is `rex capture -s "$SESSION" -b "$BLOCK" --trim --unwrap | tail -n 80`. Keep other panes and focus intact.
-- If the port is idle, start a receive-only listener **before** boot. Run from the repository root in a long-lived
-  shell. This example uses 115200 baud, 8N1 and no flow control.
+On macOS or Linux, build [pctl](../../../crates/tools-lab/README.md) locally and check the probes from the checkout root.
+UART capture works independently of the Pi's OS or recovery configuration.
 
 ```sh
-mkdir -p build/lab
-log=$(mktemp build/lab/uart.XXXXXXXX)
-printf 'UART log %s\n' "$log"
-(stty raw 115200 cs8 -parenb -cstopb -ixon -ixoff -crtscts -echo && cat -u) < "$PORT" > "$log"
+bazel build //crates/tools-lab:pctl
+PCTL=bazel-bin/crates/tools-lab/pctl
+"$PCTL" uart list
 ```
 
-Follow the private file with `tail -f "$log"` in a trusted terminal when live viewing is needed. Extract only
-the relevant, sanitized milestones for a shared report.
+- If pctl is recording, use `"$PCTL" logs -f` to follow its log. For a snapshot, use `"$PCTL" logs --source uart -n 80`.
+- If another program is listening, reuse its log or terminal output. Leave the listener running. For an existing
+  Rex capture, inspect the relevant layout once and use explicit identifiers from that session. A read-only example
+  is `rex capture -s "$SESSION" -b "$BLOCK" --trim --unwrap | tail -n 80`. Keep other panes and focus intact.
+- For one idle probe, start `"$PCTL" logs -f` in a long-lived shell and wait for
+  `pctl: recording live UART on` and the port **before** boot. Ignore connection messages in saved history.
+  Leave it running across resets. If several probes are present, identify the right one first and run
+  `"$PCTL" uart capture "$PORT"` with its current device path. A second reader can consume bytes from the first.
 
 ## Establish which boot produced the evidence
 
-Record the current end of the log before the trial. Read forward from the new reset or firmware banner.
+Record the current end of the log before the trial. Read forward from the new reset or `RPi: BOOTSYS` banner.
+Controller timestamps indicate when output arrived. Preserve the Pi's timestamps when comparing stages within a boot.
 A single scrollback may contain a good Linux lease, a Darwin panic and another Linux boot. Avoid interpreting
 the last match for any one string without the intervening boot boundaries.
 

@@ -3,7 +3,13 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
 rust_binary(
     name = "pctl",
-    srcs = ["src/main.rs"],
+    srcs = [
+        "src/linux.rs",
+        "src/logs.rs",
+        "src/macos.rs",
+        "src/main.rs",
+        "src/uart.rs",
+    ],
     edition = "2024",
 )
 

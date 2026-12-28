@@ -8,9 +8,10 @@ description: >-
 # Run a single Pectin trial
 
 Use the [lab guide](../../../crates/tools-lab/README.md) for provisioning and the
-[Mac CLI](../../../crates/tools-lab/src/main.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
+[controller CLI](../../../crates/tools-lab/src/main.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
 for the current interface. A prepared card boots Linux in RAM by default. The restricted SSH service accepts
-four commands. It provides no interactive shell or general file upload. Keep lab work local and off shared caches.
+four commands. It provides no interactive shell or general file upload. The controller handles `uart`, `logs` and `mark`
+locally, even while the Pi is offline. Keep lab work local and off shared caches.
 
 [Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) to identify the active OS.
 If the Pi is already running macOS, use [macOS SSH](../pectin-macos-ssh/SKILL.md) for live tests. Returning to
@@ -27,8 +28,9 @@ recovery interrupts that session. A shared IP address does not imply a shared SS
    `find build/lab -name known_hosts -type f` and verify the `pctl-recovery` alias. Set `PCTL_KNOWN_HOSTS`
    to the matching absolute path and export it. A newly generated image has a different SSH host key.
    Stop on a mismatch and confirm the image, host and key with the operator. Keep strict verification enabled.
-3. Run from the checkout root. Use a local Bazel profile without remote caching or build events. A locally built
-   binary can also be used after checking its help and revision.
+3. Run from the checkout root on the [macOS or Linux controller](../../../crates/tools-lab/README.md). Use the same
+   account for capture and trials. Build locally without remote caching or build events. Check the revision and
+   help if reusing a binary.
 
 ```sh
 bazel build //crates/tools-lab:pctl
@@ -41,6 +43,10 @@ A successful check confirms Linux is running. The selected slot is the **next tr
 request, stop here.
 
 ## Stage, boot and observe
+
+Keep [one UART capture](../pectin-debug-probe/SKILL.md) running across the trial. With pctl capture,
+`"$PCTL" logs -f` shows incoming UART alongside recovery commands. Record manual actions with
+`"$PCTL" mark "Connected USB SSD"`. For a recent excerpt use `"$PCTL" logs --since 5m`.
 
 Only proceed with the requested actions. A deployment writes the inactive trial slot. A boot interrupts the Pi.
 For a visual check, use a local display or an optional [Comet KVM](../pectin-comet/SKILL.md) before rebooting.

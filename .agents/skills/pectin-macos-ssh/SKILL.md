@@ -20,7 +20,7 @@ description: >-
    host alias and known-hosts file. For first contact, verify the host key through a trusted channel, such as the
    local Pi console. On mismatch or authentication failure, confirm the OS, host, account and key before retrying.
    Keep host records, addresses, credentials and raw output private.
-3. For a key-based installation, set `PI`, `PI_USER`, `PI_KEY`, `MACOS_ALIAS` and `MACOS_HOSTS` on the Mac.
+3. For a key-based installation, set `PI`, `PI_USER`, `PI_KEY`, `MACOS_ALIAS` and `MACOS_HOSTS` on the controller.
    Use the alias under which that Pi's macOS host key is pinned. Reuse the options with `scp` for requested transfers.
 
 ```sh

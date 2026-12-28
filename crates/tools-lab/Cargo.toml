@@ -1,6 +1,6 @@
 [package]
 name = "pectin-tools-lab"
-description = "Control Pectin kernel trials from the build Mac"
+description = "Capture UART and control Pectin kernel trials from macOS or Linux"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,7 +1,80 @@
-# Testing one kernel at a time with pctl
+# Follow a boot and test kernels with pctl
 
-Use a dedicated Pi 5, DHCP over Ethernet or [provisioned Wi-Fi](#optional-recovery-wi-fi), a Debug Probe on
-the debug UART at 115200 baud, and a Mac on the same network. The [Rust CLI](src/main.rs) controls Linux in RAM.
+Run [pctl](src/main.rs) on a Mac or Linux controller. A USB Debug Probe is enough to watch a Pi boot offline.
+To deploy kernels, [prepare a recovery card on a Mac](#prepare-the-files-on-the-mac) once. Either controller
+can then stage a compatible kernel and request a trial boot.
+
+## Use a Linux controller
+
+Build pctl on the controller with Bazel and a C++ toolchain. For UART, install `lsof` and GNU `stty`.
+Recovery commands need the OpenSSH client and deployment also uses GNU `sha256sum`. On Debian and Ubuntu
+the runtime packages are `lsof`, `coreutils` and `openssh-client`.
+
+Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to
+the server. Check that your account has access to the listed device, typically `/dev/ttyACM0`. The
+[Linux adapter](src/linux.rs) checks the USB parent in [sysfs](https://docs.kernel.org/admin-guide/sysfs-rules.html)
+against the [probe's USB IDs](https://github.com/raspberrypi/debugprobe/blob/master/src/usb_descriptors.c).
+Other serial devices are ignored.
+
+For a remote lab, SSH into the controller and run the commands below there. Use the same account for capture,
+notes and recovery commands so they share one log and clock. To keep recording across SSH disconnects, run
+`pctl uart capture` in a persistent terminal on the server and use `pctl logs -f` when you reconnect.
+The Comet has its own network connection and stays attached to the Pi's HDMI and USB ports.
+
+## Follow a boot
+
+Connect the [Debug Probe](../../.agents/skills/pectin-debug-probe/SKILL.md) to the Pi's debug UART and controller.
+From the checkout root, run these commands before powering on the Pi.
+
+```sh
+bazel build //crates/tools-lab:pctl
+bazel-bin/crates/tools-lab/pctl uart list
+bazel-bin/crates/tools-lab/pctl logs -f
+```
+
+With one idle Raspberry Pi Debug Probe, wait for `pctl: recording live UART on` and the current port after
+the saved events. An earlier timestamped connection message only describes a past event. Leave this pane running.
+It reads at 115200 baud, 8N1, without flow control. The Pi's [boot settings](../../docs/uart.md) determine how
+much it prints. Each `RPi: BOOTSYS` firmware banner starts a new boot in the display.
+
+The log combines serial output, recovery commands and their results, and your notes. It records the recovery
+handler's fixed error messages. Other SSH diagnostics stay in the terminal. Try these commands in another pane.
+
+```sh
+PCTL=bazel-bin/crates/tools-lab/pctl
+"$PCTL" mark "Connected USB SSD"
+"$PCTL" logs --since 5m
+"$PCTL" logs --source uart -n 50
+"$PCTL" logs --json
+```
+
+`logs` shows the last 100 matching events. `--since` shows the whole requested window within the retained log
+unless you also supply `-n`. Use `logs --follow -n 0` for just new events. The timestamps show when the controller
+recorded each event in UTC. Serial buffering adds delay. Use timestamps from the Pi for timing within a boot.
+
+### Choose the reader
+
+- `pctl uart list` shows ports and readers. pctl checks for other readers at startup. Opening a different
+  serial program during capture can still split the data. To switch from `cat`, stop it between trials and
+  start `pctl logs -f` again.
+- With several probes, run `pctl uart capture PORT` using the listed device path. This records in the
+  foreground. Use `pctl logs -f` in a separate pane to view the log.
+- Only one pctl process records UART at a time. Other followers read the same log. Ctrl-C in the recording
+  pane stops capture. Restart a follower to start a new capture. If a connected probe is unplugged, the
+  recorder waits for the same USB serial number to return when available.
+
+The private log lives in `~/Library/Logs/Pectin/` on macOS. Linux uses
+[`$XDG_STATE_HOME/pectin/`](https://specifications.freedesktop.org/basedir/latest/), normally
+`~/.local/state/pectin/`. The controller keeps `events.jsonl` and one previous file,
+`events.1.jsonl`, up to 8 MiB each. Save relevant evidence before it rotates. Keep raw output local.
+`--json` includes Unix milliseconds (`time_ms`), source, kind and message. UART messages retain their line
+endings. Partial output is recorded after 100 ms of silence or at 16 KiB. For invalid UTF-8, `raw_hex`
+preserves the original bytes.
+
+## Test a kernel
+
+Use a dedicated Pi 5, DHCP over Ethernet or [provisioned Wi-Fi](#optional-recovery-wi-fi), a Debug Probe and
+a controller with a route to the Pi. The Rust CLI controls the Pi's Linux recovery environment in RAM.
 It stages Pectin kernels on the SD card's FAT partition. Linux never mounts APFS. Keep the card, recovery
 archive and SSH host key private. This is an experimental lab setup for a trusted network.
 
@@ -22,7 +95,7 @@ remote video and input. SSH and kernel trials only need a route to the Pi. Leave
 
 | Component | Runs on | Responsibility |
 | --- | --- | --- |
-| [pctl](src/main.rs) | Mac | Hash the local image and send commands and data over SSH. |
+| [pctl](src/main.rs) | macOS or Linux | Capture UART, hash the local image and send commands and data over SSH. |
 | [prepare.py](prepare.py) | Mac, once per card | Assemble the Linux kernel, initramfs and boot settings. |
 | [init](recovery/init) and [lease](recovery/lease) | Pi in recovery | Start networking and SSH, then print each interface's address on UART. |
 | [pctl-recovery](recovery/pctl-recovery) | Pi in recovery | Verify and select the kernel, unmount BOOT and request a trial boot. |
@@ -67,7 +140,7 @@ the Linux modules, Pi 5 firmware, regulatory database, driver options, `wpa_supp
 These files retain their original licenses and stay in the private recovery image.
 
 Enter the exact network name and passphrase at the hidden terminal prompts. Use a dedicated network that allows
-the Mac to reach the Pi. The builder stores the network name and a reusable WPA2 key inside the initramfs.
+the controller to reach the Pi. The builder stores the network name and a reusable WPA2 key inside the initramfs.
 Anyone with the SD card or image can recover the key. Keep the image, backups and SSH host keys private.
 The recovery system does not read macOS settings or mount APFS.
 
@@ -100,7 +173,8 @@ to pass the firmware command after unmounting BOOT.
 ## Run a trial
 
 Set `PI` to the recovery address printed on UART. The Comet's address belongs to the KVM. It can provide HDMI and input
-independently. A Mac outside the LAN needs a route to the Pi.
+independently. On the controller, use the SSH identity authorized during card preparation and the matching
+`known_hosts` file from that build. Set the paths below to the controller's copies of the pin file and kernel.
 
 ```sh
 export PCTL_KNOWN_HOSTS="$PWD/build/lab/stage/known_hosts"

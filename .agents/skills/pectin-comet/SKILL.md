@@ -15,7 +15,7 @@ SSH, kernel trials and UART capture work independently of the Comet.
 
 The Comet has its own OS, network address, web terminal and storage. Its terminal runs on the KVM.
 The Pi's recovery SSH address comes from [UART](../pectin-debug-probe/SKILL.md). Connecting to the Comet
-over Tailscale does not by itself establish a route to the Pi or the Mac's USB Debug Probe.
+over Tailscale does not by itself establish a route to the Pi or the controller's USB Debug Probe.
 
 1. On the controlling machine use `tailscale status` to identify the intended KVM peer locally. Set `KVM` to
    that peer's verified name or tailnet address. Check `tailscale ping --c 1 "$KVM"`. Keep the peer list private.
@@ -35,7 +35,7 @@ over Tailscale does not by itself establish a route to the Pi or the Mac's USB D
 | Send keys or present media | Connect the Comet's USB data port to a Pi USB host port. HDMI can work even when Pi USB fails. |
 | Verify USB input | Check enumeration over macOS SSH, then confirm a visible pointer movement or harmless key event on the Pi with permission. |
 | Deploy a kernel | Use [pctl](../pectin-pctl/SKILL.md) over the Pi's Ethernet or provisioned Wi-Fi connection in recovery. |
-| Capture a crash | Keep the probe on the Mac. Preserve UART before cycling only the Pi. The KVM needs independent power for continuous video. |
+| Capture a crash | Keep the probe on the controller. Preserve UART before cycling only the Pi. The KVM needs independent power for continuous video. |
 
 ## Verify virtual media only when requested
 
