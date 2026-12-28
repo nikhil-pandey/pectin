@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 14 | 8 |
+| [Open](open/README.md) | 15 | 9 |
 | [Fixed and improved](fixed/README.md) | 50 | 22 |
 
 ## Apple silicon findings
@@ -74,6 +74,7 @@ Record each result separately, including passes that leave a suspected failure u
 | [RTC](../rust-migration.md#phase-11-real-time-clock) initialization, time correction and warm restart | [P061](fixed/061-rtc-write-lock.md) |
 | [Debug Probe](../../crates/tools-lab/README.md#choose-the-reader) reconnection after port reuse | [P063](fixed/063-pctl-uart-path.md) |
 | [Recovery](../../crates/tools-lab/README.md#optional-recovery-wi-fi) DHCP after a brief Ethernet or Wi-Fi interruption | [P064](fixed/064-recovery-carrier.md) |
+| NVRAM sync status and retries after an EAN write failure | [P065](open/065-nvram-sync-status.md) |
 | Shader compilation, uploads and texture setup | [P001](fixed/001-air-input-buffer.md), [P011](fixed/011-v3d-shader-upload.md), [P013](fixed/013-texture-pitch.md), [P044](fixed/044-geometry-configuration.md) |
 | WindowServer startup, concurrent draws and recovery | [P009](fixed/009-compositor-atomic-state.md), [P018](fixed/018-pipeline-memory-flags.md), [P020](open/020-compositor-initialization.md), [P022](open/022-duplicate-variants.md), [P029](fixed/029-shared-receipt.md), [P030](fixed/030-shared-callback.md), [P038](fixed/038-rejected-vertex-uv.md), [P043](fixed/043-overlapping-gpu-waits.md), [P047](fixed/047-device-probes.md) |
 | GPU diagnostic and allocation failures | [P007](fixed/007-gpu-depth-pipeline.md), [P041](fixed/041-gpu-buffer-checks.md), [P042](open/042-job-pool-retry.md) |

@@ -36,3 +36,4 @@ Rust follows the one-second threshold at both limits.
 | P054 | [Rejected HDMI format may leave stale stream state](054-hdmi-format-refresh.md) | Audio | `d97d442` | Inspected | Pending |
 | P056 | [Clang 18 emits an unresolved display copy](056-display-link.md) | Build | `5c1c86f` | Confirmed | Host only |
 | P057 | [Missing association data may stall a WPA2 join](057-wifi-association-read.md) | Wi-Fi | `dbb7979` | Inspected | Pending |
+| P065 | [NVRAM sync reports success after a failed store write](065-nvram-sync-status.md) | NVRAM | `74ba3e3` | Confirmed | Pending |
