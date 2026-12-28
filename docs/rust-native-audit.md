@@ -10,8 +10,12 @@ Since this snapshot, [V3D and Metal](rust-migration.md#integration-and-test-reco
 Rust grid calculation. Metal uses Rust for texture allocation, descriptor checks and texture views.
 [Surface damage](../crates/graphics-compositor/src/damage.rs) now runs under the caller’s lock.
 The [transfer planner](../crates/graphics-metal/README.md#texture-transfers)
-checks blit regions, strides and mip selection. Next, compare draw classification and attachment decisions in
-the [Metal device](../crates/graphics-metal/README.md#device-source-map).
+checks blit regions, strides and mip selection. [Render-pass setup](../crates/graphics-metal/README.md#application-render-pass-attachments)
+now selects images and initial store and resolve actions, checks sample counts and bounds the render area.
+Check [layer-count arithmetic](issues/open/083-metal-attachment-layers.md) separately. Next compare draw
+classification and late store actions in the [Metal device](../crates/graphics-metal/README.md#device-source-map).
+The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has ten functions after the arithmetic,
+interrupt and floating-point ports. The adapter counts below describe the original snapshot.
 Keep [Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
 The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
 

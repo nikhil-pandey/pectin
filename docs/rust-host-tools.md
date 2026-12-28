@@ -2,8 +2,8 @@
 
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, transfers,
 the Apple device tree, its initial NVRAM bank and the Stage 1 property index. Python coordinates assembly and
-publishes the completed image. Source-based installations also render per-drive boot settings in Rust.
-See [verification and retained interfaces](rust-migration.md#installer-firmware-cpu-and-metal-transfers).
+publishes the completed image. Source-based installations use Rust for GPT generation and per-drive BOOT settings.
+See [verification and retained interfaces](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
@@ -44,6 +44,18 @@ transfer bounds, emits the assembly and writes zero-filled gaps and aligned data
 context still serves [build.py](../kernel/build.py), [patch.py](../kernel/patch.py) and the packer. Publication
 happens only after the Rust writer succeeds.
 
+The parent owns the temporary file and decides whether to replace the destination. `prepare_kernel` opens
+two such contexts before binding the platform. Their replacements happen separately, in reverse order.
+`finish` publishes after platform checks. `PackedImage.write` waits for the writer to exit successfully.
+The [reference writer](../kernel/image.py) uses the same helper. Moving the rename into the writer would
+give a child process permission to publish after cancellation of the parent. Keep publication with the
+orchestrating process as it moves to Rust.
+
+A temporary comparison at `f9007ad` matched 8,320 bytes and mode `0600` under umasks `022` and `077`.
+Invalid prefixes, truncated input, a simulated write error, a keyboard interrupt and a failed rename preserved
+the previous destination and left no temporary file. Replacement of a symlink left its target intact.
+This check covers handled errors. It does not establish durability after a power loss or an uncatchable signal.
+
 The [device tree builder](../crates/tools-device-tree/README.md) reads the template, edits the tree and returns
 both serialized bytes and a property index. Keep the [Python reference](../crates/tools-device-tree/reference.py)
 available for fixed-seed comparisons. Both Rust producers participate in the installer source key.
@@ -61,14 +73,26 @@ renderer because it supports Macs without a source-build toolchain. Running a ho
 external runtime would change the trust boundary. Keep this path independent until a verified local renderer
 can ship with the installer. The format 5 receipt and the privileged writer are unchanged.
 
+### Partition layout
+
+[Python](../tools/prepare/layout.py) creates the GUIDs and supplies them in disk order. The
+[Rust producer](../crates/tools-installer/src/gpt.rs) checks capacity and alignment, calculates partition
+bounds and writes the protective MBR, both headers and both partition arrays. Python recovers byte ranges
+from the primary entries. The explicit `--runtime` path uses `prebuilt_partition_map` without invoking Bazel.
+Keep that comparison and the Swift writer independent of the Rust producer.
+
+At fixed GUIDs, the primary and backup buffers and 8,240 partition tuples matched for 2,060 sizes.
+The inputs included every sector offset within a MiB and protective MBR saturation. Six size errors matched.
+Six simulated drive assemblies produced the same 42 write entries after normalizing temporary paths.
+The fixtures used sparse files and simulated filesystem creation. No install or physical read-back ran.
+
 ### Next independent steps
 
-1. **Partition layout.** Compare the primary and backup GPT, partition array, protective MBR and all returned
-   ranges from [partition_map](../tools/prepare/layout.py) at fixed disk and partition UUIDs. Cover the existing
-   alignment and minimum-size checks before switching any caller. Use temporary files and preserve disk consent.
-2. **Output publication.** Trace each `output_file` caller. Preserve the previous destination on interrupted
-   writes and compare permission and replacement behavior before moving the shared helper.
-3. **Prebuilt installations.** Keep matching both renderers against the same templates, modes and UUIDs.
+1. **Write planning.** Compare extent handling and ordered `writes.json` generation on regular files. Include
+   the cleared store, backup GPT and final primary write. Keep the Swift bounds checks and consent independent.
+2. **Output publication.** Move the shared helper with its parent callers. Preserve separate commit points,
+   permissions and cancellation. Repeat the failure checks before switching publication.
+3. **Prebuilt installations.** Keep matching both paths against the same templates, modes and UUIDs.
    Verify release packaging and host tool provenance before changing the toolchain-independent path.
 
 ## Source map

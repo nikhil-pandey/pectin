@@ -8,7 +8,9 @@ radio firmware validation, UART queue operations, startup property collection,
 Native code still clears the queue during initialization, maps firmware, allocates target records, calls the
 system UUID parser and commits journal updates. The [follow-up](rust-migration.md#installer-firmware-cpu-and-metal-transfers)
 moved version and memory replies, CPU sampling, power rails, EL1 arithmetic and IRQ ownership into Rust.
-The VideoCore mailbox driver still assembles display modes from EDID. The EL1 adapter retains 14 C functions.
+The [next ports](rust-migration.md#partition-maps-render-attachments-and-driver-events) moved fan polling,
+GPIO events and floating-point operand selection. The EL1 adapter retains ten C functions. The VideoCore
+mailbox driver still assembles display modes from EDID.
 
 This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,
 Pi verification and removal separately. The counts include inline helpers, templates, compile-time checks and
@@ -82,14 +84,15 @@ The table already counts these functions.
 - **Power and cooling.** [Load and residency](../crates/driver-power/src/dvfs.rs) and
   [rail sampling](../crates/driver-power/src/pmic.rs) now run in Rust. [The mailbox owner](../platform/bcm2712/vc_mailbox.cpp)
   reads counters, requests clocks and publishes the samples. Check the 14-rail snapshot under load.
-  In [fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp), `poll` still chooses when to
-  apply duty immediately and how to treat an invalid temperature. Fold those decisions into `driver-sensors`
-  alongside its filter and slew limiter. Preserve the lock, tachometer read and PWM writes. Recheck the
-  [governor](../tests/drivers/cpu_dvfs_host_test.cpp) and [fan](../tests/drivers/fan_test.cpp), then observe clocks,
-  temperature and RPM together.
-- **GPIO and buses.** Extract the saturating event counts in [`gpioInterrupt`](../drivers/gpio/edges.hpp)
-  and the event consumption rules in [`collect`](../drivers/gpio/header.cpp) into `driver-gpio`. Keep the
-  interrupt acknowledgement, clearing, wait registration and wakeups ordered under the current locks. The
+  [PollState](../crates/driver-sensors/src/fan.rs) handles invalid temperatures, filtering, immediate duty
+  changes and rate limiting. It shares [clock hysteresis](../crates/platform-firmware/src/lib.rs) directly with
+  the mailbox. [The driver](../drivers/sensors/fan_rp1.cpp) serializes updates, reads the tachometer and
+  writes PWM. On hardware compare clock changes, temperature, RPM and manual control together, including a
+  missing tachometer. [Direct governor cases](../crates/driver-power/src/tests.rs) complement the native fixtures.
+- **GPIO and buses.** [Rust](../crates/driver-gpio/src/events.rs) counts rising and falling edges with saturation
+  and decides readiness and reply flags. [`gpioInterrupt`](../drivers/gpio/edges.hpp) and
+  [`collect`](../drivers/gpio/header.cpp) still own clearing, interrupt acknowledgement, record storage,
+  wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback. The
   [I²C timing entry](../drivers/i2c/designware.hpp) already calls Rust. The legacy
   [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
@@ -208,13 +211,14 @@ The table already counts these functions.
   [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
 - **Shared C headers.** [Rust arithmetic](../crates/kernel-el1/src/arithmetic.rs) handles FlagM results,
   translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
-  handles ownership. The [14 EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
+  handles ownership. [Scalar](../crates/kernel-el1/src/float.rs) and [complex](../crates/kernel-el1/src/complex.rs)
+  operations select operands and fold results in Rust. [The two native assembly calls](../crates/kernel-el1/src/instructions.rs)
+  perform arithmetic while preserving live state. The [ten EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
   [A76 classification](../kernel/translation/a76.h), [kept slots](../kernel/translation/kept_sites.h),
   [volatile flag scan](../kernel/translation/flag_sites.h), [faultable scalar access](../kernel/translation/scalar.h),
-  [lane operations](../kernel/translation/lanes.h), [x86](../kernel/translation/x86_float.h) and
-  [complex arithmetic](../kernel/translation/complex_float.h) and [GIC register access](../kernel/translation/gic.h).
-  Next, separate operand selection from native floating-point instructions. Compare invalid encodings, status
-  flags and frame layout in the [CPU suites](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/native/host_abi.c)
+  [lane operations](../kernel/translation/lanes.h) and [GIC register access](../kernel/translation/gic.h).
+  Keep the [x86](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h)
+  references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/native/host_abi.c)
   shares A76 classification. Compare both consumers and the translated image digest before moving it.
   Check the [16 KiB EL1 limit](../kernel/translation/el1.py) and [reserved register](issues/open/082-reserved-register.md).
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
