@@ -110,3 +110,4 @@ reference when evaluating the effect of the rewrite.
 | ID | Change | Area | Fix | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
 | P058 | [HEVC engine comparison linked two register writers under one name](058-hevc-reference-link.md) | Test | `2216efe` | Confirmed | Host only |
+| P077 | [Initialize the SDR peak field in two HDMI timings](077-hdmi-sdr-timings.md) | Test | `5230ff8` | Confirmed | Host only |
