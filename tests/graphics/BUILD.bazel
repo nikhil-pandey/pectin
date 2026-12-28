@@ -10,7 +10,7 @@ cc_test(
     deps = [
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:offline_headers",
         "//graphics/v3d:offline_reference",
         "@mesa//:drm_headers",
@@ -63,7 +63,7 @@ cc_library(
     testonly = True,
     srcs = [
         "device_mesa.c",
-        "//graphics/v3d:mfv3d_job_abi.c",
+        "//crates/graphics-v3d:native/mfv3d_job_abi.c",
     ],
     hdrs = ["device_mesa.h"],
     copts = ["-UNDEBUG"],
@@ -89,7 +89,7 @@ cc_test(
         ":device_headers",
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:device_source",
         "//graphics/v3d:offline_headers",
         "@mesa//:device_info",
@@ -111,7 +111,7 @@ cc_test(
         ":device_headers",
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:job_packets",
         "//graphics/v3d:offline_headers",
         "@mesa//:job_headers",
@@ -136,7 +136,7 @@ cc_test(
         ":device_headers",
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:draw_reference",
         "//graphics/v3d:job_packets",
         "//graphics/v3d:offline_headers",
@@ -158,7 +158,7 @@ cc_test(
     deps = [
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:job_packets",
         "//graphics/v3d:offline_headers",
         "@mesa//:job_headers",
@@ -179,7 +179,7 @@ cc_test(
     deps = [
         ":device_mesa",
         "//crates/graphics-v3d:backend_test",
-        "//graphics/v3d:device_abi",
+        "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:offline_headers",
         "//graphics/v3d:shader_headers",
         "@mesa//:shader_headers",
@@ -198,9 +198,9 @@ cc_library(
 # Run the same scripted kernel and assertions against each implementation.
 QUEUE_DEPS = [
     ":device_mesa",
+    "//crates/graphics-v3d:device_abi",
+    "//crates/graphics-v3d:iokit_abi",
     "//crates/graphics-v3d:iokit_test",
-    "//graphics/v3d:device_abi",
-    "//graphics/v3d:iokit_abi",
 ] + select({
     "@platforms//os:macos": [],
     "//conditions:default": [":queue_iokit"],

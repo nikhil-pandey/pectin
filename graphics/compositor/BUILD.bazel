@@ -2,7 +2,6 @@ exports_files(
     [
         "stream.c",
         "stream.h",
-        "stream_abi.c",
     ],
     visibility = ["//tests/graphics/stream:__pkg__"],
 )

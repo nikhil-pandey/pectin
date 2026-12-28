@@ -1,5 +1,35 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+cc_library(
+    name = "device_abi",
+    srcs = ["native/mfv3d_device_abi.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = [
+        "//graphics/v3d:offline_headers",
+        "@mesa//:device_info",
+        "@mesa//:drm_headers",
+    ],
+)
+
+cc_library(
+    name = "iokit_abi",
+    srcs = ["native/mfv3d_iokit_abi.c"],
+    copts = ["-Igraphics/v3d"],
+    visibility = ["//tests/graphics:__pkg__"],
+    deps = ["//graphics/v3d:iokit_headers"],
+)
+
+exports_files(
+    ["native/mfv3d_job_abi.c"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
+exports_files(
+    ["native/mfv3d_shader_abi.c"],
+    visibility = ["//graphics/v3d:__pkg__"],
+)
 
 config_setting(
     name = "metal",

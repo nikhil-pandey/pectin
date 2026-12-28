@@ -1,6 +1,11 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
+exports_files(
+    ["native/air_nir_abi.c"],
+    visibility = ["//tests/graphics/bc:__pkg__"],
+)
+
 config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],

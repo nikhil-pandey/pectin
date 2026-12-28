@@ -213,7 +213,6 @@ def build_hevc() -> list[Path]:
 
 def link(arch: str, webkit: Path) -> Path:
     """Build the plug-in for one architecture."""
-    hevc = PROJECT / "media/hevc"
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
     mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_graphics_compositor.a", out / "lib/libpectin_mesa.a"]
@@ -242,11 +241,12 @@ def link(arch: str, webkit: Path) -> Path:
     hevc_objs = []
     if arch == "arm64":
         # Clang owns the SDK class records, os_log format and constructor.
+        provider = PROJECT / "crates/hevc-videotoolbox/native/provider_spi.c"
         adapter = WORK / "hevc_provider_spi.arm64.o"
         subprocess.run([
             "xcrun", "clang", "-std=gnu11", "-target", "arm64-apple-macos15.0", "-mcpu=cortex-a76",
             "-O2", "-I", str(webkit), "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden",
-            "-fno-stack-protector", "-c", hevc / "src/provider_spi.c", "-o", adapter,
+            "-fno-stack-protector", "-c", provider, "-o", adapter,
         ], check=True)
         hevc_objs.append(str(adapter))
         for archive in build_hevc():
@@ -257,10 +257,12 @@ def link(arch: str, webkit: Path) -> Path:
     compositor_inputs = (
         "mfws.h", "mfws.c", "batch.h", "color_nir.h", "display.h", "draw_plan.h", "drawing.h", "flight.h", "geometry.h",
         "order.h", "params.h", "picture.h", "pipeline.h", "pool.h", "recording.h", "render.h", "rings.h", "runtime.h",
-        "scanout.h", "schedule.h", "stage.h", "storage.h", "submission.h", "upload.h", "validation.h", "stream.h", "stream_abi.c",
+        "scanout.h", "schedule.h", "stage.h", "storage.h", "submission.h", "upload.h", "validation.h", "stream.h",
     )
     mfws_srcs = [GRAPHICS / "compositor" / name for name in compositor_inputs]
-    mfws_srcs.extend((PROJECT / "crates/graphics-compositor/src").rglob("*.rs"))
+    compositor = PROJECT / "crates/graphics-compositor"
+    mfws_srcs.append(compositor / "native/stream_abi.c")
+    mfws_srcs.extend((compositor / "src").rglob("*.rs"))
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]
     if stale:
         raise RuntimeError(

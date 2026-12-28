@@ -30,10 +30,7 @@ cc_library(
 )
 
 exports_files(
-    [
-        "air_bc.h",
-        "air_nir_abi.c",
-    ],
+    ["air_bc.h"],
     visibility = ["//tests/graphics/bc:__pkg__"],
 )
 

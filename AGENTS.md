@@ -1,6 +1,8 @@
 # Working on Pectin
 
 Pectin is migrating to Rust. Follow the [Rust migration rules and plan](docs/rust-migration.md) for every port.
+Update the [Mermaid roadmap](docs/rust-migration.md#migration-roadmap), system checklist, file map and evidence
+with each milestone. Track source moves, Rust integration, Pi verification and retirement separately.
 
 Pectin runs macOS directly on Raspberry Pi hardware. It adapts Apple's kernelcache and injects drivers into a separate boot image. Additional user-space components, such as the Metal driver, are installed separately. Apple's original system files remain untouched.
 

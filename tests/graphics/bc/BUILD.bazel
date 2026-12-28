@@ -6,10 +6,10 @@ cc_test(
     srcs = [
         "compiler/nir/nir_builder.h",
         "parity.c",
+        "//crates/graphics-air:native/air_nir_abi.c",
         "//graphics/compiler:air_bc.h",
-        "//graphics/compiler:air_nir_abi.c",
     ],
-    copts = ["-UNDEBUG"],
+    copts = ["-Igraphics/compiler", "-UNDEBUG"],
     includes = ["."],
     visibility = ["//crates/graphics-air:__pkg__"],
     deps = [

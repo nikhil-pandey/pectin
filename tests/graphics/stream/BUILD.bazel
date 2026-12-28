@@ -15,8 +15,9 @@ cc_library(
 cc_library(
     name = "stream_abi",
     testonly = True,
-    srcs = ["//graphics/compositor:stream_abi.c"],
+    srcs = ["//crates/graphics-compositor:native/stream_abi.c"],
     hdrs = ["//graphics/compositor:stream.h"],
+    copts = ["-Igraphics/compositor"],
     linkopts = ["-pthread"],
     visibility = ["//tests/graphics:__pkg__"],
     deps = select({

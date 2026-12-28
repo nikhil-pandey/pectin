@@ -1,14 +1,17 @@
 # Pectin Rust migration
 
+[Progress](#scope-and-status) · [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) ·
+[C file map](#migration-order-and-file-map) · [Next phases](#phases-10-to-22)
+
 ## Non-negotiable rules
 
 1. **Bazel owns every new crate.** Add its Bazel build and applicable test targets in the same change. Cargo provides
    workspace metadata, dependency resolution and editor support. A Cargo-only build does not qualify a port.
 2. **Keep `crates/` flat.** Put each first-party Rust package in `crates/<subsystem>-<component>/`. Nest modules
    inside the crate. Move functionality as it is ported. Create no empty crates or nested workspaces.
-3. **Preserve behavior.** The first migration covers the C implementations listed below. Leave C++, Objective-C,
-   assembly, Swift, Python and the native build in place except for the wiring needed to consume a verified port.
-   Defer features, performance work, unrelated cleanup and redesigns.
+3. **Preserve behavior.** Scope each port to the implementation in its file map and the wiring needed to consume it.
+   Preserve native interfaces and keep source moves separate from language changes. Defer features, performance
+   work, unrelated cleanup and redesigns.
 4. **Fix only proven bugs that must be resolved to complete a correct port.** Isolate the fix from the translation.
    Record defects and suspected regressions in the [issue tracker](issues/README.md) as soon as you find them,
    including findings deferred beyond the port. Include the evidence and next check. Never silently change a
@@ -41,6 +44,48 @@ mixed implementations that still call LLVM, Mesa or shared C headers.
 **Pi verification and reference retirement are both at 0 of 38.** Start with the
 [Pi 5 bring-up guide](../tests/pi/README.md), then run the [relevant workloads](issues/README.md#hardware-checks)
 for each component. The [build and CI work](#migration-record) in phase 0 is still in progress.
+
+The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
+That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
+their original implementations. Independent work on the [C++ pilot](#phase-11-fan-control-pilot) can proceed in parallel.
+
+## Migration roadmap
+
+Read each branch from top to bottom. Green marks Rust selected in production after host checks. Blue marks native
+files moved to their owning crates. Amber marks a tested original awaiting its port. Unshaded work is pending.
+The [system checklist](#system-checklist) shows the individual components and their connections.
+
+```mermaid
+flowchart TD
+    Pectin[Pectin Rust migration] --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
+    C --> Pi["Reference Pi verification<br/>0 of 38 recorded"]
+    Pi --> Retire["Originals retired<br/>0 of 38"]
+
+    Pectin --> Tools["Tool resources moved<br/>Lab, CPU translator and GPU diagnostic"]
+    Tools --> Native["10 · Native adapters moved<br/>9 files across 5 crates"]
+    Native --> Resources["Remaining shared headers<br/>and component resources"]
+
+    Pectin --> Fan["11 · Fan control<br/>C++ baseline passed"]
+    Fan --> Board["11–14 · Sensors, platform,<br/>peripherals and kernel interfaces"]
+    Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
+    Drivers --> Metal["20 · Metal and Objective-C"]
+    Resources --> Host["21 · Host tools and installer"]
+    Retire --> Finish["22 · Retire unused legacy paths"]
+    Metal --> Finish
+    Host --> Finish
+
+    classDef integrated fill:#238636,color:#fff
+    classDef moved fill:#1f6feb,color:#fff
+    classDef baseline fill:#ffe2a8,color:#382600
+    class C integrated
+    class Tools,Native moved
+    class Fan baseline
+```
+
+Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
+Split a node when only part of it advances. Record the source revision, host checks and target evidence below.
+Count each port once. Moving an adapter, passing a reference test or reaching login never advances a port's
+hardware or retirement count.
 
 ## Rust safety
 
@@ -310,9 +355,8 @@ before removing private headers or fragments.
 ## System checklist
 
 Green means a reviewed Rust implementation passed host checks and the production build selects it.
-Uncolored components provide context. A check in the file map records a specific gate. Only mark a port migrated
-after target verification and removal of the old production code. Keep the diagram,
-file map and verification record together in each port commit.
+Dashed edges lead to native adapters in the owning crate (blue). Amber marks the C++ pilot's tested baseline.
+Uncolored components provide context. Only mark a port migrated after target verification and retirement.
 
 ```mermaid
 flowchart TD
@@ -321,6 +365,8 @@ flowchart TD
     Boot --> EL2[Resident EL2 services]
     EL2 --> EL1[EL1 controller and shim]
     EL1 --> Drivers[Kernel drivers]
+    Drivers --> FanDriver[RP1 fan driver]
+    FanDriver --> FanPolicy[Fan control policy in C++]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -531,6 +577,15 @@ flowchart TD
     Sand --> Display
     Engine --> Software[Software decoding]
     Software --> Display
+    EL1 -.-> El1Native[EL1 header bindings]
+    AIR -.-> AirNative[Mesa math and NIR adapters]
+    V3D -.-> V3dNative[Device, job, shader and IOKit adapters]
+    Stream -.-> StreamNative[Native stream primitives]
+    Provider -.-> ProviderNative[VideoToolbox class records]
+    classDef moved fill:#1f6feb,color:#fff
+    classDef baseline fill:#ffe2a8,color:#382600
+    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative moved
+    class FanPolicy baseline
     classDef integrated fill:#238636,color:#fff
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
@@ -623,6 +678,8 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 7. Compositor | Host verified (Linux and macOS ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
+| 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
+| 11. Sensors and power | [Fan baseline](#phase-11-fan-control-pilot) | Compare the Rust policy with the same C++ workload before switching callers. |
 
 ### Apple silicon host verification
 
@@ -694,7 +751,7 @@ declarations on every host, including macOS.
 
 The [Metal build](../graphics/metal/build.py) links the commands and VideoToolbox archives in the ARM64 slice.
 The engine embeds the decoder as a Rust library, so the standalone decoder archive and its C exports are needed
-only by tests. [provider_spi.c](../media/hevc/src/provider_spi.c) retains the WebKit class tables, constructor,
+only by tests. [provider_spi.c](../crates/hevc-videotoolbox/native/provider_spi.c) retains the WebKit class tables, constructor,
 CFSTR literals and os_log encoding that require native declarations. The smoke link used both pinned WebKit
 headers and synthetic SDK declarations. It produced one initializer and no direct media framework imports.
 
@@ -1569,7 +1626,7 @@ Both ran on [Apple silicon](#apple-silicon-host-verification).
   supplies stdio and the shared A76 instruction rules. The translated 26B131 kernel matched the expected digest
   on [Apple silicon](#apple-silicon-host-verification).
 - The [EL1 shim](../crates/kernel-el1/src/shim.rs) and [controller](../crates/kernel-el1/src/controller.rs)
-  link with the shared header algorithms through [el1_bindings.c](../kernel/translation/el1_bindings.c).
+  link with the shared header algorithms through [el1_bindings.c](../crates/kernel-el1/native/el1_bindings.c).
   QEMU 10.1 passed the entry and frame workload and the C and Rust fast paths. The linked support section used
   12,736 bytes plus a 380-byte coherency block in 16 KiB. The dispatch table matched byte for byte at seven
   synthetic sites. The linker rejected an undersized reservation. Verify XNU exceptions and live interrupts.
@@ -1680,23 +1737,76 @@ Record the source revision, function, trigger, expected and observed results, im
 record or a linked issue. Keep any necessary correction in a separate reviewable change. Defer unrelated fixes and
 performance ideas. Do not weaken integrity checks or silently adopt new expected values to make a port pass.
 
-## After the C migration
+## Phases 10 to 22
 
-Reassess scope before migrating C++ drivers, Objective-C integration, Python utilities or header-only algorithms.
-The following names illustrate where future work would belong. They do not authorize ports or reserve empty crates.
-The same flat layout applies. A future native NVMe port would live at `crates/driver-nvme/`.
+At `6dac8af`, the six legacy directories contained 64 C++ sources and 224 `.hpp` headers. Count header-defined
+algorithms when mapping the work. The largest remaining Objective-C unit is [Metal device integration](../graphics/metal/device.m).
+The installer and build also use Python, Swift and shell. Follow the [target tree](#repository-layout) throughout.
 
-| Existing area | Possible future packages under `crates/` |
-| --- | --- |
-| Display, sound, camera and GPU drivers | `driver-display`, `driver-audio`, `driver-camera`, `driver-gpu`, `driver-hevc` |
-| Network, radio and USB drivers | `driver-ethernet`, `driver-wifi`, `driver-bluetooth`, `driver-usb` |
-| Storage and persistence | `driver-nvme`, `driver-sdhci`, `driver-nvram` |
-| Header buses and serial | `driver-gpio`, `driver-i2c`, `driver-spi`, `driver-serial` |
-| Power and monitoring | `driver-power`, `driver-rtc`, `driver-sensors` |
-| Metal integration | `graphics-metal` |
-| Kernel interfaces and runtime | `kernel-abi`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
-| Shared board support | `platform-bcm2712`, `platform-mailbox`, `platform-rp1` |
-| Host-side image preparation | `tools-device-tree`, `tools-image-builder`, `tools-kernel-pack` |
+The order below is provisional. Check actual dependencies before starting each phase. Keep the C hardware checks
+running alongside independent work. Apply the [same verification checklist](#verification-checklist-for-each-port)
+to each replacement. Define the file map before coding and create a package only when its first implementation lands.
 
-Follow the [target tree](#repository-layout) as the remaining components move. Keep the installer implementation
-with its tool crate and preserve the public `./pectin-prepare` command.
+| Phase | Scope | Intended owners under `crates/` |
+| --- | --- | --- |
+| 10 | Colocate the nine remaining C adapters | Existing graphics, VideoToolbox and EL1 crates |
+| 11 | Fan control first, then sensors, clock and power management | `driver-sensors`, `driver-rtc`, `driver-power` |
+| 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-rp1`, `platform-mailbox` |
+| 13 | GPIO, UART, I²C and SPI | `driver-gpio`, `driver-serial`, `driver-i2c`, `driver-spi` |
+| 14 | NVRAM, kernel runtime and shared driver interfaces | `driver-nvram`, `kernel-abi`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
+| 15 | USB, Ethernet and Bluetooth | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
+| 16 | Camera, audio and hardware video decoding | `driver-camera`, `driver-audio`, `driver-hevc` |
+| 17 | Storage, boot device selection, NVMe and SDHCI | `driver-storage`, `driver-nvme`, `driver-sdhci` |
+| 18 | Display and GPU drivers | `driver-display`, `driver-gpu` |
+| 19 | Wi-Fi and SDIO | `driver-wifi` and shared platform code |
+| 20 | Metal implementation and Objective-C integration | `graphics-metal` and existing graphics crates |
+| 21 | Device trees, image preparation, packaging, installer and lab tools | `tools-device-tree`, `tools-image-builder`, `tools-kernel-pack`, `tools-installer`, `tools-lab` |
+| 22 | Retire remaining verified references and unused legacy directories | Each component owner |
+
+Keep IOKit object lifetimes and C++ virtual dispatch, Objective-C selectors, Swift UI, assembly entry points and
+Metal shaders in their native form where required. Move portable logic behind narrow interfaces. Keep the public
+`./pectin-prepare` command and the existing installation workflow. Retire verified references as each component
+finishes so phase 22 only needs to check remaining consumers and clean up unused paths.
+
+### Phase 10 native adapters
+
+The [tool crates](tools.md) took ownership of their native files and recovery resources in `6dac8af`.
+The nine files below are additional adapters outside the 38-path C map. Each moved unchanged to `native/` in
+the crate that calls it. Shared headers and comparison sources remain with their existing consumers.
+
+| Previous directory | Owning directory | Files moved |
+| --- | --- | --- |
+| `graphics/v3d/` | [graphics-v3d/native](../crates/graphics-v3d/native/) | `mfv3d_device_abi.c`, `mfv3d_iokit_abi.c`, `mfv3d_job_abi.c`, `mfv3d_shader_abi.c` |
+| `graphics/compiler/` | [graphics-air/native](../crates/graphics-air/native/) | `air_math_abi.c`, `air_nir_abi.c` |
+| `graphics/compositor/` | [graphics-compositor/native](../crates/graphics-compositor/native/) | `stream_abi.c` |
+| `media/hevc/src/` | [hevc-videotoolbox/native](../crates/hevc-videotoolbox/native/) | `provider_spi.c` |
+| `kernel/translation/` | [kernel-el1/native](../crates/kernel-el1/native/) | `el1_bindings.c` |
+
+On December 27, 2026, all nine files matched their originals at `6dac8af` byte for byte. All 88 Bazel tests
+under `//crates/...` passed on Apple silicon in default, optimized and native sanitizer builds. The
+[offline graphics suite](../tests/graphics.sh), [Metal host checks](../tests/metal.sh), notices and
+[four QEMU CPU workloads](../tests/cpu/run.py) also passed.
+
+The rebuilt 26B131 runtime passed [runtime verification](../tests/runtime.py) for arm64 and arm64e. All 26
+file-backed sections in each Metal slice matched the prior local build. Seven source paths changed in each
+symbol string table and the code signatures changed. Rebuild the kernel and bundle together. This run excluded
+the optional Intel slice and physical Pi checks.
+
+### Phase 11 fan control pilot
+
+Start with [fan_control.hpp](../drivers/sensors/fan_control.hpp). Its arithmetic and state transitions can run on
+a host without accessing a fan. Keep RP1 register access, locking and publication in
+[fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp) during the pilot. Use the existing freestanding Rust link in the
+[driver builder](../kernel/interfaces/build.py) as the integration example.
+
+| C++ unit in `fan_control.hpp` | Proposed Rust owner | C++ baseline | Rust parity | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| `pwm_ticks`, `Trips` | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
+| `Range`, `Controller` and associated state | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
+| `TempFilter`, `SlewLimiter` | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
+
+On December 27, 2026, the existing [fan suite](../tests/drivers/run_fan_tests.sh) passed against the C++ source
+at `6dac8af` with five firmware device trees and the modified fixtures. Run the [same assertions](../tests/drivers/fan_test.cpp)
+against Rust, including trip thresholds, missing feedback, manual ownership and emergency cooling. Compare integer
+rounding and the sequence of duty changes. Verify automatic cooling and reported fan speed on the reference Pi
+with an attached fan before retiring the corresponding C++ code.

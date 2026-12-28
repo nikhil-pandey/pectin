@@ -36,12 +36,22 @@ fi
 RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
 COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
+V3D_NATIVE="$PROJECT/crates/graphics-v3d/native"
+AIR_NATIVE="$PROJECT/crates/graphics-air/native"
+SOURCES=(
+  "$V3D_NATIVE/mfv3d_device_abi.c"
+  "$V3D_NATIVE/mfv3d_shader_abi.c"
+  "$V3D_NATIVE/mfv3d_job_abi.c"
+  "$V3D_NATIVE/mfv3d_iokit_abi.c"
+  "$ROOT/compositor/mfws.c"
+  "$PROJECT/crates/graphics-compositor/native/stream_abi.c"
+)
 OBJS=()
-for f in mfv3d_device_abi mfv3d_shader_abi mfv3d_job_abi mfv3d_iokit_abi mfws stream_abi; do
-  dir=v3d
-  case "$f" in mfws|stream_abi) dir=compositor ;; esac
-  "$CC" $CFLAGS -c "$ROOT/$dir/$f.c" -o "$OUT/obj/$f.o"
-  OBJS+=("$OUT/obj/$f.o")
+for src in "${SOURCES[@]}"; do
+  name="${src##*/}"
+  obj="$OUT/obj/${name%.c}.o"
+  "$CC" $CFLAGS -c "$src" -o "$obj"
+  OBJS+=("$obj")
 done
 rm -f "$OUT/lib/libmfv3d.a"
 xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$V3D"
@@ -51,8 +61,8 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"
   [[ "$ARCH" == arm64 ]] || LLVM_INC="$PROJECT/build/llvm/x86_64/include -I$PROJECT/build/llvm/source/llvm/include"
   "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air2nir.c" -o "$OUT/obj/air2nir.o"
-  "$CC" $CFLAGS -c "$ROOT/compiler/air_math_abi.c" -o "$OUT/obj/air_math_abi.o"
-  "$CC" $CFLAGS -c "$ROOT/compiler/air_nir_abi.c" -o "$OUT/obj/air_nir_abi.o"
+  "$CC" $CFLAGS -c "$AIR_NATIVE/air_math_abi.c" -o "$OUT/obj/air_math_abi.o"
+  "$CC" $CFLAGS -c "$AIR_NATIVE/air_nir_abi.c" -o "$OUT/obj/air_nir_abi.o"
   # The clean-up pass pipeline, linked pass by pass (no PassBuilder). Same
   # flags LLVM itself was built with: C++17, no RTTI, no exceptions.
   "$CXX" $MACHINE -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 -g -std=c++17 -fno-rtti -fno-exceptions \

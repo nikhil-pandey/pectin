@@ -14,6 +14,7 @@ from freestanding import build_archive
 
 shim = root / "kernel/shim"
 translation = root / "kernel/translation"
+el1_bindings = root / "crates/kernel-el1/native/el1_bindings.c"
 tests = root / "tests/cpu"
 compiler = ["aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-mcpu=cortex-a76", "-mgeneral-regs-only"]
 
@@ -64,7 +65,7 @@ def run_el1(work, name, expected, seconds, *options, sources, flags, c_sources=(
     image = work / f"{name}_rust.elf"
     subprocess.run([*build, "-DPECTIN_RUST_EL1", "-ffunction-sections", "-fdata-sections",
                     "-Wl,--gc-sections", *rust_flags, *sources, tests / "thread_stubs.c",
-                    translation / "el1_bindings.c", archive.result(), "-o", image], check=True)
+                    el1_bindings, archive.result(), "-o", image], check=True)
     return run(image, "virt", expected, seconds, *options)
 
 

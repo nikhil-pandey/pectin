@@ -2,7 +2,7 @@
 // only their published callbacks and compare the session and worker events.
 #include "../../media/hevc/src/engine.h"
 #include "../../media/hevc/src/software.h"
-#include "../../media/hevc/src/provider_spi.c"
+#include "../../crates/hevc-videotoolbox/native/provider_spi.c"
 #include <mach-o/dyld.h>
 #include <assert.h>
 #include <stdio.h>

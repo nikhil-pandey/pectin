@@ -1,5 +1,5 @@
 //! VideoToolbox registration, session and pixel format policy. The SDK values
-//! used here are checked in media/hevc/src/provider_spi.c.
+//! used here are checked in native/provider_spi.c.
 #![forbid(unsafe_code)]
 
 use crate::engine_client::{ASYNCHRONOUS, HIDDEN, IN_TIME, RESET, Status};
