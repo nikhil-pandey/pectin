@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "platform/device-tree"))
 from appledt import DeviceTree
+from kernel.pack import serial_device_offset
 
 
 def node(name, children=0):
@@ -12,6 +13,37 @@ def node(name, children=0):
 
 
 class TreeLocationTests(unittest.TestCase):
+    def test_silent_uart_renames_only_the_serial_property(self):
+        tree = DeviceTree(node(b"top"))
+        tree.put("/top", "before", b"abc")
+        tree.put_u32("/top", "serial-device", 42)
+        tree.put("/top", "after", b"next")
+        data, locations = tree.serialize_indexed()
+        start = serial_device_offset(data, locations["/top/serial-device"])
+        edited = bytearray(data)
+        # Stage 1 stores a single aligned word at offset four in the name.
+        edited[start + 4:start + 8] = b"al\0\0"
+        again = DeviceTree(edited)
+        self.assertIsNone(again.get("/top", "serial-device"))
+        self.assertEqual(again.get("/top", "serial"), struct.pack("<I", 42))
+        self.assertEqual(again.get("/top", "before"), b"abc")
+        self.assertEqual(again.get("/top", "after"), b"next")
+
+    def test_invalid_serial_device_layout(self):
+        tree = DeviceTree(node(b"top"))
+        tree.put_u32("/top", "serial-device", 42)
+        tree.put_u32("/top", "serial-device-extra", 43)
+        data, locations = tree.serialize_indexed()
+        value, size = locations["/top/serial-device"]
+        for reason, blob, location in (
+            ("before tree", data, (0, size)),
+            ("unaligned", b"\0" + data, (value + 1, size)),
+            ("wrong size", data, (value, 8)),
+            ("longer name", data, locations["/top/serial-device-extra"]),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "serial-device"):
+                serial_device_offset(blob, location)
+
     def test_detach_keeps_duplicate_sibling_and_removes_descendants(self):
         tree = DeviceTree(node(b"top", 2) + node(b"sub", 1) + node(b"leaf") + node(b"sub"))
         self.assertTrue(tree.detach("/top/sub"))
