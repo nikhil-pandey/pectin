@@ -111,3 +111,4 @@ reference when evaluating the effect of the rewrite.
 | --- | --- | --- | --- | --- | --- |
 | P058 | [HEVC engine comparison linked two register writers under one name](058-hevc-reference-link.md) | Test | `2216efe` | Confirmed | Host only |
 | P077 | [Initialize the SDR peak field in two HDMI timings](077-hdmi-sdr-timings.md) | Test | `5230ff8` | Confirmed | Host only |
+| P078 | [Check native Wi-Fi Rust code in the synthetic build](078-wifi-object-coverage.md) | Build | `07b91af` | Confirmed | Host only |

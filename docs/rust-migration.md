@@ -39,15 +39,15 @@ The production build uses Rust across the original C map, driver policies, part 
 image-building operation. **C and C++ still ship.** The maps track specific operations in mixed files. Keep the
 numbered phases as a sequence, since neither a file count nor a phase count measures engineering effort.
 
-**December 28, 2026 · `47e1dc1` · macOS 27.2.1 (26B131)**
+**December 28, 2026 · `07b91af` · macOS 27.2.1 (26B131)**
 
 | Measure | Current evidence |
 | --- | --- |
 | Original C map | 38/38 paths wired and host verified. 0/38 verified on the reference Pi. 0/38 retired. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 42 packages and 479 tracked Rust files, including tests |
-| Tests | [248/248 targets in each of three profiles](#integration-and-test-record), including 10 crate unit targets with 36 Rust tests |
+| Rust workspace | 42 packages and 482 tracked Rust files, including tests |
+| Tests | [250/250 targets in each of three profiles](#skywalk-and-storage-follow-up), including 12 crate unit targets with 43 Rust tests |
 | Hardware | Earlier 4 GB Pi 5 login and SSH. The 8 GB Pi 5 workload list remains open. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -65,7 +65,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 16 | Camera, HDMI audio and hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT, shared block I/O, NVMe and SDHCI policies | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | Display modes, scanout, GPU memory, jobs and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
-| 19 | Wi-Fi, SDIO, scan, join and native network records | Queue scheduling, firmware startup and reconnect |
+| 19 | Wi-Fi, SDIO, scan, join, network records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shader recipes, arm64e packaging, texture layout and allocation policy | [Descriptor checks, views and command encoding](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion and 26B131 boot argument encoding | [Image layout, device tree, installer and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | References retained for comparison | Retire each verified path after checking its last caller |
@@ -101,10 +101,12 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move the first Metal device operation and the first image record into their owning crates.
 - [x] Share supertile selection between Metal and V3D. Move UART queue decisions and radio boot data handling.
 - [x] Limit the camera and Wi-Fi buffer views to their calls. Add the synthetic ARM64 driver job.
-- [ ] Extend direct Rust coverage to SDHCI, NVMe, display and Wi-Fi scheduling. Preserve the independent fixtures,
+- [x] Inspect all freestanding Wi-Fi and radio exports separately from the synthetic driver link.
+- [x] Port Skywalk scheduling and run existing transmit order, NVMe and SDHCI cases directly in Rust.
+- [ ] Extend direct Rust coverage to display modes, scanout and GPU decisions. Preserve the independent fixtures,
       native callers and parity checks. Review each test-only FFI export when its last consumer moves.
-- [ ] Continue [driver work](rust-driver-audit.md#first-ports-with-host-coverage) with Skywalk scheduling, expansion
-      header target handling and journal decisions. Keep interrupts, mapping and commit order under their current owners.
+- [ ] Continue [driver work](rust-driver-audit.md#first-ports-with-host-coverage) with expansion header target handling
+      and journal decisions. Keep interrupts, mapping and commit order under their current owners.
 - [ ] Move [compositor surface damage](rust-native-audit.md#v3d-and-the-compositor),
       then Metal descriptor validation and view offsets. Compare the same inputs in every caller.
 - [ ] Continue [Phase 21](rust-host-tools.md) with aligned payload layout and transfer generation. Preserve
@@ -166,7 +168,7 @@ The [system checklist](#system-checklist) shows the individual components and th
 ```mermaid
 flowchart TD
     Pectin[Pectin Rust migration] --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
-    Pectin --> Synthetic["0 · Synthetic ARM64 link passed locally<br/>Hosted run pending"]
+    Pectin --> Synthetic["0 · ARM64 link and full Wi-Fi object checked locally<br/>Hosted run pending"]
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Pi
     C --> Pi["Reference Pi verification<br/>0 of 38 recorded"]
@@ -206,6 +208,8 @@ flowchart TD
     Drivers --> Radio["19 · Wi-Fi, SDIO and macOS network records"]
     Radio --> RadioBoot["15 and 19 · Radio boot data and firmware checks"]
     RadioBoot --> DriverPi
+    Radio --> Skywalk["19 · Packet ring cursors and transmit priorities"]
+    Skywalk --> DriverPi
     Radio --> MetalTools["20 · Fixed shaders and arm64e preparation"]
     MetalTools --> MetalTexture["20 · Texture layout and allocation decisions"]
     MetalTexture --> Metal["20 · Descriptor checks, views and encoders"]
@@ -229,7 +233,7 @@ flowchart TD
     classDef pending fill:#ffe2a8,color:#382600
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
-    class Grid,UartQueue,RadioBoot integrated
+    class Grid,UartQueue,RadioBoot,Skywalk integrated
     class DriverPi,BootPi,Synthetic pending
     class Tools,Native moved
     class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi,ConnectivityPi pending
@@ -633,6 +637,9 @@ flowchart TD
     Bluetooth --> RadioFirmware
     Sdio --> StationPolicy[Scan, join and station records]
     StationPolicy --> AppleWifi[WCL, Skywalk and channel reports]
+    AppleWifi --> TxRings[Packet ring cursors and transmit priorities]
+    TxRings --> WifiInspection[Freestanding Wi-Fi ABI inspection]
+    TxRings --> PacketsNative[Native endpoint lock, packet storage and completion]
     Drivers -.-> DriverAbi[Native device and kernel adapters]
     Installer --> Metal[Metal plug-in]
     Metal --> FixedShaders[Fixed V3D shader recipes]
@@ -869,7 +876,7 @@ flowchart TD
     class PciRoute,Handoff,Gem,RxChecksum,NetInterface,H4,Reports integrated
     class CoolingTree,SmcKeys,Activity,Rp1Pci,PinMux,BusTiming,Property,TreeView integrated
     class JournalPlan,BoardKeys,NativeTask,ConfigBytes,RingsGem,BlueTool integrated
-    class BootProps,BootRecord,MipChain integrated
+    class BootProps,BootRecord,MipChain,TxRings integrated
     class CameraPolicy,HdmiAudio,CodecPolicy,BootDisk,BlockIo,NvmePolicy,SdPolicy integrated
     class MonitorPolicy,HdmiLink,FramePolicy,GpuPolicy,Sdio,StationPolicy,AppleWifi,FixedShaders,Slice integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
@@ -2644,6 +2651,9 @@ The [Mesa adapters](../crates/graphics-metal/native/) own private compiler repre
 
 ### Integration and test record
 
+See the [latest follow-up](#skywalk-and-storage-follow-up) for Skywalk scheduling, direct storage tests
+and the updated validation totals.
+
 **December 28, 2026, through `47e1dc1`.** The source audits use `78de17a`. The integration run includes the
 lab changes in `cb35d71`. Each row extends a previous map. The original files stayed in place. A check means
 the indicated step passed for the operation described. A dash means pending. Track tests and host tooling
@@ -2664,8 +2674,8 @@ separately from the hardware behavior they exercise.
 #### Which tests use FFI?
 
 Use the Rust unit targets for decisions and the native workloads for real callers, layouts, callbacks and
-comparison against the original. The following 32 Rust tests reuse existing workloads. Together with the four
-GPU diagnostic tests they give 36 test functions across ten unit targets. The RTC null-argument test deliberately
+comparison against the original. At `47e1dc1` these 32 Rust tests reused existing workloads. Together with the four
+GPU diagnostic tests they gave 36 test functions across ten unit targets. The RTC null-argument test deliberately
 calls the ABI. A Rust test target alone does not establish that an interface is unused.
 
 | Existing workload | Rust cases | Scope retained in native or independent checks |
@@ -2729,6 +2739,51 @@ matched both signed ARM Metal slices in 18,897 signature records. No reference P
   and a tree length above `u32::MAX`. The [installer](../tools/prepare/prepare.py) fingerprints the new tool.
   All 36 fileset checks passed. The installer passed 25 and skipped one Rosetta check.
 
+#### Skywalk and storage follow-up
+
+**December 28, 2026 · `5ef3059` · macOS 27.3 (26C62) host, 26B131 target.** These changes extend the
+`bbd3865` snapshot. No source moves or native reference removals were required.
+
+| Phase and source | Rust owner | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| 19 · [Skywalk packet rings](../drivers/wifi/wifi_native_skywalk.hpp) | [driver-wifi](../crates/driver-wifi/src/skywalk.rs) | ✓ | ✓ | ✓ | — | — |
+
+The [native adapter](../crates/driver-wifi/native/apple_skywalk.hpp) sends a copy of the ring indices under
+the endpoint lock. Rust keeps one slot free, selects the next occupied category and skips rejected categories.
+Only native code loads packet pointers and queries flow control for a non-null candidate. It retains packet
+ownership across retries. A temporary comparison matched all 1,296 combinations of empty, null and occupied
+fronts with four blocking bits, including callback order, plus 65,536 push and drain iterations.
+
+The first freestanding build pulled in `panic_bounds_check` and `rust_begin_unwind` through the variable
+priority index. The object gate rejected it. Checked lookup removed both dependencies. Both new by-value
+entry points survived the full 26B131 link. Verify concurrent submission while the worker transmits outside the
+lock, then exercise congestion, retries and reconnect on the Pi.
+
+| Existing native case | Direct Rust coverage | Native coverage retained |
+| --- | --- | --- |
+| [SDHCI](../tests/drivers/sdhci_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-sdhci/src/transfer/tests.rs) cover 1,444,365 clock requests, 4,096 CSD v1 sizes, two larger capacities and five transfer commands. | ADMA, callbacks and recovery |
+| [NVMe](../tests/drivers/nvme_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-nvme/src/tests.rs) cover command words, doorbells, all 65,536 statuses, 4,096 page offsets and list limits. | Queue wrap, retries and ABI callers of `pectin_nvme_request_pair` and `pectin_nvme_create` |
+| [Skywalk](../tests/wifi/test_wifi_native_skywalk.cpp) · `5ef3059` | [1 test](../crates/driver-wifi/src/tests.rs) checks priority, blocked categories and capacity. | Packet identity, buffer ownership and completion |
+
+At `5ef3059` all three Bazel profiles passed 250 targets with test result reuse disabled. The 750 executions
+included 84 lint and format targets, 12 unit targets with 43 Rust tests and 154 external targets per profile.
+All 31 optimized freestanding targets passed. The native sanitizer scope is unchanged. The 27 standalone
+driver scripts and the local Wi-Fi workloads passed. The synthetic driver used 494,212 bytes of code.
+
+The full driver used 526,056 bytes of code, 76,756 read-only bytes and 25,232 writable bytes including BSS.
+The 27 objects referenced 483 ABI names before final linking. The linked driver retained 480 Rust functions
+and the Ethernet data array, with 793 direct branch sites. Two builds produced identical driver ELFs and
+kernelcaches. Both signed ARM slices passed verification against 18,897 signature records.
+
+**Phase 0 · `07b91af`.** The [synthetic object check](issues/fixed/078-wifi-object-coverage.md) now covers
+all 85 Rust Wi-Fi and radio exports in a separate file. The synthetic link uses 46 and the native configuration
+uses 81. Both driver ELFs and the production kernelcache remained byte-identical to their respective
+`5ef3059` outputs. Signature verification passed again. The hosted LLVM 22 run remains pending.
+
+**Separate hardware observation.** The running 4 GB Pi 5 reported 26B131 over SSH, an APFS root on SD,
+two USB controller entries, WindowServer and loginwindow. The installed kernel predates this change.
+This observation does not verify input, rendered output or any port at `5ef3059`.
+
 ### Remaining native work and hardware gates
 
 These results cover the mapped decisions. They do not establish parity for every function in a mixed driver.
@@ -2741,5 +2796,5 @@ RAM, peripherals and workload each time.
 | Media | Capture ring, descriptors, clocks, audio stream transitions, decoder sessions and DMA | Stream CAM0 and [trace slot reuse](issues/open/076-camera-frame-ownership.md), change HDMI formats, play HEVC through seeks and teardown |
 | Storage | Controller ownership, barriers, timeouts, persistence and IOKit completion | Boot SD, NVMe and USB, confirm root and journal recovery, check sustained I/O |
 | Graphics | Display register sequence templates, swap and fence ownership, GPU MMIO and recovery sequencing | Test hot-plug, extended desktop, refresh changes, HDR, cursor, GPU submissions and recovery |
-| Radio | Firmware transfer, timers, link sequencing, native registration, pairing and authentication | Join and reconnect, transfer data, pair Bluetooth input while Wi-Fi is active |
+| Radio | Firmware transfer, timers, link sequencing, native registration, pairing and authentication | Join and reconnect, check concurrent transmit and retry, pair Bluetooth input while Wi-Fi is active |
 | Metal and tools | Objective-C selectors, remaining device logic, installer and host orchestration | Run WindowServer, native Metal apps and the applicable hardware workloads before retiring comparisons |
