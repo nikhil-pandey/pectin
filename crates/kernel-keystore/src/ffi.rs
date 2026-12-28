@@ -11,7 +11,8 @@ use core::{ptr, slice};
 use crate::crc32::{crc32, crc32_update};
 use crate::gpt::{self, Table};
 use crate::journal::{
-    self, CommitPlan, Fields, LoadAttempt, MetaEntry, MetaPage, RecoveryPlan, WritePlan,
+    self, CommitPlan, ErasePlan, Fields, KeyChange, LoadAttempt, MetaEntry, MetaPage, ReadPlan,
+    RecoveryPlan, SwapPlan, WritePlan,
 };
 
 mod identity;
@@ -60,6 +61,16 @@ const _: () = {
     assert!(size_of::<WritePlan>() == 16 && align_of::<WritePlan>() == 4);
     assert!(offset_of!(WritePlan, status) == 0 && offset_of!(WritePlan, position) == 4);
     assert!(offset_of!(WritePlan, slot) == 8 && offset_of!(WritePlan, updates) == 12);
+    assert!(size_of::<ReadPlan>() == 16 && align_of::<ReadPlan>() == 4);
+    assert!(offset_of!(ReadPlan, status) == 0 && offset_of!(ReadPlan, position) == 4);
+    assert!(offset_of!(ReadPlan, bytes) == 8 && offset_of!(ReadPlan, padding) == 12);
+    assert!(size_of::<KeyChange>() == 8 && align_of::<KeyChange>() == 4);
+    assert!(offset_of!(KeyChange, position) == 0 && offset_of!(KeyChange, key) == 4);
+    assert!(size_of::<SwapPlan>() == 20 && align_of::<SwapPlan>() == 4);
+    assert!(offset_of!(SwapPlan, status) == 0 && offset_of!(SwapPlan, changes) == 4);
+    assert!(size_of::<ErasePlan>() == 12 && align_of::<ErasePlan>() == 4);
+    assert!(offset_of!(ErasePlan, remove) == 0 && offset_of!(ErasePlan, position) == 4);
+    assert!(offset_of!(ErasePlan, remaining) == 8);
 };
 
 /// # Safety
@@ -230,6 +241,51 @@ pub unsafe extern "C" fn pectin_keystore_plan_write(
     // SAFETY: The native caller maintains at most MAX_IMAGES in the inline array.
     let images = unsafe { slice::from_raw_parts(images, count as usize) };
     journal::plan_write(fields(images), key, length, reserved)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet immutably for this call.
+// SAFETY: ean_read_locked supplies the current set and count under the store lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_plan_read(
+    images: *const Image,
+    count: u32,
+    key: u32,
+    length: u32,
+    direct_buffer: bool,
+) -> ReadPlan {
+    // SAFETY: The caller lends the active prefix of its inline array, even when empty.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::plan_read(fields(images), key, length, direct_buffer)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet immutably for this call.
+// SAFETY: ean_swap_locked holds the store lock and applies changes only to a later copy.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_plan_swap(
+    images: *const Image,
+    count: u32,
+    a: u32,
+    b: u32,
+) -> SwapPlan {
+    // SAFETY: The caller lends the active prefix of its inline array, even when empty.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::plan_swap(fields(images), a, b)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet immutably for this call.
+// SAFETY: ean_erase_locked holds the store lock and owns the proposed image set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_plan_erase(
+    images: *const Image,
+    count: u32,
+    key: u32,
+) -> ErasePlan {
+    // SAFETY: The caller lends the active prefix of its inline array, even when empty.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::plan_erase(fields(images), key)
 }
 
 #[cfg(target_os = "none")]

@@ -987,14 +987,26 @@ IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *
 }
 
 IOReturn ean_read_locked(uint32_t key, uint8_t *dst, IOMemoryDescriptor *md, uint32_t len) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     if (len == 0u || (len % kPageSize) != 0u) return kIOReturnBadArgument;
     const int idx = find_image(g_st.images, key);
     if (idx < 0) return kIOReturnNotFound;
     const Image &im = g_st.images.img[idx];
     const uint32_t n = len < im.length ? len : im.length;
+#else
+    const auto plan = pectin_keystore_plan_read(g_st.images.img, g_st.images.count, key, len, dst != nullptr);
+    if (plan.status == ReadStatus::BadLength) return kIOReturnBadArgument;
+    if (plan.status == ReadStatus::NotFound) return kIOReturnNotFound;
+    const Image &im = g_st.images.img[plan.position];
+    const uint32_t n = plan.bytes;
+#endif
     if (dst) {
         mem_copy(dst, im.data, n);
+#ifdef PECTIN_CPP_REFERENCE
         if (len > n) mem_zero(dst + n, len - n);
+#else
+        if (plan.padding) mem_zero(dst + n, plan.padding);
+#endif
         return kIOReturnSuccess;
     }
     if (kpi_IOMemoryDescriptor_writeBytes(md, 0u, im.data, n) != n) return kIOReturnBadArgument;
@@ -1002,14 +1014,26 @@ IOReturn ean_read_locked(uint32_t key, uint8_t *dst, IOMemoryDescriptor *md, uin
 }
 
 IOReturn ean_swap_locked(uint32_t a, uint32_t b) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     if (a == b) return kIOReturnSuccess;
+#else
+    const auto plan = pectin_keystore_plan_swap(g_st.images.img, g_st.images.count, a, b);
+    if (plan.status == SwapStatus::Unchanged) return kIOReturnSuccess;
+#endif
     ImageSet next;
     copy_set(next, g_st.images);
+#ifdef PECTIN_CPP_REFERENCE
     const int ia = find_image(next, a);
     const int ib = find_image(next, b);
     if (ia < 0 && ib < 0) return kIOReturnNotFound;
     if (ia >= 0) next.img[ia].key = b;
     if (ib >= 0) next.img[ib].key = a;
+#else
+    if (plan.status == SwapStatus::NotFound) return kIOReturnNotFound;
+    for (const auto &change : plan.changes) {
+        if (change.position >= 0) next.img[change.position].key = change.key;
+    }
+#endif
     const IOReturn rc = commit_locked(next, -1);
     if (rc == kIOReturnSuccess) copy_set(g_st.images, next);
     return rc;
@@ -1018,12 +1042,23 @@ IOReturn ean_swap_locked(uint32_t a, uint32_t b) noexcept {
 IOReturn ean_erase_locked(uint32_t key) noexcept {
     ImageSet next;
     copy_set(next, g_st.images);
+#ifdef PECTIN_CPP_REFERENCE
     const int idx = find_image(next, key);
     if (idx < 0) return kIOReturnSuccess;
+#else
+    const auto plan = pectin_keystore_plan_erase(next.img, next.count, key);
+    if (!plan.remove) return kIOReturnSuccess;
+    const uint32_t idx = plan.position;
+#endif
     uint8_t *old = next.img[idx].data;
     const uint32_t old_len = next.img[idx].length;
+#ifdef PECTIN_CPP_REFERENCE
     next.img[idx] = next.img[next.count - 1u];
     --next.count;
+#else
+    next.img[idx] = next.img[plan.remaining];
+    next.count = plan.remaining;
+#endif
     const IOReturn rc = commit_locked(next, -1);
     if (rc != kIOReturnSuccess) return rc;
     kpi_IOFreeData(old, old_len);

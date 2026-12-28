@@ -46,6 +46,33 @@ struct WritePlan {
     uint32_t updates;
 };
 
+enum class ReadStatus : uint32_t { Ready, BadLength, NotFound };
+
+struct ReadPlan {
+    ReadStatus status;
+    uint32_t position;
+    uint32_t bytes;
+    uint32_t padding;
+};
+
+enum class SwapStatus : uint32_t { Ready, Unchanged, NotFound };
+
+struct KeyChange {
+    int32_t position;
+    uint32_t key;
+};
+
+struct SwapPlan {
+    SwapStatus status;
+    KeyChange changes[2];
+};
+
+struct ErasePlan {
+    bool remove;
+    uint32_t position;
+    uint32_t remaining;
+};
+
 static_assert(sizeof(LoadAttempt) == 3 && alignof(LoadAttempt) == 1);
 static_assert(offsetof(LoadAttempt, copy) == 0 && offsetof(LoadAttempt, partial) == 1);
 static_assert(offsetof(LoadAttempt, discard_newer) == 2);
@@ -58,6 +85,16 @@ static_assert(offsetof(CommitPlan, slots) == 12);
 static_assert(sizeof(WritePlan) == 16 && alignof(WritePlan) == 4);
 static_assert(offsetof(WritePlan, status) == 0 && offsetof(WritePlan, position) == 4);
 static_assert(offsetof(WritePlan, slot) == 8 && offsetof(WritePlan, updates) == 12);
+static_assert(sizeof(ReadPlan) == 16 && alignof(ReadPlan) == 4);
+static_assert(offsetof(ReadPlan, status) == 0 && offsetof(ReadPlan, position) == 4);
+static_assert(offsetof(ReadPlan, bytes) == 8 && offsetof(ReadPlan, padding) == 12);
+static_assert(sizeof(KeyChange) == 8 && alignof(KeyChange) == 4);
+static_assert(offsetof(KeyChange, position) == 0 && offsetof(KeyChange, key) == 4);
+static_assert(sizeof(SwapPlan) == 20 && alignof(SwapPlan) == 4);
+static_assert(offsetof(SwapPlan, status) == 0 && offsetof(SwapPlan, changes) == 4);
+static_assert(sizeof(ErasePlan) == 12 && alignof(ErasePlan) == 4);
+static_assert(offsetof(ErasePlan, remove) == 0 && offsetof(ErasePlan, position) == 4);
+static_assert(offsetof(ErasePlan, remaining) == 8);
 
 extern "C" {
 uint32_t pectin_keystore_crc32(uint32_t crc, const uint8_t *bytes, size_t len) noexcept;
@@ -76,6 +113,10 @@ CommitPlan pectin_keystore_commit(const void *images, uint32_t count, const uint
 int32_t pectin_keystore_find_image(const void *images, uint32_t count, uint32_t key) noexcept;
 WritePlan pectin_keystore_plan_write(const void *images, uint32_t count, uint32_t key, uint32_t length,
                                      uint32_t reserved) noexcept;
+ReadPlan pectin_keystore_plan_read(const void *images, uint32_t count, uint32_t key, uint32_t length,
+                                   bool direct_buffer) noexcept;
+SwapPlan pectin_keystore_plan_swap(const void *images, uint32_t count, uint32_t a, uint32_t b) noexcept;
+ErasePlan pectin_keystore_plan_erase(const void *images, uint32_t count, uint32_t key) noexcept;
 }
 
 } // namespace pectin::nvstore

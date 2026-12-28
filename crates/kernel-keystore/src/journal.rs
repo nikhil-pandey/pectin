@@ -241,3 +241,115 @@ pub fn plan_write(
         updates,
     }
 }
+
+#[repr(u32)]
+pub enum ReadStatus {
+    Ready,
+    BadLength,
+    NotFound,
+}
+
+#[repr(C)]
+pub struct ReadPlan {
+    pub status: ReadStatus,
+    pub position: u32,
+    pub bytes: u32,
+    pub padding: u32,
+}
+
+pub fn plan_read(
+    images: impl Iterator<Item = Fields>,
+    key: u32,
+    length: u32,
+    direct_buffer: bool,
+) -> ReadPlan {
+    let reject = |status| ReadPlan {
+        status,
+        position: 0,
+        bytes: 0,
+        padding: 0,
+    };
+    if length == 0 || !length.is_multiple_of(PAGE_SIZE) {
+        return reject(ReadStatus::BadLength);
+    }
+    let Some((position, image)) = find_image(images, key) else {
+        return reject(ReadStatus::NotFound);
+    };
+    let bytes = length.min(image.length);
+    ReadPlan {
+        status: ReadStatus::Ready,
+        position: position as u32,
+        bytes,
+        // Descriptor writes leave any trailing bytes untouched.
+        padding: if direct_buffer { length - bytes } else { 0 },
+    }
+}
+
+#[repr(u32)]
+pub enum SwapStatus {
+    Ready,
+    Unchanged,
+    NotFound,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KeyChange {
+    pub position: i32,
+    pub key: u32,
+}
+
+#[repr(C)]
+pub struct SwapPlan {
+    pub status: SwapStatus,
+    pub changes: [KeyChange; 2],
+}
+
+/// Resolve both positions against the original keys. A one-sided swap renames
+/// the existing image, with -1 for the absent partner as in the native lookup.
+pub fn plan_swap(images: impl Iterator<Item = Fields> + Clone, a: u32, b: u32) -> SwapPlan {
+    if a == b {
+        return SwapPlan {
+            status: SwapStatus::Unchanged,
+            changes: [KeyChange {
+                position: -1,
+                key: 0,
+            }; 2],
+        };
+    }
+    let change = |from, key| KeyChange {
+        position: find_image(images.clone(), from).map_or(-1, |(index, _)| index as i32),
+        key,
+    };
+    let changes = [change(a, b), change(b, a)];
+    let status = if changes.iter().all(|change| change.position < 0) {
+        SwapStatus::NotFound
+    } else {
+        SwapStatus::Ready
+    };
+    SwapPlan { status, changes }
+}
+
+#[repr(C)]
+pub struct ErasePlan {
+    pub remove: bool,
+    pub position: u32,
+    pub remaining: u32,
+}
+
+/// Move the last active image into the hole. Its old index is also the new count.
+pub fn plan_erase(images: impl ExactSizeIterator<Item = Fields>, key: u32) -> ErasePlan {
+    let count = images.len() as u32;
+    match find_image(images, key) {
+        Some((position, _)) => ErasePlan {
+            remove: true,
+            position: position as u32,
+            remaining: count - 1,
+        },
+        None => ErasePlan {
+            remove: false,
+            position: 0,
+            remaining: count,
+        },
+    }
+}
