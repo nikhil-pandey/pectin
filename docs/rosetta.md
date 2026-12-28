@@ -19,6 +19,11 @@ The Cortex-A76 lacks several features of Apple’s cores that Rosetta relies on.
 
 Native apps are unaffected.
 
+The [build](../tools/rosetta/adapt.py) links the [Rust hook](../crates/rosetta-hook/src/lib.rs) with the
+[assembly entry point](../tools/rosetta/hook.S). The [C hook](../tools/rosetta/hook.c) remains a reference for
+the [host comparison](../tests/cpu/rosetta_hook.c). See the [CPU and hook verification record](rust-migration.md#cpu-and-hook-verification-evidence)
+for the checks on the signed translators and Intel apps still due for the Rust port.
+
 **Adapted Rosetta.** pectin contains no Apple software. If you choose Intel apps, the installer downloads Rosetta from Apple under [Apple’s license](runtime.md#runtime-distribution). The build adapts and signs it, and adds its signature to the kernel’s trust cache. The kernel and the adapted copy belong together, like the kernel and `PectinMetal.bundle`.
 
 **System libraries.** Apple ships the Intel system libraries with a finished translation. That translation depends on Apple’s floating-point mode, so `sinf` or `log` would return wrong numbers. The installer replaces it with one made by the adapted Rosetta.

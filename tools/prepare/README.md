@@ -11,7 +11,8 @@ On an Apple silicon Mac, install Xcode and [Homebrew](https://brew.sh/). Use a c
 ```
 
 1. Review the required tools. The command offers to install missing Homebrew packages with your permission.
-   Source builds use Bazelisk to fetch the pinned Bazel and Rust toolchains for the HEVC driver and Metal plug-in.
+   Source builds use Bazelisk to fetch the pinned Bazel and Rust toolchains for the host instruction translator,
+   EL1 and EL2, the HEVC driver, the Metal plug-in and the optional Rosetta hook.
    The installer downloads compiler inputs and installs Python build modules inside the project's ignored build directory.
 2. Select a macOS release. Choose a local IPSW or a download directory. The default is Downloads. The command checks the entire archive against Apple's SHA-256 digest. It preserves the IPSW and resumes interrupted downloads using a separate partial file.
 3. Choose the external drive or SD card to erase. It needs 512-byte logical sectors and at least 32 GB, or 64 GB to run Intel apps. The Mac’s built-in SD reader is supported. Internal SSDs, the Mac’s startup drive and drives holding the source files are excluded.
@@ -87,7 +88,9 @@ With multiple bootable drives connected, the [Pi’s firmware boot order](https:
 ./pectin-prepare build --ipsw ~/Downloads/UniversalMac_27.2.1_26B131_Restore.ipsw
 ```
 
-The `build` command verifies the IPSW and creates the universal runtime in `build/output/` without writing a drive. To reuse it, pass `--runtime build/output` during preparation.
+The `build` command verifies the IPSW and creates the universal runtime in `build/output/` without writing a drive.
+For Intel app support, include `--intel-apps` when building. To reuse that runtime, pass `--runtime build/output`
+during preparation.
 
 Manual builds share this output directory. Running `make` replaces the installer build and clears its receipt. Run `./pectin-prepare build` again before using that directory with `--runtime`.
 
@@ -110,6 +113,11 @@ The command checks the completion record against the setup partition's unique ID
 ## Development
 
 The Swift package exposes release selection, download, drive discovery and preparation to the CLI. The Python build scripts use the existing runtime compiler and create the volume files. A separate privileged step opens only the confirmed drive or SD card and drops privileges before copying data. By default, the command reads each written range back before ejecting the drive.
+
+For a [Rust migration check](../../docs/rust-migration.md#verification-checklist-for-each-port), build from the
+checkout without `--runtime`. The [installer](prepare.py) can reuse a verified build when its source key matches.
+An explicit `--runtime` checks the supplied files against their receipt without comparing them to your checkout.
+Record the revision tested and any failures in the [issue tracker](../../docs/issues/README.md).
 
 Run the host checks without a target disk.
 

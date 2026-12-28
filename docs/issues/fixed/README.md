@@ -1,0 +1,70 @@
+# Fixed issues and improvements
+
+[Tracker and evidence definitions](../README.md) · [Open issues](../open/README.md) · [Memory and performance](../README.md#memory-and-performance)
+
+The fix column records the revision that changed the behavior. A fix can be present in the source while a failure
+case or its effect on the Pi still needs verification. Read the record for exactly what each check covered.
+
+## Findings from the Rust audit
+
+These changes were identified by comparing implementations after the rewrite. P012 is part of the native AIR
+adapter. P013 records less work in the texture path. Its effect on elapsed time remains unmeasured.
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P001 | [AIR translation leaked the main LLVM input buffer](001-air-input-buffer.md) | Memory | `b6d78d2` | Measured | Pending |
+| P005 | [HEVC engine used unchecked pthread initialization results](005-hevc-engine-startup.md) | Reliability | `42f1d27` | Inspected | Pending |
+| P006 | [HEVC calls now keep the engine alive during teardown](006-hevc-engine-lifetime.md) | Lifetime | `42f1d27` | Inspected | Pending |
+| P007 | [GPU diagnostic leaked the first depth pipeline on partial failure](007-gpu-depth-pipeline.md) | Memory | `0ba96e3` | Inspected | Pending |
+| P008 | [A partial AIR load leaked the surviving shader graph](008-gpu-air-deserialization.md) | Memory | `0ba96e3` | Inspected | Host only |
+| P009 | [Compositor probes and statistics used unsynchronized reads](009-compositor-atomic-state.md) | Concurrency | `92bde56` | Inspected | Pending |
+| P010 | [V3D uniform storage could wrap during sizing](010-v3d-uniform-size.md) | Memory | `ca71b5d` | Calculated | Host only |
+| P011 | [V3D shader uploads now check rounded sizes and mappings](011-v3d-shader-upload.md) | Memory | `9d6b2a8` | Inspected | Pending |
+| P012 | [AIR resource indices could wrap before validation](012-air-binding-indices.md) | Correctness | `b6d78d2` | Inspected | Host only |
+| P013 | [Raster textures avoid an unnecessary layout callback](013-texture-pitch.md) | Performance | `72ea412` | Partial | Pending |
+
+## Fixes made in the Rust ports
+
+These include deliberate changes to error handling, initialization and ownership, as well as fixes to early ports.
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P014 | [Rosetta read before a short instruction history](014-rosetta-history.md) | Memory | `815aa3d` | Confirmed | Pending |
+| P015 | [Null atomic loads reached Mesa with invalid shapes](015-air-null-atomic-load.md) | Correctness | `b6d78d2` | Confirmed | Host only |
+| P039 | [A zero threadgroup axis could cause division by zero](039-zero-threadgroup-axis.md) | Correctness | `897cf8d` | Inspected | Host only |
+| P041 | [The GPU diagnostic could use an unavailable buffer mapping](041-gpu-buffer-checks.md) | Memory | `0ba96e3` | Confirmed | Pending |
+| P043 | [Concurrent GPU waits could return another job’s result](043-overlapping-gpu-waits.md) | Concurrency | `8995a54` | Confirmed | Pending |
+| P044 | [Pipelines without geometry shaders copied unset fields](044-geometry-configuration.md) | Correctness | `9d6b2a8` | Inspected | Pending |
+| P047 | [Concurrent device probes could select the wrong backend](047-device-probes.md) | Concurrency | `10a5fc7` | Confirmed | Pending |
+| P048 | [HEVC reference counts could wrap with live owners](048-hevc-reference-counts.md) | Lifetime | `42f1d27` | Inspected | Host only |
+| P049 | [HEVC provider used unchecked objects and plane pointers](049-hevc-provider-ownership.md) | Lifetime | `42f1d27` | Partial | Pending |
+| P051 | [Software decoding could use partially initialized resources](051-software-decoder-startup.md) | Reliability | `35fe571` | Inspected | Pending |
+
+## Corrections first made in native code
+
+These fixes landed separately in C, Objective-C or the native interface. Compare a Rust port with its corrected
+reference when evaluating the effect of the rewrite.
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P016 | [AIR memory operations could exceed builder limits](016-air-memory-shapes.md) | Memory | `7fcae42` | Confirmed | Host only |
+| P017 | [OpenCL shuffle accepted mismatched element widths](017-opencl-shuffle-widths.md) | Correctness | `9e94fe7` | Confirmed | Host only |
+| P018 | [Deferred shader flags could race with template inspection](018-pipeline-memory-flags.md) | Concurrency | `a3247ef` | Partial | Pending |
+| P019 | [Render upload rounding could reserve too little space](019-render-upload-bounds.md) | Memory | `bf25001` | Calculated | Host only |
+| P023 | [Compute uploads could wrap past the scratch buffer](023-compute-scratch-bounds.md) | Memory | `c4ebfd5` | Calculated | Host only |
+| P024 | [Concurrent flushes could refresh the same diagnostic cache](024-compositor-diagnostic-cache.md) | Concurrency | `efa8924` | Confirmed | Host only |
+| P025 | [AIR specialization could reuse operands or erase a call twice](025-air-specialization.md) | Correctness | `9ae9698` | Confirmed | Host only |
+| P027 | [Moving an imageblock flush could invalidate live merge values](027-imageblock-merge.md) | Correctness | `49cc9f8` | Confirmed | Host only |
+| P028 | [The C GPU diagnostic referenced a removed counter type](028-gpu-counter-type.md) | Build | `20bc2cf` | Confirmed | Host only |
+| P029 | [Pass completion could read a shared receipt without synchronization](029-shared-receipt.md) | Concurrency | `b34a30f` | Inspected | Pending |
+| P030 | [Shared Metal jobs used an incompatible callback signature](030-shared-callback.md) | Correctness | `132c6aa` | Confirmed | Pending |
+| P031 | [Filtering accepted more than four texture coordinates](031-texture-coordinate-width.md) | Memory | `518203b` | Confirmed | Host only |
+| P032 | [AIR imageblock stores could generate invalid instructions](032-air-imageblock-stores.md) | Correctness | `c85ca96` | Confirmed | Host only |
+| P033 | [AIR SIMD lowering accepted incompatible operand widths](033-air-simd-widths.md) | Correctness | `934fb84` | Confirmed | Host only |
+| P034 | [AIR texture lowering exceeded coordinate and texel limits](034-air-texture-shapes.md) | Memory | `eeec4e2` | Confirmed | Host only |
+| P035 | [AIR casts and vector operations could build invalid graphs](035-air-numeric-shapes.md) | Memory | `b48fdca` | Confirmed | Host only |
+| P036 | [Empty AIR phi lists caused null pointer arithmetic](036-empty-phi-lists.md) | Memory | `89854e2` | Confirmed | Host only |
+| P037 | [Uninitialized loop history could hide a varying condition](037-air-loop-uniformity.md) | Correctness | `2c3d612` | Confirmed | Host only |
+| P038 | [Rejected vertices left texture coordinates uninitialized](038-rejected-vertex-uv.md) | Memory | `1298950` | Inspected | Pending |
+| P040 | [Threadgroup offset loads could overrun a temporary vector](040-threadgroup-offsets.md) | Memory | `3f65c62` | Confirmed | Host only |
+| P046 | [AIR cache headers contained uninitialized padding](046-air-cache-padding.md) | Memory | `b17c658` | Confirmed | Host only |

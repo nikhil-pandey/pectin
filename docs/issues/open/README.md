@@ -1,0 +1,30 @@
+# Open issues
+
+[Tracker and evidence definitions](../README.md) · [Fixed issues](../fixed/README.md) · [File an issue](../README.md#updating-the-tracker)
+
+Open records include reproduced failures, measurable costs and suspected problems. Each record states what would
+establish or rule out the problem. The revision identifies where the behavior was observed or the code changed.
+
+## Changes found in the Rust audit
+
+| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P002 | [GPU diagnostic aborts when stdout is full](002-gpu-output-failure.md) | Diagnostics | `0ba96e3` | Confirmed | Host only |
+| P003 | [HEVC queue contention could distort frame pacing](003-hevc-queue-lock.md) | Performance | `42f1d27` | Inspected | Pending |
+| P004 | [HEVC format probing requests 65,664 extra bytes](004-hevc-probe-allocation.md) | Memory | `42f1d27` | Measured | Pending |
+
+## Inherited from C
+
+The same behavior or risk exists in the reference. P052 covers an unresolved boundary in the C comparison even
+though the Rust arithmetic is defined there.
+
+| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P020 | [Compositor callers may observe setup before publication](020-compositor-initialization.md) | Concurrency | `203d427` | Inspected | Pending |
+| P021 | [Overlong shader names are reported as out of memory](021-pipeline-name-diagnostic.md) | Diagnostics | `6fa0bb5` | Confirmed | Host only |
+| P022 | [Concurrent draw polls may queue the same shader twice](022-duplicate-variants.md) | Concurrency | `1ff2872` | Inspected | Pending |
+| P026 | [AIR normalization can replace an unrelated call](026-operand-bundles.md) | Correctness | `1172e4d` | Confirmed | Host only |
+| P042 | [A partially allocated V3D job pool can break retries](042-job-pool-retry.md) | Memory | `8995a54` | Inspected | Pending |
+| P045 | [A failed layered pipeline may retain compiled programs](045-layered-program-cleanup.md) | Memory | `ab88ef7` | Inspected | Host only |
+| P050 | [A callback during an HEVC format switch may deadlock](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Inspected | Pending |
+| P052 | [HEVC timestamp extremes still need a defined comparison](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Calculated | Host only |

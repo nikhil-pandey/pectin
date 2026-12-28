@@ -1,4 +1,4 @@
-# pectin tools
+# Pectin tools
 
 Run the examples from the repository root. The table shows which tools run on the Mac and which run on the Pi.
 
@@ -26,8 +26,14 @@ Without `--offline`, run the binary only on the Pi with the Pectin driver instal
 own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
 The [Rust workloads](../crates/tools-gpu-test/src/workload.rs) use the
 [native device bridge](graphics/gpu_test/gpu_test_abi.c) and
-[Mesa NIR builders](graphics/gpu_test/gpu_nir_abi.c). The graphics suite compares the offline output and CLIF
-files with the [C reference](graphics/gpu_test/gpu_test.c).
+[Mesa NIR builders](graphics/gpu_test/gpu_nir_abi.c). The [build](graphics/gpu_test/build.sh) also links the
+[C command decoder](../tests/graphics/command_decoder.c) into the diagnostic. Keep it available when retiring
+test references.
+
+`make test-graphics` compares the offline output and CLIF files with the [C reference](graphics/gpu_test/gpu_test.c).
+The [Rust unit tests](../crates/tools-gpu-test/BUILD.bazel) cover arguments and pixel calculations. See the
+[verification record](../docs/rust-migration.md#gpu-diagnostic-verification-evidence) for hardware checks and
+[P002](../docs/issues/open/002-gpu-output-failure.md) for a known abort when standard output cannot be written.
 
 ## Regenerate the boot logo
 

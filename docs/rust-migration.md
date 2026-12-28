@@ -9,8 +9,10 @@
 3. **Preserve behavior.** The first migration covers the C implementations listed below. Leave C++, Objective-C,
    assembly, Swift, Python and the native build in place except for the wiring needed to consume a verified port.
    Defer features, performance work, unrelated cleanup and redesigns.
-4. **Fix only proven bugs that must be resolved to complete a correct port.** Record the evidence and isolate the
-   fix from the translation. Track other defects separately. Never silently change a test expectation, hash or ABI.
+4. **Fix only proven bugs that must be resolved to complete a correct port.** Isolate the fix from the translation.
+   As soon as you identify a defect or suspected regression, add or update its entry in the [issue tracker](issues/),
+   including findings deferred beyond the port. Record the evidence and next check. Never silently change a test
+   expectation, hash or ABI.
 5. **Preserve the tests and run them against Rust.** Keep existing fixtures, inputs, assertions and hardware probes.
    Change only the wiring needed to exercise the replacement. Preserve implementation-specific checks in Rust when
    the original test cannot reach them through the public interface. Keep the native reference until parity is verified.
@@ -1295,7 +1297,7 @@ empty list iteration. Verify the full translator with matching LLVM headers on m
 Block ordering and SIMD barrier checks use the corrected C reference at `2c3d612`. The host compared 69
 orders and 1,048 uniformity and cycle results across 20 modules. Temporary boundary fixtures matched 15 more
 orders and 5,208 checks. The translation comparison matched 70 serialized outputs and 30 rejections with
-the earlier pointer-overflow exclusion. After the [empty-list fix](#defects-discovered-during-migration),
+the earlier pointer-overflow exclusion. After the [empty-list fix](issues/fixed/036-empty-phi-lists.md),
 all 131 simulated shared jobs passed with that check enabled. Rust uses a temporary traversal stack and
 reports allocation failure to the translator.
 
@@ -1341,7 +1343,7 @@ comparisons and 131 shared jobs passed offline. The signed bundle and actual dis
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.
 - [x] At `0ba96e3`, compare 438,480 destination and texture checks including the first decline reason,
   50,228 raster plans and 11,412 geometry cases. Keep native blur padding arithmetic under the original
-  compiler settings. See the [vertex initialization fix](#defects-discovered-during-migration).
+  compiler settings. See the [vertex initialization fix](issues/fixed/038-rejected-vertex-uv.md).
 - [x] Compare the vertex output bytes and scissor of `2da7fdf` for all 11,412 geometry cases, including
   rejected slots and large strips. The native coordinate expression keeps the target's contraction settings.
 - [x] Port the color programs, matrices, texture functions and shader blending from `2da7fdf`. Patched Mesa
@@ -1506,6 +1508,9 @@ and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS
 - [ ] Run the existing workload on the reference and the port. Check the ABI and compare observable outputs.
 - [ ] Connect the production build and installer. Check which implementation the resulting artifact actually uses.
 - [ ] Have a fresh reviewer inspect the diff, including safety contracts, target flags, failure paths and test coverage.
+- [ ] Link relevant issues from the migration record. Update their status and evidence as findings are reproduced,
+      fixed or verified. Track host and Pi results separately. When retiring a comparison test, C source or FFI
+      adapter, update the issue links to the replacement code and regression checks.
 - [ ] Resolve findings, rerun affected checks, record the evidence and commit the reviewed unit separately.
 - [ ] Verify on the target and retire the reference when the checks above and the target checks pass.
 
@@ -1551,218 +1556,14 @@ build contexts before sharing one implementation. Preserve the Mesa provenance o
 
 ### Defects discovered during migration
 
-**Rosetta instruction history.** At `735551f`, UBSan caught `hook.c` reading four bytes before the buffer
-in `can_borrow` when the only preceding instruction was `0x6e040fe0` or `0x2efe1fe0` before `0x1e212800`.
-The Rust hook checks for the preceding pair before borrowing temporary registers. A short history takes the
-existing single-mark path for EL1 emulation.
+The [offline issue tracker](issues/README.md) holds the individual evidence records, including the original C
+revisions, fixes, verification limits and follow-up checks. Use the [open index](issues/open/README.md) for
+regressions and inherited risks. The [fixed index](issues/fixed/README.md) separates port changes from corrections
+first made in native code.
 
-**Null atomic loads.** At `735551f`, null loads of `<17 x i32>` or `i24` reached Mesa builders with invalid
-vector lengths or element widths. Debug Mesa rejected them. Rust checks the shape before building a zero value.
-Checked the diagnostics for 68 unsupported shapes and reran the atomic comparison above.
-
-**AIR memory operand shapes.** At `a309e3f`, a 17-lane OpenCL load overran the 16-element array under UBSan.
-A 17-lane LLVM load and a 24-bit asynchronous copy triggered Mesa assertions on vector size and alignment.
-An unsplit 64-bit secondary result stored to a private word shifted a 32-bit mask by 64. Reject these shapes
-before invoking the builders. Preserve one-bit OpenCL loads for private and global pointers, and split ordinary
-64-bit stores into word pairs as before. The corrected C translator matched all 12,116 original serialized
-graphs and diagnostics in the Linux ARM64 memory comparison.
-
-**OpenCL shuffle element widths.** At `83d4b60`, a two-input shuffle with 8-bit and 16-bit elements emitted
-two `bcsel` operations with inconsistent source widths. Mesa requires the selected values to have equal
-widths. The Rust builder rejects mismatched inputs after operand lookup and before emitting any instructions.
-The corrected C translator reported the mismatch and matched the original output on 120 valid shuffles.
-
-**Deferred pipeline memory flags.** At `f5afbd5`, WindowServer could skip the ready poll for a required or
-dynamic shader. On the unshared draw path, `rv_ws_air_submit_before` then read the stage flags while
-`rp_inspect_templates` could still be writing them outside the pipeline lock. Passing both flags by value
-to Rust would extend the data race to an otherwise skipped fragment read. Use relaxed atomic stores and
-loads for the individual flags. They start false and are written once. Only translation completion publishes
-the rest of the shader state. A Linux pthread probe exercised the query during 4,096 simulated publications.
-Verify concurrent cold shader creation in WindowServer on the Pi.
-
-**Render upload bounds.** At `23629e6`, the 256-byte upload alignment, 4 KiB backend rounding and
-cursor addition used 32-bit arithmetic. A bounded arithmetic check showed that a rounded reservation
-could be smaller than the requested copy. Reject requests whose page-rounded size cannot be represented
-and compare the cursor end in a wider type. The check did not allocate or copy oversized buffers.
-
-**Compositor initialization flag (open).** At `203d427`, some callers read `g_inited` before acquiring
-`g_lock` while setup writes it under that lock. The publication point remains native and unchanged. Check
-whether the callers can actually overlap during startup before changing synchronization.
-
-**Deferred pipeline name diagnostic (open).** At `6fa0bb5`, a function name of 128 bytes or more short-circuits
-the descriptor allocation. The null descriptor then selects the out-of-memory message. The deferred pipeline
-comparison reproduced this diagnostic in both implementations. Keep it unchanged during migration.
-
-**Concurrent variant requests (open).** At `1ff2872`, a draw poll releases the pipeline lock between
-its final variant lookup and insertion in `rp_queue_compile`. Two concurrent pollers could enqueue the
-same key. Static review found the same ordering in the port. Reproduce with concurrent callers before
-changing queue behavior. The single-poller tests do not establish whether this occurs in practice.
-
-**Compute scratch bounds.** At `dc83be0`, the dispatch check added a 32-bit upload length to the scratch
-cursor before testing capacity. A bounded arithmetic comparison showed that this sum could wrap and
-accept more than the remaining space. Compare the length with the remaining capacity before copying.
-At the initial aligned cursor both checks accept 60,928 bytes and reject 60,929. No oversized copy ran.
-
-**Compositor diagnostic cache.** At `9ac1c03`, `mfws_flush_for` could refresh the shared switch buffer
-and deadline outside the mutex used by the other readers. Concurrent refreshes would violate the Rust
-adapter's exclusive borrow. Lock only the diagnostic lookup and unlock before calling `mfws_flush`.
-With diagnostic file reads enabled, 24 callers resumed at the pause deadline under four environment
-settings. Each run observed one refresh at that deadline. Normal builds skip the lookup and extra lock.
-
-**AIR specialization inputs.** At `1172e4d`, short metadata records could reuse stale operands and invalid
-predicate records reached a node-only LLVM API. Check lengths and node types before reading. Truncate wide
-integer metadata explicitly to the low 64 bits used by release LLVM and check full array lengths. Repeated
-uses in a single call could erase it twice. Keep the 64-use cap and process each call once. Check cast shapes
-before calling LLVM and skip identity replacements that return the call itself in unreachable code. These
-cases violate LLVM API requirements. All 572 baseline comparisons matched after the corrections.
-
-**Normalization via operand bundles (open).** At `1172e4d`, a call to another function with a reference to
-`air.normalize_function_constant_predicate.i8` in its deoptimization bundle was replaced with a predicate
-conversion. The LLVM verifier accepts this input. Both C and Rust select users by instruction kind without
-checking the callee. Preserve this behavior during migration and investigate separately.
-
-**Imageblock merge order.** At `1172e4d`, hoisting a flush out of a conditional inserted the mailbox
-barrier ahead of live merge phis. An index used after the conditional passed Mesa validation and SSA
-dominance checks before hoisting and failed validation immediately afterwards. Insert after the phis
-so they keep their original predecessors. A second fixture with both values defined before the guard
-lost its live phi entirely when the guard was removed. Preserve guards whose merge starts with a phi
-and use the existing mailbox path for eligible flushes. Check that the merge survives independently
-of comparing serialized output.
-
-**GPU test baseline.** The tool at `423e26b` fails to compile because the final counter query uses the
-removed `struct mf_iokit_devinfo`. Use `PectinGpuInfo` from `drivers/gpu/jobs.h`, the same 136-byte record as
-`mf_iokit.info`. After this type correction the native offline workload completed on Linux ARM64 with the
-patched Mesa build, a test image UUID, scripted IOKit and no optional AIR file. It produced 11 CLIF dumps.
-
-**Shared receipt access.** At `7c55f82`, two pass completion checks read the receipt before checking whether
-the job was shared. The compositor can publish a shared receipt under its own lock while the compiler
-holds the compiler lock. Check the shared flag first in both conditions so neither reads a concurrently
-published value. The retirement path still loads the actual receipt with acquire ordering.
-
-**Shared-job callback.** At `89854e2`, UBSan rejected the compositor call from the Metal renderer. The
-registration cast a function accepting a surface pointer to one accepting `const void *`. Use a typed adapter
-for both the plug-in and the shared-job test. Keep the public compositor signature and job ordering unchanged.
-All 131 simulated jobs passed with native function-type and pointer-overflow checks enabled.
-
-**Texture coordinate width.** The linear filtering helper at `8acf65d` wrote one entry per coordinate
-into a fixed four-element array. The V3D builder only accepts up to four components. Reject wider inputs
-before assembling the vector. The corrected C and Rust paths report the same failure for five components.
-
-**AIR imageblock stores.** At `479c35e`, Mesa rejected a five-lane implicit store, one-bit and eight-bit
-values converted to float, three scalar coordinate operands and a vector mip level. Validate the shape before
-constructing the affected instructions and use the existing unexpected-operands diagnostic. All seven cases
-passed the debug validator with the corrected C implementation.
-
-**AIR SIMD operand widths.** At `0071066`, an eight-bit integer operand with a floating-point SIMD
-suffix reached an unsupported Mesa float conversion. The optimized reference emitted an invalid shader.
-Check the operand and any shuffle fill value before conversion. Keep the one-bit predicate path and the
-existing unsupported-operation diagnostics. The corrected C and Rust paths matched all 12 width checks.
-
-**AIR texture shapes.** At `3e40a83`, adding a layer to four coordinates exceeded a four-element
-stack array. Five-component store values and coordinates hit Mesa padding assertions. Debug validation
-rejected a missing array dimension and null-texture results with 17 lanes or 24-bit elements. Reject
-these shapes before appending a layer, padding a store, creating a zero texel or extracting a channel.
-The original, corrected C and Rust translators matched across 7,658 invocations of 547 generated calls.
-The corrected C and Rust paths also matched on 112 boundary comparisons.
-
-**AIR numeric builder preconditions.** At `63519a1`, UBSan reported out-of-bounds accesses on a 17-lane
-constant and a dynamic extract from a 32-lane undefined vector. Other illegal vector widths, effective lane
-indices and sub-byte repacking triggered Mesa assertions or invalid NIR. Unsupported floating-point cast
-destinations left the local bit width unset. Changing its initial value changed the serialized result for
-double and bfloat destinations, while half and float were stable. An i24 truncation triggered a Mesa assertion.
-Reject unsupported shapes before calling the builders. Preserve the original narrowing of immediate indices
-before checking effective lanes. A separate 26-fixture comparison covers these cases.
-
-**Empty AIR phi lists.** At `2c3d612`, the shared-job test under UBSan stopped at each empty phi list in
-`emit_cfg`. Mesa's iteration macro adds the byte count to the data pointer even when both are zero. Index
-the existing elements by count so empty lists perform no pointer arithmetic. This also addresses the earlier
-translation harness diagnostic. Nonempty lists retain their storage and traversal order.
-
-**AIR loop uniformity.** At `6867c23`, MemorySanitizer reported a read of uninitialized stack storage in
-`s32_uniform`. Branch traversal skips a slot before checking the condition for cycles. With a loop conditioned
-on `threadID < 32`, placing that condition in the skipped slot changed the result from varying to uniform.
-Zero-initialize the ancestor array in `s32_block_uniform` before traversal. The same reproducer reports a
-varying condition and passes MemorySanitizer. Preserve the existing depth limit and branch traversal.
-
-**Rejected vertex coordinates.** At `67b3fab`, the vertex loop in `graphics/metal/device.m` leaves texture
-coordinates unwritten when an index is negative, an attribute fetch fails or projection rejects a vertex.
-The compositor's `read_area` scans every first UV pair, including rejected slots. Initialize those two values
-before the first rejection so neither implementation reads indeterminate floats. Keep the validity mask and the
-original bounds algorithm. Valid vertices overwrite both values. Verify the full Metal draw path on macOS.
-
-**Zero threads per group.** At `0ba96e3`, a direct `mfcs_dispatch` call with a zero axis in `tpg` can divide
-by zero in group planning. Reject that invalid plan before division. The Metal caller in `device.m` already
-normalizes zero dimensions to one. A zero number of groups still succeeds without submitting work.
-
-**Threadgroup offset vectors.** At `e9054f9`, Mesa accepted a synthetic eight-component, 32-bit load
-from the threadgroup offset table. UBSan stopped at the fifth write in `place_tg_buffers`, which used a
-four-element temporary. Size the temporary for `NIR_MAX_VEC_COMPONENTS` before translating the slot check.
-The corrected C pass and the Rust path passed Mesa validation and UBSan. AIR normally emits scalar loads.
-No hardware failure has been observed.
-
-**GPU test buffer allocation.** At `ca71b5d`, several workloads dereference newly allocated buffers without
-checking the handle or mapping, starting with the quad's vertices. Rust checks the handle, mapped capacity
-and alignment before borrowing any words. An unusable mapping returns setup status 2. This is a safety
-requirement for the port. Forcing a null mapping separately for the render target and the 96-byte vertex
-buffer in a temporary offline bridge produced status 2 in both runs. No allocation failure has been
-reproduced on hardware.
-
-**Partial job pool allocation (open).** At `8995a54` the native job setup checks the binning buffer to
-decide whether to allocate the pool. A failed first allocation can leave other buffers live and a retry can
-overwrite those pointers. If only the first succeeds, a retry can instead skip missing buffers. This is a
-code inspection finding. The Rust translation preserves the native behavior. Reproduce allocation failures
-and retries before changing ownership.
-
-**Overlapping GPU waits.** At `9d6b2a8`, the display can wait without the compositor lock. The writer wait
-reads a shared error after querying the queue. A concurrent display timeout during that query made a failed
-writer look unfinished in C and the first translation. The Rust backend now returns the status and fault from
-each wait directly. Native code that shares diagnostics and queue counters with Rust uses matching atomic
-accesses. The Rust queue regression interleaves a second thread during the fault query and checks both results.
-
-**Geometry configuration.** The C shader pipeline at `ab88ef7` copied geometry fields from Mesa even when
-no geometry shader was present. Mesa 26.3.2 initializes only As, Ve and Vc in that case. Rust initializes
-the whole configuration before the call. Unused geometry fields remain zero.
-
-**Failed layered compilation (open).** Early exits during geometry setup can retain a fragment or geometry
-program. At `ab88ef7`, `rp_destroy_locked` destroys only successful variants. The shader translation preserves
-that behavior. Reproduce with a failed layered pipeline and track ownership before changing cleanup.
-
-**AIR cache records.** At `ab88ef7`, Clang 18 at `-O2` left offsets 12 through 15 of `rp_disk_pair`
-uninitialized in `rp_disk_write`. The Rust cache requires initialized bytes for its input slice. The C producer
-now writes a zero word in that gap and copies the initialized stage records byte for byte. The header remains
-1,424 bytes with stage offsets 16 and 720. Existing records remain readable.
-
-**Concurrent device probes.** At `42f1d27`, the compiler and compositor protect their own initialization with
-different locks. Mesa calls back synchronously through one shared device pointer. Four concurrent probes in
-`device_parity` reproduced a callback using another thread’s backend in the initial Rust translation. That
-pointer could outlive the borrowed device. A dedicated mutex now covers only publication, probing and clearing
-the pointer. The regression check exercises 1,024 probes and checks the backend on every query.
-
-**HEVC reference counts.** At `35fe571`, native sample and parameter-set counts are 32-bit atomic integers.
-Rust callers can forget retained handles indefinitely. Wrapping the counter would permit a final release with
-live owners. Retention now stops on overflow before publishing another handle. No normal playback case is known
-to reach this limit.
-
-**Provider ownership.** The C provider at `35fe571` used CoreFoundation Create results and locked plane pointers
-without first checking all return values. The Rust boundary rejects missing objects, failed buffer locks and invalid
-row ranges before use. The provider fixture checks failed dictionary and number creation separately from the
-comparison because passing null handles to CoreFoundation is invalid.
-
-**Reentrant format change (open).** In both `engine.c` at `35fe571` and the Rust engine, a format change can
-drain outstanding output while holding the parser. A callback that reenters the parser could then wait for the
-feeder while the feeder waits for the callback. Ordinary nested decode and finish are covered. Reentry during
-a format change and nested destruction need focused reproduction. This port preserves the existing ordering.
-
-**Software decoder initialization.** At `68f9813`, `software.c` ignores errors from pthread key, mutex and condition
-creation and unconditionally releases the specification dictionary. These failures could allow use of invalid
-synchronization storage or a null CoreFoundation reference. The Rust boundary returns a failed resolve or open
-and releases initialized resources. It publishes the framework table only after successful resolution. This is a
-safety requirement for the port. These rare OS resource failures have not been reproduced on the Pi.
-
-**Pacing timestamp limits (open).** At `9811a22`, `pace_seen` in `media/hevc/src/pace.c` compares timestamps using
-`last + JUMP` and `last - JUMP`. These expressions can overflow signed 64-bit arithmetic near the endpoints.
-The Rust port uses `abs_diff` to preserve the strict one-second threshold wherever the C comparison is defined.
-The existing workload does not cover these extremes. No playback failure has been reproduced or native fix applied.
+The [memory and performance comparison](issues/README.md#memory-and-performance) tracks measured changes and
+unverified effects separately. Record board results under [hardware checks](issues/README.md#hardware-checks)
+and keep the source map’s target gates open until the corresponding workload passes.
 
 Treat a mismatch as a porting error until the evidence establishes otherwise. If C behavior is undefined or the
 expected result is unclear, pause that component and consult the documented interface or a focused reproduction.

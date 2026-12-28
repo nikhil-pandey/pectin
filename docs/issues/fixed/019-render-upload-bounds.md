@@ -1,0 +1,23 @@
+# P019 · Render upload rounding could reserve too little space
+
+[Tracker](../README.md) / [Fixed](README.md) · Memory · Native correction · Landed in `bf25001`
+
+| Host evidence | Raspberry Pi 5 |
+| --- | --- |
+| Calculated | Host only |
+
+At `23629e6`, the 256-byte upload alignment, 4 KiB backend rounding and
+cursor addition used 32-bit arithmetic. A bounded arithmetic check showed that a rounded reservation
+could be smaller than the requested copy. Reject requests whose page-rounded size cannot be represented
+and compare the cursor end in a wider type. The check did not allocate or copy oversized buffers.
+
+## How to verify
+
+Check the last representable page, the first unrepresentable page and a nearly full cursor. Verify the
+reservation covers the copy or fails before allocation.
+
+## Code and checks
+
+- [`resources.rs`](../../../crates/graphics-compiler/src/resources.rs)
+- [`upload_parity.c`](../../../tests/graphics/upload_parity.c)
+- [`mfcs.c`](../../../graphics/compiler/mfcs.c)

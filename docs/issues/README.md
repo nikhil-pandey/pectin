@@ -1,0 +1,102 @@
+# Pectin issue tracker
+
+[Open issues](open/README.md) · [Fixed issues and improvements](fixed/README.md) · [Hardware checks](#hardware-checks) · [How to update](#updating-the-tracker)
+
+This tracker lives in Git and works offline. Each issue has a permanent P number, a short evidence record and
+a way to check the result. **Open** includes both confirmed problems and leads that still need investigation.
+**Fixed** means a correction or improvement has landed. Host evidence and hardware verification are separate.
+
+The first review covers the [Rust migration](../rust-migration.md) from `2aef36e` through `815aa3d`. It combines
+the 39 findings from the migration record with 13 findings from the follow-up review. Earlier native corrections
+are listed separately so they do not count as benefits of Rust. The review used a Linux ARM64 host. No finding
+in that review was verified on a Raspberry Pi with the migrated build.
+
+| Index | Records | Pi check pending |
+| --- | ---: | ---: |
+| [Open](open/README.md) | 11 | 6 |
+| [Fixed and improved](fixed/README.md) | 41 | 18 |
+
+Start with [the confirmed GPU diagnostic abort](open/002-gpu-output-failure.md) for a host reproduction.
+For playback, investigate [queue contention](open/003-hevc-queue-lock.md) and
+[reentry during a format switch](open/050-hevc-format-reentry.md) separately. The former may affect frame
+pacing. The latter could stop the decoder from making progress.
+
+## Memory and performance
+
+| Finding | Result | Evidence |
+| --- | --- | --- |
+| [AIR bitcode buffers](fixed/001-air-input-buffer.md) | 16 leaked allocations totaling 129,744 bytes in C, zero leaks reported in Rust | LeakSanitizer across two host workloads |
+| [Depth pipeline](fixed/007-gpu-depth-pipeline.md) and [AIR shader cleanup](fixed/008-gpu-air-deserialization.md) | Partial failures now release the first successful allocation | Source inspection, no byte count measured |
+| [Texture pitch](fixed/013-texture-pitch.md) | Only Stencil8 still needs the native layout callback | Matching host output, time saved unknown |
+| [HEVC probing](open/004-hevc-probe-allocation.md) | 173,888 to 239,552 bytes requested per probe, an increase of 65,664 bytes | Compiled allocation arguments, resident cost unknown |
+| [HEVC frame pacing](open/003-hevc-queue-lock.md) | The queue lock covers more work | Contention and dropped frames need measurement |
+
+No frame-rate, throughput or latency improvement was established in the initial review. For a performance change,
+record the two revisions, exact workload, device, build mode, cache state, metric, units and repeated results.
+Keep allocation size, retained memory and peak resident memory distinct.
+
+## Evidence definitions
+
+| Host evidence | Meaning |
+| --- | --- |
+| Measured | A direct comparison quantifies the stated change. |
+| Confirmed | A reproducer, diagnostic or focused check demonstrated the stated behavior. |
+| Partial | A related path passed or some cases were checked. The record identifies the gap. |
+| Calculated | A boundary follows from the arithmetic. The corresponding operation may never have run. |
+| Inspected | Source comparison establishes a code change or suggests a risk. The failure was not reproduced. |
+
+**Pending** in the Pi column means a target check is still needed. **Host only** means the specific question can
+be answered on the host, even when the wider component still needs device testing. Use **Verified** only with a
+dated result for the affected build and workload. An offline command dump, simulated driver or cross-link does
+not establish hardware behavior.
+
+## Hardware checks
+
+Use the reference Pi 5 with 8 GB when available. The links group pending checks that can share a workload.
+Record each result separately, including passes that leave a suspected failure unconfirmed.
+
+| Workload | Pending issues |
+| --- | --- |
+| Shader compilation, uploads and texture setup | [P001](fixed/001-air-input-buffer.md), [P011](fixed/011-v3d-shader-upload.md), [P013](fixed/013-texture-pitch.md), [P044](fixed/044-geometry-configuration.md) |
+| WindowServer startup, concurrent draws and recovery | [P009](fixed/009-compositor-atomic-state.md), [P018](fixed/018-pipeline-memory-flags.md), [P020](open/020-compositor-initialization.md), [P022](open/022-duplicate-variants.md), [P029](fixed/029-shared-receipt.md), [P030](fixed/030-shared-callback.md), [P038](fixed/038-rejected-vertex-uv.md), [P043](fixed/043-overlapping-gpu-waits.md), [P047](fixed/047-device-probes.md) |
+| GPU diagnostic and allocation failures | [P007](fixed/007-gpu-depth-pipeline.md), [P041](fixed/041-gpu-buffer-checks.md), [P042](open/042-job-pool-retry.md) |
+| HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
+| Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
+
+The [hardware results](../status.md) describe particular builds and boards. Keep the
+[migration checklist](../rust-migration.md#verification-checklist-for-each-port) for whole-component verification.
+
+## Updating the tracker
+
+1. Search both indexes before filing. Pick the next unused number across both folders. For P053, use a filename
+   such as `053-short-description.md`. Keep the ID and filename when the issue moves.
+2. Start in `open/` for a new finding or `fixed/` for a change already in the code. Copy the format below.
+   Link the record from that folder’s `README.md` and update the counts and relevant tables here.
+3. When a correction lands, move the file to `fixed/`, record the fixing revision and keep the original evidence.
+   Update both indexes, the record’s navigation and links to the old path. Keep pending hardware work visible.
+   Reopen the same ID if the problem returns.
+4. Append a dated verification result with the revision, OS build, hardware or host, workload, expected and observed
+   outcomes and remaining uncertainty. Use relative links to checked-in sources and tests. Summarize observations
+   without committing private inputs, machine-specific paths or lab logs.
+
+```markdown
+# PNNN · Short description
+
+[Tracker](../README.md) / [Open](README.md) · Area · Origin · Seen at `revision`
+
+| Host evidence | Raspberry Pi 5 |
+| --- | --- |
+| Inspected | Pending |
+
+Describe the trigger, expected result, observed result or suspected failure, and impact.
+Include the affected function and comparison revision. Record the fix and its revision when available.
+
+## Next check
+
+Describe the workload, what to measure and how to recognize success or failure.
+
+## Code and checks
+
+- [Implementation](../../../path/to/source)
+- [Existing check](../../../path/to/check)
+```

@@ -12,7 +12,7 @@ For a new drive, use the [guided installer](../tools/prepare/README.md). It sele
 - Homebrew LLVM and LLD under `/opt/homebrew`, GNU Make as `gmake` and the `aarch64-elf-` GCC and binutils tools.
 - [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the host instruction translator, EL1 and EL2 code,
   optional Rosetta hook, HEVC driver and Metal plug-in. The first build downloads the pinned Bazel and Rust
-  toolchains. Run `bazelisk test //crates/...` to compare against C.
+  toolchains. See [which components still use native code](rust-migration.md#migration-record).
 - Paths without spaces for both the repository and the input directory.
 
 Run commands from the repository root. Place the inputs under `inputs/` or set `PECTIN_INPUTS` to an absolute path. Keep these files outside version control.
@@ -72,7 +72,10 @@ All boards share one kernel, [config.txt](../config/config.txt) and Metal plug-i
 
 The build is independent of the destination drive. The [installer](../tools/prepare/README.md#boot-settings) creates `cmdline.txt` when it prepares a new drive. **When updating an existing drive, keep its own `BOOT/cmdline.txt`.**
 
-Both `make` and `make test` verify the boot files, Apple platform identity, bundle signature, kernel signature records for both architectures and [bundled notices](#runtime-distribution), then regenerate `SHA256SUMS`. Run `make verify` to repeat these checks without rebuilding.
+Both `make` and `make test` [verify](../tests/runtime.py) the boot files, Apple platform identity, bundle signature
+and [bundled notices](#runtime-distribution). They check the kernel's signature records for the `arm64` and `arm64e`
+Metal slices and for `x86_64` when Intel support is included, then regenerate `SHA256SUMS`. Run `make verify` to
+repeat these checks without rebuilding.
 
 To check the files against an **existing** manifest before regenerating it, run this from the repository root.
 
@@ -90,6 +93,16 @@ To check the files against an **existing** manifest before regenerating it, run 
 **Update the kernel and signed `PectinMetal.bundle` together.** The kernel expects the plug-in name, class and signature hashes from the same build. Renaming an older bundle won’t work. A random boot seed makes kernel images differ between builds. Compare a deployed file with its own build manifest.
 
 The [compatibility rules](../kernel/translation/compatibility_26b131.py) adapt Apple’s release-specific image for the BCM2712. See [acknowledgments](../ACKNOWLEDGMENTS.md) for the kernel and driver foundations. Keep AMFI signature enforcement enabled. The [image builder](../kernel/image.py) rejects overrides. An adapted kernel cannot provide the same security guarantees as an Apple hardware installation.
+
+### Checking a Rust port
+
+`make test` runs the [native suites](../Makefile) against the local build. Run `bazelisk test //crates/...`
+separately for Rust unit tests, C comparisons and lint checks. The [CPU tests](../tests/cpu/run.py) also have a
+separate command, `make test-cpu`, which requires `qemu-system-aarch64` and the AArch64 cross-toolchain.
+
+Follow the [verification checklist](rust-migration.md#verification-checklist-for-each-port) for the affected
+component. Record host results and tests on the reference Pi 5 with 8 GB separately. Link any failures to the
+[issue tracker](issues/README.md) with the revision, build configuration and next check.
 
 ## Runtime distribution
 

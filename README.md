@@ -10,6 +10,7 @@
   <a href="#tested-boards">Tested boards</a> ·
   <a href="#what-doesnt-work">What doesn’t work</a> ·
   <a href="docs/">Docs</a> ·
+  <a href="docs/issues/README.md">Issue tracker</a> ·
   <a href="https://github.com/Cam396/ProjectMalum">Project Malum</a> (sister project)
 </p>
 
