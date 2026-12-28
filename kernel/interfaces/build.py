@@ -254,7 +254,14 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
-def build_rust_objects(root: Path, build: Path, callers: list[Path]) -> list[Path]:
+def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
+    command = ["ld.lld", "-r", "--gc-sections"]
+    for symbol in exports:
+        command.extend(["-u", symbol])
+    subprocess.run([*command, archive.resolve(strict=True), "-o", obj], check=True)
+
+
+def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
         "hevc-commands",
@@ -282,15 +289,12 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path]) -> list[Pat
     for crate in crates:
         name = crate.replace("-", "_")
         archive = root / "build/kernel/bazel-bin/crates" / crate / f"libpectin_{name}.a"
-        defined = subprocess.check_output(["llvm-nm", "-jg", "--defined-only", archive], text=True)
-        exports = sorted(imports.intersection(defined.splitlines()))
+        defined = subprocess.check_output(["llvm-nm", "-jg", "--defined-only", archive], text=True).splitlines()
+        exports = sorted(imports.intersection(defined))
         if not exports:
             raise ValueError(f"No native caller for Rust driver {crate}")
         obj = build / f"{name}.o"
-        command = ["ld.lld", "-r", "--gc-sections"]
-        for symbol in exports:
-            command.extend(["-u", symbol])
-        subprocess.run([*command, archive.resolve(strict=True), "-o", obj], check=True)
+        link_rust_object(archive, exports, obj)
         # Separate staticlibs can pull in the same strong definition from core
         # (e.g. CStr::from_bytes_until_nul). Only the native ABI is shared.
         subprocess.run([
@@ -298,6 +302,14 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path]) -> list[Pat
         ], check=True)
         check_rust_object(obj)
         objects.append(obj)
+        if synthetic and crate == "driver-wifi":
+            # Synthetic KPIs omit native Wi-Fi callers. Check their Rust code
+            # separately without adding unreferenced exports to the driver.
+            # llvm-nm also prints archive member headings beginning with pectin_.
+            wifi_exports = sorted({symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)})
+            inspection = build / "driver_wifi_abi.o"
+            link_rust_object(archive, wifi_exports, inspection)
+            check_rust_object(inspection)
     return objects
 
 
@@ -438,7 +450,7 @@ def main() -> None:
         opt = ["-Oz"] if src_name in compact else ["-Os"] if src_name in size_opt_sources else []
         subprocess.run([*cflags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
         callers.append(obj)
-    objs = build_rust_objects(root, build, callers) + callers
+    objs = build_rust_objects(root, build, callers, synthetic=args.synthetic_kpi) + callers
 
     # 3. Link at the exact addresses inside acfs, in ascending order
     ld_path = build / "pi5_kext.ld"
