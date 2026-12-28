@@ -5,8 +5,8 @@
 )]
 
 use crate::context::Context;
+use crate::float::Operands;
 use crate::hardware::{Controller, El1, Masked};
-use crate::instructions::Operands;
 use crate::{controller, shim};
 
 /// # Safety

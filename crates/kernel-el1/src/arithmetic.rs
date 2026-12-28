@@ -57,7 +57,7 @@ pub fn flags(word: u32, nzcv: u32, reg: u64, translated: bool) -> Option<u32> {
     }
 }
 
-const FPSR_IOC: u32 = 0x01;
+pub(crate) const FPSR_IOC: u32 = 0x01;
 const FPSR_IXC: u32 = 0x10;
 const FPSR_IDC: u32 = 0x80;
 const FPCR_FZ: u32 = 1 << 24;

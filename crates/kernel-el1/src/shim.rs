@@ -1,10 +1,11 @@
 //! Saved-state dispatch. XNU resumes at the saved PC, forwards the original
 //! exception, or retries through its normal user data-fault path.
 use crate::context::Context;
+use crate::float::Operands;
 use crate::hardware::El1;
-use crate::instructions::{self, Operands, VectorOp};
+use crate::instructions::{self, VectorOp};
 use crate::memory::{self, Fault};
-use crate::{arithmetic, unaligned};
+use crate::{arithmetic, complex, float, unaligned};
 
 #[repr(i32)]
 pub enum Status {
@@ -61,19 +62,19 @@ fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
         return Ok(());
     }
 
-    if instructions::is_float(word, translated) {
+    if arithmetic::is_rounding(word) || (translated && float::x86_operation(word).is_some()) {
         float(el1, state, word, translated)?;
         state.pc = next;
         return Ok(());
     }
 
-    if instructions::complex_vm(word).is_some() {
+    if complex::vm(word).is_some() {
         // FCMA and FHM often occur in long runs. Check for a valid SIMD
         // context before reading any register, including on a single step.
         let single_step = state.cpsr & (1 << 21) != 0;
         let (neon, resume) = state.neon_and_pc().ok_or(Fault::Unhandled)?;
         for word in instruction.words(single_step) {
-            let Some(vm) = instructions::complex_vm(word) else {
+            let Some(vm) = complex::vm(word) else {
                 break;
             };
             let mut operands = Operands {

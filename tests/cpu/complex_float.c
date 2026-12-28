@@ -5,6 +5,19 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef PECTIN_RUST_EL1
+_Static_assert(ComplexNone == 0 && ComplexMultiply == 1 && ComplexMultiplyElement == 2 && ComplexAdd == 3 &&
+               WidenMultiply == 4 && WidenMultiplyElement == 5 && sizeof(enum complex_operation) == 4 &&
+               VectorMultiplyAdd == 0 && VectorAdd == 1 && sizeof(enum vector_operation) == 4,
+               "operation discriminants in complex.rs");
+enum complex_operation pectin_complex_operation(uint32_t);
+uint32_t pectin_complex_float(uint32_t, struct float_operands *, uint32_t,
+                              uint32_t (*)(enum vector_operation, uint32_t, uint64_t[2],
+                                           const uint64_t[2], const uint64_t[2], uint32_t));
+#define complex_operation(word) pectin_complex_operation(word)
+#define complex_float(word, operands, fpcr) pectin_complex_float(word, operands, fpcr, vector_run)
+#endif
+
 struct state { uint64_t v[6], fpsr, fpcr; };
 
 // Each entry is one instruction on V0 (Vd), V1 (Vn) and V2 (Vm) and a return.

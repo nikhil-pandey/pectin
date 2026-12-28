@@ -5,10 +5,9 @@
     reason = "volatile access to exception-frame register slots"
 )]
 
+use crate::float::Vector;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
-
-pub type Vector = [u64; 2];
 
 #[repr(C)]
 pub struct Context {

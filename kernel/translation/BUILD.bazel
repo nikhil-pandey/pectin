@@ -45,3 +45,14 @@ cc_library(
     visibility = ["//tests/cpu:__pkg__"],
     deps = [":arithmetic_headers"],
 )
+
+cc_library(
+    name = "complex_float",
+    testonly = True,
+    srcs = ["complex_float.S"],
+    hdrs = ["complex_float.h"],
+    includes = ["."],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//tests/cpu:__pkg__"],
+    deps = [":x86_float"],
+)

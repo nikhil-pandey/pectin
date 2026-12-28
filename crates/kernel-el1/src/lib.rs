@@ -9,6 +9,8 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod arithmetic;
+mod complex;
+mod float;
 mod irq;
 
 // Hosted workloads exercise the same value-only decisions without linking

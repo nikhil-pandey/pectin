@@ -16,6 +16,10 @@ These ports retain Cam396's Project Malum credit, the shared vector arithmetic a
 The [EL1 integer helpers](crates/kernel-el1/src/arithmetic.rs) retain this credit for the FlagM and rounding
 operations translated from [flagm.h](kernel/translation/flagm.h), [rounding.h](kernel/translation/rounding.h)
 and the translated flag behavior in [x86_float.h](kernel/translation/x86_float.h) at `a97cc21`.
+The [scalar](crates/kernel-el1/src/float.rs) and [complex](crates/kernel-el1/src/complex.rs) operand helpers
+retain Cam396's credit for [x86_float.h](kernel/translation/x86_float.h) and
+[complex_float.h](kernel/translation/complex_float.h) at `1c256e0`. Rust selects operands and processes flags.
+The native assembly still performs floating-point arithmetic and preserves the live registers.
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s

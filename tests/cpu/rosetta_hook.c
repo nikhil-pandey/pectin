@@ -3,7 +3,7 @@
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
-#include "x86_float.h"
+#include "x86_host.h"
 #include <assert.h>
 #ifdef __APPLE__
 #include <libkern/OSCacheControl.h>

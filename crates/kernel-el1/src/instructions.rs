@@ -1,35 +1,27 @@
 //! Operand snapshots and native instruction helpers shared with the CPU suites.
 #![allow(
     unsafe_code,
-    reason = "C linkage to the header-only instruction helpers"
+    reason = "C instruction helpers and native floating-point assembly"
 )]
 
-use crate::arithmetic;
-use crate::context::Vector;
+use crate::float::{Operands, Vector};
 use crate::hardware::Masked;
+use crate::{complex, float};
 
-#[repr(C)]
-pub struct Operands {
-    pub vd: Vector,
-    pub vn: Vector,
-    pub vm: Vector,
-}
-
-// fast_path.S saves three Q registers at SP and starts the GPR spill at +48.
-const _: () = {
-    assert!(size_of::<Operands>() == 48 && align_of::<Operands>() == 8);
-    assert!(core::mem::offset_of!(Operands, vn) == 16);
-    assert!(core::mem::offset_of!(Operands, vm) == 32);
-};
-
-// SAFETY: el1_bindings.c uses these exact integer widths and the float_operands
-// layout checked above. Header functions retain no pointers.
+// SAFETY: el1_bindings.c takes the declared integer widths. x86_float.S
+// and complex_float.S use the AArch64 C ABI and 16-byte snapshots. None
+// of these helpers retain pointers.
 unsafe extern "C" {
     safe fn el1_instruction(word: u32) -> u32;
-    safe fn el1_is_x86_float(word: u32) -> i32;
-    fn el1_x86_float(word: u32, operands: &mut Operands, fpcr: u32) -> u32;
-    safe fn el1_complex_vm(word: u32) -> u32;
-    fn el1_complex_float(word: u32, operands: &mut Operands, fpcr: u32) -> u32;
+    fn x86_run(operation: u32, wide: u32, values: &mut Vector, fpcr: u32) -> u32;
+    fn vector_run(
+        operation: u32,
+        size: u32,
+        d: &mut Vector,
+        n: &Vector,
+        m: &Vector,
+        fpcr: u32,
+    ) -> u32;
     safe fn el1_vector_op(word: u32) -> u32;
     fn el1_sha512_result(op: u32, d: &Vector, n: &Vector, m: &Vector, result: &mut Vector);
     fn el1_lane_result(op: u32, n: u64, m: u64, a: u64, rotate: u32) -> u64;
@@ -39,34 +31,29 @@ pub fn replacement(word: u32) -> u32 {
     el1_instruction(word)
 }
 
-pub fn is_float(word: u32, translated: bool) -> bool {
-    arithmetic::is_rounding(word) || (translated && el1_is_x86_float(word) != 0)
-}
-
-pub fn complex_vm(word: u32) -> Option<u32> {
-    let vm = el1_complex_vm(word);
-    (vm < 32).then_some(vm)
-}
-
 impl Masked {
     pub fn complex_float(&self, word: u32, operands: &mut Operands, fpcr: u32) -> u32 {
-        // SAFETY: complex_float.h validates the instruction and works on
-        // exclusive snapshots. complex_float.S saves the live FP state while
-        // the caller holds IRQ and FIQ masked around the vector operation.
-        unsafe { el1_complex_float(word, operands, fpcr) }
+        complex::registers(word, operands, fpcr, |operation, size, d, n, m, control| {
+            // SAFETY: Only FMLA (0) and FADD (1) with size 1..=3 reach the
+            // assembly table. The three snapshots are distinct. IRQ and FIQ
+            // remain masked while vector_run saves and restores live FP state.
+            unsafe { vector_run(operation, size, d, n, m, control) }
+        })
     }
 
     pub fn float(&self, word: u32, operands: &mut Operands, fpcr: u32, translated: bool) -> u32 {
-        if arithmetic::is_rounding(word) {
-            operands.vd = operands.vn;
-            return arithmetic::round_registers(word, &mut operands.vd, fpcr);
-        }
-        if !translated {
-            return 0;
-        }
-        // SAFETY: EL1 owns all three initialized operands. x86_float.S saves
-        // and restores live FP state while the caller has IRQ and FIQ masked.
-        unsafe { el1_x86_float(word, operands, fpcr) }
+        float::registers(
+            word,
+            operands,
+            fpcr,
+            translated,
+            |operation, wide, values, control| {
+                // SAFETY: x86_operation selects an existing table entry, wide
+                // is one bit and values holds two initialized words. x86_run
+                // preserves FP state while the caller holds IRQ and FIQ masked.
+                unsafe { x86_run(operation, wide, values, control) }
+            },
+        )
     }
 }
 

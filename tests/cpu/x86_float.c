@@ -1,6 +1,6 @@
-// Compares x86_float.h with this Mac's cores in the mode that Rosetta 2 uses: FPCR.NEP keeps the upper part
+// Compares scalar emulation with this Mac's cores in the mode that Rosetta 2 uses: FPCR.NEP keeps the upper part
 // of the register, and FPCR.AH follows the x86 rules for NaN, minimum, maximum and underflow.
-#include "x86_float.h"
+#include "x86_host.h"
 #include <stdio.h>
 #include <sys/sysctl.h>
 

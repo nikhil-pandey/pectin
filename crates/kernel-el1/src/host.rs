@@ -4,7 +4,8 @@
     reason = "C linkage for the host CPU workloads in tests/cpu"
 )]
 
-use crate::{arithmetic, irq};
+use crate::float::{Operands, Vector};
+use crate::{arithmetic, complex, float, irq};
 
 // SAFETY: The host archive provides this integer-only symbol for platform.c.
 #[unsafe(no_mangle)]
@@ -43,4 +44,59 @@ extern "C" fn pectin_is_rounding(word: u32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_round_registers(word: u32, value: &mut [u64; 2], fpcr: u32) -> u32 {
     arithmetic::round_registers(word, value, fpcr)
+}
+
+// SAFETY: Unique hosted export. x86_host.h checks the X86None discriminant.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_x86_operation(word: u32) -> u32 {
+    float::x86_operation(word).unwrap_or(27)
+}
+
+/// # Safety
+/// The caller lends an exclusive, initialized three-register snapshot and
+/// supplies x86_run from x86_float.S for this call.
+// SAFETY: Unique host symbol matching the declaration in x86_host.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_float_registers(
+    word: u32,
+    operands: &mut Operands,
+    fpcr: u32,
+    translated: i32,
+    run: unsafe extern "C" fn(u32, u32, &mut Vector, u32) -> u32,
+) -> u32 {
+    float::registers(
+        word,
+        operands,
+        fpcr,
+        translated != 0,
+        |operation, wide, values, control| {
+            // SAFETY: The decoder selects a valid table index and precision.
+            // x86_run borrows the initialized pair only for the call.
+            unsafe { run(operation, wide, values, control) }
+        },
+    )
+}
+
+// SAFETY: Unique hosted export matching enum complex_operation in complex_float.c.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_complex_operation(word: u32) -> complex::Operation {
+    complex::operation(word)
+}
+
+/// # Safety
+/// The caller lends an exclusive, initialized three-register snapshot and
+/// supplies vector_run from complex_float.S for this call.
+// SAFETY: Unique host symbol matching the declaration in complex_float.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_complex_float(
+    word: u32,
+    operands: &mut Operands,
+    fpcr: u32,
+    run: unsafe extern "C" fn(u32, u32, &mut Vector, &Vector, &Vector, u32) -> u32,
+) -> u32 {
+    complex::registers(word, operands, fpcr, |operation, size, d, n, m, control| {
+        // SAFETY: vector_run accepts the decoded FADD or FMLA and size
+        // 1..=3. All three initialized snapshots are distinct and live.
+        unsafe { run(operation, size, d, n, m, control) }
+    })
 }

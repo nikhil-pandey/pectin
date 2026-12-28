@@ -5,9 +5,11 @@ rust_static_library(
     name = "kernel-el1",
     srcs = [
         "src/arithmetic.rs",
+        "src/complex.rs",
         "src/context.rs",
         "src/controller.rs",
         "src/entry.rs",
+        "src/float.rs",
         "src/hardware.rs",
         "src/host.rs",
         "src/instructions.rs",
@@ -40,7 +42,11 @@ test_suite(
         ":rustfmt",
         "//tests/cpu:arithmetic_c",
         "//tests/cpu:arithmetic_rust",
+        "//tests/cpu:complex_float_c",
+        "//tests/cpu:complex_float_rust",
         "//tests/cpu:platform_c",
         "//tests/cpu:platform_rust",
+        "//tests/cpu:x86_float_c",
+        "//tests/cpu:x86_float_rust",
     ],
 )

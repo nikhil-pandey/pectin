@@ -9,10 +9,10 @@ config_setting(
 
 [
     cc_test(
-        name = "arithmetic_" + implementation,
+        name = workload + "_" + implementation,
         size = "medium",
-        srcs = ["arithmetic.c"],
-        copts = ["-std=c11", "-O2", "-UNDEBUG", "-Wall", "-Wextra", "-Werror", "-Wno-format"],
+        srcs = [workload + ".c"] + headers,
+        copts = ["-std=c11", "-O2", "-UNDEBUG", "-Wall", "-Wextra", "-Werror"] + flags,
         features = select({
             ":sanitize": ["asan"],
             "//conditions:default": [],
@@ -20,8 +20,13 @@ config_setting(
         local_defines = ["PECTIN_RUST_EL1"] if implementation == "rust" else [],
         target_compatible_with = ["@platforms//cpu:aarch64", "@platforms//os:macos"],
         visibility = ["//crates/kernel-el1:__pkg__"],
-        deps = ["//kernel/translation:arithmetic_headers"] + deps,
+        deps = ["//kernel/translation:" + library] + deps,
     )
+    for workload, library, headers, flags in [
+        ("arithmetic", "arithmetic_headers", [], ["-Wno-format"]),
+        ("complex_float", "complex_float", [], []),
+        ("x86_float", "x86_float", ["x86_host.h"], ["-Wno-format"]),
+    ]
     for implementation, deps in [
         ("c", []),
         ("rust", ["//crates/kernel-el1"]),
@@ -59,7 +64,7 @@ cc_test(
     cc_test(
         name = "rosetta_hook_" + implementation,
         size = "medium",
-        srcs = ["rosetta_hook.c"],
+        srcs = ["rosetta_hook.c", "x86_host.h"],
         copts = ["-O2", "-UNDEBUG"],
         local_defines = ["PECTIN_RUST_EL1"] if implementation == "rust" else [],
         target_compatible_with = ["@platforms//cpu:aarch64"],
