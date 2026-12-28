@@ -4,6 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 TREE_SRCS = [
     "src/board.rs",
     "src/main.rs",
+    "src/nvram.rs",
     "src/tree.rs",
     "src/usb.rs",
 ]

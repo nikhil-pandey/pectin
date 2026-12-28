@@ -3,6 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod board;
+mod nvram;
 mod tree;
 mod usb;
 
@@ -52,7 +53,6 @@ fn build() -> Result<()> {
         hevc: number()? != 0,
         wifi: number()? != 0,
         seed: field(&mut input)?.try_into()?,
-        bank: field(&mut input)?.try_into()?,
         policy: field(&mut input)?,
         product: field(&mut input)?,
         soc: field(&mut input)?,

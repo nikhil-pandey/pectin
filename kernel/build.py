@@ -77,7 +77,7 @@ def main():
     os.environ.update(
         PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/bin:" + os.environ["PATH"],
         PECTIN_INPUTS=str(INPUT), PECTIN_DOWNLOADS_DIR=str(APPLE),
-        PECTIN_PROBES_DIR=str(ROOT / "platform/device-tree"), PECTIN_WORK_DIR=str(WORK),
+        PECTIN_WORK_DIR=str(WORK),
         PECTIN_WIFI_NATIVE_RUNTIME="1",
         PYTHONDONTWRITEBYTECODE="1")
     linked = prepare_kernel(source, translated, shim)

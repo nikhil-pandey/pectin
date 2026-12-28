@@ -5,12 +5,10 @@ import re
 import zlib
 from pathlib import Path
 
-if os.environ.get("PECTIN_PROBES_DIR"): sys.path.insert(0, os.environ["PECTIN_PROBES_DIR"])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from freestanding import build_archive, build_host_tool, verify_code
 from image import output_file
-from nvram import NVRAMBootSpec, empty_bank
 
 SRC = Path(__file__).resolve().parent / "shim"
 WORK  = Path(os.environ.get("PECTIN_WORK_DIR", "build/work"))
@@ -116,7 +114,6 @@ def serial_device_offset(dt_blob: bytes, location: tuple[int, int]) -> int:
 def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, trust_size, fb_fallback_pa,
                fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio, hcd_descriptor, wifi_descriptor):
     """Send the existing 26B131 inputs once and receive the tree and the Stage 1 index."""
-    bank = empty_bank(NVRAMBootSpec(format="chrp-v2", bank_size=0x4000, bank_count=1, common_end=0x2000))
     policy = struct.pack("<Q", int(args.sip_config, 0)) if args.sip_config else b""
     numbers = struct.pack(
         "<17Q", PHYS_BASE, dram_size, managed_mem, panic_pa, PANIC_SIZE, TC_PA, trust_size,
@@ -128,7 +125,7 @@ def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, tru
         return value.encode() + b"\0" if value else b""
 
     request = bytearray(numbers)
-    for field in (seed, bank, policy, optional_name(args.product_name), optional_name(args.soc_name),
+    for field in (seed, policy, optional_name(args.product_name), optional_name(args.soc_name),
                   optional_name(args.boot_uuid), hcd_descriptor, wifi_descriptor):
         request.extend(struct.pack("<I", len(field)))
         request.extend(field)

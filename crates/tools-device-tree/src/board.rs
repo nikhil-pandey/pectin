@@ -1,7 +1,7 @@
 //! Pi 5 edits to the 26B131 Apple DeviceTree from kernel/pack.py at da19de3.
 //! Only the hardware values already supplied by that packer belong here.
 
-use crate::{tree::DeviceTree, usb::add_usb_bridge};
+use crate::{nvram, tree::DeviceTree, usb::add_usb_bridge};
 
 const ROOT: &str = "/device-tree";
 const CHOSEN: &str = "/device-tree/chosen";
@@ -31,7 +31,6 @@ pub struct Configuration<'a> {
     pub hevc: bool,
     pub wifi: bool,
     pub seed: &'a [u8; 256],
-    pub bank: &'a [u8; 0x4000],
     pub policy: &'a [u8],
     pub product: &'a [u8],
     pub soc: &'a [u8],
@@ -98,12 +97,13 @@ impl Configuration<'_> {
 
     fn memory(&self, tree: &mut DeviceTree) -> Result<(), String> {
         // macOS removes the proxy once read. The driver starts from the second copy.
-        tree.put(CHOSEN, "nvram-proxy-data", self.bank)?;
-        tree.put(CHOSEN, "pectin-nvram-bank", self.bank)?;
-        tree.put_u32(CHOSEN, "nvram-bank-size", 0x4000)?;
+        let bank = nvram::empty_bank();
+        tree.put(CHOSEN, "nvram-proxy-data", bank.as_slice())?;
+        tree.put(CHOSEN, "pectin-nvram-bank", bank.as_slice())?;
+        tree.put_u32(CHOSEN, "nvram-bank-size", nvram::BANK_SIZE as u32)?;
         tree.put_u32(CHOSEN, "nvram-bank-count", 1)?;
         tree.put_u32(CHOSEN, "nvram-current-bank", 0)?;
-        tree.put_u32(CHOSEN, "nvram-total-size", 0x4000)?;
+        tree.put_u32(CHOSEN, "nvram-total-size", nvram::BANK_SIZE as u32)?;
         tree.put(
             "/device-tree/memory",
             "reg",

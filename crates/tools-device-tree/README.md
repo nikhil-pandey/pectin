@@ -7,10 +7,15 @@ The [bridge attribution](../../docs/apple-usb.md#source-and-credit) applies to t
 
 ## Packer interface
 
-The packer sends 17 little-endian 64-bit fields in the order read by [main.rs](src/main.rs). Eight byte strings
-follow, each prefixed by its little-endian 32-bit length. They carry the random seed, initial NVRAM bank, policy
+The packer sends 17 little-endian 64-bit fields in the order read by [main.rs](src/main.rs). Seven byte strings
+follow, each prefixed by its little-endian 32-bit length. They carry the random seed, policy
 bytes, product name, SoC name, boot UUID and both radio descriptors. The remaining bytes are the Apple template.
 Keep this input and the output local.
+
+The [CHRP v2 encoder](src/nvram.rs) creates a 16 KiB generation-one bank with the system partition at
+`0x2000`. It computes each header checksum and the bank Adler-32 over the generation and everything after it.
+Both `nvram-proxy-data` and `pectin-nvram-bank` receive those bytes because XNU consumes the first property.
+Compare both copies with [empty_bank](../../platform/device-tree/nvram.py) when changing the layout.
 
 The response begins with the tree length and serial property name offset as little-endian 32-bit values,
 then a one-byte flag recording removal of the utility node. The serialized tree follows. Each subsequent
