@@ -57,7 +57,7 @@ pub static pectin_rtc_protocol: [u32; 12] = [
 // SAFETY: Unique RTC symbol taking a register number by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_rtc_valid_reg(reg: u32) -> bool {
-    reg <= mailbox::BATTERY
+    mailbox::valid_register(reg)
 }
 
 /// # Safety
@@ -109,11 +109,11 @@ pub unsafe extern "C" fn pectin_rtc_evaluate(
     now: u64,
     out: &mut MaybeUninit<u32>,
 ) -> WriteDecision {
-    let Some(target) = clock::epoch(seconds, ns) else {
-        return WriteDecision::RejectInvalid;
-    };
-    out.write(target);
-    history.evaluate(target, now)
+    let (decision, target) = history.evaluate_utc(seconds, ns, now);
+    if !matches!(decision, WriteDecision::RejectInvalid) {
+        out.write(target);
+    }
+    decision
 }
 
 // SAFETY: The calendar and monotonic readings are passed by value.

@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -10,30 +10,41 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+SENSOR_SRCS = [
+    "src/cooling.rs",
+    "src/fan.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/smc.rs",
+    "src/smc_ffi.rs",
+]
+
 rust_static_library(
     name = "driver-sensors",
-    srcs = [
-        "src/cooling.rs",
-        "src/fan.rs",
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/smc.rs",
-        "src/smc_ffi.rs",
-    ],
+    srcs = SENSOR_SRCS,
     crate_name = "pectin_driver_sensors",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/platform-firmware"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = SENSOR_SRCS + ["src/fan/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = ["//crates/platform-firmware"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-sensors"],
+    targets = [":driver-sensors", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-sensors"],
+    targets = [":driver-sensors", ":unit"],
 )
 
 test_suite(
@@ -41,6 +52,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:fan_cpp",
         "//tests/drivers:fan_rust",
     ],

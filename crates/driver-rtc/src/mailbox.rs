@@ -13,6 +13,10 @@ pub const CHARGE_MIN: u32 = 5;
 pub const CHARGE_MAX: u32 = 6;
 pub const BATTERY: u32 = 7;
 
+pub fn valid_register(reg: u32) -> bool {
+    reg <= BATTERY
+}
+
 pub type Frame = [u32; 8];
 const BYTES: u32 = size_of::<Frame>() as u32;
 const PAYLOAD: u32 = 8;

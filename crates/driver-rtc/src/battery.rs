@@ -5,6 +5,7 @@ use core::mem::MaybeUninit;
 const BATTERY_PRESENT_MIN_MV: u32 = 1_000;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct BatteryTelemetry {
     pub bbat_ok: bool,
     pub chg_ok: bool,

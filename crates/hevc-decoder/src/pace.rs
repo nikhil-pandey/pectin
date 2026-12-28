@@ -4,6 +4,10 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+// The contexts archive sets cfg(test) for the native CABAC workload only.
+#[cfg(all(test, feature = "library"))]
+mod tests;
+
 const LEVELS: usize = 8;
 const ALL: u8 = LEVELS as u8 - 1;
 const WINDOW: u32 = 64;

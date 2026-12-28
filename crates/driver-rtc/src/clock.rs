@@ -31,6 +31,7 @@ pub fn to_calendar(offset: i64, monotonic: u64) -> Option<(u64, u32)> {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct WriteLimiter {
     pub has_written: bool,
     pub last_epoch: u32,
@@ -38,6 +39,7 @@ pub struct WriteLimiter {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum WriteDecision {
     Write = 0,
     RejectInvalid = 1,
@@ -45,7 +47,15 @@ pub enum WriteDecision {
 }
 
 impl WriteLimiter {
-    pub fn evaluate(&self, target: u32, now: u64) -> WriteDecision {
+    // Debounced writes still report the rounded epoch. Zero is outside the valid epoch range.
+    pub fn evaluate_utc(&self, seconds: u64, ns: u32, now: u64) -> (WriteDecision, u32) {
+        let Some(target) = epoch(seconds, ns) else {
+            return (WriteDecision::RejectInvalid, 0);
+        };
+        (self.evaluate(target, now), target)
+    }
+
+    fn evaluate(&self, target: u32, now: u64) -> WriteDecision {
         let elapsed = now.saturating_sub(self.last_write_us);
         if !self.has_written || elapsed >= DEBOUNCE_US {
             return WriteDecision::Write;
@@ -60,12 +70,14 @@ impl WriteLimiter {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Sample {
     pub raw: u32,
     pub readable: bool,
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Snapshot {
     pub time: Sample,
     pub battery: BatteryTelemetry,

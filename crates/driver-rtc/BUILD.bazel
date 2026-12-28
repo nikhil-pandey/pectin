@@ -1,30 +1,43 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(["native/rtc_policy.hpp"], visibility = ["//tests/drivers:__pkg__"])
 
+RTC_SRCS = [
+    "src/battery.rs",
+    "src/clock.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/mailbox.rs",
+]
+
 rust_static_library(
     name = "driver-rtc",
-    srcs = [
-        "src/battery.rs",
-        "src/clock.rs",
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/mailbox.rs",
-    ],
+    srcs = RTC_SRCS,
     crate_name = "pectin_driver_rtc",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = RTC_SRCS + [
+        "src/tests.rs",
+        "src/tests/firmware.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-rtc"],
+    targets = [":driver-rtc", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-rtc"],
+    targets = [":driver-rtc", ":unit"],
 )
 
 test_suite(
@@ -32,6 +45,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:rtc_cpp",
         "//tests/drivers:rtc_rust",
     ],

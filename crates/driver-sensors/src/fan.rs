@@ -4,6 +4,9 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(test)]
+mod tests;
+
 // Shared with platform/bcm2712/cooling.hpp and drivers/sensors/fan_rp1.hpp.
 #[repr(C)]
 pub(crate) struct Step {
@@ -24,6 +27,7 @@ pub(crate) struct Config {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Telemetry {
     temp_millic: u32,
     duty: u32,
@@ -37,6 +41,7 @@ pub(crate) struct Telemetry {
 }
 
 #[repr(i32)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum RequestResult {
     Success,
     Busy,
@@ -46,7 +51,9 @@ pub(crate) enum RequestResult {
 }
 
 #[repr(u32)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq, Default))]
 pub(crate) enum Condition {
+    #[cfg_attr(test, default)]
     Unobserved,
     Stopped,
     Starting,
@@ -65,6 +72,7 @@ pub(crate) fn pwm_ticks(period_ns: u32, level: u32) -> u32 {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Trips {
     raised: [bool; 4],
 }
@@ -89,12 +97,14 @@ impl Trips {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 struct Point {
     duty: u32,
     rpm: u32,
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Range {
     low: Point,
     high: Point,
@@ -116,6 +126,7 @@ impl Range {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Controller {
     state: Telemetry,
     policy: Trips,

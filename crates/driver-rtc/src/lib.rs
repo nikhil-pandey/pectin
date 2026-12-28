@@ -11,3 +11,6 @@ mod battery;
 mod clock;
 mod ffi;
 mod mailbox;
+
+#[cfg(test)]
+mod tests;
