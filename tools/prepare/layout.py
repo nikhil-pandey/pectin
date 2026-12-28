@@ -36,6 +36,21 @@ APFS = "7C3457EF-0000-11AA-AA11-00306543ECAC"
 
 
 def partition_map(size, root):
+    # Generate the same identities in the same order as the prebuilt path.
+    partitions = [(STORE, uuid4()), (EFI, uuid4()), (APFS, root), (ISC, uuid4())]
+    ids = b"".join(UUID(kind).bytes_le + guid.bytes_le for kind, guid in partitions) + uuid4().bytes_le
+    data = installer_output(ids, "gpt", str(size), failure="Failed to generate the partition map")
+    if len(data) != (34 + 33) * SECTOR:
+        raise ValueError("Unexpected partition map size")
+    # Derive the byte ranges from the actual GPT entries used by the writer.
+    parts = []
+    for index, (kind, guid) in enumerate(partitions):
+        first, last, name = struct.unpack_from("<32xQQ8x72s", data, 2 * SECTOR + index * 128)
+        parts.append((kind, name.decode("utf-16le").rstrip("\0"), first * SECTOR, (last + 1) * SECTOR, guid))
+    return bytearray(data[:34 * SECTOR]), bytearray(data[34 * SECTOR:]), parts
+
+
+def prebuilt_partition_map(size, root):
     if size < MIN_DRIVE or size % SECTOR:
         raise ValueError("A drive of at least 32 GB with 512-byte logical sectors is required")
     last = size // SECTOR - 1
@@ -178,11 +193,15 @@ def installer_tool():
     return build_host_tool("tools-installer")
 
 
-def render_boot_file(template, *args):
-    result = subprocess.run([installer_tool(), *args], input=template.encode(), capture_output=True)
+def installer_output(data, *args, failure):
+    result = subprocess.run([installer_tool(), *args], input=data, capture_output=True)
     if result.returncode:
-        raise ValueError(result.stderr.decode().rstrip("\n") or "Failed to render boot settings")
-    return result.stdout.decode()
+        raise ValueError(result.stderr.decode().rstrip("\n") or failure)
+    return result.stdout
+
+
+def render_boot_file(template, *args):
+    return installer_output(template.encode(), *args, failure="Failed to render boot settings").decode()
 
 
 def boot_command(template, root, *, hdmi_boot="logo", uart_log="brief"):
@@ -293,7 +312,8 @@ def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
     if ssh_key and (not user or not ssh):
         raise ValueError("--ssh-key requires --account and --ssh")
     root = uuid4()
-    primary, secondary, parts = partition_map(size, root)
+    make_map = prebuilt_partition_map if prebuilt else partition_map
+    primary, secondary, parts = make_map(size, root)
     boot = work / "boot"
     shutil.copytree(runtime / "BOOT", boot)
     command = prebuilt_boot_command if prebuilt else boot_command

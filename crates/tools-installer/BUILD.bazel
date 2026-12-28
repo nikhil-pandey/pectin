@@ -3,6 +3,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 INSTALLER_SRCS = [
     "src/boot.rs",
+    "src/gpt.rs",
     "src/main.rs",
 ]
 

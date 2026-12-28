@@ -127,9 +127,10 @@ The command checks the completion record against the setup partition's unique ID
 
 The Swift package exposes release selection, download, drive discovery and preparation to the CLI. The Python build scripts use the existing runtime compiler and create the volume files. A separate privileged step opens only the confirmed drive or SD card and drops privileges before copying data. By default, the command reads each written range back before ejecting the drive.
 
-Source-based drive preparation uses the [Rust renderer](../../crates/tools-installer/README.md) for per-drive
-boot settings, including when the runtime is reused. An explicit `--runtime` keeps the Python renderer and
-requires no Bazel installation. The `build` command stops before per-drive settings are applied.
+Source-based drive preparation uses the [Rust installer tool](../../crates/tools-installer/README.md) for the
+partition map and BOOT settings, including when the runtime is reused. Both use the same new system partition
+UUID. An explicit `--runtime` uses Python for both operations and requires no Bazel installation. The `build`
+command stops before drive preparation.
 
 To [check a Rust port](../../docs/rust-migration.md#verification-checklist-for-each-port) in this checkout, run
 `./pectin-prepare build` without `--runtime`. The [installer](prepare.py) reuses a verified build when its source key
