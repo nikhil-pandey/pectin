@@ -4,8 +4,11 @@
 
 mod cli;
 mod dashboard;
+mod devices;
 mod history;
 mod output;
+mod setup;
+mod status;
 mod trial;
 
 use std::io::{self, Write};
@@ -14,12 +17,41 @@ use std::process::ExitCode;
 
 use pectin_tools_lab::{Result, SshFailure, hosts, logs::Journal, monitor, recovery::Action, uart};
 
-use cli::{Command, Uart};
+use cli::{Command, HostAction, Uart};
 use output::{BAD, BOLD, DIM, GOOD, LABEL, WARNING, escape};
+use pectin_tools_lab::inventory::{Inventory, Observation};
 
 fn run(command: Command) -> Result<ExitCode> {
     match command {
-        Command::Hosts { config } => list_hosts(config.as_deref())?,
+        Command::Init(args) => setup::init(args)?,
+        Command::Prepare => setup::prepare()?,
+        Command::Config => devices::config()?,
+        Command::Discover { config, bonjour } => devices::discover(config.as_deref(), bonjour)?,
+        Command::Doctor { name, local } => devices::doctor(name.as_deref(), local)?,
+        Command::Ssh { name } => {
+            let device = devices::saved(name.as_deref())?;
+            let result = pectin_tools_lab::shell(&device)?;
+            return Ok(ExitCode::from(result.code().unwrap_or(1) as u8));
+        }
+        Command::Hosts {
+            command,
+            config,
+            ssh,
+            refresh,
+        } => match command {
+            Some(HostAction::Add(args)) => setup::add(args)?,
+            Some(HostAction::Edit { name }) => setup::edit(&name)?,
+            Some(HostAction::Show { name }) => devices::show(&name)?,
+            Some(HostAction::Remove { name }) => {
+                Inventory::open()?.remove(&name)?;
+                writeln!(
+                    output::stdout(),
+                    "{GOOD}Removed {name}{GOOD:#} from this controller. Key files and the Pi are unchanged."
+                )?;
+            }
+            None if config.is_some() || ssh => list_hosts(config.as_deref())?,
+            None => devices::list(refresh)?,
+        },
         Command::Logs(options) => history::run(options)?,
         Command::Mark { text } => {
             let timestamp = Journal::open()?.mark(&text)?;
@@ -40,7 +72,16 @@ fn run(command: Command) -> Result<ExitCode> {
         } => {
             let recorder = uart::Recorder::claim(Journal::open()?)?
                 .ok_or("another pctl recorder owns this journal. Follow it with pctl logs -f")?;
-            recorder.capture(port.as_deref(), print_status)?;
+            match port.as_deref() {
+                Some(name) if !name.starts_with('/') => {
+                    let device = devices::saved(Some(name))?;
+                    let serial = device
+                        .probe
+                        .ok_or("no saved probe serial. Choose a port with pctl uart list")?;
+                    recorder.capture_serial(&serial, print_status)?;
+                }
+                path => recorder.capture(path, print_status)?,
+            }
         }
         Command::Monitor {
             host,
@@ -49,30 +90,51 @@ fn run(command: Command) -> Result<ExitCode> {
             duration,
             json,
         } => {
+            let (device, managed) = devices::monitor_target(host, config)?;
+            let inventory = Inventory::open()?;
+            let mut update = managed;
             let journal = Journal::open()?;
             let mut dashboard = (!json)
-                .then(|| dashboard::Dashboard::new(&host, duration.is_none(), interval))
+                .then(|| dashboard::Dashboard::new(&device.name, duration.is_none(), interval))
                 .transpose()?;
-            let result = monitor(
-                &host,
-                config.as_deref(),
-                interval,
-                duration,
-                io::stderr(),
-                |sample| {
-                    let row = journal.sample(sample)?;
-                    match &mut dashboard {
-                        Some(display) => display.show(sample),
-                        None => io::stdout().lock().write_all(row.as_bytes()),
+            let result = monitor(&device, interval, duration, io::stderr(), |sample| {
+                let row = journal.sample(sample)?;
+                if update && let Some(version) = &sample.os_version {
+                    update = false;
+                    let observation = Observation {
+                        environment: "macOS".into(),
+                        model: sample.model.clone(),
+                        os_version: Some(version.clone()),
+                        time_ms: sample.time_ms,
+                    };
+                    if let Err(error) = inventory.observe(&device, &observation) {
+                        let _ = writeln!(
+                            output::stderr(),
+                            "{WARNING}warning{WARNING:#}  Could not save last seen ({})",
+                            escape(&error.to_string())
+                        );
                     }
-                },
-            );
+                }
+                match &mut dashboard {
+                    Some(display) => display.show(sample),
+                    None => io::stdout().lock().write_all(row.as_bytes()),
+                }
+            });
             if let Some(mut display) = dashboard {
                 display.finish(result.is_ok())?;
             }
             result?;
         }
-        Command::Status { host } => return trial::run(&host, Action::Status),
+        Command::Status { host } => {
+            let device = match host {
+                Some(name) => match devices::lookup(&name)? {
+                    Some(device) => device,
+                    None => return trial::run(&name, Action::Status),
+                },
+                None => devices::saved(None)?,
+            };
+            status::run(&Inventory::open()?, &device)?;
+        }
         Command::Deploy { host, kernel } => return trial::run(&host, Action::Deploy(&kernel)),
         Command::Boot { host } => return trial::run(&host, Action::Boot),
         Command::Rollback { host } => return trial::run(&host, Action::Rollback),
@@ -151,6 +213,9 @@ fn list_ports() -> Result<()> {
             "{LABEL}{}{LABEL:#}  Raspberry Pi Debug Probe  {state}",
             escape(&port.path)
         )?;
+        if tty && let Some(serial) = &port.serial {
+            writeln!(out, "  {DIM}Serial{DIM:#}  {}", escape(serial))?;
+        }
     }
     if tty {
         match idle {
@@ -175,6 +240,12 @@ fn list_ports() -> Result<()> {
 fn print_status(status: uart::Status<'_>) {
     let mut err = output::stderr();
     let _ = match status {
+        uart::Status::Opening(port) => {
+            if !output::interactive(&io::stderr()) {
+                return;
+            }
+            writeln!(err, "{LABEL}Opening Debug Probe{LABEL:#}  {}", escape(port))
+        }
         uart::Status::Connected(port) => writeln!(
             err,
             "{GOOD}pctl: recording live UART on{GOOD:#} {}",
@@ -201,7 +272,8 @@ fn main() -> ExitCode {
             let hint = match problem {
                 SshFailure::HostKey => "Verify the macOS key through a trusted channel. Linux recovery has a separate key, even at the same address.",
                 SshFailure::Login => "Check the macOS login, Remote Login access and SSH identity for this Pi.",
-                SshFailure::Unreachable => "Check the Pi’s current macOS address and Remote Login. Use pctl hosts to see configured aliases.",
+                SshFailure::BannerTimeout => "Check that macOS is responsive and Remote Login is running. SSH did not reach authentication.",
+                SshFailure::Unreachable => "Check the Pi’s network connection, address and Remote Login. With a Debug Probe, run pctl logs -f.",
             };
             message.push_str("\n\n");
             message.push_str(hint);

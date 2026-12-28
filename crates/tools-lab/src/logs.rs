@@ -6,7 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, Per
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{Result, Sample, host};
+use crate::{Result, Sample, inventory::Inventory};
 
 const ACTIVE: &str = "events.jsonl";
 const PREVIOUS: &str = "events.1.jsonl";
@@ -24,7 +24,7 @@ pub struct Journal(PathBuf);
 
 impl Journal {
     pub fn open() -> Result<Self> {
-        let dir = host::log_dir()?;
+        let dir = Inventory::open()?.state_dir;
         DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
         Ok(Self(dir))
@@ -145,6 +145,47 @@ impl Journal {
         cursor.offset += file.read_to_end(&mut rows)? as u64;
         Ok(Batch(rows))
     }
+}
+
+/// Controller-wide observations. A probe may have moved since the recording.
+/// Keep the last lease per interface and never cross a recorded boot boundary.
+pub fn recovery_addresses() -> Result<Vec<(std::net::Ipv4Addr, &'static str)>> {
+    let dir = Inventory::open()?.state_dir;
+    if !dir.join(ACTIVE).try_exists()? {
+        return Ok(Vec::new());
+    }
+    let batch = Journal::open()?.read(&mut Cursor::default())?;
+    let mut leases = Vec::new();
+    for event in batch
+        .events()
+        .rev()
+        .filter(|event| event.source == Source::Uart)
+    {
+        let line = event.text();
+        if event.kind == Kind::Boot || line.contains("Darwin Kernel Version") {
+            break;
+        }
+        let Some(rest) = line.trim().strip_prefix("Pectin recovery address ") else {
+            continue;
+        };
+        let mut fields = rest.split_whitespace();
+        let Some(address) = fields
+            .next()
+            .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+        else {
+            continue;
+        };
+        let interface = match fields.next() {
+            Some("(eth0)") => "Ethernet",
+            Some("(wlan0)") => "Wi-Fi",
+            None => "UART",
+            _ => continue,
+        };
+        if !leases.iter().any(|(_, previous)| *previous == interface) {
+            leases.push((address, interface));
+        }
+    }
+    Ok(leases)
 }
 
 #[derive(Default)]

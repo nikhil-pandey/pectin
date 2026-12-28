@@ -1,12 +1,13 @@
 //! Trial boot commands for the pinned Linux recovery environment.
 use std::env;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
-use std::path::Path;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 
-use crate::{Result, SshFailure, host, logs::Journal, ssh};
+use crate::{Result, SshFailure, host, inspect, inventory::Device, logs::Journal, ssh};
 
 #[derive(Clone, Copy)]
 pub enum Action<'a> {
@@ -14,6 +15,15 @@ pub enum Action<'a> {
     Deploy(&'a Path),
     Boot,
     Rollback,
+}
+
+impl Action<'_> {
+    fn connect_seconds(self) -> u32 {
+        match self {
+            Self::Status => inspect::CONNECT_SECONDS,
+            _ => crate::SSH_CONNECT_SECONDS,
+        }
+    }
 }
 
 pub struct Report {
@@ -136,6 +146,56 @@ fn deployment(path: &Path) -> Result<(File, String)> {
     Ok((image, hash.to_owned()))
 }
 
+/// A recovery archive has one host key, recorded by prepare.py alongside the output.
+pub fn validate_pin(path: &Path) -> Result<String> {
+    if !path.is_file() || path.metadata()?.len() > 4096 {
+        return Err(format!(
+            "expected the known_hosts file from card preparation at {}",
+            path.display()
+        )
+        .into());
+    }
+    let text = fs::read_to_string(path)?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let mut fields = lines.next().unwrap_or_default().split_whitespace();
+    if fields.next() != Some("pctl-recovery")
+        || fields.next() != Some("ssh-ed25519")
+        || fields.next().is_none()
+        || lines.next().is_some()
+    {
+        return Err(
+            "use the single pctl-recovery host key from this card's preparation output".into(),
+        );
+    }
+    let result = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/ssh-keygen"
+    } else {
+        "ssh-keygen"
+    })
+    .args(["-l", "-E", "sha256", "-f"])
+    .arg(path)
+    .output()?;
+    if !result.status.success() {
+        return Err("ssh-keygen could not read the recovery host key".into());
+    }
+    let fingerprint = std::str::from_utf8(&result.stdout)?
+        .split_ascii_whitespace()
+        .nth(1)
+        .ok_or("missing recovery key fingerprint")?;
+    Ok(fingerprint.to_owned())
+}
+
+fn pin(command: &mut Command, path: &Path) -> Result<()> {
+    let path = path.to_str().ok_or("invalid recovery host key path")?;
+    if path.is_empty() || path.contains(['"', '\\', '\n', '\r', '%', '$']) {
+        return Err("invalid recovery host key path".into());
+    }
+    command
+        .arg("-oHostKeyAlias=pctl-recovery")
+        .arg(format!("-oUserKnownHostsFile=\"{path}\""));
+    Ok(())
+}
+
 pub fn run(
     host: &str,
     action: Action<'_>,
@@ -143,8 +203,96 @@ pub fn run(
     stderr: impl Write + Send,
     warn: impl Fn(String) + Sync,
 ) -> Result<Report> {
+    let mut command = ssh(host, action.connect_seconds())?;
+    if let Some(path) = env::var_os("PCTL_KNOWN_HOSTS") {
+        pin(&mut command, Path::new(&path))?;
+    }
+    execute(command, host, action, stdout, stderr, warn)
+}
+
+/// SSH opens known_hosts after the deployment image has been hashed. Keep one
+/// verified copy throughout the operation even if the card files are restaged.
+struct CardPin(PathBuf);
+
+impl Drop for CardPin {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl CardPin {
+    fn snapshot(device: &Device) -> Result<Self> {
+        let path = device
+            .known_hosts
+            .as_deref()
+            .ok_or("missing recovery host key")?;
+        if !path.is_file() || path.metadata()?.len() > 4096 {
+            return Err(format!("check the card key at {}", path.display()).into());
+        }
+        let mut source = File::open(path)?.take(4097);
+        let copy = env::temp_dir().join(format!(
+            "pctl-pin-{}-{}",
+            std::process::id(),
+            crate::logs::now_ms()
+        ));
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&copy)?;
+        let snapshot = Self(copy);
+        io::copy(&mut source, &mut file)?;
+        verify_card_key(device, &snapshot.0)?;
+        Ok(snapshot)
+    }
+}
+
+pub fn verify_card_key(device: &Device, path: &Path) -> Result<()> {
+    let current = validate_pin(path)?;
+    if device.recovery_fingerprint.as_deref() != Some(&current) {
+        return Err(format!(
+            "recovery key for {0} changed. Verify the new key independently before running pctl hosts add {0} --update --known-hosts FILE", device.name
+        ).into());
+    }
+    Ok(())
+}
+
+pub fn run_managed(
+    device: &Device,
+    action: Action<'_>,
+    stdout: Output<'_>,
+    stderr: impl Write + Send,
+    warn: impl Fn(String) + Sync,
+) -> Result<Report> {
+    device.validate()?;
+    let host = device.recovery.as_deref().ok_or_else(|| {
+        format!("{} has no recovery address. Check UART and update the device with pctl hosts add --help",device.name)
+    })?;
+    let snapshot = CardPin::snapshot(device)?;
+    let mut command = ssh(host, action.connect_seconds())?;
+    // A registered card must match its own pin, even when other cards use the same IP.
+    command.args([
+        "-oGlobalKnownHostsFile=none",
+        "-oVerifyHostKeyDNS=no",
+        "-oKnownHostsCommand=none",
+        "-oUpdateHostKeys=no",
+    ]);
+    pin(&mut command, &snapshot.0)?;
+    if let Some(identity) = device.recovery_identity() {
+        crate::set_identity(&mut command, identity)?;
+    }
+    execute(command, host, action, stdout, stderr, warn)
+}
+
+fn execute(
+    ssh: Command,
+    host: &str,
+    action: Action<'_>,
+    stdout: Output<'_>,
+    stderr: impl Write + Send,
+    warn: impl Fn(String) + Sync,
+) -> Result<Report> {
     let warn = &warn;
-    let ssh = ssh(host)?;
     let (verb, kernel) = match action {
         Action::Status => ("status", None),
         Action::Deploy(path) => ("deploy", Some(path)),
@@ -205,8 +353,14 @@ fn receive(
         forward(stdout, bytes)
     };
     // Drain both pipes concurrently. SSH shares stderr with the recovery handler.
-    let received = thread::scope(|scope| {
-        let diagnostics = child.stderr.take().unwrap();
+    let stream = child.stdout.take().unwrap();
+    let diagnostics = child.stderr.take().unwrap();
+    let (received, status) = thread::scope(|scope| {
+        let deadline = matches!(action, Action::Status).then(|| {
+            scope.spawn(|| {
+                inspect::wait_for_status(&mut child, "Linux recovery", inspect::RECOVERY_LIMIT)
+            })
+        });
         scope.spawn(|| {
             let inspect = |line: &str| {
                 if let Some(reason) = recovery_failure(line) {
@@ -221,12 +375,13 @@ fn receive(
                 warn(format!("cannot read SSH stderr: {error}"));
             }
         });
-        relay(child.stdout.take().unwrap(), send, &record, warn)
+        let received = relay(stream, send, &record, warn);
+        (received, deadline.map(|handle| handle.join().unwrap()))
     });
     if let Err(error) = &received {
         warn(format!("cannot read SSH stdout: {error}"));
     }
-    let status = child.wait();
+    let status = status.unwrap_or_else(|| child.wait());
     let outcome = match &status {
         Ok(status) if !status.success() => {
             let checksum = response
@@ -262,14 +417,6 @@ fn start(
     kernel: Option<&Path>,
     record: impl Fn(&str),
 ) -> Result<Child> {
-    if let Some(path) = env::var_os("PCTL_KNOWN_HOSTS") {
-        let path = path.to_str().ok_or("invalid PCTL_KNOWN_HOSTS")?;
-        if path.is_empty() || path.contains(['"', '\\', '\n', '\r']) {
-            return Err("invalid PCTL_KNOWN_HOSTS".into());
-        }
-        ssh.arg("-oHostKeyAlias=pctl-recovery")
-            .arg(format!("-oUserKnownHostsFile=\"{path}\""));
-    }
     ssh.arg(format!("root@{host}"))
         .args(["/usr/local/sbin/pctl-recovery", verb]);
     if let Some(path) = kernel {

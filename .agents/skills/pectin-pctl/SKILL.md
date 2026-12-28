@@ -11,11 +11,15 @@ Use the [lab guide](../../../crates/tools-lab/README.md) for provisioning and th
 [controller CLI](../../../crates/tools-lab/src/cli.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
 for the current interface. A prepared card boots Linux in RAM by default. The restricted SSH service accepts
 four commands. It provides no interactive shell or general file upload. The controller handles `uart`, `logs`,
-`mark` and `hosts` locally, even while the Pi is offline. Keep lab work local and off shared caches.
+`mark` and `hosts` locally. `hosts --refresh` makes SSH checks. Keep lab work local and off shared caches.
 
 [Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) to identify the active OS.
 If the Pi is already running macOS, use [macOS SSH](../pectin-macos-ssh/SKILL.md) for live tests. Returning to
 recovery interrupts that session. A shared IP address does not imply a shared SSH host key.
+
+Use `pctl hosts` to list saved Pis and `pctl hosts show NAME` to check their settings. For a saved Pi,
+`pctl status NAME` identifies the running system. Confirm **Linux recovery** before deploying. A saved
+name uses the card key enrolled during setup. The direct address workflow below uses `PCTL_KNOWN_HOSTS`.
 
 ## Check readiness without writing
 
@@ -32,7 +36,7 @@ recovery interrupts that session. A shared IP address does not imply a shared SS
    alias and export `PCTL_KNOWN_HOSTS` with the matching absolute path. Each new image has a different host key.
    Stop on a mismatch and confirm the OS, host, identity and key before retrying. Keep strict verification enabled.
 3. Run from the checkout root on the [Mac or Linux controller](../../../crates/tools-lab/README.md#set-up-the-controller).
-   Use the same account for capture and trials, with the same `XDG_STATE_HOME` on Linux. Build locally without
+   Use the same account for capture and trials, with the same `XDG_STATE_HOME`. Build locally without
    remote caching or build events. Check the revision and help if reusing a binary.
 
 ```sh

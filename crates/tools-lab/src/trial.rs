@@ -17,9 +17,21 @@ pub fn run(host: &str, action: Action<'_>) -> Result<ExitCode> {
     } else {
         Output::Stream(&mut stdout)
     };
-    let report = recovery::run(host, action, delivery, io::stderr(), |warning| {
+    let warning = |warning: String| {
         let _ = writeln!(output::stderr(), "{WARNING}warning{WARNING:#}  {warning}");
-    })?;
+    };
+    if matches!(action, Action::Status) {
+        crate::status::checking(
+            "Linux recovery",
+            host,
+            pectin_tools_lab::inspect::RECOVERY_LIMIT,
+        );
+    }
+    let report = if let Some(device) = crate::devices::lookup(host)? {
+        recovery::run_managed(&device, action, delivery, io::stderr(), warning)?
+    } else {
+        recovery::run(host, action, delivery, io::stderr(), warning)?
+    };
 
     // A broken display must never change the result of a remote operation.
     if let Err(error) = render(host, action, terminal, report.outcome) {
@@ -112,11 +124,15 @@ fn failure(host: &str, action: Action<'_>, reason: Failure) -> io::Result<()> {
     let (title, hint) = match reason {
         Failure::Ssh(SshFailure::HostKey) => (
             "SSH could not verify the recovery host key",
-            "Confirm Linux recovery on UART. Check PCTL_KNOWN_HOSTS against this card’s trusted known_hosts file.",
+            "Confirm Linux recovery on UART. Check the saved card key with pctl hosts show, or PCTL_KNOWN_HOSTS for a direct address.",
         ),
         Failure::Ssh(SshFailure::Login) => (
             "Recovery login failed",
             "Use the controller identity authorized when this card was prepared.",
+        ),
+        Failure::Ssh(SshFailure::BannerTimeout) => (
+            "Connected, but the SSH greeting timed out",
+            "Check recovery boot progress with pctl logs -f. SSH did not reach authentication.",
         ),
         Failure::Ssh(SshFailure::Unreachable) => (
             "SSH could not reach recovery",

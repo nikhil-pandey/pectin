@@ -1,6 +1,4 @@
 //! macOS controller utilities and I/O Registry discovery.
-use std::env;
-use std::path::PathBuf;
 use std::process::Command;
 
 use crate::Result;
@@ -9,13 +7,6 @@ use crate::uart::{PROBE_PRODUCT, PROBE_VENDOR, Port};
 pub const LSOF: &str = "/usr/sbin/lsof";
 pub const SSH: &str = "/usr/bin/ssh";
 pub const STTY: &str = "/bin/stty";
-
-pub fn log_dir() -> Result<PathBuf> {
-    let home = env::var_os("HOME")
-        .filter(|path| !path.is_empty())
-        .ok_or("missing HOME")?;
-    Ok(PathBuf::from(home).join("Library/Logs/Pectin"))
-}
 
 pub fn sha256() -> Command {
     let mut command = Command::new("/usr/bin/shasum");

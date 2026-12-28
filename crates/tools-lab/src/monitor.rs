@@ -1,12 +1,11 @@
 //! Read-only sampling over one SSH session with the installed macOS account.
 use std::fmt::{Display, Write as _};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use crate::logs::{now_ms, quote};
-use crate::{Result, SshFailure, host, ssh, validate_monitor_host};
+use crate::{Result, SshFailure, host, inventory::Device, macos_ssh};
 
 #[derive(Clone, Debug, Default)]
 pub struct Sample {
@@ -64,36 +63,27 @@ pub fn validate_timing(interval: Duration, duration: Option<Duration>) -> Result
 
 /// Emit the baseline immediately and each complete interval within the requested duration.
 pub fn monitor(
-    host: &str,
-    config: Option<&Path>,
+    device: &Device,
     interval: Duration,
     duration: Option<Duration>,
     mut diagnostics: impl Write + Send,
     receive: impl FnMut(&Sample) -> io::Result<()>,
 ) -> Result<()> {
     validate_timing(interval, duration)?;
-    validate_monitor_host(host)?;
-    let (user, host) = host
-        .split_once('@')
-        .map_or((None, host), |(user, host)| (Some(user), host));
-    let mut ssh = ssh(host)?;
-    if let Some(user) = user {
-        ssh.arg("-l").arg(user);
-    }
-    if let Some(path) = config {
-        ssh.arg("-F").arg(path);
-    }
+    let destination = device
+        .macos
+        .as_deref()
+        .ok_or("no macOS destination configured")?;
+    let mut ssh = macos_ssh(
+        destination,
+        device.config.as_deref(),
+        device.identity.as_deref(),
+        crate::SSH_CONNECT_SECONDS,
+    )?;
+    let host = destination.rsplit('@').next().unwrap();
     let seconds = interval.as_secs();
-    ssh.args([
-        "-oServerAliveInterval=10",
-        "-oServerAliveCountMax=3",
-        host,
-        "/bin/sh",
-        "-s",
-        "--",
-        "-w",
-    ])
-    .arg(seconds.to_string());
+    ssh.args([host, "/bin/sh", "-s", "--", "-w"])
+        .arg(seconds.to_string());
     let mut expected = None;
     if let Some(limit) = duration {
         let intervals = limit.as_secs() / seconds;
@@ -126,7 +116,7 @@ pub fn monitor(
             .take()
             .unwrap()
             .write_all(include_bytes!("sample.sh"));
-        let result = sent.and_then(|()| read_samples(host, stream, receive));
+        let result = sent.and_then(|()| read_samples(&device.name, stream, receive));
         if result.is_err() {
             let _ = child.kill();
         }
@@ -165,18 +155,7 @@ fn read_samples(
         let line = line.trim();
         let Some(idle) = line.strip_prefix("idle ") else {
             if count == 0 {
-                if let Some(value) = line.strip_prefix("hw.model: ") {
-                    identity.model = Some(value.to_owned());
-                } else if let Some(value) = line.strip_prefix("hw.memsize: ") {
-                    identity.memory_bytes = value.parse().ok();
-                } else if let Some(value) = line.strip_prefix("kern.osproductversion: ") {
-                    identity.os_version = Some(value.to_owned());
-                } else if let Some(value) = line
-                    .strip_prefix(r#""product-name" = <""#)
-                    .and_then(|text| text.strip_suffix(r#"">"#))
-                {
-                    identity.model = Some(value.to_owned());
-                }
+                identity.identity_line(line);
             }
             continue;
         };
@@ -245,10 +224,25 @@ fn process(line: &str) -> Option<Process> {
 }
 
 impl Sample {
-    fn registry(&mut self, properties: &str, previous: &mut Vec<(u32, u64)>) {
+    pub(crate) fn identity_line(&mut self, line: &str) {
+        if let Some(value) = line.strip_prefix("hw.model: ") {
+            self.model = Some(value.to_owned());
+        } else if let Some(value) = line.strip_prefix("hw.memsize: ") {
+            self.memory_bytes = value.parse().ok();
+        } else if let Some(value) = line.strip_prefix("kern.osproductversion: ") {
+            self.os_version = Some(value.to_owned());
+        } else if let Some(value) = line
+            .strip_prefix(r#""product-name" = <""#)
+            .and_then(|text| text.strip_suffix(r#"">"#))
+        {
+            self.model = Some(value.to_owned());
+        }
+    }
+
+    pub(crate) fn registry(&mut self, properties: &str, previous: &mut Vec<(u32, u64)>) {
         let property = |key: &str| {
             properties.lines().find_map(|line| {
-                let (name, value) = line.split_once(" = ")?;
+                let (name, value) = line.trim().split_once(" = ")?;
                 (name.trim_matches('"') == key).then(|| value.trim_matches('"'))
             })
         };

@@ -18,7 +18,7 @@ over USB. With Pi power off, connect the probe's **U** port to the Pi 5 dedicate
 The **D** port is SWD. Keep the controller and probe powered across resets. UART works without networking or HDMI.
 
 On the [Mac or Linux controller](../../../crates/tools-lab/README.md#set-up-the-controller), check the probes
-from the checkout root. Use the same account across panes and the same `XDG_STATE_HOME` on Linux so all commands
+from the checkout root. Use the same account across panes and the same `XDG_STATE_HOME` so all commands
 read the recorder's journal. UART capture works independently of the Pi's OS or recovery configuration.
 
 ```sh
@@ -34,7 +34,8 @@ PCTL=bazel-bin/crates/tools-lab/pctl
 - For one idle probe, start `"$PCTL" logs -f` in a long-lived shell. Wait for live recording on the listed port
   **before** boot. Saved events or another recorder holding the journal lock cannot confirm an attached probe.
   Leave it running across resets. If several probes are present, identify the right one first and run
-  `"$PCTL" uart capture "$PORT"` with its current device path. A second reader can consume bytes from the first.
+  `"$PCTL" uart capture "$PORT"` with its current device path. For a saved serial, use `pctl uart capture NAME`.
+  A second reader can consume bytes from the first.
 - Only unfiltered `logs -f` and `logs -f --source uart` can start capture. Following `mark`, `pctl` or `metrics`
   reads the journal alone. To survive remote shell disconnects, run `uart capture` in a persistent terminal.
 

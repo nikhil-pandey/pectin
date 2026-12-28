@@ -6,10 +6,12 @@ watching or testing.
 ```text
 Controller (Mac or Linux)                         Raspberry Pi
   pctl logs -f        ← USB Debug Probe ← UART    any boot, even offline
+  pctl status         → SSH                       macOS or Linux recovery
   pctl monitor        → SSH                       macOS with Remote Login
-  pctl status         → SSH                       Linux recovery
+  pctl deploy         → SSH                       Linux recovery
 ```
 
+- [Save a Pi](#save-a-pi) with `pctl init`. One name can cover both macOS and recovery.
 - [Follow a boot](#follow-a-boot) with a Raspberry Pi Debug Probe. Start recording before powering on the Pi.
 - [Monitor macOS](#monitor-macos-on-the-pi) with the SSH login you use for the Pi. You can leave the probe unplugged.
 - [Check a recovery card](#check-the-recovery-card) before a [kernel trial](#run-a-trial).
@@ -28,19 +30,98 @@ pctl --version
 ```
 
 Check that `command -v` points into this checkout. Repeat the `export` from the checkout root in each new shell.
-Run `pctl` for the command list, `pctl monitor -h` for a short example or `pctl help monitor` for setup and options.
-To check the local journal without a Pi, run `pctl mark "Lab setup"` and then `pctl logs --source mark -n 1`.
+Run `pctl` for the command list or `pctl help monitor` for setup and examples. Use `pctl doctor --local` to check
+this computer without connecting to a Pi. For UART alone, go straight to [Follow a boot](#follow-a-boot).
 
-Use **the same controller account** in each pane so capture, monitoring, trials and notes share one
-[journal](#read-the-journal). On Linux, keep `XDG_STATE_HOME` consistent across SSH sessions too.
-To keep recording across SSH disconnects, run `pctl uart capture` in a persistent terminal on the controller
-and use `pctl logs -f` when you reconnect.
+### Save a Pi
+
+For macOS, enable Remote Login, authorize your SSH key and
+[verify the Pi's host key](../../.agents/skills/pectin-macos-ssh/SKILL.md#identify-the-os-and-host).
+For Linux recovery, have the [current address and this card's trusted `known_hosts`](#check-the-recovery-card) ready.
+
+Run `pctl init` and choose **1 · Connect an existing Pi** to save a new Pi under a short name such as `bench`.
+For a Pi you've already saved, choose **3 · Manage saved devices** and pick its name. The number in parentheses
+counts saved devices, including offline Pis. It doesn't change the menu numbering.
+Each connection is optional. Save a name alone and resume later with `pctl init bench` or `pctl hosts edit bench`.
+
+- **macOS** offers Bonjour, saved SSH aliases and manual addresses. For Bonjour or a manual address,
+  enter the Pi’s macOS username separately. Choose a pctl key, your usual SSH settings or a key file.
+  An existing private SSH configuration stays with its saved Pi.
+- **Linux recovery** needs the trusted `known_hosts` from card preparation. Compare the displayed fingerprint,
+  then choose the controller key authorized for that card. Keep the address blank until recovery boots.
+  Use `pctl logs -f` before booting and reopen setup to choose a recorded Ethernet or Wi-Fi address.
+  The journal can include other Pis and old leases. Verify the current boot before selecting an address.
+- **Debug Probe** lets you select a connected probe by number. The saved USB serial follows port changes.
+  Listing and pairing leave the existing UART reader alone.
+
+**Saved** means the controller remembers the connection. **Unsaved** marks a pending edit, **Not set** is
+optional and **Partial** means a recovery card still needs an address. Choose **Save and finish** for offline
+setup or **Save and check status over SSH** to connect.
+The latter saves the entry before checking it. Discarding edits leaves any controller key you created in place.
+
+```sh
+pctl init
+pctl hosts
+pctl init bench
+pctl status bench
+```
+
+With one saved Pi, omit the name from `pctl status`, `pctl doctor`, `pctl monitor` and `pctl ssh`.
+In a terminal, `pctl status` shows which SSH destination it is checking. Each address gets two seconds to connect.
+The full check allows eight seconds for macOS and 30 seconds for recovery, which verifies boot images on the card.
+If SSH is unreachable, follow the Debug Probe with `pctl logs -f` to check for boot progress or a panic.
+When status shows macOS, try `pctl monitor bench` for live measurements or `pctl ssh bench` for a shell.
+When it shows Linux recovery, check the selected kernel and free BOOT space before a [trial](#run-a-trial).
+
+To add a macOS Pi without the wizard, use `pctl hosts add bench --macos alex@pi.local` with your login and address.
+Saved names are case-insensitive and take precedence over matching SSH aliases.
+To [add recovery or change a lease](#check-the-recovery-card), use `--update`. It changes only the supplied
+settings and clears the last observation when the entry changes.
+
+| Command | What it checks or changes |
+| --- | --- |
+| `pctl hosts` · `pctl hosts show bench` | List saved Pis or inspect one entry and its last verified observation offline. |
+| `pctl hosts edit bench` | Open the connection settings for a saved Pi. |
+| `pctl hosts --refresh` | Contact saved Pis. Failed checks retain the previous observation and give a nonzero exit status. |
+| `pctl hosts --ssh` | List [OpenSSH aliases](#find-an-ssh-alias), which can include unrelated hosts. |
+| `pctl discover` | List probes, SSH aliases and recovery addresses from the last recorded boot. |
+| `pctl discover --bonjour` | Also list local SSH advertisements. These can include unrelated computers. |
+| `pctl doctor bench` | Check controller tools, device settings and access to the Pi. |
+| `pctl hosts remove bench` | Forget the entry and its last observation. The Pi and key files stay unchanged. |
+
+### SSH keys and local files
+
+Choose the pctl-managed key in the wizard or use `pctl init --key-only` to create or reuse a controller Ed25519 key.
+Share only the displayed `.pub` file. Authorize it for the macOS account or use it when
+[preparing recovery](#prepare-the-files-on-the-mac). If you set a passphrase, run the displayed `ssh-add` command
+before using pctl. For `pctl hosts add`, use `--generate-key` for that key or `--identity FILE` for an existing key.
+A saved `-F FILE` controls macOS SSH settings, including `IdentityFile`. In that case the separate identity applies
+only to recovery. The wizard can save an independent recovery identity. An explicit `--identity` or
+`--generate-key` on update restores the shared key selection.
+
+The two systems have **separate host keys**, even at the same IP. [Status](src/inspect.rs) checks only the saved
+destinations. If both are configured, it checks macOS first. If SSH cannot reach macOS or verify its host key,
+pctl can check recovery with the card's own key. A denied login stops the check. Confirm the OS, address, account
+and keys before retrying.
+
+Run `pctl config` to see the paths for this controller account. Keep the same account and
+[XDG settings](https://specifications.freedesktop.org/basedir/latest/) in each pane. On either platform, an
+absolute XDG path overrides the corresponding default and pctl appends `pectin/`. If you already set
+`XDG_STATE_HOME` on macOS, earlier logs stay in `~/Library/Logs/Pectin/`. To read them, run
+`env -u XDG_STATE_HOME pctl logs`.
+
+| Files | macOS default | Linux default | Override |
+| --- | --- | --- | --- |
+| `devices.toml` | `~/Library/Application Support/Pectin/` | `~/.config/pectin/` | `XDG_CONFIG_HOME` |
+| Managed key pair in `ssh/` | `~/Library/Application Support/Pectin/` | `~/.local/share/pectin/` | `XDG_DATA_HOME` |
+| `last_seen.toml` and [journal](#read-the-journal) | `~/Library/Logs/Pectin/` | `~/.local/state/pectin/` | `XDG_STATE_HOME` |
 
 ## Use a Linux controller
 
 For UART, install `lsof` and GNU `stty`. Monitoring and recovery commands need the OpenSSH client.
 Deployment also uses GNU `sha256sum`. On Debian and Ubuntu the runtime packages are `lsof`, `coreutils`
-and `openssh-client`.
+and `openssh-client`. Optional Bonjour discovery uses `avahi-browse` from `avahi-utils` and a running Avahi
+daemon. macOS includes `dns-sd`. Both browse SSH advertisements for up to three seconds without signing in.
 
 Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to
 the controller. Check that your account has access to the listed device, typically `/dev/ttyACM0`. The
@@ -67,11 +148,14 @@ much it prints. Each `RPi: BOOTSYS` firmware banner starts a new boot in the dis
 
 - `pctl logs -f` and `pctl logs -f --source uart` can start recording a single idle probe. Following `mark`,
   `pctl` or `metrics` only reads the journal. Start a separate capture if you need UART while using those filters.
-- `pctl uart list` shows ports and readers. If another program owns the port, use its output.
+- `pctl uart list` shows ports, readers and available probe serials. If another program owns the port, use its output.
   Opening a second reader during capture can split the data. To switch from `cat`, stop it between trials
   and start `pctl logs -f` again.
-- With several probes, run `pctl uart capture PORT` using the listed device path. This records in the
-  foreground. Use `pctl logs -f` in a separate pane to view the log.
+- With several probes, run `pctl uart capture PORT` using the listed device path. To select a probe by serial,
+  save it with `pctl hosts add bench --update --probe SERIAL` and run `pctl uart capture bench`.
+  Capture runs in the foreground. Use `pctl logs -f` in a separate pane to view the log.
+- To keep recording across SSH disconnects, run `pctl uart capture` in a persistent terminal on the controller
+  and use `pctl logs -f` when you reconnect.
 - Each journal has one UART recorder. Other followers can read the log even while the recorder waits for
   a disconnected probe to return. When available, the USB serial number identifies the same probe.
   Check the port with `pctl uart list`. Ctrl-C in the recording pane stops capture.
@@ -94,9 +178,7 @@ pctl logs --json
 unless you also supply `-n`. Use `pctl logs -f -n 0` for just new events. The timestamps show when the controller
 recorded each event in UTC. Serial buffering adds delay. Use timestamps from the Pi for timing within a boot.
 
-The private log lives in `~/Library/Logs/Pectin/` on macOS. Linux uses
-[`$XDG_STATE_HOME/pectin/`](https://specifications.freedesktop.org/basedir/latest/), normally
-`~/.local/state/pectin/`. The controller keeps `events.jsonl` and one previous file,
+The [private journal](#ssh-keys-and-local-files) keeps `events.jsonl` and one previous file,
 `events.1.jsonl`, up to 8 MiB each. Save relevant evidence before it rotates. Keep raw output local.
 `--json` prints one event per line with Unix milliseconds (`time_ms`), source, kind and message.
 UART messages retain their line endings. Partial output is recorded after 100 ms of silence or at 16 KiB.
@@ -109,16 +191,18 @@ On the Pi, enable Remote Login for your macOS account. Set up key-based access f
 pctl uses OpenSSH in batch mode with strict host verification. Linux recovery has its own account and host key,
 even when both systems use the same IP address.
 
-On the controller, use `pctl monitor alex@pi.local` or `pctl monitor alex@192.0.2.15 --duration 30s`.
+On the controller, use `pctl monitor bench` for a [saved Pi](#save-a-pi). To connect directly, use
+`pctl monitor alex@pi.local` or `pctl monitor alex@192.0.2.15 --duration 30s`.
 Replace `alex` and the address with the login and hostname or IP you use for macOS. You can omit `user@`
 when SSH already selects the correct account.
 
 ### Find an SSH alias
 
-Run `pctl hosts` to list literal `Host` names in `~/.ssh/config`. It follows common `Include` paths such as
+Run `pctl hosts --ssh` to list literal `Host` names in `~/.ssh/config`. It follows common `Include` paths such as
 `config.d/*.conf` and skips wildcard host patterns. It reads local files without contacting hosts, checking
-keys or identifying the running OS. For a separate configuration, use `pctl hosts -F "./Lab files/config"`
-and pass the same `-F "./Lab files/config"` to `pctl monitor`.
+keys or identifying the running OS. For a separate configuration, use `pctl hosts --ssh -F "./Lab files/config"`.
+Passing `-F` to `pctl monitor` selects a direct SSH destination. To save the configuration with a Pi, use
+`pctl hosts add bench --macos pi-macos -F "./Lab files/config"`.
 
 To give the Pi a short name, adapt this entry in the controller's `~/.ssh/config`. Use your actual login,
 address, identity and the alias and file under which you verified the macOS host key.
@@ -146,7 +230,7 @@ The [sampler](src/sample.sh) runs stock macOS tools over one SSH session. It ins
 The controller records a baseline, then one sample every five seconds until Ctrl-C or the last complete interval
 within `--duration`. Choose a duration at least as long as the interval. A terminal shows a live dashboard.
 Pipes receive one summary per sample. With `--json`, each line is the same event you can replay with
-`pctl logs --source metrics --json`. The private log includes the hostname or alias, PIDs and short macOS accounting
+`pctl logs --source metrics --json`. The private log includes the saved name or SSH host, PIDs and short macOS accounting
 names (`ps -o ucomm`). Long process names may be truncated.
 
 Run `pctl logs -f` alongside the monitor to follow UART and metrics together. Use `pctl mark "Display asleep"`
@@ -193,8 +277,9 @@ remote video and input. SSH and kernel trials only need a route to the Pi. Leave
 
 ## Prepare the files on the Mac
 
-Build the CLI on the [controller](#set-up-the-controller) and check it there with `bazel test //crates/tools-lab:tests`.
-Prepare the card on a Mac. Keep private images, keys and logs out of Bazel and shared caches.
+[Build pctl](#set-up-the-controller) on the preparation Mac and on the controller if they differ.
+Check the controller build with `bazel test //crates/tools-lab:tests`. Keep private images, keys and logs
+out of Bazel and shared caches.
 
 > [!IMPORTANT]
 > Choose [UART settings](../../docs/uart.md) before preparing the card. Recovery checks `config.txt` and
@@ -214,9 +299,19 @@ and compares the Pi 5 device trees and stepping overlay with the backed-up Pecti
 before proceeding. The archive supplies Linux, the packet socket module, BusyBox, musl, OpenSSH, libcrypto and zlib.
 They retain their upstream licenses. This local build does not grant redistribution rights.
 
-Use a new output directory and the **controller account's Ed25519 public key**. If the controller is a Linux
-server or another Mac, copy just its `.pub` file to the preparation Mac and substitute that path for
-`~/.ssh/id_ed25519.pub` below. Leave the private key on the controller.
+From the checkout root on the Mac, run **`pctl prepare`** or choose the recovery option in `pctl init`.
+Choose an existing Pi to keep its macOS and probe settings or name a new Pi. Supply the archive,
+verified BOOT backup directory, a new private output directory and an optional
+[Wi-Fi country code](#optional-recovery-wi-fi). Choose the SSH key for the **controller account**.
+
+- If this Mac is the controller, choose its managed key or select the option to enter a local
+  Ed25519 private key with a matching `.pub` file.
+- For a Linux controller or another Mac, run `pctl init --key-only` there or use an existing Ed25519 key.
+  Bring only the `.pub` file to the preparation Mac and supply its path.
+
+The wizard stages files and saves the Pi and recovery fingerprint on the Mac. The SD card stays unchanged
+until [installation](#install-once). After the first recovery boot, run `pctl init bench` and select the recorded address.
+For manual staging, run the [builder](prepare.py) directly with the controller's public key.
 
 ```sh
 python3 crates/tools-lab/prepare.py build/lab/alpine-rpi-3.25.1-aarch64.tar.gz \
@@ -230,9 +325,10 @@ The SSH server runs as root and restricts the key to [four commands](recovery/pc
 
 ## Optional recovery Wi-Fi
 
-For a Pi 5 Model B on WPA2-Personal or a mixed WPA2/WPA3 network accepting WPA2, add `--wifi-country US` to the
-preparation command above. Substitute the two-letter country code for the radio's location. Omit the flag for
-Ethernet only. The Mac needs `7zz` from 7-Zip on PATH for wireless builds. The verified Alpine archive supplies
+For a Pi 5 Model B on WPA2-Personal or a mixed WPA2/WPA3 network accepting WPA2, enter the two-letter country
+code for the radio's location when `pctl prepare` asks, or pass `--wifi-country US` to `prepare.py` for the US.
+Press Enter in the wizard or omit the flag for Ethernet only.
+The Mac needs `7zz` from 7-Zip on PATH for wireless builds. The verified Alpine archive supplies
 the Linux modules, Pi 5 firmware, regulatory database, driver options, `wpa_supplicant` and its libraries.
 These files retain their original licenses and stay in the private recovery image.
 
@@ -277,13 +373,42 @@ In a second pane on the controller, use the SSH identity authorized at preparati
 `known_hosts` file for this card. Replace the example address and file path. pctl supplies the recovery
 user, so pass a hostname, IP or recovery alias without `user@`.
 
+If `pctl prepare` saved `bench` on this controller, set or update its lease and check the result.
+
+```sh
+PI=bench
+pctl hosts add "$PI" --update --recovery 192.0.2.42
+pctl status "$PI"
+```
+
+For a card prepared elsewhere, transfer `known_hosts` over a trusted channel to the controller.
+Include `--update` if the name already exists. If the card uses this controller's managed key, replace
+`--identity ~/.ssh/id_ed25519` with `--generate-key`.
+
+```sh
+PI=bench
+pctl hosts add "$PI" --recovery 192.0.2.42 --known-hosts ./known_hosts --identity ~/.ssh/id_ed25519
+```
+
+Compare the displayed fingerprint with the preparation Mac's output before running `pctl status "$PI"`.
+After rebuilding a card, use `pctl hosts add bench --update --known-hosts FILE` in a terminal. Verify the
+new fingerprint independently before typing `REPLACE`. A changed file alone cannot replace the enrolled key.
+For manual builds, run `ssh-keygen -l -E sha256 -f known_hosts` in the Mac's output directory.
+Keep the controller's file in place. Named recovery commands check it against the saved fingerprint.
+After rebuilding, verify the new key independently before `pctl hosts add "$PI" --update --known-hosts FILE`.
+
+### Use a direct recovery address
+
+An explicit IP checks Linux recovery only. For this workflow, set `PCTL_KNOWN_HOSTS` in the same shell
+as the recovery commands. A saved Pi uses its own card file.
+
 ```sh
 PI=192.0.2.42
 export PCTL_KNOWN_HOSTS="$PWD/build/lab/stage/known_hosts"
 pctl status "$PI"
 ```
 
-Status reads the boot files and checks the image selected for the next trial. Piping recovery commands
+Status reads the boot files and checks the image selected for the next trial. Piping direct recovery commands
 preserves the handler's original output. Diagnostics go to standard error.
 
 If your key has a custom filename, set `IdentityFile` in the controller's `~/.ssh/config`. For example, adapt
@@ -300,7 +425,8 @@ recovery host keys separate.
 
 ## Run a trial
 
-[Check the card](#check-the-recovery-card) first. Use a local kernel compatible with the installed system,
+[Check the card](#check-the-recovery-card) first and confirm that status shows Linux recovery. Keep `PI` set to
+the saved name or direct recovery address. Use a local kernel compatible with the installed system,
 drivers and firmware. Updating signed user-space components requires the
 [runtime update procedure](../../docs/runtime.md#updating-an-existing-installation).
 
@@ -320,8 +446,9 @@ To remove recovery, restore the original stub and configuration from the verifie
 
 ## Design for local and remote clients
 
-The [controller library](src/lib.rs) exposes UART capture, journal events, recovery operations and typed
-[performance samples](src/monitor.rs). The CLI owns argument parsing, filters and terminal output.
+The [controller library](src/lib.rs) exposes [saved devices](src/inventory.rs), [OS checks](src/inspect.rs),
+UART capture, journal events, recovery operations and typed [performance samples](src/monitor.rs).
+The CLI owns argument parsing, filters and terminal output.
 A future gRPC service can call the same Rust code directly.
 Keep one owner for each physical capture. Let clients subscribe without opening another reader.
 Keep raw UART and video streams separate from the event log and correlate them by source and time.

@@ -124,10 +124,11 @@ impl Port {
         }
     }
 
-    fn try_reconnect(&self, serial: &str) -> Result<Option<File>> {
+    fn open_serial(&self, serial: &str) -> Result<Option<File>> {
         let file = self.open()?;
-        // The port name may have been reused since discovery.
-        if !self.matches_serial(serial)? {
+        // The name may have been reused during discovery or either idle check.
+        let node = file.metadata()?;
+        if !self.matches_serial(serial)? || self.device_id()? != Some((node.dev(), node.ino())) {
             return Ok(None);
         }
         self.configure(&file)?;
@@ -143,7 +144,7 @@ impl Port {
             let Some(device) = port.device_id()? else {
                 continue;
             };
-            match port.try_reconnect(serial) {
+            match port.open_serial(serial) {
                 Ok(Some(file)) => return Ok((port, file)),
                 Ok(None) => continue,
                 Err(error) => {
@@ -256,6 +257,7 @@ pub struct Recorder {
 }
 
 pub enum Status<'a> {
+    Opening(&'a str),
     Connected(&'a str),
     Disconnected { port: &'a str, reason: &'a str },
 }
@@ -266,9 +268,34 @@ impl Recorder {
     }
 
     pub fn capture(self, path: Option<&str>, mut notify: impl FnMut(Status<'_>)) -> Result<()> {
-        let mut port = Port::select(path)?;
-        let mut file = port.open()?;
+        let port = Port::select(path)?;
+        notify(Status::Opening(&port.path));
+        let file = port.open()?;
         port.configure(&file)?;
+        self.record(port, file, notify)
+    }
+
+    /// Require a unique match before opening and again before configuring the port.
+    pub fn capture_serial(self, serial: &str, mut notify: impl FnMut(Status<'_>)) -> Result<()> {
+        let port = Port::unique_by_serial(serial)?.ok_or_else(|| {
+            format!(
+                "expected one Debug Probe with serial {}. Check pctl uart list",
+                serial.escape_default()
+            )
+        })?;
+        notify(Status::Opening(&port.path));
+        let file = port
+            .open_serial(serial)?
+            .ok_or("Debug Probe changed during capture setup. Check pctl uart list")?;
+        self.record(port, file, notify)
+    }
+
+    fn record(
+        self,
+        mut port: Port,
+        mut file: File,
+        mut notify: impl FnMut(Status<'_>),
+    ) -> Result<()> {
         loop {
             self.journal
                 .status(&format!("UART connected on {}", port.path))?;

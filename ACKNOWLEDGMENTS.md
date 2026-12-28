@@ -56,15 +56,16 @@ from Pectin’s C++ camera driver at `fa7c578`.
 
 ## Rust
 
+The [pctl](crates/tools-lab/README.md) controller CLI uses clap, anstream, anstyle, terminal_size,
+textwrap, serde and toml.
+The [CLI dependency notices](crates/tools-lab/THIRD_PARTY_NOTICES.txt) cover the Rust crates resolved for this tool.
+Keep these notices with separately distributed pctl builds. The CLI runs on the controller outside the Pi runtime.
+
 The [board identity code](crates/platform-bcm2712/src/identity.rs), decoder and graphics stack use the Rust
 standard libraries, as do the fan, real-time clock, power, HEVC and
 [expansion header drivers](docs/rust-migration.md#phase-13-expansion-header). The
 [NVRAM and kernel runtime ports](docs/rust-migration.md#phase-14-nvram-and-kernel-runtime) and the
 [USB, Ethernet and Bluetooth ports](docs/rust-migration.md#phase-15-usb-ethernet-and-bluetooth) use Rust’s `core` library.
-The [pctl](crates/tools-lab/README.md) controller CLI uses clap, anstream, anstyle, terminal_size and textwrap.
-The [CLI dependency notices](crates/tools-lab/THIRD_PARTY_NOTICES.txt) cover the Rust crates resolved for this tool.
-Keep these notices with separately distributed pctl builds. The CLI runs on the controller outside the Pi runtime.
-
 The bundle includes the [MIT notice](third_party/licenses/rust.txt) from the [pinned Rust distribution](rust-toolchain.toml).
 
 ## HEVC

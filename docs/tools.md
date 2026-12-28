@@ -1,11 +1,12 @@
 # Pectin tools
 
-Run the examples from the repository root. The table shows which tools run on the Mac and which run on the Pi.
+Run the examples from the repository root. The table shows which tools run on the Mac, Linux controller or Pi.
 
 | Task | Where to start | What it does |
 | --- | --- | --- |
 | Prepare an external drive | [pectin-prepare](../tools/prepare/README.md) on an Apple silicon Mac | Guide a new installation or build the runtime without writing a drive. |
-| Follow a Pi boot, monitor macOS or test a kernel | [pctl](../crates/tools-lab/README.md#set-up-the-controller) on a Mac or Linux controller | Follow [UART](../crates/tools-lab/README.md#follow-a-boot), [macOS performance](../crates/tools-lab/README.md#monitor-macos-on-the-pi), commands and notes in one journal. Check and boot a [trial kernel](../crates/tools-lab/README.md#run-a-trial) over Linux recovery SSH. Only card preparation requires a Mac. |
+| Manage lab Pis and check the running OS | [pctl](../crates/tools-lab/README.md#set-up-the-controller) on a Mac or Linux controller | [Save a Pi](../crates/tools-lab/README.md#save-a-pi) with `pctl init`, list saved Pis with `pctl hosts` and check one with `pctl status`. Use `pctl hosts --ssh` for OpenSSH aliases. |
+| Follow a boot, monitor macOS or test a kernel | [pctl logs -f](../crates/tools-lab/README.md#follow-a-boot) on the controller | Record UART and [macOS measurements](../crates/tools-lab/README.md#monitor-macos-on-the-pi) in one journal. Stage recovery files with [pctl prepare](../crates/tools-lab/README.md#prepare-the-files-on-the-mac) on a Mac, then run [kernel trials](../crates/tools-lab/README.md#run-a-trial) from either platform. |
 | Find, inspect or mount BOOT | [pectin-boot](../tools/storage/boot/README.md) on the Pi | List drives or read status without setup. Select a drive or use the current macOS drive. Mounting requires explicit setup. |
 | Translate kernel instructions | [Host converter](../crates/tools-cpu-translate/README.md) on the build Mac | Translate file-backed instruction spans during the kernel build. |
 | Adapt Rosetta 2 | [adapt.py](../tools/rosetta/adapt.py) on the Mac | The kernel build and the installer use it to prepare [Intel app support](rosetta.md). |

@@ -5,7 +5,10 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 rust_library(
     name = "tools-lab",
     srcs = [
+        "src/bonjour.rs",
         "src/hosts.rs",
+        "src/inspect.rs",
+        "src/inventory.rs",
         "src/lib.rs",
         "src/linux.rs",
         "src/logs.rs",
@@ -17,6 +20,10 @@ rust_library(
     compile_data = ["src/sample.sh"],
     crate_name = "pectin_tools_lab",
     edition = "2024",
+    deps = [
+        "@crates//serde",
+        "@crates//toml",
+    ],
 )
 
 rust_binary(
@@ -24,9 +31,13 @@ rust_binary(
     srcs = [
         "src/cli.rs",
         "src/dashboard.rs",
+        "src/devices.rs",
         "src/history.rs",
         "src/main.rs",
         "src/output.rs",
+        "src/setup.rs",
+        "src/setup/wizard.rs",
+        "src/status.rs",
         "src/trial.rs",
     ],
     edition = "2024",

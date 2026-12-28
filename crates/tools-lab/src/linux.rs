@@ -1,8 +1,7 @@
 //! Linux controller utilities and USB serial discovery through sysfs.
-use std::env;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::Result;
@@ -11,18 +10,6 @@ use crate::uart::{PROBE_PRODUCT, PROBE_VENDOR, Port};
 pub const LSOF: &str = "lsof";
 pub const SSH: &str = "ssh";
 pub const STTY: &str = "stty";
-
-pub fn log_dir() -> Result<PathBuf> {
-    if let Some(state) = env::var_os("XDG_STATE_HOME").map(PathBuf::from)
-        && state.is_absolute()
-    {
-        return Ok(state.join("pectin"));
-    }
-    let home = env::var_os("HOME")
-        .filter(|path| !path.is_empty())
-        .ok_or("missing HOME")?;
-    Ok(PathBuf::from(home).join(".local/state/pectin"))
-}
 
 pub fn sha256() -> Command {
     Command::new("sha256sum")
