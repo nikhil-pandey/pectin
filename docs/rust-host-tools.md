@@ -1,10 +1,10 @@
 # Phase 21 · Host tools and installer
 
-The [26B131 boot argument encoder](rust-migration.md#integration-and-test-record) now runs in Rust in the
-production packer. Continue with image layout, then move the device tree and kernel preparation in separate
-steps. The installer can start with per-drive boot settings while the image work proceeds. Leave disk access
-and privileged installation until both producers and consumers of the disk plan have passed the existing
-file-backed checks.
+The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, payload
+transfers, the Apple device tree and Stage 1 property offsets. See [the comparison results](rust-migration.md#graphics-drivers-and-boot-image).
+Python still prepares the initial NVRAM bank, coordinates assembly and publishes the completed image.
+Start the installer with per-drive boot settings. Keep disk access and privileged installation under their
+current owners until the producers and consumers of the disk plan pass the existing file-backed checks.
 
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
@@ -16,7 +16,7 @@ comparison, production switch, 8 GB Pi 5 check and reference removal are separat
 The pilot moved [BootArguments](../kernel/image.py) to [boot_args.rs](../crates/tools-image-builder/src/boot_args.rs).
 [The packer](../kernel/pack.py) is the only producer. Stage 1 reads the layout before macOS starts. The Rust unit target
 reuses the three boot argument cases in [`ImageAbiTests`](../tests/test_fileset.py). The fourth case exercises payload
-transfers. All four can run without a kernelcache, firmware, a disk or elevated privileges.
+transfers, now covered in the layout port. All four can run without a kernelcache, firmware, a disk or elevated privileges.
 
 | Operation | Observable contract |
 | --- | --- |
@@ -38,23 +38,28 @@ image payload. Stage 1 uses the slot and suffix to enable serial logging when a 
 output. Keep [runtime verification](../tests/runtime.py) checking the command recovered from the final image.
 The [installer source key](../tools/prepare/prepare.py) now includes the Rust producer.
 
+### Image layout and device tree
+
+The [image builder](../crates/tools-image-builder/README.md) takes an ordered list of payloads. Rust checks
+transfer bounds, emits the assembly and writes zero-filled gaps and aligned data. The Python `output_file`
+context still serves [build.py](../kernel/build.py), [patch.py](../kernel/patch.py) and the packer. Publication
+happens only after the Rust writer succeeds.
+
+The [device tree builder](../crates/tools-device-tree/README.md) reads the template, edits the tree and returns
+both serialized bytes and a property index. Keep the [Python reference](../crates/tools-device-tree/reference.py)
+available for fixed-seed comparisons. Both Rust producers participate in the installer source key.
+
 ### Next independent steps
 
-1. **Image layout.** Take `align64`, `ImageLayout` and `output_file` from [image.py](../kernel/image.py).
-   Replay `RuntimeImage` and `ImageAbiTests.test_transfer_extent`. Compare payload ordering, empty spans, alignment,
-   zero fill, generated transfer instructions and cache cleaning. The image must end strictly before the mailbox.
-   A transfer may end exactly at its limit. An interrupted write must leave the previous output intact. Check all
-   callers of `output_file`, including [build.py](../kernel/build.py) and [patch.py](../kernel/patch.py).
-2. **Apple device tree.** Start with [appledt.py](../platform/device-tree/appledt.py) and the packer's
-   `serial_device_offset`. Replay [the five tree tests](../tests/test_tree.py). Compare both the serialized tree and
-   every reachable property's value offset and unpadded length. Preserve insertion order, duplicate sibling paths,
-   the placeholder flag, four-byte alignment and subtree removal. The packer also edits `nodes` and `children`
-   directly. Move those edits with the tree consumer before switching representations.
-3. **Installer settings.** Port `boot_command` and `boot_config` from [layout.py](../tools/prepare/layout.py) to
+1. **Installer settings.** Port `boot_command` and `boot_config` from [layout.py](../tools/prepare/layout.py) to
    `tools-installer`. Run `test_boot_command_template`, `test_boot_logging_and_uart_console`,
    `test_universal_boot_settings` and `test_installed_boot_files` in [test_prepare.py](../tools/prepare/test_prepare.py).
    Compare the exact text for a common root UUID, including line endings, filtered board sections, the UART and HDMI
    conflicts and optional fan settings. This part needs neither a disk writer nor the APFS helper.
+2. **Initial NVRAM bank.** Compare the whole 16 KiB CHRP v2 bank at both chosen-node properties against
+   [empty_bank](../platform/device-tree/nvram.py). Preserve the boot proxy and second copy for the driver.
+3. **Output publication.** Trace every `output_file` caller. Preserve the previous destination on interrupted
+   writes and compare permission and replacement behavior before moving the shared helper.
 
 ## Source map
 
@@ -74,8 +79,8 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 
 | Source at `78de17a` | Owner and next boundary | Comparison |
 | --- | --- | --- |
-| `kernel/image.py` | `tools-image-builder` owns boot arguments, image layout, atomic output and shared BOOT validation. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
-| `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and empty CHRP bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
+| `kernel/image.py` | `tools-image-builder` owns boot arguments and image layout. Atomic output and shared BOOT validation remain in Python. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
+| `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree and PCIe bridge. Python supplies the empty CHRP bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
 | `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Separate radio payloads, trust records, memory reservations and Stage 1 assembly. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
 | `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |

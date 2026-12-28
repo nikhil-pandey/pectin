@@ -11,6 +11,7 @@ case or its effect on the Pi still needs verification. Read the record for exact
 | --- | --- | --- | --- | --- | --- |
 | P074 | [Initialize the whole camera control buffer](074-camera-control-buffer.md) | Camera | `909e3a9` | Inspected | Pending |
 | P075 | [Synchronize the shared color inversion read](075-display-tint-reader.md) | Display | `909e3a9` | Inspected | Pending |
+| P079 | [Validate texture view ranges before computing offsets](079-metal-view-ranges.md) | Metal | `2f3b252` | Inspected | Pending |
 
 ## Hardware startup
 
@@ -112,3 +113,4 @@ reference when evaluating the effect of the rewrite.
 | P058 | [HEVC engine comparison linked two register writers under one name](058-hevc-reference-link.md) | Test | `2216efe` | Confirmed | Host only |
 | P077 | [Initialize the SDR peak field in two HDMI timings](077-hdmi-sdr-timings.md) | Test | `5230ff8` | Confirmed | Host only |
 | P078 | [Check native Wi-Fi Rust code in the synthetic build](078-wifi-object-coverage.md) | Build | `07b91af` | Confirmed | Host only |
+| P080 | [Count only retained device tree values against the boot image slot](080-tree-placeholder-budget.md) | Build | `338cbcf` | Confirmed | Host only |

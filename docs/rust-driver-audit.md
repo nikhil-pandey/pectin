@@ -2,10 +2,12 @@
 
 At `78de17a` the 26B131 driver, early boot and CPU bindings still select **2,346 named C or C++ definitions**.
 Since that snapshot, [reviewed Rust ports](rust-migration.md#integration-and-test-record) have taken over
-radio firmware validation, UART queue operations, startup property collection and
-[Skywalk scheduling](rust-migration.md#skywalk-and-storage-follow-up). Native code still clears the queue during
-initialization, handles expansion header targets and calls the system UUID parser. Continue with expansion header
-target and journal decisions. The VideoCore mailbox driver still assembles display modes from EDID.
+radio firmware validation, UART queue operations, startup property collection,
+[Skywalk scheduling](rust-migration.md#skywalk-and-storage-follow-up),
+[expansion header targets and journal decisions](rust-migration.md#graphics-drivers-and-boot-image).
+Native code still clears the queue during initialization, maps firmware, allocates target records, calls the
+system UUID parser and commits journal updates. Next, collect firmware replies for the system information
+parsers. The VideoCore mailbox driver still assembles display modes from EDID.
 The CPU port calls functions in ten C headers through its EL1 bindings.
 
 This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,

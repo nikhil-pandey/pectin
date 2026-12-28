@@ -7,9 +7,10 @@ rendering and composition. The [38-path migration map](rust-migration.md#migrati
 switch to Rust in each path. It cannot tell us which functions remain.
 
 Since this snapshot, [V3D and Metal](rust-migration.md#integration-and-test-record) have switched to the same
-Rust grid calculation. Metal also uses Rust for texture allocation policy. Next, move [surface damage](#v3d-and-the-compositor)
-as a unit and preserve the reset before conversion. Keep
-[Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
+Rust grid calculation. Metal uses Rust for texture allocation, descriptor checks and texture views.
+[Surface damage](../crates/graphics-compositor/src/damage.rs) now runs under the caller’s lock. Next, compare
+blit regions, strides and mip selection against the [Metal device](../crates/graphics-metal/README.md#device-source-map).
+Keep [Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
 The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
 
 ## Scope and counts
@@ -90,7 +91,7 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 | [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | Move `pectin_grid` once for [V3D](../crates/graphics-v3d/native/mfv3d_device_abi.c) (budget 255) and [Metal](../graphics/metal/renderer/pass.h) (256). Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
 | [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Review `draw_room` and `copy_blur`. Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
 | Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
-| [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | Port `rv_sd_find`, `rv_sd_break`, `rv_sd_record`, `rv_sd_region`, `rv_sd_draw` and `rv_sd_take` as one state machine under the caller's lock. Replay the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
+| [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
 
 ## Metal headers
