@@ -16,6 +16,11 @@ for name in packets geometry transfer integral display damage draw pixels blend 
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
+# Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+    -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
+    "$out/lib/libpectin_graphics_compositor.a" -o damage_rust
+./damage_rust
 # Repeat the same fixed-function pass and packet checks with the plug-in's grid.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \

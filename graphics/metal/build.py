@@ -229,6 +229,7 @@ def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
         "-I", str(OUT.parent / "mesa/src"),
         "-O2", "-fno-stack-protector", "-fno-builtin",
         "-DPECTIN_RUST_METAL_TEXTURE",
+        "-DPECTIN_RUST_COMPOSITOR_DAMAGE",
         "-DPECTIN_RUST_V3D_GRID",
         "-DPECTIN_GRAPHICS_DIAGNOSTICS=" + os.environ.get("PECTIN_GRAPHICS_DIAGNOSTICS", "0"),
         "-fobjc-runtime=macosx-15.0", "-fno-objc-arc", "-fobjc-weak",
@@ -261,6 +262,7 @@ def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
     )
     mfws_srcs = [GRAPHICS / "compositor" / name for name in compositor_inputs]
     compositor = PROJECT / "crates/graphics-compositor"
+    mfws_srcs.append(compositor / "native/damage.h")
     mfws_srcs.append(compositor / "native/stream_abi.c")
     mfws_srcs.extend((compositor / "src").rglob("*.rs"))
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]

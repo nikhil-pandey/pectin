@@ -28,6 +28,8 @@ mod batch_ffi;
 mod color;
 mod color_nir;
 mod compositor;
+mod damage;
+mod damage_ffi;
 mod display;
 mod display_ffi;
 mod draw_plan;

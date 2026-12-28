@@ -1,10 +1,13 @@
 //! Value-only interface from the Metal device. No image storage or objects cross this ABI.
 #![allow(
     unsafe_code,
-    reason = "native/texture.h declares the three Metal plug-in symbols"
+    reason = "native/texture.h declares the Metal plug-in symbols"
 )]
 
+use crate::descriptor::{self, Check, Descriptor, Limits, SizeCheck};
 use crate::texture::{Allocation, Block, Image, MAX_LEVELS, MipChain};
+use crate::view::{Parent, Request, Root, View};
+use core::ffi::c_char;
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
@@ -67,4 +70,97 @@ extern "C" fn pectin_metal_prefers_gpu(
         levels,
     }
     .prefers_gpu(window_server, target)
+}
+
+#[repr(C)]
+struct ViewResult {
+    refusal: *const c_char,
+    view: View,
+}
+
+const _: () = {
+    assert!(size_of::<Descriptor>() == 56 && align_of::<Descriptor>() == 8);
+    assert!(offset_of!(Descriptor, kind) == 0 && offset_of!(Descriptor, depth) == 8);
+    assert!(offset_of!(Descriptor, array_length) == 16 && offset_of!(Descriptor, samples) == 24);
+    assert!(offset_of!(Descriptor, format) == 32 && offset_of!(Descriptor, levels) == 40);
+    assert!(offset_of!(Descriptor, iosurface) == 48 && offset_of!(Descriptor, compositor) == 49);
+    assert!(
+        offset_of!(Descriptor, window_server) == 50 && offset_of!(Descriptor, compressed) == 51
+    );
+    assert!(offset_of!(Descriptor, texel_format) == 52 && offset_of!(Descriptor, pvrtc) == 53);
+    assert!(size_of::<Check>() == 8 && align_of::<Check>() == 4);
+    assert!(offset_of!(Check, refusal) == 0 && offset_of!(Check, check_pvrtc) == 4);
+    assert!(offset_of!(Check, check_swizzle) == 5);
+    assert!(size_of::<Limits>() == 32 && align_of::<Limits>() == 8);
+    assert!(offset_of!(Limits, dimension) == 0 && offset_of!(Limits, dimension_2d) == 8);
+    assert!(offset_of!(Limits, dimension_3d) == 16 && offset_of!(Limits, layers) == 24);
+    assert!(size_of::<SizeCheck>() == 16 && align_of::<SizeCheck>() == 8);
+    assert!(offset_of!(SizeCheck, dimension) == 0 && offset_of!(SizeCheck, layers) == 8);
+    assert!(size_of::<Parent>() == 56 && align_of::<Parent>() == 8);
+    assert!(offset_of!(Parent, kind) == 0 && offset_of!(Parent, format) == 8);
+    assert!(offset_of!(Parent, levels) == 16 && offset_of!(Parent, images) == 24);
+    assert!(offset_of!(Parent, base_level) == 32 && offset_of!(Parent, base_slice) == 40);
+    assert!(offset_of!(Parent, swizzle) == 48);
+    assert!(size_of::<Root>() == 280 && align_of::<Root>() == 8);
+    assert!(offset_of!(Root, format) == 0 && offset_of!(Root, width) == 8);
+    assert!(offset_of!(Root, height) == 16 && offset_of!(Root, depth) == 24);
+    assert!(offset_of!(Root, levels) == 32 && offset_of!(Root, offsets) == 40);
+    assert!(offset_of!(Root, pitches) == 160);
+    assert!(size_of::<Request>() == 64 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, kind) == 0 && offset_of!(Request, format) == 8);
+    assert!(offset_of!(Request, level) == 16 && offset_of!(Request, levels) == 24);
+    assert!(offset_of!(Request, slice) == 32 && offset_of!(Request, slices) == 40);
+    assert!(offset_of!(Request, swizzle) == 48 && offset_of!(Request, block_height) == 52);
+    assert!(offset_of!(Request, same_block) == 53 && offset_of!(Request, texel_format) == 54);
+    assert!(offset_of!(Request, pvrtc) == 55 && offset_of!(Request, same_size) == 56);
+    assert!(size_of::<View>() == 320 && align_of::<View>() == 8);
+    assert!(offset_of!(View, width) == 0 && offset_of!(View, height) == 8);
+    assert!(offset_of!(View, depth) == 16 && offset_of!(View, images) == 24);
+    assert!(offset_of!(View, base_level) == 32 && offset_of!(View, base_slice) == 40);
+    assert!(offset_of!(View, base_offset) == 48 && offset_of!(View, swizzle) == 56);
+    assert!(offset_of!(View, reuse) == 60 && offset_of!(View, mips) == 64);
+    assert!(size_of::<ViewResult>() == 328 && align_of::<ViewResult>() == 8);
+    assert!(offset_of!(ViewResult, refusal) == 0 && offset_of!(ViewResult, view) == 8);
+};
+
+// SAFETY: Unique texture.h export. A packed MTLTextureSwizzleChannels is a scalar.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_swizzle(swizzle: u32) -> u32 {
+    descriptor::normalize_swizzle(swizzle)
+}
+
+// SAFETY: Unique texture.h export. Only copied Metal values and C booleans cross.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_descriptor(descriptor: Descriptor) -> Check {
+    descriptor.check()
+}
+
+// SAFETY: Unique texture.h export. The limits and dimensions are unsigned scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_size(
+    limits: Limits,
+    kind: usize,
+    width: usize,
+    height: usize,
+    depth: usize,
+    layers: usize,
+) -> SizeCheck {
+    limits.check(kind, width, height, depth, layers)
+}
+
+// SAFETY: Unique texture.h export. pixels.h supplies a nonzero block height.
+// Both tables are copied from zero-initialized texture ivars. Refusal strings
+// are static. No pointer into the texture or its allocation crosses the call.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_view(parent: Parent, root: Root, request: Request) -> ViewResult {
+    match request.plan(&parent, &root) {
+        Ok(view) => ViewResult {
+            refusal: core::ptr::null(),
+            view,
+        },
+        Err(reason) => ViewResult {
+            refusal: reason.as_ptr(),
+            view: View::default(),
+        },
+    }
 }

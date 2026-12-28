@@ -6,7 +6,11 @@
 #define OS_UNFAIR_LOCK_INIT PTHREAD_MUTEX_INITIALIZER
 #define os_unfair_lock_lock pthread_mutex_lock
 #define os_unfair_lock_unlock pthread_mutex_unlock
+#ifdef PECTIN_RUST_COMPOSITOR_DAMAGE
+#include "../../crates/graphics-compositor/native/damage.h"
+#else
 #include "../../graphics/compositor/stage_damage.inc"
+#endif
 
 int main(void) {
     int boxes[RV_SD_MAX_RECTS][4];

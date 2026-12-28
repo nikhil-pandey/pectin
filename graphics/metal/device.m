@@ -636,7 +636,11 @@ extern void os_unfair_lock_lock(void *lock);
 extern void os_unfair_lock_unlock(void *lock);
 #define os_unfair_lock rv_sd_lock_t
 #define OS_UNFAIR_LOCK_INIT 0u
+#ifdef PECTIN_RUST_COMPOSITOR_DAMAGE
+#include "../../crates/graphics-compositor/native/damage.h"
+#else
 #include "stage_damage.inc"
+#endif
 #undef os_unfair_lock
 #undef OS_UNFAIR_LOCK_INIT
 /* texture 't' is written in a way the record cannot place: its surface is converted in full next time */
@@ -650,9 +654,13 @@ typedef struct { uint8_t red, green, blue, alpha; } RvSwizzleChannels;
 #define RV_SWIZZLE_IDENTITY 0x05040302u
 /* packed (red | green << 8 | ...) -> 0 for the identity, 0xffffffff for a value above 5 */
 static uint32_t rv_swz_norm(uint32_t sw) {
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    return pectin_metal_swizzle(sw);
+#else
     if (sw == RV_SWIZZLE_IDENTITY || !sw) return 0;
     for (int c = 0; c < 4; ++c) if (((sw >> (8 * c)) & 0xffu) > 5u) return 0xffffffffu;
     return sw;
+#endif
 }
 extern void objc_msgSend(void);
 /* the descriptor's swizzle, packed (the identity when it has none) */
@@ -1603,10 +1611,12 @@ static void rv_tex_s8_move(PectinV3DTexture *t, NSUInteger level, NSUInteger x, 
     mfrp_s8_move(p + y / lh * lh * lp, (uint32_t)lw, (uint32_t)lh, (uint32_t)x, (uint32_t)(y % lh), (uint32_t)w, (uint32_t)h,
                  rows, (uint32_t)pitch, load);
 }
+#ifndef PECTIN_RUST_METAL_TEXTURE
 /* whether PVRTC, ETC, EAC and ASTC textures can be of this kind */
 static BOOL rv_blocks_kind(NSUInteger pf, int kind) {
     return kind == RV_TEX_2D || kind == RV_TEX_CUBE || (!pectin_pvrtc(pf) && (kind == RV_TEX_2D_ARRAY || kind == RV_TEX_CUBE_ARRAY));
 }
+#endif
 /* RV_TEX_* of a MTLTextureType; -1: multisample array, texture buffer or unknown */
 static int rv_mtl_kind(NSUInteger tt) {
     switch (tt) {
@@ -4489,6 +4499,23 @@ PECTIN_RESOLVE_FALLBACK
  * log line and nil instead of handing back the texture itself. */
 - (id)rvViewWithPixelFormat:(NSUInteger)pf textureType:(NSUInteger)tt levels:(NSRange)lv slices:(NSRange)sl swizzle:(uint32_t)sw {
     PectinV3DTexture *root = _viewOf ? _viewOf : self;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalParent parent = { rv_kind_mtl(_rvKind), _pixelFormat, _rvLevels, _rvImgs,
+                                       _rvBaseLevel, _rvBaseSlice, _rvSwizzle };
+    PectinMetalRoot storage = { root->_pixelFormat, root->_width, root->_height, root->_rvDepth, root->_rvLevels };
+    memcpy(storage.offsets, root->_rvLvlOff, sizeof(storage.offsets));
+    memcpy(storage.pitches, root->_rvLvlPitch, sizeof(storage.pitches));
+    /* Like pectin_tex_level, use _pitch even on roots without a mip table. */
+    storage.offsets[0] = 0;
+    storage.pitches[0] = root->_pitch;
+    const PectinMetalRequest request = {
+        tt, pf, lv.location, lv.length, sl.location, sl.length, sw, pectin_block(pf).height,
+        pectin_same_block(pf, root->_pixelFormat), pectin_texel_format(pf) != 0, pectin_pvrtc(pf),
+        pectin_bpp(pf) == pectin_bpp(root->_pixelFormat),
+    };
+    const PectinMetalViewResult result = pectin_metal_view(parent, storage, request);
+    const char *why = result.refusal;
+#else
     const NSUInteger selfLevels = _rvLevels > 1 ? _rvLevels : 1;
     const NSUInteger rootLevels = root->_rvLevels > 1 ? root->_rvLevels : 1;
     const NSUInteger absBase = _rvBaseLevel + lv.location;
@@ -4514,6 +4541,7 @@ PECTIN_RESOLVE_FALLBACK
              (pectin_texel_format(pf) && !rv_blocks_kind(pf, vk))) why = "incompatible compressed texture view";
     else if (pectin_bpp(pf) != pectin_bpp(root->_pixelFormat) && !(pf == 261 && root->_pixelFormat == 260))
         why = "pixel format of another size";
+#endif
     if (why) {
         static int sLogs = 0;
         if (sLogs < 40) {
@@ -4527,25 +4555,40 @@ PECTIN_RESOLVE_FALLBACK
         }
         return nil;
     }
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalView *view = &result.view;
+    if (view->reuse) return [self retain];
+    if (!root->_contents) return nil;
+    const NSUInteger absBase = view->base_level, absSlice = view->base_slice;
+    uint8_t *basePtr = (uint8_t *)root->_contents + view->base_offset;
+#else
     if (pf == _pixelFormat && lv.location == 0 && lv.length == selfLevels && rv_swz_norm(sw) == _rvSwizzle &&
         vk == _rvKind && sl.location == 0 && sl.length == selfSlices)
         return [self retain];
     uint8_t *basePtr = NULL; NSUInteger basePitch = 0, baseW = 0, baseH = 0;
     if (!pectin_tex_level(root, absBase, &basePtr, &basePitch, &baseW, &baseH)) return nil;
+#endif
     if (gIsWindowServer) mf_stream_lock();
     (void)pectin_tex_ensure_gpu_va(root); /* an IOSurface root is imported once, by the root */
     if (gIsWindowServer) mf_stream_unlock();
+#ifndef PECTIN_RUST_METAL_TEXTURE
     /* the view's first slice in the root; its images follow on every level as in the root */
     const NSUInteger absSlice = _rvKind == RV_TEX_3D ? 0 : _rvBaseSlice + sl.location;
     const NSUInteger side = pectin_block(pf).height, baseRows = pectin_blocks(baseH, side);
     basePtr += absSlice * basePitch * baseRows;
     const NSUInteger baseOff = (absBase == 0 ? 0 : root->_rvLvlOff[absBase]) + absSlice * basePitch * baseRows;
+#endif
     PectinV3DTexture *v = [[PectinV3DTexture alloc] init];
     v->_viewOf = [root retain];
     v->_device = root->_device; v->_conn = root->_conn;
     v->_boHandle = root->_boHandle; v->_gpuVa = root->_gpuVa;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    v->_width = view->width; v->_height = view->height; v->_pitch = view->mips.pitches[0];
+    v->_bytesLen = view->mips.bytes; v->_contents = basePtr;
+#else
     v->_width = baseW; v->_height = baseH; v->_pitch = basePitch;
     v->_bytesLen = basePitch * baseRows; v->_contents = basePtr;
+#endif
     v->_iosurface = root->_iosurface; v->_ioLockOpts = root->_ioLockOpts;
     v->_rvSurfKind = root->_rvSurfKind; v->_rvSurfTries = root->_rvSurfTries;
     memcpy(v->_rvSurfName, root->_rvSurfName, sizeof(v->_rvSurfName));
@@ -4553,6 +4596,18 @@ PECTIN_RESOLVE_FALLBACK
     v->_srcKind = root->_srcKind;
     v->_offX = root->_offX; v->_offY = root->_offY; v->_hasOffOrigin = root->_hasOffOrigin;
     v->_pixelFormat = pf;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    v->_rvSwizzle = view->swizzle;
+    rv_ycc_describe(v);
+    v->_rvBaseLevel = absBase;
+    v->_rvViewBaseOff = view->base_offset;
+    v->_rvLevels = view->mips.levels;
+    memcpy(v->_rvLvlOff, view->mips.offsets, v->_rvLevels * sizeof(NSUInteger));
+    memcpy(v->_rvLvlPitch, view->mips.pitches, v->_rvLevels * sizeof(NSUInteger));
+    v->_rvKind = (uint8_t)rv_mtl_kind(tt);
+    v->_rvImgs = view->images;
+    v->_rvDepth = view->depth;
+#else
     v->_rvSwizzle = rv_swz_norm(sw);
     rv_ycc_describe(v);
     v->_rvBaseLevel = absBase;
@@ -4568,6 +4623,7 @@ PECTIN_RESOLVE_FALLBACK
     v->_rvKind = (uint8_t)vk;
     v->_rvImgs = vk == RV_TEX_CUBE ? 6 : vk == RV_TEX_3D ? 1 : sl.length;   /* cube array: 6 per cube */
     v->_rvDepth = vk == RV_TEX_3D ? ((root->_rvDepth ? root->_rvDepth : 1) >> absBase ? (root->_rvDepth ? root->_rvDepth : 1) >> absBase : 1) : 1;
+#endif
     v->_rvBaseSlice = absSlice;
     if (root->_rvDecoded)
         v->_rvDecoded = [root->_rvDecoded rvViewWithPixelFormat:pectin_decoded_format(pf) textureType:tt
@@ -13015,6 +13071,7 @@ static void rv_iosurface_refused(uint32_t sid, const char *why) {
     snprintf(b, sizeof(b), "IOSurface texture (surface %u) refused: %s", sid, why);
     pectin_public_log(b);
 }
+#ifndef PECTIN_RUST_METAL_TEXTURE
 static BOOL rv_pf_known(NSUInteger pf, BOOL iosurface) {
     /* 2-plane formats: only over an IOSurface, whose planes they read */
     if (pectin_compressed(pf)) return !iosurface;
@@ -13036,6 +13093,7 @@ static BOOL rv_pf_known(NSUInteger pf, BOOL iosurface) {
             return NO;
     }
 }
+#endif
 static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_t n) {
     if (!desc) return NULL;
     const NSUInteger tt = [desc respondsToSelector:@selector(textureType)] ? [desc textureType] : 2u;
@@ -13043,8 +13101,46 @@ static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_
     const NSUInteger al = [desc respondsToSelector:@selector(arrayLength)] ? [desc arrayLength] : 1u;
     const NSUInteger sc = [desc respondsToSelector:@selector(sampleCount)] ? [desc sampleCount] : 1u;
     const NSUInteger pf = [desc pixelFormat];
-    const int kind = rv_mtl_kind(tt);
     const NSUInteger lv = [desc respondsToSelector:@selector(mipmapLevelCount)] ? [desc mipmapLevelCount] : 1u;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalDescriptor descriptor = {
+        tt, d, al, sc, pf, lv, iosurface, gDev.isWindowServer, gIsWindowServer,
+        pectin_compressed(pf), pectin_texel_format(pf) != 0, pectin_pvrtc(pf),
+    };
+    const PectinMetalCheck check = pectin_metal_descriptor(descriptor);
+    /* Keep the short-circuit reads of descriptor properties and the original log buffers. */
+    if (check.check_pvrtc && ([desc width] != [desc height] || ([desc width] & ([desc width] - 1)))) {
+        snprintf(buf, n, "PVRTC of %lux%lu (a square with a power of two on each side)", [desc width], [desc height]);
+        return buf;
+    }
+    if (check.check_swizzle && rv_swz_norm(rv_desc_swizzle(desc)) == 0xffffffffu) {
+        snprintf(buf, n, "swizzle %08x (a channel value above 5 is not a MTLTextureSwizzle)", rv_desc_swizzle(desc));
+        return buf;
+    }
+    switch (check.refusal) {
+        case PectinMetalAccepted: return NULL;
+        case PectinMetalMultisampleArray:
+            snprintf(buf, n, "texture type 8: multisample arrays are not supported");
+            break;
+        case PectinMetalCompositorSamples:
+            snprintf(buf, n, "texture type %lu, sample count %lu: WindowServer's compositor renders single-sampled (4x "
+                     "render passes are the application encoder's)", tt, sc);
+            break;
+        case PectinMetalSampleCount:
+            snprintf(buf, n, "sample count %lu: V3D's tile buffer holds 1 or 4 samples per pixel (supportsTextureSampleCount)", sc);
+            break;
+        case PectinMetalTypeSamples: snprintf(buf, n, "sample count %lu for a type %lu texture", sc, tt); break;
+        case PectinMetalMultisampleLevels: snprintf(buf, n, "a 4x texture with %lu mipmap levels", lv); break;
+        case PectinMetalBlockFormat: snprintf(buf, n, "format %lu for a type %lu texture", pf, tt); break;
+        case PectinMetalUnsupportedType: snprintf(buf, n, "texture type %lu is not supported", tt); break;
+        case PectinMetalSurfaceType: snprintf(buf, n, "texture type %lu over an IOSurface (2D only)", tt); break;
+        case PectinMetalDepth: snprintf(buf, n, "depth %lu for a type %lu texture", d, tt); break;
+        case PectinMetalArrayLength: snprintf(buf, n, "array length %lu for a type %lu texture", al, tt); break;
+        case PectinMetalSurfaceFormat: snprintf(buf, n, "pixel format %lu (2-plane: only over an IOSurface)", pf); break;
+        case PectinMetalUnknownFormat: snprintf(buf, n, "pixel format %lu (compressed or not supported)", pf); break;
+    }
+#else
+    const int kind = rv_mtl_kind(tt);
     if (tt == 8u) snprintf(buf, n, "texture type 8: multisample arrays are not supported");
     else if ((tt == 4u || sc > 1u) && gDev.isWindowServer)
         snprintf(buf, n, "texture type %lu, sample count %lu: WindowServer's compositor renders single-sampled (4x "
@@ -13071,6 +13167,7 @@ static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_
         snprintf(buf, n, "pixel format %lu (%s)", (unsigned long)pf,
                  pf >= 500u && pf <= 551u ? "2-plane: only over an IOSurface" : "compressed or not supported");
     else return NULL;
+#endif
     return buf;
 }
 /* Mesa limits V3D texture dimensions to avoid GPU hangs (broadcom/common/v3d_limits.h). */
@@ -13085,10 +13182,18 @@ static const char *rv_tex_size_refusal(id desc, char *buf, size_t n) {
     const NSUInteger w = [desc width], h = [desc height];
     const NSUInteger d = [desc respondsToSelector:@selector(depth)] ? [desc depth] : 1u;
     const NSUInteger al = [desc respondsToSelector:@selector(arrayLength)] ? [desc arrayLength] : 1u;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalLimits limits = { RV_MAX_TEX_DIM, RV_MAX_TEX_DIM_2D, RV_MAX_TEX_DIM_3D, RV_MAX_TEX_LAYERS };
+    const PectinMetalSizeCheck check = pectin_metal_size(limits, tt, w, h, d, al);
+    if (check.dimension)
+        snprintf(buf, n, "above %lu texels per dimension (the largest texture V3D is known to handle)", check.dimension);
+    else if (check.layers) snprintf(buf, n, "array length %lu above %lu", al, check.layers);
+#else
     const NSUInteger lim = rv_mtl_kind(tt) == RV_TEX_3D ? RV_MAX_TEX_DIM_3D : tt == 2u || tt == 3u ? RV_MAX_TEX_DIM_2D : RV_MAX_TEX_DIM;
     if (w > lim || h > lim || (rv_mtl_kind(tt) == RV_TEX_3D && d > lim))
         snprintf(buf, n, "above %lu texels per dimension (the largest texture V3D is known to handle)", (unsigned long)lim);
     else if (al > RV_MAX_TEX_LAYERS) snprintf(buf, n, "array length %lu above %u", (unsigned long)al, RV_MAX_TEX_LAYERS);
+#endif
     else return NULL;
     return buf;
 }

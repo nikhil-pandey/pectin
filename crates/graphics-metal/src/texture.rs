@@ -1,5 +1,5 @@
 //! Image storage in -[PectinV3DDevice rvNewTexture:heap:] at 78de17a.
-//! The native descriptor checks bound width and height to 7680, depth and array length
+//! The descriptor checks bound width and height to 7680, depth and array length
 //! to 2048, and each block to 16 bytes. Even a cube array fits in 64-bit NSUInteger.
 #![forbid(unsafe_code)]
 

@@ -12,9 +12,11 @@ config_setting(
 rust_static_library(
     name = "device",
     srcs = [
+        "src/descriptor.rs",
         "src/device.rs",
         "src/texture.rs",
         "src/texture_ffi.rs",
+        "src/view.rs",
     ],
     crate_name = "pectin_graphics_metal_device",
     crate_root = "src/device.rs",

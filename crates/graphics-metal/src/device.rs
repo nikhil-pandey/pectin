@@ -24,5 +24,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod descriptor;
 mod texture;
 mod texture_ffi;
+mod view;

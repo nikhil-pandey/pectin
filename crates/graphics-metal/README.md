@@ -3,12 +3,12 @@
 ## Device source map
 
 The [Metal plug-in](../../graphics/metal/device.m) at `78de17a` serves WindowServer and application clients.
-The first row runs in Rust. The remaining rows identify candidates for later ports.
+The first two rows run in Rust. The remaining rows identify candidates for later ports.
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, obtain pixel block details and UIF pitches, own texture objects, heaps and IOKit mappings |
-| `rv_tex_desc_refusal`, `rvViewWithPixelFormat:…` | Descriptor and view compatibility, slice ranges and view offsets | Read selectors, log refusals, retain the root and share its mapping |
+| `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `rv_tex_mem` and blit encoders | Copy regions, strides and level selection | Manage mirrors, issue GPU jobs and record errors |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Draw classification, sampling, attachment and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
@@ -34,6 +34,28 @@ mapping and allocation failure handling stay in Objective-C.
 The [Metal suite](../../tests/metal.sh) checks the signed bundle, including [array and block layout](../../tests/metal/tt_host_test.m),
 [multisample storage](../../tests/metal/ms_host_test.m) and [mip selection](../../tests/metal/caps_host_test.m).
 Keep the native comparison branches until uploads, sampling, rendering and heap reuse pass on the 8 GB Pi 5.
+
+### Descriptor checks and texture views
+
+The [descriptor policy](src/descriptor.rs) uses Metal texture type numbers and the limits published by the device.
+The compositor's single-sample rule uses `gDev.isWindowServer`. The IOSurface exception for format 505 uses
+`gIsWindowServer`. Rust tells Objective-C when to read the PVRTC dimensions and swizzle. The native selector
+sequence checks the PVRTC square and power-of-two requirement with the original short-circuit reads. This keeps
+the first refusal and avoids querying optional properties after a prior failure.
+
+The [view planner](src/view.rs) receives separate copies of the parent and root metadata. A request selects
+levels and slices relative to the parent. Each mip offset uses the absolute slice in the root, measured from
+the first byte of the view. Buffer and IOSurface roots can omit their mip tables, so the adapter supplies
+the root pitch and offset zero for level zero. Rust checks ranges and byte arithmetic before native code
+forms a pointer, including [ranges that wrap NSUInteger](../../docs/issues/fixed/079-metal-view-ranges.md).
+Objective-C retains an identical texture directly. For a new view it imports GPU storage under the existing
+lock, retains the root and creates the corresponding decoded view when needed.
+
+Both branches of `PECTIN_RUST_METAL_TEXTURE` passed all 34 [Metal host checks](../../tests/metal.sh).
+Temporary traces matched 763 descriptor calls and 384 size checks across 21 workloads. The 25 view requests
+included eight refusals, three retained textures and 14 new views spanning 22 levels. The comparison covered
+refusal text, [swizzles](../../tests/metal/swz_host_test.m), dimensions, image counts, pointer offsets, lengths
+and all returned mip offsets and pitches. The overflowing ranges were identified by inspection.
 
 ### Fixed-function render lists
 

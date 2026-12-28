@@ -6,6 +6,11 @@ exports_files(
     visibility = ["//tests/graphics/stream:__pkg__"],
 )
 
+exports_files(
+    ["native/damage.h"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
 config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
@@ -20,6 +25,8 @@ rust_static_library(
         "src/color.rs",
         "src/color_nir.rs",
         "src/compositor.rs",
+        "src/damage.rs",
+        "src/damage_ffi.rs",
         "src/display.rs",
         "src/display_ffi.rs",
         "src/draw_plan.rs",
@@ -105,6 +112,8 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//tests/graphics:batch_parity",
+        "//tests/graphics:damage_c",
+        "//tests/graphics:damage_rust",
         "//tests/graphics:display_parity",
         "//tests/graphics:draw_plan_parity",
         "//tests/graphics:drawing_parity",
