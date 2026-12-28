@@ -89,8 +89,11 @@ With multiple bootable drives connected, the [Pi’s firmware boot order](https:
 ```
 
 The `build` command verifies the IPSW and creates the universal runtime in `build/output/` without writing a drive.
-For Intel app support, include `--intel-apps` when building. To reuse that runtime, pass `--runtime build/output`
-during preparation.
+To reuse that runtime, pass `--runtime build/output` during preparation.
+
+For Intel apps, select Intel support **both when building and when preparing the drive**. Answer yes at each prompt
+or pass `--intel-apps` to both commands. The build includes the Rosetta translators. Selecting Intel support during
+preparation tells the installer to copy them and prepare the Intel system libraries for the drive.
 
 Manual builds share this output directory. Running `make` replaces the installer build and clears its receipt. Run `./pectin-prepare build` again before using that directory with `--runtime`.
 
@@ -114,10 +117,14 @@ The command checks the completion record against the setup partition's unique ID
 
 The Swift package exposes release selection, download, drive discovery and preparation to the CLI. The Python build scripts use the existing runtime compiler and create the volume files. A separate privileged step opens only the confirmed drive or SD card and drops privileges before copying data. By default, the command reads each written range back before ejecting the drive.
 
-For a [Rust migration check](../../docs/rust-migration.md#verification-checklist-for-each-port), build from the
-checkout without `--runtime`. The [installer](prepare.py) can reuse a verified build when its source key matches.
-An explicit `--runtime` checks the supplied files against their receipt without comparing them to your checkout.
-Record the revision tested and any failures in the [issue tracker](../../docs/issues/README.md).
+To [check a Rust port](../../docs/rust-migration.md#verification-checklist-for-each-port) in this checkout, run
+`./pectin-prepare build` without `--runtime`. The [installer](prepare.py) reuses a verified build when its source key
+matches the current sources, macOS build and Intel app selection.
+
+An explicit `--runtime` skips the source-key comparison. The installer still verifies the receipt and signatures
+and checks the boot logo and [bundled notices](../../graphics/metal/notices.py) against this checkout. These checks
+can pass for a runtime built from a different revision. Record the revision tested and any failures in the
+[issue tracker](../../docs/issues/README.md).
 
 Run the host checks without a target disk.
 

@@ -30,10 +30,11 @@ The [Rust workloads](../crates/tools-gpu-test/src/workload.rs) use the
 [C command decoder](../tests/graphics/command_decoder.c) into the diagnostic. Keep it available when retiring
 test references.
 
-`make test-graphics` compares the offline output and CLIF files with the [C reference](graphics/gpu_test/gpu_test.c).
-The [Rust unit tests](../crates/tools-gpu-test/BUILD.bazel) cover arguments and pixel calculations. See the
-[verification record](../docs/rust-migration.md#gpu-diagnostic-verification-evidence) for hardware checks and
-[P002](../docs/issues/open/002-gpu-output-failure.md) for a known abort when standard output cannot be written.
+After the build, `make test-graphics` [compares the offline output and CLIF files](../tests/graphics.sh) with the
+[C reference](graphics/gpu_test/gpu_test.c). The [Rust unit tests](../crates/tools-gpu-test/BUILD.bazel) cover
+arguments and pixel calculations. See the [verification record](../docs/rust-migration.md#gpu-diagnostic-verification-evidence)
+for pending Pi checks. On Linux ARM64, redirecting stdout to `/dev/full` reproduced the
+[abort on a failed write](../docs/issues/open/002-gpu-output-failure.md).
 
 ## Regenerate the boot logo
 

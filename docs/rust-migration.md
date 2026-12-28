@@ -10,9 +10,9 @@
    assembly, Swift, Python and the native build in place except for the wiring needed to consume a verified port.
    Defer features, performance work, unrelated cleanup and redesigns.
 4. **Fix only proven bugs that must be resolved to complete a correct port.** Isolate the fix from the translation.
-   As soon as you identify a defect or suspected regression, add or update its entry in the [issue tracker](issues/),
-   including findings deferred beyond the port. Record the evidence and next check. Never silently change a test
-   expectation, hash or ABI.
+   Record defects and suspected regressions in the [issue tracker](issues/README.md) as soon as you find them,
+   including findings deferred beyond the port. Include the evidence and next check. Never silently change a
+   test expectation, hash or ABI.
 5. **Preserve the tests and run them against Rust.** Keep existing fixtures, inputs, assertions and hardware probes.
    Change only the wiring needed to exercise the replacement. Preserve implementation-specific checks in Rust when
    the original test cannot reach them through the public interface. Keep the native reference until parity is verified.
