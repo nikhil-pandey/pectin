@@ -4,6 +4,7 @@
 
 namespace pectin::eth::iface {
 
+#ifdef PECTIN_CPP_REFERENCE
 // Darwin 'i' group from sys/sockio.h. Only decode complete supported requests.
 // Other commands belong to ether_ioctl.
 enum class Operation { Delegate, Flags, Mtu, Address, Acknowledge, Media };
@@ -42,6 +43,7 @@ constexpr FlagChange changes(bool running, bool promiscuous, uint16_t flags) noe
     const bool up = flags & 1, all = flags & 0x100;
     return {all != promiscuous, up != running, all, up};
 }
+#endif
 
 constexpr size_t nameBytes = 16;
 constexpr size_t addressOffset = nameBytes + 2;  // sockaddr length and family
@@ -49,9 +51,14 @@ inline unsigned mtu(const void *payload) noexcept {
     if (!payload) return 0;
     uint32_t value = 0;
     __builtin_memcpy(&value, static_cast<const uint8_t *>(payload) + nameBytes, sizeof value);
+#ifdef PECTIN_CPP_REFERENCE
     return value >= 68 && value <= 1500 ? value : 0;
+#else
+    return pectin_ethernet_mtu(value);
+#endif
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 constexpr int automatic = 0x20, disconnected = 0x22;
 constexpr int full = 1 << 20, half = 1 << 21, flow = 1 << 22;
 constexpr int copper(unsigned mbps) noexcept {
@@ -66,6 +73,7 @@ struct Media {
     int selected, mask, status, active, count;
 };
 static_assert(sizeof(Media) == 20);
+#endif
 
 template<class Copy>
 int report(Request request, void *payload, bool up, gem::Mode link, Copy copy) noexcept {
@@ -74,8 +82,18 @@ int report(Request request, void *payload, bool up, gem::Mode link, Copy copy) n
     int capacity;
     __builtin_memcpy(&capacity, bytes + nameBytes + offsetof(Media, count), sizeof capacity);
     if (capacity < 0) return 22;
+#ifdef PECTIN_CPP_REFERENCE
     const int negotiated = copper(link.mbps) | (link.full ? full | flow : half);
     const Media media{automatic, 0, up ? 3 : 1, up ? negotiated : disconnected, available};
+    const int n = capacity < available ? capacity : available;
+    const int result = capacity < available ? 7 : 0;
+#else
+    const auto plan = pectin_ethernet_media(up, link, capacity);
+    const auto &media = plan.media;
+    const auto &capabilities = pectin_ethernet_capabilities;
+    const int n = plan.copyCount;
+    const int result = plan.result;
+#endif
     __builtin_memcpy(bytes + nameBytes, &media, sizeof media);
     if (!capacity) return 0;
 
@@ -84,11 +102,10 @@ int report(Request request, void *payload, bool up, gem::Mode link, Copy copy) n
     if (request.pointerWidth == 4) __builtin_memcpy(&list, bytes + request.pointerOffset, 4);
     else __builtin_memcpy(&list, bytes + request.pointerOffset, 8);
     if (list) {
-        const int n = capacity < available ? capacity : available;
         const int error = copy(capabilities, list, n * sizeof(int));
         if (error) return error;
     }
-    return capacity < available ? 7 : 0; // E2BIG, with the required count already reported
+    return result; // E2BIG, with the required count already reported
 }
 
 } // namespace pectin::eth::iface

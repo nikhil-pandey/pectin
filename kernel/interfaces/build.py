@@ -258,6 +258,15 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
     """Link only the freestanding entry points used by the driver."""
     entry_points = {
         "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
+        "driver-bluetooth": (
+            "pectin_bluetooth_command", "pectin_bluetooth_commands_idle", "pectin_bluetooth_sent",
+            "pectin_bluetooth_receive", "pectin_bluetooth_receive_idle",
+        ),
+        "driver-ethernet": (
+            "pectin_ethernet_maintenance", "pectin_ethernet_negotiated", "pectin_ethernet_configuration",
+            "pectin_ethernet_checksum", "pectin_ethernet_decode", "pectin_ethernet_changes",
+            "pectin_ethernet_mtu", "pectin_ethernet_media", "pectin_ethernet_capabilities",
+        ),
         "driver-gpio": ("pectin_gpio_accepts", "pectin_gpio_permits", "pectin_gpio_valid"),
         "driver-i2c": ("pectin_i2c_transfer",),
         "driver-nvram": ("pectin_nvram_in_bank",),
@@ -287,6 +296,10 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
             "pectin_serial_receive_event", "pectin_serial_queue_flags",
         ),
         "driver-spi": ("pectin_spi_divisor", "pectin_spi_exchange"),
+        "driver-usb": (
+            "pectin_usb_decode", "pectin_usb_controller", "pectin_usb_valid",
+            "pectin_usb_dwc3", "pectin_usb_probe", "pectin_usb_prepare_handoff",
+        ),
         "kernel-iokit": ("pectin_iokit_covering",),
         "kernel-keystore": (
             "pectin_keystore_geometry", "pectin_keystore_gpt_header", "pectin_keystore_gpt_partition",

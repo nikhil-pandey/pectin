@@ -13,18 +13,28 @@ using api::Operation;
 static_assert(sizeof(ifreq) == 32 && sizeof(ifmediareq) == 44);
 static_assert(offsetof(ifreq, ifr_mtu) == api::nameBytes);
 static_assert(offsetof(ifreq, ifr_addr.sa_data) == api::addressOffset);
-static_assert(api::decode(SIOCGIFMEDIA).pointerOffset == offsetof(ifmediareq, ifm_ulist));
-static_assert(api::decode(SIOCGIFXMEDIA).pointerOffset == offsetof(ifmediareq, ifm_ulist));
-static_assert(api::decode(SIOCSIFLLADDR).operation == Operation::Address);
-static_assert(api::decode(SIOCSIFFLAGS).operation == Operation::Flags);
-static_assert(api::decode(SIOCSIFMTU).operation == Operation::Mtu);
-static_assert(api::decode(SIOCSIFMEDIA).operation == Operation::Acknowledge);
-static_assert(api::decode(SIOCADDMULTI).operation == Operation::Acknowledge);
-static_assert(api::decode(SIOCDELMULTI).operation == Operation::Acknowledge);
-static_assert(api::decode(SIOCGIFMTU).operation == Operation::Delegate);
-static_assert(api::decode(0xc02d6938).operation == Operation::Delegate);
-static_assert(api::decode(0xc0286948).operation == Operation::Delegate);
-static_assert(api::decode(0x1c02c6938ul).operation == Operation::Delegate);
+
+static void requests() {
+    // Calls across the Rust ABI must run at runtime.
+#ifdef PECTIN_CPP_REFERENCE
+#define CHECK_REQUEST static_assert
+#else
+#define CHECK_REQUEST assert
+#endif
+    CHECK_REQUEST(api::decode(SIOCGIFMEDIA).pointerOffset == offsetof(ifmediareq, ifm_ulist));
+    CHECK_REQUEST(api::decode(SIOCGIFXMEDIA).pointerOffset == offsetof(ifmediareq, ifm_ulist));
+    CHECK_REQUEST(api::decode(SIOCSIFLLADDR).operation == Operation::Address);
+    CHECK_REQUEST(api::decode(SIOCSIFFLAGS).operation == Operation::Flags);
+    CHECK_REQUEST(api::decode(SIOCSIFMTU).operation == Operation::Mtu);
+    CHECK_REQUEST(api::decode(SIOCSIFMEDIA).operation == Operation::Acknowledge);
+    CHECK_REQUEST(api::decode(SIOCADDMULTI).operation == Operation::Acknowledge);
+    CHECK_REQUEST(api::decode(SIOCDELMULTI).operation == Operation::Acknowledge);
+    CHECK_REQUEST(api::decode(SIOCGIFMTU).operation == Operation::Delegate);
+    CHECK_REQUEST(api::decode(0xc02d6938).operation == Operation::Delegate);
+    CHECK_REQUEST(api::decode(0xc0286948).operation == Operation::Delegate);
+    CHECK_REQUEST(api::decode(0x1c02c6938ul).operation == Operation::Delegate);
+#undef CHECK_REQUEST
+}
 
 static void media() {
     constexpr int advertised[] = {
@@ -80,6 +90,7 @@ static void media() {
 }
 
 int main() {
+    requests();
     media();
     ifreq req{};
     assert(!api::mtu(nullptr));

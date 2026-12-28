@@ -2,6 +2,9 @@
 /* Adapted from Cam396/ProjectMalum (MIT), copyright (c) 2026 cam396.
  * See docs/apple-usb.md and third_party/licenses/cam396.txt. */
 #include <stdint.h>
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-usb/native/usb.hpp"
+#endif
 
 namespace pectin::apple_usb {
 constexpr uint16_t kVendorRaspberryPi = 0x1de4u;
@@ -56,6 +59,7 @@ constexpr ConfigSpace kWriteMask = make_write_mask();
 struct Bridge {
     ConfigSpace functions[kFunctions] = {make_config(), make_config()};
 
+#ifdef PECTIN_CPP_REFERENCE
     struct Address {
         uint32_t bus, dev, fn, reg;
     };
@@ -64,6 +68,10 @@ struct Bridge {
         return {(space >> 16) & 0xFFu, (space >> 11) & 0x1Fu, (space >> 8) & 0x7u,
                 ((space >> 16) & 0xF00u) | (offset & 0xFFu)};
     }
+#else
+    using Address = PciAddress;
+    static Address decode(uint32_t space, uint32_t offset) { return pectin_usb_decode(space, offset); }
+#endif
 
     ConfigSpace *function_at(const Address &a) {
         if (a.bus != 0u || a.fn != 0u || a.dev >= kFunctions) return nullptr;
@@ -98,8 +106,12 @@ struct Bridge {
     int controller(unsigned device) const {
         if (device >= kFunctions) return -1;
         const auto bar = cfg_get(functions[device], 0x10, 4);
+#ifdef PECTIN_CPP_REFERENCE
         if (bar < kPciWindow || bar >= kPciWindow + kFunctions * kBarSize) return -1;
         return static_cast<int>((bar - kPciWindow) / kBarSize);
+#else
+        return pectin_usb_controller(bar);
+#endif
     }
 };
 

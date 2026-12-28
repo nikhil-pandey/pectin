@@ -10,6 +10,7 @@ case or its effect on the Pi still needs verification. Read the record for exact
 | ID | Change | Area | Fix | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
 | P059 | [Map USB controllers from the firmware PCI window](059-usb-capability-read.md) | USB | `936d255` | Confirmed | Boot verified on 4 GB, USB input and 8 GB pending |
+| P072 | [Reject unaligned xHCI operational registers before handoff](072-usb-register-alignment.md) | USB | `9986537` | Confirmed | Pending |
 
 ## Findings from the Rust audit
 

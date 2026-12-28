@@ -355,3 +355,133 @@ cc_library(
     )
     for implementation in ["cpp", "rust"]
 ]
+
+[
+    cc_test(
+        name = "usb_" + suite + "_" + implementation,
+        size = "small",
+        srcs = [
+            "usb_" + suite + "_test.cpp",
+            header,
+        ] + adapters,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/usb",
+        ],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/driver-usb:__pkg__"],
+        deps = ["//crates/driver-usb"] if implementation == "rust" else [],
+    )
+    for suite, header in [
+        ("controller", "//:drivers/usb/xhci_handoff.hpp"),
+        ("bridge", "//:drivers/usb/apple_usb_bridge.hpp"),
+    ]
+    for implementation, adapters in [
+        ("cpp", []),
+        (
+            "rust",
+            ["//crates/driver-usb:native/usb.hpp"],
+        ),
+    ]
+]
+
+[
+    cc_test(
+        name = "ethernet_" + suite + "_" + implementation,
+        size = "small",
+        srcs = [
+            "ethernet_" + suite + "_test.cpp",
+            "//:drivers/ethernet/gem.hpp",
+        ] + headers + adapters,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/ethernet",
+        ],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        # Only the interface workload checks Darwin's ioctl codes and struct layouts.
+        target_compatible_with = ["@platforms//os:macos"] if suite == "interface" else [],
+        visibility = ["//crates/driver-ethernet:__pkg__"],
+        deps = ["//crates/driver-ethernet"] if implementation == "rust" else [],
+    )
+    for suite, headers in [
+        (
+            "host",
+            [
+                "//:drivers/ethernet/packets.hpp",
+                "//:drivers/ethernet/queue_memory.hpp",
+            ],
+        ),
+        (
+            "interface",
+            ["//:drivers/ethernet/interface.hpp"],
+        ),
+    ]
+    for implementation, adapters in [
+        ("cpp", []),
+        (
+            "rust",
+            ["//crates/driver-ethernet:native/ethernet_policy.hpp"],
+        ),
+    ]
+]
+
+# The port test includes the driver directly to run its worker with a mock UART.
+cc_library(
+    name = "bluetooth_port_source",
+    testonly = True,
+    textual_hdrs = ["//:drivers/bluetooth/bluetooth_cyw43455.cpp"],
+)
+
+_BLUETOOTH_PORT_HEADERS = [
+    "bluetooth_mock/platform.hpp",
+    "bluetooth_mock/vc_mailbox.hpp",
+    "bluetooth_mock/vma2_kpi.hpp",
+    "//:drivers/bluetooth/bluetooth_cyw43455.hpp",
+    "//:drivers/ethernet/eth_rp1_macb.hpp",
+    "//:drivers/serial/stream.hpp",
+    "//:kernel/runtime/vmm_identity.hpp",
+    "//:platform/bcm2712/radio_boot_data.hpp",
+]
+
+_BLUETOOTH_PORT_COPTS = [
+    "-Itests/drivers/bluetooth_mock",
+    "-Idrivers/ethernet",
+    "-Ikernel/runtime",
+    "-Iplatform/bcm2712",
+]
+
+[
+    cc_test(
+        name = "bluetooth_" + suite + "_" + implementation,
+        size = "small",
+        srcs = [
+            "bluetooth_" + suite + "_test.cpp",
+            header,
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/bluetooth",
+        ] + copts,
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        # The driver compiles its ARM64 hypervisor call even with the mock kernel.
+        target_compatible_with = ["@platforms//cpu:aarch64"] if suite == "port" else [],
+        visibility = ["//crates/driver-bluetooth:__pkg__"],
+        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []),
+    )
+    for suite, headers, copts, deps in [
+        ("host", [], [], []),
+        (
+            "port",
+            _BLUETOOTH_PORT_HEADERS,
+            _BLUETOOTH_PORT_COPTS,
+            [":bluetooth_port_source"],
+        ),
+    ]
+    for implementation, header in [
+        ("cpp", "//:drivers/bluetooth/h4.hpp"),
+        ("rust", "//crates/driver-bluetooth:native/h4.hpp"),
+    ]
+]

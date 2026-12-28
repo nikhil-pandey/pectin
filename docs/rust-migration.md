@@ -50,7 +50,8 @@ That establishes a boot result for one board. Run the component workloads on the
 their original implementations. The driver build includes host-verified Rust code for
 [fan control](#phase-11-fan-control-pilot), the [real-time clock](#phase-11-real-time-clock),
 [power management](#phase-11-power-management), [board identity](#phase-12-board-identity), the
-[expansion header](#phase-13-expansion-header) and [NVRAM and kernel runtime](#phase-14-nvram-and-kernel-runtime).
+[expansion header](#phase-13-expansion-header), [NVRAM and kernel runtime](#phase-14-nvram-and-kernel-runtime)
+and [USB, Ethernet and Bluetooth](#phase-15-usb-ethernet-and-bluetooth).
 Track hardware checks for these components separately from the 38 C paths.
 
 ## Migration roadmap
@@ -87,8 +88,11 @@ flowchart TD
     Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>I/O page ranges and startup"]
     KernelPolicy --> KernelPi["Pi 5 checks pending<br/>Root disk, persistence, I/O and scanout"]
     KernelPi --> Finish
-    KernelPolicy --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
-    Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
+    KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
+    Connectivity --> ConnectivityPi["Pi 5 checks pending<br/>USB boot and input, Ethernet and pairing"]
+    ConnectivityPi --> Finish
+    Connectivity --> Board["11–15 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
+    Board --> Drivers["16–19 · Media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
     Retire --> Finish["22 · Retire unused legacy paths"]
@@ -98,9 +102,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan,RTC,Power,Identity,Header,KernelPolicy integrated
+    class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Tools,Native moved
-    class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi pending
+    class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi,ConnectivityPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -447,6 +451,19 @@ flowchart TD
     RootLookup -.-> StartupAbi[Startup policy interface]
     RootLookup --> Addon[Add-on driver callbacks]
     Addon --> AddonResult[Scanout result conversion]
+    Drivers --> Usb[Apple USB on RP1]
+    Usb --> PciRoute[PCI address decoding and BAR routing]
+    Usb --> Handoff[xHCI probe, DWC3 tuning and reset]
+    Usb -.-> UsbAbi[USB bridge and handoff interfaces]
+    Drivers --> Ethernet[RP1 Ethernet]
+    Ethernet --> Gem[PHY commands, link mode and GEM configuration]
+    Ethernet --> RxChecksum[Receive checksum flags and sum]
+    Ethernet --> NetInterface[Darwin requests, flags, MTU and media]
+    Ethernet -.-> EthernetAbi[GEM and network interfaces]
+    Drivers --> Bluetooth[CYW43455 UART transport]
+    Bluetooth --> H4[H4 packet framing and command tracking]
+    H4 --> Reports[Chip version and LE cancellation replies]
+    Bluetooth -.-> H4Abi[H4 interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -665,6 +682,7 @@ flowchart TD
     classDef moved fill:#1f6feb,color:#fff
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
     class HeaderAbi,SerialAbi,NvramAbi,NvStoreAbi,IoPagesAbi,StartupAbi moved
+    class UsbAbi,EthernetAbi,H4Abi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
@@ -672,6 +690,7 @@ flowchart TD
     class BoardRevision,ChipRevision integrated
     class Requests,I2c,Spi,Line integrated
     class NvBank,StoreGpt,Journal,StoreCrc,IoPages,Discovery,RootActions,AddonResult integrated
+    class PciRoute,Handoff,Gem,RxChecksum,NetInterface,H4,Reports integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -768,6 +787,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 12. Platform | [Board identity](#phase-12-board-identity) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Other board discovery, RP1 support and mailbox transport are still pending. |
 | 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
+| 15. USB, Ethernet and Bluetooth | [Six units](#phase-15-usb-ethernet-and-bluetooth) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
 
 ### Apple silicon host verification
 
@@ -1848,7 +1868,7 @@ to each replacement. Define the file map before coding and create a package only
 | 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-rp1`, `platform-mailbox` |
 | 13 | GPIO, UART, I²C and SPI | `driver-gpio`, `driver-serial`, `driver-i2c`, `driver-spi` |
 | 14 | [NVRAM, kernel runtime and shared driver interfaces](#phase-14-nvram-and-kernel-runtime) | `driver-nvram`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
-| 15 | USB, Ethernet and Bluetooth | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
+| 15 | [USB, Ethernet and Bluetooth](#phase-15-usb-ethernet-and-bluetooth) | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
 | 16 | Camera, audio and hardware video decoding | `driver-camera`, `driver-audio`, `driver-hevc` |
 | 17 | Storage, boot device selection, NVMe and SDHCI | `driver-storage`, `driver-nvme`, `driver-sdhci` |
 | 18 | Display and GPU drivers | `driver-display`, `driver-gpu` |
@@ -2219,3 +2239,101 @@ the mounted root and `PectinNVMode` reports `persistent` on `PectinNVStoreEAN`. 
 after restart and the NVRAM controller registers and serves reads. Exercise register mappings with the
 [expansion header workload](#phase-13-expansion-header). Check scanout target and flip results with a display
 add-on. Keep each C++ reference until its hardware checks pass.
+
+### Phase 15 USB, Ethernet and Bluetooth
+
+The port covers six headers at `0f46335`. C++ retains register access, PCI configuration bytes, DMA rings,
+user-space copyout and the [Stage 1 USB range discovery](issues/fixed/059-usb-capability-read.md).
+
+| C++ unit at `0f46335` | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| [xHCI capabilities, probe, DWC3 tuning and reset](../drivers/usb/xhci_handoff.hpp) | [`driver-usb/src/handoff.rs`](../crates/driver-usb/src/handoff.rs) | ✓ | ✓ | ✓ | — | — |
+| [PCI address decoding and BAR routing](../drivers/usb/apple_usb_bridge.hpp) | [`driver-usb/src/bridge.rs`](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
+| [GEM maintenance command, negotiated mode and configuration](../drivers/ethernet/gem.hpp) | [`driver-ethernet/src/gem.rs`](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
+| [Receive checksum status](../drivers/ethernet/packets.hpp) | [`driver-ethernet/src/interface.rs`](../crates/driver-ethernet/src/interface.rs) | ✓ | ✓ | ✓ | — | — |
+| [Ethernet ioctl decoding, flags, MTU and media policy](../drivers/ethernet/interface.hpp) | [`driver-ethernet/src/interface.rs`](../crates/driver-ethernet/src/interface.rs) | ✓ | ✓ | ✓ | — | — |
+| [H4 data, commands, chip reports and receive framing](../drivers/bluetooth/h4.hpp) | [`driver-bluetooth/src/h4.rs`](../crates/driver-bluetooth/src/h4.rs) | ✓ | ✓ | ✓ | — | — |
+
+**C++ baseline.** All six executables in the [USB](../tests/drivers/run_usb_tests.sh),
+[Ethernet](../tests/drivers/run_ethernet_tests.sh) and [Bluetooth](../tests/drivers/run_bluetooth_tests.sh)
+suites passed with ASan and UBSan at `0f46335`. The five [Apple USB checks](../tests/test_apple_usb.py),
+[four header and RP1 workloads and five firmware trees](../tests/drivers/run_header_tests.sh),
+[VM identity](../tests/drivers/run_identity_tests.sh) and the
+[Bluetooth firmware descriptor checks in the SDIO suite](../tests/wifi/test_wifi_sdio.cpp#L462-L474) also passed.
+
+**USB.** The [PCI bridge](apple-usb.md#usb-startup) routes by BAR address because IOPCIFamily can assign the
+two BARs in either order. The [controller workload](../tests/drivers/usb_controller_test.cpp) covers all 256
+capability lengths and 2,048 interrupter counts, both DWC3 register layouts and the halt and reset timeouts
+of 20 ms and 500 ms. The [startup hooks](../drivers/usb/apple_usb.cpp) retain MMIO mapping and interrupt setup.
+The [native adapter](../crates/driver-usb/native/usb.hpp) lends Rust synchronous register and delay callbacks.
+
+**Native USB correction.** At `0f46335`, a simulated controller with `CAPLENGTH = 0x21` reached an
+unaligned 32-bit command read. The [P072 fix](issues/fixed/072-usb-register-alignment.md) in `9986537`
+checks alignment in C++ before handoff. Both implementations skipped all 72 unaligned lengths in the range and
+completed all 25 aligned handoffs. The probe and DWC3 writes stayed unchanged.
+
+**Ethernet.** The [GEM driver](../drivers/ethernet/eth_rp1_macb.cpp) keeps both idle waits under the MDIO
+lock. A failed PHY read preserves the previous duplex and speed, using 1,000 Mb/s when no speed is known.
+The [native adapter](../crates/driver-ethernet/native/ethernet_policy.hpp) keeps user pointers in C++.
+Returning the five advertised media entries by value pulled in a compiler-provided `memcpy` that used the
+reserved register `w18`. The [Rust interface](../crates/driver-ethernet/src/ffi.rs) now exports the same
+list as a read-only static array.
+The [interface workload](../tests/drivers/ethernet_interface_test.cpp) checks Darwin requests, MTU bounds,
+media list sizes and copy errors. A short list still reports the full count. A copy error takes precedence
+over `E2BIG`.
+
+**Bluetooth.** The [serial worker](../drivers/bluetooth/bluetooth_cyw43455.cpp) tracks only commands sent
+to the chip. Data payloads stay opaque even if they contain command or event headers. H4 retains the `0x5c`
+chip mapping for macOS and filters unsolicited LE cancel replies and their cancelled connection events.
+The [native adapter](../crates/driver-bluetooth/native/h4.hpp) consumes the returned bytes under the port
+lock before reusing the receive buffer.
+The [port workload](../tests/drivers/bluetooth_port_test.cpp) runs the worker against a simulated UART and
+controller, including partial packets across close and reopen.
+
+**Temporary comparisons.** On Apple silicon, optimized C++ callers and callers built with ASan and UBSan
+each ran against both `fastbuild` and `opt` Rust libraries. Rust was uninstrumented. USB and Ethernet
+matched the C++ reference at `0f46335` in each run.
+
+| Workload | Comparisons per run |
+| --- | --- |
+| xHCI | 1,197,312 probes and 18,594 handoffs, including 9,111,722 register accesses and delays in order |
+| PCI bridge | 1,048,576 address decodes, 1,376,256 read/write/read sequences and 8,196 BAR routes |
+| PHY management | 2,097,152 MDIO commands and 98 transactions, including 48 timeouts |
+| GEM | 786,456 link modes, 262,144 configurations and 16,777,216 receive checksum words |
+| Darwin network interface | 18,874,656 ioctl commands, 262,144 flag changes and 524,289 MTU values |
+| Ethernet media | 272,160 reports, including 64,512 copy errors and 32,256 `E2BIG` results |
+
+The Bluetooth comparison used optimized Rust with ASan and UBSan on the C++ side. All 608,142 H4 cases
+matched across 35,699,487 bytes and 24,769,566 write callbacks. All 16,920 UART traces covering discard,
+reopen and timeout behavior also matched.
+
+**Host verification.** On Apple silicon, a clean snapshot of `eadc5e7` with the port passed
+all 150 Bazel tests without cached test results in each of the default, release and native sanitizer profiles
+(450 runs). ASan and UBSan instrumented the C++ code in all 12 [driver workloads](../tests/drivers/BUILD.bazel)
+across the reference and Rust variants. Rust was uninstrumented. All 19 optimized freestanding build and lint
+targets and both [notice checks](../tests/test_notices.py) passed. Additional checks covered all 47
+[boot device cases](../tests/drivers/run_bootdev_tests.sh), the header and RP1 workloads, five firmware trees,
+VM identity, the Bluetooth firmware descriptor checks in the SDIO suite and 36 [fileset checks](../Makefile).
+
+**Production build.** The [driver build](../kernel/interfaces/build.py) for 26B131 retained the alignment
+check before handoff. Disassembly showed 30 direct branches to all 19 new Rust functions (six USB, eight
+Ethernet and five Bluetooth). The Ethernet copyout used the 20-byte read-only media list. Relative to
+`0f46335`, `.text` grew by 992 bytes to 483,512 bytes. The sizes of `.rodata`, `.data` and `.bss` were
+unchanged. The entire 24 KiB Stage 1 matched the baseline byte for byte, including the 488-byte
+[USB discovery helper](../kernel/shim/usb_bridge.cpp).
+
+Two builds produced byte-identical driver ELFs, kernelcaches, generated KPI headers and all three new Rust
+objects. The packed images differed only within the 256-byte `/chosen/random-seed`. Both runtimes passed
+[verification](../tests/runtime.py) with the existing arm64 and arm64e Metal slices. The optional Intel
+slice was absent.
+
+**Next hardware checks.** On the 8 GB Pi 5, record the build, startup disk and attached devices for each run.
+Keep the C++ references until the corresponding checks pass.
+
+1. [Capture an SD boot](../tests/pi/README.md#capture-the-first-boot) and check both `AppleUSBXHCIPCI`
+   instances, the mounted root, keyboard and pointer input. Repeat with a USB startup disk and transfer files
+   on a second USB drive. The earlier [P059 trial](issues/fixed/059-usb-capability-read.md) predates this port.
+2. Check the negotiated Ethernet speed, duplex, media list and MTU. Transfer data in both directions, reconnect
+   the cable and verify link recovery and SSH access.
+3. Pair and use a Bluetooth mouse, turn Bluetooth off and back on, then verify reconnection and input.
+   Check that the pairing survives a restart.

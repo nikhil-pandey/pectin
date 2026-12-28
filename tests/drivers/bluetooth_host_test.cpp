@@ -1,4 +1,8 @@
+#ifdef PECTIN_CPP_REFERENCE
 #include "h4.hpp"
+#else
+#include "../../crates/driver-bluetooth/native/h4.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 #include <vector>

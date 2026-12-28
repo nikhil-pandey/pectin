@@ -3,7 +3,11 @@
  */
 
 #include "bluetooth_cyw43455.hpp"
+#ifdef PECTIN_CPP_REFERENCE
 #include "h4.hpp"
+#else
+#include "../../crates/driver-bluetooth/native/h4.hpp"
+#endif
 #include "../serial/stream.hpp"
 #include "eth_rp1_macb.hpp"
 #include "platform.hpp"

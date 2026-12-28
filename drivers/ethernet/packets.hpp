@@ -6,6 +6,7 @@ namespace pectin::eth::gem {
 constexpr unsigned header_bytes = 14;
 constexpr unsigned max_frame = 1522;
 
+#ifdef PECTIN_CPP_REFERENCE
 // GEM receive checksum type maps to XNU MBUF_CSUM_DID_IP, IP_GOOD,
 // DID_DATA and PSEUDO_HDR. A transport check includes the IPv4 result
 // in this driver, with the verified partial sum set to all ones.
@@ -21,6 +22,7 @@ constexpr Checksum checksum(uint32_t status) {
         default: return {ip | data, 0xffff};
     }
 }
+#endif
 
 // One packet per receive descriptor. Re-arm every consumed slot, even
 // when the frame is malformed or the replacement allocation fails.

@@ -16,8 +16,9 @@ For a new drive, use the [guided installer](../tools/prepare/README.md). It sele
 - [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the host instruction translator, EL1 and EL2,
   [board identity](rust-migration.md#phase-12-board-identity), the Metal plug-in and the optional Rosetta hook.
   The first build downloads the pinned Bazel and Rust toolchains. They also build parts of the fan, clock,
-  power, HEVC and [expansion header drivers](rust-migration.md#phase-13-expansion-header) (GPIO, UART, I²C and SPI),
-  plus [NVRAM and kernel runtime code](rust-migration.md#phase-14-nvram-and-kernel-runtime) for bank checks,
+  power, HEVC, [expansion header](rust-migration.md#phase-13-expansion-header) (GPIO, UART, I²C and SPI),
+  [USB, Ethernet and Bluetooth](rust-migration.md#phase-15-usb-ethernet-and-bluetooth) drivers.
+  The [NVRAM and kernel runtime code](rust-migration.md#phase-14-nvram-and-kernel-runtime) uses Rust for bank checks,
   keystore metadata, I/O page ranges and startup decisions.
   See [which components still use native code](rust-migration.md#migration-record).
 - Paths without spaces for both the repository and the input directory.

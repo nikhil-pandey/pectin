@@ -1,6 +1,9 @@
 #pragma once
 
 #include <stdint.h>
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-ethernet/native/ethernet_policy.hpp"
+#endif
 
 namespace pectin::eth::gem {
 
@@ -70,14 +73,16 @@ struct Ring {
     }
 };
 
-// Clause 22 PHY management. Keep both idle waits inside the MDIO lock.
+#ifdef PECTIN_CPP_REFERENCE
 enum class Operation : uint32_t { write = 1, read = 2 };
 
 constexpr uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t data) noexcept {
     return (1u << 30) | (uint32_t(op) << 28) | ((phy & 31) << 23) |
            ((reg & 31) << 18) | (2u << 16) | data;
 }
+#endif
 
+// Clause 22 PHY management. Keep both idle waits inside the MDIO lock.
 template<class Registers, class Delay>
 int access(Registers &regs, Delay delay, Operation op, unsigned phy, unsigned reg,
            uint16_t data = 0) noexcept {
@@ -95,6 +100,9 @@ int access(Registers &regs, Delay delay, Operation op, unsigned phy, unsigned re
     return op == Operation::read ? int(regs.rd32(management) & 0xffff) : 0;
 }
 
+constexpr uint32_t mdc_div96 = 5u << 18;
+
+#ifdef PECTIN_CPP_REFERENCE
 struct Mode {
     uint32_t mbps;
     bool full;
@@ -110,8 +118,6 @@ constexpr Mode negotiated(int aux, Mode previous) noexcept {
     return modes[(aux >> 8) & 7];
 }
 
-constexpr uint32_t mdc_div96 = 5u << 18;
-
 constexpr uint32_t configuration(Mode link, bool promiscuous) noexcept {
     // 128-bit bus, two-byte RX offset, checksum offload, strip FCS,
     // multicast hash, large frames, pause control without copying pauses.
@@ -120,5 +126,6 @@ constexpr uint32_t configuration(Mode link, bool promiscuous) noexcept {
     const auto speed = link.mbps == 1000 ? 1u << 10 : uint32_t(link.mbps == 100);
     return common | speed | (uint32_t(link.full) << 1) | (uint32_t(promiscuous) << 4);
 }
+#endif
 
 } // namespace pectin::eth::gem

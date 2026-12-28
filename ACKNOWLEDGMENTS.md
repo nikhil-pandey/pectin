@@ -14,6 +14,10 @@ adapt Pectin's [unaligned.c](kernel/translation/unaligned.c) and [el1_shim.c](ke
 [`03ea77b`](https://github.com/Cosmo/pectin/commit/03ea77ba20b14832c48d4f58e1d1756a1b1821a8).
 These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
 
+The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
+[Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335`. It retains Cam396’s
+[Project Malum credit and license](docs/apple-usb.md#source-and-credit).
+
 Thank you to the ravynOS community and the developers of the open-source projects below.
 
 ## Graphics and firmware
@@ -46,7 +50,8 @@ The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adap
 The [board identity code](crates/platform-bcm2712/src/identity.rs), decoder and graphics stack use the Rust
 standard libraries, as do the fan, real-time clock, power, HEVC and
 [expansion header drivers](docs/rust-migration.md#phase-13-expansion-header). The
-[NVRAM and kernel runtime ports](docs/rust-migration.md#phase-14-nvram-and-kernel-runtime) use Rust’s `core` library.
+[NVRAM and kernel runtime ports](docs/rust-migration.md#phase-14-nvram-and-kernel-runtime) and the
+[USB, Ethernet and Bluetooth ports](docs/rust-migration.md#phase-15-usb-ethernet-and-bluetooth) use Rust’s `core` library.
 The [pctl](crates/tools-lab/README.md) controller CLI uses clap, anstream, anstyle, terminal_size and textwrap.
 The [CLI dependency notices](crates/tools-lab/THIRD_PARTY_NOTICES.txt) cover the Rust crates resolved for this tool.
 Keep these notices with separately distributed pctl builds. The CLI runs on the controller outside the Pi runtime.

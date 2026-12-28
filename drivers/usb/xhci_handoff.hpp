@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-usb/native/usb.hpp"
+#else
 #include <stdint.h>
 
 namespace pectin::xhci::host {
@@ -100,3 +103,4 @@ template <class IO, class Delay> struct Controller {
 };
 
 } // namespace pectin::xhci::host
+#endif
