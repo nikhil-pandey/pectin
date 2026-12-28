@@ -260,6 +260,7 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
         "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
         "driver-gpio": ("pectin_gpio_accepts", "pectin_gpio_permits", "pectin_gpio_valid"),
         "driver-i2c": ("pectin_i2c_transfer",),
+        "driver-nvram": ("pectin_nvram_in_bank",),
         "driver-power": (
             "pectin_button_gio_reg", "pectin_button_pin_fsel", "pectin_button_pin_pull",
             "pectin_button_level_is_pressed", "pectin_button_line_is_input", "pectin_button_bus_reads_valid",
@@ -286,6 +287,15 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
             "pectin_serial_receive_event", "pectin_serial_queue_flags",
         ),
         "driver-spi": ("pectin_spi_divisor", "pectin_spi_exchange"),
+        "kernel-iokit": ("pectin_iokit_covering",),
+        "kernel-keystore": (
+            "pectin_keystore_geometry", "pectin_keystore_gpt_header", "pectin_keystore_gpt_partition",
+            "pectin_keystore_crc32", "pectin_keystore_build_meta", "pectin_keystore_meta_valid",
+        ),
+        "kernel-runtime": (
+            "pectin_startup_take_discovery", "pectin_startup_board_enabled", "pectin_startup_root_actions",
+            "pectin_startup_scanout_target", "pectin_startup_scanout_flip",
+        ),
         "platform-bcm2712": (
             "pectin_board_format_product_name", "pectin_board_decode_soc_name",
             "pectin_board_decode_chip_revision", "pectin_board_format_housing_color",
@@ -407,6 +417,7 @@ def main() -> None:
         "-ffunction-sections", "-fdata-sections",
         "-mcpu=cortex-a76",
         "-mgeneral-regs-only",
+        "-DPECTIN_RUST_IOKIT",
         f"-DPECTIN_WIFI_NATIVE_RUNTIME={int(native_wifi)}",
         # XNU reserves x18 and does not preserve it across exceptions.
         "-ffixed-x18",

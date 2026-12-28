@@ -45,7 +45,8 @@ The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adap
 
 The [board identity code](crates/platform-bcm2712/src/identity.rs), decoder and graphics stack use the Rust
 standard libraries, as do the fan, real-time clock, power, HEVC and
-[expansion header drivers](docs/rust-migration.md#phase-13-expansion-header).
+[expansion header drivers](docs/rust-migration.md#phase-13-expansion-header). The
+[NVRAM and kernel runtime ports](docs/rust-migration.md#phase-14-nvram-and-kernel-runtime) use Rust’s `core` library.
 The bundle includes the [MIT notice](third_party/licenses/rust.txt) from the [pinned Rust distribution](rust-toolchain.toml).
 
 ## HEVC

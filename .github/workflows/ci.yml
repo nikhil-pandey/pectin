@@ -44,9 +44,10 @@ jobs:
         run: |
           bazel build --config=ci --config=lint --config=release \
             --platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat \
-            //crates/driver-gpio //crates/driver-i2c //crates/driver-power \
+            //crates/driver-gpio //crates/driver-i2c //crates/driver-nvram //crates/driver-power \
             //crates/driver-rtc //crates/driver-sensors //crates/driver-serial //crates/driver-spi \
             //crates/hevc-commands //crates/kernel-el1 //crates/kernel-el2 \
+            //crates/kernel-iokit //crates/kernel-keystore //crates/kernel-runtime \
             //crates/platform-bcm2712 //crates/rosetta-hook
 
   rust-trusted:

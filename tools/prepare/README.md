@@ -19,7 +19,9 @@ On an Apple silicon Mac, install Xcode and [Homebrew](https://brew.sh/). Use a c
    Source builds use Bazelisk to fetch the pinned Bazel and Rust toolchains for the host instruction translator,
    EL1 and EL2, [board identity](../../docs/rust-migration.md#phase-12-board-identity), the Metal plug-in
    and the optional Rosetta hook. These toolchains also build parts of the fan, real-time clock, power,
-   HEVC and [expansion header drivers](../../docs/rust-migration.md#phase-13-expansion-header) (GPIO, UART, I²C and SPI).
+   HEVC and [expansion header drivers](../../docs/rust-migration.md#phase-13-expansion-header) (GPIO, UART, I²C and SPI),
+   plus [NVRAM and kernel runtime code](../../docs/rust-migration.md#phase-14-nvram-and-kernel-runtime) for bank checks,
+   keystore metadata, I/O page ranges and startup decisions.
    The installer downloads compiler inputs and installs Python build modules inside the project's ignored build directory.
 2. Select a macOS release. Choose a local IPSW or a download directory. The default is Downloads. The command checks the entire archive against Apple's SHA-256 digest. It preserves the IPSW and resumes interrupted downloads using a separate partial file.
 3. Choose the external drive or SD card to erase. It needs 512-byte logical sectors and at least 32 GB, or 64 GB to run Intel apps. The Mac’s built-in SD reader is supported. Internal SSDs, the Mac’s startup drive and drives holding the source files are excluded.

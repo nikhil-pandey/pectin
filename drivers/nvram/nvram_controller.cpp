@@ -3,6 +3,7 @@
 #include "nvram_controller.hpp"
 #include "nvstore_ean.hpp"
 #include "platform.hpp"
+#include "../../crates/driver-nvram/native/bank.hpp"
 
 namespace pectin::nvram {
 namespace {
@@ -19,14 +20,14 @@ uint8_t *bank{};
 uint32_t bank_size{};
 
 IOReturn read(void *, uint64_t offset, uint8_t *buffer, uint64_t length) noexcept {
-    if (!buffer || !in_bank(offset, length, bank_size)) return kIOReturnBadArgument;
+    if (!buffer || !pectin_nvram_in_bank(offset, length, bank_size)) return kIOReturnBadArgument;
     platform::ScopedIoLock guard(lock);
     mem_copy(buffer, bank + offset, length);
     return kIOReturnSuccess;
 }
 
 IOReturn write(void *, uint64_t offset, uint8_t *buffer, uint64_t length) noexcept {
-    if (!buffer || !in_bank(offset, length, bank_size)) return kIOReturnBadArgument;
+    if (!buffer || !pectin_nvram_in_bank(offset, length, bank_size)) return kIOReturnBadArgument;
     platform::ScopedIoLock guard(lock);
     mem_copy(bank + offset, buffer, length);
     return kIOReturnSuccess;

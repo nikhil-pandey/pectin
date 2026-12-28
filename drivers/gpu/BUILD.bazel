@@ -1,7 +1,19 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
+exports_files(
+    [
+        "completion.hpp",
+        "v3d71_hw.hpp",
+        "v3d_service.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
 cc_library(
     name = "jobs",
     hdrs = ["jobs.h"],
-    visibility = ["//graphics/v3d:__pkg__"],
+    visibility = [
+        "//graphics/v3d:__pkg__",
+        "//tests/drivers:__pkg__",
+    ],
 )

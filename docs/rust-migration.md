@@ -49,8 +49,9 @@ The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
 their original implementations. The driver build includes host-verified Rust code for
 [fan control](#phase-11-fan-control-pilot), the [real-time clock](#phase-11-real-time-clock),
-[power management](#phase-11-power-management), [board identity](#phase-12-board-identity) and the
-[expansion header](#phase-13-expansion-header). Track their hardware checks separately from the 38 C paths.
+[power management](#phase-11-power-management), [board identity](#phase-12-board-identity), the
+[expansion header](#phase-13-expansion-header) and [NVRAM and kernel runtime](#phase-14-nvram-and-kernel-runtime).
+Track hardware checks for these components separately from the 38 C paths.
 
 ## Migration roadmap
 
@@ -83,7 +84,10 @@ flowchart TD
     Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
     Header --> HeaderPi["Pi 5 header checks pending<br/>Pin access, UART loopback and bus transfers"]
     HeaderPi --> Finish
-    Header --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
+    Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>I/O page ranges and startup"]
+    KernelPolicy --> KernelPi["Pi 5 checks pending<br/>Root disk, persistence, I/O and scanout"]
+    KernelPi --> Finish
+    KernelPolicy --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
@@ -94,9 +98,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan,RTC,Power,Identity,Header integrated
+    class C,Fan,RTC,Power,Identity,Header,KernelPolicy integrated
     class Tools,Native moved
-    class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi pending
+    class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -424,6 +428,25 @@ flowchart TD
     SerialDriver --> SerialQueue[Native UART queue storage and byte operations]
     SerialDriver --> Line[UART divisor, framing, receive events and queue flags]
     SerialDriver -.-> SerialAbi[UART line interface]
+    Drivers --> Nvram[IONVRAMController]
+    Nvram --> NvBank[Bank bounds]
+    Nvram -.-> NvramAbi[Bank range interface]
+    Nvram --> NvStore[AppleNVMeEAN storage]
+    NvStore --> StoreGpt[Startup disk GPT validation and partition selection]
+    NvStore --> Journal[Journal metadata encoding and validation]
+    NvStore -.-> NvStoreAbi[GPT and journal interface]
+    StoreGpt --> StoreCrc[CRC32]
+    Journal --> StoreCrc
+    NvStore --> StoreCrc
+    Drivers --> IoMapping[Device register mappings]
+    IoMapping --> IoPages[Page range and byte displacement]
+    IoMapping -.-> IoPagesAbi[I/O page interface]
+    Drivers --> RootLookup[BSD root lookup]
+    RootLookup --> Discovery[One-shot board discovery]
+    RootLookup --> RootActions[Media checks and actions after lookup]
+    RootLookup -.-> StartupAbi[Startup policy interface]
+    RootLookup --> Addon[Add-on driver callbacks]
+    Addon --> AddonResult[Scanout result conversion]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -641,13 +664,14 @@ flowchart TD
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
-    class HeaderAbi,SerialAbi moved
+    class HeaderAbi,SerialAbi,NvramAbi,NvStoreAbi,IoPagesAbi,StartupAbi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
     class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
     class BoardRevision,ChipRevision integrated
     class Requests,I2c,Spi,Line integrated
+    class NvBank,StoreGpt,Journal,StoreCrc,IoPages,Discovery,RootActions,AddonResult integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -743,6 +767,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Other sensors and activity LED integration remain native. |
 | 12. Platform | [Board identity](#phase-12-board-identity) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Other board discovery, RP1 support and mailbox transport are still pending. |
 | 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
+| 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 
 ### Apple silicon host verification
 
@@ -1822,7 +1847,7 @@ to each replacement. Define the file map before coding and create a package only
 | 11 | Fan control first, then sensors, clock and power management | `driver-sensors`, `driver-rtc`, `driver-power` |
 | 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-rp1`, `platform-mailbox` |
 | 13 | GPIO, UART, I²C and SPI | `driver-gpio`, `driver-serial`, `driver-i2c`, `driver-spi` |
-| 14 | NVRAM, kernel runtime and shared driver interfaces | `driver-nvram`, `kernel-abi`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
+| 14 | [NVRAM, kernel runtime and shared driver interfaces](#phase-14-nvram-and-kernel-runtime) | `driver-nvram`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
 | 15 | USB, Ethernet and Bluetooth | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
 | 16 | Camera, audio and hardware video decoding | `driver-camera`, `driver-audio`, `driver-hevc` |
 | 17 | Storage, boot device selection, NVMe and SDHCI | `driver-storage`, `driver-nvme`, `driver-sdhci` |
@@ -2091,3 +2116,106 @@ and arm64e Metal slices. The optional Intel slice was absent.
    attached, run `--loopback` and compare all 512 bytes.
 
 Keep the four C++ references until the corresponding hardware checks pass.
+
+### Phase 14 NVRAM and kernel runtime
+
+Seven units from four C++ files at `74ba3e3` now run in Rust. Key handling, block I/O, synchronization, service
+registration, add-on loading and callbacks remain in C++. The existing native headers own the ABI constants.
+They need no separate `kernel-abi` package.
+
+| C++ unit at `74ba3e3` | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| [NVRAM bank bounds](../drivers/nvram/nvram_controller.hpp) · `in_bank` | [`driver-nvram/src/bank.rs`](../crates/driver-nvram/src/bank.rs) | ✓ | ✓ | ✓ | — | — |
+| [GPT partition selection](../kernel/runtime/nvstore_ean.cpp) · `find_store_partition` | [`kernel-keystore/src/gpt.rs`](../crates/kernel-keystore/src/gpt.rs) | ✓ | ✓ | ✓ | — | — |
+| [CRC32](../kernel/runtime/nvstore_ean.cpp) · `crc32_update` and `crc32` | [`kernel-keystore/src/crc32.rs`](../crates/kernel-keystore/src/crc32.rs) | ✓ | ✓ | ✓ | — | — |
+| [Journal metadata](../kernel/runtime/nvstore_ean.cpp) · `build_meta` and `meta_valid` | [`kernel-keystore/src/journal.rs`](../crates/kernel-keystore/src/journal.rs) | ✓ | ✓ | ✓ | — | — |
+| [I/O page range and displacement](../kernel/runtime/vma2_kpi.hpp) · `IoPages::covering` | [`kernel-iokit/src/pages.rs`](../crates/kernel-iokit/src/pages.rs) | ✓ | ✓ | ✓ | — | — |
+| [One-shot discovery and actions after root lookup](../kernel/runtime/root_search.cpp) · `begin_discovery`, `report_media` and `finish_search` | [`kernel-runtime/src/startup.rs`](../crates/kernel-runtime/src/startup.rs) | ✓ | ✓ | ✓ | — | — |
+| [Scanout result conversion](../kernel/runtime/root_search.cpp) · `addon_target` and `addon_flip` | [`kernel-runtime/src/startup.rs`](../crates/kernel-runtime/src/startup.rs) | ✓ | ✓ | ✓ | — | — |
+
+**C++ baseline.** At `74ba3e3`, all eight host suites passed. The [keystore](../tests/drivers/run_nvstore_tests.sh)
+suite ran 84 checks on temporary disk images, including interrupted writes, corrupt data and rejected partitions.
+The [startup suite](../tests/drivers/run_startup_tests.sh) ran five scenarios with both empty and filled add-on
+slots, for 10 runs. The [boot device suite](../tests/drivers/run_bootdev_tests.sh) passed 47 checks. The other
+five covered [kernel interfaces](../tests/drivers/run_kpi_tests.sh), [VM identity](../tests/drivers/run_identity_tests.sh),
+[keystore identity](../tests/drivers/run_keystore_identity_tests.sh), [Bluetooth](../tests/drivers/run_bluetooth_tests.sh)
+and [block storage](../tests/drivers/run_block_tests.sh).
+
+**NVRAM.** The 26B131 device tree's 16 KiB `/chosen/pectin-nvram-bank` matched `nvram-proxy-data`. Both the
+[C++ controller](../drivers/nvram/nvram_controller.cpp) and Rust check five bank ranges at compile time. These
+examples cover a full bank, its final byte, zero length, an offset past the end and an excessive length.
+The [bank interface](../crates/driver-nvram/native/bank.hpp) takes only the offset, length and bank size.
+Bazel checks formatting, lints and the five compile-time examples for this crate. The existing host suites
+do not exercise controller registration.
+
+A temporary host probe of `74ba3e3` confirmed [P065](issues/open/065-nvram-sync-status.md). Controller sync
+reports success when a data or metadata write fails. The live bank holds the new bytes while the store retains
+the previous image and becomes read-only. The port leaves sync unchanged. The effect on macOS and the required
+return status still need verification on the Pi.
+
+**Keystore.** The [native adapter](../crates/kernel-keystore/native/nvstore.hpp) lends Rust the primary GPT
+header buffer. Rust checks the header and returns the location and size of the partition table. C++ reads whole
+blocks. Rust checks the CRC32 over the declared table bytes and looks for a unique APFS entry matching the root
+UUID and a single, nonoverlapping [keystore partition](keystore.md) on the same disk.
+
+C++ initializes each 4 KiB `PECTNV01` metadata page with zeros and the board's opaque `key_check` value.
+The [Rust entry points](../crates/kernel-keystore/src/ffi.rs) borrow the buffers for one call. Metadata creation
+copies five scalar fields per image, leaves the image data pointers untouched and calculates the trailing CRC32.
+C++ controls which copy to load and when to flush data and metadata to disk.
+
+**I/O mappings.** The [native adapter](../crates/kernel-iokit/native/pages.hpp) supplies the host page mask.
+Rust returns the full page range and the requested byte's displacement within the first page. A zero length
+rejects an empty request, an overflowing address or a rounded range spanning the full address space.
+[C++](../kernel/runtime/vma2_kpi.hpp) calls `ml_io_map` and accesses the registers.
+
+**Startup.** The [startup adapter](../crates/kernel-runtime/native/startup_policy.hpp) lends Rust the discovery
+flag before querying the boot argument. This consumes the first attempt even if the board is disabled. A failed
+lookup can still supply a disk name. The native caller checks the store whenever it supplies a name buffer with
+nonzero capacity, publishes a boot UUID only on success and releases deferred SD devices after every lookup.
+For [add-on drivers](runtime.md#add-on-drivers), the native callback supplies the IOKit return codes. A scanout
+target in `kBadState` returns `kIOReturnBusy`, while `kBusy` takes the default `kIOReturnError` path. A flip
+succeeds only with a nonzero owner and a `kOk` result.
+
+**Host verification.** On Apple silicon, both implementations passed the [Bazel workloads](../tests/drivers/BUILD.bazel)
+for kernel interfaces, all 84 keystore checks and all 10 startup runs. The five other baseline suites passed
+again. All 152 slot constants generated from the [26B131 profile](../kernel/interfaces/26B131.json) without a
+kernel image matched the verified build. The four [page range checks](../tests/drivers/kpi.cpp) run at compile
+time in C++ and at runtime through the Rust interface.
+
+On a clean local snapshot, all 132 Bazel tests passed without cached test results in each of the default,
+release and native sanitizer profiles. ASan and UBSan instrumented the C++ workloads. Rust was uninstrumented.
+All 16 freestanding ARM64 build and lint targets and both [notice checks](../tests/test_notices.py) passed.
+
+**Temporary comparisons.** On Apple silicon, optimized and ASan/UBSan C++ callers each ran against the
+`fastbuild` and `opt` Bazel Rust archives. Rust was uninstrumented. All results matched in each run.
+
+| Workload | Comparisons per run | Coverage |
+| --- | ---: | --- |
+| NVRAM offset, length and bank size | 5,589,968 | 1,143,396 accepted and 4,446,572 rejected |
+| I/O mappings | 4,470,848 | All three fields, every displacement in a 16 KiB page, `u64` limits and full-address-space length wrapping to zero |
+| Boot argument combinations | 49 | Reentry and retries |
+| Root lookup traces | 1,048,870 | Actions after lookup |
+| Paired scanout target and flip decisions | 1,310,724 | Includes 327,681 suppressed flips with a zero owner |
+
+**Keystore comparisons.** A separate run linked optimized Rust to ASan/UBSan C++ callers and compared it with
+both `74ba3e3` and the retained C++ reference. With 512-byte and 4,096-byte blocks, all 582 GPT outcomes matched
+(229 successes and 353 rejections). In 128 additional cases, a single-bit error in the GPT signature stopped
+the probe before it read the partition table. All 4,096 bytes matched on each of 576 journal pages. The results
+of 4,268 additional metadata validations also matched. CRC32 agreed with zlib for 1,024 inputs, including
+seeded checksums and updates split across calls.
+
+**Production build.** All four new objects passed the [freestanding ARM64 checks](../kernel/interfaces/build.py)
+for register use, instructions, dependencies and panic paths. The 26B131 build selected `PECTIN_RUST_IOKIT`
+and left `PECTIN_CPP_REFERENCE` undefined. Disassembly of the linked driver confirmed branches to all 13 new
+Rust entry points, including 32 calls to `pectin_iokit_covering`. Relative to `74ba3e3`, `.text` grew by
+3,264 bytes, `.rodata` shrank by 56 bytes, `.data` grew by one byte and `.bss` was unchanged.
+Two 26B131 builds produced byte-identical drivers and kernelcaches. The runtime passed
+[verification](../tests/runtime.py) with the existing arm64 and arm64e Metal slices. The optional Intel slice
+was absent.
+
+**Next hardware check.** On the 8 GB Pi 5, [capture a cold boot](../tests/pi/README.md#capture-the-first-boot)
+and a restart with the same prepared drive. Confirm that board discovery runs once per boot, the keystore matches
+the mounted root and `PectinNVMode` reports `persistent` on `PectinNVStoreEAN`. Check that the journal reloads
+after restart and the NVRAM controller registers and serves reads. Exercise register mappings with the
+[expansion header workload](#phase-13-expansion-header). Check scanout target and flip results with a display
+add-on. Keep each C++ reference until its hardware checks pass.

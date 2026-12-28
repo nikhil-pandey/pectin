@@ -1,15 +1,33 @@
 #!/bin/sh
 # Each process boots against a sparse GPT image with an APFS root and keystore.
 #   sh tests/drivers/run_nvstore_tests.sh <kext build dir with vma2_kpi_slots header>
-# Needs Apple clang++ (host) and python3. Writes only to a temporary directory.
+# Needs Apple clang++ (host), Bazelisk and python3.
 set -u
-H=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$H")
-OBJ=${1:?usage: run_nvstore_tests.sh <kext build dir, e.g. build/output/work/objects>}
+H=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w -I "$SRC/../kernel/runtime" -I "$SRC/../platform/bcm2712" \
-    -I "$SRC/../drivers/storage/sdhci" -I "$SRC/../drivers/storage" -I "$SRC/../drivers/storage/nvme" \
-    -I "$SRC/../drivers/ethernet" -I "$SRC/../drivers/display" -I "$OBJ" \
-    "$H/nvstore_host_test.cpp" "$SRC/../kernel/runtime/keystore_identity.cpp" "$SRC/../kernel/runtime/nvstore_ean.cpp" -o "$W/nvtest" || exit 1
+if test "${1:-}" != --binary; then
+    set -e
+    OBJ=${1:?usage: run_nvstore_tests.sh <kext build dir, e.g. build/output/work/objects>}
+    root="$H/../.."
+    (
+        cd "$root"
+        bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+            --symlink_prefix="$W/bazel-" -c opt //crates/kernel-keystore
+    )
+    build_nvstore() {
+        /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
+            -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage/sdhci" \
+            -I "$root/drivers/storage" -I "$root/drivers/storage/nvme" \
+            -I "$root/drivers/ethernet" -I "$root/drivers/display" -I "$OBJ" \
+            "$H/nvstore_host_test.cpp" "$root/kernel/runtime/keystore_identity.cpp" \
+            "$root/kernel/runtime/nvstore_ean.cpp" "$@" -o "$W/nvtest"
+        sh "$H/run_nvstore_tests.sh" --binary "$W/nvtest"
+    }
+    build_nvstore -DPECTIN_CPP_REFERENCE
+    build_nvstore "$W/bazel-bin/crates/kernel-keystore/libpectin_kernel_keystore.a"
+    exit 0
+fi
+cp "$2" "$W/nvtest" || exit 1
 python3 -B - "$H" "$W" <<'PYEOF' || exit 1
 from pathlib import Path
 import struct

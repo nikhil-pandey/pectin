@@ -11,6 +11,10 @@ name = "pectin-driver-i2c"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-driver-nvram"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-driver-power"
 version = "0.1.0"
 
@@ -67,6 +71,18 @@ version = "0.1.0"
 
 [[package]]
 name = "pectin-kernel-el2"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-kernel-iokit"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-kernel-keystore"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-kernel-runtime"
 version = "0.1.0"
 
 [[package]]
