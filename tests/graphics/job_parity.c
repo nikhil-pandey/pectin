@@ -8,6 +8,7 @@
 #define UNREACHABLE(message) abort()
 #define ARRAY_SIZE(values) (sizeof(values) / sizeof((values)[0]))
 #include "mesa_job.h"
+#define pectin_grid reference_grid
 #include "grid.h"
 #include "util/format_rgb9e5.h"
 
@@ -25,6 +26,24 @@ void mf_job_add_bo(struct mf_job *job, struct mf_bo *bo);
 
 #include "job_reference.inc"
 #undef mf_cl_reserve
+#undef pectin_grid
+
+#include "grid_cases.h"
+
+extern PectinGrid pectin_grid(uint32_t x, uint32_t y, uint32_t budget);
+
+_Static_assert(sizeof(PectinGrid) == 16 && _Alignof(PectinGrid) == 4, "supertile grid");
+_Static_assert(offsetof(PectinGrid, width) == 0 && offsetof(PectinGrid, height) == 4 &&
+               offsetof(PectinGrid, columns) == 8 && offsetof(PectinGrid, rows) == 12, "grid fields");
+
+static PectinGrid
+checked_grid(uint32_t x, uint32_t y, uint32_t budget)
+{
+   const PectinGrid expected = reference_grid(x, y, budget);
+   const PectinGrid actual = pectin_grid(x, y, budget);
+   assert(!memcmp(&actual, &expected, sizeof(actual)));
+   return actual;
+}
 
 extern void pectin_v3d_merge_coverage(struct mf_job *job, struct mf_job *part);
 extern uint32_t pectin_v3d_surface_ub_pad(uint32_t height, enum mf_format format);
@@ -619,6 +638,7 @@ check_setup(void)
 int
 main(void)
 {
+   test_supertile_grid(checked_grid);
    check_setup();
    check_submission();
    check_buffers();

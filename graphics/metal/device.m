@@ -517,6 +517,12 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 @end
 
 #define RV_MAX_LEVELS 15 /* = MFCS_MAX_LEVELS */
+#ifdef PECTIN_RUST_METAL_TEXTURE
+#include "../../crates/graphics-metal/native/texture.h"
+_Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
+               sizeof(((PectinMetalMipChain *)0)->pitches) == RV_MAX_LEVELS * sizeof(NSUInteger),
+               "Metal texture level count");
+#endif
 @interface PectinV3DTexture : NSObject {
 @public
     PectinV3DDevice *_device;
@@ -13125,14 +13131,21 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     }
     const NSUInteger imgs0 = kind == RV_TEX_3D ? dep : imgs;
     NSUInteger bpp = pectin_bpp(pf);
+    const PectinBlock block = pectin_block(pf);
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalBlock storage = { block.width, block.height, bpp,
+                                      pf == 260 ? mfrp_zs_pitch : pf == 253 ? mfrp_s8_pitch : NULL };
+    const PectinMetalImage base = pectin_metal_image(storage, w, h, kind == RV_TEX_2D_MS);
+    NSUInteger pitch = base.pitch, bytes = base.bytes;
+#else
     /* 4x: the samples, rows of 2 x width pixels, 2 x height of them (_rvKind) */
     const NSUInteger msf = kind == RV_TEX_2D_MS ? 2u : 1u;
-    const PectinBlock block = pectin_block(pf);
     /* Depth32Float_Stencil8 and Stencil8 hold UIF S8 (mfrp_zs_pitch, mfrp_s8_pitch) */
     NSUInteger pitch = pf == 260   ? mfrp_zs_pitch(w * msf, h * msf)
                        : pf == 253 ? mfrp_s8_pitch(w * msf, h * msf)
                                    : ((msf * pectin_blocks(w, block.width) * bpp) + 63) & ~63UL;
     NSUInteger bytes = pitch * pectin_blocks(h, block.height) * msf;
+#endif
     PECTIN_TRACE("newTex %lux%lu pf=%lu bpp=%lu", (unsigned long)w, (unsigned long)h, (unsigned long)pf, (unsigned long)bpp);
     PectinV3DTexture *tex = [[PectinV3DTexture alloc] init];
     tex->_device = self; tex->_conn = gDev.conn;
@@ -13148,6 +13161,13 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     NSUInteger levels = desc && [desc respondsToSelector:@selector(mipmapLevelCount)] ? [desc mipmapLevelCount] : 1;
     NSUInteger total = bytes * imgs0;
     if (levels > 1) {
+#ifdef PECTIN_RUST_METAL_TEXTURE
+        const PectinMetalMipChain chain = pectin_metal_mip_chain(storage, base, w, h, dep, imgs, levels);
+        levels = chain.levels;
+        total = chain.bytes;
+        memcpy(tex->_rvLvlOff, chain.offsets, levels * sizeof(NSUInteger));
+        memcpy(tex->_rvLvlPitch, chain.pitches, levels * sizeof(NSUInteger));
+#else
         NSUInteger full = 1;
         NSUInteger m0 = w > h ? w : h;
         if (kind == RV_TEX_3D && dep > m0) m0 = dep;
@@ -13164,6 +13184,7 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
                                               : ((pectin_blocks(lw, block.width) * bpp) + 63) & ~63UL;
             total += tex->_rvLvlPitch[l] * pectin_blocks(lh, block.height) * rv_tex_imgs(tex, l);
         }
+#endif
     }
     tex->_rvLevels = levels > 1 ? levels : 1;
     tex->_allocationBytes = total;
@@ -13179,6 +13200,10 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     bytes = total; /* _bytesLen describes a single level-zero image */
     /* MTLTextureUsageRenderTarget: GPU memory at any size, or every pass on it waits for the CPU */
     const BOOL target = (rv_msg_u(desc, @selector(usage), 0) & 4u) != 0;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    int wantHwBo = gDev.useHwBo || pectin_compressed(pf) ||
+        pectin_metal_prefers_gpu(w, h, pf, bytes, imgs0, levels, gIsWindowServer, target);
+#else
     int wantHwBo = gDev.useHwBo || pectin_compressed(pf) || (imgs0 > 1 && bytes <= 64u * 1024u * 1024u) ||
         (gIsWindowServer &&
          (((levels > 1 || target) && bytes <= 40u * 1024u * 1024u) ||
@@ -13186,6 +13211,7 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
            w >= 64 && h >= 64 && bytes <= 40u * 1024u * 1024u) ||
           (pf == 63u /* RG16Uint render targets */ && w >= 8 && h >= 8 && bytes <= 16u * 1024u * 1024u) ||
           ((pf == 1u || pf == 10u || pf == 11u) && w >= 8 && h >= 8 && bytes <= 4u * 1024u * 1024u)));
+#endif
     if (wantHwBo && gDev.conn) {
         if (heap) {
             tex->_rvHeap = [heap retain];

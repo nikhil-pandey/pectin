@@ -6,14 +6,11 @@ use crate::job::Surface;
 use crate::job::render::{DepthTarget, Grid, Job, LOAD, Pool, Rect, Sync};
 use core::ptr::null_mut;
 
-// SAFETY: mfv3d_device_abi.c calls the same header-only pectin_grid as the Metal
-// renderer. It takes two tile counts by value and returns a four-word grid.
-unsafe extern "C" {
-    safe fn pectin_v3d_supertile_grid(x: u32, y: u32) -> Grid;
-}
-
-pub(super) fn grid(job: &Job) -> Grid {
-    pectin_v3d_supertile_grid(job.draw_tiles_x, job.draw_tiles_y)
+// SAFETY: Sole external definition for graphics/v3d/grid.h. Metal passes a
+// budget of 256 and the comparison workload also uses the job limit of 255.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> Grid {
+    Grid::new(x, y, budget)
 }
 
 /// # Safety
@@ -195,7 +192,7 @@ unsafe extern "C" fn mf_job_touches(job: *const Job, rect: *const Rect) -> bool 
     // SAFETY: Both inputs stay live and immutable for this query.
     let job = unsafe { &*job };
     // SAFETY: Only read the caller's rectangle when coverage is available.
-    !job.cover_usable() || job.touches(grid(job), unsafe { rect.read() })
+    !job.cover_usable() || job.touches(unsafe { rect.read() })
 }
 
 /// # Safety
@@ -215,7 +212,7 @@ unsafe extern "C" fn mf_job_cover(
     if job.tile_cover {
         // SAFETY: The two rectangle lists are shared only for this call.
         let (touch, full) = unsafe { (rectangles(touch, ntouch), rectangles(full, nfull)) };
-        job.cover(grid(job), touch, full);
+        job.cover(touch, full);
     }
 }
 
@@ -226,7 +223,7 @@ unsafe extern "C" fn mf_job_cover(
 unsafe extern "C" fn mf_job_render_px(job: *const Job) -> u64 {
     // SAFETY: The immutable job borrow ends before return.
     let job = unsafe { &*job };
-    job.render_pixels(|| grid(job))
+    job.render_pixels()
 }
 
 /// # Safety
@@ -256,7 +253,7 @@ unsafe fn copy_target(
     unsafe { add_buffer(job, copy.bo) }
     // SAFETY: The borrowed list is valid and does not overlap the mutable job.
     let rects = unsafe { rectangles(rects, count) };
-    job.attach_copy(grid(job), copy, rects, only);
+    job.attach_copy(copy, rects, only);
     true
 }
 
@@ -297,7 +294,7 @@ unsafe extern "C" fn mf_job_copy_only(
 unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
     // SAFETY: The parent encoder owns both the caller and called list.
     let (job, part) = unsafe { (&mut *job, &mut *part) };
-    job.merge_coverage(grid(job), part);
+    job.merge_coverage(part);
 }
 
 /// # Safety

@@ -1,7 +1,7 @@
 //! Completed job mappings, attachment relocations and submission ownership.
 
 use super::pack::{commands, encode};
-use super::render::{add_buffer, grid, pectin_v3d_finish_submission};
+use super::render::{add_buffer, pectin_v3d_finish_submission};
 use crate::abi::SubmitCl;
 use crate::job::finish::Frame;
 use crate::job::render::Job;
@@ -94,7 +94,7 @@ unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
     };
     let frame = Frame {
         job,
-        grid: grid(job),
+        grid: job.grid(),
         tiles: &tiles,
         tile_base,
         indirect_base,

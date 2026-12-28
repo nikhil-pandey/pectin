@@ -16,6 +16,7 @@ mkdir -p "$OUT/obj" "$OUT/lib" "$OUT/bin" "$OUT/generated"
 # Build the Rust components for this slice, including Intel app support.
 rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
 rust_targets=(//crates/graphics-v3d //crates/graphics-air //crates/graphics-compiler //crates/graphics-compositor)
+rust_targets+=(//crates/graphics-metal:device)
 if [[ "$ARCH" == arm64 ]]; then
   rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
   rust_targets+=(//crates/graphics-metal)
@@ -60,6 +61,7 @@ done
 rm -f "$OUT/lib/libmfv3d.a"
 xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$V3D"
 install -m 644 "$COMPOSITOR" "$OUT/lib/libpectin_graphics_compositor.a"
+install -m 644 "$RUST_LIBS/graphics-metal/libpectin_graphics_metal_device.a" "$OUT/lib/libpectin_graphics_metal_device.a"
 
 LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"

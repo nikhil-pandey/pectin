@@ -2,7 +2,7 @@
 //! Translated from the V3D 7.1 encoder in graphics/v3d/mfv3d_job.c.
 //! Mesa 26.3.2 adaptations are covered by third_party/licenses/mesa.txt.
 
-use super::Surface;
+use super::{Surface, blocks};
 use crate::abi::{Buffer, Device, MAX_JOB_BOS, SubmitCl};
 use core::mem::{align_of, offset_of, size_of};
 
@@ -23,6 +23,31 @@ pub(crate) struct Grid {
     pub(super) height: u32,
     pub(super) columns: u32,
     pub(super) rows: u32,
+}
+
+impl Grid {
+    // graphics/v3d/grid.h at 78de17a. V3D 7.1 frame coordinates are byte-sized.
+    // Try a square, then grow the height before increasing the width.
+    pub(crate) fn new(x: u32, y: u32, budget: u32) -> Self {
+        let mut width = 1;
+        loop {
+            let columns = blocks(x, width);
+            if columns <= 255 {
+                for height in [width, width + 1] {
+                    let rows = blocks(y, height);
+                    if rows <= 255 && columns * rows <= budget {
+                        return Self {
+                            width,
+                            height,
+                            columns,
+                            rows,
+                        };
+                    }
+                }
+            }
+            width += 1;
+        }
+    }
 }
 
 #[repr(C)]
@@ -143,6 +168,8 @@ pub(crate) struct Job {
 const _: () = {
     assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
     assert!(size_of::<Grid>() == 16 && align_of::<Grid>() == 4);
+    assert!(offset_of!(Grid, width) == 0 && offset_of!(Grid, height) == 4);
+    assert!(offset_of!(Grid, columns) == 8 && offset_of!(Grid, rows) == 12);
     assert!(size_of::<ControlList>() == 40 && offset_of!(ControlList, size) == 32);
     assert!(size_of::<Pool>() == 56 && offset_of!(Pool, tiles) == 40);
     assert!(size_of::<DepthTarget>() == 48 && offset_of!(DepthTarget, load) == 44);
@@ -202,7 +229,8 @@ struct Supertiles {
 }
 
 impl Supertiles {
-    fn new(job: &Job, grid: Grid) -> Self {
+    fn new(job: &Job) -> Self {
+        let grid = job.grid();
         Self {
             bounds: Rect {
                 x0: 0,
@@ -250,6 +278,10 @@ impl Supertiles {
 }
 
 impl Job {
+    pub(crate) fn grid(&self) -> Grid {
+        Grid::new(self.draw_tiles_x, self.draw_tiles_y, 255)
+    }
+
     pub(crate) fn has_room(&self, bcl: u32, indirect: u32) -> bool {
         !self.failed && self.bcl.fits(bcl) && self.indirect.fits(indirect)
     }
@@ -269,14 +301,14 @@ impl Job {
         self.cover_touch[index as usize / 32] & (1 << (index % 32)) != 0
     }
 
-    pub(crate) fn touches(&self, grid: Grid, rect: Rect) -> bool {
-        let tiles = Supertiles::new(self, grid);
+    pub(crate) fn touches(&self, rect: Rect) -> bool {
+        let tiles = Supertiles::new(self);
         tiles.intersecting(rect).any(|index| self.touched(index))
     }
 
-    pub(crate) fn cover(&mut self, grid: Grid, touch: &[Rect], full: &[Rect]) {
+    pub(crate) fn cover(&mut self, touch: &[Rect], full: &[Rect]) {
         self.cover_draws = self.cover_draws.wrapping_add(1);
-        let tiles = Supertiles::new(self, grid);
+        let tiles = Supertiles::new(self);
         tiles.touch(&mut self.cover_touch, touch);
         if full.is_empty() {
             return;
@@ -310,7 +342,7 @@ impl Job {
         }
     }
 
-    pub(crate) fn render_pixels(&self, grid: impl FnOnce() -> Grid) -> u64 {
+    pub(crate) fn render_pixels(&self) -> u64 {
         if !self.render_bbox_only || self.load != LOAD {
             return u64::from(self.width) * u64::from(self.height);
         }
@@ -320,7 +352,7 @@ impl Job {
         if !self.cover_usable() {
             return u64::from(self.bb_x1 - self.bb_x0) * u64::from(self.bb_y1 - self.bb_y0);
         }
-        let tiles = Supertiles::new(self, grid());
+        let tiles = Supertiles::new(self);
         (0..tiles.columns * tiles.rows)
             .filter(|&index| self.touched(index))
             .map(|index| tiles.tile(index).area())
@@ -363,8 +395,8 @@ impl Job {
         self.bb_y1 = bounds.y1 as u32;
     }
 
-    pub(crate) fn merge_coverage(&mut self, grid: Grid, part: &mut Job) {
-        let tiles = Supertiles::new(self, grid);
+    pub(crate) fn merge_coverage(&mut self, part: &mut Job) {
+        let tiles = Supertiles::new(self);
         let bounds = part.bounding_box();
         let precise = part.tile_cover && part.cover_draws == part.draw_count;
         if precise {
@@ -393,11 +425,11 @@ impl Job {
         self.draw_count = self.draw_count.wrapping_add(part.draw_count);
     }
 
-    pub(crate) fn attach_copy(&mut self, grid: Grid, copy: Surface, rects: &[Rect], only: bool) {
+    pub(crate) fn attach_copy(&mut self, copy: Surface, rects: &[Rect], only: bool) {
         self.copy = copy;
         self.has_copy = true;
         self.copy_only |= only;
-        let tiles = Supertiles::new(self, grid);
+        let tiles = Supertiles::new(self);
         // When not every draw reports coverage, its bounding box still has
         // to include all of the copied rectangles.
         for r in rects.iter().filter_map(|r| r.clip(tiles.bounds)) {

@@ -1,7 +1,6 @@
 /* Native declarations for the Rust V3D device and job encoder.
  * Keep platform macros, Mesa's inline helper and printf varargs in C. */
 #include "mfv3d.h"
-#include "grid.h"
 #include "broadcom/common/v3d_device_info.h"
 #include "drm-uapi/v3d_drm.h"
 
@@ -55,11 +54,4 @@ mf_perf_trace(const char *fmt, ...)
    va_end(ap);
    if (n > 0)
       pectin_v3d_trace_append(event, (size_t)n < sizeof(event) ? (size_t)n : sizeof(event) - 1);
-}
-
-/* Same inline grid calculation as Metal. The render list permits 255 supertiles. */
-PectinGrid
-pectin_v3d_supertile_grid(uint32_t x, uint32_t y)
-{
-   return pectin_grid(x, y, 255);
 }

@@ -426,6 +426,6 @@ unsafe extern "C" fn mf_job_call(raw: *mut Job, called: *mut Job) -> bool {
     };
     // SAFETY: The parent BCL is separate exclusive storage before submission.
     job.failed |= !unsafe { encode(&mut job.bcl, |cl| cl.branch_to_sub_list(address)) };
-    job.merge_coverage(super::render::grid(job), part);
+    job.merge_coverage(part);
     !job.failed
 }

@@ -228,6 +228,8 @@ def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
         "-I", str(OUT / "mesa-build/src/broadcom/cle"),
         "-I", str(OUT.parent / "mesa/src"),
         "-O2", "-fno-stack-protector", "-fno-builtin",
+        "-DPECTIN_RUST_METAL_TEXTURE",
+        "-DPECTIN_RUST_V3D_GRID",
         "-DPECTIN_GRAPHICS_DIAGNOSTICS=" + os.environ.get("PECTIN_GRAPHICS_DIAGNOSTICS", "0"),
         "-fobjc-runtime=macosx-15.0", "-fno-objc-arc", "-fobjc-weak",
         # LLVM 22+ emits objc_msgSend$sel / objc_msgSendClass$sel$cls stubs; lld can't
@@ -284,7 +286,7 @@ def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
         # Metal only looks up this class. If the C++ symbols were exported as well, dyld would merge the
         # weak ones with those of an app that has its own LLVM, and the two versions would share data.
         "-exported_symbol", f"_OBJC_CLASS_$_{PRINCIPAL}",
-        str(obj), *hevc_objs,
+        str(obj), "-load_hidden", str(out / "lib/libpectin_graphics_metal_device.a"), *hevc_objs,
         *link_libs, "-framework", "CoreFoundation",
         "-o", str(binary),
     ], check=True)
