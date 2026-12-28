@@ -1,4 +1,4 @@
-//! Read the bounded firmware copy through the existing platform tree parser.
+//! Firmware tree access and shared BCM2712 policy.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -51,4 +51,15 @@ pub fn cells(bytes: &[u8], expected: &[u32]) -> bool {
             .iter()
             .map(|word| u32::from_be_bytes(*word))
             .eq(expected.iter().copied())
+}
+
+/// VideoCore clock hysteresis shared by the mailbox and the RP1 fan controller.
+/// Enter at 82 °C and leave at 72 °C. Both callers supply millidegrees Celsius.
+#[inline(always)]
+pub fn clock_throttled(hot: bool, milli_c: u32) -> bool {
+    if hot {
+        milli_c > 72_000
+    } else {
+        milli_c >= 82_000
+    }
 }

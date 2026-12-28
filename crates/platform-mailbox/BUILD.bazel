@@ -22,6 +22,7 @@ rust_static_library(
     crate_name = "pectin_platform_mailbox",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/platform-firmware"],
 )
 
 rust_clippy_test(

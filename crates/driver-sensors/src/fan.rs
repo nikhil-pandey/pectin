@@ -1,5 +1,5 @@
-//! Cooling policy from drivers/sensors/fan_control.hpp. The RP1 driver owns the
-//! hardware and serializes all updates. Temperatures are in millidegrees Celsius.
+//! Cooling policy from drivers/sensors/fan_control.hpp and fan_rp1.cpp. The RP1
+//! driver owns the hardware and serializes updates. Temperatures are in millidegrees Celsius.
 #![forbid(unsafe_code)]
 
 use core::mem::{align_of, offset_of, size_of};
@@ -338,6 +338,62 @@ pub(crate) fn slew(current: u32, target: u32, snap: bool) -> u32 {
     if target == 0 && next < 40 { 0 } else { next }
 }
 
+#[repr(C)]
+pub(crate) struct PollSample {
+    temp: u32,
+    rpm: u32,
+    temp_ok: bool,
+    pwm_ok: bool,
+    initial: bool,
+}
+
+#[repr(C)]
+pub(crate) struct PollState {
+    filtered: u32,
+    current: u32,
+    applied_duty: u32,
+}
+
+impl PollState {
+    // The caller writes applied_duty under the same lock only when requested.
+    pub(crate) fn update(
+        &mut self,
+        control: &mut Controller,
+        config: &Config,
+        sample: PollSample,
+    ) -> bool {
+        let temp = if sample.temp_ok && sample.temp < 125_000 {
+            sample.temp
+        } else {
+            0
+        };
+        if !sample.pwm_ok {
+            control.state.temp_millic = temp;
+            return false;
+        }
+        let critical = if config.valid {
+            config.critical
+        } else {
+            85_000
+        };
+        let filtered = filter(&mut self.filtered, temp, critical);
+        let hot = pectin_platform_firmware::clock_throttled(control.hot, filtered);
+        control.sample(config, filtered, sample.rpm, hot);
+        let snap = sample.initial
+            || control.state.manual
+            || matches!(
+                control.condition,
+                Condition::Emergency | Condition::MissingFeedback
+            );
+        self.current = slew(self.current, control.state.duty, snap);
+        if sample.initial || self.current != self.applied_duty {
+            self.applied_duty = self.current;
+            return true;
+        }
+        false
+    }
+}
+
 // Mirror the native header's layout checks on every host and kernel build.
 const _: () = {
     assert!(size_of::<Step>() == 12 && size_of::<Config>() == 64);
@@ -348,4 +404,11 @@ const _: () = {
     assert!(offset_of!(Controller, policy) == 24 && offset_of!(Controller, range) == 28);
     assert!(offset_of!(Controller, condition) == 44 && offset_of!(Controller, owner) == 48);
     assert!(offset_of!(Controller, floor) == 56 && offset_of!(Controller, hot) == 88);
+    assert!(size_of::<PollSample>() == 12 && align_of::<PollSample>() == 4);
+    assert!(offset_of!(PollSample, temp) == 0 && offset_of!(PollSample, rpm) == 4);
+    assert!(offset_of!(PollSample, temp_ok) == 8 && offset_of!(PollSample, pwm_ok) == 9);
+    assert!(offset_of!(PollSample, initial) == 10);
+    assert!(size_of::<PollState>() == 12 && align_of::<PollState>() == 4);
+    assert!(offset_of!(PollState, filtered) == 0 && offset_of!(PollState, current) == 4);
+    assert!(offset_of!(PollState, applied_duty) == 8);
 };

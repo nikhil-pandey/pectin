@@ -13,6 +13,15 @@ struct Trips;
 struct Range;
 struct Controller;
 
+struct PollSample {
+    uint32_t temp, rpm;
+    bool temp_ok, pwm_ok, initial;
+};
+
+struct PollState {
+    uint32_t filtered{}, current{}, applied_duty{};
+};
+
 extern "C" {
 uint32_t pectin_fan_pwm_ticks(uint32_t period_ns, uint32_t level) noexcept;
 uint32_t pectin_fan_trips_update(Trips *, const Config *, uint32_t temp) noexcept;
@@ -23,6 +32,7 @@ void pectin_fan_emergency(Controller *, Condition reason) noexcept;
 void pectin_fan_sample(Controller *, const Config *, uint32_t temp, uint32_t rpm, bool throttled) noexcept;
 uint32_t pectin_fan_filter(uint32_t *filtered, uint32_t raw, uint32_t critical) noexcept;
 uint32_t pectin_fan_slew(uint32_t current, uint32_t target, bool snap) noexcept;
+bool pectin_fan_poll(PollState *, Controller *, const Config *, PollSample) noexcept;
 }
 
 inline uint32_t pwm_ticks(uint32_t period_ns, uint32_t level) noexcept {
@@ -88,6 +98,13 @@ static_assert(sizeof(Controller) == 96 && alignof(Controller) == 8);
 static_assert(offsetof(Controller, policy) == 24 && offsetof(Controller, range) == 28);
 static_assert(offsetof(Controller, condition) == 44 && offsetof(Controller, owner) == 48);
 static_assert(offsetof(Controller, floor) == 56 && offsetof(Controller, hot) == 88);
+static_assert(sizeof(PollSample) == 12 && alignof(PollSample) == 4);
+static_assert(offsetof(PollSample, temp) == 0 && offsetof(PollSample, rpm) == 4);
+static_assert(offsetof(PollSample, temp_ok) == 8 && offsetof(PollSample, pwm_ok) == 9);
+static_assert(offsetof(PollSample, initial) == 10);
+static_assert(sizeof(PollState) == 12 && alignof(PollState) == 4);
+static_assert(offsetof(PollState, filtered) == 0 && offsetof(PollState, current) == 4);
+static_assert(offsetof(PollState, applied_duty) == 8);
 static_assert(sizeof(Result) == 4 && int(Result::Success) == 0 && int(Result::Busy) == 1 &&
               int(Result::Invalid) == 2 && int(Result::Unavailable) == 3 && int(Result::Denied) == 4);
 static_assert(unsigned(Condition::Unobserved) == 0 && unsigned(Condition::Stopped) == 1 &&

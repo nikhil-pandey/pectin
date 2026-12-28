@@ -54,11 +54,3 @@ impl Rates {
         rates
     }
 }
-
-pub fn throttled(hot: bool, milli_c: u32) -> bool {
-    if hot {
-        milli_c > 72_000
-    } else {
-        milli_c >= 82_000
-    }
-}

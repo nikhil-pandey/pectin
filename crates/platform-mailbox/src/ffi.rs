@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::clock::{self, Range, Rates};
+use crate::clock::{Range, Rates};
 use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
 use crate::transport::{self, Fifo, Reply};
@@ -244,7 +244,7 @@ pub extern "C" fn pectin_mailbox_rates(
 // SAFETY: clock_policy.hpp supplies a bool and an unsigned temperature.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_mailbox_throttled(hot: bool, milli_c: u32) -> bool {
-    clock::throttled(hot, milli_c)
+    pectin_platform_firmware::clock_throttled(hot, milli_c)
 }
 
 #[cfg(target_os = "none")]

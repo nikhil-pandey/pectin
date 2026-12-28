@@ -13,7 +13,11 @@
  *  - bcm2712-rpi-5-b.dts: pwms = <&rp1_pwm1 3 41566 PWM_POLARITY_INVERTED> (24 kHz, pin low = fan on),
  *    cooling-levels 0/75/125/175/250 at 50/60/67.5/75 C trips with 5 C hysteresis.
  */
+#ifdef PECTIN_RUST_BOARD
 #include "../../crates/driver-sensors/native/fan_policy.hpp"
+#else
+#include "fan_control.hpp"
+#endif
 #include "boot_device.hpp"
 #include "platform.hpp"
 #include "rp1.hpp"
@@ -69,9 +73,13 @@ inline constexpr uint32_t kClkAuxSrcXosc = 2u << 5;
 struct FanState {
     MmioRegion gpio, rio, pads, pwm, clk;
     Controller control;
+#ifdef PECTIN_RUST_BOARD
+    PollState polling;
+#else
     TempFilter temp_filter;
     SlewLimiter slew;
     uint32_t applied_duty;
+#endif
     IOLock *lock;
     bool pwm_ok;
 };
@@ -161,11 +169,18 @@ void publish(const Controller &c) noexcept {
 void poll(bool initial = false) noexcept {
     const auto &cfg = bootdev::cooling();
     uint32_t temp = 0;
-    if (!mbox::get_temperature(&temp) || temp >= 125000u) temp = 0;
+    const bool temp_ok = mbox::get_temperature(&temp);
     Controller copy;
     {
         platform::ScopedIoLock guard(g_fan.lock);
         auto &c = g_fan.control;
+#ifdef PECTIN_RUST_BOARD
+        const auto rpm = g_fan.pwm_ok && cfg.tach ? g_fan.pwm.rd32(kPwmTach) : UINT32_MAX;
+        const PollSample sample{temp, rpm, temp_ok, g_fan.pwm_ok, initial};
+        if (pectin_fan_poll(&g_fan.polling, &c, &cfg, sample))
+            set_level(g_fan.polling.applied_duty);
+#else
+        if (!temp_ok || temp >= 125000u) temp = 0;
         if (g_fan.pwm_ok) {
             const auto rpm = cfg.tach ? g_fan.pwm.rd32(kPwmTach) : UINT32_MAX;
             const auto crit = cfg.valid ? cfg.critical : 85000u;
@@ -182,6 +197,7 @@ void poll(bool initial = false) noexcept {
         } else {
             c.state.temp_millic = temp;
         }
+#endif
         copy = c;
     }
     publish(copy);

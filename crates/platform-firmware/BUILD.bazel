@@ -18,6 +18,7 @@ rust_library(
         "//crates/driver-hevc:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-sensors:__pkg__",
+        "//crates/platform-mailbox:__pkg__",
         "//crates/platform-rp1:__pkg__",
     ],
 )
