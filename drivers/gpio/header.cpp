@@ -178,11 +178,17 @@ IOReturn collect(void *client,const RP1Request &r,RP1Reply &out) {
             if (!(b.watched&bit(n))) return kIOReturnNotReady;
             EdgeGuard events;
             auto &record=b.events[n];
-            if (!wait || record.rising || record.falling) {
+#ifdef PECTIN_CPP_REFERENCE
+            const bool ready = !wait || record.rising || record.falling;
+            const auto edges = (record.rising ? RP1Rising : 0) | (record.falling ? RP1Falling : 0);
+#else
+            const auto [edges, ready] = pectin_gpio_collect_edges(record, wait);
+#endif
+            if (ready) {
                 out.version=RP1Version;
                 out.rising=record.rising;
                 out.falling=record.falling;
-                out.edges=(out.rising ? RP1Rising : 0) | (out.falling ? RP1Falling : 0);
+                out.edges=edges;
                 record={};
                 return kIOReturnSuccess;
             }

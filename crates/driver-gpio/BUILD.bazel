@@ -9,6 +9,7 @@ exports_files(
 rust_static_library(
     name = "driver-gpio",
     srcs = [
+        "src/events.rs",
         "src/ffi.rs",
         "src/lib.rs",
         "src/pins.rs",

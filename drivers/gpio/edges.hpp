@@ -1,5 +1,8 @@
 #pragma once
 #include "controller.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpio/native/events.hpp"
+#endif
 
 namespace pectin::header {
 // The interrupt handler cannot take an IOLock. Hold this lock only for
@@ -22,8 +25,12 @@ inline void gpioInterrupt(OSObject *,void *,IOService *,int) {
         auto &record=b.events[n];
         auto edges=b.bank.edges(n);
         b.bank.clear(n);
+#ifdef PECTIN_CPP_REFERENCE
         if ((edges&RP1Rising) && record.rising!=UINT32_MAX) ++record.rising;
         if ((edges&RP1Falling) && record.falling!=UINT32_MAX) ++record.falling;
+#else
+        record = pectin_gpio_record_edges(record, edges);
+#endif
         if (edges) kpi_thread_wakeup_prim(&record,false,kThreadAwakened);
     }
     b.irq.acknowledge(0);

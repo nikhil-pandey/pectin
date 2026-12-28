@@ -1,4 +1,4 @@
-//! C linkage for native/requests.hpp and native/pin_policy.hpp.
+//! C linkage for the RP1 GPIO adapters in native/.
 #![allow(
     unsafe_code,
     reason = "C linkage, a borrowed RP1 request header and the kernel panic trap"
@@ -6,10 +6,15 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+use crate::events::{Collection, Events};
 use crate::pins::{self, Mux};
 use crate::requests::{self, RequestHeader};
 
 const _: () = {
+    assert!(size_of::<Events>() == 8 && align_of::<Events>() == 4);
+    assert!(offset_of!(Events, rising) == 0 && offset_of!(Events, falling) == 4);
+    assert!(size_of::<Collection>() == 8 && align_of::<Collection>() == 4);
+    assert!(offset_of!(Collection, edges) == 0 && offset_of!(Collection, ready) == 4);
     assert!(size_of::<Mux>() == 8 && align_of::<Mux>() == 4);
     assert!(offset_of!(Mux, control) == 0 && offset_of!(Mux, pad) == 4);
     assert!(size_of::<RequestHeader>() == 40 && align_of::<RequestHeader>() == 4);
@@ -21,6 +26,18 @@ const _: () = {
         offset_of!(RequestHeader, read_count) == 32 && offset_of!(RequestHeader, timeout_ms) == 36
     );
 };
+
+// SAFETY: The interrupt handler passes both counters and the sampled edge bits by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_record_edges(events: Events, edges: u32) -> Events {
+    events.record(edges)
+}
+
+// SAFETY: Only the counter snapshot and wait flag cross the ABI. The wait address stays native.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_collect_edges(events: Events, wait: bool) -> Collection {
+    events.collect(wait)
+}
 
 // SAFETY: The caller passes scalar masks and a presence flag. The client stays native.
 #[unsafe(no_mangle)]
