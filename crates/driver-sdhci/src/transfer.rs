@@ -3,6 +3,9 @@
 
 use core::mem::MaybeUninit;
 
+#[cfg(test)]
+mod tests;
+
 #[repr(C)]
 pub struct Descriptor {
     pub control: u32,

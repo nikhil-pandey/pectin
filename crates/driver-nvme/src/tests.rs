@@ -1,0 +1,143 @@
+//! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp.
+use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
+use crate::queue::{Command, Outcome, decode_status, doorbell};
+
+#[test]
+fn commands() {
+    let page = 0x1122_3344_5566_7000;
+    let list = 0x8910_1112_1314_5000;
+    let read = Command::transfer(false, 0x0123_4567_89ab_cdef, 65536, page, list);
+    assert_eq!(
+        read.word,
+        [
+            2,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0x5566_7000,
+            0x1122_3344,
+            0x1314_5000,
+            0x8910_1112,
+            0x89ab_cdef,
+            0x0123_4567,
+            65535,
+            0,
+            0,
+            0,
+        ]
+    );
+    let write = Command::transfer(true, 7, 1, page, 0);
+    assert_eq!(write.word[0], 1);
+    assert_eq!(write.word[1], 1);
+    assert_eq!(write.word[12], 0);
+
+    let completion = Command::create(false, 64, page);
+    let submission = Command::create(true, 64, list);
+    assert_eq!(completion.word[0], 5);
+    assert_eq!(completion.word[10], 0x003f_0001);
+    assert_eq!(completion.word[11], 3);
+    assert_eq!(submission.word[0], 1);
+    assert_eq!(submission.word[10], completion.word[10]);
+    assert_eq!(submission.word[11], 0x0001_0001);
+    assert_eq!(&Command::request_pair().word[10..12], &[7, 0]);
+    assert_eq!(doorbell(0, false, 4), 0x1000);
+    assert_eq!(doorbell(0, true, 4), 0x1004);
+    assert_eq!(doorbell(1, false, 16), 0x1020);
+    assert_eq!(doorbell(1, true, 16), 0x1030);
+
+    let health = Command::health(page);
+    assert_eq!(health.word[1], u32::MAX);
+    assert_eq!(health.word[10], 0x007f_0002);
+    let controller = Command::identify(false, page);
+    let namespace = Command::identify(true, page);
+    assert_eq!(controller.word[1], 0);
+    assert_eq!(controller.word[10], 1);
+    assert_eq!(namespace.word[1], 1);
+    assert_eq!(namespace.word[10], 0);
+    assert_eq!(&Command::flush().word[..2], &[0, 1]);
+    let trim = Command::deallocate(page, 1);
+    assert_eq!(trim.word[0], 9);
+    assert_eq!(&trim.word[10..12], &[0, 4]);
+}
+
+#[test]
+fn completion_status() {
+    for status in 0..=u16::MAX {
+        let code = (status >> 1) & 255;
+        let kind = (status >> 9) & 7;
+        let expected = if code == 0 && kind == 0 {
+            Outcome::Success
+        } else if status >> 15 != 0 {
+            Outcome::NoRetry
+        } else {
+            Outcome::DeviceError
+        };
+        assert!(decode_status(status) == expected, "status {status:#06x}");
+    }
+}
+
+#[test]
+fn mapping() {
+    const EMPTY: Pages = Pages {
+        first: 0,
+        count: 0,
+        valid: false,
+    };
+
+    fn append(pages: &mut Pages, list: &mut [u64], address: u64, size: u64, last: bool) -> bool {
+        // Only first and count carry over between the native caller's appends.
+        *pages = Pages {
+            valid: false,
+            ..*pages
+        }
+        .append(address, size, last, |index, value| {
+            list[index as usize] = value;
+        });
+        pages.valid
+    }
+
+    let mut list = [0; LIST_CAPACITY as usize];
+    let base = 0x10_0000_0000;
+    let page_size = u64::from(PAGE_SIZE);
+    for offset in 0..page_size {
+        let mut pages = EMPTY;
+        assert!(append(
+            &mut pages,
+            &mut list,
+            base + offset,
+            page_size - offset,
+            false
+        ));
+        assert_eq!(pages.first, base + offset);
+        assert!(!uses_list(pages.count));
+        assert_eq!(second(pages.count, 0x7000, || list[0]), 0);
+        assert!(append(&mut pages, &mut list, 0x3000, page_size, false));
+        assert!(!uses_list(pages.count));
+        assert_eq!(second(pages.count, 0x7000, || list[0]), 0x3000);
+        assert!(append(&mut pages, &mut list, 0x5000, 7, true));
+        assert!(uses_list(pages.count));
+        assert_eq!(second(pages.count, 0x7000, || list[0]), 0x7000);
+        assert_eq!(&list[..2], &[0x3000, 0x5000]);
+    }
+
+    let mut invalid = EMPTY;
+    assert!(!append(&mut invalid, &mut list, base, 0, true));
+    assert!(!append(&mut invalid, &mut list, base, 3, false));
+    assert!(append(&mut invalid, &mut list, base + 3, 4093, false));
+    assert!(!append(&mut invalid, &mut list, 0x3001, 4095, true));
+    let max_bytes = page_size * u64::from(LIST_CAPACITY);
+    let mut full = EMPTY;
+    assert!(append(&mut full, &mut list, base + 7, max_bytes, true));
+    assert_eq!(full.count, 513);
+    assert_eq!(list[511], base + max_bytes);
+    let mut too_many = EMPTY;
+    assert!(!append(
+        &mut too_many,
+        &mut list,
+        base,
+        max_bytes + 4097,
+        true
+    ));
+}

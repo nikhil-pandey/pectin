@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -11,32 +11,42 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+SDHCI_SRCS = [
+    "src/bus.rs",
+    "src/card_layout.rs",
+    "src/command.rs",
+    "src/ffi.rs",
+    "src/ffi/bus.rs",
+    "src/ffi/command.rs",
+    "src/identity.rs",
+    "src/lib.rs",
+    "src/transfer.rs",
+]
+
 rust_static_library(
     name = "driver-sdhci",
-    srcs = [
-        "src/bus.rs",
-        "src/card_layout.rs",
-        "src/command.rs",
-        "src/ffi.rs",
-        "src/ffi/bus.rs",
-        "src/ffi/command.rs",
-        "src/identity.rs",
-        "src/lib.rs",
-        "src/transfer.rs",
-    ],
+    srcs = SDHCI_SRCS,
     crate_name = "pectin_driver_sdhci",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = SDHCI_SRCS + ["src/transfer/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-sdhci"],
+    targets = [":driver-sdhci", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-sdhci"],
+    targets = [":driver-sdhci", ":unit"],
 )
 
 test_suite(
@@ -44,6 +54,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:partition_cpp",
         "//tests/drivers:partition_rust",
         "//tests/drivers:sdhci_cpp",
