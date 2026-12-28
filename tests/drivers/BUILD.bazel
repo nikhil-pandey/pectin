@@ -1,0 +1,34 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# The same assertions run without private firmware in CI. The local driver
+# suite also runs both executables on each firmware tree and modified fixture.
+[
+    cc_test(
+        name = "fan_" + implementation,
+        size = "small",
+        srcs = [
+            "fan_test.cpp",
+            "//:drivers/sensors/fan_rp1.hpp",
+            "//:drivers/sensors/smc_keys.hpp",
+            "//:drivers/wifi/wifi_board_fdt.hpp",
+            "//:platform/bcm2712/clock_policy.hpp",
+            "//:platform/bcm2712/cooling.hpp",
+            "//:platform/bcm2712/firmware_tree.hpp",
+            header,
+        ],
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/sensors",
+            "-Idrivers/wifi",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_FAN"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-sensors:__pkg__"],
+        deps = ["//crates/driver-sensors"] if implementation == "rust" else [],
+    )
+    for implementation, header in [
+        ("cpp", "//:drivers/sensors/fan_control.hpp"),
+        ("rust", "//crates/driver-sensors:native/fan_policy.hpp"),
+    ]
+]

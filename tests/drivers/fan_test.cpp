@@ -1,4 +1,8 @@
+#ifdef PECTIN_RUST_FAN
+#include "../../crates/driver-sensors/native/fan_policy.hpp"
+#else
 #include "fan_control.hpp"
+#endif
 #include "smc_keys.hpp"
 #include <cassert>
 #include <cstring>
@@ -155,6 +159,16 @@ static void controller(const Config &c) {
 }
 
 int main(int argc, char **argv) {
+    // Bazel runs the existing policy workload with the stock Pi 5 settings.
+    // The local firmware suite below still exercises discovery and overrides.
+    if (argc == 1) {
+        const Config stock{Route::Connector, true, true,
+            {{50000,5000,75}, {60000,5000,125}, {67500,5000,175}, {75000,5000,250}},
+            41566, 1000, 110000};
+        controller(stock);
+        directory();
+        return 0;
+    }
     assert(argc == 3);
     std::ifstream input(argv[1],std::ios::binary);
     std::vector<uint8_t> data(std::istreambuf_iterator<char>(input),{});

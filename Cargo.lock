@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "pectin-driver-sensors"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-graphics-air"
 version = "0.1.0"
 

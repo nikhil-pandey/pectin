@@ -26,12 +26,12 @@ common:ci --verbose_failures
 common:ci --remote_upload_local_results=false
 build:release --compilation_mode=opt
 
-# Instrument the native C workload, comparison adapter and reference implementation.
-build:sanitize --conlyopt=-O1
-build:sanitize --conlyopt=-g
-build:sanitize --conlyopt=-fno-omit-frame-pointer
-build:sanitize --conlyopt=-fsanitize=address,undefined
-build:sanitize --conlyopt=-fno-sanitize-recover=all
+# Instrument the native C and C++ workloads, comparison adapter and reference implementation.
+build:sanitize --copt=-O1
+build:sanitize --copt=-g
+build:sanitize --copt=-fno-omit-frame-pointer
+build:sanitize --copt=-fsanitize=address,undefined
+build:sanitize --copt=-fno-sanitize-recover=all
 build:sanitize --linkopt=-fsanitize=address,undefined
 
 try-import %workspace%/user.bazelrc

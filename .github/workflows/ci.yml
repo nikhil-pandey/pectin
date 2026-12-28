@@ -39,11 +39,12 @@ jobs:
       - name: Check native code with AddressSanitizer and UndefinedBehaviorSanitizer
         run: bazel test --config=ci --config=sanitize //crates/...
       - &rust-freestanding
-        name: Build and lint the freestanding CPU and Rosetta code
+        name: Build and lint the freestanding CPU, driver and Rosetta code
         if: matrix.os == 'ubuntu-24.04-arm'
         run: |
           bazel build --config=ci --config=lint --config=release \
             --platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat \
+            //crates/driver-sensors //crates/hevc-commands \
             //crates/kernel-el1 //crates/kernel-el2 //crates/rosetta-hook
 
   rust-trusted:

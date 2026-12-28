@@ -47,12 +47,13 @@ for each component. The [build and CI work](#migration-record) in phase 0 is sti
 
 The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
-their original implementations. Independent work on the [C++ pilot](#phase-11-fan-control-pilot) can proceed in parallel.
+their original implementations. The [C++ fan pilot](#phase-11-fan-control-pilot) is now host verified and
+linked into the driver. Track its hardware checks separately from the 38 C paths.
 
 ## Migration roadmap
 
 Read each branch from top to bottom. Green marks Rust selected in production after host checks. Blue marks native
-files moved to their owning crates. Amber marks a tested original awaiting its port. Unshaded work is pending.
+files moved to their owning crates. Amber marks pending hardware verification. Unshaded work is pending.
 The [system checklist](#system-checklist) shows the individual components and their connections.
 
 ```mermaid
@@ -65,7 +66,9 @@ flowchart TD
     Tools --> Native["10 · Native adapters moved<br/>9 files across 5 crates"]
     Native --> Resources["Remaining shared headers<br/>and component resources"]
 
-    Pectin --> Fan["11 · Fan control<br/>C++ baseline passed"]
+    Pectin --> Fan["11 · Rust fan policy<br/>Host verified and linked"]
+    Fan --> FanPi["Pi 5 fan check pending<br/>Automatic control and RPM"]
+    FanPi --> Finish
     Fan --> Board["11–14 · Sensors, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
@@ -76,10 +79,10 @@ flowchart TD
 
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
-    classDef baseline fill:#ffe2a8,color:#382600
-    class C integrated
+    classDef pending fill:#ffe2a8,color:#382600
+    class C,Fan integrated
     class Tools,Native moved
-    class Fan baseline
+    class Pi,FanPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -355,7 +358,7 @@ before removing private headers or fragments.
 ## System checklist
 
 Green means a reviewed Rust implementation passed host checks and the production build selects it.
-Dashed edges lead to native adapters in the owning crate (blue). Amber marks the C++ pilot's tested baseline.
+Dashed edges lead to native adapters in the owning crate (blue).
 Uncolored components provide context. Only mark a port migrated after target verification and retirement.
 
 ```mermaid
@@ -366,7 +369,12 @@ flowchart TD
     EL2 --> EL1[EL1 controller and shim]
     EL1 --> Drivers[Kernel drivers]
     Drivers --> FanDriver[RP1 fan driver]
-    FanDriver --> FanPolicy[Fan control policy in C++]
+    FanDriver --> FanPolicy[Fan control and RPM requests]
+    FanPolicy --> FanTrips[Thermal trips and hysteresis]
+    FanPolicy --> FanRange[Feedback loss and observed RPM range]
+    FanDriver --> FanFilter[Temperature filtering]
+    FanDriver --> FanPwm[Duty slew and PWM ticks]
+    FanDriver -.-> FanAbi[Fan policy interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -583,10 +591,9 @@ flowchart TD
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
-    classDef baseline fill:#ffe2a8,color:#382600
-    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative moved
-    class FanPolicy baseline
+    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi moved
     classDef integrated fill:#238636,color:#fff
+    class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -679,7 +686,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
-| 11. Sensors and power | [Fan baseline](#phase-11-fan-control-pilot) | Compare the Rust policy with the same C++ workload before switching callers. |
+| 11. Sensors and power | [Fan policy host verified](#phase-11-fan-control-pilot) | Verify cooling and tachometer feedback on the 8 GB Pi 5. Other sensors, RTC and power remain planned. |
 
 ### Apple silicon host verification
 
@@ -1794,19 +1801,38 @@ the optional Intel slice and physical Pi checks.
 
 ### Phase 11 fan control pilot
 
-Start with [fan_control.hpp](../drivers/sensors/fan_control.hpp). Its arithmetic and state transitions can run on
-a host without accessing a fan. Keep RP1 register access, locking and publication in
-[fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp) during the pilot. Use the existing freestanding Rust link in the
-[driver builder](../kernel/interfaces/build.py) as the integration example.
+The [RP1 driver](../drivers/sensors/fan_rp1.cpp) calls the [Rust policy](../crates/driver-sensors/src/fan.rs)
+through [fan_policy.hpp](../crates/driver-sensors/native/fan_policy.hpp). The original
+[fan_control.hpp](../drivers/sensors/fan_control.hpp) at `0fb2d79` remains a test reference. The C++ driver still
+owns discovery, register access, locking and IORegistry publication. It passes the shared
+[clock policy](../platform/bcm2712/clock_policy.hpp) decision to Rust, which updates the throttle state only
+on valid temperature samples.
 
-| C++ unit in `fan_control.hpp` | Proposed Rust owner | C++ baseline | Rust parity | Production | Pi | Retired |
+| C++ unit in `fan_control.hpp` | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pwm_ticks`, `Trips` | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
-| `Range`, `Controller` and associated state | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
-| `TempFilter`, `SlewLimiter` | `driver-sensors/src/fan.rs` | ✓ | — | — | — | — |
+| `pwm_ticks`, `Trips` | `driver-sensors/src/fan.rs` | ✓ | ✓ | ✓ | — | — |
+| `Range`, `Controller` and associated state | `driver-sensors/src/fan.rs` | ✓ | ✓ | ✓ | — | — |
+| `TempFilter`, `SlewLimiter` | `driver-sensors/src/fan.rs` | ✓ | ✓ | ✓ | — | — |
 
-On December 27, 2026, the existing [fan suite](../tests/drivers/run_fan_tests.sh) passed against the C++ source
-at `6dac8af` with five firmware device trees and the modified fixtures. Run the [same assertions](../tests/drivers/fan_test.cpp)
-against Rust, including trip thresholds, missing feedback, manual ownership and emergency cooling. Compare integer
-rounding and the sequence of duty changes. Verify automatic cooling and reported fan speed on the reference Pi
-with an attached fan before retiring the corresponding C++ code.
+**Ownership and ABI.** The [Rust entry points](../crates/driver-sensors/src/ffi.rs) borrow initialized records
+for one call. Both languages check the shared layouts at compile time. Rust compares an opaque client identity
+and never dereferences it. Startup snapshots the active flag before the polling thread can borrow the controller.
+When lock allocation fails, manual control cannot start, so closing a client skips the mutable borrow. These two
+changes preserve the original decisions while ensuring exclusive access during Rust calls.
+
+**Apple silicon, December 27, 2026.** All 92 Bazel tests passed in each of the default, release and native
+sanitizer profiles. [Both host targets](../tests/drivers/BUILD.bazel) run the existing
+[controller assertions](../tests/drivers/fan_test.cpp) with the stock Pi 5 curve. The
+[local fan suite](../tests/drivers/run_fan_tests.sh) ran both implementations on five firmware trees and the
+custom, missing tachometer, invalid, external and unknown fixtures. A temporary comparison matched 32 fields
+at each of 100,000 steps, including invalid readings, ownership changes, filtering and PWM rounding.
+
+The [driver build](../kernel/interfaces/build.py) checked the freestanding ARM64 objects for unsupported
+instructions, unresolved dependencies and panic paths. Eight Rust fan entry points survived the final link.
+The standalone trip update entry is only needed by the host workload. The 26B131 runtime passed
+[verification](../tests/runtime.py) with the arm64 and arm64e Metal slices. The Intel slice was absent.
+
+**Next hardware check.** On the 8 GB Pi 5 with a working fan, follow the [cooling guide](cooling.md).
+Record the selected firmware curve, temperature, requested duty and actual RPM through warm-up and cooldown.
+Check manual ownership and return to automatic mode once two stable speeds have been observed. Retain the C++
+reference until these checks pass.

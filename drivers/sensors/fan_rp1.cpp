@@ -13,7 +13,7 @@
  *  - bcm2712-rpi-5-b.dts: pwms = <&rp1_pwm1 3 41566 PWM_POLARITY_INVERTED> (24 kHz, pin low = fan on),
  *    cooling-levels 0/75/125/175/250 at 50/60/67.5/75 C trips with 5 C hysteresis.
  */
-#include "fan_control.hpp"
+#include "../../crates/driver-sensors/native/fan_policy.hpp"
 #include "boot_device.hpp"
 #include "platform.hpp"
 #include "rp1.hpp"
@@ -228,8 +228,10 @@ bool init() noexcept {
     }
     if (!g_fan.lock) return false;
     poll(true);
+    // The worker can borrow the entire controller once it starts.
+    const bool active = c.state.active;
     if (!kpi_IOCreateThread(fan_thread,nullptr)) {
-        if (c.state.active) {
+        if (active) {
             full_cooling();
             g_fan.pwm_ok = false;
             c.state.automatic = false;
@@ -238,7 +240,7 @@ bool init() noexcept {
         }
         return false;
     }
-    return c.state.active;
+    return active;
 }
 
 void query_telemetry(Telemetry &out) noexcept {
@@ -253,6 +255,8 @@ Result request(void *client, bool mode, uint32_t value) noexcept {
 }
 
 void release(void *client) noexcept {
+    // Without a lock PWM control never starts and no client can own it.
+    if (!g_fan.lock) return;
     platform::ScopedIoLock guard(g_fan.lock);
     g_fan.control.release(client);
 }

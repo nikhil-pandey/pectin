@@ -3,3 +3,16 @@ exports_files([
     "Cargo.toml",
     "rustfmt.toml",
 ])
+
+exports_files(
+    [
+        "drivers/sensors/fan_control.hpp",
+        "drivers/sensors/fan_rp1.hpp",
+        "drivers/sensors/smc_keys.hpp",
+        "drivers/wifi/wifi_board_fdt.hpp",
+        "platform/bcm2712/clock_policy.hpp",
+        "platform/bcm2712/cooling.hpp",
+        "platform/bcm2712/firmware_tree.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)

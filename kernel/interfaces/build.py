@@ -254,8 +254,16 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
-def build_hevc_commands(root: Path, build: Path) -> Path:
-    """Link only the freestanding HEVC entry points into the driver."""
+def build_rust_objects(root: Path, build: Path) -> list[Path]:
+    """Link only the freestanding entry points used by the driver."""
+    entry_points = {
+        "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
+        "driver-sensors": (
+            "pectin_fan_pwm_ticks", "pectin_fan_trips_update", "pectin_fan_range_ready",
+            "pectin_fan_sample", "pectin_fan_request", "pectin_fan_release",
+            "pectin_fan_emergency", "pectin_fan_filter", "pectin_fan_slew",
+        ),
+    }
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
@@ -263,26 +271,33 @@ def build_hevc_commands(root: Path, build: Path) -> Path:
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-feature=+reserve-x18",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Copt-level=s",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Cpanic=abort",
-        "//crates/hevc-commands",
+        *(f"//crates/{crate}" for crate in entry_points),
     ], cwd=root, check=True)
-    archive = root / "build/kernel/bazel-bin/crates/hevc-commands/libpectin_hevc_commands.a"
-    obj = build / "hevc_commands.o"
-    subprocess.run([
-        "ld.lld", "-r", "--gc-sections", "-u", "hfe_sizes", "-u", "hfe_registers",
-        "-u", "hfe_check_fifo", archive.resolve(strict=True), "-o", obj,
-    ], check=True)
+    objects = []
+    for crate, exports in entry_points.items():
+        name = crate.replace("-", "_")
+        archive = root / "build/kernel/bazel-bin/crates" / crate / f"libpectin_{name}.a"
+        obj = build / f"{name}.o"
+        command = ["ld.lld", "-r", "--gc-sections"]
+        for symbol in exports:
+            command.extend(["-u", symbol])
+        subprocess.run([*command, archive.resolve(strict=True), "-o", obj], check=True)
+        check_rust_object(obj)
+        objects.append(obj)
+    return objects
 
+
+def check_rust_object(obj: Path) -> None:
     # XNU reserves x18 and exceptions do not save FP/SIMD state. Check the
     # reachable code, including anything pulled in from the Rust toolchain.
     symbols = subprocess.check_output(["llvm-nm", obj], text=True)
     if re.search(r"\bU\s|rust_begin_unwind|rust_eh_personality", symbols):
-        raise ValueError(f"Unexpected HEVC kernel runtime dependency in {obj}")
+        raise ValueError(f"Unexpected kernel runtime dependency in {obj}")
     disassembly = subprocess.check_output(["llvm-objdump", "-d", "--no-show-raw-insn", obj], text=True)
     for line in disassembly.splitlines():
         instruction = re.match(r"\s*[0-9a-f]+:\s+(.*)", line)
         if instruction and re.search(r"\b(?:[wx]18|[bhsdqvz][0-9]+)\b|<unknown>", instruction[1]):
-            raise ValueError(f"Unsupported HEVC kernel instruction: {line}")
-    return obj
+            raise ValueError(f"Unsupported kernel instruction in {obj}: {line}")
 
 
 def main() -> None:
@@ -341,7 +356,7 @@ def main() -> None:
 
     # 2. Compile the freestanding Rust and C++20 driver objects.
     root = here.parents[1]
-    objs = [build_hevc_commands(root, build)]
+    objs = build_rust_objects(root, build)
     source_dirs = [here.parent / "runtime", root / "platform/bcm2712",
                    *sorted(d for d in (root / "drivers").rglob("*") if d.is_dir())]
     units = {}

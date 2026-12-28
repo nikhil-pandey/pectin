@@ -60,7 +60,7 @@ Key names are case-sensitive. RPM values use four-byte little-endian floats. A c
 | Fan runs at full speed | Check chip temperature, `Pi5FanCurveValid` and `Pi5FanState`. Excessive temperature, an invalid curve or failed PWM setup can trigger full cooling on recognized wiring. |
 | `feedback lost` | The fan previously reported motion, then had three missing or zero RPM samples while commanded on. Check the fan and its connection. |
 
-A running fan holds its setting through one missed temperature reading. A second miss, or a missing reading while stopped, requests full cooling. The [controller](../drivers/sensors/fan_control.hpp) releases manual control in an emergency. See [hardware results](status.md#monitoring-and-cooling) for the manual boost and automatic return checks.
+A running fan holds its setting through one missed temperature reading. A second miss, or a missing reading while stopped, requests full cooling. The [controller](../crates/driver-sensors/src/fan.rs) releases manual control in an emergency. See [hardware results](status.md#monitoring-and-cooling) for the manual boost and automatic return checks.
 
 ## Power readings
 
