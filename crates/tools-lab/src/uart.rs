@@ -1,10 +1,10 @@
 //! Receive-only Debug Probe capture on the controller.
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Result, host, logs::Journal};
 
@@ -71,12 +71,16 @@ impl Port {
         .into())
     }
 
-    fn connect(&self) -> Result<File> {
+    fn open(&self) -> Result<File> {
         self.require_idle(false)?;
         let file =
             File::open(&self.path).map_err(|err| format!("cannot open {}: {err}", self.path))?;
         // Recheck after open, before configuring or consuming the stream.
         self.require_idle(true)?;
+        Ok(file)
+    }
+
+    fn configure(&self, file: &File) -> Result<()> {
         let status = Command::new(host::STTY)
             .args([
                 "raw", "115200", "cs8", "-parenb", "-cstopb", "-ixon", "-ixoff", "-crtscts",
@@ -88,7 +92,62 @@ impl Port {
         if !status.success() {
             return Err(format!("cannot configure {}: stty {status}", self.path).into());
         }
-        Ok(file)
+        Ok(())
+    }
+
+    fn unique_by_serial(serial: &str) -> Result<Option<Self>> {
+        let mut same = host::probes()?
+            .into_iter()
+            .filter(|port| port.serial.as_deref() == Some(serial));
+        match (same.next(), same.next()) {
+            (Some(port), None) => Ok(Some(port)),
+            _ => Ok(None),
+        }
+    }
+
+    fn matches_serial(&self, serial: &str) -> Result<bool> {
+        Ok(Self::unique_by_serial(serial)?.is_some_and(|port| port.path == self.path))
+    }
+
+    fn device_id(&self) -> io::Result<Option<(u64, u64)>> {
+        match fs::metadata(&self.path) {
+            Ok(node) => Ok(Some((node.dev(), node.ino()))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn try_reconnect(&self, serial: &str) -> Result<Option<File>> {
+        let file = self.open()?;
+        // The port name may have been reused since discovery.
+        if !self.matches_serial(serial)? {
+            return Ok(None);
+        }
+        self.configure(&file)?;
+        Ok(Some(file))
+    }
+
+    fn reconnect(serial: &str) -> Result<(Self, File)> {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let Some(port) = Self::unique_by_serial(serial)? else {
+                continue;
+            };
+            let Some(device) = port.device_id()? else {
+                continue;
+            };
+            match port.try_reconnect(serial) {
+                Ok(Some(file)) => return Ok((port, file)),
+                Ok(None) => continue,
+                Err(error) => {
+                    // A second unplug can interrupt either idle check, open or stty.
+                    // Report the error only if the same probe still owns this node.
+                    if port.device_id()? == Some(device) && port.matches_serial(serial)? {
+                        return Err(error);
+                    }
+                }
+            }
+        }
     }
 
     fn require_idle(&self, exclude_self: bool) -> Result<()> {
@@ -136,9 +195,15 @@ fn fresh_boot(line: &[u8]) -> bool {
 }
 
 fn receive(journal: &Journal, mut file: File, path: &str) -> io::Result<String> {
+    let device = match file.metadata() {
+        Ok(device) => device,
+        Err(error) => return Ok(error.to_string()),
+    };
     let mut buffer = [0; 4096];
     let mut line = Vec::new();
+    let mut previous_empty = None;
     let reason = loop {
+        let started = Instant::now();
         let count = match file.read(&mut buffer) {
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -151,11 +216,21 @@ fn receive(journal: &Journal, mut file: File, path: &str) -> io::Result<String> 
                 journal.append("uart", "partial", &line)?;
                 line.clear();
             }
-            if !Path::new(path).exists() {
+            if !fs::metadata(path)
+                .is_ok_and(|node| node.dev() == device.dev() && node.ino() == device.ino())
+            {
                 break "device removed".to_owned();
+            }
+            // A hung-up tty can keep its device node. Two empty reads
+            // in less than one VTIME interval indicate EOF.
+            if let Some(previous) = previous_empty.replace(started)
+                && previous.elapsed() < Duration::from_millis(100)
+            {
+                break "device hung up".to_owned();
             }
             continue;
         }
+        previous_empty = None;
         for &byte in &buffer[..count] {
             line.push(byte);
             if byte == b'\n' {
@@ -176,8 +251,9 @@ fn receive(journal: &Journal, mut file: File, path: &str) -> io::Result<String> 
 
 fn capture(journal: Journal, path: Option<&str>) -> Result<()> {
     let mut port = Port::select(path)?;
+    let mut file = port.open()?;
+    port.configure(&file)?;
     loop {
-        let file = port.connect()?;
         journal.record("pctl", &format!("UART connected on {}", port.path))?;
         eprintln!("pctl: recording live UART on {}", port.path);
         let reason = receive(&journal, file, &port.path)?;
@@ -187,19 +263,7 @@ fn capture(journal: Journal, path: Option<&str>) -> Result<()> {
         let Some(serial) = &port.serial else {
             return Err("no USB serial number for automatic reconnect".into());
         };
-        // Serial device names can be reused. Never follow a different probe.
-        loop {
-            thread::sleep(Duration::from_secs(1));
-            let mut same = host::probes()?
-                .into_iter()
-                .filter(|p| p.serial.as_ref() == Some(serial));
-            if let Some(found) = same.next()
-                && same.next().is_none()
-            {
-                port = found;
-                break;
-            }
-        }
+        (port, file) = Port::reconnect(serial)?;
     }
 }
 
