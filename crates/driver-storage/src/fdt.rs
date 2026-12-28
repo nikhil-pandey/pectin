@@ -1,5 +1,5 @@
 //! Bounded v17 firmware walk from boot_device.cpp at fa7c578.
-//! Native callers handle platform properties and own the target list.
+//! The native caller owns the list of declared header targets.
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;

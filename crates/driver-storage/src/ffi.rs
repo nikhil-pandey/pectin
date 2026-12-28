@@ -9,8 +9,9 @@ use core::mem::{align_of, offset_of, size_of};
 use core::{ptr, slice};
 
 use crate::block::{self, Chunk, Measurement, Progress, Query};
-use crate::boot::{self, Selection};
-use crate::fdt::{self, Event, Node};
+use crate::boot;
+use crate::fdt::{Event, Node};
+use crate::firmware::{Firmware, HdmiAudioNode};
 use crate::gpt::{self, Partitions, Table};
 
 const _: () = {
@@ -30,6 +31,34 @@ const _: () = {
     );
     assert!(size_of::<Partitions>() == 2 && align_of::<Partitions>() == 1);
     assert!(offset_of!(Partitions, has_apfs) == 0 && offset_of!(Partitions, has_root) == 1);
+    assert!(size_of::<HdmiAudioNode>() == 28 && align_of::<HdmiAudioNode>() == 4);
+    assert!(
+        offset_of!(HdmiAudioNode, compatible) == 0 && offset_of!(HdmiAudioNode, dma_parent) == 20
+    );
+    assert!(offset_of!(HdmiAudioNode, dma_request) == 24);
+    assert!(size_of::<Firmware>() == 184 && align_of::<Firmware>() == 4);
+    assert!(offset_of!(Firmware, boot_mode) == 0 && offset_of!(Firmware, partition) == 4);
+    assert!(offset_of!(Firmware, rsts) == 8 && offset_of!(Firmware, power_reset) == 12);
+    assert!(offset_of!(Firmware, usb_version) == 16 && offset_of!(Firmware, usb_port) == 20);
+    assert!(offset_of!(Firmware, usb_route) == 24 && offset_of!(Firmware, usb_lun) == 28);
+    assert!(offset_of!(Firmware, hdmi) == 32 && offset_of!(Firmware, dma40_phandle) == 88);
+    assert!(
+        offset_of!(Firmware, dma40_cells) == 92 && offset_of!(Firmware, dma40_channel_mask) == 96
+    );
+    assert!(offset_of!(Firmware, canonical) == 100 && offset_of!(Firmware, gpt) == 116);
+    assert!(offset_of!(Firmware, text) == 132 && offset_of!(Firmware, eth_mac) == 169);
+    assert!(
+        offset_of!(Firmware, have_boot_mode) == 175 && offset_of!(Firmware, have_partition) == 176
+    );
+    assert!(
+        offset_of!(Firmware, have_rsts) == 177 && offset_of!(Firmware, have_power_reset) == 178
+    );
+    assert!(offset_of!(Firmware, have_usb) == 179 && offset_of!(Firmware, recorded) == 180);
+    assert!(
+        offset_of!(Firmware, record_malformed) == 181
+            && offset_of!(Firmware, dma40_compatible) == 182
+    );
+    assert!(offset_of!(Firmware, have_eth_mac) == 183);
 };
 
 /// # Safety
@@ -146,28 +175,6 @@ pub unsafe extern "C" fn pectin_storage_format_uuid(uuid: &[u8; 16], text: &mut 
     boot::format_uuid(uuid, text);
 }
 
-/// # Safety
-/// Lend the immutable firmware property's initialized bytes and three disjoint,
-/// initialized, exclusive output arrays. The native UUID parser must not throw,
-/// keep pointers or write beyond the 16-byte output.
-// SAFETY: boot_device.cpp owns the startup record while consuming the FDT.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_bootargs(
-    bytes: *const u8,
-    size: u32,
-    canonical: &mut [u8; 16],
-    gpt: &mut [u8; 16],
-    text: &mut [u8; 37],
-    parse: unsafe extern "C" fn(*const c_char, *mut u8) -> i32,
-) -> Selection {
-    // SAFETY: The property lies in the bounded firmware snapshot, even if empty.
-    let bytes = unsafe { slice::from_raw_parts(bytes, size as usize) };
-    boot::bootargs(bytes, canonical, gpt, text, |input, uuid| {
-        // SAFETY: The native parser receives NUL-terminated input and 16 writable bytes.
-        unsafe { parse(input.as_ptr().cast(), uuid.as_mut_ptr()) == 0 }
-    })
-}
-
 // SAFETY: The native boot mode and disk state are copied by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_storage_publish_sd(
@@ -182,20 +189,10 @@ pub extern "C" fn pectin_storage_publish_sd(
 type Visit = unsafe extern "C" fn(*mut c_void, Node, *const c_char, *const u8, u32);
 
 /// # Safety
-/// Lend one initialized immutable firmware snapshot and its paired, live visitor
-/// context. The callback may borrow property data until the walk returns. It
-/// must not throw, alter the snapshot or retain any of its pointers afterward.
-// SAFETY: boot_device.cpp provides the private copy and a stack-local collector.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_walk_fdt(
-    bytes: *const u8,
-    size: u32,
-    context: *mut c_void,
-    visit: Visit,
-) -> *const c_char {
-    // SAFETY: The complete firmware copy remains live until after all visitors return.
-    let tree = unsafe { slice::from_raw_parts(bytes, size as usize) };
-    let result = fdt::walk(tree, |event| match event {
+/// Pair the non-throwing visitor with its live context. It may borrow
+/// immutable firmware data only until the walk returns.
+unsafe fn dispatch(context: *mut c_void, visit: Visit, event: Event<'_>) {
+    match event {
         Event::Property(node, name, data) => {
             // SAFETY: The key is NUL-terminated and the bounded value lies in the snapshot.
             unsafe {
@@ -212,7 +209,33 @@ pub unsafe extern "C" fn pectin_storage_walk_fdt(
             // SAFETY: A null key tells the visitor to finish the current declaration.
             unsafe { visit(context, bus, ptr::null(), ptr::null(), 0) }
         }
-    });
+    }
+}
+
+/// # Safety
+/// Lend the initialized, immutable tree and exclusive zeroed Firmware base of
+/// the boot state. Neither callback may throw or access the boot state.
+/// The parser writes at most 16 bytes and retains no pointers. The target
+/// visitor may borrow tree bytes in its paired context until the walk returns.
+// SAFETY: boot_device.cpp owns the tree, startup state and stack-local collector.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_storage_firmware(
+    bytes: *const u8,
+    size: u32,
+    out: &mut Firmware,
+    parse: unsafe extern "C" fn(*const c_char, *mut u8) -> i32,
+    context: *mut c_void,
+    target: Visit,
+) -> *const c_char {
+    // SAFETY: The initialized copy remains live until after the walk.
+    let tree = unsafe { slice::from_raw_parts(bytes, size as usize) };
+    let result = out.collect(
+        tree,
+        // SAFETY: Each parser input is NUL-terminated and the output holds 16 bytes.
+        |input, uuid| unsafe { parse(input.as_ptr().cast(), uuid.as_mut_ptr()) == 0 },
+        // SAFETY: The native target collector owns the context for the entire walk.
+        |event| unsafe { dispatch(context, target, event) },
+    );
     result.err().map_or(ptr::null(), |message| message.as_ptr())
 }
 

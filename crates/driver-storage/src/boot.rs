@@ -2,9 +2,9 @@
 #![forbid(unsafe_code)]
 
 // The freestanding memcpy uses XNU's reserved x18. Keep the copies bounded
-// and write formatted UUIDs directly to the caller's initialized arrays.
+// and write firmware fields directly to the caller's initialized arrays.
 #[inline(never)]
-fn copy_field(destination: &mut [u8], source: &[u8]) {
+pub(crate) fn copy_field(destination: &mut [u8], source: &[u8]) {
     for (index, &byte) in source.iter().enumerate() {
         if let Some(out) = destination.get_mut(index) {
             *out = byte;

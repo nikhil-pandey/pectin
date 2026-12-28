@@ -11,4 +11,5 @@ mod block;
 mod boot;
 mod fdt;
 mod ffi;
+mod firmware;
 mod gpt;

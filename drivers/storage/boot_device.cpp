@@ -50,7 +50,6 @@ inline constexpr char kPartUuidToken[] = "root=PARTUUID=";
 
 enum NodeKind : uint8_t { kOther = 0, kRoot, kChosen, kBootloader, kBootloaderUsb, kPower, kSoc, kHdmi0, kHdmi1, kAxi, kDma40, kEth,
     kPcie2, kRp1, kI2C1, kSpi0, kTarget };
-#endif
 
 struct HdmiAudioNode {
     char compatible[20];
@@ -58,11 +57,7 @@ struct HdmiAudioNode {
     uint32_t dma_request;
 };
 
-struct State {
-    bool fdt_ok;
-    fan::Config fan_config;
-    led::Config act_led;
-    header::Config ports;
+struct Firmware {
     bool have_boot_mode;
     bool have_partition;
     bool have_rsts, have_power_reset;
@@ -76,7 +71,6 @@ struct State {
     uint32_t usb_lun;
     bool recorded;          /* cmdline.txt named the startup partition */
     bool record_malformed;  /* a root=PARTUUID= token was present but not a GPT GUID */
-    bool matching_installed;
     uint8_t canonical[16];  /* RFC 4122 byte order (uuid_parse) */
     uint8_t gpt[16];        /* GPT on-disk byte order */
     char text[37];          /* upper-case, as IOGUIDPartitionScheme publishes "UUID" */
@@ -85,16 +79,27 @@ struct State {
     bool dma40_compatible;
     bool have_eth_mac;
     uint8_t eth_mac[6];
+};
+#endif
+
+struct State : Firmware {
+    bool fdt_ok;
+    fan::Config fan_config;
+    led::Config act_led;
+    header::Config ports;
+    bool matching_installed;
     uint32_t pcie1_speed;   /* max-link-speed on pcie@1000110000, 0 until the FDT is read */
     bool have_rtc_charge;
     uint32_t rtc_charge_uv;
 };
 State g{};
 
+#ifdef PECTIN_CPP_REFERENCE
 inline uint32_t be32(const uint8_t *p) noexcept {
     return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
            (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
 }
+#endif
 
 inline uint64_t le64(const uint8_t *p) noexcept {
     uint64_t v = 0;
@@ -151,10 +156,10 @@ const char *boot_mode_name(uint32_t mode) noexcept {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* cmdline.txt reaches /chosen "bootargs" (the firmware may prepend its own arguments). Like
  * Linux, the last root= token wins. */
 void parse_bootargs(const uint8_t *s, uint32_t len) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
     constexpr uint32_t kTokLen = sizeof(kPartUuidToken) - 1u;
     uint32_t i = 0;
     while (i < len && s[i]) {
@@ -191,13 +196,6 @@ void parse_bootargs(const uint8_t *s, uint32_t len) noexcept {
         for (uint32_t k = 0; k < 16u; ++k) g.gpt[k] = g.canonical[kGptByteOrder[k]];
         format_uuid(g.canonical, g.text);
     }
-#else
-    const auto result = pectin_storage_bootargs(s, len, g.canonical, g.gpt, g.text, kpi_uuid_parse);
-    if (result != Selection::Absent) {
-        g.recorded = result == Selection::Recorded;
-        g.record_malformed = result == Selection::Malformed;
-    }
-#endif
 }
 
 void take_hdmi_prop(uint32_t port, const char *name, const uint8_t *val, uint32_t len) noexcept {
@@ -257,6 +255,8 @@ void take_prop(NodeKind kind, const char *name, const uint8_t *val, uint32_t len
         }
     }
 }
+
+#endif
 
 void take_target_prop(header::Declaration &target, const char *key, const uint8_t *p, uint32_t len) noexcept {
     if (str_eq(key, "compatible")) target.compatible = {p, len};
@@ -379,18 +379,16 @@ const char *walk_fdt(const uint8_t *bytes, uint32_t size, header::Target *&targe
         header::Target *&targets;
         header::Declaration target;
     } collector{targets, {}};
-    return pectin_storage_walk_fdt(bytes, size, &collector, [](void *context, NodeKind node, const char *key,
-                                                              const uint8_t *data, uint32_t len) noexcept {
+    auto target = [](void *context, NodeKind node, const char *key, const uint8_t *data, uint32_t len) noexcept {
         auto &state = *static_cast<Collector *>(context);
         if (!key) {
             finish_target(state.target, node == kSpi0, state.targets);
             state.target = {};
-        } else if (node == kTarget) {
-            take_target_prop(state.target, key, data, len);
         } else {
-            take_prop(node, key, data, len);
+            take_target_prop(state.target, key, data, len);
         }
-    });
+    };
+    return pectin_storage_firmware(bytes, size, &g, kpi_uuid_parse, &collector, target);
 }
 #endif
 

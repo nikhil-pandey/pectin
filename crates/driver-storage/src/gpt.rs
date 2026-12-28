@@ -1,6 +1,9 @@
 //! SD snapshot scan and recorded partition match from partition_map.hpp and boot_device.cpp.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 const SECTOR: usize = 512;
 // APFS type 7C3457EF-0000-11AA-AA11-00306543ECAC, in GPT byte order.
 const APFS: [u8; 16] = [

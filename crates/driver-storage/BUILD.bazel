@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -9,29 +9,43 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+STORAGE_SRCS = [
+    "src/block.rs",
+    "src/boot.rs",
+    "src/fdt.rs",
+    "src/ffi.rs",
+    "src/firmware.rs",
+    "src/gpt.rs",
+    "src/lib.rs",
+]
+
 rust_static_library(
     name = "driver-storage",
-    srcs = [
-        "src/block.rs",
-        "src/boot.rs",
-        "src/fdt.rs",
-        "src/ffi.rs",
-        "src/gpt.rs",
-        "src/lib.rs",
-    ],
+    srcs = STORAGE_SRCS,
     crate_name = "pectin_driver_storage",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = STORAGE_SRCS + [
+        "src/firmware/tests.rs",
+        "src/gpt/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-storage"],
+    targets = [":driver-storage", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-storage"],
+    targets = [":driver-storage", ":unit"],
 )
 
 test_suite(
@@ -39,6 +53,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:block_cpp",
         "//tests/drivers:block_rust",
         "//tests/drivers:media_cpp",
