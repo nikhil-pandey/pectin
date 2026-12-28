@@ -63,6 +63,7 @@ cc_library(
         "hfe_init=reference_init",
         "hfe_nal=reference_nal",
         "hfe_next_output=reference_next_output",
+        "hfe_registers=reference_registers",
         "hfe_release=reference_release",
         "hfe_resync=reference_resync",
         "hfe_starts_picture=reference_starts_picture",
