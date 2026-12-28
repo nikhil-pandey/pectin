@@ -1,4 +1,4 @@
-//! RP1 PL011 line settings and IOSerialFamily events and queue flags.
+//! RP1 PL011 line settings, software flow control and IOSerialFamily queues.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -9,3 +9,4 @@ extern crate std;
 
 mod ffi;
 mod line;
+mod queue;

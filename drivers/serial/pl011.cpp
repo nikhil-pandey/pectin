@@ -1,6 +1,10 @@
 #include "controller.hpp"
 #include "rp1.hpp"
+#ifdef PECTIN_CPP_REFERENCE
+#include "line.hpp"
+#else
 #include "../../crates/driver-serial/native/line.hpp"
+#endif
 
 namespace pectin::header {
 namespace {
@@ -38,6 +42,7 @@ struct Port {
         io.wr32(0x2c,line.format());
         control();
     }
+#ifdef PECTIN_CPP_REFERENCE
     void receive(uint8_t c) {
         if (flow&txStop) {
             if (c==xoff) { paused=true; return; }
@@ -47,6 +52,13 @@ struct Port {
         rx.push(c);
     }
     bool transmitting() const { return (flags&kPdSTxEnable) && !paused && tx.count; }
+#else
+    void receive(uint8_t c) {
+        static_assert(txStop==8 && anyRestart==0x400);
+        paused=updateQueue(rx,QueueOp::Receive,c,{flow,xon,xoff,paused}).paused;
+    }
+    bool transmitting() const { return pectin_serial_transmitting(flags,paused,tx.count); }
+#endif
     void pump(bool txInterrupt=false) {
         if (!active()) return;
         // Bound the hard interrupt even with a continuously active peer.
