@@ -15,7 +15,7 @@
 #include "cpu_dvfs_governor.hpp"
 #include "cpu_report.hpp"
 #include "pmic.hpp"
-#include "rtc_bcm2712.hpp"
+#include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::mbox {

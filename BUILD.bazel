@@ -6,6 +6,8 @@ exports_files([
 
 exports_files(
     [
+        "drivers/rtc/pmic_clock.hpp",
+        "drivers/rtc/rtc_bcm2712.hpp",
         "drivers/sensors/fan_control.hpp",
         "drivers/sensors/fan_rp1.hpp",
         "drivers/sensors/smc_keys.hpp",

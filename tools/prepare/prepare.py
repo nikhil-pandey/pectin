@@ -83,7 +83,7 @@ def source_key(build, intel):
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/freestanding.py"]:
         h.update((ROOT / name).read_bytes())
     for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta",
-                      "crates/driver-sensors",
+                      "crates/driver-rtc", "crates/driver-sensors",
                       "crates/graphics-air", "crates/graphics-compiler", "crates/graphics-compositor", "crates/graphics-v3d",
                       "crates/hevc-commands", "crates/hevc-decoder", "crates/hevc-videotoolbox",
                       "crates/kernel-el1", "crates/kernel-el2", "crates/rosetta-hook", "crates/tools-cpu-translate"]:

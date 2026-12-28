@@ -44,7 +44,7 @@ jobs:
         run: |
           bazel build --config=ci --config=lint --config=release \
             --platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat \
-            //crates/driver-sensors //crates/hevc-commands \
+            //crates/driver-rtc //crates/driver-sensors //crates/hevc-commands \
             //crates/kernel-el1 //crates/kernel-el2 //crates/rosetta-hook
 
   rust-trusted:
@@ -88,6 +88,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - *rust-bazel
 
       # The full test target requires a built runtime and local firmware.
       - name: Kernel, notices and boot tools

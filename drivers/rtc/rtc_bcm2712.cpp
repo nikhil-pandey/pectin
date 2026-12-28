@@ -1,5 +1,5 @@
 // IORTC adapter for the Pi 5 / CM5 DA9091 clock.
-#include "pmic_clock.hpp"
+#include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "platform.hpp"
 #include "vc_mailbox.hpp"
 #include "boot_device.hpp"

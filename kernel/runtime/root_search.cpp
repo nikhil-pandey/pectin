@@ -17,7 +17,7 @@
 #include "nvstore_ean.hpp"
 #include "pwrbtn_bcm2712.hpp"
 #include "act_led.hpp"
-#include "rtc_bcm2712.hpp"
+#include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "sdhci_bcm2712.hpp"
 #include "smc_pi5.hpp"
 #include "sysinfo_pi5.hpp"

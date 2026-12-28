@@ -8,7 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef PECTIN_RUST_RTC
+#include "rtc_rust.hpp"
+#else
 #include "pmic_clock.hpp"
+#endif
 
 using namespace pectin::rtc;
 
@@ -466,7 +470,12 @@ void test_starts() {
 void test_calendar_offset() {
     constexpr uint64_t monotonic = 24658550877227u;
     constexpr int64_t mac = 1773151932419403;
+#ifdef PECTIN_RUST_RTC
+    // The Rust calendar conversion is a runtime call across the C ABI.
+    assert(offset::from_calendar(1797810483, 296630000, monotonic) == mac);
+#else
     static_assert(offset::from_calendar(1797810483, 296630000, monotonic) == mac);
+#endif
 
     uint64_t seconds = 0;
     uint32_t ns = 1;

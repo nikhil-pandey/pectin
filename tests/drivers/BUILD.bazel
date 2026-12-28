@@ -32,3 +32,23 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
         ("rust", "//crates/driver-sensors:native/fan_policy.hpp"),
     ]
 ]
+
+[
+    cc_test(
+        name = "rtc_" + implementation,
+        size = "small",
+        srcs = ["rtc_host_test.cpp"] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/rtc",
+        ],
+        local_defines = ["PECTIN_RUST_RTC"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-rtc:__pkg__"],
+        deps = ["//crates/driver-rtc"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", ["//:drivers/rtc/pmic_clock.hpp", "//:drivers/rtc/rtc_bcm2712.hpp"]),
+        ("rust", ["rtc_rust.hpp", "//crates/driver-rtc:native/rtc_policy.hpp"]),
+    ]
+]

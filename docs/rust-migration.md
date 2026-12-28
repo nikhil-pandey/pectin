@@ -47,8 +47,8 @@ for each component. The [build and CI work](#migration-record) in phase 0 is sti
 
 The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
-their original implementations. The [C++ fan pilot](#phase-11-fan-control-pilot) is now host verified and
-linked into the driver. Track its hardware checks separately from the 38 C paths.
+their original implementations. The [fan](#phase-11-fan-control-pilot) and [real-time clock](#phase-11-real-time-clock)
+policies have passed host checks and ship in the driver build. Track their hardware checks separately from the 38 C paths.
 
 ## Migration roadmap
 
@@ -69,7 +69,10 @@ flowchart TD
     Pectin --> Fan["11 · Rust fan policy<br/>Host verified and linked"]
     Fan --> FanPi["Pi 5 fan check pending<br/>Automatic control and RPM"]
     FanPi --> Finish
-    Fan --> Board["11–14 · Sensors, platform,<br/>peripherals and kernel interfaces"]
+    Fan --> RTC["11 · Rust clock policy<br/>Host verified and linked"]
+    RTC --> RtcPi["Pi 5 clock check pending<br/>Restart, battery and alarms"]
+    RtcPi --> Finish
+    RTC --> Board["11–14 · Sensors, power, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
@@ -80,9 +83,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan integrated
+    class C,Fan,RTC integrated
     class Tools,Native moved
-    class Pi,FanPi pending
+    class Pi,FanPi,RtcPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -375,6 +378,13 @@ flowchart TD
     FanDriver --> FanFilter[Temperature filtering]
     FanDriver --> FanPwm[Duty slew and PWM ticks]
     FanDriver -.-> FanAbi[Fan policy interface]
+    Drivers --> RtcDriver[DA9091 clock and IORTC]
+    RtcDriver --> RtcTime[Epoch validation and write throttling]
+    RtcDriver --> RtcStart[Calendar offset and alarm preservation]
+    RtcDriver --> RtcBattery[Battery reporting and charging]
+    RtcDriver --> RtcFrames[RTC requests and response checks]
+    RtcFrames --> RtcTransport[VideoCore mailbox transport]
+    RtcDriver -.-> RtcAbi[Clock policy interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -591,9 +601,10 @@ flowchart TD
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
-    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi moved
+    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
+    class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -686,7 +697,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
-| 11. Sensors and power | [Fan policy host verified](#phase-11-fan-control-pilot) | Verify cooling and tachometer feedback on the 8 GB Pi 5. Other sensors, RTC and power remain planned. |
+| 11. Sensors and power | [Fan](#phase-11-fan-control-pilot) and [RTC](#phase-11-real-time-clock) host verified | Check cooling, clock persistence and battery reporting on the 8 GB Pi 5. Power management and other sensors remain planned. |
 
 ### Apple silicon host verification
 
@@ -1836,3 +1847,39 @@ The standalone trip update entry is only needed by the host workload. The 26B131
 Record the selected firmware curve, temperature, requested duty and actual RPM through warm-up and cooldown.
 Check manual ownership and return to automatic mode once two stable speeds have been observed. Retain the C++
 reference until these checks pass.
+
+### Phase 11 real-time clock
+
+The baseline at `56574c6` passed the [RTC workload](../tests/drivers/rtc_host_test.cpp) with ASan and UBSan.
+[IORTC registration](../drivers/rtc/rtc_bcm2712.cpp), locking, sysctls, IORegistry publication and
+[mailbox transport](../platform/bcm2712/vc_mailbox.cpp) remain native. Both original headers are test references.
+
+| C++ unit | Rust owner in `crates/driver-rtc/src/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| [RTC mailbox frames](../drivers/rtc/rtc_bcm2712.hpp) | [`mailbox.rs`](../crates/driver-rtc/src/mailbox.rs) | ✓ | ✓ | ✓ | — | — |
+| Battery telemetry and formatting | [`battery.rs`](../crates/driver-rtc/src/battery.rs) | ✓ | ✓ | ✓ | — | — |
+| Epoch checks and write limiter | [`clock.rs`](../crates/driver-rtc/src/clock.rs) | ✓ | ✓ | ✓ | — | — |
+| [PMIC clock and calendar offset](../drivers/rtc/pmic_clock.hpp) | [`clock.rs`](../crates/driver-rtc/src/clock.rs) | ✓ | ✓ | ✓ | — | — |
+
+The [native adapter](../crates/driver-rtc/native/rtc_policy.hpp) supplies two synchronous register callbacks.
+Rust selects the reads and writes for startup, battery charging and alarm preservation. It validates the time and
+decides when to coalesce writes. C++ passes history by value and records a new timestamp only after a successful
+mailbox write. [P061](issues/open/061-rtc-write-lock.md) tracks a possible race if the native lock allocation fails.
+
+The [Rust interface](../crates/driver-rtc/src/ffi.rs) fills a zero-initialized snapshot owned by the caller.
+Returning the 36-byte snapshot by value pulled in a compiler-provided `memcpy` that used the reserved register
+`w18`. Filling the snapshot in place passed the unchanged driver checks for register use, dependencies and
+panic paths. All 15 production RTC entry points survived the final link.
+
+**Host verification.** On Apple silicon, the [RTC suite](../tests/drivers/run_rtc_tests.sh) passed with the
+C++ and Rust implementations, including the simulated firmware, failure retries, Y2038, calendar recovery and
+bounded battery output. The Mac calendar example runs as a runtime assertion across the Rust ABI and a compile-time
+assertion in C++. [P060](issues/open/060-rtc-offset-limits.md) records two signed overflows found in a separate
+C++ probe. Rust rejects both unrepresentable sums. All 96 Bazel checks passed in each of the default, release
+and native sanitizer profiles. The 26B131 runtime passed [verification](../tests/runtime.py) with the arm64 and
+arm64e Metal slices. The optional Intel package was absent.
+
+**Next hardware check.** On the 8 GB Pi 5, compare calendar and monotonic time across a warm restart and power
+loss with and without a backup cell. Check the reported voltage, network time correction and preservation of an
+enabled firmware alarm. Follow the [battery and alarm guidance](runtime.md#device-trees). Retain both reference
+headers until these checks pass.

@@ -1,13 +1,8 @@
 #!/bin/sh
-# Host ASan/UBSan tests for rtc_bcm2712.hpp (Raspberry Pi 5 DA9091 PMIC RTC mailbox framing,
-# epoch/Y2038 filtering, backup battery telemetry formatting, and write-back rate limiting).
-#   sh tests/drivers/run_rtc_tests.sh
+# Run the existing RTC workload with both implementations and native sanitizers.
 set -eu
-H=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SRC=$(dirname -- "$H")
-W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
-    -fsanitize=address,undefined -fno-omit-frame-pointer \
-    -I "$SRC/../drivers/rtc" "$H/rtc_host_test.cpp" -o "$W/rtc_host_test"
-"$W/rtc_host_test"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:rtc_cpp //tests/drivers:rtc_rust

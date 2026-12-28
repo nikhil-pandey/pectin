@@ -43,7 +43,7 @@ The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adap
 
 ## Rust
 
-The fan and HEVC drivers, decoder and graphics stack use the Rust standard libraries. The bundle includes
+The fan, real-time clock and HEVC drivers, decoder and graphics stack use the Rust standard libraries. The bundle includes
 the [MIT notice](third_party/licenses/rust.txt) from the [pinned Rust distribution](rust-toolchain.toml).
 
 ## HEVC
