@@ -8,10 +8,10 @@ description: >-
 # Run a single Pectin trial
 
 Use the [lab guide](../../../crates/tools-lab/README.md) for provisioning and the
-[controller CLI](../../../crates/tools-lab/src/main.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
+[controller CLI](../../../crates/tools-lab/src/cli.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
 for the current interface. A prepared card boots Linux in RAM by default. The restricted SSH service accepts
-four commands. It provides no interactive shell or general file upload. The controller handles `uart`, `logs` and `mark`
-locally, even while the Pi is offline. Keep lab work local and off shared caches.
+four commands. It provides no interactive shell or general file upload. The controller handles `uart`, `logs`,
+`mark` and `hosts` locally, even while the Pi is offline. Keep lab work local and off shared caches.
 
 [Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) to identify the active OS.
 If the Pi is already running macOS, use [macOS SSH](../pectin-macos-ssh/SKILL.md) for live tests. Returning to
@@ -23,14 +23,17 @@ recovery interrupts that session. A shared IP address does not imply a shared SS
    boot. A recovery address followed by a trial and panic belongs to an earlier boot. For a read-only check,
    report the panic and stop. Once a fresh Linux boot reports `Pectin recovery address`, set `PI` to that lease.
    Use the LAN or an existing route to the Pi. On [Wi-Fi builds](../../../crates/tools-lab/README.md#optional-recovery-wi-fi),
-   `(wlan0)` identifies wireless DHCP and `(eth0)` identifies wired DHCP. Choose a reachable Pi address.
-2. Locate the `known_hosts` created for **this card** in the local preparation output. For example, use
-   `find build/lab -name known_hosts -type f` and verify the `pctl-recovery` alias. Set `PCTL_KNOWN_HOSTS`
-   to the matching absolute path and export it. A newly generated image has a different SSH host key.
-   Stop on a mismatch and confirm the image, host and key with the operator. Keep strict verification enabled.
-3. Run from the checkout root on the [macOS or Linux controller](../../../crates/tools-lab/README.md). Use the same
-   account for capture and trials. Build locally without remote caching or build events. Check the revision and
-   help if reusing a binary.
+   `(wlan0)` identifies wireless DHCP and `(eth0)` identifies wired DHCP. Use the Pi's address or a matching
+   recovery alias without `user@`. pctl supplies the recovery account. The KVM has a separate address.
+2. Use the SSH identity authorized during
+   [card preparation on a Mac](../../../crates/tools-lab/README.md#prepare-the-files-on-the-mac).
+   For a Linux controller, the Mac needs that account's Ed25519 public key. The private key stays on the controller.
+   Locate the controller's copy of the `known_hosts` file from **this card's build**. Verify the `pctl-recovery`
+   alias and export `PCTL_KNOWN_HOSTS` with the matching absolute path. Each new image has a different host key.
+   Stop on a mismatch and confirm the OS, host, identity and key before retrying. Keep strict verification enabled.
+3. Run from the checkout root on the [Mac or Linux controller](../../../crates/tools-lab/README.md#set-up-the-controller).
+   Use the same account for capture and trials, with the same `XDG_STATE_HOME` on Linux. Build locally without
+   remote caching or build events. Check the revision and help if reusing a binary.
 
 ```sh
 bazel build //crates/tools-lab:pctl
@@ -39,6 +42,7 @@ PCTL=bazel-bin/crates/tools-lab/pctl
 ```
 
 Status mounts BOOT read-only, verifies the original boot files and selected kernel, then reports free space.
+On a prepared card, editing `config.txt` or `cmdline.txt` breaks recovery's boot file checks.
 A successful check confirms Linux is running. The selected slot is the **next trial target**. For a status
 request, stop here.
 

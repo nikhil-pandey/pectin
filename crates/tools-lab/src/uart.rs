@@ -6,7 +6,10 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Result, host, logs::Journal};
+use crate::{
+    Result, host,
+    logs::{Journal, Kind},
+};
 
 // Raspberry Pi Debug Probe USB descriptors, shared by both controllers.
 pub const PROBE_VENDOR: u16 = 0x2e8a;
@@ -35,7 +38,11 @@ impl Port {
         }
     }
 
-    fn reader(&self, exclude_self: bool) -> Result<Option<String>> {
+    pub fn reader(&self) -> Result<Option<String>> {
+        self.check_reader(false)
+    }
+
+    fn check_reader(&self, exclude_self: bool) -> Result<Option<String>> {
         let mut check = Command::new(host::LSOF);
         if exclude_self {
             check.args(["-a", "-p", &format!("^{}", std::process::id())]);
@@ -151,7 +158,7 @@ impl Port {
     }
 
     fn require_idle(&self, exclude_self: bool) -> Result<()> {
-        if let Some(reader) = self.reader(exclude_self)? {
+        if let Some(reader) = self.check_reader(exclude_self)? {
             return Err(format!(
                 "{} is busy ({reader}). UART stays with that reader",
                 self.path
@@ -162,19 +169,8 @@ impl Port {
     }
 }
 
-pub fn list() -> Result<()> {
-    let ports = host::probes()?;
-    if ports.is_empty() {
-        eprintln!("pctl: no Raspberry Pi Debug Probe found");
-    }
-    for port in ports {
-        let state = match port.reader(false)? {
-            Some(reader) => format!("busy ({reader})"),
-            None => "idle".to_owned(),
-        };
-        println!("{}  Raspberry Pi Debug Probe  {state}", port.path);
-    }
-    Ok(())
+pub fn ports() -> Result<Vec<Port>> {
+    host::probes()
 }
 
 fn fresh_boot(line: &[u8]) -> bool {
@@ -213,7 +209,7 @@ fn receive(journal: &Journal, mut file: File, path: &str) -> io::Result<String> 
         // prompt or truncated panic even if the Pi never sends another byte.
         if count == 0 {
             if !line.is_empty() {
-                journal.append("uart", "partial", &line)?;
+                journal.uart(Kind::Partial, &line)?;
                 line.clear();
             }
             if !fs::metadata(path)
@@ -234,59 +230,60 @@ fn receive(journal: &Journal, mut file: File, path: &str) -> io::Result<String> 
         for &byte in &buffer[..count] {
             line.push(byte);
             if byte == b'\n' {
-                let kind = if fresh_boot(&line) { "boot" } else { "line" };
-                journal.append("uart", kind, &line)?;
+                let kind = if fresh_boot(&line) {
+                    Kind::Boot
+                } else {
+                    Kind::Line
+                };
+                journal.uart(kind, &line)?;
                 line.clear();
             } else if line.len() == 16 * 1024 {
-                journal.append("uart", "partial", &line)?;
+                journal.uart(Kind::Partial, &line)?;
                 line.clear();
             }
         }
     };
     if !line.is_empty() {
-        journal.append("uart", "partial", &line)?;
+        journal.uart(Kind::Partial, &line)?;
     }
     Ok(reason)
 }
 
-fn capture(journal: Journal, path: Option<&str>) -> Result<()> {
-    let mut port = Port::select(path)?;
-    let mut file = port.open()?;
-    port.configure(&file)?;
-    loop {
-        journal.record("pctl", &format!("UART connected on {}", port.path))?;
-        eprintln!("pctl: recording live UART on {}", port.path);
-        let reason = receive(&journal, file, &port.path)?;
-        let message = format!("UART disconnected from {} ({reason})", port.path);
-        journal.record("pctl", &message)?;
-        eprintln!("pctl: {message}");
-        let Some(serial) = &port.serial else {
-            return Err("no USB serial number for automatic reconnect".into());
-        };
-        (port, file) = Port::reconnect(serial)?;
+/// Exclusive ownership lasts until this recorder is dropped.
+pub struct Recorder {
+    journal: Journal,
+    _claim: File,
+}
+
+pub enum Status<'a> {
+    Connected(&'a str),
+    Disconnected { port: &'a str, reason: &'a str },
+}
+
+impl Recorder {
+    pub fn claim(journal: Journal) -> io::Result<Option<Self>> {
+        Ok(journal.claim_uart()?.map(|_claim| Self { journal, _claim }))
     }
-}
 
-pub fn run(path: Option<&str>) -> Result<()> {
-    let journal = Journal::open()?;
-    let _claim = journal
-        .claim_uart()?
-        .ok_or("pctl is already capturing UART")?;
-    capture(journal, path)
-}
-
-pub fn start_if_idle(journal: Journal) -> io::Result<()> {
-    let Some(claim) = journal.claim_uart()? else {
-        eprintln!(
-            "pctl: following another pctl recorder. Check pctl uart list for the current reader."
-        );
-        return Ok(());
-    };
-    thread::spawn(move || {
-        let _claim = claim;
-        if let Err(error) = capture(journal, None) {
-            eprintln!("pctl: {error}. Following the existing log.");
+    pub fn capture(self, path: Option<&str>, mut notify: impl FnMut(Status<'_>)) -> Result<()> {
+        let mut port = Port::select(path)?;
+        let mut file = port.open()?;
+        port.configure(&file)?;
+        loop {
+            self.journal
+                .status(&format!("UART connected on {}", port.path))?;
+            notify(Status::Connected(&port.path));
+            let reason = receive(&self.journal, file, &port.path)?;
+            self.journal
+                .status(&format!("UART disconnected from {} ({reason})", port.path))?;
+            notify(Status::Disconnected {
+                port: &port.path,
+                reason: &reason,
+            });
+            let Some(serial) = &port.serial else {
+                return Err("no USB serial number for automatic reconnect".into());
+            };
+            (port, file) = Port::reconnect(serial)?;
         }
-    });
-    Ok(())
+    }
 }

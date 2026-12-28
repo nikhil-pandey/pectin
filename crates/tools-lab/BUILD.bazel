@@ -1,26 +1,60 @@
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "tools-lab",
+    srcs = [
+        "src/hosts.rs",
+        "src/lib.rs",
+        "src/linux.rs",
+        "src/logs.rs",
+        "src/macos.rs",
+        "src/monitor.rs",
+        "src/recovery.rs",
+        "src/uart.rs",
+    ],
+    compile_data = ["src/sample.sh"],
+    crate_name = "pectin_tools_lab",
+    edition = "2024",
+)
 
 rust_binary(
     name = "pctl",
     srcs = [
-        "src/linux.rs",
-        "src/logs.rs",
-        "src/macos.rs",
+        "src/cli.rs",
+        "src/dashboard.rs",
+        "src/history.rs",
         "src/main.rs",
-        "src/uart.rs",
+        "src/output.rs",
+        "src/trial.rs",
     ],
     edition = "2024",
+    version = "0.1.0",
+    deps = [
+        ":tools-lab",
+        "@crates//anstream",
+        "@crates//anstyle",
+        "@crates//clap",
+        "@crates//terminal_size",
+        "@crates//textwrap",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":pctl"],
+    targets = [
+        ":pctl",
+        ":tools-lab",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":pctl"],
+    targets = [
+        ":pctl",
+        ":tools-lab",
+    ],
 )
 
 test_suite(

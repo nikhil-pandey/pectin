@@ -163,8 +163,8 @@ report only the infrastructure checks that ran. An empty target pattern is not a
 | `.gitignore` | Exclude Bazel symlinks, Cargo output and local configuration. Commit both lockfiles. |
 | `.github/workflows/ci.yml` | Preserve native checks and add Bazel checks for supported Rust targets. |
 
-The pilot pins Bazel 10.0.0rc5 and Rust 1.100.0. It has no external Cargo dependencies. When adding the first one,
-use [rules_rs](https://github.com/hermeticbuild/rules_rs) with `crate.from_cargo` for Cargo dependencies. Keep crate
+The pilot pins Bazel 10.0.0rc5 and Rust 1.100.0. The [lab CLI](../crates/tools-lab/Cargo.toml) uses
+[rules_rs](https://github.com/hermeticbuild/rules_rs) with `crate.from_cargo` for Cargo dependencies. Keep crate
 versions and features in Cargo manifests. Declare local target dependencies and non-Rust inputs explicitly in Bazel.
 Keep the lockfiles fixed in CI. Pin compatible versions when implementing the foundation.
 

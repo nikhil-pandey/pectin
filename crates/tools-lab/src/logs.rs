@@ -1,35 +1,18 @@
 //! One private, append-only stream for the controller's lab commands and UART reader.
-use std::env;
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{Result, host, uart};
-
-pub const HELP: &str = "Usage: pctl logs [OPTIONS]
-
-Show the last 100 events from all sources, oldest first. Times are in UTC.
-
-  -f, --follow     Follow new events and capture a single idle Debug Probe
-  --source NAME    Show only uart, pctl or mark
-  --since AGE      Show all events within a window such as 30s, 5m, 2h or 1d
-  -n COUNT         Limit the initial view to the last COUNT matching events
-  --json           Print one JSON object per event
-
-Examples
-  pctl logs -f -n 0
-  pctl logs --source uart --since 5m";
+use crate::{Result, Sample, host};
 
 const ACTIVE: &str = "events.jsonl";
 const PREVIOUS: &str = "events.1.jsonl";
 const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -56,7 +39,7 @@ impl Journal {
             .open(self.0.join(name))
     }
 
-    pub fn claim_uart(&self) -> io::Result<Option<File>> {
+    pub(crate) fn claim_uart(&self) -> io::Result<Option<File>> {
         let file = self.file("uart.lock")?;
         match file.try_lock() {
             Ok(()) => Ok(Some(file)),
@@ -72,16 +55,33 @@ impl Journal {
         Ok(lock)
     }
 
-    pub fn record(&self, source: &str, message: &str) -> io::Result<()> {
-        self.append(source, "message", message.as_bytes())
+    pub fn mark(&self, message: &str) -> io::Result<u64> {
+        let time = now_ms();
+        let mut row = header(time, Source::Mark, Kind::Message);
+        self.append(&mut row, message)?;
+        Ok(time)
     }
 
-    pub fn append(&self, source: &str, kind: &str, bytes: &[u8]) -> io::Result<()> {
-        let _lock = self.lock()?;
-        let mut row = format!(
-            r#"{{"time_ms":{},"source":"{source}","kind":"{kind}","#,
-            now_ms()
-        );
+    pub(crate) fn status(&self, message: &str) -> io::Result<()> {
+        self.message(Source::Pctl, Kind::Message, message.as_bytes())
+    }
+
+    pub(crate) fn uart(&self, kind: Kind, bytes: &[u8]) -> io::Result<()> {
+        self.message(Source::Uart, kind, bytes)
+    }
+
+    /// Return the recorded JSON line so a streaming client can forward it verbatim.
+    pub fn sample(&self, sample: &Sample) -> io::Result<String> {
+        let mut row = header(sample.time_ms, Source::Metrics, Kind::Sample);
+        row.push_str(r#""metrics":"#);
+        sample.write_json(&mut row);
+        row.push(',');
+        self.append(&mut row, &sample.summary())?;
+        Ok(row)
+    }
+
+    fn message(&self, source: Source, kind: Kind, bytes: &[u8]) -> io::Result<()> {
+        let mut row = header(now_ms(), source, kind);
         let message = String::from_utf8_lossy(bytes);
         if matches!(message, std::borrow::Cow::Owned(_)) {
             // Keep malformed serial bytes recoverable alongside the readable text.
@@ -91,20 +91,14 @@ impl Journal {
             }
             row.push_str(r#"","#);
         }
-        row.push_str(r#""message":""#);
-        for ch in message.chars() {
-            match ch {
-                '"' => row.push_str(r#"\""#),
-                '\\' => row.push_str(r"\\"),
-                '\n' => row.push_str(r"\n"),
-                '\r' => row.push_str(r"\r"),
-                '\t' => row.push_str(r"\t"),
-                ch if ch.is_control() => write!(row, "\\u{:04x}", ch as u32).unwrap(),
-                ch => row.push(ch),
-            }
-        }
-        row.push_str("\"}\n");
+        self.append(&mut row, &message)
+    }
 
+    fn append(&self, row: &mut String, message: &str) -> io::Result<()> {
+        row.push_str(r#""message":"#);
+        quote(row, message);
+        row.push_str("}\n");
+        let _lock = self.lock()?;
         let size = row.len() as u64;
         if size > FILE_LIMIT {
             return Err(io::Error::other("event exceeds the log size limit"));
@@ -129,7 +123,7 @@ impl Journal {
 
     // Read through the end of the old file if rotation happened between polls.
     // Drop the lock before printing anything to a potentially slow consumer.
-    fn read(&self, cursor: &mut Cursor) -> io::Result<Vec<u8>> {
+    pub fn read(&self, cursor: &mut Cursor) -> io::Result<Batch> {
         let _lock = self.lock()?;
         let mut file = self.file(ACTIVE)?;
         let inode = file.metadata()?.ino();
@@ -149,128 +143,120 @@ impl Journal {
         }
         file.seek(SeekFrom::Start(cursor.offset))?;
         cursor.offset += file.read_to_end(&mut rows)? as u64;
-        Ok(rows)
+        Ok(Batch(rows))
     }
 }
 
 #[derive(Default)]
-struct Cursor {
+pub struct Cursor {
     inode: u64,
     offset: u64,
 }
 
-#[derive(Default)]
-struct Options {
-    follow: bool,
-    json: bool,
-    source: Option<String>,
-    since: Option<u64>,
-    count: Option<usize>,
+fn header(time_ms: u64, source: Source, kind: Kind) -> String {
+    format!(
+        r#"{{"time_ms":{time_ms},"source":"{}","kind":"{}","#,
+        source.as_str(),
+        kind.as_str()
+    )
 }
 
-impl Options {
-    fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Self> {
-        let mut options = Self::default();
-        while let Some(arg) = args.next() {
-            let mut value = || {
-                args.next()
-                    .and_then(|value| value.into_string().ok())
-                    .ok_or(HELP)
-            };
-            match arg.to_str().ok_or(HELP)? {
-                "-f" | "--follow" => options.follow = true,
-                "--json" => options.json = true,
-                "--source" => {
-                    let source = value()?;
-                    if !matches!(source.as_str(), "uart" | "pctl" | "mark") {
-                        return Err("expected --source uart, pctl or mark".into());
-                    }
-                    options.source = Some(source);
-                }
-                "-n" => options.count = Some(value()?.parse().map_err(|_| "expected -n COUNT")?),
-                "--since" => {
-                    let mut age = value()?;
-                    let unit = match age.pop() {
-                        Some('s') => 1000,
-                        Some('m') => 60_000,
-                        Some('h') => 3_600_000,
-                        Some('d') => 86_400_000,
-                        _ => return Err("expected --since DURATION, e.g. 5m".into()),
-                    };
-                    let millis = age
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|n| n.checked_mul(unit))
-                        .ok_or("invalid --since duration")?;
-                    options.since = Some(now_ms().saturating_sub(millis));
-                }
-                other => return Err(format!("unknown logs option {other:?}\n{HELP}").into()),
-            }
+pub(crate) fn quote(row: &mut String, message: &str) {
+    row.push('"');
+    for ch in message.chars() {
+        match ch {
+            '"' => row.push_str(r#"\""#),
+            '\\' => row.push_str(r"\\"),
+            '\n' => row.push_str(r"\n"),
+            '\r' => row.push_str(r"\r"),
+            '\t' => row.push_str(r"\t"),
+            ch if ch.is_control() => write!(row, "\\u{:04x}", ch as u32).unwrap(),
+            ch => row.push(ch),
         }
-        if options.count.is_none() && options.since.is_none() {
-            options.count = Some(100);
-        }
-        Ok(options)
+    }
+    row.push('"');
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Uart,
+    Pctl,
+    Mark,
+    Metrics,
+}
+
+impl Source {
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Uart, Self::Pctl, Self::Mark, Self::Metrics]
+            .into_iter()
+            .find(|source| source.as_str() == value)
     }
 
-    fn show(&self, rows: &[u8], count: Option<usize>) -> io::Result<()> {
-        let mut stdout = io::stdout().lock();
-        let color = stdout.is_terminal()
-            && env::var_os("NO_COLOR").is_none()
-            && env::var("TERM").as_deref() != Ok("dumb");
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Uart => "uart",
+            Self::Pctl => "pctl",
+            Self::Mark => "mark",
+            Self::Metrics => "metrics",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Message,
+    Boot,
+    Line,
+    Partial,
+    Sample,
+}
+
+impl Kind {
+    fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Message,
+            Self::Boot,
+            Self::Line,
+            Self::Partial,
+            Self::Sample,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == value)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Boot => "boot",
+            Self::Line => "line",
+            Self::Partial => "partial",
+            Self::Sample => "sample",
+        }
+    }
+}
+
+pub struct Batch(Vec<u8>);
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn events(&self) -> impl DoubleEndedIterator<Item = Event<'_>> {
         // An interrupted write can split a UTF-8 character. Decode one row
         // at a time so it cannot block the entire history or live capture.
-        let matching = rows
+        self.0
             .split(|&byte| byte == b'\n')
             .filter_map(|row| Event::parse(std::str::from_utf8(row).ok()?))
-            .filter(|event| {
-                self.source
-                    .as_deref()
-                    .is_none_or(|name| name == event.source)
-                    && self.since.is_none_or(|time| event.time_ms >= time)
-            });
-        let recent = matching
-            .rev()
-            .take(count.unwrap_or(usize::MAX))
-            .collect::<Vec<_>>();
-        for event in recent.into_iter().rev() {
-            if self.json {
-                writeln!(stdout, "{}", event.row)?;
-            } else {
-                let time = event.time_ms;
-                let seconds = time / 1000;
-                let hour = seconds / 3600 % 24;
-                let minute = seconds / 60 % 60;
-                let second = seconds % 60;
-                let millis = time % 1000;
-                if event.kind == "boot" {
-                    writeln!(stdout, "────────── Pi boot ──────────")?;
-                }
-                write!(stdout, "{hour:02}:{minute:02}:{second:02}.{millis:03}Z ")?;
-                if color {
-                    let code = match event.source {
-                        "mark" => 33,
-                        "pctl" => 36,
-                        _ => 2,
-                    };
-                    write!(stdout, "\x1b[{code}m[{}]\x1b[0m", event.source)?;
-                } else {
-                    write!(stdout, "[{}]", event.source)?;
-                }
-                writeln!(stdout, " {}", event.text())?;
-            }
-        }
-        stdout.flush()
     }
 }
 
-// Read only the fixed JSONL schema written above. The last field is the sole
-// arbitrary string. Control characters stay escaped when shown on a terminal.
-struct Event<'a> {
+// Read the fixed JSONL envelope. The last field is always the escaped message.
+pub struct Event<'a> {
     row: &'a str,
-    time_ms: u64,
-    source: &'a str,
-    kind: &'a str,
+    pub time_ms: u64,
+    pub source: Source,
+    pub kind: Kind,
     message: &'a str,
 }
 
@@ -292,19 +278,24 @@ impl<'a> Event<'a> {
         Some(Self {
             row,
             time_ms: time.parse().ok()?,
-            source,
-            kind,
+            source: Source::parse(source)?,
+            kind: Kind::parse(kind)?,
             message,
         })
     }
 
-    fn text(&self) -> String {
+    pub fn json(&self) -> &'a str {
+        self.row
+    }
+
+    /// Keep control characters escaped when showing messages on a terminal.
+    pub fn text(&self) -> String {
         let mut text = String::with_capacity(self.message.len());
         let mut chars = self.message.chars();
         while let Some(ch) = chars.next() {
             if ch == '\\' {
                 match chars.as_str() {
-                    "n" | r"r\n" if self.source == "uart" => break,
+                    "n" | r"r\n" if self.source == Source::Uart => break,
                     rest if rest.starts_with(['"', '\\']) => {
                         text.push(chars.next().unwrap());
                         continue;
@@ -315,28 +306,5 @@ impl<'a> Event<'a> {
             text.push(ch);
         }
         text
-    }
-}
-
-pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
-    let options = Options::parse(args)?;
-    let journal = Journal::open()?;
-    let mut cursor = Cursor::default();
-    let history = journal.read(&mut cursor)?;
-    options.show(&history, options.count)?;
-    drop(history);
-    if !options.follow {
-        if cursor.offset == 0 && !options.json && io::stdout().is_terminal() {
-            eprintln!("No events yet. Run pctl logs -f to follow a boot.");
-        }
-        return Ok(());
-    }
-    uart::start_if_idle(journal.clone())?;
-    loop {
-        thread::sleep(Duration::from_millis(100));
-        let rows = journal.read(&mut cursor)?;
-        if !rows.is_empty() {
-            options.show(&rows, None)?;
-        }
     }
 }

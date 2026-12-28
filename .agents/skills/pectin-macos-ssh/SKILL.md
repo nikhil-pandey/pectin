@@ -33,6 +33,12 @@ ssh "${options[@]}" "$PI_USER@$PI" 'sw_vers; uptime; mount | grep " on / "; disk
 
 Run the relevant commands on the Pi. Compare the OS build and startup disk with the intended installation.
 
+- **Performance** — run [`pctl monitor HOST --duration 30s`](../../../crates/tools-lab/README.md#monitor-macos-on-the-pi)
+  on the Mac or Linux controller. Use a verified macOS SSH alias, or `user@host` if the direct destination
+  already has key-based access and a verified host key. `pctl hosts` lists literal names from `~/.ssh/config`
+  and common includes without contacting hosts. Use the same `-F FILE` on `hosts` and `monitor` for a private config.
+  Use the recorder's account and, on Linux, the same `XDG_STATE_HOME`. `pctl logs --since 1m` shows samples
+  alongside recorded UART events and notes.
 - **Login** — `stat -f %Su /dev/console` identifies the console owner. SSH can work before GUI sign-in.
   Check the actual display locally or through the [Comet](../pectin-comet/SKILL.md) for visual claims.
 - **USB** — `ioreg -p IOUSB -w0` distinguishes active controllers from attached devices. For

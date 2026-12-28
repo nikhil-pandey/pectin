@@ -1,10 +1,20 @@
 [package]
 name = "pectin-tools-lab"
-description = "Capture UART and control Pectin kernel trials from macOS or Linux"
+description = "Capture UART, monitor macOS and control Pectin kernel trials"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+anstream = { version = "1", default-features = false, features = ["auto"] }
+anstyle = "1"
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+terminal_size = "0.4"
+textwrap = { version = "0.16", default-features = false, features = ["terminal_size", "unicode-width"] }
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "pctl"
