@@ -1,5 +1,8 @@
 #pragma once
 #include "v3d71_hw.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpu/native/submission.hpp"
+#endif
 
 namespace pectin::v3d_svc {
 
@@ -8,6 +11,7 @@ inline IOReturn completion(bool finished) noexcept {
 }
 
 inline IOReturn completion(v3d::V2Result result) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     using Status = v3d::V2Result;
     switch (result) {
         case Status::kOk:        return kIOReturnSuccess;
@@ -17,6 +21,9 @@ inline IOReturn completion(v3d::V2Result result) noexcept {
         case Status::kBadArgs:   return kIOReturnBadArgument;
     }
     return kIOReturnBadArgument;
+#else
+    return pectin_gpu_completion(static_cast<uint32_t>(result));
+#endif
 }
 
 // Infer the wire size and completion contract directly from the engine entry point.
@@ -25,8 +32,14 @@ template<class Result, class Job>
 IOReturn submit(IOExternalMethodArguments &request, uintptr_t owner,
                 Result (*run)(const Job &, uintptr_t, uint64_t *) noexcept) noexcept {
     const bool output = request.scalarOutput && request.scalarOutputCount;
+#ifdef PECTIN_CPP_REFERENCE
     if (!request.structureInput || request.structureInputSize < sizeof(Job) ||
         (__is_same(Result, v3d::V2Result) && !output)) return kIOReturnBadArgument;
+#else
+    if (!pectin_gpu_submit_valid(request.structureInput != nullptr, request.structureInputSize,
+                                 sizeof(Job), __is_same(Result, v3d::V2Result), output))
+        return kIOReturnBadArgument;
+#endif
 
     Job copy;
     mem_copy(&copy, request.structureInput, sizeof copy);

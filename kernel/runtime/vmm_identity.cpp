@@ -1,5 +1,8 @@
 #include "vmm_identity.hpp"
 #include "vma2_kpi.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/kernel-runtime/native/vmm_identity.hpp"
+#endif
 
 namespace pectin::vmm_identity {
 namespace {

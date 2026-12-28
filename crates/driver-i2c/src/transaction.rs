@@ -4,20 +4,14 @@
 
 use core::mem::MaybeUninit;
 
+use crate::timing::Timing;
+
 #[repr(i32)]
 #[derive(PartialEq, Eq)]
 pub enum Result {
     Success = 0,
     NoDevice = 1,
     Failed = 2,
-}
-
-#[repr(C)]
-pub struct Timing {
-    pub hcnt: u32,
-    pub lcnt: u32,
-    pub spklen: u32,
-    pub sda_hold: u32,
 }
 
 #[repr(u32)]

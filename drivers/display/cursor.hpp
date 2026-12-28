@@ -21,6 +21,9 @@ constexpr unsigned banks = 3;
 
 // Pack the visible rows at the same alignment as the desktop scanout.
 constexpr unsigned row_bytes(unsigned width) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) return pectin_scanout_row_bytes(width);
+#endif
     return (width * sizeof(uint32_t) + 63u) & ~63u;
 }
 static_assert(row_bytes(source_side) * source_side <= bank_bytes);
@@ -29,6 +32,9 @@ static_assert(hvs::desktop_lines + source_side * 4 * 4 / 128 <= hvs::port_lines)
 // QuartzCore stores the cursor with straight alpha. The HVS gets premultiplied
 // pixels, so that scaling does not mix in the color of transparent ones.
 constexpr uint32_t premultiply(uint32_t bgra) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) return pectin_scanout_premultiply(bgra);
+#endif
     const uint32_t alpha = bgra >> 24;
     const auto scale = [=](unsigned shift) { return (((bgra >> shift & 255) * alpha + 127) / 255) << shift; };
     return alpha << 24 | scale(16) | scale(8) | scale(0);
@@ -42,13 +48,23 @@ struct Update {
     // Called only for a complete 26B131 swap record. A missing update bit
     // preserves the last cursor, including during desktop-only flips.
     static Update read(const uint32_t *record) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        Update result;
+        pectin_scanout_cursor_read(record, &result);
+        return result;
+#else
         if (record[0x150 / 4] & mask) return {};
         const auto *v = record + 0xac / 4 + layer * 4;
         return {record[0x9c / 4 + layer], {int32_t(v[0]), int32_t(v[1]), int32_t(v[2]), int32_t(v[3])},
                 scanout::destination(record, layer)};
+#endif
     }
 
     bool accepts(const scanout::Image &image, uint32_t format) const noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        return image.pixels && !(uintptr_t(image.pixels) & 3u) &&
+               pectin_scanout_accepts(this, {image.width, image.height, image.pitch}, image.bytes, format);
+#else
         return format == 0x42475241u && image.pixels && !(uintptr_t(image.pixels) & 3u) &&
                !(image.pitch & 3u) && image.pitch >= uint64_t(image.width) * 4 &&
                source.fits(image.width, image.height) &&
@@ -58,6 +74,7 @@ struct Update {
                destination.width > 0 && destination.width <= int32_t(output_side) &&
                destination.height > 0 && destination.height <= int32_t(output_side) &&
                source.width <= 2 * destination.width && source.height <= 2 * destination.height;
+#endif
     }
 };
 
@@ -75,9 +92,15 @@ struct Snapshot {
     Change refresh(const Update &update, const scanout::Image &image) noexcept {
         const auto &source = update.source;
         const auto &destination = update.destination;
+#ifdef PECTIN_RUST_DISPLAY
+        const auto previous = rect;
+        const int32_t old_width = width, old_height = height;
+        bool changed = false;
+#else
         bool changed = width != source.width || height != source.height;
         const bool moved = rect.x != destination.x || rect.y != destination.y ||
                            rect.width != destination.width || rect.height != destination.height;
+#endif
         width = source.width;
         height = source.height;
         rect = destination;
@@ -94,7 +117,11 @@ struct Snapshot {
             }
             dst += source_side;
         }
+#ifdef PECTIN_RUST_DISPLAY
+        return Change(pectin_scanout_change(&update, previous, old_width, old_height, changed));
+#else
         return changed ? bitmap : moved ? geometry : unchanged;
+#endif
     }
 
     // `white`: nits of the desktop's white on an HDR output, 0 on an SDR one
@@ -103,7 +130,11 @@ struct Snapshot {
         for (int y = 0; y < height; ++y, dst += stride)
             for (int x = 0; x < width; ++x) {
                 const uint32_t pixel = pixels[y * source_side + x];
+#ifdef PECTIN_RUST_DISPLAY
+                dst[x] = pectin_scanout_cursor_pixel(pixel, white, &tint);
+#else
                 dst[x] = premultiply(white ? hdr::pointer(pixel, white, tint) : hdr::sdr_pointer(pixel, tint));
+#endif
             }
     }
 };
@@ -117,6 +148,13 @@ struct Span {
 // the source coordinate between the DMA address and a signed 1/64 phase.
 // Never recompute the scale from rounded, clipped source dimensions.
 constexpr Span span(unsigned input, unsigned output, unsigned skip, unsigned visible) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) {
+        Span result{};
+        pectin_scanout_span(input, output, skip, visible, &result);
+        return result;
+    }
+#endif
     using hvs::Filter;
     if (input == output) return {skip, {visible, visible, Filter::Identity, 0, 0}};
     // The advertised 1/2 minimum is the only scale outside the 17-bit
@@ -135,6 +173,10 @@ constexpr Span span(unsigned input, unsigned output, unsigned skip, unsigned vis
 struct Plane : hvs::Plane {
     Plane(const Snapshot &image, uint32_t width, uint32_t height, uint64_t address,
           uint32_t control, unsigned port, unsigned filter_address) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_scanout_cursor_plane(this, image.rect, {0, 0, image.width, image.height},
+                                    {width, height, port, filter_address}, address, control);
+#else
         const auto rect = image.rect;
         const int64_t x = rect.x, y = rect.y;
         const int64_t left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
@@ -152,6 +194,7 @@ struct Plane : hvs::Plane {
         compose((control & ~(3u << 18 | opaque_plane::format_mask)) | opaque_plane::bgra8888, uint32_t(top << 16 | left), 0x2000fff0u,
                 across.axis, down.axis, ptr0, uint32_t(address), pitch,
                 port * hvs::port_lines + hvs::desktop_lines, filter_address);
+#endif
     }
 };
 
@@ -162,11 +205,20 @@ struct Storage {
     unsigned current{};
 
     unsigned available(unsigned live, unsigned pending) const noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        return pectin_scanout_available(images, live, pending);
+#else
         unsigned next = 0;
         while ((live < banks && images[live] == next) ||
                (pending < banks && images[pending] == next)) ++next;
         return next;
+#endif
     }
 };
+
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(sizeof(Update) == 36 && alignof(Update) == 4 && offsetof(Update, destination) == 20);
+static_assert(sizeof(Span) == 24 && alignof(Span) == 4 && offsetof(Span, axis) == 4);
+#endif
 
 } // namespace pectin::display::cursor

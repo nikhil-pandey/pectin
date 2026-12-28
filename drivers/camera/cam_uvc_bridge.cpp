@@ -762,7 +762,11 @@ IOReturn hc_io_gated(AppleUSBHostController *, AppleUSBHostRequest *req) noexcep
             (void)pectin::cam::set_exposure_lines(slot->cam_port, lines);
         }
         if (fx.gain_changed) {
+#ifdef PECTIN_CPP_REFERENCE
             const uint32_t g256 = (static_cast<uint32_t>(fx.gain_x100) * 256u) / 100u;
+#else
+            const uint32_t g256 = pectin_camera_gain_x256(fx.gain_x100);
+#endif
             (void)pectin::cam::set_analog_gain_x256(slot->cam_port, g256);
         }
         if (is_in && md && out_len > 0u) {

@@ -1,0 +1,53 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    glob(["native/*.hpp"]),
+    visibility = [
+        "//tests/drivers:__pkg__",
+        "//tests/wifi:__pkg__",
+    ],
+)
+
+rust_static_library(
+    name = "driver-wifi",
+    srcs = glob(["src/*.rs"]),
+    crate_name = "pectin_driver_wifi",
+    edition = "2024",
+    visibility = [
+        "//tests/drivers:__pkg__",
+        "//tests/wifi:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-wifi"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-wifi"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+    ] + [
+        "//tests/wifi:" + suite + "_" + implementation
+        for suite in [
+            "link",
+            "native_skywalk",
+            "native_wcl",
+            "native_wpa2",
+            "sdio",
+            "sdio_link",
+        ]
+        for implementation in [
+            "cpp",
+            "rust",
+        ]
+    ],
+)

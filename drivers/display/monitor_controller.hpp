@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid.hpp"
+#endif
+
 #include "ddc_wire.hpp"
 #include "tmds_link.hpp"
 
@@ -11,6 +15,7 @@ namespace pectin::monitor_controller {
 inline constexpr uint32_t done = 1u << 1;
 inline constexpr uint32_t rejected = 1u << 2;
 inline constexpr uint32_t control = 0x28, command = 0x2c, format = 0x50;
+#ifndef PECTIN_RUST_DISPLAY
 namespace detail {
 
 constexpr uint32_t address = 0x00;
@@ -96,22 +101,36 @@ bool transact(const auto& region, Request request, uint32_t clock, uint32_t* las
 }
 
 } // namespace detail
+#endif
 
 [[nodiscard]] bool read(const auto& region, uint32_t offset, uint8_t* out, uint32_t clock,
                         uint32_t* last, auto now, auto delay) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!out) return false;
+    Controller controller{region, now, delay};
+    const auto callbacks = controller.callbacks();
+    return pectin_display_read_ddc(&callbacks, offset, clock, out, last);
+#else
     const auto plan = ddc_wire::next_read(offset, detail::reply_size);
     if (!out || !plan.valid || plan.count != detail::reply_size)
         return false;
     return detail::transact(region, {plan.segment, plan.write_address, plan.offset, 1, plan.read_address, out},
                             clock, last, now, delay);
+#endif
 }
 
 [[nodiscard]] bool write(const auto& region, uint8_t reg, uint8_t value, uint32_t clock,
                          auto now, auto delay) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    Controller controller{region, now, delay};
+    const auto callbacks = controller.callbacks();
+    return pectin_display_write_scdc(&callbacks, reg, value, clock);
+#else
     constexpr uint32_t destination = tmds_link::scdc_address << 1;
     const uint32_t payload = reg | (uint32_t{value} << 8);
     return detail::transact(region, {0, destination, payload, 2, 0, nullptr},
                             clock, nullptr, now, delay);
+#endif
 }
 
 } // namespace pectin::monitor_controller

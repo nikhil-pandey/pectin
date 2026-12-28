@@ -7,5 +7,8 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+mod cooling;
 mod fan;
 mod ffi;
+mod smc;
+mod smc_ffi;

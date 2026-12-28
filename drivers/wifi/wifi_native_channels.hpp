@@ -28,6 +28,16 @@ struct FirmwareScanChannels {
     FirmwareScanChannel entries[kFirmwareScanChannelMax];
 };
 
+static_assert(kFirmwareScanChannelMax <= kSupportedChannelMax);
+static_assert(kChannelCountryOffset + 3 <= kSupportedChannelBytes);
+
+} // namespace pectin::wifi::native
+
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_channels.hpp"
+#else
+namespace pectin::wifi::native {
+
 // Firmware API >= 2 and the Apple 26B131 reader share this 2.4/5 GHz encoding.
 constexpr unsigned wcl_primary_channel(uint16_t chanspec) noexcept {
     const unsigned center = chanspec & 0xffu;
@@ -147,7 +157,5 @@ constexpr unsigned write_supported_channels(const FirmwareScanChannels &channels
     return count;
 }
 
-static_assert(kFirmwareScanChannelMax <= kSupportedChannelMax);
-static_assert(kChannelCountryOffset + 3 <= kSupportedChannelBytes);
-
 } // namespace pectin::wifi::native
+#endif

@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 21 | 14 |
-| [Fixed and improved](fixed/README.md) | 51 | 23 |
+| [Open](open/README.md) | 22 | 15 |
+| [Fixed and improved](fixed/README.md) | 53 | 25 |
 
 ## Apple silicon findings
 
@@ -81,6 +81,9 @@ Record each result separately, including passes that leave a suspected failure u
 | Compare UART clock summaries with IORegistry counters | [P070](open/070-uart-clock-summary.md) |
 | USB input on the 4 GB Pi 5 and SD boot, controllers and input on the 8 GB Pi 5 | [P059](fixed/059-usb-capability-read.md) |
 | Verify both RP1 USB handoffs, input and storage after cold boot and restart on the 8 GB Pi 5 | [P072](fixed/072-usb-register-alignment.md) |
+| Compare polled and interrupt-driven NVMe completion ownership | [P073](open/073-nvme-polled-completions.md) |
+| Camera control requests and streaming after format changes | [P074](fixed/074-camera-control-buffer.md) |
+| Query color inversion during display updates from multiple clients | [P075](fixed/075-display-tint-reader.md) |
 | [RTC](../rust-migration.md#phase-11-real-time-clock) initialization, time correction and warm restart | [P061](fixed/061-rtc-write-lock.md) |
 | [Debug Probe](../../crates/tools-lab/README.md#choose-the-reader) reconnection after port reuse | [P063](fixed/063-pctl-uart-path.md) |
 | [Recovery](../../crates/tools-lab/README.md#optional-recovery-wi-fi) DHCP after a brief Ethernet or Wi-Fi interruption | [P064](fixed/064-recovery-carrier.md) |

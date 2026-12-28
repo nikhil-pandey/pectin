@@ -36,16 +36,6 @@ struct BdcFrame {
     uint8_t priority;
 };
 
-constexpr bool parse_bdc(ByteView frame, BdcFrame &out) noexcept {
-    constexpr unsigned header = 4;
-    if (!frame.bytes || frame.count < header || frame.bytes[0] >> 4 != 2u) return false;
-    const unsigned offset = header + 4u * frame.bytes[3];
-    if (offset > frame.count || frame.count - offset < 14u) return false;
-    out = {{frame.bytes + offset, frame.count - offset},
-           static_cast<uint8_t>(frame.bytes[2] & 15u), static_cast<uint8_t>(frame.bytes[1] & 7u)};
-    return true;
-}
-
 struct FirmwareEvent {
     uint32_t type;
     uint32_t status;
@@ -56,6 +46,51 @@ struct FirmwareEvent {
     const uint8_t *peer;
     ByteView payload;
 };
+
+inline constexpr unsigned kEscanMaxChannels = 400;
+inline constexpr unsigned kEscanMaxSsids = 10;
+inline constexpr unsigned kEscanSsidBytes = 36;
+inline constexpr unsigned kEscanTargetedBytes = kEscanV2Bytes +
+    kEscanMaxChannels * sizeof(uint16_t) + kEscanMaxSsids * kEscanSsidBytes;
+
+struct EscanTarget {
+    bool active;
+    const uint16_t *channels;
+    unsigned channel_count;
+    const ByteView *ssids;
+    unsigned ssid_count;
+};
+
+struct ScanBss {
+    uint8_t bssid[6];
+    uint16_t chanspec;
+    uint8_t control_channel;
+    int16_t rssi;
+    int8_t phy_noise;
+    int16_t snr;
+    uint8_t firmware_flags;
+    uint16_t beacon_interval;
+    uint16_t capability;
+    ByteView ssid;
+    ByteView information_elements;
+};
+
+} // namespace pectin::wifi
+
+#if defined(PECTIN_RUST_WIFI)
+#include "station_scan.hpp"
+#else
+namespace pectin::wifi {
+
+constexpr bool parse_bdc(ByteView frame, BdcFrame &out) noexcept {
+    constexpr unsigned header = 4;
+    if (!frame.bytes || frame.count < header || frame.bytes[0] >> 4 != 2u) return false;
+    const unsigned offset = header + 4u * frame.bytes[3];
+    if (offset > frame.count || frame.count - offset < 14u) return false;
+    out = {{frame.bytes + offset, frame.count - offset},
+           static_cast<uint8_t>(frame.bytes[2] & 15u), static_cast<uint8_t>(frame.bytes[1] & 7u)};
+    return true;
+}
 
 constexpr bool parse_firmware_event(ByteView frame, FirmwareEvent &out) noexcept {
     constexpr unsigned ethernet = 14, vendor = 10, event = 48;
@@ -92,20 +127,6 @@ constexpr unsigned passive_escan(uint8_t (&request)[kEscanV2Bytes], bool version
     return version2 ? kEscanV2Bytes : kEscanV1Bytes;
 }
 
-inline constexpr unsigned kEscanMaxChannels = 400;
-inline constexpr unsigned kEscanMaxSsids = 10;
-inline constexpr unsigned kEscanSsidBytes = 36;
-inline constexpr unsigned kEscanTargetedBytes = kEscanV2Bytes +
-    kEscanMaxChannels * sizeof(uint16_t) + kEscanMaxSsids * kEscanSsidBytes;
-
-struct EscanTarget {
-    bool active;
-    const uint16_t *channels;
-    unsigned channel_count;
-    const ByteView *ssids;
-    unsigned ssid_count;
-};
-
 constexpr unsigned targeted_escan(uint8_t (&request)[kEscanTargetedBytes], bool version2,
                                   uint16_t sync_id, const EscanTarget &target) noexcept {
     if (target.channel_count > kEscanMaxChannels || (target.channel_count && !target.channels) ||
@@ -131,20 +152,6 @@ constexpr unsigned targeted_escan(uint8_t (&request)[kEscanTargetedBytes], bool 
     }
     return bytes;
 }
-
-struct ScanBss {
-    uint8_t bssid[6];
-    uint16_t chanspec;
-    uint8_t control_channel;
-    int16_t rssi;
-    int8_t phy_noise;
-    int16_t snr;
-    uint8_t firmware_flags;
-    uint16_t beacon_interval;
-    uint16_t capability;
-    ByteView ssid;
-    ByteView information_elements;
-};
 
 constexpr bool valid_ies(ByteView ies) noexcept {
     while (ies.count) {
@@ -193,3 +200,4 @@ constexpr bool parse_scan_bss(ByteView payload, uint16_t sync_id, ScanBss &out) 
 }
 
 } // namespace pectin::wifi
+#endif

@@ -7,7 +7,8 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::transaction::{self, Bus, Register, Result, Timing};
+use crate::timing::{self, Timing};
+use crate::transaction::{self, Bus, Register, Result};
 
 // Only the native adapter constructs this record. Its context and callbacks
 // stay paired and are borrowed together for one operation under the bus lock.
@@ -31,6 +32,12 @@ const _: () = {
     assert!(offset_of!(Timing, hcnt) == 0 && offset_of!(Timing, lcnt) == 4);
     assert!(offset_of!(Timing, spklen) == 8 && offset_of!(Timing, sda_hold) == 12);
 };
+
+// SAFETY: designware.hpp passes scalar inputs and receives the checked layout by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_i2c_timing(clock: u32, fast: bool) -> Timing {
+    timing::compute(clock, fast)
+}
 
 impl Bus for Callbacks {
     fn read(&self, reg: Register) -> u32 {

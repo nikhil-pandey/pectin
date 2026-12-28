@@ -1,6 +1,9 @@
 #pragma once
 
+#include <stdint.h>
+#ifdef PECTIN_CPP_REFERENCE
 #include "pages.hpp"
+#endif
 
 namespace pectin::nvme {
 
@@ -46,6 +49,7 @@ struct ControllerInfo {
     SmartHealth smart;
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 // Identify data and SMART logs are uncached DMA. Use byte reads even for
 // naturally aligned fields so the accesses are valid for either mapping.
 struct Report {
@@ -106,5 +110,6 @@ struct Report {
                 little<uint64_t>(128), little<uint64_t>(160)};
     }
 };
+#endif
 
 } // namespace pectin::nvme

@@ -2,6 +2,9 @@
 #pragma once
 
 #include <stdint.h>
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/link_policy.hpp"
+#endif
 
 namespace pectin::hvs_layout {
 
@@ -55,6 +58,15 @@ struct Channel {
 
 // C0 control1 and D0 buffer positions are inferred from the other revision.
 [[nodiscard]] constexpr Channel channel(bool later, uint32_t index) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(sizeof(Channel) == 24 && alignof(Channel) == 4);
+    static_assert(offsetof(Channel, head) == 8 && offsetof(Channel, active) == 20);
+    if (!__builtin_is_constant_evaluated()) {
+        Channel result{};
+        pectin_display_channel(later, index, &result);
+        return result;
+    }
+#endif
     const uint32_t first = later ? 0x100u : 0x30u;
     const uint32_t stride = (later ? 0x140u : 0x50u) - first;
     const uint32_t control = first + index * stride;

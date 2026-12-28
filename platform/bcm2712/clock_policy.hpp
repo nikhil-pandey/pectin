@@ -1,4 +1,7 @@
 #pragma once
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/platform-mailbox/native/clock_policy.hpp"
+#else
 #include <stdint.h>
 
 namespace pectin::mbox::clock_policy {
@@ -53,3 +56,4 @@ struct Policy {
 };
 
 } // namespace pectin::mbox::clock_policy
+#endif

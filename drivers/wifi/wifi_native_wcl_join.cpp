@@ -2,6 +2,25 @@
 #include "cyw43455_station.hpp"
 #include "wifi_native_wcl_scan.hpp"
 
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_wcl.hpp"
+
+namespace pectin::wifi::native {
+
+bool WclJoinRequest::candidate_at(unsigned index, WclJoinCandidate &out) const noexcept {
+    return index < candidate_count && pectin_wifi_wcl_candidate(candidates, index, &out);
+}
+
+uint32_t WclJoinRequest::candidate_rank(const ScanBss &bss) const noexcept {
+    return pectin_wifi_wcl_candidate_rank(candidates, candidate_count, bss.bssid, bss.chanspec);
+}
+
+JoinRequestResult read_wcl_join_request(ByteView wire, WclJoinRequest &out) noexcept {
+    return pectin_wifi_read_wcl_join_request(wire, &out);
+}
+
+} // namespace pectin::wifi::native
+#else
 namespace pectin::wifi::native {
 namespace {
 
@@ -63,3 +82,4 @@ JoinRequestResult read_wcl_join_request(ByteView wire, WclJoinRequest &out) noex
 }
 
 } // namespace pectin::wifi::native
+#endif

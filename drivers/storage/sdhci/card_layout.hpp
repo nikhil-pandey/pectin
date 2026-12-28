@@ -12,6 +12,16 @@ struct Capacity {
     unsigned blocks() const noexcept { return bytes / sector; }
 };
 
+template<class T>
+inline void put(uint8_t *p, T value) noexcept { __builtin_memcpy(p, &value, sizeof value); }
+
+} // namespace pectin::sdhci::card
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/card_layout.hpp"
+#else
+namespace pectin::sdhci::card {
+
 inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
     // Reflected CRC-32, one nibble per lookup.
     constexpr uint32_t step[] = {
@@ -28,9 +38,6 @@ inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
     }
     return ~value;
 }
-
-template<class T>
-inline void put(uint8_t *p, T value) noexcept { __builtin_memcpy(p, &value, sizeof value); }
 
 // Only restore missing headers for the 16 KiB entry layout that fits the
 // existing read window. Never synthesize partition entries. The caller
@@ -76,6 +83,11 @@ bool reconstruct(uint8_t *front, uint64_t blocks, ReadBackup readBackup) noexcep
     for (unsigned i = 0; i < sector; ++i) front[sector + i] = header[i];
     return true;
 }
+
+} // namespace pectin::sdhci::card
+#endif
+
+namespace pectin::sdhci::card {
 
 enum class Repair { None, Refused, Failed, Written };
 

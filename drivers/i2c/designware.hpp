@@ -58,6 +58,7 @@ struct DwI2cSclTiming {
     uint32_t sda_hold;
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Compute conservative DW-I2C SCL high/low counts from ic_clk_hz and bus_hz. */
 inline constexpr DwI2cSclTiming compute_dw_i2c_timing(uint32_t ic_clk_hz, bool fast_mode) noexcept {
     /* Standard mode (100 kHz): tHIGH >= 4.0 us, tLOW >= 4.7 us -> 43%/57% split.
@@ -73,5 +74,12 @@ inline constexpr DwI2cSclTiming compute_dw_i2c_timing(uint32_t ic_clk_hz, bool f
     const uint32_t sda_hold = ic_clk_hz / 3333333u; /* ~300 ns hold time */
     return {hcnt, lcnt, spklen, (sda_hold > 0u) ? sda_hold : 1u};
 }
+#else
+extern "C" DwI2cSclTiming pectin_i2c_timing(uint32_t ic_clk_hz, bool fast_mode) noexcept;
+
+inline DwI2cSclTiming compute_dw_i2c_timing(uint32_t ic_clk_hz, bool fast_mode) noexcept {
+    return pectin_i2c_timing(ic_clk_hz, fast_mode);
+}
+#endif
 
 } // namespace pectin::i2c

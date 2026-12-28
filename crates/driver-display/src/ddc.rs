@@ -1,0 +1,104 @@
+//! BCM2712 EDID reads and SCDC writes. The native adapter supplies MMIO and the timer.
+pub trait Bus {
+    fn write(&self, register: u32, value: u32);
+    fn read(&self, register: u32) -> u32;
+    fn now(&self) -> u64;
+    fn delay(&self, us: u32);
+}
+
+const COMMAND: u32 = 0x2c;
+const RESTART: u32 = 1 << 6;
+const HOLD: u32 = 1 << 4;
+const DONE: u32 = 2;
+const REJECTED: u32 = 4;
+
+struct Controller<'a, B> {
+    bus: &'a B,
+    clock: u32,
+    status: u32,
+}
+
+impl<B: Bus> Controller<'_, B> {
+    fn phase(&mut self, address: u32, payload: u32, count: u32, after: u32) -> bool {
+        let bus = self.bus;
+        bus.write(0, address);
+        if address & 1 == 0 {
+            bus.write(4, payload);
+        }
+        bus.write(0x24, count);
+        bus.write(0x28, self.clock | (address & 1));
+        bus.write(COMMAND, 1 | after);
+        let began = bus.now();
+        self.status = 0;
+        for _ in 0..1500 {
+            if bus.now().wrapping_sub(began) >= 30_000 {
+                break;
+            }
+            self.status = bus.read(COMMAND);
+            if self.status & DONE != 0 {
+                return self.status & REJECTED == 0;
+            }
+            bus.delay(20);
+        }
+        false
+    }
+}
+
+pub fn read(
+    bus: &impl Bus,
+    offset: u32,
+    clock: u32,
+    mut receive: impl FnMut(u32),
+) -> Option<(bool, u32)> {
+    // Four 128-byte EDID blocks, addressed in pairs. A fixed 32-byte
+    // controller reply must fit entirely within the requested block.
+    if clock & 1 != 0 || offset >= 512 || offset % 128 > 96 {
+        return None;
+    }
+    let mut controller = Controller {
+        bus,
+        clock,
+        status: 0,
+    };
+    bus.write(COMMAND, 0);
+    bus.write(0x50, 0x40);
+    let segment = offset / 256;
+    let mut hold = RESTART;
+    if segment != 0 {
+        hold |= HOLD;
+        let selected = controller.phase(0x60, segment, 1, hold);
+        bus.write(COMMAND, if selected { hold } else { 0 });
+        if !selected {
+            return Some((false, controller.status));
+        }
+    }
+    let mut ok = controller.phase(0xa0, offset & 255, 1, hold);
+    if ok {
+        bus.write(COMMAND, hold);
+        ok = controller.phase(0xa1, 0, 32, 0);
+        if ok {
+            for i in 0..8 {
+                receive(bus.read(0x30 + 4 * i));
+            }
+        }
+    }
+    bus.write(COMMAND, 0);
+    Some((ok, controller.status))
+}
+
+pub fn write(bus: &impl Bus, reg: u8, value: u8, clock: u32) -> bool {
+    if clock & 1 != 0 {
+        return false;
+    }
+    let mut controller = Controller {
+        bus,
+        clock,
+        status: 0,
+    };
+    bus.write(COMMAND, 0);
+    bus.write(0x50, 0x40);
+    let payload = u32::from(reg) | (u32::from(value) << 8);
+    let ok = controller.phase(0xa8, payload, 2, 0);
+    bus.write(COMMAND, 0);
+    ok
+}

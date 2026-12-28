@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpu/native/memory.hpp"
+#else
 #include "page_arena.hpp"
 
 namespace pectin::v3d {
@@ -57,3 +60,4 @@ struct PageTable {
 };
 
 } // namespace pectin::v3d
+#endif

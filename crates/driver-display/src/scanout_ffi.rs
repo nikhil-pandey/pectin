@@ -1,0 +1,719 @@
+// SPDX-License-Identifier: MIT
+//! Synchronous calls from native/scanout_policy.hpp. Native ownership and
+//! locking extend across each call. No mapping or state borrow is retained.
+#![allow(unsafe_code, reason = "C linkage and scoped IOSurface row access")]
+
+use crate::scanout::{self, *};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+
+const _: () = {
+    assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
+    assert!(size_of::<Raster>() == 12 && align_of::<Raster>() == 4);
+    assert!(size_of::<Samples>() == 20 && align_of::<Samples>() == 4);
+    assert!(size_of::<Layer>() == 40 && align_of::<Layer>() == 4);
+    assert!(size_of::<Axis>() == 20 && size_of::<Span>() == 24 && align_of::<Span>() == 4);
+    assert!(size_of::<Plane>() == 80 && align_of::<Plane>() == 4);
+    assert!(size_of::<Output>() == 16 && align_of::<Output>() == 4);
+    assert!(size_of::<Cursor>() == 36 && align_of::<Cursor>() == 4);
+    use ConversionEvent::*;
+    assert!(size_of::<ConversionEvent>() == 4);
+    assert!(Rejected as u32 == 0 && Copied as u32 == 1 && Failed as u32 == 2);
+    assert!(Expired as u32 == 3 && Superseded as u32 == 4 && Early as u32 == 5);
+    assert!(OtherHeld as u32 == 6 && Acquire as u32 == 7);
+    assert!(size_of::<ConversionChange>() == 4 && align_of::<ConversionChange>() == 1);
+    assert!(size_of::<Receipts>() == 12 && align_of::<Receipts>() == 4);
+    assert!(size_of::<Awaited>() == 104 && align_of::<Awaited>() == 4);
+    assert!(size_of::<SurfaceDisplays>() == 260 && align_of::<SurfaceDisplays>() == 4);
+    assert!(size_of::<Overscan>() == 3 && align_of::<Overscan>() == 1);
+    assert!(size_of::<ConsoleMove>() == 12 && align_of::<ConsoleMove>() == 4);
+    assert!(size_of::<Matrix>() == 72 && align_of::<Matrix>() == 8);
+    assert!(size_of::<ColorFilter>() == 136 && align_of::<ColorFilter>() == 8);
+    assert!(offset_of!(ColorFilter, matrix) == 32 && offset_of!(ColorFilter, location) == 128);
+    assert!(size_of::<Colors>() == 80 && align_of::<Colors>() == 8);
+    assert!(offset_of!(Colors, contrast) == 72 && offset_of!(Colors, inverted) == 76);
+    assert!(size_of::<Light>() == 44 && align_of::<Light>() == 4);
+    assert!(
+        offset_of!(Light, contrast) == 36
+            && offset_of!(Light, inverted) == 40
+            && offset_of!(Light, on) == 41
+    );
+    assert!(size_of::<Display>() == 256 && align_of::<Display>() == 8);
+    assert!(offset_of!(Display, client) == 144 && offset_of!(Display, colors) == 152);
+    assert!(offset_of!(Display, id) == 232 && offset_of!(Display, since) == 248);
+    assert!(size_of::<Displays>() == 520 && offset_of!(Displays, issued) == 512);
+    assert!(size_of::<Again>() == 8 && offset_of!(Again, swapped) == 4);
+};
+
+// IOSurface mappings may also be accessible to other processes. Never
+// borrow their contents as Rust slices or dereference the pixel pointers.
+#[repr(C)]
+pub struct RowAccess {
+    read: unsafe extern "C" fn(*const u32, u32) -> u32,
+    write: unsafe extern "C" fn(*mut u32, u32, u32),
+    copy_opaque: unsafe extern "C" fn(*mut u32, *const u32, u32),
+}
+
+const _: () = {
+    assert!(size_of::<RowAccess>() == 24 && align_of::<RowAccess>() == 8);
+    assert!(offset_of!(RowAccess, write) == 8 && offset_of!(RowAccess, copy_opaque) == 16);
+};
+
+/// # Safety
+/// The native callbacks must be live, non-throwing and able to access the
+/// input and output rows for the indicated pixel counts until return.
+// SAFETY: Canvas::draw validates both rectangles and pitches. The native
+// caller keeps the firmware mapping or retained IOSurface and target live
+// through the synchronous draw, and publishes the frame only afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_draw_row(
+    src: *const u32,
+    dst: *mut u32,
+    input: u32,
+    width: u32,
+    opaque: bool,
+    access: &RowAccess,
+) {
+    if src.is_null()
+        || dst.is_null()
+        || !src.is_aligned()
+        || !dst.is_aligned()
+        || input == 0
+        || input > i32::MAX as u32
+        || width > i32::MAX as u32
+    {
+        return;
+    }
+    scanout::draw_row(
+        input,
+        width,
+        opaque,
+        // SAFETY: The sampling quotient for x < width is below input.
+        |i| unsafe { (access.read)(src, i) },
+        // SAFETY: Only nontransparent blends read the current x < width.
+        |i| unsafe { (access.read)(dst, i) },
+        // SAFETY: Each destination index is below width.
+        |i, pixel| unsafe { (access.write)(dst, i, pixel) },
+        // SAFETY: Only same-size opaque rows use the native pair loop.
+        |count| unsafe { (access.copy_opaque)(dst, src, count) },
+    );
+}
+
+// SAFETY: Rect::fits passes a rectangle and bounds by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_fits(area: Rect, width: u32, height: u32) -> bool {
+    area.fits(width, height)
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: SoftwareFrame::paint supplies a local rectangle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_extent(
+    area: Rect,
+    width: u32,
+    height: u32,
+    out: &mut MaybeUninit<Rect>,
+) {
+    out.write(area.extent(width, height));
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: hvs::inset supplies a local rectangle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_inset(
+    area: Rect,
+    width: u32,
+    height: u32,
+    out: &mut MaybeUninit<Rect>,
+) {
+    out.write(area.inset(width, height));
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: Raster passes the output mode by value and a local result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_layout(
+    w: u32,
+    h: u32,
+    output: Raster,
+    capacity: u32,
+    direct: bool,
+    out: &mut MaybeUninit<Raster>,
+) {
+    out.write(if direct {
+        Raster::for_direct(w, h, output)
+    } else {
+        Raster::for_copy(w, h, output, capacity)
+    });
+}
+
+// SAFETY: Both raster layouts are passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_scaled(raster: Raster, output: Raster) -> bool {
+    raster.scaled(output)
+}
+
+// SAFETY: Canvas passes geometry and capacity, without borrowing the mappings.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_drawable(
+    image: Raster,
+    bytes: u64,
+    target: Raster,
+    from: Rect,
+    to: Rect,
+) -> bool {
+    scanout::drawable(image, bytes, target, from, to)
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: The constructor lends its storage before initialization.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_samples(
+    input: u32,
+    output: u32,
+    out: &mut MaybeUninit<Samples>,
+) {
+    out.write(Samples::new(input, output));
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The sampler is local to the calling loop.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_advance(samples: &mut Samples) {
+    samples.advance();
+}
+
+// SAFETY: Only scalar pixel and alpha values cross the ABI.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_channel(src: u32, dst: u32, weight: u32) -> u32 {
+    scanout::channel(src, dst, weight)
+}
+
+// SAFETY: The wrapper supplies two BGRA pixels by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_over(src: u32, dst: u32) -> u32 {
+    scanout::over(src, dst)
+}
+
+// SAFETY: The caller retains the volatile framebuffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_bgra(rgba: u32) -> u32 {
+    scanout::bgra(rgba)
+}
+
+/// # Safety
+/// Supply the initialized first 0x154 bytes and an exclusive disjoint output.
+// SAFETY: The desktop path passes a full 26B131 record and a local result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_destination(
+    record: &[u32; 0x154 / 4],
+    layer: u32,
+    out: &mut MaybeUninit<Rect>,
+) {
+    out.write(scanout::destination(record, layer));
+}
+
+/// # Safety
+/// Supply the initialized record prefix, three exclusive planes and a separate background word.
+// SAFETY: The constructor checks the record size and initializes all three planes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_software(
+    words: &[u32; 0x108 / 4],
+    planes: &mut [Layer; 3],
+    background: &mut u32,
+) -> u32 {
+    software_frame(words, planes, background)
+}
+
+// SAFETY: The driver has already read the control word.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_pointer_word(control: u32) -> u32 {
+    scanout::pointer_word(control)
+}
+
+// SAFETY: The filter index is passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_coefficient(i: u32) -> u32 {
+    coefficient_word(i)
+}
+
+/// # Safety
+/// Supply an immutable eight-word base and an exclusive disjoint plane.
+// SAFETY: Desktop borrows a base image and its own initialized output storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_desktop(
+    plane: &mut Plane,
+    base: &[u32; 8],
+    source: Raster,
+    output: Output,
+    area: Rect,
+) {
+    plane.desktop(base, source, output, area);
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The DMA address is numeric. Cursor geometry is passed by value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_cursor_plane(
+    plane: &mut Plane,
+    rect: Rect,
+    source: Rect,
+    output: Output,
+    address: u64,
+    control: u32,
+) {
+    plane.cursor(rect, source, output, address, control);
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: cursor::span supplies local storage for the axis and offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_span(
+    input: u32,
+    output: u32,
+    skip: u32,
+    visible: u32,
+    out: &mut MaybeUninit<Span>,
+) {
+    out.write(scanout::span(input, output, skip, visible));
+}
+
+// SAFETY: The cursor width is passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_row_bytes(width: u32) -> u32 {
+    scanout::row_bytes(width)
+}
+
+// SAFETY: Straight-alpha BGRA is passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_premultiply(pixel: u32) -> u32 {
+    scanout::premultiply(pixel)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: Snapshot::upload retains the volatile store and lends only the tint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_cursor_pixel(pixel: u32, white: u32, tint: &Light) -> u32 {
+    scanout::cursor_pixel(pixel, white, tint)
+}
+
+/// # Safety
+/// Supply the initialized first 0x154 bytes and a disjoint exclusive result.
+// SAFETY: Only the full 26B131 request path calls Update::read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_cursor_read(
+    words: &[u32; 0x154 / 4],
+    out: &mut MaybeUninit<Cursor>,
+) {
+    out.write(Cursor::read(words));
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: Update::accepts lends the decoded cursor, never the surface memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_accepts(
+    cursor: &Cursor,
+    image: Raster,
+    bytes: u64,
+    format: u32,
+) -> bool {
+    cursor.accepts(image, bytes, format)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: Snapshot::refresh lends the update and copies the prior geometry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_change(
+    cursor: &Cursor,
+    previous: Rect,
+    width: i32,
+    height: i32,
+    changed: bool,
+) -> u32 {
+    cursor.change(previous, width, height, changed)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: Storage owns exactly three initialized image indices.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_available(
+    images: &[u32; 3],
+    live: u32,
+    pending: u32,
+) -> u32 {
+    scanout::available(images, live, pending)
+}
+
+// SAFETY: The adapter passes a declared ConversionEvent and two copied
+// flags. The sensor thread's atomic counters stay in native code.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_conversion(
+    event: ConversionEvent,
+    invalid: bool,
+    early_swap: bool,
+) -> ConversionChange {
+    scanout::conversion(event, invalid, early_swap)
+}
+
+// SAFETY: DirectDraw is passed as its numeric code.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_draw_lost(current: bool, draw: u32) -> bool {
+    scanout::draw_lost(current, draw)
+}
+
+// SAFETY: The caller retains the atomic timing counters.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_resolve_us(hardware: u64, buffers: u64, total: u64) -> u64 {
+    scanout::resolve_us(hardware, buffers, total)
+}
+
+// SAFETY: FlipWait passes a step count and duration by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_sleep_us(left: u32, remaining: u64) -> u64 {
+    scanout::sleep_us(left, remaining)
+}
+
+// SAFETY: FlipWait passes only a step count and wake reason.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_woke(left: u32, interrupt: bool) -> u32 {
+    scanout::woke(left, interrupt)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The framebuffer client serializes begin and submission.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_begin(receipts: &mut Receipts) -> u32 {
+    receipts.begin()
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The client serializes claims with receipt updates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_claim(receipts: &mut Receipts, ticket: u64) -> bool {
+    receipts.claim(ticket)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The client serializes completion with receipt updates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_complete(receipts: &mut Receipts, ticket: u32) {
+    receipts.complete(ticket);
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The client serializes polling with receipt updates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_ready(receipts: &Receipts, ticket: u64, mode: u64) -> bool {
+    receipts.ready(ticket, mode)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock protects the bounded picture list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_open(swaps: &mut Awaited, surface: u32) -> u32 {
+    swaps.open(surface)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock serializes updates of display masks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_defer(
+    swaps: &mut Awaited,
+    surface: u32,
+    display: u32,
+) -> bool {
+    swaps.defer(surface, display)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The caller holds the swap lock while querying pictures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_drawing(swaps: &Awaited, surface: u32) -> bool {
+    swaps.displays(surface).is_some()
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The caller holds the swap lock while reading display masks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_displays(swaps: &Awaited, surface: u32) -> u32 {
+    swaps.displays(surface).unwrap_or(0)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The caller holds the swap lock while querying a ticket.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_waiting(swaps: &Awaited, ticket: u32) -> bool {
+    swaps.waiting(ticket)
+}
+
+/// # Safety
+/// Supply exclusive initialized state and separate writable mask storage.
+// SAFETY: The caller holds the swap lock and provides an independent mask.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_close(
+    swaps: &mut Awaited,
+    ticket: u32,
+    displays: &mut MaybeUninit<u32>,
+) -> bool {
+    let Some(mask) = swaps.close(ticket) else {
+        return false;
+    };
+    displays.write(mask);
+    true
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock protects the surface history.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_swapped(
+    known: &mut SurfaceDisplays,
+    surface: u32,
+    display: u32,
+) {
+    known.swapped(surface, display);
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The caller holds the swap lock during display lookup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_find(known: &SurfaceDisplays, surface: u32) -> u32 {
+    known.find(surface)
+}
+
+/// # Safety
+/// Supply 128 initialized CTA bytes and a disjoint exclusive sink.
+// SAFETY: The caller passes a verified CTA extension and a local result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_overscan(cta: &[u8; 128], out: &mut MaybeUninit<Overscan>) {
+    out.write(Overscan::read(cta));
+}
+
+// SAFETY: CTA scan codes are passed as three bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_timing(sink: Overscan, preferred: bool, vic: u8) -> u8 {
+    sink.timing(preferred, vic)
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: TextConsole::move dispatches the three returned operations.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_console(out: &mut MaybeUninit<ConsoleMove>) {
+    out.write(CONSOLE_MOVE);
+}
+
+/// # Safety
+/// Supply initialized matrices with the exclusive output disjoint from both inputs.
+// SAFETY: Matrix::after uses two immutable inputs and a fresh zeroed matrix.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_after(matrix: &Matrix, first: &Matrix, out: &mut Matrix) {
+    matrix.after(first, out);
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: tint::read copies the exact payload to an aligned local matrix.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_matrix(location: u64, matrix: &Matrix) -> u32 {
+    matrix.request(location) as u32
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: read_filter owns a complete aligned copy of the wire payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_filter(filter: &mut ColorFilter) -> u32 {
+    filter.request() as u32
+}
+
+/// # Safety
+/// Supply an exclusive, aligned output until return.
+// SAFETY: The caller copies the unaligned bits before lending the result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_contrast(bits: u32, out: &mut MaybeUninit<u32>) -> bool {
+    let Some(value) = scanout::contrast(bits) else {
+        return false;
+    };
+    out.write(value);
+    true
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The caller lends one display color configuration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_tone(colors: &Colors) -> u32 {
+    colors.tone()
+}
+
+/// # Safety
+/// Supply immutable colors and an exclusive initialized disjoint light.
+// SAFETY: The Light constructor initializes all fields before borrowing them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_light(colors: &Colors, out: &mut Light) {
+    out.set(colors);
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: Light::tone lends its immutable coefficients.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_light_tone(light: &Light, code: u32) -> u32 {
+    light.tone(code)
+}
+
+/// # Safety
+/// Supply immutable light coefficients and three exclusive disjoint channels.
+// SAFETY: Light::apply accepts exactly three initialized channel values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_apply(light: &Light, rgb: &mut [u32; 3]) {
+    light.apply(rgb);
+}
+
+/// # Safety
+/// Supply exclusive initialized displays and disjoint immutable colors.
+// SAFETY: Displays::set uses the swap lock and separate color input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_set(
+    displays: &mut Displays,
+    which: u32,
+    colors: &Colors,
+    now: u64,
+) -> bool {
+    displays.set(which, colors, now)
+}
+
+/// # Safety
+/// Supply exclusive initialized displays and a disjoint immutable matrix.
+// SAFETY: The swap lock protects display state. The client is an opaque number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_give_matrix(
+    displays: &mut Displays,
+    which: u32,
+    source: u32,
+    matrix: &Matrix,
+    client: usize,
+    now: u64,
+) -> bool {
+    displays.give_matrix(which, source, matrix, client, now)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock protects display state. The client is an opaque number.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_give_tone(
+    displays: &mut Displays,
+    which: u32,
+    source: u32,
+    value: u32,
+    client: usize,
+    now: u64,
+) -> bool {
+    displays.give_tone(which, source, value, client, now)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The caller holds the swap lock through client departure.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_leave(
+    displays: &mut Displays,
+    which: u32,
+    client: usize,
+    now: u64,
+) -> bool {
+    displays.leave(which, client, now)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock protects the selected display.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_show(
+    display: &mut Display,
+    surface: u32,
+    id: u32,
+    now: u64,
+) {
+    display.show(surface, id, now);
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The swap lock protects changes to both display records.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_drawn(displays: &mut Displays, surface: u32) {
+    displays.drawn(surface);
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The swap lock stabilizes the selected display.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_stale(display: &Display) -> bool {
+    display.stale()
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The borrow ends before any power, busy or sleep callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_candidate(
+    display: &Display,
+    given_up: u32,
+    now: u64,
+) -> u32 {
+    display.candidate(given_up, now)
+}
+
+// SAFETY: Only the direct state and its age are passed.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_free(state: u32, age: u64) -> bool {
+    scanout::free(state, age)
+}
+
+/// # Safety
+/// Supply initialized immutable state for the call.
+// SAFETY: The presentation lock prevents concurrent redraw updates.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_waits(again: &Again, state: u32, age: u64) -> bool {
+    again.waits(state, age)
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The presentation lock serializes deferred redraw swaps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_swap(again: &mut Again, surface: u32, own: u32) {
+    again.swap(surface, own);
+}
+
+/// # Safety
+/// Supply an initialized, exclusively borrowed state for the call.
+// SAFETY: The presentation lock protects the pending swap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_end(again: &mut Again) -> u32 {
+    again.end()
+}

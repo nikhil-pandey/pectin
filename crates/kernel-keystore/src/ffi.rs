@@ -1,4 +1,4 @@
-//! Synchronous borrows for native/nvstore.hpp. No buffer survives a call.
+//! Synchronous borrows for native/nvstore.hpp and native/identity.hpp.
 #![allow(
     unsafe_code,
     reason = "C entry points, borrowed disk and image buffers and the kernel panic trap"
@@ -10,7 +10,11 @@ use core::{ptr, slice};
 
 use crate::crc32::{crc32, crc32_update};
 use crate::gpt::{self, Table};
-use crate::journal::{self, Fields, MetaEntry, MetaPage};
+use crate::journal::{
+    self, CommitPlan, Fields, LoadAttempt, MetaEntry, MetaPage, RecoveryPlan, WritePlan,
+};
+
+mod identity;
 
 // Only the five scalar fields enter the journal. Never dereference the image data here.
 #[repr(C)]
@@ -43,6 +47,19 @@ const _: () = {
     assert!(offset_of!(MetaPage, key_check) == 40 && offset_of!(MetaPage, reserved0) == 56);
     assert!(offset_of!(MetaPage, entries) == 72 && offset_of!(MetaPage, reserved1) == 328);
     assert!(offset_of!(MetaPage, crc) == 4092);
+
+    assert!(size_of::<LoadAttempt>() == 3 && align_of::<LoadAttempt>() == 1);
+    assert!(offset_of!(LoadAttempt, copy) == 0 && offset_of!(LoadAttempt, partial) == 1);
+    assert!(offset_of!(LoadAttempt, discard_newer) == 2);
+    assert!(size_of::<RecoveryPlan>() == 32 && align_of::<RecoveryPlan>() == 8);
+    assert!(offset_of!(RecoveryPlan, floor) == 0 && offset_of!(RecoveryPlan, slots) == 8);
+    assert!(offset_of!(RecoveryPlan, attempts) == 16);
+    assert!(size_of::<CommitPlan>() == 16 && align_of::<CommitPlan>() == 8);
+    assert!(offset_of!(CommitPlan, generation) == 0 && offset_of!(CommitPlan, target) == 8);
+    assert!(offset_of!(CommitPlan, slots) == 12);
+    assert!(size_of::<WritePlan>() == 16 && align_of::<WritePlan>() == 4);
+    assert!(offset_of!(WritePlan, status) == 0 && offset_of!(WritePlan, position) == 4);
+    assert!(offset_of!(WritePlan, slot) == 8 && offset_of!(WritePlan, updates) == 12);
 };
 
 /// # Safety
@@ -149,6 +166,70 @@ pub unsafe extern "C" fn pectin_keystore_build_meta(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_keystore_meta_valid(page: &MetaPage, magic: &[u8; 8]) -> bool {
     journal::meta_valid(page, magic, checksum)
+}
+
+/// # Safety
+/// Lend two aligned, fully read metadata pages and their two generation numbers
+/// immutably for this call. Supply zero for any copy that failed validation.
+// SAFETY: open_store_locked holds both allocations stable under the store lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_recovery(
+    pages: &[MetaPage; 2],
+    generations: &[u64; 2],
+    floor: u64,
+) -> RecoveryPlan {
+    journal::recovery(pages, *generations, floor)
+}
+
+fn fields(images: &[Image]) -> impl ExactSizeIterator<Item = Fields> + Clone {
+    images.iter().map(|image| image.fields)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet and both generation
+/// numbers immutably for this call. All image slots must be valid.
+// SAFETY: commit_locked holds the store lock and owns the proposed image set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_commit(
+    images: *const Image,
+    count: u32,
+    generations: &[u64; 2],
+    floor: u64,
+) -> CommitPlan {
+    // SAFETY: The caller lends the active prefix of the inline array, even when empty.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::commit(fields(images), *generations, floor)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet immutably for this call.
+// SAFETY: find_image is called with the store lock held and the set's own count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_find_image(
+    images: *const Image,
+    count: u32,
+    key: u32,
+) -> i32 {
+    // SAFETY: The caller supplies the active prefix of its inline array of at most eight images.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::find_image(fields(images), key).map_or(-1, |(index, _)| index as i32)
+}
+
+/// # Safety
+/// Lend count initialized, aligned Images from one ImageSet immutably for this
+/// call. All image slots must be valid.
+// SAFETY: ean_write_locked holds the store lock and supplies the current set and its count.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_keystore_plan_write(
+    images: *const Image,
+    count: u32,
+    key: u32,
+    length: u32,
+    reserved: u32,
+) -> WritePlan {
+    // SAFETY: The native caller maintains at most MAX_IMAGES in the inline array.
+    let images = unsafe { slice::from_raw_parts(images, count as usize) };
+    journal::plan_write(fields(images), key, length, reserved)
 }
 
 #[cfg(target_os = "none")]

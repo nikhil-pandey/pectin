@@ -1,4 +1,4 @@
-//! The little-endian PECTNV01 metadata page. The store owns both copies and the image data.
+//! The little-endian PECTNV01 journal. The native store owns both copies and the image data.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_endian = "little"))]
@@ -109,4 +109,135 @@ pub fn meta_valid(
         }
     }
     true
+}
+
+fn slot_mask(images: impl Iterator<Item = Fields>) -> u32 {
+    images.fold(0, |mask, image| mask | 1u32.wrapping_shl(image.slot))
+}
+
+#[repr(C)]
+pub struct LoadAttempt {
+    pub copy: u8,
+    pub partial: bool,
+    pub discard_newer: bool,
+}
+
+#[repr(C)]
+pub struct RecoveryPlan {
+    pub floor: u64,
+    pub slots: [u32; 2],
+    pub attempts: [LoadAttempt; 4],
+}
+
+/// A zero generation denotes an invalid copy. Try both intact copies before
+/// dropping damaged images. On success overwrite a rejected newer copy next,
+/// but keep its slots reserved and its generation in the floor.
+pub fn recovery(pages: &[MetaPage; 2], generations: [u64; 2], floor: u64) -> RecoveryPlan {
+    let slots = |index: usize| {
+        let page = &pages[index];
+        if generations[index] == 0 {
+            return 0;
+        }
+        slot_mask(
+            page.entries
+                .iter()
+                .take(page.image_count as usize)
+                .map(|entry| entry.fields),
+        )
+    };
+    let newest = u8::from(generations[1] > generations[0]);
+    let attempt = |copy: u8, partial| LoadAttempt {
+        copy,
+        partial,
+        discard_newer: copy != newest && generations[0] != generations[1],
+    };
+    RecoveryPlan {
+        floor: floor.max(generations[0]).max(generations[1]),
+        slots: [slots(0), slots(1)],
+        attempts: [
+            attempt(newest, false),
+            attempt(newest ^ 1, false),
+            attempt(newest, true),
+            attempt(newest ^ 1, true),
+        ],
+    }
+}
+
+#[repr(C)]
+pub struct CommitPlan {
+    pub generation: u64,
+    pub target: u32,
+    pub slots: u32,
+}
+
+/// Publish this bookkeeping only after the metadata write and sync both succeed.
+pub fn commit(
+    images: impl Iterator<Item = Fields>,
+    generations: [u64; 2],
+    floor: u64,
+) -> CommitPlan {
+    let newest = floor.max(generations[0]).max(generations[1]);
+    CommitPlan {
+        generation: newest.wrapping_add(1),
+        target: u32::from(generations[0] > generations[1]),
+        slots: slot_mask(images),
+    }
+}
+
+pub fn find_image(images: impl Iterator<Item = Fields>, key: u32) -> Option<(usize, Fields)> {
+    images.enumerate().find(|(_, image)| image.key == key)
+}
+
+#[repr(u32)]
+pub enum WriteStatus {
+    Ready,
+    BadLength,
+    TooLarge,
+    NoSpace,
+}
+
+#[repr(C)]
+pub struct WritePlan {
+    pub status: WriteStatus,
+    pub position: u32,
+    pub slot: u32,
+    pub updates: u32,
+}
+
+pub fn plan_write(
+    images: impl ExactSizeIterator<Item = Fields> + Clone,
+    key: u32,
+    length: u32,
+    reserved: u32,
+) -> WritePlan {
+    let reject = |status| WritePlan {
+        status,
+        position: 0,
+        slot: 0,
+        updates: 0,
+    };
+    if length == 0 || !length.is_multiple_of(PAGE_SIZE) {
+        return reject(WriteStatus::BadLength);
+    }
+    if length > SLOT_PAGES * PAGE_SIZE {
+        return reject(WriteStatus::TooLarge);
+    }
+    let (position, updates) = match find_image(images.clone(), key) {
+        Some((index, image)) => (index, image.update_count.wrapping_add(1)),
+        None if images.len() < MAX_IMAGES => (images.len(), 1),
+        None => return reject(WriteStatus::NoSpace),
+    };
+    // A volatile store only holds the RAM images. A persistent store must
+    // protect every slot referenced by either journal copy as well.
+    let busy = reserved | slot_mask(images);
+    let slot = busy.trailing_ones();
+    if slot >= SLOT_COUNT {
+        return reject(WriteStatus::NoSpace);
+    }
+    WritePlan {
+        status: WriteStatus::Ready,
+        position: position as u32,
+        slot,
+        updates,
+    }
 }

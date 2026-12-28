@@ -1,4 +1,7 @@
 #include "wifi_native_skywalk.hpp"
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_skywalk.hpp"
+#endif
 
 struct IOSkywalkNetworkPacket;
 struct IOSkywalkPacketQueue;
@@ -29,8 +32,16 @@ void kpi_SkywalkTxQueue_completePackets(IOSkywalkTxCompletionQueue *, IOSkywalkP
 namespace pectin::wifi::native {
 namespace {
 
-constexpr unsigned kEthernetHeaderBytes = 14;
 constexpr unsigned kTxFragments = 8;
+
+bool valid_frame(size_t bytes) noexcept {
+#if defined(PECTIN_RUST_WIFI)
+    return pectin_wifi_skywalk_frame(bytes);
+#else
+    constexpr unsigned kEthernetHeaderBytes = 14;
+    return bytes >= kEthernetHeaderBytes && bytes <= kStationFrameMax;
+#endif
+}
 
 uint8_t *buffer_address(const IOSkywalkPacketBuffer *buffer) noexcept {
     const auto *segment = kpi_SkywalkBuffer_getMemorySegment(buffer);
@@ -56,21 +67,25 @@ ByteView copy_tx_frame(const IOSkywalkPacket &packet, uint8_t (&frame)[kStationF
         const unsigned length = kpi_SkywalkBuffer_getDataLength(buffer);
         const unsigned offset = kpi_SkywalkBuffer_getDataOffset(buffer);
         const unsigned capacity = kpi_SkywalkBuffer_getBufferSize(buffer);
+#if defined(PECTIN_RUST_WIFI)
+        if (!pectin_wifi_skywalk_fragment(length, offset, capacity, copied)) return {};
+#else
         if (offset > capacity || length > capacity - offset || length > sizeof(frame) - copied) return {};
+#endif
         if (!length) continue;
         const auto *bytes = buffer_address(buffer);
         if (!bytes) return {};
         copy_bytes(frame + copied, bytes + offset, length);
         copied += length;
     }
-    return copied >= kEthernetHeaderBytes ? ByteView{frame, copied} : ByteView{};
+    return valid_frame(copied) ? ByteView{frame, copied} : ByteView{};
 }
 
 } // namespace
 
 bool receive_skywalk_frame(IOSkywalkPacketBufferPool &pool, IOSkywalkRxCompletionQueue &queue,
                            ByteView frame) noexcept {
-    if (!frame.bytes || frame.count < kEthernetHeaderBytes || frame.count > kStationFrameMax) return false;
+    if (!frame.bytes || !valid_frame(frame.count)) return false;
     IOSkywalkPacket *packet = nullptr;
     if (kpi_SkywalkPool_allocatePacket(&pool, &packet, 0) || !packet) return false;
 

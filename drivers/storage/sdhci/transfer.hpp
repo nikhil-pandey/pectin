@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/transfer.hpp"
+#else
 
 #include <stdint.h>
 
@@ -89,3 +92,4 @@ constexpr uint32_t internal_clock(uint32_t source, uint32_t target) noexcept {
 }
 
 } // namespace pectin::sdhci
+#endif

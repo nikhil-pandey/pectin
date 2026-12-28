@@ -3,6 +3,9 @@
 #include "display_bcm2712.hpp"
 #include "vc_mailbox.hpp"
 #include "scanout.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/monitor.hpp"
+#endif
 
 namespace pectin::display {
 
@@ -25,6 +28,11 @@ struct HvsPlane {
     uint32_t pitch;
 };
 
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(sizeof(mbox::DisplaySettings) == 24 && offsetof(mbox::DisplaySettings, virtual_width) == 16);
+static_assert(sizeof(HvsPlane) == 24 && offsetof(HvsPlane, width) == 8 && offsetof(HvsPlane, pitch) == 16);
+#endif
+
 inline constexpr uint64_t kFirmwareLimit = 0x40000000ULL;
 inline constexpr uint32_t kScanoutPitchMask = 0x1ffffu;
 
@@ -32,6 +40,12 @@ template <uint32_t PageSize>
 constexpr bool firmware_scanout_desc(const mbox::DisplaySettings &mode, const HvsPlane &plane,
                                      FramebufferDesc &out) noexcept {
     static_assert(PageSize > 0u && (PageSize & (PageSize - 1u)) == 0u);
+#ifdef PECTIN_RUST_DISPLAY
+    const uint32_t size = pectin_display_firmware_size(&mode, &plane, PageSize);
+    if (!size) return false;
+    out = {plane.address, mode.width, mode.height, mode.pitch, size};
+    return true;
+#else
     // Firmware boot framebuffers are below XNU's Pi RAM aperture. Match the
     // unscaled plane to a firmware mode before using the firmware's pitch.
     if (mode.width < 640u || mode.width > 4096u || mode.height < 480u || mode.height > 2160u ||
@@ -48,15 +62,20 @@ constexpr bool firmware_scanout_desc(const mbox::DisplaySettings &mode, const Hv
     if (mapped > kFirmwareLimit - plane.address) return false;
     out = {plane.address, mode.width, mode.height, mode.pitch, static_cast<uint32_t>(size)};
     return true;
+#endif
 }
 
 template <uint32_t PageSize>
 constexpr bool firmware_scanouts_disjoint(const FramebufferDesc &a, const FramebufferDesc &b) noexcept {
     static_assert(PageSize > 0u && (PageSize & (PageSize - 1u)) == 0u);
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_disjoint(a.phys_addr, a.size, b.phys_addr, b.size, PageSize);
+#else
     const uint64_t align_mask = static_cast<uint64_t>(PageSize) - 1u;
     const uint64_t a_end = (a.phys_addr + a.size + align_mask) & ~align_mask;
     const uint64_t b_end = (b.phys_addr + b.size + align_mask) & ~align_mask;
     return a_end <= b.phys_addr || b_end <= a.phys_addr;
+#endif
 }
 
 constexpr bool native_display_swap(const FramebufferDesc &output, const uint32_t src[4],

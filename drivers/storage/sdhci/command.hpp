@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/command.hpp"
+#else
 #include <stdint.h>
 
 namespace pectin::sdhci::command {
@@ -71,3 +74,4 @@ bool execute(IO &io, Host &host, Request request, uint32_t *reply, uint8_t *payl
 }
 
 } // namespace pectin::sdhci::command
+#endif

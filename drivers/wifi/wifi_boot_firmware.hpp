@@ -19,6 +19,7 @@ struct FirmwareDescriptor {
     uint32_t crc32;
 };
 
+#ifndef PECTIN_RUST_WIFI
 constexpr bool decode_firmware_descriptor(const uint8_t *data, size_t size,
                                           FirmwareDescriptor &out) noexcept {
     if (!data || size != kFirmwareDescriptorSize || load_le32(data) != kFirmwarePa ||
@@ -31,5 +32,10 @@ constexpr bool decode_firmware_descriptor(const uint8_t *data, size_t size,
     out = parsed;
     return true;
 }
+#endif
 
-}  // namespace pectin::wifi
+} // namespace pectin::wifi
+
+#ifdef PECTIN_RUST_WIFI
+#include "firmware.hpp"
+#endif

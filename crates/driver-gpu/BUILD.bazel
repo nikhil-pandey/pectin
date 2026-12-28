@@ -1,0 +1,47 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    [
+        "native/memory.hpp",
+        "native/recovery.hpp",
+        "native/submission.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_static_library(
+    name = "driver-gpu",
+    srcs = [
+        "src/ffi.rs",
+        "src/lib.rs",
+        "src/memory.rs",
+        "src/queue.rs",
+        "src/recovery.rs",
+        "src/submission.rs",
+    ],
+    crate_name = "pectin_driver_gpu",
+    edition = "2024",
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-gpu"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-gpu"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:gpu_host_cpp",
+        "//tests/drivers:gpu_host_rust",
+        "//tests/drivers:gpu_service",
+    ],
+)

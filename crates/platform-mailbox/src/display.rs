@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MIT
+//! Display clock and EDID replies from display_properties.hpp and property_pair.hpp.
+//! Framebuffer negotiation and display selection follow properties.hpp.
+
+use crate::property;
+
+pub fn clock(id: u32) -> bool {
+    matches!(id, 13 | 14 | 16)
+}
+
+// The encoder emits exactly one tag with no padding. Requiring its original
+// position and capacity fixes the end word. A larger reported length is legal
+// and never determines which bytes to read.
+pub fn checked(words: &[u32], tag: u32, capacity: u32, [id, requested]: [u32; 2]) -> bool {
+    const EDID: u32 = 0x30020;
+    let required = if tag == EDID { 136 } else { 8 };
+    if !property::frame(words, tag, capacity, required) {
+        return false;
+    }
+    let [_, _, _, _, _, returned_id, value, ..] = words else {
+        return false;
+    };
+    if *returned_id != id {
+        return false;
+    }
+    if tag == EDID {
+        return capacity == 136 && *value == 0;
+    }
+    if id == 0 || capacity == 136 {
+        return false;
+    }
+    match tag {
+        0x38001 => value & 2 == 0 && (value ^ requested) & 1 == 0, // Exact state, present.
+        0x38002 => capacity >= 12 && *value != 0,                  // Firmware may adjust the rate.
+        0x30002 | 0x30004 => *value != 0,
+        _ => false,
+    }
+}
+
+pub fn blank_selected(index: u32, blank: bool, mut send: impl FnMut(&mut [u32]) -> bool) -> bool {
+    let mut set = |id, value| {
+        let mut words = [0, 0, 0, 0, 0, value, 0];
+        property::single(&mut words, id, 4, false, &mut send) && words[4] == 0x8000_0004
+    };
+    let done = set(0x48013, index) && set(0x40002, u32::from(blank));
+    // Display selection is global. Restore zero even if either command failed.
+    let restored = set(0x48013, 0);
+    done && restored
+}
+
+#[repr(C)]
+pub struct Framebuffer {
+    pub address: u64,
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub virtual_height: u32,
+    pub pitch: u32,
+    pub depth: u32,
+}
+
+#[repr(C)]
+pub struct Diagnostic {
+    pub width: u32,
+    pub height: u32,
+    pub double_buffer: u32,
+    pub success: u32,
+    pub response: u32,
+    pub physical_status: u32,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub allocation_status: u32,
+    pub base: u32,
+    pub size: u32,
+    pub pitch: u32,
+}
+
+pub fn framebuffer(
+    width: u32,
+    height: u32,
+    depth: u32,
+    double_buffer: bool,
+    mut send: impl FnMut(&mut [u32]) -> bool,
+    mut report: impl FnMut(Diagnostic),
+) -> Option<Framebuffer> {
+    for buffers in (1..=1 + u32::from(double_buffer)).rev() {
+        // Keep the four-byte pitch request and the extra word after the end tag.
+        #[rustfmt::skip]
+        let mut words = [
+            144, 0,
+            0x48003, 8, 8, width, height,
+            0x48004, 8, 8, width, height.wrapping_mul(buffers),
+            0x48009, 8, 8, 0, 0,
+            0x48005, 4, 4, depth,
+            0x48006, 4, 4, 0,
+            0x40001, 8, 4, 4096, 0,
+            0x40008, 4, 4, 0,
+            0, 0,
+        ];
+        let success = send(&mut words);
+        let base = words[28];
+        let size = words[29];
+        let pitch = words[33];
+        report(Diagnostic {
+            width,
+            height,
+            double_buffer: buffers - 1,
+            success: u32::from(success),
+            response: words[1],
+            physical_status: words[4],
+            physical_width: words[5],
+            physical_height: words[6],
+            allocation_status: words[27],
+            base,
+            size,
+            pitch,
+        });
+        let address = u64::from(base & 0x3fff_ffff);
+        if !success || address == 0 || size == 0 || pitch == 0 {
+            continue;
+        }
+        let width = if words[5] == 0 { width } else { words[5] };
+        let height = if words[6] == 0 { height } else { words[6] };
+        if words[20] != depth
+            || pitch & 3 != 0
+            || u64::from(pitch) * 8 < u64::from(width) * u64::from(depth)
+            || u64::from(pitch) * u64::from(height) > u64::from(size)
+        {
+            continue;
+        }
+        return Some(Framebuffer {
+            address,
+            size,
+            width,
+            height,
+            virtual_height: if words[11] == 0 { height } else { words[11] },
+            pitch,
+            depth,
+        });
+    }
+    None
+}

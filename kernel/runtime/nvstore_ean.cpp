@@ -271,10 +271,14 @@ void free_images(ImageSet &set) noexcept {
 inline void copy_set(ImageSet &dst, const ImageSet &src) noexcept { mem_copy(&dst, &src, sizeof(ImageSet)); }
 
 int find_image(const ImageSet &set, uint32_t key) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     for (uint32_t i = 0; i < set.count; ++i) {
         if (set.img[i].key == key) return static_cast<int>(i);
     }
     return -1;
+#else
+    return pectin_keystore_find_image(set.img, set.count, key);
+#endif
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -317,11 +321,13 @@ void build_meta(MetaPage &m, uint64_t generation, const ImageSet &set) noexcept 
 #endif
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 uint32_t slot_mask(const ImageSet &set) noexcept {
     uint32_t mask = 0u;
     for (uint32_t i = 0; i < set.count; ++i) mask |= 1u << set.img[i].slot;
     return mask;
 }
+#endif
 
 bool meta_valid(const MetaPage &m) noexcept {
 #ifdef PECTIN_CPP_REFERENCE
@@ -368,22 +374,33 @@ IOReturn commit_locked(const ImageSet &next, int new_data_index) noexcept {
 
     auto *meta = static_cast<MetaPage *>(kpi_IOMallocData(sizeof(MetaPage)));
     if (!meta) return kIOReturnNoMemory;
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t target = (g_st.page_gen[0] <= g_st.page_gen[1]) ? 0u : 1u;
     /* Generations only ever grow, also across copies that were found corrupt. */
     uint64_t newest = g_st.page_gen[0] > g_st.page_gen[1] ? g_st.page_gen[0] : g_st.page_gen[1];
     if (g_st.gen_floor > newest) newest = g_st.gen_floor;
-    build_meta(*meta, newest + 1u, next);
+    const uint64_t generation = newest + 1u;
+#else
+    const auto plan = pectin_keystore_commit(next.img, next.count, g_st.page_gen, g_st.gen_floor);
+    const uint32_t target = plan.target;
+    const uint64_t generation = plan.generation;
+#endif
+    build_meta(*meta, generation, next);
     const bool ok = write_pages(target, 1u, meta) && g_st.disk.sync(g_st.disk);
     kpi_IOFreeData(meta, sizeof(MetaPage));
     if (!ok) {
         fail_store_locked();
         klog("[pectin:nv] ERROR: metadata write (copy %u, gen %llu) failed; store is read-only for this boot\n",
-             target, newest + 1u);
+             target, generation);
         return kIOReturnIOError;
     }
-    g_st.page_gen[target] = newest + 1u;
-    g_st.gen_floor = newest + 1u;
+    g_st.page_gen[target] = generation;
+    g_st.gen_floor = generation;
+#ifdef PECTIN_CPP_REFERENCE
     g_st.page_slots[target] = slot_mask(next);
+#else
+    g_st.page_slots[target] = plan.slots;
+#endif
     g_st.bound = true;
     return kIOReturnSuccess;
 }
@@ -440,44 +457,65 @@ const char *open_store_locked(bool &persistent) noexcept {
         for (uint32_t c = 0; c < 2u; ++c) {
             valid[c] = meta_valid(meta[c]);
             g_st.page_gen[c] = valid[c] ? meta[c].generation : 0u;
+#ifdef PECTIN_CPP_REFERENCE
             g_st.page_slots[c] = 0u;
             if (!valid[c]) continue;
             if (meta[c].generation > g_st.gen_floor) g_st.gen_floor = meta[c].generation;
             for (uint32_t i = 0; i < meta[c].image_count; ++i) g_st.page_slots[c] |= 1u << meta[c].entries[i].slot;
+#endif
         }
     }
     int used = -1;
     if (!why) {
+        auto try_copy = [&](uint32_t c, bool partial) {
+            if (!valid[c]) return;
+            ImageSet loaded;
+            bool io_error = false;
+            const uint32_t bad = load_images(meta[c], loaded, partial, io_error);
+            if (io_error) {
+                why = "data read failed (store left untouched)";
+            } else if (bad == 0u || partial) {
+                copy_set(g_st.images, loaded);
+                used = static_cast<int>(c);
+            } else {
+                klog("[pectin:nv] metadata copy %u (gen %llu) has a corrupt image, trying the other copy\n", c,
+                     meta[c].generation);
+            }
+        };
+#ifdef PECTIN_CPP_REFERENCE
         uint32_t order[2] = {0u, 1u};
         if (g_st.page_gen[1] > g_st.page_gen[0]) {
             order[0] = 1u;
             order[1] = 0u;
         }
-        ImageSet loaded;
         for (uint32_t pass = 0; pass < 2u && used < 0 && !why; ++pass) {
             const bool partial = (pass == 1u);
             for (uint32_t k = 0; k < 2u && used < 0 && !why; ++k) {
-                const uint32_t c = order[k];
-                if (!valid[c]) continue;
-                bool io_error = false;
-                const uint32_t bad = load_images(meta[c], loaded, partial, io_error);
-                if (io_error) {
-                    why = "data read failed (store left untouched)";
-                } else if (bad == 0u || partial) {
-                    copy_set(g_st.images, loaded);
-                    used = static_cast<int>(c);
-                } else {
-                    klog("[pectin:nv] metadata copy %u (gen %llu) has a corrupt image, trying the other copy\n", c,
-                         meta[c].generation);
-                }
+                try_copy(order[k], partial);
             }
         }
+#else
+        const auto plan = pectin_keystore_recovery(meta, g_st.page_gen, g_st.gen_floor);
+        g_st.gen_floor = plan.floor;
+        g_st.page_slots[0] = plan.slots[0];
+        g_st.page_slots[1] = plan.slots[1];
+        for (const auto &attempt : plan.attempts) {
+            try_copy(attempt.copy, attempt.partial);
+            if (why) break;
+            if (used >= 0) {
+                if (attempt.discard_newer) g_st.page_gen[attempt.copy ^ 1u] = 0u;
+                break;
+            }
+        }
+#endif
     }
     if (!why && used >= 0) {
         const MetaPage &m = meta[used];
+#ifdef PECTIN_CPP_REFERENCE
         /* The next commit overwrites the copy that was not used, never the one in use. */
         const uint32_t other = static_cast<uint32_t>(used) ^ 1u;
         if (g_st.page_gen[other] > g_st.page_gen[used]) g_st.page_gen[other] = 0u;
+#endif
         g_st.bound = !all_zero(m.key_check, sizeof(m.key_check));
         if (g_st.bound && !bytes_equal(m.key_check, g_st.key_check, sizeof(g_st.key_check))) {
             free_images(g_st.images);
@@ -884,13 +922,21 @@ bool register_ean_service() noexcept {
 /* EAN operations (all under the store lock).                                                 */
 
 IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *md, uint32_t len) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     if (len == 0u || (len % kPageSize) != 0u) return kIOReturnBadArgument;
     if (len > kImageMaxBytes) {
+#else
+    const auto plan = pectin_keystore_plan_write(g_st.images.img, g_st.images.count, key, len,
+                                                 g_st.page_slots[0] | g_st.page_slots[1]);
+    if (plan.status == WriteStatus::BadLength) return kIOReturnBadArgument;
+    if (plan.status == WriteStatus::TooLarge) {
+#endif
         klog("[pectin:nv] eanWrite '%s' %u bytes exceeds the %u byte slot\n", KeyName(key).s, len, kImageMaxBytes);
         return kIOReturnNoResources;
     }
     ImageSet next; /* shallow copy: data pointers are shared until commit */
     copy_set(next, g_st.images);
+#ifdef PECTIN_CPP_REFERENCE
     const int idx = find_image(next, key);
     if (idx < 0 && next.count >= kMaxImages) return kIOReturnNoResources;
     const uint32_t busy = g_st.page_slots[0] | g_st.page_slots[1] | slot_mask(g_st.images);
@@ -902,6 +948,11 @@ IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *
         }
     }
     if (slot == kSlotCount) return kIOReturnNoResources;
+#else
+    if (plan.status == WriteStatus::NoSpace) return kIOReturnNoResources;
+    const uint32_t slot = plan.slot;
+    const int idx = plan.position < next.count ? static_cast<int>(plan.position) : -1;
+#endif
     auto *data = static_cast<uint8_t *>(kpi_IOMallocData(len));
     if (!data) return kIOReturnNoMemory;
     if (src) {
@@ -910,9 +961,15 @@ IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *
         kpi_IOFreeData(data, len);
         return kIOReturnBadArgument;
     }
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t pos = idx >= 0 ? static_cast<uint32_t>(idx) : next.count++;
+    const uint32_t updates = idx >= 0 ? next.img[pos].update_count + 1u : 1u;
+#else
+    const uint32_t pos = plan.position;
+    if (idx < 0) ++next.count;
+    const uint32_t updates = plan.updates;
+#endif
     Image &im = next.img[pos];
-    const uint32_t updates = idx >= 0 ? im.update_count + 1u : 1u;
     im.key = key;
     im.slot = slot;
     im.length = len;

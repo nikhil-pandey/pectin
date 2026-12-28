@@ -4,7 +4,7 @@
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::bridge::{self, Address};
+use crate::bridge::{self, Access, Address};
 use crate::handoff::{self, Capabilities, Register, Registers, Tuning};
 
 // The native caller lends the register mapping for one probe or reset.
@@ -24,6 +24,8 @@ const _: () = {
     assert!(size_of::<Address>() == 16 && align_of::<Address>() == 4);
     assert!(offset_of!(Address, bus) == 0 && offset_of!(Address, dev) == 4);
     assert!(offset_of!(Address, function) == 8 && offset_of!(Address, reg) == 12);
+    assert!(size_of::<Access>() == 8 && align_of::<Access>() == 4);
+    assert!(offset_of!(Access, count) == 0 && offset_of!(Access, value) == 4);
     assert!(size_of::<Capabilities>() == 20 && align_of::<Capabilities>() == 4);
     assert!(offset_of!(Capabilities, operational) == 0 && offset_of!(Capabilities, version) == 4);
     assert!(offset_of!(Capabilities, synopsys) == 8 && offset_of!(Capabilities, runtime) == 12);
@@ -52,6 +54,30 @@ impl Registers for Callbacks {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_usb_decode(space: u32, offset: u32) -> Address {
     bridge::decode(space, offset)
+}
+
+// SAFETY: The address is passed by value with the checked layout in usb.hpp.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_function_valid(address: Address) -> bool {
+    bridge::function_valid(address)
+}
+
+// SAFETY: usb.hpp passes scalar fields and receives the checked access layout by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_config_access(present: bool, reg: u32, width: u32) -> Access {
+    bridge::access(present, reg, width)
+}
+
+// SAFETY: usb.hpp passes the partial result, byte and index by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_config_read(value: u32, byte: u8, index: u8) -> u32 {
+    bridge::read(value, byte, index)
+}
+
+// SAFETY: usb.hpp passes the current byte, mask, value and index by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_config_write(byte: u8, mask: u8, value: u32, index: u8) -> u8 {
+    bridge::write(byte, mask, value, index)
 }
 
 // SAFETY: Only the selected BAR value crosses the ABI.

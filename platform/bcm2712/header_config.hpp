@@ -18,6 +18,10 @@ struct Config {
     uint8_t uarts, flow;
     bool valid, interruptMap;
     Target *targets;
+#ifdef PECTIN_RUST_RP1
+    void reserve(uint32_t pins) { pectin_rp1_reserve(this, pins); }
+    void resolve() { pectin_rp1_resolve(this); }
+#else
     void reserve(uint32_t pins) {
         conflict |= reserved & pins;
         reserved |= pins;
@@ -28,7 +32,17 @@ struct Config {
         for (unsigned i=0; i<5; ++i)
             if (conflict & uartPins(i,flow & (1u<<i))) uarts &= ~(1u<<i);
     }
+#endif
 };
+
+#ifdef PECTIN_RUST_RP1
+static_assert(sizeof(Config) == 40 && alignof(Config) == 8);
+static_assert(offsetof(Config, reserved) == 0 && offsetof(Config, conflict) == 4);
+static_assert(offsetof(Config, busClock) == 8 && offsetof(Config, i2cHz) == 12);
+static_assert(offsetof(Config, spiHz) == 16 && offsetof(Config, uarts) == 24);
+static_assert(offsetof(Config, flow) == 25 && offsetof(Config, valid) == 26);
+static_assert(offsetof(Config, interruptMap) == 27 && offsetof(Config, targets) == 32);
+#else
 inline uint32_t number(firmware::FdtValue v) {
     return v.size==4 ? firmware::load_be32(v.bytes) : 0;
 }
@@ -54,6 +68,7 @@ constexpr SerialGroup groups[] = {
     SERIAL_GROUP("40000","4_12_13","4_ctsrts_14_15")
 #undef SERIAL_GROUP
 };
+#endif
 
 inline constexpr unsigned kI2cVector = 9u;
 inline constexpr unsigned kSpiVector = 10u;
@@ -64,6 +79,11 @@ constexpr unsigned source(unsigned vector) {
 static_assert(source(kI2cVector) == 8 && source(kSpiVector) == 19);
 
 inline Config discover(firmware::Tree t, bool headerConsole,Target *targets=nullptr) {
+#ifdef PECTIN_RUST_RP1
+    Config config{};
+    pectin_rp1_header_discover(firmware::view(t), headerConsole, targets, &config);
+    return config;
+#else
     using namespace firmware;
     Config c{};
     const auto g=t.ph(gpio), clk=t.ph(clockPath);
@@ -128,5 +148,6 @@ inline Config discover(firmware::Tree t, bool headerConsole,Target *targets=null
     }
     c.resolve();
     return c;
+#endif
 }
 } // namespace pectin::header

@@ -3,6 +3,14 @@
 #include "rp1_msi.hpp"
 
 namespace pectin::rp1 {
+inline constexpr const char *usbNodes[2] = {"/axi/pcie@1000120000/rp1/usb@200000",
+                                             "/axi/pcie@1000120000/rp1/usb@300000"};
+} // namespace pectin::rp1
+
+#ifdef PECTIN_RUST_RP1
+#include "../../crates/platform-rp1/native/firmware.hpp"
+#else
+namespace pectin::rp1 {
 inline bool supportsMsi(firmware::Tree t) {
     using namespace firmware;
     constexpr auto m = "/axi/msi-controller@1000130000";
@@ -49,9 +57,6 @@ inline bool ethInterrupt(firmware::Tree t) {
            cells(t.get(node, "interrupts"), {msi::eth, 4u});
 }
 
-inline constexpr const char *usbNodes[2] = {"/axi/pcie@1000120000/rp1/usb@200000",
-                                             "/axi/pcie@1000120000/rp1/usb@300000"};
-
 inline unsigned usbInterrupts(firmware::Tree t) {
     using namespace firmware;
     constexpr auto rp = "/axi/pcie@1000120000/rp1";
@@ -68,3 +73,4 @@ inline unsigned usbInterrupts(firmware::Tree t) {
            (host(usbNodes[1], 0x40300000, msi::usb1) ? 2u : 0u);
 }
 } // namespace pectin::rp1
+#endif

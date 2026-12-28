@@ -1,25 +1,10 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../.."
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-xcrun clang++ -std=c++20 -Idrivers/display -Iplatform/bcm2712 -Wall -Wextra -Werror \
-    -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
-    tests/drivers/display_properties_test.cpp -o "$work/check"
-"$work/check"
-echo "PASS display clock and EDID mailbox transactions"
-xcrun clang++ -std=c++20 -Idrivers/display -Wall -Wextra -Werror \
-    -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
-    tests/drivers/monitor_controller_test.cpp -o "$work/ddc"
-"$work/ddc"
-echo "PASS HDMI monitor reads and SCDC writes"
-xcrun clang++ -std=c++20 -Idrivers/display -Wall -Wextra -Werror \
-    -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
-    tests/drivers/edid_extension_test.cpp -o "$work/extension"
-"$work/extension"
-echo "PASS EDID block count and DisplayID extension"
-xcrun clang++ -std=c++20 -Idrivers/display -Iplatform/bcm2712 -Wall -Wextra -Werror \
-    -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
-    tests/drivers/hdr_test.cpp -o "$work/hdr"
-"$work/hdr"
-echo "PASS HDR display data, InfoFrame and pointer colors"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-fno-sanitize-recover=all --features=asan --features=ubsan \
+    //tests/drivers:display_properties_cpp //tests/drivers:display_properties_rust \
+    //tests/drivers:monitor_controller_cpp //tests/drivers:monitor_controller_rust \
+    //tests/drivers:edid_extension_cpp //tests/drivers:edid_extension_rust \
+    //tests/drivers:hdr_cpp //tests/drivers:hdr_rust

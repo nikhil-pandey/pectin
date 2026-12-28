@@ -12,9 +12,22 @@ struct Delivery {
     uint32_t count;
 };
 
+// An empty result needs another byte. Otherwise answered is the opcode of
+// a local response, or zero to forward the borrowed command to the chip.
+struct BlueToolPacket {
+    const uint8_t *bytes;
+    uint32_t count;
+    uint16_t answered;
+};
+
+enum class Publication : uint8_t { Unchanged = 0, Counters = 1, WithChip = 2 };
+
 // The service zeroes both parsers and the report at allocation. Its port
 // lock protects these borrows. Discard advances a local copy of H4Commands.
 extern "C" {
+bool pectin_bluetooth_is_bluetool(const char (*process)[32]) noexcept;
+BlueToolPacket pectin_bluetooth_bluetool_command(uint8_t (*packet)[264], uint32_t *used, uint8_t byte) noexcept;
+Publication pectin_bluetooth_publication(const ChipReports *before, const ChipReports *report) noexcept;
 bool pectin_bluetooth_commands_idle(const H4Commands *) noexcept;
 uint16_t pectin_bluetooth_command(H4Commands *, uint8_t byte) noexcept;
 void pectin_bluetooth_sent(ChipReports *, uint16_t opcode) noexcept;
@@ -84,5 +97,9 @@ static_assert(offsetof(H4Receive, data) == 0 && offsetof(H4Receive, packet) == 6
 static_assert(offsetof(H4Receive, used) == 264 && offsetof(H4Receive, passthrough) == 266);
 static_assert(sizeof(Delivery) == 16 && alignof(Delivery) == 8);
 static_assert(offsetof(Delivery, bytes) == 0 && offsetof(Delivery, count) == 8);
+static_assert(sizeof(BlueToolPacket) == 16 && alignof(BlueToolPacket) == 8);
+static_assert(offsetof(BlueToolPacket, bytes) == 0 && offsetof(BlueToolPacket, count) == 8);
+static_assert(offsetof(BlueToolPacket, answered) == 12);
+static_assert(sizeof(Publication) == 1 && alignof(Publication) == 1);
 
 } // namespace pectin::bt

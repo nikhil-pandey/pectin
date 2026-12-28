@@ -4,6 +4,9 @@
 #include "opaque_plane.hpp"
 #include "hvs_layout.hpp"
 #include "bcm2712_resources.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/link_policy.hpp"
+#endif
 
 namespace pectin::scanout_image {
 inline constexpr uint32_t global_offset = 0x20;
@@ -64,6 +67,13 @@ static_assert(((opaque_plane::prefetch(false, 0) | opaque_plane::prefetch(false,
 
 [[nodiscard]] constexpr bool compose(bool later, uint32_t port, uint32_t width,
     uint32_t height, uint64_t base, uint32_t stride, uint32_t context, bool ten_bits, Image& image) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(sizeof(Image) == 44 && alignof(Image) == 4 && offsetof(Image, control) == 40);
+    if (!__builtin_is_constant_evaluated()) {
+        const display_link::PlaneRequest input{base, width, height, stride, context, port, later, ten_bits};
+        return pectin_display_plane(&input, &image);
+    }
+#endif
     if (port > 1 || !plane_program::project<descriptor>({{width, height}, stride}, context, base, image))
         return false;
     const auto header = opaque_plane::primary(later, ten_bits);

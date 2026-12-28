@@ -27,30 +27,42 @@ void timer(void *) noexcept {
 
 // The Pi's heartbeat: two 70 ms beats per period, which shortens from
 // 1260 ms at idle towards 300 ms as the one-minute load average rises.
+#ifdef PECTIN_RUST_BOARD
+Heartbeat heartbeat_timing() noexcept {
+#else
 uint32_t heartbeat_ms() noexcept {
+#endif
     struct {
         uint32_t ldavg[3];
         long fscale;
     } load{};
     size_t size = sizeof load;
-    if (kpi_kernel_sysctlbyname("vm.loadavg", &load, &size, nullptr, 0) || size != sizeof load ||
-        load.fscale <= 0)
-        return 1260;
+    const bool ok = !kpi_kernel_sysctlbyname("vm.loadavg", &load, &size, nullptr, 0) && size == sizeof load;
+#ifdef PECTIN_RUST_BOARD
+    return pectin_led_heartbeat(load.ldavg[0], ok ? load.fscale : 0);
+#else
+    if (!ok || load.fscale <= 0) return 1260;
     const uint64_t scale = static_cast<uint64_t>(load.fscale);
     return 300 + static_cast<uint32_t>(6720 * scale / (5ull * load.ldavg[0] + 7 * scale));
+#endif
 }
 
 void heartbeat(void *) noexcept {
     for (;;) {
+#ifdef PECTIN_RUST_BOARD
+        const auto [beat, short_pause, long_pause] = heartbeat_timing();
+#else
         const uint32_t period = heartbeat_ms();
+        const uint32_t beat = 70, short_pause = period / 4 - beat, long_pause = period - period / 4 - beat;
+#endif
         drive(true);
-        kpi_IOSleep(70);
+        kpi_IOSleep(beat);
         drive(false);
-        kpi_IOSleep(period / 4 - 70);
+        kpi_IOSleep(short_pause);
         drive(true);
-        kpi_IOSleep(70);
+        kpi_IOSleep(beat);
         drive(false);
-        kpi_IOSleep(period - period / 4 - 70);
+        kpi_IOSleep(long_pause);
     }
 }
 
@@ -66,8 +78,12 @@ bool start() noexcept {
         klog("[pectin:led] ACT pin %u is not an output, leaving it alone\n", c.pin);
         return false;
     }
+#ifdef PECTIN_RUST_BOARD
+    drive(pectin_led_initial(c.start, active_low, (bank.rd32(aon_gpio::kData) & mask) != 0));
+#else
     const bool lit = ((bank.rd32(aon_gpio::kData) & mask) != 0) != active_low;
     drive(c.start == Start::on || (c.start == Start::keep && lit));
+#endif
     switch (c.trigger) {
     case Trigger::on: drive(true); break;
     case Trigger::sd: __atomic_store_n(&follows_sd, true, __ATOMIC_RELEASE); break;

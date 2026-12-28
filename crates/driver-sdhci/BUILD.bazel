@@ -1,0 +1,52 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    [
+        "native/bus.hpp",
+        "native/card_layout.hpp",
+        "native/command.hpp",
+        "native/transfer.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_static_library(
+    name = "driver-sdhci",
+    srcs = [
+        "src/bus.rs",
+        "src/card_layout.rs",
+        "src/command.rs",
+        "src/ffi.rs",
+        "src/ffi/bus.rs",
+        "src/ffi/command.rs",
+        "src/identity.rs",
+        "src/lib.rs",
+        "src/transfer.rs",
+    ],
+    crate_name = "pectin_driver_sdhci",
+    edition = "2024",
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-sdhci"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-sdhci"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:partition_cpp",
+        "//tests/drivers:partition_rust",
+        "//tests/drivers:sdhci_cpp",
+        "//tests/drivers:sdhci_rust",
+    ],
+)

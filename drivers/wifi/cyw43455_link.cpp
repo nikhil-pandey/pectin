@@ -58,8 +58,12 @@ ControlLink::~ControlLink() {
 }
 
 void ControlLink::update_credits(const SdpcmHeader &header) noexcept {
+#ifdef PECTIN_RUST_WIFI
+    credit_ = pectin_wifi_credit(sequence_, header.credit);
+#else
     const auto advance = static_cast<uint8_t>(header.credit - sequence_);
     credit_ = advance > 0x40u ? static_cast<uint8_t>(sequence_ + 2u) : header.credit;
+#endif
     priority_flow_ = header.flow;
 }
 

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+//! Synchronous link synthesis ABI declared by native/link_policy.hpp.
+#![allow(unsafe_code, reason = "C linkage and borrowed native images")]
+
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+
+use crate::link::{
+    self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
+};
+
+const _: () = {
+    assert!(size_of::<Axis>() == 8 && align_of::<Axis>() == 2);
+    assert!(
+        offset_of!(Axis, blanking) == 2
+            && offset_of!(Axis, front) == 4
+            && offset_of!(Axis, sync) == 6
+    );
+    assert!(size_of::<Request>() == 24 && align_of::<Request>() == 4);
+    assert!(offset_of!(Request, v) == 8 && offset_of!(Request, hpositive) == 16);
+    assert!(offset_of!(Request, vpositive) == 17 && offset_of!(Request, hz) == 20);
+    assert!(size_of::<Raster>() == 36 && align_of::<Raster>() == 4);
+    assert!(offset_of!(Raster, y2alt) == 16 && offset_of!(Raster, counts) == 20);
+    assert!(size_of::<AviImage>() == 36 && align_of::<AviImage>() == 4);
+    assert!(size_of::<Plan>() == 48 && align_of::<Plan>() == 8);
+    assert!(offset_of!(Plan, divider) == 8 && offset_of!(Plan, nominal) == 16);
+    assert!(offset_of!(Plan, count) == 24 && offset_of!(Plan, divider_word) == 28);
+    assert!(
+        offset_of!(Plan, count_word) == 32
+            && offset_of!(Plan, word_mode) == 36
+            && offset_of!(Plan, profile) == 40
+    );
+    assert!(size_of::<Channel>() == 24 && align_of::<Channel>() == 4);
+    assert!(offset_of!(Channel, head) == 8 && offset_of!(Channel, active) == 20);
+    assert!(size_of::<PlaneRequest>() == 32 && align_of::<PlaneRequest>() == 8);
+    assert!(offset_of!(PlaneRequest, width) == 8 && offset_of!(PlaneRequest, height) == 12);
+    assert!(offset_of!(PlaneRequest, stride) == 16 && offset_of!(PlaneRequest, context) == 20);
+    assert!(
+        offset_of!(PlaneRequest, port) == 24
+            && offset_of!(PlaneRequest, later) == 28
+            && offset_of!(PlaneRequest, ten_bits) == 29
+    );
+    assert!(
+        size_of::<Plane>() == 44 && align_of::<Plane>() == 4 && offset_of!(Plane, control) == 40
+    );
+    assert!(size_of::<Storage>() == 24 && align_of::<Storage>() == 8);
+    assert!(
+        offset_of!(Storage, stride) == 8
+            && offset_of!(Storage, slot) == 12
+            && offset_of!(Storage, height) == 16
+    );
+    assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
+    assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
+};
+
+// SAFETY: tmds_link.hpp checks the three integer codes before casting to Rate.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_classify(hz: u64) -> u32 {
+    link::classify(hz) as u32
+}
+
+// SAFETY: receiver_gate.hpp supplies a decoded clock and SCDC flag by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_permits(hz: u32, limit_millions: u32, scdc: bool) -> bool {
+    link::permits(hz, limit_millions, scdc)
+}
+
+/// # Safety
+/// Supply exclusive writable storage for a single Plan until return.
+// SAFETY: board_clock.hpp lends a stack result. An empty plan has a zero divider.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_make_plan(hz: u32, out: &mut MaybeUninit<Plan>) {
+    out.write(link::make_plan(hz).unwrap_or_default());
+}
+
+// SAFETY: board_timing.hpp passes one vertical axis by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_fits_vertical(v: Axis) -> bool {
+    link::fits_vertical(v.active, v.blanking, v.front, v.sync)
+}
+
+/// # Safety
+/// Supply an initialized immutable request and disjoint exclusive writable
+/// storage for the image. Both must stay live until return.
+// SAFETY: board_timing.hpp passes separate records. The base is a numeric device address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_raster(
+    request: &Request,
+    address: u64,
+    stride: u32,
+    out: &mut MaybeUninit<Raster>,
+) -> bool {
+    let Some(image) = link::raster(request, address, stride) else {
+        return false;
+    };
+    out.write(image);
+    true
+}
+
+// SAFETY: output_signal.hpp supplies the previous word and sync flags by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_startup(old: u32, hpositive: bool, vpositive: bool) -> u32 {
+    link::startup(old, hpositive, vpositive)
+}
+
+/// # Safety
+/// Supply exclusive storage for nine aligned words for this call.
+// SAFETY: output_signal.hpp passes a complete AVI image as a single output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_avi(
+    width: u16,
+    height: u16,
+    vic: u8,
+    hdr: bool,
+    out: &mut MaybeUninit<AviImage>,
+) -> bool {
+    let Some(image) = link::metadata(width, height, vic, hdr) else {
+        return false;
+    };
+    out.write(image);
+    true
+}
+
+/// # Safety
+/// Supply exclusive writable storage for one Channel for this call.
+// SAFETY: hvs_layout.hpp supplies a local output and passes scalar indices.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_channel(
+    later: bool,
+    index: u32,
+    out: &mut MaybeUninit<Channel>,
+) {
+    out.write(link::channel(later, index));
+}
+
+/// # Safety
+/// Supply a live, initialized request and exclusive writable storage for a
+/// separate plane image for this call.
+// SAFETY: board_planes.hpp lends its request and caller-owned output synchronously.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_plane(
+    input: &PlaneRequest,
+    out: &mut MaybeUninit<Plane>,
+) -> bool {
+    let Some(image) = link::plane(input) else {
+        return false;
+    };
+    out.write(image);
+    true
+}
+
+// SAFETY: display_session.hpp supplies numeric addresses and sizes by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_storage_fits(input: Storage) -> bool {
+    input.fits()
+}
+
+// SAFETY: These by-value address ranges are never dereferenced.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_separate(a: Storage, b: Storage) -> bool {
+    link::separate(a, b)
+}
+
+// SAFETY: display_session.hpp passes scalar rates and receives a checked by-value layout.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_clock_floor(target: u32, peer: u32, paired: bool) -> Rates {
+    link::clock_floor(target, peer, paired)
+}
+
+// SAFETY: Only frequencies and the firmware ownership flag cross the boundary.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_clock_request(
+    target: u32,
+    peer: u32,
+    m2mc: u32,
+    disp: u32,
+    firmware: bool,
+    floor: Rates,
+) -> Rates {
+    link::clock_request(target, peer, m2mc, disp, firmware, floor)
+}
+
+// SAFETY: checked_clocks.hpp checks the integer codes against its Status values.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_clock_status(
+    index: u8,
+    hz: u32,
+    minimum: u32,
+    first_max: u32,
+    third_max: u32,
+) -> u8 {
+    link::clock_status(index, hz, minimum, first_max, third_max) as u8
+}

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/platform-mailbox/native/mailbox.hpp"
+#else
 #include <stdint.h>
 
 namespace pectin::display_guard {
@@ -26,3 +29,4 @@ constexpr bool frame(const uint32_t* words, uint32_t count, uint32_t tag,
 }
 
 } // namespace pectin::display_guard
+#endif

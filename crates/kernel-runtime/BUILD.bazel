@@ -1,7 +1,10 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
-exports_files(["native/startup_policy.hpp"], visibility = ["//tests/drivers:__pkg__"])
+exports_files(
+    ["native/startup_policy.hpp", "native/vmm_identity.hpp"],
+    visibility = ["//tests/drivers:__pkg__"],
+)
 
 rust_static_library(
     name = "kernel-runtime",
@@ -9,6 +12,7 @@ rust_static_library(
         "src/ffi.rs",
         "src/lib.rs",
         "src/startup.rs",
+        "src/vmm_identity.rs",
     ],
     crate_name = "pectin_kernel_runtime",
     edition = "2024",
@@ -30,6 +34,8 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/drivers:identity_cpp",
+        "//tests/drivers:identity_rust",
         "//tests/drivers:startup_cpp",
         "//tests/drivers:startup_rust",
     ],

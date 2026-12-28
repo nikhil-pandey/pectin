@@ -4,11 +4,24 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root="$here/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-    -I"$root/platform/bcm2712" -I"$root/drivers/wifi" -I"$root/drivers/video" \
-    "$here/hevc_identity_test.cpp" -o "$work/identity"
+if test "${1:-}" = --binaries; then
+    binaries=$2
+    shift
+else
+    (
+        cd "$root"
+        bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+            --symlink_prefix="$work/bazel-" --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+            --cxxopt=-O1 --cxxopt=-g --features=asan --features=ubsan \
+            //tests/drivers:hevc_identity_cpp //tests/drivers:hevc_identity_rust
+    )
+    binaries="$work/bazel-bin/tests/drivers"
+fi
 expect() {  # expect <accepted|refused> <device tree> <what>
-    [ "$("$work/identity" "$2")" = "$1" ] || { echo "FAIL $3: not $1"; exit 1; }
+    for implementation in cpp rust; do
+        identity="$binaries/hevc_identity_$implementation"
+        [ "$("$identity" "$2")" = "$1" ] || { echo "FAIL $implementation $3: not $1"; exit 1; }
+    done
 }
 for base in "${2%/*}"/bcm2712*rpi-*.dtb; do expect accepted "$base" "${base##*/}"; done
 dtb="$work/other.dtb"

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+// C ABI shared by the display headers. Buffers and state are borrowed only
+// for one call. The native caller keeps ownership of all mappings and locks.
+namespace pectin::display {
+
+struct Raster;
+struct SwapReceipts;
+struct AwaitedSwaps;
+struct SurfaceDisplays;
+struct ScanoutOutput { uint32_t width, height, port, filter; };
+struct ConsoleMove { uint32_t release, text_mode, acquire; };
+
+enum class ConversionEvent : uint32_t {
+    Rejected = 0, Copied = 1, Failed = 2, Expired = 3, Superseded = 4, Early = 5, OtherHeld = 6, Acquire = 7
+};
+struct ConversionChange { bool invalid, early_swap, early_superseded, redraw; };
+static_assert(sizeof(ConversionEvent) == 4 && sizeof(ConversionChange) == 4 && alignof(ConversionChange) == 1);
+static_assert(sizeof(ScanoutOutput) == 16 && alignof(ScanoutOutput) == 4);
+static_assert(sizeof(ConsoleMove) == 12 && alignof(ConsoleMove) == 4);
+
+namespace scanout {
+struct Rect;
+struct Samples;
+struct SoftwarePlane;
+}
+namespace hvs { struct Plane; }
+namespace cursor { struct Span; struct Update; }
+namespace overscan { struct Sink; }
+namespace tint {
+struct Matrix;
+struct Filter;
+struct Colors;
+struct Light;
+struct DisplayTint;
+struct Displays;
+struct Again;
+}
+
+struct RowAccess {
+    uint32_t (*read)(const uint32_t *row, uint32_t x) noexcept;
+    void (*write)(uint32_t *row, uint32_t x, uint32_t pixel) noexcept;
+    void (*copy_opaque)(uint32_t *dst, const uint32_t *src, uint32_t width) noexcept;
+};
+static_assert(sizeof(RowAccess) == 24 && alignof(RowAccess) == 8);
+static_assert(offsetof(RowAccess, write) == 8 && offsetof(RowAccess, copy_opaque) == 16);
+
+extern "C" {
+void pectin_scanout_draw_row(const uint32_t *src, uint32_t *dst, uint32_t input, uint32_t width,
+                             bool opaque, const RowAccess *access) noexcept;
+bool pectin_scanout_fits(scanout::Rect area, uint32_t width, uint32_t height) noexcept;
+void pectin_scanout_extent(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
+void pectin_scanout_inset(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
+void pectin_scanout_layout(uint32_t w, uint32_t h, Raster output, uint32_t capacity, bool direct, Raster *out) noexcept;
+bool pectin_scanout_scaled(Raster raster, Raster output) noexcept;
+bool pectin_scanout_drawable(
+    Raster image, uint64_t bytes, Raster target, scanout::Rect from, scanout::Rect to) noexcept;
+void pectin_scanout_samples(uint32_t input, uint32_t output, scanout::Samples *out) noexcept;
+void pectin_scanout_advance(scanout::Samples *samples) noexcept;
+uint32_t pectin_scanout_channel(uint32_t src, uint32_t dst, uint32_t weight) noexcept;
+uint32_t pectin_scanout_over(uint32_t src, uint32_t dst) noexcept;
+uint32_t pectin_scanout_bgra(uint32_t rgba) noexcept;
+void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
+uint32_t pectin_scanout_software(const uint32_t *words, scanout::SoftwarePlane *planes, uint32_t *background) noexcept;
+uint32_t pectin_scanout_pointer_word(uint32_t control) noexcept;
+uint32_t pectin_scanout_coefficient(uint32_t i) noexcept;
+void pectin_scanout_desktop(
+    hvs::Plane *plane, const uint32_t *base, Raster source, ScanoutOutput output, scanout::Rect area) noexcept;
+void pectin_scanout_cursor_plane(
+    hvs::Plane *plane, scanout::Rect rect, scanout::Rect source, ScanoutOutput output,
+    uint64_t address, uint32_t control) noexcept;
+void pectin_scanout_span(uint32_t input, uint32_t output, uint32_t skip, uint32_t visible, cursor::Span *out) noexcept;
+uint32_t pectin_scanout_row_bytes(uint32_t width) noexcept;
+uint32_t pectin_scanout_premultiply(uint32_t pixel) noexcept;
+uint32_t pectin_scanout_cursor_pixel(uint32_t pixel, uint32_t white, const tint::Light *tint) noexcept;
+void pectin_scanout_cursor_read(const uint32_t *words, cursor::Update *out) noexcept;
+bool pectin_scanout_accepts(const cursor::Update *cursor, Raster image, uint64_t bytes, uint32_t format) noexcept;
+uint32_t pectin_scanout_change(
+    const cursor::Update *cursor, scanout::Rect previous, int32_t width, int32_t height, bool changed) noexcept;
+uint32_t pectin_scanout_available(const uint32_t *images, uint32_t live, uint32_t pending) noexcept;
+ConversionChange pectin_scanout_conversion(ConversionEvent event, bool invalid, bool early_swap) noexcept;
+bool pectin_scanout_draw_lost(bool current, uint32_t draw) noexcept;
+uint64_t pectin_scanout_resolve_us(uint64_t hardware, uint64_t buffers, uint64_t total) noexcept;
+uint64_t pectin_scanout_sleep_us(uint32_t left, uint64_t remaining) noexcept;
+uint32_t pectin_scanout_woke(uint32_t left, bool interrupt) noexcept;
+uint32_t pectin_scanout_begin(SwapReceipts *receipts) noexcept;
+bool pectin_scanout_claim(SwapReceipts *receipts, uint64_t ticket) noexcept;
+void pectin_scanout_complete(SwapReceipts *receipts, uint32_t ticket) noexcept;
+bool pectin_scanout_ready(const SwapReceipts *receipts, uint64_t ticket, uint64_t mode) noexcept;
+uint32_t pectin_scanout_open(AwaitedSwaps *swaps, uint32_t surface) noexcept;
+bool pectin_scanout_defer(AwaitedSwaps *swaps, uint32_t surface, uint32_t display) noexcept;
+bool pectin_scanout_drawing(const AwaitedSwaps *swaps, uint32_t surface) noexcept;
+uint32_t pectin_scanout_displays(const AwaitedSwaps *swaps, uint32_t surface) noexcept;
+bool pectin_scanout_waiting(const AwaitedSwaps *swaps, uint32_t ticket) noexcept;
+bool pectin_scanout_close(AwaitedSwaps *swaps, uint32_t ticket, uint32_t *displays) noexcept;
+void pectin_scanout_swapped(SurfaceDisplays *known, uint32_t surface, uint32_t display) noexcept;
+uint32_t pectin_scanout_find(const SurfaceDisplays *known, uint32_t surface) noexcept;
+void pectin_scanout_overscan(const uint8_t *cta, overscan::Sink *out) noexcept;
+uint8_t pectin_scanout_timing(overscan::Sink sink, bool preferred, uint8_t vic) noexcept;
+void pectin_scanout_console(ConsoleMove *out) noexcept;
+void pectin_scanout_after(const tint::Matrix *matrix, const tint::Matrix *first, tint::Matrix *out) noexcept;
+uint32_t pectin_scanout_matrix(uint64_t location, const tint::Matrix *matrix) noexcept;
+uint32_t pectin_scanout_filter(tint::Filter *filter) noexcept;
+bool pectin_scanout_contrast(uint32_t bits, uint32_t *out) noexcept;
+uint32_t pectin_scanout_tone(const tint::Colors *colors) noexcept;
+void pectin_scanout_light(const tint::Colors *colors, tint::Light *out) noexcept;
+uint32_t pectin_scanout_light_tone(const tint::Light *light, uint32_t code) noexcept;
+void pectin_scanout_apply(const tint::Light *light, uint32_t *rgb) noexcept;
+bool pectin_scanout_set(tint::Displays *displays, uint32_t which, const tint::Colors *colors, uint64_t now) noexcept;
+bool pectin_scanout_give_matrix(
+    tint::Displays *displays, uint32_t which, uint32_t source, const tint::Matrix *matrix,
+    uintptr_t client, uint64_t now) noexcept;
+bool pectin_scanout_give_tone(
+    tint::Displays *displays, uint32_t which, uint32_t source, uint32_t value, uintptr_t client, uint64_t now) noexcept;
+bool pectin_scanout_leave(tint::Displays *displays, uint32_t which, uintptr_t client, uint64_t now) noexcept;
+void pectin_scanout_show(tint::DisplayTint *display, uint32_t surface, uint32_t id, uint64_t now) noexcept;
+void pectin_scanout_drawn(tint::Displays *displays, uint32_t surface) noexcept;
+bool pectin_scanout_stale(const tint::DisplayTint *display) noexcept;
+uint32_t pectin_scanout_candidate(const tint::DisplayTint *display, uint32_t given_up, uint64_t now) noexcept;
+bool pectin_scanout_free(uint32_t state, uint64_t age) noexcept;
+bool pectin_scanout_waits(const tint::Again *again, uint32_t state, uint64_t age) noexcept;
+void pectin_scanout_swap(tint::Again *again, uint32_t surface, uint32_t own) noexcept;
+uint32_t pectin_scanout_end(tint::Again *again) noexcept;
+}
+
+} // namespace pectin::display

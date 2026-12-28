@@ -6,12 +6,19 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::h4::{ChipReports, H4Commands, H4Data, H4Receive};
+use crate::h4::{self, BlueToolCommand, ChipReports, H4Commands, H4Data, H4Receive, Publication};
 
 #[repr(C)]
 pub struct Delivery {
     bytes: *const u8,
     count: u32,
+}
+
+#[repr(C)]
+pub struct BlueToolPacket {
+    bytes: *const u8,
+    count: u32,
+    answered: u16,
 }
 
 const _: () = {
@@ -39,7 +46,56 @@ const _: () = {
     assert!(offset_of!(H4Receive, used) == 264 && offset_of!(H4Receive, passthrough) == 266);
     assert!(size_of::<Delivery>() == 16 && align_of::<Delivery>() == 8);
     assert!(offset_of!(Delivery, bytes) == 0 && offset_of!(Delivery, count) == 8);
+    assert!(size_of::<BlueToolPacket>() == 16 && align_of::<BlueToolPacket>() == 8);
+    assert!(offset_of!(BlueToolPacket, bytes) == 0 && offset_of!(BlueToolPacket, count) == 8);
+    assert!(offset_of!(BlueToolPacket, answered) == 12);
+    assert!(size_of::<Publication>() == 1 && align_of::<Publication>() == 1);
+    assert!(Publication::Unchanged as u8 == 0 && Publication::Counters as u8 == 1);
+    assert!(Publication::WithChip as u8 == 2);
 };
+
+/// # Safety
+/// Lend the 32 initialized bytes of the process name immutably for this call.
+// SAFETY: bt_acquire_port clears the local name buffer before kpi_proc_selfname.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_is_bluetool(process: &[u8; 32]) -> bool {
+    h4::is_bluetool(process)
+}
+
+/// # Safety
+/// Supply separate, initialized and aligned packet storage and byte count
+/// exclusively. Consume the result before changing or reusing the storage.
+// SAFETY: handle_bluetool_tx_locked holds the port lock over the zero-initialized
+// command state and consumes the returned bytes before appending the next byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_bluetool_command(
+    packet: &mut [u8; 264],
+    used: &mut u32,
+    byte: u8,
+) -> BlueToolPacket {
+    let (bytes, answered) = match h4::bluetool_command(packet, used, byte) {
+        BlueToolCommand::Pending => (&[][..], 0),
+        BlueToolCommand::Forward(command) => (command, 0),
+        BlueToolCommand::Answer(opcode, reply) => (reply, opcode),
+    };
+    BlueToolPacket {
+        bytes: bytes.as_ptr(),
+        count: bytes.len() as u32,
+        answered,
+    }
+}
+
+/// # Safety
+/// Lend aligned, initialized report snapshots immutably for this call.
+// SAFETY: bt_io_worker copies both snapshots under the lock and compares
+// the copies after unlocking. Neither pointer refers to live driver state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_publication(
+    before: &ChipReports,
+    report: &ChipReports,
+) -> Publication {
+    report.publication(before)
+}
 
 /// # Safety
 /// Lend aligned, initialized command state immutably for this call.

@@ -2,6 +2,9 @@
 
 #include <stdint.h>
 #include "vc_mailbox.hpp"
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/platform-mailbox/native/mailbox.hpp"
+#endif
 
 // VideoCore property channel. Payload capacity is the larger of request
 // and reply. The third word initially holds request bytes and is replaced
@@ -20,6 +23,7 @@ struct Tag {
         static_assert(sizeof...(Args) <= Capacity);
     }
 
+#ifndef PECTIN_RUST_BOARD
     void encode(uint32_t *&cursor) const noexcept {
         *cursor++ = id;
         *cursor++ = sizeof data;
@@ -32,10 +36,12 @@ struct Tag {
         status = *cursor++;
         for (auto &item : data) item = *cursor++;
     }
+#endif
 
     bool replied() const noexcept { return status == (0x80000000u | sizeof data); }
 };
 
+#ifndef PECTIN_RUST_BOARD
 template<unsigned Padding = 0, class Send, unsigned... Sizes>
 bool exchange(Send send, uint32_t &response, Tag<Sizes> &...tags) noexcept {
     constexpr unsigned count = 3 + Padding + ((3 + Sizes) + ...);
@@ -106,5 +112,6 @@ bool blank_selected(Send send_locked, uint32_t index, bool blank) noexcept {
     const bool restored = set(0x48013, 0);
     return done && restored;
 }
+#endif
 
 } // namespace pectin::mbox::property

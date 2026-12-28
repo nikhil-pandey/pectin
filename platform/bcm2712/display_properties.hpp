@@ -6,6 +6,17 @@
 // Firmware overwrites the request in place. Validate the entire reply before publishing it.
 namespace pectin::mbox::display_properties {
 
+#ifdef PECTIN_RUST_BOARD
+inline bool clock(uint32_t id) noexcept {
+    return property::pectin_mailbox_display_clock(id);
+}
+
+template<class Send, unsigned N>
+bool checked(Send send, property::Tag<N> &tag) noexcept {
+    static_assert(N == 2 || N == 3 || N == 34);
+    return property::single(send, tag, true);
+}
+#else
 constexpr bool clock(uint32_t id) noexcept {
     return id == kClkM2mc || id == kClkPixelBvb || id == kClkDisp;
 }
@@ -33,6 +44,7 @@ bool checked(Send send, property::Tag<N> &tag) noexcept {
                result.status == outcome::rate;
     }, tag);
 }
+#endif
 
 template<class Send>
 bool read_rate(Send send, uint32_t property_id, uint32_t id, uint32_t *hz) noexcept {

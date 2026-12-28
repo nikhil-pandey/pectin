@@ -1,0 +1,51 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    [
+        "native/boot.hpp",
+        "native/storage.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_static_library(
+    name = "driver-storage",
+    srcs = [
+        "src/block.rs",
+        "src/boot.rs",
+        "src/fdt.rs",
+        "src/ffi.rs",
+        "src/gpt.rs",
+        "src/lib.rs",
+    ],
+    crate_name = "pectin_driver_storage",
+    edition = "2024",
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-storage"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-storage"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:block_cpp",
+        "//tests/drivers:block_rust",
+        "//tests/drivers:media_cpp",
+        "//tests/drivers:media_rust",
+        "//tests/drivers:partition_cpp",
+        "//tests/drivers:partition_rust",
+        "//tests/drivers:request_cpp",
+        "//tests/drivers:request_rust",
+    ],
+)

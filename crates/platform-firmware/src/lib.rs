@@ -1,0 +1,51 @@
+//! Read the bounded firmware copy through the existing platform tree parser.
+#![no_std]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+use core::ffi::CStr;
+
+mod ffi;
+pub use ffi::{Property, Tree};
+
+impl Tree<'_> {
+    /// Match every byte, including the final NUL and any embedded separators.
+    #[inline(always)]
+    pub fn text(&self, node: &CStr, key: &CStr, expected: &[u8]) -> bool {
+        self.get(node, key) == Some(expected)
+    }
+
+    #[inline(always)]
+    pub fn cells(&self, node: &CStr, key: &CStr, expected: &[u32]) -> bool {
+        self.get(node, key)
+            .is_some_and(|bytes| cells(bytes, expected))
+    }
+
+    #[inline(always)]
+    pub fn ph(&self, node: &CStr) -> u32 {
+        match self.get(node, c"phandle") {
+            Some([a, b, c, d]) => match u32::from_be_bytes([*a, *b, *c, *d]) {
+                u32::MAX => 0,
+                handle => handle,
+            },
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    pub fn enabled(&self, node: &CStr) -> bool {
+        matches!(self.get(node, c"status"), None | Some(b"okay\0" | b"ok\0"))
+    }
+}
+
+/// Compare a whole property or one tuple in a longer list of big-endian cells.
+#[inline(always)]
+pub fn cells(bytes: &[u8], expected: &[u32]) -> bool {
+    let (words, tail) = bytes.as_chunks::<4>();
+    tail.is_empty()
+        && words
+            .iter()
+            .map(|word| u32::from_be_bytes(*word))
+            .eq(expected.iter().copied())
+}

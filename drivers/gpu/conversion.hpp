@@ -1,5 +1,8 @@
 #pragma once
 #include <stdint.h>
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpu/native/submission.hpp"
+#endif
 
 namespace pectin::v3d {
 
@@ -19,8 +22,12 @@ Buffer *find_conversion(Buffer *table, uint32_t end, Surface *surface, uintptr_t
     for (uint32_t i = 0; i < end; ++i) {
         auto &entry = table[i];
         if (!entry.used || entry.scanout_source != surface || entry.owner != owner) continue;
+#ifdef PECTIN_CPP_REFERENCE
         const uint64_t stride = entry.scanout_pitch;
         if (stride >= uint64_t(width) * 4 && stride * height <= entry.size_bytes)
+#else
+        if (pectin_gpu_conversion(entry.scanout_pitch, entry.size_bytes, width, height))
+#endif
             return &entry;
     }
     return nullptr;

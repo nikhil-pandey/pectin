@@ -710,8 +710,14 @@ void restart_tx_locked() noexcept {
     d.tx_kick_pending = false;
     if (d.tx_head == d.tx_tail) return;
     const uint32_t ring = uint32_t(to_rp1_dma(d.physical[gem::transmit]));
-    const uint32_t next = (d.mmio.rd32(gem::tx_base) - ring) / sizeof(gem::Descriptor);
-    if ((next & TxRing::mask) != d.tx_head) d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
+    const uint32_t pointer = d.mmio.rd32(gem::tx_base);
+#ifdef PECTIN_CPP_REFERENCE
+    const uint32_t next = (pointer - ring) / sizeof(gem::Descriptor);
+    const bool restart = (next & TxRing::mask) != d.tx_head;
+#else
+    const bool restart = gem::pectin_ethernet_restart(pointer, ring, d.tx_head, TxRing::mask);
+#endif
+    if (restart) d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
 }
 
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
@@ -901,7 +907,11 @@ void macb_start(ifnet_t ifp) noexcept {
         if (!m) return;
 
         const size_t total_len = kpi_mbuf_pkthdr_len(m);
+#ifdef PECTIN_CPP_REFERENCE
         if (!d.running || total_len < gem::header_bytes || total_len > gem::max_frame) {
+#else
+        if (!d.running || !gem::pectin_ethernet_valid_length(total_len)) {
+#endif
             kpi_mbuf_freem(m);
             kpi_ifnet_stat_increment_out(ifp, 0u, 0u, 1u);
             continue;

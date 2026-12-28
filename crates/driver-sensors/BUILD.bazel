@@ -1,18 +1,29 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
-exports_files(["native/fan_policy.hpp"], visibility = ["//tests/drivers:__pkg__"])
+exports_files(
+    [
+        "native/cooling_policy.hpp",
+        "native/fan_policy.hpp",
+        "native/smc_policy.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
 
 rust_static_library(
     name = "driver-sensors",
     srcs = [
+        "src/cooling.rs",
         "src/fan.rs",
         "src/ffi.rs",
         "src/lib.rs",
+        "src/smc.rs",
+        "src/smc_ffi.rs",
     ],
     crate_name = "pectin_driver_sensors",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/platform-firmware"],
 )
 
 rust_clippy_test(

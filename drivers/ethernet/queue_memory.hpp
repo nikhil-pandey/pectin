@@ -18,10 +18,18 @@ void program_queues(Device &port, uint64_t rx, uint64_t tx, uint64_t parked, uin
     base(rx_base, rx_upper, rx);
     base(tx_base, tx_upper, tx);
     for (unsigned i = 0; i != 7; ++i) {
+#ifdef PECTIN_CPP_REFERENCE
         if (!(enabled & (2u << i))) continue;
-        port.wr32(secondary_rx + i * 4, uint32_t(parked));
-        port.wr32(secondary_tx + i * 4, uint32_t(parked + sizeof(Descriptor)));
-        port.wr32(secondary_disable + i * 4, ~0u);
+        const auto offset = i * 4;
+        const auto rx_low = uint32_t(parked);
+        const auto tx_low = uint32_t(parked + sizeof(Descriptor));
+#else
+        const auto [offset, rx_low, tx_low, active] = pectin_ethernet_secondary(i, enabled, parked);
+        if (!active) continue;
+#endif
+        port.wr32(secondary_rx + offset, rx_low);
+        port.wr32(secondary_tx + offset, tx_low);
+        port.wr32(secondary_disable + offset, ~0u);
     }
 }
 

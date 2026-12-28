@@ -6,6 +6,12 @@
 using namespace pectin;
 using namespace pectin::platform;
 
+#ifdef PECTIN_RUST_RP1
+#define CHECK_PCIE(...) assert(__VA_ARGS__)
+#else
+#define CHECK_PCIE(...) static_assert(__VA_ARGS__)
+#endif
+
 struct Writes {
     struct Entry { uint32_t offset, value; };
     Entry items[18]{};
@@ -124,15 +130,15 @@ static void verify_buffers() {
 int main() {
     static_assert(!is_bcm2712_d0(0xd04170) && is_bcm2712_d0(0xd04171));
     static_assert(is_bcm2712_d0(0x180) && is_bcm2712_d0(0x1a0));
-    static_assert(phys_to_bcm2712_dma(0) == 1ULL << 36);
-    static_assert(phys_to_rp1_dma(0xfffffffff) == 0x1fffffffff);
+    CHECK_PCIE(phys_to_bcm2712_dma(0) == 1ULL << 36);
+    CHECK_PCIE(phys_to_rp1_dma(0xfffffffff) == 0x1fffffffff);
     {
         // max-link-speed is one big-endian cell. Out-of-range values keep Gen 2.
         constexpr uint8_t gen[][4] = {{0, 0, 0, 1}, {0, 0, 0, 3}, {0, 0, 0, 0}, {0, 0, 0, 4}, {1, 0, 0, 3}};
-        static_assert(pcie::link_speed_limit(gen[0], 4) == 1 && pcie::link_speed_limit(gen[1], 4) == 3);
-        static_assert(pcie::link_speed_limit(gen[2], 4) == 2 && pcie::link_speed_limit(gen[3], 4) == 2);
-        static_assert(pcie::link_speed_limit(gen[4], 4) == 2 && pcie::link_speed_limit(gen[1], 8) == 2);
-        static_assert(pcie::link_speed_limit(nullptr, 0) == 2);
+        CHECK_PCIE(pcie::link_speed_limit(gen[0], 4) == 1 && pcie::link_speed_limit(gen[1], 4) == 3);
+        CHECK_PCIE(pcie::link_speed_limit(gen[2], 4) == 2 && pcie::link_speed_limit(gen[3], 4) == 2);
+        CHECK_PCIE(pcie::link_speed_limit(gen[4], 4) == 2 && pcie::link_speed_limit(gen[1], 8) == 2);
+        CHECK_PCIE(pcie::link_speed_limit(nullptr, 0) == 2);
     }
     verify_windows();
     verify_buffers();

@@ -2,6 +2,9 @@
 #pragma once
 
 #include <stdint.h>
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/link_policy.hpp"
+#endif
 
 namespace pectin::tmds_link {
 
@@ -37,6 +40,12 @@ enum class Rate { invalid, ordinary, high };
 // Classification does not check the sink's advertised rates, formats or
 // SCDC support. Ordinary unscrambled operation need not use SCDC.
 [[nodiscard]] constexpr Rate classify(uint64_t characters_per_second) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(static_cast<unsigned>(Rate::invalid) == 0 && static_cast<unsigned>(Rate::ordinary) == 1 &&
+                  static_cast<unsigned>(Rate::high) == 2);
+    if (!__builtin_is_constant_evaluated())
+        return static_cast<Rate>(pectin_display_classify(characters_per_second));
+#endif
     if (characters_per_second == 0 || characters_per_second > high_max_rate)
         return Rate::invalid;
     return characters_per_second <= ordinary_max_rate ? Rate::ordinary : Rate::high;

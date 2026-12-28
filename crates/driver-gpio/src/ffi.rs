@@ -1,4 +1,4 @@
-//! C linkage for native/requests.hpp.
+//! C linkage for native/requests.hpp and native/pin_policy.hpp.
 #![allow(
     unsafe_code,
     reason = "C linkage, a borrowed RP1 request header and the kernel panic trap"
@@ -6,9 +6,12 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+use crate::pins::{self, Mux};
 use crate::requests::{self, RequestHeader};
 
 const _: () = {
+    assert!(size_of::<Mux>() == 8 && align_of::<Mux>() == 4);
+    assert!(offset_of!(Mux, control) == 0 && offset_of!(Mux, pad) == 4);
     assert!(size_of::<RequestHeader>() == 40 && align_of::<RequestHeader>() == 4);
     assert!(offset_of!(RequestHeader, version) == 0 && offset_of!(RequestHeader, target) == 4);
     assert!(offset_of!(RequestHeader, direction) == 8 && offset_of!(RequestHeader, bias) == 12);
@@ -18,6 +21,35 @@ const _: () = {
         offset_of!(RequestHeader, read_count) == 32 && offset_of!(RequestHeader, timeout_ms) == 36
     );
 };
+
+// SAFETY: The caller passes scalar masks and a presence flag. The client stays native.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_claim_mask(
+    pin: u32,
+    has_client: bool,
+    reserved: u32,
+    used: u32,
+) -> u32 {
+    pins::claim_mask(pin, has_client, reserved, used)
+}
+
+// SAFETY: The control word and output-enable state are copied from the saved pin.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_pin_available(control: u32, enabled: bool) -> bool {
+    pins::pin_available(control, enabled)
+}
+
+// SAFETY: Only sampled register values and scalar settings cross this fixed-layout ABI.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_mux(
+    control: u32,
+    pad: u32,
+    function: u32,
+    bias: u32,
+    fast: bool,
+) -> Mux {
+    pins::mux(control, pad, function, bias, fast)
+}
 
 // SAFETY: The native Interface has a fixed u8 representation. Both inputs are copied.
 #[unsafe(no_mangle)]

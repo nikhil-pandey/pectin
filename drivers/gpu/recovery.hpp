@@ -1,8 +1,12 @@
 #pragma once
 #include <stdint.h>
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpu/native/recovery.hpp"
+#endif
 
 namespace pectin::v3d {
 
+#ifdef PECTIN_CPP_REFERENCE
 // The system management block remains accessible during reset. Do not query
 // the core or hub until the transition has completed.
 enum class Transition : uint32_t { Power = 0x400, Reset = 0 };
@@ -19,6 +23,7 @@ bool transition(Registers &sms, Transition action, Delay delay) noexcept {
     }
     return false;
 }
+#endif
 
 // Mapping writers publish under the buffer lock. Only the hardware queue
 // consumes the notification, immediately before submitting a job. Claim
@@ -41,11 +46,13 @@ struct MappingChanges {
     }
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 // Both controller commands must complete before consumers may use the result.
 template<class IssueAndWait>
 bool finish_writes(IssueAndWait command) noexcept {
     return command(1u << 8, 1u << 8) && command(1u | (2u << 1), 1u);
 }
+#endif
 
 // Reset and retry decisions are serialized by hw_lock. Buffer teardown
 // checks blocked() independently under the BO table lock.
@@ -69,7 +76,11 @@ struct Recovery {
 
     template<class Clock, class Retry>
     bool ready(Clock clock, Retry retry) const noexcept {
+#ifdef PECTIN_CPP_REFERENCE
         return !blocked() || (clock() - lastAttempt >= 1000000 && retry());
+#else
+        return !blocked() || (pectin_gpu_retry_due(clock(), lastAttempt) && retry());
+#endif
     }
 };
 
@@ -91,14 +102,19 @@ struct TileOverflow {
     unsigned regions() const noexcept { return count + unsigned(borrowed); }
 
     bool borrow(TileReserve &pool) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
         if (pool.state != TileReserve::State::Free || !pool.address || !pool.bytes || borrowed) return false;
         pool.state = TileReserve::State::InUse;
         borrowed = true;
         return true;
+#else
+        return pectin_gpu_borrow_tiles(this, &pool);
+#endif
     }
 
     template<class Release>
     unsigned retire(TileReserve &pool, bool idle, Release release) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
         if (borrowed) {
             pool.state = idle ? TileReserve::State::Free : TileReserve::State::Quarantined;
             borrowed = false;
@@ -107,10 +123,20 @@ struct TileOverflow {
         // Consume the ticket even then, so repeated cleanup cannot free them.
         const unsigned n = count;
         count = 0;
+#else
+        const auto n = pectin_gpu_retire_tiles(this, &pool, idle);
+#endif
         if (!idle) return n;
         if (n) release(handles, n);
         return 0;
     }
 };
+
+#ifndef PECTIN_CPP_REFERENCE
+static_assert(sizeof(TileReserve) == 12 && alignof(TileReserve) == 4);
+static_assert(offsetof(TileReserve, address) == 4 && offsetof(TileReserve, bytes) == 8);
+static_assert(sizeof(TileOverflow) == 24 && alignof(TileOverflow) == 4);
+static_assert(offsetof(TileOverflow, count) == 16 && offsetof(TileOverflow, borrowed) == 20);
+#endif
 
 } // namespace pectin::v3d

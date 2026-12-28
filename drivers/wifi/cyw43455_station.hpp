@@ -32,6 +32,37 @@ constexpr bool same_bytes(const uint8_t *a, const uint8_t *b, size_t count) noex
 
 inline constexpr uint8_t kAnyBssid[6]{};
 
+constexpr uint8_t kExtendedEventBytes = (197 + 7) / 8;
+
+enum class SaeRequest : unsigned { Invalid, Start, Abort };
+
+struct StationBss {
+    uint8_t bssid[6]{};
+    uint16_t chanspec = 0;
+    int16_t rssi = -128;
+    uint16_t rsn_bytes = 0;
+    uint8_t channel = 0;
+    bool sae_h2e = false;
+    uint8_t rsnxe_bytes = 0;
+    uint8_t rsnxe[kRsnxeMax];
+    uint8_t rsn[kRsnIeMax]{};
+};
+
+inline constexpr unsigned kWsecKeyBytes = 164;
+
+// Wi-Fi Multimedia access categories, in the order of macOS's queues.
+enum class AccessCategory : uint8_t { BestEffort, Background, Video, Voice };
+inline constexpr unsigned kAccessCategories = 4;
+inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
+    AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
+
+} // namespace pectin::wifi
+
+#if defined(PECTIN_RUST_WIFI)
+#include "station.hpp"
+#else
+namespace pectin::wifi {
+
 constexpr bool unicast_bssid(const uint8_t *bssid) noexcept {
     return !(bssid[0] & 1) && !same_bytes(bssid, kAnyBssid, 6);
 }
@@ -40,8 +71,6 @@ constexpr bool matches_bssid(const uint8_t *wanted, const uint8_t *reported) noe
     return unicast_bssid(reported) && (same_bytes(wanted, kAnyBssid, 6) ||
                                        same_bytes(wanted, reported, 6));
 }
-
-constexpr uint8_t kExtendedEventBytes = (197 + 7) / 8;
 
 constexpr void pack_sae_events(uint8_t (&request)[4 + kExtendedEventBytes],
                                const uint8_t (&legacy)[16]) noexcept {
@@ -60,8 +89,6 @@ constexpr uint64_t mac_number(const uint8_t *mac) noexcept {
     for (unsigned i = 0; i < 6; ++i) number = (number << 8) | mac[i];
     return number;
 }
-
-enum class SaeRequest : unsigned { Invalid, Start, Abort };
 
 constexpr SaeRequest parse_sae_request(ByteView payload, ByteView ssid, const uint8_t *bssid) noexcept {
     if (payload.count < 60 || !ssid.count || ssid.count > 32 ||
@@ -114,18 +141,6 @@ constexpr bool dhcp_frame(ByteView frame) noexcept {
     const unsigned source = net_u16(ip + ip_bytes), dest = net_u16(ip + ip_bytes + 2);
     return (source == 67 && dest == 68) || (source == 68 && dest == 67);
 }
-
-struct StationBss {
-    uint8_t bssid[6]{};
-    uint16_t chanspec = 0;
-    int16_t rssi = -128;
-    uint16_t rsn_bytes = 0;
-    uint8_t channel = 0;
-    bool sae_h2e = false;
-    uint8_t rsnxe_bytes = 0;
-    uint8_t rsnxe[kRsnxeMax];
-    uint8_t rsn[kRsnIeMax]{};
-};
 
 constexpr bool rsn_suite(const uint8_t *p, uint8_t suite) noexcept {
     return p[0] == 0 && p[1] == 0x0f && p[2] == 0xac && p[3] == suite;
@@ -239,8 +254,6 @@ constexpr void pack_sae_result(uint8_t (&command)[60], ByteView ssid, const uint
     if (pmkid) for (unsigned i = 0; i < 16; ++i) command[44 + i] = pmkid[i];
 }
 
-inline constexpr unsigned kWsecKeyBytes = 164;
-
 constexpr void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid, unsigned index,
                              const uint8_t *key, const uint8_t *rsc) noexcept {
     for (auto &byte : out) byte = 0;
@@ -258,12 +271,6 @@ constexpr void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid
     }
     if (bssid) for (unsigned i = 0; i < 6; ++i) out[156 + i] = bssid[i];
 }
-
-// Wi-Fi Multimedia access categories, in the order of macOS's queues.
-enum class AccessCategory : uint8_t { BestEffort, Background, Video, Voice };
-inline constexpr unsigned kAccessCategories = 4;
-inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
-    AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
 
 // The 802.1D priority tells the firmware which category a frame belongs to.
 constexpr uint8_t user_priority(AccessCategory category) noexcept {
@@ -289,3 +296,4 @@ constexpr void pack_station_data(uint8_t *frame, uint16_t size, uint8_t sequence
 }
 
 } // namespace pectin::wifi
+#endif

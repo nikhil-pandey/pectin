@@ -1,4 +1,4 @@
-//! C linkage for native/startup_policy.hpp.
+//! C linkage for native/startup_policy.hpp and native/vmm_identity.hpp.
 #![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
 
 use core::mem::{align_of, offset_of, size_of};
@@ -52,6 +52,17 @@ pub extern "C" fn pectin_startup_scanout_target(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_startup_scanout_flip(result: u32) -> bool {
     startup::scanout_flip(result)
+}
+
+/// # Safety
+/// Lend the initialized 32-byte process name buffer immutably for this call.
+// SAFETY: The native sysctl handler zeroes the full stack buffer before proc_selfname.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_runtime_native_process(
+    process: &[u8; 32],
+    bluetooth: bool,
+) -> bool {
+    crate::vmm_identity::native(process, bluetooth)
 }
 
 #[cfg(target_os = "none")]

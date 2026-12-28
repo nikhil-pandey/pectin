@@ -5,8 +5,26 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, Mode};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
+use crate::ring::{self, Frame, Gather, Receive, Retirement, Secondary, Transmit};
 
 const _: () = {
+    assert!(size_of::<Receive>() == 8 && align_of::<Receive>() == 4);
+    assert!(offset_of!(Receive, low) == 0 && offset_of!(Receive, high) == 4);
+    assert!(size_of::<Transmit>() == 16 && align_of::<Transmit>() == 4);
+    assert!(offset_of!(Transmit, slot) == 0 && offset_of!(Transmit, low) == 4);
+    assert!(offset_of!(Transmit, high) == 8 && offset_of!(Transmit, status) == 12);
+    assert!(size_of::<Frame>() == 8 && align_of::<Frame>() == 4);
+    assert!(offset_of!(Frame, bytes) == 0 && offset_of!(Frame, complete) == 4);
+    assert!(offset_of!(Frame, deliver) == 5);
+    assert!(size_of::<Gather>() == 8 && align_of::<Gather>() == 4);
+    assert!(offset_of!(Gather, count) == 0 && offset_of!(Gather, linear) == 4);
+    assert!(offset_of!(Gather, ready) == 5);
+    assert!(size_of::<Retirement>() == 8 && align_of::<Retirement>() == 4);
+    assert!(offset_of!(Retirement, descriptors) == 0 && offset_of!(Retirement, busy) == 4);
+    assert!(size_of::<Secondary>() == 16 && align_of::<Secondary>() == 4);
+    assert!(offset_of!(Secondary, offset) == 0 && offset_of!(Secondary, rx) == 4);
+    assert!(offset_of!(Secondary, tx) == 8 && offset_of!(Secondary, enabled) == 12);
+
     assert!(size_of::<Mode>() == 8 && align_of::<Mode>() == 4 && offset_of!(Mode, full) == 4);
     assert!(size_of::<Checksum>() == 8 && align_of::<Checksum>() == 4);
     assert!(offset_of!(Checksum, sum) == 4);
@@ -22,6 +40,84 @@ const _: () = {
     assert!(size_of::<MediaReport>() == 28 && align_of::<MediaReport>() == 4);
     assert!(offset_of!(MediaReport, copy_count) == 20 && offset_of!(MediaReport, result) == 24);
 };
+
+// SAFETY: Ring positions and the native power-of-two mask are passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_available(head: u32, tail: u32, mask: u32) -> u32 {
+    ring::available(head, tail, mask)
+}
+
+// SAFETY: Only copied cursor values cross the ABI.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_advance(head: u32, count: u32, mask: u32) -> u32 {
+    ring::advance(head, count, mask)
+}
+
+// SAFETY: The native owner performs the actual descriptor store.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_idle(slot: u32, mask: u32) -> u32 {
+    ring::idle(slot, mask)
+}
+
+// SAFETY: The DMA address is an integer. Only the two checked words are returned.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_receive(address: u64, slot: u32, mask: u32) -> Receive {
+    ring::receive(address, slot, mask)
+}
+
+// SAFETY: The native driver copies one fragment and retains all DMA memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_transmit(
+    address: u64,
+    bytes: u32,
+    head: u32,
+    remaining: u32,
+    count: u32,
+    mask: u32,
+) -> Transmit {
+    ring::transmit(address, bytes, head, remaining, count, mask)
+}
+
+// SAFETY: The native caller passes the acquired status and buffer capacity by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_received(status: u32, capacity: u32) -> Frame {
+    ring::received(status, capacity)
+}
+
+// SAFETY: The caller copies the full 64-bit mbuf packet length.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_valid_length(bytes: u64) -> bool {
+    ring::valid_length(bytes)
+}
+
+// SAFETY: No mbuf, mapping or copy buffer enters Rust.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_gather(
+    count: u32,
+    unmappable: bool,
+    available: u32,
+    busy: bool,
+) -> Gather {
+    ring::gather(count, unmappable, available, busy)
+}
+
+// SAFETY: The driver passes copied metadata under the TX lock.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_retire(count: u32, linear: bool, busy: bool) -> Retirement {
+    ring::retire(count, linear, busy)
+}
+
+// SAFETY: Native code reads TBQP and passes the low address words as integers.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_restart(pointer: u32, base: u32, head: u32, mask: u32) -> bool {
+    ring::restart(pointer, base, head, mask)
+}
+
+// SAFETY: Native code retains the register mapping and parked descriptors.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_ethernet_secondary(index: u32, enabled: u32, parked: u64) -> Secondary {
+    ring::secondary(index, enabled, parked)
+}
 
 // SAFETY: Unique Ethernet symbol taking only scalar Clause 22 command fields.
 #[unsafe(no_mangle)]

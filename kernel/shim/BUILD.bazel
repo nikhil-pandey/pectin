@@ -1,5 +1,7 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
+exports_files(["console.cpp"], visibility = ["//tests/drivers:__pkg__"])
+
 cc_library(
     name = "firmware_headers",
     testonly = True,

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
+#ifdef PECTIN_CPP_REFERENCE
 #include "record_loan.hpp"
+#else
+#include "../../crates/driver-audio/native/record_loan.hpp"
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -135,14 +139,19 @@ constexpr void cycle(RecordLoan<N>& loan, uint32_t token, bool was_enabled) {
     reject_complete_operations(loan, token, original, was_enabled);
 }
 
-constexpr bool repeated_cycles() {
+#ifdef PECTIN_CPP_REFERENCE
+constexpr
+#endif
+bool repeated_cycles() {
     RecordLoan<1> loan;
     cycle(loan, 0, true);
     cycle(loan, UINT32_MAX, false);
     return !loan.pending();
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 static_assert(repeated_cycles());
+#endif
 
 void missing_and_retirement() {
     RecordLoan<3> loan;
@@ -357,6 +366,9 @@ void delayed_return() {
 } // namespace
 
 int main() {
+#ifndef PECTIN_CPP_REFERENCE
+    CHECK(repeated_cycles());
+#endif
     RecordLoan<2> pair;
     RecordLoan<13> larger;
     for (uint32_t token = 0; token < 32; ++token) {

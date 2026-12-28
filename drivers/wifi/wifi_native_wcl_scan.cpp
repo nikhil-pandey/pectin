@@ -1,6 +1,38 @@
 #include "wifi_native_wcl_scan.hpp"
 #include "cyw43455_station.hpp"
 
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_wcl.hpp"
+
+namespace pectin::wifi::native {
+
+bool WclScanRequest::channel_at(unsigned index, WclChannel &out) const noexcept {
+    return index < channel_count && pectin_wifi_wcl_channel(channels, index, &out);
+}
+
+bool WclScanRequest::ssid_at(unsigned index, ByteView &out) const noexcept {
+    return index < ssid_count && pectin_wifi_wcl_ssid(ssids, index, &out);
+}
+
+bool read_wcl_scan_request(ByteView wire, WclScanRequest &out) noexcept {
+    return pectin_wifi_read_wcl_scan_request(wire, &out);
+}
+
+bool build_scan_target(const WclScanRequest &request, const FirmwareScanChannels &allowed, EscanTarget &target,
+                       uint16_t (&channels)[kFirmwareScanChannelMax], ByteView (&ssids)[kEscanMaxSsids]) noexcept {
+    return pectin_wifi_build_scan_target(&request, &allowed, &target, channels, ssids);
+}
+
+size_t write_wcl_beacon(const ScanBss &bss, uint8_t *destination, size_t capacity) noexcept {
+    return pectin_wifi_write_wcl_beacon(&bss, destination, capacity);
+}
+
+uint32_t wcl_scan_status(uint32_t firmware_status) noexcept {
+    return pectin_wifi_wcl_scan_status(firmware_status);
+}
+
+} // namespace pectin::wifi::native
+#else
 namespace pectin::wifi::native {
 namespace {
 
@@ -111,3 +143,4 @@ uint32_t wcl_scan_status(uint32_t firmware_status) noexcept {
 }
 
 } // namespace pectin::wifi::native
+#endif

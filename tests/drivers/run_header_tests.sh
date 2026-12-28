@@ -3,15 +3,17 @@ set -eu
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkdir -p build/tests
 bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
     //tests/drivers:header_cpp //tests/drivers:header_rust //tests/drivers:rp1_cpp //tests/drivers:rp1_rust
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-  -Idrivers/wifi -Idrivers/usb -Iplatform/bcm2712 tests/drivers/header_tree_test.cpp kernel/shim/console.cpp -o "$work/tree"
+bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --symlink_prefix=build/tests/header-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:header_tree_cpp //tests/drivers:header_tree_rust //tests/drivers:led_tree_cpp //tests/drivers:led_tree_rust
+drivers=build/tests/header-bazel-bin/tests/drivers
 firmware=${2:-inputs/firmware/bcm2712-rpi-5-b.dtb}
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-  -Idrivers/wifi -Iplatform/bcm2712 tests/drivers/led_tree_test.cpp -o "$work/led"
 # Triggers: 0 none, 1 default-on, 2 mmc0, 3 heartbeat, 4 timer, 5 other. Start: 0 off, 1 on, 2 keep.
 act=/leds/led-act
 cases=
@@ -27,7 +29,10 @@ fdtput -t x "$work/rp1" $act gpios $(fdtget -t x "$firmware" /soc@107c000000/gpi
 cp "$firmware" "$work/none"
 fdtput -d "$work/none" $act linux,default-trigger
 fdtput -t s "$work/none" $act default-state on
-"$work/led" $cases "$work/beat:1,9,1,3,2" "$work/high:1,9,0,5,0" "$work/rp1:0,0,0,0,0" "$work/none:1,9,1,0,1"
+for implementation in cpp rust; do
+    "$drivers/led_tree_$implementation" $cases "$work/beat:1,9,1,3,2" "$work/high:1,9,0,5,0" \
+        "$work/rp1:0,0,0,0,0" "$work/none:1,9,1,0,1"
+done
 root=/axi/pcie@1000120000/rp1
 for source in "${firmware%/*}"/bcm2712*.dtb; do
     cp "$source" "$work/on"
@@ -45,6 +50,8 @@ for source in "${firmware%/*}"/bcm2712*.dtb; do
     for target in on debug disabled; do
         fdtput -t s "$work/$target" /chosen bootargs "console=serial0,115200 quiet root=PARTUUID=11111111-2222-3333-4444-555555555555"
     done
-    "$work/tree" "$source" "$work/on" "$work/debug" "$work/conflict" "$work/miswired" "$work/disabled"
+    for tree in "$drivers/header_tree_cpp" "$drivers/header_tree_rust"; do
+        "$tree" "$source" "$work/on" "$work/debug" "$work/conflict" "$work/miswired" "$work/disabled"
+    done
     echo "PASS ${source##*/} header configuration"
 done

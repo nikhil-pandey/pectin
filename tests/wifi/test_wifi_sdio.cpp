@@ -694,6 +694,7 @@ void nvram(const char *path) {
     CHECK(!pack("macaddr=x\nbad token"));
     CHECK(!pack_nvram(result, sizeof(result), reinterpret_cast<const uint8_t *>(input.data()), input.size(), bad_mac));
 
+    if (!path) return; // The firmware file stays outside Bazel.
     const auto tested = read_fixture(path);
     const auto actual = pack_nvram(result, sizeof(result), tested.data(), tested.size(), board);
     CHECK(actual > 0 && actual % 4 == 0);
@@ -726,6 +727,10 @@ int main(int argc, char **argv) {
     firmware_scan_frames();
     station_frames();
     bundled_data_and_sae();
+    if (argc == 2 && std::string_view(argv[1]) == "--public-fixtures") {
+        nvram(nullptr);
+        return 0;
+    }
     CHECK(argc >= 3);
     nvram(argv[1]);
     for (int i = 2; i < argc; ++i) board_mac(argv[i]);

@@ -304,6 +304,7 @@ inline constexpr UvcDescriptorSet build_uvc_descriptors(uint32_t cam_port) noexc
     return d;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Build UTF-16LE USB String Descriptor from ASCII string into out_buf (returns byte length). */
 inline uint32_t build_usb_string_desc(const char *ascii, uint8_t *out_buf, uint32_t cap) noexcept {
     if (!ascii || !out_buf || cap < 2u) return 0u;
@@ -318,6 +319,7 @@ inline uint32_t build_usb_string_desc(const char *ascii, uint8_t *out_buf, uint3
     out_buf[1] = kUsbDescString;
     return total;
 }
+#endif
 
 /* =========================================================================
  * 3. UVC 1.1 EP0 Control Request State Machine
@@ -366,11 +368,14 @@ struct UvcDeviceState {
         for (size_t i = 0; i < sizeof(UvcDescriptorSet); ++i) {
             dst[i] = src[i];
         }
+#ifdef PECTIN_CPP_REFERENCE
         const uint16_t pid = static_cast<uint16_t>(kUsbProductIdCamBase + (port & 0xFFu));
         desc.device[10] = lo8(pid);
         desc.device[11] = b1(pid);
+#endif
         product_str = prod ? prod : "Raspberry Pi Camera";
         serial_str = ser ? ser : "PI5-CAM0";
+#ifdef PECTIN_CPP_REFERENCE
         configuration = 0u;
         vs_alt_setting = 0u;
         last_error_code = 0u;
@@ -381,12 +386,16 @@ struct UvcDeviceState {
         committed = false;
         make_default_ctrl(probe, 1u);
         commit = probe;
+#else
+        init_controls();
+#endif
     }
 
     static const UvcFrameSpec &frame_for_index(uint8_t idx) noexcept {
         return (idx == 2u) ? kUvcFrames[1] : kUvcFrames[0];
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     static void make_default_ctrl(UvcStreamingControl &c, uint8_t frame_idx) noexcept {
         const auto &f = frame_for_index(frame_idx);
         c = {};
@@ -648,6 +657,11 @@ struct UvcDeviceState {
         last_error_code = 0x06u; /* Invalid control */
         return Ep0Result::Stall;
     }
+#else
+    void init_controls() noexcept;
+    Ep0Result handle_ep0(const UsbSetupPacket &, uint8_t *, uint32_t,
+                         uint32_t &, UvcControlSideEffects &) noexcept;
+#endif
 };
 
 /* =========================================================================
@@ -668,6 +682,7 @@ struct UvcPayloadFramer {
         frames_sent = 0ULL;
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     /* Pack the next chunk of `frame_data[0..frame_len-1]` into `dst[0..dst_cap-1]`
      * with a 12-byte UVC 1.1 payload header. Returns total bytes written, and sets
      * `out_frame_finished = true` when EOF was emitted (and FID toggled for next frame). */
@@ -715,6 +730,10 @@ struct UvcPayloadFramer {
         }
         return kUvcPayloadHdrLen + take;
     }
+#else
+    uint32_t fill_bulk_packet(const uint8_t *, uint32_t, uint8_t *, uint32_t,
+                              uint32_t, uint16_t, bool &) noexcept;
+#endif
 };
 
 /* =========================================================================
@@ -738,6 +757,7 @@ struct AeAwbController {
     uint32_t frame_count = 0u;
     bool     ae_enabled = true;
 
+#ifdef PECTIN_CPP_REFERENCE
     void reset(uint16_t vts = 1763u) noexcept {
         exposure_lines = imx219_clamp_exposure(vts / 2u, vts);
         gain_x256 = 256u;
@@ -812,8 +832,13 @@ struct AeAwbController {
         gain_changed = (gain_x256 != old_gain);
         return exp_changed || gain_changed;
     }
+#else
+    void reset(uint16_t vts = 1763u) noexcept;
+    bool update(const IspStats &, uint16_t, bool &, bool &) noexcept;
+#endif
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Convert UVC exposure_100us (1..330) to IMX219 coarse integration lines (for 30 fps VTS=1763). */
 inline constexpr uint32_t uvc_exposure_100us_to_lines(uint32_t exp_100us, uint16_t vts = 1763u) noexcept {
     /* 1 frame = 333.3 * 100us = vts lines -> lines = exp_100us * vts / 333 */
@@ -930,5 +955,10 @@ inline void fill_yuy2_colorbars(uint8_t *dst_yuy2, uint32_t w, uint32_t h, uint3
         }
     }
 }
+#endif
 
 }  // namespace pectin::cam::uvc
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-camera/native/uvc.hpp"
+#endif

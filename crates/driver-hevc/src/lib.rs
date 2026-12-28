@@ -1,0 +1,15 @@
+//! BCM2712 HEVC decoder discovery, address planning and job admission.
+#![no_std]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+#[cfg(not(target_os = "none"))]
+extern crate std;
+
+mod address;
+mod engine;
+mod ffi;
+mod identity;
+mod probe;
+mod submission;

@@ -1,4 +1,7 @@
 #pragma once
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/scanout_policy.hpp"
+#endif
 #include <stdint.h>
 
 namespace pectin::display::overscan {
@@ -13,6 +16,9 @@ struct Sink {
     Scan preferred, computer, television;
 
     constexpr Scan timing(bool is_preferred, uint8_t vic) const noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        if (!__builtin_is_constant_evaluated()) return Scan(pectin_scanout_timing(*this, is_preferred, vic));
+#endif
         if (is_preferred && preferred != Scan::none) return preferred;
         return vic > 1 ? television : computer;
     }
@@ -23,6 +29,13 @@ inline constexpr Sink plain{Scan::none, Scan::underscan, Scan::underscan};
 
 // The caller verifies the tag and checksum of the 128-byte CTA extension.
 constexpr Sink read(const uint8_t *cta) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) {
+        Sink sink{};
+        pectin_scanout_overscan(cta, &sink);
+        return sink;
+    }
+#endif
     Sink sink{Scan::none, Scan::overscan, Scan::overscan};
     if (cta[1] < 2) return sink;
     const unsigned end = cta[2] <= 127 ? cta[2] : 0;
@@ -39,5 +52,9 @@ constexpr Sink read(const uint8_t *cta) noexcept {
     if (cta[3] & 0x80) sink.computer = Scan::underscan;
     return sink;
 }
+
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(sizeof(Sink) == 3 && alignof(Sink) == 1);
+#endif
 
 } // namespace pectin::display::overscan

@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/bus.hpp"
+#else
 #include <stdint.h>
 
 namespace pectin::sdhci::bus {
@@ -93,3 +96,4 @@ Selection negotiate(Port &card, bool low_voltage, int requested) {
 }
 
 } // namespace pectin::sdhci::bus
+#endif

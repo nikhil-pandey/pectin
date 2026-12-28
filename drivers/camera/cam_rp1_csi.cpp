@@ -61,6 +61,7 @@ I2cStatus imx219_init_mode_op(KextI2c &i2c, uint32_t mode_idx, bool test_pattern
     return imx219_configure_mode(i2c, out_mode, test_pattern);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 I2cStatus imx219_set_stream_op(KextI2c &i2c, bool on) noexcept {
     return i2c.write_reg16_u8(kImx219I2cAddr, kImx219RegModeSelect, on ? 1u : 0u);
 }
@@ -151,6 +152,29 @@ inline constexpr CamSensorOps kSensorOpsTable[] = {
     { SensorId::Imx296, sensor_mode_staged_op, imx296_set_stream_op,
       imx296_noop_ctrl_op, imx296_noop_gain_op },
 };
+
+#else
+template <SensorId Id>
+constexpr CamSensorOps sensor_ops() noexcept {
+    return {
+        Id,
+        [](KextI2c &i2c, uint32_t index, bool bars, CamModeSpec &mode) noexcept {
+            if constexpr (Id == SensorId::Imx219) return imx219_init_mode_op(i2c, index, bars, mode);
+            return I2cStatus::InvalidArg;
+        },
+        [](KextI2c &i2c, bool on) noexcept { return pectin_camera_stream(&i2c.master, Id, on); },
+        [](KextI2c &i2c, uint32_t lines, uint16_t vts) noexcept {
+            return pectin_camera_exposure(&i2c.master, Id, lines, vts);
+        },
+        [](KextI2c &i2c, uint32_t gain) noexcept { return pectin_camera_gain(&i2c.master, Id, gain); },
+    };
+}
+
+inline constexpr CamSensorOps kSensorOpsTable[] = {
+    sensor_ops<SensorId::Imx219>(), sensor_ops<SensorId::Ov5647>(), sensor_ops<SensorId::Imx708>(),
+    sensor_ops<SensorId::Imx477>(), sensor_ops<SensorId::Imx296>(),
+};
+#endif
 
 const CamSensorOps *find_sensor_ops(SensorId id) noexcept {
     for (const auto &op : kSensorOpsTable) {

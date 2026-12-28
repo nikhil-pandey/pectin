@@ -134,6 +134,7 @@ enum class I2cStatus : uint32_t {
     Timeout = 4,
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Pure freestanding DesignWare I2C polling master templated on a register bus:
  *   Bus must provide: uint32_t rd32(uint32_t off) const; void wr32(uint32_t off, uint32_t val);
  *   DelayUs must be callable as delay_us(uint32_t us).
@@ -372,6 +373,7 @@ class DwI2cMaster {
     uint8_t cur_addr_ = 0xFFu;
     bool fast_mode_ = false;
 };
+#endif
 
 /* =========================================================================
  * 3. RP1 Synopsys DesignWare MIPI D-PHY (rp1-cfe/dphy.c)
@@ -393,6 +395,7 @@ inline constexpr uint32_t kDphyTstCtrl1TestEn   = 1u << 16;
 /* D-PHY internal test-bus register addresses */
 inline constexpr uint8_t kDphyTestRegHsRxLane0  = 0x44u; /* hsfreqrange << 1 */
 
+#ifdef PECTIN_CPP_REFERENCE
 struct DphyHsFreqEntry {
     uint16_t max_mbps;
     uint8_t code;
@@ -490,6 +493,7 @@ inline void dphy_stop_rx(Bus &dphy) noexcept {
     dphy.wr32(kDphyDphyRstZ, 0u);
     dphy.wr32(kDphyPhyShutdownZ, 0u);
 }
+#endif
 
 /* =========================================================================
  * 4. RP1 MIPICFG & CSI-2 DMA Receiver (rp1-cfe/cfe.c & rp1-cfe/csi2.c)
@@ -565,6 +569,7 @@ inline constexpr uint32_t csi2_capture_word(uint8_t packet_type) noexcept {
     return packed_dma | frame_events | ((packet_type & 63u) << 7);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Program 16-byte aligned 64-bit RP1 DMA address (ADDR1 upper first, ADDR0 lower latches!). */
 template <typename Bus>
 inline void csi2_program_dma_buffer(Bus &csi2, uint32_t ch, uint64_t rp1_dma_addr,
@@ -599,6 +604,7 @@ inline uint32_t csi2_start_channel_and_arm(Bus &csi2, uint32_t ch, uint8_t dt,
     csi2_program_dma_buffer(csi2, ch, rp1_dma_addr, stride_bytes, size_bytes);
     return ctrl;
 }
+#endif
 
 /* =========================================================================
  * 5. Multi-Sensor Auto-Probe Table (All 5 Official Raspberry Pi Cameras)
@@ -634,6 +640,7 @@ struct CamModeSpec {
     uint8_t bpp;             /* 10 or 12 */
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Compute 64-byte cache-safe line stride for packed CSI-2 RAW10/RAW12. */
 inline constexpr uint32_t compute_csi_packed_stride(uint32_t width, uint8_t bpp) noexcept {
     const uint32_t raw_bytes = (bpp == 10u) ? ((width * 5u + 3u) / 4u)
@@ -641,6 +648,7 @@ inline constexpr uint32_t compute_csi_packed_stride(uint32_t width, uint8_t bpp)
                                             : width;
     return (raw_bytes + 63u) & ~63u;
 }
+#endif
 
 struct SensorProbeEntry {
     SensorId id;
@@ -728,6 +736,7 @@ inline constexpr uint16_t kImx219ExposureMin     = 4u;
 inline constexpr uint16_t kImx219ExposureMargin  = 4u;
 inline constexpr uint8_t  kImx219AnalogGainMax   = 232u; /* 256/(256-232) = 10.67x */
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Sony IMX219PQH5-C, register access sequence on p. 41. Keep the two
  * command pairs around the access mask as separate I2C transactions. */
 template <class Sensor>
@@ -799,6 +808,7 @@ inline I2cStatus imx219_standby(Sensor &sensor) noexcept {
     if (st == I2cStatus::Ok) st = set(kImx219RegOrientation, 0);
     return st;
 }
+#endif
 
 /* IMX219 modes:
  *   Mode 0: 1640x1232 @ 30 fps (2x2 binned full 3280x2464 sensor FoV; VTS = 1763 -> 30.00 fps)
@@ -822,6 +832,7 @@ inline constexpr CamModeSpec kImx219Modes[2] = {
     },
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* IMX219 analog gain conversion (datasheet: gain = 256 / (256 - reg), reg in [0, 232]).
  * Input gain_x256 is fixed-point 8.8 (256 = 1.0x, 512 = 2.0x, 2731 = 10.67x). */
 inline constexpr uint8_t imx219_gain_x256_to_reg(uint32_t gain_x256) noexcept {
@@ -894,6 +905,7 @@ inline I2cStatus imx219_configure_mode(DwI2cMaster<Bus, DelayUs> &i2c, const Cam
     st = i2c.write_reg16_u8(kImx219I2cAddr, kImx219RegAnalogGain, 0u);
     return st;
 }
+#endif
 
 /* Auto-probe result for a camera port */
 struct SensorProbeResult {
@@ -904,6 +916,7 @@ struct SensorProbeResult {
     bool vcm_present = false;  /* DW9807 VCM detected at 0x0c (IMX708) */
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Probe all 5 official Raspberry Pi sensors cleanly in order. */
 template <typename Bus, typename DelayUs>
 inline bool probe_known_sensors(DwI2cMaster<Bus, DelayUs> &i2c, SensorProbeResult &out) noexcept {
@@ -1053,5 +1066,10 @@ inline bool debayer_rggb10_packed_to_nv12(const uint8_t *src, uint32_t src_strid
     }
     return true;
 }
+#endif
 
 }  // namespace pectin::cam
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-camera/native/rp1.hpp"
+#endif

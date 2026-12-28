@@ -1,14 +1,9 @@
 #!/bin/sh
-# Host tests for display_hotplug.hpp (HDMI hot-plug: presence state machine, scanout mode choice,
-# IOMobileFramebuffer notification table).
-#   sh tests/drivers/run_hotplug_tests.sh
-# Needs Apple clang++ (host). Writes only to a temporary directory.
+# Run both hot-plug and scanout implementations against the existing host workloads.
 set -eu
-H=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$H")
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-    -I "$SRC/../platform/bcm2712" -I "$SRC/../drivers/display" "$H/hotplug_host_test.cpp" -o "$W/hptest"
-"$W/hptest"
-xcrun clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-    -I "$SRC/../drivers/display" "$H/scanout_host_test.cpp" -o "$W/scanout"
-"$W/scanout"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:hotplug_host_cpp //tests/drivers:hotplug_host_rust \
+    //tests/drivers:scanout_host_cpp //tests/drivers:scanout_host_rust

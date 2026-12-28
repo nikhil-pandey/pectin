@@ -1,4 +1,4 @@
-//! DesignWare I²C transactions for the RP1 expansion header.
+//! DesignWare I²C timing for the RP1 camera and expansion header buses, and header transactions.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -8,6 +8,7 @@
 extern crate std;
 
 mod ffi;
+mod timing;
 mod transaction;
 
 #[cfg(target_os = "none")]

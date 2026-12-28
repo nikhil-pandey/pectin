@@ -12,7 +12,12 @@ namespace pectin::display::hvs {
 constexpr uint32_t unity = 1u << 15;
 constexpr uint32_t end = 1u << 31;
 constexpr uint32_t context = 0xc0c0c0c0u;
-constexpr unsigned pointer_word(uint32_t control) noexcept { return control & unity ? 5 : 6; }
+constexpr unsigned pointer_word(uint32_t control) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) return pectin_scanout_pointer_word(control);
+#endif
+    return control & unity ? 5 : 6;
+}
 constexpr uint32_t chain(uint32_t control, unsigned words) noexcept {
     return (control & ~(63u << 24)) | (words << 24);
 }
@@ -22,6 +27,9 @@ constexpr uint32_t chain(uint32_t control, unsigned words) noexcept {
 // the first in word order with a padding tap at the axis of symmetry.
 constexpr unsigned filter_words = 11;
 constexpr uint32_t coefficient_word(unsigned i) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) return pectin_scanout_coefficient(i);
+#endif
     if (i == 5) return 240u | (240u << 9);
     const unsigned start = 3 * (i < 5 ? i : 10 - i);
     uint32_t value = 0;
@@ -69,6 +77,10 @@ constexpr unsigned desktop_lines = 384;
 
 struct Plane {
     static constexpr unsigned limit = 19;
+#ifdef PECTIN_RUST_DISPLAY
+    uint32_t words[limit]{};
+    unsigned size = 0;
+#else
     uint32_t words[limit];
     unsigned size = 0;
 
@@ -119,11 +131,19 @@ private:
         words[size++] = axis.increment << 8;
         words[size++] = inverse_grid::below(axis.increment);
     }
+#endif
 };
 
 // QuartzCore leaves room around the desktop for underscan and for modes of
 // another shape, the same on opposite sides. Empty for the whole output.
 constexpr scanout::Rect inset(scanout::Rect area, uint32_t width, uint32_t height) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated()) {
+        scanout::Rect result{};
+        pectin_scanout_inset(area, width, height, &result);
+        return result;
+    }
+#endif
     const int64_t w = width, h = height;
     if (area.x < 0 || area.y < 0 || area.width <= 0 || area.height <= 0 || (!area.x && !area.y) ||
         2 * int64_t(area.x) + area.width != w || 2 * int64_t(area.y) + area.height != h) return {};
@@ -135,6 +155,9 @@ struct Desktop : Plane {
     // shrink below half its size, the limit that the driver reports to macOS.
     Desktop(const uint32_t (&base)[8], Raster source, uint32_t width, uint32_t height,
             unsigned port, uint32_t filter_address, scanout::Rect area = {}) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_scanout_desktop(this, base, source, {width, height, port, filter_address}, area);
+#else
         if (area.width) {
             const Raster image = source.width ? source : Raster{width, height, base[7] & 0x1ffff};
             const auto w = uint32_t(area.width), h = uint32_t(area.height);
@@ -158,7 +181,13 @@ struct Desktop : Plane {
         const auto position = ((height - y.output) / 2 << 16) | ((width - x.output) / 2);
         compose(base[0], position, base[2], x, y, base[5], base[6], (base[7] & ~0x1ffffu) | source.pitch,
                 port * port_lines, filter_address);
+#endif
     }
 };
+
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(sizeof(Axis) == 20 && offsetof(Axis, increment) == 12);
+static_assert(sizeof(Plane) == 80 && alignof(Plane) == 4 && offsetof(Plane, size) == 76);
+#endif
 
 } // namespace pectin::display::hvs

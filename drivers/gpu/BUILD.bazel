@@ -2,7 +2,17 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 exports_files(
     [
+        "address_index.hpp",
+        "buffer_use.hpp",
         "completion.hpp",
+        "conversion.hpp",
+        "diagnostics.hpp",
+        "display_mapping.hpp",
+        "page_arena.hpp",
+        "page_table.hpp",
+        "recovery.hpp",
+        "service_class.hpp",
+        "submission.hpp",
         "v3d71_hw.hpp",
         "v3d_service.hpp",
     ],

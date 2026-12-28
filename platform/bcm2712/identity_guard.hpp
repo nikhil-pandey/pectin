@@ -1,7 +1,6 @@
 #pragma once
 #include "hevc_probe.hpp"
 
-// Additional structural checks on the already validated, bounded bootdev copy.
 // Identity only. No inference of DMA isolation or clock state from FDT.
 namespace pectin::hevc {
 constexpr uint64_t codec_base=0x1000800000ull;
@@ -11,6 +10,7 @@ constexpr bool isp_idle(uint32_t v,uint32_t b1,uint32_t s1,uint32_t b2,uint32_t 
     return (v&~15u)==0x02252700u && !s1 && !s2 && b1==b2 && ((b1>>8)&255u)==(b1&255u);
 }
 static_assert((version_offset&3)==0 && version_offset+4<=65536);
+#ifdef PECTIN_CPP_REFERENCE
 inline bool same(const char *a,const char *b) noexcept {
     while (*a && *a==*b) { ++a; ++b; }
     return *a==*b;
@@ -178,4 +178,5 @@ inline uint64_t wide(const uint8_t *p) noexcept {
     }
     return reject(__LINE__);
 }
+#endif
 }

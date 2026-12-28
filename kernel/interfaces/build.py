@@ -254,66 +254,21 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
-def build_rust_objects(root: Path, build: Path) -> list[Path]:
-    """Link only the freestanding entry points used by the driver."""
-    entry_points = {
-        "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
-        "driver-bluetooth": (
-            "pectin_bluetooth_command", "pectin_bluetooth_commands_idle", "pectin_bluetooth_sent",
-            "pectin_bluetooth_receive", "pectin_bluetooth_receive_idle",
-        ),
-        "driver-ethernet": (
-            "pectin_ethernet_maintenance", "pectin_ethernet_negotiated", "pectin_ethernet_configuration",
-            "pectin_ethernet_checksum", "pectin_ethernet_decode", "pectin_ethernet_changes",
-            "pectin_ethernet_mtu", "pectin_ethernet_media", "pectin_ethernet_capabilities",
-        ),
-        "driver-gpio": ("pectin_gpio_accepts", "pectin_gpio_permits", "pectin_gpio_valid"),
-        "driver-i2c": ("pectin_i2c_transfer",),
-        "driver-nvram": ("pectin_nvram_in_bank",),
-        "driver-power": (
-            "pectin_button_gio_reg", "pectin_button_pin_fsel", "pectin_button_pin_pull",
-            "pectin_button_level_is_pressed", "pectin_button_line_is_input", "pectin_button_bus_reads_valid",
-            "pectin_button_copy_event_matches", "pectin_button_power_key_event", "pectin_button_parse_mode",
-            "pectin_button_clamp_u32", "pectin_button_reset", "pectin_button_step", "pectin_button_on_edge",
-            "pectin_dvfs_params", "pectin_dvfs_build", "pectin_dvfs_nearest", "pectin_dvfs_accepted",
-            "pectin_dvfs_exact", "pectin_dvfs_load", "pectin_dvfs_evaluate", "pectin_dvfs_encode",
-            "pectin_dvfs_format", "pectin_pmic_read", "pectin_pmic_paired", "pectin_pmic_microwatts",
-        ),
-        "driver-rtc": (
-            "pectin_rtc_valid_reg", "pectin_rtc_request", "pectin_rtc_response",
-            "pectin_rtc_epoch", "pectin_rtc_evaluate", "pectin_rtc_from_calendar", "pectin_rtc_to_calendar",
-            "pectin_rtc_uv_to_mv", "pectin_rtc_present", "pectin_rtc_summary",
-            "pectin_rtc_sample", "pectin_rtc_inspect", "pectin_rtc_charge",
-            "pectin_rtc_start", "pectin_rtc_save_start",
-        ),
-        "driver-sensors": (
-            "pectin_fan_pwm_ticks", "pectin_fan_trips_update", "pectin_fan_range_ready",
-            "pectin_fan_sample", "pectin_fan_request", "pectin_fan_release",
-            "pectin_fan_emergency", "pectin_fan_filter", "pectin_fan_slew",
-        ),
-        "driver-serial": (
-            "pectin_serial_divisor", "pectin_serial_valid", "pectin_serial_format",
-            "pectin_serial_receive_event", "pectin_serial_queue_flags",
-        ),
-        "driver-spi": ("pectin_spi_divisor", "pectin_spi_exchange"),
-        "driver-usb": (
-            "pectin_usb_decode", "pectin_usb_controller", "pectin_usb_valid",
-            "pectin_usb_dwc3", "pectin_usb_probe", "pectin_usb_prepare_handoff",
-        ),
-        "kernel-iokit": ("pectin_iokit_covering",),
-        "kernel-keystore": (
-            "pectin_keystore_geometry", "pectin_keystore_gpt_header", "pectin_keystore_gpt_partition",
-            "pectin_keystore_crc32", "pectin_keystore_build_meta", "pectin_keystore_meta_valid",
-        ),
-        "kernel-runtime": (
-            "pectin_startup_take_discovery", "pectin_startup_board_enabled", "pectin_startup_root_actions",
-            "pectin_startup_scanout_target", "pectin_startup_scanout_flip",
-        ),
-        "platform-bcm2712": (
-            "pectin_board_format_product_name", "pectin_board_decode_soc_name",
-            "pectin_board_decode_chip_revision", "pectin_board_format_housing_color",
-        ),
-    }
+def build_rust_objects(root: Path, build: Path, callers: list[Path]) -> list[Path]:
+    """Link and inspect the Rust entry points used by this driver configuration."""
+    crates = (
+        "hevc-commands",
+        "driver-audio", "driver-bluetooth", "driver-camera", "driver-display", "driver-ethernet",
+        "driver-gpio", "driver-gpu", "driver-hevc", "driver-i2c", "driver-nvme", "driver-nvram",
+        "driver-power", "driver-rtc", "driver-sdhci", "driver-sensors", "driver-serial", "driver-spi",
+        "driver-storage", "driver-usb", "driver-wifi",
+        "kernel-iokit", "kernel-keystore", "kernel-runtime",
+        "platform-bcm2712", "platform-mailbox", "platform-rp1",
+    )
+    # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
+    # Keep host-only exports out of both. Never select a compiler helper as a root.
+    undefined = subprocess.check_output(["llvm-nm", "-ju", *callers], text=True)
+    imports = {name for name in undefined.splitlines() if name.startswith(("pectin_", "hfe_"))}
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
@@ -321,17 +276,26 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-feature=+reserve-x18",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Copt-level=s",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Cpanic=abort",
-        *(f"//crates/{crate}" for crate in entry_points),
+        *(f"//crates/{crate}" for crate in crates),
     ], cwd=root, check=True)
     objects = []
-    for crate, exports in entry_points.items():
+    for crate in crates:
         name = crate.replace("-", "_")
         archive = root / "build/kernel/bazel-bin/crates" / crate / f"libpectin_{name}.a"
+        defined = subprocess.check_output(["llvm-nm", "-jg", "--defined-only", archive], text=True)
+        exports = sorted(imports.intersection(defined.splitlines()))
+        if not exports:
+            raise ValueError(f"No native caller for Rust driver {crate}")
         obj = build / f"{name}.o"
         command = ["ld.lld", "-r", "--gc-sections"]
         for symbol in exports:
             command.extend(["-u", symbol])
         subprocess.run([*command, archive.resolve(strict=True), "-o", obj], check=True)
+        # Separate staticlibs can pull in the same strong definition from core
+        # (e.g. CStr::from_bytes_until_nul). Only the native ABI is shared.
+        subprocess.run([
+            "llvm-objcopy", *(f"--keep-global-symbol={symbol}" for symbol in exports), obj,
+        ], check=True)
         check_rust_object(obj)
         objects.append(obj)
     return objects
@@ -406,7 +370,7 @@ def main() -> None:
 
     # 2. Compile the freestanding Rust and C++20 driver objects.
     root = here.parents[1]
-    objs = build_rust_objects(root, build)
+    callers = []
     source_dirs = [here.parent / "runtime", root / "platform/bcm2712",
                    *sorted(d for d in (root / "drivers").rglob("*") if d.is_dir())]
     units = {}
@@ -430,7 +394,12 @@ def main() -> None:
         "-ffunction-sections", "-fdata-sections",
         "-mcpu=cortex-a76",
         "-mgeneral-regs-only",
+        "-DPECTIN_RUST_BOARD",
+        "-DPECTIN_RUST_DISPLAY",
         "-DPECTIN_RUST_IOKIT",
+        "-DPECTIN_RUST_RP1",
+        "-DPECTIN_RUST_WIFI",
+        f"-I{root}/crates/driver-wifi/native",
         f"-DPECTIN_WIFI_NATIVE_RUNTIME={int(native_wifi)}",
         # XNU reserves x18 and does not preserve it across exceptions.
         "-ffixed-x18",
@@ -468,7 +437,8 @@ def main() -> None:
         obj = build / (Path(src_name).stem + ".o")
         opt = ["-Oz"] if src_name in compact else ["-Os"] if src_name in size_opt_sources else []
         subprocess.run([*cflags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
-        objs.append(obj)
+        callers.append(obj)
+    objs = build_rust_objects(root, build, callers) + callers
 
     # 3. Link at the exact addresses inside acfs, in ascending order
     ld_path = build / "pi5_kext.ld"

@@ -1,9 +1,15 @@
 #!/bin/sh
 set -eu
-H=$(cd "$(dirname "$0")" && pwd)
-SRC=$(dirname "$H")
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -Wconversion -Wsign-conversion \
-    -fsanitize=address,undefined -I "$SRC/../kernel/runtime" \
-    "$H/keystore_identity_test.cpp" -o "$W/keystore_identity_test"
-"$W/keystore_identity_test"
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --symlink_prefix="$work/bazel-" -c opt //crates/kernel-keystore
+run_keystore_identity() {
+    /usr/bin/clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -Wconversion -Wsign-conversion \
+        -fsanitize=address,undefined -Ikernel/runtime tests/drivers/keystore_identity_test.cpp \
+        "$@" -o "$work/keystore_identity_test"
+    "$work/keystore_identity_test"
+}
+run_keystore_identity -DPECTIN_CPP_REFERENCE
+run_keystore_identity "$work/bazel-bin/crates/kernel-keystore/libpectin_kernel_keystore.a"

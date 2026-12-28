@@ -83,15 +83,17 @@ def source_key(build, intel):
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/freestanding.py"]:
         h.update((ROOT / name).read_bytes())
     for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta",
-                      "crates/driver-bluetooth", "crates/driver-ethernet",
-                      "crates/driver-gpio", "crates/driver-i2c", "crates/driver-nvram", "crates/driver-power",
-                      "crates/driver-rtc", "crates/driver-sensors", "crates/driver-serial", "crates/driver-spi",
-                      "crates/driver-usb",
+                      "crates/driver-audio", "crates/driver-bluetooth", "crates/driver-camera", "crates/driver-display",
+                      "crates/driver-ethernet", "crates/driver-gpio", "crates/driver-gpu", "crates/driver-hevc",
+                      "crates/driver-i2c", "crates/driver-nvme", "crates/driver-nvram", "crates/driver-power",
+                      "crates/driver-rtc", "crates/driver-sdhci", "crates/driver-sensors", "crates/driver-serial",
+                      "crates/driver-spi", "crates/driver-storage", "crates/driver-usb", "crates/driver-wifi",
                       "crates/graphics-air", "crates/graphics-compiler", "crates/graphics-compositor",
                       "crates/graphics-metal", "crates/graphics-v3d",
                       "crates/hevc-commands", "crates/hevc-decoder", "crates/hevc-videotoolbox",
                       "crates/kernel-el1", "crates/kernel-el2", "crates/kernel-iokit", "crates/kernel-keystore",
-                      "crates/kernel-runtime", "crates/platform-bcm2712",
+                      "crates/kernel-runtime", "crates/platform-bcm2712", "crates/platform-firmware",
+                      "crates/platform-mailbox", "crates/platform-rp1",
                       "crates/rosetta-hook", "crates/tools-cpu-translate"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):

@@ -15,6 +15,13 @@ struct Config {
     uint32_t period_ns, poll_ms, critical;
 };
 
+} // namespace pectin::fan
+
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/driver-sensors/native/cooling_policy.hpp"
+#else
+namespace pectin::fan {
+
 // Resolve only the topology present in the supported Pi 5 and CM5 IO trees.
 // A disabled node means the OS has no connector to manage. It cannot prove
 // whether a passive heatsink, external fan or no cooler is installed.
@@ -89,3 +96,4 @@ inline Config discover(firmware::Tree tree) noexcept {
     return c;
 }
 } // namespace pectin::fan
+#endif

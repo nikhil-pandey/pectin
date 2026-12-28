@@ -1,4 +1,4 @@
-//! Freestanding BCM2712 CPU frequency, PMIC telemetry and power button policies.
+//! Freestanding BCM2712 CPU frequency, PMIC telemetry, power button and ACT LED policies.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -11,6 +11,8 @@ mod button;
 mod button_ffi;
 mod dvfs;
 mod dvfs_ffi;
+mod led;
+mod led_ffi;
 mod pmic;
 mod pmic_ffi;
 

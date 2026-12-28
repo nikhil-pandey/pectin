@@ -39,6 +39,7 @@ Rust follows the one-second threshold at both limits.
 | P065 | [NVRAM sync reports success after a failed store write](065-nvram-sync-status.md) | NVRAM | `74ba3e3` | Confirmed | Pending |
 | P066 | [Boot layout excludes 1,097 MiB from XNU](066-boot-memory-layout.md) | Memory | `936d255` | Confirmed | 4 GB verified, 8 GB pending |
 | P067 | [CPU spends much of a light workload at the maximum clock](067-cpu-boost-duration.md) | Power | `936d255` | Inspected | 4 GB observed, comparison pending |
+| P073 | [Polled NVMe and interrupt completion ownership](073-nvme-polled-completions.md) | Storage | `fa7c578` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

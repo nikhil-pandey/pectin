@@ -1,0 +1,51 @@
+#pragma once
+
+#include "wifi_native_wcl_join.hpp"
+#include "wifi_native_wcl_scan.hpp"
+#include <stddef.h>
+
+namespace pectin::wifi::native {
+
+static_assert(kWclScanRequestBytes == 0x1550 && kWclAssociateBytes == 0x6fc);
+static_assert(kWclBeaconHeaderBytes == 0x44 && kWclBeaconIeMax == 2048);
+static_assert(kEscanMaxSsids == 10 && kEscanMaxChannels == 400);
+static_assert(sizeof(WclChannel) == 12 && alignof(WclChannel) == 4);
+static_assert(offsetof(WclChannel, version) == 0 && offsetof(WclChannel, number) == 4);
+static_assert(offsetof(WclChannel, flags) == 8);
+static_assert(sizeof(WclScanRequest) == 72 && alignof(WclScanRequest) == 8);
+static_assert(offsetof(WclScanRequest, private_address) == 0 && offsetof(WclScanRequest, scan_type) == 4);
+static_assert(offsetof(WclScanRequest, bssid) == 8 && offsetof(WclScanRequest, channel_count) == 16);
+static_assert(offsetof(WclScanRequest, ssid_count) == 20 && offsetof(WclScanRequest, name) == 24);
+static_assert(offsetof(WclScanRequest, channels) == 40 && offsetof(WclScanRequest, ssids) == 56);
+static_assert(sizeof(WclJoinCandidate) == 8 && alignof(WclJoinCandidate) == 2);
+static_assert(offsetof(WclJoinCandidate, bssid) == 0 && offsetof(WclJoinCandidate, chanspec) == 6);
+static_assert(sizeof(WclJoinRequest) == 64 && alignof(WclJoinRequest) == 8);
+static_assert(offsetof(WclJoinRequest, authentication) == 0 && offsetof(WclJoinRequest, ssid) == 8);
+static_assert(offsetof(WclJoinRequest, candidate_count) == 24 && offsetof(WclJoinRequest, candidates) == 32);
+static_assert(offsetof(WclJoinRequest, association_ies) == 48);
+static_assert(sizeof(PersonalAuthentication) == 4 && alignof(PersonalAuthentication) == 4);
+static_assert(static_cast<unsigned>(PersonalAuthentication::Open) == 0 &&
+              static_cast<unsigned>(PersonalAuthentication::Wpa2Psk) == 1 &&
+              static_cast<unsigned>(PersonalAuthentication::Wpa3Sae) == 2);
+static_assert(sizeof(JoinRequestResult) == 4 && alignof(JoinRequestResult) == 4);
+static_assert(static_cast<unsigned>(JoinRequestResult::Valid) == 0 &&
+              static_cast<unsigned>(JoinRequestResult::Invalid) == 1 &&
+              static_cast<unsigned>(JoinRequestResult::UnsupportedAuthentication) == 2);
+
+// Request views point into the original WCL message. The radio worker keeps it
+// alive through target selection, scan delivery and join candidate ranking.
+extern "C" {
+bool pectin_wifi_wcl_channel(ByteView, unsigned, WclChannel *) noexcept;
+bool pectin_wifi_wcl_ssid(ByteView, unsigned, ByteView *) noexcept;
+bool pectin_wifi_read_wcl_scan_request(ByteView, WclScanRequest *) noexcept;
+bool pectin_wifi_build_scan_target(const WclScanRequest *, const FirmwareScanChannels *, EscanTarget *,
+                                   uint16_t *, ByteView *) noexcept;
+size_t pectin_wifi_write_wcl_beacon(const ScanBss *, uint8_t *, size_t) noexcept;
+uint32_t pectin_wifi_wcl_scan_status(uint32_t) noexcept;
+bool pectin_wifi_scan_complete(bool *, uint32_t, uint8_t *) noexcept;
+bool pectin_wifi_wcl_candidate(ByteView, unsigned, WclJoinCandidate *) noexcept;
+uint32_t pectin_wifi_wcl_candidate_rank(ByteView, unsigned, const uint8_t *, uint16_t) noexcept;
+JoinRequestResult pectin_wifi_read_wcl_join_request(ByteView, WclJoinRequest *) noexcept;
+}
+
+} // namespace pectin::wifi::native

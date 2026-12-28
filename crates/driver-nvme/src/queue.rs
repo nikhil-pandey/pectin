@@ -1,0 +1,184 @@
+//! Command and completion words from drivers/storage/nvme/queue.hpp.
+#![forbid(unsafe_code)]
+
+#[repr(C, align(64))]
+pub struct Command {
+    pub word: [u32; 16],
+}
+
+impl Command {
+    fn new(opcode: u32, namespace: u32) -> Self {
+        let mut word = [0; 16];
+        word[0] = opcode;
+        word[1] = namespace;
+        Self { word }
+    }
+
+    fn pair(&mut self, index: usize, value: u64) {
+        self.word[index] = value as u32;
+        self.word[index + 1] = (value >> 32) as u32;
+    }
+
+    pub fn request_pair() -> Self {
+        let mut cmd = Self::new(0x09, 0);
+        cmd.word[10] = 7;
+        cmd
+    }
+
+    pub fn create(submission: bool, depth: u32, address: u64) -> Self {
+        let mut cmd = Self::new(if submission { 1 } else { 5 }, 0);
+        cmd.pair(6, address);
+        cmd.word[10] = (depth.wrapping_sub(1) << 16) | 1;
+        // SQ 1 uses CQ 1. CQ 1 signals MSI-X vector 0, shared with admin.
+        cmd.word[11] = if submission { 0x10001 } else { 3 };
+        cmd
+    }
+
+    pub fn identify(namespace: bool, address: u64) -> Self {
+        let mut cmd = Self::new(6, u32::from(namespace));
+        cmd.pair(6, address);
+        cmd.word[10] = u32::from(!namespace);
+        cmd
+    }
+
+    pub fn health(address: u64) -> Self {
+        let mut cmd = Self::new(2, u32::MAX);
+        cmd.pair(6, address);
+        cmd.word[10] = (127 << 16) | 2;
+        cmd
+    }
+
+    pub fn transfer(write: bool, lba: u64, blocks: u32, first: u64, second: u64) -> Self {
+        let mut cmd = Self::new(if write { 1 } else { 2 }, 1);
+        cmd.pair(6, first);
+        cmd.pair(8, second);
+        cmd.pair(10, lba);
+        cmd.word[12] = blocks.wrapping_sub(1);
+        cmd
+    }
+
+    pub fn flush() -> Self {
+        Self::new(0, 1)
+    }
+
+    pub fn write_cache(enable: bool) -> Self {
+        let mut cmd = Self::new(9, 0);
+        cmd.word[10] = 6;
+        cmd.word[11] = u32::from(enable);
+        cmd
+    }
+
+    pub fn write_cache_state() -> Self {
+        let mut cmd = Self::new(10, 0);
+        cmd.word[10] = 6;
+        cmd
+    }
+
+    pub fn deallocate(range: u64, count: u32) -> Self {
+        let mut cmd = Self::new(0x09, 1);
+        cmd.pair(6, range);
+        cmd.word[10] = count.saturating_sub(1);
+        cmd.word[11] = 1 << 2;
+        cmd
+    }
+
+    pub fn host_memory(flags: u32, pages: u32, list: u64, entries: u32) -> Self {
+        let mut cmd = Self::new(9, 0);
+        cmd.word[10] = 0x0d;
+        cmd.word[11] = flags;
+        cmd.word[12] = pages;
+        cmd.pair(13, list);
+        cmd.word[15] = entries;
+        cmd
+    }
+
+    pub fn tag(&mut self, id: u16) {
+        self.word[0] = (u32::from(id) << 16) | (self.word[0] & 0xffff);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u32)]
+pub enum Outcome {
+    Success,
+    DeviceError,
+    NoRetry,
+    OutOfSync,
+    Timeout,
+}
+
+pub fn decode_status(status: u16) -> Outcome {
+    if status & 0x0ffe == 0 {
+        Outcome::Success
+    } else if status & 0x8000 != 0 {
+        Outcome::NoRetry
+    } else {
+        Outcome::DeviceError
+    }
+}
+
+pub fn lost_queue(result: Outcome) -> bool {
+    matches!(result, Outcome::OutOfSync | Outcome::Timeout)
+}
+
+// The I/O queue uses 02h for Read. Never replay a mutation.
+pub fn retry(word: u32, result: Outcome, repeated: bool) -> bool {
+    !repeated && word & 0xff == 2 && !matches!(result, Outcome::NoRetry | Outcome::Success)
+}
+
+#[repr(C)]
+pub struct Cursor {
+    pub tail: u16,
+    pub head: u16,
+    pub next: u16,
+    pub phase: bool,
+}
+
+impl Cursor {
+    pub fn reset() -> Self {
+        Self {
+            tail: 0,
+            head: 0,
+            next: 1,
+            phase: true,
+        }
+    }
+}
+
+// Submission and completion use different cursor fields. The native caller
+// passes each value independently so Rust never borrows the shared ring.
+pub fn issue(id: u16, command: &mut Command) -> u16 {
+    command.tag(id);
+    id.wrapping_add(1).max(1)
+}
+
+pub fn posted(tail: u16, depth: u32) -> u16 {
+    let next = u32::from(tail) + 1;
+    if next == depth { 0 } else { next as u16 }
+}
+
+#[repr(C)]
+pub struct Consumed {
+    pub head: u16,
+    pub wrapped: bool,
+    pub outcome: Outcome,
+}
+
+pub fn complete(head: u16, depth: u32, status: u16, mismatched: bool) -> Consumed {
+    let next = head.wrapping_add(1);
+    let wrapped = u32::from(next) == depth;
+    Consumed {
+        head: if wrapped { 0 } else { next },
+        wrapped,
+        outcome: if mismatched {
+            Outcome::OutOfSync
+        } else {
+            decode_status(status)
+        },
+    }
+}
+
+pub fn doorbell(id: u16, completion: bool, stride: u32) -> u32 {
+    let index = 2 * u32::from(id) + u32::from(completion);
+    0x1000u32.wrapping_add(index.wrapping_mul(stride))
+}

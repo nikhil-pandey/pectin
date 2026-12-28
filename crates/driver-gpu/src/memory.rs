@@ -1,0 +1,204 @@
+//! The V3D address space uses 4 KiB pages and 64 KiB reservations.
+const UNIT: u64 = 4096;
+const GROUP: u32 = 16;
+const BASE: u32 = 0x0100_0000 >> 12;
+const PHYSICAL_LIMIT: u64 = 1 << 36;
+const EXTENT: u64 = 1 << 32;
+const STRIDE: u64 = GROUP as u64 * UNIT;
+pub const TOKENS: usize = (EXTENT / STRIDE) as usize;
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct PageRange {
+    pub first: u32,
+    pub end: u32,
+}
+
+impl PageRange {
+    fn count(self) -> u32 {
+        self.end.wrapping_sub(self.first)
+    }
+}
+
+#[repr(C)]
+pub struct Arena {
+    pub used: u32,
+    pub frontier: u32,
+    pub lost: u32,
+}
+
+impl Arena {
+    // Fill a vacancy with the last hole. First-fit order is visible to clients.
+    fn erase(&mut self, holes: &mut [PageRange], index: usize) {
+        if let Some(&last) = holes.last()
+            && let Some(hole) = holes.get_mut(index)
+        {
+            *hole = last;
+            self.used -= 1;
+        }
+    }
+
+    pub fn take(&mut self, holes: &mut [PageRange], pages: u32, limit: u32) -> PageRange {
+        if pages == 0 || pages >= limit.saturating_sub(BASE) {
+            return PageRange::default();
+        }
+        let size = (pages + GROUP - 1) & !(GROUP - 1);
+        for (index, hole) in holes.iter_mut().enumerate() {
+            if hole.count() < size {
+                continue;
+            }
+            let first = hole.first;
+            hole.first += size;
+            if hole.first == hole.end {
+                self.erase(holes, index);
+            }
+            return PageRange {
+                first,
+                end: first + size,
+            };
+        }
+        // The frontier must remain strictly below the high-water limit.
+        if size >= limit.saturating_sub(self.frontier) {
+            return PageRange::default();
+        }
+        let first = self.frontier;
+        self.frontier += size;
+        PageRange {
+            first,
+            end: self.frontier,
+        }
+    }
+
+    // Return a new hole for the caller to initialize in spare storage, if any.
+    pub fn give(
+        &mut self,
+        holes: &mut [PageRange],
+        mut range: PageRange,
+        capacity: u32,
+    ) -> Option<PageRange> {
+        if range.first < BASE || range.first >= range.end || range.end > self.frontier {
+            return None;
+        }
+        // Each swap can move the other neighbour to an earlier slot.
+        while let Some(active) = holes.get_mut(..self.used as usize) {
+            let Some(index) = active.iter().position(|hole| {
+                if hole.end == range.first {
+                    range.first = hole.first;
+                } else if hole.first == range.end {
+                    range.end = hole.end;
+                } else {
+                    return false;
+                }
+                true
+            }) else {
+                break;
+            };
+            self.erase(active, index);
+        }
+        if range.end == self.frontier {
+            self.frontier = range.first;
+        } else if self.used < capacity {
+            self.used += 1;
+            return Some(range);
+        } else {
+            self.lost = self.lost.wrapping_add(range.count());
+        }
+        None
+    }
+}
+
+#[repr(C)]
+pub struct PhysicalRun {
+    pub address: u64,
+    pub bytes: u64,
+}
+
+// C++ owns the descriptor and volatile table. Emit consecutive writable entries
+// per run. If a run is invalid, undo exactly the entries already installed.
+pub fn populate(
+    reservation: PageRange,
+    length: u64,
+    mut next: impl FnMut(u64) -> PhysicalRun,
+    mut write: impl FnMut(u32, u32, u32),
+) -> bool {
+    if length == 0
+        || reservation.first >= reservation.end
+        || length > u64::from(reservation.count()) * UNIT
+    {
+        return false;
+    }
+    let mut offset = 0;
+    let mut expected = 0;
+    let mut written = 0;
+    while offset < length {
+        let run = next(offset);
+        let bytes = run.bytes.min(length - offset);
+        let within = offset % UNIT;
+        let aligned = if within == 0 {
+            run.address.is_multiple_of(UNIT)
+        } else {
+            run.address == expected
+        };
+        if bytes == 0
+            || run.address == 0
+            || run.address >= PHYSICAL_LIMIT
+            || bytes > PHYSICAL_LIMIT - run.address
+            || !aligned
+        {
+            if written != 0 {
+                write(reservation.first, written, 0);
+            }
+            return false;
+        }
+        // A page split across two contiguous descriptor runs needs one entry.
+        let delta = if within == 0 { 0 } else { UNIT - within };
+        if delta < bytes {
+            let count = (bytes - delta).div_ceil(UNIT) as u32;
+            let frame = ((run.address + delta) / UNIT) as u32;
+            write(reservation.first + written, count, 0x3000_0000 | frame);
+            written += count;
+        }
+        offset += bytes;
+        expected = run.address + bytes;
+    }
+    true
+}
+
+pub fn lookup(entries: &[u16; TOKENS], address: u64, bytes: u64, slots: u32) -> u16 {
+    if !(UNIT..EXTENT).contains(&address) || bytes == 0 || bytes > EXTENT - address {
+        return 0;
+    }
+    let token = entries[(address / STRIDE) as usize];
+    if u32::from(token) > slots { 0 } else { token }
+}
+
+pub fn contains(base: u32, size: u64, address: u64, bytes: u64) -> bool {
+    let base = u64::from(base);
+    address >= base && bytes <= size && address - base <= size - bytes
+}
+
+#[repr(C)]
+pub struct BufferUse {
+    pub users: u8,
+    pub released: bool,
+}
+
+impl BufferUse {
+    pub fn pin(&mut self) -> bool {
+        let Some(count) = self.users.checked_add(1) else {
+            return false;
+        };
+        self.users = count;
+        true
+    }
+
+    pub fn unpin(&mut self) -> bool {
+        self.users = self.users.saturating_sub(1);
+        self.released && self.users == 0
+    }
+
+    pub fn release(&mut self) -> bool {
+        self.released = true;
+        self.users == 0
+    }
+}

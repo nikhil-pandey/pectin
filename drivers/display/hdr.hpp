@@ -2,6 +2,10 @@
 #pragma once
 
 #include <stdint.h>
+
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid.hpp"
+#endif
 #include "avi_image.hpp"
 #include "tint.hpp"
 
@@ -16,7 +20,12 @@ struct Sink {
     constexpr bool ready() const noexcept { return pq && metadata && ten_bits && wide; }
 
     // The caller verifies the tag and checksum of the 128-byte CTA extension.
-    constexpr void read(const uint8_t *cta) noexcept {
+    void read(const uint8_t *cta) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        static_assert(sizeof(Sink) == 7 && alignof(Sink) == 1);
+        static_assert(offsetof(Sink, peak) == 4 && offsetof(Sink, darkest) == 6);
+        pectin_display_hdr_sink(this, cta);
+#else
         const unsigned end = cta[1] >= 3 && cta[2] <= 127 ? cta[2] : 0;
         for (unsigned at = 4; at < end;) {
             const unsigned size = cta[at] & 31, tag = cta[at] >> 5;
@@ -35,20 +44,30 @@ struct Sink {
                 darkest = size >= 6 ? data[5] : 0;
             }
         }
+#endif
     }
 };
 
 // 50 * 2^(code / 32) nits, within a third of a percent.
-constexpr uint32_t nits(uint8_t code) noexcept {
+inline uint32_t nits(uint8_t code) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_hdr_nits(code);
+#else
     const uint32_t part = code & 31u;
     return (50u * (4096u + 84u * part + 11u * part * part / 8u) << (code >> 5)) >> 12;
+#endif
 }
 
 // For a display that does not give its peak: 1000 nits.
 inline constexpr uint8_t usual_peak = 138;
 
 // The Dynamic Range and Mastering InfoFrame as it lies in packet RAM, seven bytes in two words.
-constexpr avi_image::Image infoframe(uint8_t peak) noexcept {
+inline avi_image::Image infoframe(uint8_t peak) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    avi_image::Image out{};
+    pectin_display_hdr_infoframe(peak, out.words);
+    return out;
+#else
     // Primaries and white point of BT.2020 in steps of 0.00002, then the brightest and the
     // darkest color, the brightest pixel and the brightest picture (not given).
     const uint32_t brightest = nits(peak);
@@ -70,11 +89,21 @@ constexpr avi_image::Image infoframe(uint8_t peak) noexcept {
                        (i & 1u ? uint32_t{from[3]} << 24 : 0u);
     }
     return out;
+#endif
 }
 
 // The desktop's white until macOS sets the brightness of SDR content.
 inline constexpr uint32_t usual_white = 200;
 
+#ifdef PECTIN_RUST_DISPLAY
+inline uint32_t pointer(uint32_t bgra, uint32_t white, const tint::Light &tint = {}) noexcept {
+    return pectin_display_hdr_pointer(bgra, white, &tint);
+}
+
+inline uint32_t sdr_pointer(uint32_t bgra, const tint::Light &tint) noexcept {
+    return pectin_display_sdr_pointer(bgra, &tint);
+}
+#else
 namespace detail {
 
 constexpr double exponential(double x) noexcept {
@@ -159,5 +188,7 @@ constexpr uint32_t sdr_pointer(uint32_t bgra, const tint::Light &tint) noexcept 
     }
     return out;
 }
+
+#endif
 
 } // namespace pectin::display::hdr

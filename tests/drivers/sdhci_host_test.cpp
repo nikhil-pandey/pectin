@@ -7,6 +7,12 @@
 
 using namespace pectin::sdhci;
 
+#ifdef PECTIN_CPP_REFERENCE
+#define CHECK_SDHCI(...) static_assert(__VA_ARGS__)
+#else
+#define CHECK_SDHCI(...) assert(__VA_ARGS__)
+#endif
+
 struct Card {
     bus::Capabilities caps{31, 15};
     unsigned switched = 0, clocks = 0, tuning = 0, checks = 0;
@@ -34,8 +40,8 @@ static void speeds() {
         assert(r.mhz == (i & 8 ? 200 : i & 4 ? 100 : 50));
         assert(c.switched == (i & 8 ? 3 : i & 4 ? 2 : i & 16 ? 4 : 1));
     }
-    static_assert(bus::host_control(0xffff, bus::sdr104) == 0xfffb);
-    static_assert(bus::host_control(0xffff, bus::sdr50) == 0xff7a);
+    CHECK_SDHCI(bus::host_control(0xffff, bus::sdr104) == 0xfffb);
+    CHECK_SDHCI(bus::host_control(0xffff, bus::sdr50) == 0xff7a);
     Card c;
     c.tuned = false;
     assert(!strcmp(bus::negotiate(c, true, 200).name, "UHS-DDR50"));
@@ -73,8 +79,8 @@ static void step_down() {
     for (int i = 0; i < 6; ++i) h.record(false);
     assert(h.failures > h.commands / 16 && h.too_fast());
 
-    static_assert(bus::slower(200) == 100 && bus::slower(100) == 50 && bus::slower(50) == 25);
-    static_assert(!bus::slower(25) && !bus::slower(0));
+    CHECK_SDHCI(bus::slower(200) == 100 && bus::slower(100) == 50 && bus::slower(50) == 25);
+    CHECK_SDHCI(!bus::slower(25) && !bus::slower(0));
     Card c;
     assert(!strcmp(bus::negotiate(c, true, int(bus::slower(200))).name, "UHS-SDR50"));
     c = {};
@@ -85,11 +91,11 @@ static void step_down() {
 }
 
 static void clock_control() {
-    static_assert(internal_clock(200000000, 0) == 0);
-    static_assert(internal_clock(200000000, 200000000) == 1);
-    static_assert(internal_clock(200000000, 400000) == 0xfa01);
-    static_assert(internal_clock(250000000, 400000) == 0x3941);
-    static_assert(internal_clock(250000000, 1) == 0xffc1);
+    CHECK_SDHCI(internal_clock(200000000, 0) == 0);
+    CHECK_SDHCI(internal_clock(200000000, 200000000) == 1);
+    CHECK_SDHCI(internal_clock(200000000, 400000) == 0xfa01);
+    CHECK_SDHCI(internal_clock(250000000, 400000) == 0x3941);
+    CHECK_SDHCI(internal_clock(250000000, 1) == 0xffc1);
     constexpr uint32_t base = 250000000;
     for (unsigned hz = 125000; hz < base; hz += 173) {
         const auto reg = internal_clock(base, hz);

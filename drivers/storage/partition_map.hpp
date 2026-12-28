@@ -1,6 +1,9 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-storage/native/storage.hpp"
+#endif
 
 namespace pectin::storage::gpt {
 
@@ -13,6 +16,7 @@ inline T read(const uint8_t *p) noexcept {
     return value;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 inline bool apfs(const uint8_t *entry) noexcept {
     // 7C3457EF-0000-11AA-AA11-00306543ECAC, in GPT byte order.
     return read<uint64_t>(entry) == 0x11aa00007c3457efULL &&
@@ -63,5 +67,6 @@ Partitions prefix(const uint8_t *data, unsigned sectors, Match root) noexcept {
                    table.width, root);
     return result;
 }
+#endif
 
 } // namespace pectin::storage::gpt

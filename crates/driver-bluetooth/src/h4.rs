@@ -1,13 +1,65 @@
 //! H4 wire state from drivers/bluetooth/h4.hpp at 0f46335.
+//! BlueTool probes and report publication from bluetooth_cyw43455.cpp at fa7c578.
 #![forbid(unsafe_code)]
 
 use core::slice;
 
 const RESET: u16 = 0x0c03;
 const READ_CHIP_VERSION: u16 = 0xfc79;
+const READ_LOCAL_VERSION: u16 = 0x1001;
 const LE_CREATE_CONNECTION_CANCEL: u16 = 0x200e;
 const COMMAND_COMPLETE: u8 = 0x0e;
 const LE_META_EVENT: u8 = 0x3e;
+
+// Complete H4 events, including the command credit, opcode and status.
+const RESET_REPLY: &[u8; 7] = &[4, 0x0e, 4, 1, 3, 0x0c, 0];
+const CHIP_REPLY: &[u8; 13] = &[4, 0x0e, 10, 1, 0x79, 0xfc, 0, 0x5c, 0, 0, 0, 0, 0];
+const LOCAL_VERSION_REPLY: &[u8; 15] = &[4, 0x0e, 12, 1, 1, 0x10, 0, 8, 0, 0, 8, 0x0f, 0, 0x86, 0];
+
+pub fn is_bluetool(process: &[u8; 32]) -> bool {
+    process.starts_with(b"BlueTool\0")
+}
+
+pub enum BlueToolCommand<'a> {
+    Pending,
+    Forward(&'a [u8]),
+    Answer(u16, &'static [u8]),
+}
+
+/// The serial port clears used on discard. At entry the buffer holds at most
+/// one incomplete command. Consuming a byte completes at most one packet, so
+/// no following bytes need to be moved when resynchronizing or forwarding.
+pub fn bluetool_command<'a>(
+    packet: &'a mut [u8; 264],
+    used: &mut u32,
+    byte: u8,
+) -> BlueToolCommand<'a> {
+    let Some(slot) = packet.get_mut(*used as usize) else {
+        *used = 0;
+        return BlueToolCommand::Pending;
+    };
+    *slot = byte;
+    if packet[0] != 1 {
+        *used = 0;
+        return BlueToolCommand::Pending;
+    }
+    *used += 1;
+    if *used < 4 || *used < 4 + u32::from(packet[3]) {
+        return BlueToolCommand::Pending;
+    }
+    let count = *used as usize;
+    *used = 0;
+    // BlueTool on 26B131 recognizes chip 0x5c and LMP subversion 0x0086.
+    // Firmware is already loaded. Only these three probes receive local replies.
+    let opcode = u16::from_le_bytes([packet[1], packet[2]]);
+    let reply: &'static [u8] = match opcode {
+        RESET => RESET_REPLY,
+        READ_CHIP_VERSION => CHIP_REPLY,
+        READ_LOCAL_VERSION => LOCAL_VERSION_REPLY,
+        _ => return BlueToolCommand::Forward(&packet[..count]),
+    };
+    BlueToolCommand::Answer(opcode, reply)
+}
 
 // Bluetooth Core, Vol 4, Parts A and E §5.4. ACL, synchronous and ISO
 // payloads are opaque, even if they look like commands or completions.
@@ -105,7 +157,31 @@ pub struct ChipReports {
     pub length: u8,
 }
 
+#[repr(u8)]
+pub enum Publication {
+    Unchanged,
+    Counters,
+    WithChip,
+}
+
 impl ChipReports {
+    /// Compare the two worker snapshots. Until the first chip reply, only
+    /// the counters have values to publish in the registry.
+    pub fn publication(&self, before: &Self) -> Publication {
+        if self.queries == before.queries
+            && self.replies == before.replies
+            && self.cancels == before.cancels
+            && self.cancel_replies == before.cancel_replies
+            && self.completions_withheld == before.completions_withheld
+        {
+            Publication::Unchanged
+        } else if self.replies == 0 {
+            Publication::Counters
+        } else {
+            Publication::WithChip
+        }
+    }
+
     /// Only account for bytes sent over UART. BlueTool probes are handled locally.
     pub fn sent(&mut self, opcode: u16) {
         match opcode {
@@ -190,7 +266,7 @@ impl H4Receive {
                     // macOS mapping or replacing a failed or incomplete answer.
                     if report.status != 0 || length < 5 {
                         report.substituted = report.substituted.wrapping_add(1);
-                        return &[4, 0x0e, 10, 1, 0x79, 0xfc, 0, 0x5c, 0, 0, 0, 0, 0];
+                        return CHIP_REPLY;
                     }
                     self.packet[7] = 0x5c;
                 }

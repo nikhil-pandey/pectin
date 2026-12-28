@@ -1,0 +1,241 @@
+//! The display driver owns monitor state and the IOMobileFramebuffer timing table.
+#![allow(
+    unsafe_code,
+    reason = "C linkage, fixed native arrays and the kernel panic trap"
+)]
+
+use crate::hotplug::{self, Event, Identity, Monitor, Notification, State};
+use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+
+const _: () = {
+    assert!(size_of::<Identity>() == 12 && align_of::<Identity>() == 1);
+    assert!(offset_of!(Identity, valid) == 10 && offset_of!(Identity, port) == 11);
+    assert!(size_of::<Monitor>() == 40 && align_of::<Monitor>() == 4);
+    assert!(offset_of!(Monitor, ddc_seen) == 1 && offset_of!(Monitor, id) == 2);
+    assert!(offset_of!(Monitor, pending) == 14 && offset_of!(Monitor, ok_streak) == 28);
+    assert!(offset_of!(Monitor, fail_streak) == 32 && offset_of!(Monitor, since_retry_ms) == 36);
+    assert!(size_of::<Mode>() == 8 && offset_of!(Mode, height) == 4);
+    assert!(size_of::<Settings>() == 24 && offset_of!(Settings, virtual_size) == 16);
+    assert!(
+        size_of::<Plane>() == 24 && offset_of!(Plane, mode) == 8 && offset_of!(Plane, pitch) == 16
+    );
+    assert!(size_of::<Entry>() == 36 && align_of::<Entry>() == 4);
+    assert!(offset_of!(Entry, mode) == 4 && offset_of!(Entry, refresh) == 12);
+    assert!(offset_of!(Entry, detail) == 16 && offset_of!(modes::Detail, pclk_hz) == 12);
+    assert!(offset_of!(Entry, flags) == 32 && offset_of!(Entry, preferred) == 34);
+    assert!(
+        size_of::<Limits>() == 8
+            && offset_of!(Limits, max_tmds) == 4
+            && offset_of!(Limits, scdc) == 7
+    );
+    assert!(size_of::<Timing>() == 28 && align_of::<Timing>() == 4);
+    assert!(offset_of!(Timing, refresh) == 4 && offset_of!(Timing, detail) == 8);
+    assert!(offset_of!(Timing, flags) == 24 && offset_of!(Timing, hdr_peak) == 27);
+};
+
+// SAFETY: Only the firmware's output ID crosses the interface.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_port(id: u32) -> i32 {
+    match id {
+        2 => 0,
+        7 => 1,
+        _ => -1,
+    }
+}
+
+// SAFETY: The caller copies the scanout and boot flags.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_connected_at_boot(scanout: bool, mode: u32) -> bool {
+    scanout || mode == 0 || mode == 2
+}
+
+// SAFETY: The native caller lends at least the first 18 EDID bytes or null.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_identity(head: Option<&[u8; 18]>, port: u32) -> Identity {
+    Identity::read(head, port)
+}
+
+// SAFETY: Initialized monitor identities are copied by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_same_id(a: Identity, b: Identity) -> bool {
+    a == b
+}
+
+// SAFETY: The monitor thread lends exclusive state for this synchronous operation.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_boot(
+    monitor: &mut Monitor,
+    scanout: bool,
+    read: bool,
+    id: Identity,
+) {
+    monitor.boot(scanout, read, id)
+}
+
+// SAFETY: The thread supplies one of the three State values and a copied identity.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_report(monitor: &mut Monitor, state: State, id: Identity) {
+    monitor.report(state, id)
+}
+
+// SAFETY: Only the owning thread accesses this monitor while clearing the ID.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_first_edid_failed(monitor: &mut Monitor) {
+    monitor.first_edid_failed()
+}
+
+// SAFETY: The thread lends its monitor exclusively and copies the probe result.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_probe(
+    monitor: &mut Monitor,
+    answered: bool,
+    id: Identity,
+    elapsed: u32,
+) -> Event {
+    monitor.probe(answered, id, elapsed)
+}
+
+// SAFETY: No other thread updates this monitor during the read.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_settled(monitor: &Monitor) -> bool {
+    monitor.settled()
+}
+
+// SAFETY: The caller supplies four writable mode slots. Initialize only the used prefix.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_candidates(
+    boot: Mode,
+    preferred: Mode,
+    out: &mut [MaybeUninit<Mode>; 4],
+) -> u32 {
+    let mut modes = [Mode::default(); 4];
+    let count = hotplug::candidates(boot, preferred, &mut modes);
+    for (slot, mode) in out.iter_mut().zip(modes).take(count as usize) {
+        slot.write(mode);
+    }
+    count
+}
+
+// SAFETY: Both mode records and the firmware flag are copied.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_needs_scanout(
+    firmware: bool,
+    current: Mode,
+    wanted: Mode,
+) -> bool {
+    !firmware || current != wanted
+}
+
+// SAFETY: All three frequencies are passed by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_frame_ticks(hz: u64, running: u32, preferred: u32) -> u64 {
+    hotplug::frame_ticks(hz, running, preferred)
+}
+
+// SAFETY: The native client table retains all references and port rights.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_notify(
+    kind: u32,
+    callback: u64,
+    registered: bool,
+) -> Notification {
+    hotplug::notification(kind, callback, registered)
+}
+
+// SAFETY: The native caller holds both fixed-size records and passes a power-of-two page size.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_firmware_size(
+    settings: &Settings,
+    plane: &Plane,
+    page_size: u32,
+) -> u32 {
+    modes::firmware_size(settings, plane, page_size)
+}
+
+// SAFETY: Physical addresses are only numbers here and never dereferenced.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_disjoint(
+    a: u64,
+    a_size: u32,
+    b: u64,
+    b_size: u32,
+    page: u32,
+) -> bool {
+    modes::disjoint(a, a_size, b, b_size, page)
+}
+
+// SAFETY: Both dimensions are copied by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_dpi(width: u32, centimeters: u32) -> u32 {
+    modes::dpi(width, centimeters)
+}
+
+// SAFETY: Integer-only interface for GetDotPitchFloat.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_float_bits(value: u32) -> u32 {
+    modes::float_bits(value)
+}
+
+// SAFETY: parse_boot_res_arg initializes the entire local buffer before the call.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_boot_mode(bytes: &[u8; 32]) -> Mode {
+    modes::boot_mode(bytes)
+}
+
+// SAFETY: DisplayState owns the initialized table, separate from the borrowed timing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_add_mode(
+    entries: &mut [Entry; 32],
+    count: u32,
+    limits: Limits,
+    mode: Mode,
+    refresh: u32,
+    preferred: bool,
+    timing: Option<&Timing>,
+) -> u32 {
+    let mut table = Table {
+        entries,
+        count: count as usize,
+        limits,
+    };
+    table.add(mode, refresh, preferred, timing);
+    table.count as u32
+}
+
+// SAFETY: DisplayState owns both initialized arrays. The EDID and KMS timing
+// records are disjoint from the exclusively borrowed mode array.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_modes(
+    entries: &mut [Entry; 32],
+    limits: Limits,
+    output: Mode,
+    fixed: bool,
+    active: Option<&Timing>,
+    preferred: Mode,
+    refresh: u32,
+    timings: &[Timing; 32],
+    count: u32,
+) -> u32 {
+    let mut table = Table {
+        entries,
+        count: 0,
+        limits,
+    };
+    table.build(
+        output,
+        fixed,
+        active,
+        preferred,
+        refresh,
+        timings.get(..count as usize).unwrap_or(timings),
+    );
+    table.count as u32
+}
+
+#[cfg(target_os = "none")]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    // SAFETY: XNU cannot unwind. The kernel build rejects reachable panic paths.
+    unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
+}

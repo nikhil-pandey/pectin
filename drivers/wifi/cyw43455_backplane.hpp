@@ -21,6 +21,7 @@ struct WlanCores {
     unsigned d11_count = 0;
 };
 
+#ifndef PECTIN_RUST_WIFI
 // AI DMP EROM uses a pair of component descriptors followed by its port and address
 // descriptors. Skip address/size extension words before interpreting the next tag.
 template <typename Reader>
@@ -84,5 +85,10 @@ bool read_wlan_cores(Reader read32, uint32_t erom, WlanCores &out) noexcept {
     }
     return false;
 }
+#endif
 
-}  // namespace pectin::wifi
+} // namespace pectin::wifi
+
+#ifdef PECTIN_RUST_WIFI
+#include "backplane.hpp"
+#endif

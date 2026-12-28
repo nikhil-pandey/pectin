@@ -7,6 +7,7 @@ namespace pectin::wifi {
 
 inline constexpr uint32_t kNvramCapacity = 4096u;
 
+#ifndef PECTIN_RUST_WIFI
 // Pack the Raspberry Pi single-board NVRAM format required by the chip's boot ROM.
 // Replace the template MAC with the board address and preserve ordered calibration entries.
 [[clang::minsize]] inline uint32_t pack_nvram(uint8_t *out, uint32_t cap, const uint8_t *input, uint32_t length,
@@ -61,5 +62,6 @@ inline constexpr uint32_t kNvramCapacity = 4096u;
     store_le32(out + aligned, (~words << 16) | words);
     return aligned + 4u;
 }
+#endif
 
 }  // namespace pectin::wifi

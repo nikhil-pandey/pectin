@@ -5,6 +5,74 @@
 
 namespace pectin::eth::gem {
 
+// Keep the volatile DMA rings native. Only copies of individual register
+// words and per-packet decisions cross the C interface.
+struct Receive {
+    uint32_t low, high;
+};
+
+struct Transmit {
+    unsigned slot;
+    uint32_t low, high, status;
+};
+
+struct Frame {
+    unsigned bytes;
+    bool complete, deliver;
+};
+
+struct Gather {
+    unsigned count;
+    bool linear, ready;
+};
+
+struct Retirement {
+    unsigned descriptors;
+    bool busy;
+};
+
+struct Secondary {
+    uint32_t offset, rx, tx;
+    bool enabled;
+};
+
+static_assert(sizeof(Receive) == 8 && alignof(Receive) == 4);
+static_assert(offsetof(Receive, low) == 0 && offsetof(Receive, high) == 4);
+static_assert(sizeof(Transmit) == 16 && alignof(Transmit) == 4);
+static_assert(offsetof(Transmit, slot) == 0 && offsetof(Transmit, low) == 4);
+static_assert(offsetof(Transmit, high) == 8 && offsetof(Transmit, status) == 12);
+static_assert(sizeof(Frame) == 8 && alignof(Frame) == 4);
+static_assert(offsetof(Frame, bytes) == 0 && offsetof(Frame, complete) == 4 && offsetof(Frame, deliver) == 5);
+static_assert(sizeof(Gather) == 8 && alignof(Gather) == 4);
+static_assert(offsetof(Gather, count) == 0 && offsetof(Gather, linear) == 4 && offsetof(Gather, ready) == 5);
+static_assert(sizeof(Retirement) == 8 && alignof(Retirement) == 4);
+static_assert(offsetof(Retirement, descriptors) == 0 && offsetof(Retirement, busy) == 4);
+static_assert(sizeof(Secondary) == 16 && alignof(Secondary) == 4);
+static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
+static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
+
+extern "C" {
+unsigned pectin_ethernet_available(unsigned head, unsigned tail, unsigned mask) noexcept;
+unsigned pectin_ethernet_advance(unsigned head, unsigned count, unsigned mask) noexcept;
+uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
+Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
+Transmit pectin_ethernet_transmit(uint64_t address, uint32_t bytes, unsigned head, unsigned remaining,
+                                  unsigned count, unsigned mask) noexcept;
+Frame pectin_ethernet_received(uint32_t status, unsigned capacity) noexcept;
+bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
+Gather pectin_ethernet_gather(unsigned count, bool unmappable, unsigned available, bool busy) noexcept;
+Retirement pectin_ethernet_retire(unsigned count, bool linear, bool busy) noexcept;
+bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
+Secondary pectin_ethernet_secondary(unsigned index, uint32_t enabled, uint64_t parked) noexcept;
+}
+
+struct Received {
+    uint32_t status;
+    Frame inspect(unsigned capacity) const noexcept { return pectin_ethernet_received(status, capacity); }
+    bool complete() const noexcept { return inspect(0).complete; }
+    uint32_t bytes() const noexcept { return inspect(0).bytes; }
+};
+
 enum class Operation : uint32_t { write = 1, read = 2 };
 
 struct Mode {

@@ -5,7 +5,9 @@
 
 namespace pectin::rp1::msi {
 namespace {
+#ifndef PECTIN_RUST_RP1
 constexpr unsigned tableOffset = 0x410000, apbsOffset = 0x108000;
+#endif
 constexpr uint64_t spiRelaySet = 0x77770008;
 constinit MmioRegion bridge, table, mip;
 unsigned count;
@@ -19,6 +21,15 @@ bool prepare(uint64_t base) {
     platform::ScopedIoLock held(lock);
     if (count) return window == base;
     MmioRegion host;
+#ifdef PECTIN_RUST_RP1
+    if (!host.map(platform::kPcie2RcBase, 0x10000)) return false;
+    const auto rc = registers(host), routes = registers(table), source = registers(bridge);
+    const auto entries = pectin_rp1_prepare(&rc, &routes, &source, base, header::source(5),
+        [](uint64_t msix, uint64_t apbs, uint64_t controller, uint32_t size) noexcept {
+            return table.map(msix, 0x1000) && bridge.map(apbs, 0x1000) && mip.map(controller, size);
+        });
+    if (!entries) return false;
+#else
     if (!host.map(platform::kPcie2RcBase, 0x10000) ||
         (host.rd32(platform::kPcieMiscPcieStatus) & platform::kPcieLinkReady) != platform::kPcieLinkReady)
         return false;
@@ -46,6 +57,7 @@ bool prepare(uint64_t base) {
     if (!(table.rd32(msix::control(0)) & msix::masked)) return false;
     endpoint.write(cap, endpoint.read(cap) | pci::msixEnabled);
     if (!(endpoint.read(cap) & pci::msixEnabled)) return false;
+#endif
     window = base;
     count = entries;
     return true;
@@ -55,7 +67,13 @@ bool route(unsigned line, unsigned vector, Trigger trigger, unsigned lines) {
     auto *lock = configuration_lock();
     if (!lock) return false;
     platform::ScopedIoLock held(lock);
+#ifdef PECTIN_RUST_RP1
+    const auto next = pectin_rp1_claim(active, count, line, vector);
+    if (!next) return false;
+#else
     if (line >= count || vector >= vectorCount || (active & (1ull << vector))) return false;
+    const auto next = active | (1ull << vector);
+#endif
     const auto relay = [vector](bool enabled) {
         register uint64_t call __asm__("x0") = spiRelaySet;
         register uint64_t id __asm__("x1") = intid(vector);
@@ -68,7 +86,7 @@ bool route(unsigned line, unsigned vector, Trigger trigger, unsigned lines) {
         relay(false);
         return false;
     }
-    active |= 1ull << vector;
+    active = next;
     return true;
 }
 

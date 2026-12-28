@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid.hpp"
+#endif
+
 namespace edid {
 
 inline constexpr size_t detailed_timing_size = 18;
@@ -66,6 +70,13 @@ struct DetailedTiming {
     const uint8_t* bytes, size_t length, DetailedTiming& out) noexcept {
     if (bytes == nullptr || length < detailed_timing_size) return false;
 
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(sizeof(AxisTiming) == 10 && offsetof(AxisTiming, border) == 8);
+    static_assert(sizeof(DetailedTiming) == 28 && alignof(DetailedTiming) == 2);
+    static_assert(offsetof(DetailedTiming, horizontal) == 2 && offsetof(DetailedTiming, vertical) == 12);
+    static_assert(offsetof(DetailedTiming, image_width) == 22 && offsetof(DetailedTiming, flags) == 26);
+    return pectin_display_detailed_timing(bytes, &out);
+#else
     const auto join = [](unsigned high, unsigned low) constexpr noexcept {
         return static_cast<uint16_t>((high << 8) | low);
     };
@@ -94,6 +105,7 @@ struct DetailedTiming {
         .flags = bytes[17],
     };
     return true;
+#endif
 }
 
 }  // namespace edid

@@ -1,0 +1,33 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    ["native/tree.hpp"],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_library(
+    name = "platform-firmware",
+    srcs = [
+        "src/ffi.rs",
+        "src/lib.rs",
+    ],
+    crate_name = "pectin_platform_firmware",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-hevc:__pkg__",
+        "//crates/driver-power:__pkg__",
+        "//crates/driver-sensors:__pkg__",
+        "//crates/platform-rp1:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":platform-firmware"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":platform-firmware"],
+)

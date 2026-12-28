@@ -22,6 +22,7 @@ struct FdtValue {
     uint32_t size = 0;
 };
 
+#ifndef PECTIN_RUST_WIFI
 [[clang::minsize]] inline FdtValue find_fdt_property(const uint8_t *fdt, uint32_t size, const char *path,
                                   const char *property) noexcept {
     if (!fdt || size < kFirmwareFdtHeader || size > kFirmwareFdtMax || load_be32(fdt) != 0xd00dfeedu || load_be32(fdt + 4) != size ||
@@ -107,5 +108,10 @@ inline bool wifi_mac_from_fdt(const uint8_t *fdt, uint32_t size, uint8_t (&out)[
     for (unsigned i = 0; i < 6; ++i) out[i] = mac[i];
     return true;
 }
+#endif
 
-}  // namespace pectin::wifi
+} // namespace pectin::wifi
+
+#ifdef PECTIN_RUST_WIFI
+#include "board.hpp"
+#endif

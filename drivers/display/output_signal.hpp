@@ -6,6 +6,9 @@
 #include "board_timing.hpp"
 #include "core_positions.hpp"
 #include "native_plan.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/link_policy.hpp"
+#endif
 
 namespace pectin::hdmi_kms::calc {
 
@@ -37,6 +40,10 @@ namespace pectin::board_signal {
 
 [[nodiscard]] constexpr bool metadata(uint16_t width, uint16_t height, uint8_t vic, bool hdr,
                                       avi_image::Image& output) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(sizeof(avi_image::Image) == 36 && alignof(avi_image::Image) == 4);
+    if (!__builtin_is_constant_evaluated()) return pectin_display_avi(width, height, vic, hdr, &output);
+#endif
     using native_plan::Aspect;
     const auto shape = native_plan::aspect(width, height, true);
     const uint32_t picture = shape == Aspect::ratio_4_3 ? 1u :
@@ -51,6 +58,10 @@ namespace pectin::board_signal {
 
 [[nodiscard]] constexpr uint32_t startup(uint32_t old, bool horizontal_positive,
                                          bool vertical_positive) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!__builtin_is_constant_evaluated())
+        return pectin_display_startup(old, horizontal_positive, vertical_positive);
+#endif
     constexpr uint32_t required = video::enable | video::ufen | video::frame_counter_reset |
                                   video::clear_rgb | (uint32_t{1} << 16);
     // The board sets a polarity bit for a negative sync pulse.

@@ -68,6 +68,7 @@ using namespace pectin::serial;
 inline constexpr uint32_t kRxRingSize = 16384u;
 inline constexpr uint32_t kTxRingSize = 8192u;
 
+#ifdef PECTIN_CPP_REFERENCE
 inline bool str_eq(const char *a, const char *b) noexcept {
     if (!a || !b) return false;
     while (*a && *b) {
@@ -77,6 +78,7 @@ inline bool str_eq(const char *a, const char *b) noexcept {
     }
     return *a == *b;
 }
+#endif
 
 /* --------------------------------------------------------------------------
  * Driver state (dynamically allocated; static RW holds only pointers/meta)
@@ -511,12 +513,22 @@ void tx_discard_locked(BtUartService *s) noexcept {
     tx_update_state_locked(s);
 }
 
+void forward_bluetool_command_locked(BtUartService *s, const uint8_t *bytes, uint32_t count) noexcept {
+    for (uint32_t j = 0; j < count && s->tx_count < kTxRingSize; ++j) {
+        s->tx_buf[s->tx_tail] = bytes[j];
+        s->tx_tail = (s->tx_tail + 1u) % kTxRingSize;
+        ++s->tx_count;
+        ++s->total_tx_bytes;
+    }
+}
+
 /* BlueTool probe shim (ONLY active when /usr/sbin/BlueTool holds /dev/cu.BLTH).
  * Stock macOS BlueTool's updateFirmwareInSerialFlash() sends 0x0c03, 0xfc79, and 0x1001
  * and fails with rc=10 unless it recognizes an Apple chip ID; returning chip=0x5c / fw=0x86
  * takes its "Firmware update not needed" early-exit path (rc=0) without touching CYW43455 RAM. */
 void handle_bluetool_tx_locked(BtUartService *s, const uint8_t *data, uint32_t len) noexcept {
     for (uint32_t i = 0; i < len; ++i) {
+#ifdef PECTIN_CPP_REFERENCE
         if (s->bt_cmd_len < sizeof(s->bt_cmd)) {
             s->bt_cmd[s->bt_cmd_len++] = data[i];
         }
@@ -558,24 +570,33 @@ void handle_bluetool_tx_locked(BtUartService *s, const uint8_t *data, uint32_t l
                 klog("[pectin:bluetooth] BlueTool probe 0x1001 -> LMP_sub=0x0086 (no flash needed)\n");
             } else {
                 /* Forward any other command transparently to CYW43455 */
-                for (uint32_t j = 0; j < pkt_len && s->tx_count < kTxRingSize; ++j) {
-                    s->tx_buf[s->tx_tail] = s->bt_cmd[j];
-                    s->tx_tail = (s->tx_tail + 1u) % kTxRingSize;
-                    ++s->tx_count;
-                    ++s->total_tx_bytes;
-                }
+                forward_bluetool_command_locked(s, s->bt_cmd, pkt_len);
             }
 
             const uint32_t rem = s->bt_cmd_len - pkt_len;
             for (uint32_t j = 0; j < rem; ++j) s->bt_cmd[j] = s->bt_cmd[pkt_len + j];
             s->bt_cmd_len = rem;
         }
+#else
+        const auto packet = pectin_bluetooth_bluetool_command(&s->bt_cmd, &s->bt_cmd_len, data[i]);
+        if (!packet.count) continue;
+        if (!packet.answered) {
+            // The command borrows bt_cmd until the next byte.
+            forward_bluetool_command_locked(s, packet.bytes, packet.count);
+            continue;
+        }
+        rx_push_locked(s, packet.bytes, packet.count);
+        if (packet.answered == 0xfc79u)
+            klog("[pectin:bluetooth] BlueTool probe 0xfc79 -> chip=0x5c (fw already loaded)\n");
+        else if (packet.answered == 0x1001u)
+            klog("[pectin:bluetooth] BlueTool probe 0x1001 -> LMP_sub=0x0086 (no flash needed)\n");
+#endif
     }
     tx_update_state_locked(s);
 }
 
 // The worker is the sole publisher. Never call into IOKit under the UART lock.
-void publish_chip_report(BtUartService *s, ChipReports report) noexcept {
+void publish_chip_report(BtUartService *s, const ChipReports &report, bool include_chip) noexcept {
     kpi_IORegistryEntry_setPropU64(s, "PectinChipQueries", report.queries, 32u);
     kpi_IORegistryEntry_setPropU64(s, "PectinChipReplies", report.replies, 32u);
     kpi_IORegistryEntry_setPropU64(s, "PectinChipSubstitutions", report.substituted, 32u);
@@ -583,7 +604,7 @@ void publish_chip_report(BtUartService *s, ChipReports report) noexcept {
     kpi_IORegistryEntry_setPropU64(s, "PectinCancelReplies", report.cancelReplies, 32u);
     kpi_IORegistryEntry_setPropU64(s, "PectinCancelRepliesWithheld", report.withheld, 32u);
     kpi_IORegistryEntry_setPropU64(s, "PectinCancelCompletionsWithheld", report.completionsWithheld, 32u);
-    if (!report.replies) return;
+    if (!include_chip) return;
     kpi_IORegistryEntry_setPropU64(s, "PectinLastChipStatus", report.status, 8u);
     kpi_IORegistryEntry_setPropU64(s, "PectinLastChipID", report.chip, 8u);
     kpi_IORegistryEntry_setPropU64(s, "PectinLastChipLength", report.length, 8u);
@@ -677,10 +698,16 @@ void bt_io_worker(void *arg) {
             last_io_us = now_usec();
             const auto report = s->reports;
             kpi_IOLockUnlock(s->lock);
+#ifdef PECTIN_CPP_REFERENCE
             if (report.queries != before.queries || report.replies != before.replies ||
                 report.cancels != before.cancels || report.cancelReplies != before.cancelReplies ||
                 report.completionsWithheld != before.completionsWithheld)
-                publish_chip_report(s, report);
+                publish_chip_report(s, report, report.replies != 0);
+#else
+            const auto publication = pectin_bluetooth_publication(&before, &report);
+            if (publication != Publication::Unchanged)
+                publish_chip_report(s, report, publication == Publication::WithChip);
+#endif
             continue;
         }
 
@@ -752,7 +779,11 @@ IOReturn bt_acquire_port(void *self, bool sleep) {
     kpi_proc_selfname(pname, static_cast<int>(sizeof(pname)));
 
     s->acquired = true;
+#ifdef PECTIN_CPP_REFERENCE
     s->is_bluetool = str_eq(pname, "BlueTool");
+#else
+    s->is_bluetool = pectin_bluetooth_is_bluetool(&pname);
+#endif
     /* The chip sends a packet without pausing. After this much silence a started one
      * was cut short, and waiting for its end would swallow the replies to come. */
     if (now_usec() - s->last_rx_us > 100000ULL) s->receiver = {};

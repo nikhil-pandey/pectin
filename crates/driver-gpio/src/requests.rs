@@ -1,6 +1,8 @@
 //! Fixed inline request checks from drivers/gpio/requests.hpp.
 #![forbid(unsafe_code)]
 
+use crate::pins::{PIN_COUNT, PULL_DOWN};
+
 // Operation numbers and limits in RP1IO.h and pins.hpp.
 const INVENTORY: u32 = 0;
 const CLAIM: u32 = 1;
@@ -11,9 +13,7 @@ const SPI_TRANSFER: u32 = 7;
 const WATCH: u32 = 8;
 const VERSION: u32 = 1;
 const MAX_BYTES: u32 = 256;
-const PIN_COUNT: u32 = 28;
 const OUTPUT: u32 = 1;
-const PULL_DOWN: u32 = 2;
 
 const I2C: u8 = 1;
 const SPI: u8 = 2;

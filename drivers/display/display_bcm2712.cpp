@@ -43,6 +43,7 @@ void *g_prov_instance = nullptr;
 IOService *g_boot_fb = nullptr;
 uint32_t g_display_count = 1u;
 /* Logical display mode table (for TimingElements + sel=23 set_digital_out_mode) */
+#ifndef PECTIN_RUST_DISPLAY
 struct DisplayModeEntry {
     uint32_t timing_id;
     uint32_t width;
@@ -60,6 +61,7 @@ struct DisplayModeEntry {
     bool preferred;
 };
 
+#endif
 inline constexpr uint32_t kMaxModes = 32u;
 inline constexpr uint32_t kTimingIdBase = 1000u;
 inline constexpr uint32_t kColorIdBase  = 100u;
@@ -795,22 +797,30 @@ void mfb_get_display_size(const void *self, uint32_t *w, uint32_t *h) noexcept {
 }
 
 uint32_t compute_dpi_u32(DisplayState &d) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_dpi(d.logical_w ? d.logical_w : d.fb.width, d.has_edid ? d.edid_mode.width_cm : 0u);
+#else
     const uint32_t w = d.logical_w ? d.logical_w : d.fb.width;
     if (d.has_edid && d.edid_mode.width_cm > 0u) {
         const uint32_t dpi = (w * 254u) / (d.edid_mode.width_cm * 100u);
         if (dpi >= 48u && dpi <= 320u) return dpi;
     }
     return 96u;
+#endif
 }
 
 /* Pure-integer IEEE-754 binary32 encoder (-mgeneral-regs-only safe, no FP regs). */
 uint32_t u32_to_f32_bits(uint32_t v) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_float_bits(v);
+#else
     if (v == 0u) return 0u;
     uint32_t msb = 31u;
     while (msb > 0u && ((v >> msb) & 1u) == 0u) --msb;
     const uint32_t exp = msb + 127u;
     uint32_t mant = (msb > 23u) ? (v >> (msb - 23u)) : (v << (23u - msb));
     return (exp << 23) | (mant & 0x7FFFFFu);
+#endif
 }
 
 void dict_set_str(OSDictionary *d, const char *key, const char *val) noexcept {
@@ -852,8 +862,24 @@ OSDictionary *make_color_point_dict(uint32_t x16, uint32_t y16, uint32_t gamma16
     return pt;
 }
 
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(kMaxModes == 32 && mbox::kEdidMaxTimings == 32 && mbox::kEdidFlagHasDtd == 2);
+static_assert(sizeof(mbox::EdidTiming) == 28 && alignof(mbox::EdidTiming) == 4);
+static_assert(offsetof(mbox::EdidTiming, refresh_mhz) == 4 && offsetof(mbox::EdidTiming, h_blank) == 8);
+static_assert(offsetof(mbox::EdidTiming, pclk_hz) == 20 && offsetof(mbox::EdidTiming, flags) == 24);
+static_assert(offsetof(mbox::EdidTiming, hdr_peak) == 27);
+
+ModeLimits mode_limits(const DisplayState &d) noexcept {
+    return {d.timing_id_base, d.edid_mode.max_tmds_mhz, d.has_edid, d.edid_mode.scdc_supported};
+}
+#endif
+
 void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_mhz, bool preferred,
                       const mbox::EdidTiming *dtd = nullptr) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    d.mode_count = pectin_display_add_mode(d.modes, d.mode_count, mode_limits(d), {w, h}, refresh_mhz,
+                                           preferred, dtd);
+#else
     if (w < 640u || w > 4096u || h < 480u || h > 2160u) return;
     // Never hide the active scanout. Check optional modes on initial
     // publication and on later extensions of the same EDID base.
@@ -888,9 +914,20 @@ void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_
         e.vic = dtd->vic;
     }
     d.modes[d.mode_count++] = e;
+#endif
 }
 
 [[gnu::cold, clang::minsize]] void build_display_mode_table(DisplayState &d) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    const auto &edid = d.edid_mode;
+    d.mode_count = pectin_display_modes(d.modes, mode_limits(d), {d.fb.width, d.fb.height}, d.fixed_timing,
+                                        d.kms_active ? &d.active_kms_timing : nullptr, {edid.width, edid.height},
+                                        edid.refresh_mhz, edid.timings, edid.timing_count);
+    d.active_timing_id = d.timing_id_base;
+    d.active_color_id = !d.fixed_timing && d.fb.hdr_white ? kColorIdHdr : kColorIdBase;
+    d.logical_w = d.fb.width;
+    d.logical_h = d.fb.height;
+#else
     d.mode_count = 0u;
     const mbox::EdidTiming *pref_dtd = nullptr;
     uint32_t pref_hz = 60000u;
@@ -944,6 +981,7 @@ void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_
     d.active_color_id = d.fb.hdr_white ? kColorIdHdr : kColorIdBase;
     d.logical_w = d.fb.width;
     d.logical_h = d.fb.height;
+#endif
 }
 
 /* How bright a display that shows HDR gets, as an EDID code. 0: it does not, or not at this pixel clock. */
@@ -1006,6 +1044,12 @@ void tint_shown(const DisplayState &d, uint32_t sid, uint32_t id) noexcept {
 bool parse_boot_res_arg(uint32_t &out_w, uint32_t &out_h) noexcept {
     char buf[32]{};
     if (!kpi_PE_parse_boot_argn("pi5_res", buf, static_cast<int>(sizeof(buf) - 1u))) return false;
+#ifdef PECTIN_RUST_DISPLAY
+    const auto mode = pectin_display_boot_mode(buf);
+    if (!mode.w) return false;
+    out_w = mode.w;
+    out_h = mode.h;
+#else
     uint32_t w = 0u, h = 0u;
     uint32_t i = 0u;
     while (buf[i] >= '0' && buf[i] <= '9') {
@@ -1021,6 +1065,7 @@ bool parse_boot_res_arg(uint32_t &out_w, uint32_t &out_h) noexcept {
     if (w < 640u || w > 3840u || h < 480u || h > 2160u) return false;
     out_w = w;
     out_h = h;
+#endif
     return true;
 }
 
@@ -4631,10 +4676,14 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
 }
 
 bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return hotplug::pectin_display_settled(&m);
+#else
     if (m.state == hotplug::State::kNoScanout) return false;
     if (m.fail_streak != 0u) return false;
     if (m.state == hotplug::State::kAbsent && m.ok_streak != 0u) return false;
     return m.ok_streak != 1u; // another monitor, seen once
+#endif
 }
 
 [[gnu::cold, clang::minsize]] void hp_thread(void *) noexcept {

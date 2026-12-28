@@ -15,6 +15,13 @@ struct Config {
     Start start;
 };
 
+} // namespace pectin::led
+
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/driver-power/native/led_policy.hpp"
+#else
+namespace pectin::led {
+
 // Only a pin on bank 0 of the always-on controller, where the board wires it.
 inline Config discover(firmware::Tree t) noexcept {
     using firmware::text;
@@ -48,3 +55,4 @@ inline Config discover(firmware::Tree t) noexcept {
     return c;
 }
 } // namespace pectin::led
+#endif

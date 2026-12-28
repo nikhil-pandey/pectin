@@ -1,25 +1,12 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../.."
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-sed -n '/^#define vlog(/,$p' platform/bcm2712/uart_log.hpp > "$work/uart_log.hpp"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -I"$work" \
-    -Itests/drivers/hdmi_audio_mock -Idrivers/display -Idrivers/audio -Iplatform/bcm2712 \
-    tests/drivers/hdmi_audio_slot_test.cpp -o "$work/check"
-"$work/check"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/audio \
-    tests/drivers/record_loan_test.cpp -o "$work/record_loan"
-"$work/record_loan"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --cxxopt=-fno-sanitize-recover=all \
+    --features=asan --features=ubsan \
+    //tests/drivers:audio_slot_cpp //tests/drivers:audio_slot_rust \
+    //tests/drivers:audio_loan_cpp //tests/drivers:audio_loan_rust \
+    //tests/drivers:audio_volume_cpp //tests/drivers:audio_volume_rust \
+    //tests/drivers:audio_formats_cpp //tests/drivers:audio_formats_rust
 echo "PASS record loan, partial writes and owner changes"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -Idrivers/audio \
-    tests/drivers/volume_test.cpp -o "$work/volume"
-"$work/volume"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g \
-    -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Idrivers/display -Idrivers/audio -Iplatform/bcm2712 \
-    tests/drivers/hdmi_formats_test.cpp -o "$work/formats"
-"$work/formats"

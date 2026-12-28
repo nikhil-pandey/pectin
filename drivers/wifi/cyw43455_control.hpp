@@ -28,6 +28,32 @@ constexpr void store_le16(uint8_t *bytes, uint16_t value) noexcept {
     bytes[1] = static_cast<uint8_t>(value >> 8);
 }
 
+struct SdpcmHeader {
+    uint16_t size;
+    uint8_t channel;
+    uint8_t offset;
+    uint8_t credit;
+    uint8_t flow;
+    bool descriptor;
+};
+
+struct SdpcmGlom {
+    uint16_t segments[kSdpcmGlomFrames];
+    unsigned count;
+    unsigned bytes;
+};
+
+inline constexpr uint32_t kGetIovar = 262;
+inline constexpr uint32_t kSetIovar = 263;
+
+constexpr void store_le32(uint8_t *bytes, uint32_t value) noexcept {
+    bytes[0] = static_cast<uint8_t>(value);
+    bytes[1] = static_cast<uint8_t>(value >> 8);
+    bytes[2] = static_cast<uint8_t>(value >> 16);
+    bytes[3] = static_cast<uint8_t>(value >> 24);
+}
+
+#ifndef PECTIN_RUST_WIFI
 constexpr void pack_sdpcm_control(uint8_t *frame, uint16_t size, uint8_t sequence) noexcept {
     store_le16(frame, size);
     store_le16(frame + 2, static_cast<uint16_t>(~size));
@@ -44,15 +70,6 @@ constexpr unsigned sdpcm_remaining(unsigned bytes, unsigned capacity = kSdpcmRxM
     return (tail + 3u) & ~3u;
 }
 
-struct SdpcmHeader {
-    uint16_t size;
-    uint8_t channel;
-    uint8_t offset;
-    uint8_t credit;
-    uint8_t flow;
-    bool descriptor;
-};
-
 constexpr bool parse_sdpcm_header(const uint8_t *frame, size_t available, SdpcmHeader &out,
                                  unsigned limit = kSdpcmRxMaximum) noexcept {
     if (!frame || available < kSdpcmHeader) return false;
@@ -64,12 +81,6 @@ constexpr bool parse_sdpcm_header(const uint8_t *frame, size_t available, SdpcmH
     out = {size, static_cast<uint8_t>(frame[5] & 15u), frame[7], frame[9], frame[8], (frame[5] & 0x80) != 0};
     return true;
 }
-
-struct SdpcmGlom {
-    uint16_t segments[kSdpcmGlomFrames];
-    unsigned count;
-    unsigned bytes;
-};
 
 constexpr bool parse_sdpcm_glom_descriptor(const uint8_t *bytes, unsigned count, SdpcmGlom &glom) noexcept {
     glom.count = 0;
@@ -106,16 +117,6 @@ constexpr bool validate_sdpcm_glom(const uint8_t *buffer, const SdpcmGlom &glom,
     return true;
 }
 
-inline constexpr uint32_t kGetIovar = 262;
-inline constexpr uint32_t kSetIovar = 263;
-
-constexpr void store_le32(uint8_t *bytes, uint32_t value) noexcept {
-    bytes[0] = static_cast<uint8_t>(value);
-    bytes[1] = static_cast<uint8_t>(value >> 8);
-    bytes[2] = static_cast<uint8_t>(value >> 16);
-    bytes[3] = static_cast<uint8_t>(value >> 24);
-}
-
 constexpr void pack_bcdc(uint8_t *header, uint32_t command, uint32_t bytes, uint16_t id, bool set) noexcept {
     store_le32(header, command);
     store_le32(header + 4, bytes);
@@ -131,5 +132,10 @@ constexpr bool match_bcdc(const uint8_t *message, size_t length, uint32_t comman
     status = (flags & 1u) ? load_le32(message + 12) : 0;
     return !(flags & 1u) || status != 0;
 }
+#endif
 
 } // namespace pectin::wifi
+
+#ifdef PECTIN_RUST_WIFI
+#include "control.hpp"
+#endif

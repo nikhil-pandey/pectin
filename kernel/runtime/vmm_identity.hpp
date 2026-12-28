@@ -2,6 +2,7 @@
 
 namespace pectin::vmm_identity {
 
+#ifdef PECTIN_CPP_REFERENCE
 // Processes that must drive real hardware although the kernelcache was built
 // for a virtual machine. All others keep the value from /defaults.
 //
@@ -18,8 +19,9 @@ constexpr bool native(const char *process, bool bluetooth) noexcept {
     };
     return is("WindowServer") || is("corebrightnessd") || (bluetooth && is("bluetoothd"));
 }
+#endif
 
-// Called once the onboard Bluetooth controller is registered.
+// Called when registration of the onboard Bluetooth controller starts.
 void enable_bluetooth() noexcept;
 
 }  // namespace pectin::vmm_identity

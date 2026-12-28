@@ -1,6 +1,9 @@
 #pragma once
 
 #include <stdint.h>
+#ifdef PECTIN_RUST_RP1
+#include "../../crates/platform-rp1/native/registers.hpp"
+#endif
 
 namespace pectin::platform {
 
@@ -31,12 +34,18 @@ constexpr uint64_t dma_base = uint64_t{1} << 36;
 constexpr uint32_t default_link_speed = 2;
 constexpr uint32_t max_link_speed = 3;
 
+#ifdef PECTIN_RUST_RP1
+inline uint32_t link_speed_limit(const uint8_t *cell, uint32_t size) noexcept {
+    return rp1::pectin_rp1_link_speed(cell, size);
+}
+#else
 constexpr uint32_t link_speed_limit(const uint8_t *cell, uint32_t size) noexcept {
     if (!cell || size != 4) return default_link_speed;
     const uint32_t value = (uint32_t(cell[0]) << 24) | (uint32_t(cell[1]) << 16) |
                            (uint32_t(cell[2]) << 8) | cell[3];
     return value >= 1 && value <= max_link_speed ? value : default_link_speed;
 }
+#endif
 
 // Encode an inbound window from its bus address, CPU address and size.
 // BAR2 predates the extra windows and has only a low remap register.
@@ -54,6 +63,7 @@ struct Window {
         return bar == 2 ? 0x40b4 : 0x410c + 8 * (bar - 4);
     }
 
+#ifndef PECTIN_RUST_RP1
     template<class Registers>
     void program(Registers &regs) const noexcept {
         regs.wr32(config(), uint32_t(bus) | (log2_size - 15));
@@ -62,8 +72,16 @@ struct Window {
         // Bit zero makes the mapping live. Write it last.
         regs.wr32(remap(), uint32_t(host) | 1);
     }
+#endif
 };
 
+#ifdef PECTIN_RUST_RP1
+template<class Registers>
+void inbound(Registers &regs) noexcept {
+    const auto io = rp1::registers(regs);
+    rp1::pectin_rp1_inbound(&io);
+}
+#else
 template<class Registers>
 void inbound(Registers &regs) noexcept {
     constexpr uint32_t memory_and_bus_master = 6;
@@ -83,9 +101,19 @@ void inbound(Registers &regs) noexcept {
     Window{5, 0x1'0000'0000, 0x1'0000'0000, 32}.program(regs);
     Window{6, 0xc000'0000, 0xc000'0000, 30}.program(regs);
 }
+#endif
 
 } // namespace pcie
 
+#ifdef PECTIN_RUST_RP1
+inline uint64_t phys_to_bcm2712_dma(uint64_t physical) noexcept {
+    return rp1::pectin_rp1_dma(physical);
+}
+
+inline uint64_t phys_to_rp1_dma(uint64_t physical) noexcept {
+    return phys_to_bcm2712_dma(physical);
+}
+#else
 constexpr uint64_t phys_to_bcm2712_dma(uint64_t physical) noexcept {
     return pcie::dma_base | physical;
 }
@@ -93,5 +121,6 @@ constexpr uint64_t phys_to_bcm2712_dma(uint64_t physical) noexcept {
 constexpr uint64_t phys_to_rp1_dma(uint64_t physical) noexcept {
     return phys_to_bcm2712_dma(physical);
 }
+#endif
 
 } // namespace pectin::platform

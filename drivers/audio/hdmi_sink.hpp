@@ -120,6 +120,7 @@ constexpr EdidAudio inspect_edid(const uint8_t* bytes, size_t size) noexcept {
     return detail::parse_edid<detail::Profile::inspection>(bytes, size);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 // 5.1 needs a front pair, LFE, center and one more pair. 7.1 needs two more. The pairs behind and beside the
 // listener have moved between bits in CTA-861, so any of the three counts.
 constexpr bool has_speakers(uint16_t speakers, unsigned channels) noexcept {
@@ -137,5 +138,21 @@ constexpr LpcmRates lpcm_rates(const uint8_t* bytes, size_t size) noexcept {
             for (auto& rates : out.rates[c]) rates = 0;
     return out;
 }
+#else
+static_assert(sizeof(LpcmRates) == 9 && alignof(LpcmRates) == 1);
+
+extern "C" {
+LpcmRates pectin_audio_rates(const uint8_t *edid, size_t length) noexcept;
+bool pectin_audio_has_speakers(uint16_t speakers, unsigned channels) noexcept;
+}
+
+inline LpcmRates lpcm_rates(const uint8_t *edid, size_t length) noexcept {
+    return pectin_audio_rates(edid, length);
+}
+
+inline bool has_speakers(uint16_t speakers, unsigned channels) noexcept {
+    return pectin_audio_has_speakers(speakers, channels);
+}
+#endif
 
 } // namespace pectin::hdmi_packets

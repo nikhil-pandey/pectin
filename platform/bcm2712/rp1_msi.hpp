@@ -25,6 +25,10 @@ constexpr unsigned vectorCount = 64;
 // BAR7 maps the 4 KiB MSI page. BCM2712 uses a special size code
 // for this aperture. Set the enable bit last, after both high words.
 template <class IO> bool map_message_window(IO &host, uint64_t mip = mipBase) {
+#ifdef PECTIN_RUST_RP1
+    const auto io = registers(host);
+    return pectin_rp1_map_message_window(&io, mip);
+#else
     const platform::pcie::Window page{7, messageAddress, mip, 12};
     const unsigned configLo = page.config(), configHi = configLo + 4;
     const unsigned remapLo = page.remap(), remapHi = remapLo + 4;
@@ -38,6 +42,7 @@ template <class IO> bool map_message_window(IO &host, uint64_t mip = mipBase) {
     host.wr32(remapLo, remap);
     return host.rd32(configLo) == config && host.rd32(configHi) == page.bus >> 32 &&
            host.rd32(remapHi) == page.host >> 32 && host.rd32(remapLo) == remap;
+#endif
 }
 
 namespace msix {
@@ -62,6 +67,10 @@ constexpr unsigned bankStride = 0x10, bankWidth = 32;
 template <class IO>
 bool program(IO &table, IO &bridge, IO &mip, unsigned entries, unsigned line, unsigned vector,
              Trigger trigger, unsigned lines = 1) {
+#ifdef PECTIN_RUST_RP1
+    const auto routes = registers(table), source = registers(bridge), controller = registers(mip);
+    return pectin_rp1_program(&routes, &source, &controller, entries, line, vector, trigger == Trigger::level, lines);
+#else
     if (!lines || lines > entries || line > entries - lines || vector >= vectorCount) return false;
     for (unsigned i = line; i < line + lines; ++i) {
         if (!(table.rd32(msix::control(i)) & msix::masked) || (bridge.rd32(apbs::config(i)) & apbs::enable))
@@ -88,5 +97,6 @@ bool program(IO &table, IO &bridge, IO &mip, unsigned entries, unsigned line, un
     const auto flags = apbs::enable | (trigger == Trigger::level ? apbs::iackEnable : 0);
     for (unsigned i = line; i < line + lines; ++i) bridge.wr32(apbs::set + apbs::config(i), flags);
     return true;
+#endif
 }
 } // namespace pectin::rp1::msi

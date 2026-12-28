@@ -5,7 +5,11 @@
 #include "stream_transaction.hpp"
 #include "mai_positions.hpp"
 #include "core_positions.hpp"
+#ifdef PECTIN_CPP_REFERENCE
 #include "record_loan.hpp"
+#else
+#include "../../crates/driver-audio/native/record_loan.hpp"
+#endif
 #include "dma4_channel.hpp"
 #include "bounded_sample.hpp"
 #include "bcm2712_resources.hpp"
@@ -746,11 +750,17 @@ bool dma_frame(uint32_t &frame) noexcept {
     if ((g_dma.rd32(kDmaCs) & (kDmaActive | kDmaError)) != kDmaActive) return false;
     const uint32_t source = g_dma.rd32(kDmaSrc);
     const uint32_t info = g_dma.rd32(kDmaSrcInfo);
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t pos = dma4_channel::source_address(source, info);
     if (pos < g_buffer.phys || pos > g_buffer.phys + dma_bytes(g_channels)) return false;
     // An end-of-descriptor read before reload still belongs to the old loop.
     const uint64_t index = (pos - g_buffer.phys) / (g_channels * sizeof(uint32_t));
     frame = index == kRingFrames ? kRingFrames - 1 : static_cast<uint32_t>(index);
+#else
+    const uint32_t position = pectin_audio_dma_frame(source, info, g_buffer.phys, g_channels);
+    if (position == UINT32_MAX) return false;
+    frame = position;
+#endif
     return true;
 }
 
@@ -783,8 +793,13 @@ void write_frame(uint32_t frame, const int32_t *samples) noexcept {
     const uint8_t word_length = __atomic_load_n(&g_word_length, __ATOMIC_RELAXED);
     const uint32_t channels = __atomic_load_n(&g_channels, __ATOMIC_RELAXED);
     for (uint32_t channel = 0; channel < channels; ++channel) {
+#ifdef PECTIN_CPP_REFERENCE
         const uint32_t slot = hdmi_slot(channel);
         ring[frame * channels + slot] = subframe(samples[channel], frame, slot, iec_rate, word_length);
+#else
+        const auto encoded = pectin_audio_subframe(samples[channel], frame, channel, iec_rate, word_length);
+        ring[frame * channels + encoded.slot] = encoded.word;
+#endif
     }
 }
 

@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-hevc/native/identity.hpp"
+#else
 #include "firmware_tree.hpp"
 
 // Diagnostic evidence only. A matching firmware tree never authorizes MMIO or DMA.
@@ -74,3 +77,4 @@ struct Tree : firmware::Tree {
     }
 };
 } // namespace pectin::hevc
+#endif

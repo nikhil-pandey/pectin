@@ -27,6 +27,10 @@ struct AddressIndex {
 
     template<class Buffer>
     Buffer *resolve(Buffer *buffers, uint64_t address, uint64_t bytes) const noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+        static_assert(stride == 65536 && sizeof(entries) == 128 * 1024);
+        return resolve_buffer<Slots>(entries, buffers, address, bytes);
+#else
         if (address < PageTable::unit || address >= extent || !bytes || bytes > extent - address)
             return nullptr;
         const auto token = entries[address / stride];
@@ -37,6 +41,7 @@ struct AddressIndex {
             address - buffer.gpu_va > buffer.size_bytes - bytes)
             return nullptr;
         return &buffer;
+#endif
     }
 
 private:
@@ -46,6 +51,7 @@ private:
     }
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 // Endpoints are exclusive. A render-only job does not use a tile
 // allocation, and an empty stream has no address to look up.
 template<class Contains>
@@ -59,5 +65,6 @@ bool command_spans(const PectinClJob &commands, Contains contains) noexcept {
     }
     return render == render_end || contains(render, render_end - render);
 }
+#endif
 
 } // namespace pectin::v3d

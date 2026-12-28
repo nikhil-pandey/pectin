@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid.hpp"
+#endif
+
 namespace pectin::sink_caps {
 
 enum class diagnostic : uint8_t {
@@ -46,6 +50,14 @@ struct vendor_block {
     if (!payload) return {diagnostic::null_input};
     if (n > 31) return {diagnostic::wrong_size};
 
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(sizeof(vendor_block) == 20 && alignof(vendor_block) == 1);
+    static_assert(offsetof(vendor_block, identifier) == 2 && offsetof(vendor_block, legacy_address) == 8);
+    static_assert(offsetof(vendor_block, legacy_max_clock) == 12 && offsetof(vendor_block, forum_version) == 14);
+    static_assert(offsetof(vendor_block, forum_max_rate) == 16 && offsetof(vendor_block, forum_flags) == 18);
+    vendor_block out{};
+    pectin_display_inspect_vendor(payload, n, &out);
+#else
     // Offsets are relative to the block header, so payload[0] is byte 1.
     const auto byte = [payload, n](size_t offset) noexcept {
         return offset <= n ? raw_byte{true, payload[offset - 1]} : raw_byte{};
@@ -73,6 +85,7 @@ struct vendor_block {
     } else {
         out.kind = vendor_kind::other;
     }
+#endif
     return out;
 }
 

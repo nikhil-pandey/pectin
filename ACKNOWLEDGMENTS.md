@@ -15,12 +15,14 @@ adapt Pectin's [unaligned.c](kernel/translation/unaligned.c) and [el1_shim.c](ke
 These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
-[Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335`. It retains Cam396’s
+[Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit).
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
 translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
-model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt).
+model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt). The
+[Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
+[BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp).
 
 Thank you to the ravynOS community and the developers of the open-source projects below.
 
@@ -48,6 +50,9 @@ Thank you to the ravynOS community and the developers of the open-source project
 ## Camera
 
 The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adapted from [Zephyr’s IMX219 driver](https://github.com/zephyrproject-rtos/zephyr/blob/b1f715b45efc9d36f757394d7128609842fdc76c/drivers/video/imx219.c#L118-L140), copyright 2022–2023 Circuit Valley and 2024–2025 tinyVision.ai Inc., under the [Apache License 2.0](third_party/licenses/zephyr.txt).
+
+The [Rust sensor sequencer](crates/driver-camera/src/sensor.rs) retains these settings and their notices
+from Pectin’s C++ camera driver at `fa7c578`.
 
 ## Rust
 

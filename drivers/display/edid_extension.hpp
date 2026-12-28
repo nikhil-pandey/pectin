@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid.hpp"
+#endif
+
 namespace edid {
 
 inline constexpr unsigned block_size = 128;
@@ -12,14 +16,18 @@ inline constexpr unsigned max_blocks = 4;
 // more than one extension may still announce one, for old readers, and give the
 // real number at the start of that extension (HDMI Forum override block).
 // A null extension is one that could not be read.
-[[nodiscard]] constexpr unsigned block_count(const uint8_t* base,
+[[nodiscard]] inline unsigned block_count(const uint8_t* base,
                                              const uint8_t* extension) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_block_count(base[126], extension);
+#else
     unsigned extensions = base[126];
     if (extensions && extension && extension[0] == 0x02 && extension[2] >= 7 &&
         (extension[4] >> 5) == 7 && (extension[4] & 31) >= 2 && extension[5] == 0x78 &&
         extension[6])
         extensions = extension[6];
     return extensions < max_blocks ? extensions + 1 : max_blocks;
+#endif
 }
 
 struct ExtensionTiming {
@@ -33,9 +41,27 @@ struct NativeSize {
     uint16_t width, height;
 };
 
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(sizeof(NativeSize) == 4 && offsetof(NativeSize, height) == 2);
+static_assert(sizeof(ExtensionTiming) == 24 && alignof(ExtensionTiming) == 4);
+static_assert(offsetof(ExtensionTiming, width) == 4 && offsetof(ExtensionTiming, height) == 12);
+static_assert(offsetof(ExtensionTiming, h_positive) == 20 && offsetof(ExtensionTiming, preferred) == 22);
+#endif
+
 // Reads a DisplayID extension: the native size of the panel, if it is given, and
 // every progressive detailed timing. The caller has verified the checksum.
 constexpr void read_display_id(const uint8_t* block, NativeSize& native, auto&& timing) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    struct Visitor {
+        NativeSize &size;
+        decltype(timing) &emit;
+    } visitor{native, timing};
+    pectin_display_display_id(block, &visitor, [](void *ctx, NativeSize size, const ExtensionTiming *value) noexcept {
+        auto &target = *static_cast<Visitor *>(ctx);
+        if (value) target.emit(*value);
+        else target.size = size;
+    });
+#else
     if (block[0] != 0x70)
         return;
     const auto pair = [](const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); };
@@ -69,6 +95,7 @@ constexpr void read_display_id(const uint8_t* block, NativeSize& native, auto&& 
                                    (p[9] & 0x80) != 0, (p[17] & 0x80) != 0, (p[3] & 0x80) != 0});
         }
     }
+#endif
 }
 
 } // namespace edid

@@ -5,6 +5,13 @@
 The fix column records the revision that changed the behavior. A fix can be present in the source while a failure
 case or its effect on the Pi still needs verification. Read the record for exactly what each check covered.
 
+## Native interfaces for the Rust drivers
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P074 | [Initialize the whole camera control buffer](074-camera-control-buffer.md) | Camera | `909e3a9` | Inspected | Pending |
+| P075 | [Synchronize the shared color inversion read](075-display-tint-reader.md) | Display | `909e3a9` | Inspected | Pending |
+
 ## Hardware startup
 
 | ID | Change | Area | Fix | Host evidence | Pi 5 |

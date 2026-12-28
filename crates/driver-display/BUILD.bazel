@@ -1,0 +1,63 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    [
+        "native/edid.hpp",
+        "native/link_policy.hpp",
+        "native/monitor.hpp",
+        "native/scanout_policy.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_static_library(
+    name = "driver-display",
+    srcs = [
+        "src/ddc.rs",
+        "src/edid.rs",
+        "src/edid_ffi.rs",
+        "src/hdr.rs",
+        "src/hotplug.rs",
+        "src/lib.rs",
+        "src/link.rs",
+        "src/link_ffi.rs",
+        "src/modes.rs",
+        "src/monitor_ffi.rs",
+        "src/scanout.rs",
+        "src/scanout_ffi.rs",
+    ],
+    crate_name = "pectin_driver_display",
+    edition = "2024",
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-display"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-display"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:edid_extension_cpp",
+        "//tests/drivers:edid_extension_rust",
+        "//tests/drivers:hdmi_kms_notify_cpp",
+        "//tests/drivers:hdmi_kms_notify_rust",
+        "//tests/drivers:hdr_cpp",
+        "//tests/drivers:hdr_rust",
+        "//tests/drivers:hotplug_host_cpp",
+        "//tests/drivers:hotplug_host_rust",
+        "//tests/drivers:monitor_controller_cpp",
+        "//tests/drivers:monitor_controller_rust",
+        "//tests/drivers:scanout_host_cpp",
+        "//tests/drivers:scanout_host_rust",
+    ],
+)

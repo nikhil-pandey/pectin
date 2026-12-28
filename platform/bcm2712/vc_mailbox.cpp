@@ -34,9 +34,11 @@ inline constexpr uint32_t kMboxRegConfig = 0x1cu;
 inline constexpr uint32_t kMboxRegWrite  = 0x20u;
 inline constexpr uint32_t kMboxIrqData   = 0x00000001u; /* ARM_MC_IHAVEDATAIRQEN */
 inline constexpr unsigned kMboxIntId     = 65u;         /* BCM2712 GIC SPI 33 */
-inline constexpr uint32_t kMboxFull      = 0x80000000u;
 inline constexpr uint32_t kMboxEmpty     = 0x40000000u;
+#ifndef PECTIN_RUST_BOARD
+inline constexpr uint32_t kMboxFull      = 0x80000000u;
 inline constexpr uint32_t kPropChannel   = 8u;
+#endif
 
 inline constexpr uint32_t kTagGetBoardRev      = 0x00010002u;
 inline constexpr uint32_t kTagGetBoardMac      = 0x00010003u;
@@ -100,7 +102,9 @@ State g{};
  * drain anything left in the read FIFO; (2) accept only a reply that carries
  * our buffer address and channel; (3) time out on the clock (kReplyTimeoutUs),
  * not on an iteration count; (4) log the first failures, with the reason. */
+#ifndef PECTIN_RUST_BOARD
 constexpr uint64_t kReplyTimeoutUs = 200000u;   /* wait_vsync can take a frame or more */
+#endif
 uint32_t g_owed_replies = 0u;                     /* replies a timed-out call left behind */
 uint32_t g_fail_logs = 0u;
 
@@ -176,6 +180,16 @@ void wait_mbox_data(uint64_t end_us) noexcept {
     if (ws == kThreadWaiting) (void)kpi_thread_block(nullptr);
 }
 
+#ifdef PECTIN_RUST_BOARD
+constexpr property::Callbacks kFifo{
+    now_usec,
+    []() noexcept { return g.reg.rd32(kMboxRegStatus); },
+    []() noexcept { return g.reg.rd32(kMboxRegRead); },
+    [](uint32_t message) noexcept { g.reg.wr32(kMboxRegWrite, message); },
+    []() noexcept { udelay(1u); },
+    wait_mbox_data,
+};
+#else
 /* Read and discard everything in the read FIFO; if replies are owed, wait for
  * them first (bounded), so they cannot be mistaken for ours. */
 void drain_stale_replies() noexcept {
@@ -189,17 +203,31 @@ void drain_stale_replies() noexcept {
     /* A reply still owed now is lost; carry on rather than wedge forever. */
     g_owed_replies = 0u;
 }
+#endif
 
 // Caller holds g.lock and has validated the property message length.
 bool call_property_locked(uint32_t *words, uint32_t count) noexcept {
     const uint32_t tag = words[2];
 
+#ifdef PECTIN_RUST_BOARD
+    property::pectin_mailbox_drain(&kFifo, g_owed_replies);
+    g_owed_replies = 0u;
+#else
     drain_stale_replies();
+#endif
 
     auto *dst = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
     for (uint32_t i = 0; i < count; ++i) dst[i] = words[i];
     __asm__ volatile("dsb sy" ::: "memory");
 
+#ifdef PECTIN_RUST_BOARD
+    const auto reply = property::pectin_mailbox_send(&kFifo, static_cast<uint32_t>(kMboxDmaPhys));
+    if (reply == property::Reply::Full) {
+        log_failure("write FIFO full", tag, g.reg.rd32(kMboxRegStatus));
+        return false;
+    }
+    bool ok = reply == property::Reply::Received;
+#else
     uint64_t t0 = now_usec();
     bool ok = false;
     while (now_usec() - t0 < kReplyTimeoutUs) {
@@ -233,6 +261,7 @@ bool call_property_locked(uint32_t *words, uint32_t count) noexcept {
         }
         /* someone else's reply or noise: ignore it and keep waiting for ours */
     }
+#endif
     __asm__ volatile("dsb sy" ::: "memory");
 
     if (!ok) {

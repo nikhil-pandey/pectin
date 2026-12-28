@@ -1,4 +1,4 @@
-//! Startup GPT selection and the EAN journal format from kernel/runtime/nvstore_ean.cpp.
+//! Board-bound identity, startup GPT selection and the EAN journal format.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -8,6 +8,9 @@
 extern crate std;
 
 mod crc32;
+mod erase;
 mod ffi;
 mod gpt;
+mod identity;
 mod journal;
+mod sha256;

@@ -36,12 +36,17 @@ unsigned drain(Descriptor *ring, unsigned &cursor, unsigned budget, unsigned cap
         if (!(descriptor.low & rx_owned)) break;
         port.acquire();
         const Received frame{descriptor.status};
-        cursor = (slot + 1) & Ring<Size>::mask;
+        cursor = Ring<Size>::advance(slot, 1);
         ++taken;
+#ifdef PECTIN_CPP_REFERENCE
         const unsigned length = frame.bytes();
-        if (frame.complete() && length >= header_bytes && length <= capacity &&
-            port.deliver(slot, length, checksum(frame.status))) continue;
-        port.recycle(slot, frame.complete());
+        const bool complete = frame.complete();
+        const bool deliver = complete && length >= header_bytes && length <= capacity;
+#else
+        const auto [length, complete, deliver] = frame.inspect(capacity);
+#endif
+        if (deliver && port.deliver(slot, length, checksum(frame.status))) continue;
+        port.recycle(slot, complete);
     }
     return taken;
 }
@@ -52,6 +57,22 @@ struct Outgoing {
     unsigned count = 0;
     bool linear = false;
 
+    bool finish(bool unmappable, unsigned available, bool busy) {
+#ifdef PECTIN_CPP_REFERENCE
+        if (unmappable) {
+            linear = true;
+            count = 1;
+            return !busy && available;
+        }
+        return count && count <= available;
+#else
+        const auto result = pectin_ethernet_gather(count, unmappable, available, busy);
+        count = result.count;
+        if (result.linear) linear = true;
+        return result.ready;
+#endif
+    }
+
     // Once an mbuf cannot be mapped, the existing shared linear buffer
     // must carry the entire packet. It stays busy until DMA completes.
     template<class Packet, class Port>
@@ -60,14 +81,10 @@ struct Outgoing {
             const auto length = port.length(part);
             if (!length) continue;
             const auto address = count < Capacity ? port.map(part, length) : 0;
-            if (!address) {
-                linear = true;
-                count = 1;
-                return !busy && available;
-            }
+            if (!address) return finish(true, available, busy);
             parts[count++] = {address, uint32_t(length)};
         }
-        return count && count <= available;
+        return finish(false, available, busy);
     }
 };
 
@@ -80,11 +97,17 @@ unsigned retire(Descriptor *ring, Meta *records, unsigned &tail, unsigned head,
     while (tail != head && (ring[tail].status & tx_owned)) {
         const auto record = records[tail];
         records[tail] = {};
+#ifdef PECTIN_CPP_REFERENCE
         if (record.uses_tx_lin) linear_busy = false;
         unsigned remaining = record.desc_count ? record.desc_count : 1;
+#else
+        const auto reclaimed = pectin_ethernet_retire(record.desc_count, record.uses_tx_lin, linear_busy);
+        linear_busy = reclaimed.busy;
+        unsigned remaining = reclaimed.descriptors;
+#endif
         while (remaining--) {
             ring[tail].status = Ring<Size>::idle(tail);
-            tail = (tail + 1) & Ring<Size>::mask;
+            tail = Ring<Size>::advance(tail, 1);
         }
         if (record.mbuf) release(record.mbuf);
         ++done;

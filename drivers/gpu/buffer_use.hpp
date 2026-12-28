@@ -1,4 +1,7 @@
 #pragma once
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpu/native/memory.hpp"
+#else
 
 #include <stdint.h>
 
@@ -32,3 +35,4 @@ private:
 };
 
 }  // namespace pectin::v3d
+#endif

@@ -2,7 +2,11 @@
 #include "hdmi_audio_format.hpp"
 #include "hdmi_sink.hpp"
 #include "uart_log.hpp"
+#ifdef PECTIN_CPP_REFERENCE
 #include "volume.hpp"
+#else
+#include "../../crates/driver-audio/native/volume.hpp"
+#endif
 #include "vma2_kpi.hpp"
 
 namespace pectin::hdmi_audio {

@@ -17,8 +17,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "//:platform/bcm2712/clock_policy.hpp",
             "//:platform/bcm2712/cooling.hpp",
             "//:platform/bcm2712/firmware_tree.hpp",
-            header,
-        ],
+        ] + headers,
         copts = [
             "-std=c++20",
             "-UNDEBUG",
@@ -26,13 +25,19 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "-Idrivers/wifi",
             "-Iplatform/bcm2712",
         ],
-        local_defines = ["PECTIN_RUST_FAN"] if implementation == "rust" else [],
+        local_defines = ["PECTIN_RUST_FAN", "PECTIN_RUST_BOARD"] if implementation == "rust" else [],
         visibility = ["//crates/driver-sensors:__pkg__"],
-        deps = ["//crates/driver-sensors"] if implementation == "rust" else [],
+        deps = ["//crates/driver-sensors", "//crates/platform-mailbox"] if implementation == "rust" else [],
     )
-    for implementation, header in [
-        ("cpp", "//:drivers/sensors/fan_control.hpp"),
-        ("rust", "//crates/driver-sensors:native/fan_policy.hpp"),
+    for implementation, headers in [
+        ("cpp", ["//:drivers/sensors/fan_control.hpp"]),
+        ("rust", [
+            "//crates/driver-sensors:native/cooling_policy.hpp",
+            "//crates/driver-sensors:native/fan_policy.hpp",
+            "//crates/driver-sensors:native/smc_policy.hpp",
+            "//crates/platform-firmware:native/tree.hpp",
+            "//crates/platform-mailbox:native/clock_policy.hpp",
+        ]),
     ]
 ]
 
@@ -134,7 +139,7 @@ _HEADER_DRIVERS = [
             "-Idrivers/serial",
             "-Idrivers/spi",
         ],
-        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else [],
+        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
         visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS],
         deps = _HEADER_DRIVERS if implementation == "rust" else [],
     )
@@ -151,6 +156,7 @@ _HEADER_DRIVERS = [
         (
             "rust",
             [
+                "//crates/driver-gpio:native/pin_policy.hpp",
                 "//crates/driver-gpio:native/requests.hpp",
                 "//crates/driver-i2c:native/transaction.hpp",
                 "//crates/driver-serial:native/line.hpp",
@@ -171,21 +177,70 @@ _HEADER_DRIVERS = [
             "//:platform/bcm2712/pcie.hpp",
             "//:platform/bcm2712/rp1_endpoint.hpp",
             "//:platform/bcm2712/rp1_msi.hpp",
-            header,
-        ],
+        ] + headers,
         copts = [
             "-std=c++20",
             "-UNDEBUG",
             "-Idrivers/gpio",
             "-Iplatform/bcm2712",
         ],
-        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else [],
-        visibility = ["//crates/driver-gpio:__pkg__"],
-        deps = ["//crates/driver-gpio"] if implementation == "rust" else [],
+        local_defines = ["PECTIN_RUST_HEADER", "PECTIN_RUST_RP1"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
+        visibility = ["//crates/driver-gpio:__pkg__", "//crates/platform-rp1:__pkg__"],
+        deps = ["//crates/driver-gpio", "//crates/platform-rp1"] if implementation == "rust" else [],
     )
-    for implementation, header in [
-        ("cpp", "//:drivers/gpio/requests.hpp"),
-        ("rust", "//crates/driver-gpio:native/requests.hpp"),
+    for implementation, headers in [
+        ("cpp", ["//:drivers/gpio/requests.hpp"]),
+        (
+            "rust",
+            [
+                "//crates/driver-gpio:native/pin_policy.hpp",
+                "//crates/driver-gpio:native/requests.hpp",
+                "//crates/platform-rp1:native/registers.hpp",
+            ],
+        ),
+    ]
+]
+
+# The local header suite supplies each board's firmware and modified fixtures.
+[
+    cc_binary(
+        name = "header_tree_" + implementation,
+        testonly = True,
+        srcs = [
+            "header_tree_test.cpp",
+            "//:drivers/usb/dwc3_tree.hpp",
+            "//:drivers/usb/xhci_handoff.hpp",
+            "//:drivers/wifi/wifi_board_fdt.hpp",
+            "//:platform/bcm2712/console.hpp",
+            "//:platform/bcm2712/firmware_tree.hpp",
+            "//:platform/bcm2712/header_config.hpp",
+            "//:platform/bcm2712/pcie.hpp",
+            "//:platform/bcm2712/rp1_interrupts.hpp",
+            "//:platform/bcm2712/rp1_msi.hpp",
+            "//:platform/bcm2712/rp1_targets.hpp",
+            "//kernel/shim:console.cpp",
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/usb",
+            "-Idrivers/wifi",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
+        deps = ["//crates/platform-rp1"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        (
+            "rust",
+            [
+                "//crates/driver-usb:native/usb.hpp",
+                "//crates/platform-firmware:native/tree.hpp",
+                "//crates/platform-rp1:native/firmware.hpp",
+                "//crates/platform-rp1:native/registers.hpp",
+            ],
+        ),
     ]
 ]
 
@@ -222,6 +277,29 @@ _KPI_COPTS = [
 _APPLE_SILICON = [
     "@platforms//cpu:aarch64",
     "@platforms//os:macos",
+]
+
+[
+    cc_test(
+        name = "platform_" + implementation,
+        size = "small",
+        srcs = [
+            "platform_host_test.cpp",
+            "//:platform/bcm2712/dma.hpp",
+            "//:platform/bcm2712/io_sync.hpp",
+            "//:platform/bcm2712/pcie.hpp",
+            "//:platform/bcm2712/platform.hpp",
+        ] + _KPI_HEADERS + headers,
+        copts = _KPI_COPTS + ["-Iplatform/bcm2712"],
+        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else [],
+        target_compatible_with = _APPLE_SILICON,
+        visibility = ["//crates/platform-rp1:__pkg__"],
+        deps = ["//crates/platform-rp1"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        ("rust", ["//crates/platform-rp1:native/registers.hpp"]),
+    ]
 ]
 
 [
@@ -483,5 +561,707 @@ _BLUETOOTH_PORT_COPTS = [
     for implementation, header in [
         ("cpp", "//:drivers/bluetooth/h4.hpp"),
         ("rust", "//crates/driver-bluetooth:native/h4.hpp"),
+    ]
+]
+
+[
+    cc_test(
+        name = "camera_host_" + implementation,
+        size = "small",
+        srcs = [
+            "cam_rp1_host_test.cpp",
+            "//:drivers/camera/cam_rp1_regs.hpp",
+            "//:drivers/camera/cam_uvc_proto.hpp",
+            "//:drivers/i2c/designware.hpp",
+        ] + adapters,
+        copts = ["-std=c++20", "-UNDEBUG"],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/driver-camera:__pkg__", "//crates/driver-i2c:__pkg__"],
+        deps = ["//crates/driver-camera", "//crates/driver-i2c"] if implementation == "rust" else [],
+    )
+    for implementation, adapters in [
+        ("cpp", []),
+        ("rust", [
+            "//crates/driver-camera:native/rp1.hpp",
+            "//crates/driver-camera:native/uvc.hpp",
+        ]),
+    ]
+]
+
+# The local HEVC identity script supplies each firmware tree and its mutations
+# at runtime. Neither the trees nor the Raspberry Pi firmware enter Bazel.
+[
+    cc_binary(
+        name = "hevc_identity_" + implementation,
+        testonly = True,
+        srcs = [
+            "hevc_identity_test.cpp",
+            "//:drivers/wifi/wifi_board_fdt.hpp",
+            "//:platform/bcm2712/firmware_tree.hpp",
+            "//:platform/bcm2712/identity_guard.hpp",
+            "//drivers/video:hevc_probe.hpp",
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-Idrivers/video",
+            "-Idrivers/wifi",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        deps = ["//crates/driver-hevc"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        ("rust", [
+            "//crates/driver-hevc:native/identity.hpp",
+            "//crates/platform-firmware:native/tree.hpp",
+        ]),
+    ]
+]
+
+# run_header_tests.sh supplies the local firmware and modified trees to both binaries.
+[
+    cc_binary(
+        name = "led_tree_" + implementation,
+        testonly = True,
+        srcs = [
+            "led_tree_test.cpp",
+            "//:drivers/wifi/wifi_board_fdt.hpp",
+            "//:platform/bcm2712/firmware_tree.hpp",
+            "//:platform/bcm2712/led_tree.hpp",
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/wifi",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
+        deps = ["//crates/driver-power"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        ("rust", [
+            "//crates/driver-power:native/led_policy.hpp",
+            "//crates/platform-firmware:native/tree.hpp",
+        ]),
+    ]
+]
+
+[
+    cc_test(
+        name = "gpu_host_" + implementation,
+        size = "small",
+        srcs = [
+            "gpu_host_test.cpp",
+            "//:drivers/display/transfer.hpp",
+            "//drivers/gpu:address_index.hpp",
+            "//drivers/gpu:buffer_use.hpp",
+            "//drivers/gpu:completion.hpp",
+            "//drivers/gpu:conversion.hpp",
+            "//drivers/gpu:diagnostics.hpp",
+            "//drivers/gpu:display_mapping.hpp",
+            "//drivers/gpu:page_arena.hpp",
+            "//drivers/gpu:page_table.hpp",
+            "//drivers/gpu:recovery.hpp",
+            "//drivers/gpu:submission.hpp",
+            "//drivers/gpu:v3d71_hw.hpp",
+        ] + _KPI_HEADERS + adapters,
+        copts = _KPI_COPTS + ["-Idrivers/gpu"],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        target_compatible_with = _APPLE_SILICON,
+        visibility = ["//crates/driver-gpu:__pkg__"],
+        deps = ["//drivers/gpu:jobs"] + (["//crates/driver-gpu"] if implementation == "rust" else []),
+    )
+    for implementation, adapters in [
+        ("cpp", []),
+        ("rust", [
+            "//crates/driver-gpu:native/memory.hpp",
+            "//crates/driver-gpu:native/recovery.hpp",
+            "//crates/driver-gpu:native/submission.hpp",
+        ]),
+    ]
+]
+
+# IOKit object construction and publication remain entirely native.
+cc_test(
+    name = "gpu_service",
+    size = "small",
+    srcs = [
+        "gpu_service_test.cpp",
+        "//drivers/gpu:service_class.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS + ["-Idrivers/gpu"],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/driver-gpu:__pkg__"],
+)
+
+_MAILBOX_HEADERS = [
+    "//:drivers/display/avi_image.hpp",
+    "//:drivers/display/hdr.hpp",
+    "//:drivers/display/overscan.hpp",
+    "//:drivers/display/tint.hpp",
+    "//:platform/bcm2712/properties.hpp",
+    "//:platform/bcm2712/vc_mailbox.hpp",
+]
+
+[
+    cc_test(
+        name = suite + "_" + implementation,
+        size = "small",
+        srcs = [workload] + _MAILBOX_HEADERS + headers + (adapters if implementation == "rust" else []),
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/display",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
+        visibility = ["//crates/platform-mailbox:__pkg__"],
+        deps = ["//crates/platform-mailbox"] if implementation == "rust" else [],
+    )
+    for implementation in ["cpp", "rust"]
+    for suite, workload, headers, adapters in [
+        (
+            "mailbox",
+            "mailbox_host_test.cpp",
+            ["//:platform/bcm2712/clock_policy.hpp"],
+            [
+                "//crates/platform-mailbox:native/clock_policy.hpp",
+                "//crates/platform-mailbox:native/mailbox.hpp",
+            ],
+        ),
+        (
+            "display_properties",
+            "display_properties_test.cpp",
+            [
+                "//:platform/bcm2712/display_properties.hpp",
+                "//:platform/bcm2712/property_pair.hpp",
+            ],
+            ["//crates/platform-mailbox:native/mailbox.hpp"],
+        ),
+    ]
+]
+
+[
+    cc_test(
+        name = "sdhci_" + implementation,
+        size = "small",
+        srcs = [
+            "sdhci_host_test.cpp",
+            "//:drivers/storage/sdhci/bus.hpp",
+            "//:drivers/storage/sdhci/command.hpp",
+            "//:drivers/storage/sdhci/transfer.hpp",
+        ] + adapters,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/storage/sdhci",
+        ],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/driver-sdhci:__pkg__"],
+        deps = ["//crates/driver-sdhci"] if implementation == "rust" else [],
+    )
+    for implementation, adapters in [
+        ("cpp", []),
+        (
+            "rust",
+            [
+                "//crates/driver-sdhci:native/bus.hpp",
+                "//crates/driver-sdhci:native/command.hpp",
+                "//crates/driver-sdhci:native/transfer.hpp",
+            ],
+        ),
+    ]
+]
+
+[
+    cc_test(
+        name = "nvme_" + implementation,
+        size = "small",
+        srcs = [
+            "nvme_host_test.cpp",
+            "vma2_kpi_slots.hpp",
+            "//:drivers/storage/nvme/identify.hpp",
+            "//:kernel/runtime/darwin_abi.hpp",
+        ] + headers,
+        copts = _KPI_COPTS + ["-Idrivers/storage/nvme"],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/driver-nvme:__pkg__"],
+        deps = ["//crates/driver-nvme"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        (
+            "cpp",
+            [
+                "//:drivers/storage/nvme/controller.hpp",
+                "//:drivers/storage/nvme/host_memory.hpp",
+                "//:drivers/storage/nvme/pages.hpp",
+                "//:drivers/storage/nvme/queue.hpp",
+                "//:drivers/storage/nvme/smart.hpp",
+            ],
+        ),
+        ("rust", ["//crates/driver-nvme:native/nvme.hpp"]),
+    ]
+]
+
+# The slot workload includes the driver and provides both log sinks. Extract
+# the production dispatch macro without pulling in the physical UART.
+genrule(
+    name = "audio_vlog",
+    testonly = True,
+    srcs = ["//:platform/bcm2712/uart_log.hpp"],
+    outs = ["hdmi_audio_mock/uart_log.hpp"],
+    cmd = "sed -n '/^#define vlog(/,$$p' $< > $@",
+)
+
+cc_library(
+    name = "audio_slot_source",
+    testonly = True,
+    textual_hdrs = ["//:drivers/audio/hdmi_audio_bcm2712.cpp"],
+)
+
+_AUDIO_FORMAT_HEADERS = [
+    "//:drivers/audio/audio_image.hpp",
+    "//:drivers/audio/audio_transport.hpp",
+    "//:drivers/audio/cta_rates.hpp",
+    "//:drivers/audio/hdmi_audio_bcm2712.hpp",
+    "//:drivers/audio/hdmi_audio_format.hpp",
+    "//:drivers/audio/hdmi_sink.hpp",
+    "//:drivers/audio/iec_tags.hpp",
+    "//:drivers/audio/pcm_format.hpp",
+    "//:drivers/audio/sample_clock.hpp",
+    "//:drivers/display/bcm2712_resources.hpp",
+    "//:drivers/display/hdmi_clock_bcm2712.hpp",
+    "//:drivers/display/hdmi_packets.hpp",
+    "//:drivers/display/raster_clock.hpp",
+]
+
+_AUDIO_SLOT_HEADERS = [
+    "hdmi_audio_mock/boot_device.hpp",
+    "hdmi_audio_mock/platform.hpp",
+    "stereo_reader.hpp",
+    ":audio_vlog",
+    "//:drivers/audio/audio_wire.hpp",
+    "//:drivers/audio/dma4_channel.hpp",
+    "//:drivers/audio/dma_window.hpp",
+    "//:drivers/audio/generation_sample.hpp",
+    "//:drivers/audio/hdmi_dma_route.hpp",
+    "//:drivers/audio/stream_transaction.hpp",
+    "//:drivers/display/bounded_sample.hpp",
+    "//:drivers/display/core_positions.hpp",
+    "//:drivers/display/level_cycle.hpp",
+    "//:drivers/display/mai_positions.hpp",
+    "//:drivers/display/ordered_ops.hpp",
+    "//:drivers/display/word_access.hpp",
+    "//:drivers/display/word_wait.hpp",
+    "//:platform/bcm2712/hdmi_access.hpp",
+    "//:platform/bcm2712/lifetime_mutex.hpp",
+]
+
+[
+    cc_test(
+        name = "audio_" + suite + "_" + implementation,
+        size = "small",
+        srcs = [workload] + headers + (reference if implementation == "cpp" else adapters),
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/audio",
+        ] + ([
+            "-I$(GENDIR)/tests/drivers/hdmi_audio_mock",
+            "-Itests/drivers/hdmi_audio_mock",
+            "-Idrivers/display",
+            "-Iplatform/bcm2712",
+        ] if suite in ["slot", "formats"] else []),
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/driver-audio:__pkg__"],
+        deps = ([":audio_slot_source"] if suite == "slot" else []) +
+               (["//crates/driver-audio"] if implementation == "rust" else []),
+    )
+    for suite, workload, headers, reference, adapters in [
+        (
+            "slot",
+            "hdmi_audio_slot_test.cpp",
+            _AUDIO_FORMAT_HEADERS + _AUDIO_SLOT_HEADERS,
+            ["//:drivers/audio/record_loan.hpp"],
+            [
+                "//crates/driver-audio:native/format.hpp",
+                "//crates/driver-audio:native/record_loan.hpp",
+            ],
+        ),
+        (
+            "formats",
+            "hdmi_formats_test.cpp",
+            _AUDIO_FORMAT_HEADERS,
+            [],
+            ["//crates/driver-audio:native/format.hpp"],
+        ),
+        (
+            "loan",
+            "record_loan_test.cpp",
+            [],
+            ["//:drivers/audio/record_loan.hpp"],
+            ["//crates/driver-audio:native/record_loan.hpp"],
+        ),
+        (
+            "volume",
+            "volume_test.cpp",
+            [],
+            ["//:drivers/audio/volume.hpp"],
+            ["//crates/driver-audio:native/volume.hpp"],
+        ),
+    ]
+    for implementation in ["cpp", "rust"]
+]
+
+[
+    cc_test(
+        name = suite + "_" + implementation,
+        size = "small",
+        srcs = [suite + "_host_test.cpp"] + headers + (adapters + extra_headers if implementation == "rust" else []),
+        copts = _KPI_COPTS + ["-Idrivers/storage"],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        target_compatible_with = _APPLE_SILICON if suite in ["media", "request"] else [],
+        visibility = ["//crates/driver-storage:__pkg__"] + [dep + ":__pkg__" for dep in extra_deps],
+        deps = ["//crates/driver-storage"] + extra_deps if implementation == "rust" else [],
+    )
+    for suite, headers, extra_headers, extra_deps in [
+        ("block", ["//:drivers/storage/block_io.hpp"], [], []),
+        ("media", ["//:drivers/storage/media.hpp"] + _KPI_HEADERS, [], []),
+        (
+            "partition",
+            [
+                "//:drivers/storage/block_io.hpp",
+                "//:drivers/storage/partition_map.hpp",
+                "//:drivers/storage/sdhci/card_layout.hpp",
+            ],
+            ["//crates/driver-sdhci:native/card_layout.hpp"],
+            ["//crates/driver-sdhci"],
+        ),
+        ("request", ["//:drivers/storage/request.hpp"] + _KPI_HEADERS, [], []),
+    ]
+    for implementation, adapters in [
+        ("cpp", []),
+        ("rust", ["//crates/driver-storage:native/storage.hpp"]),
+    ]
+]
+
+# Run these with run_bootdev_tests.sh --binary and local firmware. No
+# firmware tree or overlay enters the build graph or the shared cache.
+[
+    cc_binary(
+        name = "bootdev_host_" + implementation,
+        testonly = True,
+        srcs = [
+            "bootdev_host_test.cpp",
+            "//:drivers/audio/dma_window.hpp",
+            "//:drivers/audio/hdmi_dma_route.hpp",
+            "//:drivers/storage/boot_device.cpp",
+            "//:drivers/storage/boot_device.hpp",
+            "//:drivers/usb/dwc3_tree.hpp",
+            "//:drivers/usb/xhci_handoff.hpp",
+            "//:drivers/wifi/wifi_board_fdt.hpp",
+            "//:platform/bcm2712/console.hpp",
+            "//:platform/bcm2712/cooling.hpp",
+            "//:platform/bcm2712/firmware_tree.hpp",
+            "//:platform/bcm2712/header_config.hpp",
+            "//:platform/bcm2712/identity_guard.hpp",
+            "//:platform/bcm2712/led_tree.hpp",
+            "//:platform/bcm2712/pcie.hpp",
+            "//:platform/bcm2712/rp1_interrupts.hpp",
+            "//:platform/bcm2712/rp1_msi.hpp",
+            "//:platform/bcm2712/rp1_targets.hpp",
+            "//drivers/video:hevc_probe.hpp",
+        ] + _KPI_HEADERS + headers,
+        copts = _KPI_COPTS + [
+            "-Icrates/driver-wifi/native",
+            "-Idrivers/audio",
+            "-Idrivers/storage",
+            "-Idrivers/usb",
+            "-Idrivers/video",
+            "-Idrivers/wifi",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = defines,
+        target_compatible_with = _APPLE_SILICON,
+        deps = deps,
+    )
+    for implementation, headers, defines, deps in [
+        ("cpp", ["//:drivers/storage/partition_map.hpp"], ["PECTIN_CPP_REFERENCE"], []),
+        (
+            "rust",
+            [
+                "//crates/driver-hevc:native/identity.hpp",
+                "//crates/driver-power:native/led_policy.hpp",
+                "//crates/driver-sensors:native/cooling_policy.hpp",
+                "//crates/driver-storage:native/boot.hpp",
+                "//crates/driver-usb:native/usb.hpp",
+                "//crates/driver-wifi:native/board.hpp",
+                "//crates/platform-firmware:native/tree.hpp",
+                "//crates/platform-rp1:native/firmware.hpp",
+                "//crates/platform-rp1:native/registers.hpp",
+            ],
+            ["PECTIN_RUST_BOARD", "PECTIN_RUST_RP1", "PECTIN_RUST_WIFI"],
+            [
+                "//crates/driver-hevc",
+                "//crates/driver-power",
+                "//crates/driver-sensors",
+                "//crates/driver-storage",
+                "//crates/driver-wifi",
+                "//crates/platform-rp1",
+            ],
+        ),
+    ]
+]
+
+_DISPLAY_COLOR_HEADERS = [
+    "//:drivers/display/avi_image.hpp",
+    "//:drivers/display/hdr.hpp",
+    "//:drivers/display/tint.hpp",
+]
+
+_DISPLAY_FRAME_HEADERS = [
+    "//:drivers/display/display_bcm2712.hpp",
+    "//:drivers/display/overscan.hpp",
+    "//:drivers/display/transfer.hpp",
+]
+
+_DISPLAY_CURSOR_HEADERS = _DISPLAY_COLOR_HEADERS + [
+    "//:drivers/display/cursor.hpp",
+    "//:drivers/display/hvs_plane.hpp",
+    "//:drivers/display/inverse_grid.hpp",
+    "//:drivers/display/opaque_plane.hpp",
+    "//:drivers/display/sampling_grid.hpp",
+    "//:drivers/display/scanout.hpp",
+    "//:drivers/display/transfer.hpp",
+]
+
+_DISPLAY_EDID = "//crates/driver-display:native/edid.hpp"
+_DISPLAY_LINK = "//crates/driver-display:native/link_policy.hpp"
+_DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
+
+[
+    cc_test(
+        name = suite + "_" + implementation,
+        size = "small",
+        srcs = [suite + "_test.cpp"] + headers + (adapters if implementation == "rust" else []),
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/display",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_DISPLAY"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-display:__pkg__"],
+        deps = ["//crates/driver-display"] if implementation == "rust" else [],
+    )
+    for implementation in ["cpp", "rust"]
+    for suite, headers, adapters in [
+        ("edid_extension", ["//:drivers/display/edid_extension.hpp"], [_DISPLAY_EDID]),
+        (
+            "monitor_controller",
+            [
+                "//:drivers/display/ddc_wire.hpp",
+                "//:drivers/display/monitor_controller.hpp",
+                "//:drivers/display/tmds_link.hpp",
+            ],
+            [_DISPLAY_EDID, _DISPLAY_LINK],
+        ),
+        ("hdr", _DISPLAY_CURSOR_HEADERS, [_DISPLAY_EDID, _DISPLAY_SCANOUT]),
+        (
+            "hotplug_host",
+            _DISPLAY_COLOR_HEADERS + _DISPLAY_FRAME_HEADERS + [
+                "//:drivers/display/display_firmware_scanout.hpp",
+                "//:drivers/display/display_hotplug.hpp",
+                "//:drivers/display/scanout.hpp",
+                "//:platform/bcm2712/vc_mailbox.hpp",
+            ],
+            [_DISPLAY_EDID, _DISPLAY_SCANOUT, "//crates/driver-display:native/monitor.hpp"],
+        ),
+        (
+            "scanout_host",
+            _DISPLAY_CURSOR_HEADERS + [
+                "//:drivers/display/display_bcm2712.hpp",
+                "//:drivers/display/overscan.hpp",
+                "//:drivers/display/software_frame.hpp",
+                "//:drivers/display/swap.hpp",
+                "//:drivers/display/text_console.hpp",
+            ],
+            [_DISPLAY_EDID, _DISPLAY_SCANOUT],
+        ),
+    ]
+]
+
+# The rejection cases include the mode setter to inject one failed stage.
+cc_library(
+    name = "hdmi_kms_source",
+    testonly = True,
+    textual_hdrs = ["//:drivers/display/hdmi_kms_bcm2712.cpp"],
+)
+
+_HDMI_KMS_HEADERS = [
+    "hdmi_kms_mock/platform.hpp",
+    "hdmi_kms_mock/vma2_kpi.hpp",
+    "//:drivers/audio/audio_image.hpp",
+    "//:drivers/display/avi_image.hpp",
+    "//:drivers/display/bcm2712_resources.hpp",
+    "//:drivers/display/board_clock.hpp",
+    "//:drivers/display/board_mode.hpp",
+    "//:drivers/display/board_planes.hpp",
+    "//:drivers/display/board_timing.hpp",
+    "//:drivers/display/bounded_sample.hpp",
+    "//:drivers/display/checked_clocks.hpp",
+    "//:drivers/display/clock_demand.hpp",
+    "//:drivers/display/clock_selection.hpp",
+    "//:drivers/display/clock_window.hpp",
+    "//:drivers/display/core_positions.hpp",
+    "//:drivers/display/descriptor_setup.hpp",
+    "//:drivers/display/detailed_timing.hpp",
+    "//:drivers/display/display_apertures.hpp",
+    "//:drivers/display/display_session.hpp",
+    "//:drivers/display/hdmi_clock_bcm2712.hpp",
+    "//:drivers/display/hdmi_kms_bcm2712.hpp",
+    "//:drivers/display/hdmi_kms_entrypoints.inc",
+    "//:drivers/display/hdmi_packets.hpp",
+    "//:drivers/display/hdr.hpp",
+    "//:drivers/display/hvs_layout.hpp",
+    "//:drivers/display/hvs_plane.hpp",
+    "//:drivers/display/inverse_grid.hpp",
+    "//:drivers/display/level_cycle.hpp",
+    "//:drivers/display/link_synthesis.hpp",
+    "//:drivers/display/native_plan.hpp",
+    "//:drivers/display/opaque_plane.hpp",
+    "//:drivers/display/ordered_ops.hpp",
+    "//:drivers/display/output_completion.hpp",
+    "//:drivers/display/output_engine.hpp",
+    "//:drivers/display/output_signal.hpp",
+    "//:drivers/display/overscan.hpp",
+    "//:drivers/display/packet_transfer.hpp",
+    "//:drivers/display/paired_start.hpp",
+    "//:drivers/display/phy_sequence.hpp",
+    "//:drivers/display/pixel_pipeline.hpp",
+    "//:drivers/display/plane_geometry.hpp",
+    "//:drivers/display/plane_program.hpp",
+    "//:drivers/display/producer_stop.hpp",
+    "//:drivers/display/progressive_timing.hpp",
+    "//:drivers/display/raster_clock.hpp",
+    "//:drivers/display/raster_counts.hpp",
+    "//:drivers/display/raster_request.hpp",
+    "//:drivers/display/receiver_gate.hpp",
+    "//:drivers/display/rgb_identity.hpp",
+    "//:drivers/display/sampling_grid.hpp",
+    "//:drivers/display/scanout.hpp",
+    "//:drivers/display/sink_handshake.hpp",
+    "//:drivers/display/startup_report.hpp",
+    "//:drivers/display/static_program.hpp",
+    "//:drivers/display/timing_program.hpp",
+    "//:drivers/display/tint.hpp",
+    "//:drivers/display/tmds_link.hpp",
+    "//:drivers/display/transfer.hpp",
+    "//:drivers/display/video_plan.hpp",
+    "//:drivers/display/word_access.hpp",
+    "//:drivers/display/word_wait.hpp",
+    "//:platform/bcm2712/hdmi_access.hpp",
+    "//:platform/bcm2712/io_sync.hpp",
+    "//:platform/bcm2712/lifetime_mutex.hpp",
+    "//:platform/bcm2712/vc_mailbox.hpp",
+]
+
+[
+    cc_binary(
+        name = "hdmi_kms_host_" + implementation + suffix,
+        testonly = True,
+        srcs = ["hdmi_kms_notify_test.cpp"] + _HDMI_KMS_HEADERS + headers + sources,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Itests/drivers/hdmi_kms_mock",
+            "-Idrivers/display",
+            "-Idrivers/audio",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = defines + injection,
+        target_compatible_with = _APPLE_SILICON,
+        deps = deps + source_deps,
+    )
+    for implementation, headers, defines, deps in [
+        ("cpp", [], ["PECTIN_CPP_REFERENCE"], []),
+        (
+            "rust",
+            [_DISPLAY_EDID, _DISPLAY_LINK, _DISPLAY_SCANOUT],
+            ["PECTIN_RUST_DISPLAY"],
+            ["//crates/driver-display"],
+        ),
+    ]
+    for suffix, sources, injection, source_deps in [
+        ("", ["//:drivers/display/hdmi_kms_bcm2712.cpp"], [], []),
+        ("_forced", [], ["PECTIN_KMS_FORCE_REJECTION"], [":hdmi_kms_source"]),
+    ]
+]
+
+[
+    sh_test(
+        name = "hdmi_kms_notify_" + implementation,
+        size = "small",
+        srcs = ["run_hdmi_kms_notify.sh"],
+        args = [
+            "--binaries",
+            "$(rootpath :hdmi_kms_host_" + implementation + ")",
+            "$(rootpath :hdmi_kms_host_" + implementation + "_forced)",
+        ],
+        data = [
+            ":hdmi_kms_host_" + implementation,
+            ":hdmi_kms_host_" + implementation + "_forced",
+        ],
+        target_compatible_with = _APPLE_SILICON,
+        visibility = ["//crates/driver-display:__pkg__"],
+    )
+    for implementation in ["cpp", "rust"]
+]
+
+[
+    cc_test(
+        name = "identity_" + implementation,
+        size = "small",
+        srcs = [
+            "identity_host_test.cpp",
+            "//:kernel/runtime/vmm_identity.cpp",
+            "//:kernel/runtime/vmm_identity.hpp",
+        ] + _KPI_HEADERS + headers,
+        copts = _KPI_COPTS,
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        target_compatible_with = _APPLE_SILICON,
+        visibility = ["//crates/kernel-runtime:__pkg__"],
+        deps = ["//crates/kernel-runtime"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        ("rust", ["//crates/kernel-runtime:native/vmm_identity.hpp"]),
+    ]
+]
+
+[
+    cc_test(
+        name = "keystore_identity_" + implementation,
+        size = "small",
+        srcs = [
+            "keystore_identity_test.cpp",
+            "//:kernel/runtime/keystore_identity.hpp",
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Ikernel/runtime",
+            "-Wconversion",
+            "-Wsign-conversion",
+        ],
+        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        visibility = ["//crates/kernel-keystore:__pkg__"],
+        deps = ["//crates/kernel-keystore"] if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        ("cpp", []),
+        ("rust", ["//crates/kernel-keystore:native/identity.hpp"]),
     ]
 ]

@@ -17,26 +17,36 @@
 
 #include <stdint.h>
 
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/monitor.hpp"
+#endif
+
 namespace pectin::display::hotplug {
 
 // GET_DISPLAY_ID returns the firmware output ID. Firmware display indices
 // are compacted, so index zero can represent either HDMI connector.
-constexpr int hdmi_port_for_display_id(uint32_t id) noexcept {
+inline int hdmi_port_for_display_id(uint32_t id) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_port(id);
+#else
     switch (id) {
         case 2u: return 0;
         case 7u: return 1;
         default: return -1;
     }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------
  * Monitor identity: HDMI port and EDID bytes 8..17 (manufacturer, product, serial, week, year).
  * ------------------------------------------------------------------------------------------ */
+#ifndef PECTIN_RUST_DISPLAY
 struct EdidId {
     uint8_t b[10];
     bool valid;
     uint8_t port;
 };
+#endif
 
 inline bool edid_header_ok(const uint8_t *edid32) noexcept {
     static constexpr uint8_t kHeader[8] = {0x00u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x00u};
@@ -47,12 +57,16 @@ inline bool edid_header_ok(const uint8_t *edid32) noexcept {
 }
 
 inline EdidId edid_id_from(const uint8_t *edid32, uint32_t port) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_identity(edid32, port);
+#else
     EdidId id{};
     if (!edid32 || !edid_header_ok(edid32)) return id;
     for (uint32_t i = 0; i < 10u; ++i) id.b[i] = edid32[8u + i];
     id.valid = true;
     id.port = static_cast<uint8_t>(port);
     return id;
+#endif
 }
 
 /* Added to the port of a monitor that is on another GPU and stands in for one on this port. The same monitor,
@@ -64,6 +78,9 @@ inline uint32_t edid_width(const uint8_t *edid) noexcept { return edid[56] | (ed
 inline uint32_t edid_height(const uint8_t *edid) noexcept { return edid[59] | (edid[61] & 0xf0u) << 4; }
 
 inline bool same_id(const EdidId &a, const EdidId &b) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_same_id(a, b);
+#else
     if (a.valid != b.valid) return false;
     if (!a.valid) return true;
     if (a.port != b.port) return false;
@@ -71,6 +88,7 @@ inline bool same_id(const EdidId &a, const EdidId &b) noexcept {
         if (a.b[i] != b.b[i]) return false;
     }
     return true;
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------
@@ -85,8 +103,12 @@ enum class State : uint8_t {
 
 // pi5_hotplug=0 disables detection and 2 forces the initial report for diagnostics.
 // In normal operation a RAM console alone does not count as an HDMI display.
-constexpr bool connected_at_boot(bool scanout_up, uint32_t hotplug_mode) noexcept {
+inline bool connected_at_boot(bool scanout_up, uint32_t hotplug_mode) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_connected_at_boot(scanout_up, hotplug_mode);
+#else
     return scanout_up || hotplug_mode == 0u || hotplug_mode == 2u;
+#endif
 }
 
 enum class Event : uint8_t {
@@ -133,6 +155,9 @@ struct Monitor {
 
     /* Boot state as register_display() left it. */
     void boot(bool scanout_up, bool edid_read, const EdidId &boot_id) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_display_boot(this, scanout_up, edid_read, boot_id);
+#else
         state = scanout_up ? State::kConnected : (edid_read ? State::kNoScanout : State::kAbsent);
         ddc_seen = edid_read;
         id = boot_id;
@@ -140,6 +165,7 @@ struct Monitor {
         ok_streak = edid_read ? kConnectConfirm : 0u;
         fail_streak = 0u;
         since_retry_ms = 0u;
+#endif
     }
 
     uint32_t poll_interval_ms() const noexcept {
@@ -148,6 +174,9 @@ struct Monitor {
 
     /* One DDC probe result. `answered` = EDID header read; `seen` = its identity. */
     Event on_probe(bool answered, const EdidId &seen, uint32_t elapsed_ms) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        return pectin_display_probe(this, answered, seen, elapsed_ms);
+#else
         if (!answered) {
             ok_streak = 0u;
             pending = EdidId{};
@@ -214,15 +243,20 @@ struct Monitor {
                 return Event::kNone;
         }
         return Event::kNone;
+#endif
     }
 
     // A confirmed presence probe does not supply a complete EDID. Keep the
     // running firmware display and the normal removal debounce. Require a
     // new pair of presence probes before trying the full read again.
     void first_edid_failed() noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_display_first_edid_failed(this);
+#else
         id = EdidId{};
         pending = EdidId{};
         ok_streak = 0u;
+#endif
     }
 
     bool stand_in() const noexcept { return id.valid && id.port >= kStandInPorts; }
@@ -233,48 +267,72 @@ struct Monitor {
 
     /* Scanout is up for the monitor `now_id` and macOS was told so. */
     void connected(const EdidId &now_id) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_display_report(this, State::kConnected, now_id);
+#else
         state = State::kConnected;
         ddc_seen = now_id.valid;
         id = now_id;
         pending = now_id;
         fail_streak = 0u;
         since_retry_ms = 0u;
+#endif
     }
 
     /* EDID read or firmware framebuffer failed: keep polling, retry the framebuffer later. */
     void scanout_failed(const EdidId &now_id) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_display_report(this, State::kNoScanout, now_id);
+#else
         state = State::kNoScanout;
         ddc_seen = now_id.valid;
         id = now_id;
         since_retry_ms = 0u;
+#endif
     }
 
     /* The monitor was swapped (kChanged) and macOS was told it is gone before reconfiguring. */
     void disconnected() noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        pectin_display_report(this, State::kAbsent, {});
+#else
         state = State::kAbsent;
         ddc_seen = false;
         id = EdidId{};
         fail_streak = 0u;
         since_retry_ms = 0u;
+#endif
     }
 };
 
 /* --------------------------------------------------------------------------------------------
  * Scanout mode selection.
  * ------------------------------------------------------------------------------------------ */
+#ifndef PECTIN_RUST_DISPLAY
 struct Mode {
     uint32_t w;
     uint32_t h;
 };
-
 inline bool mode_ok(uint32_t w, uint32_t h) noexcept {
     return w >= 640u && w <= 3840u && h >= 480u && h <= 2160u;
 }
+#else
+static_assert(sizeof(EdidId) == 12 && alignof(EdidId) == 1);
+static_assert(offsetof(EdidId, valid) == 10 && offsetof(EdidId, port) == 11);
+static_assert(sizeof(Monitor) == 40 && alignof(Monitor) == 4);
+static_assert(offsetof(Monitor, ddc_seen) == 1 && offsetof(Monitor, id) == 2);
+static_assert(offsetof(Monitor, pending) == 14 && offsetof(Monitor, ok_streak) == 28);
+static_assert(offsetof(Monitor, fail_streak) == 32 && offsetof(Monitor, since_retry_ms) == 36);
+static_assert(sizeof(Mode) == 8 && offsetof(Mode, h) == 4);
+#endif
 
 /* Framebuffer sizes to ask the firmware for, in order: pi5_res boot-arg, the monitor's preferred
  * EDID mode, 1920x1080, 1024x768. Duplicates and out-of-range sizes are dropped. */
 inline uint32_t scanout_candidates(uint32_t boot_w, uint32_t boot_h, uint32_t edid_w, uint32_t edid_h,
                                    Mode out[4]) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_candidates({boot_w, boot_h}, {edid_w, edid_h}, out);
+#else
     uint32_t n = 0u;
     const Mode wanted[4] = {{boot_w, boot_h}, {edid_w, edid_h}, {1920u, 1080u}, {1024u, 768u}};
     for (const Mode &m : wanted) {
@@ -284,6 +342,7 @@ inline uint32_t scanout_candidates(uint32_t boot_w, uint32_t boot_h, uint32_t ed
         if (!dup) out[n++] = m;
     }
     return n;
+#endif
 }
 
 /* Does connecting this monitor need a new firmware framebuffer? Not when the firmware already
@@ -291,7 +350,11 @@ inline uint32_t scanout_candidates(uint32_t boot_w, uint32_t boot_h, uint32_t ed
  * display up at boot): the HDMI output kept running, and reallocating would only move the
  * framebuffer under WindowServer. */
 inline bool needs_new_scanout(bool fb_is_firmware, uint32_t fb_w, uint32_t fb_h, const Mode &want) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_needs_scanout(fb_is_firmware, {fb_w, fb_h}, want);
+#else
     return !fb_is_firmware || fb_w != want.w || fb_h != want.h;
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------
@@ -306,9 +369,13 @@ inline constexpr uint32_t kNotifyHotPlug = 0u;
 inline constexpr uint32_t kNotifyVSync = 5u;
 /* The frame time a VSync notification reports, in timer ticks. A display often runs faster than the
  * mode its EDID prefers. */
-constexpr uint64_t frame_ticks(uint64_t timer_hz, uint32_t running_mhz, uint32_t preferred_mhz) noexcept {
+inline uint64_t frame_ticks(uint64_t timer_hz, uint32_t running_mhz, uint32_t preferred_mhz) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    return pectin_display_frame_ticks(timer_hz, running_mhz, preferred_mhz);
+#else
     const uint32_t mhz = running_mhz ? running_mhz : preferred_mhz ? preferred_mhz : 60000u;
     return timer_hz * 1000ULL / mhz;
+#endif
 }
 
 inline constexpr uint32_t kMaxNotifyClients = 16u;   /* bss of the kext is small (24 KiB) */
@@ -380,6 +447,22 @@ struct NotifyTable {
     template <typename MakeRef>
     int32_t set_notify(const void *uc, uint64_t callback, uint64_t refcon, uint32_t type,
                        MakeRef make_ref) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        NotifyClient<Port> *e = find(uc);
+        const bool registered = type < kNotifyTypes && e && e->ports[type];
+        switch (pectin_display_notify(type, callback, registered)) {
+            case Notification::reject: return kRetBadArgument;
+            case Notification::ignore: return kRetSuccess;
+            case Notification::disarm:
+                if (e) {
+                    if (type == kNotifyHotPlug) e->hotplug_armed = false;
+                    else e->vsync_armed = false;
+                }
+                return kRetSuccess;
+            case Notification::not_ready: return kRetNotReady;
+            case Notification::arm: break;
+        }
+#else
         if (type >= kNotifyTypes) return kRetBadArgument;
         if (type != kNotifyHotPlug && type != kNotifyVSync) return kRetSuccess;
         NotifyClient<Port> *e = find(uc);
@@ -391,6 +474,7 @@ struct NotifyTable {
             return kRetSuccess;
         }
         if (!e || !e->ports[type]) return kRetNotReady;  /* no port registered */
+#endif
         if (type == kNotifyHotPlug) {
             e->hotplug_callback = callback;
             e->hotplug_refcon = refcon;

@@ -16,6 +16,9 @@
 #include "bus.hpp"
 #include "command.hpp"
 #include "card_layout.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/identity.hpp"
+#endif
 #include "boot_device.hpp"
 #include "act_led.hpp"
 #include "aon_gpio.hpp"
@@ -1597,6 +1600,7 @@ static void ensure_reader_nodes() noexcept {
     klog("[pectin:sd] Registered native AppleSDXC/AppleSDXCSlot card reader (vendor=0x14e4 device=0x2712)\n");
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 static const char *decode_sd_spec_version(const uint8_t scr[8]) noexcept {
     const uint32_t sd_spec  = scr[0] & 0x0Fu;
     const uint32_t sd_spec3 = (scr[2] >> 7) & 1u;
@@ -1615,8 +1619,10 @@ static const char *decode_sd_spec_version(const uint8_t scr[8]) noexcept {
     if (sd_spec == 1u) return "1.10";
     return "1.01";
 }
+#endif
 
 namespace {
+#ifdef PECTIN_CPP_REFERENCE
 void decode_cid_name_revision(uint32_t w2, uint32_t w1, char (&name)[6], char (&revision)[4]) noexcept {
     const char raw[5] = {static_cast<char>(w2 >> 24), static_cast<char>(w2 >> 16),
                          static_cast<char>(w2 >> 8), static_cast<char>(w2), static_cast<char>(w1 >> 24)};
@@ -1655,6 +1661,7 @@ void format_transport(char (&out)[48], const char *mode, uint32_t mhz, bool adma
     append(adma ? "MHz ADMA2-64" : "MHz PIO");
     out[pos] = '\0';
 }
+#endif
 
 /* Update AppleSDXCSlot "Card Present" and "Card Characteristics" from live hardware registers.
  * Must be called outside g_ctl.lock (allocates IOKit OSDictionary/OSString/OSNumber objects). */
@@ -1687,6 +1694,7 @@ void update_slot_card_properties(bool present) noexcept {
     cap_bytes = g_ctl.capacity_bytes;
     kpi_IOLockUnlock(g_ctl.lock);
 
+#ifdef PECTIN_CPP_REFERENCE
     /* SD CID bit layout in SDHCI RESP[119:0] (= CID[127:8]):
      *   MID = RESP[119:112] = cid[3][23:16]
      *   OID = RESP[111:96]  = cid[3][15:0] (2 ASCII chars)
@@ -1721,6 +1729,16 @@ void update_slot_card_properties(bool present) noexcept {
     const char *card_type = "SD";
     if (cap_bytes > (32ULL * 1024ULL * 1024ULL * 1024ULL)) card_type = "SDXC";
     else if (sdhc) card_type = "SDHC";
+    const bool has_application = o0 >= 0x20u && o0 < 0x7fu && o1 >= 0x20u && o1 < 0x7fu;
+#else
+    const auto decoded = decode_cid(cid);
+    const auto *card_type = pectin_sdhci_card_type(cap_bytes, sdhc);
+    const auto *pnm = decoded.name, *prv = decoded.revision, *mdt_str = decoded.date;
+    const auto mid = decoded.manufacturer;
+    const auto oid16 = decoded.application;
+    const auto psn = decoded.serial;
+    const bool has_application = oid16 != 0;
+#endif
 
     if (OSDictionary *cc = kpi_OSDictionary_withCapacity(10u)) {
         dict_set_str_local(cc, "Card Type", card_type);
@@ -1732,7 +1750,7 @@ void update_slot_card_properties(bool present) noexcept {
          * low 16 bits into a 2-byte ASCII prefix (e.g. 0x5344 -> "SD") prepended to Product Name.
          * Publish it as a 16-bit OSNumber only when both CID OID bytes are printable ASCII so
          * non-ASCII/zero OIDs can never introduce NUL bytes into the serialized string. */
-        if (o0 >= 0x20u && o0 < 0x7fu && o1 >= 0x20u && o1 < 0x7fu) {
+        if (has_application) {
             dict_set_num_local(cc, "Application ID", oid16, 16u);
         }
         dict_set_num_local(cc, "Manufacturer ID", mid, 64u);
@@ -1966,14 +1984,21 @@ static bool publish_block_device() noexcept {
     CardIdentity &identity = instance_identity(obj);
     char psn[11] = {};
     {
+#ifdef PECTIN_CPP_REFERENCE
         const uint32_t w2 = g_ctl.cid[2], w1 = g_ctl.cid[1], w0 = g_ctl.cid[0];
         decode_cid_name_revision(w2, w1, identity.name, identity.revision);
-        format_transport(identity.transport, g_ctl.mode_name, g_ctl.active_mhz, g_ctl.use_adma2);
         const uint32_t sn = ((w1 & 0xFFFFu) << 16) | (w0 >> 16);
         static constexpr char kHex[] = "0123456789ABCDEF";
         psn[0] = '0';
         psn[1] = 'x';
         for (uint32_t i = 0; i < 8u; ++i) psn[2u + i] = kHex[(sn >> (28u - 4u * i)) & 0xFu];
+#else
+        const auto decoded = decode_cid(g_ctl.cid);
+        __builtin_memcpy(identity.name, decoded.name, sizeof identity.name);
+        __builtin_memcpy(identity.revision, decoded.revision, sizeof identity.revision);
+        pectin_sdhci_serial(psn, decoded.serial);
+#endif
+        format_transport(identity.transport, g_ctl.mode_name, g_ctl.active_mhz, g_ctl.use_adma2);
     }
     storage_props::publish(svc, {nullptr, identity.name, identity.revision, psn, "Solid State", "Secure Digital",
                                  g_ctl.is_root_card ? "Internal" : "External"});

@@ -12,6 +12,17 @@ enum class Direction : uint8_t { Read, Write };
 enum class AddressMode : uint8_t { Fixed, Increment };
 enum class TransferMode : uint8_t { Bytes, Blocks };
 
+// CMD5 argument: the host accepts 1.8 V signaling (S18R). R4: the card asks to switch to it (S18A).
+inline constexpr uint32_t kSignal1v8 = 1u << 24;
+
+struct CisInfo {
+    uint16_t vendor = 0;
+    uint16_t device = 0;
+    uint16_t block_size = 0;
+    bool has_identity = false;
+};
+
+#ifndef PECTIN_RUST_WIFI
 constexpr unsigned cmd5_function_count(uint32_t r4) noexcept {
     return (r4 >> 28) & 7u;
 }
@@ -21,9 +32,6 @@ constexpr uint32_t cmd5_wlan_voltage(uint32_t r4) noexcept {
     if ((r4 & (1u << 27)) || cmd5_function_count(r4) < 2u) return 0;
     return r4 & 0x00300000u; // 3.2–3.4 V OCR ranges
 }
-
-// CMD5 argument: the host accepts 1.8 V signaling (S18R). R4: the card asks to switch to it (S18A).
-inline constexpr uint32_t kSignal1v8 = 1u << 24;
 
 constexpr bool cccr_ddr50(uint8_t revision, uint8_t uhs_support) noexcept {
     // UHS bus speeds came with CCCR version 3.00.
@@ -53,13 +61,6 @@ constexpr bool extended_arg(Direction direction, unsigned function, uint32_t add
           (address << 9) | (count & 0x1ffu);
     return true;
 }
-
-struct CisInfo {
-    uint16_t vendor = 0;
-    uint16_t device = 0;
-    uint16_t block_size = 0;
-    bool has_identity = false;
-};
 
 constexpr bool cyw43455_cis_matches(const CisInfo &common, const CisInfo &function1,
                                     const CisInfo &function2) noexcept {
@@ -123,5 +124,10 @@ bool read_cis(Reader read, uint32_t address, unsigned function, CisInfo &out) no
     }
     return false;
 }
+#endif
 
-}  // namespace pectin::sdio
+} // namespace pectin::sdio
+
+#ifdef PECTIN_RUST_WIFI
+#include "sdio.hpp"
+#endif

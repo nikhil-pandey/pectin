@@ -3,16 +3,39 @@
 # Raspberry Pi 5 bcm2712-rpi-5-b.dtb plus the /chosen bootargs and /chosen/bootloader nodes the
 # Pi firmware adds at boot (documented properties), compiled with dtc.
 #   sh tests/drivers/run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>
-# Needs Apple clang++ (host) and dtc. Writes only to a temporary directory.
+#   sh tests/drivers/run_bootdev_tests.sh --binary <bootdev_host_cpp or bootdev_host_rust> <bcm2712-rpi-5-b.dtb>
+# Needs Apple clang++ (host), Bazelisk and dtc. Firmware stays local.
 set -u
-H=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$H")
-OBJ=${1:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
-DTB=${2:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
+H=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w -I "$SRC/../kernel/runtime" -I "$SRC/../platform/bcm2712" \
-    -I "$SRC/../drivers/storage" -I "$SRC/../drivers/storage/nvme" -I "$SRC/../drivers/usb" \
-    -I "$SRC/../drivers/audio" -I "$SRC/../drivers/wifi" -I "$SRC/../drivers/video" -I "$SRC/../drivers/ethernet" -I "$OBJ" \
-    "$H/bootdev_host_test.cpp" "$SRC/../drivers/storage/boot_device.cpp" -o "$W/bdtest" || exit 1
+if test "${1:-}" != --binary; then
+    set -e
+    OBJ=${1:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
+    DTB=${2:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
+    root="$H/../.."
+    (
+        cd "$root"
+        bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+            --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage //crates/driver-hevc \
+            //crates/driver-power //crates/driver-sensors //crates/driver-wifi //crates/platform-rp1
+    )
+    run_bootdev() {
+        /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
+            -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage" \
+            -I "$root/drivers/usb" -I "$root/drivers/audio" -I "$root/drivers/wifi" -I "$root/drivers/video" \
+            -I "$OBJ" "$H/bootdev_host_test.cpp" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
+        sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
+    }
+    run_bootdev -DPECTIN_CPP_REFERENCE
+    crates="$W/bazel-bin/crates"
+    run_bootdev -DPECTIN_RUST_BOARD -DPECTIN_RUST_RP1 -DPECTIN_RUST_WIFI -I "$root/crates/driver-wifi/native" \
+        "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
+        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sensors/libpectin_driver_sensors.a" \
+        "$crates/driver-wifi/libpectin_driver_wifi.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
+    exit 0
+fi
+cp "$2" "$W/bdtest" || exit 1
+DTB=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 dtc -q -I dtb -O dts -o "$W/base.dts" "$DTB" || exit 1
 ROOT=d783299b-efe0-43b3-a507-b8c17eda6147
 ROOTU=D783299B-EFE0-43B3-A507-B8C17EDA6147

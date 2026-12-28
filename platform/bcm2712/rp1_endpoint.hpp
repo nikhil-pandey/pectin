@@ -7,6 +7,7 @@ struct IOLock;
 
 namespace pectin::rp1 {
 
+#ifndef PECTIN_RUST_RP1
 namespace pci {
 constexpr uint32_t defaultBuses = 0x10100;
 constexpr unsigned commandStatus = 0x04, bar0 = 0x10, bar1 = 0x14, capabilities = 0x34;
@@ -47,6 +48,8 @@ template <class Registers> struct Access {
     }
 };
 
+#endif
+
 struct Endpoint {
     uint64_t base;
     uint32_t id, classRevision, subsystem;
@@ -56,6 +59,18 @@ struct Endpoint {
 IOLock *configuration_lock() noexcept;
 Endpoint acquire() noexcept;
 
+#ifdef PECTIN_RUST_RP1
+extern "C" Endpoint pectin_rp1_discover(const Registers *) noexcept;
+static_assert(sizeof(Endpoint) == 24 && alignof(Endpoint) == 8);
+static_assert(offsetof(Endpoint, base) == 0 && offsetof(Endpoint, id) == 8);
+static_assert(offsetof(Endpoint, classRevision) == 12 && offsetof(Endpoint, subsystem) == 16);
+static_assert(offsetof(Endpoint, link) == 20);
+
+template <class Registers> Endpoint discover(Registers &host) {
+    const auto io = registers(host);
+    return pectin_rp1_discover(&io);
+}
+#else
 template <class Registers> Endpoint discover(Registers &host) {
     if ((host.rd32(platform::kPcieMiscPcieStatus) & platform::kPcieLinkReady) != platform::kPcieLinkReady)
         return {};
@@ -82,4 +97,5 @@ template <class Registers> Endpoint discover(Registers &host) {
     return {(first << 20) + (bar - pciBase), device.read(0), identity, device.read(0x2c),
             uint16_t(host.rd32(0xbc) >> 16)};
 }
+#endif
 } // namespace pectin::rp1

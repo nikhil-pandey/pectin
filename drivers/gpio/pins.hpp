@@ -1,5 +1,8 @@
 #pragma once
 #include "RP1IO.h"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-gpio/native/pin_policy.hpp"
+#endif
 
 namespace pectin::header {
 constexpr unsigned pinCount = 28;
@@ -22,9 +25,13 @@ struct Bank {
     }
     bool available(unsigned n) const {
         const auto s=save(n);
+#ifdef PECTIN_CPP_REFERENCE
         const auto fn=s.control&31;
         return (fn==31 || fn==5) && !(s.control&0xfff00000) && !s.enabled &&
             !(control.rd32(0x11c)&bit(n));
+#else
+        return pectin_gpio_pin_available(s.control, s.enabled) && !(control.rd32(0x11c) & bit(n));
+#endif
     }
     void set(unsigned n, bool high) { rio.wr32(high ? 0x2000 : 0x3000,bit(n)); }
     void drive(unsigned n, bool on) { rio.wr32(on ? 0x2004 : 0x3004,bit(n)); }
@@ -45,10 +52,17 @@ struct Bank {
         pads.wr32(pad(n),old | 128);
         drive(n,false);
         if (output) set(n,high);
+#ifdef PECTIN_CPP_REFERENCE
         const uint32_t pull = bias == RP1PullUp ? 8 : bias == RP1PullDown ? 4 : 0;
         control.wr32(ctrl(n),(control.rd32(ctrl(n)) & 0xfe0u) | function | (1u<<28));
         if (output) drive(n,true);
         pads.wr32(pad(n),(old & ~0x8cu) | 64 | pull | (fast ? 0x31 : 0));
+#else
+        const auto settings = pectin_gpio_mux(control.rd32(ctrl(n)), old, function, bias, fast);
+        control.wr32(ctrl(n), settings.control);
+        if (output) drive(n, true);
+        pads.wr32(pad(n), settings.pad);
+#endif
     }
 };
 
@@ -59,12 +73,18 @@ struct Claims {
 
     template<class IO>
     bool claim(Bank<IO> &bank, unsigned n, void *client, unsigned bias, bool output, bool high) {
+#ifdef PECTIN_CPP_REFERENCE
         if (!bit(n) || !client || ((reserved | used) & bit(n))) return false;
+        const auto mask = bit(n);
+#else
+        const auto mask = pectin_gpio_claim_mask(n, client != nullptr, reserved, used);
+        if (!mask) return false;
+#endif
         if (!bank.available(n)) return false;
         owner[n]=client;
-        used |= bit(n);
+        used |= mask;
         saved[n]=bank.save(n);
-        if (output) outputs |= bit(n);
+        if (output) outputs |= mask;
         bank.mux(n,5,bias,output,high);
         bank.clear(n);
         return true;

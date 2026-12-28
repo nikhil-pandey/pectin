@@ -6,34 +6,34 @@ use core::mem::{align_of, offset_of, size_of};
 
 // Shared with platform/bcm2712/cooling.hpp and drivers/sensors/fan_rp1.hpp.
 #[repr(C)]
-struct Step {
-    enter: u32,
-    hysteresis: u32,
-    level: u32,
+pub(crate) struct Step {
+    pub(crate) enter: u32,
+    pub(crate) hysteresis: u32,
+    pub(crate) level: u32,
 }
 
 #[repr(C)]
 pub(crate) struct Config {
-    route: u8,
-    tach: bool,
-    valid: bool,
-    steps: [Step; 4],
-    period_ns: u32,
-    poll_ms: u32,
-    critical: u32,
+    pub(crate) route: u8,
+    pub(crate) tach: bool,
+    pub(crate) valid: bool,
+    pub(crate) steps: [Step; 4],
+    pub(crate) period_ns: u32,
+    pub(crate) poll_ms: u32,
+    pub(crate) critical: u32,
 }
 
 #[repr(C)]
-struct Telemetry {
+pub(crate) struct Telemetry {
     temp_millic: u32,
     duty: u32,
-    tach_rpm: u32,
-    requested_rpm: u32,
-    active: bool,
-    automatic: bool,
-    measured: bool,
-    controllable: bool,
-    manual: bool,
+    pub(crate) tach_rpm: u32,
+    pub(crate) requested_rpm: u32,
+    pub(crate) active: bool,
+    pub(crate) automatic: bool,
+    pub(crate) measured: bool,
+    pub(crate) controllable: bool,
+    pub(crate) manual: bool,
 }
 
 #[repr(i32)]

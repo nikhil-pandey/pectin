@@ -1,0 +1,349 @@
+//! Boundary shared with native/*.hpp and the job and completion headers.
+//! The driver owns all storage. No pointers or callbacks survive a call.
+#![allow(
+    unsafe_code,
+    reason = "C linkage, native storage and synchronous hardware callbacks"
+)]
+
+use core::ffi::c_void;
+use core::mem::{align_of, offset_of, size_of};
+use core::slice;
+
+use crate::memory::{self, Arena, BufferUse, PageRange, PhysicalRun, TOKENS};
+use crate::queue::{self, Exception, History, MAX_BUFFERS, Outcome};
+use crate::recovery::{self, Overflow, Reserve};
+use crate::submission::{self, Commands, Mapping};
+
+const _: () = {
+    assert!(size_of::<PageRange>() == 8 && align_of::<PageRange>() == 4);
+    assert!(offset_of!(PageRange, end) == 4);
+    assert!(size_of::<Arena>() == 12 && align_of::<Arena>() == 4);
+    assert!(offset_of!(Arena, frontier) == 4 && offset_of!(Arena, lost) == 8);
+    assert!(size_of::<PhysicalRun>() == 16 && align_of::<PhysicalRun>() == 8);
+    assert!(offset_of!(PhysicalRun, bytes) == 8);
+    assert!(size_of::<BufferUse>() == 2 && align_of::<BufferUse>() == 1);
+    assert!(offset_of!(BufferUse, released) == 1);
+    assert!(size_of::<Exception>() == 16 && align_of::<Exception>() == 8);
+    assert!(offset_of!(Exception, outcome) == 8 && offset_of!(Exception, fault) == 9);
+    assert!(size_of::<History>() == 24 && align_of::<History>() == 8);
+    assert!(offset_of!(History, expired_through) == 8 && offset_of!(History, next) == 16);
+    assert!(size_of::<Outcome>() == 1 && size_of::<queue::Result>() == 2);
+    assert!(align_of::<queue::Result>() == 1 && offset_of!(queue::Result, fault) == 1);
+    assert!(size_of::<Reserve>() == 12 && align_of::<Reserve>() == 4);
+    assert!(offset_of!(Reserve, address) == 4 && offset_of!(Reserve, bytes) == 8);
+    assert!(size_of::<Overflow>() == 24 && align_of::<Overflow>() == 4);
+    assert!(offset_of!(Overflow, count) == 16 && offset_of!(Overflow, borrowed) == 20);
+    assert!(size_of::<Commands>() == 28 && align_of::<Commands>() == 4);
+    assert!(offset_of!(Commands, bin_end) == 4 && offset_of!(Commands, render) == 8);
+    assert!(offset_of!(Commands, render_end) == 12 && offset_of!(Commands, tiles) == 16);
+    assert!(offset_of!(Commands, bytes) == 20 && offset_of!(Commands, state) == 24);
+    assert!(size_of::<Mapping>() == 1);
+};
+
+/// # Safety
+/// Lend an exclusive local arena snapshot and a distinct, aligned, writable hole
+/// array with at least its first `used` elements initialized under the BO lock.
+// SAFETY: memory.hpp supplies the lock-protected live prefix only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_take_pages(
+    arena: &mut Arena,
+    storage: *mut PageRange,
+    pages: u32,
+    limit: u32,
+) -> PageRange {
+    // SAFETY: The native arena owns this initialized prefix, even when empty.
+    let holes = unsafe { slice::from_raw_parts_mut(storage, arena.used as usize) };
+    arena.take(holes, pages, limit)
+}
+
+/// # Safety
+/// As for take_pages, with space for `capacity` entries and used <= capacity.
+/// The returned range must no longer be in use by the device.
+// SAFETY: memory.hpp retains the lock and passes the actual backing capacity.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_give_pages(
+    arena: &mut Arena,
+    storage: *mut PageRange,
+    range: PageRange,
+    capacity: u32,
+) {
+    // SAFETY: No references are formed to the uninitialized spare entries.
+    let holes = unsafe { slice::from_raw_parts_mut(storage, arena.used as usize) };
+    if let Some(hole) = arena.give(holes, range, capacity) {
+        // SAFETY: give increments used only when an entry fits, and the
+        // previous prefix borrow ended before this slot is initialized.
+        unsafe { storage.add(arena.used as usize - 1).write(hole) };
+    }
+}
+
+/// # Safety
+/// The live descriptor provider and volatile table writer must not unwind.
+/// The caller owns the reservation under the BO lock until it publishes the
+/// edits and performs the required cache and MMU synchronization.
+// SAFETY: memory.hpp pairs both callbacks with one live native stack object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_populate(
+    range: PageRange,
+    length: u64,
+    context: *mut c_void,
+    next: unsafe extern "C" fn(*mut c_void, u64) -> PhysicalRun,
+    write: unsafe extern "C" fn(*mut c_void, u32, u32, u32),
+) -> bool {
+    memory::populate(
+        range,
+        length,
+        |offset| {
+            // SAFETY: populate only asks for offsets below length.
+            unsafe { next(context, offset) }
+        },
+        |first, count, entry| {
+            // SAFETY: The validated byte count bounds each run and its rollback
+            // to the supplied reservation. The caller retains the table mapping.
+            unsafe { write(context, first, count, entry) }
+        },
+    )
+}
+
+/// # Safety
+/// Supply the aligned, initialized 128 KiB address index, held immutable
+/// under the BO lock until this function returns.
+// SAFETY: AddressIndex fixes the size and init() zeroes the entire index.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_lookup(
+    entries: &[u16; TOKENS],
+    address: u64,
+    bytes: u64,
+    slots: u32,
+) -> u16 {
+    memory::lookup(entries, address, bytes, slots)
+}
+
+// SAFETY: memory.hpp supplies only scalar buffer bounds.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_contains(base: u32, size: u64, address: u64, bytes: u64) -> bool {
+    memory::contains(base, size, address, bytes)
+}
+
+/// # Safety
+/// Lend one initialized buffer-use record exclusively under the BO lock.
+// SAFETY: The native entry remains allocated throughout the pin.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_pin(buffer: &mut BufferUse) -> bool {
+    buffer.pin()
+}
+
+/// # Safety
+/// Same as pin. The caller must finish the associated use before unpinning.
+// SAFETY: Destruction, if requested, happens after the borrow ends.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_unpin(buffer: &mut BufferUse) -> bool {
+    buffer.unpin()
+}
+
+/// # Safety
+/// Same as pin. The caller is responsible for releasing the owner reference.
+// SAFETY: The native caller frees an idle buffer only after return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_release(buffer: &mut BufferUse) -> bool {
+    buffer.release()
+}
+
+// SAFETY: jobs.h passes queue counts and client classification by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_queue_room(queued: u32, clients: u32, desktop: i32) -> i32 {
+    i32::from(queue::room(queued, clients, desktop != 0))
+}
+
+/// # Safety
+/// For valid counts, supply immutable, aligned arrays of that many initialized
+/// handles to private allocations. No imported storage may alias these jobs.
+// SAFETY: v3d71_hw.cpp checks private_memory under the queue lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_disjoint_jobs(
+    a: *const u32,
+    na: u32,
+    b: *const u32,
+    nb: u32,
+) -> i32 {
+    if !(1..=MAX_BUFFERS).contains(&na) || !(1..=MAX_BUFFERS).contains(&nb) {
+        return 0;
+    }
+    // SAFETY: Both counts fit the native arrays, which are live until return.
+    let a = unsafe { slice::from_raw_parts(a, na as usize) };
+    // SAFETY: As above. Shared borrows allow the two arrays to overlap.
+    let b = unsafe { slice::from_raw_parts(b, nb as usize) };
+    i32::from(queue::disjoint(a, b))
+}
+
+/// # Safety
+/// Under the queue lock, lend a distinct initialized history snapshot and
+/// aligned array of `capacity` initialized exceptions for exclusive access.
+// SAFETY: completion.hpp supplies the compile-time capacity of its own array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_retire(
+    history: &mut History,
+    entries: *mut Exception,
+    capacity: u32,
+    sequence: u64,
+    ok: bool,
+    cancelled: bool,
+    fault: u8,
+) {
+    // SAFETY: The queue zero-initializes the array, including valid Pending
+    // discriminants. Only this routine updates entries thereafter.
+    let exceptions = unsafe { slice::from_raw_parts_mut(entries, capacity as usize) };
+    history.retire(exceptions, sequence, ok, cancelled, fault);
+}
+
+/// # Safety
+/// Supply the same initialized records as retire, held immutable during lookup.
+// SAFETY: The queue lock covers both the history snapshot and array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_result(
+    history: &History,
+    entries: *const Exception,
+    capacity: u32,
+    sequence: u64,
+) -> queue::Result {
+    // SAFETY: completion.hpp lends the entire aligned exception array.
+    let exceptions = unsafe { slice::from_raw_parts(entries, capacity as usize) };
+    history.result(exceptions, sequence)
+}
+
+/// # Safety
+/// Supply a live, non-throwing callback set for the mapped SMS register at
+/// offset 0 (reset) or 0x400 (power). Keep the controller serialized.
+// SAFETY: native/recovery.hpp lends its register and delay objects synchronously.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_transition(
+    offset: u32,
+    context: *mut c_void,
+    write: unsafe extern "C" fn(*mut c_void, u32, u32),
+    read: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    delay: unsafe extern "C" fn(*mut c_void, u32),
+) -> bool {
+    if !matches!(offset, 0 | 0x400) {
+        return false;
+    }
+    recovery::transition(
+        offset,
+        |reg, value| {
+            // SAFETY: The checked register is mapped throughout this call.
+            unsafe { write(context, reg, value) }
+        },
+        |reg| {
+            // SAFETY: Poll the same register through the paired native reader.
+            unsafe { read(context, reg) }
+        },
+        |us| {
+            // SAFETY: The delay object stays live for the entire transition.
+            unsafe { delay(context, us) }
+        },
+    )
+}
+
+/// # Safety
+/// Lend the paired controller command and wait callback under the hardware lock.
+/// The callback must stay live and must not unwind.
+// SAFETY: recovery.hpp keeps its callable on the stack until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_finish_writes(
+    context: *mut c_void,
+    command: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
+) -> bool {
+    recovery::finish_writes(|value, busy| {
+        // SAFETY: Only the two fixed controller commands are issued in sequence.
+        unsafe { command(context, value, busy) }
+    })
+}
+
+// SAFETY: Native code snapshots both microsecond timestamps by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_retry_due(now: u64, last_attempt: u64) -> bool {
+    recovery::retry_due(now, last_attempt)
+}
+
+/// # Safety
+/// Supply disjoint initialized overflow and reserve records exclusively
+/// under the hardware lock for the duration of this call.
+// SAFETY: recovery.hpp pairs the current job's record and the shared reserve.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_borrow_tiles(
+    overflow: &mut Overflow,
+    pool: &mut Reserve,
+) -> bool {
+    overflow.borrow(pool)
+}
+
+/// # Safety
+/// Same as borrow_tiles. The caller may free the reported handles only once
+/// the device is idle, after both borrows end.
+// SAFETY: Native release runs only on confirmed idle, after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_retire_tiles(
+    overflow: &mut Overflow,
+    pool: &mut Reserve,
+    idle: bool,
+) -> u32 {
+    overflow.retire(pool, idle)
+}
+
+/// # Safety
+/// Supply an immutable, aligned command record and a live, synchronous,
+/// non-throwing callback. The callback must not modify the command record.
+// SAFETY: address_index.hpp retains command and endpoint ownership.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_command_spans(
+    commands: &Commands,
+    context: *mut c_void,
+    contains: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
+) -> bool {
+    commands.spans(|start, bytes| {
+        // SAFETY: The BO lock protects lookup and any handle insertion.
+        unsafe { contains(context, start, bytes) }
+    })
+}
+
+// SAFETY: Only scalar addresses, lengths and the cached handle are copied.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_mapping(
+    base: u64,
+    bytes: u64,
+    physical: u64,
+    handle: u32,
+    size: u64,
+) -> Mapping {
+    submission::mapping(base, bytes, physical, handle, size)
+}
+
+// SAFETY: C++ retains IOSurface references and passes layout values.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_conversion(pitch: u32, size: u64, width: u32, height: u32) -> bool {
+    submission::conversion(pitch, size, width, height)
+}
+
+// SAFETY: The native adapter keeps all pointers and passes sizes and flags.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_submit_valid(
+    input: bool,
+    size: u64,
+    required: u64,
+    queued: bool,
+    output: bool,
+) -> bool {
+    submission::submit_valid(input, size, required, queued, output)
+}
+
+// SAFETY: The V2Result and Darwin status cross as 32-bit scalar values.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_completion(result: u32) -> i32 {
+    submission::completion(result)
+}
+
+#[cfg(target_os = "none")]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    // SAFETY: Trap without using the stack or unwinding into the kernel.
+    // The driver build rejects reachable panic code.
+    unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
+}

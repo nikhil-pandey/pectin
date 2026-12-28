@@ -1,4 +1,4 @@
-//! RP1 GEM link settings, receive checksums and Darwin Ethernet interface policy.
+//! RP1 GEM link settings, DMA rings, packet handling and Darwin Ethernet interface policy.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -10,3 +10,4 @@ extern crate std;
 mod ffi;
 mod gem;
 mod interface;
+mod ring;

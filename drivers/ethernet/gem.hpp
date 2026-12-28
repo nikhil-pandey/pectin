@@ -21,17 +21,20 @@ struct Fragment {
 constexpr uint32_t rx_owned = 1, rx_wrap = 2;
 constexpr uint32_t tx_owned = 1u << 31, tx_wrap = 1u << 30, final_fragment = 1u << 15;
 
+#ifdef PECTIN_CPP_REFERENCE
 struct Received {
     uint32_t status;
     bool complete() const noexcept { return (status & 0xc000) == 0xc000; }
     uint32_t bytes() const noexcept { return status & 0x1fff; }
 };
+#endif
 
 template<unsigned Size>
 struct Ring {
     static_assert(Size > 1 && (Size & (Size - 1)) == 0);
     static constexpr unsigned mask = Size - 1;
 
+#ifdef PECTIN_CPP_REFERENCE
     static constexpr unsigned available(unsigned head, unsigned tail) noexcept {
         return (tail - head - 1) & mask;  // leave a slot between producer and consumer
     }
@@ -40,15 +43,36 @@ struct Ring {
         return tx_owned | (slot == mask ? tx_wrap : 0);
     }
 
+    static constexpr unsigned advance(unsigned head, unsigned count) noexcept {
+        return (head + count) & mask;
+    }
+#else
+    static unsigned available(unsigned head, unsigned tail) noexcept {
+        return pectin_ethernet_available(head, tail, mask);
+    }
+
+    static uint32_t idle(unsigned slot) noexcept { return pectin_ethernet_idle(slot, mask); }
+
+    static unsigned advance(unsigned head, unsigned count) noexcept {
+        return pectin_ethernet_advance(head, count, mask);
+    }
+#endif
+
     template<class Fence>
     static void receive(Descriptor *ring, unsigned slot, uint64_t address, Fence store) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
+        const auto high = uint32_t(address >> 32);
+        const auto low = (uint32_t(address) & ~3u) | (slot == mask ? rx_wrap : 0);
+#else
+        const auto [low, high] = pectin_ethernet_receive(address, slot, mask);
+#endif
         auto &d = ring[slot];
         d.status = 0;
-        d.high = uint32_t(address >> 32);
+        d.high = high;
         d.reserved = 0;
         store();
         // GEM owns the buffer as soon as the low word clears RX_USED.
-        d.low = (uint32_t(address) & ~3u) | (slot == mask ? rx_wrap : 0);
+        d.low = low;
         store();
     }
 
@@ -58,18 +82,26 @@ struct Ring {
         // Queue the last fragment first. Publish the head only once all DMA
         // addresses and the remaining status words are visible to the device.
         for (unsigned remaining = count; remaining; --remaining) {
-            const unsigned slot = (head + remaining - 1) & mask;
             const auto &part = fragments[remaining - 1];
+#ifdef PECTIN_CPP_REFERENCE
+            const unsigned slot = (head + remaining - 1) & mask;
+            const auto low = uint32_t(part.address);
+            const auto high = uint32_t(part.address >> 32);
+            const auto status = (part.bytes & 0x3fff) | (remaining == count ? final_fragment : 0) |
+                                (slot == mask ? tx_wrap : 0);
+#else
+            const auto [slot, low, high, status] =
+                pectin_ethernet_transmit(part.address, part.bytes, head, remaining, count, mask);
+#endif
             auto &d = ring[slot];
-            d.low = uint32_t(part.address);
-            d.high = uint32_t(part.address >> 32);
+            d.low = low;
+            d.high = high;
             d.reserved = 0;
             if (remaining == 1) store();
-            d.status = (part.bytes & 0x3fff) | (remaining == count ? final_fragment : 0) |
-                       (slot == mask ? tx_wrap : 0);
+            d.status = status;
         }
         store();
-        return (head + count) & mask;
+        return advance(head, count);
     }
 };
 

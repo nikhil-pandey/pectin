@@ -2,7 +2,7 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
 exports_files(
-    ["native/requests.hpp"],
+    ["native/pin_policy.hpp", "native/requests.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
@@ -11,6 +11,7 @@ rust_static_library(
     srcs = [
         "src/ffi.rs",
         "src/lib.rs",
+        "src/pins.rs",
         "src/requests.rs",
     ],
     crate_name = "pectin_driver_gpio",

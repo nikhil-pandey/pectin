@@ -1,4 +1,4 @@
-//! Freestanding BSD root discovery and add-on scanout policy.
+//! Freestanding BSD root discovery, add-on scanout and process identity policy.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -9,3 +9,4 @@ extern crate std;
 
 mod ffi;
 mod startup;
+mod vmm_identity;

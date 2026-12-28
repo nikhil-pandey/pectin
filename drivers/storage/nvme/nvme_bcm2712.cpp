@@ -7,10 +7,14 @@
  */
 
 #include "nvme_bcm2712.hpp"
+#ifdef PECTIN_CPP_REFERENCE
 #include "controller.hpp"
 #include "host_memory.hpp"
-#include "boot_device.hpp"
 #include "smart.hpp"
+#else
+#include "../../../crates/driver-nvme/native/nvme.hpp"
+#endif
+#include "boot_device.hpp"
 #include "platform.hpp"
 #include "nvstore_ean.hpp"
 #include "storage_props.hpp"
@@ -425,11 +429,15 @@ void reap_io_cq_locked(NvmeDriver &d) noexcept {
         if (bool(entry->status & 1u) != q.cursor.phase) break;
         platform::dsb_ld();
         const uint16_t cid = entry->id;
+#ifdef PECTIN_CPP_REFERENCE
         const auto outcome = protocol::decode_status(entry->status);
         if (++q.cursor.head == q.depth) {
             q.cursor.head = 0;
             q.cursor.phase = !q.cursor.phase;
         }
+#else
+        const auto outcome = q.cursor.complete(q.depth, entry->status);
+#endif
         reaped = true;
         auto &slot = d.io_slots[cid & (NvmeDriver::kMaxIoSlots - 1u)];
         if (slot.in_use && slot.tag == cid && !slot.done) {
@@ -617,7 +625,11 @@ int try_claim_slot(NvmeDriver &d) noexcept {
         d.io_slots[s].done = false;
         cmds[i].tag(tag);
         mem_copy(sq + q.cursor.tail, &cmds[i], sizeof(protocol::Command));
+#ifdef PECTIN_CPP_REFERENCE
         q.cursor.tail = (q.cursor.tail + 1u == q.depth) ? 0u : static_cast<uint16_t>(q.cursor.tail + 1u);
+#else
+        q.cursor.posted(q.depth);
+#endif
     }
     platform::dsb_st();
     d.bar0.wr32(protocol::doorbell(q.qid, protocol::Queue::submission, d.db_stride_bytes), q.cursor.tail);
@@ -679,15 +691,24 @@ protocol::Outcome execute_io_slot(NvmeDriver &d, uint32_t slot_idx, protocol::Co
 }
 
 bool submit_io_cmd(NvmeDriver &d, const protocol::Command &cmd) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     bool may_repeat = (cmd.word[0] & 0xffu) == 2u;
+#else
+    bool repeated = false;
+#endif
     for (;;) {
         const int slot = acquire_io_slot(d);
         if (slot < 0) return false;
         const auto outcome = execute_io_slot(d, static_cast<uint32_t>(slot), cmd);
         release_io_slot(d, static_cast<uint32_t>(slot), outcome);
         if (outcome == protocol::Outcome::success) return true;
+#ifdef PECTIN_CPP_REFERENCE
         if (!may_repeat || outcome == protocol::Outcome::no_retry) return false;
         may_repeat = false;
+#else
+        if (!protocol::retry(cmd, outcome, repeated)) return false;
+        repeated = true;
+#endif
     }
 }
 
@@ -784,7 +805,11 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     const uint64_t total_bytes = static_cast<uint64_t>(nblocks) * d.info.sector_bytes;
     if (total_bytes > d.info.max_transfer_bytes) return false;
 
+#ifdef PECTIN_CPP_REFERENCE
     bool may_repeat = !is_write;
+#else
+    bool repeated = false;
+#endif
     for (;;) {
         const int slot = acquire_io_slot(d);
         if (slot < 0) return false;
@@ -806,8 +831,13 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
             else __atomic_add_fetch(&d.read_ops, 1u, __ATOMIC_RELAXED);
             return true;
         }
+#ifdef PECTIN_CPP_REFERENCE
         if (!may_repeat || outcome == protocol::Outcome::no_retry) return false;
         may_repeat = false;
+#else
+        if (!protocol::retry(io, outcome, repeated)) return false;
+        repeated = true;
+#endif
     }
 }
 
@@ -1351,7 +1381,11 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
                         if (is_write) __atomic_add_fetch(&d.write_ops, 1u, __ATOMIC_RELAXED);
                         else __atomic_add_fetch(&d.read_ops, 1u, __ATOMIC_RELAXED);
                         done_blks += chunk_blks[i];
+#ifdef PECTIN_CPP_REFERENCE
                     } else if (!is_write && outcomes[i] != protocol::Outcome::no_retry &&
+#else
+                    } else if (protocol::retry(cmds[i], outcomes[i], false) &&
+#endif
                                nvme_rw_chunk(d, buffer, mapping, chunk_off[i], chunk_lba[i], chunk_blks[i], false)) {
                         done_blks += chunk_blks[i];
                     } else {

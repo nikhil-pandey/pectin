@@ -5,6 +5,7 @@ exports_files(
     [
         "native/button_policy.hpp",
         "native/dvfs_policy.hpp",
+        "native/led_policy.hpp",
         "native/pmic_policy.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
@@ -17,6 +18,8 @@ rust_static_library(
         "src/button_ffi.rs",
         "src/dvfs.rs",
         "src/dvfs_ffi.rs",
+        "src/led.rs",
+        "src/led_ffi.rs",
         "src/lib.rs",
         "src/pmic.rs",
         "src/pmic_ffi.rs",
@@ -24,6 +27,7 @@ rust_static_library(
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/platform-firmware"],
 )
 
 rust_clippy_test(

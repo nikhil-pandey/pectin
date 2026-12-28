@@ -1,5 +1,7 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
+exports_files(["hevc_probe.hpp"], visibility = ["//tests/drivers:__pkg__"])
+
 cc_library(
     name = "commands_headers",
     hdrs = [

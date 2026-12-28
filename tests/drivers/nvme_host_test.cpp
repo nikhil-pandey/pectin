@@ -1,7 +1,13 @@
+#ifdef PECTIN_CPP_REFERENCE
 #include "controller.hpp"
 #include "host_memory.hpp"
 #include "identify.hpp"
 #include "smart.hpp"
+#define CHECK_FEATURE(...) static_assert(__VA_ARGS__)
+#else
+#include "../../crates/driver-nvme/native/nvme.hpp"
+#define CHECK_FEATURE(...) assert(__VA_ARGS__)
+#endif
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -386,11 +392,11 @@ static void host_memory_buffer() {
 }
 
 static void features() {
-    static_assert(shutdown(0x00460001) == 0x00464001 && shutdown(0x0046c001) == 0x00464001);
-    static_assert(!shut_down(0x1) && !shut_down(0x5) && shut_down(0x9) && !shut_down(0xd));
-    static_assert(write_cache(true).word[0] == 9 && write_cache(true).word[10] == 6 && write_cache(true).word[11] == 1);
-    static_assert(!write_cache(false).word[11] && write_cache_state().word[0] == 10 && write_cache_state().word[10] == 6);
-    static_assert(shutdown_ms(0) == 5000 && shutdown_ms(8000001) == 8001 && shutdown_ms(90000000) == 60000);
+    CHECK_FEATURE(shutdown(0x00460001) == 0x00464001 && shutdown(0x0046c001) == 0x00464001);
+    CHECK_FEATURE(!shut_down(0x1) && !shut_down(0x5) && shut_down(0x9) && !shut_down(0xd));
+    CHECK_FEATURE(write_cache(true).word[0] == 9 && write_cache(true).word[10] == 6 && write_cache(true).word[11] == 1);
+    CHECK_FEATURE(!write_cache(false).word[11] && write_cache_state().word[0] == 10 && write_cache_state().word[10] == 6);
+    CHECK_FEATURE(shutdown_ms(0) == 5000 && shutdown_ms(8000001) == 8001 && shutdown_ms(90000000) == 60000);
 }
 
 int main() {

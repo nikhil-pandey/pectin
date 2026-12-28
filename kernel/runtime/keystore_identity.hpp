@@ -1,8 +1,8 @@
 #pragma once
 /* Board-bound keystore identity and UID0 key derivation for Raspberry Pi 5 (BCM2712).
  *
- * Pure derivation helpers live in this header so host tests can verify them directly without
- * kernel KPI stubs. Runtime hardware collection lives in keystore_identity.cpp.
+ * kernel-keystore derives the identity. Host tests also exercise the C++ reference in this
+ * header without kernel KPI stubs. Hardware collection lives in keystore_identity.cpp.
  *
  * Security model:
  *  - Every Raspberry Pi 5 / CM5 / Pi 500+ has factory-fused OTP board revision, MAC address, and
@@ -23,9 +23,11 @@ namespace pectin::keystore {
 
 /* On-disk keystore partition format v1 magic and SHA-256 domain separators. */
 inline constexpr char kStoreMagic[8]   = {'P', 'E', 'C', 'T', 'N', 'V', '0', '1'};
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr char kIdentityTag[]   = "pectin-nv-identity-v1";
 inline constexpr char kKeyCheckTag[]   = "pectin-nv-keycheck-v1";
 inline constexpr char kUidTag[]        = "pectin-uid-v1";
+#endif
 
 enum class UidSource : uint8_t {
     Unavailable   = 0,
@@ -73,6 +75,7 @@ inline bool bytes_all_zero(const void *p, size_t n) noexcept {
     return acc == 0u;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Freestanding FIPS 180-4 SHA-256 (used before corecrypto/IOKit are ready and in host tests). */
 struct Sha256 {
     uint32_t h[8];
@@ -235,6 +238,7 @@ inline bool derive_keys(const HardwareInputs &in, BoardKeys &out) noexcept {
     wipe_bytes(id_input, sizeof(id_input));
     return true;
 }
+#endif
 
 /* Runtime initialization (keystore_identity.cpp): queries VideoCore mailbox once and caches the
  * derived keys for IOAESAccelerator (UID0) and PectinNVStoreEAN. Idempotent. */
@@ -242,3 +246,7 @@ const BoardKeys &init() noexcept;
 const BoardKeys &current() noexcept;
 
 }  // namespace pectin::keystore
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/kernel-keystore/native/identity.hpp"
+#endif

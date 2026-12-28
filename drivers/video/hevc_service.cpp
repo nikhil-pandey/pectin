@@ -6,6 +6,9 @@ extern "C" {
 #include "check.h"
 }
 #include "hevc_uapi.h"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-hevc/native/service.hpp"
+#endif
 
 // Clang lowers large initializers and copies to these. Keep them inside.
 extern "C" __attribute__((visibility("hidden"),noinline)) void *memset(void *dst,int value,size_t n) noexcept {
@@ -32,6 +35,7 @@ constexpr uint32_t abort_safe=2u;           // THREAD_ABORTSAFE: a killed client
 constexpr IOReturn not_permitted=IOReturn(0xe00002e2u);
 static_assert(MH_BITSTREAM_BASE==guard && MH_BITSTREAM_BASE==HFE_MIN_IOVA && sizeof(uint64_t)*MH_MAX_FIFO==65536u);
 static_assert(uint32_t(MH_MAX_FRAMES)<=uint32_t(HFE_MAX_SLOTS) && uint32_t(MH_MAX_REFS)==uint32_t(HFE_MAX_REFS));
+static_assert(leaf==4096 && host_page==16384 && guard==65536 && pte_valid==(1u<<28));
 
 struct Memory { IOMemoryDescriptor *md; uint8_t *cpu; size_t bytes; bool prepared; };
 enum Content : uint8_t { none, waiting, good, failed };
@@ -121,17 +125,30 @@ struct Plan {
         for (uint64_t end=offset+bytes;offset<end;) {
             IOByteCount n=0;
             const uint64_t pa=kpi_IOGeneralMemoryDescriptor_getPhysicalSegment(md,offset,&n,0x800u);
+#ifndef PECTIN_CPP_REFERENCE
+            const auto first=pectin_hevc_segment(pa,n,false);
+            if (!first) return false;
+            for (uint64_t k=0;k+leaf<=n && offset<end;k+=leaf,offset+=leaf,iova+=leaf)
+                pte[iova/leaf]=(first+uint32_t(k/leaf))|flags;
+#else
             if (!pa || pa%leaf || n<leaf || pa>=(16ull<<30) || n>(16ull<<30)-pa) return false;
             for (uint64_t k=0;k+leaf<=n && offset<end;k+=leaf,offset+=leaf,iova+=leaf)
                 pte[iova/leaf]=pte_valid|flags|uint32_t((pa+k)/leaf);
+#endif
         }
         return true;
     }
     // bytes are rounded up to whole leaves. With pad, 16 KiB of kernel zeros
     // follow read-only, so reading ahead of the data cannot fault.
     hfe_window place(IOMemoryDescriptor *md,uint64_t offset,uint64_t size,uint32_t flags,bool pad) noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+        const auto window=pectin_hevc_window(at,size,pad);
+        const uint64_t bytes=window.bytes, start=at;
+        at=window.next;
+#else
         const uint64_t bytes=up(size,leaf), start=at;
         at=up(start+bytes+(pad?host_page:0u)+guard,guard);
+#endif
         if (at>space_limit) ok=false;
         if (ok && s.tables.cpu)
             ok=leaves(md,offset,bytes,start,flags) &&
@@ -164,8 +181,14 @@ bool tables(Session &s,uint64_t end) noexcept {
     for (uint32_t i=0;i<s.space.count;++i) {
         IOByteCount n=0;
         const uint64_t pa=kpi_IOGeneralMemoryDescriptor_getPhysicalSegment(s.tables.md,uint64_t(i)*leaf,&n,0x800u);
+#ifndef PECTIN_CPP_REFERENCE
+        const auto entry=pectin_hevc_segment(pa,n,true);
+        if (!entry) return false;
+        s.space.l1[i]=entry;
+#else
         if (!pa || pa%leaf || n<leaf || pa>=(16ull<<30)) return false;
         s.space.l1[i]=pte_valid|uint32_t(pa/leaf);
+#endif
     }
     return true;
 }
@@ -197,8 +220,13 @@ void finish(Session &s,Stream &b,uint32_t state,uint32_t us) noexcept {
 void worker(void *) noexcept;
 IOReturn open_session(uintptr_t owner,const mh_open &in,uint64_t &id) noexcept {
     struct hfe_sizes z;
+#ifndef PECTIN_CPP_REFERENCE
+    if (!pectin_hevc_open(in.version,in.frames,in.bitstreams) ||
+        hfe_sizes(in.width,in.height,in.depth,&z)!=HFE_OK)
+#else
     if (in.version!=MH_VERSION || !in.frames || in.frames>MH_MAX_FRAMES || !in.bitstreams ||
         in.bitstreams>MH_MAX_BITSTREAMS || hfe_sizes(in.width,in.height,in.depth,&z)!=HFE_OK)
+#endif
         return kIOReturnBadArgument;
     uint32_t slot=0;
     {
@@ -351,6 +379,11 @@ struct Source {
 // Works only on kernel copies: the job by value and the FIFO in b's buffer.
 bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     auto &b=s.stream[slot];
+#ifndef PECTIN_CPP_REFERENCE
+    auto *fifo=reinterpret_cast<uint64_t *>(s.commands.cpu+slot*fifo_bytes);
+    Preparation plan;
+    if (!pectin_hevc_prepare(&j,s.frames,s.depth,s.height,s.source[slot].iova,fifo,&plan)) return false;
+#else
     if (j.frame>=s.frames || j.ref_count>MH_MAX_REFS || j.write_motion>1 || j.has_collocated>1 ||
         j.log2_ctb<4 || j.log2_ctb>6 || (j.has_collocated && j.collocated>=j.ref_count)) return false;
     const bool deep=s.depth>8;
@@ -358,6 +391,7 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     // Same depth twice, both deep flags, motion as stated, and no unknown bit.
     if ((c&0x3ffu)!=(s.depth|s.depth<<4|(deep?0x300u:0u)) || (c>>10&7u)!=j.log2_ctb ||
         (c>>15&1u)!=j.write_motion || merge<2 || merge>j.log2_ctb || c>>31) return false;
+#endif
     hfe_picture p;
     mem_zero(&p,sizeof(p));
     p.poc=j.poc;
@@ -368,13 +402,24 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     p.ref_count=j.ref_count;
     p.segments=j.segments;
     p.commands=j.fifo_entries;
-    // Bit 19 makes the decoder fetch collocated motion even if every slice is
-    // intra. Without a collocated picture that is address 0 and an IOMMU fault.
-    p.config2=j.has_collocated ? c : c&~(1u<<19);
     p.width=uint16_t(s.width);
     p.height=uint16_t(s.height);
     p.depth=uint8_t(s.depth);
     p.log2_ctb=j.log2_ctb;
+#ifndef PECTIN_CPP_REFERENCE
+    p.config2=plan.config2;
+    p.ctb_rows=plan.ctb_rows;
+    for (uint32_t i=0;i<MH_MAX_REFS;++i) {
+        if (i<j.ref_count) {
+            b.ref[i]=j.ref_frame[i];
+            p.ref_poc[i]=j.ref_poc[i];
+        }
+        p.ref_slot[i]=i<j.ref_count ? j.ref_frame[i] : plan.repeat;
+    }
+#else
+    // Bit 19 makes the decoder fetch collocated motion even if every slice is
+    // intra. Without a collocated picture that is address 0 and an IOMMU fault.
+    p.config2=j.has_collocated ? c : c&~(1u<<19);
     p.ctb_rows=uint16_t((s.height+(1u<<j.log2_ctb)-1)>>j.log2_ctb);
     for (uint32_t i=0;i<MH_MAX_REFS;++i) {
         if (i<j.ref_count) {
@@ -396,6 +441,7 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
         // A P or B slice with temporal prediction reads the collocated motion.
         if (reg==0x4000u && temporal && !j.has_collocated && (fifo[i]>>32&3u)!=1u) return false;
     }
+#endif
     auto map=s.map;
     map.bitstream={s.source[slot].iova,j.bitstream_bytes};
     map.fifo=s.fifo[slot];
@@ -404,7 +450,11 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     b.commands=j.fifo_entries;
     b.frame=j.frame;
     b.refs=j.ref_count;
+#ifndef PECTIN_CPP_REFERENCE
+    b.collocated=plan.collocated_frame;
+#else
     b.collocated=j.has_collocated ? j.ref_frame[j.collocated] : 0xff;
+#endif
     b.motion=j.write_motion;
     return true;
 }
@@ -412,8 +462,12 @@ IOReturn submit(uintptr_t owner,IOExternalMethodArguments &a,uint64_t &serial) n
     Source in(a);
     if (a.structureInputDescriptor && !in.from && !a.structureInputSize) return kIOReturnNoResources;    // try again
     mh_job j;
+#ifndef PECTIN_CPP_REFERENCE
+    if (!in.copy(0,&j,sizeof(j)) || !pectin_hevc_submission(&j,in.size)) return kIOReturnBadArgument;
+#else
     if (!in.copy(0,&j,sizeof(j)) || j.version!=MH_VERSION || !j.fifo_entries || j.fifo_entries>MH_MAX_FIFO ||
         in.size!=sizeof(j)+j.fifo_entries*8ull || !j.bitstream_bytes) return kIOReturnBadArgument;
+#endif
     Session *s;
     {
         Locked l;

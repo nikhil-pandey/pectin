@@ -24,6 +24,27 @@ inline constexpr size_t kChannelDataBytes = 16;
 inline constexpr size_t kRateDataBytes = 24;
 inline constexpr size_t kCipherKeyBytes = 148;
 
+// The firmware's nrate word, decoded like 26B131 AppleBCMWLANCore::getMCS_VHT, getMCS, getNSS and getGUARD_INTERVAL.
+struct RateDetails {
+    enum class Kind : uint8_t { Legacy, Ht, Vht } kind;
+    uint8_t mcs;
+    uint8_t streams;
+    uint16_t width_mhz;
+    uint16_t guard_ns;
+};
+
+// 26B131 AppleBCMWLANCore::getRSSI writes 52 bytes and reports version 1.
+// The single-measurement path returns the same dBm at offsets 0x0c and 0x1c.
+inline constexpr size_t kRssiBytes = 52;
+
+struct LinkQuality {
+    int16_t rssi;
+    int16_t noise;
+    uint32_t tx_packets; // Packets since the previous report.
+    uint32_t rx_packets;
+};
+
+#ifndef PECTIN_RUST_WIFI
 constexpr bool write_card_capabilities(uint8_t *destination, size_t capacity) noexcept {
     if (!destination || capacity < kCardCapabilityBytes) return false;
     for (size_t i = 0; i < kCardCapabilityBytes; ++i) destination[i] = 0;
@@ -118,15 +139,6 @@ constexpr bool write_rate_data(uint8_t *destination, size_t capacity, uint32_t m
     return true;
 }
 
-// The firmware's nrate word, decoded like 26B131 AppleBCMWLANCore::getMCS_VHT, getMCS, getNSS and getGUARD_INTERVAL.
-struct RateDetails {
-    enum class Kind : uint8_t { Legacy, Ht, Vht } kind;
-    uint8_t mcs;
-    uint8_t streams;
-    uint16_t width_mhz;
-    uint16_t guard_ns;
-};
-
 constexpr RateDetails decode_nrate(uint32_t word) noexcept {
     RateDetails out{RateDetails::Kind::Legacy, 0, 0, 0, 800};
     const uint32_t encoding = (word >> 24) & 7u, width = (word >> 16) & 7u;
@@ -169,10 +181,6 @@ constexpr void write_driver_availability(uint8_t (&destination)[kDriverAvailabil
     store_le32(destination + 0x10, reason);
 }
 
-// 26B131 AppleBCMWLANCore::getRSSI writes 52 bytes and reports version 1.
-// The single-measurement path returns the same dBm at offsets 0x0c and 0x1c.
-inline constexpr size_t kRssiBytes = 52;
-
 constexpr bool write_rssi(uint8_t *destination, size_t capacity, int16_t dbm) noexcept {
     if (!destination || capacity < kRssiBytes || dbm >= 0 || dbm < -127) return false;
     for (size_t i = 0; i < kRssiBytes; ++i) destination[i] = 0;
@@ -182,13 +190,6 @@ constexpr bool write_rssi(uint8_t *destination, size_t capacity, int16_t dbm) no
     store_le32(destination + 0x1c, static_cast<uint32_t>(dbm));
     return true;
 }
-
-struct LinkQuality {
-    int16_t rssi;
-    int16_t noise;
-    uint32_t tx_packets; // Packets since the previous report.
-    uint32_t rx_packets;
-};
 
 // 26B131 AppleBCMWLANCore::postLQMEvent. WCLNetManager leaves the network when 60 seconds pass
 // without a report that has beacons, or without one that has traffic.
@@ -212,5 +213,10 @@ constexpr bool write_link_quality(uint8_t (&destination)[kLinkQualityBytes], con
     destination[561] = 1;
     return true;
 }
+#endif
 
 } // namespace pectin::wifi::native
+
+#ifdef PECTIN_RUST_WIFI
+#include "reports.hpp"
+#endif

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
+#ifdef PECTIN_CPP_REFERENCE
 #include "volume.hpp"
+#else
+#include "../../crates/driver-audio/native/volume.hpp"
+#endif
 
 #include <cassert>
 #include <cmath>

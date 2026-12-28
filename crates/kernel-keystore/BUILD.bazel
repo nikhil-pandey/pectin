@@ -2,6 +2,14 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
 exports_files(
+    ["native/identity.hpp"],
+    visibility = [
+        "//:__pkg__",
+        "//tests/drivers:__pkg__",
+    ],
+)
+
+exports_files(
     ["native/nvstore.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
@@ -10,10 +18,14 @@ rust_static_library(
     name = "kernel-keystore",
     srcs = [
         "src/crc32.rs",
+        "src/erase.rs",
         "src/ffi.rs",
+        "src/ffi/identity.rs",
         "src/gpt.rs",
+        "src/identity.rs",
         "src/journal.rs",
         "src/lib.rs",
+        "src/sha256.rs",
     ],
     crate_name = "pectin_kernel_keystore",
     edition = "2024",
@@ -35,6 +47,8 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/drivers:keystore_identity_cpp",
+        "//tests/drivers:keystore_identity_rust",
         "//tests/drivers:nvstore_cpp",
         "//tests/drivers:nvstore_rust",
     ],

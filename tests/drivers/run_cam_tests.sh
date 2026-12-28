@@ -1,11 +1,7 @@
 #!/bin/sh
 set -eu
-DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
-OUT="$W/cam_rp1_host_test"
-clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
-    -fsanitize=address,undefined -fno-omit-frame-pointer \
-    "$DIR/cam_rp1_host_test.cpp" -o "$OUT"
-"$OUT"
-rm -f "$OUT"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:camera_host_cpp //tests/drivers:camera_host_rust

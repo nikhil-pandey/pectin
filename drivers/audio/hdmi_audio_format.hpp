@@ -102,6 +102,7 @@ constexpr uint32_t tmds_clock(uint32_t rm, uint32_t vco, uint32_t ref, uint32_t 
     return hdmi_clock::decode(rm & p.count_mask, vco & hdmi_clock::divider_mask);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 constexpr const PcmRate *supported_format(const LpcmRates &sink, const StreamFormat &format) noexcept {
     for (size_t c = 0; c < sizeof(hdmi_packets::kLpcmChannels); ++c)
         for (size_t b = 0; b < sizeof(hdmi_packets::kLpcmBits); ++b)
@@ -172,6 +173,7 @@ constexpr uint32_t subframe(int32_t sample, uint32_t frame, unsigned slot, uint8
     const auto part = audio_transport::encode_subframe(sample, status, frame, slot == 0);
     return part.bits | mai_tag(part.preamble);
 }
+#endif
 
 using AudioInfoFrame = audio_image::Image;
 
@@ -188,6 +190,7 @@ static_assert([] {
 
 using DmaControlBlock = audio_transport::Dma4Block;
 
+#ifdef PECTIN_CPP_REFERENCE
 constexpr bool dma_block(uint64_t samples, uint64_t block, uint64_t fifo, uint32_t dreq,
                          uint32_t bytes, DmaControlBlock &out, bool int_enable = false) noexcept {
     // Pi 5 allocation and DMA cursor limits are narrower than the descriptor fields.
@@ -196,5 +199,10 @@ constexpr bool dma_block(uint64_t samples, uint64_t block, uint64_t fifo, uint32
         (samples >> 32) != ((samples + bytes) >> 32)) return false;
     return audio_transport::build_dma4_ring(samples, block, fifo, bytes, dreq, out, int_enable);
 }
+#endif
 
 } // namespace pectin::hdmi_audio
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-audio/native/format.hpp"
+#endif

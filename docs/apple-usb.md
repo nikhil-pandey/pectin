@@ -17,7 +17,8 @@ assuming that RAM size determines the address or changing Apple's capability tra
 
 IOPCIFamily can assign the BARs in either order. The [Rust bridge](../crates/driver-usb/src/bridge.rs)
 decodes PCI addresses and selects the controller by the assigned BAR’s offset in the window.
-The [native bridge](../drivers/usb/apple_usb_bridge.hpp) stores the configuration bytes and masks writes.
+Rust also checks function and offset validity, returns the PCI read value and applies write masks.
+The [native bridge](../drivers/usb/apple_usb_bridge.hpp) owns the configuration bytes and their initial values.
 The [handoff](../crates/driver-usb/src/handoff.rs) checks xHCI capabilities, applies the device tree’s DWC3
 settings and waits for the controller to halt before issuing a reset. The [driver](../drivers/usb/apple_usb.cpp)
 performs the register accesses and delays. See the
@@ -31,7 +32,7 @@ performs the register accesses and delays. See the
 Pectin adapts [Cam396’s USB bridge for Project Malum](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/docs/APPLE-USB-STACK.md).
 Copyright (c) 2026 cam396. See [Project Malum’s MIT license and scope note](../third_party/licenses/cam396.txt).
 The [Rust translation](../crates/driver-usb/src/bridge.rs) retains the address fields and BAR routing from
-[Pectin’s PCI bridge](../drivers/usb/apple_usb_bridge.hpp) at `0f46335`.
+[Pectin’s PCI bridge](../drivers/usb/apple_usb_bridge.hpp) at `0f46335` and the configuration access rules at `fa7c578`.
 
 | Project Malum | Pectin |
 | --- | --- |
