@@ -1,7 +1,4 @@
 #include "wifi_native_skywalk.hpp"
-#if defined(PECTIN_RUST_WIFI)
-#include "apple_skywalk.hpp"
-#endif
 
 struct IOSkywalkNetworkPacket;
 struct IOSkywalkPacketQueue;

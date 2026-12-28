@@ -32,6 +32,11 @@ class PacketRing {
 public:
     static constexpr unsigned kSize = 128;
 
+#if defined(PECTIN_RUST_WIFI)
+    bool push(IOSkywalkPacket *packet) noexcept;
+    IOSkywalkPacket *front() const noexcept;
+    void pop() noexcept;
+#else
     bool push(IOSkywalkPacket *packet) noexcept {
         const unsigned next = (tail_ + 1u) % kSize;
         if (next == head_) return false;
@@ -45,8 +50,10 @@ public:
         packets_[head_] = nullptr;
         head_ = (head_ + 1u) % kSize;
     }
+#endif
 
 private:
+    friend struct PacketRings;
     IOSkywalkPacket *packets_[kSize];
     unsigned head_, tail_;
 };
@@ -55,6 +62,15 @@ struct PacketRings {
     PacketRing categories[kAccessCategories];
 
     PacketRing &operator[](AccessCategory category) noexcept { return categories[static_cast<unsigned>(category)]; }
+#if defined(PECTIN_RUST_WIFI)
+    bool waiting() const noexcept;
+    template <typename Blocked>
+    IOSkywalkPacket *next(Blocked blocked, AccessCategory &category) noexcept;
+
+private:
+    template <typename Blocked>
+    IOSkywalkPacket *select(bool transmit, Blocked &blocked, AccessCategory &category) const noexcept;
+#else
     bool waiting() const noexcept {
         for (const auto &ring : categories) if (ring.front()) return true;
         return false;
@@ -70,6 +86,11 @@ struct PacketRings {
         }
         return nullptr;
     }
+#endif
 };
 
 } // namespace pectin::wifi::native
+
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_skywalk.hpp"
+#endif

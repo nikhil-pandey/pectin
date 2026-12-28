@@ -1,5 +1,6 @@
-//! Radio firmware reader cases from tests/wifi/test_wifi_sdio.cpp.
+//! Radio firmware and Skywalk queue workloads from tests/wifi.
 use crate::radio::{copy_bytes, firmware_crc32};
+use crate::skywalk::{CATEGORIES, Cursor, SLOTS, select};
 use core::mem::MaybeUninit;
 
 fn load_le32(bytes: &[u8], offset: u32) -> u32 {
@@ -35,4 +36,49 @@ fn bluetooth_handoff_copy() {
             assert_eq!(copied, &original[offset..offset + size]);
         }
     }
+}
+
+// test_wifi_native_skywalk.cpp uses packet addresses. The corresponding
+// (category, slot) pairs identify the same packets without native storage.
+#[test]
+fn transmit_order() {
+    const BEST_EFFORT: usize = 0;
+    const BACKGROUND: usize = 1;
+    const VIDEO: usize = 2;
+    const VOICE: usize = 3;
+    let mut rings = [Cursor::default(); CATEGORIES];
+    assert_eq!(select(&rings, false, 0), None);
+    assert_eq!(select(&rings, true, 0), None);
+    for category in [BACKGROUND, BEST_EFFORT, VIDEO, VOICE, VOICE] {
+        rings[category].push().unwrap();
+    }
+    let expected = [
+        (VOICE, 0),
+        (VOICE, 1),
+        (VIDEO, 0),
+        (BEST_EFFORT, 0),
+        (BACKGROUND, 0),
+    ];
+    for (category, slot) in expected {
+        assert_eq!(select(&rings, true, 0), Some(category));
+        assert_eq!(rings[category].pop(), Some(slot));
+    }
+    assert_eq!(select(&rings, false, 0), None);
+
+    let voice = rings[VOICE].push().unwrap();
+    let normal = rings[BEST_EFFORT].push().unwrap();
+    let voice_blocked = 1 << VOICE;
+    assert_eq!(select(&rings, true, voice_blocked), Some(BEST_EFFORT));
+    assert_eq!(rings[BEST_EFFORT].pop(), Some(normal));
+    assert_eq!(select(&rings, true, voice_blocked), None);
+    assert!(select(&rings, false, 0).is_some());
+    assert_eq!(select(&rings, true, 0), Some(VOICE));
+    assert_eq!(rings[VOICE].front(), Some(voice));
+
+    let mut accepted = 0;
+    while rings[BACKGROUND].push().is_some() {
+        accepted += 1;
+    }
+    assert_eq!(accepted, SLOTS - 1);
+    assert!(rings[VIDEO].push().is_some());
 }

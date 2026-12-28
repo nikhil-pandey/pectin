@@ -16,6 +16,7 @@ mod radio;
 mod reports;
 mod reports_ffi;
 mod sdio;
+mod skywalk;
 mod station;
 mod station_ffi;
 
