@@ -37,3 +37,19 @@ Rust follows the one-second threshold at both limits.
 | P056 | [Clang 18 emits an unresolved display copy](056-display-link.md) | Build | `5c1c86f` | Confirmed | Host only |
 | P057 | [Missing association data may stall a WPA2 join](057-wifi-association-read.md) | Wi-Fi | `dbb7979` | Inspected | Pending |
 | P065 | [NVRAM sync reports success after a failed store write](065-nvram-sync-status.md) | NVRAM | `74ba3e3` | Confirmed | Pending |
+| P066 | [Boot layout excludes 1,097 MiB from XNU](066-boot-memory-layout.md) | Memory | `936d255` | Confirmed | 4 GB verified, 8 GB pending |
+| P067 | [CPU spends much of a light workload at the maximum clock](067-cpu-boost-duration.md) | Power | `936d255` | Inspected | 4 GB observed, comparison pending |
+
+## Raspberry Pi investigations
+
+| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P068 | [Thermal watchdog discards the clock request result](068-thermal-clock-feedback.md) | Cooling | `936d255` | Inspected | Transition observed, clock verification pending |
+| P069 | [Login window keeps two services busy](069-login-window-cpu.md) | Performance | `936d255` | Partial | 4 GB observed, sustained check pending |
+| P070 | [UART clock summary loses the highest frequency counter](070-uart-clock-summary.md) | Diagnostics | `936d255` | Confirmed | 4 GB reproduced, correction pending |
+
+## Lab tools
+
+| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P071 | [Concurrent monitors produce indistinguishable history](071-monitor-session-history.md) | Diagnostics | `eadc5e7` | Confirmed | Host only |

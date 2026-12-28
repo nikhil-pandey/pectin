@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 15 | 9 |
+| [Open](open/README.md) | 21 | 14 |
 | [Fixed and improved](fixed/README.md) | 50 | 22 |
 
 ## Apple silicon findings
@@ -36,6 +36,10 @@ The [standard host suites](../rust-migration.md#apple-silicon-host-verification)
 
 | Finding | Result | Evidence |
 | --- | --- | --- |
+| [Pi 5 boot memory layout](open/066-boot-memory-layout.md) | XNU manages 2,999 of 4,096 MiB. The amount safe to reclaim is unknown. | Packed boot arguments, live device tree and macOS memory totals |
+| [CPU boost duration](open/067-cpu-boost-duration.md) | At 8.5% average CPU use, the governor accounted for 45 of 61.8 seconds at 2.4 GHz. Energy cost unknown. | One 4 GB Pi 5 desktop recording |
+| [Thermal clock limits](open/068-thermal-clock-feedback.md) | At 83.15°C Pectin reported 2,400/800 MHz limits. Actual throttling at that instant is unknown. | UART and watchdog inspection |
+| [Login window CPU use](open/069-login-window-cpu.md) | Two services together used more than one core in four pre-login samples. | 4 GB Pi 5, sign-in timestamps and process CPU times |
 | [AIR bitcode buffers](fixed/001-air-input-buffer.md) | 16 leaked allocations totaling 129,744 bytes in C, zero leaks reported in Rust | LeakSanitizer across two host workloads |
 | [Depth pipeline](fixed/007-gpu-depth-pipeline.md) and [AIR shader cleanup](fixed/008-gpu-air-deserialization.md) | Partial failures now release the first successful allocation | Source inspection, no byte count measured |
 | [V3D job pool](open/042-job-pool-retry.md) | Retrying after the first command buffer allocation failed left two buffers live after cleanup | Offline allocation failure injection |
@@ -70,6 +74,11 @@ Record each result separately, including passes that leave a suspected failure u
 
 | Workload | Pending issues |
 | --- | --- |
+| Compare firmware and XNU memory ranges on 4 GB and 8 GB boards with and without HDMI | [P066](open/066-boot-memory-layout.md) |
+| Compare CPU boost duration, energy and responsiveness under matched desktop workloads | [P067](open/067-cpu-boost-duration.md) |
+| Compare thermal limits with firmware replies and measured clocks | [P068](open/068-thermal-clock-feedback.md) |
+| Compare CPU use at the login window, signed-in desktop and lock screen | [P069](open/069-login-window-cpu.md) |
+| Compare UART clock summaries with IORegistry counters | [P070](open/070-uart-clock-summary.md) |
 | USB input on the 4 GB Pi 5 and SD boot, controllers and input on the 8 GB Pi 5 | [P059](fixed/059-usb-capability-read.md) |
 | [RTC](../rust-migration.md#phase-11-real-time-clock) initialization, time correction and warm restart | [P061](fixed/061-rtc-write-lock.md) |
 | [Debug Probe](../../crates/tools-lab/README.md#choose-the-reader) reconnection after port reuse | [P063](fixed/063-pctl-uart-path.md) |
