@@ -5,6 +5,7 @@
 )]
 
 use core::ffi::c_void;
+use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
 use core::num::NonZeroUsize;
 use core::slice;
@@ -376,9 +377,9 @@ pub unsafe extern "C" fn pectin_camera_csi_arm(
 }
 
 /// # Safety
-/// A non-null string must remain readable through its terminating NUL or the
-/// limit, and immutable for the lifetime of the returned slice.
-unsafe fn ascii<'a>(ptr: *const u8, limit: usize) -> &'a [u8] {
+/// While the pointer is borrowed, a non-null string must remain immutable
+/// and readable in one allocation through its terminating NUL or the limit.
+unsafe fn ascii(ptr: &*const u8, limit: usize) -> &[u8] {
     if ptr.is_null() {
         return &[];
     }
@@ -391,7 +392,7 @@ unsafe fn ascii<'a>(ptr: *const u8, limit: usize) -> &'a [u8] {
         length += 1;
     }
     // SAFETY: Every byte was just read within the immutable native string.
-    unsafe { slice::from_raw_parts(ptr, length) }
+    unsafe { slice::from_raw_parts(*ptr, length) }
 }
 
 /// # Safety
@@ -404,7 +405,7 @@ pub unsafe extern "C" fn pectin_camera_string(input: *const u8, output: *mut u8,
         return 0;
     }
     // SAFETY: The string is live and terminated. The descriptor fits at most 120 characters.
-    let input = unsafe { ascii(input, 120) };
+    let input = unsafe { ascii(&input, 120) };
     // SAFETY: A u32 count fits isize on this 64-bit target and the output is exclusive.
     let output = unsafe { slice::from_raw_parts_mut(output, cap as usize) };
     uvc::string_descriptor(input, output) as u32
@@ -446,9 +447,9 @@ pub unsafe extern "C" fn pectin_camera_ep0(
     };
     let strings = Strings {
         // SAFETY: The caller's immutable strings outlive this call. EP0 uses 128-byte descriptors.
-        product: unsafe { ascii(device.product, 63) },
+        product: unsafe { ascii(&device.product, 63) },
         // SAFETY: The same lifetime and length bound apply to the serial string.
-        serial: unsafe { ascii(device.serial, 63) },
+        serial: unsafe { ascii(&device.serial, 63) },
     };
     let reply = device
         .controls
@@ -528,18 +529,21 @@ pub extern "C" fn pectin_camera_bt601(red: u8, green: u8, blue: u8) -> u32 {
     u32::from_le_bytes([y, u, v, 0])
 }
 
-struct RawFrame {
+// Keep the address by value while tying the reader to the call's pointer
+// variable. The native DMA ring can be rearmed and is never borrowed as a slice.
+struct RawFrame<'a> {
     base: *const u8,
     stride: usize,
     rows: usize,
     groups: usize,
+    borrow: PhantomData<&'a *const u8>,
 }
 
-impl RawFrame {
+impl<'a> RawFrame<'a> {
     /// # Safety
-    /// The native capture ring must keep all stride * height bytes mapped
-    /// until conversion finishes, with valid RAW10 groups after frame end.
-    unsafe fn new(base: *const u8, stride: u32, width: u32, height: u32) -> Option<Self> {
+    /// Keep stride * height bytes mapped in a single region for the borrow of
+    /// base. Each RAW10 group must be initialized and readable throughout.
+    unsafe fn new(base: &'a *const u8, stride: u32, width: u32, height: u32) -> Option<Self> {
         if base.is_null() || width < 4 || width & 3 != 0 || height < 2 || height & 1 != 0 {
             return None;
         }
@@ -550,24 +554,25 @@ impl RawFrame {
             return None;
         }
         Some(Self {
-            base,
+            base: *base,
             stride,
             rows,
             groups,
+            borrow: PhantomData,
         })
     }
 }
 
-impl Raw10 for RawFrame {
+impl Raw10 for RawFrame<'_> {
     fn group(&self, row: usize, group: usize) -> Option<[u8; 4]> {
         if row >= self.rows || group >= self.groups {
             return None;
         }
         let offset = row * self.stride + group * 5;
         // SAFETY: new checks the full extent and each group fits within its row.
-        // wait_completed_frame has observed frame-end and issued dsb_ld on
-        // uncached DMA memory. The ISR can rearm this slot, so read bytes by
-        // value with no Rust slice or reference spanning the DMA storage.
+        // wait_completed_frame observes frame-end and issues dsb_ld before
+        // lending the uncached mapping. The ISR can rearm the slot during
+        // conversion. Volatile byte reads do not guarantee a frame snapshot.
         Some(unsafe {
             let ptr = self.base.add(offset);
             [
@@ -581,21 +586,28 @@ impl Raw10 for RawFrame {
 }
 
 /// # Safety
-/// Lend a disjoint, initialized, exclusive buffer of pitch * rows bytes for 'a.
-unsafe fn plane<'a>(output: *mut u8, pitch: u32, rows: u32, row_bytes: usize) -> Option<Plane<'a>> {
+/// While output is borrowed, exclusively lend pitch * rows initialized bytes
+/// in one allocation disjoint from the input and any other output planes.
+unsafe fn plane(
+    output: &mut *mut u8,
+    pitch: u32,
+    rows: u32,
+    row_bytes: usize,
+) -> Option<Plane<'_>> {
     let stride = NonZeroUsize::new(pitch as usize)?;
     let length = stride.get().checked_mul(rows as usize)?;
     if output.is_null() || stride.get() < row_bytes || length > isize::MAX as usize {
         return None;
     }
     // SAFETY: The caller supplies exclusive storage for the checked extent.
-    let data = unsafe { slice::from_raw_parts_mut(output, length) };
+    let data = unsafe { slice::from_raw_parts_mut(*output, length) };
     Some(Plane { data, stride })
 }
 
 /// # Safety
-/// Keep the completed RAW10 frame mapped for stride * height bytes. Supply a
-/// separate exclusive initialized output of pitch * (height / 2) bytes.
+/// Keep the completed RAW10 frame mapped for stride * height bytes through
+/// return, with all pixel groups readable after the frame-end barrier. Supply
+/// a separate exclusive initialized output of pitch * (height / 2) bytes.
 // SAFETY: The pump owns the zeroed YUY2 allocation until the conversion returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_half_yuy2(
@@ -603,15 +615,15 @@ pub unsafe extern "C" fn pectin_camera_half_yuy2(
     stride: u32,
     width: u32,
     height: u32,
-    dst: *mut u8,
+    mut dst: *mut u8,
     pitch: u32,
 ) -> bool {
     // SAFETY: The caller keeps the completed DMA mapping live through this call.
-    let Some(raw) = (unsafe { RawFrame::new(src, stride, width, height) }) else {
+    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
         return false;
     };
     // SAFETY: Half width at two bytes per pixel requires width output bytes per row.
-    let Some(output) = (unsafe { plane(dst, pitch, height / 2, width as usize) }) else {
+    let Some(output) = (unsafe { plane(&mut dst, pitch, height / 2, width as usize) }) else {
         return false;
     };
     image::half_yuy2(&raw, width as usize, output).is_some()
@@ -627,21 +639,21 @@ pub unsafe extern "C" fn pectin_camera_nv12(
     stride: u32,
     width: u32,
     height: u32,
-    y: *mut u8,
+    mut y: *mut u8,
     y_pitch: u32,
-    uv: *mut u8,
+    mut uv: *mut u8,
     uv_pitch: u32,
 ) -> bool {
     // SAFETY: The input remains mapped through conversion.
-    let Some(raw) = (unsafe { RawFrame::new(src, stride, width, height) }) else {
+    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
         return false;
     };
     // SAFETY: The caller exclusively lends the full-height Y plane.
-    let Some(luma) = (unsafe { plane(y, y_pitch, height, width as usize) }) else {
+    let Some(luma) = (unsafe { plane(&mut y, y_pitch, height, width as usize) }) else {
         return false;
     };
     // SAFETY: The caller separately lends the half-height UV plane.
-    let Some(chroma) = (unsafe { plane(uv, uv_pitch, height / 2, width as usize) }) else {
+    let Some(chroma) = (unsafe { plane(&mut uv, uv_pitch, height / 2, width as usize) }) else {
         return false;
     };
     image::nv12(&raw, width as usize, luma, chroma).is_some()
@@ -657,7 +669,7 @@ pub unsafe extern "C" fn pectin_camera_yuy2(
     stride: u32,
     width: u32,
     height: u32,
-    dst: *mut u8,
+    mut dst: *mut u8,
     pitch: u32,
     red: u32,
     blue: u32,
@@ -666,11 +678,11 @@ pub unsafe extern "C" fn pectin_camera_yuy2(
 ) -> bool {
     *stats = Stats::default();
     // SAFETY: The caller keeps the completed DMA mapping live through this call.
-    let Some(raw) = (unsafe { RawFrame::new(src, stride, width, height) }) else {
+    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
         return false;
     };
     // SAFETY: The full-resolution allocation has two bytes per pixel.
-    let Some(output) = (unsafe { plane(dst, pitch, height, width as usize * 2) }) else {
+    let Some(output) = (unsafe { plane(&mut dst, pitch, height, width as usize * 2) }) else {
         return false;
     };
     let adjust = image::Adjustments {
@@ -686,7 +698,7 @@ pub unsafe extern "C" fn pectin_camera_yuy2(
 // SAFETY: The locked pump retains its full YUY2 allocation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_colorbars(
-    dst: *mut u8,
+    mut dst: *mut u8,
     width: u32,
     height: u32,
     frame: u32,
@@ -695,7 +707,7 @@ pub unsafe extern "C" fn pectin_camera_colorbars(
         return;
     };
     // SAFETY: The caller exclusively lends this many complete output rows.
-    if let Some(output) = unsafe { plane(dst, pitch, height, pitch as usize) } {
+    if let Some(output) = unsafe { plane(&mut dst, pitch, height, pitch as usize) } {
         image::colorbars(output.data, width, frame);
     }
 }
