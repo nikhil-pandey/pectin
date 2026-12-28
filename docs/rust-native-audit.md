@@ -1,0 +1,175 @@
+# Native code in graphics, media, tools and crate adapters
+
+At `78de17a`, three mixed C files supply **464 definitions** to the graphics build.
+[air2nir.c](../graphics/compiler/air2nir.c), [mfcs.c](../graphics/compiler/mfcs.c) and
+[mfws.c](../graphics/compositor/mfws.c) all call Rust. They also implement parts of shader translation,
+rendering and composition. The [38-path migration map](rust-migration.md#migration-order-and-file-map) tracks the
+switch to Rust in each path. It cannot tell us which functions remain.
+
+Since this snapshot, [V3D and Metal](rust-migration.md#integration-and-test-record) have switched to the same
+Rust grid calculation. Metal also uses Rust for texture allocation policy. Next, move [surface damage](#v3d-and-the-compositor)
+as a unit and preserve the reset before conversion. Keep
+[Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
+The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
+
+## Scope and counts
+
+| Source at `78de17a` | Files | Selected definitions | Retained comparisons | Other definitions | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Compiler](../graphics/compiler/) | 40 | 449 | 97 | 4 | 550 |
+| [Compositor](../graphics/compositor/) | 33 | 199 | 22 | 0 | 221 |
+| [Metal](../graphics/metal/) headers and C++ tools | 36 | 168 | 36 | 0 | 204 |
+| [V3D](../graphics/v3d/) | 11 | 4 | 172 | 0 | 176 |
+| [HEVC](../media/hevc/) | 25 | 0 | 192 | 0 | 192 |
+| [GPU diagnostic](../tools/graphics/gpu_test/) and [Rosetta](../tools/rosetta/) | 2 | 0 | 39 | 0 | 39 |
+| Crate C adapters | 14 | 493 | 0 | 0 | 493 |
+| Crate C++ headers | 62 | 340 | 0 | 7 | 347 |
+| **Total** | **223** | **1,653** | **558** | **11** | **2,222** |
+
+**Selected** includes definitions seen by the runtime, driver configurations, build tools or standalone diagnostics.
+A function may be unused, inlined, removed at link time or already delegating to Rust. The numbers count definitions
+before linking. They cannot measure remaining effort. **Other** covers four shared shader helpers and seven host
+wrappers. The [Metal device map](../crates/graphics-metal/README.md) covers `device.m` separately. Its included
+headers and fragments count here, once, in the directory that defines them.
+
+### Reproducing the inventory
+
+Run the file inventory from the repository root. The [assembly inventory](#assembly) is independent of the C count.
+
+```sh
+git ls-tree -r --name-only 78de17a -- graphics media tools crates |
+  rg '\.(c|cpp|h|hpp|inc)$' | awk -F. '{print $NF}' | sort | uniq -c
+git ls-tree -r --name-only 78de17a | rg '\.S$'
+```
+
+1. Parse all 43 C and three C++ translation units. Also parse `device.m` to collect the definitions in its includes.
+   Use Apple Clang 21 on ARM64 with the [graphics flags](../graphics/flags.sh), diagnostics off,
+   [Mesa and LLVM include paths](../graphics/build.sh),
+   [plug-in includes](../graphics/metal/build.py) and [pinned WebKit headers](../media/hevc/spi/HEADERS.sha).
+   Use C++17 for LLVM passes and C++20 for the retained Metal tools. Select the native inputs named by the
+   [graphics build](../graphics/build.sh), [bundle link](../graphics/metal/build.py),
+   [GPU tool](../crates/tools-gpu-test/native/build.sh), [CPU tool](../crates/tools-cpu-translate/BUILD.bazel)
+   and [EL1 link](../kernel/translation/el1.py). Include both Wi-Fi configurations from the
+   [driver build](../kernel/interfaces/build.py) for the crate headers.
+2. Include [PVRTC](../tests/graphics/test_pvrtc.c), [DVFS](../tests/drivers/cpu_dvfs_host_test.cpp) with
+   `PECTIN_RUST_POWER` and [hosted identity](../tests/drivers/keystore_identity_test.cpp) with the Rust adapter.
+   Count only files in the first command. Give selected definitions precedence over comparisons.
+3. Walk libclang cursors for named function, function template, method, constructor and destructor definitions.
+   Deduplicate by normalized expansion path, line and name. Count macro-generated functions at their invocation,
+   and templates once. Exclude declarations, lambdas, implicit methods, statement macros and generated data.
+   The cross-check by extension gives 1,466 in `.c`, 11 in `.cpp`, 339 in `.h`, 374 in `.hpp` and 32 in `.inc`.
+   Of the 223 files, 158 define functions. Layout assertions, callback tables, packet macros and embedded data
+   still require a consumer check even in the other 65 files.
+
+## Shader translation and compilation
+
+The following ranges identify consecutive groups of definitions in source order at the baseline. They include
+both the remaining decisions and the native code that applies decisions already made by Rust.
+
+| Source and owner | Definitions | Next review and boundary |
+| --- | ---: | --- |
+| [AIR translation](../graphics/compiler/air2nir.c) → [graphics-air](../crates/graphics-air/src/air2nir/) | 18 | `is_mem_ptr` through `io_store` cover values and types (16). Separate kind, location, absent-binding and clip-count decisions in `pectin_air_input` and `pectin_air_output` (2) from Mesa variable creation. |
+| AIR lowering and linking in the same file | 45 | Review `store_ptr` through `store_math_result` (21), `emit_call` through `emit_inst` (3), `visit_block` through `pectin_air_write_phi` (10) and `pectin_air_specialize` through `pectin_air_emit` (11). Move remaining opcode selection, result handling and errors alongside Rust lowering. Keep builder cursors, hash entries and graph mutations inside native callbacks. Rust owns the module lifetime. |
+| [AIR header](../graphics/compiler/air2nir.h) and [LLVM passes](../graphics/compiler/air2nir_passes.cpp) → `graphics-air` | 4 | Audit both `mf_air_constant_*` bit operations against Rust specialization. Keep `keep_inf_nan_semantics` and `mf_air_run_cleanup_passes` in C++ for LLVM flag removal and typed pass registration. Preserve the restricted pass list and infinity checks. |
+| [Compute](../graphics/compiler/mfcs.c) → [graphics-compiler](../crates/graphics-compiler/src/) | 85 | `rp_last_kr` through `mfcs_dispatch`. Review `scan_template`, `lower_instr`, `cs_bind_unit` and failure handling in `cs_finish_step`. Preserve callback order, live shadow references and resource masks. Rust already plans dispatch boxes and variants. |
+| Render pipelines in the same file | 94 | `rp_lower_base_vertex` through `rp_predict_key`. Review `rp_validate_inputs`, `rp_restore_template`, `rp_compile_worker` and `rp_enqueue`. Move decisions on copied inputs. Keep Mesa mutations, pthread locks, wakeups and reference releases ordered around Rust scheduling. |
+| Render passes in the same file | 122 | `rp_window_server` through `mfrp_pass_end_mip`. Inspect `rp_pool_get`, `shadow_acquire_step`, `rp_submit_async`, `rp_draw_step` and `rp_cover_draw`. Preserve submission receipts, store marks on failure, copy completion and the distinction between uploaded and live vertex data. |
+| Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](../graphics/compiler/mfcs_coarsen.h) (35), [hoisting](../graphics/compiler/mfcs_hoist.h) (9), [imageblocks](../graphics/compiler/mfcs_imageblock.h) (3), [sampling](../graphics/compiler/mfcs_sample.h) (12) and [TMU](../graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
+| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](../graphics/compiler/texel_fetch.h) (1) and [access](../graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
+
+The remaining eight selected compiler definitions are in [bc67.h](../graphics/compiler/bc67.h). Both Metal and the
+plug-in consume `bc_texel` and its helpers. The four [PVRTC helpers](../graphics/compiler/pvrtc.h) appear via
+[Metal](../graphics/compiler/mfcs_texels.metal) and the C fixture. Keep the shared shader language intact.
+Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are data consumed by the plug-in.
+Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
+
+## V3D and the compositor
+
+| Source and owner | Definitions | Work and existing checks |
+| --- | ---: | --- |
+| [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | Move `pectin_grid` once for [V3D](../crates/graphics-v3d/native/mfv3d_device_abi.c) (budget 255) and [Metal](../graphics/metal/renderer/pass.h) (256). Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
+| [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Review `draw_room` and `copy_blur`. Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
+| Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
+| [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | Port `rv_sd_find`, `rv_sd_break`, `rv_sd_record`, `rv_sd_region`, `rv_sd_draw` and `rv_sd_take` as one state machine under the caller's lock. Replay the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
+| [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
+
+## Metal headers
+
+The [plug-in](../graphics/metal/device.m) sees 227 header and fragment definitions. The 168 below belong to
+`graphics-metal`. The other 59 are the grid, eight BC helpers and 50 compositor definitions, including seven
+from `mfws.h`. Count these at their source paths only.
+
+| Headers under [graphics/metal](../graphics/metal/) | Definitions | Portable operation and native constraint |
+| --- | ---: | --- |
+| `pixels.h`, `blit.h`, `integral.h`, `raster.h`, `transfer.h` | 41 | Start with `pectin_block_region`, `pectin_transfer_plan`, `pectin_bilerp` and `pectin_triangle`. Match block rounding, edge clipping, half conversion and stride bounds. Keep pointer validation and the lifetime of mapped rows explicit. |
+| `desktop.h`, `desktop_gpu.h`, `layer.h`, `texture_choice.h`, `heap_cache.h` | 26 | Move `pectin_consider`, `pectin_place_layer` and `rv_heap_cache_take` with the ordering, eviction and generation rules. Native code owns retained objects, maps and release timing. |
+| `arguments.h`, `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Preserve unaligned argument records, sampler IDs, vertex offsets and texture ranges. Start with `pectin_argument_offset`, `pectin_sampler_id` and `pectin_record_at`. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
+| `renderer/*.h` and `freestanding/cle/v3d_packet_helpers.h` | 56 | Split `pectin_refresh_display` snapshot checks from IOKit mapping. Review `pectin_draw`, `pectin_render_list` and `pectin_batch` against encoded bytes and fence order. Keep Mesa's generated packers and the [packet macro](../graphics/metal/renderer/packets.h) until every caller moves. |
+
+Run the existing [offline graphics suite](../tests/graphics.sh) against replacements, including the header-only
+workloads. Check the [Metal host suite](../tests/metal.sh) against the signed bundle. Offline command validation
+does not exercise cache visibility, WindowServer timing, hot-plug or the rendered pixels on the reference board.
+
+## Native code inside crates
+
+Moving an adapter changes its owner. Its contents still need review. The 14 C files under `crates/*/native/`
+include these distinct interfaces.
+
+| Owner | Definitions | Keep at the interface and inspect separately |
+| --- | ---: | --- |
+| [graphics-air](../crates/graphics-air/native/) | 242 | `air_math_abi.c` (208) and `air_nir_abi.c` (34) expose inline builders and generated opcodes. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
+| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). Keep `pectin_v3d_draw_info` with private Mesa records. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. Separate cache file acceptance and publication in `pectin_shader_directory`, `pectin_shader_open` and `pectin_shader_write` from SDK calls. Preserve permissions, symlink handling and atomic rename. |
+| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep SDK lock, semaphore, pthread and Mach storage native. Review `fixed_priority`, `set_priority` and `start_thread` for priority and worker settings. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
+| [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47). Keep private uniform enums, allocation and generated builders native. Review stage choices in `pectin_fixed_compile` and preserve the `binding` IDs and [29 program hashes](../graphics/metal/shaders/programs.sha256). |
+| [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
+| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | EL1 (18) and host (5) both call [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Move shared instruction policy for both modes together. Keep stdio access separate from freestanding code and check GIC and vector ABI assertions. |
+| [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
+
+### C++ headers in crates
+
+The driver configurations select 316 definitions under `driver-*`, 21 under `platform-*` and three under
+`kernel-*`. Of these 340, 297 contain a `pectin_*` call, counting matches to `\bpectin_\w+\s*\(` inside
+the function body. Many wrappers still perform work around that call. Review those operations with the crate owner.
+
+| Starting points | Remaining decision or constraint |
+| --- | --- |
+| [Camera](../crates/driver-camera/native/rp1.hpp), [audio](../crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | Review `DwI2cMaster::read_reg16_u16be` and its little-endian counterpart for byte order and unchanged output on failure. `RecordLoan::capture` copies fixed native arrays under the display lock. `Clock::update` commits history only after firmware accepts the write. |
+| [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. Keep the 512-byte copy in `reconstruct` native while the freestanding helper uses reserved x18. |
+| [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
+
+The seven extra definitions are `default_params`, `cap_index`, `collapse_to_endpoints` and `append_dec` in
+[DVFS](../crates/driver-power/native/dvfs_policy.hpp) and the three hosted streaming wrappers in
+[identity](../crates/kernel-keystore/native/identity.hpp). Keep those interfaces for the existing host workloads.
+
+## Retained comparisons
+
+These 558 definitions fall outside the selected translation units. Some are consumed only through tests that
+include a source file or extract part of it. Check those consumers before retirement.
+
+| Source | Definitions | Rust owner and retirement dependency |
+| --- | ---: | --- |
+| Compiler `air_bc.c`, `air_math.c`, `air_reflect.c`, `air_stitch.c`, `air_metadata.h`, `mfcs_zstd_stubs.c` | 97 | `graphics-air` and `graphics-compiler`. Preserve [reflection and stitching fixtures](../graphics/compiler/BUILD.bazel) and compare the compatibility exports. |
+| Compositor `stream.c` | 22 | `graphics-compositor`. The offline suite still runs ThreadSanitizer on the C implementation. |
+| Metal `packaging/slice.*`, `shaders/compile.cpp`, `shaders/recipes.hpp` | 36 | `graphics-metal`. Compare shader records byte for byte and run both slice converters against the [SDK fixture](../tests/metal/test_slice.cpp). |
+| V3D `mfv3d_*.c` and `mfv3d_cl.h` | 172 | `graphics-v3d`. [Bazel](../graphics/v3d/BUILD.bazel) extracts shader reference fragments and exposes the job source. [Queue tests](../tests/graphics/test_queue.c) inspect internal state. |
+| HEVC `lib/` (68), `src/` (122) and `plugin/` (2) | 192 | `hevc-commands`, `hevc-decoder`, `hevc-videotoolbox`. Keep the duplicate `hfe_check_fifo` source accounted for under both consumers. [Contexts](../tests/hevc/contexts.c) includes `emit.c` directly. [The Makefile](../Makefile) still compares headers and runs C fixtures. |
+| GPU `gpu_test.c` (27) and Rosetta `hook.c` (12) | 39 | `tools-gpu-test` and `rosetta-hook`. Compare offline logs and command dumps, then live GPU results. Verify the optional translator image and translated applications when the Apple package is available. |
+
+## Assembly
+
+Eight files outside the tests declare 21 globals. The three test files declare another 21. Count operands of
+`.global` and `.globl` per file, splitting on commas. The count includes aliases, range boundaries and
+vector tables. Inline assembly in C, C++ or Rust is outside this file inventory.
+
+| Source | Global names | Owner and reason for assembly |
+| --- | ---: | --- |
+| [cpu.S](../kernel/shim/cpu.S) | 4 | `kernel-el2`. `_start`, `el2_secondary_trampoline`, `enter_el1_kernel` and `el2_vectors` establish stacks, save register frames and implement exception return. Preserve vector slot spacing and the [image layout](../kernel/pack.py). |
+| [interrupts.S](../kernel/translation/interrupts.S) and [fast_path.S](../kernel/translation/fast_path.S) | 5 | `kernel-el1`. The FIQ and IRQ routes carry XNU register state. `platform_el0_sync` uses live EL0 registers. Preserve its instruction emulation, `platform_float` call and return to XNU for unhandled cases. Check fixed dispatch slots and [release-specific continuation addresses](../kernel/translation/el1.py). |
+| [unaligned.S](../kernel/translation/unaligned.S) | 5 | `kernel-el1`. `user_read` and `user_swap` sit in a bounded fault-recovery interval. Preserve `platform_kernel_fault`, frame layout and atomic instruction boundaries. |
+| [complex_float.S](../kernel/translation/complex_float.S) and [x86_float.S](../kernel/translation/x86_float.S) | 4 | `kernel-el1`. `vector_run` and `x86_run` each have a second spelling with a leading underscore. Keep FPCR, FPSR, register preservation and the instruction table strides together. |
+| [hook.S](../tools/rosetta/hook.S) | 2 | `rosetta-hook`. `hook_entry` transfers control to Rust. `append` replays the displaced prologue and resumes the translator. Check the [hook link](../tools/rosetta/adapt.py) against both translators. |
+| [tryboot.S](../crates/tools-lab/recovery/tryboot.S) | 1 | `tools-lab`. The [recovery image](../crates/tools-lab/prepare.py) needs a Linux ARM64 `RESTART2` call carrying `0 tryboot`. Preserve its no-libc entry and exit on failure. |
+| [entry.S](../tests/cpu/entry.S), [fast_path_entry.S](../tests/cpu/fast_path_entry.S), [emulation_entry.S](../tests/cpu/emulation_entry.S) | 5 + 3 + 13 | [QEMU CPU suite](../tests/cpu/run.py). These supply synthetic entry points, register frames, fault continuations and atomic workloads. Preserve them as independent callers. |
+
+The CPU suite does not exercise the live 26B131 interrupt routes. Check interrupt delivery, user faults, translated
+applications and release image limits on the 8 GB Pi 5. Verify recovery separately on an authorized lab setup.

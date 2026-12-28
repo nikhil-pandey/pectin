@@ -1,0 +1,262 @@
+# Native driver, board and kernel functions
+
+At `78de17a` the 26B131 driver, early boot and CPU bindings still select **2,346 named C or C++ definitions**.
+Since that snapshot, [reviewed Rust ports](rust-migration.md#integration-and-test-record) have taken over
+radio firmware validation, UART queue operations and startup property collection. Native code still clears the
+queue during initialization, handles expansion header targets and calls the system UUID parser. Start next with
+Skywalk scheduling and the remaining target and journal decisions. The VideoCore mailbox driver still assembles
+display modes from EDID. The CPU port calls functions in ten C headers through its EL1 bindings.
+
+This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,
+Pi verification and removal separately. The counts include inline helpers, templates, compile-time checks and
+wrappers of Rust calls. A selected definition can disappear during compilation or linking. Use the named work
+below to plan a port. Counting every selected definition as unfinished Rust work would overstate the backlog.
+
+## What the builds select
+
+| Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |
+| --- | ---: | ---: | ---: | ---: |
+| [Audio](../drivers/audio/) | 19 | 148 | 28 | 0 |
+| [Bluetooth](../drivers/bluetooth/) | 3 | 41 | 8 | 0 |
+| [Camera](../drivers/camera/) | 6 | 118 | 62 | 0 |
+| [Display](../drivers/display/) | 75 | 569 | 26 | 0 |
+| [Ethernet](../drivers/ethernet/) | 7 | 82 | 12 | 0 |
+| [GPIO](../drivers/gpio/) | 7 | 44 | 3 | 0 |
+| [GPU](../drivers/gpu/) | 16 | 171 | 23 | 0 |
+| [I²C](../drivers/i2c/) | 2 | 1 | 3 | 0 |
+| [NVRAM](../drivers/nvram/) | 2 | 8 | 0 | 0 |
+| [Power](../drivers/power/) | 8 | 28 | 33 | 0 |
+| [RTC](../drivers/rtc/) | 3 | 19 | 31 | 0 |
+| [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
+| [Serial](../drivers/serial/) | 4 | 37 | 6 | 0 |
+| [SPI](../drivers/spi/) | 1 | 0 | 3 | 0 |
+| [Storage, top level](../drivers/storage/) | 10 | 68 | 8 | 0 |
+| [NVMe](../drivers/storage/nvme/) | 8 | 88 | 44 | 0 |
+| [SDHCI](../drivers/storage/sdhci/) | 6 | 96 | 23 | 0 |
+| [USB](../drivers/usb/) | 5 | 29 | 6 | 0 |
+| [HEVC](../drivers/video/) | 16 | 71 | 12 | 0 |
+| [Wi-Fi](../drivers/wifi/) | 41 | 311 | 81 | 1 |
+| [Kernel runtime](../kernel/runtime/) | 15 | 118 | 12 | 5 |
+| [Shim](../kernel/shim/) | 6 | 7 | 27 | 0 |
+| [CPU translation](../kernel/translation/) | 17 | 36 | 46 | 0 |
+| [BCM2712](../platform/bcm2712/) | 34 | 220 | 36 | 0 |
+| **Total** | **317** | **2,346** | **554** | **6** |
+
+The 218 files with selected bodies include 45 that also supply separate comparison bodies. Another 55 files
+provide comparison bodies only. Two files fall outside the source lists and 42 have no counted body. A single
+definition containing a conditional branch counts once. For example, production `parse_bootargs` calls Rust and
+its C++ comparison lives inside the same function in [boot_device.cpp](../drivers/storage/boot_device.cpp).
+The 554 comparison sites count *additional definitions*, including the nine C source files in these directories.
+The classification applies to these builds. Check consumers in other components before retiring any header.
+
+## First ports with host coverage
+
+Each row records the original proposal at `78de17a`, the existing owner and the native operation that must keep its current
+ordering or lifetime. The linked tests are workloads to rerun with the changed caller. They were inspected for
+this audit. No test result or hardware milestone is implied.
+
+| Rust owner and source | Function-level change | Existing check and boundary |
+| --- | --- | --- |
+| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](../platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](../tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](../drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
+| `driver-serial` · [queue.hpp](../drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](../tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
+| `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](../tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](../drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
+| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](../tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
+| `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../tests/drivers/nvstore_host_test.cpp) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
+
+## Next ports by subsystem
+
+These functions mix decisions with side effects, lack a direct host case, or depend on a second consumer. Start
+with a trace of the existing caller. Pass snapshots or bounded buffers into safe Rust, then apply the result under
+the same lock, in the same order. The names below identify the parts worth extracting, including mixed callers.
+The table already counts these functions.
+
+### Firmware, power and expansion
+
+- **System information.** [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp) still parses firmware text in
+  `str_eq_prefix`, `parse_readmr` and `one_line`. Move these and the line limit in `gencmd_line` to
+  `platform-bcm2712`. Preserve selection of the last data field, decimal and hex parsing, truncation and the
+  narrower range checked by `read_mr`. The [product-name check](../tests/drivers/product_name_test.cpp) covers
+  a different path. Obtain representative firmware replies before claiming parser parity.
+- **Power and cooling.** [vc_mailbox.cpp](../platform/bcm2712/vc_mailbox.cpp) still combines samples in
+  `sample_busiest`, `account_time`, `rail_value` and `sample_rails`. Keep the 1,000-per-mille load for an unreadable
+  CPU and charge elapsed time to the acknowledged frequency in `driver-power`. Leave processor queries and clock
+  writes in the mailbox owner. In [fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp), `poll` still chooses when to
+  apply duty immediately and how to treat an invalid temperature. Fold those decisions into `driver-sensors`
+  alongside its filter and slew limiter. Preserve the lock, tachometer read and PWM writes. Recheck the
+  [governor](../tests/drivers/cpu_dvfs_host_test.cpp) and [fan](../tests/drivers/fan_test.cpp), then observe clocks,
+  temperature and RPM together.
+- **GPIO and buses.** Extract the saturating event counts in [`gpioInterrupt`](../drivers/gpio/edges.hpp)
+  and the event consumption rules in [`collect`](../drivers/gpio/header.cpp) into `driver-gpio`. Keep the
+  interrupt acknowledgement, clearing, wait registration and wakeups ordered under the current locks. The
+  [I²C timing entry](../drivers/i2c/designware.hpp) already calls Rust. The legacy
+  [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
+  The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
+- **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
+  [`acknowledged`](../drivers/power/cpu_report.cpp),
+  [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
+  [`store`](../drivers/rtc/rtc_bcm2712.cpp) and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
+  already use Rust policy. Keep timers, HID dispatch, native result translation, IORTC and sysctl registration,
+  locking and bank copies beside the IOKit callers. Review only residual value decisions with their owning port.
+
+### Display and HDMI audio
+
+- **EDID assembly.** In [vc_mailbox.cpp](../platform/bcm2712/vc_mailbox.cpp), move `edid_block_checksum_ok`,
+  `edid_block0_header_ok`, `edid_add_timing_full`, `edid_add_timing`, `fill_cvt_rb`, `parse_edid_dtd`,
+  `edid_add_cea_vic`, `edid_parse_cea_block`, `aspect_consistent` and selection inside `parse_edid_full` into
+  `driver-display`. Reuse the [existing decoder](../crates/driver-display/src/edid.rs) for detailed timings and sink
+  fields. Preserve refresh comparisons in millihertz, the strict 300 mHz merge threshold, preferred mode and VIC
+  precedence. Keep reads, retries and status capture in `bsc_ddc_read_block`, `edid_read_more` and
+  `read_ddc_edid_mask`. The [extension](../tests/drivers/edid_extension_test.cpp) and
+  [hot-plug](../tests/drivers/hotplug_host_test.cpp) workloads cover parts of this path. Compare complete mode
+  lists from both ports before claiming parity. The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
+  remain visible to the compiler, but the selected [`checked`](../platform/bcm2712/display_properties.hpp)
+  routes fixed display requests through the Rust mailbox helper. Verify a runtime caller before porting the
+  generic multi-tag parser.
+- **Notifications and scanout.** In [display_hotplug.hpp](../drivers/display/display_hotplug.hpp), separate
+  `NotifyTable::find`, `find_or_add`, `register_port` and `remove` from Mach port ownership. In
+  [display_bcm2712.cpp](../drivers/display/display_bcm2712.cpp), isolate the eligibility and state changes in
+  `scanout_latched_locked`, `scanout_arm_locked`, `direct_settle_locked` and `may_draw_again_locked`. Leave
+  `send_vsync`, surface retention, the swaps lock, interrupt handling and plane publication native. Recheck
+  [scanout](../tests/drivers/scanout_host_test.cpp), missed flips, cursor movement and hot-plug on two displays.
+- **Register sequences.** The plans in [`Setup::apply_checked`](../drivers/display/descriptor_setup.hpp),
+  [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](../drivers/display/static_program.hpp)
+  and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
+  device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
+  trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
+  and the shared clock lock native. [`make_plan`](../drivers/display/board_clock.hpp) already calls Rust at
+  runtime while retaining C++ constant evaluation. The four
+  [included entry points](../drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
+- **Audio.** Move the runtime parts of [`nearest_cts` and `valid_n`](../drivers/display/hdmi_packets.hpp),
+  [`mai_running`, `channel_mask`, `channel_map` and `recovery_request`](../drivers/audio/hdmi_audio_bcm2712.cpp)
+  together into `driver-audio`. Preserve nearest-integer rounding and the
+  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). Extract field comparisons and ring
+  bounds in [`matches` and `valid_buffer`](../drivers/audio/hdmi_audio_iokit.cpp) only after checking stream
+  identity. Keep the device clock, register waits, DMA ownership and engine callbacks native. Run the
+  [formats](../tests/drivers/hdmi_formats_test.cpp) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
+  workloads, then check live rate changes and teardown.
+
+### Capture, decode and GPU
+
+- **Camera.** [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
+  and copy a compile-time base descriptor even on the Rust control path. Preserve the exact bytes, per-port
+  identity and initialization order if moving this to `driver-camera`. Split the frame selection and timing
+  decisions in [`produce_next_yuy2_frame` and `uvc_stream_pump_thread`](../drivers/camera/cam_uvc_bridge.cpp)
+  from DMA reads, USB requests and completion. [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
+  already uses Rust for frame decisions. Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
+  and a live CAM0 stream through stop and restart.
+- **HEVC.** [`layout`](../drivers/video/hevc_service.cpp) still orders stream, FIFO, prediction, coefficient,
+  output and motion windows. Move that ordering, chroma offsets and table counts into `driver-hevc`. Preserve
+  the measure-then-populate passes. `Plan::place`, `Plan::leaves` and `tables` already call Rust for window
+  and segment checks. Keep descriptor traversal and page-table publication native. [`phase`, `run` and
+  `isolate`](../drivers/video/hevc_engine.cpp) synchronize hardware and interrupts. The
+  [identity test](../tests/drivers/hevc_identity_test.cpp) cannot establish live mapping and decode parity.
+  Check seek, failure and session teardown on the Pi.
+- **GPU.** Move the counter deltas, elapsed-time ratios and clamping in
+  [`update_perf_stats`](../drivers/gpu/v3d_service.cpp) to `driver-gpu`. Preserve the first sample, counter
+  rollback and overlapping renderer and tiler time. In [v3d71_hw.cpp](../drivers/gpu/v3d71_hw.cpp), isolate
+  `is_pure_tile_scratch` and the ordered, bounded handle deduplication in `include_endpoint`. Leave buffer
+  lookup, pinning, cache maintenance, `run_pair` and interrupt completion with the lock owner. The
+  [GPU workload](../tests/drivers/gpu_host_test.cpp) exercises [diagnostic helpers](../drivers/gpu/diagnostics.hpp)
+  too. Confirm a production caller before scheduling a separate port of those benchmark functions.
+
+### Storage and networking
+
+- **NVMe.** Move [`format_nvme_rev`](../drivers/storage/nvme/nvme_bcm2712.cpp) to `driver-nvme`. Then
+  split extent validation and chunking out of `blk_doDiscard` and `blk_doUnmap`. Preserve zero lengths,
+  32-bit chunk limits, 64-entry batches and when an error can follow an earlier submission. `trim_batch`
+  owns serialization, DMA publication and completion. The [NVMe workload](../tests/drivers/nvme_host_test.cpp)
+  exercises command generation. Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)
+  separately before changing queue ownership.
+- **SDHCI.** In [sdhci_bcm2712.cpp](../drivers/storage/sdhci/sdhci_bcm2712.cpp),
+  `transfer_attempts`, `step_down_locked`, `detect_card` and `init_card_pass`
+  still choose transfer attempts, retuning, card presence and voltage transitions. Pass observations into
+  `driver-sdhci`. Preserve the existing ADMA and PIO sequence and card-removal exits. Keep rail transitions,
+  timing, buffer ownership and interrupt acknowledgement native. Reuse the [SDHCI workload](../tests/drivers/sdhci_host_test.cpp),
+  then check boot, sustained I/O and removal. [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
+  separate live checks for `transfer` and `raw_disk_for_driver`.
+- **Ethernet.** Move PHY sample validity and change detection in
+  [`mdio_val_ok` and `poll_phy_link`](../drivers/ethernet/eth_rp1_macb.cpp) into `driver-ethernet`.
+  Preserve the double read of the latch-low link bit, ordering of link events and
+  [mbuf retirement](../drivers/ethernet/packets.hpp). Rust handles negotiated mode and descriptor decisions.
+  Reuse the [ring](../tests/drivers/ethernet_host_test.cpp) and [interface](../tests/drivers/ethernet_interface_test.cpp)
+  workloads, then check a cable disconnect and reconnect.
+- **Bluetooth.** In [bluetooth_cyw43455.cpp](../drivers/bluetooth/bluetooth_cyw43455.cpp), move HCD record
+  parsing from `upload_cyw43455_firmware`, reply matching from `hci_cmd_sync` and payload construction from
+  `hci_set_baud` into `driver-bluetooth`. Keep boot UART polling, delays and baud changes native. The
+  [port mock](../tests/drivers/bluetooth_port_test.cpp) exercises a later worker. Check cold initialization
+  and pairing with Wi-Fi active.
+- **Wi-Fi.** [`copy_personal_bss` and `select_personal_bss`](../drivers/wifi/cyw43455_link.cpp) still copy
+  selected fields and rank candidates. [`set_regulatory_country`, `station_bss_info`, `station_traffic_counters`
+  and `station_extended_bss_info`](../drivers/wifi/wifi_native_registry.cpp) retain normalization and record
+  assembly. Move bounded input and output decisions into `driver-wifi`, preserving private 26B131 layouts.
+  Keep locks, firmware transfer, DAT1 handling, key lifetimes and framework submission native. Run the
+  [Wi-Fi workloads](../tests/wifi.sh) and check scan, join and roaming on hardware.
+
+### Early boot and CPU support
+
+- **Stage 1.** [`space`, `token` and `boot_console`](../kernel/shim/console.cpp) and
+  [`select`](../platform/bcm2712/console.hpp) decide the console route and boot requests. The
+  [firmware tree](../platform/bcm2712/firmware_tree.hpp) still reaches the native
+  [`find_fdt_property`](../drivers/wifi/wifi_board_fdt.hpp) here. [`boot_usb_bridge`](../kernel/shim/usb_bridge.cpp)
+  still calls [`discover`](../platform/bcm2712/rp1_endpoint.hpp) and packs a four-byte-aligned window.
+  Isolate route selection and window arithmetic only after demonstrating a freestanding pre-MMU link with the
+  same register return convention and alignment. Keep PCIe access and barriers native. Test serial and quiet
+  boots, both USB controllers and a USB root device. The later [USB driver](../drivers/usb/apple_usb.cpp)
+  already calls Rust through [the PCI bridge](../drivers/usb/apple_usb_bridge.hpp). Its
+  [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
+- **Shared C headers.** [EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) call
+  [`a76_instruction`](../kernel/translation/a76.h), [`kept_slot`](../kernel/translation/kept_sites.h),
+  [`is_unused_flagm`](../kernel/translation/flag_sites.h), [`flagm_result`](../kernel/translation/flagm.h),
+  [`extend_load` and `scalar_access`](../kernel/translation/scalar.h),
+  [`vector_op` and `lane_result`](../kernel/translation/lanes.h),
+  [`round_registers`](../kernel/translation/rounding.h), [`float_registers`](../kernel/translation/x86_float.h),
+  [`complex_operation` and `complex_float`](../kernel/translation/complex_float.h) and
+  [`owner_of` and `claim_locally`](../kernel/translation/gic.h) directly or transitively. Prioritize value-only
+  arithmetic and decisions. Keep volatile page observation, faultable byte resolution, vector and floating-point
+  assembly, interrupt register access and ordering at the boundary. The
+  [host converter](../crates/tools-cpu-translate/native/host_abi.c) shares the A76 policy. Compare both consumers,
+  the [CPU suites](../tests/cpu/) and the 26B131 image digest.
+  Check the [16 KiB EL1 limit](../kernel/translation/el1.py) before moving more code.
+- **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
+  own mappings and the native calling convention. Keep them with [IOKit registration](../kernel/runtime/iokit.cpp),
+  [accelerator callbacks](../kernel/runtime/aes_accel.cpp),
+  [hardware identity acquisition](../kernel/runtime/keystore_identity.cpp)
+  and [root discovery effects](../kernel/runtime/root_search.cpp). The Rust page bounds, process matching,
+  startup transitions and journal metadata are already [mapped separately](rust-migration.md#phase-14-nvram-and-kernel-runtime).
+
+## Reproducing and updating the inventory
+
+Use a consistent revision for the source, generated 26B131 interface headers and caller lists. Start with
+the tracked inputs and compare the output to the directory counts above.
+
+```sh
+git ls-tree -r --name-only 78de17a -- drivers platform kernel |
+  grep -E '\.(c|cpp|h|hpp|inc)$' | cut -d/ -f1 | sort | uniq -c
+```
+
+1. Parse the two [driver source lists](../kernel/interfaces/build.py) with Clang's C++20 freestanding AArch64
+   flags, include paths and `PECTIN_RUST_{BOARD,DISPLAY,IOKIT,RP1,WIFI}` defines. With
+   `PECTIN_WIFI_NATIVE_RUNTIME=1` and `PECTIN_EL2_DIAGNOSTICS=0`, omit `cyw43455_debug.cpp` and include
+   `NATIVE_WIFI_SOURCES`. This gives 56 units and 2,272 sites. With those values reversed, use `SOURCES`
+   alone. Its 47 units give 2,129 sites, adding 17 in [the debug station](../drivers/wifi/cyw43455_debug.cpp)
+   and `publish_entry_classes` in [v3d_service.cpp](../drivers/gpu/v3d_service.cpp).
+2. Parse both [Stage 1 helpers](../kernel/pack.py) without the driver defines. Their 41 sites add 21.
+   Parse the EL1 and host bindings above as C with their respective include paths and targets. Their 36
+   header sites add 35 because [root_search.cpp](../kernel/runtime/root_search.cpp) also includes `kept_sites.h`.
+3. For each pass walk libclang cursors recursively, including local classes. Use `clang_isCursorDefinition`
+   for functions, methods, constructors, destructors, conversions and function templates. Exclude lambdas,
+   defaulted methods, implicit bodies, declarations, macros and template instantiations. Deduplicate by
+   normalized repository path and spelling line of the name. No two counted names share a line at this revision.
+   Restrict paths to the tracked inputs above. The selected totals are 1,551 in `.cpp`, 753 in `.hpp`,
+   38 in `.h` and four in `.inc`. Crate adapters, generated files, assembly and test sources are outside this count.
+4. Define `PECTIN_CPP_REFERENCE`, remove the Rust defines and repeat. Include the debug unit, the nine legacy C
+   sources with the Pi paths enabled, the two unlisted C++ units and standalone comparison headers. Parse
+   include-only fragments through their owners. Subtract every selected site before classifying the remainder.
+   [freeze_probe.cpp](../kernel/runtime/freeze_probe.cpp) supplies `rd_isr`, `sample_this_cpu`, `log_event`,
+   `probe_thread` and `start`. [wifi_native_scan_worker.cpp](../drivers/wifi/wifi_native_scan_worker.cpp)
+   supplies `run_passive_wcl_scan`. Neither file appears in the source lists. Confirm a consumer before porting
+   or deleting either. The separate [scan event callbacks](../drivers/wifi/wifi_native_scan_events.cpp) are built.
+
+When a caller changes, recheck its preprocessor branches and the other consumers of shared headers. Record the
+selected replacement and host evidence in the [file map](rust-migration.md#driver-and-metal-source-map). Keep
+the [8 GB Pi 5 checks](rust-migration.md#remaining-native-work-and-hardware-gates) and retirement independent.

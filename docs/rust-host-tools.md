@@ -1,0 +1,166 @@
+# Phase 21 · Host tools and installer
+
+The [26B131 boot argument encoder](rust-migration.md#integration-and-test-record) now runs in Rust in the
+production packer. Continue with image layout, then move the device tree and kernel preparation in separate
+steps. The installer can start with per-drive boot settings while the image work proceeds. Leave disk access
+and privileged installation until both producers and consumers of the disk plan have passed the existing
+file-backed checks.
+
+This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
+The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
+under `crates/`. Create packages only as their first implementation lands. A reference result, source move, Rust
+comparison, production switch, 8 GB Pi 5 check and reference removal are separate events.
+
+## First port
+
+The pilot moved [BootArguments](../kernel/image.py) to [boot_args.rs](../crates/tools-image-builder/src/boot_args.rs).
+[The packer](../kernel/pack.py) is the only producer. Stage 1 reads the layout before macOS starts. The Rust unit target
+reuses the three boot argument cases in [`ImageAbiTests`](../tests/test_fileset.py). The fourth case exercises payload
+transfers. All four can run without a kernelcache, firmware, a disk or elevated privileges.
+
+| Operation | Observable contract |
+| --- | --- |
+| Encode | Produce exactly 4,096 bytes in little-endian order. Preserve version fields, padding, the translated tree address at `0x60`, command at `0x6c` and actual RAM size at `0x478`. Reject inconsistent memory sizes and a tree below physical memory. |
+| Check the command | Preserve the byte-oriented option check, including mixed case and leading dashes. Reject AMFI overrides, embedded NUL and commands over 1,023 bytes. An unrelated option value containing `amfi` is valid. |
+| Locate the serial slot | Return `0x6c + command.len()`. Reject an existing `serial` option. Allow at most 1,014 bytes when reserving ` serial=3` and its NUL. A 1,023-byte command still encodes on its own. |
+
+Run the reference and [Bazel targets](../crates/tools-image-builder/BUILD.bazel) from the repository root.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_fileset.py -k ImageAbiTests
+bazelisk build --lockfile_mode=error //crates/tools-image-builder
+bazelisk test --lockfile_mode=error //crates/tools-image-builder:tests
+```
+
+The [host command](../crates/tools-image-builder/src/main.rs) accepts eleven little-endian 64-bit fields followed by
+the command bytes. Compare the full block, 32-bit slot, suffix and rejections against Python. Only the block is an
+image payload. Stage 1 uses the slot and suffix to enable serial logging when a working UART is selected for verbose
+output. Keep [runtime verification](../tests/runtime.py) checking the command recovered from the final image.
+The [installer source key](../tools/prepare/prepare.py) now includes the Rust producer.
+
+### Next independent steps
+
+1. **Image layout.** Take `align64`, `ImageLayout` and `output_file` from [image.py](../kernel/image.py).
+   Replay `RuntimeImage` and `ImageAbiTests.test_transfer_extent`. Compare payload ordering, empty spans, alignment,
+   zero fill, generated transfer instructions and cache cleaning. The image must end strictly before the mailbox.
+   A transfer may end exactly at its limit. An interrupted write must leave the previous output intact. Check all
+   callers of `output_file`, including [build.py](../kernel/build.py) and [patch.py](../kernel/patch.py).
+2. **Apple device tree.** Start with [appledt.py](../platform/device-tree/appledt.py) and the packer's
+   `serial_device_offset`. Replay [the five tree tests](../tests/test_tree.py). Compare both the serialized tree and
+   every reachable property's value offset and unpadded length. Preserve insertion order, duplicate sibling paths,
+   the placeholder flag, four-byte alignment and subtree removal. The packer also edits `nodes` and `children`
+   directly. Move those edits with the tree consumer before switching representations.
+3. **Installer settings.** Port `boot_command` and `boot_config` from [layout.py](../tools/prepare/layout.py) to
+   `tools-installer`. Run `test_boot_command_template`, `test_boot_logging_and_uart_console`,
+   `test_universal_boot_settings` and `test_installed_boot_files` in [test_prepare.py](../tools/prepare/test_prepare.py).
+   Compare the exact text for a common root UUID, including line endings, filtered board sections, the UART and HDMI
+   conflicts and optional fan settings. This part needs neither a disk writer nor the APFS helper.
+
+## Source map
+
+At the reference revision, 31 Python files, 14 shell files and nine Swift files live outside the test suites. The
+shell count includes five extensionless commands. Swift includes the package manifest. Another 15 Python files,
+32 shell files and one Swift file are under `tests/` or in the installer suites. One Wi-Fi verifier there also
+generates a production linker input. The counts include adapters and recipes. Keep
+[the public commands](tools.md) and the [Makefile](../Makefile) working as the implementations move.
+
+### Kernel and runtime
+
+The [manual build](runtime.md#build-and-verify) and installer converge on `make runtime`. Graphics supplies the
+signed bundle and Trusted Firmware-A supplies the startup stub. [kernel/build.py](../kernel/build.py) checks
+the inputs, translates the kernel, links EL1, builds the drivers, applies the final patches, prepares optional
+Rosetta translators and calls [pack.py](../kernel/pack.py). The packer links EL2 and assembles `BOOT/kernel_2712.img`.
+The build then copies the firmware files and runs [tests/runtime.py](../tests/runtime.py).
+
+| Source at `78de17a` | Owner and next boundary | Comparison |
+| --- | --- | --- |
+| `kernel/image.py` | `tools-image-builder` owns boot arguments, image layout, atomic output and shared BOOT validation. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
+| `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and empty CHRP bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
+| `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Separate radio payloads, trust records, memory reservations and Stage 1 assembly. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
+| `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
+| `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
+| `kernel/interfaces/build.py`, `apple_usb.py`, `host_kext.py`, `kernel/patch.py` | `tools-kernel-pack` builds freestanding objects and applies verified changes to the working copy. Keep the translated reference separate from the EL1-bound input. | [USB import tests](../tests/test_apple_usb.py), [host kext tests](../tests/test_host_kext.py), driver suites and intermediate image comparisons |
+| `kernel/build.py`, `tools/freestanding.py` | Keep top-level assembly in `tools-image-builder`. Give Bazel the compile and link steps. Preserve code checks shared by EL1, EL2 and the Rosetta hook as each caller moves. | Compare architecture, ABI, symbol and instruction checks, including EL2's distinct x18 rule. Run [CPU tests](../tests/cpu/run.py) and both runtime builds. |
+
+For full images, `pack.py` fills `/device-tree/chosen/random-seed` with 256 fresh bytes. Compare deterministic
+components byte for byte with identical inputs. For independent builds, locate and account for the seed by its
+indexed property and check the rest of the tree, the embedded copy and the remaining image. Preserve production
+randomness. Compare manual and installer builds against their own references because the installer omits the
+manual profile's extra signature records.
+
+### Build recipes and standalone tools
+
+| Source at `78de17a` | Owner and dependencies | Evidence before retirement |
+| --- | --- | --- |
+| `third_party/{mesa,llvm,tf-a}/build.sh` | Keep recipes, patches and pins in [third_party](../third_party/). Match [installer downloads](../tools/prepare/sources.py), including optional Intel LLVM inputs. | Rebuild with identical inputs. Check Mesa libraries and flags, Intel LLVM archive and TF-A `bl31.bin`. |
+| `graphics/build.sh`, `graphics/flags.sh`, `crates/tools-gpu-test/native/build.sh` | Bazel actions in the graphics owners and `tools-gpu-test` build the native adapters, LLVM passes, Mesa decoder and Rust archives for the requested architectures. | `make test-graphics` and [GPU diagnostic](../crates/tools-gpu-test/README.md) offline, then the physical GPU |
+| `graphics/metal/shaders/link.py`, `graphics/metal/build.py`, `graphics/metal/notices.py` | Extend [graphics-metal](../crates/graphics-metal/README.md). Keep the existing fixed compiler and slice converter. Generate headers, link slices, add notices, sign, then verify. | [Seven shader tests](../tests/graphics/test_shaders.py), all 29 program pins, [notice tests](../tests/test_notices.py), `make test-slice test-metal test-metal-intel` and the signed bundle |
+| `tools/rosetta/adapt.py`, `libraries.py` | Keep host orchestration outside the freestanding `rosetta-hook`. The [standalone command](rosetta.md#existing-installations) also uses the installer's restore and progress helpers. | Compare translator files, links, signatures, Intel libraries and cached translations. Exercise both Intel selections and run Intel apps on the Pi. |
+| `tools/graphics/boot_logo.swift` | Keep AppKit drawing on macOS. Move palette and run encoding into `tools-image-builder` when changing the [generator](tools.md#regenerate-the-boot-logo). | Compare the 336 × 224 RLE output on identical pixels and check its placement in the first `0x6000` image bytes. |
+| `tools/graphics/metallib.py`, `tools/hevc/contexts.py` | Keep the offline library reader separate from the runtime. Keep the CABAC generator with the HEVC table owner. | Compare list, slices, extract and extract-all on local archives. Regenerate [cabac.h](../media/hevc/lib/cabac.h) from the pinned HM header with Clang. `make test-hevc` exercises generated data. |
+| `tools/storage/boot/pectin-boot`, `setup.sh` | This [optional Pi command](../tools/storage/boot/README.md) has its own installation and permission model. Preserve explicit setup, drive selection and unprivileged inspection. | [Boot tests](../tests/test_boot.py) redirect shell paths in temporary copies. Use test-only wiring for Rust. Check selection, clones, stale mounts and uninstall on the Pi. |
+| `crates/tools-lab/prepare.py`, `src/sample.sh`, `recovery/{init,lease,pctl-recovery}` | [tools-lab](../crates/tools-lab/README.md) already owns the controller. At the baseline, Python assembles recovery, the sampler runs on macOS and the other scripts run in Linux recovery. Recheck the current owner before starting. | The baseline `:tests` suite is lint and formatting only. Verify image contents, sample parsing, DHCP recovery, status, staging, rollback and one-time boot separately. |
+
+## Installer and drive safety
+
+Keep [`./pectin-prepare`](../pectin-prepare) as the public entry point. The wrapper checks the Apple silicon host
+and Xcode, sets the search path and a private umask, then builds and runs the Swift executable. Keep the Swift UI,
+system interfaces and [package manifest](../tools/prepare/Package.swift) alongside the portable `tools-installer`
+logic as it moves. The following paths are relative to [tools/prepare](../tools/prepare/).
+
+| Stage | Reference | Contract to verify |
+| --- | --- | --- |
+| Consent and process control | [Sources/Prepare/main.swift](../tools/prepare/Sources/Prepare/main.swift), `Sources/PectinSetup/{Process,Progress}.swift`, `progress.py` | Keep prompts, cancellations, argument boundaries, terminal process group, exit status and per-pass byte progress. Preserve the separate confirmation for legacy setup removal. |
+| Media | `Sources/PectinSetup/{Release,Media}.swift`, `restore.py`, `sources.py` | Check exact release, archive size, digest, protected partial downloads and the Erase identity. Verify compressed members and unpacked payloads. Keep LZFSE, Apple image handling, tool checks and dependency downloads at their existing interfaces. |
+| Runtime | `Sources/PectinSetup/Preparation.swift`, [prepare.py](../tools/prepare/prepare.py), `26B131.json` | Keep private scratch cleanup, the build lock, source-key reuse and format 5 receipt. `build` stops before disk planning. An explicit `--runtime` still requires verification. |
+| Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) | Compare partition CRCs and UUIDs, per-drive BOOT files, sparse extents, detached xART role update, System/Data group, iBoot verification and the ordered `writes.json`. |
+| Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
+| Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
+
+The installer and writer share two boundaries that deserve independent review.
+
+- **Runtime reuse.** `source_key` enumerates directories explicitly. Include each new producer and its build inputs.
+  Check a rebuild, then reuse of the same verified output. `make graphics` clears the installer stamp and receipt.
+  An explicit `--runtime` skips source comparison, so it cannot prove which implementation built an image.
+  Keep the prebuilt path usable without a source-build toolchain.
+- **Write plan.** Retain 512-byte sectors and the 31,000,000,000-byte minimum, or 60,000,000,000 for Intel apps.
+  Use identical fixture UUIDs for byte comparisons. Preserve `file`, `offset`, `skip`, `length` and optional
+  `sourceSize`. Check all ranges, overlaps and file sizes before the first write. Keep iBoot and system extents
+  ahead of FAT, backup GPT and finally the primary GPT with the cleared store. Require the existing `ERASE`
+  confirmation and recheck the target. Skipping read-back still requires complete writes and synchronization.
+
+## Verification
+
+### Reference results
+
+On December 28, 2026, the reference tools and tests at `78de17a` gave these results on an Apple silicon Mac running
+macOS 27.3 (26C62) with Python 3.15.3. These checks used temporary files. No target disk or Pi was involved.
+
+| Command from the repository root | Result | What it covers |
+| --- | --- | --- |
+| `make test-fileset` | 36 passed | Fileset and image 17, bindings 7, tree 5, USB 5, host kext 2 |
+| `make test-notices` | 2 passed | Complete, missing and stale notices |
+| `make test-boot` | 13 passed | BOOT CLI, setup and mocked disk operations |
+| `swift test --package-path tools/prepare` | 11 passed | [Swift tests](../tools/prepare/Tests/PectinSetupTests/PreparationTests.swift) with simulated drives and regular files |
+| `python3 -B tools/prepare/test_prepare.py` | 25 passed, 1 skipped | Installer fixtures including selected shell fragments. The Rosetta package was absent, so the translator signature check did not run. |
+
+### Qualifying a replacement
+
+1. Run the same inputs through the reference and Bazel-built Rust target. Keep existing assertions and compare
+   failure behavior and outputs. Preserve cases that access implementation details in the owning crate. Include
+   the normal and optimized Rust tests in [CI](../.github/workflows/ci.yml). Keep private inputs, signatures and
+   lab operations outside shared caches under the [cache policy](rust-migration.md#cache-and-ci-policy).
+2. On a Mac with the [local inputs](runtime.md#local-prerequisites), verify a fresh `make runtime` and `make test`.
+   Check [driver scripts](../tests/drivers.sh) including the [GPT fixture](../tests/drivers/gpt_fixture.py),
+   [graphics](../tests/graphics.sh), [Metal](../tests/metal.sh) and [Wi-Fi](../tests/wifi.sh) as applicable.
+   `make test-cpu` runs separately with QEMU. The standalone [Wi-Fi ABI](../tests/wifi/verify_wifi_native_abi.py)
+   and [image](../tests/wifi/verify_wifi_image.py) checks require their own inputs. Check which Intel suites ran.
+3. Run [`./pectin-prepare build`](../tools/prepare/README.md#development) from the same sources without
+   `--runtime`. Confirm it rebuilt with the Rust tool and check reuse separately. Verify signatures and notices
+   for every affected bundle. Consult [credits](../ACKNOWLEDGMENTS.md) and [distribution](runtime.md#runtime-distribution)
+   before moving or replacing adapted work. Keep Cam396's Project Malum credit and third-party notices.
+4. Before retiring a boot-affecting reference, record an authorized [8 GB Pi 5 trial](../tests/pi/README.md)
+   with build, firmware, boot medium and peripherals. For the pilot verify normal and verbose UART startup,
+   reported RAM, graphical login and the selected root. For graphics, run the [fixed probe](../tests/pi/build-fixed.sh)
+   on the board after building it on the Mac. For the installer, separately verify a confirmed spare-drive install,
+   read-back, eject and first startup. Explain any host-only exception in the migration record.
