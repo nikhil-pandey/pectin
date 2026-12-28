@@ -220,8 +220,9 @@ impl Texture {
         two_plane: bool,
     ) -> Blit {
         let images = if self.volume {
-            // The depth error precedes a missing-level error. Never shift by an unchecked level.
-            self.images.wrapping_shr(level as u32).max(1)
+            // A depth refusal precedes a missing-level refusal. Past the last
+            // possible mip even the largest volume has shrunk to one plane.
+            (self.images >> level.min(MAX_LEVELS)).max(1)
         } else {
             self.images
         };
@@ -303,10 +304,19 @@ impl Run {
         source_slice: usize,
         destination_slice: usize,
     ) -> RunError {
-        // Preserve the native unsigned range arithmetic for explicit blits.
+        // Check the whole run before native code shifts dimensions or indexes a slice.
+        let exceeds =
+            |start: usize, count: usize, limit: usize| start > limit || count > limit - start;
         if self.levels != 0
-            && (self.source_level.wrapping_add(self.levels) > source.levels
-                || self.destination_level.wrapping_add(self.levels) > destination.levels)
+            && (exceeds(
+                self.source_level,
+                self.levels,
+                source.levels.min(MAX_LEVELS),
+            ) || exceeds(
+                self.destination_level,
+                self.levels,
+                destination.levels.min(MAX_LEVELS),
+            ))
         {
             return RunError::Levels;
         }
@@ -317,8 +327,8 @@ impl Run {
             if source_slice != 0 || destination_slice != 0 || self.slices != 1 {
                 return RunError::Volume;
             }
-        } else if source_slice.wrapping_add(self.slices) > source.images
-            || destination_slice.wrapping_add(self.slices) > destination.images
+        } else if exceeds(source_slice, self.slices, source.images)
+            || exceeds(destination_slice, self.slices, destination.images)
         {
             return RunError::Slices;
         }
@@ -350,18 +360,21 @@ impl Strides {
         depth: usize,
     ) -> BufferPlan {
         let pitch = if self.row == 0 { bytes } else { self.row };
-        // Buffer blits require an explicit plane stride. Their native NSUInteger
-        // calculations wrap, unlike the checked CPU pointer arithmetic above.
-        let span = rows.wrapping_sub(1).wrapping_mul(pitch).wrapping_add(bytes);
+        // Buffer blits require an explicit plane stride. A wrapped span cannot
+        // fit in a plane or a buffer, even when the final row is tightly packed.
+        let span = rows
+            .checked_sub(1)
+            .and_then(|count| count.checked_mul(pitch))
+            .and_then(|last_row| last_row.checked_add(bytes));
         let extent = depth
-            .wrapping_sub(1)
-            .wrapping_mul(self.plane)
-            .wrapping_add(span);
+            .checked_sub(1)
+            .and_then(|count| count.checked_mul(self.plane))
+            .and_then(|last_plane| last_plane.checked_add(span?));
         let error = if pitch < bytes {
             BufferError::Row
-        } else if depth > 1 && self.plane < span {
+        } else if depth > 1 && span.is_none_or(|size| self.plane < size) {
             BufferError::Plane
-        } else if offset > length || extent > length - offset {
+        } else if offset > length || extent.is_none_or(|size| size > length - offset) {
             BufferError::Bounds
         } else {
             BufferError::None
