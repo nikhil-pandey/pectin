@@ -18,3 +18,6 @@ mod modes;
 mod monitor_ffi;
 mod scanout;
 mod scanout_ffi;
+
+#[cfg(test)]
+mod tests;

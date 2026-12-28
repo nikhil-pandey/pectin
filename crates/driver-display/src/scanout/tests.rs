@@ -1,0 +1,200 @@
+//! Sampling and swap cases from tests/drivers/scanout_host_test.cpp.
+use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, woke};
+
+#[test]
+fn compositing() {
+    for alpha in 0..=255 {
+        for dst in 0..=255 {
+            for src in 0..=255 {
+                let expected = src + (dst * (255 - alpha) + 127) / 255;
+                assert_eq!(channel(src, dst, 255 - alpha), expected.min(255));
+            }
+        }
+    }
+    assert_eq!(over(0x0001_0203, 0x4011_2233), 0x4011_2233);
+    assert_eq!(over(0x8001_0203, 0xff02_0406), 0xff02_0406);
+    assert_eq!(over(0x80f0_4021, 0xffff_ffff), 0xffff_bfa0);
+
+    for input in 1..=192 {
+        for output in 1..=192 {
+            let mut samples = Samples::new(input, output);
+            for i in 0..output {
+                assert_eq!(samples.index, i * input / output);
+                samples.advance();
+            }
+        }
+    }
+}
+
+#[test]
+fn cursor_scaling() {
+    for size in [64, 85, 128, 192, 230, 256, 512] {
+        for skip in 0..size {
+            let part = span(128, size, skip, size - skip);
+            assert!(part.offset + part.axis.input <= 128);
+            assert_eq!(part.axis.output, size - skip);
+            if size == 128 || size == 64 {
+                assert_eq!(part.offset, skip * (128 / size));
+                continue;
+            }
+            // Clipping must preserve the sampling position to within 1/64 of a pixel.
+            let phase = |bits: u32| ((bits ^ 64) as i32 - 64) * 1024;
+            let start = (part.offset * 65536) as i32 + phase(part.axis.phase);
+            let full = span(128, size, 0, size);
+            let expected = phase(full.axis.phase) + (skip * full.axis.increment) as i32;
+            assert!(start <= expected && expected - start < 1024);
+        }
+    }
+}
+
+#[test]
+fn flip_wait() {
+    // The list switches shortly after the frame interrupt.
+    for frame in [6944, 8333, 16667] {
+        for lag in [1, 300, 1500] {
+            let start = 1000;
+            let mut now = start;
+            let mut left = 0;
+            while now < frame + lag {
+                let interrupt = (now / frame + 1) * frame;
+                let timeout = now + sleep_us(left, 45_000 - (now - start));
+                now = interrupt.min(timeout);
+                left = woke(left, interrupt <= timeout);
+            }
+            assert!((frame + lag..frame + lag + 200).contains(&now));
+        }
+    }
+    assert_eq!(sleep_us(0, 45_000), 20_000);
+    assert_eq!(sleep_us(0, 50), 50);
+    let mut left = woke(0, true);
+    for _ in 0..10 {
+        assert_eq!(sleep_us(left, 45_000), 200);
+        assert_eq!(sleep_us(left, 50), 50);
+        left = woke(left, false);
+    }
+    assert_eq!(sleep_us(left, 45_000), 20_000);
+}
+
+#[test]
+fn receipts() {
+    const POLL: u64 = 0x8000_0001;
+    const EMPTY: Receipts = Receipts {
+        issued: 0,
+        accepted: 0,
+        history: 0,
+        open: false,
+    };
+    let mut client = EMPTY;
+    assert!(!client.ready(0, 1) && !client.ready(0, POLL));
+    assert_eq!(client.begin(), 1);
+    assert_eq!(client.begin(), 0);
+    assert!(!client.claim(0) && !client.claim(2) && !client.claim(0x1_0000_0001));
+    assert!(client.claim(1));
+    client.complete(1);
+    assert!(client.ready(1, 1) && !client.ready(0x1_0000_0001, POLL));
+    assert!(!client.ready(1, 0x1_0000_0001));
+    assert!(!client.claim(1));
+    assert_eq!(client.begin(), 2);
+    assert!(!client.claim(1) && client.claim(2));
+    assert!(!client.ready(2, POLL) && client.ready(1, POLL));
+    assert_eq!(client.begin(), 3);
+    assert!(client.claim(3));
+    client.complete(3);
+    assert!(!client.ready(1, 1) && client.ready(1, 0x8000_0000));
+    for ticket in 4..=18 {
+        assert_eq!(client.begin(), ticket);
+        client.open = false; // SwapReceipts::cancel_all
+        assert!(!client.ready(ticket.into(), POLL));
+    }
+    assert!(client.ready(3, POLL) && !client.ready(1, POLL));
+    assert_eq!(client.begin(), 19);
+    assert!(!client.ready(3, POLL) && client.ready(3, 1));
+
+    let mut wrap = Receipts {
+        issued: u32::MAX,
+        accepted: u32::MAX,
+        history: u16::MAX,
+        open: false,
+    };
+    assert_eq!(wrap.begin(), 1);
+    assert!(!wrap.ready(u32::MAX.into(), POLL) && !wrap.ready(1, POLL));
+    wrap.complete(u32::MAX);
+    assert_eq!((wrap.accepted, wrap.history), (0, 0));
+
+    // A cursor swap overtakes the desktop swap.
+    let mut overlap = EMPTY;
+    assert_eq!(overlap.begin(), 1);
+    assert!(overlap.claim(1));
+    assert_eq!(overlap.begin(), 2);
+    assert!(!overlap.ready(1, POLL) && !overlap.ready(2, POLL));
+    assert!(overlap.claim(2));
+    overlap.complete(2);
+    assert!(overlap.ready(2, POLL) && !overlap.ready(1, POLL));
+    overlap.complete(1);
+    assert!(overlap.ready(1, POLL) && overlap.ready(2, POLL));
+    assert_eq!(overlap.accepted, 2);
+}
+
+#[test]
+fn awaited_swaps() {
+    const EMPTY: Awaited = Awaited {
+        pictures: [Picture {
+            ticket: 0,
+            surface: 0,
+            displays: 0,
+        }; 8],
+        count: 0,
+        issued: 0,
+    };
+    let mut swaps = EMPTY;
+    assert_eq!(swaps.open(0), 0);
+    assert!(!swaps.defer(7, 0));
+    assert_eq!(swaps.close(1), None);
+    let first = swaps.open(7);
+    let second = swaps.open(7);
+    assert!(first != 0 && second != 0 && first != second);
+    assert!(swaps.defer(7, 0) && !swaps.defer(6, 0));
+    let next = swaps.open(6);
+    assert!(!swaps.waiting(first) && swaps.waiting(second));
+    assert!(!swaps.waiting(next) && !swaps.waiting(0));
+    assert_eq!(swaps.close(first), Some(0));
+    assert_eq!(swaps.close(first), None);
+    assert_eq!(swaps.close(second), Some(1));
+    assert!(!swaps.defer(7, 0) && !swaps.waiting(second));
+    assert!(swaps.defer(6, 0) && swaps.defer(6, 0));
+    assert_eq!(swaps.close(next), Some(1));
+    assert_eq!(swaps.count, 0);
+    let mut tickets = [0; 8];
+    for ticket in &mut tickets {
+        *ticket = swaps.open(5);
+        assert_ne!(*ticket, 0);
+    }
+    assert_eq!(swaps.open(5), 0);
+    assert!(swaps.defer(5, 0));
+    for ticket in tickets {
+        assert_eq!(swaps.close(ticket), Some(u32::from(ticket == tickets[7])));
+    }
+    swaps.issued = u32::MAX;
+    assert_eq!(swaps.open(5), 1);
+
+    // Each display remembers its own swap, even when the surface is mirrored.
+    let mut two = EMPTY;
+    let one = two.open(3);
+    let other = two.open(4);
+    let mirrored = two.open(5);
+    assert_eq!(two.displays(3), Some(0));
+    assert!(two.defer(3, 0) && two.defer(4, 1));
+    assert!(two.defer(5, 0) && two.defer(5, 1));
+    assert_eq!(two.displays(3), Some(1));
+    assert_eq!(two.displays(4), Some(2));
+    assert_eq!(two.displays(5), Some(3));
+    assert_eq!(two.displays(9), None);
+    let newer = two.open(3);
+    assert_eq!(two.displays(3), Some(1));
+    assert!(!two.waiting(newer));
+    assert_eq!(two.close(one), Some(1));
+    assert_eq!(two.displays(3), Some(0));
+    assert_eq!(two.close(other), Some(2));
+    assert_eq!(two.close(mirrored), Some(3));
+    assert_eq!(two.close(newer), Some(0));
+}

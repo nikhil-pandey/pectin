@@ -6,6 +6,9 @@
 
 use crate::{hdr, link};
 
+#[cfg(test)]
+mod tests;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rect {

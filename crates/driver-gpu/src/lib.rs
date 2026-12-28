@@ -12,3 +12,6 @@ mod memory;
 mod queue;
 mod recovery;
 mod submission;
+
+#[cfg(test)]
+mod tests;

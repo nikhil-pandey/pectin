@@ -1,0 +1,163 @@
+//! Mode selection and firmware buffers from tests/drivers/hotplug_host_test.cpp.
+use crate::hotplug::{candidates, frame_ticks};
+use crate::link::{Axis, Request, Storage, raster};
+use crate::modes::{Mode, Plane, Settings, disjoint, firmware_size};
+
+#[test]
+fn modes() {
+    let none = Mode::default();
+    let hd = Mode::new(1920, 1080);
+    let xga = Mode::new(1024, 768);
+    let mut out = [none; 4];
+    assert_eq!(candidates(none, hd, &mut out), 2);
+    assert_eq!([out[0].width, out[1].width], [1920, 1024]);
+    assert_eq!(
+        candidates(Mode::new(1280, 720), Mode::new(2560, 1440), &mut out),
+        4
+    );
+    assert_eq!(out.map(|m| m.width), [1280, 2560, 1920, 1024]);
+    assert_eq!(candidates(none, Mode::new(5120, 2880), &mut out), 2);
+    assert_eq!(out[0].width, 1920);
+    assert_eq!(candidates(none, none, &mut out), 2);
+    assert_eq!(candidates(xga, xga, &mut out), 2);
+    assert_eq!([out[0].width, out[1].width], [1024, 1920]);
+}
+
+#[test]
+fn firmware_scanouts() {
+    let page = 16_384;
+    let mode = Mode::new(1920, 1080);
+    let settings = Settings {
+        mode,
+        depth: 32,
+        pitch: 7680,
+        virtual_size: mode,
+    };
+    let hdmi0 = Plane {
+        address: 0x3f40_0000,
+        mode,
+        pitch: 0,
+    };
+    let hdmi1 = Plane {
+        address: 0x3ec0_0000,
+        mode,
+        pitch: 7680,
+    };
+    let first = firmware_size(&settings, &hdmi0, page);
+    let second = firmware_size(&settings, &hdmi1, page);
+    assert_eq!(first, 8_294_400);
+    assert_ne!(second, 0);
+    assert!(disjoint(hdmi0.address, first, hdmi1.address, second, page));
+    assert!(!disjoint(hdmi0.address, first, hdmi0.address, first, page));
+
+    for bad in [
+        Plane {
+            pitch: 4096,
+            ..hdmi1
+        },
+        Plane {
+            address: 0x3fff_0000,
+            ..hdmi1
+        },
+        Plane {
+            mode: Mode::new(640, 1080),
+            ..hdmi1
+        },
+    ] {
+        assert_eq!(firmware_size(&settings, &bad, page), 0);
+    }
+    let overlapping = hdmi0.address + u64::from(page);
+    assert!(!disjoint(hdmi0.address, first, overlapping, second, page));
+}
+
+#[test]
+fn frame_period() {
+    assert_eq!(frame_ticks(54_000_000, 144_000, 60_000), 375_000);
+    assert_eq!(frame_ticks(54_000_000, 0, 60_000), 900_000);
+    assert_eq!(frame_ticks(54_000_000, 0, 0), 900_000);
+}
+
+// Mode requests from tests/drivers/hdmi_kms_notify_test.cpp. The native
+// workload also checks register writes, locking and notification order.
+const HD: Request = Request {
+    h: Axis {
+        active: 1920,
+        blanking: 280,
+        front: 88,
+        sync: 44,
+    },
+    v: Axis {
+        active: 1080,
+        blanking: 45,
+        front: 4,
+        sync: 5,
+    },
+    hpositive: true,
+    vpositive: true,
+    hz: 148_500_000,
+};
+const ADDRESS: u64 = 0x1_0000_0000;
+
+#[test]
+fn mode_timing() {
+    for horizontal in [false, true] {
+        let accepts = |axis| {
+            let mut request = HD;
+            if horizontal {
+                request.h = axis;
+            } else {
+                request.v = axis;
+            }
+            raster(&request, ADDRESS, 7680).is_some()
+        };
+        let mut edge = if horizontal { HD.h } else { HD.v };
+        assert!(!accepts(Axis { active: 0, ..edge }));
+        assert!(!accepts(Axis {
+            blanking: 0,
+            ..edge
+        }));
+        assert!(!accepts(Axis { sync: 0, ..edge }));
+        edge.blanking = edge.front + edge.sync;
+        assert!(!accepts(edge));
+        edge.blanking += 1;
+        assert!(accepts(edge));
+        edge.front = 0;
+        assert!(accepts(edge));
+        edge.front = u16::MAX;
+        assert!(!accepts(edge));
+    }
+    for hz in [24_999_999, 600_000_001] {
+        assert!(raster(&Request { hz, ..HD }, ADDRESS, 7680).is_none());
+    }
+    let mut beyond = HD;
+    beyond.v.sync = 32;
+    beyond.v.blanking = 33 + beyond.v.front;
+    assert!(raster(&beyond, ADDRESS, 7680).is_none());
+    beyond = HD;
+    beyond.v.blanking = 512 + beyond.v.sync + beyond.v.front;
+    assert!(raster(&beyond, ADDRESS, 7680).is_none());
+}
+
+#[test]
+fn mode_storage() {
+    let top = 1 << 40;
+    let end_aligned = top - 7680 * u64::from(HD.v.active);
+    let fits = |address, stride, slot| {
+        let storage = Storage {
+            address,
+            stride,
+            slot,
+            height: HD.v.active,
+        };
+        storage.fits() && raster(&HD, address, stride).is_some()
+    };
+    for address in [top, end_aligned + 1, u64::MAX, 0] {
+        assert!(!fits(address, 7680, 0x600));
+    }
+    assert!(!fits(ADDRESS, 1 << 17, 0x600));
+    assert!(!fits(ADDRESS, 7680, 4087));
+    assert!(!fits(ADDRESS, 7680, 4095));
+    assert!(fits(end_aligned, 7680, 4086));
+    assert!(!fits(ADDRESS, 7679, 0x600));
+    assert!(fits(ADDRESS, 7680, 0x600));
+}

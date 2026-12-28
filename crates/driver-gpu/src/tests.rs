@@ -1,0 +1,277 @@
+//! Memory, queue and recovery cases from tests/drivers/gpu_host_test.cpp.
+use crate::memory::{BufferUse, PageRange, PhysicalRun, populate};
+use crate::queue::{Exception, History, MAX_BUFFERS, Outcome, disjoint, room};
+use crate::recovery::{Overflow, Reserve, State, finish_writes, retry_due, transition};
+
+#[test]
+fn page_table() {
+    const SPAN: PageRange = PageRange { first: 1, end: 4 };
+    const LIMIT: u64 = 1 << 36;
+    const EMPTY: [u32; 5] = [99, 0, 0, 0, 77];
+
+    // Apply the runs to ordinary memory. A zero entry rolls back prior writes.
+    fn install(table: &mut [u32; 5], length: u64, next: impl FnMut(u64) -> PhysicalRun) -> bool {
+        populate(SPAN, length, next, |first, count, entry| {
+            for i in 0..count {
+                table[(first + i) as usize] = if entry == 0 { 0 } else { entry + i };
+            }
+        })
+    }
+
+    for (range, length) in [
+        (SPAN, 0),
+        (SPAN, 12_289),
+        (PageRange::default(), 4096),
+        (SPAN, u64::MAX),
+    ] {
+        assert!(!populate(
+            range,
+            length,
+            |_| unreachable!(),
+            |_, _, _| unreachable!()
+        ));
+    }
+    let run = |address, bytes| PhysicalRun { address, bytes };
+    let mut table = EMPTY;
+    for split in 1..=4096 {
+        assert!(install(&mut table, 8193, |offset| {
+            if offset == 0 {
+                run(0x4000, split)
+            } else if offset == split {
+                run(0x4000 + split, 8192 - split)
+            } else {
+                assert_eq!(offset, 8192);
+                run(LIMIT - 4096, 4096)
+            }
+        }));
+        assert_eq!(&table[1..4], &[0x3000_0004, 0x3000_0005, 0x30ff_ffff]);
+        table[1..4].fill(0);
+        assert_eq!(table, EMPTY);
+    }
+    for (address, bytes) in [
+        (0, 4096),
+        (0x8000, 0),
+        (0x8001, 16),
+        (LIMIT, 4096),
+        (LIMIT - 4096, 4097),
+    ] {
+        assert!(!install(&mut table, 8193, |offset| {
+            if offset == 0 {
+                run(4096, 4096)
+            } else {
+                run(address, bytes)
+            }
+        }));
+        assert_eq!(table, EMPTY);
+    }
+    assert!(!install(&mut table, 4096, |offset| {
+        run(if offset == 0 { 0x10000 } else { 0x20800 }, 2048)
+    }));
+    assert_eq!(table, EMPTY);
+    assert!(install(&mut table, 6144, |offset| {
+        run(if offset == 0 { 0x1000 } else { 0x8000 }, 4096)
+    }));
+    assert_eq!(table, [99, 0x3000_0001, 0x3000_0008, 0, 77]);
+}
+
+#[test]
+fn releases() {
+    const EMPTY: BufferUse = BufferUse {
+        users: 0,
+        released: false,
+    };
+    let mut idle = EMPTY;
+    assert!(!idle.released);
+    assert!(idle.release());
+    assert!(idle.released);
+
+    let mut busy = EMPTY;
+    assert!(busy.pin() && busy.pin());
+    assert!(!busy.release() && busy.released);
+    assert!(!busy.unpin());
+    assert!(busy.unpin());
+    assert_eq!(busy.users, 0);
+
+    let mut kept = EMPTY;
+    assert!(kept.pin() && !kept.unpin());
+    assert_eq!(kept.users, 0);
+    for _ in 0..255 {
+        assert!(kept.pin());
+    }
+    assert!(!kept.pin());
+    assert_eq!(kept.users, 255);
+}
+
+#[test]
+fn queue_room() {
+    assert!(room(256, 0, false));
+    assert!(room(256 + 63, 63, false));
+    assert!(!room(64, 64, false));
+    assert!(!room(256 + 64, 64, false));
+    assert!(room(64, 64, true));
+    assert!(room(255 + 64, 64, true));
+    assert!(!room(256, 0, true));
+}
+
+#[test]
+fn independence() {
+    // Empty and oversized counts are rejected by the ABI before slice creation.
+    const N: usize = MAX_BUFFERS as usize;
+    let mut a: [u32; N] = core::array::from_fn(|i| i as u32 + 1);
+    let b: [u32; N] = core::array::from_fn(|i| MAX_BUFFERS + i as u32 + 1);
+    assert!(disjoint(&a, &b));
+    a[0] = b[N - 1];
+    assert!(!disjoint(&a, &b));
+    assert!(!disjoint(&b, &a));
+    assert!(disjoint(&a, &b[..N - 1]));
+    a[N - 1] = b[0];
+    assert!(!disjoint(&a, &b[..1]));
+}
+
+#[test]
+fn completions() {
+    use Outcome::*;
+    // JobFault values from drivers/gpu/jobs.h.
+    const NONE: u8 = 0;
+    const TIMEOUT: u8 = 1;
+    const PAGE: u8 = 2;
+    const OTHER: u8 = 4;
+
+    let mut history = History {
+        completed: 0,
+        expired_through: 0,
+        next: 0,
+    };
+    let mut entries = [Exception {
+        sequence: 0,
+        outcome: Pending,
+        fault: NONE,
+    }; 3];
+    assert!(matches!(history.result(&entries, 0).outcome, Succeeded));
+    assert!(matches!(history.result(&entries, 1).outcome, Pending));
+    history.retire(&mut entries, 1, false, false, OTHER);
+    history.retire(&mut entries, 2, false, false, OTHER);
+    history.retire(&mut entries, 3, true, true, OTHER);
+    for i in 4..1000 {
+        history.retire(&mut entries, i, true, false, OTHER);
+    }
+    assert!(matches!(history.result(&entries, 1).outcome, Failed));
+    assert!(matches!(history.result(&entries, 2).outcome, Failed));
+    assert!(matches!(history.result(&entries, 3).outcome, Cancelled));
+    assert!(matches!(history.result(&entries, 4).outcome, Succeeded));
+    assert!(matches!(history.result(&entries, 1000).outcome, Pending));
+    history.retire(&mut entries, 1000, false, false, OTHER);
+    assert!(matches!(history.result(&entries, 1).outcome, Expired));
+    assert!(matches!(history.result(&entries, 2).outcome, Failed));
+    assert!(matches!(history.result(&entries, 3).outcome, Cancelled));
+    assert!(matches!(history.result(&entries, 999).outcome, Succeeded));
+    assert!(matches!(history.result(&entries, 1000).outcome, Failed));
+
+    history.retire(&mut entries, 1001, false, false, TIMEOUT);
+    history.retire(&mut entries, 1002, false, false, PAGE);
+    history.retire(&mut entries, 1003, false, true, TIMEOUT);
+    assert_eq!(history.result(&entries, 1001).fault, TIMEOUT);
+    assert_eq!(history.result(&entries, 1002).fault, PAGE);
+    assert!(matches!(history.result(&entries, 1003).outcome, Cancelled));
+    for i in [1003, 1000, 999, 1004, 0] {
+        assert_eq!(history.result(&entries, i).fault, NONE);
+    }
+    history.retire(&mut entries, 1004, false, false, OTHER);
+    assert_eq!(history.result(&entries, 1004).fault, OTHER);
+}
+
+#[test]
+fn coherency() {
+    for fail_at in 0..3 {
+        let mut calls = 0;
+        let clean = finish_writes(|value, busy| {
+            let expected = if calls == 0 { (256, 256) } else { (5, 1) };
+            assert_eq!((value, busy), expected);
+            calls += 1;
+            calls - 1 != fail_at
+        });
+        assert_eq!(clean, fail_at == 2);
+        assert_eq!(calls, if fail_at == 0 { 1 } else { 2 });
+    }
+}
+
+#[test]
+fn recovery() {
+    let mut waits = 0;
+    let attempt = |offset, command, stalled: bool, waits: &mut u32| {
+        let mut reads = 0;
+        transition(
+            offset,
+            |reg, value| assert_eq!((reg, value), (offset, command)),
+            |reg| {
+                assert_eq!(reg, offset);
+                reads += 1;
+                if stalled || reads == 1 {
+                    0xfa
+                } else if reads == 2 {
+                    0xfb
+                } else {
+                    0xf0
+                }
+            },
+            |us| {
+                assert_eq!(us, 1);
+                *waits += 1;
+            },
+        )
+    };
+    assert!(attempt(0x400, 1 << 29, false, &mut waits));
+    assert_eq!(waits, 2);
+    assert!(!attempt(0, 4, true, &mut waits));
+    assert_eq!(waits, 100_002);
+
+    let mut now = 15;
+    let stalled = now;
+    now += 999_999;
+    assert!(!retry_due(now, stalled));
+    now += 1;
+    assert!(retry_due(now, stalled));
+    assert!(attempt(0, 4, false, &mut waits));
+    let failed_restore = now;
+    assert!(!retry_due(now, failed_restore));
+    now += 1_000_000;
+    assert!(retry_due(now, failed_restore));
+    assert!(attempt(0, 4, false, &mut waits));
+}
+
+#[test]
+fn tile_retirement() {
+    const EMPTY: Overflow = Overflow {
+        handles: [0; 4],
+        count: 0,
+        borrowed: false,
+    };
+    let mut pool = Reserve {
+        state: State::Free,
+        address: 0,
+        bytes: 0,
+    };
+    let mut first = EMPTY;
+    let mut second = EMPTY;
+    assert!(!first.borrow(&mut pool));
+    pool.address = 4096;
+    pool.bytes = 2 * 1024 * 1024;
+    assert!(first.borrow(&mut pool));
+    assert!(!first.borrow(&mut pool) && !second.borrow(&mut pool));
+    first.handles = [10, 11, 12, 13];
+    first.count = 4;
+    assert_eq!(first.count + u32::from(first.borrowed), 5);
+    // Rust returns a count. Only the native caller releases idle handles.
+    assert_eq!(first.retire(&mut pool, true), 4);
+    assert_eq!(first.handles, [10, 11, 12, 13]);
+    assert!(first.count == 0 && !first.borrowed);
+    assert!(second.borrow(&mut pool));
+    assert_eq!(first.retire(&mut pool, true), 0);
+    assert!(!first.borrow(&mut pool));
+    second.handles[0] = 82;
+    second.count = 1;
+    assert_eq!(second.retire(&mut pool, false), 1);
+    assert!(second.count == 0 && !second.borrowed);
+    assert_eq!(second.retire(&mut pool, true), 0);
+    assert!(pool.state == State::Quarantined && !first.borrow(&mut pool));
+}

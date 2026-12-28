@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -10,29 +10,39 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+GPU_SRCS = [
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/memory.rs",
+    "src/queue.rs",
+    "src/recovery.rs",
+    "src/submission.rs",
+]
+
 rust_static_library(
     name = "driver-gpu",
-    srcs = [
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/memory.rs",
-        "src/queue.rs",
-        "src/recovery.rs",
-        "src/submission.rs",
-    ],
+    srcs = GPU_SRCS,
     crate_name = "pectin_driver_gpu",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = GPU_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-gpu"],
+    targets = [":driver-gpu", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-gpu"],
+    targets = [":driver-gpu", ":unit"],
 )
 
 test_suite(
@@ -40,6 +50,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:gpu_host_cpp",
         "//tests/drivers:gpu_host_rust",
         "//tests/drivers:gpu_service",

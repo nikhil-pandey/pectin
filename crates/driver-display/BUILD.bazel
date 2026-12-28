@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -11,35 +11,48 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+DISPLAY_SRCS = [
+    "src/ddc.rs",
+    "src/edid.rs",
+    "src/edid_ffi.rs",
+    "src/hdr.rs",
+    "src/hotplug.rs",
+    "src/lib.rs",
+    "src/link.rs",
+    "src/link_ffi.rs",
+    "src/modes.rs",
+    "src/monitor_ffi.rs",
+    "src/scanout.rs",
+    "src/scanout_ffi.rs",
+]
+
 rust_static_library(
     name = "driver-display",
-    srcs = [
-        "src/ddc.rs",
-        "src/edid.rs",
-        "src/edid_ffi.rs",
-        "src/hdr.rs",
-        "src/hotplug.rs",
-        "src/lib.rs",
-        "src/link.rs",
-        "src/link_ffi.rs",
-        "src/modes.rs",
-        "src/monitor_ffi.rs",
-        "src/scanout.rs",
-        "src/scanout_ffi.rs",
-    ],
+    srcs = DISPLAY_SRCS,
     crate_name = "pectin_driver_display",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = DISPLAY_SRCS + [
+        "src/scanout/tests.rs",
+        "src/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-display"],
+    targets = [":driver-display", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-display"],
+    targets = [":driver-display", ":unit"],
 )
 
 test_suite(
@@ -47,6 +60,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:edid_extension_cpp",
         "//tests/drivers:edid_extension_rust",
         "//tests/drivers:hdmi_kms_notify_cpp",
