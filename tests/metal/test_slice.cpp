@@ -3,7 +3,11 @@
 #include <cassert>
 #include <iostream>
 
+#ifdef PECTIN_RUST_METAL_SLICE
+#include "slice_rust.hpp"
+#else
 using namespace pectin::metal;
+#endif
 
 template<class F> void rejects(F operation) {
     try {

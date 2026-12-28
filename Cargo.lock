@@ -202,6 +202,10 @@ name = "pectin-graphics-compositor"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-graphics-metal"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-graphics-v3d"
 version = "0.1.0"
 

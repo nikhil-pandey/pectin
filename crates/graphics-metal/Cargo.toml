@@ -1,0 +1,13 @@
+[package]
+name = "pectin-graphics-metal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[[bin]]
+name = "prepare-slice"
+path = "src/main.rs"

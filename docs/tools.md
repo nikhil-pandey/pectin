@@ -11,6 +11,7 @@ Run the examples from the repository root. The table shows which tools run on th
 | Adapt Rosetta 2 | [adapt.py](../tools/rosetta/adapt.py) on the Mac | The kernel build and the installer use it to prepare [Intel app support](rosetta.md). |
 | Prepare the Intel system libraries | [libraries.py](../tools/rosetta/libraries.py) on the Mac | Makes the `Rosetta` folder for an [existing installation](rosetta.md#existing-installations). |
 | Regenerate the boot logo | [boot_logo.swift](../tools/graphics/boot_logo.swift) on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |
+| Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the arm64e intermediate. |
 | Inspect a Metal library | [metallib.py](../tools/graphics/metallib.py) with Python 3 | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
 | Examine V3D command generation | [GPU test](../crates/tools-gpu-test/README.md) | The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
 

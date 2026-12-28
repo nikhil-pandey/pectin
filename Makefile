@@ -90,9 +90,7 @@ test-wifi:
 
 .PHONY: test-slice
 test-slice:
-	mkdir -p build/tests/metal
-	xcrun clang++ -std=c++20 -Wall -Wextra -Werror tests/metal/test_slice.cpp -o build/tests/metal/test-slice
-	build/tests/metal/test-slice
+	bazelisk test --lockfile_mode=error //tests/metal:slice_cpp //tests/metal:slice_rust
 
 test-metal: test-slice
 	bash tests/metal.sh "$(BUNDLE)/Contents/MacOS/PectinMetal"

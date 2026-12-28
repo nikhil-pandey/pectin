@@ -12,28 +12,32 @@ CXX="$(xcrun -f clang++)"
 source "$ROOT/flags.sh"
 
 mkdir -p "$OUT/obj" "$OUT/lib" "$OUT/bin" "$OUT/generated"
-if [[ "$ARCH" == arm64 ]]; then
-# Mesa's NIR builders use C compound literals and C99 designators.
-read -ra libs < "$OUT/mesa.libs"
-"$CXX" ${CFLAGS/-std=c11/-std=c++20} -Wno-c++11-narrowing -Wno-c99-designator \
-    "$ROOT/metal/shaders/compile.cpp" -o "$OUT/bin/compile-fixed" \
-    "$OUT/lib/libpectin_mesa.a" "${libs[@]}"
-python3 -B "$ROOT/metal/shaders/link.py" "$OUT/bin/compile-fixed" "$OUT/generated/pectin_programs.h"
-fi
 
 # Build the Rust components for this slice, including Intel app support.
 rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
+rust_targets=(//crates/graphics-v3d //crates/graphics-air //crates/graphics-compiler //crates/graphics-compositor)
 if [[ "$ARCH" == arm64 ]]; then
   rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
+  rust_targets+=(//crates/graphics-metal)
 fi
 (
   cd "$PROJECT"
   bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
     --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
     --symlink_prefix="build/graphics/$ARCH/bazel-" "${rust_flags[@]}" \
-    //crates/graphics-v3d //crates/graphics-air //crates/graphics-compiler //crates/graphics-compositor
+    "${rust_targets[@]}"
 )
 RUST_LIBS="$PROJECT/build/graphics/$ARCH/bazel-bin/crates"
+if [[ "$ARCH" == arm64 ]]; then
+  # The fixed compiler is a host tool. Both slices include its verified output.
+  read -ra libs < "$OUT/mesa.libs"
+  METAL_NATIVE="$PROJECT/crates/graphics-metal/native"
+  "$CC" $CFLAGS -I"$ROOT/metal/shaders" "$METAL_NATIVE/fixed.c" "$METAL_NATIVE/nir.c" \
+    -o "$OUT/bin/compile-fixed" "$RUST_LIBS/graphics-metal/libpectin_graphics_metal.a" \
+    "$OUT/lib/libpectin_mesa.a" "${libs[@]}"
+  python3 -B "$ROOT/metal/shaders/link.py" "$OUT/bin/compile-fixed" "$OUT/generated/pectin_programs.h"
+fi
+
 V3D="$RUST_LIBS/graphics-v3d/libpectin_graphics_v3d.a"
 COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
 V3D_NATIVE="$PROJECT/crates/graphics-v3d/native"

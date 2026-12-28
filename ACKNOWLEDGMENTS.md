@@ -18,6 +18,10 @@ The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address de
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335`. It retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit).
 
+The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
+translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
+model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt).
+
 Thank you to the ravynOS community and the developers of the open-source projects below.
 
 ## Graphics and firmware

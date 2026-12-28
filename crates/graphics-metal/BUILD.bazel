@@ -1,0 +1,65 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_static_library(
+    name = "graphics-metal",
+    srcs = [
+        "src/lib.rs",
+        "src/nir.rs",
+        "src/nir/compiler.rs",
+        "src/recipes.rs",
+    ],
+    crate_name = "pectin_graphics_metal",
+    edition = "2024",
+)
+
+rust_binary(
+    name = "prepare-slice",
+    srcs = [
+        "src/main.rs",
+        "src/slice.rs",
+    ],
+    edition = "2024",
+)
+
+rust_static_library(
+    name = "slice_test",
+    testonly = True,
+    srcs = [
+        "src/slice.rs",
+        "src/slice_test.rs",
+    ],
+    crate_name = "pectin_graphics_metal_slice_test",
+    crate_root = "src/slice_test.rs",
+    edition = "2024",
+    visibility = ["//tests/metal:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [
+        ":graphics-metal",
+        ":prepare-slice",
+        ":slice_test",
+    ],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [
+        ":graphics-metal",
+        ":prepare-slice",
+        ":slice_test",
+    ],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/metal:slice_cpp",
+        "//tests/metal:slice_rust",
+    ],
+)

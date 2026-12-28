@@ -181,13 +181,9 @@ def bundle_cdhash(arch: str) -> str:
     return hashes[0]
 
 
-def build_slices(slices: list, binary: Path) -> None:
+def build_slices(slices: list[Path], binary: Path, adapter: Path) -> None:
     # Each input comes from this build. Only the universal bundle is installed.
-    adapter = WORK / "prepare-slice"
-    source = SRC_M.parent / "packaging/slice.cpp"
     arm64, arm64e = slices[0], WORK / "device.arm64e"
-    subprocess.run(["xcrun", "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                    source, "-o", adapter], check=True)
     subprocess.run([adapter, arm64, arm64e], check=True)
     subprocess.run(["xcrun", "lipo", "-create", *slices, arm64e, "-output", binary], check=True)
     arches = subprocess.check_output(["xcrun", "lipo", "-archs", binary], text=True)
@@ -195,23 +191,25 @@ def build_slices(slices: list, binary: Path) -> None:
         raise ValueError(f"Unexpected Metal architectures: {arches.strip()}")
 
 
-def build_hevc() -> list[Path]:
-    """Build all ARM64 HEVC archives without inheriting remote cache or reporting settings."""
+def build_rust() -> tuple[list[Path], Path]:
+    """Build the ARM64 HEVC archives and host slice tool without remote cache or reporting."""
     components = ("hevc-commands", "hevc-videotoolbox")
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--action_env=MACOSX_DEPLOYMENT_TARGET=15.0",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76",
         "--symlink_prefix=build/graphics/bazel-",
+        "//crates/graphics-metal:prepare-slice",
         *(f"//crates/{name}" for name in components),
     ], cwd=PROJECT, check=True)
     # Keep host tests from redirecting the production link to a debug archive.
     crates = WORK.parent / "bazel-bin/crates"
-    return [(crates / name / f"libpectin_{name.replace('-', '_')}.a").resolve(strict=True)
-            for name in components]
+    archives = [(crates / name / f"libpectin_{name.replace('-', '_')}.a").resolve(strict=True)
+                for name in components]
+    return archives, (crates / "graphics-metal/prepare-slice").resolve(strict=True)
 
 
-def link(arch: str, webkit: Path) -> Path:
+def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
     """Build the plug-in for one architecture."""
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
@@ -249,7 +247,7 @@ def link(arch: str, webkit: Path) -> Path:
             "-fno-stack-protector", "-c", provider, "-o", adapter,
         ], check=True)
         hevc_objs.append(str(adapter))
-        for archive in build_hevc():
+        for archive in hevc_archives:
             hevc_objs.extend(["-load_hidden", str(archive)])
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
     link_libs = [str(TBD / name) for name in TBDS]
@@ -318,7 +316,8 @@ size_t strlen(const char *s);
     for name, body in TBDS.items():
         (TBD / name).write_text(body)
 
-    binaries = [link(arch, webkit) for arch in ["arm64"] + ["x86_64"] * INTEL]
+    hevc_archives, adapter = build_rust()
+    binaries = [link(arch, webkit, hevc_archives) for arch in ["arm64"] + ["x86_64"] * INTEL]
 
     # Seal the final universal bundle, including Info.plist. A thin linker
     # signature does not cover bundle metadata. Export only the signed bytes.
@@ -329,7 +328,7 @@ size_t strlen(const char *s);
     notices.parent.mkdir(exist_ok=True)
     notices.write_bytes(runtime_notices())
     exe = macos_dir / NAME
-    build_slices(binaries, exe)
+    build_slices(binaries, exe, adapter)
     exe.chmod(0o755)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
                     str(BUNDLE)], check=True)
