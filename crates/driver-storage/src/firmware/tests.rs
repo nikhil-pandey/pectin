@@ -2,7 +2,9 @@
 //! Feed the firmware properties directly. The native suite supplies the real device trees.
 use super::{Firmware, Node};
 use crate::{boot, gpt};
-use std::format;
+use core::ffi::CStr;
+use core::mem::MaybeUninit;
+use std::{format, vec, vec::Vec};
 
 const FWARGS: &str = "reboot=w coherent_pool=1M 8250.nr_uarts=1 pci=pcie_bus_safe \
                       cgroup_disable=memory numa_policy=interleave nvme.max_host_mem_size_mb=0";
@@ -146,4 +148,136 @@ fn last_record_wins() {
     let usb = startup(4, &format!(" root=PARTUUID={OTHER} root=PARTUUID={ROOT}"));
     assert!(usb.recorded);
     assert_eq!(&usb.text, ROOT_TEXT);
+}
+
+// Encode the devices.dts subtree from run_bootdev_tests.sh as a v17 FDT.
+// Keep the real tree walk, including the transitions between bus children.
+#[derive(Default)]
+struct Fdt {
+    structure: Vec<u8>,
+    strings: Vec<u8>,
+}
+
+impl Fdt {
+    fn padded(&mut self, bytes: &[u8]) {
+        self.structure.extend(bytes);
+        self.structure
+            .resize(self.structure.len().next_multiple_of(4), 0);
+    }
+
+    fn begin(&mut self, name: &CStr) {
+        self.structure.extend(1u32.to_be_bytes());
+        self.padded(name.to_bytes_with_nul());
+    }
+
+    fn property(&mut self, key: &CStr, value: &[u8]) {
+        self.structure.extend(3u32.to_be_bytes());
+        self.structure.extend((value.len() as u32).to_be_bytes());
+        self.structure
+            .extend((self.strings.len() as u32).to_be_bytes());
+        self.padded(value);
+        self.strings.extend(key.to_bytes_with_nul());
+    }
+
+    fn end(&mut self) {
+        self.structure.extend(2u32.to_be_bytes());
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.structure.extend(9u32.to_be_bytes());
+        let structure = self.structure.len() as u32;
+        let strings = self.strings.len() as u32;
+        // Ten header words followed by one empty reservation.
+        let header = [
+            0xd00d_feed,
+            56 + structure + strings,
+            56,
+            56 + structure,
+            40,
+            17,
+            16,
+            0,
+            strings,
+            structure,
+        ];
+        let mut tree: Vec<_> = header.into_iter().flat_map(u32::to_be_bytes).collect();
+        tree.extend([0; 16]);
+        tree.extend(self.structure);
+        tree.extend(self.strings);
+        tree
+    }
+}
+
+#[test]
+fn declared_header_targets() {
+    let mut tree = Fdt::default();
+    for node in [c"", c"axi", c"pcie@1000120000", c"rp1"] {
+        tree.begin(node);
+    }
+    tree.begin(c"i2c@74000");
+    tree.property(c"status", b"okay\0");
+    for (node, address, compatible) in [
+        (c"sensor@44", 0x44u32, c"test,sensor"),
+        (c"disabled@45", 0x45, c"test,disabled"),
+        (c"invalid@78", 0x78, c"test,invalid"),
+        (c"a@46", 0x46, c"test,a"),
+        (c"b@46", 0x46, c"test,b"),
+    ] {
+        tree.begin(node);
+        tree.property(c"reg", &address.to_be_bytes());
+        tree.property(c"compatible", compatible.to_bytes_with_nul());
+        if address == 0x45 {
+            tree.property(c"status", b"disabled\0");
+        }
+        tree.end();
+    }
+    tree.end();
+    tree.begin(c"spi@50000");
+    tree.property(c"status", b"okay\0");
+    for (node, index) in [(c"spidev@0", 0u32), (c"spidev@1", 1)] {
+        tree.begin(node);
+        tree.property(c"compatible", b"spidev\0");
+        tree.property(c"reg", &index.to_be_bytes());
+        tree.property(c"spi-max-frequency", &125_000_000u32.to_be_bytes());
+        if index == 0 {
+            tree.property(c"status", b"disabled\0");
+        }
+        tree.end();
+    }
+    tree.begin(c"display@0");
+    tree.property(c"reg", &0u32.to_be_bytes());
+    tree.property(c"compatible", b"test,display\0");
+    tree.property(c"spi-max-frequency", &4_000_000u32.to_be_bytes());
+    tree.property(c"spi-cpol", &[]);
+    tree.property(c"spi-cpha", &[]);
+    tree.end();
+    tree.end();
+    for _ in 0..4 {
+        tree.end();
+    }
+
+    let mut slots = [const { MaybeUninit::uninit() }; 8];
+    let mut available = slots.iter_mut();
+    let mut targets = None;
+    empty()
+        .collect(&tree.finish(), parse, &mut targets, || available.next())
+        .unwrap();
+    // The FDT has been freed. Only records with a nonempty name are published.
+    let mut devices = vec![];
+    let mut next = targets.as_deref();
+    while let Some(target) = next {
+        if target.compatible[0] != 0 {
+            let name = CStr::from_bytes_until_nul(&target.compatible).unwrap();
+            devices.push((target.spi, target.address, name, target.hz, target.mode));
+        }
+        next = target.next.as_deref();
+    }
+    devices.sort_unstable();
+    assert_eq!(
+        devices,
+        [
+            (false, 0x44, c"test,sensor", 0, 0),
+            (true, 0, c"test,display", 4_000_000, 3),
+        ]
+    );
 }

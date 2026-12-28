@@ -3,7 +3,7 @@
 
 use crate::fan::Config;
 use core::ffi::CStr;
-use pectin_platform_firmware::Tree;
+use pectin_platform_firmware::{Properties, Tree};
 
 const DISABLED: u8 = 1;
 const OTHER: u8 = 2;

@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -9,31 +9,42 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+RP1_SRCS = [
+    "src/endpoint.rs",
+    "src/ffi.rs",
+    "src/firmware.rs",
+    "src/firmware/header.rs",
+    "src/lib.rs",
+    "src/msi.rs",
+    "src/pcie.rs",
+]
+
 rust_static_library(
     name = "platform-rp1",
-    srcs = [
-        "src/endpoint.rs",
-        "src/ffi.rs",
-        "src/firmware.rs",
-        "src/firmware/header.rs",
-        "src/lib.rs",
-        "src/msi.rs",
-        "src/pcie.rs",
-    ],
+    srcs = RP1_SRCS,
     crate_name = "pectin_platform_rp1",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/platform-firmware"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = RP1_SRCS + ["src/firmware/header/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = ["//crates/platform-firmware"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-rp1"],
+    targets = [":platform-rp1", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-rp1"],
+    targets = [":platform-rp1", ":unit"],
 )
 
 test_suite(
@@ -41,6 +52,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:platform_cpp",
         "//tests/drivers:platform_rust",
         "//tests/drivers:rp1_cpp",

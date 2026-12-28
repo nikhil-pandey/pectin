@@ -4,7 +4,7 @@
 pub mod header;
 
 use core::ffi::CStr;
-use pectin_platform_firmware::{Tree, cells};
+use pectin_platform_firmware::{Properties, cells};
 
 use crate::msi::{MESSAGE_ADDRESS, MIP_BASE, MIP_SIZE, MIP1_BASE, VECTOR_COUNT};
 
@@ -13,7 +13,7 @@ const RP1: &CStr = c"/axi/pcie@1000120000/rp1";
 const ADDRESS_HIGH: u32 = (MESSAGE_ADDRESS >> 32) as u32;
 const ADDRESS_LOW: u32 = MESSAGE_ADDRESS as u32;
 
-fn mip_registers(tree: &Tree, mip: &CStr, base: u64) -> bool {
+fn mip_registers(tree: &impl Properties, mip: &CStr, base: u64) -> bool {
     tree.cells(
         mip,
         c"reg",
@@ -30,7 +30,7 @@ fn mip_registers(tree: &Tree, mip: &CStr, base: u64) -> bool {
     )
 }
 
-pub fn supports_msi(tree: &Tree) -> bool {
+pub fn supports_msi(tree: &impl Properties) -> bool {
     let mip = c"/axi/msi-controller@1000130000";
     let gic = tree.ph(c"/soc@107c000000/interrupt-controller@7fff9000");
     let ranges = tree.get(PCIE2, c"dma-ranges").unwrap_or_default();
@@ -64,7 +64,7 @@ pub fn supports_msi(tree: &Tree) -> bool {
 }
 
 // The NVMe driver brings PCIe1 up itself, regardless of its firmware status.
-pub fn pcie1_msi(tree: &Tree) -> bool {
+pub fn pcie1_msi(tree: &impl Properties) -> bool {
     let pcie = c"/axi/pcie@1000110000";
     let mip = c"/axi/msi-controller@1000131000";
     let ranges = tree.get(mip, c"msi-ranges").unwrap_or_default();
@@ -80,11 +80,11 @@ pub fn pcie1_msi(tree: &Tree) -> bool {
         && cells(&ranges[4..], &[0, 247, 1, 8])
 }
 
-fn interrupt_parent(tree: &Tree) -> bool {
+fn interrupt_parent(tree: &impl Properties) -> bool {
     tree.enabled(RP1) && tree.ph(RP1) != 0 && tree.cells(RP1, c"interrupt-parent", &[tree.ph(RP1)])
 }
 
-pub fn eth_interrupt(tree: &Tree) -> bool {
+pub fn eth_interrupt(tree: &impl Properties) -> bool {
     let node = c"/axi/pcie@1000120000/rp1/ethernet@100000";
     supports_msi(tree)
         && interrupt_parent(tree)
@@ -93,7 +93,7 @@ pub fn eth_interrupt(tree: &Tree) -> bool {
         && tree.cells(node, c"interrupts", &[6, 4])
 }
 
-pub fn usb_interrupts(tree: &Tree) -> u32 {
+pub fn usb_interrupts(tree: &impl Properties) -> u32 {
     if !supports_msi(tree) || !tree.enabled(PCIE2) || !interrupt_parent(tree) {
         return 0;
     }

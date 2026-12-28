@@ -3,9 +3,12 @@
 
 use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
-use pectin_platform_firmware::{Tree, cells};
+use pectin_platform_firmware::{Properties, cells};
 
 use super::{PCIE2, RP1, supports_msi};
+
+#[cfg(test)]
+mod tests;
 
 const GPIO: &CStr = c"/axi/pcie@1000120000/rp1/gpio@d0000";
 const CLOCKS: &CStr = c"/axi/pcie@1000120000/rp1/clocks@18000";
@@ -54,14 +57,14 @@ fn uart_pins(index: usize, flow: bool) -> u32 {
     (if flow { 15 } else { 3 }) << tx
 }
 
-fn number(tree: &Tree, node: &CStr, key: &CStr) -> u32 {
+fn number(tree: &impl Properties, node: &CStr, key: &CStr) -> u32 {
     tree.get(node, key)
         .and_then(|bytes| bytes.try_into().ok())
         .map(u32::from_be_bytes)
         .unwrap_or_default()
 }
 
-fn rate(tree: &Tree, clock: u32) -> u32 {
+fn rate(tree: &impl Properties, clock: u32) -> u32 {
     let id = tree.ph(CLOCKS);
     let clocks = tree.get(CLOCKS, c"assigned-clocks").unwrap_or_default();
     let rates = tree
@@ -86,6 +89,7 @@ fn rate(tree: &Tree, clock: u32) -> u32 {
 
 // The native driver owns the target list following these fields.
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Config {
     reserved: u32,
     conflict: u32,
@@ -128,7 +132,7 @@ impl Config {
         }
     }
 
-    fn serial(&mut self, tree: &Tree, console: bool, clock: u32, uart_clock: bool) {
+    fn serial(&mut self, tree: &impl Properties, console: bool, clock: u32, uart_clock: bool) {
         if console {
             self.reserve(uart_pins(0, false));
         }
@@ -164,7 +168,7 @@ impl Config {
         self.reserved |= 3;
     }
 
-    fn i2c(&mut self, tree: &Tree, clock: u32) {
+    fn i2c(&mut self, tree: &impl Properties, clock: u32) {
         if !tree.enabled(I2C) || tree.get(I2C, c"reg").is_none() {
             return;
         }
@@ -185,7 +189,7 @@ impl Config {
 
     fn spi(
         &mut self,
-        tree: &Tree,
+        tree: &impl Properties,
         gpio: u32,
         clock: u32,
         targets: impl Iterator<Item = (u8, u32)> + Clone,
@@ -230,7 +234,7 @@ impl Config {
 
     pub fn discover(
         &mut self,
-        tree: &Tree,
+        tree: &impl Properties,
         console: bool,
         targets: impl Iterator<Item = (u8, u32)> + Clone,
     ) {

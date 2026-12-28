@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
-use pectin_platform_firmware::Tree;
+use pectin_platform_firmware::{Properties, Tree};
 
 const NODE: &CStr = c"/leds/led-act";
 const BANK: &CStr = c"/soc@107c000000/gpio@7d517c00";

@@ -2,12 +2,10 @@
 #include "../../platform-firmware/native/tree.hpp"
 
 namespace pectin::rp1 {
-extern "C" bool pectin_rp1_supports_msi(firmware::TreeView) noexcept;
 extern "C" bool pectin_rp1_pcie1_msi(firmware::TreeView) noexcept;
 extern "C" bool pectin_rp1_eth_interrupt(firmware::TreeView) noexcept;
 extern "C" unsigned pectin_rp1_usb_interrupts(firmware::TreeView) noexcept;
 
-inline bool supportsMsi(firmware::Tree t) { return pectin_rp1_supports_msi(firmware::view(t)); }
 inline bool pcie1Msi(firmware::Tree t) { return pectin_rp1_pcie1_msi(firmware::view(t)); }
 inline bool ethInterrupt(firmware::Tree t) { return pectin_rp1_eth_interrupt(firmware::view(t)); }
 inline unsigned usbInterrupts(firmware::Tree t) { return pectin_rp1_usb_interrupts(firmware::view(t)); }

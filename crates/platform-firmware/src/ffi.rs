@@ -48,9 +48,9 @@ const _: () = {
     assert!(offset_of!(Tree, tree) == 0 && offset_of!(Tree, lookup) == 8);
 };
 
-impl Tree<'_> {
+impl crate::Properties for Tree<'_> {
     #[inline(always)]
-    pub fn get(&self, node: &CStr, key: &CStr) -> Option<&[u8]> {
+    fn get(&self, node: &CStr, key: &CStr) -> Option<&[u8]> {
         // SAFETY: The native view pairs the live context with its reader. Both
         // NUL-terminated arguments are valid until the synchronous call returns.
         let property = unsafe { (self.lookup)(self.tree, node.as_ptr(), key.as_ptr()) };

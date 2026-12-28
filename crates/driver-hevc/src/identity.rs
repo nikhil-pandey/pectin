@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::probe::{self, CLOCKS, CODEC, ISP, MMU2};
-use pectin_platform_firmware::Tree;
+use pectin_platform_firmware::{Properties, Tree};
 
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]

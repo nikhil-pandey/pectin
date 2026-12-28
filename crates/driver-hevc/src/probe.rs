@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
-use pectin_platform_firmware::Tree;
+use pectin_platform_firmware::{Properties, Tree};
 
 pub const ISP: &CStr = c"/axi/pisp_be@880000";
 pub const MMU2: &CStr = c"/axi/iommu@5100";

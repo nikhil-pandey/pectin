@@ -150,14 +150,6 @@ pub unsafe extern "C" fn pectin_rp1_program(
 /// Lend the immutable firmware copy and its paired lookup for the entire call.
 // SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_supports_msi(tree: Tree<'_>) -> bool {
-    firmware::supports_msi(&tree)
-}
-
-/// # Safety
-/// Lend the immutable firmware copy and its paired lookup for the entire call.
-// SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_pcie1_msi(tree: Tree<'_>) -> bool {
     firmware::pcie1_msi(&tree)
 }
