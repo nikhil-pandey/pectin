@@ -4,7 +4,10 @@
 use crate::boot::{self, Selection};
 use crate::fdt::{self, Event, Node};
 use core::ffi::CStr;
+use core::mem::{self, MaybeUninit};
+use target::{Declaration, Target, TargetList};
 
+pub mod target;
 #[cfg(test)]
 mod tests;
 
@@ -65,14 +68,21 @@ pub struct Firmware {
 impl Firmware {
     /// Preserve properties seen before a malformed token, just as the
     /// native walker does. The caller separately records a successful walk.
-    pub fn collect<'a>(
+    pub fn collect<'list>(
         &mut self,
-        tree: &'a [u8],
+        tree: &[u8],
         mut parse: impl FnMut(&[u8; 37], &mut [u8; 16]) -> bool,
-        mut target: impl FnMut(Event<'a>),
+        targets: &mut TargetList<'list>,
+        mut allocate: impl FnMut() -> Option<&'list mut MaybeUninit<Target<'list>>>,
     ) -> Result<(), &'static CStr> {
+        let mut declaration = Declaration::default();
         fdt::walk(tree, |event| match event {
-            Event::Property(Node::Target, ..) | Event::EndTarget(_) => target(event),
+            Event::Property(Node::Target, name, value) => {
+                declaration.property(name.to_bytes(), value);
+            }
+            Event::EndTarget(bus) => {
+                mem::take(&mut declaration).finish(bus == Node::Spi0, targets, &mut allocate);
+            }
             Event::Property(node, name, value) => {
                 self.property(node, name.to_bytes(), value, &mut parse);
             }

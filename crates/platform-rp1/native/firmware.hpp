@@ -15,9 +15,7 @@ inline unsigned usbInterrupts(firmware::Tree t) { return pectin_rp1_usb_interrup
 
 namespace pectin::header {
 struct Config;
-struct Declaration;
 struct Target;
-extern "C" bool pectin_rp1_target(const Declaration *, bool spi, Target *) noexcept;
 extern "C" void pectin_rp1_header_discover(firmware::TreeView, bool console, Target *, Config *) noexcept;
 extern "C" void pectin_rp1_reserve(Config *, uint32_t pins) noexcept;
 extern "C" void pectin_rp1_resolve(Config *) noexcept;

@@ -1,5 +1,4 @@
-//! Firmware interrupt maps and bus declarations from rp1_interrupts.hpp and
-//! rp1_targets.hpp at fa7c578.
+//! Firmware interrupt maps from rp1_interrupts.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
 pub mod header;
@@ -108,58 +107,4 @@ pub fn usb_interrupts(tree: &Tree) -> u32 {
     let first = host(c"/axi/pcie@1000120000/rp1/usb@200000", 0x40200000, 31);
     let second = host(c"/axi/pcie@1000120000/rp1/usb@300000", 0x40300000, 36);
     u32::from(first) | (u32::from(second) << 1)
-}
-
-pub struct Declaration<'a> {
-    pub compatible: &'a [u8],
-    pub reg: &'a [u8],
-    pub status: Option<&'a [u8]>,
-    pub frequency: &'a [u8],
-    pub phase: bool,
-    pub polarity: bool,
-    pub unsupported: bool,
-}
-
-impl Declaration<'_> {
-    pub fn decode(
-        &self,
-        spi: bool,
-        compatible: &mut [u8; 64],
-        hz: &mut u32,
-        mode: &mut u8,
-    ) -> Option<u8> {
-        if self.unsupported
-            || !matches!(self.status, None | Some(b"ok\0" | b"okay\0"))
-            || self.compatible.last() != Some(&0)
-        {
-            return None;
-        }
-        let address = u32::from_be_bytes(self.reg.try_into().ok()?);
-        if spi {
-            if address > 1 || self.compatible == b"spidev\0" {
-                return None;
-            }
-            *hz = u32::from_be_bytes(self.frequency.try_into().ok()?);
-            if *hz == 0 {
-                return None;
-            }
-            *mode = u8::from(self.phase) | (u8::from(self.polarity) << 1);
-        } else if !(8..0x78).contains(&address) {
-            return None;
-        }
-        // Copy the most specific compatible before the firmware tree is released.
-        for (index, byte) in self
-            .compatible
-            .iter()
-            .copied()
-            .take_while(|&b| b != 0)
-            .enumerate()
-        {
-            if index >= compatible.len() - 1 {
-                return None;
-            }
-            compatible[index] = byte;
-        }
-        Some(address as u8)
-    }
 }

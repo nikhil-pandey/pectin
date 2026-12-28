@@ -6,7 +6,7 @@
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
-use pectin_platform_firmware::{Property, Tree};
+use pectin_platform_firmware::Tree;
 
 use crate::endpoint::{self, Endpoint};
 use crate::firmware;
@@ -179,17 +179,6 @@ pub unsafe extern "C" fn pectin_rp1_usb_interrupts(tree: Tree<'_>) -> u32 {
 }
 
 #[repr(C)]
-pub struct Declaration<'tree> {
-    compatible: Property<'tree>,
-    reg: Property<'tree>,
-    status: Property<'tree>,
-    frequency: Property<'tree>,
-    phase: bool,
-    polarity: bool,
-    unsupported: bool,
-}
-
-#[repr(C)]
 pub struct Target {
     next: *mut Target,
     compatible: [u8; 64],
@@ -200,45 +189,11 @@ pub struct Target {
 }
 
 const _: () = {
-    assert!(size_of::<Declaration>() == 72 && align_of::<Declaration>() == 8);
-    assert!(offset_of!(Declaration, compatible) == 0 && offset_of!(Declaration, reg) == 16);
-    assert!(offset_of!(Declaration, status) == 32 && offset_of!(Declaration, frequency) == 48);
-    assert!(offset_of!(Declaration, phase) == 64 && offset_of!(Declaration, polarity) == 65);
-    assert!(offset_of!(Declaration, unsupported) == 66);
     assert!(size_of::<Target>() == 80 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, next) == 0 && offset_of!(Target, compatible) == 8);
     assert!(offset_of!(Target, hz) == 72 && offset_of!(Target, address) == 76);
     assert!(offset_of!(Target, mode) == 77 && offset_of!(Target, spi) == 78);
 };
-
-/// # Safety
-/// Supply an immutable declaration with readable FDT properties for the call
-/// and a separate, exclusively borrowed, zero-initialized target.
-// SAFETY: boot_device.cpp's walk_fdt checks the property lengths and owns the
-// fresh target. rp1_targets.hpp checks both structure layouts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_target(
-    input: &Declaration<'_>,
-    spi: bool,
-    out: &mut Target,
-) -> bool {
-    let declaration = firmware::Declaration {
-        compatible: input.compatible.value().unwrap_or_default(),
-        reg: input.reg.value().unwrap_or_default(),
-        status: input.status.value(),
-        frequency: input.frequency.value().unwrap_or_default(),
-        phase: input.phase,
-        polarity: input.polarity,
-        unsupported: input.unsupported,
-    };
-    let Some(address) = declaration.decode(spi, &mut out.compatible, &mut out.hz, &mut out.mode)
-    else {
-        return false;
-    };
-    out.spi = spi;
-    out.address = address;
-    out.compatible[0] != 0
-}
 
 #[repr(C)]
 pub struct Header {

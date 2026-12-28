@@ -107,6 +107,7 @@ inline uint64_t le64(const uint8_t *p) noexcept {
     return v;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool str_eq(const char *a, const char *b) noexcept {
     while (*a && *a == *b) {
         ++a;
@@ -114,6 +115,7 @@ bool str_eq(const char *a, const char *b) noexcept {
     }
     return *a == *b;
 }
+#endif
 
 bool bytes_eq(const uint8_t *a, const uint8_t *b, size_t n) noexcept {
     for (size_t i = 0; i < n; ++i) {
@@ -256,8 +258,6 @@ void take_prop(NodeKind kind, const char *name, const uint8_t *val, uint32_t len
     }
 }
 
-#endif
-
 void take_target_prop(header::Declaration &target, const char *key, const uint8_t *p, uint32_t len) noexcept {
     if (str_eq(key, "compatible")) target.compatible = {p, len};
     else if (str_eq(key, "reg")) target.reg = {p, len};
@@ -286,7 +286,6 @@ void finish_target(const header::Declaration &target, bool spi, header::Target *
     targets = d;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
 /* Bounds-checked walk of a flattened device tree (devicetree.org spec v17). */
 const char *walk_fdt(const uint8_t *b, uint32_t size,header::Target *&targets) noexcept {
     header::Declaration target{};
@@ -375,20 +374,10 @@ const char *walk_fdt(const uint8_t *b, uint32_t size,header::Target *&targets) n
 }
 #else
 const char *walk_fdt(const uint8_t *bytes, uint32_t size, header::Target *&targets) noexcept {
-    struct Collector {
-        header::Target *&targets;
-        header::Declaration target;
-    } collector{targets, {}};
-    auto target = [](void *context, NodeKind node, const char *key, const uint8_t *data, uint32_t len) noexcept {
-        auto &state = *static_cast<Collector *>(context);
-        if (!key) {
-            finish_target(state.target, node == kSpi0, state.targets);
-            state.target = {};
-        } else {
-            take_target_prop(state.target, key, data, len);
-        }
+    auto allocate = []() noexcept {
+        return static_cast<header::Target *>(kpi_IOMallocData(sizeof(header::Target)));
     };
-    return pectin_storage_firmware(bytes, size, &g, kpi_uuid_parse, &collector, target);
+    return pectin_storage_firmware(bytes, size, &g, kpi_uuid_parse, &targets, allocate);
 }
 #endif
 

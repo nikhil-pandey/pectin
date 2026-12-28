@@ -4,8 +4,6 @@
 
 use core::ffi::CStr;
 
-// Discriminants match NodeKind in native/boot.hpp.
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
 pub enum Node {
     Other,

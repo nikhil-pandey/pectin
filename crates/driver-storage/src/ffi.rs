@@ -5,12 +5,12 @@
 )]
 
 use core::ffi::{c_char, c_void};
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
 use crate::block::{self, Chunk, Measurement, Progress, Query};
 use crate::boot;
-use crate::fdt::{Event, Node};
+use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
 use crate::gpt::{self, Partitions, Table};
 
@@ -59,6 +59,10 @@ const _: () = {
             && offset_of!(Firmware, dma40_compatible) == 182
     );
     assert!(offset_of!(Firmware, have_eth_mac) == 183);
+    assert!(size_of::<Target>() == 80 && align_of::<Target>() == 8);
+    assert!(offset_of!(Target, next) == 0 && offset_of!(Target, compatible) == 8);
+    assert!(offset_of!(Target, hz) == 72 && offset_of!(Target, address) == 76);
+    assert!(offset_of!(Target, mode) == 77 && offset_of!(Target, spi) == 78);
 };
 
 /// # Safety
@@ -186,46 +190,21 @@ pub extern "C" fn pectin_storage_publish_sd(
     boot::publish_sd(mode, recorded, has_apfs, holds_root)
 }
 
-type Visit = unsafe extern "C" fn(*mut c_void, Node, *const c_char, *const u8, u32);
-
 /// # Safety
-/// Pair the non-throwing visitor with its live context. It may borrow
-/// immutable firmware data only until the walk returns.
-unsafe fn dispatch(context: *mut c_void, visit: Visit, event: Event<'_>) {
-    match event {
-        Event::Property(node, name, data) => {
-            // SAFETY: The key is NUL-terminated and the bounded value lies in the snapshot.
-            unsafe {
-                visit(
-                    context,
-                    node,
-                    name.as_ptr(),
-                    data.as_ptr(),
-                    data.len() as u32,
-                )
-            }
-        }
-        Event::EndTarget(bus) => {
-            // SAFETY: A null key tells the visitor to finish the current declaration.
-            unsafe { visit(context, bus, ptr::null(), ptr::null(), 0) }
-        }
-    }
-}
-
-/// # Safety
-/// Lend the initialized, immutable tree and exclusive zeroed Firmware base of
-/// the boot state. Neither callback may throw or access the boot state.
-/// The parser writes at most 16 bytes and retains no pointers. The target
-/// visitor may borrow tree bytes in its paired context until the walk returns.
-// SAFETY: boot_device.cpp owns the tree, startup state and stack-local collector.
+/// Lend an initialized immutable tree, an exclusive zeroed Firmware and an
+/// exclusive null list head. Neither callback may throw or access these outputs.
+/// The parser writes at most 16 bytes and retains no pointers. The allocator
+/// returns null or a fresh, aligned Target slot exclusively lent until return.
+/// The caller owns all linked nodes on both success and failure.
+// SAFETY: boot_device.cpp owns the tree, startup state and native list.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_firmware(
+pub unsafe extern "C" fn pectin_storage_firmware<'list>(
     bytes: *const u8,
     size: u32,
     out: &mut Firmware,
     parse: unsafe extern "C" fn(*const c_char, *mut u8) -> i32,
-    context: *mut c_void,
-    target: Visit,
+    targets: &mut TargetList<'list>,
+    allocate: unsafe extern "C" fn() -> Option<&'list mut MaybeUninit<Target<'list>>>,
 ) -> *const c_char {
     // SAFETY: The initialized copy remains live until after the walk.
     let tree = unsafe { slice::from_raw_parts(bytes, size as usize) };
@@ -233,8 +212,9 @@ pub unsafe extern "C" fn pectin_storage_firmware(
         tree,
         // SAFETY: Each parser input is NUL-terminated and the output holds 16 bytes.
         |input, uuid| unsafe { parse(input.as_ptr().cast(), uuid.as_mut_ptr()) == 0 },
-        // SAFETY: The native target collector owns the context for the entire walk.
-        |event| unsafe { dispatch(context, target, event) },
+        targets,
+        // SAFETY: The native allocator reserves a separate node on each success.
+        || unsafe { allocate() },
     );
     result.err().map_or(ptr::null(), |message| message.as_ptr())
 }

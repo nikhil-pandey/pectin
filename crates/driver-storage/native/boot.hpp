@@ -2,13 +2,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin::header { struct Target; }
 namespace pectin::bootdev {
-
-// Match the firmware nodes in fdt.rs.
-enum NodeKind : uint8_t {
-    kOther, kRoot, kChosen, kBootloader, kBootloaderUsb, kPower, kSoc, kHdmi0, kHdmi1, kAxi, kDma40, kEth,
-    kPcie2, kRp1, kI2C1, kSpi0, kTarget
-};
 
 struct HdmiAudioNode {
     char compatible[20];
@@ -46,13 +41,13 @@ static_assert(offsetof(Firmware, have_usb) == 179 && offsetof(Firmware, recorded
 static_assert(offsetof(Firmware, record_malformed) == 181 && offsetof(Firmware, dma40_compatible) == 182);
 static_assert(offsetof(Firmware, have_eth_mac) == 183);
 
-// A non-null key identifies a property. A null key closes a target on the
-// indicated bus. Borrowed property bytes remain valid until the walk returns.
-using Visit = void (*)(void *context, NodeKind node, const char *key, const uint8_t *data, uint32_t size) noexcept;
+// Lend an empty list. Each successful allocation supplies fresh storage for
+// one target. The caller owns the resulting list even if the walk fails.
+using AllocateTarget = header::Target *(*)() noexcept;
 extern "C" {
-// Only target properties and end events go back to the native header collector.
 const char *pectin_storage_firmware(const uint8_t *bytes, uint32_t size, Firmware *out,
-                                    int (*parse)(const char *, uint8_t *), void *context, Visit target) noexcept;
+                                    int (*parse)(const char *, uint8_t *), header::Target **targets,
+                                    AllocateTarget allocate) noexcept;
 void pectin_storage_format_uuid(const uint8_t uuid[16], char text[37]) noexcept;
 bool pectin_storage_root_entry(const uint8_t *entry, const uint8_t gpt[16]) noexcept;
 bool pectin_storage_publish_sd(uint32_t mode, bool recorded, bool has_apfs, bool holds_root) noexcept;
