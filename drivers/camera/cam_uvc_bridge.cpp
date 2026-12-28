@@ -723,7 +723,9 @@ IOReturn hc_io_gated(AppleUSBHostController *, AppleUSBHostRequest *req) noexcep
 
     IOMemoryDescriptor *md = req_get_buffer(req);
     const bool is_in = (setup->bmRequestType & 0x80u) != 0u;
-    uint8_t ctl_buf[256];
+    // The EP0 adapter borrows the entire scratch buffer, including any tail
+    // the memory descriptor leaves untouched on a short OUT transfer.
+    uint8_t ctl_buf[256]{};
     const uint32_t xfer_cap = (setup->wLength < sizeof(ctl_buf)) ? setup->wLength : sizeof(ctl_buf);
     if (!is_in && md && xfer_cap > 0u) {
         (void)kpi_IOMemoryDescriptor_readBytes(md, 0ULL, ctl_buf, xfer_cap);

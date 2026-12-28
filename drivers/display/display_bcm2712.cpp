@@ -2275,7 +2275,15 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
         case 80u:  /* GetLinkQuality */
         case 82u:  /* GetProtectionOptions (0 = no HDCP required) */
             if (args->scalarOutput && args->scalarOutputCount >= 1u) {
-                args->scalarOutput[0] = selector == 57u && g_tints.display[d.secondary ? 1u : 0u].colors.inverted ? 1ULL : 0ULL;
+                // The client lock does not serialize set_tint on another connection.
+                // Until the swaps lock exists, set_tint leaves the initial colors untouched.
+                bool inverted = false;
+                if (selector == 57u && g_swaps_lock) {
+                    kpi_IOLockLock(g_swaps_lock);
+                    inverted = g_tints.display[d.secondary ? 1u : 0u].colors.inverted;
+                    kpi_IOLockUnlock(g_swaps_lock);
+                }
+                args->scalarOutput[0] = inverted ? 1ULL : 0ULL;
                 args->scalarOutputCount = 1u;
             }
             ret = kIOReturnSuccess;
