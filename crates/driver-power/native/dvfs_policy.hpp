@@ -6,6 +6,7 @@
 namespace pectin::dvfs {
 
 inline constexpr uint32_t kMaxLevels = 32;
+inline constexpr uint32_t kMaxCpus = 8;
 inline constexpr uint32_t kDefaultSampleMs = 100;
 inline constexpr uint32_t kDefaultUpPermille = 500;
 inline constexpr uint32_t kDefaultDownFactor = 50;
@@ -23,10 +24,21 @@ struct State {
     uint32_t idx, rate_mult;
 };
 
+struct Load {
+    uint32_t prev_idle[kMaxCpus];
+    uint64_t prev_sample_ns;
+    uint64_t weighted; // Sum of busiest permille * window ms since the last summary.
+    uint64_t ms;
+    uint32_t peak;
+};
+
 static_assert(sizeof(Table) == 132 && alignof(Table) == 4 && offsetof(Table, hz) == 4);
 static_assert(sizeof(Params) == 12 && alignof(Params) == 4);
 static_assert(offsetof(Params, down_factor) == 4 && offsetof(Params, target_permille) == 8);
 static_assert(sizeof(State) == 8 && alignof(State) == 4 && offsetof(State, rate_mult) == 4);
+static_assert(sizeof(Load) == 64 && alignof(Load) == 8);
+static_assert(offsetof(Load, prev_idle) == 0 && offsetof(Load, prev_sample_ns) == 32);
+static_assert(offsetof(Load, weighted) == 40 && offsetof(Load, ms) == 48 && offsetof(Load, peak) == 56);
 
 extern "C" {
 Params pectin_dvfs_params(uint32_t up_permille, uint32_t down_factor) noexcept;
@@ -35,6 +47,10 @@ uint32_t pectin_dvfs_nearest(const Table *, uint64_t hz) noexcept;
 bool pectin_dvfs_accepted(uint32_t request, uint32_t actual) noexcept;
 bool pectin_dvfs_exact(uint32_t request, uint32_t actual) noexcept;
 uint32_t pectin_dvfs_load(uint32_t previous, uint32_t now, uint64_t tick_ns, uint64_t elapsed_ns) noexcept;
+uint32_t pectin_dvfs_sample(Load *, uint64_t now_ns, uint64_t tick_ns, const uint32_t idle[kMaxCpus],
+                            uint32_t valid, uint32_t cpu_count) noexcept;
+void pectin_dvfs_account(uint64_t times[kMaxLevels], uint64_t *previous_ns, uint32_t level,
+                         uint32_t count, uint64_t now_ns) noexcept;
 uint32_t pectin_dvfs_evaluate(const Table *, Params, State *, uint32_t busiest, uint32_t cap) noexcept;
 uint32_t pectin_dvfs_format(const Table *, const uint64_t *times, char *buf, uint32_t cap) noexcept;
 }

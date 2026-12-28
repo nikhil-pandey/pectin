@@ -2,7 +2,27 @@
 
 #![forbid(unsafe_code)]
 
+use core::ffi::CStr;
+
 const MICRO: u64 = 1_000_000;
+
+// Keep VDD_CORE first. The mailbox driver publishes that same reading separately.
+pub(crate) const RAILS: [&CStr; 14] = [
+    c"VDD_CORE",
+    c"3V7_WL_SW",
+    c"3V3_SYS",
+    c"1V8_SYS",
+    c"DDR_VDD2",
+    c"DDR_VDDQ",
+    c"1V1_SYS",
+    c"0V8_SW",
+    c"3V3_DAC",
+    c"3V3_ADC",
+    c"0V8_AON",
+    c"HDMI",
+    c"EXT5V",
+    c"BATT",
+];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -110,4 +130,14 @@ pub(crate) fn read(text: &[u8], rail: &[u8]) -> Reading {
         voltage: voltage.is_some(),
         current: current.is_some(),
     }
+}
+
+// Build the complete set from one reply. A missing channel suppresses power,
+// and a rail with neither channel has no dictionary entry.
+pub(crate) fn sample(text: &[u8]) -> impl Iterator<Item = (Option<&'static CStr>, Reading)> {
+    RAILS.iter().map(move |&name| {
+        let reading = read(text, name.to_bytes());
+        let key = (reading.voltage || reading.current).then_some(name);
+        (key, reading)
+    })
 }

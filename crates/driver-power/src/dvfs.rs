@@ -6,6 +6,7 @@
 use core::mem::MaybeUninit;
 
 pub const MAX_LEVELS: usize = 32;
+pub const MAX_CPUS: usize = 8;
 const STEP_HZ: u32 = 100_000_000;
 
 #[repr(C)]
@@ -35,6 +36,63 @@ impl Params {
 pub struct State {
     pub idx: u32,
     pub rate_mult: u32,
+}
+
+#[repr(C)]
+pub struct Load {
+    pub prev_idle: [u32; MAX_CPUS],
+    pub prev_sample_ns: u64,
+    pub weighted: u64,
+    pub ms: u64,
+    pub peak: u32,
+}
+
+impl Load {
+    pub fn sample(
+        &mut self,
+        now_ns: u64,
+        tick_ns: u64,
+        idle: &[u32; MAX_CPUS],
+        valid: u32,
+        cpu_count: u32,
+    ) -> u32 {
+        let elapsed = now_ns.wrapping_sub(self.prev_sample_ns);
+        self.prev_sample_ns = now_ns;
+        let mut busiest = 0;
+        let counters = self.prev_idle.iter_mut().zip(idle).take(cpu_count as usize);
+        for (cpu, (previous, &ticks)) in counters.enumerate() {
+            // An unreadable CPU must never lower the clock. Keep its last
+            // counter, but continue updating the other CPUs in this window.
+            if valid & (1 << cpu) == 0 {
+                busiest = 1000;
+                continue;
+            }
+            busiest = busiest.max(load_permille(*previous, ticks, tick_ns, elapsed));
+            *previous = ticks;
+        }
+        let ms = elapsed / 1_000_000;
+        self.weighted = self
+            .weighted
+            .wrapping_add(u64::from(busiest).wrapping_mul(ms));
+        self.ms = self.ms.wrapping_add(ms);
+        self.peak = self.peak.max(busiest);
+        busiest
+    }
+}
+
+// Charge the window to the acknowledged level before the governor can request another.
+pub fn account_time(
+    times: &mut [u64; MAX_LEVELS],
+    previous_ns: &mut u64,
+    level: u32,
+    count: u32,
+    now_ns: u64,
+) {
+    let index = if level < count { level as usize } else { 0 };
+    if let Some(time) = times.get_mut(index) {
+        *time = time.wrapping_add(now_ns.wrapping_sub(*previous_ns));
+    }
+    *previous_ns = now_ns;
 }
 
 #[repr(C)]

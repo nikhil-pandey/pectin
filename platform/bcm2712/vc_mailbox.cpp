@@ -13,7 +13,11 @@
 #include "platform.hpp"
 #include "identity_guard.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
+#ifdef PECTIN_CPP_REFERENCE
+#include "../../drivers/power/pmic.hpp"
+#else
 #include "../../crates/driver-power/native/pmic_policy.hpp"
+#endif
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "vma2_kpi.hpp"
 
@@ -1648,7 +1652,6 @@ namespace dv = pectin::dvfs;
 constexpr uint32_t kDvfsBootHoldMs  = 60000u;
 constexpr uint32_t kDvfsPublishMs   = 2000u;
 constexpr uint32_t kDvfsSummaryMs   = 60000u;
-constexpr uint32_t kDvfsMaxCpus     = 8u;
 constexpr uint32_t kDvfsMaxFailures = 20u;
 constexpr uint32_t kDvfsSkipTurbo   = 0u;   /* as Linux: let the firmware follow with turbo */
 constexpr int kProcessorCpuLoadInfo = 2;      /* PROCESSOR_CPU_LOAD_INFO */
@@ -1666,14 +1669,10 @@ struct Dvfs {
     uint32_t consecutive_failures;
     uint64_t v3d_restores;
     uint64_t tis_ns[dv::kMaxLevels];
-    uint32_t prev_idle[kDvfsMaxCpus];
+    dv::Load load;
     uint32_t ncpu;
     uint64_t tick_ns;
-    uint64_t prev_sample_ns;
     uint64_t prev_tis_ns;
-    uint64_t load_weighted;     /* sum of busiest permille * window ms since the last summary */
-    uint64_t load_ms;
-    uint32_t load_peak;
     uint64_t pmic_uv, pmic_ua;
     bool pmic_ok;
     char state[48];
@@ -1716,27 +1715,40 @@ bool read_idle_ticks(uint32_t cpu, uint32_t *out) noexcept {
 /* Busiest CPU of the window since the previous call, permille. A CPU whose counters cannot
  * be read counts as fully busy: a failed reading must never lower the clock. */
 uint32_t sample_busiest(uint64_t now_ns) noexcept {
-    const uint64_t elapsed = now_ns - gd.prev_sample_ns;
-    gd.prev_sample_ns = now_ns;
+#ifdef PECTIN_CPP_REFERENCE
+    const uint64_t elapsed = now_ns - gd.load.prev_sample_ns;
+    gd.load.prev_sample_ns = now_ns;
     uint32_t busiest = 0u;
     for (uint32_t c = 0; c < gd.ncpu; ++c) {
         uint32_t idle = 0u;
         if (!read_idle_ticks(c, &idle)) { busiest = 1000u; continue; }
-        const uint32_t l = dv::load_permille(gd.prev_idle[c], idle, gd.tick_ns, elapsed);
-        gd.prev_idle[c] = idle;
+        const uint32_t l = dv::load_permille(gd.load.prev_idle[c], idle, gd.tick_ns, elapsed);
+        gd.load.prev_idle[c] = idle;
         if (l > busiest) busiest = l;
     }
     const uint64_t ms = elapsed / 1000000u;
-    gd.load_weighted += static_cast<uint64_t>(busiest) * ms;
-    gd.load_ms += ms;
-    if (busiest > gd.load_peak) gd.load_peak = busiest;
+    gd.load.weighted += static_cast<uint64_t>(busiest) * ms;
+    gd.load.ms += ms;
+    if (busiest > gd.load.peak) gd.load.peak = busiest;
     return busiest;
+#else
+    uint32_t idle[dv::kMaxCpus]{};
+    uint32_t valid = 0;
+    for (uint32_t cpu = 0; cpu < gd.ncpu; ++cpu) {
+        if (read_idle_ticks(cpu, &idle[cpu])) valid |= 1u << cpu;
+    }
+    return dv::pectin_dvfs_sample(&gd.load, now_ns, gd.tick_ns, idle, valid, gd.ncpu);
+#endif
 }
 
 void account_time(uint64_t now_ns) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t i = gd.st.idx < gd.table.count ? gd.st.idx : 0u;
     gd.tis_ns[i] += now_ns - gd.prev_tis_ns;
     gd.prev_tis_ns = now_ns;
+#else
+    dv::pectin_dvfs_account(gd.tis_ns, &gd.prev_tis_ns, gd.st.idx, gd.table.count, now_ns);
+#endif
 }
 
 /* One ARM clock request. Records what the firmware acknowledged (never the request). A call
@@ -1819,31 +1831,51 @@ void rail_value(OSDictionary *rail, const char *name, uint64_t value) noexcept {
 void sample_rails() noexcept {
     if (!g_pmic_period_s) return;
     const char *text = read_pmic() ? g_pmic_text : nullptr;
+#ifdef PECTIN_CPP_REFERENCE
     const auto core = pmic::read(text, "VDD_CORE");
-    if (core.paired()) {
+    const bool paired = core.paired();
+    constexpr auto count = sizeof(pmic::rails) / sizeof(pmic::rails[0]);
+#else
+    pmic::Rail rails[pmic::kRailCount];
+    pmic::sample(text, rails);
+    const auto &core = rails[0]; // VDD_CORE
+    const bool paired = core.paired;
+    constexpr auto count = pmic::kRailCount;
+#endif
+    if (paired) {
         __atomic_store_n(&gd.pmic_uv, core.uv, __ATOMIC_RELAXED);
         __atomic_store_n(&gd.pmic_ua, core.ua, __ATOMIC_RELAXED);
     }
-    __atomic_store_n(&gd.pmic_ok, core.paired(), __ATOMIC_RELEASE);
+    __atomic_store_n(&gd.pmic_ok, paired, __ATOMIC_RELEASE);
 
     IOService *pe = kpi_IOService_getPlatform();
     if (!pe) return;
-    if (core.paired()) {
+    if (paired) {
         kpi_IORegistryEntry_setPropU64(pe, "Pi5CoreRailMicrovolts", core.uv, 64u);
         kpi_IORegistryEntry_setPropU64(pe, "Pi5CoreRailMicroamps", core.ua, 64u);
     }
-    kpi_IORegistryEntry_setPropBool(pe, "Pi5CoreRailValid", core.paired());
+    kpi_IORegistryEntry_setPropBool(pe, "Pi5CoreRailValid", paired);
 
-    auto *sample = kpi_OSDictionary_withCapacity(sizeof(pmic::rails) / sizeof(pmic::rails[0]));
+    auto *sample = kpi_OSDictionary_withCapacity(count);
     if (!sample) return;
+#ifdef PECTIN_CPP_REFERENCE
     for (const auto *name : pmic::rails) {
         const auto r = pmic::read(text, name);
         if (!r.voltage && !r.current) continue;
+#else
+    for (const auto &r : rails) {
+        const char *name = r.name;
+        if (!name) continue;
+#endif
         auto *rail = kpi_OSDictionary_withCapacity(3u);
         if (!rail) continue;
         if (r.voltage) rail_value(rail, "Microvolts", r.uv);
         if (r.current) rail_value(rail, "Microamps", r.ua);
+#ifdef PECTIN_CPP_REFERENCE
         if (r.paired()) rail_value(rail, "Microwatts", r.microwatts());
+#else
+        if (r.paired) rail_value(rail, "Microwatts", r.power);
+#endif
         kpi_OSDictionary_setObject(sample, name, reinterpret_cast<OSObject *>(rail));
         kpi_OSObject_release(reinterpret_cast<OSObject *>(rail));
     }
@@ -1874,18 +1906,18 @@ void dvfs_summary() noexcept {
     uint32_t meas = 0u, temp = 0u;
     get_clock_measured(kClkArm, &meas);
     get_temperature(&temp);
-    const uint64_t avg = gd.load_ms ? gd.load_weighted / gd.load_ms : 0u;
+    const uint64_t avg = gd.load.ms ? gd.load.weighted / gd.load.ms : 0u;
     (void)dv::format_time_in_state(gd.table, gd.tis_ns, g_tis_text, sizeof(g_tis_text));
     klog("[pectin:clock] %s arm=%u MHz meas=%u MHz busiest-cpu load avg=%llu.%llu%% peak=%u.%u%% "
          "transitions=%llu set-failures=%llu v3d-restores=%llu die=%u.%u C core=%llu uV %llu uA "
          "tis[s] %s\n",
          gd.state, gd.cur_hz / 1000000u, meas / 1000000u, avg / 10u, avg % 10u,
-         gd.load_peak / 10u, gd.load_peak % 10u, gd.transitions, gd.set_failures, gd.v3d_restores,
+         gd.load.peak / 10u, gd.load.peak % 10u, gd.transitions, gd.set_failures, gd.v3d_restores,
          temp / 1000u, (temp % 1000u) / 100u, gd.pmic_ok ? gd.pmic_uv : 0ull,
          gd.pmic_ok ? gd.pmic_ua : 0ull, g_tis_text);
-    gd.load_weighted = 0u;
-    gd.load_ms = 0u;
-    gd.load_peak = 0u;
+    gd.load.weighted = 0u;
+    gd.load.ms = 0u;
+    gd.load.peak = 0u;
 }
 
 /* Governor off (self-test or repeated mailbox failures): back to the fixed clock. */
@@ -1921,8 +1953,8 @@ void cpu_dvfs_thread(void *) {
     sample_rails();
 
     now = now_nsec();
-    gd.prev_sample_ns = now;
-    for (uint32_t c = 0; c < gd.ncpu; ++c) (void)read_idle_ticks(c, &gd.prev_idle[c]);
+    gd.load.prev_sample_ns = now;
+    for (uint32_t c = 0; c < gd.ncpu; ++c) (void)read_idle_ticks(c, &gd.load.prev_idle[c]);
     const uint64_t pmic_ns = static_cast<uint64_t>(g_pmic_period_s) * 1000000000ull;
     uint64_t next_publish = 0u, next_pmic = now + pmic_ns;
     uint64_t next_summary = now + kDvfsSummaryMs * 1000000ull;
@@ -1991,7 +2023,7 @@ void cpu_dvfs_start() noexcept {
     const int hz = kpi_hz;
     gd.tick_ns = (hz > 0 && hz <= 10000) ? 1000000000ull / static_cast<uint64_t>(hz) : 0u;
     const unsigned int n = kpi_ml_get_cpu_count();
-    gd.ncpu = (n == 0u) ? 1u : (n > kDvfsMaxCpus ? kDvfsMaxCpus : n);
+    gd.ncpu = (n == 0u) ? 1u : (n > dv::kMaxCpus ? dv::kMaxCpus : n);
 
     const char *why = nullptr;
     if (!on) why = "pi5_dvfs=0";

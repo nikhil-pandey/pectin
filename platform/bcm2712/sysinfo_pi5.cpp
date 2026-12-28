@@ -44,6 +44,7 @@ constexpr JedecVendor kVendors[] = {
     {0xFFu, "Micron"},
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 bool str_eq_prefix(const char *s, const char *prefix) noexcept {
     for (; *prefix; ++s, ++prefix)
         if (*s != *prefix) return false;
@@ -79,6 +80,7 @@ bool parse_readmr(const char *resp, uint32_t *out) noexcept {
     *out = v;
     return true;
 }
+#endif
 
 bool read_mr(uint32_t mr, uint32_t *out) noexcept {
     char cmd[] = "readmr 0";
@@ -87,7 +89,12 @@ bool read_mr(uint32_t mr, uint32_t *out) noexcept {
     uint32_t status = 1u;
     if (!mbox::gencmd(cmd, resp, sizeof(resp), &status) || status != 0u) return false;
     uint32_t v = 0;
-    if (!parse_readmr(resp, &v) || v > 0xFFu) {
+#ifdef PECTIN_CPP_REFERENCE
+    const bool valid = parse_readmr(resp, &v) && v <= 0xFFu;
+#else
+    const bool valid = pectin_board_read_mr(resp, reply_length(resp), &v);
+#endif
+    if (!valid) {
         klog("[pectin:sysinfo] unexpected '%s' response: %s\n", cmd, resp);
         return false;
     }
@@ -95,6 +102,7 @@ bool read_mr(uint32_t mr, uint32_t *out) noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Multi-line gencmd output -> one line: drop the "Copyright ..." line, collapse whitespace. */
 void one_line(const char *in, char *out, uint32_t out_len) noexcept {
     uint32_t o = 0;
@@ -120,13 +128,15 @@ void one_line(const char *in, char *out, uint32_t out_len) noexcept {
     }
     out[o] = '\0';
 }
+#endif
 
 /* The first `lines` lines of a gencmd response (e.g. date + "version <hash> ..."), one line. */
 bool gencmd_line(const char *cmd, uint32_t lines, char *out, uint32_t out_len) noexcept {
     char resp[512];
     uint32_t status = 1u;
-    if (!mbox::gencmd(cmd, resp, sizeof(resp), &status) || status != 0u || !resp[0]) return false;
-    if (str_eq_prefix(resp, "error=")) return false;
+    if (!mbox::gencmd(cmd, resp, sizeof(resp), &status) || status != 0u) return false;
+#ifdef PECTIN_CPP_REFERENCE
+    if (!resp[0] || str_eq_prefix(resp, "error=")) return false;
     uint32_t n = 0;
     for (char *p = resp; *p; ++p) {
         if (*p == '\n' && ++n == lines) {
@@ -136,6 +146,9 @@ bool gencmd_line(const char *cmd, uint32_t lines, char *out, uint32_t out_len) n
     }
     one_line(resp, out, out_len);
     return out[0] != '\0';
+#else
+    return pectin_board_version_line(resp, reply_length(resp), lines, out, out_len);
+#endif
 }
 
 void set_data(IOService *entry, const char *key, const void *bytes, uint32_t len) noexcept {

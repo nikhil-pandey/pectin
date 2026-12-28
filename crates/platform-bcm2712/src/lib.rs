@@ -8,4 +8,5 @@
 extern crate std;
 
 mod ffi;
+mod firmware;
 mod identity;

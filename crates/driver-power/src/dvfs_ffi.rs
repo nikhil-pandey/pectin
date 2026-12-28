@@ -6,7 +6,7 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::dvfs::{self, MAX_LEVELS, OperatingPoint, Params, State, Table};
+use crate::dvfs::{self, Load, MAX_CPUS, MAX_LEVELS, OperatingPoint, Params, State, Table};
 
 const _: () = {
     assert!(size_of::<Table>() == 132 && align_of::<Table>() == 4 && offset_of!(Table, hz) == 4);
@@ -17,6 +17,10 @@ const _: () = {
     );
     assert!(size_of::<OperatingPoint>() == 8 && align_of::<OperatingPoint>() == 4);
     assert!(offset_of!(OperatingPoint, sram_mv) == 4);
+    assert!(size_of::<Load>() == 64 && align_of::<Load>() == 8);
+    assert!(offset_of!(Load, prev_idle) == 0 && offset_of!(Load, prev_sample_ns) == 32);
+    assert!(offset_of!(Load, weighted) == 40 && offset_of!(Load, ms) == 48);
+    assert!(offset_of!(Load, peak) == 56);
 };
 
 // SAFETY: Two u32 parameters and the layout-checked result are passed by value.
@@ -75,6 +79,36 @@ pub extern "C" fn pectin_dvfs_exact(request: u32, actual: u32) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_dvfs_load(previous: u32, now: u32, tick_ns: u64, elapsed_ns: u64) -> u32 {
     dvfs::load_permille(previous, now, tick_ns, elapsed_ns)
+}
+
+/// # Safety
+/// Exclusively lend the initialized load history and a separate, immutable
+/// array of eight initialized idle counters for this call.
+// SAFETY: The governor thread owns the history and fills a local snapshot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_dvfs_sample(
+    load: &mut Load,
+    now_ns: u64,
+    tick_ns: u64,
+    idle: &[u32; MAX_CPUS],
+    valid: u32,
+    cpu_count: u32,
+) -> u32 {
+    load.sample(now_ns, tick_ns, idle, valid, cpu_count)
+}
+
+/// # Safety
+/// Supply disjoint, initialized, exclusively writable counters and timestamp.
+// SAFETY: Both belong to the single governor thread and neither borrow escapes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_dvfs_account(
+    times: &mut [u64; MAX_LEVELS],
+    previous_ns: &mut u64,
+    level: u32,
+    count: u32,
+    now_ns: u64,
+) {
+    dvfs::account_time(times, previous_ns, level, count, now_ns);
 }
 
 /// # Safety

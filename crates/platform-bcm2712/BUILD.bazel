@@ -10,6 +10,7 @@ rust_static_library(
     name = "platform-bcm2712",
     srcs = [
         "src/ffi.rs",
+        "src/firmware.rs",
         "src/identity.rs",
         "src/lib.rs",
     ],
