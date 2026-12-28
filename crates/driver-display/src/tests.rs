@@ -161,3 +161,32 @@ fn mode_storage() {
     assert!(!fits(ADDRESS, 7679, 0x600));
     assert!(fits(ADDRESS, 7680, 0x600));
 }
+
+#[test]
+fn edid_id() {
+    use crate::hotplug::Identity;
+
+    // The identity consumes the first 18 bytes of make_head in hotplug_host_test.cpp.
+    let head = |product: u16, serial: u32| {
+        let mut bytes = [
+            0, 255, 255, 255, 255, 255, 255, 0, 0x30, 0xe4, 0, 0, 0, 0, 0, 0, 10, 34,
+        ];
+        bytes[10..12].copy_from_slice(&product.to_le_bytes());
+        bytes[12..16].copy_from_slice(&serial.to_le_bytes());
+        bytes
+    };
+    let mut bytes = head(0x1234, 7);
+    let id = Identity::read(Some(&bytes), 0);
+    assert!(id.valid);
+    assert_eq!(id.bytes[0], 0x30);
+    assert_eq!(&id.bytes[2..5], &[0x34, 0x12, 7]);
+    bytes[0] = 1;
+    assert!(!Identity::read(Some(&bytes), 0).valid);
+    assert!(!Identity::read(None, 0).valid);
+
+    let id_of = |serial| Identity::read(Some(&head(1, serial)), 0);
+    assert!(id_of(2) == id_of(2));
+    assert!(id_of(2) != id_of(3));
+    assert!(Identity::default() == Identity::default());
+    assert!(id_of(2) != Identity::default());
+}

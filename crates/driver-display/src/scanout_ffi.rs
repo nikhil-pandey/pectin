@@ -188,12 +188,14 @@ pub unsafe extern "C" fn pectin_scanout_advance(samples: &mut Samples) {
 }
 
 // SAFETY: Only scalar pixel and alpha values cross the ABI.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_channel(src: u32, dst: u32, weight: u32) -> u32 {
     scanout::channel(src, dst, weight)
 }
 
 // SAFETY: The wrapper supplies two BGRA pixels by value.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_over(src: u32, dst: u32) -> u32 {
     scanout::over(src, dst)
@@ -273,6 +275,7 @@ pub unsafe extern "C" fn pectin_scanout_cursor_plane(
 /// # Safety
 /// Supply an exclusive, aligned output until return.
 // SAFETY: cursor::span supplies local storage for the axis and offset.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_span(
     input: u32,
@@ -594,6 +597,7 @@ pub unsafe extern "C" fn pectin_scanout_apply(light: &Light, rgb: &mut [u32; 3])
 /// # Safety
 /// Supply exclusive initialized displays and disjoint immutable colors.
 // SAFETY: Displays::set uses the swap lock and separate color input.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_set(
     displays: &mut Displays,

@@ -198,3 +198,82 @@ fn awaited_swaps() {
     assert_eq!(two.close(mirrored), Some(3));
     assert_eq!(two.close(newer), Some(0));
 }
+
+#[test]
+fn display_tint() {
+    use super::{Colors, Display, Displays, Matrix};
+
+    let fresh = || Display {
+        from: [Matrix::IDENTITY; 2],
+        client: 0,
+        colors: Colors::DEFAULT,
+        id: 0,
+        surface: 0,
+        shown: 0,
+        change: 0,
+        since: 0,
+    };
+    let shade = |blue| {
+        let mut colors = Colors::DEFAULT;
+        colors.matrix.m[8] = blue;
+        colors
+    };
+    let mut pair = Displays {
+        display: [fresh(), fresh()],
+        issued: 0,
+    };
+    let any = u32::MAX;
+    assert!(!pair.set(0, &Colors::DEFAULT, 0));
+    assert_eq!(pair.display[0].candidate(any, 1_000_000), 0);
+    pair.display[0].show(7, 0, 0);
+    assert!(pair.set(0, &shade(10), 1000));
+    assert!(!pair.set(0, &shade(10), 2000));
+    assert_eq!(pair.display[0].candidate(any, 10_999), 1);
+    assert_eq!(pair.display[0].candidate(any, 11_000), 2);
+    pair.display[0].show(8, pair.display[0].id, 5000);
+    assert_eq!(pair.display[0].candidate(any, 1_000_000), 0);
+
+    // A drawing started with the previous matrix must be refreshed again.
+    for step in 20..30 {
+        assert!(pair.set(0, &shade(step), 1_000_000));
+    }
+    assert_eq!(pair.display[0].candidate(any, 2_000_000), 2);
+    let drawn = pair.display[0].id;
+    assert!(pair.set(0, &shade(30), 2_000_000));
+    pair.display[0].show(8, drawn, 2_000_100);
+    assert_eq!(pair.display[0].candidate(any, 2_100_000), 2);
+    pair.display[0].show(8, pair.display[0].id, 2_100_100);
+    assert_eq!(pair.display[0].candidate(any, 3_000_000), 0);
+    assert!(pair.set(0, &Colors::DEFAULT, 3_000_000));
+    assert_eq!(pair.display[0].id, 0);
+    assert_eq!(pair.display[0].candidate(any, 4_000_000), 2);
+    let gave_up = pair.display[0].change;
+    assert_eq!(pair.display[0].candidate(gave_up, 4_000_000), 0);
+    pair.set(0, &shade(2), 4_000_000);
+    pair.display[0].show(8, pair.display[0].id, 4_000_000);
+    pair.set(0, &Colors::DEFAULT, 4_000_000);
+    assert_eq!(pair.display[0].candidate(gave_up, 4_100_000), 2);
+    pair.display[0].show(8, 0, 4_000_000);
+    assert!(!pair.display[0].stale());
+    pair.set(0, &shade(1), 5_000_000);
+    pair.display[0].show(0, 0, 5_000_000);
+    assert!(!pair.display[0].stale());
+    pair.display[0].show(9, 0, 5_000_000);
+    assert!(pair.display[0].stale());
+    pair.drawn(9);
+    assert!(!pair.display[0].stale());
+
+    // Mirrored displays share an identifier only while their matrices agree.
+    let mut pair = Displays {
+        display: [fresh(), fresh()],
+        issued: 0,
+    };
+    pair.display[0].show(1, 0, 0);
+    pair.display[1].show(2, 0, 0);
+    pair.set(0, &shade(5), 0);
+    pair.set(1, &shade(5), 0);
+    assert_ne!(pair.display[0].id, 0);
+    assert_eq!(pair.display[0].id, pair.display[1].id);
+    pair.set(1, &shade(6), 0);
+    assert_ne!(pair.display[0].id, pair.display[1].id);
+}
