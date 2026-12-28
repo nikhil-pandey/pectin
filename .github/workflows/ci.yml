@@ -45,7 +45,8 @@ jobs:
           bazel build --config=ci --config=lint --config=release \
             --platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat \
             //crates/driver-power //crates/driver-rtc //crates/driver-sensors \
-            //crates/hevc-commands //crates/kernel-el1 //crates/kernel-el2 //crates/rosetta-hook
+            //crates/hevc-commands //crates/kernel-el1 //crates/kernel-el2 \
+            //crates/platform-bcm2712 //crates/rosetta-hook
 
   rust-trusted:
     name: Trusted Rust parity (${{ matrix.os }})

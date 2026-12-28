@@ -54,6 +54,10 @@ name = "pectin-kernel-el2"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-platform-bcm2712"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-rosetta-hook"
 version = "0.1.0"
 

@@ -20,7 +20,7 @@
 
 #include "sysinfo_pi5.hpp"
 
-#include "board_identity.hpp"
+#include "../../crates/platform-bcm2712/native/board_identity.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 

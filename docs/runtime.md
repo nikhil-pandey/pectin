@@ -13,9 +13,10 @@ For a new drive, use the [guided installer](../tools/prepare/README.md). It sele
 
 - Xcode with the macOS SDK and command-line tools, Python 3.10 or later (`python3 --version`), Git, Meson, Ninja, CMake (for Metal in Intel apps) and the device tree compiler (`dtc`).
 - Homebrew LLVM and LLD under `/opt/homebrew`, GNU Make as `gmake` and the `aarch64-elf-` GCC and binutils tools.
-- [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the host instruction translator, EL1 and EL2 code,
-  optional Rosetta hook, fan, clock, power and HEVC drivers, and Metal plug-in. The first build downloads the
-  pinned Bazel and Rust toolchains. See [which components still use native code](rust-migration.md#migration-record).
+- [Bazelisk](https://formulae.brew.sh/formula/bazelisk) for the host instruction translator, EL1 and EL2,
+  [board identity](rust-migration.md#phase-12-board-identity), the fan, clock, power and HEVC drivers,
+  the Metal plug-in and the optional Rosetta hook. The first build downloads the pinned Bazel and Rust toolchains.
+  See [which components still use native code](rust-migration.md#migration-record).
 - Paths without spaces for both the repository and the input directory.
 
 Run commands from the repository root. Place the inputs under `inputs/` or set `PECTIN_INPUTS` to an absolute path. Keep these files outside version control.

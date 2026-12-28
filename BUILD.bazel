@@ -16,6 +16,7 @@ exports_files(
         "drivers/sensors/fan_rp1.hpp",
         "drivers/sensors/smc_keys.hpp",
         "drivers/wifi/wifi_board_fdt.hpp",
+        "platform/bcm2712/board_identity.hpp",
         "platform/bcm2712/clock_policy.hpp",
         "platform/bcm2712/cooling.hpp",
         "platform/bcm2712/firmware_tree.hpp",

@@ -279,6 +279,10 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
             "pectin_fan_sample", "pectin_fan_request", "pectin_fan_release",
             "pectin_fan_emergency", "pectin_fan_filter", "pectin_fan_slew",
         ),
+        "platform-bcm2712": (
+            "pectin_board_format_product_name", "pectin_board_decode_soc_name",
+            "pectin_board_decode_chip_revision", "pectin_board_format_housing_color",
+        ),
     }
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",

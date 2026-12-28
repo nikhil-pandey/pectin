@@ -47,9 +47,10 @@ for each component. The [build and CI work](#migration-record) in phase 0 is sti
 
 The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
-their original implementations. The [fan](#phase-11-fan-control-pilot), [real-time clock](#phase-11-real-time-clock)
-and [power](#phase-11-power-management) policies passed host checks and ship in the driver build. Track their
-hardware checks separately from the 38 C paths.
+their original implementations. The driver build includes host-verified Rust code for
+[fan control](#phase-11-fan-control-pilot), the [real-time clock](#phase-11-real-time-clock),
+[power management](#phase-11-power-management) and [board identity](#phase-12-board-identity).
+Track their hardware checks separately from the 38 C paths.
 
 ## Migration roadmap
 
@@ -76,7 +77,10 @@ flowchart TD
     RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
     Power --> PowerPi["Pi 5 power checks pending<br/>Clocks, readings and key events"]
     PowerPi --> Finish
-    Power --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
+    Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
+    Identity --> IdentityPi["Pi 5 identity check pending<br/>System Information and About This Mac"]
+    IdentityPi --> Finish
+    Identity --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
@@ -87,9 +91,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan,RTC,Power integrated
+    class C,Fan,RTC,Power,Identity integrated
     class Tools,Native moved
-    class Pi,FanPi,RtcPi,PowerPi pending
+    class Pi,FanPi,RtcPi,PowerPi,IdentityPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -401,6 +405,11 @@ flowchart TD
     ButtonDriver --> Button[GPIO decoding and debounce]
     Button --> Key[Power key events and hold duration]
     ButtonDriver -.-> ButtonAbi[Button policy interface]
+    Drivers --> Sysinfo[System information and IORegistry publication]
+    Sysinfo --> Mailbox
+    Sysinfo --> BoardRevision[Product name, processor and board picture selection]
+    Sysinfo --> ChipRevision[BCM2712 chip revision]
+    Sysinfo -.-> IdentityAbi[Board identity interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -617,11 +626,12 @@ flowchart TD
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
-    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi moved
+    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
     class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
+    class BoardRevision,ChipRevision integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -715,6 +725,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Other sensors and activity LED integration remain native. |
+| 12. Platform | [Board identity](#phase-12-board-identity) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Other board discovery, RP1 support and mailbox transport are still pending. |
 
 ### Apple silicon host verification
 
@@ -1953,12 +1964,42 @@ sensor integration still use native code.
 
 ### Phase 12 board identity
 
-At `6f2409d`, [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp) decodes the board revision and chip
-product ID. Isolate these helpers in [board_identity.hpp](../platform/bcm2712/board_identity.hpp) so the
-[product name workload](../tests/drivers/product_name_test.cpp) can run without kernel headers. Keep firmware
-queries, register access and IORegistry publication in C++.
+The C++ reference comes from [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp) at `6f2409d`.
+Extracting it into [board_identity.hpp](../platform/bcm2712/board_identity.hpp) in `866097d` left all 901
+AArch64 instruction words in `sysinfo_pi5.o` unchanged. The [product name workload](../tests/drivers/product_name_test.cpp)
+can now run without kernel headers.
 
 | C++ unit | Rust owner in `crates/platform-bcm2712/src/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
-| `format_product_name`, `decode_soc_name` and `format_housing_color` | `identity.rs` | — | — | — | — | — |
-| `decode_chip_revision` | `identity.rs` | — | — | — | — | — |
+| `format_product_name`, `decode_soc_name` and `format_housing_color` | [`identity.rs`](../crates/platform-bcm2712/src/identity.rs) | ✓ | ✓ | ✓ | — | — |
+| `decode_chip_revision` | [`identity.rs`](../crates/platform-bcm2712/src/identity.rs) | ✓ | ✓ | ✓ | — | — |
+
+The [native adapter](../crates/platform-bcm2712/native/board_identity.hpp) passes the firmware board revision
+and chip product ID by value. The [Rust entry points](../crates/platform-bcm2712/src/ffi.rs) borrow output
+storage for one call. The SoC lookup returns a static name or null. The Pi 500 and 500+ share board type `0x19`.
+The factory memory field distinguishes the 500+ for both the product name and the `housing-color` value that
+selects the picture in [About This Mac](../platform/PectinTypes.bundle/). Firmware queries, register access
+and IORegistry publication remain in C++.
+
+**Host verification.** On Apple silicon, all 106 Bazel tests passed without cached test results in each of the
+default, release and native sanitizer profiles. All eight cross-compilation lint targets passed. The
+[platform](../tests/drivers/run_platform_tests.sh) and [startup](../tests/drivers/run_startup_tests.sh)
+suites passed, including the product name workload against both implementations.
+
+Temporary comparisons linked the optimized Rust archive with both optimized and ASan/UBSan C++ callers.
+Rust was uninstrumented. The implementations agreed on SoC names and all four `housing-color` words for
+2,097,152 board revision codes and on chip revisions for 131,071 product IDs. All 7,471,104 product name
+calls matched at capacities of 0 through 40 and 96 bytes, including 219,040 truncations and 5,832,704
+rejections. Failed calls left the output untouched.
+
+**Production build.** Inlining the product name prefixes introduced a compiler-provided `memcpy` that used
+the reserved register `w18`. Keeping the bounded `append` loop out of line with `#[inline(never)]` passed the
+unchanged [driver checks](../kernel/interfaces/build.py). The 26B131 driver linked all four calls from
+`sysinfo_pi5.o`. Relative to `6f2409d`, `.text` grew by 96 bytes and `.rodata` by 24 bytes. The sizes of
+`.data` and `.bss` were unchanged. The runtime passed [verification](../tests/runtime.py) with arm64 and
+arm64e Metal slices. The optional Intel slice was absent.
+
+**Next hardware check.** On the 8 GB Pi 5, compare the model, board revision and processor in About This Mac
+and System Information with the firmware board revision code. Check `housing-color` on `/chosen` against the
+board picture and `chip-revision` on `/arm-io` against the low byte of the logged BCM2712 product ID.
+Retain the C++ reference until these checks pass.

@@ -81,3 +81,25 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
         ("pwrbtn", "rust", ["//crates/driver-power:native/button_policy.hpp"]),
     ]
 ]
+
+[
+    cc_test(
+        name = "product_name_" + implementation,
+        size = "small",
+        srcs = [
+            "product_name_test.cpp",
+            header,
+        ],
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-I" + include_dir,
+        ],
+        visibility = ["//crates/platform-bcm2712:__pkg__"],
+        deps = ["//crates/platform-bcm2712"] if implementation == "rust" else [],
+    )
+    for implementation, include_dir, header in [
+        ("cpp", "platform/bcm2712", "//:platform/bcm2712/board_identity.hpp"),
+        ("rust", "crates/platform-bcm2712/native", "//crates/platform-bcm2712:native/board_identity.hpp"),
+    ]
+]
