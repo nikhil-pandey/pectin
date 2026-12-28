@@ -6,9 +6,9 @@ radio firmware validation, UART queue operations, startup property collection,
 [Skywalk scheduling](rust-migration.md#skywalk-and-storage-follow-up),
 [expansion header targets and journal decisions](rust-migration.md#graphics-drivers-and-boot-image).
 Native code still clears the queue during initialization, maps firmware, allocates target records, calls the
-system UUID parser and commits journal updates. Next, collect firmware replies for the system information
-parsers. The VideoCore mailbox driver still assembles display modes from EDID.
-The CPU port calls functions in ten C headers through its EL1 bindings.
+system UUID parser and commits journal updates. The [follow-up](rust-migration.md#installer-firmware-cpu-and-metal-transfers)
+moved version and memory replies, CPU sampling, power rails, EL1 arithmetic and IRQ ownership into Rust.
+The VideoCore mailbox driver still assembles display modes from EDID. The EL1 adapter retains 14 C functions.
 
 This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,
 Pi verification and removal separately. The counts include inline helpers, templates, compile-time checks and
@@ -75,15 +75,14 @@ The table already counts these functions.
 
 ### Firmware, power and expansion
 
-- **System information.** [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp) still parses firmware text in
-  `str_eq_prefix`, `parse_readmr` and `one_line`. Move these and the line limit in `gencmd_line` to
-  `platform-bcm2712`. Preserve selection of the last data field, decimal and hex parsing, truncation and the
-  narrower range checked by `read_mr`. The [product-name check](../tests/drivers/product_name_test.cpp) covers
-  a different path. Obtain representative firmware replies before claiming parser parity.
-- **Power and cooling.** [vc_mailbox.cpp](../platform/bcm2712/vc_mailbox.cpp) still combines samples in
-  `sample_busiest`, `account_time`, `rail_value` and `sample_rails`. Keep the 1,000-per-mille load for an unreadable
-  CPU and charge elapsed time to the acknowledged frequency in `driver-power`. Leave processor queries and clock
-  writes in the mailbox owner. In [fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp), `poll` still chooses when to
+- **System information.** [Rust](../crates/platform-bcm2712/src/firmware.rs) now parses the last data field,
+  decimal and hex values, register limits and version lines from [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp).
+  Collect raw replies for `readmr`, `version` and `bootloader_version` on the reference Pi. A processed
+  IORegistry value cannot establish the firmware's original whitespace or line boundaries.
+- **Power and cooling.** [Load and residency](../crates/driver-power/src/dvfs.rs) and
+  [rail sampling](../crates/driver-power/src/pmic.rs) now run in Rust. [The mailbox owner](../platform/bcm2712/vc_mailbox.cpp)
+  reads counters, requests clocks and publishes the samples. Check the 14-rail snapshot under load.
+  In [fan_rp1.cpp](../drivers/sensors/fan_rp1.cpp), `poll` still chooses when to
   apply duty immediately and how to treat an invalid temperature. Fold those decisions into `driver-sensors`
   alongside its filter and slew limiter. Preserve the lock, tachometer read and PWM writes. Recheck the
   [governor](../tests/drivers/cpu_dvfs_host_test.cpp) and [fan](../tests/drivers/fan_test.cpp), then observe clocks,
@@ -207,19 +206,17 @@ The table already counts these functions.
   boots, both USB controllers and a USB root device. The later [USB driver](../drivers/usb/apple_usb.cpp)
   already calls Rust through [the PCI bridge](../drivers/usb/apple_usb_bridge.hpp). Its
   [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
-- **Shared C headers.** [EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) call
-  [`a76_instruction`](../kernel/translation/a76.h), [`kept_slot`](../kernel/translation/kept_sites.h),
-  [`is_unused_flagm`](../kernel/translation/flag_sites.h), [`flagm_result`](../kernel/translation/flagm.h),
-  [`extend_load` and `scalar_access`](../kernel/translation/scalar.h),
-  [`vector_op` and `lane_result`](../kernel/translation/lanes.h),
-  [`round_registers`](../kernel/translation/rounding.h), [`float_registers`](../kernel/translation/x86_float.h),
-  [`complex_operation` and `complex_float`](../kernel/translation/complex_float.h) and
-  [`owner_of` and `claim_locally`](../kernel/translation/gic.h) directly or transitively. Prioritize value-only
-  arithmetic and decisions. Keep volatile page observation, faultable byte resolution, vector and floating-point
-  assembly, interrupt register access and ordering at the boundary. The
-  [host converter](../crates/tools-cpu-translate/native/host_abi.c) shares the A76 policy. Compare both consumers,
-  the [CPU suites](../tests/cpu/) and the 26B131 image digest.
-  Check the [16 KiB EL1 limit](../kernel/translation/el1.py) before moving more code.
+- **Shared C headers.** [Rust arithmetic](../crates/kernel-el1/src/arithmetic.rs) handles FlagM results,
+  translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
+  handles ownership. The [14 EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
+  [A76 classification](../kernel/translation/a76.h), [kept slots](../kernel/translation/kept_sites.h),
+  [volatile flag scan](../kernel/translation/flag_sites.h), [faultable scalar access](../kernel/translation/scalar.h),
+  [lane operations](../kernel/translation/lanes.h), [x86](../kernel/translation/x86_float.h) and
+  [complex arithmetic](../kernel/translation/complex_float.h) and [GIC register access](../kernel/translation/gic.h).
+  Next, separate operand selection from native floating-point instructions. Compare invalid encodings, status
+  flags and frame layout in the [CPU suites](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/native/host_abi.c)
+  shares A76 classification. Compare both consumers and the translated image digest before moving it.
+  Check the [16 KiB EL1 limit](../kernel/translation/el1.py) and [reserved register](issues/open/082-reserved-register.md).
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
   own mappings and the native calling convention. Keep them with [IOKit registration](../kernel/runtime/iokit.cpp),
   [accelerator callbacks](../kernel/runtime/aes_accel.cpp),

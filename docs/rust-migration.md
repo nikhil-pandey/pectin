@@ -36,18 +36,19 @@
 ### What's migrated
 
 The production build uses Rust across the original C map, driver policies, part of the Metal device and the
-boot image builder. **C and C++ still ship.** The maps track specific operations in mixed files. Keep the
-numbered phases as a sequence, since neither a file count nor a phase count measures engineering effort.
+boot image builder. Source builds use Rust for per-drive boot settings. **C and C++ still ship.** The maps
+track specific operations in mixed files. The numbered phases describe sequence. Neither the file count nor
+the phase count measures engineering effort.
 
-**December 28, 2026 · `338cbcf` · macOS 27.2.1 (26B131)**
+**December 28, 2026 · `a3ce293` · macOS 27.2.1 (26B131)**
 
 | Measure | Current evidence |
 | --- | --- |
 | Original C map | 38/38 paths wired and host verified. 0/38 verified on the reference Pi. 0/38 retired. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 43 packages and 497 tracked Rust files, including tests |
-| Tests | [257/257 targets in each of three profiles](#graphics-drivers-and-boot-image), including 15 unit targets with 71 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
+| Rust workspace | 44 packages and 509 tracked Rust files, including tests |
+| Tests | [266/266 targets in each of three profiles](#installer-firmware-cpu-and-metal-transfers), including 18 unit targets with 85 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
 | Hardware | Earlier 4 GB Pi 5 login and SSH. The 8 GB Pi 5 workload list remains open. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -58,30 +59,30 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and close the Rust instrumentation gap |
 | 1–4 | HEVC pacing, commands, decode and VideoToolbox | Playback, seek and teardown on the Pi |
 | 5–8 | V3D, AIR/NIR, compositor including surface damage and GPU diagnostic | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
-| 9 | CPU compatibility, EL1, EL2 and Rosetta hook | Shared headers, live exception paths and translated applications |
+| 9 | EL1 and EL2, flags, rounding, load extension, IRQ ownership and Rosetta hook | Shared headers, live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
-| 11–12 | Fan, sensors, clock, power, LED, identity, RP1 and mailbox policies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
+| 11–12 | Fan, sensors, clock, load and rail sampling, LED, identity, RP1 and firmware reply parsing | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | Header buses and target discovery, serial policy, NVRAM, journal edits, kernel runtime, USB, Ethernet and Bluetooth | Device loopbacks, persistence, USB boot and pairing |
 | 16 | Camera, HDMI audio and hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT, shared block I/O, NVMe and SDHCI policies | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | Display modes, scanout, GPU memory, jobs and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO, scan, join, network records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptor checks and views | [Blits and command encoding](../crates/graphics-metal/README.md#device-source-map) |
-| 21 | Host instruction conversion, boot records, image layout and Apple device tree | [Installer settings, NVRAM bank and packaging](rust-host-tools.md#next-independent-steps) |
+| 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptor checks, views and transfer plans | [Draw decisions and command encoding](../crates/graphics-metal/README.md#device-source-map) |
+| 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank and per-drive settings for source builds | [Partition layout, publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | References retained for comparison | Retire each verified path after checking its last caller |
 
 ### Source and test inventory
 
-At `78de17a`, 41 packages contained 452 tracked Rust files. The table below updates the suffix counts at `338cbcf`.
-The two native audits cover **540 files**, including
-headers and fragments. They identified 2,346 selected definition sites in [drivers, platform and kernel](rust-driver-audit.md)
+At `78de17a`, 41 packages contained 452 tracked Rust files. The table updates the counts at `a3ce293`.
+The two native audits cover **540 files**, including headers and fragments. They identified 2,346 selected
+definition sites in [drivers, platform and kernel](rust-driver-audit.md)
 and 1,653 in [graphics, media, tools and crate adapters](rust-native-audit.md). These include wrappers, inline
 helpers and templates. The audits identify another 554 and 558 comparison sites respectively. Treat them as a
 dated inventory. Update the relevant group when a caller moves and record deltas in the [integration record](#integration-and-test-record).
 
-| Tracked sources at `338cbcf` | Outside `tests/` | Under `tests/` | Long-term ownership |
+| Tracked sources at `a3ce293` | Outside `tests/` | Under `tests/` | Long-term ownership |
 | --- | ---: | ---: | --- |
-| Rust | 497 | 0 | Portable implementations and crate-local tests |
+| Rust | 509 | 0 | Portable implementations and crate-local tests |
 | C / C++ | 52 / 64 | 144 / 52 | Framework, compiler and IOKit adapters, native ABI checks |
 | Objective-C | 1 | 72 | Metal selectors, object lifetimes, blocks and client integration |
 | Assembly | 8 | 3 | [Exception entry, register contracts, exact instruction layout and independent probes](rust-native-audit.md#assembly) |
@@ -109,18 +110,24 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Switch compositor damage, Metal descriptor validation and texture view planning to Rust.
 - [x] Move aligned image layout, payload transfer generation, tree edits and the Stage 1 property index into Rust.
       See [the source map and verification limits](#graphics-drivers-and-boot-image).
-- [ ] Port [per-drive boot settings](rust-host-tools.md#next-independent-steps) and compare exact files before
-      changing installer callers. Keep disk consent, the public command and independent signature checks.
-- [ ] Translate existing journal and header tree fixtures to direct Rust cases. Trace remaining test-only display
-      exports and remove each only when its last native consumer moves.
-- [ ] Compare [Metal transfer geometry](../crates/graphics-metal/README.md#device-source-map) for mip levels,
-      array slices, compressed formats and row strides. Keep storage ownership and GPU submission native.
-- [ ] Collect firmware reply examples for [system information and mailbox decisions](rust-driver-audit.md#firmware-power-and-expansion).
-      Verify the empty CHRP bank against both tree properties before moving its producer.
-- [ ] Review the CPU helpers for portable instruction decisions. Require equivalent register, size and fault-path
-      evidence before changing assembly. Track the compiler's `+reserve-x18` warning alongside the object check.
-- [ ] Verify the hosted synthetic driver build. Establish which Rust code can be instrumented with the pinned
-      toolchain and record the actual coverage of each sanitizer run.
+- [x] Render per-drive settings in Rust for source-based installations and verify the toolchain-free
+      `--runtime` path. Compare both CHRP v2 properties against the Python bank.
+- [x] Run journal, header, EDID and tint cases directly in Rust. Remove an unused RP1 entry point,
+      restrict five display exports to hosted builds and retain the native callers.
+- [x] Move Metal transfer plans, firmware reply parsing, CPU load and rail sampling, EL1 flag and rounding
+      decisions, scalar extension and IRQ ownership. See [evidence](#installer-firmware-cpu-and-metal-transfers).
+- [x] Check sanitizer coverage in native workloads and Rust archives. Track the
+      [x18 compiler warning](issues/open/082-reserved-register.md) alongside object inspection.
+- [ ] Compare [primary and backup GPT output](rust-host-tools.md#next-independent-steps) at fixed UUIDs and
+      validate atomic publication on interrupted writes. Keep disk consent and independent signature checks.
+- [ ] Compare [Metal draw classification and attachment decisions](../crates/graphics-metal/README.md#device-source-map).
+      Keep resources alive through command completion. Check successful blits with the physical GPU.
+- [ ] Collect raw firmware replies on the reference Pi and compare the resulting identity and rail values.
+      Continue with [fan polling decisions and GPIO events](rust-driver-audit.md#firmware-power-and-expansion).
+- [ ] Isolate [EL1 operand selection](rust-driver-audit.md#early-boot-and-cpu-support) before any assembly change.
+      Compare both A76 consumers, live registers, size limits, status flags and fault paths.
+- [ ] Verify the hosted ARM64 synthetic link on the tested revision. Qualify Rust sanitizer support before
+      changing the stable compiler pin. Keep native sanitizer coverage in the meantime.
 - [ ] In parallel, run [reference board checks](#remaining-native-work-and-hardware-gates) on the 8 GB Pi 5.
       Start with boot, USB input, root selection and graphical login. Record each subsystem workload separately.
 - [ ] Remove verified comparisons, selectors and unused interfaces in dependency order. Check build rules, tests,
@@ -177,6 +184,8 @@ flowchart TD
     Pectin --> Synthetic["0 · ARM64 link and full Wi-Fi object checked locally<br/>Hosted run pending"]
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Pi
+    C --> CpuOps["9 · Flags, rounding, load extension and IRQ ownership"]
+    CpuOps --> Pi
     C --> Pi["Reference Pi verification<br/>0 of 38 recorded"]
     Pi --> Retire["Originals retired<br/>0 of 38"]
 
@@ -192,9 +201,13 @@ flowchart TD
     RtcPi --> Finish
     RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
     Power --> PowerPi["Pi 5 power checks pending<br/>Clocks, readings and key events"]
+    Power --> Samples["11 · Load, residency and rail samples"]
+    Samples --> PowerPi
     PowerPi --> Finish
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
     Identity --> IdentityPi["Pi 5 identity check pending<br/>System Information and About This Mac"]
+    Identity --> Replies["12 · Memory and version replies"]
+    Replies --> IdentityPi
     IdentityPi --> Finish
     Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
     Header --> HeaderPi["Pi 5 header checks pending<br/>Pin access, UART loopback and bus transfers"]
@@ -223,7 +236,9 @@ flowchart TD
     Radio --> MetalTools["20 · Fixed shaders and arm64e preparation"]
     MetalTools --> MetalTexture["20 · Texture layout and allocation decisions"]
     MetalTexture --> Views["20 · Descriptor checks and texture views"]
-    Views --> Metal["20 · Blits and command encoders"]
+    Views --> Blits["20 · Transfer plans and mip selection"]
+    Blits --> DriverPi
+    Blits --> Metal["20 · Render and command encoders"]
     Views --> DriverPi
     C --> Damage["7 · Compositor surface damage"]
     Damage --> Pi
@@ -233,7 +248,11 @@ flowchart TD
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Image layout and payload transfers"]
     ImageLayout --> DeviceTree["21 · Apple device tree and Stage 1 index"]
-    DeviceTree --> Host["21 · Installer settings and remaining host tools"]
+    DeviceTree --> Bank["21 · Initial CHRP v2 bank"]
+    Bank --> BootPi
+    Resources --> Settings["21 · Per-drive boot settings for source builds"]
+    Settings --> BootPi
+    Settings --> Host["21 · Partition layout and remaining host tools"]
     DeviceTree --> BootPi
     BootArgs --> BootPi["21 · Reference boot and serial checks pending"]
     BootPi --> Finish
@@ -252,6 +271,7 @@ flowchart TD
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
     class Damage,Views,Targets,JournalEdits,ImageLayout,DeviceTree integrated
+    class CpuOps,Samples,Replies,Blits,Bank,Settings integrated
     class DriverPi,BootPi,Synthetic pending
     class Tools,Native moved
     class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi,ConnectivityPi pending
@@ -540,11 +560,17 @@ flowchart TD
     Translate --> Boot[Boot image]
     Installer --> BootRecord[Boot argument record and serial slot]
     Installer --> AppleTree[Apple device tree and property index]
+    Installer --> DriveSettings[Per-drive root, logging, UART and fan settings]
+    DriveSettings --> BootFiles[Staged BOOT files]
+    Boot --> BootFiles
+    AppleTree --> InitialBank[CHRP v2 proxy and driver bank]
     AppleTree --> BootRecord
     BootRecord --> ImageLayout[Payload placement, transfer code and zero fill]
     ImageLayout --> Boot
     Boot --> EL2[Resident EL2 services]
     EL2 --> EL1[EL1 controller and shim]
+    EL1 --> CpuMath[FlagM, rounding and scalar extension]
+    EL1 --> IrqOwner[Interrupt ownership]
     EL1 --> Drivers[Kernel drivers]
     Drivers --> FanDriver[RP1 fan driver]
     FanDriver --> FanPolicy[Fan control and RPM requests]
@@ -562,10 +588,12 @@ flowchart TD
     RtcDriver -.-> RtcAbi[Clock policy interface]
     Drivers --> PowerDriver[CPU clock and power reporting]
     PowerDriver --> Governor[Frequency selection and load accounting]
+    Governor --> LoadSample[Busiest CPU and time at the acknowledged rate]
     Governor --> Rates[Rate tables, caps and firmware replies]
     Governor --> TimeAtRate[Time at each frequency and operating points]
     PowerDriver --> Rails[PMIC rail parsing and power readings]
     Rates --> Mailbox
+    Rails --> RailSnapshot[Fourteen rail readings]
     Rails --> Mailbox
     PowerDriver -.-> PowerAbi[Governor and PMIC interfaces]
     Drivers --> ButtonDriver[Power button and HID service]
@@ -573,6 +601,7 @@ flowchart TD
     Button --> Key[Power key events and hold duration]
     ButtonDriver -.-> ButtonAbi[Button policy interface]
     Drivers --> Sysinfo[System information and IORegistry publication]
+    Sysinfo --> FirmwareReply[Version lines and LPDDR mode registers]
     Sysinfo --> Mailbox
     Sysinfo --> BoardRevision[Product name, processor and board picture selection]
     Sysinfo --> ChipRevision[BCM2712 chip revision]
@@ -671,6 +700,7 @@ flowchart TD
     Metal --> Slice[Arm64e slice preparation]
     Metal --> MipChain[Texture pitches, mip layout and allocation policy]
     MipChain --> Views[Descriptor checks and texture view offsets]
+    Views --> BlitPlan[CPU transfer layout, mip runs and blit ranges]
     FixedShaders -.-> FixedNative[Mesa compiler and NIR builders]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -904,6 +934,7 @@ flowchart TD
     class CoolingTree,SmcKeys,Activity,Rp1Pci,PinMux,BusTiming,Property,TreeView integrated
     class JournalPlan,BoardKeys,NativeTask,ConfigBytes,RingsGem,BlueTool integrated
     class BootProps,BootRecord,MipChain,TxRings integrated
+    class DriveSettings,InitialBank,CpuMath,IrqOwner,LoadSample,RailSnapshot,FirmwareReply,BlitPlan integrated
     class Damage,Views,Targets,JournalEdits,ImageLayout,AppleTree integrated
     class CameraPolicy,HdmiAudio,CodecPolicy,BootDisk,BlockIo,NvmePolicy,SdPolicy integrated
     class MonitorPolicy,HdmiLink,FramePolicy,GpuPolicy,Sdio,StationPolicy,AppleWifi,FixedShaders,Slice integrated
@@ -1005,8 +1036,8 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth) and [follow-up work](#integration-and-test-record) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
-| 20. Metal | [Build tools](#metal-build-tools) and [texture allocation, descriptors and views](#graphics-drivers-and-boot-image) host verified | Continue blit and encoder work. Check the signed plug-in with WindowServer and apps. |
-| 21. Host tools | [Boot records, image layout and device tree](#graphics-drivers-and-boot-image) host verified | Verify serial output, port installer settings and qualify installation on the Pi. |
+| 20. Metal | [Build tools](#metal-build-tools) and [texture and blit plans](#installer-firmware-cpu-and-metal-transfers) host verified | Continue render and command encoder work. Check the signed plug-in with WindowServer and apps. |
+| 21. Host tools | [Boot image and source installer settings](#installer-firmware-cpu-and-metal-transfers) host verified | Compare partition layout and qualify installation and serial output on the Pi. |
 | 22. Retirement | Pending | Check Pi evidence, callers, build inputs and notices for each replacement. |
 
 ### Apple silicon host verification
@@ -2679,8 +2710,8 @@ The [Mesa adapters](../crates/graphics-metal/native/) own private compiler repre
 
 ### Integration and test record
 
-See [graphics, drivers and boot image](#graphics-drivers-and-boot-image) for the current totals and
-[Skywalk and storage](#skywalk-and-storage-follow-up) for the previous run.
+See [installer, firmware, CPU and Metal transfers](#installer-firmware-cpu-and-metal-transfers) for the current
+totals and [graphics, drivers and boot image](#graphics-drivers-and-boot-image) for the previous run.
 
 **December 28, 2026, through `47e1dc1`.** The source audits use `78de17a`. The integration run includes the
 lab changes in `cb35d71`. Each row extends a previous map. The original files stayed in place. A check means
@@ -2701,8 +2732,8 @@ separately from the hardware behavior they exercise.
 
 #### Which tests use FFI?
 
-The [current run](#graphics-drivers-and-boot-image) has 71 Rust tests across 15 unit targets. Direct cases call
-Rust functions. Some unit cases deliberately exercise an ABI, and native comparison programs still call Rust
+The [current run](#installer-firmware-cpu-and-metal-transfers) has 85 Rust tests across 18 unit targets.
+Direct cases call Rust functions. Some unit cases deliberately exercise an ABI, and native comparison programs still call Rust
 through FFI. The packer calls command-line tools through pipes. Keep counts of targets, Rust functions and
 hardware workloads separate.
 
@@ -2893,6 +2924,88 @@ The notices, fileset, boot, HEVC, graphics, Metal, driver and Wi-Fi suites passe
 The driver ELF and kernelcache matched across local builds. Both signed ARM Metal slices passed verification
 against 18,897 signature records. The hosted synthetic job, 8 GB Pi 5 checks and reference retirement remain open.
 
+### Installer, firmware, CPU and Metal transfers
+
+**December 28, 2026 · `a3ce293` · macOS 27.3 (26C62) host and 27.2.1 (26B131) target.** The original
+comparisons remain available. The production column covers the named operations only. A dash is pending.
+
+| Phase and revision | Source operation | Rust owner | Reviewed | Host | Production | 8 GB Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 9 · `a3ce293` | [FlagM](../kernel/translation/flagm.h), [rounding](../kernel/translation/rounding.h), [translated flags](../kernel/translation/x86_float.h), [scalar extension](../kernel/translation/scalar.h) and [interrupt ownership](../kernel/translation/gic.h) | [kernel-el1 arithmetic](../crates/kernel-el1/src/arithmetic.rs) and [IRQ policy](../crates/kernel-el1/src/irq.rs) | ✓ | ✓ | ✓ | — | — |
+| 11 · `2630eb8` | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp) sample aggregation and frequency residency | [driver-power load](../crates/driver-power/src/dvfs.rs) and [rail snapshot](../crates/driver-power/src/pmic.rs) | ✓ | ✓ | ✓ | — | — |
+| 12 · `2630eb8` | [Firmware versions and mode registers](../platform/bcm2712/sysinfo_pi5.cpp) | [platform-bcm2712](../crates/platform-bcm2712/src/firmware.rs) | ✓ | ✓ | ✓ | — | — |
+| 20 · `849e5f0`, `7298e20` | [Texture transfers](../graphics/metal/transfer.h) and [device blits](../graphics/metal/device.m) | [graphics-metal](../crates/graphics-metal/src/transfer.rs) | ✓ | ✓ | ✓ | — | — |
+| 21 · `000f4ee` | [Empty CHRP v2 bank](../platform/device-tree/nvram.py) in both chosen-node properties | [tools-device-tree](../crates/tools-device-tree/src/nvram.rs) | ✓ | ✓ | ✓ | — | — |
+| 21 · `de3e313` | [Per-drive boot settings](../tools/prepare/layout.py) for source-based installations | [tools-installer](../crates/tools-installer/README.md) | ✓ | ✓ | ✓ | — | — |
+
+#### Direct cases and native interfaces
+
+The 14 additional Rust tests bring the total to 85. Keep the native fixtures for interface and caller behavior.
+
+| Existing workload | Direct Rust coverage | Retained boundary |
+| --- | --- | --- |
+| [Journal](../tests/drivers/nvstore_host_test.cpp) · `bdb1bb8` | [5 cases](../crates/kernel-keystore/src/journal/tests.rs) cover saves, reboot, successive power loss, interrupted writes, corruption and legacy metadata. | Both native paths passed 84 checks each. Provider, descriptors and board binding remain native. Erase lacks a tracked direct case. |
+| [Header tree](../tests/drivers/header_tree_test.cpp) · `99375ef` | [4 cases](../crates/platform-rp1/src/firmware/header/tests.rs) cover interrupt routes, default and enabled buses, console settings and conflicts. | The [property trait](../crates/platform-firmware/src/lib.rs) borrows values from either a fixture or the native lookup. Keep physical mappings and actual console routing native. |
+| [Boot device](../tests/drivers/run_bootdev_tests.sh) · `99375ef` | [1 case](../crates/driver-storage/src/firmware/tests.rs) checks collected I²C and SPI targets after releasing the source bytes. | Native node allocation, UUID parsing and boot selection integration |
+| [Hot-plug](../tests/drivers/hotplug_host_test.cpp) and [scanout](../tests/drivers/scanout_host_test.cpp) · `89722ee` | [EDID identity](../crates/driver-display/src/tests.rs) and [tint](../crates/driver-display/src/scanout/tests.rs) cover invalid headers, comparisons, stale frames, redraw timing and mirrored IDs. | Native display and swap callbacks |
+| [Installer](../tools/prepare/test_prepare.py) · `de3e313` | [2 cases](../crates/tools-installer/src/tests.rs) read the real command line and firmware templates. | Python orchestration, file-backed checks and the Swift drive interface |
+
+- **Removed.** The unused `pectin_rp1_supports_msi` wrapper had no production import. Rust still checks MSI
+  support internally. The EL1 binding count fell from 18 to 14 after removing `el1_flags`, `el1_extend_load`,
+  `el1_claim_locally` and `el1_owner_of`. The [six hosted exports](../crates/kernel-el1/src/host.rs)
+  serve the C comparison programs and are excluded from the kernel.
+- **Host only.** Native tests still branch to `pectin_display_same_id` and
+  `pectin_scanout_{channel,over,span,set}`. The two host executables contained 24 direct call sites in total.
+  Neither driver configuration imported these names. The freestanding archive now omits the five exports.
+- **Production.** The 27 driver objects referenced 486 Rust ABI names. The final driver retained 483 Rust
+  functions and the Ethernet data array, with 796 direct branch sites. These counts exclude EL1, the Metal
+  plug-in, indirect calls and runtime frequency. New bulk operations still need a native interface.
+
+#### What the comparisons established
+
+- **CPU.** Each arithmetic branch matched the Mac on 6,258,000 flag and rounding instructions. The platform
+  workload checked interrupt ownership and scalar extension. Rosetta covered 40,000 translated AXFLAG
+  comparisons, 396,576 marks and 118 replacements. The complex and x86 floating-point suites still exercise
+  native code. All four [QEMU workloads](../tests/cpu/run.py) passed. EL1 used 15,552 bytes plus 380 bytes
+  of coherency code, leaving 452 bytes in the 16 KiB allocation. Dispatch remained 40 bytes. Assembly,
+  register access and fault handling retain their existing interfaces.
+- **Firmware.** Temporary optimized and native ASan/UBSan comparisons matched 236,626 register reads,
+  45,124 version string results, 65,536 CPU windows and 2,075 rail publication traces per configuration.
+  Inputs came from tracked examples and generated variations. The 14-entry snapshot increased the compiled
+  `sample_rails` stack frame from 112 to 544 bytes. Verify stack use, raw replies, clocks and rail readings
+  under load. The running 4 GB Pi supplied only a processed firmware version on an older build.
+- **Metal.** Both branches passed 3,360 transfer boxes and 34 signed host checks each. The
+  [259 ordered trace records](../crates/graphics-metal/README.md#texture-transfers) matched after the
+  [range correction](issues/fixed/081-metal-blit-ranges.md). The Intel relocatable link resolved all 14
+  Metal imports. No Intel application or successful physical GPU copy was exercised.
+- **Installer.** Rust matched 277 outputs and errors before switching the caller. The comparison included
+  all logging modes, UART and HDMI conflicts, board filters, fan settings and line endings. Explicit
+  `--runtime` installations still use the toolchain-independent Python renderer. Both prebuilt file checks
+  passed with host builds disabled. All 11 Swift checks and 25 Python checks passed. One Python check skipped
+  because the Rosetta package was absent. No physical drive or privileged installation was used.
+- **Image.** Both 16 KiB bank copies matched the Python generator before and after integration. At a fixed
+  seed the production tree matched all 74,032 bytes and 816 property entries. All 48 variants matched at
+  39,120 locations. Two local builds produced identical EL1 binaries, driver ELFs and kernelcaches. The
+  82,917,184-byte boot images differed only at the fresh 256-byte random seed. Both ARM Metal signatures
+  verified against 18,897 records.
+
+#### Validation at a3ce293
+
+All **266 targets passed in each of three Bazel profiles** with test result reuse disabled. The 798 executions
+comprise 44 Clippy, 44 rustfmt, 18 unit and 160 external targets per profile. This includes the existing
+[CPU arithmetic](../tests/cpu/BUILD.bazel) and [Metal transfer](../tests/graphics/BUILD.bazel) comparisons.
+Locked offline Cargo metadata listed 44 packages. All 31 optimized freestanding builds passed.
+
+In the sanitizer profile the scanout, CPU arithmetic and transfer executables referenced ASan and UBSan.
+Their Rust archives contained no corresponding imports. The pinned stable compiler rejects
+`-Zsanitizer=address`. Keep recording sanitizer coverage by language. The
+[reserved register warning](issues/open/082-reserved-register.md) remains open.
+
+The notices, fileset, boot, HEVC, graphics, Metal, driver and Wi-Fi suites passed, including 27 driver scripts
+and the native Wi-Fi ABI check. The full driver used 527,560 bytes of code, 76,796 read-only bytes and 25,232
+writable bytes including BSS. The local synthetic link used 495,716 bytes of code. No hosted Actions run was
+available for the revision. Only the 4 GB board was configured. No installation, restart or retirement occurred.
+
 ### Remaining native work and hardware gates
 
 These results cover the mapped decisions. They do not establish parity for every function in a mixed driver.
@@ -2901,9 +3014,11 @@ RAM, peripherals and workload each time.
 
 | Area | Native responsibility or further review | Reference board check |
 | --- | --- | --- |
-| Platform and buses | Register access, interrupt relay, memory mappings, critical sections and device publication | Cold boot, verify sensor and LED behavior, header loopbacks, DMA windows and interrupt delivery |
+| CPU | Exception entry, instruction probes, register access and assembly | Check interrupts, faults, native and translated workloads and restart |
+| Platform and buses | Register access, interrupt relay, memory mappings, critical sections and device publication | Cold boot, compare firmware identity, CPU residency and rail readings, check cooling, header loopbacks, DMA windows and interrupts |
 | Media | Capture ring, descriptors, clocks, audio stream transitions, decoder sessions and DMA | Stream CAM0 and [trace slot reuse](issues/open/076-camera-frame-ownership.md), change HDMI formats, play HEVC through seeks and teardown |
 | Storage | Controller ownership, barriers, timeouts, persistence and IOKit completion | Boot SD, NVMe and USB, confirm root and journal recovery, check sustained I/O |
 | Graphics | Display register sequence templates, swap and fence ownership, GPU MMIO and recovery sequencing | Test hot-plug, extended desktop, refresh changes, HDR, cursor, GPU submissions and recovery |
 | Radio | Firmware transfer, timers, link sequencing, native registration, pairing and authentication | Join and reconnect, check concurrent transmit and retry, pair Bluetooth input while Wi-Fi is active |
-| Metal and tools | Objective-C selectors, remaining device logic, installer and host orchestration | Run WindowServer, native Metal apps and the applicable hardware workloads before retiring comparisons |
+| Metal | Objective-C selectors, ownership, command submission and remaining device logic | Run WindowServer and apps, verify GPU copies, mips and synchronization |
+| Installation | Prebuilt settings, partition layout, publication and privileged writer | On a confirmed spare drive, verify the selected root, serial output, fan settings and boot after restart |

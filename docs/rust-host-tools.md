@@ -1,10 +1,9 @@
 # Phase 21 · Host tools and installer
 
-The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, payload
-transfers, the Apple device tree and Stage 1 property offsets. See [the comparison results](rust-migration.md#graphics-drivers-and-boot-image).
-Python still prepares the initial NVRAM bank, coordinates assembly and publishes the completed image.
-Start the installer with per-drive boot settings. Keep disk access and privileged installation under their
-current owners until the producers and consumers of the disk plan pass the existing file-backed checks.
+The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, transfers,
+the Apple device tree, its initial NVRAM bank and the Stage 1 property index. Python coordinates assembly and
+publishes the completed image. Source-based installations also render per-drive boot settings in Rust.
+See [verification and retained interfaces](rust-migration.md#installer-firmware-cpu-and-metal-transfers).
 
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
@@ -49,17 +48,28 @@ The [device tree builder](../crates/tools-device-tree/README.md) reads the templ
 both serialized bytes and a property index. Keep the [Python reference](../crates/tools-device-tree/reference.py)
 available for fixed-seed comparisons. Both Rust producers participate in the installer source key.
 
+The [bank encoder](../crates/tools-device-tree/src/nvram.rs) creates the fixed 16 KiB CHRP v2 bank. The
+[Python reference](../platform/device-tree/nvram.py) also supports other formats and generations. The packer
+only needs generation one. Verify the two chosen-node values independently because the OS consumes the proxy.
+
+### Per-drive settings
+
+The unprivileged [installer tool](../crates/tools-installer/README.md) renders both BOOT files from the current
+templates, including on runtime cache hits. Their contents depend on the new drive and cannot be taken from a
+cached image. A build or rendering failure stops preparation. The explicit `--runtime` path retains the Python
+renderer because it supports Macs without a source-build toolchain. Running a host program supplied by the
+external runtime would change the trust boundary. Keep this path independent until a verified local renderer
+can ship with the installer. The format 5 receipt and the privileged writer are unchanged.
+
 ### Next independent steps
 
-1. **Installer settings.** Port `boot_command` and `boot_config` from [layout.py](../tools/prepare/layout.py) to
-   `tools-installer`. Run `test_boot_command_template`, `test_boot_logging_and_uart_console`,
-   `test_universal_boot_settings` and `test_installed_boot_files` in [test_prepare.py](../tools/prepare/test_prepare.py).
-   Compare the exact text for a common root UUID, including line endings, filtered board sections, the UART and HDMI
-   conflicts and optional fan settings. This part needs neither a disk writer nor the APFS helper.
-2. **Initial NVRAM bank.** Compare the whole 16 KiB CHRP v2 bank at both chosen-node properties against
-   [empty_bank](../platform/device-tree/nvram.py). Preserve the boot proxy and second copy for the driver.
-3. **Output publication.** Trace every `output_file` caller. Preserve the previous destination on interrupted
+1. **Partition layout.** Compare the primary and backup GPT, partition array, protective MBR and all returned
+   ranges from [partition_map](../tools/prepare/layout.py) at fixed disk and partition UUIDs. Cover the existing
+   alignment and minimum-size checks before switching any caller. Use temporary files and preserve disk consent.
+2. **Output publication.** Trace each `output_file` caller. Preserve the previous destination on interrupted
    writes and compare permission and replacement behavior before moving the shared helper.
+3. **Prebuilt installations.** Keep matching both renderers against the same templates, modes and UUIDs.
+   Verify release packaging and host tool provenance before changing the toolchain-independent path.
 
 ## Source map
 
@@ -80,7 +90,7 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 | Source at `78de17a` | Owner and next boundary | Comparison |
 | --- | --- | --- |
 | `kernel/image.py` | `tools-image-builder` owns boot arguments and image layout. Atomic output and shared BOOT validation remain in Python. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
-| `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree and PCIe bridge. Python supplies the empty CHRP bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
+| `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and initial CHRP v2 bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
 | `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Separate radio payloads, trust records, memory reservations and Stage 1 assembly. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
 | `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |

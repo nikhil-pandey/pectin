@@ -72,7 +72,8 @@ Objective-C keeps the Metal messages, memory mappings, synchronization, byte cop
 Both planners passed the [3,360 texture boxes and stride checks](../../tests/graphics/test_transfer.c) and all
 34 [Metal host checks](../../tests/metal.sh). Across seven workloads, 259 ordered trace records matched, including
 190 CPU plans, six CPU refusals, 28 blit regions, 22 memory spans, five buffer layouts, six range checks and two
-matched mip runs. Host blit tests check failure and unchanged destinations without V3D. Successful GPU copies
+matched mip runs. [P081](../../docs/issues/fixed/081-metal-blit-ranges.md) covers checked mip, slice and
+buffer ranges. Host blit tests check failure and unchanged destinations without V3D. Successful GPU copies
 and synchronization still need verification on the 8 GB Pi 5.
 
 ### Fixed-function render lists

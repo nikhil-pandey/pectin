@@ -8,8 +8,10 @@ switch to Rust in each path. It cannot tell us which functions remain.
 
 Since this snapshot, [V3D and Metal](rust-migration.md#integration-and-test-record) have switched to the same
 Rust grid calculation. Metal uses Rust for texture allocation, descriptor checks and texture views.
-[Surface damage](../crates/graphics-compositor/src/damage.rs) now runs under the caller’s lock. Next, compare
-blit regions, strides and mip selection against the [Metal device](../crates/graphics-metal/README.md#device-source-map).
+[Surface damage](../crates/graphics-compositor/src/damage.rs) now runs under the caller’s lock.
+The [transfer planner](../crates/graphics-metal/README.md#texture-transfers)
+checks blit regions, strides and mip selection. Next, compare draw classification and attachment decisions in
+the [Metal device](../crates/graphics-metal/README.md#device-source-map).
 Keep [Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
 The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
 
@@ -102,7 +104,7 @@ from `mfws.h`. Count these at their source paths only.
 
 | Headers under [graphics/metal](../graphics/metal/) | Definitions | Portable operation and native constraint |
 | --- | ---: | --- |
-| `pixels.h`, `blit.h`, `integral.h`, `raster.h`, `transfer.h` | 41 | Start with `pectin_block_region`, `pectin_transfer_plan`, `pectin_bilerp` and `pectin_triangle`. Match block rounding, edge clipping, half conversion and stride bounds. Keep pointer validation and the lifetime of mapped rows explicit. |
+| `pixels.h`, `blit.h`, `integral.h`, `raster.h`, `transfer.h` | 41 | Rust now handles `pectin_block_region` and `pectin_transfer_plan`. Review `pectin_bilerp` and `pectin_triangle` next. Match block rounding, edge clipping, half conversion and stride bounds. Keep pointer validation and the lifetime of mapped rows explicit. |
 | `desktop.h`, `desktop_gpu.h`, `layer.h`, `texture_choice.h`, `heap_cache.h` | 26 | Move `pectin_consider`, `pectin_place_layer` and `rv_heap_cache_take` with the ordering, eviction and generation rules. Native code owns retained objects, maps and release timing. |
 | `arguments.h`, `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Preserve unaligned argument records, sampler IDs, vertex offsets and texture ranges. Start with `pectin_argument_offset`, `pectin_sampler_id` and `pectin_record_at`. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
 | `renderer/*.h` and `freestanding/cle/v3d_packet_helpers.h` | 56 | Split `pectin_refresh_display` snapshot checks from IOKit mapping. Review `pectin_draw`, `pectin_render_list` and `pectin_batch` against encoded bytes and fence order. Keep Mesa's generated packers and the [packet macro](../graphics/metal/renderer/packets.h) until every caller moves. |
