@@ -17,7 +17,7 @@ On an Apple silicon Mac, install Xcode and [Homebrew](https://brew.sh/). Use a c
 
 1. Review the required tools. The command offers to install missing Homebrew packages with your permission.
    Source builds use Bazelisk to fetch the pinned Bazel and Rust toolchains for the host instruction translator,
-   EL1 and EL2, the HEVC driver, the Metal plug-in and the optional Rosetta hook.
+   EL1 and EL2, the fan, real-time clock, power and HEVC drivers, the Metal plug-in and the optional Rosetta hook.
    The installer downloads compiler inputs and installs Python build modules inside the project's ignored build directory.
 2. Select a macOS release. Choose a local IPSW or a download directory. The default is Downloads. The command checks the entire archive against Apple's SHA-256 digest. It preserves the IPSW and resumes interrupted downloads using a separate partial file.
 3. Choose the external drive or SD card to erase. It needs 512-byte logical sectors and at least 32 GB, or 64 GB to run Intel apps. The Mac’s built-in SD reader is supported. Internal SSDs, the Mac’s startup drive and drives holding the source files are excluded.

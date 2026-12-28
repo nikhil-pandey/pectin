@@ -29,13 +29,6 @@ Rust follows the one-second threshold at both limits.
 | P050 | [Reentering the HEVC parser during a format switch deadlocks](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Confirmed | Pending |
 | P052 | [The C HEVC pacing comparison overflows at timestamp limits](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Confirmed | Host only |
 
-## Inherited from C++
-
-| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
-| --- | --- | --- | --- | --- | --- |
-| P060 | [RTC calendar arithmetic overflows at extreme offsets](060-rtc-offset-limits.md) | Correctness | `56574c6` | Confirmed | Host only |
-| P061 | [RTC writes may race if the lock allocation fails](061-rtc-write-lock.md) | Concurrency | `56574c6` | Inspected | Host only |
-
 ## Upstream integration
 
 | ID | Issue | Area | Seen at | Host evidence | Pi 5 |

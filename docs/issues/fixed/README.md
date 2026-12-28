@@ -75,6 +75,21 @@ reference when evaluating the effect of the rewrite.
 | P040 | [Threadgroup offset loads could overrun a temporary vector](040-threadgroup-offsets.md) | Memory | `3f65c62` | Confirmed | Host only |
 | P046 | [AIR cache headers contained uninitialized padding](046-air-cache-padding.md) | Memory | `b17c658` | Confirmed | Host only |
 
+## Real-time clock
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P060 | [RTC calendar arithmetic overflowed at extreme offsets](060-rtc-offset-limits.md) | Correctness | `ebd3d05` | Confirmed | Host only |
+| P061 | [RTC reads and writes could publish inconsistent times](061-rtc-write-lock.md) | Concurrency | `49b6ed7` | Confirmed | Pending |
+
+## Lab tools and recovery
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P062 | [An interrupted log write could break pctl JSON output](062-pctl-incomplete-records.md) | Diagnostics | `af1859b` | Confirmed | Host only |
+| P063 | [UART capture could stall when a serial port name was reused](063-pctl-uart-path.md) | UART | `fe060d2` | Confirmed | Pending |
+| P064 | [Recovery could miss a short carrier loss and keep a stale lease](064-recovery-carrier.md) | Networking | `2e8f059` | Confirmed | Pending |
+
 ## Upstream integration
 
 | ID | Change | Area | Fix | Host evidence | Pi 5 |

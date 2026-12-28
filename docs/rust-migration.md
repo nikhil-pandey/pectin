@@ -1762,6 +1762,12 @@ revisions, fixes, verification limits and follow-up checks. Use the [open index]
 regressions and inherited risks. The [fixed index](issues/fixed/README.md) separates port changes from corrections
 first made in native code.
 
+The review from `0fb2d79` through `e9e3ab8` found issues in the [RTC](#phase-11-real-time-clock) and lab tools.
+On the Mac, the corrected log reader skipped [incomplete records](issues/fixed/062-pctl-incomplete-records.md)
+and the UART reader detected [port reuse](issues/fixed/063-pctl-uart-path.md) on pseudo-terminals.
+In QEMU, recovery requested a new lease after a [brief carrier loss](issues/fixed/064-recovery-carrier.md).
+The [hardware checks](issues/README.md#hardware-checks) remain open.
+
 The [memory and performance comparison](issues/README.md#memory-and-performance) tracks measured changes and
 unverified effects separately. Record board results under [hardware checks](issues/README.md#hardware-checks)
 and keep the source map’s target gates open until the corresponding workload passes.
@@ -1881,7 +1887,8 @@ The baseline at `56574c6` passed the [RTC workload](../tests/drivers/rtc_host_te
 The [native adapter](../crates/driver-rtc/native/rtc_policy.hpp) supplies two synchronous register callbacks.
 Rust selects the reads and writes for startup, battery charging and alarm preservation. It validates the time and
 decides when to coalesce writes. C++ passes history by value and records a new timestamp only after a successful
-mailbox write. [P061](issues/open/061-rtc-write-lock.md) tracks a possible race if the native lock allocation fails.
+mailbox write. The driver requires a lock at registration and holds it from sysctl offset conversion through
+the clock update.
 
 The [Rust interface](../crates/driver-rtc/src/ffi.rs) fills a zero-initialized snapshot owned by the caller.
 Returning the 36-byte snapshot by value pulled in a compiler-provided `memcpy` that used the reserved register
@@ -1891,10 +1898,15 @@ panic paths. All 15 production RTC entry points survived the final link.
 **Host verification.** On Apple silicon, the [RTC suite](../tests/drivers/run_rtc_tests.sh) passed with the
 C++ and Rust implementations, including the simulated firmware, failure retries, Y2038, calendar recovery and
 bounded battery output. The Mac calendar example runs as a runtime assertion across the Rust ABI and a compile-time
-assertion in C++. [P060](issues/open/060-rtc-offset-limits.md) records two signed overflows found in a separate
-C++ probe. Rust rejects both unrepresentable sums. All 96 Bazel checks passed in each of the default, release
+assertion in C++. At the time of the port, all 96 Bazel checks passed in each of the default, release
 and native sanitizer profiles. The 26B131 runtime passed [verification](../tests/runtime.py) with the arm64 and
 arm64e Metal slices. The optional Intel package was absent.
+
+**Follow-up review.** Both implementations now reject the [two overflowing sums](issues/fixed/060-rtc-offset-limits.md)
+found in the C++ reference. [P061](issues/fixed/061-rtc-write-lock.md) records the lock failure and concurrent
+clock checks with simulated kernel calls. With the native corrections through `49b6ed7`, the
+[startup](../tests/drivers/run_startup_tests.sh) and [fan](../tests/drivers/run_fan_tests.sh) suites passed.
+The 26B131 runtime passed verification with arm64 and arm64e Metal slices and no Intel slice.
 
 **Next hardware check.** On the 8 GB Pi 5, compare calendar and monotonic time across a warm restart and power
 loss with and without a backup cell. Check the reported voltage, network time correction and preservation of an
