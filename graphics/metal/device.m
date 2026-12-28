@@ -517,6 +517,9 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 @end
 
 #define RV_MAX_LEVELS 15 /* = MFCS_MAX_LEVELS */
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../crates/graphics-metal/native/attachment.h"
+#endif
 #ifdef PECTIN_RUST_METAL_TEXTURE
 #include "../../crates/graphics-metal/native/texture.h"
 _Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
@@ -9225,9 +9228,26 @@ static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float h
 /* the memory of image 'aimg' (array slice / cube face / 3D depth plane) of level 'lvl' of 't' as
  * an attachment: mt (rv_app_tex) with that image's offset, size and pitch. NULL, else why not */
 static const char *rv_app_att_image(struct mfcs_texture *mt, PectinV3DTexture *t, NSUInteger lvl, NSUInteger aslice,
-                                    NSUInteger aplane, const char *what, struct rv_mirror_set *mir) {
+                                    NSUInteger aplane, NSUInteger layers, const char *what, struct rv_mirror_set *mir) {
     static char sWhy[120];
     /* an array slice / cube face, or a 3D texture's depth plane: that image of the level */
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinAttachmentImage image = pectin_metal_attachment_image(rv_tex_imgs(t, 0), t->_rvKind == RV_TEX_3D,
+                                                                     lvl, aslice, aplane, layers);
+    const NSUInteger aimg = image.index;
+    const char *reason = NULL;
+    switch (image.error) {
+        case PectinAttachmentVolumeSlice: reason = "slice of a 3D texture"; break;
+        case PectinAttachmentDepthPlane: reason = "depth plane of a texture that is not 3D"; break;
+        case PectinAttachmentImageRange: reason = "slice/depth plane out of range"; break;
+        case PectinAttachmentLayers: /* Mapping and mip checks precede the layer count check. */
+        case PectinAttachmentImageOK: break;
+    }
+    if (reason) {
+        snprintf(sWhy, sizeof(sWhy), "%s %s", what, reason);
+        return sWhy;
+    }
+#else
     if (t->_rvKind == RV_TEX_3D ? aslice != 0 : aplane != 0) {
         snprintf(sWhy, sizeof(sWhy), "%s %s", what, t->_rvKind == RV_TEX_3D ? "slice of a 3D texture"
                                                                               : "depth plane of a texture that is not 3D");
@@ -9238,6 +9258,7 @@ static const char *rv_app_att_image(struct mfcs_texture *mt, PectinV3DTexture *t
         snprintf(sWhy, sizeof(sWhy), "%s slice/depth plane out of range", what);
         return sWhy;
     }
+#endif
     rv_app_tex(mt, t, mir);
     if (lvl > 0) {
         uint8_t *lp = NULL; NSUInteger lpitch = 0, lw = 0, lh = 0;
@@ -9251,6 +9272,12 @@ static const char *rv_app_att_image(struct mfcs_texture *mt, PectinV3DTexture *t
         mt->pitch = (uint32_t)lpitch;
     }
     mt->offset += (uint32_t)(aimg * mt->pitch * mt->height);
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (image.error == PectinAttachmentLayers)
+#else
+    if (layers > 1 && aimg + layers > rv_tex_imgs(t, lvl))
+#endif
+        return "renderTargetArrayLength runs past the attachment texture's slices";
     return NULL;
 }
 /* colour / depth / stencil attachment of a render pass descriptor; *samples: its texture's
@@ -9267,12 +9294,24 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
     const NSUInteger aslice = rv_msg_u(att, @selector(slice), 0), aplane = rv_msg_u(att, @selector(depthPlane), 0);
     PectinV3DTexture *t = (PectinV3DTexture *)tex;
     const BOOL ms = t->_rvKind == RV_TEX_2D_MS;
-    *samples = ms ? 4u : 1u;
     id rtex = rv_msg_o(att, @selector(resolveTexture));
     const NSUInteger store = rv_msg_u(att, @selector(storeAction), 1);
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinAttachmentAction action = pectin_metal_attachment_action(color, ms, rtex != nil, store);
+    *samples = action.samples;
+    switch (action.error) {
+        case PectinAttachmentDepthStencilResolve: return "depth/stencil multisample resolve is unsupported";
+        case PectinAttachmentSingleSampleResolve: return "a resolve texture for a single-sampled attachment";
+        case PectinAttachmentMissingResolve: return "multisample resolve store action without a resolve texture";
+        case PectinAttachmentActionOK: break;
+    }
+#else
+    *samples = ms ? 4u : 1u;
     if (rtex && !color)
         return "depth/stencil multisample resolve is unsupported";
     if (rtex && !ms) return "a resolve texture for a single-sampled attachment";
+    if (!rtex && (store == 2 || store == 3)) return "multisample resolve store action without a resolve texture";
+#endif
     if (rtex) {
         /* MTLStoreActionMultisampleResolve / StoreAndMultisampleResolve, or Unknown (set later) */
         if (!pectin_is_cls(rtex, "PectinV3DTexture")) return "resolve texture is not a V3D texture";
@@ -9282,7 +9321,7 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
         struct mfcs_texture rt;
         const char *why = rv_app_att_image(&rt, r, rv_msg_u(att, @selector(resolveLevel), 0),
                                            rv_msg_u(att, @selector(resolveSlice), 0),
-                                           rv_msg_u(att, @selector(resolveDepthPlane), 0), "resolve", mir);
+                                           rv_msg_u(att, @selector(resolveDepthPlane), 0), 1, "resolve", mir);
         if (why) return why;
         if (rt.width < t->_width || rt.height < t->_height) return "resolve texture level smaller than the attachment";
         ma->resolve_handle = rt.handle;
@@ -9291,20 +9330,16 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
         ma->resolve_pitch = rt.pitch;
         ma->resolve_gpu_clean = rt.gpu_clean;
         ma->resolve_no_post_sync = rt.no_post_sync;
+#ifdef PECTIN_RUST_METAL_RENDER
+        ma->resolve = action.resolve;
+#else
         ma->resolve = (store == 2 || store == 3 || store == 4) ? 1 : 0;
-    } else if (store == 2 || store == 3) {
-        return "multisample resolve store action without a resolve texture";
+#endif
     }
     struct mfcs_texture mt;
-    const char *why = rv_app_att_image(&mt, t, lvl, aslice, aplane, "attachment", mir);
+    const char *why = rv_app_att_image(&mt, t, lvl, aslice, aplane, layers, "attachment", mir);
     if (why) return why;
-    if (layers > 1) {
-        /* the level's images follow each other (rv_app_att_image) */
-        const NSUInteger aimg = t->_rvKind == RV_TEX_3D ? aplane : aslice;
-        if (aimg + layers > rv_tex_imgs(t, lvl))
-            return "renderTargetArrayLength runs past the attachment texture's slices";
-        ma->layer_stride = mt.pitch * mt.height;
-    }
+    if (layers > 1) ma->layer_stride = mt.pitch * mt.height;
     ma->pixel_format = (uint32_t)t->_pixelFormat;
     ma->handle = mt.handle;
     ma->va = mt.va;
@@ -9315,17 +9350,24 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
     ma->gpu_clean = mt.gpu_clean;
     ma->no_post_sync = mt.no_post_sync;
     ma->load = (uint8_t)rv_msg_u(att, @selector(loadAction), 0);
+#ifdef PECTIN_RUST_METAL_RENDER
+    ma->store = action.store;
+#else
     if (color) {
         /* storing is a valid "don't care"; only memoryless targets have nowhere to go. 4x: the
          * samples are stored for Store / StoreAndMultisampleResolve / Unknown (until
          * setColorStoreAction:atIndex: says) - not for a resolve only or don't care, four times
          * the memory traffic of the pixels */
         ma->store = ms ? (store == 1 || store == 3 || store == 4 ? 1 : 0) : 1;
-        MTLClearColor cc = rv_msg_cc(att, @selector(clearColor));
-        ma->clear[0] = cc.red; ma->clear[1] = cc.green; ma->clear[2] = cc.blue; ma->clear[3] = cc.alpha;
     } else {
         /* Unknown reserves backing now so the encoder can request Store later. */
         ma->store = store == 1 || store == 4;
+    }
+#endif
+    if (color) {
+        MTLClearColor cc = rv_msg_cc(att, @selector(clearColor));
+        ma->clear[0] = cc.red; ma->clear[1] = cc.green; ma->clear[2] = cc.blue; ma->clear[3] = cc.alpha;
+    } else {
         /* UIF S8 stencil needs a texture the driver allocated */
         if ((ma->pixel_format == 260 || ma->pixel_format == 253) && (ma->load == 1 || ma->store)) {
             PectinV3DTexture *root = rv_tex_root(t);
@@ -9338,6 +9380,28 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
         ma->clear[1] = (double)rv_msg_u(att, @selector(clearStencil), 0);
     }
     return NULL;
+}
+
+/* Depth/stencil sizes join the render area only after both sample checks succeed. */
+static void rv_pass_attachment(struct mfrp_pass_desc *pd, uint32_t samples, const struct mfrp_attachment *size,
+                               const char **bad) {
+    const bool bound = size && size->pixel_format;
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinMetalPass current = { pd->width, pd->height, pd->samples, false };
+    const PectinMetalPass next = pectin_metal_pass_attachment(current, samples, bound,
+                                                            bound ? size->width : 0, bound ? size->height : 0);
+    if (!*bad && next.mismatch) *bad = "attachments of different sample counts";
+    pd->samples = next.samples;
+    pd->width = next.width;
+    pd->height = next.height;
+#else
+    if (!*bad && samples && pd->samples && samples != pd->samples) *bad = "attachments of different sample counts";
+    if (samples) pd->samples = samples;
+    if (bound) {
+        if (!pd->width || size->width < pd->width) pd->width = size->width;
+        if (!pd->height || size->height < pd->height) pd->height = size->height;
+    }
+#endif
 }
 
 @implementation PectinV3DAppRenderEncoder
@@ -9374,9 +9438,8 @@ PECTIN_APP_FALLBACK("render command encoder")
     memset(&pd, 0, sizeof(pd));
     const char *bad = NULL;
     id atts = rv_msg_o(desc, @selector(colorAttachments));
-    uint32_t w = 0, h = 0;
     /* the attachments' sample count (Metal: all the same): 4 - V3D's 4x tile buffer */
-    uint32_t samples = 0, asamples = 0;
+    uint32_t asamples = 0;
     /* layered rendering: the vertex function's [[render_target_array_index]] picks one of
      * 'layers' slices of every attachment (a geometry shader hands the layer to V3D's binner,
      * which keeps tile lists per layer) */
@@ -9386,8 +9449,7 @@ PECTIN_APP_FALLBACK("render command encoder")
         id a = [atts objectAtIndexedSubscript:i];
         if (!a) continue;
         bad = rv_app_attachment(&pd.color[i], a, YES, &_mir, &asamples, layers);
-        if (!bad && asamples && samples && asamples != samples) bad = "attachments of different sample counts";
-        if (asamples) samples = asamples;
+        rv_pass_attachment(&pd, asamples, &pd.color[i], &bad);
         if (!bad && pd.color[i].resolve_handle) {
             id rt = rv_msg_o(a, @selector(resolveTexture));
             [self rvKeep:rt];
@@ -9404,8 +9466,6 @@ PECTIN_APP_FALLBACK("render command encoder")
             }
         }
         if (pd.color[i].pixel_format) {
-            if (!w || pd.color[i].width < w) w = pd.color[i].width;
-            if (!h || pd.color[i].height < h) h = pd.color[i].height;
             id ctex = rv_msg_o(a, @selector(texture));
             [self rvKeep:ctex];
             if (ctex && pectin_is_cls(ctex, "PectinV3DTexture"))
@@ -9423,17 +9483,14 @@ PECTIN_APP_FALLBACK("render command encoder")
             _zsTexs[z] = (PectinV3DTexture *)rv_msg_o(za, @selector(texture));
             [self rvKeep:_zsTexs[z]];
         }
-        if (!bad && asamples && samples && asamples != samples) bad = "attachments of different sample counts";
-        if (asamples) samples = asamples;
+        rv_pass_attachment(&pd, asamples, NULL, &bad);
     }
     /* no attachments: the pass's raster sample count */
-    if (!samples) samples = (uint32_t)rv_msg_u(desc, @selector(defaultRasterSampleCount), 1);
-    pd.samples = samples > 1 ? samples : 1;
+    if (!pd.samples) pd.samples = (uint32_t)rv_msg_u(desc, @selector(defaultRasterSampleCount), 1);
+    if (!pd.samples) pd.samples = 1;
     for (int z = 0; z < 2 && !bad; ++z) {
         const struct mfrp_attachment *ma = z ? &pd.stencil : &pd.depth;
-        if (!ma->pixel_format) continue;
-        if (!w || ma->width < w) w = ma->width;
-        if (!h || ma->height < h) h = ma->height;
+        if (ma->pixel_format) rv_pass_attachment(&pd, 0, ma, &bad);
     }
     id vis = bad ? nil : rv_msg_o(desc, @selector(visibilityResultBuffer));
     if (vis && pectin_is_cls(vis, "PectinV3DBuffer")) {
@@ -9462,6 +9519,7 @@ PECTIN_APP_FALLBACK("render command encoder")
     }
     const NSUInteger rw = rv_msg_u(desc, @selector(renderTargetWidth), 0);
     const NSUInteger rh = rv_msg_u(desc, @selector(renderTargetHeight), 0);
+    uint32_t w = pd.width, h = pd.height;
     if (!w && rw) w = (uint32_t)rw;
     if (!h && rh) h = (uint32_t)rh;
     pd.width = w;

@@ -24,6 +24,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+mod attachment;
+mod attachment_ffi;
 mod descriptor;
 mod texture;
 mod texture_ffi;

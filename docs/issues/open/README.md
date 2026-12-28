@@ -42,6 +42,7 @@ Rust follows the one-second threshold at both limits.
 | P067 | [CPU spends much of a light workload at the maximum clock](067-cpu-boost-duration.md) | Power | `936d255` | Inspected | 4 GB observed, comparison pending |
 | P073 | [Polled NVMe and interrupt completion ownership](073-nvme-polled-completions.md) | Storage | `fa7c578` | Inspected | Pending |
 | P076 | [Camera capture slot ownership during conversion](076-camera-frame-ownership.md) | Camera | `78de17a` | Inspected | Pending |
+| P083 | [Metal attachment layer count can wrap](083-metal-attachment-layers.md) | Metal | `1c256e0` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

@@ -1,7 +1,7 @@
 //! CPU transfer plans and blit geometry from graphics/metal/{transfer.h,device.m} at a97cc21.
 #![forbid(unsafe_code)]
 
-use crate::texture::MAX_LEVELS;
+use crate::texture::{MAX_LEVELS, level_images};
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -219,13 +219,7 @@ impl Texture {
         pixel_bytes: usize,
         two_plane: bool,
     ) -> Blit {
-        let images = if self.volume {
-            // A depth refusal precedes a missing-level refusal. Past the last
-            // possible mip even the largest volume has shrunk to one plane.
-            (self.images >> level.min(MAX_LEVELS)).max(1)
-        } else {
-            self.images
-        };
+        let images = level_images(self.images, self.volume, level);
         let mut result = Blit {
             images,
             ..Blit::default()

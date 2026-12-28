@@ -7,6 +7,16 @@ use core::num::NonZeroUsize;
 
 pub(crate) const MAX_LEVELS: usize = 15;
 
+pub(crate) fn level_images(images: usize, volume: bool, level: usize) -> usize {
+    if volume {
+        // Both blits and attachments check depth before checking the mip level.
+        // Past the final possible mip even the largest volume has one plane.
+        (images >> level.min(MAX_LEVELS)).max(1)
+    } else {
+        images
+    }
+}
+
 #[repr(C)]
 pub(crate) struct Block {
     pub width: NonZeroUsize,

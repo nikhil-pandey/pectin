@@ -17,6 +17,8 @@ config_setting(
 rust_static_library(
     name = "device",
     srcs = [
+        "src/attachment.rs",
+        "src/attachment_ffi.rs",
         "src/descriptor.rs",
         "src/device.rs",
         "src/texture.rs",

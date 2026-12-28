@@ -3,14 +3,15 @@
 ## Device source map
 
 The [Metal plug-in](../../graphics/metal/device.m) at `78de17a` serves WindowServer and application clients.
-The first three rows run in Rust. The remaining rows identify candidates for later ports.
+The first four rows run in Rust. The remaining rows identify candidates for later ports.
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, obtain pixel block details and UIF pitches, own texture objects, heaps and IOKit mappings |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
-| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Draw classification, sampling, attachment and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
+| `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
+| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Draw classification, sampling, late store actions and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
@@ -75,6 +76,27 @@ Both planners passed the [3,360 texture boxes and stride checks](../../tests/gra
 matched mip runs. [P081](../../docs/issues/fixed/081-metal-blit-ranges.md) covers checked mip, slice and
 buffer ranges. Host blit tests check failure and unchanged destinations without V3D. Successful GPU copies
 and synchronization still need verification on the 8 GB Pi 5.
+
+### Application render-pass attachments
+
+The [plug-in build](../../graphics/metal/build.py) selects `PECTIN_RUST_METAL_RENDER`. The
+[attachment planner](src/attachment.rs) takes [copied values](native/attachment.h) from the application
+render encoder in [device.m](../../graphics/metal/device.m) at `1c256e0`. Array slices and cube faces retain
+their numbering across mips. The [depth calculation](src/texture.rs) shared with blits shrinks 3D volumes
+at each mip. The encoder rejects invalid images before mapping, checks the requested mip, then reports
+insufficient layers. [P083](../../docs/issues/open/083-metal-attachment-layers.md) tracks the existing
+unsigned layer-count comparison.
+
+Rust chooses which samples and resolve images to store initially. An unknown action reserves backing for
+a later store. Depth and stencil textures must match the color sample count. Their sizes constrain the
+render area only after both pass validation. Objective-C retains the textures, manages buffer mirrors,
+checks the resolve format and size, and applies subsequent store changes.
+
+Both branches passed all 34 [Metal host checks](../../tests/metal.sh). Temporary traces matched 366 records
+across ten workloads, including [layered passes](../../tests/metal/lay_host_test.m) and
+[multisampling](../../tests/metal/ms_host_test.m). They covered 293 attachment slots (38 populated),
+39 image selections and 34 pass descriptors. The host stops at the unavailable V3D backend. Verify actual
+stores, resolves and layered output on the 8 GB Pi 5.
 
 ### Fixed-function render lists
 
