@@ -178,7 +178,7 @@ bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status =
 
 uint32_t restore_v3d_clock() noexcept;
 
-/* Cortex-A76 idle <-> boost governor (cpu_dvfs_governor.hpp). init() starts it
+/* Cortex-A76 idle <-> boost governor (crates/driver-power). init() starts it
  * unless the boot-arg pi5_dvfs=0 is set; it then owns the ARM clock and moves it between the
  * firmware's GET_MIN_CLOCK_RATE and the ceiling (pi5_arm_mhz / SET_CLOCKS, thermal guard). */
 struct CpuDvfsStatus {

@@ -47,8 +47,9 @@ for each component. The [build and CI work](#migration-record) in phase 0 is sti
 
 The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
-their original implementations. The [fan](#phase-11-fan-control-pilot) and [real-time clock](#phase-11-real-time-clock)
-policies have passed host checks and ship in the driver build. Track their hardware checks separately from the 38 C paths.
+their original implementations. The [fan](#phase-11-fan-control-pilot), [real-time clock](#phase-11-real-time-clock)
+and [power](#phase-11-power-management) policies passed host checks and ship in the driver build. Track their
+hardware checks separately from the 38 C paths.
 
 ## Migration roadmap
 
@@ -72,7 +73,10 @@ flowchart TD
     Fan --> RTC["11 · Rust clock policy<br/>Host verified and linked"]
     RTC --> RtcPi["Pi 5 clock check pending<br/>Restart, battery and alarms"]
     RtcPi --> Finish
-    RTC --> Board["11–14 · Sensors, power, platform,<br/>peripherals and kernel interfaces"]
+    RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
+    Power --> PowerPi["Pi 5 power checks pending<br/>Clocks, readings and key events"]
+    PowerPi --> Finish
+    Power --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
@@ -83,9 +87,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan,RTC integrated
+    class C,Fan,RTC,Power integrated
     class Tools,Native moved
-    class Pi,FanPi,RtcPi pending
+    class Pi,FanPi,RtcPi,PowerPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -383,8 +387,20 @@ flowchart TD
     RtcDriver --> RtcStart[Calendar offset and alarm preservation]
     RtcDriver --> RtcBattery[Battery reporting and charging]
     RtcDriver --> RtcFrames[RTC requests and response checks]
-    RtcFrames --> RtcTransport[VideoCore mailbox transport]
+    RtcFrames --> Mailbox[VideoCore mailbox transport]
     RtcDriver -.-> RtcAbi[Clock policy interface]
+    Drivers --> PowerDriver[CPU clock and power reporting]
+    PowerDriver --> Governor[Frequency selection and load accounting]
+    Governor --> Rates[Rate tables, caps and firmware replies]
+    Governor --> TimeAtRate[Time at each frequency and operating points]
+    PowerDriver --> Rails[PMIC rail parsing and power readings]
+    Rates --> Mailbox
+    Rails --> Mailbox
+    PowerDriver -.-> PowerAbi[Governor and PMIC interfaces]
+    Drivers --> ButtonDriver[Power button and HID service]
+    ButtonDriver --> Button[GPIO decoding and debounce]
+    Button --> Key[Power key events and hold duration]
+    ButtonDriver -.-> ButtonAbi[Button policy interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -601,10 +617,11 @@ flowchart TD
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
-    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi moved
+    class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
+    class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -697,7 +714,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
-| 11. Sensors and power | [Fan](#phase-11-fan-control-pilot) and [RTC](#phase-11-real-time-clock) host verified | Check cooling, clock persistence and battery reporting on the 8 GB Pi 5. Power management and other sensors remain planned. |
+| 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Other sensors and activity LED integration remain native. |
 
 ### Apple silicon host verification
 
@@ -1883,3 +1900,41 @@ arm64e Metal slices. The optional Intel package was absent.
 loss with and without a backup cell. Check the reported voltage, network time correction and preservation of an
 enabled firmware alarm. Follow the [battery and alarm guidance](runtime.md#device-trees). Retain both reference
 headers until these checks pass.
+
+### Phase 11 power management
+
+At `7009394` both [CPU frequency and telemetry](../tests/drivers/cpu_dvfs_host_test.cpp) and
+[power button](../tests/drivers/pwrbtn_host_test.cpp) workloads passed against the C++ headers with ASan and UBSan.
+Keep mailbox calls, kernel reporting, GPIO access, event dispatch and scheduling native.
+
+| C++ unit | Rust owner in `crates/driver-power/src/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Frequency governor](../drivers/power/cpu_dvfs_governor.hpp) and [operating points](../drivers/power/cpu_report.hpp) | [`dvfs.rs`](../crates/driver-power/src/dvfs.rs) | ✓ | ✓ | ✓ | — | — |
+| [PMIC rail readings](../drivers/power/pmic.hpp) | [`pmic.rs`](../crates/driver-power/src/pmic.rs) | ✓ | ✓ | ✓ | — | — |
+| [Power button](../drivers/power/pwrbtn_bcm2712.hpp) | [`button.rs`](../crates/driver-power/src/button.rs) | ✓ | ✓ | ✓ | — | — |
+
+The [mailbox driver](../platform/bcm2712/vc_mailbox.cpp) calls the
+[frequency policy](../crates/driver-power/native/dvfs_policy.hpp) with the busiest core's load and the current
+ceiling. Rust retains the 100 MHz steps, exact firmware maximum, faster choice on ties and one-step hysteresis.
+C++ applies the result and records the rate the firmware actually acknowledged. The
+[CPU reporter](../drivers/power/cpu_report.cpp) publishes the same frequency and unavailable-voltage pairs.
+
+The [PMIC adapter](../crates/driver-power/native/pmic_policy.hpp) lends the firmware response and rail label for
+one call. Rust parses decimal micro-units and computes power for paired readings. The
+[button adapter](../crates/driver-power/native/button_policy.hpp) keeps the reported key level in a separate
+atomic flag. The work loop lends Rust only its private sample history while macOS can query the last reported
+level. The [HID service](../drivers/power/pwrbtn_bcm2712.cpp) still owns interrupts, timers and dispatch.
+
+**Host verification.** On Apple silicon, both implementations passed the
+[governor suite](../tests/drivers/run_cpu_dvfs_tests.sh), including two million randomized transitions,
+the operating-point byte comparison, malformed rail data and truncated output. All 12
+[button cases](../tests/drivers/run_pwrbtn_tests.sh) passed, including bounce and a button held at boot.
+All 102 Bazel checks passed in each of the default, release and native sanitizer profiles. The freestanding
+ARM64 checks passed and all 25 production power entry points survived the link. The 26B131 runtime passed
+[verification](../tests/runtime.py) with arm64 and arm64e Metal slices. The optional Intel package was absent.
+
+**Next hardware check.** On the 8 GB Pi 5, compare reported clock levels and time in each state during idle,
+sustained load and cooldown. Check [power readings](cooling.md#power-readings) against the firmware response.
+Verify a short press produces one down and one up event with the correct hold duration. Keep the four C++
+reference headers until the device checks pass. The [activity LED](../drivers/power/act_led.cpp) and remaining
+sensor integration still use native code.

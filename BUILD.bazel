@@ -6,6 +6,10 @@ exports_files([
 
 exports_files(
     [
+        "drivers/power/cpu_dvfs_governor.hpp",
+        "drivers/power/cpu_report.hpp",
+        "drivers/power/pmic.hpp",
+        "drivers/power/pwrbtn_bcm2712.hpp",
         "drivers/rtc/pmic_clock.hpp",
         "drivers/rtc/rtc_bcm2712.hpp",
         "drivers/sensors/fan_control.hpp",

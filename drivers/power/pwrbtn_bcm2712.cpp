@@ -3,7 +3,7 @@
  * Publishes `PectinPi5PowerButton`, an IOHIDEventService subclass built the same way as the stock
  * AppleVirtualPlatformButtons in the 26B131 kernel collection (same overridden slots, same
  * primary usage, same IOHIDEvent). Its own IOWorkLoop samples PWR_GPIO (gio line 20, active low)
- * with an IOTimerEventSource, debounces it (pwrbtn_bcm2712.hpp) and dispatches one Consumer/Power
+ * with an IOTimerEventSource, debounces it in Rust and dispatches one Consumer/Power
  * keyboard event per real edge: down when the button goes down, up when it comes back up.
  * macOS (loginwindow) decides what a press means, exactly as for a Mac's power button.
  *
@@ -11,7 +11,7 @@
  * PWR_GPIO configured as an output the driver refuses to start.
  */
 
-#include "pwrbtn_bcm2712.hpp"
+#include "../../crates/driver-power/native/button_policy.hpp"
 
 #include "platform.hpp"
 #include "pwrbtn_kpi_slots.hpp"
@@ -89,7 +89,7 @@ IOHIDEvent *svc_copyEvent(void *, uint32_t type, IOHIDEvent *matching, uint32_t)
     const uint32_t usage = has ? static_cast<uint32_t>(
         kpi_pwrbtn_IOHIDEvent_getIntegerValue(matching, kHidFieldKeyboardUsage, 0u)) : 0u;
     if (!copy_event_matches(type, has, page, usage)) return nullptr;
-    const HidKeyEvent k = power_key_event(__atomic_load_n(&g.deb.reported_pressed, __ATOMIC_RELAXED));
+    const HidKeyEvent k = power_key_event(g.deb.reported());
     return kpi_pwrbtn_IOHIDEvent_keyboardEvent(kpi_mach_absolute_time(), k.page, k.usage, k.down, 0u);
 }
 bool svc_handleStart(void *self, IOService *provider) noexcept {
@@ -179,15 +179,15 @@ void setup_pwr_irq() noexcept {
 /* Runs on the service's own work loop, like AppleVirtualPlatformButtons' event sources. */
 void poll_tick(OSObject *, IOTimerEventSource *timer) noexcept {
     const uint32_t data = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegData));
-    const bool was_armed = g.deb.armed;
+    const bool was_armed = g.deb.samples.armed;
     uint64_t edge_us = 0ULL;
     const Edge e = g.deb.step(level_is_pressed(data), now_usec(), &edge_us);
-    if (!was_armed && g.deb.armed) {
+    if (!was_armed && g.deb.samples.armed) {
         kpi_IORegistryEntry_setPropBool(g.svc, "Armed", true);
         klog("[pectin:power] PWR_GPIO idle high: armed\n");
     }
     if (e != Edge::None) report(e, edge_us);
-    if (!g.irq_enabled || !g.deb.armed || g.deb.candidate_pressed != g.deb.reported_pressed) {
+    if (!g.irq_enabled || !g.deb.samples.armed || g.deb.samples.candidate_pressed != g.deb.reported()) {
         (void)kpi_IOTimerEventSource_setTimeoutMS(timer, g.poll_ms);
     }
 }

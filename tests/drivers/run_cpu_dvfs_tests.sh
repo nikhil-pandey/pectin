@@ -1,13 +1,9 @@
 #!/bin/sh
-# Host ASan/UBSan tests for cpu_dvfs_governor.hpp (ARM idle <-> boost governor
-# state machine, hysteresis, caps, load accounting, PMIC/text parsers).
-#   sh tests/drivers/run_cpu_dvfs_tests.sh
+# Run the existing CPU governor and telemetry workload with both implementations and native sanitizers.
 set -eu
-H=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SRC=$(dirname -- "$H")
-W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
-/usr/bin/clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -Wconversion -Wsign-conversion \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-    -I "$SRC/../drivers/power" "$H/cpu_dvfs_host_test.cpp" -o "$W/cpu_dvfs_host_test"
-"$W/cpu_dvfs_host_test"
+cd "$(dirname -- "$0")/../.."
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-Wconversion --cxxopt=-Wsign-conversion --cxxopt=-fno-sanitize-recover=all \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:cpu_dvfs_cpp //tests/drivers:cpu_dvfs_rust

@@ -258,6 +258,15 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
     """Link only the freestanding entry points used by the driver."""
     entry_points = {
         "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
+        "driver-power": (
+            "pectin_button_gio_reg", "pectin_button_pin_fsel", "pectin_button_pin_pull",
+            "pectin_button_level_is_pressed", "pectin_button_line_is_input", "pectin_button_bus_reads_valid",
+            "pectin_button_copy_event_matches", "pectin_button_power_key_event", "pectin_button_parse_mode",
+            "pectin_button_clamp_u32", "pectin_button_reset", "pectin_button_step", "pectin_button_on_edge",
+            "pectin_dvfs_params", "pectin_dvfs_build", "pectin_dvfs_nearest", "pectin_dvfs_accepted",
+            "pectin_dvfs_exact", "pectin_dvfs_load", "pectin_dvfs_evaluate", "pectin_dvfs_encode",
+            "pectin_dvfs_format", "pectin_pmic_read", "pectin_pmic_paired", "pectin_pmic_microwatts",
+        ),
         "driver-rtc": (
             "pectin_rtc_valid_reg", "pectin_rtc_request", "pectin_rtc_response",
             "pectin_rtc_epoch", "pectin_rtc_evaluate", "pectin_rtc_from_calendar", "pectin_rtc_to_calendar",

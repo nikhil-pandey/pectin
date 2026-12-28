@@ -1,6 +1,6 @@
 // One clock domain shared by the four Cortex-A76 cores. XNU accounts for
 // elapsed time on transitions and on reads, including long steady periods.
-#include "cpu_report.hpp"
+#include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::cpu_report {

@@ -12,9 +12,8 @@
 #include "clock_policy.hpp"
 #include "platform.hpp"
 #include "identity_guard.hpp"
-#include "cpu_dvfs_governor.hpp"
-#include "cpu_report.hpp"
-#include "pmic.hpp"
+#include "../../crates/driver-power/native/dvfs_policy.hpp"
+#include "../../crates/driver-power/native/pmic_policy.hpp"
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "vma2_kpi.hpp"
 

@@ -11,9 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef PECTIN_RUST_POWER
+#include "../../crates/driver-power/native/dvfs_policy.hpp"
+#include "../../crates/driver-power/native/pmic_policy.hpp"
+#else
 #include "cpu_dvfs_governor.hpp"
 #include "cpu_report.hpp"
 #include "pmic.hpp"
+#endif
 
 using namespace pectin::dvfs;
 

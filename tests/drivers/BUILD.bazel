@@ -52,3 +52,32 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
         ("rust", ["rtc_rust.hpp", "//crates/driver-rtc:native/rtc_policy.hpp"]),
     ]
 ]
+
+[
+    cc_test(
+        name = suite + "_" + implementation,
+        size = "small",
+        srcs = [suite + "_host_test.cpp"] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/power",
+        ],
+        local_defines = ["PECTIN_RUST_POWER"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-power:__pkg__"],
+        deps = ["//crates/driver-power"] if implementation == "rust" else [],
+    )
+    for suite, implementation, headers in [
+        ("cpu_dvfs", "cpp", [
+            "//:drivers/power/cpu_dvfs_governor.hpp",
+            "//:drivers/power/cpu_report.hpp",
+            "//:drivers/power/pmic.hpp",
+        ]),
+        ("cpu_dvfs", "rust", [
+            "//crates/driver-power:native/dvfs_policy.hpp",
+            "//crates/driver-power:native/pmic_policy.hpp",
+        ]),
+        ("pwrbtn", "cpp", ["//:drivers/power/pwrbtn_bcm2712.hpp"]),
+        ("pwrbtn", "rust", ["//crates/driver-power:native/button_policy.hpp"]),
+    ]
+]

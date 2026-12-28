@@ -8,7 +8,11 @@
 
 #include <vector>
 
+#ifdef PECTIN_RUST_POWER
+#include "../../crates/driver-power/native/button_policy.hpp"
+#else
 #include "pwrbtn_bcm2712.hpp"
+#endif
 
 using namespace pectin::pwrbtn;
 

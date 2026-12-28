@@ -1,0 +1,49 @@
+load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    [
+        "native/button_policy.hpp",
+        "native/dvfs_policy.hpp",
+        "native/pmic_policy.hpp",
+    ],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_static_library(
+    name = "driver-power",
+    srcs = [
+        "src/button.rs",
+        "src/button_ffi.rs",
+        "src/dvfs.rs",
+        "src/dvfs_ffi.rs",
+        "src/lib.rs",
+        "src/pmic.rs",
+        "src/pmic_ffi.rs",
+    ],
+    crate_name = "pectin_driver_power",
+    edition = "2024",
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-power"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-power"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:cpu_dvfs_cpp",
+        "//tests/drivers:cpu_dvfs_rust",
+        "//tests/drivers:pwrbtn_cpp",
+        "//tests/drivers:pwrbtn_rust",
+    ],
+)

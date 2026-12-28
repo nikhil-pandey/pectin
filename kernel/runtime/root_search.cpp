@@ -15,7 +15,7 @@
 #include "v3d_service.hpp"
 #include "nvme_bcm2712.hpp"
 #include "nvstore_ean.hpp"
-#include "pwrbtn_bcm2712.hpp"
+#include "../../crates/driver-power/native/button_policy.hpp"
 #include "act_led.hpp"
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "sdhci_bcm2712.hpp"
