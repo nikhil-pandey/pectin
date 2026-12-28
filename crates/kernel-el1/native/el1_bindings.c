@@ -1,5 +1,4 @@
 // C linkage for the header-only operations shared with the host CPU suites.
-// Keep the actual instruction and GIC policies in their existing headers.
 #include "a76.h"
 #include "complex_float.h"
 #include "flag_sites.h"
@@ -10,10 +9,9 @@
 #include "x86_float.h"
 #include <stddef.h>
 
-_Static_assert(Spurious == 0 && Clock == 1 && Early == 2 && Redeliver == 3 && sizeof(enum irq_owner) == 4,
-               "IRQ owners in hardware.rs");
 _Static_assert(PriorityMask == 1 && Acknowledge == 3 && Complete == 4 && Peek == 6 &&
-               Enable == 0x100 / 4 && IdMask == 1023 && VirtualTimer == 27, "GIC registers in hardware.rs");
+               Enable == 0x100 / 4 && IdMask == 1023 && VirtualTimer == 27 && LastNormal == 1019,
+               "GIC registers in hardware.rs and interrupt IDs in irq.rs");
 _Static_assert(Unsupported == 0 && XorThree == 1 && BitClearXor == 2 && RotateXor == 3 && XorRotate == 4 &&
                HashFirst == 5 && ScheduleSecond == 8 && sizeof(enum lane_op) == 4, "lane operations in instructions.rs");
 _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_operands) == 8 &&
@@ -37,16 +35,12 @@ int el1_scalar_access(void *context, resolve_byte resolve, uint64_t address,
     return scalar_access(context, resolve, address, width, store, value);
 }
 
-uint64_t el1_extend_load(uint64_t value, unsigned width, unsigned operation) {
-    return extend_load(value, width, operation);
+int el1_is_x86_float(uint32_t word) {
+    return x86_operation(word) != X86None;
 }
 
-int el1_is_float(uint32_t word, int translated) {
-    return is_rounding(word) || (translated && x86_operation(word) != X86None);
-}
-
-uint32_t el1_float(uint32_t word, struct float_operands *operands, uint32_t fpcr, int translated) {
-    return float_registers(word, operands, fpcr, translated);
+uint32_t el1_x86_float(uint32_t word, struct float_operands *operands, uint32_t fpcr) {
+    return x86_float(word, operands, fpcr);
 }
 
 // Return a register number or a value outside the register file for an unrelated word.
@@ -56,10 +50,6 @@ uint32_t el1_complex_vm(uint32_t word) {
 
 uint32_t el1_complex_float(uint32_t word, struct float_operands *operands, uint32_t fpcr) {
     return complex_float(word, operands, fpcr);
-}
-
-uint32_t el1_flags(uint32_t word, uint32_t nzcv, uint64_t reg, int translated) {
-    return translated_flagm_result(word, nzcv, reg, translated);
 }
 
 enum lane_op el1_vector_op(uint32_t word) {
@@ -81,14 +71,6 @@ void el1_gic_shared(RegisterBank distributor, unsigned lines) {
 
 void el1_gic_local(RegisterBank distributor, RegisterBank cpu) {
     gic_local(distributor, cpu);
-}
-
-int el1_claim_locally(int attached, uint32_t hint) {
-    return claim_locally(attached, hint);
-}
-
-enum irq_owner el1_owner_of(int attached, uint32_t token) {
-    return owner_of(attached, token);
 }
 
 void el1_redeliver(RegisterBank distributor, uint32_t token) {

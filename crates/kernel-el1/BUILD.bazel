@@ -4,11 +4,14 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 rust_static_library(
     name = "kernel-el1",
     srcs = [
+        "src/arithmetic.rs",
         "src/context.rs",
         "src/controller.rs",
         "src/entry.rs",
         "src/hardware.rs",
+        "src/host.rs",
         "src/instructions.rs",
+        "src/irq.rs",
         "src/lib.rs",
         "src/memory.rs",
         "src/shim.rs",
@@ -17,18 +20,16 @@ rust_static_library(
     ],
     crate_name = "pectin_kernel_el1",
     edition = "2024",
-    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//tests/cpu:__pkg__"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    target_compatible_with = ["@platforms//cpu:aarch64"],
     targets = [":kernel-el1"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    target_compatible_with = ["@platforms//cpu:aarch64"],
     targets = [":kernel-el1"],
 )
 
@@ -37,5 +38,9 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//tests/cpu:arithmetic_c",
+        "//tests/cpu:arithmetic_rust",
+        "//tests/cpu:platform_c",
+        "//tests/cpu:platform_rust",
     ],
 )

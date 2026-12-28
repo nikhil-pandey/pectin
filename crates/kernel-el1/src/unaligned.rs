@@ -1,6 +1,7 @@
 //! FEAT_LSE2 emulation from kernel/translation/unaligned.c and unaligned.h.
 //! Includes work from Cam396's Project Malum. See ACKNOWLEDGMENTS.md.
 
+use crate::arithmetic;
 use crate::context::Context;
 use crate::hardware::El1;
 use crate::memory::{self, Fault};
@@ -199,7 +200,7 @@ pub fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
         return Ok(()); // Retry at the original PC after a race or fault.
     };
     if access.sign_extend != 0 {
-        old = memory::extend_load(old, access.width, access.sign_extend);
+        old = arithmetic::extend_load(old, access.width, access.sign_extend);
     }
     match access.operation {
         Operation::CompareSwap => state.set_reg(access.operand, old),

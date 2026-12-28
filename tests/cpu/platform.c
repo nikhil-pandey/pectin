@@ -8,6 +8,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef PECTIN_RUST_EL1
+int pectin_claim_locally(int, uint32_t);
+uint32_t pectin_owner_of(int, uint32_t);
+uint64_t pectin_extend_load(uint64_t, unsigned, unsigned);
+#define claim_locally pectin_claim_locally
+#define owner_of pectin_owner_of
+#define extend_load pectin_extend_load
+#endif
+
 #ifdef PECTIN_RUST_EL2
 struct power_call pectin_power_request(uint64_t, uint64_t, unsigned);
 uint64_t pectin_wake_result(uint64_t);

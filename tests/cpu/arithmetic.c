@@ -4,6 +4,15 @@
 #include <assert.h>
 #include <stdio.h>
 
+#ifdef PECTIN_RUST_EL1
+uint32_t pectin_flagm_result(uint32_t, uint32_t, uint64_t, int);
+int pectin_is_rounding(uint32_t);
+uint32_t pectin_round_registers(uint32_t, uint64_t[2], uint32_t);
+#define flagm_result(word, nzcv, reg) pectin_flagm_result(word, nzcv, reg, 0)
+#define is_rounding pectin_is_rounding
+#define round_registers pectin_round_registers
+#endif
+
 struct state { uint64_t v[2], x, nzcv, fpsr, fpcr; };
 
 // Each entry is one instruction on register 0 and a return.

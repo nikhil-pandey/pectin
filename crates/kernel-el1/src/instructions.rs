@@ -1,9 +1,10 @@
-//! The CPU suites and EL1 share the instruction helpers in kernel/translation.
+//! Operand snapshots and native instruction helpers shared with the CPU suites.
 #![allow(
     unsafe_code,
     reason = "C linkage to the header-only instruction helpers"
 )]
 
+use crate::arithmetic;
 use crate::context::Vector;
 use crate::hardware::Masked;
 
@@ -25,11 +26,10 @@ const _: () = {
 // layout checked above. Header functions retain no pointers.
 unsafe extern "C" {
     safe fn el1_instruction(word: u32) -> u32;
-    safe fn el1_is_float(word: u32, translated: i32) -> i32;
-    fn el1_float(word: u32, operands: &mut Operands, fpcr: u32, translated: i32) -> u32;
+    safe fn el1_is_x86_float(word: u32) -> i32;
+    fn el1_x86_float(word: u32, operands: &mut Operands, fpcr: u32) -> u32;
     safe fn el1_complex_vm(word: u32) -> u32;
     fn el1_complex_float(word: u32, operands: &mut Operands, fpcr: u32) -> u32;
-    safe fn el1_flags(word: u32, nzcv: u32, reg: u64, translated: i32) -> u32;
     safe fn el1_vector_op(word: u32) -> u32;
     fn el1_sha512_result(op: u32, d: &Vector, n: &Vector, m: &Vector, result: &mut Vector);
     fn el1_lane_result(op: u32, n: u64, m: u64, a: u64, rotate: u32) -> u64;
@@ -40,7 +40,7 @@ pub fn replacement(word: u32) -> u32 {
 }
 
 pub fn is_float(word: u32, translated: bool) -> bool {
-    el1_is_float(word, translated.into()) != 0
+    arithmetic::is_rounding(word) || (translated && el1_is_x86_float(word) != 0)
 }
 
 pub fn complex_vm(word: u32) -> Option<u32> {
@@ -57,15 +57,17 @@ impl Masked {
     }
 
     pub fn float(&self, word: u32, operands: &mut Operands, fpcr: u32, translated: bool) -> u32 {
+        if arithmetic::is_rounding(word) {
+            operands.vd = operands.vn;
+            return arithmetic::round_registers(word, &mut operands.vd, fpcr);
+        }
+        if !translated {
+            return 0;
+        }
         // SAFETY: EL1 owns all three initialized operands. x86_float.S saves
         // and restores live FP state while the caller has IRQ and FIQ masked.
-        unsafe { el1_float(word, operands, fpcr, translated.into()) }
+        unsafe { el1_x86_float(word, operands, fpcr) }
     }
-}
-
-pub fn flags(word: u32, nzcv: u32, reg: u64, translated: bool) -> Option<u32> {
-    let result = el1_flags(word, nzcv, reg, translated.into());
-    (result != u32::MAX).then_some(result)
 }
 
 // enum lane_op from lanes.h. Keep the original discriminant private so that

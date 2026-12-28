@@ -45,7 +45,6 @@ unsafe extern "C" {
         store: i32,
         value: &mut u64,
     ) -> i32;
-    fn el1_extend_load(value: u64, width: u32, operation: u32) -> u64;
 }
 
 // PAR_EL1 is per-CPU scratch state. Keep IRQ and FIQ masked from AT until
@@ -198,11 +197,6 @@ unsafe extern "C" fn resolve(
     // only when non-null, for the aligned access or current byte span.
     unsafe { result.write(kva as *mut u8) };
     i32::from(kva == 0)
-}
-
-pub fn extend_load(value: u64, width: u32, operation: u32) -> u64 {
-    // SAFETY: Limit the sign-bit shift in scalar.h to 0..63.
-    unsafe { el1_extend_load(value, width.clamp(1, 8), operation) }
 }
 
 pub fn barrier() {

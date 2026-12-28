@@ -8,24 +8,31 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+mod arithmetic;
+mod irq;
+
+// Hosted workloads exercise the same value-only decisions without linking
+// XNU's entry points, privileged instructions or assembly bindings.
 #[cfg(not(target_os = "none"))]
 extern crate std;
+#[cfg(not(target_os = "none"))]
+mod host;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod context;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod controller;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod entry;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod hardware;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod instructions;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod memory;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod shim;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod unaligned;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod user_access;

@@ -30,20 +30,8 @@ pub struct Distributor(*mut u32);
 #[derive(Clone, Copy)]
 pub struct Cpu(*mut u32);
 
-// gic.h defines the enum and the order of the four values.
-#[derive(PartialEq, Eq)]
-#[repr(u32)]
-pub enum Owner {
-    Spurious,
-    Clock,
-    #[allow(dead_code, reason = "constructed by the C owner_of helper")]
-    Early,
-    Redeliver,
-}
-
 // SAFETY: el1.py supplies the fixed XNU entry points and globals for 26B131.
-// The remaining declarations match el1_bindings.c. The two pure gic.h
-// predicates take integers only and accept every token.
+// The remaining declarations match the register accessors in el1_bindings.c.
 unsafe extern "C" {
     static mut gic_distributor: *mut u32;
     static mut gic_interface: *mut u32;
@@ -54,16 +42,6 @@ unsafe extern "C" {
     fn el1_gic_shared(distributor: *mut u32, lines: u32);
     fn el1_gic_local(distributor: *mut u32, cpu: *mut u32);
     fn el1_redeliver(distributor: *mut u32, token: u32);
-    safe fn el1_claim_locally(attached: i32, hint: u32) -> i32;
-    safe fn el1_owner_of(attached: i32, token: u32) -> Owner;
-}
-
-pub fn claim_locally(attached: bool, hint: u32) -> bool {
-    el1_claim_locally(attached.into(), hint) != 0
-}
-
-pub fn owner_of(attached: bool, token: u32) -> Owner {
-    el1_owner_of(attached.into(), token)
 }
 
 impl Controller {

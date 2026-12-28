@@ -1,9 +1,7 @@
 //! 26B131 interrupt routing. Only the acknowledged token determines the
 //! owner, since a higher priority IRQ can overtake the timer after a peek.
-use crate::hardware::{Cpu, Distributor, El1, Owner, claim_locally, owner_of};
-
-const ID_MASK: u32 = 1023;
-const VIRTUAL_TIMER: u32 = 27;
+use crate::hardware::{Cpu, Distributor, El1};
+use crate::irq::{ID_MASK, Owner, VIRTUAL_TIMER, claim_locally, owner_of};
 
 pub fn shared(distributor: Option<Distributor>, lines: u32) {
     if let Some(bank) = distributor {

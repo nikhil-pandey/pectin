@@ -13,6 +13,9 @@ The [Rust alignment handler](crates/kernel-el1/src/unaligned.rs) and [complex in
 adapt Pectin's [unaligned.c](kernel/translation/unaligned.c) and [el1_shim.c](kernel/translation/el1_shim.c) at
 [`03ea77b`](https://github.com/Cosmo/pectin/commit/03ea77ba20b14832c48d4f58e1d1756a1b1821a8).
 These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
+The [EL1 integer helpers](crates/kernel-el1/src/arithmetic.rs) retain this credit for the FlagM and rounding
+operations translated from [flagm.h](kernel/translation/flagm.h), [rounding.h](kernel/translation/rounding.h)
+and the translated flag behavior in [x86_float.h](kernel/translation/x86_float.h) at `a97cc21`.
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s

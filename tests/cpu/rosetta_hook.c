@@ -16,6 +16,11 @@
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 
+#ifdef PECTIN_RUST_EL1
+uint32_t pectin_flagm_result(uint32_t, uint32_t, uint64_t, int);
+#define translated_flagm_result pectin_flagm_result
+#endif
+
 struct code { uint32_t *data; uint64_t size, capacity; };
 void hook(struct code *code, uint32_t w);
 void append(struct code *code, uint32_t w);

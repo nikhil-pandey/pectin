@@ -4,7 +4,7 @@ use crate::context::Context;
 use crate::hardware::El1;
 use crate::instructions::{self, Operands, VectorOp};
 use crate::memory::{self, Fault};
-use crate::unaligned;
+use crate::{arithmetic, unaligned};
 
 #[repr(i32)]
 pub enum Status {
@@ -90,8 +90,7 @@ fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
         return Ok(());
     }
 
-    if let Some(flags) =
-        instructions::flags(word, state.cpsr >> 28, state.reg(word >> 5), translated)
+    if let Some(flags) = arithmetic::flags(word, state.cpsr >> 28, state.reg(word >> 5), translated)
     {
         state.cpsr = (state.cpsr & 0x0fff_ffff) | (flags << 28);
         state.pc = next;
@@ -196,7 +195,7 @@ fn rcpc(el1: &El1, state: &mut Context, word: u32, translated: bool) -> Result<(
     el1.scalar(address, width, store, &mut value)?;
     memory::barrier();
     if !store {
-        state.set_reg(word, memory::extend_load(value, width, operation));
+        state.set_reg(word, arithmetic::extend_load(value, width, operation));
     }
     Ok(())
 }
