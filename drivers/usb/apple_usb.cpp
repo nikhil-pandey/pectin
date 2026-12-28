@@ -53,6 +53,8 @@ bool bring_up() {
         if (!caps.valid() || !caps.dwc3() || caps.runtime > 0xffdc || !(active.mmio.rd32(0x10) & 1) ||
             !caps.interrupters || caps.interrupters > rp1::msi::usbLines)
             continue;
+        // USBCMD and USBSTS require aligned 32-bit MMIO.
+        if (caps.operational & 3u) continue;
         xhci::host::Controller controller{active.mmio, caps, kpi_IODelay};
         active.usbsts = caps.operational + 4u;
         active.interrupters = caps.interrupters;
