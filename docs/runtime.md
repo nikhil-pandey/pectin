@@ -159,7 +159,7 @@ After startup, check that Finder loads, the intended system disk is active and t
 
 ### Verbose startup on HDMI
 
-The default startup shows the pectin wordmark followed by the macOS progress screen.
+The default startup shows the pectin-rs wordmark followed by the macOS progress screen.
 To request the native macOS text console, add a separate lowercase `-v` to the
 single line in the installed `BOOT/cmdline.txt`. Keep the drive’s existing
 `root=PARTUUID=…` and the default `quiet`. Unmount BOOT before restarting.
