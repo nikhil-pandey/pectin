@@ -34,11 +34,12 @@ constexpr int64_t from_calendar(uint64_t seconds, uint32_t ns, uint64_t monotoni
     return static_cast<int64_t>(seconds * kUsecPerSec + ns / 1000u - monotonic_usecs);
 }
 
-// False for a calendar time before 1970.
+// Reject times before 1970 and sums outside the signed microsecond range.
 constexpr bool to_calendar(int64_t offset_usecs, uint64_t monotonic_usecs,
                            uint64_t &seconds, uint32_t &ns) noexcept {
-    const int64_t usecs = offset_usecs + static_cast<int64_t>(monotonic_usecs);
-    if (usecs < 0) return false;
+    int64_t usecs;
+    if (__builtin_add_overflow(offset_usecs, static_cast<int64_t>(monotonic_usecs), &usecs) || usecs < 0)
+        return false;
     seconds = static_cast<uint64_t>(usecs) / kUsecPerSec;
     ns = static_cast<uint32_t>(static_cast<uint64_t>(usecs) % kUsecPerSec) * 1000u;
     return true;
@@ -107,7 +108,9 @@ public:
     // Saves the start that belongs to an offset. An unchanged one is not
     // rewritten, and an enabled alarm belongs to another system.
     static bool save_start(int64_t offset_usecs) noexcept {
-        const int64_t start = (offset_usecs + 500000) / static_cast<int64_t>(offset::kUsecPerSec);
+        int64_t rounded;
+        if (__builtin_add_overflow(offset_usecs, 500000, &rounded)) return false;
+        const int64_t start = rounded / static_cast<int64_t>(offset::kUsecPerSec);
         if (start <= 0 || start > int64_t{kMaxValidEpoch} || !alarm_free()) return false;
         const uint32_t distance = static_cast<uint32_t>(start) - kMinValidEpoch;
         if (is_alarm_time(distance)) return false;
