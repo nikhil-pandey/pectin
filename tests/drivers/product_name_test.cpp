@@ -1,4 +1,4 @@
-#include "sysinfo_pi5.cpp"
+#include "board_identity.hpp"
 
 #include <cassert>
 #include <cstring>

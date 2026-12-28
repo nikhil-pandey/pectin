@@ -1950,3 +1950,15 @@ sustained load and cooldown. Check [power readings](cooling.md#power-readings) a
 Verify a short press produces one down and one up event with the correct hold duration. Keep the four C++
 reference headers until the device checks pass. The [activity LED](../drivers/power/act_led.cpp) and remaining
 sensor integration still use native code.
+
+### Phase 12 board identity
+
+At `6f2409d`, [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp) decodes the board revision and chip
+product ID. Isolate these helpers in [board_identity.hpp](../platform/bcm2712/board_identity.hpp) so the
+[product name workload](../tests/drivers/product_name_test.cpp) can run without kernel headers. Keep firmware
+queries, register access and IORegistry publication in C++.
+
+| C++ unit | Rust owner in `crates/platform-bcm2712/src/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| `format_product_name`, `decode_soc_name` and `format_housing_color` | `identity.rs` | — | — | — | — | — |
+| `decode_chip_revision` | `identity.rs` | — | — | — | — | — |
