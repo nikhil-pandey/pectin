@@ -15,6 +15,8 @@ mod led;
 mod led_ffi;
 mod pmic;
 mod pmic_ffi;
+#[cfg(test)]
+mod tests;
 
 #[cfg(target_os = "none")]
 #[panic_handler]

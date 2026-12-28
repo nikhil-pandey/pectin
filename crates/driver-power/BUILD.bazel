@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
@@ -11,33 +11,44 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+POWER_SRCS = [
+    "src/button.rs",
+    "src/button_ffi.rs",
+    "src/dvfs.rs",
+    "src/dvfs_ffi.rs",
+    "src/led.rs",
+    "src/led_ffi.rs",
+    "src/lib.rs",
+    "src/pmic.rs",
+    "src/pmic_ffi.rs",
+]
+
 rust_static_library(
     name = "driver-power",
-    srcs = [
-        "src/button.rs",
-        "src/button_ffi.rs",
-        "src/dvfs.rs",
-        "src/dvfs_ffi.rs",
-        "src/led.rs",
-        "src/led_ffi.rs",
-        "src/lib.rs",
-        "src/pmic.rs",
-        "src/pmic_ffi.rs",
-    ],
+    srcs = POWER_SRCS,
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/platform-firmware"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = POWER_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = ["//crates/platform-firmware"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-power"],
+    targets = [":driver-power", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-power"],
+    targets = [":driver-power", ":unit"],
 )
 
 test_suite(
@@ -45,6 +56,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:cpu_dvfs_cpp",
         "//tests/drivers:cpu_dvfs_rust",
         "//tests/drivers:pwrbtn_cpp",
