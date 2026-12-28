@@ -1,9 +1,9 @@
 <h1 align="center">
-  <a href="assets/pectin.svg#gh-light-mode-only"><img src="assets/pectin-black.svg" alt="pectin" width="216"></a>
-  <a href="assets/pectin.svg#gh-dark-mode-only"><img src="assets/pectin-white.svg" alt="pectin" width="216"></a>
+  <a href="assets/pectin.svg#gh-light-mode-only"><img src="assets/pectin-black.svg" alt="pectin-rs" width="318"></a>
+  <a href="assets/pectin.svg#gh-dark-mode-only"><img src="assets/pectin-white.svg" alt="pectin-rs" width="318"></a>
 </h1>
 
-<p align="center"><b>macOS on a Raspberry Pi.</b><br>The Mac desktop you know, on a computer that fits in your hand.</p>
+<p align="center"><b>macOS on a Raspberry Pi</b></p>
 
 <p align="center">
   <a href="#getting-started">Get started</a> ·
@@ -11,17 +11,22 @@
   <a href="#what-doesnt-work">What doesn’t work</a> ·
   <a href="docs/">Docs</a> ·
   <a href="docs/issues/README.md">Issue tracker</a> ·
-  <a href="https://github.com/Cam396/ProjectMalum">Project Malum</a> (sister project)
+  <a href="https://github.com/Cam396/ProjectMalum">Project Malum</a>
 </p>
+
+> [!IMPORTANT]
+> **Pectin-rs is an experimental Rust port of [Pectin](https://github.com/Cosmo/pectin).**
+> The hardware results below predate the port. See the [Rust migration status](docs/rust-migration.md#scope-and-status)
+> for what’s been verified on a Pi. Use a spare drive. **Setup erases the entire drive.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/overview-dark.webp">
-  <img src="assets/readme/overview.webp" alt="Pectin, macOS on a Raspberry Pi: Metal, dual display, Wi-Fi and Bluetooth, up to 120 fps, 40-pin GPIO header, easy to undo, open source">
+  <img src="assets/readme/overview.webp" alt="Pectin-rs, macOS on a Raspberry Pi: Metal, dual display, Wi-Fi and Bluetooth, up to 120 fps, 40-pin GPIO header, easy to undo, open source">
 </picture>
 
-Pectin runs macOS directly on a Raspberry Pi 5, Compute Module 5 or Raspberry Pi 500+. No virtual machine. macOS runs from its own drive, so going back is as easy as unplugging it.
-
-Pectin is experimental. The results below cover **macOS 27.2.1 (26B131)**. [Get started](#getting-started) with a spare drive.
+Pectin runs macOS directly on a Raspberry Pi 5, Compute Module 5 or Raspberry Pi 500+. No virtual machine.
+macOS runs from its own drive, so going back is as easy as unplugging it.
+The results below cover **macOS 27.2.1 (26B131)**.
 
 ## All your ports
 
@@ -173,11 +178,8 @@ Three people, two projects, one goal: macOS running directly on a Raspberry Pi.
 
 [Cam396](https://github.com/Cam396) started [Project Malum](https://github.com/Cam396/ProjectMalum), [Cosmo](https://github.com/Cosmo) started [Pectin](https://github.com/Cosmo/pectin), and [Jeff Geerling](https://github.com/geerlingguy) helps build both. Jeff brings deep Raspberry Pi knowledge, plenty of hardware and the crazy experiments, like [an AMD graphics card on a Pi](https://github.com/Cosmo/pectin/issues/13).
 
-We’ve been in touch almost from the start. We share code, ideas and test results, and what works in one project often ends up in the other.
-
-**Which one should I pick?** Both give you the real macOS desktop, and both aim to make it feel like Apple built it for the Pi. Malum gives you more options to tune it your way. Pectin keeps it simple, with defaults picked for you. Each runs from its own drive, so you can try both.
-
-**Why not a single repo?** With two, we can try different ideas at the same time and keep what works best.
+The Pectin and Malum teams share code, ideas and test results. This fork tracks the
+[Rust port of Pectin](docs/rust-migration.md) separately.
 
 ## Thanks
 

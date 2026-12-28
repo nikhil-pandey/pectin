@@ -1,8 +1,13 @@
 # Prepare a drive for Raspberry Pi
 
-**Experimental.** One installer build per macOS release covers Raspberry Pi 5, Pi 500/500+ and Compute Module 5. The Pi selects its settings at startup. Preparation supports SD, USB and NVMe drives. A fresh installation reached the desktop on a 500+ with the standard kernel. See the [hardware results](../../docs/status.md) for limitations.
+**Pectin-rs is an experimental Rust port of [Pectin](https://github.com/Cosmo/pectin).**
+The [hardware results](../../docs/status.md) and Pi 500+ startup times below predate the port.
+Check the [Rust migration status](../../docs/rust-migration.md#scope-and-status) before installing.
 
 **Use a spare drive. Preparation erases the entire selected drive.** Read the [macOS licensing and distribution notes](../../docs/runtime.md#runtime-distribution) before preparing an installation.
+
+One installer build per macOS release covers Raspberry Pi 5, Pi 500/500+ and Compute Module 5.
+The Pi selects its settings at startup. Preparation supports SD, USB and NVMe drives.
 
 On an Apple silicon Mac, install Xcode and [Homebrew](https://brew.sh/). Use a checkout path without spaces or commas. From the project root run
 

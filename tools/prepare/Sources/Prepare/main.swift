@@ -2,7 +2,10 @@ import Foundation
 import PectinSetup
 
 let rosettaLicense = "https://www.apple.com/legal/sla/docs/macOS27.pdf"
+let introduction = "Pectin-rs is an experimental Rust port of Pectin."
 let usage = """
+\(introduction)
+
 Usage: ./pectin-prepare [options]
        ./pectin-prepare build [options]
        ./pectin-prepare releases | drives
@@ -186,7 +189,7 @@ func run(_ args: [String]) throws {
         return
     }
 
-    print("Welcome to pectin")
+    print(introduction)
     guard FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/brew") else {
         throw SetupError("Install Homebrew from https://brew.sh and run this command again.")
     }
@@ -278,7 +281,7 @@ func run(_ args: [String]) throws {
     if options["--hdmi-boot"] == nil && isatty(STDIN_FILENO) == 1 {
         let modes = ["logo", "verbose"]
         let choice = try pick("What should the display show while the Pi starts?", [
-            "Pectin logo",
+            "pectin-rs logo",
             "Verbose kernel text (-v)"
         ])
         hdmiBoot = modes[choice]

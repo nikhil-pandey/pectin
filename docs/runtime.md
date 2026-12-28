@@ -1,5 +1,8 @@
 # Building the runtime
 
+**Pectin-rs is an experimental Rust port of [Pectin](https://github.com/Cosmo/pectin).**
+Check the [hardware verification status](rust-migration.md#scope-and-status) before updating an existing installation.
+
 Use an Apple silicon Mac to build the startup files and signed Metal plug-in for an existing **macOS 27.2.1 (26B131)** installation. The manual build uses locally supplied Apple software and firmware. It writes to `build/` and leaves the target drive untouched.
 
 See [runtime distribution](#runtime-distribution) for the macOS license restrictions and third-party notices.
@@ -194,7 +197,10 @@ When upgrading an existing BOOT partition, keep `framebuffer_depth=32` and `fram
 
 The first native HDMI mode can change the framebuffer even at the same resolution. The driver copies the live Stage 1 frame once, centered at its original size, so the boot image survives until macOS draws. The [XNU console](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/console/video_console.c) receives a kernel mapping. [IOBootFramebuffer](https://github.com/apple-oss-distributions/IOGraphics/blob/main/IOGraphicsFamily/IOBootFramebuffer.cpp) uses the physical boot record.
 
-Compare `boot frame` and `Native KMS boot mode active` in the [UART log](uart.md) with the display. HDMI may briefly lose sync. On the Pi 500+ at 1080p60, macOS took about 30 seconds to present its first frame after the switch. During that interval the monitor previously showed black. With `copied=1`, it showed the pectin logo until the Apple logo appeared.
+Compare `boot frame` and `Native KMS boot mode active` in the [UART log](uart.md) with the display. HDMI may briefly
+lose sync. On the Pi 500+ at 1080p60, macOS took about 30 seconds to present its first frame after the switch.
+During that interval the monitor previously showed black. With `copied=1`, it showed the startup logo until the
+Apple logo appeared.
 
 ### Desktop compositing
 
