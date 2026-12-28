@@ -9,7 +9,7 @@ if os.environ.get("PECTIN_PROBES_DIR"): sys.path.insert(0, os.environ["PECTIN_PR
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from freestanding import build_archive, build_host_tool, verify_code
-from image import ImageLayout, align64
+from image import output_file
 from appledt import DeviceTree, Property
 from usb_bridge import add_usb_bridge
 from nvram import NVRAMBootSpec, empty_bank
@@ -79,7 +79,7 @@ def load_bluetooth_hcd() -> tuple[bytes, bytes]:
         source = firmware / "bcm4345c0_fw.hpp"
         match = re.search(r"kBcm4345C0Hcd\[63806\]\s*= \{([^}]+)\};", source.read_text())
         payload = bytes(int(value, 16) for value in re.findall(r"0x([0-9a-f]{2})u", match[1])) if match else b""
-    if (len(payload) != 63806 or align64(len(payload)) > RADIO_FW_LIMIT - BT_HCD_PA or
+    if (len(payload) != 63806 or len(payload) > RADIO_FW_LIMIT - BT_HCD_PA or
             hashlib.sha256(payload).hexdigest() != "51c45e77ddad91a19e96dc8fb75295b2087c279940df2634b23baf71b6dea42c"):
         raise SystemExit(f"Unexpected Bluetooth HCD bytes in {source}")
     return payload, struct.pack("<QQII", BT_HCD_PA, len(payload), zlib.crc32(payload), 0)
@@ -1078,10 +1078,16 @@ msg_trng_ok: .ascii "[pectin:boot] iproc-rng200 seeded /chosen/random-seed (256B
 
     # 4. Pack Stage-1 ARM64 Linux Image header + payloads into kernel_2712.img
     splash_blob = Path(args.splash).read_bytes() if args.splash else b""
-    layout = ImageLayout(
-        0x6000, MBOX_BUF_PA - STAGE_ADDR,
-        el2=el2_blob, records=tc_blob, tree=dt_blob, arguments=arguments,
-        kernel=kc_blob, wifi=wifi_payload, bluetooth=hcd_payload,
+    layout = PackedImage(
+        tool, 0x6000, MBOX_BUF_PA - STAGE_ADDR, rd_sz,
+        # Payload, transfer destination, exclusive limit and cache clean after copy.
+        el2=(el2_blob, EL2_PA, EL2_PA + EL2_BYTES, False),
+        records=(tc_blob, TC_PA, KC_PA, False),
+        tree=(dt_blob, DT_PA, BA_PA, False),
+        arguments=(arguments, BA_PA, RD_PA, False),
+        kernel=(kc_blob, KC_PA, DT_PA, False),
+        wifi=(wifi_payload, WIFI_FW_PA, BT_HCD_PA, True),
+        bluetooth=(hcd_payload, BT_HCD_PA, RADIO_FW_LIMIT, True),
     )
     asm = f"""
 .section .text.boot, "ax"
@@ -1290,9 +1296,9 @@ fb_dc:
     bl      puts
 mbox_done:
 {id_query_asm}
-{layout.transfer("el2", EL2_PA, EL2_PA + EL2_BYTES)}
-{layout.transfer("records", TC_PA, KC_PA)}
-{layout.transfer("tree", DT_PA, BA_PA)}
+{layout.transfers["el2"]}
+{layout.transfers["records"]}
+{layout.transfers["tree"]}
     /* XNU uses the same PL011 as the boot console. The reg address is
      * relative to arm-io. A silent route has no usable range, which tells
      * the drivers not to log. XNU itself would still map that empty range
@@ -1317,7 +1323,7 @@ console_recorded:
     ldr     x1, ={hex(base)}
     bl      boot_usb_bridge
 {tb_patch_asm}
-{layout.transfer("arguments", BA_PA, RD_PA)}
+{layout.transfers["arguments"]}
     /* Leave the command terminated unless this UART can transmit.
      * Byte stores work before the MMU even at an unaligned command end. */
     cbz     x20, serial_done
@@ -1332,14 +1338,14 @@ serial_done:
 {memsize_patch_asm}
     adr     x0, msg_copy_kc
     bl      puts
-{layout.transfer("kernel", KC_PA, DT_PA)}
+{layout.transfers["kernel"]}
     .if {rd_sz}
     /* puts reads UART status into w2. Load all copy arguments after it. */
     adr     x0, msg_copy_rd
     bl      puts
     ldr     x0, ={hex(INITRD_STAGE_PA)}
     ldr     x1, ={hex(RD_PA)}
-    ldr     x2, ={hex(align64(rd_sz))}
+    ldr     x2, ={hex(layout.ramdisk_transfer_size)}
     bl      copy64
     .endif
 
@@ -1359,8 +1365,8 @@ display_selected:
     str     x2, [x1, #80]
 skip_fb_ba:
 
-{layout.transfer("wifi", WIFI_FW_PA, BT_HCD_PA, clean=True)}
-{layout.transfer("bluetooth", BT_HCD_PA, RADIO_FW_LIMIT, clean=True)}
+{layout.transfers["wifi"]}
+{layout.transfers["bluetooth"]}
     /* Clean D-cache to PoC over EL2 stub + kernel + DT + boot_args */
     adr     x0, msg_jump
     bl      puts
@@ -1548,6 +1554,43 @@ console_stack_top:
     ram_desc = "dynamic 2/4/8/16 GB from OTP at boot" if (args.pi5_identity and args.dynamic_ram) else (
         "installed DRAM from OTP board rev at boot" if args.pi5_identity else "disabled")
     print(f"[pectin:pack] Packed {args.out} ({layout.size / (1024*1024):.2f} MiB) | MEM={managed_mem / (1 << 30):.2f} GiB fallback @ {hex(PHYS_BASE)} ({ram_desc}) | RD={rd_sz >> 20} MiB")
+
+class PackedImage:
+    """Use one ordered payload description before and after Stage 1 assembly."""
+
+    def __init__(self, tool, reserved, limit, ramdisk_size, **payloads):
+        self.tool = tool
+        self.bounds = [str(reserved), str(limit)]
+        self.requests = []
+        self.payloads = []
+        for name, (data, start, end, clean) in payloads.items():
+            self.payloads.append(bytes(data))
+            self.requests.extend([name, str(len(data)), str(start), str(end), str(clean).lower()])
+        result = subprocess.run([tool, "plan", *self.bounds, str(ramdisk_size), *self.requests],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "Image layout failed")
+        size, ramdisk, *code = result.stdout.split("\0")
+        self.size = int(size)
+        self.ramdisk_transfer_size = int(ramdisk)
+        self.transfers = dict(zip(payloads, code, strict=True))
+
+    def write(self, destination, prefix):
+        command = [self.tool, "write", *self.bounds, str(len(prefix)), *self.requests]
+        with output_file(destination) as stream, subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.PIPE
+        ) as process:
+            try:
+                with process.stdin:
+                    process.stdin.write(prefix)
+                    process.stdin.writelines(self.payloads)
+            except BrokenPipeError:
+                # A rejected prefix can stop the writer before it consumes the payloads.
+                if not process.wait():
+                    raise
+            if process.wait():
+                raise ValueError(process.stderr.read().decode().strip() or "Image write failed")
+
 
 if __name__ == "__main__":
     main()

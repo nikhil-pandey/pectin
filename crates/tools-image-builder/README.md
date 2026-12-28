@@ -1,16 +1,33 @@
-# ARM boot arguments
+# Runtime image builder
 
 The [image packer](../../kernel/pack.py) builds this host tool with Bazel and runs it locally. The
-[encoder](src/boot_args.rs) ports `BootArguments` from [kernel/image.py](../../kernel/image.py) at `78de17a`
-for macOS 27.2.1 (26B131). Python still plans payload transfers, assembles Stage 1 and writes the image.
+[encoder](src/boot_args.rs) and [layout](src/layout.rs) port `BootArguments` and `ImageLayout` from
+[kernel/image.py](../../kernel/image.py) at `78de17a` for macOS 27.2.1 (26B131).
 The [runtime verifier](../../tests/runtime.py) independently checks AMFI options with the Python reference.
+
+## ARM boot arguments
 
 The packer sends eleven little-endian 64-bit integers in the field order of [BootArguments](src/boot_args.rs),
 then the command bytes without a terminator. The device tree length must fit its 32-bit field. The
-[command](src/main.rs) writes the 4096-byte record, a little-endian 32-bit offset to the command terminator
-and the nine bytes of ` serial=3`. Only the record goes into the boot arguments payload. Stage 1 appends
-the suffix and a NUL at that offset when the selected UART can transmit and verbose output is enabled.
+[command](src/main.rs) without arguments writes the 4096-byte record, a little-endian 32-bit offset to the
+command terminator and the nine bytes of ` serial=3`. Only the record goes into the boot arguments payload.
+Stage 1 appends the suffix and a NUL at that offset when the selected UART can transmit and verbose output is enabled.
+Encoding accepts up to 1023 command bytes. Packing also requires room for the serial suffix and terminator.
+
+## Layout and assembly
+
+The packer needs the image size and copy instructions before it can assemble Stage 1. Both commands take
+the prefix reservation and mailbox limit in bytes, a command-specific length and an ordered list of payloads.
+Each payload supplies its name, byte length, destination address, exclusive limit and cache clean flag
+(`true` or `false`). Numbers are decimal.
+
+- `plan` takes the length of the separately staged RAM disk. It returns the image size, aligned RAM disk
+  transfer size and one assembly fragment per payload, separated by NULs. Empty payloads retain their position
+  and emit no instructions. A transfer may end at its limit. The image must end strictly before the mailbox.
+- `write` takes the assembled prefix length. It reads the prefix followed by the same ordered payloads from
+  standard input and writes the complete image to standard output. Rust zero-fills the unused prefix and pads
+  each payload to 64 bytes. The packer's shared `output_file` context replaces the destination only after the
+  writer succeeds and the temporary file closes.
 
 Run `bazelisk test //crates/tools-image-builder:tests` for the [Rust cases](src/tests.rs) and
-`make test-fileset` for the [Python reference](../../tests/test_fileset.py). Encoding accepts up to 1023
-command bytes. Packing also requires room for the serial suffix and terminator.
+`make test-fileset` for the [Python reference](../../tests/test_fileset.py).

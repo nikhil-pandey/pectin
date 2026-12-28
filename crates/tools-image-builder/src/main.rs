@@ -1,16 +1,18 @@
-//! Build the boot argument payload and the Stage 1 serial metadata for kernel/pack.py.
+//! Encode boot arguments, plan Stage 1 transfers and emit the image for kernel/pack.py.
 #![forbid(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod boot_args;
+mod layout;
 #[cfg(test)]
 mod tests;
 
 use boot_args::{BootArguments, SERIAL_SUFFIX, serial_slot};
+use layout::{ImageLayout, align64};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-fn build() -> Result<(), Box<dyn std::error::Error>> {
+fn boot_arguments() -> Result<(), Box<dyn std::error::Error>> {
     // The packer sends 11 little-endian words followed by the unmodified command bytes.
     let mut input = io::stdin().lock();
     let mut field = || -> io::Result<u64> {
@@ -41,6 +43,43 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     output.write_all(&slot.to_le_bytes())?;
     output.write_all(SERIAL_SUFFIX)?;
     output.flush()?;
+    Ok(())
+}
+
+fn build() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return boot_arguments();
+    }
+    let [command, reserved, limit, length, fields @ ..] = args.as_slice() else {
+        return Err("Expected image command, reservation, limit and length".into());
+    };
+    let (requests, []) = fields.as_chunks::<5>() else {
+        return Err("Expected payload name, length, destination, limit and cache flag".into());
+    };
+    let lengths = requests
+        .iter()
+        .map(|request| request[1].parse())
+        .collect::<Result<Vec<_>, _>>()?;
+    let layout = ImageLayout::new(reserved.parse()?, limit.parse()?, &lengths)?;
+    // Validate the same transfer descriptions before either command emits bytes.
+    let mut transfers = Vec::with_capacity(requests.len());
+    for ([name, _, start, limit, clean], payload) in requests.iter().zip(&layout.payloads) {
+        transfers.push(payload.transfer(name, start.parse()?, limit.parse()?, clean.parse()?)?);
+    }
+    let mut output = io::stdout().lock();
+    match command.as_str() {
+        "plan" => {
+            // Keep empty transfers and the leading and trailing newlines of each fragment.
+            write!(output, "{}\0{}", layout.size, align64(length.parse()?)?)?;
+            for code in transfers {
+                write!(output, "\0{code}")?;
+            }
+            output.flush()?;
+        }
+        "write" => layout.write(length.parse()?, io::stdin().lock(), output)?,
+        _ => return Err("Unknown image command".into()),
+    }
     Ok(())
 }
 

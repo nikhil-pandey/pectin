@@ -3,6 +3,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 IMAGE_SRCS = [
     "src/boot_args.rs",
+    "src/layout.rs",
     "src/main.rs",
 ]
 

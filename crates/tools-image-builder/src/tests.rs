@@ -64,3 +64,56 @@ fn argument_offsets() {
         assert!(BOOT.encode(bad).is_err());
     }
 }
+
+// RuntimeImage and ImageAbiTests.test_transfer_extent from tests/test_fileset.py.
+// Atomic replacement stays with the Python output_file context manager.
+#[test]
+fn unaligned_and_empty_payloads() {
+    let layout = crate::layout::ImageLayout::new(64, 257, &[1, 0, 65]).unwrap();
+    let mut input = b"starta".to_vec();
+    input.extend([b'z'; 65]);
+    let mut image = Vec::new();
+    layout.write(5, input.as_slice(), &mut image).unwrap();
+    let mut expected = vec![0; 256];
+    expected[..5].copy_from_slice(b"start");
+    expected[64] = b'a';
+    expected[128..193].fill(b'z');
+    assert_eq!(image, expected);
+}
+
+#[test]
+fn reservations() {
+    use crate::layout::ImageLayout;
+    for size in [0, 63, 65] {
+        assert!(ImageLayout::new(size, 256, &[]).is_err());
+    }
+    assert!(ImageLayout::new(64, 128, &[1]).is_err_and(|message| message.contains("mailbox")));
+    let layout = ImageLayout::new(64, 129, &[1]).unwrap();
+    for length in [0, 65] {
+        let mut image = Vec::new();
+        assert!(layout.write(length, &[b'a'; 66][..], &mut image).is_err());
+        assert!(image.is_empty());
+    }
+}
+
+#[test]
+fn transfer_extent() {
+    let layout = crate::layout::ImageLayout::new(64, 256, &[65, 0]).unwrap();
+    let radio = &layout.payloads[0];
+    let optional = &layout.payloads[1];
+    assert_eq!(optional.transfer("optional", 128, 128, true).unwrap(), "");
+    for (first, last) in [(0, 127), (1, 256)] {
+        assert!(radio.transfer("radio", first, last, false).is_err());
+    }
+    // The command line parses destinations as u64, rejecting the negative case.
+    assert!("-64".parse::<u64>().is_err());
+    let normal = radio.transfer("radio", 64, 192, false).unwrap();
+    assert!(normal.contains("=0x80"));
+    assert!(!normal.contains("cvac"));
+    assert!(
+        radio
+            .transfer("radio", 64, 192, true)
+            .unwrap()
+            .contains("cvac")
+    );
+}
