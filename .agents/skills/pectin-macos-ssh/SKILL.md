@@ -7,7 +7,7 @@ description: >-
 
 # Check a running Pectin installation
 
-[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) if the boot stage is unclear.
+[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) if the boot stage is unclear.
 
 ## Identify the OS and host
 

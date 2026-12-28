@@ -1,7 +1,6 @@
 [package]
 name = "pectin-tools-lab"
 description = "Control Pectin kernel trials from the build Mac"
-readme = "../../tools/lab/README.md"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

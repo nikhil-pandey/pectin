@@ -63,24 +63,18 @@ Hardware discovered at runtime should work out of the box without opt-in boot ar
 
 ## Project structure
 
-Group code by responsibility and lifetime. Separate build tools, user-space components and kernel code. Keep portable
-logic independent of platform integration. Existing native sources remain authoritative until their ports are verified.
+Follow the [target root tree](docs/rust-migration.md#repository-layout). Keep the root for workspace files and
+shared resources. Put new features in the owning crate. Keep its README, tests, configuration, native adapters and
+other private resources alongside its Rust code. Use Rust by default for new logic, including tools and diagnostics.
+Use Bazel for build steps. Keep native formats and use other languages where a verified interface requires them.
 
-Put first-party Rust packages directly under `crates/<subsystem>-<component>/`. Keep the workspace flat. Use modules
-inside a crate for implementation details. Split crates only for distinct responsibilities or compilation boundaries.
-Use kebab-case directories, `pectin-<name>` Cargo packages and snake_case Rust modules.
+Use one flat workspace under `crates/<subsystem>-<component>/`, `pectin-<name>` Cargo packages and snake_case Rust
+modules. Split crates only for distinct responsibilities or compilation boundaries. Keep portable logic independent
+of platform integration. Document new tools in the [tools index](docs/tools.md).
 
-| Area | Responsibility |
-| --- | --- |
-| [kernel/](kernel/) and `crates/kernel-*` | CPU compatibility, ABI bindings, driver injection, startup and image assembly |
-| [config/](config/), [platform/](platform/) and `crates/platform-*` | Firmware profiles, shared board support and device trees |
-| [drivers/](drivers/) and `crates/driver-*` | Kernel drivers grouped by hardware subsystem |
-| [graphics/](graphics/) and `crates/graphics-*` | Metal, shader compilation, compositing and GPU submission |
-| [media/](media/) and `crates/hevc-*` | HEVC command processing, decoding and VideoToolbox integration |
-| [tools/rosetta/](tools/rosetta/) and `crates/rosetta-*` | Intel application compatibility |
-| [tools/](tools/README.md) and `crates/tools-*` | Installer and utilities. Document where each runs, what it changes and required privileges. |
-| [third_party/](third_party/) | External build recipes, patches and license texts |
-| [tests/](tests/) and [docs/](docs/) | Regression tests, hardware probes, guides and measured limitations |
+Treat `drivers/`, `graphics/`, `kernel/`, `media/`, `platform/` and `tools/` as legacy. Limit changes there to
+preserving existing behavior, wiring verified ports and bringing in changes from upstream Pectin. Keep native
+references until their replacements are verified. Retire each legacy path after its last consumer moves.
 
 Follow the language's filename conventions and nearby examples, such as `snake_case` for C++ and `UpperCamelCase` for Swift types and their files. When a custom identifier is genuinely needed, use `pectin` for the project and C++ namespace, `Pectin` for globally registered classes, `PECTIN_` for environment variables and `pectin_` for boot arguments. Trace callers and persistent identifiers before renaming inherited symbols.
 

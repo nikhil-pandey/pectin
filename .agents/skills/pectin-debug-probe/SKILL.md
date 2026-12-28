@@ -7,7 +7,7 @@ description: >-
 
 # Follow a Pi boot on UART
 
-[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) before starting a capture. This setup
+[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) before starting a capture. This setup
 uses receive-only UART for logs. Use [macOS SSH](../pectin-macos-ssh/SKILL.md) for commands after startup and
 the [Comet](../pectin-comet/SKILL.md) for remote video and input.
 

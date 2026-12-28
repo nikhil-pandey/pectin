@@ -1,5 +1,12 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+cc_library(
+    name = "host_abi",
+    srcs = ["native/host_abi.c"],
+    deps = ["//kernel/translation:a76"],
+)
 
 rust_binary(
     name = "tools-cpu-translate",
@@ -11,7 +18,7 @@ rust_binary(
     edition = "2024",
     # The native linker supplies the sanitizer runtimes for host_abi.c.
     experimental_use_cc_common_link = 1,
-    deps = ["//kernel/translation:host_abi"],
+    deps = [":host_abi"],
 )
 
 rust_clippy_test(

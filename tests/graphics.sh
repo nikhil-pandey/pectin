@@ -24,7 +24,7 @@ source "$ROOT/flags.sh"
 read -ra libs < "$out/mesa.libs"
 graphics_libs=("$out/lib/libmfv3d.a" "$out/lib/libpectin_graphics_compositor.a")
 # Build the same command decoder used by the standalone GPU diagnostic.
-bash "$root/tools/graphics/gpu_test/build.sh"
+bash "$root/crates/tools-gpu-test/native/build.sh"
 # Exercise the same offline workload through both launchers, including the
 # optional AIR pipeline when present. Compare fresh dumps so a stale file
 # cannot hide a missing pass.

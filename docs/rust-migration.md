@@ -19,9 +19,9 @@
 6. **Maximize legitimate cache reuse.** Pin toolchains, declare precise inputs, keep actions deterministic and share
    eligible results through BuildBuddy. **No PR gate may populate a shared cache**, including same-repository PRs,
    retries and merge checks on untrusted revisions. Only trusted post-merge builds may publish shared results.
-7. **Keep tooling in its proper home.** Use Bazel rules for build steps, Rust modules for implementation and the
-   existing native entry points for integration. Do not scatter Python helpers, shell wrappers or generated files
-   around the tree. Add a standalone tool only for a real, documented responsibility.
+7. **Give each component one home.** Follow the [repository layout](#repository-layout) for new development.
+   Use Rust for new application logic, including tools and diagnostics. Use Bazel for build steps. Keep native
+   configuration formats and isolate any code that requires another language at the verified interface.
 8. **Keep the checkout self-contained.** Preserve attribution and packaged notices. Keep private references, credentials,
    Apple media, firmware, local inputs and lab data out of Git and shared build services.
 9. **Use safe Rust by default.** Keep algorithms, parsers, state machines and policy free of `unsafe`. Only a verified
@@ -160,6 +160,63 @@ bazel build --config=release //crates/...
 
 ## Repository layout
 
+This is the target tree for tracked files at the repository root. Keep new components under `crates/`.
+Before adding a root entry, identify the repository-wide need and update this tree in the same change.
+
+```text
+Pectin/
+  .agents/              Repository skills
+  .github/              CI and repository automation
+  assets/               Project artwork and shared documentation images
+  config/               Shared Raspberry Pi firmware profiles and boot arguments
+  crates/               First-party components and their private resources
+  docs/                 Guides, architecture, migration records and issues
+  tests/                System tests, cross-component fixtures and hardware probes
+  third_party/          Dependency recipes, patches, compatibility headers and licenses
+
+  README.md             Project overview and getting started
+  AGENTS.md             Repository working agreements
+  ACKNOWLEDGMENTS.md    Credits and provenance
+  LICENSE               Project license
+  .gitignore            Local inputs and build outputs
+  .bazelrc
+  .bazelversion
+  BUILD.bazel
+  MODULE.bazel
+  MODULE.bazel.lock
+  REPO.bazel
+  Cargo.toml
+  Cargo.lock
+  rust-toolchain.toml
+  rustfmt.toml
+  Makefile              Shared build and test entry points
+  pectin-prepare        Public installer entry point
+```
+
+Keep the existing `make` and `./pectin-prepare` commands working as their implementations move. Keep private inputs,
+generated output and local settings in ignored paths such as `inputs/`, `build/`, `target/`, `bazel-*` and `user.bazelrc`.
+
+### Component ownership
+
+Put implementation, component tests, documentation and resources together. For example, the
+[lab tool](../crates/tools-lab/README.md) owns its recovery image builder and firmware settings. Only profiles
+shared by normal Pectin installations belong in [config/](../config/). The [GPU diagnostic](../crates/tools-gpu-test/README.md)
+owns its native adapters. Its comparison against the original implementation belongs in [tests/](../tests/).
+
+| New work | Destination under `crates/` |
+| --- | --- |
+| Startup, CPU compatibility, kernel ABI and runtime | `kernel-*` |
+| Board support and shared hardware interfaces | `platform-*` |
+| Kernel drivers | `driver-*` |
+| Metal, shader compilation, compositing and GPU submission | `graphics-*` |
+| HEVC commands, decoding and VideoToolbox | `hevc-*` |
+| Intel application compatibility | `rosetta-*` |
+| Installer, build tools, diagnostics and lab utilities | `tools-*` |
+
+Extend the existing owner first. Give a new standalone tool a [tools index](tools.md) entry and a README covering
+its host, inputs, effects and required privileges. Create subdirectories such as `native/` or `recovery/` only when
+the component has files to put there.
+
 Group crates by responsibility and lifetime. The prefix identifies the subsystem within one flat workspace.
 Use a crate for a distinct responsibility, dependency boundary or compilation environment. Use snake_case modules
 under `src/` for related implementation details. A source file, test case or migration phase alone does not warrant
@@ -227,37 +284,18 @@ Derive actual Bazel dependencies from callers as each module moves.
 - Keep kernel and user-space implementations behind their existing interfaces. Share only the necessary layouts
   and portable logic. Avoid cyclic dependencies and catch-all `common`, `core` or `utils` packages.
 
-### What stays outside crates
+### During the migration
 
-The tree shows the end of the C phase. `+` adds a path, `=` keeps it, `~` keeps it with integration or source
-changes, and `-` retires a directory only after its last consumer moves. The file map below gives every replacement.
+The C phase leaves native code in `drivers/`, `graphics/`, `kernel/`, `media/`, `platform/` and `tools/`.
+Limit changes there to preserving existing behavior, integrating verified ports and porting changes from
+[upstream Pectin](https://github.com/Cosmo/pectin). Put new Pectin features in the owning crate even when the
+original implementation still lives in a legacy directory. Keep feature work separate from behavior-preserving ports.
 
-```text
-Pectin/
-  ~ .github/workflows/ci.yml    Native and Bazel checks
-  + crates/                     First-party Rust packages
-  = assets/                     Images and documentation assets
-  = config/                     Firmware profiles and boot arguments
-  ~ docs/                       Migration history, architecture and hardware results
-  ~ drivers/                    C++ drivers, headers and shared native interfaces
-  ~ graphics/                   Metal, Objective-C, C++, shaders, headers and packaging
-  ~ kernel/                     Assembly, linker scripts, Python tools, ABI bindings and C++ runtime
-  ~ media/hevc/                 Shared headers, reference tables and pinned SPI inputs
-    - plugin/                   Retire after hook.c moves and plugin initialization is verified
-  = platform/                   Board support and device-tree tools
-  ~ tests/                      Existing fixtures, host suites, QEMU and physical Pi probes
-  = third_party/                Dependency builds, patches, compatibility headers and license texts
-  ~ tools/                      Installer, storage tools, Rosetta assembly and preparation utilities
-    - graphics/gpu_test/        Retire after the command moves and documented callers are updated
-  ~ Makefile                    Existing entry points and native test linkage
-  = pectin-prepare              Keep the installer command and user experience
-  ~ README.md                   Build and development instructions
-  ~ AGENTS.md                   Project conventions and pointer to this specification
-  ~ ACKNOWLEDGMENTS.md          Keep credits and update source links
-  = LICENSE                     Existing licensing
-```
+Keep each original implementation available for comparison until verification is complete. Update build rules,
+tests, documentation and packaging when moving files. Retire a legacy directory when its last consumer moves.
+For example, `tools/graphics/gpu_test/gpu_test.c` remains the comparison reference for `crates/tools-gpu-test/`.
 
-Keep `inputs/`, `build/`, `target/` and `bazel-*` local. Keep LLVM, Mesa and Trusted Firmware-A integration in
+Keep LLVM, Mesa and Trusted Firmware-A integration in
 `third_party/`, including Mesa's compatibility headers and patches. Resolve published Rust dependencies through Cargo
 and Bazel. Discuss new dependencies before adoption. If vendoring is justified, put external material in
 `third_party/`. Keep adapted code's notices with the implementation even when the destination is a first-party crate.
@@ -1499,11 +1537,11 @@ WindowServer and physical display output still need a Pi.
 
 ### GPU diagnostic verification evidence
 
-The [diagnostic](../tools/README.md#gpu-test) links the Rust port of the workloads at `ca71b5d` through the same
+The [diagnostic](../crates/tools-gpu-test/README.md) links the Rust port of the workloads at `ca71b5d` through the same
 Bazel static library as the CLI and watchdog. The host tool uses `std` for file and console I/O. The native launcher
-links Mesa and IOKit. [Device adapters](../tools/graphics/gpu_test/gpu_test_abi.c) keep native records at stable
+links Mesa and IOKit. [Device adapters](../crates/tools-gpu-test/native/gpu_test_abi.c) keep native records at stable
 addresses and contain the signal probe so that `siglongjmp` never crosses Rust. The
-[NIR bridge](../tools/graphics/gpu_test/gpu_nir_abi.c) exposes Mesa's inline builders and private shader fields.
+[NIR bridge](../crates/tools-gpu-test/native/gpu_nir_abi.c) exposes Mesa's inline builders and private shader fields.
 The [graphics suite](../tests/graphics.sh) retains the corrected C tool at `20bc2cf` for offline comparisons.
 
 - [x] Compare the full offline log and 11 CLIF files byte for byte on Linux ARM64 with patched Mesa, a fixed
@@ -1527,7 +1565,7 @@ and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS
 Both ran on [Apple silicon](#apple-silicon-host-verification).
 
 - The [host converter](../crates/tools-cpu-translate/src/main.rs) matched 9,306,112 instruction words, short
-  final blocks, I/O failures and inherited SIGPIPE behavior. The [C adapter](../kernel/translation/host_abi.c)
+  final blocks, I/O failures and inherited SIGPIPE behavior. The [C adapter](../crates/tools-cpu-translate/native/host_abi.c)
   supplies stdio and the shared A76 instruction rules. The translated 26B131 kernel matched the expected digest
   on [Apple silicon](#apple-silicon-host-verification).
 - The [EL1 shim](../crates/kernel-el1/src/shim.rs) and [controller](../crates/kernel-el1/src/controller.rs)
@@ -1660,6 +1698,5 @@ The same flat layout applies. A future native NVMe port would live at `crates/dr
 | Shared board support | `platform-bcm2712`, `platform-mailbox`, `platform-rp1` |
 | Host-side image preparation | `tools-device-tree`, `tools-image-builder`, `tools-kernel-pack` |
 
-Keep native interfaces and required resources with their consumers. Retire directories only when empty and
-unreferenced. Documentation, firmware configuration, third-party integration, the installer and independent
-system tests keep their own homes outside `crates/`.
+Follow the [target tree](#repository-layout) as the remaining components move. Keep the installer implementation
+with its tool crate and preserve the public `./pectin-prepare` command.

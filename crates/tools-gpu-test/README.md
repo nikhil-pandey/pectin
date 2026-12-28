@@ -1,0 +1,22 @@
+# GPU test
+
+On an Apple silicon Mac with the graphics build prerequisites, run `make gpu-test` from the repository root.
+This builds the diagnostic without running it. To encode and validate commands without contacting a GPU, run
+`build/graphics/out/bin/pectin-gpu-test --offline`. The offline check requires no administrator privileges.
+The optional `--air FILE` reads a serialized pipeline, defaulting to `air_pipeline.bin` when present.
+Use only trusted output from [test_air2nir](../../tests/graphics/test_air2nir.c) built with the same Mesa version.
+Use `--dump DIR` to write a CLIF file for each render pass.
+
+Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its
+own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
+The [Rust workloads](src/workload.rs) use the
+[native device bridge](native/gpu_test_abi.c) and
+[Mesa NIR builders](native/gpu_nir_abi.c). The [build](native/build.sh) also links the
+[C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Keep it available when retiring
+test references.
+
+After the build, `make test-graphics` [compares the offline output and CLIF files](../../tests/graphics.sh) with the
+[C reference](../../tools/graphics/gpu_test/gpu_test.c). The [Rust unit tests](BUILD.bazel) cover
+arguments and pixel calculations. See the [verification record](../../docs/rust-migration.md#gpu-diagnostic-verification-evidence)
+for pending Pi checks. Keep stdout writable. The [failed write](../../docs/issues/open/002-gpu-output-failure.md)
+aborted the Rust diagnostic on Linux ARM64 and a file size limit reproduced the panic on Apple silicon.

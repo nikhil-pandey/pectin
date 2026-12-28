@@ -7,7 +7,7 @@ description: >-
 
 # Observe Pectin through the Comet
 
-[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) before moving cables.
+[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) before moving cables.
 For live driver checks or hardware probes, use [macOS SSH](../pectin-macos-ssh/SKILL.md) directly on the Pi.
 The Comet can stay offline for SSH, kernel trials and UART capture.
 

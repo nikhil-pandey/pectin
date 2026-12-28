@@ -1,7 +1,7 @@
 # Testing one kernel at a time with pctl
 
 Use a dedicated Pi 5, wired Ethernet with DHCP, a Debug Probe on the debug UART at 115200 baud, and a Mac on
-the same network. The [Rust CLI](../../crates/tools-lab/src/main.rs) controls a Linux recovery image in RAM.
+the same network. The [Rust CLI](src/main.rs) controls a Linux recovery image in RAM.
 It stages Pectin kernels on the SD card's FAT partition. Linux never mounts APFS. Keep the card, recovery
 archive and SSH host key private. This is an experimental lab setup for a trusted network.
 
@@ -23,10 +23,10 @@ reaches only the KVM. Leave the probe connected to the Mac across reboots.
 
 | Component | Runs on | Responsibility |
 | --- | --- | --- |
-| [pctl](../../crates/tools-lab/src/main.rs) | Mac | Hash the local image and send commands and data over SSH. |
+| [pctl](src/main.rs) | Mac | Hash the local image and send commands and data over SSH. |
 | [prepare.py](prepare.py) | Mac, once per card | Assemble the Linux kernel, initramfs and boot settings. |
-| [init](init) and [lease](lease) | Pi in recovery | Start Ethernet and SSH, then print the address on UART. |
-| [pctl-recovery](pctl-recovery) | Pi in recovery | Verify and select the kernel, unmount BOOT and request a trial boot. |
+| [init](recovery/init) and [lease](recovery/lease) | Pi in recovery | Start Ethernet and SSH, then print the address on UART. |
+| [pctl-recovery](recovery/pctl-recovery) | Pi in recovery | Verify and select the kernel, unmount BOOT and request a trial boot. |
 
 ## Prepare the files on the Mac
 
@@ -37,7 +37,7 @@ bazel build //crates/tools-lab:pctl
 bazel test //crates/tools-lab:tests
 ```
 
-Start with a working [Pectin SD installation](../prepare/README.md) on a dedicated test card. Identify the
+Start with a working [Pectin SD installation](../../tools/prepare/README.md) on a dedicated test card. Identify the
 removable SD card and its BOOT partition with `diskutil list` and `diskutil info`. Verify the device, UUID,
 size and partition layout. This configuration expects partition 2 on the built-in SD reader on the Pi.
 Mount that partition, using administrator privileges if needed. Back up its boot files to a private directory
@@ -51,13 +51,13 @@ before proceeding. The archive supplies Linux, the packet socket module, BusyBox
 They retain their upstream licenses. This local build does not grant redistribution rights.
 
 ```sh
-python3 tools/lab/prepare.py build/lab/alpine-rpi-3.25.1-aarch64.tar.gz \
+python3 crates/tools-lab/prepare.py build/lab/alpine-rpi-3.25.1-aarch64.tar.gz \
   build/lab/original ~/.ssh/id_ed25519.pub build/lab/stage
 ```
 
 Use a new output directory. Each build creates a unique host identity inside the initramfs and a matching
 `known_hosts` file on the Mac. Only the public half of the operator's key goes into the image.
-The SSH server runs as root and restricts the key to [four commands](pctl-recovery), with no shell or forwarding.
+The SSH server runs as root and restricts the key to [four commands](recovery/pctl-recovery), with no shell or forwarding.
 
 ## Install once
 
@@ -70,7 +70,7 @@ off BOOT. The firmware otherwise loads Pectin's custom startup code for Linux to
 
 The [firmware boot configuration](https://www.raspberrypi.com/documentation/computers/config_txt.html) loads
 Linux by default. Pectin's [one-time boot](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#tryboot)
-uses the saved settings, explicit startup stub and existing macOS root identifier. The [reboot helper](tryboot.S)
+uses the saved settings, explicit startup stub and existing macOS root identifier. The [reboot helper](recovery/tryboot.S)
 uses Linux's [RESTART2 interface](https://github.com/torvalds/linux/blob/master/include/uapi/linux/reboot.h)
 and [arm64 syscall numbering](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)
 to pass the firmware command after unmounting BOOT.

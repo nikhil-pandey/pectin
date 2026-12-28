@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-SOURCE = Path(__file__).resolve().parent
+SOURCE = Path(__file__).resolve().parent / "recovery"
 ALPINE = "cadf5b1ceae665537c3daac0b3e822af6849387c351d6fb6167e28719978ba32"
 MODULE = "usr/lib/modules/6.18.68-0-rpi/kernel/net/packet/af_packet.ko"
 

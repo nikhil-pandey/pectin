@@ -5,7 +5,7 @@
     reason = "C linkage for stdio and the shared instruction policy"
 )]
 
-// SAFETY: kernel/translation/host_abi.c uses size_t for byte counts, int for
+// SAFETY: native/host_abi.c uses size_t for byte counts, int for
 // stream status and uint32_t for instructions. All words are accepted. The
 // status calls use the process's standard streams and have no preconditions.
 unsafe extern "C" {

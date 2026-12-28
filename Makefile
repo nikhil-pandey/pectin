@@ -32,7 +32,7 @@ graphics: mesa llvm
 .PHONY: gpu-test
 gpu-test: mesa
 	bash graphics/build.sh
-	bash tools/graphics/gpu_test/build.sh
+	bash crates/tools-gpu-test/native/build.sh
 
 mesa:
 	bash third_party/mesa/build.sh

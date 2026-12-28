@@ -18,7 +18,7 @@ CPU 2 on the first boot and CPU 1 on the second took a kernel data abort at `ml_
 `ml_io_read32`. The Comet USB connection is unnecessary to reproduce the panic. No native comparison has
 established whether the migration changed this behavior.
 
-A third trial used [pctl](../../../tools/lab/README.md) to deploy the kernel built at `2685fa3` and request
+A third trial used [pctl](../../../crates/tools-lab/README.md) to deploy the kernel built at `2685fa3` and request
 one Pectin boot from Linux. The Pi loaded the alternate kernel from the same SD card. CPU 2 reported the same
 faulting instruction, syndrome and USB call sequence. The fault address ended in `0x027c` on this run and
 `0x0034` on both earlier runs. These are low address bits, not verified offsets into a controller's registers.

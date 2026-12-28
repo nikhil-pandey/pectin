@@ -80,7 +80,7 @@ All should exit zero. Run each [capability group](capabilities.m) in its own pro
   `SIGBUS` to test fault handling. Use the parent’s verdict.
 - The capability checks should each print `PASS`. The [fixed scene probe](fixed.c) writes binary frames to
   stdout and reports pixel checks on stderr. Look for each pipeline and the clipped draw to pass.
-- [Queue](queue.m) should identify V3D and report zero mismatches. Run the [GPU diagnostic](../../tools/README.md#gpu-test)
+- [Queue](queue.m) should identify V3D and report zero mismatches. Run the [GPU diagnostic](../../crates/tools-gpu-test/README.md)
   without `--offline` to submit jobs and check hardware readback. Keep stdout writable during the run
   ([P002](../../docs/issues/open/002-gpu-output-failure.md)).
 

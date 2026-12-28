@@ -1,5 +1,5 @@
 // Expose the policy shared with EL1 and the platform's stdio macros to Rust.
-#include "a76.h"
+#include "kernel/translation/a76.h"
 #include <stdio.h>
 
 uint32_t a76_kernel_instruction(uint32_t word) {

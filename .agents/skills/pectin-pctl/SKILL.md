@@ -7,12 +7,12 @@ description: >-
 
 # Run a single Pectin trial
 
-Use the [lab guide](../../../tools/lab/README.md) for provisioning and the
-[Mac CLI](../../../crates/tools-lab/src/main.rs) and [Pi command handler](../../../tools/lab/pctl-recovery)
+Use the [lab guide](../../../crates/tools-lab/README.md) for provisioning and the
+[Mac CLI](../../../crates/tools-lab/src/main.rs) and [Pi command handler](../../../crates/tools-lab/recovery/pctl-recovery)
 for the current interface. A prepared card boots Linux in RAM by default. The restricted SSH service accepts
 four commands. It provides no interactive shell or general file upload. Keep lab work local and off shared caches.
 
-[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) to identify the active OS.
+[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) to identify the active OS.
 If the Pi is already running macOS, use [macOS SSH](../pectin-macos-ssh/SKILL.md) for live tests. Returning to
 recovery interrupts that session. A shared IP address does not imply a shared SSH host key.
 
