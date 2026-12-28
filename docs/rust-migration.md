@@ -33,11 +33,14 @@ The baseline is revision `2aef36e` for macOS 27.2.1 (26B131). It has 36 tracked 
 64 C test files. The map accounts for all 36 source paths, including a duplicate pair. Headers and included fragments
 can also contain C logic. Audit their consumers individually instead of treating the file extension as the migration unit.
 
-All 36 baseline C paths have reviewed, host-checked Rust implementations selected by production callers.
-The [migration record](#migration-record) describes the native code that remains at each interface. Each source
-path counts once, including mixed implementations that still call LLVM, Mesa or shared C headers.
-Upstream `03ea77b` added two C paths to the original 36. Both use the existing EL1 crate.
-All 38 target and retirement checks remain open. Keep the references until the corresponding target checks pass.
+Upstream `03ea77b` added two EL1 paths. Production callers now use reviewed Rust implementations for
+**all 38 source paths** in the [file map](#migration-order-and-file-map). All nine porting phases passed host
+checks on Linux ARM64 and [Apple silicon](#apple-silicon-host-verification). Each path counts once, including
+mixed implementations that still call LLVM, Mesa or shared C headers.
+
+**Pi verification and reference retirement are both at 0 of 38.** Start with the
+[Pi 5 bring-up guide](../tests/pi/README.md), then run the [relevant workloads](issues/README.md#hardware-checks)
+for each component. The [build and CI work](#migration-record) in phase 0 is still in progress.
 
 ## Rust safety
 
@@ -573,15 +576,47 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | Phase | Status | Evidence required to complete the phase |
 | --- | --- | --- |
 | 0. Foundation | In progress | Workspace and toolchain pins in place. CI, cache reuse and zero PR writes still need verification. |
-| 1. Pacing | Host verified (Linux ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify the signed Metal bundle and Pi playback. |
-| 2. Commands | Host verified (Linux ARM64) | Verified driver linkage with synthetic bindings. Check actual hardware jobs. |
-| 3. Decoder | Host verified (Linux ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
-| 4. Video | Host verified (Linux ARM64) | Verify the signed plug-in, live framework ownership, IOKit and Pi playback. |
-| 5. V3D | Host verified (Linux ARM64) | Verify IOKit submission, buffer lifetimes and rendered output on the Pi. |
-| 6. Compilers | Host verified (Linux ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
-| 7. Compositor | Host verified (Linux ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
-| 8. GPU tool | Host verified (Linux ARM64) | Verify the macOS build, SkyLight shaders, hardware readback and watchdog on the Pi. |
-| 9. CPU and hooks | Host verified (Linux ARM64) | Check the 26B131 kernel digest and signed translators on macOS, then boot, interrupts and Intel apps on the Pi. |
+| 1. Pacing | Host verified (Linux and macOS ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify playback with the signed bundle on the Pi. |
+| 2. Commands | Host verified (Linux and macOS ARM64) | The driver linked against the 26B131 kernel. Verify hardware jobs on the Pi. |
+| 3. Decoder | Host verified (Linux and macOS ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
+| 4. Video | Host verified (Linux and macOS ARM64) | Verify live framework ownership, IOKit and Pi playback. |
+| 5. V3D | Host verified (Linux and macOS ARM64) | Verify IOKit submission, buffer lifetimes and rendered output on the Pi. |
+| 6. Compilers | Host verified (Linux and macOS ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
+| 7. Compositor | Host verified (Linux and macOS ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
+| 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
+| 9. CPU and hooks | Host verified (Linux and macOS ARM64) | Verify boot, interrupts and Intel apps on the Pi. |
+
+### Apple silicon host verification
+
+On December 27, 2026, an ARM64 Mac running macOS 27.3 (26C62) with Xcode 27.3 checked `67db4c3` with
+[the HEVC test link fix](issues/fixed/058-hevc-reference-link.md). These results cover the host build.
+The 26B131 runtime passed host verification. Separate [failure probes](issues/README.md#apple-silicon-findings)
+reproduced six open issues, including a deadlock in both HEVC engines under controlled callback timing.
+
+- All 86 Bazel checks passed separately in the default, release and native sanitizer profiles with cached test
+  results disabled. The optimized freestanding EL1, EL2 and Rosetta archives built and passed lint.
+- The Rust host converter matched the [26B131 kernel digest](../kernel/interfaces/26B131.json). The driver suite
+  linked against the release kernel with the Rust HEVC commands. EL1 support used 15,552 bytes and coherency
+  code used 380 bytes, leaving 452 bytes in the 16 KiB reservation. The separate dispatch table used 40 bytes.
+  The [CPU suite](../tests/cpu/run.py) passed all four workloads in QEMU 11.2.0.
+- The [runtime verifier](../tests/runtime.py) checked the packed device tree, boot arguments and both Metal
+  signatures against 18,897 signature records. `make test` passed, including all 27 driver suites with the
+  release bindings available. The installer receipt, source fingerprint and all 13 runtime file hashes matched.
+- `make graphics` built PectinMetal with Mesa 26.3.2 and LLVM 23.1.8. Both ARM64 and ARM64e passed strict signature
+  verification. Packaged notices matched. `make test-metal` passed the slice test and all 34 ARM64 host cases,
+  including the fishEye source generated locally by Core Image. The Intel slice was outside this run.
+- The [Apple compiler oracle](../tests/graphics/air_stitch/stitch_oracle.m) and
+  [Rust comparison](../tests/graphics/test_air_stitch.c) matched 31 stitching records and six function-constant
+  tables. [AIR translation](../tests/graphics/test_air2nir.c) compiled all 33 SkyLight functions to QPU code.
+  The textured quad validated with zero errors.
+- `make test-graphics` passed with that SkyLight pipeline in the offline GPU comparison. The C and Rust logs
+  and command dumps matched. The suite covered Mach priority and thread suspension, 131 shared jobs and cold
+  and warm compositor runs. The warm run read all 115 shaders from disk.
+- The [installer tests](../tools/prepare/test_prepare.py) passed with Apple's pinned 26B131 Rosetta package.
+  The Rust hook fit both translators. Both rebuilt copies passed strict signature verification with SHA-256
+  as the only digest. Intel application execution still needs a Pi.
+- The [five Pi probes](../tests/pi/README.md#run-the-first-five-probes) built and passed signature checks on the
+  Mac. Hardware execution remains pending.
 
 ### HEVC verification evidence
 
@@ -644,8 +679,8 @@ The offline backend at `35fe571` is a host implementation used by graphics tests
 Normal hardware submissions still use the IOKit backend. ARM64 Linux parity covered allocation, reuse, bounds
 and 2,048 submissions per queue. With the five project Mesa patches and temporary stand-ins for the Mac shader
 cache, the original command-list and packed-dot workloads produced identical C and Rust output, including all six
-CLIF dumps. A cross-link with stub system symbols checked both Darwin architectures. Run the actual macOS graphics
-suite and GPU tool before retiring the C reference.
+CLIF dumps. A cross-link with stub system symbols checked both Darwin architectures.
+The [Mac run](#apple-silicon-host-verification) also exercised the native graphics suite and offline GPU tool.
 
 The device port from `42f1d27` handles buffer ownership, timing and tracing. The native bridge keeps variadic formatting and
 Mesa layout access. The command-list and packed-dot workloads produced byte-identical output on Linux ARM64
@@ -704,8 +739,8 @@ grid, partial groups, render targets, argument buffers, clipping and 131 simulat
 Both variants of `fc_null_fragment` reached QPU compilation with the expected render target and buffer masks.
 The host runs used patched Mesa, ASan and UBSan on native code, LLVM 22 headers with temporary branch declarations,
 the LLVM 23.1 runtime and a host cleanup adapter. Both Darwin architectures compiled the AIR archive and C
-adapters. The C++ cleanup entry point still needs the macOS build. Verify real Metal libraries and visible
-function linking through that build.
+adapters. The [Mac build](#apple-silicon-host-verification) included the native C++ cleanup entry point.
+Verify real Metal libraries and visible function linking on the Pi.
 
 AIR memory lowering uses Rust for private arrays, buffer and global accesses, OpenCL vector pieces and
 LLVM memset, memcpy and memmove. The C caller supplies shader-owned addresses and LLVM alignment.
@@ -713,7 +748,7 @@ At `7fcae42`, the Linux ARM64 comparison matched 12,116 serialized graphs, diagn
 with release and debug Mesa, plus 17 boundary fixtures and both one-bit address cases. The shared builders
 matched 13,098 recorded SIMD cases. The existing 19,780 AIR lowering comparisons and V3D ordered and
 unordered optimizations passed. Native comparisons used ASan and UBSan, LLVM 22 headers with temporary
-branch declarations and the LLVM 23.1 runtime. Verify the full Metal build on macOS.
+branch declarations and the LLVM 23.1 runtime. The full ARM Metal bundle built on macOS.
 
 The compute and render compiler now selects Rust for the portable stages in the checklist. The host and wiring
 checks for `mfcs.c` cover those stages. The C translation unit still supplies the public entry points, Mesa graph
@@ -728,8 +763,8 @@ Both Darwin architectures compiled the callback interface.
 
 The Rust library exports the same eight zstd stubs for LLVM as the compiler at `42f1d27`. Compression remains
 unsupported. The parity harness compares return values and output buffers with the C reference. Both Darwin
-architectures passed a synthetic link check with the compiler archive before its consumer. Verify with the full
-Metal bundle and static LLVM on macOS before retiring the reference.
+architectures passed a synthetic link check with the compiler archive before its consumer. The ARM Metal
+bundle also linked with static LLVM on macOS.
 
 Workgroup planning and adaptive slicing from `mfcs.c` at `0ba96e3` use the Rust compiler archive.
 The C adapter owns submission and evaluates the timing decay expression with the original compiler settings.
@@ -870,7 +905,8 @@ mixed clips and the 64-draw limit. Verify the emitted tiles on hardware.
 The compile queue from `4b26902` matched 180 scheduling decisions, 3,230 thread limits and 561 queue drains.
 A native comparison held 33 jobs per round and varied how many had already started. Cancellation, retained
 variants and reference counts matched across 64 rounds. Native pthreads retain the locks, condition variables
-and priority overrides. The Linux configuration subset passed. Verify Mach priorities on macOS.
+and priority overrides. The Linux configuration subset passed. On the Mac, the compiler thread inherited
+the waiting draw's priority and released it when the wait ended.
 
 Template restoration and publication from `203d427` matched 512 header and restoration combinations and
 32 completion sequences. Each version loaded the other version's disk entry without recompiling. The native
@@ -938,7 +974,7 @@ Clip, targets, argument buffers, 680 serialized attribute shaders and 131 shared
 Fragment specialization from `4a3868b` matched 360 field discovery steps, 2,048 value lookups and 512
 variant requests. The native adapter reads the selected buffer bytes and the compiler lock protects demand
 tracking. The Linux ARM64 subset of `test_config.c` passed disk reuse, specialization and deferred translation
-before and after the switch. Both Darwin objects reference Rust. Run the thread priority tests on macOS.
+before and after the switch. Both Darwin objects reference Rust. The Mac run also passed the priority test.
 
 The visibility counter port from `3e40a83` matched all 32,768 offsets and their misaligned and short-buffer
 cases. The existing clip workload passed counting, boolean accumulation, zero draws and preservation of
@@ -1163,7 +1199,8 @@ The shared render and compute cache from `b9d1b4a` uses Rust to select transient
 cached textures and plan mip stores. C retains locking, resource ownership and transfer submission. The
 comparison covered 7,200 pool decisions, 12,480 removal plans, 20,160 lookups and 2,520 mip stores. Linux
 ARM64 replayed the existing mip cache, depth/stencil and open-pass tests with patched Mesa. Both Darwin
-architectures compiled `mfcs.c` and linked the cache harness against the SDK. Run it on macOS before retirement.
+architectures compiled `mfcs.c` and linked the cache harness against the SDK. The same three offline tests
+passed in the [Mac graphics suite](../tests/graphics.sh).
 
 The AIR port from `8995a54` links into `libair2nir.a`. The BC1–5 parity target compares expression graphs,
 including signed channels and constants. An independent run with patched Mesa compared serialized NIR bytes for
@@ -1172,8 +1209,8 @@ vector and bitfield ranges even when Mesa assertions are disabled.
 
 The reflection tests compare resource trees and diagnostics with C for 277 scripted metadata cases. Real LLVM
 18.1.8 matched all 81 lookups across 11 existing AIR fixtures using temporary declarations on Linux ARM64.
-The macOS graphics suite assembles those fixtures with the driver's LLVM. Run it and the native Metal
-reflection tests on the target before retiring either C reference.
+The Mac graphics suite matched 99 lookups across 16 modules with the driver's LLVM. The Metal
+`reflection_host_test` passed. Verify reflection in a Metal client on the Pi before retiring either C reference.
 
 The math port from `423e26b` implements the twelve arithmetic and control-flow exports. A patched Mesa run
 matched the serialized C output for 1,586 cases, including wider operand lists for 24-bit multiplication.
@@ -1181,7 +1218,7 @@ The native test suite compares these outputs alongside the BC workloads.
 
 The stitching port from `423e26b` shares the LLVM reader with reflection. LLVM 18.1.8 on Linux ARM64 matched
 169 stitching records and 12 function-constant tables against the C reference, with all 81 reflection lookups
-rechecked. Run the Apple compiler oracle and signed Metal bundle on macOS before retiring the C reference.
+rechecked. The [Mac run](#apple-silicon-host-verification) covered the Apple compiler oracle and signed bundle.
 
 64-bit arithmetic lowering from `4aaa463` matched all 244,132 bytes from 384 temporary shaders in both
 debug and release comparisons. Both paths accepted 270 and rejected the same 114 with remaining wide
@@ -1234,7 +1271,7 @@ orders and scalar and vector widths. All 64 V3D optimizer checks passed. Both Da
 new thread and cast imports.
 Grid, partial groups, OpenCL, targets, argument buffers and the 131-job replay passed offline. A separate
 Darwin object check matched 349 C imports to Rust exports per architecture. The native LLVM cleanup
-entry point remains in `air2nir_passes.cpp` and the full Metal bundle still needs a macOS build.
+entry point remains in `air2nir_passes.cpp` and linked into the signed ARM Metal bundle on macOS.
 
 Metal tile thread coordinates from `018ee4e` use the Rust SIMD builder. C caches the position and index
 for the shader. On Linux ARM64, debug and release each matched 296 argument bindings and 249,736 bytes
@@ -1282,7 +1319,8 @@ well-typed intrinsic signatures, including matching vector widths for remainder 
 The arithmetic dispatcher and shared casts from `0ba96e3` now run in Rust. The extended suite compared 7,646
 serialized NIR results including the original 1,296 cases. The 64 optimizer checks passed against both versions.
 Linux ARM64 used patched Mesa and supplied query results. The arithmetic suite also passed with LLVM 22 headers.
-The complete translator requires newer branch opcodes missing from those headers. Verify full translation on macOS.
+The complete translator requires newer branch opcodes missing from those headers. The [Mac run](#apple-silicon-host-verification)
+used LLVM 23.1.8 and translated all 33 SkyLight functions.
 
 Seven read-only LLVM queries from `2da7fdf` now run in Rust. They inspect types, integer widths, global tables,
 memory writes and uses of values. On Linux ARM64 the native fixture harness with LLVM 22 headers and the LLVM
@@ -1295,7 +1333,7 @@ comparison matched 13,644 walks in 20 modules, including cyclic phis, different 
 resolution. A separate temporary stress module matched 12,456 walks. The query harness ran with native ASan
 and UBSan. A supplemental translation comparison matched 41 serialized shaders and nine rejections. It used
 temporary LLVM branch declarations and disabled the UBSan pointer-overflow check after a diagnostic in Mesa’s
-empty list iteration. Verify the full translator with matching LLVM headers on macOS.
+empty list iteration. The Mac suite used the driver's LLVM and matched 9,252 pointer walks.
 
 Block ordering and SIMD barrier checks use the corrected C reference at `2c3d612`. The host compared 69
 orders and 1,048 uniformity and cycle results across 20 modules. Temporary boundary fixtures matched 15 more
@@ -1340,7 +1378,8 @@ Against `039ee0d`, four native builds each matched 45,056 draw requests and 32,7
 enabled and disabled and with and without inlining. The comparisons include the 32-message cap and 4,096
 out-of-line `clearkeep` calls. The draw and scanout tests check both reservation sizes. All 25 compositor tests
 passed in three profiles. Both Darwin objects import the Rust draw entry. Desktop and failure runs, 2,571 shader
-comparisons and 131 shared jobs passed offline. The signed bundle and actual display remain unverified.
+comparisons and 131 shared jobs passed offline. The signed bundle passed verification on the Mac.
+WindowServer and physical display output still need a Pi.
 
 - [x] Compare 1,140 upload layouts and 3,192 copies, including uneven pitches, padding and second planes.
 - [x] Compare 1,668,002 draw-stage selections and rejections, plus blend factors and operations.
@@ -1473,8 +1512,8 @@ The [graphics suite](../tests/graphics.sh) retains the corrected C tool at `20bc
       and a truncated payload. A synthetic MFAP containing serialized quad shaders matched all 12 CLIF files.
 - [x] Exercise readback errors using untouched offline buffers in temporary builds. Both returned 1 with the
       same failures for all 13 workloads after excluding elapsed time.
-- [ ] Run the macOS build with the real SkyLight pipeline from `test_air2nir`. Verify the signal probe, device
-      counters, watchdog timeouts, pixel tolerances and both compute results on the reference Pi.
+- [x] Run the [Mac build](#apple-silicon-host-verification) with the real SkyLight pipeline from `test_air2nir`.
+- [ ] Verify the signal probe, device counters, watchdog timeouts, pixel tolerances and both compute results on the Pi.
 
 ### CPU and hook verification evidence
 
@@ -1484,12 +1523,13 @@ SIMD instructions and use of x18 where reserved. Assembly still owns register fr
 Rust 1.100.0 warns that the `+reserve-x18` flag will be retired. Recheck the register reservation when
 updating the toolchain. The optimized freestanding build and lint checks passed. All 86 host tests passed in
 each of the default, release and native sanitizer configurations. The host converter cross-linked for ARM64
-and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS. Execution on macOS is pending.
+and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS.
+Both ran on [Apple silicon](#apple-silicon-host-verification).
 
 - The [host converter](../crates/tools-cpu-translate/src/main.rs) matched 9,306,112 instruction words, short
   final blocks, I/O failures and inherited SIGPIPE behavior. The [C adapter](../kernel/translation/host_abi.c)
-  supplies stdio and the shared A76 instruction rules. Its target check is the translated 26B131 kernel digest
-  on an Apple silicon build host.
+  supplies stdio and the shared A76 instruction rules. The translated 26B131 kernel matched the expected digest
+  on [Apple silicon](#apple-silicon-host-verification).
 - The [EL1 shim](../crates/kernel-el1/src/shim.rs) and [controller](../crates/kernel-el1/src/controller.rs)
   link with the shared header algorithms through [el1_bindings.c](../kernel/translation/el1_bindings.c).
   QEMU 10.1 passed the entry and frame workload and the C and Rust fast paths. The linked support section used
@@ -1503,8 +1543,8 @@ and Intel macOS. The platform and Rosetta workloads cross-linked for ARM64 macOS
   on the reference Pi.
 - The [Rosetta hook](../crates/rosetta-hook/src/lib.rs) passed the C and Rust workloads for 396,576 marks
   across 118 instruction forms. The freestanding comparison matched 70,659,200 emitted words. The linked
-  hook used 2,460 bytes at synthetic addresses. Check the available `__TEXT` padding in both Apple translators,
-  their SHA-256 signatures and Intel application execution before retiring the reference.
+  hook used 2,460 bytes at synthetic addresses. The [Mac run](#apple-silicon-host-verification) verified
+  space and signatures in both 26B131 translators. Check Intel application execution before retiring the reference.
 
 ### Upstream changes after the baseline
 
@@ -1526,8 +1566,8 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
   The host compared 4,288,000 complex and widening results. Check live fault recovery and Accelerate on the Pi.
 - The first link with the shared header helpers at `-O2` exceeded 16 KiB by 512 bytes before coherency code.
   At `-Os`, the Rust-linked support section used 15,488 bytes and the coherency code used 380, leaving 516.
-  The 40-byte dispatch area is separate. Nine synthetic routes resolved. Check the final image against the
-  release kernel and measure the fast path on hardware.
+  The 40-byte dispatch area is separate. Nine synthetic routes resolved. The [release build](#apple-silicon-host-verification)
+  also fit after the bounds checks below. Measure the fast path on hardware.
 - `cfa329b` checks XNU's physical RAM bounds before instruction fetches and scalar accesses in the
   [C shim](../kernel/translation/el1_shim.c) and [Rust resolver](../crates/kernel-el1/src/memory.rs).
   Both passed the [device memory workload](../tests/cpu/device_memory.c) in QEMU, including a split store

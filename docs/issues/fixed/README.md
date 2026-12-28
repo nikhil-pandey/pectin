@@ -75,3 +75,9 @@ reference when evaluating the effect of the rewrite.
 | --- | --- | --- | --- | --- | --- |
 | P053 | [Storage fixture called through an incompatible function type](053-storage-callback.md) | Test | Import of `4df8cad` | Confirmed | Host only |
 | P055 | [Unaligned emulation fixture overran its expected bytes](055-emulation-buffer.md) | Test | Import of `03ea77b` | Confirmed | Host only |
+
+## macOS host verification
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P058 | [HEVC engine comparison linked two register writers under one name](058-hevc-reference-link.md) | Test | `2216efe` | Confirmed | Host only |

@@ -1,21 +1,36 @@
-# P052 · HEVC timestamp extremes still need a defined comparison
+# P052 · The C HEVC pacing comparison overflows at timestamp limits
 
 [Tracker](../README.md) / [Open](README.md) · Correctness · Inherited from C · Present at `9811a22`
 
 | Host evidence | Raspberry Pi 5 |
 | --- | --- |
-| Calculated | Host only |
+| Confirmed | Host only |
 
 At `9811a22`, `pace_seen` in `media/hevc/src/pace.c` compares timestamps using
 `last + JUMP` and `last - JUMP`. These expressions can overflow signed 64-bit arithmetic near the endpoints.
 The Rust port uses `abs_diff` to preserve the strict one-second threshold wherever the C comparison is defined.
-The existing workload does not cover these extremes. No playback failure has been reproduced or native fix applied.
+The existing parity workload does not cover these extremes.
+
+## Mac verification
+
+On December 27, 2026, at `67db4c3` on Apple silicon running macOS 27.3 (26C62), a focused probe started
+at `INT64_MAX` and stepped backward, then started at `INT64_MIN` and stepped forward. UBSan reported signed
+overflow in both C expressions. The table shows the number of pictures retained after the second timestamp.
+Both directions gave the same counts.
+
+| Absolute difference (µs) | Expected | C in this run | Rust |
+| ---: | ---: | ---: | ---: |
+| 999,999 | 2 | 1 | 2 |
+| 1,000,000 | 2 | 1 | 2 |
+| 1,000,001 | 1 | 1 | 1 |
+
+Rust reset history only for a gap greater than one second. Since the C arithmetic is undefined at these
+limits, its observed counts cannot establish the expected result. No playback failure was demonstrated.
 
 ## Next check
 
-Check timestamps near both signed limits with deltas just below, equal to and just above one second. Verify that
-only the last delta resets pacing history. Use the documented threshold for cases where signed C arithmetic
-overflows. Record the intended behavior before treating either implementation as the reference.
+When correcting the C reference, repeat both directions under UBSan and require the expected counts without
+overflow. Recheck the existing parity workload over the range where the original comparison is defined.
 
 ## Code and checks
 

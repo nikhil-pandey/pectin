@@ -101,7 +101,7 @@ separately for Rust unit tests, C comparisons and lint checks. The [CPU tests](.
 separate command, `make test-cpu`, which requires `qemu-system-aarch64` and the AArch64 cross-toolchain.
 
 Follow the [verification checklist](rust-migration.md#verification-checklist-for-each-port) for the affected
-component. Record host results and tests on the reference Pi 5 with 8 GB separately. Link any failures to the
+component. Record host results and [tests on the reference Pi 5](../tests/pi/README.md) separately. Link any failures to the
 [issue tracker](issues/README.md) with the revision, build configuration and next check.
 
 ## Runtime distribution

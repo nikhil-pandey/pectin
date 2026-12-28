@@ -1,0 +1,17 @@
+# P058 · HEVC engine comparison linked two register writers under one name
+
+[Tracker](../README.md) / [Fixed](README.md) · Test · Seen at `67db4c3` · Fixed in `2216efe`
+
+| Host evidence | Raspberry Pi 5 |
+| --- | --- |
+| Confirmed | Host only |
+
+On December 27, 2026, the default Bazel run on Apple silicon with macOS 27.3 (26C62) passed 85 checks.
+The linker rejected [engine_parity](../../../tests/hevc/BUILD.bazel) because both the C decoder's
+[emit.c](../../../media/hevc/lib/emit.c) and the [Rust commands archive](../../../crates/hevc-commands/src/ffi.rs)
+defined `_hfe_registers`.
+
+The [test-only decoder reference](../../../media/hevc/lib/BUILD.bazel) now compiles the C definition as
+`reference_registers`, alongside its other renamed entry points. Rust keeps the public name. The production
+archives and comparison assertions are unchanged. All 86 checks passed in each of the default, release and
+native sanitizer profiles with test result reuse disabled.

@@ -33,8 +33,8 @@ test references.
 After the build, `make test-graphics` [compares the offline output and CLIF files](../tests/graphics.sh) with the
 [C reference](graphics/gpu_test/gpu_test.c). The [Rust unit tests](../crates/tools-gpu-test/BUILD.bazel) cover
 arguments and pixel calculations. See the [verification record](../docs/rust-migration.md#gpu-diagnostic-verification-evidence)
-for pending Pi checks. On Linux ARM64, redirecting stdout to `/dev/full` reproduced the
-[abort on a failed write](../docs/issues/open/002-gpu-output-failure.md).
+for pending Pi checks. Keep stdout writable. The [failed write](../docs/issues/open/002-gpu-output-failure.md)
+aborted the Rust diagnostic on Linux ARM64 and a file size limit reproduced the panic on Apple silicon.
 
 ## Regenerate the boot logo
 

@@ -2,6 +2,9 @@
 
 All three boards reached the desktop with hardware acceleration on **macOS 27.2.1 (26B131)**. These results cover tests through 16 December 2026 and refer to the Pi 5 unless otherwise indicated. Later results give their own date.
 
+These results predate the [Rust migration checks](rust-migration.md#migration-record). To verify the migrated
+runtime, follow the [Pi 5 bring-up guide](../tests/pi/README.md) and record the exact build with each result.
+
 ## Tested configurations
 
 | Board | Startup disk | Confirmed on this configuration |

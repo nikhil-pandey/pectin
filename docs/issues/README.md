@@ -14,12 +14,23 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 14 | 8 |
-| [Fixed and improved](fixed/README.md) | 43 | 18 |
+| [Fixed and improved](fixed/README.md) | 44 | 18 |
 
-Start with [the confirmed GPU diagnostic abort](open/002-gpu-output-failure.md) for a host reproduction.
-For playback, investigate [queue contention](open/003-hevc-queue-lock.md) and
-[reentry during a format switch](open/050-hevc-format-reentry.md) separately. The former may affect frame
-pacing. The latter could stop the decoder from making progress.
+## Apple silicon findings
+
+On December 27, 2026, focused probes at `67db4c3` reproduced six open issues on macOS 27.3 (26C62).
+The [standard host suites](../rust-migration.md#apple-silicon-host-verification) passed after the
+[HEVC comparison link fix](fixed/058-hevc-reference-link.md). The probes exercised additional failure cases.
+
+- [P002](open/002-gpu-output-failure.md) reproduced a Rust regression when the GPU diagnostic could not write
+  to stdout. [P026](open/026-operand-bundles.md) showed both AIR implementations replacing an unrelated call.
+- Allocation failures broke [V3D pool retries (P042)](open/042-job-pool-retry.md) and left
+  [shader buffers allocated (P045)](open/045-layered-program-cleanup.md). The counts below come from offline probes.
+- [P050](open/050-hevc-format-reentry.md) deadlocked both HEVC engines when a callback reentered the parser
+  during a format change. Check whether VideoToolbox produces that ordering on the Pi. Measure
+  [queue contention](open/003-hevc-queue-lock.md) separately.
+- [P052](open/052-hevc-timestamp-limits.md) triggered signed overflow in the C reference at both timestamp
+  limits. Rust preserved the one-second threshold.
 
 ## Memory and performance
 
@@ -27,6 +38,8 @@ pacing. The latter could stop the decoder from making progress.
 | --- | --- | --- |
 | [AIR bitcode buffers](fixed/001-air-input-buffer.md) | 16 leaked allocations totaling 129,744 bytes in C, zero leaks reported in Rust | LeakSanitizer across two host workloads |
 | [Depth pipeline](fixed/007-gpu-depth-pipeline.md) and [AIR shader cleanup](fixed/008-gpu-air-deserialization.md) | Partial failures now release the first successful allocation | Source inspection, no byte count measured |
+| [V3D job pool](open/042-job-pool-retry.md) | Retrying after the first command buffer allocation failed left two buffers live after cleanup | Offline allocation failure injection |
+| [Layered pipeline](open/045-layered-program-cleanup.md) | Destruction left one or two buffers live after geometry compilation failed | Offline buffer counts, retained bytes unknown |
 | [Texture pitch](fixed/013-texture-pitch.md) | Only Stencil8 still needs the native layout callback | Matching host output, time saved unknown |
 | [HEVC probing](open/004-hevc-probe-allocation.md) | 173,888 to 239,552 bytes requested per probe, an increase of 65,664 bytes | Compiled allocation arguments, resident cost unknown |
 | [HEVC frame pacing](open/003-hevc-queue-lock.md) | The queue lock covers more work | Contention and dropped frames need measurement |
@@ -52,7 +65,7 @@ not establish hardware behavior.
 
 ## Hardware checks
 
-Use the reference Pi 5 with 8 GB when available. The links group pending checks that can share a workload.
+Start with the [Pi 5 bring-up guide](../../tests/pi/README.md). The links group pending checks that can share a workload.
 Record each result separately, including passes that leave a suspected failure unconfirmed.
 
 | Workload | Pending issues |

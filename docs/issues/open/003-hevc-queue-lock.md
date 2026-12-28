@@ -13,7 +13,8 @@ calls IOKit while holding the lock.
 The worker waits for hardware outside the lock, then reacquires it before recording the picture cost in
 `hardware_one`. Waiting behind the feeder can count as decode time. Higher costs could lead the pacer to drop
 temporal layers unnecessarily. The changed lock scope is visible in source. No slowdown or extra drops were observed
-in the host checks. [Reentry during a format change](050-hevc-format-reentry.md) is a separate inherited risk.
+in the host checks. [Reentry during a format change](050-hevc-format-reentry.md) deadlocked both engines
+under controlled callback timing on the Mac. That experiment did not measure queue contention.
 
 ## Next check
 

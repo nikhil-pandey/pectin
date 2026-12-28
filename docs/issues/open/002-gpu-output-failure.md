@@ -28,6 +28,13 @@ pectin-gpu-test --offline > /dev/full
 The ordinary runs with `--dump` produced identical logs and 11 identical CLIF files. The C comparison used the
 [corrected diagnostic](../fixed/028-gpu-counter-type.md) with the same V3D backend as Rust.
 
+## Mac verification
+
+On December 27, 2026, at `67db4c3` on Apple silicon running macOS 27.3 (26C62), the two offline runs produced
+identical output with writable stdout. With a file size limit blocking writes, Rust panicked while printing
+to stdout with `File too large` (OS error 27). The C reference emitted no diagnostic. This reproduces the
+Rust failure without a GPU or a full disk.
+
 ## Next check
 
 Handle write failures consistently across the tool. Repeat both runs and confirm a failed write cannot abort the

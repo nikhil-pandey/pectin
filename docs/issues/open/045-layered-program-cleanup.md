@@ -1,20 +1,30 @@
-# P045 · A failed layered pipeline may retain compiled programs
+# P045 · Failed geometry compilation leaves shader buffers allocated
 
 [Tracker](../README.md) / [Open](README.md) · Memory · Inherited from C · Present at `ab88ef7`
 
 | Host evidence | Raspberry Pi 5 |
 | --- | --- |
-| Inspected | Host only |
+| Confirmed | Host only |
 
-Early exits during geometry setup can retain a fragment or geometry
-program. At `ab88ef7`, `rp_destroy_locked` destroys only successful variants. The shader translation preserves
-that behavior. Reproduce with a failed layered pipeline and track ownership before changing cleanup.
+At `ab88ef7`, `rp_destroy_locked` calls `mf_pipeline_destroy` only for successful variants. The layered
+compiler can return early during geometry setup with previously compiled stages still owned by a failed variant.
+
+## Mac verification
+
+On December 27, 2026, at `67db4c3` on Apple silicon running macOS 27.3 (26C62), an offline probe combined
+the C variant cleanup with the Rust V3D compiler. It failed each shader buffer allocation separately and
+counted live buffers after `rp_destroy_locked`. Two runs per case gave the same results.
+
+- Failure at the geometry stage left one buffer live. Failure at the binning geometry stage left two.
+- Successful compilation and failures at the fragment, coordinate or vertex stage all returned to zero.
+- Explicitly destroying the saved partial pipeline returned both failing cases to zero.
+
+The probe counted buffers. It did not measure retained bytes or run a full Metal application.
 
 ## Next check
 
-Fail each stage after the first program is created. Count retained programs before compilation and after
-pipeline destruction, including retries. Require every successful intermediate program to have exactly one
-owner and all outstanding counts to return to baseline after cleanup.
+Repeat the failures through the production variant lifecycle, including retries. Require normal destruction
+to return all buffer counts to baseline without a second cleanup call.
 
 ## Code and checks
 

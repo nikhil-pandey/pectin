@@ -15,8 +15,8 @@ establish or rule out the problem. The revision identifies where the behavior wa
 
 ## Inherited from C
 
-The same behavior or risk exists in the reference. P052 covers an unresolved boundary in the C comparison even
-though the Rust arithmetic is defined there.
+These findings originate in the C reference. For P052, the C comparison overflows at the timestamp limits.
+Rust follows the one-second threshold at both limits.
 
 | ID | Issue | Area | Seen at | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
@@ -24,10 +24,10 @@ though the Rust arithmetic is defined there.
 | P021 | [Overlong shader names are reported as out of memory](021-pipeline-name-diagnostic.md) | Diagnostics | `6fa0bb5` | Confirmed | Host only |
 | P022 | [Concurrent draw polls may queue the same shader twice](022-duplicate-variants.md) | Concurrency | `1ff2872` | Inspected | Pending |
 | P026 | [AIR normalization can replace an unrelated call](026-operand-bundles.md) | Correctness | `1172e4d` | Confirmed | Host only |
-| P042 | [A partially allocated V3D job pool can break retries](042-job-pool-retry.md) | Memory | `8995a54` | Inspected | Pending |
-| P045 | [A failed layered pipeline may retain compiled programs](045-layered-program-cleanup.md) | Memory | `ab88ef7` | Inspected | Host only |
-| P050 | [A callback during an HEVC format switch may deadlock](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Inspected | Pending |
-| P052 | [HEVC timestamp extremes still need a defined comparison](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Calculated | Host only |
+| P042 | [A partially allocated V3D job pool can break retries](042-job-pool-retry.md) | Memory | `8995a54` | Confirmed | Pending |
+| P045 | [Failed geometry compilation leaves shader buffers allocated](045-layered-program-cleanup.md) | Memory | `ab88ef7` | Confirmed | Host only |
+| P050 | [Reentering the HEVC parser during a format switch deadlocks](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Confirmed | Pending |
+| P052 | [The C HEVC pacing comparison overflows at timestamp limits](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Confirmed | Host only |
 
 ## Upstream integration
 

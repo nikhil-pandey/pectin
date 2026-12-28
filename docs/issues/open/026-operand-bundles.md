@@ -11,6 +11,14 @@ At `1172e4d`, a call to another function with a reference to
 conversion. The LLVM verifier accepts this input. Both C and Rust select users by instruction kind without
 checking the callee. Preserve this behavior during migration and investigate separately.
 
+## Mac verification
+
+On December 27, 2026, at `67db4c3` on Apple silicon running macOS 27.3 (26C62), a focused probe added two
+functions to the [specialization fixture](../../../tests/graphics/air-unit/specialization.ll). One called
+the intrinsic directly. The other called `@other` and referenced the intrinsic only in its `deopt` bundle.
+C and Rust each reduced both functions to a comparison against zero and a zero extension. Only the direct
+call should change. Comparing C and Rust output alone misses the lost call and bundle.
+
 ## Next check
 
 Compare a true call to the intrinsic with a call that only references it in an operand bundle. Verify that the
