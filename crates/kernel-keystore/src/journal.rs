@@ -1,6 +1,9 @@
 //! The little-endian PECTNV01 journal. The native store owns both copies and the image data.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(not(target_endian = "little"))]
 compile_error!("The native EAN journal requires little-endian storage");
 

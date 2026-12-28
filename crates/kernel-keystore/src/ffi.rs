@@ -137,7 +137,7 @@ pub unsafe extern "C" fn pectin_keystore_gpt_partition(
     }
 }
 
-fn checksum(page: &MetaPage) -> u32 {
+pub(super) fn checksum(page: &MetaPage) -> u32 {
     // SAFETY: The checked layout contains only initialized integer and byte fields,
     // with explicit reserved bytes and no padding. Borrow through the final CRC offset.
     let bytes = unsafe {
