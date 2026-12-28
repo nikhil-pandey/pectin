@@ -127,9 +127,8 @@ extern "C" bool pectin_apple_usb_prestart(void *self, void *provider) {
     constexpr unsigned spaceOffset = 168;
     const auto space =
         *reinterpret_cast<const volatile uint32_t *>(static_cast<const uint8_t *>(provider) + spaceOffset);
-    const auto addr = Bridge::decode(space, 0);
-    const int c = bridge.controller(addr.dev);
-    if (addr.bus || addr.fn || c < 0) return false;
+    const int c = bridge.controller_for_space(space);
+    if (c < 0) return false;
     unsigned expected = idle;
     if (__atomic_compare_exchange_n(&init_state, &expected, starting, false, __ATOMIC_ACQ_REL,
                                     __ATOMIC_ACQUIRE)) {

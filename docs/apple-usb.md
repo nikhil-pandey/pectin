@@ -17,8 +17,11 @@ assuming that RAM size determines the address or changing Apple's capability tra
 
 IOPCIFamily can assign the BARs in either order. The [Rust bridge](../crates/driver-usb/src/bridge.rs)
 decodes PCI addresses and selects the controller by the assigned BAR’s offset in the window.
-Rust also checks function and offset validity, returns the PCI read value and applies write masks.
-The [native bridge](../drivers/usb/apple_usb_bridge.hpp) owns the configuration bytes and their initial values.
+The [native bridge](../drivers/usb/apple_usb_bridge.hpp) owns and initializes two 256-byte PCI configuration
+spaces and a shared write mask. After initialization, each read, write or controller lookup makes one
+[call into Rust](../crates/driver-usb/native/usb.hpp). Rust checks the address and width, assembles reads and
+applies the write mask one byte at a time. See the [bridge ownership rules](../crates/driver-usb/README.md).
+
 The [handoff](../crates/driver-usb/src/handoff.rs) checks xHCI capabilities, applies the device tree’s DWC3
 settings and waits for the controller to halt before issuing a reset. The [driver](../drivers/usb/apple_usb.cpp)
 performs the register accesses and delays. See the

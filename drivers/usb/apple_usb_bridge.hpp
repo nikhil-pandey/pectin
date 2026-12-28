@@ -68,68 +68,67 @@ struct Bridge {
         return {(space >> 16) & 0xFFu, (space >> 11) & 0x1Fu, (space >> 8) & 0x7u,
                 ((space >> 16) & 0xF00u) | (offset & 0xFFu)};
     }
-#else
-    using Address = PciAddress;
-    static_assert(kFunctions == 2 && sizeof(ConfigSpace::b) == 256);
-    static Address decode(uint32_t space, uint32_t offset) { return pectin_usb_decode(space, offset); }
-#endif
 
     ConfigSpace *function_at(const Address &a) {
-#ifdef PECTIN_CPP_REFERENCE
         if (a.bus != 0u || a.fn != 0u || a.dev >= kFunctions) return nullptr;
-#else
-        if (!pectin_usb_function_valid(a)) return nullptr;
-#endif
         return &functions[a.dev];
     }
 
     static uint32_t cfg_get(const ConfigSpace &c, uint32_t reg, uint32_t width) {
-#ifdef PECTIN_CPP_REFERENCE
         uint32_t v = 0u;
         for (uint32_t i = 0; i < width; ++i) v |= static_cast<uint32_t>(c.b[reg + i]) << (8u * i);
         return v;
-#else
-        return config_read(c.b, reg, width);
-#endif
     }
 
     uint32_t read(uint32_t space, uint32_t offset, uint32_t width) {
         const Address a = decode(space, offset);
         const ConfigSpace *c = function_at(a);
-#ifdef PECTIN_CPP_REFERENCE
         if (!c) return width == 4u ? 0xFFFFFFFFu : ((1u << (8u * width)) - 1u);
         if (a.reg + width > sizeof(c->b)) return 0u; /* no extended capabilities */
         return cfg_get(*c, a.reg, width);
-#else
-        return config_read(c ? c->b : nullptr, a.reg, width);
-#endif
     }
 
     void write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
         const Address a = decode(space, offset);
         ConfigSpace *c = function_at(a);
-#ifdef PECTIN_CPP_REFERENCE
         if (!c || a.reg + width > sizeof(c->b)) return;
         for (uint32_t i = 0; i < width; ++i) {
             const uint8_t m = kWriteMask.b[a.reg + i];
             const uint8_t v = static_cast<uint8_t>(value >> (8u * i));
             c->b[a.reg + i] = static_cast<uint8_t>((c->b[a.reg + i] & ~m) | (v & m));
         }
-#else
-        config_write(c ? c->b : nullptr, kWriteMask.b, a.reg, width, value);
-#endif
     }
 
     int controller(unsigned device) const {
         if (device >= kFunctions) return -1;
         const auto bar = cfg_get(functions[device], 0x10, 4);
-#ifdef PECTIN_CPP_REFERENCE
         if (bar < kPciWindow || bar >= kPciWindow + kFunctions * kBarSize) return -1;
         return static_cast<int>((bar - kPciWindow) / kBarSize);
-#else
-        return pectin_usb_controller(bar);
-#endif
     }
+
+    int controller_for_space(uint32_t space) const {
+        const auto addr = decode(space, 0);
+        const int c = controller(addr.dev);
+        return addr.bus || addr.fn ? -1 : c;
+    }
+#else
+    uint32_t read(uint32_t space, uint32_t offset, uint32_t width) {
+        return pectin_usb_config_read(this, space, offset, width);
+    }
+
+    void write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
+        pectin_usb_config_write(this, &kWriteMask, space, offset, width, value);
+    }
+
+    int controller(unsigned device) const { return pectin_usb_controller(this, device); }
+    int controller_for_space(uint32_t space) const { return pectin_usb_controller_for_space(this, space); }
+#endif
 };
+
+#ifndef PECTIN_CPP_REFERENCE
+static_assert(kFunctions == 2 && sizeof(ConfigSpace) == 256 && alignof(ConfigSpace) == 1);
+static_assert(offsetof(ConfigSpace, b) == 0 && sizeof(ConfigSpace::b) == 256);
+static_assert(offsetof(Bridge, functions) == 0 && sizeof(Bridge) == 512 && alignof(Bridge) == 1);
+#endif
 
 } // namespace pectin::apple_usb

@@ -1,19 +1,28 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(["native/usb.hpp"], visibility = ["//tests/drivers:__pkg__"])
 
+USB_SRCS = [
+    "src/bridge.rs",
+    "src/ffi.rs",
+    "src/handoff.rs",
+    "src/lib.rs",
+]
+
 rust_static_library(
     name = "driver-usb",
-    srcs = [
-        "src/bridge.rs",
-        "src/ffi.rs",
-        "src/handoff.rs",
-        "src/lib.rs",
-    ],
+    srcs = USB_SRCS,
     crate_name = "pectin_driver_usb",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_test(
+    name = "unit",
+    srcs = USB_SRCS + ["src/bridge/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
 )
 
 rust_clippy_test(
@@ -31,6 +40,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:usb_bridge_cpp",
         "//tests/drivers:usb_bridge_rust",
         "//tests/drivers:usb_controller_cpp",
