@@ -3,15 +3,12 @@ set -eu
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-  -Idrivers/gpio -Idrivers/i2c -Idrivers/spi -Idrivers/serial -Idrivers/wifi -Iplatform/bcm2712 \
-  tests/drivers/header_test.cpp -o "$work/header"
-"$work/header"
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
+    //tests/drivers:header_cpp //tests/drivers:header_rust //tests/drivers:rp1_cpp //tests/drivers:rp1_rust
 xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
   -Idrivers/wifi -Idrivers/usb -Iplatform/bcm2712 tests/drivers/header_tree_test.cpp kernel/shim/console.cpp -o "$work/tree"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-  -Idrivers/gpio -Iplatform/bcm2712 tests/drivers/rp1_test.cpp -o "$work/rp1"
-"$work/rp1"
 firmware=${2:-inputs/firmware/bcm2712-rpi-5-b.dtb}
 xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
   -Idrivers/wifi -Iplatform/bcm2712 tests/drivers/led_tree_test.cpp -o "$work/led"

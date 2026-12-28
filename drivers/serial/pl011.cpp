@@ -1,6 +1,6 @@
 #include "controller.hpp"
 #include "rp1.hpp"
-#include "line.hpp"
+#include "../../crates/driver-serial/native/line.hpp"
 
 namespace pectin::header {
 namespace {

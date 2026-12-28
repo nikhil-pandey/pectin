@@ -258,6 +258,8 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
     """Link only the freestanding entry points used by the driver."""
     entry_points = {
         "hevc-commands": ("hfe_sizes", "hfe_registers", "hfe_check_fifo"),
+        "driver-gpio": ("pectin_gpio_accepts", "pectin_gpio_permits", "pectin_gpio_valid"),
+        "driver-i2c": ("pectin_i2c_transfer",),
         "driver-power": (
             "pectin_button_gio_reg", "pectin_button_pin_fsel", "pectin_button_pin_pull",
             "pectin_button_level_is_pressed", "pectin_button_line_is_input", "pectin_button_bus_reads_valid",
@@ -279,6 +281,11 @@ def build_rust_objects(root: Path, build: Path) -> list[Path]:
             "pectin_fan_sample", "pectin_fan_request", "pectin_fan_release",
             "pectin_fan_emergency", "pectin_fan_filter", "pectin_fan_slew",
         ),
+        "driver-serial": (
+            "pectin_serial_divisor", "pectin_serial_valid", "pectin_serial_format",
+            "pectin_serial_receive_event", "pectin_serial_queue_flags",
+        ),
+        "driver-spi": ("pectin_spi_divisor", "pectin_spi_exchange"),
         "platform-bcm2712": (
             "pectin_board_format_product_name", "pectin_board_decode_soc_name",
             "pectin_board_decode_chip_revision", "pectin_board_format_housing_color",

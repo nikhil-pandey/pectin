@@ -1,7 +1,17 @@
+#ifdef PECTIN_RUST_HEADER
+#include "../../crates/driver-gpio/native/requests.hpp"
+#include "../../crates/driver-serial/native/line.hpp"
+#include "../../crates/driver-i2c/native/transaction.hpp"
+#include "../../crates/driver-spi/native/ssi.hpp"
+// Calls across the Rust ABI can only be checked at runtime.
+#define CHECK_LINE(...) assert((__VA_ARGS__))
+#else
 #include "requests.hpp"
 #include "line.hpp"
 #include "transaction.hpp"
 #include "ssi.hpp"
+#define CHECK_LINE(...) static_assert(__VA_ARGS__)
+#endif
 #include <cassert>
 #include <vector>
 #include <cstdio>
@@ -64,14 +74,14 @@ struct Ssi {
 int main(){
     using namespace header;
     constexpr serial::Line wire{230400,16,1,2,false};
-    static_assert(wire.valid() && wire.format()==0x70 && wire.divisor()==1736);
-    static_assert(serial::Line{19200,14,3,4,false}.format()==0x5e);
-    static_assert(!serial::Line{0,16,1,2,false}.valid());
-    static_assert(!serial::Line{94,16,1,2,false}.valid());
-    static_assert(!serial::Line{230400,15,1,2,false}.valid());
-    static_assert(serial::receiveEvent(0x872)==serial::pd_op(26));
-    static_assert(serial::receiveEvent(0x221)==serial::pd_op(24));
-    static_assert(serial::receiveEvent(0x1ff)==serial::pd_op(23));
+    CHECK_LINE(wire.valid() && wire.format()==0x70 && wire.divisor()==1736);
+    CHECK_LINE(serial::Line{19200,14,3,4,false}.format()==0x5e);
+    CHECK_LINE(!serial::Line{0,16,1,2,false}.valid());
+    CHECK_LINE(!serial::Line{94,16,1,2,false}.valid());
+    CHECK_LINE(!serial::Line{230400,15,1,2,false}.valid());
+    CHECK_LINE(serial::receiveEvent(0x872)==serial::pd_op(26));
+    CHECK_LINE(serial::receiveEvent(0x221)==serial::pd_op(24));
+    CHECK_LINE(serial::receiveEvent(0x1ff)==serial::pd_op(23));
     serial::Queue q{};
     for (unsigned i=0;i<q.capacity;++i) q.push(uint8_t(i));
     assert(q.flags()&serial::kPdSTxqFull);

@@ -49,8 +49,8 @@ The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical
 That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
 their original implementations. The driver build includes host-verified Rust code for
 [fan control](#phase-11-fan-control-pilot), the [real-time clock](#phase-11-real-time-clock),
-[power management](#phase-11-power-management) and [board identity](#phase-12-board-identity).
-Track their hardware checks separately from the 38 C paths.
+[power management](#phase-11-power-management), [board identity](#phase-12-board-identity) and the
+[expansion header](#phase-13-expansion-header). Track their hardware checks separately from the 38 C paths.
 
 ## Migration roadmap
 
@@ -80,7 +80,10 @@ flowchart TD
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
     Identity --> IdentityPi["Pi 5 identity check pending<br/>System Information and About This Mac"]
     IdentityPi --> Finish
-    Identity --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
+    Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
+    Header --> HeaderPi["Pi 5 header checks pending<br/>Pin access, UART loopback and bus transfers"]
+    HeaderPi --> Finish
+    Header --> Board["11–14 · Remaining sensors, platform,<br/>peripherals and kernel interfaces"]
     Board --> Drivers["15–19 · Network, media, storage,<br/>display and GPU drivers"]
     Drivers --> Metal["20 · Metal and Objective-C"]
     Resources --> Host["21 · Host tools and installer"]
@@ -91,9 +94,9 @@ flowchart TD
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
-    class C,Fan,RTC,Power,Identity integrated
+    class C,Fan,RTC,Power,Identity,Header integrated
     class Tools,Native moved
-    class Pi,FanPi,RtcPi,PowerPi,IdentityPi pending
+    class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi pending
 ```
 
 Update this roadmap, the detailed diagram and the relevant file map in the same change as each milestone.
@@ -410,6 +413,17 @@ flowchart TD
     Sysinfo --> BoardRevision[Product name, processor and board picture selection]
     Sysinfo --> ChipRevision[BCM2712 chip revision]
     Sysinfo -.-> IdentityAbi[Board identity interface]
+    Drivers --> HeaderDriver[RP1 GPIO, I²C and SPI user clients]
+    HeaderDriver --> Requests[Controller access and request validation]
+    HeaderDriver --> I2c[DesignWare I²C transactions]
+    HeaderDriver --> Spi[SPI clock divisor and full-duplex transfers]
+    HeaderDriver -.-> HeaderAbi[GPIO request and bus transaction interfaces]
+    I2c --> BusIo[Register access and interrupt waits]
+    Spi --> BusIo
+    Drivers --> SerialDriver[PL011 and IOSerialFamily]
+    SerialDriver --> SerialQueue[Native UART queue storage and byte operations]
+    SerialDriver --> Line[UART divisor, framing, receive events and queue flags]
+    SerialDriver -.-> SerialAbi[UART line interface]
     Installer --> Metal[Metal plug-in]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -627,11 +641,13 @@ flowchart TD
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef moved fill:#1f6feb,color:#fff
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
+    class HeaderAbi,SerialAbi moved
     classDef integrated fill:#238636,color:#fff
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
     class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
     class BoardRevision,ChipRevision integrated
+    class Requests,I2c,Spi,Line integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
@@ -726,6 +742,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Other sensors and activity LED integration remain native. |
 | 12. Platform | [Board identity](#phase-12-board-identity) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Other board discovery, RP1 support and mailbox transport are still pending. |
+| 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
 
 ### Apple silicon host verification
 
@@ -2006,19 +2023,71 @@ Retain the C++ reference until these checks pass.
 
 ### Phase 13 expansion header
 
-The baseline at `5db2ca2` defines the following work for the RP1 GPIO, UART, I²C and SPI drivers. Keep pin
-ownership, register access, interrupt waits and IOKit integration in C++. The
-[I²C timing calculation](../drivers/i2c/designware.hpp) shared with the camera stays native and supplies
-the timing values to Rust.
+**C++ baseline.** At `5db2ca2`, the [header suite](../tests/drivers/run_header_tests.sh) passed with five
+firmware device trees. The [boot device](../tests/drivers/run_bootdev_tests.sh),
+[startup](../tests/drivers/run_startup_tests.sh), [camera](../tests/drivers/run_cam_tests.sh) and
+[Bluetooth](../tests/drivers/run_bluetooth_tests.sh) suites also passed.
 
-**Native source move.** Before the Rust port, move UART queue storage and the `clear`, `push` and `pop` methods
-from [line.hpp](../drivers/serial/line.hpp) into [queue.hpp](../drivers/serial/queue.hpp). Each `line.hpp`
-defines `Queue::event()` and `Queue::flags()`. The native `event()` wrapper checks for an empty queue before
-calling `receiveEvent`.
+**Native source move.** Revision `8f48b99` moved UART queue storage and the `clear`, `push` and `pop` methods
+from [line.hpp](../drivers/serial/line.hpp) into [queue.hpp](../drivers/serial/queue.hpp). Both implementations
+share the queue and define `Queue::event()` and `Queue::flags()` in their own `line.hpp`. The native `event()`
+wrapper checks for an empty queue before calling `receiveEvent`.
 
-| C++ unit | Planned Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
+| C++ unit at `8f48b99` | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
-| [GPIO and bus request checks](../drivers/gpio/requests.hpp) · `accepts`, `permits`, `valid` | `driver-gpio/src/requests.rs` | — | — | — | — | — |
-| [UART line settings, receive events and queue flags](../drivers/serial/line.hpp) · `Line`, `receiveEvent`, `Queue::flags` | `driver-serial/src/line.rs` | — | — | — | — | — |
-| [I²C transactions](../drivers/i2c/transaction.hpp) · `transfer` and `Result` | `driver-i2c/src/transaction.rs` | — | — | — | — | — |
-| [SPI transactions](../drivers/spi/ssi.hpp) · `divisor` and `exchange` | `driver-spi/src/ssi.rs` | — | — | — | — | — |
+| [GPIO and bus request checks](../drivers/gpio/requests.hpp) · `accepts`, `permits`, `valid` | [`driver-gpio/src/requests.rs`](../crates/driver-gpio/src/requests.rs) | ✓ | ✓ | ✓ | — | — |
+| [UART line settings, receive events and queue flags](../drivers/serial/line.hpp) · `Line`, `receiveEvent`, `Queue::flags` | [`driver-serial/src/line.rs`](../crates/driver-serial/src/line.rs) | ✓ | ✓ | ✓ | — | — |
+| [I²C transactions](../drivers/i2c/transaction.hpp) · `transfer` and `Result` | [`driver-i2c/src/transaction.rs`](../crates/driver-i2c/src/transaction.rs) | ✓ | ✓ | ✓ | — | — |
+| [SPI transactions](../drivers/spi/ssi.hpp) · `divisor` and `exchange` | [`driver-spi/src/ssi.rs`](../crates/driver-spi/src/ssi.rs) | ✓ | ✓ | ✓ | — | — |
+
+**Driver interfaces.** The [RP1 driver](../drivers/gpio/header.cpp) checks the IOKit argument sizes before
+calling the [GPIO adapter](../crates/driver-gpio/native/requests.hpp). Rust checks the controller and user
+permissions, then borrows the 40-byte [request header](../drivers/gpio/RP1IO.h) to validate the fields.
+C++ retains pin ownership. The [UART driver](../drivers/serial/pl011.cpp) passes line settings, receive samples
+and queue dimensions by value through the [line adapter](../crates/driver-serial/native/line.hpp). The driver
+still handles flow control and applies the divisor and frame format to the PL011.
+
+The [I²C](../crates/driver-i2c/native/transaction.hpp) and [SPI](../crates/driver-spi/native/ssi.hpp)
+adapters lend Rust separate request and reply buffers for one transaction under the bus lock. Rust sequences
+the transfer. Synchronous C++ callbacks access registers, wait for interrupts and drive the SPI chip select.
+The clock callback adds timeout offsets at the caller's clock width. Rust then adds the SPI transfer
+duration in 64 bits. The [I²C timing calculation](../drivers/i2c/designware.hpp) stays in C++ because
+the [camera driver](../drivers/camera/cam_rp1_regs.hpp) shares it.
+
+**Host verification.** On Apple silicon, both implementations passed the [header](../tests/drivers/header_test.cpp)
+and [RP1](../tests/drivers/rp1_test.cpp) workloads through [Bazel](../tests/drivers/BUILD.bazel). The eight
+checks for UART line settings and receive events run at compile time in C++ and at runtime across the Rust
+interface. The header suite passed again with all five firmware trees. The boot device, startup, camera
+and Bluetooth suites also passed on the updated build.
+
+All 118 Bazel tests passed without cached test results in each of the default, release and native sanitizer
+profiles. The sanitizer build instrumented the native code with ASan and UBSan. Rust was uninstrumented.
+All 12 freestanding ARM64 build and lint targets and both [notice tests](../tests/test_notices.py) passed.
+
+Temporary comparisons against `5db2ca2` used optimized Rust without sanitizer instrumentation. Both optimized
+and ASan/UBSan C++ callers matched 16,647,936 GPIO and bus requests, 196,620 controller checks, 655,400
+permission checks, 6,268,482 UART settings, 131,072 receive samples and 81,921 queue states.
+
+With ASan/UBSan C++ callers, the bus comparison matched 2,045,977 SPI divisor pairs, 3,459 SPI exchanges
+and 4,786 I²C transfers. All 4,781,824 register accesses, clock reads, chip select changes and waits matched
+in order. The 4,699 calls to the I²C timing helper also matched. Cases included clock wraparound, aborts,
+address NACKs and cleanup. The temporary comparison forced an SPI wait followed by successful completion.
+The existing SPI workload still checks that its transfer completes without waiting.
+
+**Production build.** Disassembly of the linked 26B131 driver confirmed calls from `header.o` and `pl011.o`
+to all 11 Rust entry points. Relative to `5db2ca2`, `.text` grew by 1,280 bytes. The sizes of `.rodata`,
+`.data` and `.bss` were unchanged. The rebuilt runtime passed [verification](../tests/runtime.py) with arm64
+and arm64e Metal slices. The optional Intel slice was absent.
+
+**Next hardware check.** Run the [header workload](../tests/pi/header_io.c) on the 8 GB Pi 5 with the
+[standard header configuration](header.md#controller-discovery). Start with nothing connected to the header.
+
+1. Run without arguments to check controller isolation and open UART0 at 115200 baud, 8N1.
+2. Run `--empty-header` as a desktop user to check GPIO17 pulls, edge timeout, output and exclusive access.
+   Confirm that I²C1 reports no device at `0x44` and SPI0 transfers four bytes at 1 MHz on CE0.
+3. Run `--logged-out` over SSH as a non-root user who is signed out of the desktop. Inventory should succeed
+   and the pin claim should fail.
+4. Power down before connecting UART0 TX to RX on [physical pins 8 and 10](header.md). With only that jumper
+   attached, run `--loopback` and compare all 512 bytes.
+
+Keep the four C++ references until the corresponding hardware checks pass.

@@ -103,3 +103,85 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
         ("rust", "crates/platform-bcm2712/native", "//crates/platform-bcm2712:native/board_identity.hpp"),
     ]
 ]
+
+_HEADER_DRIVERS = [
+    "//crates/driver-gpio",
+    "//crates/driver-i2c",
+    "//crates/driver-serial",
+    "//crates/driver-spi",
+]
+
+[
+    cc_test(
+        name = "header_" + implementation,
+        size = "small",
+        srcs = [
+            "header_test.cpp",
+            "//:drivers/gpio/RP1IO.h",
+            "//:drivers/gpio/pins.hpp",
+            "//:drivers/i2c/designware.hpp",
+            "//:drivers/serial/queue.hpp",
+            "//:drivers/serial/stream.hpp",
+        ] + headers,
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/gpio",
+            "-Idrivers/i2c",
+            "-Idrivers/serial",
+            "-Idrivers/spi",
+        ],
+        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else [],
+        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS],
+        deps = _HEADER_DRIVERS if implementation == "rust" else [],
+    )
+    for implementation, headers in [
+        (
+            "cpp",
+            [
+                "//:drivers/gpio/requests.hpp",
+                "//:drivers/i2c/transaction.hpp",
+                "//:drivers/serial/line.hpp",
+                "//:drivers/spi/ssi.hpp",
+            ],
+        ),
+        (
+            "rust",
+            [
+                "//crates/driver-gpio:native/requests.hpp",
+                "//crates/driver-i2c:native/transaction.hpp",
+                "//crates/driver-serial:native/line.hpp",
+                "//crates/driver-spi:native/ssi.hpp",
+            ],
+        ),
+    ]
+]
+
+[
+    cc_test(
+        name = "rp1_" + implementation,
+        size = "small",
+        srcs = [
+            "rp1_test.cpp",
+            "//:drivers/gpio/RP1IO.h",
+            "//:drivers/gpio/pins.hpp",
+            "//:platform/bcm2712/pcie.hpp",
+            "//:platform/bcm2712/rp1_endpoint.hpp",
+            "//:platform/bcm2712/rp1_msi.hpp",
+            header,
+        ],
+        copts = [
+            "-std=c++20",
+            "-UNDEBUG",
+            "-Idrivers/gpio",
+            "-Iplatform/bcm2712",
+        ],
+        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-gpio:__pkg__"],
+        deps = ["//crates/driver-gpio"] if implementation == "rust" else [],
+    )
+    for implementation, header in [
+        ("cpp", "//:drivers/gpio/requests.hpp"),
+        ("rust", "//crates/driver-gpio:native/requests.hpp"),
+    ]
+]

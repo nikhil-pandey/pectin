@@ -1,6 +1,10 @@
 #include "rp1_endpoint.hpp"
 #include "rp1_msi.hpp"
+#ifdef PECTIN_RUST_HEADER
+#include "../../crates/driver-gpio/native/requests.hpp"
+#else
 #include "requests.hpp"
+#endif
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
