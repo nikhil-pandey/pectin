@@ -11,16 +11,21 @@ ip link set lo up
 insmod /lib/af_packet.ko
 echo "Pectin recovery starting"
 
-# BusyBox udhcpc keeps its lease across carrier loss. Drop stale routes and
-# request a fresh lease when a cable is moved or the radio reassociates.
+# BusyBox udhcpc keeps its lease across carrier loss. Check the kernel's
+# loss count too, since a link can drop and recover between polls.
 network() {
-    local device="$1" client
+    local device="$1" link="/sys/class/net/$1" client carrier initial_losses losses
     until ip link set "$device" up 2>/dev/null; do sleep 1; done
     while :; do
-        until [ "$(cat /sys/class/net/"$device"/carrier)" = 1 ]; do sleep 1; done
+        until read -r initial_losses < "$link/carrier_down_count" &&
+              read -r carrier < "$link/carrier" && [ "$carrier" = 1 ]; do
+            sleep 1
+        done
         udhcpc -f -i "$device" -x hostname:pctl-recovery -s /etc/lease &
         client=$!
-        while kill -0 "$client" 2>/dev/null && [ "$(cat /sys/class/net/"$device"/carrier)" = 1 ]; do
+        while kill -0 "$client" 2>/dev/null &&
+              read -r carrier < "$link/carrier" && [ "$carrier" = 1 ] &&
+              read -r losses < "$link/carrier_down_count" && [ "$losses" = "$initial_losses" ]; do
             sleep 2
         done
         kill "$client" 2>/dev/null
