@@ -343,6 +343,10 @@ name = "pectin-tools-gpu-test"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-tools-image-builder"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-tools-lab"
 version = "0.1.0"
 dependencies = [

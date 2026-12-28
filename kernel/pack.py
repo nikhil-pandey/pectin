@@ -8,8 +8,8 @@ from pathlib import Path
 if os.environ.get("PECTIN_PROBES_DIR"): sys.path.insert(0, os.environ["PECTIN_PROBES_DIR"])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from freestanding import build_archive, verify_code
-from image import BootArguments, ImageLayout, align64
+from freestanding import build_archive, build_host_tool, verify_code
+from image import ImageLayout, align64
 from appledt import DeviceTree, Property
 from usb_bridge import add_usb_bridge
 from nvram import NVRAMBootSpec, empty_bank
@@ -1068,18 +1068,19 @@ msg_trng_ok: .ascii "[pectin:boot] iproc-rng200 seeded /chosen/random-seed (256B
         parts.append(args.extra_args.strip())
     cmdline = " ".join(parts).encode()
     print(f"[pectin:pack] boot-args: {cmdline.decode()}")
-    arguments = BootArguments(
-        virtual=VIRT_BASE, physical=PHYS_BASE, managed=managed_mem, actual=dram_size,
-        reserved_end=top_kd, framebuffer=fb_fallback_pa, stride=fb_stride,
-        width=fb_width, height=fb_height, tree=DT_PA, tree_length=len(dt_blob),
-        command=cmdline,
-    )
+    tool = build_host_tool("tools-image-builder")
+    fields = struct.pack("<11Q", VIRT_BASE, PHYS_BASE, managed_mem, dram_size, top_kd,
+                         fb_fallback_pa, fb_stride, fb_width, fb_height, DT_PA, len(dt_blob))
+    result = subprocess.run([tool], input=fields + cmdline, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode().strip() or "Boot argument encoding failed")
+    arguments, serial_slot, serial_suffix = struct.unpack("<4096sI9s", result.stdout)
 
     # 4. Pack Stage-1 ARM64 Linux Image header + payloads into kernel_2712.img
     splash_blob = Path(args.splash).read_bytes() if args.splash else b""
     layout = ImageLayout(
         0x6000, MBOX_BUF_PA - STAGE_ADDR,
-        el2=el2_blob, records=tc_blob, tree=dt_blob, arguments=arguments.encode(),
+        el2=el2_blob, records=tc_blob, tree=dt_blob, arguments=arguments,
         kernel=kc_blob, wifi=wifi_payload, bluetooth=hcd_payload,
     )
     asm = f"""
@@ -1321,7 +1322,7 @@ console_recorded:
      * Byte stores work before the MMU even at an unaligned command end. */
     cbz     x20, serial_done
     tbz     x25, #0, serial_done      /* verboseUart */
-    ldr     x9, ={hex(BA_PA + arguments.serial_slot())}
+    ldr     x9, ={hex(BA_PA + serial_slot)}
     adr     x10, serial_suffix
 serial_copy:
     ldrb    w11, [x10], #1
@@ -1509,7 +1510,7 @@ msg_dram_8g:  .asciz "[pectin:boot] Dynamic DRAM: 8 GB configured from OTP board
 msg_dram_16g: .asciz "[pectin:boot] Dynamic DRAM: 16 GB configured from OTP board rev\\r\\n"
 
 .balign 4
-serial_suffix: .asciz "{arguments.serial_suffix.decode()}"
+serial_suffix: .asciz "{serial_suffix.decode()}"
 .balign 4
 splash_rle:
     .incbin "splash.bin"

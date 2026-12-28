@@ -1,0 +1,41 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+IMAGE_SRCS = [
+    "src/boot_args.rs",
+    "src/main.rs",
+]
+
+rust_binary(
+    name = "tools-image-builder",
+    srcs = IMAGE_SRCS,
+    crate_name = "pectin_tools_image_builder",
+    edition = "2024",
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = IMAGE_SRCS + ["src/tests.rs"],
+    crate_root = "src/main.rs",
+    edition = "2024",
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":tools-image-builder", ":unit"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":tools-image-builder", ":unit"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        ":unit",
+    ],
+)

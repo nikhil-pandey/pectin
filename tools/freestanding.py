@@ -1,4 +1,4 @@
-"""Build and inspect CPU support archives for the freestanding AArch64 target."""
+"""Build host tools and inspect support archives for the freestanding AArch64 target."""
 from pathlib import Path
 import re
 import subprocess
@@ -8,6 +8,16 @@ ROOT = Path(__file__).resolve().parents[1]
 # The installer signature check can invoke the Rosetta build directly,
 # before kernel/build.py adds the Homebrew LLVM tools to PATH.
 LLVM_BIN = Path("/opt/homebrew/opt/llvm/bin") if sys.platform == "darwin" else Path()
+
+
+def build_host_tool(component: str) -> Path:
+    (ROOT / "build/kernel").mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
+        "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/host-bazel-",
+        f"//crates/{component}",
+    ], cwd=ROOT, check=True)
+    return (ROOT / "build/kernel/host-bazel-bin/crates" / component / component).resolve(strict=True)
 
 
 def build_archive(component: str, *flags: str) -> Path:
