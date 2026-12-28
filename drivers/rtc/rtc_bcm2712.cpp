@@ -16,7 +16,7 @@ constexpr char name[] = "PectinRTC";
 constexpr uint32_t object_bytes = 512;
 CustomMetaClass metadata{};
 IOService *service{};
-IOLock *write_lock{};
+IOLock *clock_lock{};
 Clock<Firmware> clock{};
 unsigned rejected{};
 
@@ -70,6 +70,8 @@ void publish_snapshot(IOService *target, const Snapshot &state) noexcept {
 }
 
 long read_seconds(void *) noexcept {
+    // A writer must not publish a newer value between this sample and its publication.
+    platform::ScopedIoLock guard(clock_lock);
     const auto value = clock.sample();
     publish_time(service, value);
     return value.seconds();
@@ -81,13 +83,18 @@ void read_utc(void *self, unsigned long *seconds, unsigned int *ns) noexcept {
     if (ns) *ns = 0;
 }
 
-void store(uint64_t seconds, uint32_t ns, bool keep_offset = false) noexcept {
+void store(uint64_t seconds, uint32_t ns, const int64_t *new_offset = nullptr) noexcept {
     Change result;
     uint32_t written = 0;
     {
-        platform::ScopedIoLock guard(write_lock);
-        if (has_monotonic && !keep_offset)
+        platform::ScopedIoLock guard(clock_lock);
+        // Keep the converted time and its saved start together across competing IORTC and sysctl writes.
+        if (new_offset) {
+            calendar_offset = *new_offset;
+            if (!offset::to_calendar(calendar_offset, monotonic_usecs(), seconds, ns)) return;
+        } else if (has_monotonic) {
             calendar_offset = offset::from_calendar(seconds, ns, monotonic_usecs());
+        }
         result = clock.update(seconds, ns, now_usec(), written);
         if (result == Change::stored) publish_time(service, {written, true});
         if (has_monotonic && (result == Change::stored || result == Change::deferred) &&
@@ -118,19 +125,12 @@ void write_utc(void *, unsigned long seconds, unsigned int ns) noexcept {
 int offset_handler(SysctlOid *oid, void *, int, SysctlReq *req) noexcept {
     int64_t value;
     {
-        platform::ScopedIoLock guard(write_lock);
+        platform::ScopedIoLock guard(clock_lock);
         value = calendar_offset;
     }
     const int error = kpi_sysctl_handle_quad(oid, &value, 0, req);
     if (error || !req->newptr) return error;
-    uint64_t seconds = 0;
-    uint32_t ns = 0;
-    {
-        platform::ScopedIoLock guard(write_lock);
-        calendar_offset = value;
-        if (!offset::to_calendar(value, monotonic_usecs(), seconds, ns)) return 0;
-    }
-    store(seconds, ns, true);
+    store(0, 0, &value);
     return 0;
 }
 
@@ -171,18 +171,21 @@ void register_calendar() noexcept {
         klog("[pectin:rtc] no PL031 monotonic clock, calendar offset not offered\n");
         return;
     }
-    // Read again: attaching the driver took time since the first sample.
-    const auto time = clock.sample();
-    monotonic.start = kpi_mach_continuous_time();
-    if (time.valid()) {
-        const uint32_t start = clock.start(time);
-        monotonic.base_usecs = (time.seconds() - start) * offset::kUsecPerSec;
-        calendar_offset = static_cast<int64_t>(start * offset::kUsecPerSec);
-        klog("[pectin:rtc] monotonic clock counts from %u\n", start);
-    } else {
-        monotonic.base_usecs = current;
+    {
+        // IORTC is live. Serialize the fresh sample and calendar setup with its writes.
+        platform::ScopedIoLock guard(clock_lock);
+        const auto time = clock.sample();
+        monotonic.start = kpi_mach_continuous_time();
+        if (time.valid()) {
+            const uint32_t start = clock.start(time);
+            monotonic.base_usecs = (time.seconds() - start) * offset::kUsecPerSec;
+            calendar_offset = static_cast<int64_t>(start * offset::kUsecPerSec);
+            klog("[pectin:rtc] monotonic clock counts from %u\n", start);
+        } else {
+            monotonic.base_usecs = current;
+        }
+        has_monotonic = true;
     }
-    has_monotonic = true;
 
     kpi_sysctl_unregister_oid(&kpi_pl031_sysctl_monotonicclock);
     kpi_sysctl_unregister_oid(&kpi_pl031_sysctl_monotonicclock_usecs);
@@ -271,17 +274,18 @@ bool register_rtc() noexcept {
 
     auto *resources = kpi_IOService_getResourceService();
     if (!resources) return false;
-    if (!write_lock) write_lock = kpi_IOLockAlloc();
+    if (!clock_lock) clock_lock = kpi_IOLockAlloc();
+    if (!clock_lock) return false;
     auto *instance = attach_clock(resources);
     if (!instance) return false;
     retire_previous_clocks(instance);
     kpi_IORegistryEntry_setName(instance, name, nullptr);
     kpi_IORegistryEntry_setPropStr(instance, "IOClass", name);
     publish_snapshot(instance, initial);
+    service = instance;
     kpi_IOService_start(instance, resources);
     kpi_IOService_registerService(instance, 0);
     kpi_IOService_publishResource("IORTC", reinterpret_cast<OSObject *>(instance));
-    service = instance;
 
     char status[64]{};
     format_battery_summary(initial.battery, status, sizeof status);
