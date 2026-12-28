@@ -1,6 +1,42 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
+# Let the Apple toolchain select its ASan definition of _FORTIFY_SOURCE.
+config_setting(
+    name = "sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
+[
+    cc_test(
+        name = "transfer_" + implementation,
+        size = "small",
+        srcs = [
+            "test_transfer.c",
+            "//crates/graphics-metal:native/transfer.h",
+            "//graphics/metal:pixels.h",
+            "//graphics/metal:transfer.h",
+        ],
+        copts = [
+            "-Igraphics/metal",
+            "-UNDEBUG",
+            "-Wall",
+            "-Werror",
+        ],
+        features = select({
+            ":sanitize": ["asan"],
+            "//conditions:default": [],
+        }),
+        local_defines = ["PECTIN_RUST_METAL_TEXTURE"] if implementation == "rust" else [],
+        visibility = ["//crates/graphics-metal:__pkg__"],
+        deps = ["//crates/graphics-metal:device"] if implementation == "rust" else [],
+    )
+    for implementation in [
+        "c",
+        "rust",
+    ]
+]
+
 cc_test(
     name = "offline_parity",
     size = "small",

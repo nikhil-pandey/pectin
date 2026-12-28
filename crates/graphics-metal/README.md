@@ -106,6 +106,7 @@ and [chain conversion](../../graphics/metal/packaging/slice.hpp) at `fa7c578`. T
 [Cam396's Project Malum](../../ACKNOWLEDGMENTS.md) layouts and shading model under the
 [MIT license](../../third_party/licenses/cam396.txt). The C++ sources remain available for comparison.
 
-Run `bazelisk test //crates/graphics-metal:tests` to check the Rust targets and exercise both slice implementations
-against the [SDK assertions](../../tests/metal/test_slice.cpp) on macOS. With the [runtime inputs](../../docs/runtime.md)
+Run `bazelisk test //crates/graphics-metal:tests` to check the Rust targets, run both transfer planners against
+the [texture boxes](../../tests/graphics/test_transfer.c) and exercise both slice implementations against the
+[SDK assertions](../../tests/metal/test_slice.cpp) on macOS. With the [runtime inputs](../../docs/runtime.md)
 available, run `make graphics`, `make test-graphics` and `make test-metal` for the generated programs and signed bundle.
