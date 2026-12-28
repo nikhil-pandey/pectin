@@ -77,7 +77,8 @@ def source_key(build, intel):
     h = hashlib.sha256(build.encode() + b" with Intel apps" * intel)
     for recipe in [build + ".json", "prepare.py", "sources.py", "restore.py"]:
         h.update(Path(__file__).with_name(recipe).read_bytes())
-    # cmdline.txt is rendered separately for each drive, even on a cache hit.
+    # tools-installer renders cmdline.txt and applies optional settings separately
+    # for each drive, even on a cache hit. Only the base config ships in the runtime.
     h.update((ROOT / "config/config.txt").read_bytes())
     for name in [".bazelversion", "MODULE.bazel", "MODULE.bazel.lock", "BUILD.bazel", "REPO.bazel",
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/freestanding.py"]:
@@ -181,7 +182,8 @@ def main():
             layout.assemble(args.work, directory, runtime, args.size, args.account,
                             auto_login=args.auto_login, ssh=args.ssh, ssh_key=args.ssh_key,
                             hdmi_boot=args.hdmi_boot, uart_log=args.uart_log,
-                            uart_console=args.uart_console, fan_curve=args.fan_curve, intel=args.intel_apps)
+                            uart_console=args.uart_console, fan_curve=args.fan_curve,
+                            intel=args.intel_apps, prebuilt=args.runtime is not None)
 
 
 if __name__ == "__main__":

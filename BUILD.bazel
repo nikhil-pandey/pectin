@@ -6,6 +6,14 @@ exports_files([
 
 exports_files(
     [
+        "config/cmdline.txt",
+        "config/config.txt",
+    ],
+    visibility = ["//crates/tools-installer:__pkg__"],
+)
+
+exports_files(
+    [
         "drivers/audio/hdmi_audio_bcm2712.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.hpp",

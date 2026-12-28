@@ -1,6 +1,7 @@
 """Produce partition-sized files. The privileged writer only copies and verifies byte ranges."""
 import base64
 import binascii
+from functools import cache
 import getpass
 import hashlib
 import json
@@ -20,6 +21,7 @@ import apfs
 import progress
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+from freestanding import build_host_tool
 from rosetta import adapt
 
 MIB = 1024 * 1024
@@ -169,7 +171,31 @@ QUIET_FAN_CURVE = (
 )
 
 
+@cache
+def installer_tool():
+    if os.geteuid() == 0:
+        raise ValueError("Build installer tools as an unprivileged user")
+    return build_host_tool("tools-installer")
+
+
+def render_boot_file(template, *args):
+    result = subprocess.run([installer_tool(), *args], input=template.encode(), capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode().rstrip("\n") or "Failed to render boot settings")
+    return result.stdout.decode()
+
+
 def boot_command(template, root, *, hdmi_boot="logo", uart_log="brief"):
+    return render_boot_file(template, "cmdline", str(root), hdmi_boot, uart_log)
+
+
+def boot_config(template, *, uart_log="brief", uart_console="debug", fan_curve="default"):
+    return render_boot_file(template, "config", uart_log, uart_console, fan_curve)
+
+
+# Explicit --runtime installations require no source-build toolchain. Keep these
+# renderers as the comparison reference and never retry a failed Rust build here.
+def prebuilt_boot_command(template, root, *, hdmi_boot="logo", uart_log="brief"):
     """Bind the installer command line to the new system partition."""
     if hdmi_boot not in HDMI_BOOTS:
         raise ValueError(f"Unsupported HDMI boot mode: {hdmi_boot}")
@@ -197,7 +223,7 @@ def boot_command(template, root, *, hdmi_boot="logo", uart_log="brief"):
     return " ".join(words) + ("\n" if template.endswith("\n") else "")
 
 
-def boot_config(template, *, uart_log="brief", uart_console="debug", fan_curve="default"):
+def prebuilt_boot_config(template, *, uart_log="brief", uart_console="debug", fan_curve="default"):
     """Apply optional per-drive firmware UART and fan settings to BOOT/config.txt."""
     if uart_log not in UART_LOGS:
         raise ValueError(f"Unsupported UART log mode: {uart_log}")
@@ -263,19 +289,20 @@ def rosetta(work, release, usr):
 
 def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
              ssh_key=None, hdmi_boot="logo", uart_log="brief", uart_console="debug",
-             fan_curve="default", intel=False):
+             fan_curve="default", intel=False, prebuilt=False):
     if ssh_key and (not user or not ssh):
         raise ValueError("--ssh-key requires --account and --ssh")
     root = uuid4()
     primary, secondary, parts = partition_map(size, root)
     boot = work / "boot"
     shutil.copytree(runtime / "BOOT", boot)
+    command = prebuilt_boot_command if prebuilt else boot_command
+    config = prebuilt_boot_config if prebuilt else boot_config
     template = Path(__file__).resolve().parents[2] / "config/cmdline.txt"
-    (boot / "cmdline.txt").write_text(boot_command(template.read_text(), root,
-                                                   hdmi_boot=hdmi_boot, uart_log=uart_log))
+    (boot / "cmdline.txt").write_text(command(template.read_text(), root, hdmi_boot=hdmi_boot, uart_log=uart_log))
     config_path = boot / "config.txt"
-    config_path.write_text(boot_config(config_path.read_text(), uart_log=uart_log,
-                                       uart_console=uart_console, fan_curve=fan_curve))
+    config_path.write_text(config(config_path.read_text(), uart_log=uart_log,
+                                  uart_console=uart_console, fan_curve=fan_curve))
     (boot / ".metadata_never_index").touch()
     fat = work / "boot.cdr"
     volume(boot, fat, "BOOT", "MS-DOS FAT32", BOOT)
