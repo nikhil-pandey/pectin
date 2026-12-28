@@ -18,8 +18,8 @@ struct ControllerInfo {
     constexpr uint32_t intid() const { return rp1::msi::intid(line); }
 };
 constexpr ControllerInfo kControllers[kFunctions] = {
-    {0x200000ULL, rp1::msi::usb0},
-    {0x300000ULL, rp1::msi::usb1},
+    {kUsbOffset, rp1::msi::usb0},
+    {kUsbOffset + kBarSize, rp1::msi::usb1},
 };
 
 // AppleVirtualPlatformPCIEMSIController requires a valid frame even

@@ -7,9 +7,9 @@ namespace pectin::apple_usb {
 constexpr uint16_t kVendorRaspberryPi = 0x1de4u;
 constexpr uint16_t kDeviceRp1 = 0x0001u;
 
-/* The bridge `ranges` window (platform/device-tree/usb_bridge.py): PCI 0x40000000 + 2 MiB -> RP1
- * 0x1c00200000. */
+// Stage 1 maps the PCI window to both adjacent xHCI controllers on RP1.
 constexpr uint32_t kPciWindow = 0x40000000u;
+constexpr uint32_t kUsbOffset = 0x200000u;
 constexpr uint32_t kBarSize = 0x100000u;
 constexpr uint32_t kFunctions = 2u;
 

@@ -4,6 +4,17 @@ Apple’s `AppleUSBXHCIPCI` driver manages both RP1 USB controllers. Each contro
 
 ## USB startup
 
+The two PCI BARs occupy a fixed 2 MiB window at PCI address `0x40000000`. Firmware chooses where RP1 appears
+in CPU address space. A fixed CPU address let the handoff reach the controllers while Apple's PCI driver read
+unrelated memory on a [4 GB Pi 5](issues/open/059-usb-capability-read.md).
+
+The [packer](../platform/device-tree/usb_bridge.py) reserves the PCI child address with an empty parent range.
+Before IOKit enumerates PCI, [Stage 1](../kernel/shim/usb_bridge.cpp) uses the same
+[WIN0 and BAR1 translation](../platform/bcm2712/rp1_endpoint.hpp) as the driver. It writes the first controller's
+address relative to `arm-io` and the length covering both controllers. Failed discovery or a window outside
+`arm-io` leaves the length zero. This keeps the PCI layout stable across firmware configurations without
+assuming that RAM size determines the address or changing Apple's capability traversal.
+
 - If the USB drive and an internal NVMe drive share APFS identifiers, macOS can fail to mount Preboot. Use one of those drives at a time.
 - When booting from USB, the startup keystore persists in the drive's keystore partition. pectin reads and writes it through Apple's `IOBlockStorageDriver`, below the mounted volumes. A drive without that partition keeps the keystore in memory, and credentials stored there are lost on restart.
 

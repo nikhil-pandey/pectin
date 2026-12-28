@@ -617,6 +617,9 @@ def main():
     if wifi_descriptor:
         dt.put("/device-tree/chosen", "pi5-wifi-firmware", wifi_descriptor)
     dt_blob, dt_offs = dt.serialize_indexed()
+    usb_ranges, usb_len = dt_offs["/device-tree/arm-io/pcie/ranges"]
+    if usb_ranges % 4 or usb_len != 28 or dt_blob[usb_ranges + 12:usb_ranges + usb_len] != bytes(16):
+        raise ValueError("Invalid USB bridge range reservation")
     uart_reg, uart_len = dt_offs["/device-tree/arm-io/uart0/reg"]
     if uart_reg % 4 or uart_len != 16:
         raise ValueError("Invalid PL011 register layout")
@@ -1308,6 +1311,10 @@ mbox_done:
 console_recorded:
 {id_patch_asm}
 {fdt_patch_asm}
+    /* Skip the three PCI child address cells. */
+    ldr     x0, ={hex(DT_PA + usb_ranges + 12)}
+    ldr     x1, ={hex(base)}
+    bl      boot_usb_bridge
 {tb_patch_asm}
 {layout.transfer("arguments", BA_PA, RD_PA)}
     /* Leave the command terminated unless this UART can transmit.
@@ -1519,15 +1526,19 @@ console_stack_top:
         ld_s1 = Path(td) / "s1.ld"
         ld_s1.write_text("ENTRY(_start) SECTIONS { . = 0x80000; .text : { *(.text.boot) *(.text*) *(.rodata*) } }")
         root = SRC.parents[1]
-        helper = Path(td) / "console.o"
-        subprocess.run(["clang++", "--target=aarch64-none-elf", "-std=c++20", "-Oz",
-                        "-ffreestanding", "-nostdinc++", "-fno-exceptions", "-fno-rtti",
-                        "-mstrict-align", "-mgeneral-regs-only", "-fno-stack-protector",
-                        "-I", root / "drivers/wifi", "-I", root / "platform/bcm2712",
-                        "-c", SRC / "console.cpp", "-o", helper], check=True)
+        helpers = []
+        for name in ("console", "usb_bridge"):
+            helper = Path(td) / f"{name}.o"
+            subprocess.run(["clang++", "--target=aarch64-none-elf", "-std=c++20", "-Oz",
+                            "-ffreestanding", "-nostdinc++", "-fno-exceptions", "-fno-rtti",
+                            "-mstrict-align", "-mgeneral-regs-only", "-fno-stack-protector",
+                            "-I", root / "drivers/wifi", "-I", root / "drivers/usb",
+                            "-I", root / "platform/bcm2712",
+                            "-c", SRC / f"{name}.cpp", "-o", helper], check=True)
+            helpers.append(helper)
         subprocess.run([
             "aarch64-elf-gcc", "-ffreestanding", "-nostdlib",
-            "-Wl,-T," + str(ld_s1), str(s_file), str(helper), "-o", str(elf_file)
+            "-Wl,-T," + str(ld_s1), str(s_file), *helpers, "-o", str(elf_file)
         ], cwd=td, check=True)
         subprocess.run(["aarch64-elf-objcopy", "-O", "binary", str(elf_file), str(bin_file)], check=True)
         stage1_blob = bin_file.read_bytes()
