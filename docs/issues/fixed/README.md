@@ -5,6 +5,12 @@
 The fix column records the revision that changed the behavior. A fix can be present in the source while a failure
 case or its effect on the Pi still needs verification. Read the record for exactly what each check covered.
 
+## Hardware startup
+
+| ID | Change | Area | Fix | Host evidence | Pi 5 |
+| --- | --- | --- | --- | --- | --- |
+| P059 | [Map USB controllers from the firmware PCI window](059-usb-capability-read.md) | USB | `936d255` | Confirmed | Boot verified on 4 GB, USB input and 8 GB pending |
+
 ## Findings from the Rust audit
 
 These changes were identified by comparing implementations after the rewrite. P012 is part of the native AIR

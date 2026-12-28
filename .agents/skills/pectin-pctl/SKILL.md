@@ -12,6 +12,10 @@ Use the [lab guide](../../../tools/lab/README.md) for provisioning and the
 for the current interface. A prepared card boots Linux in RAM by default. The restricted SSH service accepts
 four commands. It provides no interactive shell or general file upload. Keep lab work local and off shared caches.
 
+[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) to identify the active OS.
+If the Pi is already running macOS, use [macOS SSH](../pectin-macos-ssh/SKILL.md) for live tests. Returning to
+recovery interrupts that session. A shared IP address does not imply a shared SSH host key.
+
 ## Check readiness without writing
 
 1. Reuse [Debug Probe capture](../pectin-debug-probe/SKILL.md) or start a reader if idle. Check the **current**
@@ -53,13 +57,13 @@ For a visual check, arrange [Comet HDMI capture](../pectin-comet/SKILL.md) befor
    If the connection drops, check UART before issuing any further command.
 4. On a panic, preserve the complete trace. After an authorized Pi-only power cycle, confirm a new default
    Linux boot, fresh DHCP lease and successful status. Update `PI` if the lease changed. Leave recovery ready.
-   On a successful macOS boot, follow the [hardware probe guide](../../../tests/pi/README.md) for the requested tests.
+   On macOS, verify the OS build and root disk over [SSH](../pectin-macos-ssh/SKILL.md) before running probes.
 
 ## Distinguish recovery from rollback
 
-The Pi 5 with 4 GB completed Linux → staged kernel → Darwin panic → manual power cycle → Linux → verified status.
-The [USB panic](../../../docs/issues/open/059-usb-capability-read.md) occurred before macOS SSH. This run verified
-the deployment and recovery path. It did not verify the desktop, the logo on HDMI or the 8 GB reference board.
+On a 4 GB Pi 5, a manual power cycle after a Darwin panic restored Linux and verified status. A subsequent
+[corrected kernel](../../../docs/issues/fixed/059-usb-capability-read.md) reached macOS login and SSH from the same
+card. The Comet was offline during deployment. UART and SSH cannot verify the startup logo.
 
 The firmware consumes the one-time request. A hard hang still needs a reset. Returning to Linux retains the selected
 trial image. When explicitly requested, `"$PCTL" rollback "$PI"` selects the original `kernel_2712.img` for a future

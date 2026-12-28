@@ -6,7 +6,7 @@ Apple’s `AppleUSBXHCIPCI` driver manages both RP1 USB controllers. Each contro
 
 The two PCI BARs occupy a fixed 2 MiB window at PCI address `0x40000000`. Firmware chooses where RP1 appears
 in CPU address space. A fixed CPU address let the handoff reach the controllers while Apple's PCI driver read
-unrelated memory on a [4 GB Pi 5](issues/open/059-usb-capability-read.md).
+unrelated memory on a [4 GB Pi 5](issues/fixed/059-usb-capability-read.md).
 
 The [packer](../platform/device-tree/usb_bridge.py) reserves the PCI child address with an empty parent range.
 Before IOKit enumerates PCI, [Stage 1](../kernel/shim/usb_bridge.cpp) uses the same

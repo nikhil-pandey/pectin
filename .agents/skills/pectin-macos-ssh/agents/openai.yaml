@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pectin macOS SSH"
+  short_description: "Inspect a running Pi and run macOS hardware probes"
+  default_prompt: "Use $pectin-macos-ssh to verify the running macOS build, startup disk, USB devices and cooling on the Pi."

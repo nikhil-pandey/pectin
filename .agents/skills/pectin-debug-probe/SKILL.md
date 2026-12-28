@@ -7,6 +7,10 @@ description: >-
 
 # Follow a Pi boot on UART
 
+[Choose a lab connection](../../../tools/lab/README.md#choose-a-lab-connection) before starting a capture. This setup
+uses receive-only UART for logs. Use [macOS SSH](../pectin-macos-ssh/SKILL.md) for commands after startup and
+the [Comet](../pectin-comet/SKILL.md) for remote video and input.
+
 ## Attach one reader
 
 Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to the Mac
@@ -45,6 +49,8 @@ the last match for any one string without the intervening boot boundaries.
 | `Link is Up` then `Pectin recovery address` | Use this lease for [pctl](../pectin-pctl/SKILL.md). Confirm with status. |
 | `TRYBOOT`, `tryboot.txt`, `pctl-stub.bin` and the requested image | Firmware selected the trial. Record the filename and bytes read. |
 | Pectin enters EL2, EL1, then Darwin | Kernel entry succeeded. Check root mount, login and probes separately. |
+| BSD root, APFS mount and launchd | Check Remote Login with the macOS identity. Verify display and USB input separately. |
+| `[pectin:thermal]` | Record the temperature and clock limits. Compare with [live cooling readings](../../../docs/cooling.md#monitoring-and-manual-boosts). |
 | `panic(cpu` | Capture through the backtrace and end of the panic report before requesting a reset. |
 
 For a silent UART, verify the listener, probe port, cable and boot profile. Check [Pectin UART settings](../../../docs/uart.md).
@@ -54,6 +60,7 @@ Avoid editing a provisioned card during diagnosis.
 
 Report the revision, board and RAM, OS build, boot source, last successful stage, PC, LR, ESR, FAR and relevant
 frames. Use matching symbols and account for the kernel slide. Compare a suspected USB panic with
-[P059](../../../docs/issues/open/059-usb-capability-read.md) while that issue is open. Both controllers reported
-ready before the observed failure, which also occurred with the Comet USB cable unplugged. Keep raw logs local.
+[P059](../../../docs/issues/fixed/059-usb-capability-read.md). A handoff message saying both controllers
+are ready preceded the original panic. Check Apple's port startup and BSD root before declaring progress.
+Keep raw logs local.
 Redact serial numbers, addresses, identifiers and keys from shared excerpts.

@@ -5,6 +5,22 @@ the same network. The [Rust CLI](../../crates/tools-lab/src/main.rs) controls a 
 It stages Pectin kernels on the SD card's FAT partition. Linux never mounts APFS. Keep the card, recovery
 archive and SSH host key private. This is an experimental lab setup for a trusted network.
 
+## Choose a lab connection
+
+| Task | Use | What to check |
+| --- | --- | --- |
+| Identify the running OS, capture a panic or find the recovery address | [Debug Probe](../../.agents/skills/pectin-debug-probe/SKILL.md) | Read UART from the latest reset. It works before networking and through a crash. |
+| Check the card, stage a kernel or request one boot | [pctl](../../.agents/skills/pectin-pctl/SKILL.md) | Use the restricted Linux recovery service on the Pi over Ethernet. |
+| Inspect drivers, copy probes or run hardware tests | [macOS SSH](../../.agents/skills/pectin-macos-ssh/SKILL.md) | Use the installed account and macOS host key once Remote Login responds. |
+| Check actual HDMI output, keyboard, mouse or virtual media remotely | [Comet](../../.agents/skills/pectin-comet/SKILL.md) | Network the KVM separately. HDMI carries video and USB carries input and media. |
+| Recover a hung Pi | Debug Probe and a Pi-only reset | Save the trace. With no remote power control, arrange a manual power cycle and verify Linux on UART. |
+
+With one Ethernet cable, keep it on the Pi for kernel trials and SSH. The Comet can stay offline for these.
+For simultaneous remote video and SSH, network both devices. A Tailscale connection to the Comet alone
+reaches only the KVM. Leave the probe connected to the Mac across reboots.
+
+## Recovery components
+
 | Component | Runs on | Responsibility |
 | --- | --- | --- |
 | [pctl](../../crates/tools-lab/src/main.rs) | Mac | Hash the local image and send commands and data over SSH. |

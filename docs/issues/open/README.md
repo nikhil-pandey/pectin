@@ -5,12 +5,6 @@
 Open records include reproduced failures, measurable costs and suspected problems. Each record states what would
 establish or rule out the problem. The revision identifies where the behavior was observed or the code changed.
 
-## Hardware startup
-
-| ID | Issue | Area | Seen at | Host evidence | Pi 5 |
-| --- | --- | --- | --- | --- | --- |
-| P059 | [Panic while reading USB controller capabilities](059-usb-capability-read.md) | USB | `67db4c3` | Inspected | Confirmed on 4 GB, 8 GB pending |
-
 ## Changes found in the Rust audit
 
 | ID | Issue | Area | Seen at | Host evidence | Pi 5 |

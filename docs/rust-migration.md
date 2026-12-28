@@ -584,7 +584,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 6. Compilers | Host verified (Linux and macOS ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
 | 7. Compositor | Host verified (Linux and macOS ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
-| 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached Darwin and [panicked during USB startup](issues/open/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
+| 9. CPU and hooks | Host verified (Linux and macOS ARM64) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 
 ### Apple silicon host verification
 
