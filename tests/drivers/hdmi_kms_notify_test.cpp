@@ -250,7 +250,7 @@ constexpr mbox::EdidTiming mode{
     .width = 1920, .height = 1080, .refresh_mhz = 60000,
     .h_blank = 280, .h_fp = 88, .h_sw = 44, .v_blank = 45, .v_fp = 4, .v_sw = 5,
     .pclk_hz = 148'500'000, .flags = mbox::kEdidFlagHPos | mbox::kEdidFlagVPos,
-    .vic = 16, .preferred = false,
+    .vic = 16, .preferred = false, .hdr_peak = 0,
 };
 void request(bool accept, mbox::EdidTiming t = mode, bool notify = true,
              uint64_t pa = 0x100000000ull, unsigned stride = 7680, unsigned slot = 0x600) {
@@ -565,7 +565,7 @@ int main(int argc, char **argv) {
         .width = 2560, .height = 1080, .refresh_mhz = 60001,
         .h_blank = 160, .h_fp = 48, .h_sw = 32, .v_blank = 31, .v_fp = 3, .v_sw = 10,
         .pclk_hz = 181'320'000, .flags = mbox::kEdidFlagHasDtd | mbox::kEdidFlagHPos,
-        .vic = 0, .preferred = true,
+        .vic = 0, .preferred = true, .hdr_peak = 0,
     };
     auto desktop = boot;
     desktop.refresh_mhz = 119951;
