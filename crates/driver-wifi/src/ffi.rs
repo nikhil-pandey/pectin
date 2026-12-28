@@ -11,7 +11,9 @@ use core::slice;
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
+use crate::radio;
 use crate::sdio::{self, CisInfo, Core, Cores, Transfer};
+use crate::station_ffi::ByteView;
 
 const _: () = {
     assert!(size_of::<CisInfo>() == 8 && align_of::<CisInfo>() == 2);
@@ -38,20 +40,6 @@ const _: () = {
     assert!(offset_of!(Glom, segments) == 0 && offset_of!(Glom, count) == 128);
     assert!(offset_of!(Glom, bytes) == 132);
 };
-
-/// # Safety
-/// A non-null pointer must lend len initialized bytes in one allocation,
-/// readable without mutation for 'a. Restrict 'a to the native call.
-pub(crate) unsafe fn bytes<'a>(data: *const u8, len: usize) -> Option<&'a [u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if data.is_null() || len > isize::MAX as usize {
-        return None;
-    }
-    // SAFETY: The caller guarantees the live allocation. Alignment is one.
-    Some(unsafe { slice::from_raw_parts(data, len) })
-}
 
 fn publish<T>(out: &mut MaybeUninit<T>, value: Option<T>) -> bool {
     if let Some(value) = value {
@@ -210,6 +198,48 @@ pub unsafe extern "C" fn pectin_wifi_cores(
     cores.is_some()
 }
 
+type ReadWord = unsafe extern "C" fn(*mut c_void, u32) -> u32;
+
+/// # Safety
+/// Keep the reader and mapping live through the call. The callback must
+/// synchronously read each requested aligned word, including a padded tail,
+/// without unwinding. Lend a disjoint writable output allocation exclusively
+/// for `size` bytes. The callback must not access that output.
+// SAFETY: native/radio.hpp keeps the reader on its stack. Callers supply
+// separate RAM for the HCD record, firmware scratch buffer or firmware tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_radio_copy_bytes(
+    context: *mut c_void,
+    read: ReadWord,
+    offset: u32,
+    dest: *mut MaybeUninit<u8>,
+    size: u32,
+) {
+    if size == 0 {
+        return;
+    }
+    // SAFETY: The caller owns the entire byte-aligned destination. It can be
+    // uninitialized. A u32 byte count fits isize on the 64-bit driver target.
+    let dest = unsafe { slice::from_raw_parts_mut(dest, size as usize) };
+    // SAFETY: The reader is live and each aligned load intersects the requested range.
+    radio::copy_bytes(|off| unsafe { read(context, off) }, offset, dest);
+}
+
+/// # Safety
+/// Keep the reader and mapping live through the call. The callback must
+/// synchronously read each aligned word covering `length` bytes, including
+/// a padded tail, without unwinding.
+// SAFETY: native/radio.hpp lends the reader on its stack for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_radio_firmware_crc32(
+    context: *mut c_void,
+    read: ReadWord,
+    length: u32,
+) -> u32 {
+    // SAFETY: The reader is live and the final word includes any Stage 1 padding.
+    radio::firmware_crc32(|off| unsafe { read(context, off) }, length)
+}
+
 /// # Safety
 /// Lend 32 initialized bytes read-only when present and a separate aligned,
 /// exclusively writable descriptor.
@@ -245,8 +275,9 @@ pub unsafe extern "C" fn pectin_wifi_fdt_property(
     let path = unsafe { CStr::from_ptr(path) }.to_bytes();
     // SAFETY: The property name is a live terminated string, too.
     let key = unsafe { CStr::from_ptr(key) }.to_bytes();
+    let copy = ByteView::new(tree, size as usize);
     // SAFETY: The caller holds this many bytes of the same immutable copy.
-    let tree = unsafe { bytes(tree, size as usize) };
+    let tree = unsafe { copy.as_slice() };
     let Some(value) = tree.and_then(|tree| firmware::property(tree, path, key)) else {
         return core::ptr::null();
     };
@@ -267,8 +298,9 @@ pub unsafe extern "C" fn pectin_wifi_board_mac(
     if size as usize > firmware::FDT_MAX {
         return false;
     }
+    let copy = ByteView::new(tree, size as usize);
     // SAFETY: The caller retains the initialized firmware copy.
-    let tree = unsafe { bytes(tree, size as usize) };
+    let tree = unsafe { copy.as_slice() };
     publish(out, tree.and_then(firmware::board_mac))
 }
 
@@ -293,8 +325,9 @@ pub unsafe extern "C" fn pectin_wifi_nvram(
     }
     // SAFETY: The caller supplies the exclusive output allocation, alignment one.
     let target = unsafe { slice::from_raw_parts_mut(out, capacity as usize) };
+    let input = ByteView::new(input, length as usize);
     // SAFETY: A complete read initialized the input prefix.
-    let source = unsafe { bytes(input, length as usize) };
+    let source = unsafe { input.as_slice() };
     source
         .and_then(|source| firmware::nvram(target, source, mac))
         .unwrap_or(0)
@@ -346,8 +379,9 @@ pub unsafe extern "C" fn pectin_wifi_glom_descriptor(
     count: u32,
     glom: &mut Glom,
 ) -> bool {
+    let packet = ByteView::new(data, if count > 128 { 0 } else { count as usize });
     // SAFETY: The native caller lends the descriptor from the current packet.
-    let descriptor = unsafe { bytes(data, if count > 128 { 0 } else { count as usize }) };
+    let descriptor = unsafe { packet.as_slice() };
     glom.parse(descriptor.unwrap_or_default())
 }
 
@@ -364,8 +398,9 @@ pub unsafe extern "C" fn pectin_wifi_validate_glom(
     if glom.count == 0 || glom.bytes > control::GLOM_LIMIT {
         return false;
     }
+    let packet = ByteView::new(buffer, glom.bytes as usize);
     // SAFETY: glom.bytes is the unpadded length of the completed read.
-    let Some(buffer) = (unsafe { bytes(buffer, glom.bytes as usize) }) else {
+    let Some(buffer) = (unsafe { packet.as_slice() }) else {
         return false;
     };
     let Some(outer) = control::header(buffer, control::GLOM_LIMIT) else {

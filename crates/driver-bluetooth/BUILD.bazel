@@ -1,31 +1,45 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     ["native/h4.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+BLUETOOTH_SRCS = [
+    "src/ffi.rs",
+    "src/h4.rs",
+    "src/hcd.rs",
+    "src/lib.rs",
+]
+
 rust_static_library(
     name = "driver-bluetooth",
-    srcs = [
-        "src/ffi.rs",
-        "src/h4.rs",
-        "src/lib.rs",
-    ],
+    srcs = BLUETOOTH_SRCS,
     crate_name = "pectin_driver_bluetooth",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
+    visibility = [
+        "//tests/drivers:__pkg__",
+        "//tests/wifi:__pkg__",
+    ],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = BLUETOOTH_SRCS + ["src/hcd/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-bluetooth"],
+    targets = [":driver-bluetooth", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-bluetooth"],
+    targets = [":driver-bluetooth", ":unit"],
 )
 
 test_suite(
@@ -33,6 +47,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:bluetooth_host_cpp",
         "//tests/drivers:bluetooth_host_rust",
         "//tests/drivers:bluetooth_port_cpp",

@@ -12,8 +12,12 @@ mod apple_ffi;
 mod control;
 mod ffi;
 mod firmware;
+mod radio;
 mod reports;
 mod reports_ffi;
 mod sdio;
 mod station;
 mod station_ffi;
+
+#[cfg(test)]
+mod tests;

@@ -9,7 +9,7 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
-use crate::{ffi, station};
+use crate::station;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -24,21 +24,29 @@ impl ByteView {
         count: 0,
     };
 
+    pub fn new(bytes: *const u8, count: usize) -> Self {
+        Self { bytes, count }
+    }
+
     /// # Safety
     /// A non-null pointer must name count initialized bytes in one immutable
-    /// allocation for the returned borrow.
+    /// allocation for the duration of the borrow of this view.
     pub unsafe fn as_slice(&self) -> Option<&[u8]> {
-        // SAFETY: The caller holds the frame or request while the slice is live.
-        unsafe { ffi::bytes(self.bytes, self.count) }
+        if self.count == 0 {
+            return Some(&[]);
+        }
+        if self.bytes.is_null() || self.count > isize::MAX as usize {
+            return None;
+        }
+        // SAFETY: The caller holds the initialized range while the view is borrowed.
+        // The length fits isize and the required alignment is one.
+        Some(unsafe { slice::from_raw_parts(self.bytes, self.count) })
     }
 }
 
 impl From<&[u8]> for ByteView {
     fn from(data: &[u8]) -> Self {
-        Self {
-            bytes: data.as_ptr(),
-            count: data.len(),
-        }
+        Self::new(data.as_ptr(), data.len())
     }
 }
 

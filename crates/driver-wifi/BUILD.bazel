@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     glob(["native/*.hpp"]),
@@ -9,9 +9,11 @@ exports_files(
     ],
 )
 
+WIFI_SRCS = glob(["src/*.rs"], exclude = ["src/tests.rs"])
+
 rust_static_library(
     name = "driver-wifi",
-    srcs = glob(["src/*.rs"]),
+    srcs = WIFI_SRCS,
     crate_name = "pectin_driver_wifi",
     edition = "2024",
     visibility = [
@@ -20,14 +22,22 @@ rust_static_library(
     ],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = WIFI_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-wifi"],
+    targets = [":driver-wifi", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-wifi"],
+    targets = [":driver-wifi", ":unit"],
 )
 
 test_suite(
@@ -35,6 +45,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
     ] + [
         "//tests/wifi:" + suite + "_" + implementation
         for suite in [

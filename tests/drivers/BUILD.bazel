@@ -537,7 +537,9 @@ _BLUETOOTH_PORT_COPTS = [
         srcs = [
             "bluetooth_" + suite + "_test.cpp",
             header,
-        ] + headers,
+        ] + headers + (
+            ["//crates/driver-wifi:native/radio.hpp"] if suite == "port" and implementation == "rust" else []
+        ),
         copts = [
             "-std=c++20",
             "-UNDEBUG",
@@ -547,7 +549,10 @@ _BLUETOOTH_PORT_COPTS = [
         # The driver compiles its ARM64 hypervisor call even with the mock kernel.
         target_compatible_with = ["@platforms//cpu:aarch64"] if suite == "port" else [],
         visibility = ["//crates/driver-bluetooth:__pkg__"],
-        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []),
+        # Only the full port uses the shared radio firmware reader.
+        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []) + (
+            ["//crates/driver-wifi"] if suite == "port" and implementation == "rust" else []
+        ),
     )
     for suite, headers, copts, deps in [
         ("host", [], [], []),

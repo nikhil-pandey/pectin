@@ -18,6 +18,7 @@ constexpr uint32_t load_le32(const uint8_t *bytes) noexcept {
            (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 constexpr bool valid_bluetooth_hcd_descriptor(const uint8_t *bytes, size_t length) noexcept {
     // <u64 physical address, u64 size, u32 CRC32, u32 reserved>.
     return bytes && length == kBluetoothHcdDescriptorBytes &&
@@ -55,5 +56,10 @@ uint32_t firmware_crc32(WordReader read_word, uint32_t length) noexcept {
     }
     return ~crc;
 }
+#endif
 
 }  // namespace pectin::boot
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-wifi/native/radio.hpp"
+#endif

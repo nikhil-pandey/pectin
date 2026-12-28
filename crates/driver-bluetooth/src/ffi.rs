@@ -1,12 +1,13 @@
-//! C linkage for native/h4.hpp. The port lock protects the wire state.
+//! C linkage for the boot descriptor and native/h4.hpp. The port lock protects the wire state.
 #![allow(
     unsafe_code,
-    reason = "C linkage, borrowed UART state and the kernel panic trap"
+    reason = "C linkage, borrowed OSData and UART state, and the kernel panic trap"
 )]
 
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::h4::{self, BlueToolCommand, ChipReports, H4Commands, H4Data, H4Receive, Publication};
+use crate::hcd;
 
 #[repr(C)]
 pub struct Delivery {
@@ -53,6 +54,20 @@ const _: () = {
     assert!(Publication::Unchanged as u8 == 0 && Publication::Counters as u8 == 1);
     assert!(Publication::WithChip as u8 == 2);
 };
+
+/// # Safety
+/// Lend exactly 24 initialized property bytes immutably for this call.
+// SAFETY: The radio adapter checks the pointer and exact length while map_hcd
+// retains the OSData. No mapped firmware bytes are passed here.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_hcd_descriptor(
+    data: &[u8; 24],
+    address: u32,
+    size: u32,
+    crc32: u32,
+) -> bool {
+    hcd::valid_descriptor(data, address, size, crc32)
+}
 
 /// # Safety
 /// Lend the 32 initialized bytes of the process name immutably for this call.
