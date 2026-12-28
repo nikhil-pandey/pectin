@@ -8,7 +8,7 @@ The two PCI BARs occupy a fixed 2 MiB window at PCI address `0x40000000`. Firmwa
 in CPU address space. A fixed CPU address let the handoff reach the controllers while Apple's PCI driver read
 unrelated memory on a [4 GB Pi 5](issues/fixed/059-usb-capability-read.md).
 
-The [packer](../platform/device-tree/usb_bridge.py) reserves the PCI child address with an empty parent range.
+The [Rust packer](../crates/tools-device-tree/src/usb.rs) reserves the PCI child address with an empty parent range.
 Before IOKit enumerates PCI, [Stage 1](../kernel/shim/usb_bridge.cpp) uses the same
 [WIN0 and BAR1 translation](../platform/bcm2712/rp1_endpoint.hpp) as the driver. It writes the first controller's
 address relative to `arm-io` and the length covering both controllers. Failed discovery or a window outside
@@ -41,6 +41,6 @@ The [Rust translation](../crates/driver-usb/src/bridge.rs) retains the address f
 | --- | --- |
 | [apple_usb.cpp](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/malum-kext/apple_usb.cpp) | The [PCI bridge](../drivers/usb/apple_usb_bridge.hpp) and [startup hooks](../drivers/usb/apple_usb.cpp) use RP1 discovery and a bounded [controller reset](../drivers/usb/xhci_handoff.hpp). [DMA hooks](../drivers/usb/apple_usb_dma.cpp) use pectin’s PCIe window and [Darwin declarations](../kernel/runtime/darwin_abi.hpp). |
 | [apple_usb_patches.py](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/malum-kext/apple_usb_patches.py) and [gen_vma2_kpi.py](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/malum-kext/gen_vma2_kpi.py) | [USB bindings and image checks](../kernel/interfaces/apple_usb.py) use pectin’s [ABI bindings](../kernel/interfaces/bindings.py), [fileset reader](../kernel/fileset.py) and [ARM64 branch encoder](../kernel/translation/el1.py) to preserve the [chained import format](https://github.com/apple-oss-distributions/dyld/blob/main/include/mach-o/fixup-chains.h). |
-| [apple_usb_dt.py](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/malum-kext/apple_usb_dt.py) | The [kernel packer](../kernel/pack.py) adds the [PCI bridge properties](../platform/device-tree/usb_bridge.py) to the device tree. |
+| [apple_usb_dt.py](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/malum-kext/apple_usb_dt.py) | The [kernel packer](../kernel/pack.py) adds [PCI bridge properties in Rust](../crates/tools-device-tree/src/usb.rs) translated from the [Python builder](../platform/device-tree/usb_bridge.py) at `78de17a`. It retains the frame checks, PCI ranges and interrupt routing. |
 
 Hardware references include the [RP1 peripherals manual, section 6.2](https://pip-assets.raspberrypi.com/categories/892-raspberry-pi-5/documents/RP-008370-DS-1-rp1-peripherals.pdf#page=81), Raspberry Pi’s [RP1 USB nodes](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm64/boot/dts/broadcom/rp1.dtsi#L1060-L1110), [RP1 trigger modes](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/mfd/rp1.c#L111-L131) and [BCM2712 MIP register layout](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/irqchip/irq-bcm2712-mip.c#L14-L25).

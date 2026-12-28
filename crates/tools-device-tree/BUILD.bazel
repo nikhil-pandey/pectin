@@ -1,0 +1,43 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+TREE_SRCS = [
+    "src/board.rs",
+    "src/main.rs",
+    "src/tree.rs",
+    "src/usb.rs",
+]
+
+rust_binary(
+    name = "tools-device-tree",
+    srcs = TREE_SRCS,
+    crate_name = "pectin_tools_device_tree",
+    edition = "2024",
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = TREE_SRCS + ["src/tree/tests.rs", "src/usb/tests.rs"],
+    crate_root = "src/main.rs",
+    edition = "2024",
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":tools-device-tree", ":unit"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":tools-device-tree", ":unit"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        ":unit",
+    ],
+)

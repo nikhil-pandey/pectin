@@ -94,7 +94,8 @@ def source_key(build, intel):
                       "crates/kernel-el1", "crates/kernel-el2", "crates/kernel-iokit", "crates/kernel-keystore",
                       "crates/kernel-runtime", "crates/platform-bcm2712", "crates/platform-firmware",
                       "crates/platform-mailbox", "crates/platform-rp1",
-                      "crates/rosetta-hook", "crates/tools-cpu-translate", "crates/tools-image-builder"]:
+                      "crates/rosetta-hook", "crates/tools-cpu-translate", "crates/tools-device-tree",
+                      "crates/tools-image-builder"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):
                 continue

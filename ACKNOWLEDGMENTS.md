@@ -16,7 +16,9 @@ These ports retain Cam396's Project Malum credit, the shared vector arithmetic a
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s
-[Project Malum credit and license](docs/apple-usb.md#source-and-credit).
+[Project Malum credit and license](docs/apple-usb.md#source-and-credit). The same credit applies to the
+[Rust device tree builder](crates/tools-device-tree/src/usb.rs), which translates the PCI bridge properties
+from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`.
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
 translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
