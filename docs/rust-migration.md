@@ -2003,3 +2003,22 @@ arm64e Metal slices. The optional Intel slice was absent.
 and System Information with the firmware board revision code. Check `housing-color` on `/chosen` against the
 board picture and `chip-revision` on `/arm-io` against the low byte of the logged BCM2712 product ID.
 Retain the C++ reference until these checks pass.
+
+### Phase 13 expansion header
+
+The baseline at `5db2ca2` defines the following work for the RP1 GPIO, UART, I²C and SPI drivers. Keep pin
+ownership, register access, interrupt waits and IOKit integration in C++. The
+[I²C timing calculation](../drivers/i2c/designware.hpp) shared with the camera stays native and supplies
+the timing values to Rust.
+
+**Native source move.** Before the Rust port, move UART queue storage and the `clear`, `push` and `pop` methods
+from [line.hpp](../drivers/serial/line.hpp) into [queue.hpp](../drivers/serial/queue.hpp). Each `line.hpp`
+defines `Queue::event()` and `Queue::flags()`. The native `event()` wrapper checks for an empty queue before
+calling `receiveEvent`.
+
+| C++ unit | Planned Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
+| --- | --- | --- | --- | --- | --- | --- |
+| [GPIO and bus request checks](../drivers/gpio/requests.hpp) · `accepts`, `permits`, `valid` | `driver-gpio/src/requests.rs` | — | — | — | — | — |
+| [UART line settings, receive events and queue flags](../drivers/serial/line.hpp) · `Line`, `receiveEvent`, `Queue::flags` | `driver-serial/src/line.rs` | — | — | — | — | — |
+| [I²C transactions](../drivers/i2c/transaction.hpp) · `transfer` and `Result` | `driver-i2c/src/transaction.rs` | — | — | — | — | — |
+| [SPI transactions](../drivers/spi/ssi.hpp) · `divisor` and `exchange` | `driver-spi/src/ssi.rs` | — | — | — | — | — |

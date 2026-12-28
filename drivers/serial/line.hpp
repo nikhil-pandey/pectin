@@ -1,4 +1,5 @@
 #pragma once
+#include "queue.hpp"
 #include "stream.hpp"
 
 namespace pectin::serial {
@@ -32,22 +33,10 @@ constexpr unsigned receiveEvent(unsigned sample) {
     if (sample&0x100) return pd_op(23); // PD_E_FRAMING_ERROR
     return kPdEValidDataByte;
 }
-struct Queue {
-    static constexpr unsigned capacity=4096;
-    unsigned first, count;
-    uint16_t bytes[capacity];
-    void clear() { first=count=0; }
-    void push(uint16_t c) { bytes[(first+count++)%capacity]=c; }
-    unsigned event() const { return count ? receiveEvent(bytes[first]) : kPdEEoq; }
-    uint8_t pop() {
-        auto c=bytes[first];
-        first=(first+1)%capacity;
-        --count;
-        return c;
-    }
-    unsigned flags() const {
-        return (count==0 ? kPdSTxqEmpty : 0) | (count<=capacity/4 ? kPdSTxqLowWater : 0) |
-               (count>=capacity*3/4 ? kPdSTxqHighWater : 0) | (count==capacity ? kPdSTxqFull : 0);
-    }
-};
+
+inline unsigned Queue::event() const { return count ? receiveEvent(bytes[first]) : kPdEEoq; }
+inline unsigned Queue::flags() const {
+    return (count==0 ? kPdSTxqEmpty : 0) | (count<=capacity/4 ? kPdSTxqLowWater : 0) |
+           (count>=capacity*3/4 ? kPdSTxqHighWater : 0) | (count==capacity ? kPdSTxqFull : 0);
+}
 } // namespace pectin::serial
