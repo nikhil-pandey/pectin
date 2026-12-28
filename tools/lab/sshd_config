@@ -1,0 +1,9 @@
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin prohibit-password
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitTTY no
+DisableForwarding yes
+PermitUserRC no
+ForceCommand /usr/local/sbin/pctl-recovery

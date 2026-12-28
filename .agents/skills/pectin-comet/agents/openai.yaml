@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pectin Comet KVM"
+  short_description: "Check Pi HDMI and Comet media over Tailscale"
+  default_prompt: "Use $pectin-comet to check the Comet connection and report what is visible on the Pi display."

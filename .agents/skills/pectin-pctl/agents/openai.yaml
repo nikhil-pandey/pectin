@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pectin Kernel Trials"
+  short_description: "Stage a Pi kernel with pctl and verify recovery"
+  default_prompt: "Use $pectin-pctl to check recovery status and identify the selected kernel before a trial."

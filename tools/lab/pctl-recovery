@@ -1,0 +1,91 @@
+#!/bin/sh
+# This is the forced command for every SSH session. Never evaluate the client string.
+set -eu
+set -f
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+set -- ${SSH_ORIGINAL_COMMAND:-}
+[ "${1:-}" = /usr/local/sbin/pctl-recovery ] || fail "Use pctl"
+case "${2:-}" in
+    status|rollback|boot) [ "$#" = 2 ] || fail "Unexpected argument" ;;
+    deploy)
+        [ "$#" = 3 ] && [ "${#3}" = 64 ] || fail "Expected a SHA-256 digest"
+        case "$3" in *[!a-f0-9]*) fail "Invalid digest" ;; esac
+        ;;
+    *) fail "Unknown pctl command" ;;
+esac
+
+exec 9>/run/pctl.lock
+flock -n 9 || fail "Recovery busy"
+device=/dev/mmcblk0p2
+mount -t vfat -o ro,nosuid,nodev,noexec "$device" /boot
+trap 'cd /; umount /boot' EXIT
+cd /boot
+# Always leave the original image available. Only the inactive slot is writable.
+sha256sum -c /etc/boot.sha256 >/dev/null || fail "Unexpected BOOT files"
+active=$(sed -n 's/^kernel=//p' tryboot.txt)
+case "$active" in
+    kernel_2712.img|pctl-b.img) next=pctl-a.img ;;
+    pctl-a.img) next=pctl-b.img ;;
+    *) fail "Unknown tryboot selection" ;;
+esac
+
+verify() {
+    if [ "$1" != kernel_2712.img ]; then
+        digest=$(cat "$1.sha256")
+        echo "$digest  $1" | sha256sum -c -
+    else
+        sha256sum "$1"
+    fi
+}
+
+select_image() {
+    sed "s/^kernel=kernel_2712.img$/kernel=$1/" pctl-original.txt > tryboot.new
+    sync
+    mv -f tryboot.new tryboot.txt
+    sync
+    echo "Selected $1 for the next pctl boot"
+}
+
+case "$2" in
+    status)
+        echo "Pectin recovery on $(hostname)"
+        verify "$active"
+        df -h /boot
+        ;;
+    deploy)
+        mount -t vfat -o remount,rw,nosuid,nodev,noexec "$device" /boot
+        # A broken SSH stream must never change the selected kernel.
+        head -c 268435457 > "$next"
+        [ "$(wc -c < "$next")" -le 268435456 ] || fail "Image exceeds 256 MiB"
+        echo "$3" > "$next.sha256"
+        sync
+        cd /
+        umount /boot
+        mount -t vfat -o ro,nosuid,nodev,noexec "$device" /boot
+        cd /boot
+        verify "$next"
+        [ "$(dd if="$next" bs=1 skip=56 count=4 2>/dev/null)" = ARMd ] || fail "Missing arm64 header"
+        mount -t vfat -o remount,rw,nosuid,nodev,noexec "$device" /boot
+        select_image "$next"
+        ;;
+    rollback)
+        mount -t vfat -o remount,rw,nosuid,nodev,noexec "$device" /boot
+        select_image kernel_2712.img
+        ;;
+    boot)
+        verify "$active"
+        cd /
+        umount /boot
+        trap - EXIT
+        sync
+        echo "Requesting one Pectin boot"
+        (sleep 2 && /usr/local/sbin/tryboot) </dev/null >/dev/console 2>&1 &
+        ;;
+esac
+cd /

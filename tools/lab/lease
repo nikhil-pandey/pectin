@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    deconfig) ifconfig "$interface" 0.0.0.0 ;;
+    bound|renew)
+        ifconfig "$interface" "$ip" netmask "$subnet" up
+        if [ -n "${router:-}" ]; then
+            ip route replace default via "${router%% *}" dev "$interface"
+        fi
+        echo "Pectin recovery address $ip" >/dev/console
+        ;;
+esac

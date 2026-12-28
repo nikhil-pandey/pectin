@@ -1,0 +1,6 @@
+[all]
+uart_2ndstage=1
+enable_uart=1
+kernel=recovery/linux.img
+initramfs recovery/initramfs.gz followkernel
+cmdline=recovery/cmdline.txt

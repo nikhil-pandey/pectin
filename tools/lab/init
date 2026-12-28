@@ -1,0 +1,20 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+hostname pctl-recovery
+ip link set lo up
+insmod /lib/af_packet.ko
+echo "Pectin recovery starting"
+while ! ip link show eth0 >/dev/null 2>&1; do sleep 1; done
+ip link set eth0 up
+udhcpc -f -i eth0 -x hostname:pctl-recovery -s /etc/lease &
+while :; do
+    /usr/sbin/sshd -D -e
+    echo "Recovery SSH stopped, retrying"
+    sleep 5
+done

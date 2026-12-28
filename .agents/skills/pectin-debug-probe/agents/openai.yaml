@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pectin Debug Probe"
+  short_description: "Capture Pi UART and diagnose Pectin boot failures"
+  default_prompt: "Use $pectin-debug-probe to identify the latest Pi boot and summarize its last confirmed milestone."

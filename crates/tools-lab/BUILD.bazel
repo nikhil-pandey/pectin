@@ -1,0 +1,26 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_binary(
+    name = "pctl",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":pctl"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":pctl"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+    ],
+)
