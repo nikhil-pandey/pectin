@@ -5,8 +5,10 @@ case "$1" in
     bound|renew)
         ifconfig "$interface" "$ip" netmask "$subnet" up
         if [ -n "${router:-}" ]; then
-            ip route replace default via "${router%% *}" dev "$interface"
+            metric=100
+            if [ "$interface" = wlan0 ]; then metric=200; fi
+            ip route replace default via "${router%% *}" dev "$interface" metric "$metric"
         fi
-        echo "Pectin recovery address $ip" >/dev/console
+        echo "Pectin recovery address $ip ($interface)" >/dev/console
         ;;
 esac

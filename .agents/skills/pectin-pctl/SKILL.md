@@ -21,8 +21,8 @@ recovery interrupts that session. A shared IP address does not imply a shared SS
 1. Reuse [Debug Probe capture](../pectin-debug-probe/SKILL.md) or start a reader if idle. Check the **current**
    boot. A recovery address followed by a trial and panic belongs to an earlier boot. For a read-only check,
    report the panic and stop. Once a fresh Linux boot reports `Pectin recovery address`, set `PI` to that lease.
-   Use the LAN or an existing route to the Pi. Repeated DHCP discovery calls for checking the Pi's Ethernet
-   link and DHCP server. The Comet is a separate endpoint.
+   Use the LAN or an existing route to the Pi. On [Wi-Fi builds](../../../crates/tools-lab/README.md#optional-recovery-wi-fi),
+   `(wlan0)` identifies wireless DHCP and `(eth0)` identifies wired DHCP. Choose a reachable Pi address.
 2. Locate the `known_hosts` created for **this card** in the local preparation output. For example, use
    `find build/lab -name known_hosts -type f` and verify the `pctl-recovery` alias. Set `PCTL_KNOWN_HOSTS`
    to the matching absolute path and export it. A newly generated image has a different SSH host key.
@@ -43,7 +43,7 @@ request, stop here.
 ## Stage, boot and observe
 
 Only proceed with the requested actions. A deployment writes the inactive trial slot. A boot interrupts the Pi.
-For a visual check, arrange [Comet HDMI capture](../pectin-comet/SKILL.md) before rebooting.
+For a visual check, use a local display or an optional [Comet KVM](../pectin-comet/SKILL.md) before rebooting.
 
 1. Record the revision, local changes, OS build, board and RAM. Check the artifact against its build manifest and
    the installed runtime. Set `IMAGE` to the verified `BOOT/kernel_2712.img`. A logo-only change at `2685fa3`
@@ -63,7 +63,7 @@ For a visual check, arrange [Comet HDMI capture](../pectin-comet/SKILL.md) befor
 
 On a 4 GB Pi 5, a manual power cycle after a Darwin panic restored Linux and verified status. A subsequent
 [corrected kernel](../../../docs/issues/fixed/059-usb-capability-read.md) reached macOS login and SSH from the same
-card. The Comet was offline during deployment. UART and SSH cannot verify the startup logo.
+card. Verify the startup logo separately on HDMI.
 
 The firmware consumes the one-time request. A hard hang still needs a reset. Returning to Linux retains the selected
 trial image. When explicitly requested, `"$PCTL" rollback "$PI"` selects the original `kernel_2712.img` for a future

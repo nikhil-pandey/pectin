@@ -7,9 +7,9 @@ description: >-
 
 # Observe Pectin through the Comet
 
-[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) before moving cables.
+[Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) for the task.
 For live driver checks or hardware probes, use [macOS SSH](../pectin-macos-ssh/SKILL.md) directly on the Pi.
-The Comet can stay offline for SSH, kernel trials and UART capture.
+SSH, kernel trials and UART capture work independently of the Comet.
 
 ## Identify the endpoint
 
@@ -34,11 +34,8 @@ over Tailscale does not by itself establish a route to the Pi or the Mac's USB D
 | Verify a startup logo | Connect Pi HDMI output to Comet HDMI input. Watch from before reset. Capture the actual frame privately. UART alone cannot confirm pixels. |
 | Send keys or present media | Connect the Comet's USB data port to a Pi USB host port. HDMI can work even when Pi USB fails. |
 | Verify USB input | Check enumeration over macOS SSH, then confirm a visible pointer movement or harmless key event on the Pi with permission. |
-| Deploy a kernel | Use [pctl](../pectin-pctl/SKILL.md) over a route to the Pi's wired network. The KVM can be offline. |
+| Deploy a kernel | Use [pctl](../pectin-pctl/SKILL.md) over the Pi's Ethernet or provisioned Wi-Fi connection in recovery. |
 | Capture a crash | Keep the probe on the Mac. Preserve UART before cycling only the Pi. The KVM needs independent power for continuous video. |
-
-With one Ethernet cable, moving it from the Comet to the Pi allows recovery DHCP and SSH but interrupts wired KVM
-access. Coordinate the interruption. Simultaneous video and deployment need network connectivity for both devices.
 
 ## Verify virtual media only when requested
 

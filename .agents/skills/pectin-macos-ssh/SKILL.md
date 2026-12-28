@@ -13,7 +13,8 @@ description: >-
 
 1. Check [UART](../pectin-debug-probe/SKILL.md) for the latest boot. Darwin, BSD root and launchd are useful
    milestones. Remote Login can start later, especially on first startup. A Linux recovery lease from a previous
-   boot is only a candidate. Confirm the current address against the Pi's Ethernet identity or trusted DHCP records.
+   boot is only a candidate. Verify the current interface and address against trusted DHCP records.
+   Recovery Wi-Fi settings and leases are independent of macOS Wi-Fi.
 2. Use the installed macOS account and its configured SSH identity. The same Pi can reuse an IP address with
    **two different SSH host keys**. Keep the card's `pctl-recovery` pin separate. For macOS, reuse its verified
    host alias and known-hosts file. For first contact, verify the host key through a trusted channel, such as the

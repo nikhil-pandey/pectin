@@ -9,13 +9,13 @@ description: >-
 
 [Choose a lab connection](../../../crates/tools-lab/README.md#choose-a-lab-connection) before starting a capture. This setup
 uses receive-only UART for logs. Use [macOS SSH](../pectin-macos-ssh/SKILL.md) for commands after startup and
-the [Comet](../pectin-comet/SKILL.md) for remote video and input.
+an optional [Comet KVM](../pectin-comet/SKILL.md) for remote video and input.
 
 ## Attach one reader
 
 Connect the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) to the Mac
 over USB. With Pi power off, connect the probe's **U** port to the Pi 5 dedicated three-pin debug UART (UART10).
-The **D** port is SWD. Leave the Mac and probe powered across Pi resets. UART works independently of Ethernet and HDMI.
+The **D** port is SWD. Leave the Mac and probe powered across Pi resets. UART works independently of networking and HDMI.
 
 On the Mac, identify the probe using `system_profiler SPUSBDataType` and `ls /dev/cu.usbmodem*`. The device suffix
 may change. If several devices match, confirm the mapping before opening one. Set `PORT` to the confirmed callout
@@ -46,7 +46,7 @@ the last match for any one string without the intervening boot boundaries.
 | Fresh evidence | Interpretation |
 | --- | --- |
 | Firmware loads `recovery/linux.img` and `recovery/initramfs.gz` | Default recovery selected. Wait for Linux userspace. |
-| `Link is Up` then `Pectin recovery address` | Use this lease for [pctl](../pectin-pctl/SKILL.md). Confirm with status. |
+| `Pectin recovery address` | Confirm the current lease with [pctl](../pectin-pctl/SKILL.md) status. Wi-Fi builds label wireless `wlan0` and wired `eth0`. |
 | `TRYBOOT`, `tryboot.txt`, `pctl-stub.bin` and the requested image | Firmware selected the trial. Record the filename and bytes read. |
 | Pectin enters EL2, EL1, then Darwin | Kernel entry succeeded. Check root mount, login and probes separately. |
 | BSD root, APFS mount and launchd | Check Remote Login with the macOS identity. Verify display and USB input separately. |

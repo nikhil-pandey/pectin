@@ -10,9 +10,40 @@ hostname pctl-recovery
 ip link set lo up
 insmod /lib/af_packet.ko
 echo "Pectin recovery starting"
-while ! ip link show eth0 >/dev/null 2>&1; do sleep 1; done
-ip link set eth0 up
-udhcpc -f -i eth0 -x hostname:pctl-recovery -s /etc/lease &
+
+# BusyBox udhcpc keeps its lease across carrier loss. Drop stale routes and
+# request a fresh lease when a cable is moved or the radio reassociates.
+network() {
+    local device="$1" client
+    until ip link set "$device" up 2>/dev/null; do sleep 1; done
+    while :; do
+        until [ "$(cat /sys/class/net/"$device"/carrier)" = 1 ]; do sleep 1; done
+        udhcpc -f -i "$device" -x hostname:pctl-recovery -s /etc/lease &
+        client=$!
+        while kill -0 "$client" 2>/dev/null && [ "$(cat /sys/class/net/"$device"/carrier)" = 1 ]; do
+            sleep 2
+        done
+        kill "$client" 2>/dev/null
+        wait "$client"
+        ifconfig "$device" 0.0.0.0
+        sleep 1
+    done
+}
+
+wifi() {
+    modprobe brcmfmac || { echo "Recovery Wi-Fi driver unavailable"; return 1; }
+    until ip link show wlan0 >/dev/null 2>&1; do sleep 1; done
+    network wlan0 &
+    echo "Recovery Wi-Fi starting"
+    while :; do
+        wpa_supplicant -i wlan0 -D nl80211 -c /etc/wpa_supplicant.conf >/dev/null 2>&1
+        echo "Recovery Wi-Fi stopped, retrying"
+        sleep 5
+    done
+}
+
+network eth0 &
+if [ -f /etc/wpa_supplicant.conf ]; then wifi & fi
 while :; do
     /usr/sbin/sshd -D -e
     echo "Recovery SSH stopped, retrying"

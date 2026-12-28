@@ -1,7 +1,7 @@
 # Testing one kernel at a time with pctl
 
-Use a dedicated Pi 5, wired Ethernet with DHCP, a Debug Probe on the debug UART at 115200 baud, and a Mac on
-the same network. The [Rust CLI](src/main.rs) controls a Linux recovery image in RAM.
+Use a dedicated Pi 5, DHCP over Ethernet or [provisioned Wi-Fi](#optional-recovery-wi-fi), a Debug Probe on
+the debug UART at 115200 baud, and a Mac on the same network. The [Rust CLI](src/main.rs) controls Linux in RAM.
 It stages Pectin kernels on the SD card's FAT partition. Linux never mounts APFS. Keep the card, recovery
 archive and SSH host key private. This is an experimental lab setup for a trusted network.
 
@@ -10,14 +10,13 @@ archive and SSH host key private. This is an experimental lab setup for a truste
 | Task | Use | What to check |
 | --- | --- | --- |
 | Identify the running OS, capture a panic or find the recovery address | [Debug Probe](../../.agents/skills/pectin-debug-probe/SKILL.md) | Read UART from the latest reset. It works before networking and through a crash. |
-| Check the card, stage a kernel or request one boot | [pctl](../../.agents/skills/pectin-pctl/SKILL.md) | Use the restricted Linux recovery service on the Pi over Ethernet. |
+| Check the card, stage a kernel or request one boot | [pctl](../../.agents/skills/pectin-pctl/SKILL.md) | Use the Pi's current Linux recovery lease on Ethernet or Wi-Fi. |
 | Inspect drivers, copy probes or run hardware tests | [macOS SSH](../../.agents/skills/pectin-macos-ssh/SKILL.md) | Use the installed account and macOS host key once Remote Login responds. |
 | Check actual HDMI output, keyboard, mouse or virtual media remotely | [Comet](../../.agents/skills/pectin-comet/SKILL.md) | Network the KVM separately. HDMI carries video and USB carries input and media. |
 | Recover a hung Pi | Debug Probe and a Pi-only reset | Save the trace. With no remote power control, arrange a manual power cycle and verify Linux on UART. |
 
-With one Ethernet cable, keep it on the Pi for kernel trials and SSH. The Comet can stay offline for these.
-For simultaneous remote video and SSH, network both devices. A Tailscale connection to the Comet alone
-reaches only the KVM. Leave the probe connected to the Mac across reboots.
+Use any reachable Pi interface. Configure networking separately in recovery and macOS. A KVM is optional for
+remote video and input. SSH and kernel trials only need a route to the Pi. Leave the probe connected across resets.
 
 ## Recovery components
 
@@ -25,7 +24,7 @@ reaches only the KVM. Leave the probe connected to the Mac across reboots.
 | --- | --- | --- |
 | [pctl](src/main.rs) | Mac | Hash the local image and send commands and data over SSH. |
 | [prepare.py](prepare.py) | Mac, once per card | Assemble the Linux kernel, initramfs and boot settings. |
-| [init](recovery/init) and [lease](recovery/lease) | Pi in recovery | Start Ethernet and SSH, then print the address on UART. |
+| [init](recovery/init) and [lease](recovery/lease) | Pi in recovery | Start networking and SSH, then print each interface's address on UART. |
 | [pctl-recovery](recovery/pctl-recovery) | Pi in recovery | Verify and select the kernel, unmount BOOT and request a trial boot. |
 
 ## Prepare the files on the Mac
@@ -58,6 +57,29 @@ python3 crates/tools-lab/prepare.py build/lab/alpine-rpi-3.25.1-aarch64.tar.gz \
 Use a new output directory. Each build creates a unique host identity inside the initramfs and a matching
 `known_hosts` file on the Mac. Only the public half of the operator's key goes into the image.
 The SSH server runs as root and restricts the key to [four commands](recovery/pctl-recovery), with no shell or forwarding.
+
+## Optional recovery Wi-Fi
+
+For a Pi 5 Model B on WPA2-Personal or a mixed WPA2/WPA3 network accepting WPA2, add `--wifi-country US` to the
+preparation command above. Substitute the two-letter country code for the radio's location. Omit the flag for
+Ethernet only. The Mac needs `7zz` from 7-Zip on PATH for wireless builds. The verified Alpine archive supplies
+the Linux modules, Pi 5 firmware, regulatory database, driver options, `wpa_supplicant` and its libraries.
+These files retain their original licenses and stay in the private recovery image.
+
+Enter the exact network name and passphrase at the hidden terminal prompts. Use a dedicated network that allows
+the Mac to reach the Pi. The builder stores the network name and a reusable WPA2 key inside the initramfs.
+Anyone with the SD card or image can recover the key. Keep the image, backups and SSH host keys private.
+The recovery system does not read macOS settings or mount APFS.
+
+For a matching wired installation, compare the new kernel, boot configuration, command lines, startup stub and
+original kernel against the installed files. If unchanged, back up the original recovery archive and its Mac-side
+`known_hosts` together. With the card on the Mac, stage the new `recovery/initramfs.gz` under a temporary name on
+BOOT, verify its digest, then replace just that archive. Verify after remount and eject. Preserve the current
+`tryboot.txt` and both trial kernels. Use the new build's `known_hosts` with the new archive.
+
+Look for `Recovery Wi-Fi starting` and then `Pectin recovery address <ip> (wlan0)` on UART. A wired lease is
+labeled `(eth0)`. Verify `pctl status` using the chosen address before deploying. Each link runs DHCP independently
+and requests a fresh lease when carrier returns. Provisioning a different network requires rebuilding the private image.
 
 ## Install once
 
