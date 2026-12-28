@@ -24,6 +24,8 @@ typedef struct {
     size_t offset, bytes, rows, planes;
 } PectinTransfer;
 
+#include "../../crates/graphics-metal/native/transfer.h"
+#ifndef PECTIN_RUST_METAL_TEXTURE
 // A partial block is valid only at the end of the mip. Validate texel
 // bounds before rounding the copy up to full blocks.
 static inline int pectin_block_range(size_t origin, size_t extent, size_t limit, size_t side) {
@@ -84,6 +86,7 @@ static inline int pectin_transfer_plan(PectinLevel l, PectinBox b, PectinStrides
     *out = (PectinTransfer){texture, host, start, bytes, b.height, b.depth};
     return 1;
 }
+#endif
 
 static inline void pectin_copy_rows(PectinTransfer plan, void *destination, PectinStrides to,
                                     const void *source, PectinStrides from) {

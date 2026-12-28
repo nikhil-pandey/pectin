@@ -27,4 +27,6 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 mod descriptor;
 mod texture;
 mod texture_ffi;
+mod transfer;
+mod transfer_ffi;
 mod view;

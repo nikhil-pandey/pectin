@@ -1640,10 +1640,16 @@ static NSUInteger rv_tex_imgs(PectinV3DTexture *t, NSUInteger level) {
     }
     return t->_rvImgs ? t->_rvImgs : 1;
 }
+#ifdef PECTIN_RUST_METAL_TEXTURE
+static PectinMetalTexture rv_blit_texture(PectinV3DTexture *t, NSUInteger levels) {
+    return (PectinMetalTexture){ t->_width, t->_height, rv_tex_imgs(t, 0), levels, t->_rvKind == RV_TEX_3D };
+}
+#else
 /* image k of a copy region: the 3D texture's depth plane o.z + k, else the array slice / face */
 static NSUInteger rv_img_of(PectinV3DTexture *t, NSUInteger slice, MTLOrigin o, NSUInteger k) {
     return t->_rvKind == RV_TEX_3D ? o.z + k : slice;
 }
+#endif
 /* a copy region in the first image only (the 2D fast paths address image 0) */
 static BOOL rv_img0(PectinV3DTexture *t, NSUInteger slice, MTLOrigin o, MTLSize sz) {
     return slice == 0 && o.z == 0 && sz.depth <= 1 && (void *)t != NULL;
@@ -5644,7 +5650,7 @@ static void rv_blit_fail(PectinV3DCommandBuffer *cb, const char *what, const cha
 static void rv_app_sampler(struct mfcs_sampler *ms, id so);
 static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float hi);
 static int rv_tex_region_why(PectinV3DTexture *t, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLSize sz,
-                             const char *side, char *why, size_t whyLen);
+                             PectinMetalBlit *plan, const char *side, char *why, size_t whyLen);
 static PectinV3DBuffer *rv_tex_mem(PectinV3DTexture *t, NSUInteger level, NSUInteger x, NSUInteger y, NSUInteger rowBytes,
                                      NSUInteger rows, BOOL writes, NSUInteger *off, NSUInteger *pitch, int *host,
                                      char *why, size_t whyLen);
@@ -5656,6 +5662,21 @@ static BOOL rv_blit_decode(PectinV3DCommandBuffer *cb, PectinV3DTexture *t, NSUI
 static BOOL rv_blit_copy_rows(PectinV3DCommandBuffer *cb, PectinV3DBuffer *dst, NSUInteger dOff, NSUInteger dPitch,
                               PectinV3DBuffer *src, NSUInteger sOff, NSUInteger sPitch, NSUInteger rowBytes,
                               NSUInteger rows, char *why, size_t whyLen);
+static PectinMetalBufferPlan rv_blit_buffer_plan(PectinMetalBlit plan, NSUInteger depth, PectinStrides stride,
+                                                  NSUInteger offset, NSUInteger length) {
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    return pectin_metal_buffer_plan(stride, offset, length, plan.row_bytes, plan.rows, depth);
+#else
+    const NSUInteger rowBytes = plan.row_bytes, rows = plan.rows;
+    const NSUInteger pitch = stride.row ? stride.row : rowBytes;
+    PectinBufferError error = PectinBufferOK;
+    if (pitch < rowBytes) error = PectinBufferRow;
+    else if (depth > 1 && stride.plane < (rows - 1) * pitch + rowBytes) error = PectinBufferPlane;
+    else if (offset > length || (depth - 1) * stride.plane + (rows - 1) * pitch + rowBytes > length - offset)
+        error = PectinBufferBounds;
+    return (PectinMetalBufferPlan){ pitch, error };
+#endif
+}
 static BOOL rv_submit_tfu_v2(uint32_t conn, const PectinTfuJob *tfu,
                              uint32_t srcBo, uint32_t dstBo, uint64_t *outUs) {
     if (!conn || !tfu) return NO;
@@ -5775,6 +5796,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
     if (!_cb) return;
     char why[300];
     why[0] = 0;
+    PectinMetalBlit source, destination;
     if (!pectin_is_cls(src, "PectinV3DTexture") || !pectin_is_cls(dst, "PectinV3DTexture")) {
         snprintf(why, sizeof(why), "the %s is not a V3D texture", pectin_is_cls(src, "PectinV3DTexture") ? "destination" : "source");
     } else if (!sz.width || !sz.height || !sz.depth) {
@@ -5786,8 +5808,8 @@ PECTIN_APP_FALLBACK("blit command encoder")
     } else if ((src->_rvKind == RV_TEX_2D_MS) != (dst->_rvKind == RV_TEX_2D_MS)) {
         snprintf(why, sizeof(why), "a copy between a 4x and a single-sampled texture (Metal copies between textures of the "
                  "same sample count)");
-    } else if (rv_tex_region_why(src, ss, sl, so, sz, "source", why, sizeof(why)) ||
-               rv_tex_region_why(dst, ds, dl, do_, sz, "destination", why, sizeof(why))) {
+    } else if (rv_tex_region_why(src, ss, sl, so, sz, &source, "source", why, sizeof(why)) ||
+               rv_tex_region_why(dst, ds, dl, do_, sz, &destination, "destination", why, sizeof(why))) {
         /* why says */
     } else if (src->_rvKind == RV_TEX_2D_MS) {
         /* 4x to 4x: a pixel's samples are a 2x2 block of the stored rows (_rvKind), so the
@@ -5821,8 +5843,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
         }
         return;
     } else {
-        const PectinBlock block = pectin_block(dst->_pixelFormat);
-        const NSUInteger w = pectin_blocks(sz.width, block.width), h = pectin_blocks(sz.height, block.height);
+        const NSUInteger w = destination.columns, h = destination.rows, rowBytes = destination.row_bytes;
         const NSUInteger bpp = pectin_bpp(dst->_pixelFormat);
         BOOL done = NO;
         mfws_flush();
@@ -5849,21 +5870,21 @@ PECTIN_APP_FALLBACK("blit command encoder")
          * image k of a level are rows k * height.. of that level */
         done = YES;
         for (NSUInteger k = 0; k < sz.depth && done; ++k) {
-            const NSUInteger si = rv_img_of(src, ss, so, k), di = rv_img_of(dst, ds, do_, k);
+            const NSUInteger si = source.first_image + k, di = destination.first_image + k;
             NSUInteger sOff = 0, sPitch = 0, dOff = 0, dPitch = 0;
             int sHost = 0, dHost = 0;
-            PectinV3DBuffer *sm = rv_tex_mem(src, sl, so.x, si * rv_lvl_h(src, sl) + so.y, w * bpp, h, NO, &sOff, &sPitch,
+            PectinV3DBuffer *sm = rv_tex_mem(src, sl, so.x, si * source.height + so.y, rowBytes, h, NO, &sOff, &sPitch,
                                                &sHost, why, sizeof(why));
-            PectinV3DBuffer *dm = sm ? rv_tex_mem(dst, dl, do_.x, di * rv_lvl_h(dst, dl) + do_.y, w * bpp, h, YES, &dOff,
+            PectinV3DBuffer *dm = sm ? rv_tex_mem(dst, dl, do_.x, di * destination.height + do_.y, rowBytes, h, YES, &dOff,
                                                     &dPitch, &dHost, why, sizeof(why)) : nil;
             done = NO;
             if (dm) {
-                done = rv_blit_copy_rows(_cb, dm, dOff, dPitch, sm, sOff, sPitch, w * bpp, h, why, sizeof(why));
-                if (done) rv_tex_s8_store(dst, dl, do_.x, di * rv_lvl_h(dst, dl) + do_.y, w * bpp, h, dm, dPitch);
+                done = rv_blit_copy_rows(_cb, dm, dOff, dPitch, sm, sOff, sPitch, rowBytes, h, why, sizeof(why));
+                if (done) rv_tex_s8_store(dst, dl, do_.x, di * destination.height + do_.y, rowBytes, h, dm, dPitch);
                 rv_blit_tex_wrote(dst, dHost, done);
                 rv_tex_blocks_wrote(dst, dl, di);
                 if (done && dst->_rvDecoded) {
-                    const NSUInteger right = rv_lvl_w(dst, dl) - do_.x, below = rv_lvl_h(dst, dl) - do_.y;
+                    const NSUInteger right = destination.width - do_.x, below = destination.height - do_.y;
                     done = rv_blit_decode(_cb, dst, dl, di, do_, w * 4u < right ? w * 4u : right,
                                           h * 4u < below ? h * 4u : below, why, sizeof(why));
                 }
@@ -5900,6 +5921,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
     if (!_cb) return;
     char why[300];
     why[0] = 0;
+    PectinMetalBlit destination;
     if (!pectin_is_cls(src, "PectinV3DBuffer") || !pectin_is_cls(dst, "PectinV3DTexture")) {
         snprintf(why, sizeof(why), "the %s is not a V3D %s", pectin_is_cls(src, "PectinV3DBuffer") ? "destination" : "source",
                  pectin_is_cls(src, "PectinV3DBuffer") ? "texture" : "buffer");
@@ -5907,33 +5929,32 @@ PECTIN_APP_FALLBACK("blit command encoder")
         return;
     } else if (dst->_rvKind == RV_TEX_2D_MS) {
         snprintf(why, sizeof(why), "a copy from a buffer to a 4x texture (Metal has none)");
-    } else if (!rv_tex_region_why(dst, ds, dl, do_, sz, "destination", why, sizeof(why))) {
-        const PectinBlock block = pectin_block(dst->_pixelFormat);
-        const NSUInteger rowBytes = pectin_blocks(sz.width, block.width) * pectin_bpp(dst->_pixelFormat);
-        const NSUInteger rows = pectin_blocks(sz.height, block.height);
-        const NSUInteger pitch = sbpr ? sbpr : rowBytes;
-        if (pitch < rowBytes) {
+    } else if (!rv_tex_region_why(dst, ds, dl, do_, sz, &destination, "destination", why, sizeof(why))) {
+        const NSUInteger rowBytes = destination.row_bytes, rows = destination.rows;
+        const PectinMetalBufferPlan buffer = rv_blit_buffer_plan(destination, sz.depth, (PectinStrides){sbpr, sbpi},
+                                                               srcOff, src->_length);
+        const NSUInteger pitch = buffer.pitch;
+        if (buffer.error == PectinBufferRow) {
             snprintf(why, sizeof(why), "source bytes per row %lu is less than a row of %lu pixels (%lu bytes)",
                      (unsigned long)pitch, (unsigned long)sz.width, (unsigned long)rowBytes);
-        } else if (sz.depth > 1 && sbpi < (rows - 1) * pitch + rowBytes) {
+        } else if (buffer.error == PectinBufferPlane) {
             snprintf(why, sizeof(why), "source bytes per image %lu is less than an image of %lu rows (%lu bytes apart)",
                      (unsigned long)sbpi, (unsigned long)rows, (unsigned long)pitch);
-        } else if (srcOff > src->_length ||
-                   (sz.depth - 1) * sbpi + (rows - 1) * pitch + rowBytes > src->_length - srcOff) {
+        } else if (buffer.error == PectinBufferBounds) {
             snprintf(why, sizeof(why), "source rows %lu+%lux%lu (%lu bytes apart, %lu images) are outside the %lu-byte buffer",
                      (unsigned long)srcOff, (unsigned long)rows, (unsigned long)rowBytes, (unsigned long)pitch,
                      (unsigned long)sz.depth, (unsigned long)src->_length);
         } else {
             for (NSUInteger k = 0; k < sz.depth && !why[0]; ++k) {
-                const NSUInteger di = rv_img_of(dst, ds, do_, k);
+                const NSUInteger di = destination.first_image + k;
                 NSUInteger dOff = 0, dPitch = 0;
                 int dHost = 0;
-                PectinV3DBuffer *dm = rv_tex_mem(dst, dl, do_.x, di * rv_lvl_h(dst, dl) + do_.y, rowBytes, rows, YES,
+                PectinV3DBuffer *dm = rv_tex_mem(dst, dl, do_.x, di * destination.height + do_.y, rowBytes, rows, YES,
                                                    &dOff, &dPitch, &dHost, why, sizeof(why));
                 if (dm) {
                     const BOOL done = rv_blit_copy_rows(_cb, dm, dOff, dPitch, src, srcOff + k * sbpi, pitch, rowBytes,
                                                         rows, why, sizeof(why));
-                    if (done) rv_tex_s8_store(dst, dl, do_.x, di * rv_lvl_h(dst, dl) + do_.y, rowBytes, rows, dm, dPitch);
+                    if (done) rv_tex_s8_store(dst, dl, do_.x, di * destination.height + do_.y, rowBytes, rows, dm, dPitch);
                     rv_blit_tex_wrote(dst, dHost, done);
                     rv_tex_blocks_wrote(dst, dl, di);
                     if (done) (void)rv_blit_decode(_cb, dst, dl, di, do_, sz.width, sz.height, why, sizeof(why));
@@ -5961,6 +5982,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
     if (!_cb) return;
     char why[300];
     why[0] = 0;
+    PectinMetalBlit source;
     if (!pectin_is_cls(src, "PectinV3DTexture") || !pectin_is_cls(dst, "PectinV3DBuffer")) {
         snprintf(why, sizeof(why), "the %s is not a V3D %s", pectin_is_cls(src, "PectinV3DTexture") ? "destination" : "source",
                  pectin_is_cls(src, "PectinV3DTexture") ? "buffer" : "texture");
@@ -5968,28 +5990,27 @@ PECTIN_APP_FALLBACK("blit command encoder")
         return;
     } else if (src->_rvKind == RV_TEX_2D_MS) {
         snprintf(why, sizeof(why), "a copy from a 4x texture to a buffer (Metal has none)");
-    } else if (!rv_tex_region_why(src, ss, sl, so, sz, "source", why, sizeof(why))) {
-        const PectinBlock block = pectin_block(src->_pixelFormat);
-        const NSUInteger rowBytes = pectin_blocks(sz.width, block.width) * pectin_bpp(src->_pixelFormat);
-        const NSUInteger rows = pectin_blocks(sz.height, block.height);
-        const NSUInteger pitch = dbpr ? dbpr : rowBytes;
-        if (pitch < rowBytes) {
+    } else if (!rv_tex_region_why(src, ss, sl, so, sz, &source, "source", why, sizeof(why))) {
+        const NSUInteger rowBytes = source.row_bytes, rows = source.rows;
+        const PectinMetalBufferPlan buffer = rv_blit_buffer_plan(source, sz.depth, (PectinStrides){dbpr, dbpi},
+                                                               dstOff, dst->_length);
+        const NSUInteger pitch = buffer.pitch;
+        if (buffer.error == PectinBufferRow) {
             snprintf(why, sizeof(why), "destination bytes per row %lu is less than a row of %lu pixels (%lu bytes)",
                      (unsigned long)pitch, (unsigned long)sz.width, (unsigned long)rowBytes);
-        } else if (sz.depth > 1 && dbpi < (rows - 1) * pitch + rowBytes) {
+        } else if (buffer.error == PectinBufferPlane) {
             snprintf(why, sizeof(why), "destination bytes per image %lu is less than an image of %lu rows (%lu bytes apart)",
                      (unsigned long)dbpi, (unsigned long)rows, (unsigned long)pitch);
-        } else if (dstOff > dst->_length ||
-                   (sz.depth - 1) * dbpi + (rows - 1) * pitch + rowBytes > dst->_length - dstOff) {
+        } else if (buffer.error == PectinBufferBounds) {
             snprintf(why, sizeof(why), "destination rows %lu+%lux%lu (%lu bytes apart, %lu images) are outside the %lu-byte buffer",
                      (unsigned long)dstOff, (unsigned long)rows, (unsigned long)rowBytes, (unsigned long)pitch,
                      (unsigned long)sz.depth, (unsigned long)dst->_length);
         } else {
             for (NSUInteger k = 0; k < sz.depth && !why[0]; ++k) {
-                const NSUInteger si = rv_img_of(src, ss, so, k);
+                const NSUInteger si = source.first_image + k;
                 NSUInteger sOff = 0, sPitch = 0;
                 int sHost = 0;
-                PectinV3DBuffer *sm = rv_tex_mem(src, sl, so.x, si * rv_lvl_h(src, sl) + so.y, rowBytes, rows, NO,
+                PectinV3DBuffer *sm = rv_tex_mem(src, sl, so.x, si * source.height + so.y, rowBytes, rows, NO,
                                                    &sOff, &sPitch, &sHost, why, sizeof(why));
                 if (sm) {
                     (void)rv_blit_copy_rows(_cb, dst, dstOff + k * dbpi, pitch, sm, sOff, sPitch, rowBytes, rows, why,
@@ -6026,15 +6047,28 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
     /* the whole run is checked before anything is copied: Metal does all of it or none */
     char why[200];
     why[0] = 0;
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalRun run = { sl, dl, nlv, nsl };
+    const PectinRunError error = pectin_metal_check_run(run, rv_blit_texture(src, src.mipmapLevelCount),
+                                                       rv_blit_texture(dst, dst.mipmapLevelCount), ss, ds);
+#else
+    PectinRunError error = PectinRunOK;
     if (nlv && (sl + nlv > src.mipmapLevelCount || dl + nlv > dst.mipmapLevelCount))
+        error = PectinRunLevels;
+    else if (nsl && !is3d && (ss + nsl > rv_tex_imgs(src, 0) || ds + nsl > rv_tex_imgs(dst, 0)))
+        error = PectinRunSlices;
+    else if (nsl && is3d && (ss || ds || nsl != 1))
+        error = PectinRunVolume;
+#endif
+    if (error == PectinRunLevels)
         snprintf(why, sizeof(why), "levels %lu-%lu of the source (%lu levels) or %lu-%lu of the destination (%lu levels) do not exist",
                  (unsigned long)sl, (unsigned long)(sl + nlv - 1), (unsigned long)src.mipmapLevelCount, (unsigned long)dl,
                  (unsigned long)(dl + nlv - 1), (unsigned long)dst.mipmapLevelCount);
-    else if (nsl && !is3d && (ss + nsl > rv_tex_imgs(src, 0) || ds + nsl > rv_tex_imgs(dst, 0)))
+    else if (error == PectinRunSlices)
         snprintf(why, sizeof(why), "slices %lu-%lu of the source (%lu) or %lu-%lu of the destination (%lu) do not exist",
                  (unsigned long)ss, (unsigned long)(ss + nsl - 1), (unsigned long)rv_tex_imgs(src, 0), (unsigned long)ds,
                  (unsigned long)(ds + nsl - 1), (unsigned long)rv_tex_imgs(dst, 0));
-    else if (nsl && is3d && (ss || ds || nsl != 1))
+    else if (error == PectinRunVolume)
         snprintf(why, sizeof(why), "a 3D texture has one slice (slices %lu and %lu, count %lu)", (unsigned long)ss,
                  (unsigned long)ds, (unsigned long)nsl);
     if (why[0]) {
@@ -6064,19 +6098,28 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
     }
     PectinV3DTexture *s = (PectinV3DTexture *)src, *d = (PectinV3DTexture *)dst;
     /* the levels of equal size: the larger texture's level that has the other's level-0 size */
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinMetalRun run = pectin_metal_matching_levels(rv_blit_texture(s, s.mipmapLevelCount),
+                                                           rv_blit_texture(d, d.mipmapLevelCount));
+    const NSUInteger sl = run.source_level, dl = run.destination_level, nlv = run.levels, nsl = run.slices;
+    if (!nlv) {
+#else
     NSUInteger sl = 0, dl = 0;
     while (sl + 1 < s.mipmapLevelCount && rv_lvl_w(s, sl) > d->_width) ++sl;
     while (dl + 1 < d.mipmapLevelCount && rv_lvl_w(d, dl) > s->_width) ++dl;
     if (rv_lvl_w(s, sl) != rv_lvl_w(d, dl) || rv_lvl_h(s, sl) != rv_lvl_h(d, dl)) {
+#endif
         char why[160];
         snprintf(why, sizeof(why), "%lux%lu and %lux%lu textures have no level of the same size", (unsigned long)s->_width,
                  (unsigned long)s->_height, (unsigned long)d->_width, (unsigned long)d->_height);
         rv_blit_fail(_cb, what, why);
         return;
     }
+#ifndef PECTIN_RUST_METAL_TEXTURE
     const NSUInteger sn = s.mipmapLevelCount - sl, dn = d.mipmapLevelCount - dl;
     const NSUInteger si = rv_tex_imgs(s, 0), di = rv_tex_imgs(d, 0);
     const NSUInteger nlv = sn < dn ? sn : dn, nsl = s->_rvKind == RV_TEX_3D ? 1 : si < di ? si : di;
+#endif
     [self rvCopyTexture:s slice:0 level:sl toTexture:d slice:0 level:dl slices:nsl levels:nlv what:what];
 }
 - (void)synchronizeResource:(id)res {
@@ -6792,30 +6835,60 @@ static void rv_blit_fail(PectinV3DCommandBuffer *cb, const char *what, const cha
 /* why a copy region of 't' is not one Metal allows (1, why written), else 0: an array slice / cube
  * face 'slice', or a 3D texture's depth planes o.z..o.z+sz.depth-1 */
 static int rv_tex_region_why(PectinV3DTexture *t, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLSize sz,
-                             const char *side, char *why, size_t whyLen) {
+                             PectinMetalBlit *plan, const char *side, char *why, size_t whyLen) {
+    const PectinBlock block = pectin_block(t->_pixelFormat);
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    /* pectin_tex_level requires storage, but level zero needs no mip table. */
+    const PectinMetalTexture texture = rv_blit_texture(t, t->_contents ? (t->_rvLevels ?: 1) : 0);
+    const PectinBox box = { o.x, o.y, o.z, sz.width, sz.height, sz.depth };
+    *plan = pectin_metal_blit(texture, slice, level, box, block, pectin_bpp(t->_pixelFormat), t->_rvYccOrder == 3);
+#else
     uint8_t *p = NULL;
-    NSUInteger pitch = 0, w = 0, h = 0;
-    const NSUInteger imgs = rv_tex_imgs(t, level);
-    if (t->_rvKind == RV_TEX_3D ? slice != 0 : slice >= imgs) {
+    NSUInteger pitch = 0, width = 0, height = 0;
+    const NSUInteger images = rv_tex_imgs(t, level);
+    *plan = (PectinMetalBlit){ .images = images };
+    if (t->_rvKind == RV_TEX_3D ? slice != 0 : slice >= images)
+        plan->error = PectinBlitSlice;
+    else if (t->_rvKind == RV_TEX_3D ? (o.z >= images || sz.depth > images - o.z) : (o.z || sz.depth != 1))
+        plan->error = PectinBlitDepth;
+    else if (t->_rvYccOrder == 3)
+        plan->error = PectinBlitTwoPlane;
+    else if (!pectin_tex_level(t, level, &p, &pitch, &width, &height))
+        plan->error = PectinBlitLevel;
+    else if (pectin_compressed(t->_pixelFormat) &&
+             (!pectin_block_range(o.x, sz.width, width, block.width) ||
+              !pectin_block_range(o.y, sz.height, height, block.height)))
+        plan->error = PectinBlitBlocks;
+    else if (o.x > width || sz.width > width - o.x || o.y > height || sz.height > height - o.y)
+        plan->error = PectinBlitBounds;
+    else {
+        plan->first_image = rv_img_of(t, slice, o, 0);
+        plan->columns = pectin_blocks(sz.width, block.width);
+        plan->rows = pectin_blocks(sz.height, block.height);
+        plan->row_bytes = plan->columns * pectin_bpp(t->_pixelFormat);
+    }
+    plan->width = width;
+    plan->height = height;
+#endif
+    const NSUInteger imgs = plan->images, w = plan->width, h = plan->height;
+    if (plan->error == PectinBlitSlice) {
         snprintf(why, whyLen, "%s slice %lu: the %s texture has %lu slice(s)", side, (unsigned long)slice,
                  rv_kind_name(t->_rvKind), (unsigned long)(t->_rvKind == RV_TEX_3D ? 1 : imgs));
-    } else if (t->_rvKind == RV_TEX_3D ? (o.z >= imgs || sz.depth > imgs - o.z) : (o.z || sz.depth != 1)) {
+    } else if (plan->error == PectinBlitDepth) {
         snprintf(why, whyLen, "%s depth %lu+%lu: the %s texture is %lu deep at level %lu", side, (unsigned long)o.z,
                  (unsigned long)sz.depth, rv_kind_name(t->_rvKind),
                  (unsigned long)(t->_rvKind == RV_TEX_3D ? imgs : 1), (unsigned long)level);
-    } else if (t->_rvYccOrder == 3) {
+    } else if (plan->error == PectinBlitTwoPlane) {
         snprintf(why, whyLen, "%s: copies of two-plane Y'CbCr textures (format %lu) are not supported", side,
                  (unsigned long)t->_pixelFormat);
-    } else if (!pectin_tex_level(t, level, &p, &pitch, &w, &h)) {
+    } else if (plan->error == PectinBlitLevel) {
         snprintf(why, whyLen, "the %s %lux%lu texture has no level %lu", side, (unsigned long)t->_width,
                  (unsigned long)t->_height, (unsigned long)level);
-    } else if (pectin_compressed(t->_pixelFormat) &&
-               (!pectin_block_range(o.x, sz.width, w, pectin_block(t->_pixelFormat).width) ||
-                !pectin_block_range(o.y, sz.height, h, pectin_block(t->_pixelFormat).height))) {
+    } else if (plan->error == PectinBlitBlocks) {
         snprintf(why, whyLen, "%s region (%lu,%lu)+%lux%lu must cover whole compressed blocks or end at the edge of level %lu "
                  "(%lux%lu)", side, (unsigned long)o.x, (unsigned long)o.y, (unsigned long)sz.width, (unsigned long)sz.height,
                  (unsigned long)level, (unsigned long)w, (unsigned long)h);
-    } else if (o.x > w || sz.width > w - o.x || o.y > h || sz.height > h - o.y) {
+    } else if (plan->error == PectinBlitBounds) {
         snprintf(why, whyLen, "%s region (%lu,%lu)+%lux%lu is outside level %lu (%lux%lu)", side, (unsigned long)o.x,
                  (unsigned long)o.y, (unsigned long)sz.width, (unsigned long)sz.height, (unsigned long)level,
                  (unsigned long)w, (unsigned long)h);
@@ -6842,9 +6915,18 @@ static PectinV3DBuffer *rv_tex_mem(PectinV3DTexture *t, NSUInteger level, NSUInt
         return nil;
     }
     const PectinBlock block = pectin_block(t->_pixelFormat);
+#ifdef PECTIN_RUST_METAL_TEXTURE
+    const PectinLevel layout = {
+        .offset = (NSUInteger)(p - (uint8_t *)t->_contents), .pitch = lp, .height = lh,
+        .pixelBytes = pectin_bpp(t->_pixelFormat),
+    };
+    const PectinMetalSpan span = pectin_metal_blit_span(layout, x, y, rowBytes, rows, block);
+    const NSUInteger at = span.offset, extent = span.length;
+#else
     const NSUInteger at = (NSUInteger)(p - (uint8_t *)t->_contents) +
                           (y / lh * pectin_blocks(lh, block.height) + y % lh / block.height) * lp + (x / block.width) * pectin_bpp(t->_pixelFormat);
     const NSUInteger extent = (rows - 1) * lp + rowBytes;
+#endif
     if (rv_tex_s8_uif(t)) {
         *host = 1;
         *off = 0;

@@ -3,13 +3,13 @@
 ## Device source map
 
 The [Metal plug-in](../../graphics/metal/device.m) at `78de17a` serves WindowServer and application clients.
-The first two rows run in Rust. The remaining rows identify candidates for later ports.
+The first three rows run in Rust. The remaining rows identify candidates for later ports.
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, obtain pixel block details and UIF pitches, own texture objects, heaps and IOKit mappings |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
-| `rv_tex_mem` and blit encoders | Copy regions, strides and level selection | Manage mirrors, issue GPU jobs and record errors |
+| `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Draw classification, sampling, attachment and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
@@ -56,6 +56,24 @@ Temporary traces matched 763 descriptor calls and 384 size checks across 21 work
 included eight refusals, three retained textures and 14 new views spanning 22 levels. The comparison covered
 refusal text, [swizzles](../../tests/metal/swz_host_test.m), dimensions, image counts, pointer offsets, lengths
 and all returned mip offsets and pitches. The overflowing ranges were identified by inspection.
+
+### Texture transfers
+
+The [transfer planner](src/transfer.rs) translates [CPU geometry](../../graphics/metal/transfer.h) and
+[blit decisions](../../graphics/metal/device.m) from `a97cc21`. Its [native interface](native/transfer.h) exchanges
+values only. Compressed copies must cover whole blocks except at the edge of a mip. Each image of an array
+or cube starts on a new block row. A volume's plane count shrinks with the mip level.
+
+CPU uploads and reads infer packed rows and, for multiple planes, a missing image stride. The planner checks
+the caller's address span and the texture's allocation bounds. Buffer blits require an explicit image stride
+for multiple planes. Whole-texture copies advance the wider texture to a matching width, then compare heights.
+Objective-C keeps the Metal messages, memory mappings, synchronization, byte copies and GPU submission.
+
+Both planners passed the [3,360 texture boxes and stride checks](../../tests/graphics/test_transfer.c) and all
+34 [Metal host checks](../../tests/metal.sh). Across seven workloads, 259 ordered trace records matched, including
+190 CPU plans, six CPU refusals, 28 blit regions, 22 memory spans, five buffer layouts, six range checks and two
+matched mip runs. Host blit tests check failure and unchanged destinations without V3D. Successful GPU copies
+and synchronization still need verification on the 8 GB Pi 5.
 
 ### Fixed-function render lists
 

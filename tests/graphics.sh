@@ -16,6 +16,11 @@ for name in packets geometry transfer integral display damage draw pixels blend 
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
+# Repeat the same compressed blocks and strided texture boxes with the plug-in's planner.
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+    -DPECTIN_RUST_METAL_TEXTURE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
+    "$out/lib/libpectin_graphics_metal_device.a" -o transfer_rust
+./transfer_rust
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
