@@ -282,12 +282,19 @@ impl<'a> Event<'a> {
         let (source, rest) = rest.split_once(r#"","kind":""#)?;
         let (kind, rest) = rest.split_once(r#"","#)?;
         let (_, message) = rest.split_once(r#""message":""#)?;
+        let message = message.strip_suffix(r#""}"#)?;
+        // An interrupted message can end in \"}. Only an even run of
+        // backslashes leaves the apparent closing quote unescaped.
+        let backslashes = message.bytes().rev().take_while(|&b| b == b'\\').count();
+        if !backslashes.is_multiple_of(2) {
+            return None;
+        }
         Some(Self {
             row,
             time_ms: time.parse().ok()?,
             source,
             kind,
-            message: message.strip_suffix(r#""}"#)?,
+            message,
         })
     }
 
