@@ -30,7 +30,7 @@ Follow macOS conventions for user interaction, system integration and applicatio
 | Displays | Let users configure resolution, scaling and refresh rate in System Settings. |
 | Cooling | Follow the Raspberry Pi firmware fan curve by default and expose temperature and fan speed to macOS apps. |
 | GPIO | Preserve the Raspberry Pi pinout and GPIO numbering while providing native macOS interfaces. |
-| Boot | Respect Raspberry Pi firmware, boot order and `config.txt` while keeping macOS startup quiet and familiar. |
+| Boot | Respect Raspberry Pi firmware, boot order, `config.txt` and `cmdline.txt` while keeping macOS startup quiet and familiar. |
 | Applications | Make existing macOS apps work without Pi-specific modifications. |
 | Branding | Avoid unnecessary Pectin branding, custom control panels and replacement utilities. |
 
@@ -47,6 +47,8 @@ Use software or polling only when the hardware lacks the capability, during earl
 ### Configuration, flags and diagnostics
 
 Prefer native macOS interfaces—frameworks, preferences, telemetry and system logging—and native Raspberry Pi configuration—`config.txt`, firmware overlays and the Device Tree—over custom boot arguments, environment variables, flag files, IORegistry properties or wrapper utilities.
+
+**Aim for Raspberry Pi tutorials to work as written.** Where Raspberry Pi OS uses `config.txt` or `cmdline.txt`, prefer the same lines with the same effect, and ship useful ones turned on in [config/](config/). Exceptions are allowed, for example for settings that macOS keeps in System Settings. Consider them carefully and document why.
 
 Hardware discovered at runtime should work out of the box without opt-in boot arguments. Reserve custom flags for narrowly scoped diagnostics, keep normal startup quiet and free of bring-up self-tests, and retire superseded fallbacks, polling paths and parallel implementations once the native path is verified on the reference board.
 
