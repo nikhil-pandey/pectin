@@ -39,21 +39,6 @@ cc_library(
 )
 
 cc_library(
-    name = "offline_reference",
-    testonly = True,
-    srcs = ["mfv3d_offline.c"],
-    local_defines = [
-        "mf_offline_init=reference_offline_init",
-        "mf_offline_ops=reference_offline_ops",
-    ],
-    visibility = ["//tests/graphics:__pkg__"],
-    deps = [
-        ":offline_headers",
-        "@mesa//:drm_headers",
-    ],
-)
-
-cc_library(
     name = "device_source",
     testonly = True,
     textual_hdrs = ["mfv3d_device.c"],

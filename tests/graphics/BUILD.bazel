@@ -48,7 +48,6 @@ cc_test(
         "//crates/graphics-v3d:backend_test",
         "//crates/graphics-v3d:device_abi",
         "//graphics/v3d:offline_headers",
-        "//graphics/v3d:offline_reference",
         "@mesa//:drm_headers",
     ],
 )
