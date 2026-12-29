@@ -9,7 +9,8 @@
 
 /* Check the stable LLVM-C discriminants used by llvm/ir.rs against the
  * specific LLVM linked into each slice of the driver. */
-_Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
+_Static_assert(sizeof(LLVMTypeKind) == 4 && LLVMVoidTypeKind == 0 &&
+               LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
                LLVMDoubleTypeKind == 3 && LLVMX86_FP80TypeKind == 4 && LLVMFP128TypeKind == 5 &&
                LLVMPPC_FP128TypeKind == 6 && LLVMIntegerTypeKind == 8 && LLVMStructTypeKind == 10 &&
                LLVMArrayTypeKind == 11 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13 &&

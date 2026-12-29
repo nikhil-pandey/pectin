@@ -5,7 +5,7 @@ use super::analysis;
 use crate::llvm::{MAX_OPS, Value, ir::PointerSource};
 use crate::nir::{
     Builder, Def,
-    texture::{Call, Dim, Input, Op, Source, Texel, Texture},
+    texture::{Call, Dim, Input, Lookup, Op, Source, Texel, Texture},
 };
 
 // An implicit imageblock marks a compute kernel as a tile function. Match
@@ -43,11 +43,15 @@ pub(crate) fn allocate(shared_size: u32, min_w: u32, min_h: u32, pixel_bytes: u3
 #[repr(u32)]
 pub(crate) enum Status {
     Other,
+    #[cfg(feature = "comparison")]
     Value,
+    #[cfg(feature = "comparison")]
     Shared,
+    #[cfg(feature = "comparison")]
     Null,
+    #[cfg(feature = "comparison")]
     Store,
-    NoArgument,
+    NoArgument = 5,
     Operands,
     Variable,
     Member,
@@ -112,14 +116,14 @@ impl Pixel {
     }
 }
 
-struct Lower<'a, 's> {
+struct Lower<'a, 's, L> {
     b: Builder<'a>,
-    call: &'s mut Call<'a>,
+    call: &'s mut Call<'a, L>,
     layout: Layout<'a, 's>,
     effects: &'s mut Effects,
 }
 
-impl<'a> Lower<'a, '_> {
+impl<'a, L: Lookup<'a>> Lower<'a, '_, L> {
     fn arg(&mut self, index: u32) -> Result<Def<'a>, Status> {
         let operand = self.call.arg(index).ok_or(Status::Operands)?;
         self.call.resolve(operand).ok_or(Status::Operands)
@@ -316,7 +320,7 @@ impl<'a> Lower<'a, '_> {
 
 pub(crate) fn emit<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     layout: Layout<'a, '_>,
     effects: &mut Effects,
 ) -> Result<Output<'a>, Status> {

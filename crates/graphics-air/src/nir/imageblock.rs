@@ -1,15 +1,18 @@
 //! Imageblock metadata and Mesa stores for the AIR translator.
 
-use super::{
-    Builder, Def,
-    texture::{Call, Lookup},
+#[cfg(feature = "comparison")]
+use super::texture::{Call, Script};
+use super::{Builder, Def};
+use crate::air2nir::imageblock::{self, Allocation, Pixel};
+#[cfg(feature = "comparison")]
+use crate::{
+    air2nir::imageblock::{Layout, Output, Status},
+    llvm::Value,
 };
-use crate::air2nir::imageblock::{self, Allocation, Layout, Output, Pixel, Status};
-use crate::llvm::Value;
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
-use core::ptr::null_mut;
-use core::slice;
+#[cfg(feature = "comparison")]
+use core::{ptr::null_mut, slice};
 
 builders! {
     "pectin_nir_math_";
@@ -77,6 +80,7 @@ impl<'a> Builder<'a> {
     }
 }
 
+#[cfg(feature = "comparison")]
 #[repr(C)]
 struct Metadata<'a> {
     size: Def<'a>,
@@ -88,6 +92,7 @@ struct Metadata<'a> {
     texture_mask: u32,
 }
 
+#[cfg(feature = "comparison")]
 #[repr(C)]
 struct ResultSlot {
     value: *mut c_void,
@@ -101,6 +106,10 @@ struct ResultSlot {
 const _: () = {
     assert!(size_of::<Allocation>() == 8 && align_of::<Allocation>() == 4);
     assert!(offset_of!(Allocation, shared_size) == 4);
+};
+
+#[cfg(feature = "comparison")]
+const _: () = {
     assert!(size_of::<Metadata>() == 48 && align_of::<Metadata>() == 8);
     assert!(offset_of!(Metadata, base) == 8 && offset_of!(Metadata, offsets) == 16);
     assert!(offset_of!(Metadata, targets) == 24 && offset_of!(Metadata, members) == 32);
@@ -127,9 +136,10 @@ extern "C" fn mf_air_allocate_imageblock(
 /// The metadata describes the same shader. It has two non-null arrays of
 /// at least members entries, immutable throughout the call. The optional
 /// size is a two-component definition and the optional base is scalar.
-/// Resolve operands from the live cache or the synchronous comparison
+/// Resolve operands from the synchronous comparison
 /// reader as specified for mf_air_texture_call.
 // SAFETY: Sole definition of mf_air_imageblock_call in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_imageblock_call<'a>(
     b: Builder<'a>,
@@ -137,7 +147,7 @@ unsafe extern "C" fn mf_air_imageblock_call<'a>(
     count: u32,
     int64: bool,
     block: &Metadata<'a>,
-    lookup: Lookup<'a>,
+    lookup: Script<'a>,
 ) -> ResultSlot {
     let mut out = ResultSlot {
         value: null_mut(),

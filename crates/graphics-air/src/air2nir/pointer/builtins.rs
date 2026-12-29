@@ -2,7 +2,10 @@
 //! report the shader side effects accumulated before any diagnostic.
 use super::{GLOBAL, PRIVATE, atomic, memory, memory_kind};
 use crate::air2nir::{analysis, number};
-use crate::nir::{Builder, Def, memory_call::Call};
+use crate::nir::{
+    Builder, Def,
+    memory_call::{Call, Lookup},
+};
 use core::ffi::CStr;
 
 #[derive(Default)]
@@ -30,7 +33,7 @@ fn valid_load(kind: u32, n: u32, bits: u32) -> bool {
 
 fn vector<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     effects: &mut Effects<'a>,
     form: &[u8],
     store: bool,
@@ -107,7 +110,7 @@ fn copy_shape(name: &[u8]) -> Option<(u32, u32)> {
 
 pub(crate) fn emit<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     effects: &mut Effects<'a>,
 ) -> Result<(), Error> {
     let name = call.inst.callee_name();

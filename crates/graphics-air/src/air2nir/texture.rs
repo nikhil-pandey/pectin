@@ -4,7 +4,7 @@
 use super::analysis;
 use crate::nir::{
     Builder, Def, Pred,
-    texture::{Call, Dim, Input, Op, Source, Texel, Texture},
+    texture::{Call, Dim, Input, Lookup, Op, Source, Texel, Texture},
 };
 use core::ffi::CStr;
 
@@ -172,9 +172,9 @@ impl Action {
     }
 }
 
-struct Lower<'a, 'b> {
+struct Lower<'a, 'b, L> {
     b: Builder<'a>,
-    call: &'b mut Call<'a>,
+    call: &'b mut Call<'a, L>,
     effects: &'b mut Effects,
     name: &'a [u8],
     dim: Dimension,
@@ -207,7 +207,7 @@ fn append_layer<'a>(
     Ok(b.vector(&lanes[..=count as usize]))
 }
 
-impl<'a> Lower<'a, '_> {
+impl<'a, L: Lookup<'a>> Lower<'a, '_, L> {
     fn arg(&mut self, index: u32) -> Result<Def<'a>> {
         let operand = self.call.operand(index).ok_or(MISSING)?;
         self.call.resolve(operand).ok_or(MISSING)
@@ -583,7 +583,7 @@ impl<'a> Lower<'a, '_> {
 // None leaves unrelated calls to emit_call's other intrinsic families.
 pub(crate) fn emit<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     effects: &mut Effects,
 ) -> Option<Result<Output<'a>>> {
     let name = call.inst.callee_name();

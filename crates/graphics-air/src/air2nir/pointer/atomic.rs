@@ -4,7 +4,11 @@
 use super::builtins::{Effects, Error};
 use super::{GLOBAL, NULL, PRIVATE, SHARED, SSBO, UBO, memory::Memory, memory_kind};
 use crate::air2nir::analysis;
-use crate::nir::{Builder, Def, LocalType, atomic::Operation, memory_call::Call};
+use crate::nir::{
+    Builder, Def, LocalType,
+    atomic::Operation,
+    memory_call::{Call, Lookup},
+};
 use Error::Message;
 
 const BAD_POINTER: Error = Message(c"atomic %s on unsupported pointer");
@@ -71,7 +75,7 @@ impl<'a> Location<'a> {
 
 fn compare_exchange<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     location: Location<'a>,
     effects: &mut Effects<'a>,
 ) -> Result<(), Error> {
@@ -134,7 +138,7 @@ fn modify<'a>(
 
 pub(crate) fn emit<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     effects: &mut Effects<'a>,
 ) -> Result<(), Error> {
     let name = call.inst.callee_name();

@@ -154,3 +154,77 @@ impl<'a> Values<'a> {
         }
     }
 }
+
+impl<'a> Values<'a> {
+    pub(super) fn memory_intrinsic(&mut self, inst: Instruction<'a>, name: &[u8]) -> bool {
+        use crate::air2nir::pointer::memory::{self, Source};
+        let kind = if name.starts_with(b"llvm.memset.") {
+            "memset"
+        } else if name.starts_with(b"llvm.memmove.") {
+            "memmove"
+        } else if name.starts_with(b"llvm.memcpy.") {
+            "memcpy"
+        } else {
+            return false;
+        };
+        let mut operands = inst.operands();
+        let destination = operands.next();
+        let source = operands.next();
+        let Some(length) = operands.next().and_then(Value::constant_uint) else {
+            let _ = write!(self.error(), "{kind} with a run-time length");
+            return true;
+        };
+        if length > 16384 {
+            let _ = write!(self.error(), "{kind} of {length} bytes");
+            return true;
+        }
+        let destination = destination.and_then(|v| self.get(v));
+        let source = if kind == "memset" {
+            source.and_then(|v| self.plain(v)).map(Source::Fill)
+        } else {
+            source
+                .and_then(|v| self.get(v))
+                .filter(|p| {
+                    let kind = self.kind(*p);
+                    memory_kind(kind) || kind == NULL
+                })
+                .map(|p| {
+                    let src = self.memory_entry(p);
+                    if kind == "memmove" {
+                        Source::Move(src)
+                    } else {
+                        Source::Copy(src)
+                    }
+                })
+        };
+        if self.failed() || length == 0 || destination.is_some_and(|p| self.kind(p) == NULL) {
+            return true;
+        }
+        let Some(dest) =
+            destination.filter(|p| matches!(self.kind(*p), SSBO | SHARED | PRIVATE | GLOBAL))
+        else {
+            let _ = write!(self.error(), "{kind} to an unsupported pointer");
+            return true;
+        };
+        let Some(source) = source else {
+            let _ = write!(self.error(), "{kind} from an unsupported pointer");
+            return true;
+        };
+        let mut align = inst.argument_alignment(0);
+        if kind != "memset" {
+            align = align.min(inst.argument_alignment(1));
+        }
+        match memory::transfer(
+            self.b,
+            self.memory_entry(dest),
+            source,
+            length as u32,
+            align,
+        ) {
+            Ok(true) => self.mark_access(true),
+            Ok(false) => {}
+            Err(message) => self.error().push(message.to_bytes()),
+        }
+        true
+    }
+}

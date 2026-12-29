@@ -70,15 +70,8 @@ const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 #endif
 
-/* Both addresses belong to this shader. Private storage is a local
- * uint array. A non-NULL byte selects memset. A global write sets
- * writes_addresses and failures return a static diagnostic. */
-const char *mf_air_transfer(nir_builder *b, struct mf_air_address dst, struct mf_air_address src,
-                            nir_def *byte, bool moving, uint32_t len, uint32_t align, bool *writes_addresses);
-
-/* Production calls borrow the shader's value cache. Only the comparison
- * archive accepts scripted operand reads. Exactly one memory output is
- * non-null. False means the script diagnosed a failed lookup. */
+/* Only the comparison archive accepts scripted operand reads. Exactly
+ * one memory output is non-null. False indicates a failed lookup. */
 #ifdef PECTIN_AIR_POINTER_TEST
 struct mf_air_texture_operand;
 typedef struct {
@@ -94,22 +87,6 @@ _Static_assert(sizeof(mf_air_memory_lookup) == 16 && _Alignof(mf_air_memory_look
                sizeof(mf_air_texture_lookup) == 16 && _Alignof(mf_air_texture_lookup) == 8 &&
                offsetof(mf_air_texture_lookup, data) == 0 && offsetof(mf_air_texture_lookup, read) == 8,
                "AIR comparison readers");
-#else
-typedef struct mf_air_values mf_air_memory_lookup;
-typedef struct mf_air_values mf_air_texture_lookup;
-#endif
-
-struct mf_air_memory_result {
-   nir_def *value;
-   const char *error;
-   bool handled, writes_memory, writes_addresses;
-};
-_Static_assert(sizeof(struct mf_air_memory_result) == 24 && _Alignof(struct mf_air_memory_result) == 8 &&
-               offsetof(struct mf_air_memory_result, error) == 8 && offsetof(struct mf_air_memory_result, handled) == 16 &&
-               offsetof(struct mf_air_memory_result, writes_memory) == 17 &&
-               offsetof(struct mf_air_memory_result, writes_addresses) == 18, "AIR memory result");
-struct mf_air_memory_result mf_air_memory_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool returns_void,
-                                              bool int64, mf_air_memory_lookup lookup);
 
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
@@ -142,24 +119,7 @@ _Static_assert(sizeof(struct mf_air_texture_result) == 32 && offsetof(struct mf_
 bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
                          mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
 
-/* Work-item and channel queries. A recognized call with a missing dimension
- * still contributes any buffer mask bits from loading the grid vector. */
-struct mf_air_opencl_result {
-   nir_def *value;
-   uint32_t buffer_mask;
-   bool handled, invalid_texture;
-};
-_Static_assert(sizeof(struct mf_air_opencl_result) == 16 && _Alignof(struct mf_air_opencl_result) == 8 &&
-               offsetof(struct mf_air_opencl_result, buffer_mask) == 8 &&
-               offsetof(struct mf_air_opencl_result, handled) == 12 &&
-               offsetof(struct mf_air_opencl_result, invalid_texture) == 13, "AIR OpenCL query result");
-
-struct mf_air_opencl_result mf_air_opencl_query(nir_builder *b, LLVMValueRef inst, uint32_t nargs,
-                                                mf_air_texture_lookup lookup);
-
-/* The second input is NULL for a single-vector shuffle. The mask sets the result width.
- * Returns NULL if the two inputs have different element widths. */
-nir_def *mf_air_opencl_shuffle(nir_builder *b, nir_def *first, nir_def *second, nir_def *mask);
+#endif
 
 /* Initial explicit imageblock placement after all shared globals. */
 struct mf_air_imageblock_allocation {
@@ -170,6 +130,7 @@ _Static_assert(sizeof(struct mf_air_imageblock_allocation) == 8 && _Alignof(stru
 struct mf_air_imageblock_allocation mf_air_allocate_imageblock(uint32_t shared_size, uint32_t min_w,
                                                                uint32_t min_h, uint32_t pixel_bytes);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* Imageblock argument metadata belongs to the translator. The optional
  * size and base definitions and all results belong to the current shader. */
 struct mf_air_imageblock {
@@ -216,6 +177,8 @@ struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValue
                                                        const struct mf_air_imageblock *block,
                                                        mf_air_texture_lookup lookup);
 
+#endif
+
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */
 struct mf_air_publication {
@@ -259,6 +222,7 @@ struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, co
                                            uint32_t count, bool int64, struct mf_air_tile_state *tile,
                                            void *blocks, mf_air_same_block same_block);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* Store errors still leave the primary result available. An empty
  * normalized name uses the callee. */
 struct mf_air_arithmetic_result {
@@ -284,7 +248,6 @@ struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValue
                                                        struct mf_air_tile_state *tile, void *blocks,
                                                        mf_air_same_block same_block);
 
-#ifdef PECTIN_AIR_POINTER_TEST
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */
 nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,

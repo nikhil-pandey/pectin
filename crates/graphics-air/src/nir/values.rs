@@ -2,7 +2,6 @@
 //! owns each zero-initialized aval separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-#[cfg(not(feature = "comparison"))]
 use super::texture::Operand;
 use super::{Builder, Def, Local, Pred, memory, pointer::RawAddress};
 use crate::air2nir::{
@@ -451,7 +450,6 @@ impl<'a> Values<'a> {
         entry
     }
 
-    #[cfg(not(feature = "comparison"))]
     pub(super) fn resource(&mut self, value: Value<'a>) -> Operand<'a> {
         let Some(entry) = self.get(value) else {
             return Operand {
@@ -472,7 +470,6 @@ impl<'a> Values<'a> {
         }
     }
 
-    #[cfg(not(feature = "comparison"))]
     pub(super) fn memory(
         &mut self,
         value: Value<'a>,
@@ -524,23 +521,4 @@ impl<'a> Values<'a> {
         // Resolving its indices can emit NIR but cannot edit either LLVM input.
         unsafe { gep::indices(v, self.layout) }
     }
-}
-
-/// # Safety
-/// Borrow one exclusive translator and its live shader, immutable module,
-/// target layout, initialized sampler fields and failure flag. All records
-/// and definitions must remain live until translation ends. The cache
-/// allocator supplies zeroed, aligned storage. No callback may reenter.
-// SAFETY: Sole definition of mf_air_get in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_get<'a>(mut values: Values<'a>, v: Value<'a>) -> Option<Entry<'a>> {
-    values.get(v)
-}
-
-/// # Safety
-/// Follow mf_air_get's lifetime and exclusivity requirements.
-// SAFETY: Sole definition of mf_air_getd in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_getd<'a>(mut values: Values<'a>, v: Value<'a>) -> Ptr {
-    values.plain(v).map_or(null_mut(), |d| d.0)
 }

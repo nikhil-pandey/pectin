@@ -1,13 +1,18 @@
 //! Mesa texture builders and the synchronous operand lookup in air_lower.h.
 
-use super::{Builder, Def, Pred};
-use crate::air2nir::texture::{self, Output, Resource};
-use crate::llvm::{
-    Value,
-    ir::{Instruction, PointerSource},
+use super::{Builder, Def, Pred, values::Values};
+use crate::air2nir::texture::Resource;
+use crate::llvm::{Value, ir::Instruction};
+#[cfg(feature = "comparison")]
+use crate::{
+    air2nir::texture::{self, Output},
+    llvm::ir::PointerSource,
 };
-use core::ffi::{c_char, c_void};
+#[cfg(feature = "comparison")]
+use core::ffi::c_char;
+use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
+#[cfg(feature = "comparison")]
 use core::ptr::{null, null_mut};
 
 // The linked Mesa headers check these values in air_math_abi.c.
@@ -140,12 +145,13 @@ impl<'a> Builder<'a> {
 }
 
 #[repr(C)]
-pub(super) struct Operand<'a> {
+pub(crate) struct Operand<'a> {
     pub(super) def: Def<'a>,
     pub(super) kind: u32,
     pub(super) slot: u32,
 }
 
+#[cfg(feature = "comparison")]
 #[repr(C)]
 struct ResultSlot {
     value: *mut c_void,
@@ -156,6 +162,7 @@ struct ResultSlot {
     gradients: bool,
 }
 
+#[cfg(feature = "comparison")]
 const _: () = {
     assert!(align_of::<Operand>() == 8);
     assert!(size_of::<Operand>() == 16 && offset_of!(Operand, kind) == 8);
@@ -166,32 +173,76 @@ const _: () = {
     assert!(offset_of!(ResultSlot, dimension) == 24 && offset_of!(ResultSlot, gradients) == 25);
 };
 
-#[cfg(not(feature = "comparison"))]
-pub(super) type Lookup<'a> = super::values::Values<'a>;
+pub(crate) trait Lookup<'a> {
+    fn definition(&mut self, value: Value<'a>, keep_undef: bool) -> Option<Def<'a>>;
+    fn binding(&mut self, value: Value<'a>) -> Operand<'a>;
+}
+
+impl<'a> Lookup<'a> for &mut Values<'a> {
+    fn definition(&mut self, value: Value<'a>, keep_undef: bool) -> Option<Def<'a>> {
+        let def = self.plain(value)?;
+        (keep_undef || !self.failed()).then_some(def)
+    }
+
+    fn binding(&mut self, value: Value<'a>) -> Operand<'a> {
+        self.resource(value)
+    }
+}
 
 #[cfg(feature = "comparison")]
 #[repr(C)]
-pub(super) struct Lookup<'a> {
+pub(super) struct Script<'a> {
     data: *mut c_void,
     read: unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>,
 }
 
 #[cfg(feature = "comparison")]
 const _: () = {
-    type Reader = Lookup<'static>;
+    type Reader = Script<'static>;
     assert!(size_of::<Reader>() == 16 && align_of::<Reader>() == 8);
     assert!(offset_of!(Reader, data) == 0 && offset_of!(Reader, read) == 8);
 };
 
-pub(crate) struct Call<'a> {
-    pub(super) lookup: Lookup<'a>,
+#[cfg(feature = "comparison")]
+impl<'a> Lookup<'a> for Script<'a> {
+    fn definition(&mut self, value: Value<'a>, _keep_undef: bool) -> Option<Def<'a>> {
+        // SAFETY: The script supplies a shader-owned definition or null.
+        let def = unsafe { (self.read)(self.data, value, true) }.def;
+        (!def.0.is_null()).then_some(def)
+    }
+
+    fn binding(&mut self, value: Value<'a>) -> Operand<'a> {
+        // SAFETY: The script supplies the operand's slot and optional definition.
+        unsafe { (self.read)(self.data, value, false) }
+    }
+}
+
+pub(crate) struct Call<'a, L> {
+    pub(super) lookup: L,
     pub inst: Instruction<'a>,
     pub count: u32,
     pub fragment: bool,
     pub int64: bool,
 }
 
-impl<'a> Call<'a> {
+impl<'a, 's> Call<'a, &'s mut Values<'a>> {
+    pub(crate) fn new(
+        values: &'s mut Values<'a>,
+        inst: Instruction<'a>,
+        count: u32,
+        fragment: bool,
+    ) -> Self {
+        Self {
+            inst,
+            count,
+            fragment,
+            int64: values.int64,
+            lookup: values,
+        }
+    }
+}
+
+impl<'a, L: Lookup<'a>> Call<'a, L> {
     // Mandatory inputs follow LLVMGetOperand, including the callee on
     // short calls so the existing lookup still diagnoses that operand.
     pub(crate) fn operand(&self, index: u32) -> Option<Value<'a>> {
@@ -208,41 +259,20 @@ impl<'a> Call<'a> {
     // OpenCL dimensions retain the undef produced on lookup failure. Other
     // APIs diagnose the failure and stop before emitting the operation.
     pub(crate) fn resolve_or_undef(&mut self, value: Value<'a>) -> Option<Def<'a>> {
-        if !value.present() {
-            return None;
-        }
-        #[cfg(not(feature = "comparison"))]
-        {
-            self.lookup.plain(value)
-        }
-        #[cfg(feature = "comparison")]
-        {
-            // SAFETY: The live scripted operand supplies a shader-owned definition.
-            let def = unsafe { (self.lookup.read)(self.lookup.data, value, true) }.def;
-            (!def.0.is_null()).then_some(def)
-        }
+        value
+            .present()
+            .then(|| self.lookup.definition(value, true))?
     }
 
     pub(crate) fn resolve(&mut self, value: Value<'a>) -> Option<Def<'a>> {
-        let def = self.resolve_or_undef(value)?;
-        #[cfg(not(feature = "comparison"))]
-        if self.lookup.failed() {
-            return None;
-        }
-        Some(def)
+        value
+            .present()
+            .then(|| self.lookup.definition(value, false))?
     }
 
     fn binding(&mut self, index: u32) -> Option<Operand<'a>> {
         let value = self.operand(index)?;
-        #[cfg(not(feature = "comparison"))]
-        {
-            Some(self.lookup.resource(value))
-        }
-        #[cfg(feature = "comparison")]
-        {
-            // SAFETY: The scripted operand supplies its slot and optional definition.
-            Some(unsafe { (self.lookup.read)(self.lookup.data, value, false) })
-        }
+        Some(self.lookup.binding(value))
     }
 
     pub(crate) fn shared_offset(&mut self, index: u32) -> Option<Def<'a>> {
@@ -263,11 +293,12 @@ impl<'a> Call<'a> {
 
 /// # Safety
 /// Supply a live call instruction and its argument count, an exclusive
-/// builder, a value cache as for mf_air_get and a writable output. The
+/// builder and a writable output. The
 /// comparison supplies a synchronous lookup bound to the builder returning
 /// a definition from this shader or null, and an optional texture predicate
 /// or shared pointer offset for a resource.
 // SAFETY: Sole definition of mf_air_texture_call in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_texture_call<'a>(
     b: Builder<'a>,
@@ -275,7 +306,7 @@ unsafe extern "C" fn mf_air_texture_call<'a>(
     count: u32,
     fragment: bool,
     int64: bool,
-    lookup: Lookup<'a>,
+    lookup: Script<'a>,
     out: *mut ResultSlot,
 ) -> bool {
     let PointerSource::Instruction(inst) = value.pointer_source() else {

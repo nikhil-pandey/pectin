@@ -95,8 +95,10 @@ impl Def<'_> {
 mod air2nir;
 #[cfg(not(test))]
 pub(crate) mod atomic;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "comparison"))]
 mod call;
+#[cfg(not(test))]
+pub(crate) mod calls;
 #[cfg(not(test))]
 mod imageblock;
 #[cfg(not(test))]

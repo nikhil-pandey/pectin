@@ -323,6 +323,15 @@ BINARY(shuffle_down)
 BINARY(shuffle_up)
 IMM(replicate, uint32_t)
 
+void pectin_nir_demote(nir_builder *b) { nir_demote(b); }
+void pectin_nir_writes_memory(nir_builder *b) { b->shader->info.writes_memory = true; }
+void pectin_nir_workgroup_fence(nir_builder *b)
+{
+   nir_barrier(b, .execution_scope = SCOPE_NONE, .memory_scope = SCOPE_WORKGROUP,
+               .memory_semantics = NIR_MEMORY_ACQ_REL,
+               .memory_modes = nir_var_mem_shared | nir_var_mem_ssbo);
+}
+
 void pectin_nir_barrier(nir_builder *b, bool workgroup, bool ssbo)
 {
    nir_barrier(b, .execution_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_NONE,

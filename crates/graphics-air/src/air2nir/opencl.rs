@@ -1,6 +1,9 @@
 //! OpenCL work-item and image queries, workgroup events and vector shuffles.
 
-use crate::nir::{Builder, Def, MAX_COMPONENTS, texture::Call};
+use crate::nir::{
+    Builder, Def, MAX_COMPONENTS,
+    texture::{Call, Lookup},
+};
 
 // Checked against air2nir.h by the caller in air2nir.c.
 const RANGE: i32 = 0;
@@ -14,7 +17,7 @@ pub(crate) enum Error {
 
 pub(crate) fn query<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     buffer_mask: &mut u32,
 ) -> Result<Option<Def<'a>>, Error> {
     // Only the buffers supplied by Apple's OpenCL count as kernel bindings.

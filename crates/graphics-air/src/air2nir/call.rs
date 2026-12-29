@@ -3,7 +3,11 @@
 use super::{analysis, intrinsic, pointer, simd};
 use crate::llvm::Value;
 use crate::math;
-use crate::nir::{Builder, Def, memory_call::Call, simd::Tile};
+use crate::nir::{
+    Builder, Def,
+    memory_call::{Call, Lookup},
+    simd::Tile,
+};
 use core::ffi::CStr;
 
 pub(crate) enum Error {
@@ -51,7 +55,7 @@ impl Pair {
     fn emit<'a>(
         self,
         b: Builder<'a>,
-        call: &mut Call<'a>,
+        call: &mut Call<'a, impl Lookup<'a>>,
         effects: &mut Effects,
     ) -> Result<Output<'a>, Error> {
         let x = operand(call, 0);
@@ -116,7 +120,7 @@ impl Pair {
     }
 }
 
-fn operand<'a>(call: &mut Call<'a>, index: u32) -> Result<Def<'a>, Error> {
+fn operand<'a>(call: &mut Call<'a, impl Lookup<'a>>, index: u32) -> Result<Def<'a>, Error> {
     // Mandatory arguments include the callee on a short call, matching LLVMGetOperand.
     let value = call
         .inst
@@ -146,7 +150,7 @@ fn normalize<'s>(name: &'s [u8], buffer: &'s mut [u8; 96]) -> &'s [u8] {
 
 pub(crate) fn emit<'a>(
     b: Builder<'a>,
-    call: &mut Call<'a>,
+    call: &mut Call<'a, impl Lookup<'a>>,
     opencl: bool,
     tile: Option<Tile<'a, '_>>,
     effects: &mut Effects,

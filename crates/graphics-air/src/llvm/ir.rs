@@ -5,9 +5,7 @@ use super::{
     Value,
 };
 use crate::air2nir::analysis;
-#[cfg(feature = "comparison")]
-use core::ffi::c_char;
-use core::ffi::c_int;
+use core::ffi::{c_char, c_int};
 use core::iter::from_fn;
 use core::marker::PhantomData;
 #[cfg(feature = "comparison")]
@@ -42,6 +40,10 @@ unsafe extern "C" {
     fn LLVMGetMaskValue(inst: Handle, element: u32) -> c_int;
     fn LLVMGetUndefMaskElem() -> c_int;
     fn LLVMGetCalledValue(inst: Handle) -> Handle;
+    fn LLVMGetNumArgOperands(call: Handle) -> u32;
+    fn LLVMGetEnumAttributeKindForName(name: *const c_char, len: usize) -> u32;
+    fn LLVMGetCallSiteEnumAttribute(call: Handle, index: u32, kind: u32) -> Handle;
+    fn LLVMGetEnumAttributeValue(attribute: Handle) -> u64;
     fn LLVMGetFirstUse(value: Handle) -> Handle;
     fn LLVMGetNextUse(usage: Handle) -> Handle;
     fn LLVMGetUser(usage: Handle) -> Handle;
@@ -355,6 +357,35 @@ impl<'m> Instruction<'m> {
             let operand = unsafe { LLVMGetOperand(self.value.0, i as u32) };
             Value(operand, PhantomData)
         })
+    }
+
+    pub(crate) fn argument_count(self) -> u32 {
+        assert!(self.opcode() == opcode::CALL);
+        // SAFETY: This call belongs to the immutable module. LLVM counts
+        // actual arguments separately from bundles and the called function.
+        unsafe { LLVMGetNumArgOperands(self.value.0) }
+    }
+
+    pub(crate) fn returns_void(self) -> bool {
+        // SAFETY: Every live instruction has an LLVM type.
+        unsafe { LLVMGetTypeKind(LLVMTypeOf(self.value.0)) == 0 }
+    }
+
+    pub(crate) fn argument_alignment(self, index: u32) -> u32 {
+        if index >= self.argument_count() {
+            return 1;
+        }
+        // SAFETY: Parameter attributes are one-based. LLVM lends the
+        // attribute of this call, if present, through the value query.
+        unsafe {
+            let kind = LLVMGetEnumAttributeKindForName(c"align".as_ptr(), 5);
+            let attr = LLVMGetCallSiteEnumAttribute(self.value.0, index + 1, kind);
+            if attr.is_null() {
+                1
+            } else {
+                LLVMGetEnumAttributeValue(attr).max(1) as u32
+            }
+        }
     }
 
     pub(crate) fn callee_name(self) -> &'m [u8] {

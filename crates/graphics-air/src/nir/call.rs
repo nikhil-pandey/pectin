@@ -2,7 +2,7 @@
 
 use super::{
     Builder,
-    memory_call::{Call, Lookup},
+    memory_call::{Call, Script},
     simd::{SameBlock, State, Tile},
 };
 use crate::air2nir::call::{self, Effects, Error, Output};
@@ -38,7 +38,7 @@ const _: () = {
 /// All resolved definitions must be live and owned by that shader. Operand
 /// and result shapes must match the intrinsic signature, including equal
 /// vector widths for remainder. A non-null tile must be fully initialized.
-/// Lookup follows mf_air_memory_call. Returned addresses, including any
+/// Scripted reads initialize the requested pointer or value. Addresses, including any
 /// private arrays, must remain live until this call returns. Callbacks must
 /// not access the exclusive tile state. The block map belongs to this shader.
 // SAFETY: Sole definition of mf_air_arithmetic_call in air_lower.h.
@@ -49,7 +49,7 @@ unsafe extern "C" fn mf_air_arithmetic_call<'a>(
     count: u32,
     opencl: bool,
     int64: bool,
-    lookup: Lookup<'a>,
+    lookup: Script<'a>,
     tile: *mut State,
     blocks: *mut c_void,
     same_block: SameBlock<'a>,

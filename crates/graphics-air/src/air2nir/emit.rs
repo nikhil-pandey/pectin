@@ -2,6 +2,7 @@
 //! publish constants and record the first diagnostic, so keep its order.
 
 mod aggregate;
+mod calls;
 mod memory;
 
 use super::{

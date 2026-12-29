@@ -8,6 +8,7 @@ use crate::air2nir::{flow, pointer};
 use crate::llvm::{Module, pointer::Pointer, translate::report};
 use crate::nir::{
     Local,
+    calls::Calls,
     values::{Outputs, Values},
 };
 use core::marker::PhantomData;
@@ -185,7 +186,6 @@ unsafe extern "C" {
     fn pectin_air_begin_block(ctx: Handle, block: Handle);
     fn pectin_air_end_block(ctx: Handle, block: Handle);
     fn pectin_air_begin_instruction(ctx: Handle, inst: Handle);
-    fn pectin_air_emit_call(ctx: Handle, inst: Handle);
     fn pectin_air_record_pointer_phi(
         ctx: Handle,
         inst: Handle,
@@ -202,6 +202,7 @@ unsafe extern "C" {
 struct Emitter<'a> {
     ctx: Handle,
     outputs: &'a Outputs<'a>,
+    calls: &'a mut Calls<'a>,
     blocks: &'a [Block<'a>],
     multi: bool,
     values: Values<'a>,
@@ -215,9 +216,7 @@ impl<'a> Emitter<'a> {
             // fast-math flags on the builder before looking up any operands.
             unsafe { pectin_air_begin_instruction(self.ctx, value.0) };
             if inst.opcode() == opcode::CALL {
-                // SAFETY: This call belongs to the current block. No cache
-                // borrow is live while the native call adapter runs.
-                unsafe { pectin_air_emit_call(self.ctx, value.0) };
+                self.values.emit_call(inst, self.calls);
             } else {
                 self.values.emit_instruction(inst, self.outputs);
             }
@@ -335,13 +334,16 @@ impl<'a> Emitter<'a> {
 /// one translation. At most MEMBERS outputs are bound. order contains
 /// count live, reachable blocks whose successors are all mapped in ctx.
 /// The array and LLVM module stay immutable throughout emission. The
-/// value cache, builder and typed phi temporaries belong to ctx and
-/// satisfy mf_air_get's lifetime and exclusivity requirements.
+/// cache, builder, shader definitions, typed phi temporaries and optional
+/// tile state belong to ctx. Keep every projected field initialized and
+/// live. Only this emitter may mutate them. The same-block callback may
+/// inspect the block map but may not reenter the translator.
 // SAFETY: Sole definition of mf_air_emit_blocks in air2nir.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_emit_blocks<'a>(
     ctx: Handle,
     outputs: &'a Outputs<'a>,
+    calls: &'a mut Calls<'a>,
     order: *const Block<'a>,
     count: u32,
     multi: bool,
@@ -352,6 +354,7 @@ unsafe extern "C" fn mf_air_emit_blocks<'a>(
     let mut emitter = Emitter {
         ctx,
         outputs,
+        calls,
         blocks,
         multi,
         values,

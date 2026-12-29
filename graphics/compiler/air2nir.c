@@ -45,6 +45,7 @@ struct aval {
    nir_def *which;        /* with cand: the chosen buffer's number (32-bit) */
 };
 
+#if 0 /* Retain the original pointer projections. Rust uses the cache directly. */
 static bool
 is_mem_ptr(const struct aval *a)
 {
@@ -62,6 +63,7 @@ address(const struct aval *a)
       .which = a->which,
    };
 }
+#endif
 
 _Static_assert(MAX_AGG == 24 && MAX_CLIP_DISTANCES == 8 && MF_AIR_TILE_MAX_RTS == 8 &&
                MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_CL_ARGUMENTS == 3 && MF_AIR_MAX_TG_BUFFERS == 31,
@@ -141,11 +143,9 @@ md_str(LLVMValueRef v)
 
 /* ---- types --------------------------------------------------------------- */
 
-/* Rust plans interface widths before the input and output callbacks. Native
- * instruction emission needs that decision per thread as shaders compile in parallel. */
+#if 0 /* Retain the original type queries. The bound interface now carries the width. */
 static _Thread_local bool t_int64;
 
-#if 0 /* Retain the original type queries. Rust plans load and phi widths. */
 static bool
 type_shape(LLVMTypeRef t, unsigned *ncomp, unsigned *bits, bool *is_float)
 {
@@ -202,9 +202,6 @@ new_val(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
    return a;
 }
 
-static nir_def *getd(struct ctx *c, LLVMValueRef v);
-static bool starts(const char *s, const char *p);
-
 _Static_assert(sizeof(struct aval) == 256 && _Alignof(struct aval) == 8 &&
                offsetof(struct aval, kind) == 0 && offsetof(struct aval, def) == 8 &&
                offsetof(struct aval, m) == 16 && offsetof(struct aval, nm) == 208 &&
@@ -235,11 +232,8 @@ static struct mf_air_values
 values(struct ctx *c)
 {
    return (struct mf_air_values){ c, &c->b, c->td, &c->info->inline_sampler_bits,
-                                  &c->info->inline_sampler_count, &c->failed, t_int64 };
+                                  &c->info->inline_sampler_count, &c->failed, c->io.int64 };
 }
-
-struct aval *mf_air_get(struct mf_air_values values, LLVMValueRef v);
-nir_def *mf_air_getd(struct mf_air_values values, LLVMValueRef v);
 
 /* ralloc owns each entry through shader emission, including across insertions. */
 struct aval *
@@ -420,13 +414,6 @@ get(struct ctx *c, LLVMValueRef v)
    a->def = d;
    return a;
 }
-
-#else
-static struct aval *
-get(struct ctx *c, LLVMValueRef v)
-{
-   return mf_air_get(values(c), v);
-}
 #endif
 
 #if 0 /* Retain the original labels for pointer select diagnostics. */
@@ -437,7 +424,6 @@ aval_kind_name(const struct aval *a)
                                         "private pointer", "address", "null pointer", "texture", "sampler" };
    return a && (unsigned)a->kind < sizeof(names) / sizeof(names[0]) ? names[a->kind] : "?";
 }
-
 #endif
 
 #if 0 /* Rust validates plain operands and preserves the first diagnostic. */
@@ -463,14 +449,6 @@ getd(struct ctx *c, LLVMValueRef v)
    return a->def;
 }
 
-#else
-static nir_def *
-getd(struct ctx *c, LLVMValueRef v)
-{
-   return mf_air_getd(values(c), v);
-}
-#endif
-
 static void
 set_def(struct ctx *c, LLVMValueRef inst, nir_def *d)
 {
@@ -480,6 +458,7 @@ set_def(struct ctx *c, LLVMValueRef inst, nir_def *d)
    }
    new_val(c, inst, AV_VALUE)->def = d;
 }
+#endif
 
 /* ---- function signature ---------------------------------------------------- */
 
@@ -927,7 +906,6 @@ pectin_air_output(struct ctx *c, LLVMTypeRef ret, struct outputs *o, unsigned e,
    o->var[o->n++] = var;
    return !c->failed;
 }
-
 #endif
 
 /* Materialize one validated operation. Rust owns stage selection, locations,
@@ -1216,6 +1194,7 @@ pectin_air_access(struct ctx *c, bool write)
       c->info->reads_addresses = true;
 }
 
+#if 0 /* Retain the original LLVM transfer dispatch. */
 /* ---- llvm.memset / llvm.memcpy / llvm.memmove ---------------------------------
  *
  * Clang initialises private arrays it cannot break up (indexed with a run-time
@@ -1283,6 +1262,7 @@ emit_mem_intrinsic(struct ctx *c, LLVMValueRef inst, const char *name)
       fail(c, "%s", error);
    return true;
 }
+#endif
 
 /* ---- program-scope constant tables -------------------------------------------
  *
@@ -1435,7 +1415,6 @@ gep_offset(struct ctx *c, LLVMValueRef inst)
       fail(c, "getelementptr into unsupported type");
    return offset;
 }
-
 #endif
 
 /* Dimension IDs in crates/graphics-air/src/air2nir/texture.rs, also
@@ -1460,7 +1439,6 @@ texture_operand(void *data, LLVMValueRef value, bool plain)
       return (struct mf_air_texture_operand){0};
    return (struct mf_air_texture_operand){ a->kind == AV_PTR_SHARED ? a->offset : a->nn, a->kind, a->res };
 }
-#endif
 
 static bool
 starts(const char *s, const char *p)
@@ -1468,7 +1446,6 @@ starts(const char *s, const char *p)
    return !strncmp(s, p, strlen(p));
 }
 
-#if 0 /* Rust resolves unary result widths in air2nir/emit.rs. */
 static unsigned
 result_bits(LLVMTypeRef t)
 {
@@ -1476,12 +1453,12 @@ result_bits(LLVMTypeRef t)
    bool f;
    return type_shape(t, &n, &bits, &f) ? bits : 32;
 }
-
 #endif
 
 _Static_assert(MF_AIR_TILE_MAX_RTS == 8 && MF_AIR_TILE_RT_SLOT(0) == 15 && MF_AIR_TILE_RT_SLOT(7) == 8,
                "AIR tile texture slots");
 
+#if 0 /* Retain the original result dispatch for comparison. */
 static bool
 emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
 {
@@ -1522,6 +1499,7 @@ emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigne
    }
    return true;
 }
+#endif
 
 /* Compare an LLVM instruction's translated block with its NIR definition. */
 static bool
@@ -1544,7 +1522,6 @@ opencl_operand(void *data, LLVMValueRef value, bool plain)
       return (struct mf_air_texture_operand){ .def = getd(data, value) };
    return texture_operand(data, value, false);
 }
-#endif
 
 static bool
 emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
@@ -1581,7 +1558,6 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return false;
 }
 
-#if 0 /* Retained for upstream comparison. Rust reads the value cache directly. */
 static bool
 memory_operand(void *data, LLVMValueRef operand, struct mf_air_address *ptr, nir_def **value)
 {
@@ -1594,7 +1570,6 @@ memory_operand(void *data, LLVMValueRef operand, struct mf_air_address *ptr, nir
    }
    return !c->failed;
 }
-#endif
 
 static bool
 emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
@@ -1613,17 +1588,15 @@ emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return r.handled;
 }
 
-#if 0 /* Retained for upstream comparison. The first operand lookup supplies the full address. */
 static void
 store_math_result(void *data, LLVMValueRef dest, nir_def *value)
 {
    struct ctx *c = data;
    store_ptr(c, get(c, dest), value, 0);
 }
-#endif
 
-void
-pectin_air_emit_call(struct ctx *c, LLVMValueRef inst)
+static void
+emit_call(struct ctx *c, LLVMValueRef inst)
 {
    nir_builder *b = &c->b;
    LLVMValueRef callee = LLVMGetCalledValue(inst);
@@ -1697,6 +1670,7 @@ pectin_air_emit_call(struct ctx *c, LLVMValueRef inst)
    else if (r.value)
       set_def(c, inst, r.value);
 }
+#endif
 
 /* A texture or sampler in an argument buffer gets a slot of its own. */
 _Static_assert(MF_AIR_MAX_ARG_RESOURCES == 32 &&
@@ -2136,8 +2110,35 @@ ablock(struct ctx *c, LLVMBasicBlockRef bb)
    return he ? he->data : NULL;
 }
 
-void mf_air_emit_blocks(struct ctx *c, struct outputs *outs, LLVMBasicBlockRef const *order,
-                        unsigned count, bool multi, struct mf_air_values values);
+/* The interface and block map are stable through emission. Shader flags,
+ * resource masks and tile publications remain live across calls. */
+struct mf_air_calls {
+   nir_def *size, *base;
+   const uint32_t (*offsets)[8], (*targets)[8];
+   struct mf_air_tile_state *tile;
+   void *blocks;
+   mf_air_same_block same_block;
+   uint8_t (*dimensions)[16];
+   const uint32_t *texture_mask;
+   uint32_t *buffer_mask, *min_w, *min_h;
+   bool *gradients, *subgroups;
+   uint32_t members, pixel_bytes;
+   bool fragment, opencl;
+};
+_Static_assert(sizeof(struct mf_air_calls) == 128 && _Alignof(struct mf_air_calls) == 8 &&
+               offsetof(struct mf_air_calls, size) == 0 && offsetof(struct mf_air_calls, base) == 8 &&
+               offsetof(struct mf_air_calls, offsets) == 16 && offsetof(struct mf_air_calls, targets) == 24 &&
+               offsetof(struct mf_air_calls, tile) == 32 && offsetof(struct mf_air_calls, blocks) == 40 &&
+               offsetof(struct mf_air_calls, same_block) == 48 && offsetof(struct mf_air_calls, dimensions) == 56 &&
+               offsetof(struct mf_air_calls, texture_mask) == 64 && offsetof(struct mf_air_calls, buffer_mask) == 72 &&
+               offsetof(struct mf_air_calls, min_w) == 80 && offsetof(struct mf_air_calls, min_h) == 88 &&
+               offsetof(struct mf_air_calls, gradients) == 96 && offsetof(struct mf_air_calls, subgroups) == 104 &&
+               offsetof(struct mf_air_calls, members) == 112 && offsetof(struct mf_air_calls, pixel_bytes) == 116 &&
+               offsetof(struct mf_air_calls, fragment) == 120 && offsetof(struct mf_air_calls, opencl) == 121,
+               "AIR call metadata");
+
+void mf_air_emit_blocks(struct ctx *c, const struct outputs *outs, struct mf_air_calls *calls,
+                        LLVMBasicBlockRef const *order, unsigned count, bool multi, struct mf_air_values values);
 
 static void
 emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
@@ -2174,7 +2175,17 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    if (multi)
       c->info->blocks = norder;
 
-   mf_air_emit_blocks(c, outs, order, norder, multi, values(c));
+   struct mf_air_info *info = c->info;
+   struct mf_air_calls calls = {
+      .size = c->ib_size_def, .base = c->ib_base_const ? &c->ib_base_const->def : NULL,
+      .offsets = &c->io.offsets, .targets = &c->io.targets, .members = c->io.members,
+      .tile = c->io.simd32 ? &c->tile : NULL, .blocks = c->blocks, .same_block = same_block,
+      .dimensions = &info->texture_dim, .texture_mask = &info->texture_mask, .buffer_mask = &info->buffer_mask,
+      .min_w = &info->imageblock_min_w, .min_h = &info->imageblock_min_h, .pixel_bytes = info->imageblock_pixel_bytes,
+      .gradients = &c->has_gradients, .subgroups = &c->has_subgroups,
+      .fragment = b->shader->info.stage == MESA_SHADER_FRAGMENT, .opencl = c->opencl,
+   };
+   mf_air_emit_blocks(c, outs, &calls, order, norder, multi, values(c));
    if (multi && !c->failed) {
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
@@ -2417,7 +2428,6 @@ pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlo
    }
    return !c->failed;
 }
-
 #endif
 
 /* ---- function constants ------------------------------------------------------ */
@@ -2453,7 +2463,6 @@ pectin_air_specialize(struct ctx *c, const struct mf_air_constants *fc)
    }
    return false;
 }
-
 #endif
 
 /* ---- linked visible functions ---------------------------------------------- */
@@ -2658,7 +2667,6 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
    if (!mf_air_bind_interface(c, &c->b, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret,
                               outputs, &outs, &c->io, c->vary, &error))
       interface_error(c, &error);
-   t_int64 = c->io.int64;
    c->tile.uniform_args = c->io.uniform_args;
    info->tg_buffer_mask = c->io.tg_mask;
    info->tile_rt_mask = c->io.tile_mask;
@@ -2676,7 +2684,7 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
       c->b.shader->info.shared_size = block.shared_size;
    }
    if (!c->failed && !mf_air_finish(c->b.shader, stage == MESA_SHADER_COMPUTE, c->has_priv,
-                                    c->has_subgroups, t_int64, c->has_gradients)) {
+                                    c->has_subgroups, c->io.int64, c->has_gradients)) {
       if (getenv("MFCS_LOG_INT64"))
          nir_print_shader(c->b.shader, stderr);
       fail(c, "a 64-bit integer operation has no 32-bit form");

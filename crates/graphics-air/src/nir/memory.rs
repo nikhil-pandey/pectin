@@ -2,11 +2,10 @@
 //! and AIR addresses. The builder owns every dereference and definition.
 
 use super::{Builder, Def, pointer::RawAddress};
-use crate::air2nir::pointer::memory::{self, Memory, Source};
+use crate::air2nir::pointer::memory::Memory;
 use crate::llvm::pointer::PrivateVariable;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::ptr::null;
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -90,49 +89,4 @@ pub(super) unsafe fn decode<'a>(raw: RawAddress<'a>) -> Memory<'a> {
     let array =
         (private != PrivateVariable::default()).then_some(PrivateArray(private, PhantomData));
     Memory { address, array }
-}
-
-fn report(result: Result<bool, &'static CStr>, writes_addresses: &mut bool) -> *const c_char {
-    match result {
-        Ok(written) => {
-            *writes_addresses |= written;
-            null()
-        }
-        Err(err) => err.as_ptr(),
-    }
-}
-
-/// # Safety
-/// Both addresses, including private arrays, belong to the exclusive
-/// builder's shader and meet decode's requirements. Each memory pointer
-/// has a scalar byte offset, each selected buffer a selector and each
-/// nullable pointer a predicate. Lend an initialized, exclusive output flag.
-/// A non-null byte is a live scalar i8 for memset, with the unused source
-/// zeroed. Otherwise src is a memory or null pointer. The caller checks
-/// the constant length against MEM_INTRINSIC_MAX_BYTES.
-// SAFETY: Sole definition of mf_air_transfer in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_transfer<'a>(
-    b: Builder<'a>,
-    dst: RawAddress<'a>,
-    src: RawAddress<'a>,
-    byte: Def<'a>,
-    moving: bool,
-    len: u32,
-    align: u32,
-    writes_addresses: &mut bool,
-) -> *const c_char {
-    // SAFETY: Source and destination are borrowed from the same shader.
-    let (dst, src) = unsafe { (decode(dst), decode(src)) };
-    let source = if !byte.0.is_null() {
-        Source::Fill(byte)
-    } else if moving {
-        Source::Move(src)
-    } else {
-        Source::Copy(src)
-    };
-    report(
-        memory::transfer(b, dst, source, len, align),
-        writes_addresses,
-    )
 }
