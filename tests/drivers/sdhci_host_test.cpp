@@ -32,8 +32,22 @@ struct Card {
         return selectable;
     }
     void control(bus::Mode m) { assert(switched % 10 == m); }
-    void high_speed() {}
     bool clock(unsigned mhz) { ++clocks; return mhz > 0 && mhz <= 200; }
+#ifdef PECTIN_CPP_REFERENCE
+    void high_speed() {}
+#else
+    uint16_t hc2 = 0xffff;
+    uint32_t hc1 = 0;
+    uint16_t read_control2() const { return hc2; }
+    void write_control2(uint16_t value) {
+        control(bus::Mode(value & 7));
+        hc2 = value;
+    }
+    uint32_t read_control1() const { return hc1; }
+    void write_control1(uint32_t value) { hc1 = value; }
+    uint32_t prepare_clock() const { return 200000000; }
+    bool start_clock(uint32_t hz, uint32_t) { return clock(hz / 1000000); }
+#endif
     bool verify() { ++checks; return readable; }
     bool tune_and_verify(bus::Mode, unsigned) { ++tuning; return tuned && verify(); }
 };
@@ -49,9 +63,17 @@ static void speeds() {
         auto r = bus::negotiate(c, true, 200);
         assert(r.mhz == (i & 8 ? 200 : i & 4 ? 100 : 50));
         assert(c.switched == (i & 8 ? 3 : i & 4 ? 2 : i & 16 ? 4 : 1));
+#ifndef PECTIN_CPP_REFERENCE
+        // Check the actual register writes from the 0xffff starting value.
+        assert(c.hc1 == 4);
+        if (c.switched == bus::sdr104) assert(c.hc2 == 0xfffb);
+        if (c.switched == bus::sdr50) assert(c.hc2 == 0xff7a);
+#endif
     }
+#ifdef PECTIN_CPP_REFERENCE
     CHECK_SDHCI(bus::host_control(0xffff, bus::sdr104) == 0xfffb);
     CHECK_SDHCI(bus::host_control(0xffff, bus::sdr50) == 0xff7a);
+#endif
     Card c;
     c.tuned = false;
     assert(!strcmp(bus::negotiate(c, true, 200).name, "UHS-DDR50"));

@@ -3,6 +3,8 @@
 
 use core::ffi::CStr;
 
+use crate::transfer::internal_clock;
+
 // CMD6 group 1 access codes also select the speed in Host Control 2.
 const HIGH_SPEED: u8 = 1;
 const SDR50: u8 = 2;
@@ -18,12 +20,6 @@ pub struct Capabilities {
 // Group 4 selects 200, 400, 600 or 800 mA.
 pub fn limit(current: u8) -> u32 {
     (1..=3).rev().find(|i| current & (1 << i) != 0).unwrap_or(0)
-}
-
-pub fn host_control(old: u16, mode: u8) -> u16 {
-    // Keep the tuned clock on the first SDR104 attempt.
-    let clear = if mode == SDR104 { 7 } else { 0x87 };
-    (old & !clear) | u16::from(mode)
 }
 
 #[repr(C)]
@@ -63,11 +59,33 @@ pub trait Port {
     fn capabilities(&self) -> Capabilities;
     fn time_left(&self, stage: &'static CStr) -> bool;
     fn select(&self, mode: u8, limit: u32) -> bool;
-    fn control(&self, mode: u8);
-    fn high_speed(&self);
-    fn clock(&self, mhz: u32) -> bool;
+    fn read_control2(&self) -> u16;
+    fn write_control2(&self, value: u16);
+    fn read_control1(&self) -> u32;
+    fn write_control1(&self, value: u32);
+    fn prepare_clock(&self) -> u32;
+    fn start_clock(&self, target_hz: u32, control: u32) -> bool;
     fn verify(&self) -> bool;
     fn tune_and_verify(&self, mode: u8, limit: u32) -> bool;
+}
+
+fn control(card: &impl Port, mode: u8) {
+    // Keep the tuned clock on the first SDR104 attempt.
+    let clear = if mode == SDR104 { 7 } else { 0x87 };
+    let old = card.read_control2();
+    card.write_control2((old & !clear) | u16::from(mode));
+}
+
+fn high_speed(card: &impl Port) {
+    card.write_control1(card.read_control1() | 4);
+}
+
+fn clock(card: &impl Port, mhz: u32) -> bool {
+    // Negotiation requests 1..=200 MHz. Read the source frequency after
+    // the native controller gates the clock and selects BCM2712 pin timing.
+    let hz = mhz * 1_000_000;
+    let source = card.prepare_clock();
+    card.start_clock(hz, internal_clock(source, hz))
 }
 
 pub fn negotiate(
@@ -101,9 +119,9 @@ pub fn negotiate(
             if mhz > max || caps.access & (1 << mode) == 0 || !card.select(mode, current) {
                 continue;
             }
-            card.control(mode);
-            card.high_speed();
-            if !card.clock(mhz) {
+            control(card, mode);
+            high_speed(card);
+            if !clock(card, mhz) {
                 continue;
             }
             if mode == DDR50 {
@@ -111,7 +129,7 @@ pub fn negotiate(
                     continue;
                 }
             } else if !card.tune_and_verify(mode, current) {
-                card.clock(25);
+                clock(card, 25);
                 continue;
             }
             return (Some(name), mhz);
@@ -122,14 +140,14 @@ pub fn negotiate(
     let mut mhz = max.min(50);
     if mhz > 25 {
         if card.select(HIGH_SPEED, 0) {
-            card.high_speed();
+            high_speed(card);
             if low_voltage {
-                card.control(HIGH_SPEED);
+                control(card, HIGH_SPEED);
             }
             name = if low_voltage { c"UHS-SDR25" } else { c"HS-50" };
         } else {
             mhz = 25;
         }
     }
-    (Some(name), if card.clock(mhz) { mhz } else { 0 })
+    (Some(name), if clock(card, mhz) { mhz } else { 0 })
 }

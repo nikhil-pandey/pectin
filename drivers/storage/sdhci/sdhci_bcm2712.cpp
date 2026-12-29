@@ -289,7 +289,7 @@ bool reset_lines(uint32_t mask) noexcept {
     return false;
 }
 
-bool set_clock(uint32_t target_hz) noexcept {
+void gate_clock() noexcept {
     /* Keep timeout counter at max (0x0E) while gating SD clock off */
     g_ctl.mmio.wr32(kRegClockCtl, (0x0Eu << 16));
     udelay(50u);
@@ -297,10 +297,9 @@ bool set_clock(uint32_t target_hz) noexcept {
     /* Ensure BCM2712 SD pin timing is active before changing clock */
     uint32_t psel = g_ctl.mmio.rd32(kCfgSdPinSel);
     g_ctl.mmio.wr32(kCfgSdPinSel, (psel & ~3u) | 2u);
+}
 
-    if (target_hz == 0u) return true;
-
-    const uint32_t clk = internal_clock(g_ctl.base_clock_hz, target_hz);
+bool enable_clock(uint32_t target_hz, uint32_t clk) noexcept {
     g_ctl.mmio.wr32(kRegClockCtl, (0x0Eu << 16) | clk);
 
     bool stable = false;
@@ -321,6 +320,13 @@ bool set_clock(uint32_t target_hz) noexcept {
     g_ctl.mmio.wr32(kRegClockCtl, (0x0Eu << 16) | clk | 0x04u);
     udelay(2000u);
     return true;
+}
+
+bool set_clock(uint32_t target_hz) noexcept {
+    gate_clock();
+    if (target_hz == 0u) return true;
+    const uint32_t clk = internal_clock(g_ctl.base_clock_hz, target_hz);
+    return enable_clock(target_hz, clk);
 }
 
 bool wait_inhibit(uint32_t mask, uint32_t timeout_ms) noexcept {
@@ -985,9 +991,10 @@ struct CardBus {
 
     bool time_left(const char *name) const { return pass_budget_ok(name); }
     bool select(bus::Mode mode, unsigned limit) const { return switch_cmd6_mode(mode, limit); }
-    bool clock(unsigned mhz) const { return set_clock(mhz * 1000000); }
     bool verify() const { return verify_lba0_gpt(); }
 
+#ifdef PECTIN_CPP_REFERENCE
+    bool clock(unsigned mhz) const { return set_clock(mhz * 1000000); }
     void control(bus::Mode mode) const {
         const uint16_t old = g_ctl.mmio.rd16(kRegHostCtl2_16);
         g_ctl.mmio.wr16(kRegHostCtl2_16, bus::host_control(old, mode));
@@ -995,6 +1002,17 @@ struct CardBus {
     void high_speed() const {
         g_ctl.mmio.wr32(kRegHostCtl1, g_ctl.mmio.rd32(kRegHostCtl1) | 4u);
     }
+#else
+    uint16_t read_control2() const { return g_ctl.mmio.rd16(kRegHostCtl2_16); }
+    void write_control2(uint16_t value) const { g_ctl.mmio.wr16(kRegHostCtl2_16, value); }
+    uint32_t read_control1() const { return g_ctl.mmio.rd32(kRegHostCtl1); }
+    void write_control1(uint32_t value) const { g_ctl.mmio.wr32(kRegHostCtl1, value); }
+    uint32_t prepare_clock() const {
+        gate_clock();
+        return g_ctl.base_clock_hz;
+    }
+    bool start_clock(uint32_t hz, uint32_t control) const { return enable_clock(hz, control); }
+#endif
 
     bool tune_and_verify(bus::Mode mode, unsigned current) const {
         uint32_t loops = 0;

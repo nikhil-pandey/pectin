@@ -16,9 +16,12 @@ pub struct Card {
     capabilities: unsafe extern "C" fn(*mut c_void) -> Capabilities,
     time_left: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
     select: unsafe extern "C" fn(*mut c_void, u8, u32) -> bool,
-    control: unsafe extern "C" fn(*mut c_void, u8),
-    high_speed: unsafe extern "C" fn(*mut c_void),
-    clock: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    read_control2: unsafe extern "C" fn(*mut c_void) -> u16,
+    write_control2: unsafe extern "C" fn(*mut c_void, u16),
+    read_control1: unsafe extern "C" fn(*mut c_void) -> u32,
+    write_control1: unsafe extern "C" fn(*mut c_void, u32),
+    prepare_clock: unsafe extern "C" fn(*mut c_void) -> u32,
+    start_clock: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
     verify: unsafe extern "C" fn(*mut c_void) -> bool,
     tune_and_verify: unsafe extern "C" fn(*mut c_void, u8, u32) -> bool,
 }
@@ -30,12 +33,13 @@ const _: () = {
     assert!(offset_of!(Health, commands) == 0 && offset_of!(Health, failures) == 8);
     assert!(size_of::<Selection>() == 16 && align_of::<Selection>() == 8);
     assert!(offset_of!(Selection, name) == 0 && offset_of!(Selection, mhz) == 8);
-    assert!(size_of::<Card>() == 72 && align_of::<Card>() == 8);
+    assert!(size_of::<Card>() == 96 && align_of::<Card>() == 8);
     assert!(offset_of!(Card, context) == 0 && offset_of!(Card, capabilities) == 8);
     assert!(offset_of!(Card, time_left) == 16 && offset_of!(Card, select) == 24);
-    assert!(offset_of!(Card, control) == 32 && offset_of!(Card, high_speed) == 40);
-    assert!(offset_of!(Card, clock) == 48 && offset_of!(Card, verify) == 56);
-    assert!(offset_of!(Card, tune_and_verify) == 64);
+    assert!(offset_of!(Card, read_control2) == 32 && offset_of!(Card, write_control2) == 40);
+    assert!(offset_of!(Card, read_control1) == 48 && offset_of!(Card, write_control1) == 56);
+    assert!(offset_of!(Card, prepare_clock) == 64 && offset_of!(Card, start_clock) == 72);
+    assert!(offset_of!(Card, verify) == 80 && offset_of!(Card, tune_and_verify) == 88);
 };
 
 impl Port for Card {
@@ -54,19 +58,34 @@ impl Port for Card {
         unsafe { (self.select)(self.context, mode, limit) }
     }
 
-    fn control(&self, mode: u8) {
-        // SAFETY: The paired card owns its mapped Host Control register.
-        unsafe { (self.control)(self.context, mode) }
+    fn read_control2(&self) -> u16 {
+        // SAFETY: The live card owns the mapped 16-bit Host Control 2.
+        unsafe { (self.read_control2)(self.context) }
     }
 
-    fn high_speed(&self) {
-        // SAFETY: Native code owns the same live register mapping.
-        unsafe { (self.high_speed)(self.context) }
+    fn write_control2(&self, value: u16) {
+        // SAFETY: The native mapping stays exclusive across the read and write.
+        unsafe { (self.write_control2)(self.context, value) }
     }
 
-    fn clock(&self, mhz: u32) -> bool {
-        // SAFETY: The live card callback accepts the requested frequency by value.
-        unsafe { (self.clock)(self.context, mhz) }
+    fn read_control1(&self) -> u32 {
+        // SAFETY: The paired mapping supports this complete 32-bit register read.
+        unsafe { (self.read_control1)(self.context) }
+    }
+
+    fn write_control1(&self, value: u32) {
+        // SAFETY: The native owner writes back the same 32-bit register.
+        unsafe { (self.write_control1)(self.context, value) }
+    }
+
+    fn prepare_clock(&self) -> u32 {
+        // SAFETY: The live controller owns pin timing and returns the source Hz.
+        unsafe { (self.prepare_clock)(self.context) }
+    }
+
+    fn start_clock(&self, target_hz: u32, control: u32) -> bool {
+        // SAFETY: The same gated controller polls its own clock synchronously.
+        unsafe { (self.start_clock)(self.context, target_hz, control) }
     }
 
     fn verify(&self) -> bool {
@@ -78,12 +97,6 @@ impl Port for Card {
         // SAFETY: Tuning uses the live card and native-owned memory as above.
         unsafe { (self.tune_and_verify)(self.context, mode, limit) }
     }
-}
-
-// SAFETY: Only the two register values cross the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_host_control(old: u16, mode: u8) -> u16 {
-    bus::host_control(old, mode)
 }
 
 // SAFETY: The checked health counters cross by value.
