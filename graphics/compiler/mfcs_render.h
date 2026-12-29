@@ -170,6 +170,7 @@ _Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4
                offsetof(struct rp_wanted, values) == 0 && offsetof(struct rp_wanted, draws) == 32, "rp_wanted");
 
 /* Pass complete, initialized arrays. Only the translator records fields. Hold the pipeline lock for want. */
+#ifdef PECTIN_COMPILER_COMPARISON
 void pectin_render_record(struct rp_field fields[RP_MAX_FIELDS], uint32_t *count, uint64_t buffer,
                           uint64_t base, uint32_t bytes, uint8_t components);
 uint8_t pectin_render_known(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
@@ -178,6 +179,7 @@ uint8_t pectin_render_known(const struct rp_field fields[RP_MAX_FIELDS], uint32_
 bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
                         const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
 bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
+#endif
 
 /* Constant UBO addresses extracted from the current Mesa instruction. */
 struct pectin_fragment_load {
@@ -205,9 +207,11 @@ enum {
    RP_FS_DEAD_CF = 5, RP_FS_REMOVE_PHIS = 6, RP_FS_COPY_PROP = 7, RP_FS_DCE = 8, RP_FS_ALGEBRAIC = 9,
    RP_FS_CSE = 10, RP_FS_PACK = 11, RP_FS_STORE = 12, RP_FS_FINISH = 13,
 };
+#ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_fragment_fields(uint32_t instructions, uint32_t threshold, void *context, bool (*apply)(void *, uint8_t));
 void pectin_fragment_shader(bool cacheable, uint8_t size, const uint8_t key[RP_MAX_FIELDS / 4],
                             void *context, bool (*apply)(void *, uint8_t));
+#endif
 
 /* Serialized stage sizes precede the two native mf_air_info records.
  * Payload size excludes this header and both records. */
@@ -681,6 +685,7 @@ _Static_assert(sizeof(struct pectin_lender_ops) == 32 && _Alignof(struct pectin_
 bool pectin_start_vertex(const struct pectin_lender_ops *, struct mfrp_pipeline *, const struct rp_variant *,
                           const struct mf_fs_inputs *, bool enabled, bool valid, void *prediction);
 
+struct pectin_fragment_ops;
 struct pectin_variant_ops {
    const struct pectin_lender_ops *lenders;
    struct mfcs_texture *(*prediction)(void **);
@@ -696,8 +701,9 @@ struct pectin_variant_ops {
    bool (*translate)(void *, uint8_t);
    void (*failure)(const struct mfrp_pipeline *, char *, size_t);
    const struct pectin_template_ops *templates;
+   const struct pectin_fragment_ops *fragments;
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 112 && _Alignof(struct pectin_variant_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_variant_ops) == 120 && _Alignof(struct pectin_variant_ops) == 8 &&
                offsetof(struct pectin_variant_ops, lenders) == 0 &&
                offsetof(struct pectin_variant_ops, prediction) == 8 &&
                offsetof(struct pectin_variant_ops, free_prediction) == 16 &&
@@ -711,7 +717,8 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 112 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, source) == 80 &&
                offsetof(struct pectin_variant_ops, translate) == 88 &&
                offsetof(struct pectin_variant_ops, failure) == 96 &&
-               offsetof(struct pectin_variant_ops, templates) == 104, "pectin_variant_ops");
+               offsetof(struct pectin_variant_ops, templates) == 104 &&
+               offsetof(struct pectin_variant_ops, fragments) == 112, "pectin_variant_ops");
 
 bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);
 void pectin_pipeline_work(const struct pectin_variant_ops *, const struct pectin_lifetime_ops *,

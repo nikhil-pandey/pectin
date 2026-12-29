@@ -326,12 +326,6 @@ use crate::compiler::BUFFERS;
 use crate::pass::bindings;
 use core::mem::offset_of;
 
-// SAFETY: Sole value-only implementation of pectin_fragment_ubo in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_fragment_ubo(index: u32) -> u32 {
-    bindings::fragment_ubo(index)
-}
-
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
 pub(crate) struct Buffer {

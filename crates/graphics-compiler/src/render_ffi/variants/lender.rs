@@ -62,9 +62,20 @@ impl Context<'_> {
         let mut lender = ptr::null_mut();
         let result = compile::run(
             options,
-            // SAFETY: The owner retains the job and variant even if a
-            // shader fails after another worker starts.
-            |step, layer| unsafe { (ops.compile)(job, step, layer) },
+            |step, layer| {
+                if matches!(step, compile::Step::CloneFragment) {
+                    // SAFETY: The claimed variant's key is immutable and
+                    // the private job has not started either worker.
+                    unsafe {
+                        let key = &*(ops.lenders.key)(entry);
+                        ops.fragments.compile(job, self.pipeline, entry, key);
+                    }
+                    return true;
+                }
+                // SAFETY: The owner retains the job and variant even if a
+                // shader fails after another worker starts.
+                unsafe { (ops.compile)(job, step, layer) }
+            },
             |step| {
                 if matches!(step, VertexStep::FindLender) {
                     lender = self.lender(ops.lenders, entry, ptr::null());

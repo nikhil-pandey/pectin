@@ -1,5 +1,6 @@
 /* Compare Metal state with mfcs.c using V3D's draw records and Mesa's
  * actual pipe_blendfactor and pipe_blend_func definitions. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "graphics/compiler/mfcs_render.h"
 #include "graphics/compiler/air2nir.h"
 #include "mesa_blend.h"

@@ -25,9 +25,6 @@ struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_textu
 /* Byte-count query for the parameter comparison archive. */
 uint32_t pectin_render_param_bytes(uint32_t mip_used);
 
-/* Map constant fragment buffer indices to the draw's UBO table. */
-uint32_t pectin_fragment_ubo(uint32_t index);
-
 /* Synchronous under the compiler lock. Keep the pass, client data and
  * 96-entry UBO table live. Only masked slots are visited. For client
  * buffers the wrapper checks ownership before permitting shared reads.

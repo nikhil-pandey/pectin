@@ -3,6 +3,7 @@
 //! soon as that lock is dropped. Native compile storage stays on the caller's
 //! stack through publication and any worker joins.
 
+mod fragment;
 mod lender;
 
 use super::{lifetime, translation};
@@ -299,10 +300,11 @@ pub(crate) struct Ops {
     translate: unsafe extern "C" fn(*mut TranslationJob, schedule::TranslationStep) -> bool,
     failure: unsafe extern "C" fn(Pipeline, *mut c_char, usize),
     templates: &'static translation::Ops,
+    fragments: &'static fragment::Ops,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
@@ -317,6 +319,7 @@ const _: () = {
     assert!(offset_of!(Ops, translate) == 88);
     assert!(offset_of!(Ops, failure) == 96);
     assert!(offset_of!(Ops, templates) == 104);
+    assert!(offset_of!(Ops, fragments) == 112);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -591,6 +594,12 @@ impl Context<'_> {
             // SAFETY: This worker has exclusive stage access and its private
             // diagnostic array stays live until publication copies the error.
             Translate => unsafe { source.translate(ops.templates) },
+            FindFields => {
+                // SAFETY: The translator owns the unpublished fields and
+                // reuses its private job for prediction only after this walk.
+                unsafe { ops.fragments.find_fields(job, self.pipeline) };
+                true
+            }
             Predict => self.predict(ops, &mut prediction),
             CompilePrediction => {
                 // A draw may already have claimed this key since publication.

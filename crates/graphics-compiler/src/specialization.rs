@@ -167,6 +167,17 @@ const _: () = {
 };
 
 impl Load {
+    pub(crate) fn record(self, fields: &mut Fields, count: &mut u32) {
+        record(
+            fields,
+            count,
+            self.buffer,
+            self.offset,
+            u32::from(self.bits / 8),
+            self.components,
+        )
+    }
+
     // Configuration bytes replace a whole load or leave it untouched. Each
     // Mesa constant occupies eight bytes, including for narrow loads.
     pub(crate) fn config(self, config: &Config, size: u8) -> Option<Constants> {

@@ -2821,6 +2821,9 @@ struct rp_fragment {
    const struct rp_key *key;
    struct rp_stage stage;
    uint8_t digest[32];
+   nir_function *function;
+   nir_block *block;
+   nir_instr *instruction;
 };
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8, "fragment constants");
@@ -2936,6 +2939,7 @@ rp_fragment_step(void *data, uint8_t step)
 #define RP_LARGE_FUNCTION 250   /* LLVM instructions */
 #endif
 
+#if 0 /* The translator reads constant loads directly from the private clone. */
 /* Notes the places in its buffers that a large fragment function reads at fixed addresses. */
 static void
 rp_find_fields(struct mfrp_pipeline *p)
@@ -2955,7 +2959,9 @@ rp_find_fields(struct mfrp_pipeline *p)
    }
    ralloc_free(s);
 }
+#endif
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* The fragment shader of p for the configuration in key. The result is kept on disk. The compiled programs are
  * found by the shader they were made from, so without it a known program would still need the whole template. */
 static nir_shader *
@@ -2965,10 +2971,11 @@ rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
    pectin_fragment_shader(p->cacheable, key->fs_config_size, key->fs_values, &ctx, rp_fragment_step);
    return ctx.stage.tmpl;
 }
+#endif
 
 /* Rewrite constant indices even when the byte offset is dynamic. */
 static void
-rp_remap_fs_buffers(nir_shader *s)
+rp_remap_fs_buffers(nir_shader *s, const uint32_t remap[MFCS_MAX_BUFFERS])
 {
    nir_foreach_function_impl(impl, s) {
       nir_builder b = nir_builder_create(impl);
@@ -2980,7 +2987,13 @@ rp_remap_fs_buffers(nir_shader *s)
             if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]))
                continue;
             const uint32_t idx = nir_src_as_uint(in->src[0]);
+#if 0 /* Rust supplies the entire table once per clone. */
             const uint32_t ubo = pectin_fragment_ubo(idx);
+#else
+            if (idx >= MFCS_MAX_BUFFERS)
+               continue;
+            const uint32_t ubo = remap[idx];
+#endif
             if (ubo == idx)
                continue;
             b.cursor = nir_before_instr(instr);
@@ -3217,6 +3230,96 @@ struct rp_compile_job {
    pthread_t coordinate_thread;
    struct rp_vs_job vertex;
    uint64_t start, fs_us, vs_us, t0;
+   struct rp_fragment fragment;
+};
+
+struct rp_fragment_source {
+   void *context;
+   struct rp_field (*fields)[RP_MAX_FIELDS];
+   uint32_t *count;
+   uint32_t instructions, threshold;
+   bool cacheable;
+};
+
+_Static_assert(sizeof(struct rp_fragment_source) == 40 && _Alignof(struct rp_fragment_source) == 8 &&
+               offsetof(struct rp_fragment_source, context) == 0 && offsetof(struct rp_fragment_source, fields) == 8 &&
+               offsetof(struct rp_fragment_source, count) == 16 && offsetof(struct rp_fragment_source, instructions) == 24 &&
+               offsetof(struct rp_fragment_source, threshold) == 28 && offsetof(struct rp_fragment_source, cacheable) == 32,
+               "rp_fragment_source");
+
+static struct rp_fragment_source
+rp_begin_fragment(void *storage, struct mfrp_pipeline *p, const struct rp_variant *v)
+{
+   /* Field discovery can precede the first compile on this stack. */
+   struct rp_compile_job *job = storage;
+   job->fragment = (struct rp_fragment){ .p = p, .key = v ? &v->key : NULL };
+   return (struct rp_fragment_source){
+      &job->fragment, &p->field, &p->nfields, p->fs.info.instructions, RP_LARGE_FUNCTION, p->cacheable,
+   };
+}
+
+/* Resume the same function, block and instruction walk as nir_foreach_*.
+ * No graph edits take place while the translator collects the loads. */
+static bool
+rp_next_fragment_load(void *context, struct pectin_fragment_load *load)
+{
+   struct rp_fragment *ctx = context;
+   if (!ctx->function) {
+      ctx->function = nir_foreach_function_with_impl_first(ctx->stage.tmpl);
+      if (!ctx->function)
+         return false;
+      ctx->block = nir_start_block(ctx->function->impl);
+      ctx->instruction = nir_block_first_instr(ctx->block);
+   }
+   for (;;) {
+      while (ctx->instruction) {
+         nir_instr *instr = ctx->instruction;
+         ctx->instruction = nir_instr_next(instr);
+         if (instr->type == nir_instr_type_intrinsic && rp_fragment_load(nir_instr_as_intrinsic(instr), load))
+            return true;
+      }
+      ctx->block = nir_block_cf_tree_next(ctx->block);
+      if (!ctx->block) {
+         nir_function_impl *impl = nir_foreach_function_with_impl_next(&ctx->function);
+         if (!impl)
+            return false;
+         ctx->block = nir_start_block(impl);
+      }
+      ctx->instruction = nir_block_first_instr(ctx->block);
+   }
+}
+
+static void
+rp_release_fields(void *context)
+{
+   struct rp_fragment *ctx = context;
+   ralloc_free(ctx->stage.tmpl);
+}
+
+static void
+rp_install_fragment(void *storage, const uint32_t remap[MFCS_MAX_BUFFERS])
+{
+   struct rp_compile_job *job = storage;
+   job->fs = job->fragment.stage.tmpl;
+   rp_remap_fs_buffers(job->fs, remap);
+}
+
+struct pectin_fragment_ops {
+   struct rp_fragment_source (*begin)(void *, struct mfrp_pipeline *, const struct rp_variant *);
+   bool (*apply)(void *, uint8_t);
+   bool (*next)(void *, struct pectin_fragment_load *);
+   void (*release)(void *);
+   void (*install)(void *, const uint32_t [MFCS_MAX_BUFFERS]);
+};
+
+_Static_assert(sizeof(struct pectin_fragment_ops) == 40 && _Alignof(struct pectin_fragment_ops) == 8 &&
+               offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
+               offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
+               offsetof(struct pectin_fragment_ops, install) == 32, "pectin_fragment_ops");
+
+static const struct pectin_fragment_ops rp_fragment_ops = {
+   .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
+   .release = rp_release_fields, .install = rp_install_fragment,
 };
 
 static bool
@@ -3252,10 +3355,12 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
    struct rp_variant *v = job->v;
    const struct rp_key *key = &v->key;
    switch (step) {
+#if 0 /* Rust drives specialization and remapping before XR lowering. */
    case RP_CLONE_FS:
       job->fs = rp_fragment_shader(p, key);
       rp_remap_fs_buffers(job->fs);
       break;
+#endif
    case RP_PACK_XR: {
       struct rp_xr_lower x = { .mask = p->color[0].write_mask };
       NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_xr_instr, nir_metadata_control_flow, &x);
@@ -3849,9 +3954,11 @@ rp_translation_step(void *data, uint8_t step)
       ralloc_free(p->fs.tmpl);
       p->vs.tmpl = p->fs.tmpl = NULL;
       return true;
+#if 0 /* Rust collects the fields before publication. */
    case RP_FIND_FIELDS:
       rp_find_fields(p);
       return true;
+#endif
    case RP_PUBLISH_FAILURE:
    case RP_PUBLISH_SUCCESS:
       pthread_mutex_lock(&p->lock);
@@ -4345,6 +4452,7 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_step, .publish = rp_publish_compile,
    .advance = rp_advance_translation, .source = rp_worker_source,
    .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
+   .fragments = &rp_fragment_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -7786,8 +7894,10 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 {
    struct rp_draw_context *ctx = data;
    struct mfrp_pass *ps = ctx->ps;
+#if 0 /* The variant and binding cases below now live in Rust. */
    const struct mfrp_draw_state *st = ctx->st;
    struct mfrp_pipeline *p = st->pipeline;
+#endif
    struct mf_draw *d = &ctx->draw;
    switch (step) {
    case RP_DRAW_NONEMPTY:

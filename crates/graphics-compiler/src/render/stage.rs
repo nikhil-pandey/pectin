@@ -136,6 +136,14 @@ pub(crate) struct VariantKey {
 }
 
 impl VariantKey {
+    pub(crate) fn specialize_fragment(
+        &self,
+        cacheable: bool,
+        apply: impl FnMut(specialization::Step) -> bool,
+    ) {
+        specialization::fragment(cacheable, self.config_size, &self.values, apply);
+    }
+
     pub(crate) fn new(raster_mask: u32, fragment_textures: u32) -> Self {
         Self {
             layer_prim: 0,

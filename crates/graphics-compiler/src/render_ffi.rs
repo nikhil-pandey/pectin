@@ -145,6 +145,7 @@ use crate::specialization::{self, Fields, Key};
 #[cfg(feature = "comparison")]
 use crate::specialization::{MAX_FIELDS, Wanted};
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Pass an initialized 128-field array and a separate initialized count.
 /// The translator must have exclusive access to both until return.
@@ -214,8 +215,10 @@ unsafe extern "C" fn pectin_fragment_values(
     true
 }
 
+#[cfg(feature = "comparison")]
 type FragmentOp = unsafe extern "C" fn(*mut c_void, specialization::Step) -> bool;
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The callback must synchronously perform clone and folding steps on the
 /// caller's private shader, without retaining the context or unwinding.
@@ -233,6 +236,7 @@ unsafe extern "C" fn pectin_fragment_fields(
     })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized immutable key. The callback must perform each step
 /// synchronously on the caller's private shader without retaining the context
