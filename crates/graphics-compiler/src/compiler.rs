@@ -34,7 +34,7 @@ pub struct Plan {
     whole: Dimensions,
     groups: Dimensions,
     grid: Dimensions,
-    count: u32,
+    pub(crate) count: u32,
     boxes: [WorkgroupBox; 8],
 }
 

@@ -43,36 +43,46 @@ extern "C" fn pectin_cs_plan(
 
 type Submit = unsafe extern "C" fn(*mut c_void, Slice, *mut u64) -> bool;
 
+#[repr(C)]
+struct Launch {
+    region: WorkgroupBox,
+    physical: Size,
+    us_per_wg: f32,
+    peak_us: f32,
+    uneven: bool,
+    context: *mut c_void,
+    submit: Submit,
+    decay: extern "C" fn(f32, f32) -> f32,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Launch>() == 96 && align_of::<Launch>() == 8);
+    assert!(offset_of!(Launch, region) == 0 && offset_of!(Launch, physical) == 44);
+    assert!(offset_of!(Launch, us_per_wg) == 56 && offset_of!(Launch, peak_us) == 60);
+    assert!(offset_of!(Launch, uneven) == 64 && offset_of!(Launch, context) == 72);
+    assert!(offset_of!(Launch, submit) == 80 && offset_of!(Launch, decay) == 88);
+};
+
 /// # Safety
 /// The caller must supply live, non-unwinding callbacks and a valid submission
 /// context for this call. Submit writes the elapsed microseconds on success and
 /// must not retain the time pointer. Decay must accept any two float values.
-// SAFETY: Unique implementation of pectin_cs_run in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_run(
-    region: WorkgroupBox,
-    physical: Size,
-    uneven: bool,
-    us_per_wg: f32,
-    peak_us: f32,
-    submit: Submit,
-    context: *mut c_void,
-    decay: extern "C" fn(f32, f32) -> f32,
-) -> RunResult {
+unsafe fn run_box(launch: Launch) -> RunResult {
     compiler::run(
-        region,
-        physical.axis,
-        uneven,
-        us_per_wg,
-        peak_us,
+        launch.region,
+        launch.physical.axis,
+        launch.uneven,
+        launch.us_per_wg,
+        launch.peak_us,
         |slice| {
             let mut us = 0;
             // SAFETY: The caller guarantees a live callback and context. The time
             // slot is aligned, exclusive and valid until this callback returns.
-            let ok = unsafe { submit(context, slice, &mut us) };
+            let ok = unsafe { (launch.submit)(launch.context, slice, &mut us) };
             ok.then_some(us)
         },
-        |old, top| decay(old, top),
+        |old, top| (launch.decay)(old, top),
     )
 }
 
@@ -83,6 +93,7 @@ unsafe extern "C" fn pectin_cs_run(
 /// retains all resources. The step callback releases only the indicated
 /// shadow or buffer arrays and must leave the other context fields live.
 // SAFETY: Unique implementation of pectin_cs_finish in mfcs_dispatch.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_finish(
     ready: bool,
@@ -320,9 +331,10 @@ const _: () = {
 /// For each active slot, lend initialized memory sizes, binding flags and
 /// bound descriptors with their AIR dimensions. Initialize the declared
 /// inline sampler prefix. Keep the native context live, the zeroed diagnostic
-/// exclusive and all callbacks synchronous and non-unwinding. Submit may
-/// mutate the key's per-box fields but must retain neither borrowed pointer
-/// and must return a valid Outcome.
+/// exclusive and all callbacks synchronous and non-unwinding. Lock grants
+/// the resources required by dispatch_locked. Until unlock the context may
+/// read the plan and mutate the key's per-box fields. Unlock must drop both
+/// pointers, release the compiler lock and report any native diagnostic.
 // SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch(
@@ -333,7 +345,9 @@ unsafe extern "C" fn pectin_cs_dispatch(
     context: *mut c_void,
     inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
     half_to_float: extern "C" fn(u16) -> f32,
-    submit: unsafe extern "C" fn(*mut c_void, &Plan, &mut VariantKey) -> Outcome,
+    lock: unsafe extern "C" fn(*mut c_void, *const Plan, *mut VariantKey) -> Locked,
+    unlock: unsafe extern "C" fn(*mut c_void) -> bool,
+    ops: &Operations,
     diagnostic: &mut Diagnostic,
 ) -> bool {
     prepare::dispatch(
@@ -379,11 +393,31 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 |slot| unsafe { (*input.textures)[slot].assume_init_ref() },
             )
         },
-        // SAFETY: Both stack records remain live throughout the locked
-        // synchronous callback. The prepared key is exclusively borrowed.
-        |plan, key| unsafe { submit(context, plan, key) },
+        |plan, key| {
+            // SAFETY: The immutable plan and exclusively borrowed key outlive
+            // this entire sequence. The native job drops both at unlock.
+            let locked = unsafe { lock(context, plan, key) };
+            // SAFETY: The lock protects all compiled variants and bindings.
+            let result = unsafe { dispatch_locked(locked, plan.count, context, ops) };
+            // SAFETY: Every outcome releases the same lock exactly once.
+            let diagnosed = unsafe { unlock(context) };
+            if matches!(result, Outcome::NoVariant) && diagnosed {
+                Outcome::Failed
+            } else {
+                result
+            }
+        },
         diagnostic,
     )
+}
+
+#[repr(C)]
+struct Locked {
+    usage: Usage,
+    buffers: u32,
+    reads_addresses: bool,
+    pending: bool,
+    queued: bool,
 }
 
 #[repr(C)]
@@ -397,19 +431,24 @@ struct Operations {
     view: unsafe extern "C" fn(*mut c_void, u32, u32, *mut JobView) -> bool,
     bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
     publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
-    run_box: unsafe extern "C" fn(*mut c_void, u32) -> RunResult,
+    select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
+    record_box: unsafe extern "C" fn(*mut c_void, u32, RunResult),
     finish: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Operations>() == 88 && align_of::<Operations>() == 8);
+    assert!(size_of::<Locked>() == 40 && align_of::<Locked>() == 4);
+    assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
+    assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
+    assert!(offset_of!(Locked, queued) == 38);
+    assert!(size_of::<Operations>() == 96 && align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, prepare) == 0 && offset_of!(Operations, params) == 8);
     assert!(offset_of!(Operations, buffer) == 16 && offset_of!(Operations, bind_buffer) == 24);
     assert!(offset_of!(Operations, bind_storage) == 32 && offset_of!(Operations, bind_used) == 40);
     assert!(offset_of!(Operations, view) == 48 && offset_of!(Operations, bind_unit) == 56);
-    assert!(offset_of!(Operations, publish) == 64 && offset_of!(Operations, run_box) == 72);
-    assert!(offset_of!(Operations, finish) == 80);
+    assert!(offset_of!(Operations, publish) == 64 && offset_of!(Operations, select_box) == 72);
+    assert!(offset_of!(Operations, record_box) == 80 && offset_of!(Operations, finish) == 88);
 };
 
 /// # Safety
@@ -418,15 +457,10 @@ const _: () = {
 /// The callbacks run synchronously without unwinding. The parameter callback
 /// reports the compiled unit count (at most 16). Each successful acquisition
 /// retains its slot until the finish callback releases it exactly once.
-/// The view callback must not retain its temporary output pointer.
-// SAFETY: Sole implementation of pectin_cs_dispatch_locked in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_dispatch_locked(
-    usage: Usage,
-    buffers: u32,
-    reads_addresses: bool,
-    pending: bool,
-    queued: bool,
+/// The view callback must not retain its temporary output pointer. Each
+/// selected box supplies a valid launch for run_box through record_box.
+unsafe fn dispatch_locked(
+    locked: Locked,
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
@@ -457,19 +491,25 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
         },
         // SAFETY: Failed bindings publish zero units and a partial mask. The dispatch is live.
         publish: &|mask, units| unsafe { (ops.publish)(context, mask, units) },
-        // SAFETY: Run only compiled boxes, before releasing their resources.
-        run_box: &|index| unsafe { (ops.run_box)(context, index) },
+        run_box: &|index| {
+            // SAFETY: The selected variant and dispatch remain live until
+            // record_box, including when a slice fails to submit.
+            let result = unsafe { run_box((ops.select_box)(context, index)) };
+            // SAFETY: Update this variant before another box may select it.
+            unsafe { (ops.record_box)(context, index, result) };
+            result
+        },
         // SAFETY: Release exactly the acquired prefix and both optional arrays.
         // Later steps use only the still-live textures and diagnostic storage.
         finish: &|step, i, result| unsafe { (ops.finish)(context, step, i, result) },
     };
     Dispatch {
-        usage,
-        buffers,
-        reads_addresses,
+        usage: locked.usage,
+        buffers: locked.buffers,
+        reads_addresses: locked.reads_addresses,
         boxes,
     }
-    .run(pending, queued, driver)
+    .run(locked.pending, locked.queued, driver)
 }
 
 use crate::compiler::pipeline::{self, Cache, Create};

@@ -1,10 +1,64 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
-use super::{Size, Usage, compiler, variant};
+use super::{Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
 use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
+use core::ffi::c_void;
 use core::mem::MaybeUninit;
+
+/// # Safety
+/// Supply the synchronous submission context and callbacks required by run_box.
+// SAFETY: Sole implementation of the comparison ABI in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_run(
+    region: compiler::WorkgroupBox,
+    physical: Size,
+    uneven: bool,
+    us_per_wg: f32,
+    peak_us: f32,
+    submit: Submit,
+    context: *mut c_void,
+    decay: extern "C" fn(f32, f32) -> f32,
+) -> compiler::RunResult {
+    let launch = Launch {
+        region,
+        physical,
+        us_per_wg,
+        peak_us,
+        uneven,
+        context,
+        submit,
+        decay,
+    };
+    // SAFETY: The comparison keeps its simulated dispatch live until return.
+    unsafe { super::run_box(launch) }
+}
+
+/// # Safety
+/// Supply an exclusive context and live operations as for dispatch_locked.
+// SAFETY: Sole implementation of the comparison ABI in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_dispatch_locked(
+    usage: Usage,
+    buffers: u32,
+    reads_addresses: bool,
+    pending: bool,
+    queued: bool,
+    boxes: u32,
+    context: *mut c_void,
+    ops: &Operations,
+) -> Outcome {
+    let locked = Locked {
+        usage,
+        buffers,
+        reads_addresses,
+        pending,
+        queued,
+    };
+    // SAFETY: The comparison provides exclusive bindings and synchronous operations.
+    unsafe { super::dispatch_locked(locked, boxes, context, ops) }
+}
 
 /// # Safety
 /// Both arrays must be readable for the duration of the call at each

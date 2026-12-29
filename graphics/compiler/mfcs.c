@@ -1444,6 +1444,7 @@ struct cs_submission {
    uint64_t start;
 };
 
+#if 0 /* Rust now schedules the selected box without re-entering through C. */
 static struct pectin_cs_result
 cs_run_box(void *context, uint32_t index)
 {
@@ -1456,6 +1457,29 @@ cs_run_box(void *context, uint32_t index)
    v->us_per_wg = result.us_per_wg;
    v->peak_us = result.peak_us;
    return result;
+}
+#endif
+
+static struct pectin_cs_launch
+cs_select_box(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   struct variant *v = job->variants[index];
+   job->dispatch->pipeline = &v->cp;
+   return (struct pectin_cs_launch){
+      .region = job->plan->boxes[index], .physical = cs_size(v->cp.local_size),
+      .us_per_wg = v->us_per_wg, .peak_us = v->peak_us, .uneven = v->uneven,
+      .context = job->dispatch, .submit = cs_submit, .decay = cs_decay,
+   };
+}
+
+static void
+cs_record_box(void *context, uint32_t index, struct pectin_cs_result result)
+{
+   const struct cs_submission *job = context;
+   struct variant *v = job->variants[index];
+   v->us_per_wg = result.us_per_wg;
+   v->peak_us = result.peak_us;
 }
 
 static void
@@ -1688,19 +1712,12 @@ cs_publish(void *context, uint64_t read_only, uint32_t units)
    return g_log != NULL;
 }
 
-struct cs_request {
-   struct mfcs_pipeline *pipeline;
-   const struct mfcs_bindings *bindings;
-   char *err;
-   size_t err_size;
-};
-
 /* Do not inspect bindings until a nonempty dispatch has a valid workgroup
  * plan. Only declared imageblocks and dynamic buffers need their storage. */
 static struct pectin_cs_inputs
 cs_inputs(void *context)
 {
-   const struct cs_request *request = context;
+   const struct cs_submission *request = context;
    const struct mfcs_bindings *bind = request->bindings;
    const struct mf_air_info *info = &request->pipeline->info;
    _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
@@ -1722,6 +1739,14 @@ cs_inputs(void *context)
    }
    return in;
 }
+
+#if 0 /* Retain the previous locked submission sequence for comparison. */
+struct cs_request {
+   struct mfcs_pipeline *pipeline;
+   const struct mfcs_bindings *bindings;
+   char *err;
+   size_t err_size;
+};
 
 static uint8_t
 cs_dispatch_boxes(void *context, const struct pectin_cs_plan *plan, struct variant_key *key)
@@ -1748,6 +1773,33 @@ cs_dispatch_boxes(void *context, const struct pectin_cs_plan *plan, struct varia
    pthread_mutex_unlock(&g_lock);
    return result == PECTIN_CS_NO_VARIANT && request->err[0] ? PECTIN_CS_FAILED : result;
 }
+#endif
+
+static struct pectin_cs_locked
+cs_lock(void *context, const struct pectin_cs_plan *plan, struct variant_key *key)
+{
+   struct cs_submission *job = context;
+   const struct mfcs_pipeline *p = job->pipeline;
+   pthread_mutex_lock(&g_lock);
+   job->plan = plan;
+   job->key = key;
+   /* Joint render/compute dispatch requires disjoint sets of pinned allocations. */
+   const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
+   return (struct pectin_cs_locked){
+      .usage = p->usage, .buffers = p->info.buffer_mask, .reads_addresses = p->info.reads_addresses,
+      .pending = pending, .queued = pending && g_kio_used->queued_compute,
+   };
+}
+
+static bool
+cs_unlock(void *context)
+{
+   struct cs_submission *job = context;
+   job->plan = NULL;
+   job->key = NULL;
+   pthread_mutex_unlock(&g_lock);
+   return job->err[0] != 0;
+}
 
 int
 mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
@@ -1755,10 +1807,21 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
 {
    err[0] = 0;
    const struct pectin_cs_usage *usage = p && g_ok ? &p->usage : NULL;
-   struct cs_request request = {.pipeline = p, .bindings = bind, .err = err, .err_size = err_size};
+   static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
+   struct mf_compute_dispatch d;
+   struct cs_shadow_ref shadows[MF_CS_MAX_TEXTURES] = {0};
+   struct cs_submission job = {
+      .pipeline = p, .bindings = bind, .dispatch = &d, .bos = bos, .shadows = shadows,
+      .err = err, .err_size = err_size,
+   };
+   static const struct pectin_cs_operations ops = {
+      .prepare = cs_prepare_step, .params = cs_params, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
+      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .view = cs_view, .bind_unit = cs_bind_unit,
+      .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
+   };
    struct pectin_pass_diagnostic reason = {0};
-   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &request, cs_inputs, _mesa_half_to_float,
-                                            cs_dispatch_boxes, &reason);
+   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
+                                            cs_lock, cs_unlock, &ops, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
    return complete;

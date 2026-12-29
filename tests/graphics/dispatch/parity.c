@@ -449,6 +449,7 @@ compare_preparation(void)
 struct binding_trace {
    struct completion_trace completion;
    struct preparation_trace preparation;
+   struct pectin_cs_result box;
    unsigned bound, storage, units;
    bool used, fail_acquire;
 };
@@ -533,13 +534,47 @@ publish_bindings(void *data, uint64_t read_only, uint32_t units)
    return false;
 }
 
+/* Reproduce trace_box's two slices through the scheduler. The final group
+ * takes the expected per-group time plus the 80 us submission overhead. */
+static bool
+submit_binding(void *data, struct pectin_cs_slice slice, uint64_t *us)
+{
+   const struct pectin_cs_result *box = data;
+   const uint64_t last = 80 + (uint64_t)box->us_per_wg;
+   *us = slice.not_last ? box->us - last : last;
+   return box->ok;
+}
+
+static struct pectin_cs_launch
+select_binding_box(void *data, uint32_t index)
+{
+   struct binding_trace *t = data;
+   t->box = trace_box(data, index);
+   const uint32_t first = (uint32_t)(CS_SLICE_US / t->box.us_per_wg);
+   return (struct pectin_cs_launch){
+      .region.groups = {first + 1, 1, 1}, .physical.axis = {1, 1, 1},
+      .us_per_wg = t->box.us_per_wg, .peak_us = t->box.peak_us,
+      .context = &t->box, .submit = submit_binding, .decay = cs_decay,
+   };
+}
+
+static void
+record_binding_box(void *data, uint32_t index, struct pectin_cs_result result)
+{
+   struct binding_trace *t = data;
+   assert(index + 1 == t->completion.calls);
+   assert(result.ok == t->box.ok && result.us == t->box.us && result.slices == t->box.slices);
+   assert(result.us_per_wg == t->box.us_per_wg && result.peak_us == t->box.peak_us);
+}
+
 static void
 compare_bindings(void)
 {
    static const struct pectin_cs_operations ops = {
       .prepare = bind_prepare, .params = bind_params, .buffer = read_buffer, .bind_buffer = bind_buffer,
       .bind_storage = bind_storage, .bind_used = bind_used, .view = read_view, .bind_unit = bind_unit,
-      .publish = publish_bindings, .run_box = trace_box, .finish = trace_step,
+      .publish = publish_bindings, .select_box = select_binding_box, .record_box = record_binding_box,
+      .finish = trace_step,
    };
    for (unsigned i = 0; i < 3; ++i) {
       struct binding_trace t = {
