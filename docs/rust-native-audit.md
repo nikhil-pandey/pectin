@@ -77,6 +77,17 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `6ef7242`, [memory](../crates/graphics-air/src/air2nir/emit/memory.rs) and
+[aggregate emission](../crates/graphics-air/src/air2nir/emit/aggregate.rs) took over non-call instructions
+and return selection. Preserve allocation rounding and limits, first errors and the publication order of
+partially filled aggregates. Read only initialized resource slots and output variables. Mesa owns the
+private array and final output stores.
+
+At `938a480`, the [draw frame](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) took over color
+targets, viewport, visibility, depth, stencil, raster state and bounds. Keep the variant and UBO tables
+live until the final draw step. Skip inactive scissor, stencil and index fields. An empty viewport
+suppresses visibility work. The mip cache workload still uses the private clip helper for mixed coverage.
+
 At `d8f74af`, [AIR instruction dispatch](../crates/graphics-air/src/air2nir/emit.rs) took over
 arithmetic, comparisons, casts, selections, vectors and freeze. Apply the floating-point flags and count
 each instruction once. Preserve operand order, skip the inactive pointer arm for constant selects and
@@ -172,6 +183,16 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `211aa1c`, [stream selection](../crates/graphics-compositor/src/storage_ffi.rs) began reading
+the active slot again after waits and replay. [Parking](../crates/graphics-compositor/src/order_ffi.rs)
+copies 8,272 bytes without interpreting inactive fields. Preserve pointers into the open batch. Read
+buffer handles from the selected batch but status flags from the open job. A parked copy cannot be
+submitted in place.
+
+At `316d703`, the setup flag became an atomic byte for production callers that can check it before
+locking. The early publication point and mutex order are unchanged. [P020](issues/open/020-compositor-initialization.md)
+tracks whether real WindowServer callers overlap and whether any early return loses work.
 
 At `2b055a5`, [surface access](../crates/graphics-compositor/src/drawing_ffi/surface.rs) replaced
 nine callbacks. Distinguish client, saved and held surface addresses. Copy raw descriptor storage without

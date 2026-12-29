@@ -307,6 +307,11 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `211aa1c`, 10 edits changed both runtime keys across 1,181 inputs, including 693 crate files.
+At `6ef7242`, all 22 edits did so among 1,183 inputs and 695 crate files. At `938a480`, both keys
+covered 1,184 inputs, including 696 crate files. All 28 edits changed the keys. The 136 exclusions
+held at each revision.
+
 At `ed15bce`, all 29 edits changed both keys across 1,180 inputs, including 692 crate files.
 At `d8f74af`, all 33 edits did so across 1,181 inputs, including 693 crate files. Changing all 136
 excluded files together left both keys unchanged at each revision.

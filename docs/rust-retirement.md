@@ -130,6 +130,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Surface selection](../crates/graphics-compositor/src/drawing_ffi/surface.rs) | At `2b055a5`, Rust replaced nine projection and copy callbacks. | Verify held clears, target changes and post-retirement slot selection. |
 | [Draw encoding](../crates/graphics-compiler/src/pass_ffi/draw.rs) | At `ed15bce`, one native entry replaced seven. Three old entries remain comparison-only. | Check allocation failures and the order of mapping, publication and cleanup. |
 | [AIR dispatch](../crates/graphics-air/src/air2nir/emit.rs) | At `d8f74af`, 16 arithmetic, pointer and vector helper exports moved to comparison builds. | Keep the unordered optimizer check. Verify shader output on the final Pi pass. |
+| [Stream slots and parked jobs](../crates/graphics-compositor/src/order_ffi.rs) | At `211aa1c`, five native callbacks left production. At `316d703`, pre-lock probes began reading an atomic flag. | Verify startup under [P020](issues/open/020-compositor-initialization.md) and replay after waits. |
+| [Memory and returns](../crates/graphics-air/src/air2nir/emit/) | At `6ef7242`, the translator stopped importing six helpers. Two remain comparison-only. | Verify native output stores, argument buffers and error ordering. |
+| [Render state](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) | At `938a480`, the compiler dropped eight exports. The mip cache fixture uses the comparison archive. | Keep counter allocation, clip coverage and partial failure checks. |
 
 ### Changes after d970067
 

@@ -116,6 +116,13 @@ C entry points with `pectin_render_encode`. Only comparisons use `pectin_bind_ve
 `pectin_pass_upload`, `pectin_render_params` or `pectin_render_trace_bindings`. Production defines 188
 names, the comparison build defines 218 and `mfcs.o` imports 155 `pectin_*` names.
 
+At `938a480`, [render state](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) dropped another
+eight exports. The compiler no longer needs `pectin_fixed_layout` or `pectin_render_texture_log`.
+Only comparisons use the partial clip, depth and stencil, raster, stencil face, color target and viewport
+entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
+helper and now selects that archive. The production and comparison totals are 180 and 216. The native
+object imports 147 `pectin_*` names.
+
 At `29260ee`, [paired arithmetic](../crates/graphics-air/src/air2nir/call.rs) stopped calling
 `store_math_result` to look up the destination and call `mf_air_store` again. The latter still handles
 ordinary stores. At `a9051bd`, AIR defines 53 production and 73 comparison names.
@@ -156,6 +163,11 @@ resolver for branch conditions and phi inputs. At `d8f74af`,
 removed ten native imports and confined 16 standalone helpers to the comparison archive. The production,
 comparison and import counts became 34, 71 and 21. The [unordered comparison](../tests/graphics/test_unordered.c)
 still exercises the same floating-point builder through the comparison archive.
+
+At `6ef7242`, [memory and address lowering](../crates/graphics-air/src/air2nir/emit/memory.rs)
+removed `mf_air_gep_offset`, `mf_air_load`, `mf_air_resource_slot` and `mf_air_store` from both archives.
+Only comparisons require `mf_air_type_shape` and `mf_air_opaque_use`. The totals became 28 production,
+67 comparison and 15 native imports.
 
 ### Combined compositor and V3D
 
@@ -536,6 +548,26 @@ The native callback scan found 34 possible roots and 333 pairs in `mfcs.c`. Draw
 for 35 pairs, down from 43. Check pass completion, shadow copies and submission under the compiler lock.
 Neither `air2nir.c` nor `mfws.c` had a reachable pair in this scan. Both still have native calls.
 The synthetic driver link again yielded 35 address loads and the one SD inspection route.
+
+At `938a480`, the compiler had 34 possible roots and 324 pairs, with 26 pairs under
+`pectin_render_encode`. The other two mixed files had no candidates. The draw path still calls native
+code for storage, locks and submission. The compositor lost five callbacks at `211aa1c`. Its
+[parked job view](../crates/graphics-v3d/src/compositor.rs) uses a Rust library call.
+
+#### Checking direct calls in LLVM IR
+
+At `d8f74af` and `938a480`, locked offline Cargo builds emitted 110 LLVM IR units across 52 packages in
+each of two configurations, default and all features. Build libraries and test targets with
+`--emit=llvm-ir -Ccodegen-units=1 -Copt-level=0`. Include the CPU converter with its
+[stdio adapter](../crates/tools-cpu-translate/native/host_abi.c). Collect unmangled function definitions
+in the project units and match them against named `call` and `invoke` destinations, including same-unit
+calls. Verify each match in the linked product. Indirect calls and target-specific code need separate review.
+
+At `d8f74af`, both matches in each build were the Metal tool's
+[layout call](../crates/graphics-metal/src/nir/compiler.rs). The tool links
+[its C helper](../crates/graphics-metal/native/fixed.c) under the same name as a separate compiler function.
+At `938a480` the compiler export was gone. Neither configuration had a matching direct call. The MIR
+scan still reported 45 named C function pointer conversions.
 
 ### Boundaries that still have native consumers
 
