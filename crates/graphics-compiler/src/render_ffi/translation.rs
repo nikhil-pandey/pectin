@@ -1,5 +1,5 @@
 //! Immediate and deferred translation use the same private AIR context.
-//! Mesa owns the shader graphs, packed blobs, cache payloads and diagnostics.
+//! Mesa owns the shader graphs and packed blobs. Rust owns cache entries.
 //! See rp_translate and rp_translate_step in graphics/compiler/mfcs.c.
 
 use super::{
@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_air::compiler::{Stage, Varyings};
+use pectin_graphics_v3d::compiler::AirCache;
 
 type Pipeline = *mut c_void;
 
@@ -40,12 +41,9 @@ struct Context {
 }
 
 #[repr(C)]
-struct Cached {
-    pair: *mut c_void,
-    header: Header,
-    payload: usize,
-    vertex: i32,
-    fragment: i32,
+pub(super) struct Serialized {
+    pub(super) data: *mut c_void,
+    pub(super) size: usize,
 }
 
 #[repr(C)]
@@ -61,12 +59,11 @@ struct Inspection {
 pub(super) struct Ops {
     begin: unsafe extern "C" fn(Pipeline) -> u64,
     apply: unsafe extern "C" fn(&mut Context, Step) -> bool,
-    digest: unsafe extern "C" fn(&Context, &OwnedKey),
-    read: unsafe extern "C" fn(Pipeline) -> Cached,
+    digest: unsafe extern "C" fn(&Context, &OwnedKey) -> AirCache,
     restore: unsafe extern "C" fn(&mut Context, *const c_void, Step) -> bool,
     release: unsafe extern "C" fn(*mut c_void),
     sizes: unsafe extern "C" fn(Pipeline, &mut [usize; 2]),
-    store: unsafe extern "C" fn(Pipeline, Header),
+    serialize: unsafe extern "C" fn(Pipeline, Header) -> Serialized,
     inputs: unsafe extern "C" fn(&Context) -> ShaderInputs,
     indirect: unsafe extern "C" fn(*const c_void) -> bool,
     float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
@@ -90,24 +87,22 @@ const _: () = {
     assert!(offset_of!(Context, fs_constants) == 4128 && offset_of!(Context, error) == 4136);
     assert!(offset_of!(Context, size) == 4144 && offset_of!(Context, start) == 4152);
     assert!(offset_of!(Context, elapsed) == 4160);
-    assert!(size_of::<Cached>() == 40 && align_of::<Cached>() == 8);
-    assert!(offset_of!(Cached, pair) == 0 && offset_of!(Cached, header) == 8);
-    assert!(offset_of!(Cached, payload) == 24 && offset_of!(Cached, vertex) == 32);
-    assert!(offset_of!(Cached, fragment) == 36);
+    assert!(size_of::<Serialized>() == 16 && align_of::<Serialized>() == 8);
+    assert!(offset_of!(Serialized, data) == 0 && offset_of!(Serialized, size) == 8);
     assert!(size_of::<Inspection>() == 32 && align_of::<Inspection>() == 8);
     assert!(offset_of!(Inspection, vertex) == 0 && offset_of!(Inspection, fragment) == 8);
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
-    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
-    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, read) == 24);
-    assert!(offset_of!(Ops, restore) == 32 && offset_of!(Ops, release) == 40);
-    assert!(offset_of!(Ops, sizes) == 48 && offset_of!(Ops, store) == 56);
-    assert!(offset_of!(Ops, inputs) == 64 && offset_of!(Ops, indirect) == 72);
-    assert!(offset_of!(Ops, float_input) == 80 && offset_of!(Ops, append) == 88);
-    assert!(offset_of!(Ops, report) == 96 && offset_of!(Ops, inspect) == 104);
-    assert!(offset_of!(Ops, hash) == 112 && offset_of!(Ops, walk) == 120);
-    assert!(offset_of!(Ops, publish) == 128 && offset_of!(Ops, stage) == 136);
+    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, restore) == 24);
+    assert!(offset_of!(Ops, release) == 32 && offset_of!(Ops, sizes) == 40);
+    assert!(offset_of!(Ops, serialize) == 48 && offset_of!(Ops, inputs) == 56);
+    assert!(offset_of!(Ops, indirect) == 64 && offset_of!(Ops, float_input) == 72);
+    assert!(offset_of!(Ops, append) == 80 && offset_of!(Ops, report) == 88);
+    assert!(offset_of!(Ops, inspect) == 96 && offset_of!(Ops, hash) == 104);
+    assert!(offset_of!(Ops, walk) == 112 && offset_of!(Ops, publish) == 120);
+    assert!(offset_of!(Ops, stage) == 128);
 };
 
 impl Source {
@@ -146,10 +141,11 @@ impl Source {
             start: unsafe { (ops.begin)(self.pipeline) },
             elapsed: 0,
         };
+        let mut cache = None;
         d.stages().translate(&d.state, |step| {
             // SAFETY: The context and packed tables stay live until all
             // shader operations and any cache writes have returned.
-            unsafe { ctx.step(d, ops, step) }
+            unsafe { ctx.step(d, ops, &mut cache, step) }
         })
     }
 }
@@ -158,7 +154,13 @@ impl Context {
     /// # Safety
     /// Follow the stage sequence in templates::Stages::translate and uphold
     /// Source::translate's lifetime and exclusivity contract for every call.
-    unsafe fn step(&mut self, d: &Descriptor, ops: &Ops, step: Step) -> bool {
+    unsafe fn step(
+        &mut self,
+        d: &Descriptor,
+        ops: &Ops,
+        cache: &mut Option<AirCache>,
+        step: Step,
+    ) -> bool {
         match step {
             Step::DiskKey => {
                 // SAFETY: Both names and any constants are live for the disk key.
@@ -169,29 +171,22 @@ impl Context {
                 // SAFETY: Hash the complete key and both modules synchronously,
                 // then reclaim the unique allocation after its sole reader.
                 unsafe {
-                    (ops.digest)(self, &key);
+                    *cache = Some((ops.digest)(self, &key));
                     release_key(key);
                 }
                 true
             }
             Step::Read => {
-                // SAFETY: Native cache lookup returns an owned allocation only
-                // when the header and both stage records fit in the payload.
-                let cached = unsafe { (ops.read)(self.pipeline) };
-                if cached.pair.is_null() {
+                // SAFETY: The device and pipeline digest stay live throughout
+                // translation. The returned allocation covers any partial reset.
+                let Some(pair) = cache.as_ref().and_then(|key| unsafe { key.read() }) else {
                     return false;
-                }
-                let hit =
-                    cached
-                        .header
-                        .restore(cached.payload, cached.vertex, cached.fragment, |op| {
-                            // SAFETY: Copy, clone and partial reset all use the same
-                            // retained native pair. No shader retains its storage.
-                            unsafe { (ops.restore)(self, cached.pair, op) }
-                        });
-                // SAFETY: Release even a rejected pair after its last use.
-                unsafe { (ops.release)(cached.pair) };
-                hit
+                };
+                Header::restore_pair(&pair, |op| {
+                    // SAFETY: Both stage lengths and records have been checked.
+                    // The malloc-aligned pair stays live until restoration ends.
+                    unsafe { (ops.restore)(self, pair.as_ptr().cast(), op) }
+                })
             }
             Step::Vertex | Step::Fragment => {
                 // SAFETY: The frontend lock covers both calls. The returned
@@ -243,10 +238,18 @@ impl Context {
                 let mut sizes = [0; 2];
                 // SAFETY: Both serialized blobs are complete at this point.
                 unsafe { (ops.sizes)(self.pipeline, &mut sizes) };
-                if let Some(header) = Header::store(sizes[0], sizes[1], self.varyings.count()) {
-                    // SAFETY: Native code copies the retained AIR records and
-                    // blobs without reading padding as Rust values.
-                    unsafe { (ops.store)(self.pipeline, header) };
+                if let Some(cache) = cache
+                    && let Some(header) = Header::store(sizes[0], sizes[1], self.varyings.count())
+                {
+                    // SAFETY: Mesa transfers the initialized malloc-backed pair
+                    // or returns null. V3D copies queued writes before release.
+                    unsafe {
+                        let pair = (ops.serialize)(self.pipeline, header);
+                        if !pair.data.is_null() {
+                            cache.write(pair.data.cast(), pair.size);
+                            (ops.release)(pair.data);
+                        }
+                    }
                 }
                 true
             }

@@ -2735,8 +2735,10 @@ struct rp_disk_pair {
    struct pectin_template_header header;
    struct mf_air_info vs, fs;
 };
-_Static_assert(sizeof(struct rp_disk_pair) == 1424 && offsetof(struct rp_disk_pair, vs) == 16 &&
-               offsetof(struct rp_disk_pair, fs) == 720, "AIR cache header");
+_Static_assert(sizeof(struct rp_disk_pair) == 1424 && _Alignof(struct rp_disk_pair) == 8 &&
+               offsetof(struct rp_disk_pair, header) == 0 && offsetof(struct rp_disk_pair, vs.stage) == 16 &&
+               offsetof(struct rp_disk_pair, fs.stage) == 720 && sizeof(((struct mf_air_info *)0)->stage) == 4,
+               "AIR cache header");
 
 _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
                "template stage identifiers and varying limit");
@@ -2768,16 +2770,21 @@ _Static_assert(sizeof(struct rp_translate_context) == 4168 && _Alignof(struct rp
                offsetof(struct rp_translate_context, err_size) == 4144 && offsetof(struct rp_translate_context, start) == 4152 &&
                offsetof(struct rp_translate_context, elapsed) == 4160, "AIR translation context");
 
-struct rp_cached_templates {
-   struct rp_disk_pair *pair;
-   struct pectin_template_header header;
-   size_t payload;
-   int vertex, fragment;
+struct rp_air_cache {
+   struct mf_device *device;
+   const uint8_t *digest;
 };
-_Static_assert(sizeof(struct rp_cached_templates) == 40 && _Alignof(struct rp_cached_templates) == 8 &&
-               offsetof(struct rp_cached_templates, pair) == 0 && offsetof(struct rp_cached_templates, header) == 8 &&
-               offsetof(struct rp_cached_templates, payload) == 24 && offsetof(struct rp_cached_templates, vertex) == 32 &&
-               offsetof(struct rp_cached_templates, fragment) == 36, "cached templates");
+_Static_assert(sizeof(struct rp_air_cache) == 16 && _Alignof(struct rp_air_cache) == 8 &&
+               offsetof(struct rp_air_cache, device) == 0 && offsetof(struct rp_air_cache, digest) == 8,
+               "AIR cache key");
+
+struct rp_serialized {
+   void *data;
+   size_t size;
+};
+_Static_assert(sizeof(struct rp_serialized) == 16 && _Alignof(struct rp_serialized) == 8 &&
+               offsetof(struct rp_serialized, data) == 0 && offsetof(struct rp_serialized, size) == 8,
+               "serialized AIR data");
 
 static bool
 rp_restore_template(void *data, uint8_t step)
@@ -2835,20 +2842,6 @@ rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_va
 }
 #endif
 
-static struct rp_cached_templates
-rp_read_templates(struct mfrp_pipeline *p)
-{
-   size_t n = 0;
-   struct rp_disk_pair *pair = mf_air_cache_read(&g_dev, p->digest, &n);
-   if (!pair)
-      return (struct rp_cached_templates){0};
-   if (n <= sizeof(*pair)) {
-      free(pair);
-      return (struct rp_cached_templates){0};
-   }
-   return (struct rp_cached_templates){pair, pair->header, n - sizeof(*pair), pair->vs.stage, pair->fs.stage};
-}
-
 static bool
 rp_restore_pair(struct rp_translate_context *ctx, const struct rp_disk_pair *pair, uint8_t step)
 {
@@ -2863,8 +2856,13 @@ rp_packed_sizes(struct mfrp_pipeline *p, size_t sizes[2])
    sizes[1] = p->fs.packed.size;
 }
 
+#if 0 /* Rust submits the serialized pair directly to the V3D cache. */
 static void
 rp_disk_write(struct mfrp_pipeline *p, struct pectin_template_header header)
+#else
+static struct rp_serialized
+rp_serialize_pair(struct mfrp_pipeline *p, struct pectin_template_header header)
+#endif
 {
    struct rp_disk_pair pair;
 #if 0 /* Rust has checked the serialized lengths and supplied the header. */
@@ -2880,9 +2878,18 @@ rp_disk_write(struct mfrp_pipeline *p, struct pectin_template_header header)
    blob_write_bytes(&data, &pair, sizeof(pair));
    blob_write_bytes(&data, p->vs.packed.data, pair.header.vs_size);
    blob_write_bytes(&data, p->fs.packed.data, pair.header.fs_size);
+#if 0 /* The Rust owner releases the dynamic blob after submission. */
    if (!data.out_of_memory)
       mf_air_cache_write(&g_dev, p->digest, data.data, data.size);
    blob_finish(&data);
+#else
+   if (data.out_of_memory) {
+      blob_finish(&data);
+      return (struct rp_serialized){0};
+   }
+   /* blob_init uses realloc storage. Transfer it without an extra trim. */
+   return (struct rp_serialized){data.data, data.size};
+#endif
 }
 
 /* A Metal render pipeline without a fragment function still tests and writes
@@ -3390,6 +3397,35 @@ rp_values_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
    return true;
 }
 
+static struct rp_air_cache
+rp_configuration_digest(void *data)
+{
+   struct rp_fragment *ctx = data;
+   struct mesa_blake3 h;
+   _mesa_blake3_init(&h);
+   _mesa_blake3_update(&h, "configuration", 13);
+   _mesa_blake3_update(&h, ctx->p->digest, sizeof(ctx->p->digest));
+   _mesa_blake3_update(&h, ctx->key->fs_config, ctx->key->fs_config_size);
+   _mesa_blake3_final(&h, ctx->digest);
+   return (struct rp_air_cache){&g_dev, ctx->digest};
+}
+
+static void
+rp_deserialize_fragment(void *data, const uint8_t *bytes, size_t n)
+{
+   struct rp_fragment *ctx = data;
+   struct blob_reader reader;
+   blob_reader_init(&reader, bytes, n);
+   ctx->stage.tmpl = nir_deserialize(NULL, ctx->p->fs.options, &reader);
+}
+
+static struct rp_serialized
+rp_packed_fragment(void *data)
+{
+   const struct rp_fragment *ctx = data;
+   return (struct rp_serialized){ctx->stage.packed.data, ctx->stage.packed.size};
+}
+
 static bool
 rp_fragment_step(void *data, uint8_t step)
 {
@@ -3398,6 +3434,7 @@ rp_fragment_step(void *data, uint8_t step)
    nir_shader *s = stage->tmpl;
    bool progress = false;
    switch (step) {
+#if 0 /* Rust retains the cache allocation through Mesa deserialization. */
    case RP_FS_READ: {
       struct mesa_blake3 h;
       _mesa_blake3_init(&h);
@@ -3415,6 +3452,7 @@ rp_fragment_step(void *data, uint8_t step)
       free(bytes);
       return true;
    }
+#endif
    case RP_FS_CLONE:
       stage->tmpl = rp_clone_template(&ctx->p->fs);
       NIR_PASS(_, stage->tmpl, nir_lower_returns);
@@ -3435,7 +3473,9 @@ rp_fragment_step(void *data, uint8_t step)
    case RP_FS_PACK:
       return rp_pack_template(stage);
    case RP_FS_STORE:
+#if 0 /* Rust writes the borrowed blob before cloning. */
       mf_air_cache_write(&g_dev, ctx->digest, stage->packed.data, stage->packed.size);
+#endif
       stage->tmpl = rp_clone_template(stage);
       break;
    case RP_FS_FINISH:
@@ -3471,7 +3511,7 @@ rp_find_fields(struct mfrp_pipeline *p)
 }
 #endif
 
-#ifdef PECTIN_COMPILER_COMPARISON
+#if 0 /* The configuration fixture now uses the same cache operations as compilation. */
 /* The fragment shader of p for the configuration in key. The result is kept on disk. The compiled programs are
  * found by the shader they were made from, so without it a known program would still need the whole template. */
 static nir_shader *
@@ -3914,17 +3954,35 @@ struct pectin_fragment_ops {
    bool (*next)(void *, struct pectin_fragment_load *);
    void (*release)(void *);
    void (*install)(void *, const uint32_t [MFCS_MAX_BUFFERS]);
+   struct rp_air_cache (*digest)(void *);
+   void (*deserialize)(void *, const uint8_t *, size_t);
+   struct rp_serialized (*packed)(void *);
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 40 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 64 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
                offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
-               offsetof(struct pectin_fragment_ops, install) == 32, "pectin_fragment_ops");
+               offsetof(struct pectin_fragment_ops, install) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
+               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56,
+               "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
    .release = rp_release_fields, .install = rp_install_fragment,
+   .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
 };
+
+#ifdef PECTIN_COMPILER_COMPARISON
+void pectin_specialize_fragment(const struct pectin_fragment_ops *, void *, const struct rp_key *, bool);
+
+static nir_shader *
+rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
+{
+   struct rp_fragment ctx = { .p = p, .key = key };
+   pectin_specialize_fragment(&rp_fragment_ops, &ctx, key, p->cacheable);
+   return ctx.stage.tmpl;
+}
+#endif
 
 static bool
 rp_vertex_step(void *context, uint8_t step, const struct rp_variant *lender)
@@ -4670,7 +4728,7 @@ rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
 }
 #endif
 
-static void
+static struct rp_air_cache
 rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipeline_key *key)
 {
    const struct mfrp_pipeline_desc *d = ctx->desc;
@@ -4681,6 +4739,7 @@ rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipel
    _mesa_blake3_update(&b, d->fs_bitcode, d->fs_size);
    _mesa_blake3_final(&b, ctx->pipeline->digest);
    ctx->pipeline->cacheable = true;
+   return (struct rp_air_cache){&g_dev, ctx->pipeline->digest};
 }
 
 static const struct pectin_pipeline_key *
@@ -4761,12 +4820,11 @@ rp_insert_pipeline(struct mfrp_pipeline *p, struct pectin_pipeline_key key)
 struct pectin_template_ops {
    uint64_t (*begin)(struct mfrp_pipeline *);
    bool (*apply)(struct rp_translate_context *, uint8_t);
-   void (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
-   struct rp_cached_templates (*read)(struct mfrp_pipeline *);
+   struct rp_air_cache (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
    bool (*restore)(struct rp_translate_context *, const struct rp_disk_pair *, uint8_t);
    void (*release)(void *);
    void (*sizes)(struct mfrp_pipeline *, size_t [2]);
-   void (*store)(struct mfrp_pipeline *, struct pectin_template_header);
+   struct rp_serialized (*serialize)(struct mfrp_pipeline *, struct pectin_template_header);
    struct pectin_shader_inputs (*inputs)(const struct rp_translate_context *);
    bool (*indirect)(const struct mfrp_pipeline *);
    bool (*float_input)(const struct mfrp_pipeline *, uint8_t);
@@ -4779,22 +4837,21 @@ struct pectin_template_ops {
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
    struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 144 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 136 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
-               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, read) == 24 &&
-               offsetof(struct pectin_template_ops, restore) == 32 && offsetof(struct pectin_template_ops, release) == 40 &&
-               offsetof(struct pectin_template_ops, sizes) == 48 && offsetof(struct pectin_template_ops, store) == 56 &&
-               offsetof(struct pectin_template_ops, inputs) == 64 && offsetof(struct pectin_template_ops, indirect) == 72 &&
-               offsetof(struct pectin_template_ops, float_input) == 80 && offsetof(struct pectin_template_ops, append) == 88 &&
-               offsetof(struct pectin_template_ops, report) == 96 && offsetof(struct pectin_template_ops, inspect) == 104 &&
-               offsetof(struct pectin_template_ops, hash) == 112 && offsetof(struct pectin_template_ops, walk) == 120 &&
-               offsetof(struct pectin_template_ops, publish) == 128 &&
-               offsetof(struct pectin_template_ops, stage) == 136, "template operations");
+               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, restore) == 24 &&
+               offsetof(struct pectin_template_ops, release) == 32 && offsetof(struct pectin_template_ops, sizes) == 40 &&
+               offsetof(struct pectin_template_ops, serialize) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
+               offsetof(struct pectin_template_ops, indirect) == 64 && offsetof(struct pectin_template_ops, float_input) == 72 &&
+               offsetof(struct pectin_template_ops, append) == 80 && offsetof(struct pectin_template_ops, report) == 88 &&
+               offsetof(struct pectin_template_ops, inspect) == 96 && offsetof(struct pectin_template_ops, hash) == 104 &&
+               offsetof(struct pectin_template_ops, walk) == 112 && offsetof(struct pectin_template_ops, publish) == 120 &&
+               offsetof(struct pectin_template_ops, stage) == 128, "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
    .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
-   .read = rp_read_templates, .restore = rp_restore_pair, .release = free,
-   .sizes = rp_packed_sizes, .store = rp_disk_write, .inputs = rp_shader_inputs,
+   .restore = rp_restore_pair, .release = free,
+   .sizes = rp_packed_sizes, .serialize = rp_serialize_pair, .inputs = rp_shader_inputs,
    .indirect = rp_indirect_resources, .float_input = rp_float_input, .append = rp_append_attribute,
    .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
    .walk = walk_textures, .publish = rp_publish_masks, .stage = rp_air_stage,

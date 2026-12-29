@@ -31,7 +31,8 @@ then releases those variants, the shader templates and the registry key.
 
 [Shader translation](src/render_ffi/translation.rs) uses the same stage sequence for immediate creation and
 deferred work. It packs the selected constant rows before starting the timer. Disk keys omit module addresses.
-Mesa hashes the key and both bitcode modules and owns the cached payload through restoration. A failed copy or
+Mesa hashes the key and both bitcode modules. Rust reads the V3D cache directly and retains the allocation
+through restoration. The specialized fragment path uses the same cache interface. A failed copy or
 clone resets both stages before the frontend lock is taken for translation. Fresh and restored shaders pass
 the same input checks and texture scans before release or packing. Only the worker publishes a deferred result.
 Compute and render stages call [AIR](../graphics-air/src/llvm/translate.rs) directly. Both render stages share

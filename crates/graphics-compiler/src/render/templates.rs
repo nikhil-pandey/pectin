@@ -36,6 +36,25 @@ pub(crate) enum Step {
 }
 
 impl Header {
+    pub(crate) fn restore_pair(bytes: &[u8], step: impl FnMut(Step) -> bool) -> bool {
+        // rp_disk_pair starts with this header, then two native AIR info
+        // records. Read only their stage words before validating the payload.
+        // Other bytes can include padding and are never typed as Rust fields.
+        let Some((pair, payload)) = bytes.split_at_checked(1424) else {
+            return false;
+        };
+        let word = |offset: usize| {
+            u32::from_ne_bytes(pair[offset..offset + 4].try_into().expect("pair word"))
+        };
+        Self {
+            vertex: word(0),
+            fragment: word(4),
+            varyings: word(8),
+            reserved: word(12),
+        }
+        .restore(payload.len(), word(16) as i32, word(720) as i32, step)
+    }
+
     pub(crate) fn restore(
         self,
         payload: usize,

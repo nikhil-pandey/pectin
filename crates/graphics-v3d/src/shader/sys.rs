@@ -160,6 +160,7 @@ impl Bytes {
         })
     }
 
+    #[cfg(feature = "compiler-test")]
     pub fn into_raw(self) -> *mut u8 {
         ManuallyDrop::new(self).ptr.as_ptr()
     }

@@ -1002,10 +1002,64 @@ extern "C" fn mf_shader_cache_write_behind() {
     cache::write_behind();
 }
 
+/// Borrowed from the translating pipeline or a private fragment compile job.
+#[repr(C)]
+pub struct AirCache {
+    device: *mut Device,
+    digest: *const Digest,
+}
+
+const _: () = {
+    assert!(size_of::<AirCache>() == 16 && align_of::<AirCache>() == 8);
+    assert!(core::mem::offset_of!(AirCache, device) == 0);
+    assert!(core::mem::offset_of!(AirCache, digest) == 8);
+};
+
+impl AirCache {
+    /// # Safety
+    /// Keep the device live and the initialized 32-byte digest immutable.
+    unsafe fn lookup(&self) -> Option<sys::Bytes> {
+        // SAFETY: Compiler borrows the live device only for this lookup.
+        unsafe {
+            let compiler = Compiler::new(self.device, null_mut());
+            compiler.cache()?.air_read(compiler.info(), &*self.digest)
+        }
+    }
+
+    /// Return an owned, malloc-aligned copy of the cached AIR bytes.
+    ///
+    /// # Safety
+    /// Keep the device and immutable digest live throughout the read.
+    pub unsafe fn read(&self) -> Option<impl core::ops::Deref<Target = [u8]> + use<>> {
+        // SAFETY: The caller retains both inputs until lookup returns.
+        unsafe { self.lookup() }
+    }
+
+    /// # Safety
+    /// Keep the device and immutable digest live and lend `n` initialized
+    /// bytes for the duration of the call. Queued writes copy their inputs.
+    pub unsafe fn write(&self, data: *const u8, n: usize) {
+        // SAFETY: Only form a slice for a nonempty, in-range payload.
+        unsafe {
+            let compiler = Compiler::new(self.device, null_mut());
+            if let Some(cache) = compiler.cache()
+                && (1..=9 << 20).contains(&n)
+            {
+                cache.air_write(
+                    compiler.info(),
+                    &*self.digest,
+                    slice::from_raw_parts(data, n),
+                );
+            }
+        }
+    }
+}
+
 /// # Safety
 /// Lend a live device, a readable 32-byte digest and a disjoint writable
 /// size_t. The returned allocation transfers to the caller for free().
 // SAFETY: Unique mfv3d.h AIR cache read.
+#[cfg(feature = "compiler-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_cache_read(
     dev: *mut Device,
@@ -1015,11 +1069,11 @@ unsafe extern "C" fn mf_air_cache_read(
     // SAFETY: Inputs are borrowed only during this call, and the returned
     // Bytes releases its malloc allocation into the caller's ownership.
     unsafe {
-        let compiler = Compiler::new(dev, null_mut());
-        let Some(bytes) = compiler
-            .cache()
-            .and_then(|cache| cache.air_read(compiler.info(), &*key))
-        else {
+        let cache = AirCache {
+            device: dev,
+            digest: key,
+        };
+        let Some(bytes) = cache.lookup() else {
             return null_mut();
         };
         size.write(bytes.len());
@@ -1031,6 +1085,7 @@ unsafe extern "C" fn mf_air_cache_read(
 /// Lend a live device, readable digest and n initialized input bytes for the
 /// duration of this call. Queued writes copy their inputs.
 // SAFETY: Unique mfv3d.h AIR cache write.
+#[cfg(feature = "compiler-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_cache_write(
     dev: *mut Device,
@@ -1038,13 +1093,10 @@ unsafe extern "C" fn mf_air_cache_write(
     data: *const u8,
     n: usize,
 ) {
-    // SAFETY: The input slice is created only for an in-range nonzero size.
-    unsafe {
-        let compiler = Compiler::new(dev, null_mut());
-        if let Some(cache) = compiler.cache()
-            && (1..=9 << 20).contains(&n)
-        {
-            cache.air_write(compiler.info(), &*key, slice::from_raw_parts(data, n));
-        }
-    }
+    let cache = AirCache {
+        device: dev,
+        digest: key,
+    };
+    // SAFETY: The caller lends the live cache key and complete byte range.
+    unsafe { cache.write(data, n) }
 }
