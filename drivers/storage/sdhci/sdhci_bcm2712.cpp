@@ -1433,6 +1433,7 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
     auto card = [&](uint64_t sector, uint32_t sectors) {
         return transfer(sector, sectors, !write, g_ctl.bounce);
     };
+#ifdef PECTIN_CPP_REFERENCE
     const auto result = storage::issue(block, count, kBlockSize, g_ctl.capacity.blocks(), [&](storage::Chunk chunk) {
         if (!is_active_instance(self) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) ||
             __atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE)) return false;
@@ -1459,6 +1460,32 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
         }
         return storage::buffered(chunk, write, copy, card);
     });
+#else
+    static_assert(kMaxAdmaDescs == 128);
+    struct Mapping {
+        void *instance;
+        IOMemoryDescriptor *buffer;
+        uintptr_t address;
+        bool read;
+    } mapping{self, buffer, buf_va, !write};
+    const storage::Scatter scatter{&mapping,
+        [](void *ctx) noexcept {
+            const auto &m = *static_cast<Mapping *>(ctx);
+            if (!is_active_instance(m.instance) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) ||
+                __atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE)) return storage::Path::Offline;
+            return g_ctl.use_adma2 && m.address ? storage::Path::Direct : storage::Path::Buffered;
+        },
+        [](void *ctx, uint64_t offset, uint64_t *length) noexcept {
+            return storage::segment(static_cast<Mapping *>(ctx)->buffer, offset, length);
+        },
+        [](void *ctx, storage::Chunk chunk, const Segment *segments, uint32_t n) noexcept {
+            const auto &m = *static_cast<Mapping *>(ctx);
+            return transfer_adma2_once(chunk.lba, chunk.blocks, m.read, segments, n,
+                                       reinterpret_cast<void *>(m.address + static_cast<uintptr_t>(chunk.offset)));
+        }};
+    const auto result = storage::buffered(block, count, kBlockSize, g_ctl.capacity.blocks(), write,
+                                          copy, card, &scatter);
+#endif
     if (buf_map) kpi_OSObject_release(reinterpret_cast<const OSObject *>(buf_map));
     kpi_IOLockUnlock(g_ctl.lock);
     complete_storage(completion, result.complete ? kIOReturnSuccess : kIOReturnIOError, result.bytes);

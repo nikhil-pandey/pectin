@@ -1,6 +1,7 @@
 //! Block transfers and media reports from drivers/storage at fa7c578.
 #![forbid(unsafe_code)]
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Chunk {
     pub lba: u64,
@@ -47,12 +48,73 @@ pub fn issue(
     progress
 }
 
-/// A write fills the bounce buffer before DMA. A read copies out after successful DMA.
-pub fn buffered(write: bool, copy: impl FnOnce() -> bool, device: impl FnOnce() -> bool) -> bool {
-    if write {
-        return copy() && device();
+#[repr(u8)]
+pub enum Path {
+    Offline,
+    Buffered,
+    Direct,
+}
+
+/// The same physical runs consumed by driver-sdhci's descriptor builder.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Segment {
+    pub address: u64,
+    pub bytes: u32,
+}
+
+pub trait Scatter {
+    fn path(&self) -> Path;
+    fn segment(&self, offset: u64) -> (u64, u64);
+    fn submit(&self, chunk: Chunk, segments: &[Segment]) -> bool;
+}
+
+// Match kMaxAdmaDescs in sdhci_bcm2712.cpp. Keep the run list on the stack
+// only while the controller tries direct DMA for this chunk.
+#[inline(never)]
+fn scatter(io: &impl Scatter, chunk: Chunk, write: bool) -> bool {
+    let mut segments = [Segment::default(); 128];
+    let mut offset = 0;
+    for (index, segment) in segments.iter_mut().enumerate() {
+        let (address, length) = io.segment(chunk.offset.wrapping_add(offset));
+        if address == 0 || length == 0 || !direct(address, write) {
+            return false;
+        }
+        let bytes = length.min(chunk.bytes - offset);
+        *segment = Segment {
+            address,
+            bytes: bytes as u32,
+        };
+        offset += bytes;
+        if offset == chunk.bytes {
+            return segments
+                .get(..=index)
+                .is_some_and(|runs| io.submit(chunk, runs));
+        }
     }
-    device() && copy()
+    false
+}
+
+/// An offline SD card ends the request. A failed direct transfer still gets
+/// its buffered attempt. Writes copy in before DMA and reads copy out after.
+pub fn transfer(
+    chunk: Chunk,
+    write: bool,
+    adma: Option<&impl Scatter>,
+    copy: impl FnOnce(u64, u64) -> bool,
+    device: impl FnOnce(Chunk) -> bool,
+) -> bool {
+    if let Some(io) = adma {
+        match io.path() {
+            Path::Offline => return false,
+            Path::Direct if scatter(io, chunk, write) => return true,
+            Path::Buffered | Path::Direct => {}
+        }
+    }
+    if write {
+        return copy(chunk.offset, chunk.bytes) && device(chunk);
+    }
+    device(chunk) && copy(chunk.offset, chunk.bytes)
 }
 
 // Cam396's Project Malum alignment rules, via drivers/storage/request.hpp.

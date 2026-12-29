@@ -38,6 +38,7 @@ static void failure(bool write, bool copy_error, unsigned fail) {
         ++calls;
         return copying != copy_error || (calls - 1) / 2 != fail;
     };
+#ifdef PECTIN_CPP_REFERENCE
     auto p = issue(3, 29, 512, 8, [&](Chunk chunk) {
         return buffered(chunk, write,
             [&](uint64_t offset, uint64_t bytes) {
@@ -48,6 +49,18 @@ static void failure(bool write, bool copy_error, unsigned fail) {
                 return action(false);
             });
     });
+#else
+    auto p = buffered(3, 29, 512, 8, write,
+        [&](uint64_t offset, uint64_t bytes) {
+            const auto i = calls / 2;
+            assert(offset == i * 4096 && bytes == (i == 3 ? 5 : 8) * 512);
+            return action(true);
+        }, [&](uint64_t block, uint32_t count) {
+            const auto i = calls / 2;
+            assert(block == 3 + i * 8 && count == (i == 3 ? 5u : 8u));
+            return action(false);
+        });
+#endif
     assert(!p.complete && p.bytes == fail * 4096);
     assert(calls == fail * 2 + (copy_error == write ? 1 : 2));
 }

@@ -10,7 +10,7 @@ use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
-use crate::block::{self, Chunk, Measurement, Progress, Query};
+use crate::block::{self, Chunk, Measurement, Path, Progress, Query, Segment};
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
@@ -64,42 +64,91 @@ const _: () = {
     assert!(offset_of!(Target, mode) == 77 && offset_of!(Target, spi) == 78);
 };
 
+#[repr(C)]
+pub struct Scatter {
+    context: *mut c_void,
+    path: unsafe extern "C" fn(*mut c_void) -> Path,
+    segment: unsafe extern "C" fn(*mut c_void, u64, &mut u64) -> u64,
+    submit: unsafe extern "C" fn(*mut c_void, Chunk, *const Segment, u32) -> bool,
+}
+
+#[repr(C)]
+pub struct Request<'a> {
+    context: *mut c_void,
+    transfer: unsafe extern "C" fn(*mut c_void, Chunk) -> bool,
+    copy: Option<unsafe extern "C" fn(*mut c_void, u64, u64) -> bool>,
+    scatter: Option<&'a Scatter>,
+}
+
+const _: () = {
+    assert!(Path::Offline as u8 == 0 && Path::Buffered as u8 == 1 && Path::Direct as u8 == 2);
+    assert!(size_of::<Segment>() == 16 && align_of::<Segment>() == 8);
+    assert!(offset_of!(Segment, address) == 0 && offset_of!(Segment, bytes) == 8);
+    assert!(size_of::<Scatter>() == 32 && align_of::<Scatter>() == 8);
+    assert!(offset_of!(Scatter, context) == 0 && offset_of!(Scatter, path) == 8);
+    assert!(offset_of!(Scatter, segment) == 16 && offset_of!(Scatter, submit) == 24);
+    assert!(size_of::<Request>() == 32 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, context) == 0 && offset_of!(Request, transfer) == 8);
+    assert!(offset_of!(Request, copy) == 16 && offset_of!(Request, scatter) == 24);
+};
+
+impl block::Scatter for Scatter {
+    fn path(&self) -> Path {
+        // SAFETY: SD retains the locked controller and mapped request for this call.
+        unsafe { (self.path)(self.context) }
+    }
+
+    fn segment(&self, offset: u64) -> (u64, u64) {
+        let mut length = 0;
+        // SAFETY: The descriptor is live and only this callback borrows length.
+        let address = unsafe { (self.segment)(self.context, offset, &mut length) };
+        (address, length)
+    }
+
+    fn submit(&self, chunk: Chunk, segments: &[Segment]) -> bool {
+        // SAFETY: SD consumes the initialized prefix of at most 128 segments
+        // synchronously and retains no pointers to the stack array.
+        unsafe {
+            (self.submit)(
+                self.context,
+                chunk,
+                segments.as_ptr(),
+                segments.len() as u32,
+            )
+        }
+    }
+}
+
 /// # Safety
-/// Pair a live native context with a non-throwing transfer callback. Keep its
-/// controller and request buffers valid for every chunk until return.
-// SAFETY: storage.hpp keeps the controller's transfer closure on the stack.
+/// Keep the callback records immutable and their contexts, controller and
+/// buffers live through the last synchronous call. Callbacks must not throw.
+/// SD returns a valid Path and borrows each segment array only during submit.
+// SAFETY: storage.hpp pairs the callbacks with the caller's stack contexts.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_storage_issue(
     first: u64,
     count: u64,
     sector: u32,
     maximum: u32,
-    context: *mut c_void,
-    transfer: unsafe extern "C" fn(*mut c_void, Chunk) -> bool,
+    write: bool,
+    request: &Request<'_>,
 ) -> Progress {
     block::issue(first, count, sector, maximum, |chunk| {
+        let transfer = request.transfer;
         // SAFETY: The live context is passed back only to its synchronous transfer.
-        unsafe { transfer(context, chunk) }
+        let device = |chunk| unsafe { transfer(request.context, chunk) };
+        let Some(copy) = request.copy else {
+            return device(chunk);
+        };
+        block::transfer(
+            chunk,
+            write,
+            request.scatter,
+            // SAFETY: The caller lends the controller's bounce buffer for the copy.
+            |offset, bytes| unsafe { copy(request.context, offset, bytes) },
+            device,
+        )
     })
-}
-
-/// # Safety
-/// Supply non-throwing callbacks for the same live native chunk, request and device.
-// SAFETY: storage.hpp retains the chunk and both closures for the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_buffered(
-    write: bool,
-    context: *mut c_void,
-    copy: unsafe extern "C" fn(*mut c_void) -> bool,
-    device: unsafe extern "C" fn(*mut c_void) -> bool,
-) -> bool {
-    block::buffered(
-        write,
-        // SAFETY: The request buffer is lent to this synchronous copy.
-        || unsafe { copy(context) },
-        // SAFETY: The same native context holds the device and its chunk.
-        || unsafe { device(context) },
-    )
 }
 
 // SAFETY: Only scalar request fields cross the interface.

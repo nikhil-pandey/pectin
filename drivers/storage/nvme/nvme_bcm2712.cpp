@@ -871,9 +871,13 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
                 return nvme_rw_chunk(d, md, mapping, 0u, lba, count, is_write);
             };
             if (mapping.va) {
+#ifdef PECTIN_CPP_REFERENCE
                 moved = storage::issue(block, nblks, sector_bytes, step, [&](storage::Chunk chunk) {
                     return storage::buffered(chunk, is_write, copy, drive);
                 }).bytes / sector_bytes;
+#else
+                moved = storage::buffered(block, nblks, sector_bytes, step, is_write, copy, drive).bytes / sector_bytes;
+#endif
             }
         }
         (void)kpi_IOGeneralMemoryDescriptor_complete(md, kIODirectionInOut);
