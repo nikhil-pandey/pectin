@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 25 | 17 |
-| [Fixed and improved](fixed/README.md) | 59 | 27 |
+| [Fixed and improved](fixed/README.md) | 60 | 27 |
 
 ## Apple silicon findings
 
@@ -34,6 +34,8 @@ The [standard host suites](../rust-migration.md#apple-silicon-host-verification)
 
 On December 28, 2026, [P084](fixed/084-wifi-generator-key.md) confirmed that changing the native Wi-Fi linker
 script generator alone left the installer cache key unchanged. The fix covers both Intel app settings.
+During the same day's display port, the kernel build caught a [Rust AVI packet copy](fixed/085-display-copy.md)
+that used XNU's reserved x18 register. Both driver configurations passed after the fix.
 
 ## Memory and performance
 

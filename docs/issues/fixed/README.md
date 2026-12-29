@@ -116,3 +116,4 @@ reference when evaluating the effect of the rewrite.
 | P078 | [Check native Wi-Fi Rust code in the synthetic build](078-wifi-object-coverage.md) | Build | `07b91af` | Confirmed | Host only |
 | P080 | [Count only retained device tree values against the boot image slot](080-tree-placeholder-budget.md) | Build | `338cbcf` | Confirmed | Host only |
 | P084 | [Include the native Wi-Fi linker script generator in the installer cache key](084-wifi-generator-key.md) | Build | `2eb1cd0` | Confirmed | Host only |
+| P085 | [Keep the HDMI AVI packet builder from using x18](085-display-copy.md) | Build | `2d23b15` | Confirmed | Host only |
