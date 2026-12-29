@@ -146,12 +146,24 @@ static void addresses() {
         auto *entry = find(va, bytes);
         return entry && entry->owner == 1;
     };
-    assert(command_spans({a, a + 256, a + 256, a + 272, a + 65536, 8193, 0}, owns));
-    assert(!command_spans({a, a + 1, 0, 0, b, 1, 0}, owns));
-    assert(command_spans({0, 0, a, a + 1, b, 1, 0}, owns));
-    assert(!command_spans({a, a + 1, b, b + 1, 0, 0, 0}, owns));
-    assert(!command_spans({a, a - 1, 0, 0, 0, 0, 0}, owns));
-    assert(!command_spans({a, a, a, a, 0, 0, 0}, owns));
+    const auto valid = [&](const PectinClJob &job) {
+#ifdef PECTIN_CPP_REFERENCE
+        return command_spans(job, owns);
+#else
+        const auto table = index.table(buffers);
+        const Endpoints endpoints(job);
+        return pectin_gpu_endpoints(&table, &endpoints, 1,
+            [](uintptr_t owner, uint16_t slot, bool, uint32_t *) noexcept {
+                return buffers[slot].owner == owner;
+            }, nullptr, nullptr);
+#endif
+    };
+    assert(valid({a, a + 256, a + 256, a + 272, a + 65536, 8193, 0}));
+    assert(!valid({a, a + 1, 0, 0, b, 1, 0}));
+    assert(valid({0, 0, a, a + 1, b, 1, 0}));
+    assert(!valid({a, a + 1, b, b + 1, 0, 0, 0}));
+    assert(!valid({a, a - 1, 0, 0, 0, 0, 0}));
+    assert(!valid({a, a, a, a, 0, 0, 0}));
 
     index.retire(first);
     arena.give(first);

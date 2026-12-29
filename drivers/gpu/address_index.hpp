@@ -25,11 +25,24 @@ struct AddressIndex {
 
     void retire(PageRange range) noexcept { fill(range, 0); }
 
+#ifndef PECTIN_CPP_REFERENCE
+    template<class Buffer>
+    BufferTable table(const Buffer *buffers) const noexcept {
+        static_assert(stride == 65536 && sizeof(entries) == 128 * 1024);
+        return {entries, buffers, [](const void *data, uint16_t slot) noexcept -> BufferBounds {
+            const auto &buffer = static_cast<const Buffer *>(data)[slot];
+            if (!buffer.used) return {};
+            return {buffer.size_bytes, buffer.gpu_va, true};
+        }, Slots};
+    }
+#endif
+
     template<class Buffer>
     Buffer *resolve(Buffer *buffers, uint64_t address, uint64_t bytes) const noexcept {
 #ifndef PECTIN_CPP_REFERENCE
-        static_assert(stride == 65536 && sizeof(entries) == 128 * 1024);
-        return resolve_buffer<Slots>(entries, buffers, address, bytes);
+        const auto view = table(buffers);
+        const auto token = pectin_gpu_resolve(&view, address, bytes);
+        return token ? &buffers[token - 1] : nullptr;
 #else
         if (address < PageTable::unit || address >= extent || !bytes || bytes > extent - address)
             return nullptr;

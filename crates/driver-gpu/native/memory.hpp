@@ -23,11 +23,47 @@ struct UseState {
     bool released;
 };
 
+struct BufferBounds {
+    uint64_t size;
+    uint32_t base;
+    bool used;
+};
+
+struct BufferTable {
+    const uint16_t *entries;
+    const void *buffers;
+    BufferBounds (*bounds)(const void *, uint16_t slot) noexcept;
+    uint32_t slots;
+};
+
+// Borrow only the active job payload. The queue's union and private BO layout
+// stay native. Direct and queued requests use the same engine selectors here.
+struct Endpoints {
+    const PectinClJob *commands;
+    uint32_t method, first, second;
+
+    Endpoints(const PectinClJob &job) noexcept
+        : commands(&job), method(PECTIN_SUBMIT_CL), first(0), second(0) {}
+    Endpoints(const PectinTfuJob &job) noexcept
+        : commands(nullptr), method(PECTIN_SUBMIT_TFU), first(job.iia), second(job.ioa) {}
+    Endpoints(const PectinCsdJob &job) noexcept
+        : commands(nullptr), method(PECTIN_SUBMIT_CSD), first(job.cfg[5]), second(job.cfg[6]) {}
+};
+
 static_assert(sizeof(PageRange) == 8 && alignof(PageRange) == 4 && offsetof(PageRange, end) == 4);
 static_assert(sizeof(ArenaState) == 12 && alignof(ArenaState) == 4);
 static_assert(offsetof(ArenaState, frontier) == 4 && offsetof(ArenaState, lost) == 8);
 static_assert(sizeof(PhysicalRun) == 16 && alignof(PhysicalRun) == 8 && offsetof(PhysicalRun, bytes) == 8);
 static_assert(sizeof(UseState) == 2 && alignof(UseState) == 1 && offsetof(UseState, released) == 1);
+static_assert(sizeof(BufferBounds) == 16 && alignof(BufferBounds) == 8);
+static_assert(offsetof(BufferBounds, base) == 8 && offsetof(BufferBounds, used) == 12);
+static_assert(sizeof(BufferTable) == 32 && alignof(BufferTable) == 8);
+static_assert(offsetof(BufferTable, buffers) == 8 && offsetof(BufferTable, bounds) == 16);
+static_assert(offsetof(BufferTable, slots) == 24);
+static_assert(sizeof(Endpoints) == 24 && alignof(Endpoints) == 8);
+static_assert(offsetof(Endpoints, method) == 8 && offsetof(Endpoints, first) == 12);
+static_assert(offsetof(Endpoints, second) == 16);
+static_assert(PECTIN_SUBMIT_TFU == 4 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_CSD == 6);
 static_assert(alignof(PectinClJob) == 4 && offsetof(PectinClJob, bcl_end) == 4);
 static_assert(offsetof(PectinClJob, rcl_start) == 8 && offsetof(PectinClJob, rcl_end) == 12);
 static_assert(offsetof(PectinClJob, qms) == 20 && offsetof(PectinClJob, qts) == 24);
@@ -38,10 +74,10 @@ void pectin_gpu_give_pages(ArenaState *, PageRange *, PageRange, uint32_t capaci
 bool pectin_gpu_populate(PageRange, uint64_t length, void *context,
                          PhysicalRun (*next)(void *, uint64_t) noexcept,
                          void (*write)(void *, uint32_t, uint32_t, uint32_t) noexcept) noexcept;
-uint16_t pectin_gpu_lookup(const uint16_t *, uint64_t address, uint64_t bytes, uint32_t slots) noexcept;
-bool pectin_gpu_contains(uint32_t base, uint64_t size, uint64_t address, uint64_t bytes) noexcept;
-bool pectin_gpu_command_spans(const PectinClJob *, void *context,
-                              bool (*contains)(void *, uint32_t, uint32_t) noexcept) noexcept;
+uint16_t pectin_gpu_resolve(const BufferTable *, uint64_t address, uint64_t bytes) noexcept;
+bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owner,
+                          bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
+                          uint32_t *handles, uint32_t *count) noexcept;
 bool pectin_gpu_pin(UseState *) noexcept;
 bool pectin_gpu_unpin(UseState *) noexcept;
 bool pectin_gpu_release(UseState *) noexcept;
@@ -117,23 +153,6 @@ struct PageTable {
             });
     }
 };
-
-template<uint32_t Slots, class Buffer>
-Buffer *resolve_buffer(const uint16_t *entries, Buffer *buffers, uint64_t address, uint64_t bytes) noexcept {
-    const auto token = pectin_gpu_lookup(entries, address, bytes, Slots);
-    if (!token) return nullptr;
-    auto &buffer = buffers[token - 1];
-    if (!buffer.used || !pectin_gpu_contains(buffer.gpu_va, buffer.size_bytes, address, bytes)) return nullptr;
-    return &buffer;
-}
-
-template<class Contains>
-bool command_spans(const PectinClJob &commands, Contains contains) noexcept {
-    return pectin_gpu_command_spans(&commands, &contains,
-        [](void *ctx, uint32_t address, uint32_t bytes) noexcept {
-            return (*static_cast<Contains *>(ctx))(address, bytes);
-        });
-}
 
 class BufferUse {
 public:

@@ -9,10 +9,26 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 use core::slice;
 
-use crate::memory::{self, Arena, BufferUse, PageRange, PhysicalRun, TOKENS};
+use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
 use crate::queue::{self, Exception, History, MAX_BUFFERS, Outcome};
 use crate::recovery::{self, Overflow, Reserve};
-use crate::submission::{self, Commands, Mapping};
+use crate::submission::{self, Commands, Handles, Job, Mapping};
+
+#[repr(C)]
+pub struct BufferTable<'a> {
+    entries: &'a [u16; TOKENS],
+    buffers: *const c_void,
+    bounds: unsafe extern "C" fn(*const c_void, u16) -> Bounds,
+    slots: u32,
+}
+
+#[repr(C)]
+pub struct Endpoints<'a> {
+    commands: Option<&'a Commands>,
+    method: u32,
+    first: u32,
+    second: u32,
+}
 
 const _: () = {
     assert!(size_of::<PageRange>() == 8 && align_of::<PageRange>() == 4);
@@ -23,6 +39,14 @@ const _: () = {
     assert!(offset_of!(PhysicalRun, bytes) == 8);
     assert!(size_of::<BufferUse>() == 2 && align_of::<BufferUse>() == 1);
     assert!(offset_of!(BufferUse, released) == 1);
+    assert!(size_of::<Bounds>() == 16 && align_of::<Bounds>() == 8);
+    assert!(offset_of!(Bounds, base) == 8 && offset_of!(Bounds, used) == 12);
+    assert!(size_of::<BufferTable>() == 32 && align_of::<BufferTable>() == 8);
+    assert!(offset_of!(BufferTable, buffers) == 8 && offset_of!(BufferTable, bounds) == 16);
+    assert!(offset_of!(BufferTable, slots) == 24);
+    assert!(size_of::<Endpoints>() == 24 && align_of::<Endpoints>() == 8);
+    assert!(offset_of!(Endpoints, method) == 8 && offset_of!(Endpoints, first) == 12);
+    assert!(offset_of!(Endpoints, second) == 16);
     assert!(size_of::<Exception>() == 16 && align_of::<Exception>() == 8);
     assert!(offset_of!(Exception, outcome) == 8 && offset_of!(Exception, fault) == 9);
     assert!(size_of::<History>() == 24 && align_of::<History>() == 8);
@@ -104,24 +128,26 @@ pub unsafe extern "C" fn pectin_gpu_populate(
     )
 }
 
-/// # Safety
-/// Supply the aligned, initialized 128 KiB address index, held immutable
-/// under the BO lock until this function returns.
-// SAFETY: AddressIndex fixes the size and init() zeroes the entire index.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_lookup(
-    entries: &[u16; TOKENS],
-    address: u64,
-    bytes: u64,
-    slots: u32,
-) -> u16 {
-    memory::lookup(entries, address, bytes, slots)
+impl BufferTable<'_> {
+    /// # Safety
+    /// The bounds reader must be non-throwing and valid for every slot below
+    /// `slots`. Keep the table and its initialized index immutable until return.
+    unsafe fn resolve(&self, address: u64, bytes: u64) -> Option<u16> {
+        memory::resolve(self.entries, self.slots, address, bytes, |slot| {
+            // SAFETY: resolve checks the one-based token before reading a slot.
+            unsafe { (self.bounds)(self.buffers, slot) }
+        })
+    }
 }
 
-// SAFETY: memory.hpp supplies only scalar buffer bounds.
+/// # Safety
+/// Same obligations as BufferTable::resolve.
+// SAFETY: The host address-index workload lends its own table and array.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_contains(base: u32, size: u64, address: u64, bytes: u64) -> bool {
-    memory::contains(base, size, address, bytes)
+pub unsafe extern "C" fn pectin_gpu_resolve(table: &BufferTable, address: u64, bytes: u64) -> u16 {
+    // SAFETY: The fixture keeps the entire table live for the call.
+    unsafe { table.resolve(address, bytes) }.map_or(0, |slot| slot + 1)
 }
 
 /// # Safety
@@ -289,19 +315,48 @@ pub unsafe extern "C" fn pectin_gpu_retire_tiles(
 }
 
 /// # Safety
-/// Supply an immutable, aligned command record and a live, synchronous,
-/// non-throwing callback. The callback must not modify the command record.
-// SAFETY: address_index.hpp retains command and endpoint ownership.
+/// As for BufferTable::resolve. Supply immutable job fields and a synchronous,
+/// non-throwing authorization callback for the same slots under the BO lock.
+/// Queued jobs lend an exclusive initialized array and distinct count. Neither
+/// callback may access them or retain the temporary handle output.
+// SAFETY: v3d71_hw.cpp clears every queued job and lends only disjoint fields.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_command_spans(
-    commands: &Commands,
-    context: *mut c_void,
-    contains: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
+pub unsafe extern "C" fn pectin_gpu_endpoints(
+    table: &BufferTable,
+    endpoints: &Endpoints,
+    owner: usize,
+    authorize: unsafe extern "C" fn(usize, u16, bool, &mut u32) -> bool,
+    handles: Option<&mut [u32; MAX_BUFFERS as usize]>,
+    count: Option<&mut u32>,
 ) -> bool {
-    commands.spans(|start, bytes| {
-        // SAFETY: The BO lock protects lookup and any handle insertion.
-        unsafe { contains(context, start, bytes) }
-    })
+    // PectinV3DMethod in jobs.h. The same payload serves both submission modes.
+    let job = match (endpoints.method, endpoints.commands) {
+        (4, None) => Job::Transfer {
+            input: endpoints.first,
+            output: endpoints.second,
+        },
+        (5, Some(commands)) => Job::Commands(commands),
+        (6, None) => Job::Compute {
+            code: endpoints.first,
+            uniforms: endpoints.second,
+        },
+        _ => return false,
+    };
+    let queued = match (handles, count) {
+        (None, None) => None,
+        (Some(entries), Some(count)) if *count <= MAX_BUFFERS => Some(Handles { entries, count }),
+        _ => return false,
+    };
+    job.validate(
+        |address, bytes, display| {
+            // SAFETY: The lock protects both the index and the native BO table.
+            let slot = unsafe { table.resolve(address.into(), bytes.into()) }?;
+            let mut handle = 0;
+            // SAFETY: The contained slot remains live under that same lock.
+            unsafe { authorize(owner, slot, display, &mut handle) }.then_some(handle)
+        },
+        queued,
+    )
 }
 
 // SAFETY: Only scalar addresses, lengths and the cached handle are copied.

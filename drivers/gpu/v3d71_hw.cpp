@@ -1718,6 +1718,7 @@ bool owner_can_reference_bo_locked(const BoEntry &bo, uintptr_t owner, bool allo
 
 // The address index proves containment only. Every path still applies
 // the client's access policy before using the handle or submitting work.
+#ifdef PECTIN_CPP_REFERENCE
 const BoEntry *job_buffer(uintptr_t owner, uint64_t address, uint64_t bytes, bool display) noexcept {
     const auto *bo = g.addresses->resolve(g.bos, address, bytes);
     return bo && owner_can_reference_bo_locked(*bo, owner, display) ? bo : nullptr;
@@ -1728,6 +1729,23 @@ bool validate_cl_job_locked(const ClJobReq &req, uintptr_t owner) noexcept {
         return job_buffer(owner, address, bytes, false) != nullptr;
     });
 }
+#else
+bool validate_job_locked(const Endpoints &job, uintptr_t owner,
+                         uint32_t *handles = nullptr, uint32_t *count = nullptr) noexcept {
+    const auto table = g.addresses->table(g.bos);
+    return pectin_gpu_endpoints(&table, &job, owner,
+        [](uintptr_t owner, uint16_t slot, bool display, uint32_t *handle) noexcept {
+            const auto &bo = g.bos[slot];
+            if (!owner_can_reference_bo_locked(bo, owner, display)) return false;
+            *handle = bo.handle;
+            return true;
+        }, handles, count);
+}
+
+bool validate_cl_job_locked(const ClJobReq &req, uintptr_t owner) noexcept {
+    return validate_job_locked(req, owner);
+}
+#endif
 
 } // namespace
 
@@ -1745,8 +1763,12 @@ bool submit_tfu(const TfuJobReq &req, uintptr_t owner, uint64_t *elapsed_us) noe
     if (!g.online) return false;
     kpi_IOLockLock(g.hw_lock);
     kpi_IOLockLock(g.lock);
+#ifdef PECTIN_CPP_REFERENCE
     const bool valid = job_buffer(owner, req.iia, 16, true) &&
                        job_buffer(owner, req.ioa, 16, true);
+#else
+    const bool valid = validate_job_locked(req, owner);
+#endif
     if (valid) direct_begin_locked(owner);
     kpi_IOLockUnlock(g.lock);
     uint64_t dt = 0;
@@ -1892,10 +1914,14 @@ bool submit_csd(const CsdJobReq &req, uintptr_t owner, uint64_t *elapsed_us) noe
     if (!g.online) return false;
     kpi_IOLockLock(g.hw_lock);
     kpi_IOLockLock(g.lock);
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t code_va = static_cast<uint64_t>(req.cfg[5]) & ~0x7ULL;
     const uint64_t unif_va = static_cast<uint64_t>(req.cfg[6]);
     bool ok = job_buffer(owner, code_va, 8, false) != nullptr;
     if (ok && unif_va != 0ULL) ok = job_buffer(owner, unif_va, 4, false) != nullptr;
+#else
+    bool ok = validate_job_locked(req, owner);
+#endif
     if (ok) direct_begin_locked(owner);
     kpi_IOLockUnlock(g.lock);
     if (ok) {
@@ -2432,6 +2458,7 @@ void worker_thread(void *) noexcept {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 // Transfer endpoints need references even if the caller omitted them.
 // Resolve once per endpoint. Existing explicit references keep their order.
 bool include_endpoint(QueuedJob &job, uint32_t address, uint32_t bytes, bool display) noexcept {
@@ -2443,6 +2470,7 @@ bool include_endpoint(QueuedJob &job, uint32_t address, uint32_t bytes, bool dis
     job.bo_handles[job.bo_count++] = buffer->handle;
     return true;
 }
+#endif
 
 /* written: bytes at the start of each listed buffer that the CPU has written (PectinQueuedCl::sync_bytes) */
 V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nullptr) noexcept {
@@ -2455,6 +2483,7 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
     BoEntry *pinned[kV2MaxJobBos];   /* includes any implicit transfer endpoints */
     kpi_IOLockLock(g.lock);
     bool valid = false;
+#ifdef PECTIN_CPP_REFERENCE
     if (job.type == kJobCl) {
         valid = command_spans(job.cl, [&](uint32_t address, uint32_t bytes) {
             return include_endpoint(job, address, bytes, false);
@@ -2466,6 +2495,14 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
         valid = include_endpoint(job, job.csd.cfg[5] & ~7u, 8, false) &&
                 (!job.csd.cfg[6] || include_endpoint(job, job.csd.cfg[6], 4, false));
     }
+#else
+    const auto validate = [&](const Endpoints &endpoints) {
+        return validate_job_locked(endpoints, job.owner, job.bo_handles, &job.bo_count);
+    };
+    if (job.type == kJobCl) valid = validate(job.cl);
+    else if (job.type == kJobTfu) valid = validate(job.tfu);
+    else if (job.type == kJobCsd) valid = validate(job.csd);
+#endif
     job.private_memory = job.bo_count != 0;
     uint32_t held = 0u;   /* counted one by one: a handle may be listed more than once */
     for (; valid && held < job.bo_count; ++held) {

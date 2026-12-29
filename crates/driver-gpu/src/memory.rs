@@ -164,17 +164,37 @@ pub fn populate(
     true
 }
 
-pub fn lookup(entries: &[u16; TOKENS], address: u64, bytes: u64, slots: u32) -> u16 {
-    if !(UNIT..EXTENT).contains(&address) || bytes == 0 || bytes > EXTENT - address {
-        return 0;
-    }
-    let token = entries[(address / STRIDE) as usize];
-    if u32::from(token) > slots { 0 } else { token }
+#[repr(C)]
+pub struct Bounds {
+    pub size: u64,
+    pub base: u32,
+    pub used: bool,
 }
 
-pub fn contains(base: u32, size: u64, address: u64, bytes: u64) -> bool {
-    let base = u64::from(base);
-    address >= base && bytes <= size && address - base <= size - bytes
+// The index names one candidate. Its reservation can outlast the useful byte
+// range. A contained span still needs a separate ownership check.
+pub fn resolve(
+    entries: &[u16; TOKENS],
+    slots: u32,
+    address: u64,
+    bytes: u64,
+    bounds: impl FnOnce(u16) -> Bounds,
+) -> Option<u16> {
+    if !(UNIT..EXTENT).contains(&address) || bytes == 0 || bytes > EXTENT - address {
+        return None;
+    }
+    let token = entries[(address / STRIDE) as usize];
+    if token == 0 || u32::from(token) > slots {
+        return None;
+    }
+    let slot = token - 1;
+    let buffer = bounds(slot);
+    let base = u64::from(buffer.base);
+    (buffer.used
+        && address >= base
+        && bytes <= buffer.size
+        && address - base <= buffer.size - bytes)
+        .then_some(slot)
 }
 
 #[repr(C)]

@@ -1,4 +1,6 @@
 //! GPU job validation and scanout reuse.
+use crate::queue::MAX_BUFFERS;
+
 #[repr(C)]
 pub struct Commands {
     pub bin: u32,
@@ -26,6 +28,62 @@ impl Commands {
             return false;
         }
         self.render == self.render_end || contains(self.render, self.render_end - self.render)
+    }
+}
+
+pub enum Job<'a> {
+    Commands(&'a Commands),
+    Transfer { input: u32, output: u32 },
+    Compute { code: u32, uniforms: u32 },
+}
+
+pub struct Handles<'a> {
+    pub entries: &'a mut [u32; MAX_BUFFERS as usize],
+    pub count: &'a mut u32,
+}
+
+impl Handles<'_> {
+    // Preserve every listed occurrence and its sync_bytes index. Deduplicate
+    // implicit endpoints against the growing list, even when it is full.
+    fn include(&mut self, handle: u32) -> bool {
+        let count = *self.count as usize;
+        let Some(listed) = self.entries.get(..count) else {
+            return false;
+        };
+        if listed.contains(&handle) {
+            return true;
+        }
+        let Some(next) = self.entries.get_mut(count) else {
+            return false;
+        };
+        *next = handle;
+        *self.count += 1;
+        true
+    }
+}
+
+impl Job<'_> {
+    pub fn validate(
+        self,
+        mut resolve: impl FnMut(u32, u32, bool) -> Option<u32>,
+        mut queued: Option<Handles<'_>>,
+    ) -> bool {
+        let display = matches!(self, Self::Transfer { .. });
+        let mut endpoint = |address, bytes| {
+            let Some(handle) = resolve(address, bytes, display) else {
+                return false;
+            };
+            queued
+                .as_mut()
+                .is_none_or(|handles| handles.include(handle))
+        };
+        match self {
+            Self::Commands(commands) => commands.spans(endpoint),
+            Self::Transfer { input, output } => endpoint(input, 16) && endpoint(output, 16),
+            Self::Compute { code, uniforms } => {
+                endpoint(code & !7, 8) && (uniforms == 0 || endpoint(uniforms, 4))
+            }
+        }
     }
 }
 
