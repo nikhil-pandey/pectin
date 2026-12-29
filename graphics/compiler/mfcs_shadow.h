@@ -44,18 +44,44 @@ _Static_assert(sizeof(struct pectin_copy_mode) == 2 && _Alignof(struct pectin_co
 struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
 struct pectin_copy_mode pectin_shadow_mode(bool queue, bool destination_clean, bool source_clean);
 
-/* Process the remaining shadows under g_lock, starting at the copied
- * prefix. A reader query returns zero slots for an acquired receipt.
- * Reader operations take the pending pass index and optionally a slot.
- * Fill takes the queued flag and level mask. Publish takes the remaining
- * dirty bits in value. Advance moves the native cursor by one slot. */
-enum {
-   RP_COPY_NEEDED, RP_COPY_DESTINATION, RP_COPY_PENDING, RP_COPY_READER_COUNT, RP_COPY_READER_DESTINATION,
-   RP_COPY_SUBMIT_READER, RP_COPY_QUEUES, RP_COPY_DESTINATION_CLEAN, RP_COPY_SOURCE_CLEAN, RP_COPY_WAIT,
-   RP_COPY_LEVELS, RP_COPY_DIRTY, RP_COPY_FILL, RP_COPY_PUBLISH, RP_COPY_ADVANCE,
+/* Under g_lock, lend the copied cursor exclusively. Each slot retains its
+ * flag and optional cache pin through fill. The copied state excludes dirty
+ * levels, which must be read after waiting for storage. A reader query
+ * acquires the receipt and reports zero views if it is already published.
+ * Only wait may retire readers. No reader pointer or index survives it. */
+struct shadow_cache_ent;
+struct pectin_copy_state {
+   uint32_t destination, pending, levels;
+   bool ticket, queued_compute, destination_clean, source_clean;
 };
-typedef uint32_t (*pectin_copy_step)(void *context, uint8_t step, uint32_t index, uint32_t value);
-bool pectin_copy_shadows(uint32_t first, uint32_t count, void *context, pectin_copy_step perform);
+struct pectin_copy_slot {
+   struct pectin_copy_state state;
+   bool *needs_copy;
+   struct shadow_cache_ent *entry;
+};
+struct pectin_copy_ops {
+   struct pectin_copy_slot (*slot)(void *context, uint32_t index);
+   void *(*reader)(uint32_t index, uint32_t *views);
+   uint32_t (*destination)(void *reader, uint32_t slot);
+   uint64_t (*retire_step)(void *reader, uint8_t step, uint64_t value);
+   void (*wait)(void *context, uint32_t index);
+   bool (*fill)(void *context, uint32_t index, bool queued, uint32_t mask);
+};
+_Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_copy_state) == 4 &&
+               offsetof(struct pectin_copy_state, destination) == 0 && offsetof(struct pectin_copy_state, pending) == 4 &&
+               offsetof(struct pectin_copy_state, levels) == 8 && offsetof(struct pectin_copy_state, ticket) == 12 &&
+               offsetof(struct pectin_copy_state, queued_compute) == 13 &&
+               offsetof(struct pectin_copy_state, destination_clean) == 14 &&
+               offsetof(struct pectin_copy_state, source_clean) == 15, "pectin_copy_state");
+_Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_copy_slot) == 8 &&
+               offsetof(struct pectin_copy_slot, state) == 0 && offsetof(struct pectin_copy_slot, needs_copy) == 16 &&
+               offsetof(struct pectin_copy_slot, entry) == 24, "pectin_copy_slot");
+_Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
+               offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
+               offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, retire_step) == 24 &&
+               offsetof(struct pectin_copy_ops, wait) == 32 && offsetof(struct pectin_copy_ops, fill) == 40,
+               "pectin_copy_ops");
+bool pectin_copy_shadows(uint32_t *copied, uint32_t count, void *context, const struct pectin_copy_ops *ops);
 
 struct pectin_bo_pool {
    uint32_t size[RP_BO_POOL_MAX];
@@ -130,7 +156,6 @@ struct pectin_shadow_removals {
  * Rust borrows only the prefix preceding dst, checked in mfcs.c. Selection
  * sets slot to UINT32_MAX on a miss. Mip stores borrow the table exclusively
  * and use the store dimensions as scratch until the removal plan returns. */
-struct shadow_cache_ent;
 struct pectin_shadow_acquisition pectin_shadow_select(struct shadow_cache_ent *const entries[RP_SHADOW_CACHE_MAX],
                                                      uint32_t count, const struct pectin_shadow_key *view,
                                                      bool render, uint32_t *slot);

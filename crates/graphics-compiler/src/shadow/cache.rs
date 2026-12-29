@@ -101,6 +101,10 @@ pub(crate) enum Release {
 }
 
 impl Entry {
+    pub(crate) fn dirty_levels(&self) -> u32 {
+        self.dirty_levels
+    }
+
     // A fresh entry starts zeroed. A reused entry is pinned only after
     // wrapping the deferred source or completing the synchronous transfer.
     pub(crate) fn pin(&mut self, clock: &mut u64, plan: &Acquisition) {

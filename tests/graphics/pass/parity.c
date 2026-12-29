@@ -463,10 +463,6 @@ check_retirement(void)
             const uint64_t receipt = r.receipt ? r.receipt : r.published;
             const bool accepted = receipt && receipt != MF_PART_FAILED;
             const bool ok = accepted && r.copied && r.rendered;
-            struct retirement probe = r;
-            assert(pectin_pass_receipt(&probe, retire_step) == (receipt ? receipt : MF_PART_FAILED));
-            assert(probe.count == (r.receipt ? 1 : 3));
-
             uint8_t steps[12] = {RP_RETIRE_CLEAR_FAULT, RP_RETIRE_COPIES, RP_RETIRE_RECEIPT};
             unsigned n = 3;
             if (!r.receipt) {
@@ -481,7 +477,8 @@ check_retirement(void)
                steps[n++] = RP_RETIRE_FAIL;
             }
             steps[n++] = RP_RETIRE_DEQUEUE;
-            pectin_retire_pass(&r, retire_step);
+            const uint64_t resolved = pectin_retire_pass(&r, retire_step);
+            assert(resolved == (receipt ? receipt : MF_PART_FAILED));
             assert(n == r.count && !memcmp(r.steps, steps, n));
             assert(r.mark == ok && r.sequence == (accepted ? receipt : 0));
             assert(r.failure == (ok ? 0 : r.fault ? r.fault : 4));

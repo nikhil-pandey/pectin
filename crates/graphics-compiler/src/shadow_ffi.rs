@@ -1,10 +1,13 @@
 //! Private cache policy exports from graphics/compiler/mfcs_shadow.h.
 #![allow(unsafe_code, reason = "C ABI exports for compiler-owned cache records")]
 
-use crate::shadow::JobView;
+use crate::resources::retirement;
 use crate::shadow::cache::{self, Entry};
-use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, Removals, Slot};
-use core::mem::MaybeUninit;
+use crate::shadow::{
+    self, BufferPool, CAPACITY, CopyState, JobView, Key, MipStore, Removals, Slot,
+};
+use core::ffi::c_void;
+use core::mem::{MaybeUninit, offset_of};
 
 type Views = [MaybeUninit<JobView>; 32];
 
@@ -178,25 +181,85 @@ extern "C" fn pectin_shadow_mode(
     shadow::CopyMode::new(queue, destination_clean, source_clean)
 }
 
+#[repr(C)]
+struct CopySlot {
+    state: CopyState,
+    needs_copy: *mut bool,
+    entry: *mut Entry,
+}
+
+#[repr(C)]
+struct CopyOps {
+    slot: unsafe extern "C" fn(*mut c_void, u32) -> CopySlot,
+    reader: unsafe extern "C" fn(u32, *mut u32) -> *mut c_void,
+    destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    retire_step: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
+    wait: unsafe extern "C" fn(*mut c_void, u32),
+    fill: unsafe extern "C" fn(*mut c_void, u32, bool, u32) -> bool,
+}
+
+const _: () = {
+    assert!(size_of::<CopySlot>() == 32 && align_of::<CopySlot>() == 8);
+    assert!(offset_of!(CopySlot, state) == 0 && offset_of!(CopySlot, needs_copy) == 16);
+    assert!(offset_of!(CopySlot, entry) == 24);
+    assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
+    assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
+    assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, retire_step) == 24);
+    assert!(offset_of!(CopyOps, wait) == 32 && offset_of!(CopyOps, fill) == 40);
+};
+
 /// # Safety
-/// Hold the compiler lock and retain the pass, its pinned copies, the
-/// diagnostic buffer and the callback context for the call. Supply the
-/// copied prefix and active length of the pass's initialized shadow array.
-/// Each synchronous, non-unwinding callback must obey mfcs_shadow.h. Only
-/// a storage wait may remove passes from the pending queue.
+/// Hold the compiler lock and exclusively lend the copied cursor. Retain
+/// the current pass, its initialized shadow prefix, diagnostics and context.
+/// Each slot supplies a live writable flag and a null or pinned, initialized
+/// cache entry prefix. Keep both aligned and disjoint from the cursor.
+/// The synchronous, non-unwinding callbacks obey mfcs_shadow.h. Only wait
+/// may remove older passes. No callback may access the cursor.
 // SAFETY: Sole implementation of pectin_copy_shadows in mfcs_shadow.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_copy_shadows(
-    first: u32,
+    copied: &mut u32,
     count: u32,
-    context: *mut core::ffi::c_void,
-    perform: unsafe extern "C" fn(*mut core::ffi::c_void, shadow::CopyStep, u32, u32) -> u32,
+    context: *mut c_void,
+    ops: &CopyOps,
 ) -> bool {
-    shadow::copy_shadows(first, count, |step, index, value| {
-        // SAFETY: The current slot advances only within the live prefix.
-        // Reader indices use the locked counts and never survive a wait.
-        unsafe { perform(context, step, index, value) }
-    })
+    while *copied < count {
+        let index = *copied;
+        // SAFETY: The slot and its flag are live in the active shadow prefix.
+        let slot = unsafe { (ops.slot)(context, index) };
+        // SAFETY: This read ends before any callback can access the slot.
+        if unsafe { *slot.needs_copy } {
+            let remaining = slot.state.execute(
+                |prior| {
+                    let mut views = 0;
+                    // SAFETY: The locked queue retains each reader until wait.
+                    let pass = unsafe { (ops.reader)(prior, &mut views) };
+                    (pass, views)
+                },
+                // SAFETY: Only query the views returned for this live reader.
+                |pass, view| unsafe { (ops.destination)(pass, view) },
+                // SAFETY: Receipt acquisition and submission retain the reader.
+                |pass, step, value| unsafe { (ops.retire_step)(pass, step, value) },
+                // SAFETY: The source is bound and the current pass cannot retire.
+                || unsafe { (ops.wait)(context, index) },
+                // SAFETY: The pin survives a wait. End the borrow before fill.
+                || unsafe { slot.entry.as_ref() }.map_or(0, Entry::dirty_levels),
+                // SAFETY: Native code owns the live surfaces and receipt slots.
+                |queued, mask| unsafe { (ops.fill)(context, index, queued, mask) },
+            );
+            let Some(remaining) = remaining else {
+                return false;
+            };
+            // SAFETY: No callback overlaps publication under the compiler lock.
+            unsafe { *slot.needs_copy = false };
+            // SAFETY: The current pass retains its pin and the entry is exclusive.
+            if let Some(entry) = unsafe { slot.entry.as_mut() } {
+                entry.finish(true, remaining);
+            }
+        }
+        *copied += 1;
+    }
+    true
 }
 
 /// # Safety

@@ -831,23 +831,12 @@ type Retire = unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64;
 type Conflicts = unsafe extern "C" fn(u32, Access) -> bool;
 
 /// # Safety
-/// Lend a live queued pass under the compiler lock. The callback must
-/// synchronously acquire its receipt or submit the compositor job without
-/// unwinding or releasing the pass.
-// SAFETY: Sole implementation of pectin_pass_receipt in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pass_receipt(pass: *mut c_void, perform: Retire) -> u64 {
-    // SAFETY: Native code retains the pass and handles both atomic reads.
-    retirement::receipt(|step, value| unsafe { perform(pass, step, value) })
-}
-
-/// # Safety
 /// Supply the oldest queued pass under the compiler lock and keep it alive
 /// through return. The synchronous, non-unwinding callback must perform the
 /// native operations in mfcs_pass.h, including dequeue without freeing.
 // SAFETY: Sole implementation of pectin_retire_pass in mfcs_pass.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_retire_pass(pass: *mut c_void, perform: Retire) {
+unsafe extern "C" fn pectin_retire_pass(pass: *mut c_void, perform: Retire) -> u64 {
     // SAFETY: The callback owns all access to the pass and queue.
     retirement::retire(|step, value| unsafe { perform(pass, step, value) })
 }

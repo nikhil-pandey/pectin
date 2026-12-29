@@ -234,8 +234,8 @@ enum {
    RP_RETIRE_FAIL, RP_RETIRE_DEQUEUE,
 };
 typedef uint64_t (*pectin_retire_step)(void *pass, uint8_t step, uint64_t value);
-uint64_t pectin_pass_receipt(void *pass, pectin_retire_step perform);
-void pectin_retire_pass(void *pass, pectin_retire_step perform);
+/* Returns the resolved render receipt, or MF_PART_FAILED if none was published. */
+uint64_t pectin_retire_pass(void *pass, pectin_retire_step perform);
 bool pectin_complete_copies(uint64_t receipts[MFCS_MAX_LEVELS], uint32_t levels, uint32_t handle,
                              bool (*wait)(uint64_t), void (*invalidate)(uint32_t, uint32_t));
 

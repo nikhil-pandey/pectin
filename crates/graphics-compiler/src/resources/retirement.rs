@@ -46,7 +46,7 @@ pub(crate) fn receipt(mut perform: impl FnMut(Step, u64) -> u64) -> u64 {
     }
 }
 
-pub(crate) fn retire(mut perform: impl FnMut(Step, u64) -> u64) {
+pub(crate) fn retire(mut perform: impl FnMut(Step, u64) -> u64) -> u64 {
     use Step::*;
     perform(ClearFault, 0);
     let copied = perform(FinishCopies, 0) != 0;
@@ -63,6 +63,7 @@ pub(crate) fn retire(mut perform: impl FnMut(Step, u64) -> u64) {
     }
     // Publish any failure before the last outstanding job disappears.
     perform(Dequeue, 0);
+    sequence
 }
 
 pub(crate) fn copies(
