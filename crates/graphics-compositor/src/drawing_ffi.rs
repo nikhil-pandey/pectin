@@ -11,6 +11,8 @@ mod frame;
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod inputs;
 mod render;
+#[cfg(not(feature = "comparison"))]
+mod surface;
 
 use crate::batch::SyncHistory;
 use crate::drawing::{self, Fields, ResultCode, Tables, Texture, Textures};
@@ -29,7 +31,7 @@ use crate::{
 };
 use client::ClientDraw;
 #[cfg(not(feature = "comparison"))]
-use client::Source;
+pub(crate) use client::Source;
 use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 #[cfg(feature = "comparison")]

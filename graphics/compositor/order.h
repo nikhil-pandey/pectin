@@ -25,8 +25,8 @@ struct pectin_order {
    void (*read)(uint8_t *, size_t);
 #endif
    void (*copy_job)(bool restoring);
-   void (*save_clear)(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   void (*save_clear)(void);
    bool (*begin_clear)(void);
    void (*finish)(bool discard, bool used_cache);
    void (*wait)(void);
@@ -90,7 +90,9 @@ bool pectin_try_flush_for(const struct pectin_session *, const struct pectin_ord
 uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);
 #else
-bool pectin_order_take(const struct pectin_order *, struct pectin_target_key);
+/* Enter unlocked. The initialized and nonzero handle checks precede g_lock. */
+bool pectin_order_take(const struct pectin_order *, const struct pectin_session *, bool initialized,
+                       const struct mfws_surface *);
 #endif
 
 _Static_assert(sizeof(enum mf_load_action) == 4 && _Alignof(enum mf_load_action) == 4 && MF_LOAD_CLEAR == 2,
@@ -108,9 +110,9 @@ CHECK_FIELD(pectin_order, cache, 32);
 CHECK_FIELD(pectin_order, load, 40);
 CHECK_FIELD(pectin_order, color, 48);
 CHECK_FIELD(pectin_order, copy_job, 72);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_order, save_clear, 80);
 CHECK_FIELD(pectin_order, finish, 96);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_order, begin_clear, 88);
 CHECK_FIELD(pectin_order, asynchronous, 56);
 CHECK_FIELD(pectin_order, off, 64);
@@ -119,11 +121,12 @@ CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, clock, 112);
 CHECK_FIELD(pectin_order, elapsed, 120);
 #else
-CHECK_FIELD(pectin_order, pool, 88);
+CHECK_FIELD(pectin_order, pool, 80);
+CHECK_FIELD(pectin_order, finish, 88);
 CHECK_FIELD(pectin_order, switches, 56);
 CHECK_FIELD(pectin_order, read, 64);
-CHECK_FIELD(pectin_order, candidate, 104);
-CHECK_LAYOUT(pectin_order, 112, 8);
+CHECK_FIELD(pectin_order, candidate, 96);
+CHECK_LAYOUT(pectin_order, 104, 8);
 #endif
 CHECK_LAYOUT(pectin_read_raster, 24, 4);
 CHECK_FIELD(pectin_read_raster, handle, 0);

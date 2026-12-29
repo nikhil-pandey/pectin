@@ -5,6 +5,9 @@
 )]
 
 use crate::display::{Displays, Pair};
+#[cfg(not(feature = "comparison"))]
+use crate::drawing_ffi::Source;
+#[cfg(feature = "comparison")]
 use crate::validation::Surface;
 #[cfg(feature = "comparison")]
 use crate::{
@@ -12,6 +15,7 @@ use crate::{
     draw_plan::{Progress, Room},
     storage::Handle,
 };
+#[cfg(feature = "comparison")]
 use core::ffi::c_void;
 
 #[cfg(feature = "comparison")]
@@ -21,6 +25,32 @@ extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {
     a == b
 }
 
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Under g_lock, lend the table exclusively and supply live display
+/// descriptors with active storage fields. Only an accepted pair needs
+/// complete layouts. Keep the BO live until removal or replacement.
+// SAFETY: Unique production definition matching display.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_attach_scanout(
+    table: &mut Displays,
+    src: *const Source,
+    bgra: *const Source,
+) {
+    // SAFETY: Only the BGRA surface needs storage bounds for validation.
+    let (source, display) = unsafe { (Source::display_fields(src), Source::display_storage(bgra)) };
+    table.attach(source, display, || {
+        // SAFETY: Both complete layouts are available after validation.
+        unsafe {
+            Pair {
+                source: Source::target(src),
+                scanout: Source::scanout(bgra),
+            }
+        }
+    });
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Under g_lock, lend the table exclusively and supply the two live surfaces
 /// described by source and display. The synchronous layout callback reads

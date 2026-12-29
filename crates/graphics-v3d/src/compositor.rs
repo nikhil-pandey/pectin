@@ -22,6 +22,11 @@ pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
 pub use crate::shader::ffi::compile_compositor as compile_pipeline;
 
+/// Opaque, stationary mf_job_pool storage embedded in each submission slot.
+/// Only the V3D job implementation accesses the pool's fields.
+#[repr(transparent)]
+pub struct PoolStorage(MaybeUninit<crate::job::render::Pool>);
+
 /// The three vertex attributes use the same encoding for every target.
 /// The discriminants match the compositor comparison in pipeline.h.
 #[repr(u8)]

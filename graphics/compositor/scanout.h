@@ -8,11 +8,11 @@
 struct pectin_scanout_ops {
    const struct pectin_order *order;
    struct pectin_displays *displays;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_output (*output)(void);
    struct pectin_surface (*fields)(const struct mfws_surface *);
    struct pectin_target_key (*target)(const struct mfws_surface *);
    struct pectin_scanout (*scanout)(const struct mfws_surface *);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*begin)(const struct mfws_surface *);
    bool (*copy)(const struct pectin_scanout *, const struct mf_rect *, uint32_t count, bool standalone);
 #endif
@@ -25,6 +25,7 @@ struct pectin_scanout_ops {
 #else
    const struct pectin_pipelines *pipelines;
    struct mf_bo *twin;
+   const bool *second;
 #endif
 };
 
@@ -41,11 +42,11 @@ bool pectin_present_scanout(const struct pectin_scanout_ops *, bool initialized,
 _Static_assert(_Alignof(struct pectin_scanout_ops) == 8, "scanout ops");
 CHECK_OP(order, 0);
 CHECK_OP(displays, 8);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_OP(output, 16);
 CHECK_OP(fields, 24);
 CHECK_OP(target, 32);
 CHECK_OP(scanout, 40);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 _Static_assert(sizeof(struct pectin_scanout_ops) == 104, "scripted scanout ops");
 CHECK_OP(begin, 48);
 CHECK_OP(copy, 56);
@@ -55,10 +56,11 @@ CHECK_OP(encode, 80);
 CHECK_OP(store, 88);
 CHECK_OP(destroy, 96);
 #else
-_Static_assert(sizeof(struct pectin_scanout_ops) == 72, "scanout ops");
-CHECK_OP(job, 48);
-CHECK_OP(pipelines, 56);
-CHECK_OP(twin, 64);
+_Static_assert(sizeof(struct pectin_scanout_ops) == 48, "scanout ops");
+CHECK_OP(job, 16);
+CHECK_OP(pipelines, 24);
+CHECK_OP(twin, 32);
+CHECK_OP(second, 40);
 #endif
 #undef CHECK_OP
 #endif

@@ -19,9 +19,9 @@ use core::ffi::{CStr, c_void};
 
 #[repr(C)]
 pub(crate) struct Native {
-    open: *mut Recording,
+    pub(crate) open: *mut Recording,
     parked: *mut Recording,
-    queue: *mut Queue,
+    pub(crate) queue: *mut Queue,
     held: *mut HeldClear,
     cache: *mut bool,
     pub(crate) load: *const u32,
@@ -35,6 +35,7 @@ pub(crate) struct Native {
     #[cfg(not(feature = "comparison"))]
     read: Option<unsafe extern "C" fn(*mut u8, usize)>,
     copy_job: unsafe extern "C" fn(bool),
+    #[cfg(feature = "comparison")]
     save_clear: unsafe extern "C" fn(),
     #[cfg(feature = "comparison")]
     begin_clear: unsafe extern "C" fn() -> bool,
@@ -159,11 +160,17 @@ impl Jobs for Driver<'_> {
     }
 
     fn save_clear(&mut self) {
+        #[cfg(feature = "comparison")]
         // SAFETY: The closed clear still owns its destination for replay.
-        unsafe { (self.0.save_clear)() }
-        #[cfg(not(feature = "comparison"))]
-        // SAFETY: The surface was saved before releasing the closed job.
         unsafe {
+            (self.0.save_clear)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The closed job exclusively owns the saved client descriptor.
+        // Copy all bytes into the separate held surface before releasing it.
+        unsafe {
+            let pool = &*self.0.pool;
+            pool.saved.copy_to_nonoverlapping(pool.held, 1);
             crate::v3d::destroy_job((*self.0.finish).job)
         }
     }
@@ -180,7 +187,7 @@ impl Jobs for Driver<'_> {
         unsafe {
             let color = (*self.0.held).color;
             let pool = &*self.0.pool;
-            pool.begin(pool.held, Some(color))
+            pool.begin(pool.held.cast(), Some(color))
         }
     }
 
@@ -565,19 +572,40 @@ unsafe extern "C" fn pectin_order_clear(native: &Native, dst: Target) -> Clear {
     order::clear(&mut Driver(native), &dst)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply locked native storage per order.h and a separate target key.
-// SAFETY: Unique export matching order.h.
+// SAFETY: Unique scripted export matching order.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_order_take(native: &Native, dst: Target, held_matches: bool) -> bool {
+    order::take(&mut Driver(native), &dst, held_matches)
+}
+
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Enter unlocked. Supply the live session and controller. A non-null
+/// surface lends its handle, and its layout for a nonzero handle.
+// SAFETY: Sole production definition of the order.h clear query.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_order_take(
     native: &Native,
-    dst: Target,
-    #[cfg(feature = "comparison")] held_matches: bool,
+    session: &Session,
+    initialized: bool,
+    dst: *const crate::drawing_ffi::Source,
 ) -> bool {
-    #[cfg(not(feature = "comparison"))]
-    // SAFETY: No state borrow is live during this query.
-    let held_matches = unsafe { native.held_matches(&dst) };
-    order::take(&mut Driver(native), &dst, held_matches)
+    // SAFETY: The handle is the only client field read before acquiring g_lock.
+    if !initialized || dst.is_null() || unsafe { (*dst).reference.handle } == 0 {
+        return false;
+    }
+    // SAFETY: The lock protects both recordings and the held surface.
+    // No state borrow is live when the query starts.
+    unsafe {
+        session.locked(|| {
+            let target = crate::drawing_ffi::Source::target(dst);
+            let matches = native.held_matches(&target);
+            order::take(&mut Driver(native), &target, matches)
+        })
+    }
 }
 
 const _: () = {
@@ -587,10 +615,10 @@ const _: () = {
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
     assert!(offset_of!(Native, color) == 48 && offset_of!(Native, copy_job) == 72);
-    assert!(offset_of!(Native, save_clear) == 80);
-    assert!(offset_of!(Native, finish) == 96);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Native, save_clear) == 80);
+        assert!(offset_of!(Native, finish) == 96);
         assert!(offset_of!(Native, begin_clear) == 88);
         assert!(offset_of!(Native, asynchronous) == 56 && offset_of!(Native, off) == 64);
         assert!(offset_of!(Native, wait) == 104 && size_of::<Native>() == 128);
@@ -598,9 +626,9 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Native, pool) == 88);
+        assert!(offset_of!(Native, pool) == 80 && offset_of!(Native, finish) == 88);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
-        assert!(offset_of!(Native, candidate) == 104 && size_of::<Native>() == 112);
+        assert!(offset_of!(Native, candidate) == 96 && size_of::<Native>() == 104);
     }
     assert!(align_of::<View>() == 8);
     assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);

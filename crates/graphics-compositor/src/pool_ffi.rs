@@ -13,7 +13,10 @@ use crate::recording::Receipt;
 use crate::runtime;
 use crate::storage::Raster;
 #[cfg(not(feature = "comparison"))]
-use crate::storage::{Buffer, Client};
+use crate::{
+    drawing_ffi::Source as ClientSurface,
+    storage::{Buffer, SubmissionSlot},
+};
 #[cfg(feature = "comparison")]
 use core::ffi::c_char;
 use core::ffi::{CStr, c_void};
@@ -27,7 +30,9 @@ type Surface = *const c_void;
 pub(crate) struct Operations<'a> {
     order: &'a Native,
     displays: *const Displays,
+    #[cfg(feature = "comparison")]
     target: unsafe extern "C" fn(Surface) -> Target,
+    #[cfg(feature = "comparison")]
     source: unsafe extern "C" fn(Surface) -> Source,
     #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(i32),
@@ -40,11 +45,11 @@ pub(crate) struct Operations<'a> {
     #[cfg(feature = "comparison")]
     attach: unsafe extern "C" fn(*mut c_void, &mut u32) -> bool,
     #[cfg(not(feature = "comparison"))]
-    pub(crate) held: Surface,
+    pub(crate) held: *mut ClientSurface,
     #[cfg(not(feature = "comparison"))]
-    storage: unsafe extern "C" fn(Surface) -> Client,
+    pub(crate) saved: *mut ClientSurface,
     #[cfg(not(feature = "comparison"))]
-    save: unsafe extern "C" fn(Surface) -> *mut c_void,
+    slots: *mut SubmissionSlot,
     #[cfg(not(feature = "comparison"))]
     dst: *mut Buffer,
     #[cfg(not(feature = "comparison"))]
@@ -61,7 +66,7 @@ impl Operations<'_> {
     /// The saved surface is active and belongs to this locked controller.
     pub(crate) unsafe fn held_matches(&self, target: &Target) -> bool {
         // SAFETY: Only project initialized layout from the active surface.
-        unsafe { (self.target)(self.held) == *target }
+        unsafe { ClientSurface::target(self.held) == *target }
     }
 
     /// # Safety
@@ -85,20 +90,30 @@ struct Destination<'a> {
 
 impl Pool for Destination<'_> {
     fn target(&self) -> Target {
-        // SAFETY: The caller supplies a live target with initialized raster fields.
-        unsafe { (self.ops.target)(self.dst) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The caller supplies the script with a live native target.
+        unsafe {
+            (self.ops.target)(self.dst)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The active target's raster layout is initialized.
+        unsafe {
+            ClientSurface::target(self.dst.cast())
+        }
     }
 
     fn source(&self, _target: &Target) -> Source {
-        // SAFETY: The destination is live and the held surface is locked.
-        let source = unsafe { (self.ops.source)(self.dst) };
         #[cfg(feature = "comparison")]
-        return source;
+        // SAFETY: The destination is live and the held surface is locked.
+        unsafe {
+            (self.ops.source)(self.dst)
+        }
         #[cfg(not(feature = "comparison"))]
-        {
-            let mut source = source;
-            // SAFETY: No state borrow survives into this locked query.
-            source.same_clear = unsafe { self.ops.order.held_matches(_target) };
+        // SAFETY: The active destination supplies generation and surface ID.
+        // No mutable state borrow survives into the held-clear query.
+        unsafe {
+            let mut source = ClientSurface::pool_source(self.dst.cast());
+            source.same_clear = self.ops.order.held_matches(_target);
             source
         }
     }
@@ -140,13 +155,18 @@ impl Pool for Destination<'_> {
         clear: Option<&[f32; 4]>,
     ) -> bool {
         let ops = self.ops;
-        // SAFETY: Only the active client's storage is projected. The native
-        // copy preserves any inactive bytes without Rust interpreting them.
-        // This retired slot owns both stationary wrappers exclusively.
+        let dst = self.dst.cast::<ClientSurface>();
+        // SAFETY: This retired slot owns both stationary BO wrappers. The
+        // destination is either client storage or the distinct held clear.
+        // Preserve inactive bytes without borrowing the whole descriptor.
+        // Only select the current slot after waiting for retirement.
         let pool = unsafe {
-            ops.dst.write((ops.storage)(self.dst).target(false));
+            ops.dst
+                .write(ClientSurface::target_storage(dst).target(false));
             ops.twin.write_bytes(0, 1);
-            (ops.save)(self.dst)
+            dst.copy_to_nonoverlapping(ops.saved, 1);
+            let slot = ops.slots.add((*ops.order.queue).slots.current as usize);
+            (&raw mut (*slot).pool).cast()
         };
         let color = crate::v3d::raster(
             ops.dst.cast(),
@@ -336,18 +356,18 @@ const _: () = {
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
-    assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, source) == 24);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, source) == 24);
         assert!(offset_of!(Ops, wait) == 32 && offset_of!(Ops, create) == 40);
         assert!(offset_of!(Ops, configure) == 48 && offset_of!(Ops, destroy) == 56);
         assert!(offset_of!(Ops, attach) == 64 && size_of::<Ops>() == 72);
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, held) == 32 && offset_of!(Ops, storage) == 40);
-        assert!(offset_of!(Ops, save) == 48 && offset_of!(Ops, dst) == 56);
-        assert!(offset_of!(Ops, twin) == 64 && offset_of!(Ops, foreign_count) == 72);
-        assert!(offset_of!(Ops, blur) == 80 && size_of::<Ops>() == 88);
+        assert!(offset_of!(Ops, held) == 16 && offset_of!(Ops, saved) == 24);
+        assert!(offset_of!(Ops, slots) == 32 && offset_of!(Ops, dst) == 40);
+        assert!(offset_of!(Ops, twin) == 48 && offset_of!(Ops, foreign_count) == 56);
+        assert!(offset_of!(Ops, blur) == 64 && size_of::<Ops>() == 72);
     }
 };

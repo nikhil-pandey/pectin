@@ -4,61 +4,14 @@
 use super::client::{ClientDraw, Source};
 use super::{Draw, DrawOps};
 use crate::compositor::{X420, YCC_2P};
-use crate::display::Target;
 use crate::drawing::{Bound, Stages};
 use crate::geometry::{BlurSource, MAX_TRIANGLES, Rect};
 use crate::geometry_ffi::CoverageInputs;
 use crate::params::{Input, PROGRAM_BYTES, SB_VCM, TextureInput};
 use crate::pipeline;
 use crate::stage::{self, BLUR, BVC, CS_BLUR, CS_CAP_DS, GLASS_TEX, Raster, VCM};
-use crate::validation::{Surface, presentation::Quad};
+use crate::validation::presentation::Quad;
 use core::mem::MaybeUninit;
-
-impl Source {
-    /// # Safety
-    /// The nonempty client surface lends handle, dimensions and format.
-    /// Only a nonzero handle requires the GPU storage fields.
-    pub(super) unsafe fn clear_fields(dst: *const Self) -> Surface {
-        // SAFETY: As in clear_fields, ignore storage on CPU-only inputs.
-        unsafe {
-            let mut fields = Surface {
-                handle: (*dst).reference.handle,
-                width: (*dst).width,
-                height: (*dst).height,
-                fmt: (*dst).fmt,
-                ..Surface::default()
-            };
-            if fields.handle != 0 {
-                fields.offset = (*dst).offset;
-                fields.pitch = (*dst).pitch;
-                fields.len = (*dst).len;
-                fields.bpp = (*dst).bpp;
-                fields.va = (*dst).va;
-            }
-            fields
-        }
-    }
-
-    /// # Safety
-    /// Supply a validated render target. Both plane layout fields must be
-    /// initialized, even for a single plane, as required by target_key.
-    pub(super) unsafe fn target(dst: *const Self) -> Target {
-        // SAFETY: Only the target identity fields are inspected.
-        unsafe {
-            Target {
-                handle: (*dst).reference.handle,
-                va: (*dst).va,
-                offset: (*dst).offset,
-                width: (*dst).width,
-                height: (*dst).height,
-                pitch: (*dst).pitch,
-                format: (*dst).fmt,
-                alpha_offset: (*dst).alpha_offset,
-                alpha_pitch: (*dst).alpha_pitch,
-            }
-        }
-    }
-}
 
 impl ClientDraw {
     /// # Safety

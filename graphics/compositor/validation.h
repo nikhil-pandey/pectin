@@ -133,7 +133,6 @@ struct pectin_clear pectin_plan_clear(struct pectin_surface dst, struct pectin_c
 struct pectin_quad pectin_full_quad(uint32_t width, uint32_t height, struct pectin_color color, bool copy);
 bool pectin_display_pair(struct pectin_surface src, struct pectin_surface display);
 bool pectin_tile_copy(struct pectin_surface src, struct pectin_surface display, int count);
-#endif
 
 static inline struct pectin_surface
 display_fields(const struct mfws_surface *s)
@@ -154,7 +153,6 @@ display_storage(const struct mfws_surface *s)
    return result;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static inline struct pectin_surface
 clear_fields(const struct mfws_surface *s)
 {

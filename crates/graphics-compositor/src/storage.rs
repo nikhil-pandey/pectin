@@ -413,6 +413,25 @@ pub fn drain_cache(miss: bool, active: bool, readers: &[bool; SLOTS as usize]) -
     miss && (active || readers.contains(&true))
 }
 
+// Native sub_slot owns its pool and mapped buffers through GPU completion.
+// The first member has the exact layout of V3D's private mf_job_pool.
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct SubmissionSlot {
+    pub(crate) pool: crate::v3d::PoolStorage,
+    pub(crate) blur: *mut Buffer,
+    pub(crate) vertex: Handle,
+    pub(crate) params: Handle,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<SubmissionSlot>() == 80 && align_of::<SubmissionSlot>() == 8);
+    assert!(offset_of!(SubmissionSlot, pool) == 0 && offset_of!(SubmissionSlot, blur) == 56);
+    assert!(offset_of!(SubmissionSlot, vertex) == 64 && offset_of!(SubmissionSlot, params) == 72);
+};
+
 #[repr(C)]
 #[derive(Default)]
 pub struct StreamBuffers {

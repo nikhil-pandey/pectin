@@ -16,8 +16,8 @@ a second clock check under the native mutex. Only the thread that clears the pau
 Standalone draws zero their sequence before the probe and publish the result before unlocking.
 
 The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends client descriptors and opaque device
-resources to Rust. Rust checks the dimensions and format before selecting a scanout pair or planning a clear.
-The adapter reads the pair's layout only after validation. An empty [clear](src/drawing_ffi/render.rs) skips
+resources to Rust. The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after
+the display table accepts a scanout pair. An empty [clear](src/drawing_ffi/render.rs) skips
 the color read. A replacement clear updates only the active V3D job's load action, bounding-box flag and color.
 The hardware attempt releases the mutex before the fallback draw probes availability again. Rust copies the
 destination into a zeroed [draw frame](src/drawing_ffi/frame.rs), preserving uninitialized fields, and lends
@@ -57,14 +57,16 @@ borrows the program table after ID assignment.
 archive exports the two emitters by name.
 
 Draws, hardware clears, deferred clear replay and standalone scanout share the
-[Rust pool](src/pool.rs) under the compositor lock. Replay can rotate the queue, so the pool waits for the
-current slot after replay. The native adapter saves the full client surface and lends the retired slot.
-Rust installs the batch's inline BO wrappers, configures both render targets and attaches AIR passes through
+[Rust pool](src/pool.rs) under the compositor lock. Rust copies the full surface descriptor between distinct
+active and deferred-clear records without reading any unused fields. Replay can rotate the queue, so the pool
+waits for the current slot after replay. Rust then selects its stationary V3D pool, installs the batch's
+inline BO wrappers, configures both render targets and attaches AIR passes through
 [V3D](../graphics-v3d/src/compositor.rs). Only accepted passes receive a receipt. The job copies each surface
 descriptor and retains the BO address. A parked job must move back before it can use those addresses again.
 
-[Scanout](src/scanout_ffi.rs) uses the same BGRA wrapper for a second target, an additional store or a
-standalone copy. Only the V3D job parity and compositor comparison builds expose `mf_job_begin_pooled_mrt`,
+[Scanout](src/scanout_ffi.rs) reads the active output flags after restoring any parked job. It uses the same
+BGRA wrapper for a second target, an additional store or a standalone copy. Only the V3D job parity and
+compositor comparison builds expose `mf_job_begin_pooled_mrt`,
 `mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler still uses the public raster, UIF and TFU APIs.
 
 The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.

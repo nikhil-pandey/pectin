@@ -28,8 +28,8 @@ pub(crate) struct DrawJob {
     buffers: *const Handle,
     count: *const u32,
     foreign: *const u32,
-    second_store: *const bool,
-    copy: *const bool,
+    pub(crate) second_store: *const bool,
+    pub(crate) copy: *const bool,
     pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
     #[cfg(feature = "comparison")]
     has_room: unsafe extern "C" fn(*const c_void, u32, u32) -> bool,

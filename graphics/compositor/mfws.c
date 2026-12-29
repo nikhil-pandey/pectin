@@ -76,6 +76,10 @@ struct sub_slot {
    struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
    struct mf_bo *vb, *params;
 };
+_Static_assert(sizeof(struct sub_slot) == 80 && _Alignof(struct sub_slot) == 8 &&
+               offsetof(struct sub_slot, pool) == 0 && offsetof(struct sub_slot, blur_uif) == 56 &&
+               offsetof(struct sub_slot, vb) == 64 && offsetof(struct sub_slot, params) == 72,
+               "storage.rs submission slot");
 static struct sub_slot g_slots[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
 static struct pectin_flights g_queue = {.slots.parked = -1};
@@ -571,16 +575,14 @@ copy_job(bool restoring)
       g_parked = g_batch;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 save_clear(void)
 {
    g_clear_dst = g_batch.dst;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    mf_job_destroy(&g_batch.job);
-#endif
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_held_clear(void)
 {
@@ -798,9 +800,9 @@ static const struct pectin_pool g_pool;
 static const struct pectin_order g_order = {
    .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
-   .copy_job = copy_job, .save_clear = save_clear,
+   .copy_job = copy_job,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .begin_clear = begin_held_clear,
+   .save_clear = save_clear, .begin_clear = begin_held_clear,
    .asynchronous = has_async_v2, .off = mfws_off, .finish = finish_batch,
    .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
@@ -835,17 +837,13 @@ twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surfac
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_pool_source
 pool_source(const struct mfws_surface *dst)
 {
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    return (struct pectin_pool_source){dst->gen, dst->surface_id, held_surface(dst)};
-#else
-   return (struct pectin_pool_source){.generation = dst->gen, .surface = dst->surface_id};
-#endif
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* The V3D job retains pointers into g_batch and the slot pool. Install its
  * inline wrappers before initializing either of the native surfaces. */
 static bool
@@ -894,22 +892,16 @@ attach_part(struct mf_job *part, uint32_t *draws)
    *draws = part->draw_count;
    return true;
 }
-#else
-static struct mf_job_pool *
-save_target(const struct mfws_surface *dst)
-{
-   g_batch.dst = *dst;
-   return &g_slots[g_queue.slots.current].pool;
-}
 #endif
 
 static const struct pectin_pool g_pool = {
-   .order = &g_order, .displays = &g_twins, .target = target_key, .source = pool_source,
+   .order = &g_order, .displays = &g_twins,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .target = target_key, .source = pool_source,
    .wait = wait_slot_locked, .destroy = destroy_pooled, .attach = attach_part,
    .create = create_pooled, .configure = configure_pooled,
 #else
-   .held = &g_clear_dst, .storage = target_storage, .save = save_target,
+   .held = &g_clear_dst, .saved = &g_batch.dst, .slots = g_slots,
    .dst = &g_batch.dst_bo, .twin = &g_batch.twin_bo, .foreign_count = &g_batch.foreign.count, .blur = g_batch.blur,
 #endif
 };
@@ -1324,12 +1316,15 @@ mfws_onepass_pair(const struct mfws_surface *src, const struct mfws_surface *bgr
 #if 0 /* Retain the previous pairing sequence for upstream comparison. */
    if (pectin_display_pair(display_fields(src), display_storage(bgra)))
       pectin_pair_scanout(&g_twins, target_key(src), scanout_storage(bgra));
-#else
+#elif defined(PECTIN_COMPOSITOR_COMPARISON)
    pectin_attach_scanout(&g_twins, display_fields(src), display_storage(bgra), src, bgra, pair_layout);
+#else
+   pectin_attach_scanout(&g_twins, src, bgra);
 #endif
    pthread_mutex_unlock(&g_lock);
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_output
 display_output(void)
 {
@@ -1339,7 +1334,6 @@ display_output(void)
    };
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_scanout(const struct mfws_surface *source)
 {
@@ -1391,14 +1385,13 @@ destroy_scanout(bool reset_twin)
 #endif
 
 static const struct pectin_scanout_ops g_scanout = {
-   .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
-   .target = target_key, .scanout = scanout_storage,
-   .job = &g_draw_job,
+   .order = &g_order, .displays = &g_twins, .job = &g_draw_job,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .output = display_output, .fields = display_fields, .target = target_key, .scanout = scanout_storage,
    .pipeline = get_pipe, .copy = copy_scanout,
    .begin = begin_scanout, .encode = encode_scanout, .store = store_scanout, .destroy = destroy_scanout,
 #else
-   .pipelines = &g_pipelines, .twin = &g_batch.twin_bo,
+   .pipelines = &g_pipelines, .twin = &g_batch.twin_bo, .second = &g_batch.job.color1_out,
 #endif
 };
 
@@ -1493,16 +1486,16 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
 int
 mfws_take_clear(const struct mfws_surface *dst)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    if (!g_inited || !dst || !dst->handle)
       return 0;
    pthread_mutex_lock(&g_lock);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    const bool taken = pectin_order_take(&g_order, target_key(dst), held_surface(dst));
-#else
-   const bool taken = pectin_order_take(&g_order, target_key(dst));
-#endif
    pthread_mutex_unlock(&g_lock);
    return taken;
+#else
+   return pectin_order_take(&g_order, &g_session, g_inited, dst);
+#endif
 }
 
 int

@@ -54,10 +54,10 @@ impl Target {
 #[derive(Default)]
 pub struct Scanout {
     pub(crate) client: Client,
-    offset: u32,
-    width: u32,
-    height: u32,
-    pitch: u32,
+    pub(crate) offset: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pitch: u32,
 }
 
 #[cfg(not(feature = "comparison"))]
@@ -138,11 +138,11 @@ impl Displays {
 
 #[repr(C)]
 pub struct Output {
-    handle: u32,
-    draws: u32,
-    second: bool,
-    stored: bool,
-    copy: bool,
+    pub(crate) handle: u32,
+    pub(crate) draws: u32,
+    pub(crate) second: bool,
+    pub(crate) stored: bool,
+    pub(crate) copy: bool,
 }
 
 #[repr(transparent)]

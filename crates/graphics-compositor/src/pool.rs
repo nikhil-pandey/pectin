@@ -11,8 +11,8 @@ use core::ffi::CStr;
 
 #[repr(C)]
 pub struct Source {
-    generation: u64,
-    surface: u32,
+    pub(crate) generation: u64,
+    pub(crate) surface: u32,
     pub(crate) same_clear: bool,
 }
 

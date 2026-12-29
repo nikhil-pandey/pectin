@@ -101,6 +101,7 @@ struct pectin_storage pectin_stage_storage(struct pectin_stage_plan, struct pect
 uint32_t pectin_large_wait(const struct pectin_large_pool *);
 void pectin_bind_large(struct pectin_large_pool *, uint32_t slot);
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static inline struct pectin_client
 target_storage(const struct mfws_surface *s)
 {
@@ -109,6 +110,7 @@ target_storage(const struct mfws_surface *s)
       .clean = s->gpu_clean != 0, .no_post_sync = s->no_post_sync != 0,
    };
 }
+#endif
 
 static inline struct pectin_upload_data
 upload_data(const struct mfws_surface *s, int fmt)

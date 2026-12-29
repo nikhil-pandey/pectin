@@ -8,10 +8,13 @@
 use crate::display::{self, Conversion, Displays, Output, Scanout, Target};
 use crate::draw_plan::{Bindings, Room};
 use crate::draw_plan_ffi::DrawJob;
+#[cfg(not(feature = "comparison"))]
+use crate::drawing_ffi::Source;
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::scanout::{self, Request};
 use crate::storage::Handle;
+#[cfg(feature = "comparison")]
 use crate::validation::Surface;
 use crate::validation::presentation::Quad;
 use core::ffi::c_void;
@@ -22,9 +25,13 @@ type Client = *const c_void;
 struct Operations<'a> {
     order: &'a Native,
     displays: *mut Displays,
+    #[cfg(feature = "comparison")]
     output: unsafe extern "C" fn() -> Output,
+    #[cfg(feature = "comparison")]
     fields: unsafe extern "C" fn(Client) -> Surface,
+    #[cfg(feature = "comparison")]
     target: unsafe extern "C" fn(Client) -> Target,
+    #[cfg(feature = "comparison")]
     scanout: unsafe extern "C" fn(Client) -> Scanout,
     #[cfg(feature = "comparison")]
     begin: unsafe extern "C" fn(Client) -> bool,
@@ -43,6 +50,31 @@ struct Operations<'a> {
     destroy: unsafe extern "C" fn(bool),
     #[cfg(not(feature = "comparison"))]
     twin: *mut crate::storage::Buffer,
+    #[cfg(not(feature = "comparison"))]
+    second: *const bool,
+}
+
+impl Operations<'_> {
+    /// # Safety
+    /// Hold g_lock with the active job restored from parking if needed.
+    unsafe fn output(&self) -> Output {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script exposes the active job's output state.
+        unsafe {
+            (self.output)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The active job supplies these initialized status fields.
+        unsafe {
+            Output {
+                handle: (*self.twin).handle,
+                draws: (*self.order.open).progress.draws,
+                second: *self.second,
+                stored: *self.job.second_store,
+                copy: *self.job.copy,
+            }
+        }
+    }
 }
 
 // Constructed only by the two entry points below, for one locked call.
@@ -56,12 +88,20 @@ struct Call<'a> {
 impl Request for Call<'_> {
     fn output(&self) -> Output {
         // SAFETY: The active job supplies an initialized output descriptor.
-        unsafe { (self.ops.output)() }
+        unsafe { self.ops.output() }
     }
 
     fn target(&self) -> Target {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script retains the source layout through presentation.
+        unsafe {
+            (self.ops.target)(self.source)
+        }
+        #[cfg(not(feature = "comparison"))]
         // SAFETY: An in-job request provides the source raster layout.
-        unsafe { (self.ops.target)(self.source) }
+        unsafe {
+            Source::target(self.source.cast())
+        }
     }
 
     fn damage(&self, out: &mut [Rect]) -> bool {
@@ -235,7 +275,7 @@ unsafe extern "C" fn pectin_detach_scanout(ops: &Operations<'_>, initialized: bo
     let mut jobs = unsafe { ops.order.driver() };
     scanout::detach(&mut jobs, initialized, handle, || {
         // SAFETY: The open job is active after any parked job restoration.
-        unsafe { (ops.output)() }
+        unsafe { ops.output() }
     });
     // SAFETY: No callback is running and no other table borrow survives.
     unsafe { (*ops.displays).forget(handle) }
@@ -268,10 +308,23 @@ unsafe extern "C" fn pectin_copy_scanout(
         &call,
         initialized,
         count,
+        #[cfg(feature = "comparison")]
         // SAFETY: Both surfaces belong to this standalone request and are live.
         || unsafe { ((ops.fields)(source), (ops.fields)(display)) },
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Neither surface needs storage bounds for tile-copy validation.
+        || unsafe {
+            (
+                Source::display_fields(source.cast()),
+                Source::display_fields(display.cast()),
+            )
+        },
+        #[cfg(feature = "comparison")]
         // SAFETY: The accepted display supplies storage for the standalone copy.
         || unsafe { (ops.scanout)(display) },
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Only an accepted display supplies storage for the copy.
+        || unsafe { Source::scanout(display.cast()) },
     )
 }
 
@@ -307,10 +360,10 @@ const _: () = {
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
-    assert!(offset_of!(Ops, output) == 16 && offset_of!(Ops, fields) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, scanout) == 40);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Ops, output) == 16 && offset_of!(Ops, fields) == 24);
+        assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, scanout) == 40);
         assert!(offset_of!(Ops, begin) == 48 && offset_of!(Ops, copy) == 56);
         assert!(offset_of!(Ops, job) == 64 && offset_of!(Ops, pipeline) == 72);
         assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, store) == 88);
@@ -318,7 +371,8 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, job) == 48 && offset_of!(Ops, pipelines) == 56);
-        assert!(offset_of!(Ops, twin) == 64 && size_of::<Ops>() == 72);
+        assert!(offset_of!(Ops, job) == 16 && offset_of!(Ops, pipelines) == 24);
+        assert!(offset_of!(Ops, twin) == 32 && offset_of!(Ops, second) == 40);
+        assert!(size_of::<Ops>() == 48);
     }
 };
