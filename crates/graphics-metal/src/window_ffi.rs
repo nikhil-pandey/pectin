@@ -5,10 +5,21 @@
     reason = "native/window.h exports and selected vertex coordinates"
 )]
 
-use crate::window::{self, Bindings, Plan, Raster, Reads};
+use crate::window::{self, Bindings, InitialRaster, Plan, Raster, Reads, Target};
 use core::mem::offset_of;
 
 const _: () = {
+    assert!(size_of::<Target>() == 120 && align_of::<Target>() == 8);
+    assert!(offset_of!(Target, size) == 0 && offset_of!(Target, pitch) == 8);
+    assert!(offset_of!(Target, length) == 16 && offset_of!(Target, pixel_bytes) == 24);
+    assert!(offset_of!(Target, format) == 32 && offset_of!(Target, viewport) == 40);
+    assert!(offset_of!(Target, scissor) == 72 && offset_of!(Target, blending) == 104);
+    assert!(offset_of!(Target, state) == 108 && offset_of!(Target, has_scissor) == 114);
+    assert!(offset_of!(Target, glass_tint) == 115 && offset_of!(Target, unbounded) == 116);
+    assert!(size_of::<InitialRaster>() == 36 && align_of::<InitialRaster>() == 4);
+    assert!(offset_of!(InitialRaster, size) == 0 && offset_of!(InitialRaster, clip) == 8);
+    assert!(offset_of!(InitialRaster, blending) == 24 && offset_of!(InitialRaster, state) == 28);
+    assert!(offset_of!(InitialRaster, unbounded) == 34);
     assert!(size_of::<Raster>() == 36 && align_of::<Raster>() == 4);
     assert!(offset_of!(Raster, fragment) == 0 && offset_of!(Raster, operation) == 4);
     assert!(offset_of!(Raster, input) == 8 && offset_of!(Raster, texture) == 16);
@@ -36,6 +47,12 @@ const _: () = {
     assert!(offset_of!(Plan, mask) == 46 && offset_of!(Plan, unbounded) == 47);
     assert!(offset_of!(Plan, used) == 48 && offset_of!(Plan, raw_half) == 50);
 };
+
+// SAFETY: The native encoder passes only copied target and pipeline fields.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_window_begin(target: Target) -> InitialRaster {
+    target.initial_raster()
+}
 
 // SAFETY: The caller supplies the copied scalar fields of an initialized raster.
 #[unsafe(no_mangle)]

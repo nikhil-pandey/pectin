@@ -3,6 +3,72 @@
 //! graphics/compositor/mfws_glue.inc at f264b6e.
 #![forbid(unsafe_code)]
 
+// Initial raster state from _rvDraw: in device.m at 4d2a62c.
+#[repr(C)]
+pub(crate) struct Target {
+    pub size: [i32; 2],
+    pub pitch: usize,
+    pub length: usize,
+    pub pixel_bytes: usize,
+    pub format: usize,
+    pub viewport: [f64; 4],
+    pub scissor: [usize; 4],
+    pub blending: i32,
+    pub state: [u8; 6],
+    pub has_scissor: bool,
+    pub glass_tint: bool,
+    pub unbounded: bool,
+}
+
+#[repr(C)]
+pub(crate) struct InitialRaster {
+    pub size: [i32; 2],
+    pub clip: [i32; 4],
+    pub blending: i32,
+    pub state: [u8; 6],
+    pub unbounded: bool,
+}
+
+impl Target {
+    pub(crate) fn initial_raster(self) -> InitialRaster {
+        let columns = self.pitch.checked_div(self.pixel_bytes).unwrap_or(0);
+        let rows = self.length.checked_div(self.pitch).unwrap_or(0);
+        let size = [
+            (self.size[0] as usize).min(columns) as i32,
+            (self.size[1] as usize).min(rows) as i32,
+        ];
+        let mut clip = [0; 4];
+        for axis in 0..2 {
+            let start = self.viewport[axis];
+            let end = start + self.viewport[axis + 2];
+            // Round only the far edge. A disjoint scissor can leave an inverted interval.
+            clip[axis] = start.max(0.0) as i32;
+            clip[axis + 2] = if end > f64::from(size[axis]) {
+                size[axis]
+            } else {
+                (end + 0.5) as i32
+            };
+            if self.has_scissor {
+                let origin = self.scissor[axis];
+                let limit = origin.wrapping_add(self.scissor[axis + 2]);
+                clip[axis] = clip[axis].max(origin as i32);
+                clip[axis + 2] = clip[axis + 2].min(limit as i32);
+            }
+        }
+        InitialRaster {
+            size,
+            clip,
+            blending: if self.glass_tint { 1 } else { self.blending },
+            state: if self.glass_tint {
+                SOURCE_OVER
+            } else {
+                self.state
+            },
+            unbounded: self.unbounded && self.format == 115,
+        }
+    }
+}
+
 // The encoder can receive unknown or negative shader codes. Decode those
 // signed values here and use typed MFWS codes only for the outgoing plan.
 #[repr(C)]
@@ -50,8 +116,9 @@ const QUARTZ: i32 = 7;
 const IMAGE: i32 = 1;
 const MIX: i32 = 4;
 const SDF_UNION: i32 = 2;
+const SOURCE_OVER: [u8; 6] = [1, 5, 0, 1, 5, 0];
 pub(crate) fn source_over(state: [u32; 6]) -> bool {
-    state == [1, 5, 0, 1, 5, 0]
+    state == SOURCE_OVER.map(u32::from)
 }
 
 pub(crate) fn sdf_output(

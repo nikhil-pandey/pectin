@@ -8052,10 +8052,30 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     R.dstW = (int)_colorTex->_width;
     R.dstH = (int)_colorTex->_height;
     R.dstPf = _colorTex->_pixelFormat;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     R.unbounded = pso->_rvUnbounded && R.dstPf == 115u;
+#endif
     R.dstAlpha = (uint8_t *)_colorTex->_alphaContents;
     R.dstAlphaPitch = _colorTex->_alphaPitch;
     R.dstAlphaLen = _colorTex->_alphaLen;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinWindowTarget target = {
+        .size = { R.dstW, R.dstH }, .pitch = R.dstPitch, .length = R.dstLen,
+        .pixel_bytes = dbpp, .format = R.dstPf, .viewport = { vpX, vpY, vpW, vpH },
+        .blending = pso->_rvBlend,
+        .state = { pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvOpRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvOpA },
+        .has_scissor = _hasScissor, .glass_tint = pso->_rvGlassTint, .unbounded = pso->_rvUnbounded,
+    };
+    if (_hasScissor) {
+        target.scissor[0] = _scissor.x; target.scissor[1] = _scissor.y;
+        target.scissor[2] = _scissor.width; target.scissor[3] = _scissor.height;
+    }
+    const PectinWindowInitialRaster initial = pectin_metal_window_begin(target);
+    R.dstW = initial.size[0]; R.dstH = initial.size[1];
+    R.unbounded = initial.unbounded;
+    R.clipX0 = initial.clip[0]; R.clipY0 = initial.clip[1];
+    R.clipX1 = initial.clip[2]; R.clipY1 = initial.clip[3];
+#else
     {
         NSUInteger rows = R.dstPitch ? (R.dstLen / R.dstPitch) : 0;
         if ((NSUInteger)R.dstH > rows) R.dstH = (int)rows;
@@ -8076,14 +8096,21 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (sx1 < R.clipX1) R.clipX1 = sx1;
         if (sy1 < R.clipY1) R.clipY1 = sy1;
     }
+#endif
     if (sRvDbgAll && _hasScissor)
         RV_LOG("  clip=[%d,%d..%d,%d)", R.clipX0, R.clipY0, R.clipX1, R.clipY1);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    R.blendOn = initial.blending;
+    R.sRGB = initial.state[0]; R.dRGB = initial.state[1]; R.opRGB = initial.state[2];
+    R.sA = initial.state[3]; R.dA = initial.state[4]; R.opA = initial.state[5];
+#else
     R.blendOn = pso->_rvBlend;
     R.sRGB = pso->_rvSrcRGB; R.dRGB = pso->_rvDstRGB; R.opRGB = pso->_rvOpRGB;
     R.sA = pso->_rvSrcA; R.dA = pso->_rvDstA; R.opA = pso->_rvOpA;
     if (pso->_rvGlassTint) {
         R.blendOn = 1; R.sRGB = 1; R.dRGB = 5; R.opRGB = 0; R.sA = 1; R.dA = 5; R.opA = 0;
     }
+#endif
     R.wmask = pso->_rvWriteMask;
     R.plusD = (uint8_t)(pso->_rvPlusD ? 1 : 0);
     int matrixAvailable = 0;

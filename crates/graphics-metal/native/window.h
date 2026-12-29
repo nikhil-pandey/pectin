@@ -8,6 +8,37 @@
  * blend bytes are RGB source, destination, operation, then alpha in the
  * same order. Shader codes are signed to preserve unknown inputs. */
 typedef struct {
+    int32_t size[2];
+    size_t pitch, length, pixel_bytes, format;
+    double viewport[4];
+    size_t scissor[4];
+    int32_t blending;
+    uint8_t state[6];
+    bool has_scissor, glass_tint, unbounded;
+} PectinWindowTarget;
+
+typedef struct {
+    int32_t size[2], clip[4], blending;
+    uint8_t state[6];
+    bool unbounded;
+} PectinWindowInitialRaster;
+
+_Static_assert(sizeof(PectinWindowTarget) == 120 && _Alignof(PectinWindowTarget) == 8 &&
+               offsetof(PectinWindowTarget, size) == 0 && offsetof(PectinWindowTarget, pitch) == 8 &&
+               offsetof(PectinWindowTarget, length) == 16 && offsetof(PectinWindowTarget, pixel_bytes) == 24 &&
+               offsetof(PectinWindowTarget, format) == 32 && offsetof(PectinWindowTarget, viewport) == 40 &&
+               offsetof(PectinWindowTarget, scissor) == 72 && offsetof(PectinWindowTarget, blending) == 104 &&
+               offsetof(PectinWindowTarget, state) == 108 && offsetof(PectinWindowTarget, has_scissor) == 114 &&
+               offsetof(PectinWindowTarget, glass_tint) == 115 && offsetof(PectinWindowTarget, unbounded) == 116,
+               "WindowServer raster target");
+_Static_assert(sizeof(PectinWindowInitialRaster) == 36 && _Alignof(PectinWindowInitialRaster) == 4 &&
+               offsetof(PectinWindowInitialRaster, size) == 0 && offsetof(PectinWindowInitialRaster, clip) == 8 &&
+               offsetof(PectinWindowInitialRaster, blending) == 24 && offsetof(PectinWindowInitialRaster, state) == 28 &&
+               offsetof(PectinWindowInitialRaster, unbounded) == 34, "WindowServer initial raster");
+
+PectinWindowInitialRaster pectin_metal_window_begin(PectinWindowTarget);
+
+typedef struct {
     int32_t fragment, operation, input[2], texture, blend;
     uint8_t state[6];
     bool blending, plus_darker, unbounded;

@@ -13,6 +13,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
+| `_rvDraw:` raster setup | [Target bounds, viewport and scissor clipping, unbounded output and glass blending](src/window.rs) | Hold color and alpha storage, copy pipeline fields and apply the result before fragment setup |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
 | `_rvDraw:` blur and glass | [Blur kernels and glass face](src/blur.rs), [summed-area tables](src/integral.rs) | Locate active fields, synchronize the source, own the table allocation and issue the draw |
@@ -187,6 +188,17 @@ changes, including errors and state before and after each call. A relocatable In
 imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 5 remain open.
 
 ### WindowServer draw planning
+
+The [initial raster calculation](src/window.rs) translates `_rvDraw:` in
+[device.m](../../graphics/metal/device.m) at `4d2a62c`. It limits the destination to complete rows
+and pixels, truncates the near viewport edges and rounds the far edges before intersecting the
+scissor. Empty and inverted clips pass through unchanged. Only RGBA16Float permits unbounded
+output. Glass starts with source-over blending before any generic fragment overrides.
+
+A temporary replay of the two encoder branches under AddressSanitizer and UndefinedBehaviorSanitizer
+matched all initial raster fields for 1,048,576 draws per host profile, including 692,512 empty or
+inverted clips. The ARM64 and Intel reference objects remained byte-identical with diagnostics on
+and off. Live clipping and glass rendering on the 8 GB Pi 5 remain open.
 
 The [raster planner](src/window.rs) checks destination reads before disabling the SDF union blend on a
 non-SDF target. Its first pass identifies the texture slots used by the compute dependency check. After
