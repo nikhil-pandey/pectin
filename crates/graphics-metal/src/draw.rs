@@ -172,8 +172,8 @@ fn stages(name: &[u8]) -> Option<Stages<'_>> {
     None
 }
 
-pub(crate) fn generic_fragment(name: &[u8]) -> bool {
-    stages(name).is_some_and(|s| s.generic)
+pub(crate) fn application_fragment(vertex: &[u8], fragment: &[u8]) -> bool {
+    vertex.starts_with(b"Vfx") && stages(fragment).is_some_and(|s| s.generic)
 }
 
 // The output flags also apply to unrecognized names. Stop at the first X
@@ -192,7 +192,7 @@ fn unbounded(name: &[u8]) -> bool {
         })
 }
 
-fn contains(name: &[u8], part: &[u8]) -> bool {
+pub(crate) fn contains(name: &[u8], part: &[u8]) -> bool {
     name.windows(part.len()).any(|word| word == part)
 }
 

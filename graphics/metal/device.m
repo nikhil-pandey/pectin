@@ -5153,8 +5153,12 @@ PECTIN_RESOLVE_FALLBACK
 
 /* the built-in library's self-test kernels: their own QPU code, dispatched by name */
 static int rv_cs_selftest(const char *fn) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_metal_compute_name(fn).builtin;
+#else
     return fn && (!strcmp(fn, "cs_saxpy_f32") || !strcmp(fn, "pectin_cs_saxpy") || !strcmp(fn, "saxpy") ||
                   !strcmp(fn, "cs_fill_u32") || !strcmp(fn, "pectin_cs_fill") || !strcmp(fn, "fill_u32"));
+#endif
 }
 @implementation PectinV3DComputePipelineState
 PECTIN_RESOLVE_FALLBACK
@@ -6826,9 +6830,15 @@ fail:
     /* Real V3D 7.1.7 16-QPU Hardware Compute Dispatch (CSD Selector 6) for Mesa-compiled CS kernels! */
     if (gDev.hwCtx.initialized && _pso->_fnName) {
         const char *fn = [_pso->_fnName UTF8String];
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinMetalComputeName kernel = pectin_metal_compute_name(fn);
+        const int isSaxpy = kernel.saxpy;
+        if (kernel.builtin) {
+#else
         int isSaxpy = fn && (!strcmp(fn, "cs_saxpy_f32") || !strcmp(fn, "pectin_cs_saxpy") || !strcmp(fn, "saxpy"));
         int isFill  = fn && (!strcmp(fn, "cs_fill_u32") || !strcmp(fn, "pectin_cs_fill") || !strcmp(fn, "fill_u32"));
         if (isSaxpy || isFill) {
+#endif
             PectinV3DBuffer *b0 = _boundBufs[0];
             PectinV3DBuffer *b1 = _boundBufs[1];
             PectinV3DBuffer *b2 = _boundBufs[2];
@@ -14628,7 +14638,7 @@ static id rv_new_air_render_pipeline(PectinV3DDevice *dev, id desc, NSError **er
     /* Core Animation in an application draws with the same generic shader as WindowServer. Compiled as a whole it takes
      * longer than Safari waits for its GPU process. */
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-    d.fs_config = pectin_has_prefix(d.vs_name, "Vfx") && pectin_metal_generic_fragment(d.fs_name);
+    d.fs_config = pectin_metal_application_fragment(d.vs_name, d.fs_name);
 #else
     int texture, blend;
     d.fs_config = pectin_has_prefix(d.vs_name, "Vfx") && rv_qc_frag_grammar(d.fs_name, &texture, &blend) == 2;
@@ -14907,6 +14917,7 @@ typedef struct {
     char spec[96];            /* the fragment function's specialised name (QuartzCore's variant) */
     struct mfcs_constants vc, fc;   /* the vertex / fragment function's constants (d.vs_/fs_constants) */
 } RvWsAir;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static int rv_ws_air_fs(const char *fn) {
     static const char *const k[] = { "glass_background_", "glass_foreground_", "displacement_map_l",
                                      "chromatic_aberration_l", "chromatic_aberration_map_l", "simple_rim_l",
@@ -14939,6 +14950,7 @@ static int rv_ws_air_cs(const char *fn) {
 }
 /* The self-test kernels WindowServer runs through a hand path by name: not from AIR. */
 static int rv_ws_cs_hand(const char *fn) { return rv_cs_selftest(fn); }
+#endif
 /* The function constants of 'fn' as mfcs takes them: every value it was given, resolved against
  * the function's AIR declarations by mf_air_resolve_constants (as Metal specialises: by the
  * declared name or index; values for constants the function does not declare are ignored; a
@@ -14967,8 +14979,14 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
      * without a hand path is run from its AIR as well (it used to get the placeholder pipeline,
      * whose dispatch only marks the outputs unusable, so draws that sample them were skipped).
      * A kernel QuartzCore renames or adds in an update is then translated, not silently lost. */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinMetalComputeName kernel = pectin_metal_compute_name(name);
+    if (kernel.builtin) return nil;
+    const int listed = kernel.listed;
+#else
     const int listed = rv_ws_air_cs(name);
     if (!listed && rv_ws_cs_hand(name)) return nil;
+#endif
     size_t bcSize = 0;
     const void *bc = rv_qc_air(name, &bcSize);
     if (!bc || !bcSize) {
@@ -15091,8 +15109,15 @@ static void rv_ws_air_prepare(PectinV3DRenderPipelineState *pso, id desc) {
     snprintf(w->vn, sizeof(w->vn), "%s", vn);
     snprintf(w->fn, sizeof(w->fn), "%s", fn);
     snprintf(w->spec, sizeof(w->spec), "%s", [pso->_fragName UTF8String] ? [pso->_fragName UTF8String] : fn);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    _Static_assert(RV_FS_SKIP == 0 && RV_FS_GENERIC == 6, "Metal render function types");
+    const PectinMetalRenderName render = pectin_metal_render_name(fn, pso->_rvFs, level);
+    w->glass = render.glass;
+    w->needsShader = render.needs_shader;
+#else
     w->glass = rv_ws_air_fs(fn);
     w->needsShader = pso->_rvFs == RV_FS_SKIP;
+#endif
     rv_rp_desc_state(&w->d, desc);
     w->d.vs_name = w->vn;
     w->d.fs_name = w->fn;
@@ -15121,10 +15146,15 @@ static void rv_ws_air_prepare(PectinV3DRenderPipelineState *pso, id desc) {
     w->d.fs_constants = (w->fc.set[0] | w->fc.set[1]) ? &w->fc : NULL;
     /* With fc_generic (function constant 0) QuartzCore's uber shader reads what to do from its FragmentShaderConfig.
      * Compiled as a whole it is over 55,000 instructions. */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    w->d.fs_config = render.generic && (w->fc.set[0] & 1u) && w->fc.bytes[0][0];
+    if (render.compile_now) rv_ws_air_make(pso);
+#else
     w->d.fs_config = pso->_rvFs == RV_FS_GENERIC && pectin_has_prefix(fn, "fixed_frag_") && (w->fc.set[0] & 1u) && w->fc.bytes[0][0];
     /* made now if the current level runs it, else at its first draw under a level that does
      * (state 1: rv_ws_air_draw) */
     if (level == 2 || (level == 1 && (w->glass || w->needsShader))) rv_ws_air_make(pso);
+#endif
 }
 static struct { uint64_t draws, passes, compiling, declined, lost; } gRvAirStat;
 static void rv_ws_air_decline(PectinV3DRenderPipelineState *pso, const char *why) {
@@ -15573,6 +15603,7 @@ typedef void (*rv_libasync2_fn)(id, SEL, id, id, id);
  * from them are not the compositor's: they come from Apple's front end as in an application and
  * run from their AIR (mfcs). So do HDRProcessing's, which adapt HDR videos to an SDR display.
  * The compositor's own libraries stay the built-in one. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static int rv_ws_foreign_path(const char *p) {
     static const char *const kDirs[] = {
         "/System/Library/Frameworks/CoreImage.framework/",
@@ -15588,11 +15619,16 @@ static int rv_ws_foreign_path(const char *p) {
     }
     return 0;
 }
+#endif
 static int rv_ws_foreign_lib(id pathOrURL) {
     if (!gDev.isWindowServer || !pathOrURL) return 0;
     id s = [pathOrURL respondsToSelector:@selector(path)] ? [pathOrURL path] : pathOrURL;
     if (!s || ![s respondsToSelector:@selector(UTF8String)]) return 0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const int r = pectin_metal_library_source([s UTF8String]).foreign;
+#else
     const int r = rv_ws_foreign_path([s UTF8String]);
+#endif
     if (r) {
         static int sLogs = 0;
         if (sLogs < 16) { ++sLogs; char m[300]; snprintf(m, sizeof(m), "library %s from Apple's front end (AIR kernels)", [s UTF8String]); pectin_public_log(m); }
@@ -15607,10 +15643,15 @@ static id rv_lib_tag(id lib, id src) {
          : [src respondsToSelector:@selector(path)] ? rv_msg_o(src, @selector(path)) : src;
     const char *p = s && [s respondsToSelector:@selector(UTF8String)] ? [s UTF8String] : NULL;
     if (!p) return lib;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinMetalSource source = pectin_metal_library_source(p);
+    if (source.library) ((PectinV3DLibrary *)lib)->_rvSrc = source.library;
+#else
     if (rv_contains(p, "/QuartzCore.framework"))
         ((PectinV3DLibrary *)lib)->_rvSrc = RV_LIB_QUARTZCORE;
     else if (rv_contains(p, "/SkyLight.framework"))
         ((PectinV3DLibrary *)lib)->_rvSrc = RV_LIB_SKYLIGHT;
+#endif
     return lib;
 }
 /* a stitched library of functions from such libraries (none of them built-in) */

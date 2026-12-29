@@ -55,15 +55,19 @@ unsafe extern "C" fn pectin_metal_classify(
 }
 
 /// # Safety
-/// A non-null name must be a readable, immutable, NUL-terminated C string for this call.
+/// Each non-null name must be a readable, immutable, NUL-terminated C string for this call.
 // SAFETY: Unique native/draw.h symbol for the application pipeline.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_generic_fragment(name: *const c_char) -> bool {
-    if name.is_null() {
+unsafe extern "C" fn pectin_metal_application_fragment(
+    vertex: *const c_char,
+    fragment: *const c_char,
+) -> bool {
+    if vertex.is_null() || fragment.is_null() {
         return false;
     }
-    // SAFETY: The application pipeline supplies its fragment's live UTF8String.
-    draw::generic_fragment(unsafe { CStr::from_ptr(name) }.to_bytes())
+    // SAFETY: The application pipeline supplies both live UTF8Strings.
+    let (vertex, fragment) = unsafe { (CStr::from_ptr(vertex), CStr::from_ptr(fragment)) };
+    draw::application_fragment(vertex.to_bytes(), fragment.to_bytes())
 }
 
 /// # Safety

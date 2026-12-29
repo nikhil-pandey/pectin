@@ -27,7 +27,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | Deferred command buffers and queues | [Operation order and barriers](src/recording.rs), [recorder, event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
-| `rv_qc_air` and `rv_ws_fn_air` | [Metal library selection and AIR lookup](src/metallib.rs) | Map system libraries and retain the function names |
+| `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
 ### WindowServer Metal libraries
@@ -37,6 +37,12 @@ archive. It scans the tagged function list in order. A matching name must includ
 match decides the result, including a miss for missing or invalid bitcode. Checked subslices also reject offsets
 and sizes that would wrap when added. Known origins select exactly one library. Untagged render functions try
 QuartzCore first, then SkyLight. Compute, tile and named fragment constant lookups use QuartzCore directly.
+
+Library paths select the source tag and the system libraries handled by Apple's front end. Compute pipeline
+creation and dispatch use the same SAXPY and fill aliases. Other WindowServer kernels still try QuartzCore AIR,
+including names outside the known list. Render names determine which passes compile immediately and which
+can use a generic fragment configuration. Objective-C checks function constant zero after resolving the selected
+AIR. Application pipelines use the [vertex prefix and fragment grammar](src/draw.rs) together.
 
 The [native mapper](../../graphics/metal/device.m) leaves read-only mappings in place for the lifetime of the plug-in.
 Deferred pipeline workers can still hold their bitcode after lookup returns. The [Rust adapter](src/metallib_ffi.rs)

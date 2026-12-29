@@ -44,10 +44,10 @@ _Static_assert(sizeof(PectinMetalRoute) == 4 && _Alignof(PectinMetalRoute) == 1 
                offsetof(PectinMetalRoute, skip) == 2 && offsetof(PectinMetalRoute, dynamic) == 3 &&
                sizeof(PectinMetalAir) == 1, "Metal draw route");
 
-// Borrow NUL-terminated shader names only until return. Only the application name may be null.
+// Borrow NUL-terminated shader names only until return. Only the application names may be null.
 PectinMetalClassification pectin_metal_classify(const char *vertex, const char *fragment, bool descriptor,
                                                bool glass, bool bvcm, bool vcm_as_image);
-bool pectin_metal_generic_fragment(const char *name);
+bool pectin_metal_application_fragment(const char *vertex, const char *fragment);
 // For a non-null configuration of at least 40 bytes, lend the count at
 // byte 36 and the first byte of each active 16-byte record until return.
 PectinMetalRoute pectin_metal_draw_route(PectinMetalShader shader, size_t primitive, bool forced, bool air, uint8_t mask,

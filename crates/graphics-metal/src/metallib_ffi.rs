@@ -4,7 +4,7 @@
     reason = "native/metallib.h supplies process-lifetime mappings and borrowed Metal names"
 )]
 
-use crate::metallib;
+use crate::metallib::{self, Compute, Render, Source};
 use core::ffi::{CStr, c_char};
 use core::mem::offset_of;
 use core::ptr;
@@ -25,12 +25,53 @@ struct Code {
 }
 
 const _: () = {
+    assert!(size_of::<Source>() == 8 && align_of::<Source>() == 4);
+    assert!(offset_of!(Source, library) == 0 && offset_of!(Source, foreign) == 4);
+    assert!(size_of::<Compute>() == 3 && align_of::<Compute>() == 1);
+    assert!(offset_of!(Compute, builtin) == 0 && offset_of!(Compute, saxpy) == 1);
+    assert!(offset_of!(Compute, listed) == 2);
+    assert!(size_of::<Render>() == 4 && align_of::<Render>() == 1);
+    assert!(offset_of!(Render, glass) == 0 && offset_of!(Render, needs_shader) == 1);
+    assert!(offset_of!(Render, generic) == 2 && offset_of!(Render, compile_now) == 3);
     assert!(size_of::<Mapping>() == 16 && align_of::<Mapping>() == 8);
     assert!(offset_of!(Mapping, bytes) == 0 && offset_of!(Mapping, length) == 8);
     assert!(size_of::<Code>() == 24 && align_of::<Code>() == 8);
     assert!(offset_of!(Code, bytes) == 0 && offset_of!(Code, length) == 8);
     assert!(offset_of!(Code, origin) == 16);
 };
+
+/// # Safety
+/// Keep any non-null UTF8String live until return.
+// SAFETY: Unique path classification entry in native/metallib.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_library_source(path: *const c_char) -> Source {
+    // SAFETY: The caller holds the path or URL throughout classification.
+    let path = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path) }.to_bytes());
+    metallib::source(path.unwrap_or_default())
+}
+
+/// # Safety
+/// Keep any non-null UTF8String live until return.
+// SAFETY: Creation and dispatch use the same native/metallib.h entry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_compute_name(name: *const c_char) -> Compute {
+    // SAFETY: The caller holds the compute function or pipeline until return.
+    let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) }.to_bytes());
+    metallib::compute(name.unwrap_or_default())
+}
+
+/// # Safety
+/// Borrow a live NUL-terminated fragment name for this call.
+// SAFETY: Unique WindowServer pipeline classification entry in native/metallib.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_render_name(
+    name: *const c_char,
+    fragment: i32,
+    level: i32,
+) -> Render {
+    // SAFETY: The creator checked the name before allocating the pipeline.
+    metallib::render(unsafe { CStr::from_ptr(name) }.to_bytes(), fragment, level)
+}
 
 type Open = unsafe extern "C" fn(i32) -> Mapping;
 

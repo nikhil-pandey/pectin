@@ -1,11 +1,92 @@
 //! WindowServer shader library selection and AIR lookup from graphics/metal/device.m at 63f7599.
 #![forbid(unsafe_code)]
 
+use crate::draw::{Fragment, contains};
 use core::ffi::CStr;
 
 pub(crate) const QUARTZ_CORE: i32 = 1;
 pub(crate) const SKY_LIGHT: i32 = 2;
 const HEADER: usize = 0x58;
+
+#[repr(C)]
+pub(crate) struct Source {
+    pub library: i32,
+    pub foreign: bool,
+}
+
+pub(crate) fn source(path: &[u8]) -> Source {
+    let library = if contains(path, b"/QuartzCore.framework") {
+        QUARTZ_CORE
+    } else if contains(path, b"/SkyLight.framework") {
+        SKY_LIGHT
+    } else {
+        0
+    };
+    let foreign = path.starts_with(b"/System/Library/Frameworks/CoreImage.framework/")
+        || path.starts_with(b"/System/Library/Frameworks/MetalPerformanceShaders.framework/")
+        || path.starts_with(b"/System/Library/PrivateFrameworks/HDRProcessing.framework/");
+    Source { library, foreign }
+}
+
+#[repr(C)]
+pub(crate) struct Compute {
+    pub builtin: bool,
+    pub saxpy: bool,
+    pub listed: bool,
+}
+
+pub(crate) fn compute(name: &[u8]) -> Compute {
+    let saxpy = matches!(name, b"cs_saxpy_f32" | b"pectin_cs_saxpy" | b"saxpy");
+    let fill = matches!(name, b"cs_fill_u32" | b"pectin_cs_fill" | b"fill_u32");
+    const LIST: &[&[u8]] = &[
+        b"variable_blur_copy_base_mip_compute",
+        b"variable_blur_downsample_compute",
+        b"blur_copy_compute",
+        b"compute_clear",
+        b"compute_apl_fast",
+        b"narrow_blur_",
+        b"downsample_",
+        b"backdrop_capture_compute_tile_",
+    ];
+    // Some render stages share a compute prefix. Only the two built-in
+    // self-test programs bypass the WindowServer AIR lookup entirely.
+    Compute {
+        builtin: saxpy || fill,
+        saxpy,
+        listed: LIST.iter().any(|prefix| name.starts_with(prefix))
+            && !contains(name, b"_frag")
+            && !contains(name, b"_vert"),
+    }
+}
+
+#[repr(C)]
+pub(crate) struct Render {
+    pub glass: bool,
+    pub needs_shader: bool,
+    pub generic: bool,
+    pub compile_now: bool,
+}
+
+pub(crate) fn render(name: &[u8], fragment: i32, level: i32) -> Render {
+    const GLASS: &[&[u8]] = &[
+        b"glass_background_",
+        b"glass_foreground_",
+        b"displacement_map_l",
+        b"chromatic_aberration_l",
+        b"chromatic_aberration_map_l",
+        b"simple_rim_l",
+        b"rim_outline_l",
+        b"variable_blur_frag_l",
+    ];
+    let glass = GLASS.iter().any(|prefix| name.starts_with(prefix));
+    let needs_shader = fragment == Fragment::Skip as i32;
+    Render {
+        glass,
+        needs_shader,
+        generic: fragment == Fragment::Generic as i32 && name.starts_with(b"fixed_frag_"),
+        compile_now: level == 2 || (level == 1 && (glass || needs_shader)),
+    }
+}
 
 fn word<const N: usize>(bytes: &[u8], offset: usize) -> Option<[u8; N]> {
     bytes.get(offset..)?.first_chunk().copied()
