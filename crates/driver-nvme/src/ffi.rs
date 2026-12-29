@@ -185,30 +185,6 @@ pub unsafe extern "C" fn pectin_nvme_start(io: &Startup) -> bool {
     controller::start(io)
 }
 
-// SAFETY: Bus addresses are opaque words, never dereferenced by the encoder.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_identify(namespace: bool, address: u64) -> Command {
-    Command::identify(namespace, address)
-}
-
-// SAFETY: The log page address is a scalar bus address.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_health(address: u64) -> Command {
-    Command::health(address)
-}
-
-// SAFETY: The feature flag is copied by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_write_cache(enable: bool) -> Command {
-    Command::write_cache(enable)
-}
-
-// SAFETY: Returns a complete command by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_write_cache_state() -> Command {
-    Command::write_cache_state()
-}
-
 impl<'a> trim::Device for Trim<'a> {
     type Queue = Queue<'a>;
 

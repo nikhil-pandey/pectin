@@ -101,6 +101,32 @@ impl Command {
     }
 }
 
+// Standalone commands selected by the native controller. Only Identify
+// and the SMART log need the physical address of the scratch DMA page.
+#[repr(u32)]
+pub enum AdminRequest {
+    Controller,
+    FirstNamespace,
+    Health,
+    EnableCache,
+    DisableCache,
+    ReadCache,
+}
+
+impl AdminRequest {
+    pub fn command(self, physical: u64) -> Command {
+        use pectin_platform_pcie::dma;
+        match self {
+            Self::Controller => Command::identify(false, dma(physical)),
+            Self::FirstNamespace => Command::identify(true, dma(physical)),
+            Self::Health => Command::health(dma(physical)),
+            Self::EnableCache => Command::write_cache(true),
+            Self::DisableCache => Command::write_cache(false),
+            Self::ReadCache => Command::write_cache_state(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u32)]
 pub enum Outcome {
@@ -190,6 +216,7 @@ pub fn doorbell(id: u16, completion: bool, stride: u32) -> u32 {
 
 // An admin command has one synchronous owner from issue through completion.
 // The interrupt handler wakes that owner and never advances its queue.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Reply {
     pub value: u32,

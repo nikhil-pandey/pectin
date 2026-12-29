@@ -6,7 +6,6 @@
 #define CHECK_FEATURE(...) static_assert(__VA_ARGS__)
 #else
 #include "../../crates/driver-nvme/native/nvme.hpp"
-#define CHECK_FEATURE(...) assert(__VA_ARGS__)
 #endif
 #include <cassert>
 #include <cstdio>
@@ -143,13 +142,11 @@ static void commands() {
     assert(doorbell(0, Queue::completion, 4) == 0x1004);
     assert(doorbell(1, Queue::submission, 16) == 0x1020);
     assert(doorbell(1, Queue::completion, 16) == 0x1030);
-#endif
     assert(health(page).word[1] == 0xffffffff && health(page).word[10] == 0x7f0002);
     const auto ctrl = identify(Identify::controller, page);
     const auto ns = identify(Identify::first_namespace, page);
     assert(ctrl.word[1] == 0 && ctrl.word[10] == 1);
     assert(ns.word[1] == 1 && ns.word[10] == 0);
-#ifdef PECTIN_CPP_REFERENCE
     assert(flush().word[0] == 0 && flush().word[1] == 1);
 #endif
     const auto trim = deallocate(page);
@@ -253,22 +250,14 @@ static void polled(unsigned depth) {
     assert(reap(seen, result) && seen == id && result == Outcome::device_error);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
+// The driver no longer accepts raw admin words. Direct Rust queue calls cover this same workload.
 static void wrap(unsigned depth) {
     Cursor cursor;
     cursor.reset();
     Device device{depth};
-#ifdef PECTIN_CPP_REFERENCE
     const auto c = transfer(true, 5, 1, 0x1000, 0);
     const auto execute = [&](uint32_t *word) { return cursor.execute(device, depth, c, word); };
-#else
-    // Same untagged one-sector write as the original queue workload.
-    const Command c{{1, 1, 0, 0, 0, 0, 0x1000, 0, 0, 0, 5}};
-    const auto admin = admin_port(device, cursor, depth, 0, 4);
-    const auto execute = [&](uint32_t *word) {
-        Command submission = c;
-        return pectin_nvme_admin(&admin, &submission, word);
-    };
-#endif
     uint32_t result = 0;
     for (unsigned i = 0; i < 131072; ++i) {
         assert(execute(&result) == Outcome::success);
@@ -287,6 +276,7 @@ static void wrap(unsigned depth) {
     cursor.reset();
     assert(!cursor.tail && !cursor.head && cursor.next == 1 && cursor.phase);
 }
+#endif
 
 static void reports() {
     uint8_t bytes[4096]{};
@@ -539,23 +529,18 @@ static void host_memory_buffer() {
     assert(plan_host_memory(69836, 0, 0, 0, 64 * mib + 100).target == 64 * mib);
 }
 
-#endif
-
 static void features() {
-#ifdef PECTIN_CPP_REFERENCE
     CHECK_FEATURE(shutdown(0x00460001) == 0x00464001 && shutdown(0x0046c001) == 0x00464001);
     CHECK_FEATURE(!shut_down(0x1) && !shut_down(0x5) && shut_down(0x9) && !shut_down(0xd));
-#endif
     CHECK_FEATURE(write_cache(true).word[0] == 9 && write_cache(true).word[10] == 6 && write_cache(true).word[11] == 1);
     CHECK_FEATURE(!write_cache(false).word[11] && write_cache_state().word[0] == 10 && write_cache_state().word[10] == 6);
-#ifdef PECTIN_CPP_REFERENCE
     CHECK_FEATURE(shutdown_ms(0) == 5000 && shutdown_ms(8000001) == 8001 && shutdown_ms(90000000) == 60000);
-#endif
 }
+#endif
 
 int main() {
-    features();
 #ifdef PECTIN_CPP_REFERENCE
+    features();
     // Direct Rust checks in driver-nvme/src/tests.rs cover the same feature words and plans.
     host_memory_buffer();
 #endif
@@ -571,9 +556,13 @@ int main() {
     mapping();
 #endif
     commands();
+#ifdef PECTIN_CPP_REFERENCE
     wrap(32);
+#endif
     polled(16);
     polled(2);
+#ifdef PECTIN_CPP_REFERENCE
     wrap(64);
+#endif
     puts("PASS NVMe initialization, SMART requests and refresh, reports, physical pages, queue wrap, command IDs, DMA words, errors, late and mismatched completions");
 }

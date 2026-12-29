@@ -2,6 +2,9 @@
 
 The [controller](src/controller.rs) configures the two queue pairs. Startup and standalone admin commands share
 the [synchronous admin queue](src/queue.rs). Each admin command has one owner through completion.
+The native caller selects Identify, SMART or a write cache operation. Rust builds and tags its private
+command, converting the scratch page address for Identify and SMART. Native code retains the page and
+snapshots the completed data before issuing the next transfer.
 
 Controller capability decoding checks the 4 KiB page requirement with the doorbell stride and timeout.
 Startup polls status every 100 µs. Shutdown uses 1 ms intervals and the controller's reported exit time

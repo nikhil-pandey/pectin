@@ -388,12 +388,11 @@ bool admin_command(NvmeDriver &d, const protocol::Command &cmd, uint64_t timeout
     return issue_locked(d, d.admin_q, cmd, timeout_us, value) == protocol::Outcome::success;
 }
 #else
-// Each caller supplies a fresh encoded command. Let Rust tag that storage directly.
-bool admin_command(NvmeDriver &d, protocol::Command cmd, uint64_t timeout_us,
+bool admin_command(NvmeDriver &d, protocol::AdminRequest request, uint64_t timeout_us,
                    uint32_t *value = nullptr) noexcept {
     QueuePort port{d, d.admin_q, timeout_us};
     const auto admin = port.admin();
-    return protocol::pectin_nvme_admin(&admin, &cmd, value) == protocol::Outcome::success;
+    return protocol::pectin_nvme_admin(&admin, request, d.scratch_dma.phys, value) == protocol::Outcome::success;
 }
 #endif
 
@@ -1033,8 +1032,12 @@ bool sample_health_locked(NvmeDriver &d, uint64_t timeout_us) noexcept {
     const uint64_t now = now_usec();
     const bool refresh = now >= d.health.next_us;
     if (!d.health.sample(now, d.info.smart, [&]() -> const uint8_t * {
+#ifdef PECTIN_CPP_REFERENCE
         const auto dma = platform::phys_to_bcm2712_dma(d.scratch_dma.phys);
         if (!admin_command(d, protocol::health(dma), timeout_us)) return nullptr;
+#else
+        if (!admin_command(d, protocol::AdminRequest::health, timeout_us)) return nullptr;
+#endif
         platform::dsb_ld();
         return d.scratch_dma.as<const uint8_t>();
     })) return false;
@@ -1050,15 +1053,25 @@ bool sample_health_locked(NvmeDriver &d, uint64_t timeout_us) noexcept {
 }
 
 bool nvme_identify_and_smart(NvmeDriver &d) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     const auto dma = platform::phys_to_bcm2712_dma(d.scratch_dma.phys);
     const Report report{d.scratch_dma.as<const uint8_t>()};
     const auto read = [&](protocol::Identify target) noexcept {
         return admin_command(d, protocol::identify(target, dma), 2000000ULL);
     };
     if (!read(protocol::Identify::controller)) return false;
+#else
+    const Report report{d.scratch_dma.as<const uint8_t>()};
+    if (!admin_command(d, protocol::AdminRequest::controller, 2000000ULL)) return false;
+#endif
     smart::snapshot(d.controller_id, report);
     report.controller(d.info);
+#ifdef PECTIN_CPP_REFERENCE
     if (!read(protocol::Identify::first_namespace) || !report.first_namespace(d.info)) return false;
+#else
+    if (!admin_command(d, protocol::AdminRequest::first_namespace, 2000000ULL) ||
+        !report.first_namespace(d.info)) return false;
+#endif
     smart::snapshot(d.namespace_id, report);
     sample_health_locked(d, 1000000ULL);
     return true;
@@ -1610,7 +1623,12 @@ IOReturn blk_setWriteCacheState(void *, bool enable) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     if (!g_nvme->info.supports_vwc) return kIOReturnUnsupported;
     platform::ScopedIoLock guard(g_nvme->lock);
+#ifdef PECTIN_CPP_REFERENCE
     if (!admin_command(*g_nvme, protocol::write_cache(enable), 1000000ULL)) return kIOReturnIOError;
+#else
+    const auto request = enable ? protocol::AdminRequest::enable_cache : protocol::AdminRequest::disable_cache;
+    if (!admin_command(*g_nvme, request, 1000000ULL)) return kIOReturnIOError;
+#endif
     g_nvme->write_cache = enable;
     return kIOReturnSuccess;
 }
@@ -2212,7 +2230,11 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
     }
     setup_host_memory(*drv);
     uint32_t cache = 0;
+#ifdef PECTIN_CPP_REFERENCE
     if (drv->info.supports_vwc && admin_command(*drv, protocol::write_cache_state(), 1000000ULL, &cache))
+#else
+    if (drv->info.supports_vwc && admin_command(*drv, protocol::AdminRequest::read_cache, 1000000ULL, &cache))
+#endif
         drv->write_cache = cache & 1;
 
     drv->online = true;

@@ -15,7 +15,11 @@ constexpr uint32_t admin_depth = 32, io_depth = 64;
 
 enum Register : uint32_t { cap_low = 0, cap_high = 4, version = 8, config = 0x14, status = 0x1c };
 enum class Queue { submission, completion };
-enum class Identify { controller, first_namespace };
+enum class AdminRequest : uint32_t { controller, first_namespace, health, enable_cache, disable_cache, read_cache };
+static_assert(sizeof(AdminRequest) == 4 && alignof(AdminRequest) == 4);
+static_assert(uint32_t(AdminRequest::controller) == 0 && uint32_t(AdminRequest::first_namespace) == 1);
+static_assert(uint32_t(AdminRequest::health) == 2 && uint32_t(AdminRequest::enable_cache) == 3);
+static_assert(uint32_t(AdminRequest::disable_cache) == 4 && uint32_t(AdminRequest::read_cache) == 5);
 enum class Outcome : uint32_t { success, device_error, no_retry, out_of_sync, timeout };
 
 struct alignas(64) Command {
@@ -125,21 +129,11 @@ extern "C" {
 Timing pectin_nvme_timing(uint32_t, uint32_t) noexcept;
 bool pectin_nvme_stop(const Startup *, uint32_t, uint32_t) noexcept;
 bool pectin_nvme_start(const Startup *) noexcept;
-Command pectin_nvme_identify(bool, uint64_t) noexcept;
-Command pectin_nvme_health(uint64_t) noexcept;
-Command pectin_nvme_write_cache(bool) noexcept;
-Command pectin_nvme_write_cache_state() noexcept;
 bool pectin_nvme_discard(uint64_t, uint64_t, uint64_t (*capacity)() noexcept, const Trim *) noexcept;
 bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t, const Trim *) noexcept;
 }
 
 inline Timing Timing::decode(uint32_t low, uint32_t high) noexcept { return pectin_nvme_timing(low, high); }
-inline Command identify(Identify target, uint64_t address) noexcept {
-    return pectin_nvme_identify(target == Identify::first_namespace, address);
-}
-inline Command health(uint64_t address) noexcept { return pectin_nvme_health(address); }
-inline Command write_cache(bool enable) noexcept { return pectin_nvme_write_cache(enable); }
-inline Command write_cache_state() noexcept { return pectin_nvme_write_cache_state(); }
 
 enum class Offer : uint32_t { disabled, no_list, unavailable, enabled };
 
@@ -393,8 +387,8 @@ PollResult poll(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_
     return pectin_nvme_poll(&callbacks, &buffer, &state, start);
 }
 
-// The caller exclusively lends its submission command for in-place tagging.
-extern "C" Outcome pectin_nvme_admin(const Admin *, Command *, uint32_t *) noexcept;
+// The owner lends the scratch DMA page for Identify and SMART requests.
+extern "C" Outcome pectin_nvme_admin(const Admin *, AdminRequest, uint64_t, uint32_t *) noexcept;
 
 // The owner serializes this cursor and keeps both rings live until return.
 template<auto port>
