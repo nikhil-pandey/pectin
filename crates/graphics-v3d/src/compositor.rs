@@ -14,7 +14,9 @@ use crate::{device_ffi, job_ffi};
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 
-pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tracing};
+pub use crate::device_ffi::{
+    now_ns, record_flush, record_latency, record_mfws, record_sync, tracing,
+};
 pub use crate::iokit::ffi::note_write;
 pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};

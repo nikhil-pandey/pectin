@@ -155,16 +155,29 @@ struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *
 /* The outer clear runs unlocked. Its hardware attempt and fallback draw
  * each acquire and release g_lock. The inner clear runs under that lock
  * and switches targets before recording. Colors and vertices are borrowed. */
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_clear_surface(uint32_t conn, const struct mfws_surface *, struct pectin_surface, struct pectin_color,
    bool (*hardware)(uint32_t, const struct mfws_surface *, const struct pectin_color *),
    bool (*draw)(uint32_t, const struct mfws_surface *, const struct pectin_quad *));
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, const struct mfws_surface *,
    const struct pectin_color *, void (*replace)(const struct pectin_color *),
    bool (*begin)(const struct mfws_surface *, const struct pectin_color *));
 #else
-bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, struct mfws_ref,
-   const struct mfws_surface *, const struct pectin_color *, void (*replace)(const struct pectin_color *));
+/* The frame points at uninitialized storage for a possible draw. Prepare
+ * initializes it for one synchronous call, borrowing the six vertices. */
+struct pectin_clear_ops {
+   const struct pectin_draw_ops *draw;
+   struct pectin_surface (*fields)(const struct mfws_surface *);
+   struct pectin_target_key (*target)(const struct mfws_surface *);
+   void (*replace)(const struct pectin_color *);
+   void (*prepare)(struct mfws_draw *, const struct mfws_surface *, const struct pectin_quad *);
+};
+_Static_assert(sizeof(struct pectin_clear_ops) == 40 && _Alignof(struct pectin_clear_ops) == 8 &&
+               offsetof(struct pectin_clear_ops, draw) == 0 && offsetof(struct pectin_clear_ops, fields) == 8 &&
+               offsetof(struct pectin_clear_ops, target) == 16 && offsetof(struct pectin_clear_ops, replace) == 24 &&
+               offsetof(struct pectin_clear_ops, prepare) == 32, "clear operations");
+bool pectin_submit_clear(const struct pectin_clear_ops *, uint32_t conn, const struct mfws_surface *,
+                         const float rgba[4], struct mfws_draw *, void *frame);
 #endif
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)

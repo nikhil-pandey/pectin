@@ -47,9 +47,8 @@ struct pectin_texture_ops {
 struct pectin_binding_status { const char *reason; bool ready; };
 struct blur_region { uint32_t x, y, w, h, size; };
 struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
-struct pectin_draw_result { int status; uint64_t sequence; };
 
-/* The draw stays live until submission returns. Project only the active
+/* Enter unlocked. The draw stays live until submission returns. Project only the active
  * fields. After validation, prepare copies the stages into the frame and
  * returns the full target key. No callback retains a borrowed pointer. */
 struct pectin_draw_ops {
@@ -60,6 +59,7 @@ struct pectin_draw_ops {
    struct pectin_target_key (*prepare)(void *frame, const struct stage_draw *);
    const struct pectin_render_ops *render;
    void (*log)(uint32_t number, const char *reason, const struct mfws_draw *);
+   const struct pectin_session *session;
 };
 
 /* Supply normalized stages, two initialized read references, and disjoint
@@ -72,14 +72,15 @@ struct pectin_binding_status pectin_bind_textures(const struct pectin_texture_op
    const struct pectin_draw_plan *, const struct pectin_draw_room *, struct mf_bo *const *, struct pectin_bound *);
 struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, const struct pectin_bound *,
                                             struct blur_region, uint32_t capacity);
-struct pectin_draw_result pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn,
-                                             const struct mfws_draw *, void *frame, bool alone);
+/* A standalone draw lends an exclusive sequence output. Ordinary draws pass NULL. */
+int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *, void *frame,
+                      uint64_t *sequence);
 
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(pectin_draw_ops, 56, 8);
+CHECK_LAYOUT(pectin_draw_ops, 64, 8);
 CHECK_FIELD(pectin_draw_ops, setup, 0);
 CHECK_FIELD(pectin_draw_ops, fields, 8);
 CHECK_FIELD(pectin_draw_ops, texture, 16);
@@ -87,6 +88,7 @@ CHECK_FIELD(pectin_draw_ops, destination, 24);
 CHECK_FIELD(pectin_draw_ops, prepare, 32);
 CHECK_FIELD(pectin_draw_ops, render, 40);
 CHECK_FIELD(pectin_draw_ops, log, 48);
+CHECK_FIELD(pectin_draw_ops, session, 56);
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);
@@ -135,9 +137,6 @@ CHECK_LAYOUT(pectin_blur_copy, 8, 4);
 CHECK_FIELD(pectin_blur_copy, offset, 0);
 CHECK_FIELD(pectin_blur_copy, ready, 4);
 CHECK_FIELD(pectin_blur_copy, allocate, 5);
-CHECK_LAYOUT(pectin_draw_result, 16, 8);
-CHECK_FIELD(pectin_draw_result, status, 0);
-CHECK_FIELD(pectin_draw_result, sequence, 8);
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD
 #endif

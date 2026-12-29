@@ -159,9 +159,36 @@ gpu_environment(void)
    return value ? (uint8_t)value[0] : 0;
 }
 
+static void
+lock_compositor(void)
+{
+   pthread_mutex_lock(&g_lock);
+}
+
+static void
+unlock_compositor(void)
+{
+   pthread_mutex_unlock(&g_lock);
+}
+
+static void
+log_resume(void)
+{
+   logf_("mfws: GPU path on again");
+}
+
+static const struct pectin_session g_session = {
+   .lock = lock_compositor, .unlock = unlock_compositor,
+   .environment = gpu_environment, .resumed = log_resume, .recovery = &g_recovery,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .clock = mf_perf_now_ns,
+#endif
+};
+
 int
 mfws_enabled(void)
 {
+#if 0 /* Retain the previous pause and recovery sequence for upstream changes. */
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    const uint32_t path = pectin_ws_probe(gpu_environment, mf_perf_now_ns);
 #else
@@ -178,6 +205,9 @@ mfws_enabled(void)
       logf_("mfws: GPU path on again");
    pthread_mutex_unlock(&g_lock);
    return !pectin_ws_dead();
+#else
+   return pectin_ws_enabled(&g_session);
+#endif
 }
 
 #if 0 /* Retain the original allocation and cache setup for upstream changes. */
@@ -785,11 +815,13 @@ submit_batch_locked(enum pectin_send mode)
    return pectin_order_submit(&g_order, mode);
 }
 
+#if 0 /* Rust performs the drain under the timed flush lock. */
 static bool
 flush_locked(void)
 {
    return submit_batch_locked(PECTIN_DRAIN);
 }
+#endif
 
 static struct pectin_displays g_twins; /* onepass, under g_lock */
 
@@ -1250,12 +1282,13 @@ prepare_frame(void *context, const struct stage_draw *stages)
 
 static const struct pectin_draw_ops g_draw = {
    .setup = &g_setup, .fields = stage_fields, .texture = stage_format, .destination = destination_fields,
-   .prepare = prepare_frame, .render = &g_render, .log = log_decline,
+   .prepare = prepare_frame, .render = &g_render, .log = log_decline, .session = &g_session,
 };
 
 int
 mfws_draw(uint32_t conn, const struct mfws_draw *d)
 {
+#if 0 /* Retain the previous draw sequence for upstream comparison. */
    if (!mfws_enabled())
       return 0;
    pthread_mutex_lock(&g_lock);
@@ -1263,11 +1296,16 @@ mfws_draw(uint32_t conn, const struct mfws_draw *d)
    const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, false);
    pthread_mutex_unlock(&g_lock);
    return result.status;
+#else
+   struct draw_frame frame = {.draw = d};
+   return pectin_submit_draw(&g_draw, conn, d, &frame, NULL);
+#endif
 }
 
 int
 mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
 {
+#if 0 /* Retain the previous standalone draw sequence for upstream comparison. */
    *seq = 0;
    if (!mfws_enabled())
       return 0;
@@ -1277,6 +1315,10 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
    *seq = result.sequence;
    pthread_mutex_unlock(&g_lock);
    return result.status;
+#else
+   struct draw_frame frame = {.draw = d};
+   return pectin_submit_draw(&g_draw, conn, d, &frame, seq);
+#endif
 }
 
 void
@@ -1412,7 +1454,6 @@ begin_clear(const struct mfws_surface *dst, const struct pectin_color *color)
 {
    return begin_locked(dst, color->rgba);
 }
-#endif
 
 static bool
 hardware_clear(uint32_t conn, const struct mfws_surface *dst, const struct pectin_color *color)
@@ -1446,14 +1487,40 @@ draw_clear(uint32_t conn, const struct mfws_surface *dst, const struct pectin_qu
    d.count = 6;
    return mfws_draw(conn, &d);
 }
+#else
+static void
+prepare_clear_draw(struct mfws_draw *draw, const struct mfws_surface *dst, const struct pectin_quad *quad)
+{
+   memset(draw, 0, sizeof(*draw));
+   draw->dst = *dst;
+   draw->op = MFWS_OP_COLOR;
+   draw->blend = MFWS_BLEND_NONE;
+   draw->write_mask = 15;
+   draw->clip_x1 = (int)dst->width;
+   draw->clip_y1 = (int)dst->height;
+   draw->verts = quad->vertices;
+   draw->count = 6;
+}
+
+static const struct pectin_clear_ops g_clear = {
+   .draw = &g_draw, .fields = clear_fields, .target = target_key,
+   .replace = replace_clear, .prepare = prepare_clear_draw,
+};
+#endif
 
 int
 mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    if (!mfws_enabled() || !dst || !rgba || !dst->width || !dst->height)
       return 0;
    const struct pectin_color input = {{rgba[0], rgba[1], rgba[2], rgba[3]}};
    return pectin_clear_surface(conn, dst, clear_fields(dst), input, hardware_clear, draw_clear);
+#else
+   struct mfws_draw draw;
+   struct draw_frame frame = {.draw = &draw};
+   return pectin_submit_clear(&g_clear, conn, dst, rgba, &draw, &frame);
+#endif
 }
 
 int
@@ -1514,12 +1581,16 @@ mfws_flush(void)
 {
    if (!g_inited)
       return;
+#if 0 /* Retain the previous timed drain for upstream comparison. */
    const uint64_t t0 = mf_perf_now_ns();
    pthread_mutex_lock(&g_lock);
    const bool had_work = flush_locked();
    pthread_mutex_unlock(&g_lock);
    mf_perf_record_flush((uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)),
                         mf_perf_now_ns() - t0, had_work);
+#else
+   pectin_flush(&g_session, &g_order, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
+#endif
 }
 
 void
@@ -1571,6 +1642,7 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
 {
    if (!g_inited)
       return;
+#if 0 /* Retain the previous selective flush for upstream comparison. */
    if (PECTIN_GRAPHICS_DIAGNOSTICS) {
       /* All switch reads share the same cache under g_lock. Release it
        * before calling mfws_flush, which acquires the lock itself. */
@@ -1588,6 +1660,11 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
    pthread_mutex_unlock(&g_lock);
    mf_perf_record_flush((uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)),
                         mf_perf_now_ns() - t0, had_work);
+#else
+   const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
+   if (!pectin_try_flush_for(&g_session, &g_order, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
+      mfws_flush();
+#endif
 }
 
 const char *

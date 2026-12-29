@@ -77,8 +77,15 @@ bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
 void pectin_order_restore(const struct pectin_order *);
 void pectin_order_replay(const struct pectin_order *);
 uint64_t pectin_order_nowait(const struct pectin_order *);
-bool pectin_order_selective_flush(const struct pectin_order *);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
+#endif
+/* Enter unlocked. A disabled selective flush returns false after releasing
+ * the diagnostic lock so mfws_flush can capture its own caller. */
+struct pectin_session;
+void pectin_flush(const struct pectin_session *, const struct pectin_order *, uintptr_t caller);
+bool pectin_try_flush_for(const struct pectin_session *, const struct pectin_order *, uintptr_t caller,
+                          const uint32_t *handles, uint32_t count, bool diagnostics);
 uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);

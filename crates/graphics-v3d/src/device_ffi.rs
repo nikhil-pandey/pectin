@@ -514,9 +514,14 @@ unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, 
     });
 }
 
-// SAFETY: mfv3d.h supplies an address as an opaque uintptr_t key.
+#[cfg(test)]
+// SAFETY: The device comparison supplies an opaque uintptr_t key.
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_record_flush(caller: usize, ns: u64, had_work: bool) {
+    record_flush(caller, ns, had_work);
+}
+
+pub fn record_flush(caller: usize, ns: u64, had_work: bool) {
     with_frame(|frame| frame.counters.flush(ns));
     if had_work {
         trace_timing(TimedEvent::Flush, ns);

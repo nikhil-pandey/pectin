@@ -12,6 +12,7 @@ use crate::flight::Queue;
 use crate::order::Clear;
 use crate::order::{self, Jobs, Raster, State};
 use crate::recording::Recording;
+use crate::runtime_ffi::Session;
 use crate::schedule::HeldClear;
 use crate::storage::Buffer;
 use core::ffi::{CStr, c_void};
@@ -475,19 +476,65 @@ unsafe extern "C" fn pectin_order_nowait(native: &Native) -> u64 {
 }
 
 /// # Safety
-/// Supply the locked order.h callbacks. The diagnostic reader may inspect
-/// the shared switch cache only for the duration of this call.
-// SAFETY: Unique definition matching order.h.
+/// Enter without g_lock. Supply a synchronous, non-reentrant flush operation
+/// and a session with the compositor mutex and clock required by runtime.h.
+unsafe fn timed_flush(session: &Session, caller: usize, work: impl FnOnce() -> bool) {
+    // SAFETY: Start before acquiring the mutex to include any contention.
+    let start = unsafe { session.now_ns() };
+    // SAFETY: The operation returns after releasing all job borrows.
+    let had_work = unsafe { session.locked(work) };
+    // SAFETY: The native clock is valid on both sides of the lock.
+    let elapsed = unsafe { session.now_ns() }.wrapping_sub(start);
+    crate::v3d::record_flush(caller, elapsed, had_work);
+}
+
+/// # Safety
+/// Supply an unlocked session protecting the order.h storage. The caller
+/// address is an opaque performance key captured in the public native entry.
+// SAFETY: Unique order.h export for a full flush.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_selective_flush(native: &Native) -> bool {
-    order::selective_flush(&Driver(native))
+unsafe extern "C" fn pectin_flush(session: &Session, native: &Native, caller: usize) {
+    // SAFETY: Only the locked body accesses the job state.
+    unsafe {
+        timed_flush(session, caller, || {
+            order::submit(&mut Driver(native), order::DRAIN)
+        })
+    };
+}
+
+/// # Safety
+/// Supply the unlocked session as for pectin_flush. If a held clear is
+/// inspected, lend count readable, disjoint handles. Null is valid at zero.
+// SAFETY: Unique order.h export for a selective flush.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_try_flush_for(
+    session: &Session,
+    native: &Native,
+    caller: usize,
+    handles: *const u32,
+    count: u32,
+    diagnostics: bool,
+) -> bool {
+    // SAFETY: Read the switch under the same mutex as every other diagnostic.
+    // Release it before the ordinary native flush reacquires it and captures
+    // its own caller. Neither flush bills this switch lookup.
+    if diagnostics && !unsafe { session.locked(|| order::selective_flush(&Driver(native))) } {
+        return false;
+    }
+    // SAFETY: The synchronous operation borrows the handles only if needed.
+    unsafe {
+        timed_flush(session, caller, || {
+            pectin_order_flush_for(native, handles, count)
+        })
+    };
+    true
 }
 
 /// # Safety
 /// Supply locked native storage per order.h. On a held clear, provide
 /// count readable, disjoint handles for this call. Null is valid at zero.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
+// SAFETY: Only the comparison calls this operation by its order.h name.
+#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
 unsafe extern "C" fn pectin_order_flush_for(
     native: &Native,
     handles: *const u32,

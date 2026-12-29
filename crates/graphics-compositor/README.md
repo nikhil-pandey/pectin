@@ -11,10 +11,15 @@ cache. An unavailable user cache still allows startup. A replacement backend byp
 and requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
 buffers in order, completing all three attempts in a slot before deciding whether to continue.
 
+The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
+a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
+Standalone draws zero their sequence before the probe and publish the result before unlocking.
+
 The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends surface fields and opaque device resources
 to Rust. Rust checks the dimensions and format before selecting a scanout pair or planning a clear. The adapter
-reads the pair's layout only after validation. Hardware clear and draw callbacks retain their own lock scopes so
-a failed hardware clear can follow the existing draw path.
+reads the pair's layout only after validation. An empty [clear](src/drawing_ffi/render.rs) skips the color read.
+The hardware attempt releases the mutex before a fallback draw probes availability again. The native frame
+borrows all six vertices until the ordinary Rust draw returns.
 
 For each draw the native frame projects the active shader inputs. Rust resolves the texture slots before reading
 the blend mode, validates the projected destination, then requests the full target key. The frame keeps a copy
@@ -38,7 +43,8 @@ the same locked cache, including cached compilation failures. The Objective-C ad
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
 slot of the stationary native pipeline array. Each Mesa builder stays on the C stack for one synchronous
-[emitter](src/color_nir.rs) call. The fragment emitter borrows the program table after ID assignment.
+[emitter](src/color_nir.rs) call so Rust needs no copy of Mesa's private builder layout. The fragment emitter
+borrows the program table after ID assignment.
 [V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure. Only the comparison
 archive exports the two emitters by name.
 
@@ -70,6 +76,11 @@ The Rust scheduler owns the encoded command list. It releases the recording afte
 checks matching BOs for CPU sync and waits for their sequences as needed. A failed wait can return shared passes
 to their owners, so submission stops when recovery changes the recording. Successful submissions publish receipts
 before slot rotation. The slot keeps its storage until the GPU finishes and any post-sync completes.
+
+The public flush entries capture the native caller address used for profiling. [Rust](src/order_ffi.rs)
+times the full or selective flush from before lock acquisition through unlock. The optional `clearkeep`
+diagnostic runs under a separate lock before timing begins. When selected, it still calls the ordinary
+native flush entry so the profiler attributes the wait to the same caller.
 
 Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and native host checks. The
 `testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C

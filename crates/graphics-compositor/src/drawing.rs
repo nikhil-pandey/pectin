@@ -396,10 +396,9 @@ impl Bound {
     }
 }
 
-#[repr(C)]
 pub struct ResultCode {
-    status: i32,
-    sequence: u64,
+    pub(crate) status: i32,
+    pub(crate) sequence: u64,
 }
 
 pub fn draw(
@@ -479,6 +478,4 @@ const _: () = {
     assert!(size_of::<BlurCopy>() == 8 && align_of::<BlurCopy>() == 4);
     assert!(offset_of!(BlurCopy, offset) == 0 && offset_of!(BlurCopy, ready) == 4);
     assert!(offset_of!(BlurCopy, allocate) == 5);
-    assert!(size_of::<ResultCode>() == 16 && align_of::<ResultCode>() == 8);
-    assert!(offset_of!(ResultCode, status) == 0 && offset_of!(ResultCode, sequence) == 8);
 };

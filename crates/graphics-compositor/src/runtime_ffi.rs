@@ -21,6 +21,89 @@ type Device = *mut c_void;
 type Buffer = *mut c_void;
 
 #[repr(C)]
+pub(crate) struct Session {
+    lock: unsafe extern "C" fn(),
+    unlock: unsafe extern "C" fn(),
+    environment: unsafe extern "C" fn() -> u8,
+    resumed: unsafe extern "C" fn(),
+    recovery: *mut Recovery,
+    #[cfg(feature = "comparison")]
+    clock: Clock,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(align_of::<Session>() == 8);
+    assert!(offset_of!(Session, lock) == 0 && offset_of!(Session, unlock) == 8);
+    assert!(offset_of!(Session, environment) == 16 && offset_of!(Session, resumed) == 24);
+    assert!(offset_of!(Session, recovery) == 32);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Session, clock) == 40 && size_of::<Session>() == 48);
+    #[cfg(not(feature = "comparison"))]
+    assert!(size_of::<Session>() == 40);
+};
+
+impl Session {
+    /// # Safety
+    /// Enter without g_lock. Both operations must use the same native mutex.
+    /// The body must neither unwind nor reenter or release the lock.
+    pub(crate) unsafe fn locked<R>(&self, body: impl FnOnce() -> R) -> R {
+        // SAFETY: The callbacks refer to the process-wide compositor mutex.
+        unsafe { (self.lock)() };
+        let result = body();
+        // SAFETY: This thread owns the mutex until the body returns.
+        unsafe { (self.unlock)() };
+        result
+    }
+
+    /// # Safety
+    /// The comparison must supply a synchronous monotonic clock that can
+    /// be read both inside and outside g_lock.
+    pub(crate) unsafe fn now_ns(&self) -> u64 {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script owns the clock throughout this operation.
+        unsafe {
+            (self.clock)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        crate::v3d::now_ns()
+    }
+
+    /// # Safety
+    /// Enter without g_lock. The mutex guards recovery exclusively and
+    /// the environment, clock and log callbacks cannot reenter the session.
+    pub(crate) unsafe fn enabled(&self) -> bool {
+        // SAFETY: Neither the environment reader nor the clock needs g_lock.
+        let now = || unsafe { self.now_ns() };
+        // SAFETY: The reader returns just the first byte of PECTIN_WS_GPU.
+        match runtime::probe(|| unsafe { (self.environment)() }, now) {
+            Path::Off => return false,
+            Path::On => return true,
+            Path::CheckResume => {}
+        }
+        // SAFETY: Only the lock holder may recheck and clear the pause. The
+        // exclusive recovery borrow ends before logging and releasing g_lock.
+        unsafe {
+            self.locked(|| {
+                if runtime::resume(&mut *self.recovery, now) {
+                    (self.resumed)();
+                }
+            });
+        }
+        !runtime::dead()
+    }
+}
+
+/// # Safety
+/// Supply an unlocked session as required by Session::enabled.
+// SAFETY: Unique runtime.h definition for the public availability probe.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_enabled(session: &Session) -> bool {
+    // SAFETY: The native caller holds no compositor lock.
+    unsafe { session.enabled() }
+}
+
+#[repr(C)]
 struct Streams {
     compact: *mut Buffer,
     vertex: *mut Buffer,
@@ -108,9 +191,10 @@ impl Setup {
     }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked setup and borrowed connection as for Setup::initialize.
-// SAFETY: Unique runtime.h entry for hardware clears. Draws call initialize directly.
+// SAFETY: The comparison hardware clear retains its own startup entry.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ws_initialize(setup: &Setup, connection: u32) -> bool {
     // SAFETY: The caller holds the compositor lock through initialization.
@@ -153,6 +237,7 @@ unsafe extern "C" fn pectin_ws_install_backend(
     )
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply synchronous callbacks that return the first environment byte
 /// (zero for an absent variable) and monotonic nanoseconds without unwinding.
@@ -160,31 +245,23 @@ unsafe extern "C" fn pectin_ws_install_backend(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ws_probe(
     environment: unsafe extern "C" fn() -> u8,
-    #[cfg(feature = "comparison")] clock: Clock,
+    clock: Clock,
 ) -> Path {
-    #[cfg(feature = "comparison")]
     // SAFETY: The script lends a synchronous monotonic clock during this probe.
     let now = || unsafe { clock() };
-    #[cfg(not(feature = "comparison"))]
-    let now = crate::v3d::now_ns;
     // SAFETY: The environment callback stays valid throughout this probe.
     runtime::probe(|| unsafe { environment() }, now)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend recovery exclusively under g_lock. The clock must return monotonic
 /// nanoseconds without unwinding or reentering the compositor.
 // SAFETY: Unique definition matching runtime.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_resume(
-    recovery: &mut Recovery,
-    #[cfg(feature = "comparison")] clock: Clock,
-) -> bool {
-    #[cfg(feature = "comparison")]
+unsafe extern "C" fn pectin_ws_resume(recovery: &mut Recovery, clock: Clock) -> bool {
     // SAFETY: The scripted clock cannot access the borrowed recovery.
     let now = || unsafe { clock() };
-    #[cfg(not(feature = "comparison"))]
-    let now = crate::v3d::now_ns;
     runtime::resume(recovery, now)
 }
 

@@ -328,15 +328,48 @@ struct DrawOps<'a> {
     prepare: unsafe extern "C" fn(*mut c_void, &Stages) -> crate::display::Target,
     render: &'a render::Commands<'a>,
     log: unsafe extern "C" fn(u32, *const c_char, Draw),
+    session: &'a crate::runtime_ffi::Session,
 }
 
 /// # Safety
-/// Supply a locked controller and synchronous callbacks per drawing.h.
+/// Enter unlocked and supply synchronous callbacks per drawing.h.
 /// The native frame owns the live client draw and its temporary storage
 /// through this call. Projection callbacks may not retain the borrowed stages.
+/// A non-null sequence is an exclusive output for a standalone draw.
 // SAFETY: Unique drawing.h definition.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_draw(
+    ops: &DrawOps<'_>,
+    connection: u32,
+    draw: Draw,
+    frame: *mut c_void,
+    sequence: *mut u64,
+) -> i32 {
+    let alone = !sequence.is_null();
+    if alone {
+        // SAFETY: Zero the output even if the GPU is disabled.
+        unsafe { sequence.write(0) };
+    }
+    // SAFETY: The initial availability probe runs without the mutex.
+    if !unsafe { ops.session.enabled() } {
+        return 0;
+    }
+    // SAFETY: The native frame and draw stay live through submission. The
+    // standalone sequence must be published before another thread can draw.
+    unsafe {
+        ops.session.locked(|| {
+            let result = submit_locked(ops, connection, draw, frame, alone);
+            if alone {
+                sequence.write(result.sequence);
+            }
+            result.status
+        })
+    }
+}
+
+/// # Safety
+/// Hold g_lock with the controller, draw and frame required by drawing.h.
+unsafe fn submit_locked(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
@@ -369,11 +402,11 @@ unsafe extern "C" fn pectin_submit_draw(
 const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
-    assert!(size_of::<Request>() == 56 && align_of::<Request>() == 8);
+    assert!(size_of::<Request>() == 64 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, setup) == 0 && offset_of!(Request, fields) == 8);
     assert!(offset_of!(Request, texture) == 16 && offset_of!(Request, destination) == 24);
     assert!(offset_of!(Request, prepare) == 32 && offset_of!(Request, render) == 40);
-    assert!(offset_of!(Request, log) == 48);
+    assert!(offset_of!(Request, log) == 48 && offset_of!(Request, session) == 56);
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);

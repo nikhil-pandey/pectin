@@ -1,4 +1,4 @@
-/* Private compositor runtime. Probe, dead and statistics may run before
+/* Private compositor runtime. Enabled, dead and statistics may run before
  * g_lock. The caller holds it for all other operations. */
 #ifndef PECTIN_RUNTIME_H
 #define PECTIN_RUNTIME_H
@@ -12,6 +12,21 @@ struct pectin_ws_statistics {
    uint64_t draws, declined, failures, tris, fused_encs, hw_clears;
    struct pectin_timing timing;
 };
+
+/* Enter unlocked. The two mutex callbacks bracket synchronous, non-reentrant
+ * operations. Only the lock holder may use recovery and the resume log.
+ * The scripted clock must also work outside the lock. */
+struct pectin_session {
+   void (*lock)(void);
+   void (*unlock)(void);
+   uint8_t (*environment)(void);
+   void (*resumed)(void);
+   struct pectin_recovery *recovery;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   uint64_t (*clock)(void);
+#endif
+};
+bool pectin_ws_enabled(const struct pectin_session *);
 
 /* Setup runs under g_lock. The device, IOKit client, initialized flag,
  * indices and stream pointers are disjoint. Keep the device and backend
@@ -32,19 +47,16 @@ struct pectin_setup {
    void (*report)(uint32_t status);
    struct pectin_setup_streams (*streams)(int slot);
 };
-bool pectin_ws_initialize(const struct pectin_setup *, uint32_t conn);
 bool pectin_ws_install_backend(const struct pectin_setup *, const struct mf_backend_ops *,
                                void *backend, const char *log, const char *directory);
 
 bool pectin_ws_dead(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+bool pectin_ws_initialize(const struct pectin_setup *, uint32_t conn);
 void pectin_ws_force_backend(void);
 void pectin_ws_backend_ready(bool ready);
 uint32_t pectin_ws_probe(uint8_t (*environment)(void), uint64_t (*clock)(void));
 bool pectin_ws_resume(struct pectin_recovery *, uint64_t (*clock)(void));
-#else
-uint32_t pectin_ws_probe(uint8_t (*environment)(void));
-bool pectin_ws_resume(struct pectin_recovery *);
 #endif
 struct pectin_ws_failure pectin_ws_failure(struct pectin_recovery *, struct pectin_held_clear *, uint64_t now);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -64,6 +76,17 @@ struct pectin_ws_statistics pectin_ws_statistics(void);
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_session, 48, 8);
+CHECK_FIELD(pectin_session, clock, 40);
+#else
+CHECK_LAYOUT(pectin_session, 40, 8);
+#endif
+CHECK_FIELD(pectin_session, lock, 0);
+CHECK_FIELD(pectin_session, unlock, 8);
+CHECK_FIELD(pectin_session, environment, 16);
+CHECK_FIELD(pectin_session, resumed, 24);
+CHECK_FIELD(pectin_session, recovery, 32);
 CHECK_LAYOUT(pectin_setup_streams, 24, 8);
 CHECK_FIELD(pectin_setup_streams, compact, 0);
 CHECK_FIELD(pectin_setup_streams, vertex, 8);

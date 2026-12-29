@@ -1,6 +1,8 @@
 //! render.h operations. A native frame keeps the client draw live. The
 //! encoder holds the mapped stream addresses and optional tiled surface.
 
+#[cfg(not(feature = "comparison"))]
+use super::inputs::Source;
 use super::{Draw, Native, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
@@ -546,6 +548,86 @@ unsafe extern "C" fn pectin_render_draw(
     unsafe { record(ops, frame, draw, stages, target) }.into()
 }
 
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+struct ClearOps<'a> {
+    draw: &'a super::DrawOps<'a>,
+    fields: unsafe extern "C" fn(*const Source) -> Surface,
+    target: unsafe extern "C" fn(*const Source) -> Target,
+    replace: unsafe extern "C" fn(&Color),
+    prepare: unsafe extern "C" fn(*mut c_void, *const Source, &Quad),
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    type Ops = ClearOps<'static>;
+    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, draw) == 0 && offset_of!(Ops, fields) == 8);
+    assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, replace) == 24);
+    assert!(offset_of!(Ops, prepare) == 32);
+};
+
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Enter unlocked. Non-null inputs lend the surface's active fields and
+/// four color components on a nonempty surface. The frame points to the
+/// exclusive uninitialized draw. The prepare callback fills it for the
+/// synchronous draw only, retaining no vertices afterwards.
+// SAFETY: Sole definition of the production clear entry in render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_submit_clear(
+    ops: &ClearOps<'_>,
+    conn: u32,
+    dst: *const Source,
+    rgba: *const [f32; 4],
+    draw: *mut c_void,
+    frame: Frame,
+) -> bool {
+    // SAFETY: The availability check precedes every client read, even for
+    // rejected clears. Only inspect the height after a nonzero width.
+    if !unsafe { ops.draw.session.enabled() } || dst.is_null() || rgba.is_null() {
+        return false;
+    }
+    // SAFETY: The non-null surface lends these fields of its checked prefix.
+    if unsafe { (*dst).width == 0 || (*dst).height == 0 } {
+        return false;
+    }
+    // SAFETY: The client lends all four components on a nonempty surface.
+    let input = Color(unsafe { rgba.read() });
+    // SAFETY: The projection reads storage and VA only for a nonzero handle.
+    let surface = unsafe { (ops.fields)(dst) };
+    render::clear(
+        surface,
+        input,
+        // SAFETY: The lock protects device setup and both job slots. Only a
+        // validated hardware clear may request the full native target key.
+        |color| unsafe {
+            ops.draw.session.locked(|| {
+                if !ops.draw.setup.initialize(conn) {
+                    return false;
+                }
+                pectin_hardware_clear(
+                    ops.draw.render.textures.order,
+                    (ops.target)(dst),
+                    (*dst).reference,
+                    dst.cast(),
+                    color,
+                    ops.replace,
+                )
+            })
+        },
+        // SAFETY: The hardware attempt released g_lock. Both the six vertices
+        // and the initialized frame stay live through the ordinary draw, which
+        // must probe availability again before reacquiring the mutex.
+        |quad| unsafe {
+            (ops.prepare)(draw, dst, quad);
+            super::pectin_submit_draw(ops.draw, conn, draw, frame, core::ptr::null_mut()) != 0
+        },
+    )
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply a live destination and its active fields. Both callbacks must be
 /// synchronous, unwind-free and retain no temporary color or vertex pointer.
@@ -573,8 +655,8 @@ unsafe extern "C" fn pectin_clear_surface(
 /// # Safety
 /// Hold g_lock with a validated destination and color, with synchronous
 /// callbacks as specified in render.h. The fixture switches before entry.
-// SAFETY: Unique definition matching render.h.
-#[unsafe(no_mangle)]
+// SAFETY: Only the comparison calls this operation by its render.h name.
+#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
 unsafe extern "C" fn pectin_hardware_clear(
     order: &Native,
     target: Target,
