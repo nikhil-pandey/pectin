@@ -5,8 +5,9 @@
 )]
 
 use crate::hardware::El1;
+use crate::kept_sites::kept_slot;
+use crate::scalar;
 use core::arch::asm;
-use core::ffi::c_void;
 use core::ptr;
 use pectin_kernel_a76::Space;
 
@@ -26,25 +27,14 @@ pub enum Fault {
     Abort { address: u64, syndrome: u32 },
 }
 
-type Resolve = unsafe extern "C" fn(*mut c_void, u64, i32, *mut *mut u8) -> i32;
-
 // SAFETY: el1.py binds the XNU direct-map routine, its RAM bounds and the
-// driver's first data word. Other declarations match el1_bindings.c and scalar.h.
+// driver's first data word. The FlagM scan matches el1_bindings.c.
 unsafe extern "C" {
     fn xnu_phystokv(physical: u64) -> u64;
     static gphys_base: u64;
     static real_phys_size: u64;
     static mut pectin_kept_sites: *mut u64;
-    safe fn el1_kept_slot(physical: u64) -> u32;
     fn el1_unused_flagm(page: *const u32, site: u32) -> i32;
-    fn el1_scalar_access(
-        context: *mut c_void,
-        resolve: Resolve,
-        address: u64,
-        width: u32,
-        store: i32,
-        value: &mut u64,
-    ) -> i32;
 }
 
 // PAR_EL1 is per-CPU scratch state. Keep IRQ and FIQ masked from AT until
@@ -154,49 +144,54 @@ impl El1 {
         if !matches!(width, 1 | 2 | 4 | 8) {
             return Err(Fault::Unhandled);
         }
-        let mut fault = Fault::Unhandled;
-        // SAFETY: scalar.h accepts exactly these widths, resolves both parts
-        // before access, and calls resolve synchronously with our private fault
-        // slot and separate result pointer. The word is initialized for stores.
-        let status = unsafe {
-            el1_scalar_access(
-                (&raw mut fault).cast(),
-                resolve,
-                address,
-                width,
-                store.into(),
-                value,
-            )
-        };
-        if status == 0 { Ok(()) } else { Err(fault) }
+        scalar::access(
+            address,
+            width,
+            store,
+            value,
+            |address| resolve(address, store),
+            |kva, offset, bytes, word| {
+                // SAFETY: The alias preserves the low 12 address bits. The
+                // access is naturally aligned or a single byte within the
+                // corresponding readable or writable direct-map span.
+                unsafe { transfer(kva + u64::from(offset), bytes, store, word) }
+            },
+        )
+    }
+}
+
+fn resolve(address: u64, store: bool) -> Result<u64, Fault> {
+    let par = translate_user(address, store);
+    if par & 1 != 0 {
+        return Err(Fault::Abort {
+            address,
+            syndrome: syndrome(par, store),
+        });
+    }
+    match kernel_alias(physical(par, address)) {
+        0 => Err(Fault::Unhandled),
+        kva => Ok(kva),
     }
 }
 
 /// # Safety
-/// scalar_access lends a live, exclusive fault slot and a separately writable
-/// byte-pointer slot, for one synchronous EL0 translation. Store is zero or one.
-unsafe extern "C" fn resolve(
-    fault: *mut c_void,
-    address: u64,
-    store: i32,
-    result: *mut *mut u8,
-) -> i32 {
-    let par = translate_user(address, store != 0);
-    if par & 1 != 0 {
-        let syndrome = syndrome(par, store != 0);
-        // SAFETY: This slot belongs exclusively to this scalar_access call.
-        unsafe {
-            fault
-                .cast::<Fault>()
-                .write(Fault::Abort { address, syndrome })
-        };
-        return 2;
+/// kva must name a live, naturally aligned direct-map alias for the requested
+/// 1, 2, 4 or 8 byte read or write. User code can access the same memory.
+unsafe fn transfer(kva: u64, bytes: u32, store: bool, word: &mut u64) {
+    // SAFETY: Each case emits one guest-width access without forming a Rust
+    // reference to the alias. Loads into W registers zero the upper half.
+    unsafe {
+        match (store, bytes) {
+            (true, 1) => asm!("strb {0:w}, [{1}]", in(reg) *word, in(reg) kva, options(nostack)),
+            (true, 2) => asm!("strh {0:w}, [{1}]", in(reg) *word, in(reg) kva, options(nostack)),
+            (true, 4) => asm!("str {0:w}, [{1}]", in(reg) *word, in(reg) kva, options(nostack)),
+            (true, _) => asm!("str {0}, [{1}]", in(reg) *word, in(reg) kva, options(nostack)),
+            (false, 1) => asm!("ldrb {0:w}, [{1}]", out(reg) *word, in(reg) kva, options(nostack)),
+            (false, 2) => asm!("ldrh {0:w}, [{1}]", out(reg) *word, in(reg) kva, options(nostack)),
+            (false, 4) => asm!("ldr {0:w}, [{1}]", out(reg) *word, in(reg) kva, options(nostack)),
+            (false, _) => asm!("ldr {0}, [{1}]", out(reg) *word, in(reg) kva, options(nostack)),
+        }
     }
-    let kva = kernel_alias(physical(par, address));
-    // SAFETY: scalar.h owns this out-parameter and uses the direct-map alias
-    // only when non-null, for the aligned access or current byte span.
-    unsafe { result.write(kva as *mut u8) };
-    i32::from(kva == 0)
 }
 
 pub fn barrier() {
@@ -286,7 +281,7 @@ impl Instruction {
         if table.is_null() {
             return;
         }
-        let kept = table.wrapping_add(el1_kept_slot(self.physical) as usize);
+        let kept = table.wrapping_add(kept_slot(self.physical));
         let previous: u64;
         // SAFETY: kept_slot masks into the driver's 16384 aligned words.
         // Use the same single-word accesses as fast_path.S. A stale slot

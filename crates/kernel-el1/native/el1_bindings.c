@@ -3,10 +3,10 @@
 #include "gic.h"
 #include "kept_sites.h"
 #include "lanes.h"
-#include "scalar.h"
 #include "x86_float.h"
 #include <stddef.h>
 
+_Static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
 _Static_assert(PriorityMask == 1 && Acknowledge == 3 && Complete == 4 && Peek == 6 &&
                Enable == 0x100 / 4 && IdMask == 1023 && VirtualTimer == 27 && LastNormal == 1019,
                "GIC registers in hardware.rs and interrupt IDs in irq.rs");
@@ -17,17 +17,8 @@ _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_oper
                ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
                "float operands in fast_path.S and float.rs");
 
-unsigned el1_kept_slot(uint64_t pa) {
-    return kept_slot(pa);
-}
-
 int el1_unused_flagm(const volatile uint32_t *page, uint32_t site) {
     return is_unused_flagm(page, 4096, site);
-}
-
-int el1_scalar_access(void *context, resolve_byte resolve, uint64_t address,
-                      unsigned width, int store, uint64_t *value) {
-    return scalar_access(context, resolve, address, width, store, value);
 }
 
 enum lane_op el1_vector_op(uint32_t word) {

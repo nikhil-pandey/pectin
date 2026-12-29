@@ -13,10 +13,12 @@ uint32_t pectin_a76_instruction(uint32_t, int);
 int pectin_claim_locally(int, uint32_t);
 uint32_t pectin_owner_of(int, uint32_t);
 uint64_t pectin_extend_load(uint64_t, unsigned, unsigned);
+int pectin_scalar_access(void *, resolve_byte, uint64_t, unsigned, int, uint64_t *);
 #define a76_instruction(word, space) pectin_a76_instruction((word), (space) == kernel_image)
 #define claim_locally pectin_claim_locally
 #define owner_of pectin_owner_of
 #define extend_load pectin_extend_load
+#define scalar_access pectin_scalar_access
 #endif
 
 #ifdef PECTIN_RUST_EL2

@@ -5,7 +5,9 @@
 )]
 
 use crate::float::{Operands, Vector};
-use crate::{arithmetic, complex, float, irq};
+use crate::{arithmetic, complex, float, irq, scalar};
+use core::ffi::c_void;
+use core::ptr;
 use pectin_kernel_a76::Space;
 
 // SAFETY: Unique hosted symbol. platform.c supplies a uint32_t and an int
@@ -36,6 +38,56 @@ extern "C" fn pectin_owner_of(attached: i32, token: u32) -> u32 {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_extend_load(value: u64, width: u32, operation: u32) -> u64 {
     arithmetic::extend_load(value, width, operation)
+}
+
+/// # Safety
+/// platform.c lends an initialized exclusive word and a live pages context.
+/// On success the callback supplies a distinct readable or writable span
+/// through the end of the 4 KiB page, preserving the address's alignment.
+// SAFETY: Hosted equivalent of scalar_access and resolve_byte in scalar.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_scalar_access(
+    context: *mut c_void,
+    resolve: unsafe extern "C" fn(*mut c_void, u64, i32, *mut *mut u8) -> i32,
+    address: u64,
+    width: u32,
+    store: i32,
+    value: &mut u64,
+) -> i32 {
+    if !matches!(width, 1 | 2 | 4 | 8) {
+        return 1;
+    }
+    let result = scalar::access(
+        address,
+        width,
+        store != 0,
+        value,
+        |address| {
+            let mut span = ptr::null_mut();
+            // SAFETY: The callback borrows the context and output slot
+            // synchronously. Only a successful call provides a usable span.
+            let status = unsafe { resolve(context, address, store, &mut span) };
+            if status == 0 { Ok(span) } else { Err(status) }
+        },
+        |span, offset, bytes, word| {
+            let pointer = span.wrapping_add(offset as usize);
+            // SAFETY: Both fixture pages are aligned and live. Each transfer
+            // stays within its resolved page and has natural alignment.
+            unsafe {
+                match (store != 0, bytes) {
+                    (true, 1) => pointer.write_volatile(*word as u8),
+                    (true, 2) => pointer.cast::<u16>().write_volatile(*word as u16),
+                    (true, 4) => pointer.cast::<u32>().write_volatile(*word as u32),
+                    (true, _) => pointer.cast::<u64>().write_volatile(*word),
+                    (false, 1) => *word = pointer.read_volatile().into(),
+                    (false, 2) => *word = pointer.cast::<u16>().read_volatile().into(),
+                    (false, 4) => *word = pointer.cast::<u32>().read_volatile().into(),
+                    (false, _) => *word = pointer.cast::<u64>().read_volatile(),
+                }
+            }
+        },
+    );
+    result.err().unwrap_or(0)
 }
 
 // SAFETY: The host archive alone provides this integer-only symbol.

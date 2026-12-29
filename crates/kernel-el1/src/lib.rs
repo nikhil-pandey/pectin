@@ -12,6 +12,7 @@ mod arithmetic;
 mod complex;
 mod float;
 mod irq;
+mod scalar;
 
 // Hosted workloads exercise the same value-only decisions without linking
 // XNU's entry points, privileged instructions or assembly bindings.
@@ -30,6 +31,8 @@ mod entry;
 mod hardware;
 #[cfg(target_os = "none")]
 mod instructions;
+#[cfg(target_os = "none")]
+mod kept_sites;
 #[cfg(target_os = "none")]
 mod memory;
 #[cfg(target_os = "none")]
