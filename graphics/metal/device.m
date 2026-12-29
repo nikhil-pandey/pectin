@@ -528,6 +528,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #include "../../crates/graphics-metal/native/blur.h"
 #include "../../crates/graphics-metal/native/draw.h"
 #include "../../crates/graphics-metal/native/kernel.h"
+#include "../../crates/graphics-metal/native/metallib.h"
 #include "../../crates/graphics-metal/native/recording.h"
 #include "../../crates/graphics-metal/native/sampling.h"
 #include "../../crates/graphics-metal/native/uniform.h"
@@ -14699,11 +14700,13 @@ extern void *mmap(void *addr, size_t len, int prot, int flags, int fd, long long
 #define RV_SL_METALLIB "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/SkyLightShaders.air64.metallib"
 #define RV_LIB_QUARTZCORE 1   /* PectinV3DLibrary / PectinV3DFunction _rvSrc */
 #define RV_LIB_SKYLIGHT 2
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static const uint8_t *gQcMtlb, *gSlMtlb;
 static size_t gQcMtlbLen, gSlMtlbLen;
 static int gQcMtlbTried, gSlMtlbTried;
 static uint32_t rv_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static uint64_t rv_le64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+#endif
 /* WindowServer AIR modes: 0 disables AIR, 1 enables compute, glass and passes without a
  * built-in renderer, and 2 enables every render pipeline. Select mode 2 with PECTIN_WS_AIR=2m
  * or, in diagnostic builds, the word "2m" in RV_WS_AIR_OPTIN.
@@ -14750,6 +14753,33 @@ static int rv_ws_air_mode(void) {
     return m;
 }
 static int rv_ws_air_on(void) { return rv_ws_air_mode() > 0; }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(RV_LIB_QUARTZCORE == 1 && RV_LIB_SKYLIGHT == 2, "Metal library IDs");
+/* The Rust cache holds the selected archive for the life of the plug-in.
+ * Pipeline workers also retain pointers into these permanent mappings. */
+static PectinMetalMapping rv_mtlb_map(int32_t source) {
+    const char *path = source == RV_LIB_QUARTZCORE ? RV_QC_METALLIB : RV_SL_METALLIB;
+    int fd = open(path, 0 /* O_RDONLY */);
+    if (fd < 0) return (PectinMetalMapping){0};
+    long long n = lseek(fd, 0, 2 /* SEEK_END */);
+    void *m = n > 0x58 ? mmap(NULL, (size_t)n, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0) : (void *)-1;
+    close(fd);
+    if (m == (void *)-1) return (PectinMetalMapping){0};
+    return (PectinMetalMapping){m, (size_t)n};
+}
+static const void *rv_qc_air(const char *name, size_t *size) {
+    const PectinMetalCode code = pectin_metal_library_air(RV_LIB_QUARTZCORE, name, rv_mtlb_map);
+    *size = code.length;
+    return code.bytes;
+}
+static const void *rv_ws_fn_air(id f, const char *name, size_t *size, const char **from) {
+    const int src = f && pectin_is_cls(f, "PectinV3DFunction") ? ((PectinV3DFunction *)f)->_rvSrc : 0;
+    const PectinMetalCode code = pectin_metal_library_air(src, name, rv_mtlb_map);
+    *size = code.length;
+    *from = code.origin;
+    return code.bytes;
+}
+#else
 /* The MTLB archive of the metallib at 'path' (mapped read-only), or nothing. */
 static void rv_mtlb_open(const char *path, const uint8_t **mtlb, size_t *mtlbLen) {
     {
@@ -14847,6 +14877,7 @@ static const void *rv_ws_fn_air(id f, const char *name, size_t *size, const char
     *from = b ? "SkyLight (by name: library origin not seen)" : "QuartzCore or SkyLight";
     return b;
 }
+#endif
 /* ws-air log: /private/tmp/pectin_ws_air.log (appended; mfws.log only exists once mfws has drawn) */
 extern int vsnprintf(char *str, size_t size, const char *fmt, __builtin_va_list ap);
 static void rv_ws_air_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

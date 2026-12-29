@@ -27,7 +27,23 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | Deferred command buffers and queues | [Operation order and barriers](src/recording.rs), [recorder, event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
+| `rv_qc_air` and `rv_ws_fn_air` | [Metal library selection and AIR lookup](src/metallib.rs) | Map system libraries and retain the function names |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
+
+### WindowServer Metal libraries
+
+The [library reader](src/metallib.rs) uses the first MTLB slice of a universal binary or the complete standalone
+archive. It scans the tagged function list in order. A matching name must include the terminating NUL. The first
+match decides the result, including a miss for missing or invalid bitcode. Checked subslices also reject offsets
+and sizes that would wrap when added. Known origins select exactly one library. Untagged render functions try
+QuartzCore first, then SkyLight. Compute, tile and named fragment constant lookups use QuartzCore directly.
+
+The [native mapper](../../graphics/metal/device.m) leaves read-only mappings in place for the lifetime of the plug-in.
+Deferred pipeline workers can still hold their bitcode after lookup returns. The [Rust adapter](src/metallib_ffi.rs)
+replaces the unsynchronized native cache fields with one atomic claim per library. The claim precedes opening the
+file, so an overlapping lookup can still miss immediately. Failed opens remain final. Publishing the pointer with
+release ordering after the length lets acquiring readers observe a complete archive. The original cache and parser
+remain under `PECTIN_METAL_RENDER_REFERENCE`.
 
 ### Texture allocation
 

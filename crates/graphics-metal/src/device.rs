@@ -43,6 +43,8 @@ mod integral_ffi;
 mod kernel;
 mod kernel_ffi;
 mod math_ffi;
+mod metallib;
+mod metallib_ffi;
 mod recording;
 mod recording_ffi;
 mod sampling;
