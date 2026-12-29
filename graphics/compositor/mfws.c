@@ -53,7 +53,9 @@ struct batch {
    struct pectin_recording record;
    struct mfws_surface dst;
    struct mf_bo dst_bo;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct mf_surface surf;
+#endif
    struct mf_bo twin_bo;                /* onepass: the BGRA copy of dst, RT1 or a second store of RT0 */
    struct mf_job job;
    struct pectin_foreign foreign;
@@ -709,6 +711,7 @@ flush_locked(void)
 
 static struct pectin_displays g_twins; /* onepass, under g_lock */
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surface)
 {
@@ -716,6 +719,7 @@ twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surfac
    mf_surface_init_raster(surface, &g_batch.twin_bo, twin->offset, twin->width, twin->height, twin->pitch,
                           MF_FORMAT_BGRA8_UNORM);
 }
+#endif
 
 static struct pectin_pool_source
 pool_source(const struct mfws_surface *dst)
@@ -727,6 +731,7 @@ pool_source(const struct mfws_surface *dst)
 #endif
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* The V3D job retains pointers into g_batch and the slot pool. Install its
  * inline wrappers before initializing either of the native surfaces. */
 static bool
@@ -759,7 +764,6 @@ configure_pooled(bool paired, bool bbox, bool tile_cover)
    g_batch.blur[0] = 0;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 destroy_pooled(const char *fault)
 {
@@ -776,16 +780,24 @@ attach_part(struct mf_job *part, uint32_t *draws)
    *draws = part->draw_count;
    return true;
 }
+#else
+static struct mf_job_pool *
+save_target(const struct mfws_surface *dst)
+{
+   g_batch.dst = *dst;
+   return &g_slots[g_queue.slots.current].pool;
+}
 #endif
 
 static const struct pectin_pool g_pool = {
    .order = &g_order, .displays = &g_twins, .target = target_key, .source = pool_source,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    .wait = wait_slot_locked, .destroy = destroy_pooled, .attach = attach_part,
-#else
-   .held = &g_clear_dst,
-#endif
    .create = create_pooled, .configure = configure_pooled,
+#else
+   .held = &g_clear_dst, .storage = target_storage, .save = save_target,
+   .dst = &g_batch.dst_bo, .twin = &g_batch.twin_bo, .foreign_count = &g_batch.foreign.count, .blur = g_batch.blur,
+#endif
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -931,17 +943,17 @@ static const struct pectin_draw_job g_draw_job = {
 #endif
 };
 
-/* The frame retains the draw and temporary UIF surface through encoding.
- * The production Rust encoder holds the mapped addresses. */
+/* The frame retains the draw through encoding. The production Rust encoder
+ * holds the mapped addresses and temporary UIF surface. */
 struct draw_frame {
    const struct mfws_draw *draw;
    struct stage_draw stages;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    float *vertices;
    struct draw_params *params;
-#endif
    struct mf_surface uif;
    struct mf_submit_tfu tfu;
+#endif
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1049,21 +1061,16 @@ blur_slot(void)
    return &g_slots[g_queue.slots.current].blur_uif;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct mf_surface *
 prepare_blur(void *context, const struct pectin_bound *bound, struct blur_region crop, uint32_t offset,
-#ifdef PECTIN_COMPOSITOR_COMPARISON
              struct mf_bo *bo, struct draw_params **params)
-#else
-             struct mf_bo *bo)
-#endif
 {
    struct draw_frame *frame = context;
    struct mf_surface raster;
    mf_surface_init_raster(&raster, bound->buffers[0], offset, crop.w, crop.h, bound->pitch[0], MF_FORMAT_RGBA16F);
    mf_surface_init_uif(&frame->uif, bo, 0, crop.w, crop.h, MF_FORMAT_RGBA16F);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    *params = frame->params;
-#endif
    return mf_tfu_raster_to_uif(&g_dev, &raster, &frame->uif, &frame->tfu) ? &frame->uif : NULL;
 }
 
@@ -1073,13 +1080,14 @@ submit_blur(void *context)
    const struct draw_frame *frame = context;
    return g_dev.ops->submit_tfu(g_dev.backend, &frame->tfu);
 }
+#endif
 
 static const struct pectin_blur_ops g_blur = {
    .device = &g_dev, .slot = blur_slot,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
-#endif
    .prepare = prepare_blur, .submit = submit_blur,
+#endif
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1225,7 +1233,6 @@ begin_scanout(const struct mfws_surface *source)
 {
    return begin_locked(source, NULL);
 }
-#endif
 
 static bool
 copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, uint32_t n, bool standalone)
@@ -1237,7 +1244,6 @@ copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, 
    return mf_job_copy(&g_batch.job, &copy, touch, n);
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 write_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
 {
@@ -1274,10 +1280,10 @@ destroy_scanout(bool reset_twin)
 
 static const struct pectin_scanout_ops g_scanout = {
    .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
-   .target = target_key, .scanout = scanout_storage, .copy = copy_scanout,
+   .target = target_key, .scanout = scanout_storage,
    .job = &g_draw_job,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .pipeline = get_pipe,
+   .pipeline = get_pipe, .copy = copy_scanout,
    .begin = begin_scanout, .encode = encode_scanout, .store = store_scanout, .destroy = destroy_scanout,
 #else
    .pipelines = &g_pipelines, .twin = &g_batch.twin_bo,

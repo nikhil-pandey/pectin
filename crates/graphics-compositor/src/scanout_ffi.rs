@@ -28,6 +28,7 @@ struct Operations<'a> {
     scanout: unsafe extern "C" fn(Client) -> Scanout,
     #[cfg(feature = "comparison")]
     begin: unsafe extern "C" fn(Client) -> bool,
+    #[cfg(feature = "comparison")]
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
     job: &'a DrawJob,
     #[cfg(feature = "comparison")]
@@ -94,9 +95,27 @@ impl Request for Call<'_> {
     }
 
     fn copy(&self, display: &Scanout, damage: &[Rect], standalone: bool) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: The native copy sees a valid scanout and bounded rectangle
         // list and retains neither pointer in the recorded job.
-        unsafe { (self.ops.copy)(display, damage.as_ptr(), damage.len() as u32, standalone) }
+        unsafe {
+            (self.ops.copy)(display, damage.as_ptr(), damage.len() as u32, standalone)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The exclusive recording owns its inline wrapper. Only this
+        // stationary BO address survives the copy, never the local descriptor
+        // or the borrowed list of layout-checked mf_rect records.
+        unsafe {
+            self.ops.twin.write(display.client.target(true));
+            let copy = display.raster(self.ops.twin);
+            crate::v3d::copy_scanout(
+                self.ops.job.job,
+                &copy,
+                damage.as_ptr().cast(),
+                damage.len() as u32,
+                standalone,
+            )
+        }
     }
 
     fn conversion(&self, room: Room) -> Conversion {
@@ -173,6 +192,37 @@ impl Request for Call<'_> {
             crate::v3d::destroy_job(self.ops.job.job);
         }
     }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply a live job, borrowed copy surface and count damage rectangles.
+/// The fixture retains the copy BO through completion.
+// SAFETY: This workload excludes the separate V3D job comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_copy(
+    job: *mut c_void,
+    copy: *const crate::v3d::Surface,
+    rects: *const c_void,
+    count: u32,
+) -> bool {
+    // SAFETY: The native comparison lends this exclusive recording.
+    unsafe { crate::v3d::copy_scanout(job, copy, rects, count, false) }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// As for mf_job_copy, with an empty job that loads the first target.
+// SAFETY: This workload excludes the separate V3D job comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_copy_only(
+    job: *mut c_void,
+    copy: *const crate::v3d::Surface,
+    rects: *const c_void,
+    count: u32,
+) -> bool {
+    // SAFETY: The native comparison lends this exclusive recording.
+    unsafe { crate::v3d::copy_scanout(job, copy, rects, count, true) }
 }
 
 /// # Safety
@@ -268,8 +318,7 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, copy) == 48 && offset_of!(Ops, job) == 56);
-        assert!(offset_of!(Ops, pipelines) == 64 && offset_of!(Ops, twin) == 72);
-        assert!(size_of::<Ops>() == 80);
+        assert!(offset_of!(Ops, job) == 48 && offset_of!(Ops, pipelines) == 56);
+        assert!(offset_of!(Ops, twin) == 64 && size_of::<Ops>() == 72);
     }
 };

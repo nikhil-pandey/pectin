@@ -14,8 +14,8 @@ struct pectin_scanout_ops {
    struct pectin_scanout (*scanout)(const struct mfws_surface *);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*begin)(const struct mfws_surface *);
-#endif
    bool (*copy)(const struct pectin_scanout *, const struct mf_rect *, uint32_t count, bool standalone);
+#endif
    const struct pectin_draw_job *job;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
@@ -55,11 +55,10 @@ CHECK_OP(encode, 80);
 CHECK_OP(store, 88);
 CHECK_OP(destroy, 96);
 #else
-_Static_assert(sizeof(struct pectin_scanout_ops) == 80, "scanout ops");
-CHECK_OP(copy, 48);
-CHECK_OP(job, 56);
-CHECK_OP(pipelines, 64);
-CHECK_OP(twin, 72);
+_Static_assert(sizeof(struct pectin_scanout_ops) == 72, "scanout ops");
+CHECK_OP(job, 48);
+CHECK_OP(pipelines, 56);
+CHECK_OP(twin, 64);
 #endif
 #undef CHECK_OP
 #endif

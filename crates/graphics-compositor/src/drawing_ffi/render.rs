@@ -1,5 +1,5 @@
-//! render.h operations. A native frame keeps the client draw and optional
-//! tiled surface live. The encoder holds its own mapped stream addresses.
+//! render.h operations. A native frame keeps the client draw live. The
+//! encoder holds the mapped stream addresses and optional tiled surface.
 
 use super::{Draw, Native, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
@@ -44,8 +44,7 @@ struct Blur {
     #[cfg(feature = "comparison")]
     prepare:
         unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>, &mut *mut Params) -> Handle,
-    #[cfg(not(feature = "comparison"))]
-    prepare: unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>) -> Handle,
+    #[cfg(feature = "comparison")]
     submit: unsafe extern "C" fn(Frame) -> bool,
 }
 
@@ -153,6 +152,8 @@ struct Encoder<'a> {
     fields: super::inputs::Inputs,
     #[cfg(not(feature = "comparison"))]
     emitted: Option<Emitted>,
+    #[cfg(not(feature = "comparison"))]
+    uif: *mut crate::v3d::Surface,
 }
 
 impl Renderer for Encoder<'_> {
@@ -382,19 +383,25 @@ impl Renderer for Encoder<'_> {
             || unsafe { ops.allocate(crop.bytes) },
             |bo| {
                 #[cfg(feature = "comparison")]
-                // SAFETY: The fixture returns its initialized parameter block.
+                // SAFETY: The fixture lends the surface and parameter block.
+                // Only a successfully prepared command reaches submission.
                 unsafe {
-                    (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params)
+                    let surface =
+                        (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params)?;
+                    (ops.submit)(self.frame).then_some(surface)
                 }
                 #[cfg(not(feature = "comparison"))]
-                // SAFETY: The validated crop and binding describe an idle source.
-                // The frame owns the UIF surface and TFU command through submit.
-                unsafe {
-                    (ops.prepare)(self.frame, bound, crop, copy.offset, bo)
+                {
+                    let raster = bound.blur_raster(crop, copy.offset)?;
+                    // SAFETY: The validated source has retired all producers.
+                    // The slot owns an exclusive, sufficiently large destination.
+                    let surface =
+                        unsafe { crate::v3d::copy_blur(ops.device, &raster, bo.as_ptr().cast()) }?;
+                    // SAFETY: record lends this distinct local through encoding.
+                    unsafe { self.uif.write(surface) };
+                    NonNull::new(self.uif.cast())
                 }
             },
-            // SAFETY: Only a successfully prepared command reaches submission.
-            || unsafe { (ops.submit)(self.frame) },
         )?;
         // SAFETY: The base block written by emit is still exclusively held.
         // Publish the crop only after a successful transfer and before hashing.
@@ -502,6 +509,8 @@ pub(super) unsafe fn record(
         #[cfg(not(feature = "comparison"))]
         target: &target,
     };
+    #[cfg(not(feature = "comparison"))]
+    let mut uif = MaybeUninit::uninit();
     let mut renderer = Encoder {
         ops,
         frame,
@@ -515,6 +524,8 @@ pub(super) unsafe fn record(
         fields: unsafe { (ops.fields)(draw) },
         #[cfg(not(feature = "comparison"))]
         emitted: None,
+        #[cfg(not(feature = "comparison"))]
+        uif: uif.as_mut_ptr(),
     };
     render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
 }
@@ -621,7 +632,6 @@ const _: () = {
         assert!(offset_of!(Ops, parameters) == 48 && offset_of!(Ops, blur) == 56);
         assert!(offset_of!(Ops, coverage) == 64 && offset_of!(Ops, trace) == 72);
         assert!(size_of::<Ops>() == 80);
-        assert!(size_of::<Blur>() == 32);
-        assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
+        assert!(size_of::<Blur>() == 16);
     }
 };

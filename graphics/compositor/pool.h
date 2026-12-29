@@ -17,15 +17,20 @@ struct pectin_pool {
    struct pectin_pool_source (*source)(const struct mfws_surface *);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*wait)(int slot);
-#endif
    bool (*create)(const struct mfws_surface *, struct pectin_raster_storage,
                   const struct pectin_scanout *twin, const float *clear);
    void (*configure)(bool paired, bool bbox, bool tile_cover);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*destroy)(const char *fault);
    bool (*attach)(struct mf_job *part, uint32_t *draws);
 #else
    const struct mfws_surface *held;
+   struct pectin_client (*storage)(const struct mfws_surface *);
+   /* Preserve the full client record and lend the retired slot's pool.
+    * Jobs retain the addresses of the two inline wrappers until retirement. */
+   struct mf_job_pool *(*save)(const struct mfws_surface *);
+   struct mf_bo *dst, *twin;
+   uint32_t *foreign_count;
+   char *blur;
 #endif
 };
 
@@ -58,10 +63,14 @@ CHECK_OP(configure, 48);
 CHECK_OP(destroy, 56);
 CHECK_OP(attach, 64);
 #else
-_Static_assert(sizeof(struct pectin_pool) == 56, "pool operations");
-CHECK_OP(create, 32);
-CHECK_OP(configure, 40);
-CHECK_OP(held, 48);
+_Static_assert(sizeof(struct pectin_pool) == 88 && MF_LOAD_LOAD == 1 && MF_LOAD_CLEAR == 2, "pool operations");
+CHECK_OP(held, 32);
+CHECK_OP(storage, 40);
+CHECK_OP(save, 48);
+CHECK_OP(dst, 56);
+CHECK_OP(twin, 64);
+CHECK_OP(foreign_count, 72);
+CHECK_OP(blur, 80);
 #endif
 #undef CHECK_OP
 #endif

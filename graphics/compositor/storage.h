@@ -83,7 +83,9 @@ _Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_se
                offsetof(struct pectin_selected, param_offset) == 16, "selected streams");
 _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
+#endif
 struct pectin_selected pectin_select_streams(struct pectin_stream_buffers, struct pectin_usage,
                                               uint32_t vertex_bytes, uint32_t param_bytes);
 bool pectin_draw_fits(struct mf_bo *const *bos, uint32_t count, struct pectin_usage,

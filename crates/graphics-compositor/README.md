@@ -33,13 +33,19 @@ uses `mfws_cprog_ok` when accepting a color program.
 
 Draws, hardware clears, deferred clear replay and standalone scanout share the
 [Rust pool](src/pool.rs) under the compositor lock. Replay can rotate the queue, so the pool waits for the
-current slot after replay. The native adapter installs the surface wrappers and configures the recording.
-Rust attaches AIR passes through [V3D](../graphics-v3d/src/compositor.rs) and retains a receipt only after
-the job accepts the pass. The V3D job parity and compositor comparison archives still expose `mf_job_call`.
+current slot after replay. The native adapter saves the full client surface and lends the retired slot.
+Rust installs the batch's inline BO wrappers, configures both render targets and attaches AIR passes through
+[V3D](../graphics-v3d/src/compositor.rs). Only accepted passes receive a receipt. The job copies each surface
+descriptor and retains the BO address. A parked job must move back before it can use those addresses again.
+
+[Scanout](src/scanout_ffi.rs) uses the same BGRA wrapper for a second target, an additional store or a
+standalone copy. Only the V3D job parity and compositor comparison builds expose `mf_job_begin_pooled_mrt`,
+`mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler still uses the public raster, UIF and TFU APIs.
 
 The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.
 An empty or fully clipped draw stops before the native adapter projects the parameter fields. The encoder
-keeps the mapped addresses through a tiled blur transfer, updating the crop only on success. Its picture
+keeps the mapped addresses through a tiled blur transfer, updating the crop only on success. The cropped
+UIF descriptor lives through encoding. The slot retains its BO even after a failed TFU submission. The picture
 hash covers the emitted vertices and the whole parameter reservation, including unwritten program tails.
 Scanout conversions use the same mapped buffer access to copy a six-vertex quad.
 

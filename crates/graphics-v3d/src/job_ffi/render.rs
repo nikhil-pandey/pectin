@@ -289,7 +289,7 @@ unsafe extern "C" fn mf_job_render_px(job: *const Job) -> u64 {
 /// # Safety
 /// Supply an exclusive, initialized job and a readable copy surface. Retain
 /// all BOs through completion and lend n rectangles outside the job.
-unsafe fn copy_target(
+pub(crate) unsafe fn copy_target(
     job: *mut Job,
     copy: *const Surface,
     rects: *const Rect,
@@ -319,7 +319,8 @@ unsafe fn copy_target(
 
 /// # Safety
 /// See copy_target for the required job, surface and rectangle lifetimes.
-// SAFETY: Unique mfv3d.h combined render-and-copy entry point.
+// SAFETY: The job comparison runs separately from the compositor comparison.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_copy(
     job: *mut Job,
@@ -333,7 +334,8 @@ unsafe extern "C" fn mf_job_copy(
 
 /// # Safety
 /// See copy_target for the required job, surface and rectangle lifetimes.
-// SAFETY: Unique mfv3d.h copy-only entry point.
+// SAFETY: The job comparison runs separately from the compositor comparison.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_copy_only(
     job: *mut Job,

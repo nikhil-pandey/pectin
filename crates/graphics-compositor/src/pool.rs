@@ -20,7 +20,13 @@ pub trait Pool {
     fn target(&self) -> Target;
     fn source(&self, target: &Target) -> Source;
     fn wait(&self, slot: i32);
-    fn create(&self, raster: Raster, twin: Option<&Scanout>, clear: Option<&[f32; 4]>) -> bool;
+    fn create(
+        &self,
+        target: &Target,
+        raster: Raster,
+        twin: Option<&Scanout>,
+        clear: Option<&[f32; 4]>,
+    ) -> bool;
     fn configure(&self, paired: bool, bbox: bool, tile_cover: bool);
     fn destroy(&self, fault: Option<&CStr>);
 }
@@ -60,7 +66,7 @@ pub fn begin(
     } else {
         None
     };
-    if !pool.create(raster, twin, clear.as_ref()) {
+    if !pool.create(&target, raster, twin, clear.as_ref()) {
         pool.destroy(Some(c"job begin failed"));
         return false;
     }

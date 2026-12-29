@@ -351,6 +351,22 @@ pub struct BlurCopy {
 }
 
 impl Bound {
+    #[cfg(not(feature = "comparison"))]
+    pub(crate) fn blur_raster(
+        &self,
+        crop: crate::geometry::Crop,
+        offset: u32,
+    ) -> Option<crate::v3d::Surface> {
+        Some(crate::v3d::raster(
+            self.buffers[0]?.as_ptr(),
+            offset,
+            crop.width,
+            crop.height,
+            self.pitch[0],
+            crate::v3d::RGBA16F,
+        ))
+    }
+
     // The synchronous TFU runs outside the asynchronous CL queue. Recheck
     // pending producers after every native wait, including failed waits.
     pub fn blur(

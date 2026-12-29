@@ -164,6 +164,23 @@ impl job::Transfer {
     }
 }
 
+#[cfg(not(test))]
+/// # Safety
+/// Supply a live device with a synchronous TFU backend. Both BOs must
+/// cover the transfer and have no conflicting CPU or GPU access.
+pub(crate) unsafe fn submit_tfu(dev: *mut Device, submit: &SubmitTfu) -> bool {
+    // SAFETY: The backend borrows the descriptor only through submission.
+    // A client-supplied table may override the built-in callbacks.
+    unsafe {
+        let ops = &*(*dev).ops;
+        let backend = (*dev).backend;
+        match ops.builtin() {
+            Some(builtin) => (builtin.submit_tfu)(backend, submit),
+            None => ops.submit_tfu.expect("backend has TFU")(backend, submit),
+        }
+    }
+}
+
 pub(crate) mod draw;
 pub(crate) mod finish;
 mod pack;

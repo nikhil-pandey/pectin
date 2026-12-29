@@ -67,9 +67,9 @@ impl Client {
 
 #[repr(C)]
 pub struct Raster {
-    format: u32,
-    alpha_offset: u32,
-    separate_alpha: bool,
+    pub(crate) format: u32,
+    pub(crate) alpha_offset: u32,
+    pub(crate) separate_alpha: bool,
     pub(crate) twin: bool,
 }
 

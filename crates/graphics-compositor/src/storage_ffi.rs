@@ -5,13 +5,15 @@
     reason = "Borrow native buffer wrappers and export the storage ABI"
 )]
 
-use crate::storage::{Buffer, Client, Handle, Storage, UploadPool, UploadSlot};
+use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(feature = "comparison")]
 use crate::{
     batch::SyncHistory,
     compositor::Image,
     rings::Usage,
-    storage::{self, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers},
+    storage::{
+        self, Client, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers,
+    },
 };
 use core::ffi::{CStr, c_char};
 use core::ptr::NonNull;
@@ -30,6 +32,7 @@ pub(crate) unsafe fn mapped(buffer: Handle, offset: u32) -> *mut u8 {
     unsafe { base.cast::<u8>().as_ptr().add(offset as usize) }
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {

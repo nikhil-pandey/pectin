@@ -199,7 +199,8 @@ unsafe extern "C" fn mf_job_begin_pooled(
 /// # Safety
 /// Supply the inputs of mf_job_begin_pooled and optionally a second retained
 /// target. Descriptors and clear values are disjoint from the writable job.
-// SAFETY: Unique mfv3d.h pooled MRT entry point.
+// SAFETY: The job comparison runs separately from the compositor comparison.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_pooled_mrt(
     dev: *mut Device,

@@ -6,9 +6,8 @@
 #include "drawing.h"
 
 /* Read the current slot again after waiting for producers. No device or
- * frame callback accesses the slot itself. A successful prepare returns a
- * frame-owned UIF surface and leaves the frame's TFU command valid for
- * synchronous submission. The fixture also supplies its base parameter block. */
+ * frame callback accesses the slot itself. The fixture supplies the UIF
+ * surface, synchronous TFU command and base parameter block. */
 struct draw_params;
 struct pectin_param_input;
 struct pectin_blur_ops {
@@ -19,11 +18,8 @@ struct pectin_blur_ops {
    void (*destroy)(struct mf_device *, struct mf_bo *);
    struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
                                  struct mf_bo *, struct draw_params **);
-#else
-   struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
-                                 struct mf_bo *);
-#endif
    bool (*submit)(void *);
+#endif
 };
 
 #ifndef PECTIN_COMPOSITOR_COMPARISON
@@ -182,9 +178,7 @@ CHECK_OP(destroy, 24);
 CHECK_OP(prepare, 32);
 CHECK_OP(submit, 40);
 #else
-_Static_assert(sizeof(struct pectin_blur_ops) == 32, "blur operations");
-CHECK_OP(prepare, 16);
-CHECK_OP(submit, 24);
+_Static_assert(sizeof(struct pectin_blur_ops) == 16, "blur operations");
 #endif
 #undef CHECK_OP
 

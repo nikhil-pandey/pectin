@@ -22,7 +22,7 @@ pub struct Target {
     pub(crate) pitch: u32,
     format: i32,
     alpha_offset: u32,
-    alpha_pitch: u32,
+    pub(crate) alpha_pitch: u32,
 }
 
 impl Target {
@@ -58,6 +58,20 @@ pub struct Scanout {
     width: u32,
     height: u32,
     pitch: u32,
+}
+
+#[cfg(not(feature = "comparison"))]
+impl Scanout {
+    pub(crate) fn raster(&self, bo: *mut storage::Buffer) -> crate::v3d::Surface {
+        crate::v3d::raster(
+            bo.cast(),
+            self.offset,
+            self.width,
+            self.height,
+            self.pitch,
+            crate::v3d::BGRA8_UNORM,
+        )
+    }
 }
 
 #[repr(C)]

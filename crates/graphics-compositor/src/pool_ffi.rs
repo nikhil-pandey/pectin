@@ -1,5 +1,5 @@
-//! pool.h adapters. Retain opaque surface and job pointers on the native
-//! side. The caller holds g_lock across all slot and attachment operations.
+//! pool.h adapters. The caller holds g_lock across slot and attachment
+//! operations. Inline BO wrappers stay at the same addresses until retirement.
 #![allow(
     unsafe_code,
     reason = "Synchronous native job operations and retained AIR receipts"
@@ -12,9 +12,13 @@ use crate::pool::{self, Pool, Source};
 use crate::recording::Receipt;
 use crate::runtime;
 use crate::storage::Raster;
+#[cfg(not(feature = "comparison"))]
+use crate::storage::{Buffer, Client};
 #[cfg(feature = "comparison")]
 use core::ffi::c_char;
 use core::ffi::{CStr, c_void};
+#[cfg(not(feature = "comparison"))]
+use core::ptr::from_ref;
 use core::ptr::null;
 
 type Surface = *const c_void;
@@ -27,7 +31,9 @@ pub(crate) struct Operations<'a> {
     source: unsafe extern "C" fn(Surface) -> Source,
     #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(i32),
+    #[cfg(feature = "comparison")]
     create: unsafe extern "C" fn(Surface, Raster, Option<&Scanout>, *const f32) -> bool,
+    #[cfg(feature = "comparison")]
     configure: unsafe extern "C" fn(bool, bool, bool),
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(*const c_char),
@@ -35,6 +41,18 @@ pub(crate) struct Operations<'a> {
     attach: unsafe extern "C" fn(*mut c_void, &mut u32) -> bool,
     #[cfg(not(feature = "comparison"))]
     pub(crate) held: Surface,
+    #[cfg(not(feature = "comparison"))]
+    storage: unsafe extern "C" fn(Surface) -> Client,
+    #[cfg(not(feature = "comparison"))]
+    save: unsafe extern "C" fn(Surface) -> *mut c_void,
+    #[cfg(not(feature = "comparison"))]
+    dst: *mut Buffer,
+    #[cfg(not(feature = "comparison"))]
+    twin: *mut Buffer,
+    #[cfg(not(feature = "comparison"))]
+    foreign_count: *mut u32,
+    #[cfg(not(feature = "comparison"))]
+    blur: *mut u8,
 }
 
 impl Operations<'_> {
@@ -99,16 +117,90 @@ impl Pool for Destination<'_> {
         }
     }
 
-    fn create(&self, raster: Raster, twin: Option<&Scanout>, clear: Option<&[f32; 4]>) -> bool {
+    #[cfg(feature = "comparison")]
+    fn create(
+        &self,
+        _: &Target,
+        raster: Raster,
+        twin: Option<&Scanout>,
+        clear: Option<&[f32; 4]>,
+    ) -> bool {
         let color = clear.map_or(null(), |rgba| rgba.as_ptr());
         // SAFETY: The selected pool slot has retired. Native code copies
         // surface and color data before returning and holds no Rust pointer.
         unsafe { (self.ops.create)(self.dst, raster, twin, color) }
     }
 
+    #[cfg(not(feature = "comparison"))]
+    fn create(
+        &self,
+        target: &Target,
+        raster: Raster,
+        twin: Option<&Scanout>,
+        clear: Option<&[f32; 4]>,
+    ) -> bool {
+        let ops = self.ops;
+        // SAFETY: Only the active client's storage is projected. The native
+        // copy preserves any inactive bytes without Rust interpreting them.
+        // This retired slot owns both stationary wrappers exclusively.
+        let pool = unsafe {
+            ops.dst.write((ops.storage)(self.dst).target(false));
+            ops.twin.write_bytes(0, 1);
+            (ops.save)(self.dst)
+        };
+        let color = crate::v3d::raster(
+            ops.dst.cast(),
+            target.offset,
+            target.width,
+            target.height,
+            target.pitch,
+            raster.format,
+        );
+        let mut second = twin.map(|display| {
+            // SAFETY: The inline wrapper is still exclusive before job creation.
+            unsafe { ops.twin.write(display.client.target(true)) };
+            display.raster(ops.twin)
+        });
+        if raster.separate_alpha {
+            second = Some(crate::v3d::raster(
+                ops.dst.cast(),
+                raster.alpha_offset,
+                target.width,
+                target.height,
+                target.alpha_pitch,
+                crate::v3d::R8_UINT,
+            ));
+        }
+        // SAFETY: Locked pool.h supplies a retired slot and live device.
+        // V3D copies the descriptors and clear, retaining only the BOs.
+        unsafe {
+            let finish = &*ops.order.finish;
+            crate::v3d::begin_pooled(
+                finish.device,
+                finish.job,
+                pool,
+                &color,
+                second.as_ref().map_or(null(), from_ref),
+                if clear.is_some() { 2 } else { 1 },
+                clear.map_or(null(), from_ref),
+            )
+        }
+    }
+
     fn configure(&self, paired: bool, bbox: bool, tile_cover: bool) {
+        #[cfg(feature = "comparison")]
         // SAFETY: A successful create initialized the native recording job.
-        unsafe { (self.ops.configure)(paired, bbox, tile_cover) }
+        unsafe {
+            (self.ops.configure)(paired, bbox, tile_cover)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The initialized recording and its metadata are exclusive
+        // until the order controller marks the recording active.
+        unsafe {
+            crate::v3d::configure_pooled((*self.ops.order.finish).job, paired, bbox, tile_cover);
+            self.ops.foreign_count.write(0);
+            self.ops.blur.write(0);
+        }
     }
 
     fn destroy(&self, fault: Option<&CStr>) {
@@ -151,6 +243,25 @@ unsafe extern "C" fn pectin_begin_pooled(
     };
     // SAFETY: The script grants locked access under the pool.h contract.
     unsafe { ops.begin(dst, color) }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The native comparison supplies live, disjoint descriptors, an exclusive
+/// job and idle pool, and retains both targets' BOs through completion.
+// SAFETY: This workload excludes the separate V3D job comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_begin_pooled_mrt(
+    device: *mut c_void,
+    job: *mut c_void,
+    pool: *mut c_void,
+    color: *const crate::v3d::Surface,
+    second: *const crate::v3d::Surface,
+    load: u32,
+    clear: *const [f32; 4],
+) -> bool {
+    // SAFETY: The fixture grants the native mfv3d.h borrows unchanged.
+    unsafe { crate::v3d::begin_pooled(device, job, pool, color, second, load, clear) }
 }
 
 #[cfg(feature = "comparison")]
@@ -234,7 +345,9 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, create) == 32 && offset_of!(Ops, configure) == 40);
-        assert!(offset_of!(Ops, held) == 48 && size_of::<Ops>() == 56);
+        assert!(offset_of!(Ops, held) == 32 && offset_of!(Ops, storage) == 40);
+        assert!(offset_of!(Ops, save) == 48 && offset_of!(Ops, dst) == 56);
+        assert!(offset_of!(Ops, twin) == 64 && offset_of!(Ops, foreign_count) == 72);
+        assert!(offset_of!(Ops, blur) == 80 && size_of::<Ops>() == 88);
     }
 };

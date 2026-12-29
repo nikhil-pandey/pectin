@@ -52,8 +52,7 @@ pub(crate) fn copy_blur(
     allocate: bool,
     destroy: impl FnOnce(NonNull<Buffer>),
     create: impl FnOnce() -> Option<NonNull<Buffer>>,
-    prepare: impl FnOnce(NonNull<Buffer>) -> Handle,
-    submit: impl FnOnce() -> bool,
+    copy: impl FnOnce(NonNull<Buffer>) -> Handle,
 ) -> Result<Handle, Failure> {
     if allocate {
         if let Some(old) = *slot {
@@ -62,10 +61,7 @@ pub(crate) fn copy_blur(
         *slot = create();
     }
     let buffer = slot.ok_or(Failure::Declined(c"blur-uif-alloc"))?;
-    let surface = prepare(buffer).ok_or(Failure::Declined(c"blur-uif-copy"))?;
-    if !submit() {
-        return Err(Failure::Declined(c"blur-uif-copy"));
-    }
+    let surface = copy(buffer).ok_or(Failure::Declined(c"blur-uif-copy"))?;
     Ok(Some(surface))
 }
 

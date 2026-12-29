@@ -16,10 +16,90 @@ use core::mem::MaybeUninit;
 
 pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tracing};
 pub use crate::iokit::ffi::note_write;
+pub use crate::job::Surface;
+pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
+
+/// Build a description without accessing the borrowed mf_bo.
+pub fn raster(
+    bo: *mut c_void,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    format: u32,
+) -> Surface {
+    crate::job::raster_surface(bo.cast(), offset, width, height, pitch, format)
+}
+
+/// # Safety
+/// Supply a live device, exclusive stationary job, retired pool, initialized
+/// targets and either null or four clear floats. Retain all BOs through
+/// completion. The descriptors and color themselves are copied on entry.
+pub unsafe fn begin_pooled(
+    dev: *mut c_void,
+    job: *mut c_void,
+    pool: *mut c_void,
+    color: *const Surface,
+    second: *const Surface,
+    load: u32,
+    clear: *const [f32; 4],
+) -> bool {
+    // SAFETY: The caller holds the idle slot and recording exclusively.
+    unsafe {
+        job_ffi::setup::begin_color(
+            dev.cast(),
+            job.cast(),
+            pool.cast(),
+            color,
+            second,
+            load,
+            clear,
+        )
+    }
+}
+
+/// # Safety
+/// Hold an exclusive job initialized by begin_pooled.
+pub unsafe fn configure_pooled(job: *mut c_void, paired: bool, bbox: bool, tile_cover: bool) {
+    // SAFETY: The caller has exclusive access after a successful begin.
+    let job = unsafe { &mut *job.cast::<Job>() };
+    job.color1_out = paired;
+    job.render_bbox_only = bbox;
+    job.tile_cover = tile_cover;
+}
+
+/// # Safety
+/// Supply an exclusive recording, a copy surface with BO retained through
+/// completion, and a disjoint array of count initialized mf_rect entries.
+pub unsafe fn copy_scanout(
+    job: *mut c_void,
+    copy: *const Surface,
+    rects: *const c_void,
+    count: u32,
+    standalone: bool,
+) -> bool {
+    // SAFETY: Only the copy's BO is retained beyond this call.
+    unsafe { job_ffi::render::copy_target(job.cast(), copy, rects.cast(), count, standalone) }
+}
 
 /// Bytes required by a cropped RGBA16F texture in the TFU destination slot.
 pub fn blur_uif_bytes(width: u32, height: u32) -> u32 {
     crate::job::uif_size(width, height, crate::job::format::RGBA16F)
+}
+
+/// # Safety
+/// Lend a live device with a synchronous TFU backend and a ready raster
+/// source. The slot's exclusive mf_bo must fit the cropped RGBA16F image.
+/// Keep both BOs live during the copy and the output through the last draw.
+pub unsafe fn copy_blur(dev: *mut c_void, src: &Surface, bo: *mut c_void) -> Option<Surface> {
+    let dst = crate::job::uif_surface(bo.cast(), 0, src.width, src.height, RGBA16F);
+    // SAFETY: Both BOs have stable metadata during transfer preparation.
+    let (input, output) = unsafe { (src.bo.as_ref()?, dst.bo.as_ref()?) };
+    let transfer = crate::job::transfer(src, &dst, input, output)?;
+    transfer.record_sync();
+    // SAFETY: Producer waits retired outstanding writes. The slot remains
+    // unavailable to other GPU or CPU users until submission returns.
+    unsafe { job_ffi::submit_tfu(dev.cast(), &transfer.submit) }.then_some(dst)
 }
 
 /// # Safety
