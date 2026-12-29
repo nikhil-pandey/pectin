@@ -10,7 +10,7 @@ use super::nir::Nir;
 use super::sys::{self, Bytes, Published};
 use super::{Key, Shader, Stage};
 use crate::abi::Device;
-use crate::device_ffi::{allocate_buffer, mf_perf_now_ns, mf_perf_record_compile};
+use crate::device_ffi::{allocate_buffer, now_ns, record_compile};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, size_of_val};
 use core::ptr::{NonNull, null_mut};
@@ -323,8 +323,13 @@ impl<'a> Compiler<'a> {
             let dst = (*bo).map.cast::<u8>();
             dst.copy_from_nonoverlapping(code.as_ptr(), code.len());
             dst.add(code.len()).write_bytes(0, PAD);
-            let sync = (*(*self.device).ops).bo_sync;
-            if sync.is_none_or(|sync| sync((*self.device).backend, bo)) {
+            let ops = &*(*self.device).ops;
+            let backend = (*self.device).backend;
+            let synced = match ops.builtin() {
+                Some(builtin) => builtin.sync.is_none_or(|sync| sync(backend, bo)),
+                None => ops.bo_sync.is_none_or(|sync| sync(backend, bo)),
+            };
+            if synced {
                 (*bo).no_sync = true;
             }
         }
@@ -336,7 +341,7 @@ impl<'a> Compiler<'a> {
     pub fn compile(&self, stage: Stage, mut nir: Nir, mut key: Key, out: &mut Shader) -> bool {
         let debug = nir.debug(sys::enabled(c"MF_DUMP_NIR"));
         let cache = self.cache();
-        let start = mf_perf_now_ns();
+        let start = now_ns();
         let keyed = cache.as_ref().and_then(|sc| {
             if !sc.has_id() {
                 return None;
@@ -349,9 +354,9 @@ impl<'a> Compiler<'a> {
         let mut elapsed = 0;
         let mut persisted = None;
         if !cached {
-            let before = mf_perf_now_ns();
+            let before = now_ns();
             program = self.build(stage, &mut nir, &mut key);
-            elapsed = mf_perf_now_ns().wrapping_sub(before);
+            elapsed = now_ns().wrapping_sub(before);
         }
         if let Some((sc, id)) = keyed {
             if (!cached || claimed)
@@ -363,9 +368,9 @@ impl<'a> Compiler<'a> {
                 sc.finish(&id);
             }
         }
-        mf_perf_record_compile(
+        record_compile(
             elapsed,
-            mf_perf_now_ns().wrapping_sub(start),
+            now_ns().wrapping_sub(start),
             cached,
             cached && claimed,
             persisted.is_some(),

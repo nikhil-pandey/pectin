@@ -24,6 +24,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod abi;
+#[cfg(not(test))]
+pub mod compositor;
 mod compute;
 mod compute_ffi;
 mod device;
@@ -44,3 +46,9 @@ mod offline_ffi;
     )
 )]
 mod shader;
+
+const BACKENDS: &[abi::Builtin] = &[
+    offline_ffi::OFFLINE,
+    #[cfg(not(test))]
+    iokit::ffi::IOKIT,
+];

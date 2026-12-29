@@ -1,11 +1,11 @@
 //! Queue ordering, cache maintenance and submissions for IOAccelV3DUserClient.
 //! Keep the kernel records separate from the renderer descriptors in abi.rs.
 
-mod ffi;
+pub(crate) mod ffi;
 mod sys;
 
 use crate::abi::{MAX_JOB_BOS, SubmitCl, SubmitCsd, SubmitTfu};
-use crate::device_ffi::{mf_perf_now_ns, mf_perf_record_kcall, mf_perf_record_sync};
+use crate::device_ffi::{now_ns, record_kcall, record_sync};
 use core::mem::{align_of, offset_of, size_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 // diagnostics without borrowing the whole C object exclusively. Concurrent
 // native accesses to these same fields use matching relaxed atomics.
 #[repr(C)]
-struct Client {
+pub(crate) struct Client {
     service: u32,
     conn: u32,
     info: GpuInfo,
@@ -237,10 +237,10 @@ impl Writes {
 }
 
 fn elapsed(start: u64) -> u64 {
-    mf_perf_now_ns().wrapping_sub(start)
+    now_ns().wrapping_sub(start)
 }
 
-struct WaitError {
+pub(crate) struct WaitError {
     status: u32,
     fault: u32,
 }
@@ -270,13 +270,13 @@ impl Client {
         WaitError { status, fault }
     }
 
-    fn wait_seqno(&self, seqno: u64) -> Result<(), WaitError> {
+    pub(crate) fn wait_seqno(&self, seqno: u64) -> Result<(), WaitError> {
         if sys::with_writes(|writes| seqno > writes.unsure && seqno <= writes.done) {
             return Ok(());
         }
-        let start = mf_perf_now_ns();
+        let start = now_ns();
         let (status, out) = self.wait(seqno);
-        mf_perf_record_kcall(K_WAIT, elapsed(start), 0);
+        record_kcall(K_WAIT, elapsed(start), 0);
         if status != 0 {
             let error = self.wait_error(seqno, status);
             sys::with_writes(|writes| writes.finished(0, seqno));
@@ -308,23 +308,23 @@ impl Client {
         // Wait for half of the full queue. These jobs can belong to other
         // clients, so only a stalled queue or invalid wait ends the retry.
         let halfway = done + (submitted - done).wrapping_add(1) / 2;
-        let start = mf_perf_now_ns();
+        let start = now_ns();
         let status = self.wait_for_room(halfway);
-        mf_perf_record_kcall(K_WAIT, elapsed(start), 0);
+        record_kcall(K_WAIT, elapsed(start), 0);
         !matches!(status, TIMEOUT | BAD_ARGUMENT)
     }
 
     fn submit_queued(&self, request: Request<'_>, kind: u32) -> u64 {
-        let start = mf_perf_now_ns();
+        let start = now_ns();
         loop {
-            let before = mf_perf_now_ns();
+            let before = now_ns();
             let (status, seqno) = self.submit(request);
-            mf_perf_record_kcall(kind, elapsed(before), 0);
+            record_kcall(kind, elapsed(before), 0);
             if status == 0 && seqno != 0 {
                 return seqno;
             }
             if status == BUSY {
-                mf_perf_record_kcall(K_BUSY, 0, 0);
+                record_kcall(K_BUSY, 0, 0);
                 if elapsed(start) < u64::from(self.wait_timeout_us) * 1000 && self.wait_queue() {
                     continue;
                 }
@@ -341,11 +341,11 @@ impl Client {
         status == 0
     }
 
-    fn cache_sync(&self, handle: u32, size: u32) -> bool {
-        let start = mf_perf_now_ns();
+    pub(crate) fn cache_sync(&self, handle: u32, size: u32) -> bool {
+        let start = now_ns();
         let status = self.sync_buffer(handle);
         let bytes = if size == u32::MAX { 0 } else { u64::from(size) };
-        mf_perf_record_sync(elapsed(start), bytes, 0, 1, 0);
+        record_sync(elapsed(start), bytes, 0, 1, 0);
         self.success(status)
     }
 
@@ -364,19 +364,19 @@ impl Client {
                 skipped += 1;
                 continue;
             }
-            let start = mf_perf_now_ns();
+            let start = now_ns();
             let status = self.sync_buffer(handle);
             ns = ns.wrapping_add(elapsed(start));
             calls += 1;
             ok &= self.success(status);
         }
         if calls != 0 || skipped != 0 {
-            mf_perf_record_sync(ns, 0, 0, calls, skipped);
+            record_sync(ns, 0, 0, calls, skipped);
         }
         ok
     }
 
-    fn submit_cl_async(&self, s: &SubmitCl, post: &mut bool) -> u64 {
+    pub(crate) fn submit_cl_async(&self, s: &SubmitCl, post: &mut bool) -> u64 {
         *post = false;
         let count = s.bo_handle_count as usize;
         if !self.has_v2 || count > MAX_JOB_BOS {
@@ -404,7 +404,7 @@ impl Client {
                 job.sync_bytes[i] = if upload == 0 { u32::MAX } else { upload };
                 synced += 1;
             }
-            mf_perf_record_sync(0, 0, 0, synced, s.bo_handle_count - synced);
+            record_sync(0, 0, 0, synced, s.bo_handle_count - synced);
             job.flags = JOB_SYNC_WRITTEN;
             *post = true;
         }
@@ -444,7 +444,7 @@ impl Client {
             let ok = self.finish_cl(s, seqno, post);
             let us = start.elapsed_us();
             self.last_job_us.store(us, Relaxed);
-            mf_perf_record_kcall(K_CL_SYNC, us.wrapping_mul(1000), 0);
+            record_kcall(K_CL_SYNC, us.wrapping_mul(1000), 0);
             return ok;
         }
         self.sync_handles(handles, s.bo_nosync_mask)
@@ -509,7 +509,7 @@ impl Client {
         let ok = if self.render_pending.load(Relaxed) != 0 && self.queued_compute {
             // The first compute slice can run beside a render. It must retire
             // before the next slice reuses the same scratch memory.
-            let start = mf_perf_now_ns();
+            let start = now_ns();
             if handles.is_empty() {
                 return false;
             }
@@ -535,13 +535,13 @@ impl Client {
     }
 
     fn submit_sync(&self, request: Request<'_>, kind: u32) -> bool {
-        let start = mf_perf_now_ns();
+        let start = now_ns();
         let (status, us) = self.submit(request);
         self.record_submit(kind, start, status, us)
     }
 
     fn record_submit(&self, kind: u32, start: u64, status: u32, us: u64) -> bool {
-        mf_perf_record_kcall(kind, elapsed(start), if status == 0 { us } else { 0 });
+        record_kcall(kind, elapsed(start), if status == 0 { us } else { 0 });
         self.last_job_us.store(us, Relaxed);
         self.success(status)
     }

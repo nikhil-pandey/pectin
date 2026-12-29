@@ -163,10 +163,12 @@ impl Transfer<'_> {
         // SAFETY: The live diagnostic device has the offline or IOKit table.
         // The transfer borrows both BOs until synchronous submission returns.
         unsafe {
-            let submit = (*(*dev).ops)
-                .submit_tfu
-                .expect("diagnostic backend has TFU");
-            submit((*dev).backend, &self.submit)
+            let ops = &*(*dev).ops;
+            let backend = (*dev).backend;
+            match ops.builtin() {
+                Some(builtin) => (builtin.submit_tfu)(backend, &self.submit),
+                None => ops.submit_tfu.expect("diagnostic backend has TFU")(backend, &self.submit),
+            }
         }
     }
 }

@@ -5,7 +5,7 @@
     reason = "The backend owns POSIX mappings and borrows C buffers and per-queue logs"
 )]
 
-use crate::abi::{BackendOps, Buffer, SubmitCl, SubmitCsd, SubmitTfu};
+use crate::abi::{BackendOps, Buffer, Builtin, SubmitCl, SubmitCsd, SubmitTfu};
 use crate::device::PAGE_SIZE;
 use crate::offline::{Buffers, FIRST_ADDRESS, Identity, MAX_SUBMITS, record};
 use core::ffi::{c_char, c_int, c_void};
@@ -78,6 +78,13 @@ unsafe extern "C" fn bo_alloc_ex(
     need_map: bool,
     out: *mut Buffer,
 ) -> bool {
+    // SAFETY: The caller lends the locked backend and a writable BO.
+    unsafe { allocate(ctx, size, need_map, out) }
+}
+
+/// # Safety
+/// Lend the serialized backend and stable, exclusive output as for bo_alloc_ex.
+unsafe fn allocate(ctx: *mut c_void, size: u32, need_map: bool, out: *mut Buffer) -> bool {
     // SAFETY: The allocation lock covers only the buffer fields, independently of submission.
     let buffers = unsafe { &mut (*ctx.cast::<Offline>()).buffers };
     let Some((handle, offset, map)) = buffers.allocate(out, size, || mapping(size, need_map))
@@ -101,17 +108,24 @@ unsafe extern "C" fn bo_alloc_ex(
 unsafe extern "C" fn bo_alloc(
     ctx: *mut c_void,
     size: u32,
-    name: *const c_char,
+    _name: *const c_char,
     out: *mut Buffer,
 ) -> bool {
     // SAFETY: The legacy callback always requests a mapping under the same contract.
-    unsafe { bo_alloc_ex(ctx, size, name, true, out) }
+    unsafe { allocate(ctx, size, true, out) }
 }
 
 /// # Safety
 /// Lend the original backend's exclusive buffer table and a writable mf_bo.
 /// Its map must be null or owned and returned by this backend, with all use finished.
 unsafe extern "C" fn bo_free(ctx: *mut c_void, bo: *mut Buffer) {
+    // SAFETY: The caller returns the retired BO to its original backend.
+    unsafe { release(ctx, bo) }
+}
+
+/// # Safety
+/// Lend the serialized backend and return the exclusive BO after all uses.
+unsafe fn release(ctx: *mut c_void, bo: *mut Buffer) {
     // SAFETY: mf_bo_destroy holds the allocation lock. Only the table is borrowed.
     unsafe { &mut (*ctx.cast::<Offline>()).buffers }.remove(bo);
     // SAFETY: The mapping has no remaining users. POSIX free accepts null and
@@ -123,11 +137,16 @@ unsafe extern "C" fn bo_free(ctx: *mut c_void, bo: *mut Buffer) {
 }
 
 macro_rules! submit {
-    ($callback:ident, $ty:ty, $log:ident, $count:ident) => {
+    ($callback:ident, $submit:ident, $ty:ty, $log:ident, $count:ident) => {
         /// # Safety
         /// Supply an initialized backend, serialize this queue and lend a
         /// readable, aligned submission for the callback.
         unsafe extern "C" fn $callback(ctx: *mut c_void, job: *const $ty) -> bool {
+            // SAFETY: The caller lends the queue and a readable record.
+            unsafe { (OFFLINE.$callback)(ctx, job) }
+        }
+
+        unsafe fn $submit(ctx: *mut c_void, job: *const $ty) -> bool {
             let state = ctx.cast::<Offline>();
             // SAFETY: Read the opaque record before borrowing the log. A caller
             // may be submitting an earlier entry again. No bytes are interpreted.
@@ -140,9 +159,9 @@ macro_rules! submit {
     };
 }
 
-submit!(submit_cl, SubmitCl, cl, cl_count);
-submit!(submit_tfu, SubmitTfu, tfu, tfu_count);
-submit!(submit_csd, SubmitCsd, csd, csd_count);
+submit!(submit_cl, dispatch_cl, SubmitCl, cl, cl_count);
+submit!(submit_tfu, dispatch_tfu, SubmitTfu, tfu, tfu_count);
+submit!(submit_csd, dispatch_csd, SubmitCsd, csd, csd_count);
 
 extern "C" fn wait_idle(_ctx: *mut c_void) -> bool {
     true
@@ -152,14 +171,21 @@ extern "C" fn wait_idle(_ctx: *mut c_void) -> bool {
 /// Supply a live backend with readable identity registers and an exclusive
 /// uint64_t output for supported queries.
 unsafe extern "C" fn get_param(ctx: *mut c_void, param: u32, value: *mut u64) -> bool {
-    // SAFETY: Device initialization lends the identity fields for the query.
-    let identity = unsafe { &(*ctx.cast::<Offline>()).identity };
-    let Some(result) = identity.param(param) else {
+    // SAFETY: The caller lends the live backend while querying its identity.
+    let Some(result) = (unsafe { query(ctx, param) }) else {
         return false;
     };
-    // SAFETY: The caller supplied a writable output. No previous value is read.
+    // SAFETY: A successful query grants a writable output slot.
     unsafe { value.write(result) };
     true
+}
+
+/// # Safety
+/// The live backend's identity fields remain immutable for this query.
+unsafe fn query(ctx: *mut c_void, param: u32) -> Option<u64> {
+    // SAFETY: Device initialization lends the identity fields for the query.
+    let identity = unsafe { &(*ctx.cast::<Offline>()).identity };
+    identity.param(param)
 }
 
 // SAFETY: mfv3d_offline.h declares this unique, immutable callback table.
@@ -174,6 +200,18 @@ static mf_offline_ops: BackendOps = BackendOps {
     submit_csd: Some(submit_csd),
     wait_idle: Some(wait_idle),
     get_param: Some(get_param),
+};
+
+pub(crate) const OFFLINE: Builtin = Builtin {
+    table: &mf_offline_ops,
+    allocate,
+    release,
+    param: query,
+    submit_csd: dispatch_csd,
+    #[cfg(not(test))]
+    sync: None,
+    submit_cl: dispatch_cl,
+    submit_tfu: dispatch_tfu,
 };
 
 /// # Safety

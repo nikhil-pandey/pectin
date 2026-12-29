@@ -79,6 +79,7 @@ BACKEND_SRCS = DEVICE_SRCS + [
 ]
 
 V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
+    "src/compositor.rs",
     "src/shader/cache.rs",
     "src/shader/ffi.rs",
     "src/shader/mesa.rs",
@@ -105,8 +106,26 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The diagnostic links the same backend and native entry points into its
-# hosted archive. Its final link provides std and performs LTO.
+# Final archives perform LTO after embedding the backend once.
+BACKEND_FLAGS = select({
+    ":metal": [
+        "-Cpanic=abort",
+        "-Cembed-bitcode=yes",
+    ],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "backend",
+    srcs = V3D_SRCS,
+    crate_name = "pectin_graphics_v3d",
+    edition = "2024",
+    deps = ["//crates/graphics-layout"],
+    rustc_flags = BACKEND_FLAGS,
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+)
+
+# The standalone GPU diagnostic has its own hosted runtime.
 rust_library(
     name = "diagnostic",
     srcs = V3D_SRCS + ["src/diagnostic.rs"],
@@ -114,13 +133,7 @@ rust_library(
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
-    rustc_flags = select({
-        ":metal": [
-            "-Cpanic=abort",
-            "-Cembed-bitcode=yes",
-        ],
-        "//conditions:default": [],
-    }),
+    rustc_flags = BACKEND_FLAGS,
     visibility = ["//crates/tools-gpu-test:__pkg__"],
 )
 
@@ -163,7 +176,7 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":backend", ":backend_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 rustfmt_test(

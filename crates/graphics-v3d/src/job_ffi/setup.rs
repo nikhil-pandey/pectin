@@ -1,7 +1,7 @@
 //! Jobs are stationary because each CL points back to its job.
 
 use super::pack::encode;
-use super::render::{add_buffer, mf_job_set_zs};
+use super::render::{add_buffer, set_zs};
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use crate::job::render::{ControlList, Job, Pool, Target};
@@ -176,7 +176,7 @@ unsafe extern "C" fn mf_job_begin(
     clear: *const [f32; 4],
 ) -> bool {
     // SAFETY: Forward the caller's arguments without pooling or a second target.
-    unsafe { mf_job_begin_pooled_mrt(dev, job, null_mut(), color, null(), load, clear) }
+    unsafe { begin_color(dev, job, null_mut(), color, null(), load, clear) }
 }
 
 /// # Safety
@@ -193,7 +193,7 @@ unsafe extern "C" fn mf_job_begin_pooled(
     clear: *const [f32; 4],
 ) -> bool {
     // SAFETY: Forward the caller's borrows with no second target.
-    unsafe { mf_job_begin_pooled_mrt(dev, job, pool, color, null(), load, clear) }
+    unsafe { begin_color(dev, job, pool, color, null(), load, clear) }
 }
 
 /// # Safety
@@ -202,6 +202,22 @@ unsafe extern "C" fn mf_job_begin_pooled(
 // SAFETY: Unique mfv3d.h pooled MRT entry point.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_pooled_mrt(
+    dev: *mut Device,
+    raw: *mut Job,
+    pool: *mut Pool,
+    color: *const Surface,
+    second: *const Surface,
+    load: u32,
+    clear: *const [f32; 4],
+) -> bool {
+    // SAFETY: The caller supplies the same exclusive job and idle pool.
+    unsafe { begin_color(dev, raw, pool, color, second, load, clear) }
+}
+
+/// # Safety
+/// Supply a live device, stationary job output, optional idle pool, and
+/// readable surface and clear records with BOs retained through completion.
+unsafe fn begin_color(
     dev: *mut Device,
     raw: *mut Job,
     pool: *mut Pool,
@@ -269,7 +285,15 @@ unsafe extern "C" fn mf_job_begin_depth_only(
     }
     // SAFETY: The caller retains the surface BO for this job.
     unsafe {
-        mf_job_set_zs(raw, zs, surface.format, load, store, depth, stencil);
+        set_zs(
+            raw,
+            Some(surface),
+            surface.format,
+            load,
+            store,
+            depth,
+            stencil,
+        );
         !(*raw).failed
     }
 }
@@ -289,7 +313,7 @@ unsafe extern "C" fn mf_job_begin_targets(
     samples: u32,
 ) -> bool {
     // SAFETY: All borrowed inputs and output lifetimes are unchanged.
-    unsafe { mf_job_begin_targets_layers(dev, raw, pool, rts, count, width, height, samples, 1) }
+    unsafe { begin_targets(dev, raw, pool, (rts, count), [width, height], samples, 1) }
 }
 
 /// # Safety
@@ -306,6 +330,32 @@ unsafe extern "C" fn mf_job_begin_targets_layers(
     count: u32,
     width: u32,
     height: u32,
+    samples: u32,
+    layers: u32,
+) -> bool {
+    // SAFETY: The caller keeps the target array and its BOs live.
+    unsafe {
+        begin_targets(
+            dev,
+            raw,
+            pool,
+            (rts, count),
+            [width, height],
+            samples,
+            layers,
+        )
+    }
+}
+
+/// # Safety
+/// Lend the same job and pool as begin_color and retain the validated
+/// target prefix with all attachments through completion.
+unsafe fn begin_targets(
+    dev: *mut Device,
+    raw: *mut Job,
+    pool: *mut Pool,
+    (rts, count): (*const Target, u32),
+    [width, height]: [u32; 2],
     samples: u32,
     layers: u32,
 ) -> bool {

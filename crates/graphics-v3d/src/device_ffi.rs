@@ -113,16 +113,26 @@ unsafe extern "C" fn pectin_drm_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_
         return pectin_v3d_ioctl_error(true);
     }
     // SAFETY: mf_device_init keeps the table and backend alive during the probe.
-    let Some(get_param) = (unsafe { (*(*dev).ops).get_param }) else {
-        return pectin_v3d_ioctl_error(true);
-    };
+    let (ops, backend) = unsafe { (&*(*dev).ops, (*dev).backend) };
     let query = arg.cast::<GetParam>();
-    let mut value = 0;
-    // SAFETY: The request determines the arg layout. The backend borrows a
-    // separate writable u64 slot and may leave it untouched on failure.
-    if !unsafe { get_param((*dev).backend, (*query).param, &mut value) } {
-        return pectin_v3d_ioctl_error(false);
-    }
+    let value = if let Some(builtin) = ops.builtin() {
+        // SAFETY: The static table identifies the immutable backend registers.
+        let Some(value) = (unsafe { (builtin.param)(backend, (*query).param) }) else {
+            return pectin_v3d_ioctl_error(false);
+        };
+        value
+    } else {
+        let Some(get_param) = ops.get_param else {
+            return pectin_v3d_ioctl_error(true);
+        };
+        let mut value = 0;
+        // SAFETY: The request determines the arg layout. The native backend
+        // borrows a separate writable slot and may leave it untouched on error.
+        if !unsafe { get_param(backend, (*query).param, &mut value) } {
+            return pectin_v3d_ioctl_error(false);
+        }
+        value
+    };
     // SAFETY: The caller supplied the output field. Never overwrite it on error.
     unsafe { (*query).value = value };
     0
@@ -135,6 +145,18 @@ unsafe extern "C" fn pectin_drm_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_
 // SAFETY: Sole implementation of mfv3d.h's device constructor.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_device_init(
+    dev: *mut Device,
+    ops: *const BackendOps,
+    backend: *mut c_void,
+) -> bool {
+    // SAFETY: The caller lends the device and its backend through finish.
+    unsafe { initialize(dev, ops, backend) }
+}
+
+/// # Safety
+/// As for mf_device_init, lend exclusive device storage and a matching
+/// immutable operations table and live backend through device teardown.
+pub(crate) unsafe fn initialize(
     dev: *mut Device,
     ops: *const BackendOps,
     backend: *mut c_void,
@@ -223,7 +245,9 @@ pub(crate) unsafe fn allocate_buffer(
         unsafe {
             let ops = &*(*dev).ops;
             let backend = (*dev).backend;
-            if let Some(allocate) = ops.bo_alloc_ex {
+            if let Some(builtin) = ops.builtin() {
+                (builtin.allocate)(backend, size, need_map, bo)
+            } else if let Some(allocate) = ops.bo_alloc_ex {
                 allocate(backend, size, name, need_map, bo)
             } else {
                 ops.bo_alloc
@@ -277,10 +301,14 @@ pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
         // SAFETY: The originating backend gets the BO exclusively and releases
         // its mapping while allocation bookkeeping is serialized.
         unsafe {
-            let Some(release) = (*(*dev).ops).bo_free else {
+            let ops = &*(*dev).ops;
+            if let Some(builtin) = ops.builtin() {
+                (builtin.release)((*dev).backend, bo);
+            } else if let Some(release) = ops.bo_free {
+                release((*dev).backend, bo);
+            } else {
                 abort();
-            };
-            release((*dev).backend, bo);
+            }
         }
     });
     // SAFETY: The callback consumed the mapping. The wrapper came from calloc.
@@ -306,7 +334,11 @@ struct Timespec {
 
 // SAFETY: mfv3d.h declares this process-wide monotonic timer.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn mf_perf_now_ns() -> u64 {
+extern "C" fn mf_perf_now_ns() -> u64 {
+    now_ns()
+}
+
+pub fn now_ns() -> u64 {
     #[cfg(target_os = "macos")]
     // SAFETY: time.h supplies the CLOCK_UPTIME_RAW constant and libSystem
     // returns the nanosecond count directly.
@@ -350,24 +382,53 @@ macro_rules! recorder {
     ($name:ident($($arg:ident : $ty:ty),*) => $record:ident) => {
         // SAFETY: Each export is defined once with its mfv3d.h signature.
         #[unsafe(no_mangle)]
-        pub(crate) extern "C" fn $name($($arg: $ty),*) {
+        extern "C" fn $name($($arg: $ty),*) {
             with_frame(|frame| frame.counters.$record($($arg),*));
         }
     };
 }
 
 recorder!(mf_perf_record_setup(air: u64, variant: u64) => setup);
-recorder!(mf_perf_record_compile(compiler: u64, total: u64, cached: bool, disk_hit: bool,
-    disk_attempt: bool, stored: bool) => compile);
 recorder!(mf_perf_record_shadow_hit() => shadow_hit);
 recorder!(mf_perf_record_shadow_miss() => shadow_miss);
-recorder!(mf_perf_record_mfws(ns: u64) => mfws);
-recorder!(mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
-// mfcs.h exposes the same counters to Metal.
-recorder!(mfcs_perf_add_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
-recorder!(mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => kcall);
-recorder!(mf_perf_record_job_latency(ns: u64) => latency);
 recorder!(mf_perf_record_job(target: u64, render: u64, load: c_int) => job);
+
+// Rust renderers and the native entry points share a single set of counters.
+// Only the native comparisons still call the original compiler and queue hooks.
+macro_rules! shared_recorder {
+    ($(#[$attr:meta])* $name:ident($($arg:ident : $ty:ty),*) => $helper:ident, $record:ident) => {
+        pub fn $helper($($arg: $ty),*) {
+            with_frame(|frame| frame.counters.$record($($arg),*));
+        }
+
+        // SAFETY: Forward the value-only mfv3d.h arguments in declaration order.
+        $(#[$attr])*
+        #[unsafe(no_mangle)]
+        extern "C" fn $name($($arg: $ty),*) {
+            $helper($($arg),*);
+        }
+    };
+}
+
+shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,
+    disk_hit: bool, disk_attempt: bool, stored: bool) => record_compile, compile);
+shared_recorder!(#[cfg(test)] mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => record_kcall, kcall);
+shared_recorder!(mf_perf_record_mfws(ns: u64) => record_mfws, mfws);
+shared_recorder!(mf_perf_record_job_latency(ns: u64) => record_latency, latency);
+shared_recorder!(mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32)
+    => record_sync, sync);
+
+// SAFETY: mfcs.h exposes the same counters to Metal.
+#[unsafe(no_mangle)]
+extern "C" fn mfcs_perf_add_sync(
+    ns: u64,
+    bytes: u64,
+    skipped_bytes: u64,
+    calls: u32,
+    skipped: u32,
+) {
+    record_sync(ns, bytes, skipped_bytes, calls, skipped);
+}
 
 // SAFETY: graphics/compiler/mfcs.h declares these flags as C ints.
 #[unsafe(no_mangle)]
@@ -394,7 +455,7 @@ extern "C" fn mfcs_perf_scanout(
 // Format outside the lock. Each event and each counter update takes its
 // own turn under the performance lock, just as for the native recorders.
 fn trace_timing(event: TimedEvent<'_>, ns: u64) {
-    if mf_perf_tracing() {
+    if tracing() {
         let mut bytes = [0; 160];
         let event = event.format(ns, &mut bytes);
         with_frame(|frame| frame.trace.append(event));
@@ -466,6 +527,10 @@ extern "C" fn mf_perf_record_flush(caller: usize, ns: u64, had_work: bool) {
 // SAFETY: mfv3d.h's tracing getter and setter share a relaxed atomic flag.
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_tracing() -> bool {
+    tracing()
+}
+
+pub fn tracing() -> bool {
     TRACING.load(Ordering::Relaxed)
 }
 

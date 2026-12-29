@@ -6,7 +6,7 @@
 )]
 
 use crate::abi::{Buffer, Device, SubmitTfu};
-use crate::device_ffi::mf_perf_record_sync;
+use crate::device_ffi::record_sync;
 use crate::job::{self, Block, Miptree, Surface};
 
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
@@ -159,13 +159,13 @@ unsafe extern "C" fn mf_tfu_raster_to_uif(
 impl job::Transfer {
     pub(crate) fn record_sync(&self) {
         if self.synced != 0 || self.skipped != 0 {
-            mf_perf_record_sync(0, self.synced, self.skipped, 0, 0);
+            record_sync(0, self.synced, self.skipped, 0, 0);
         }
     }
 }
 
 mod draw;
-mod finish;
+pub(crate) mod finish;
 mod pack;
-mod render;
+pub(crate) mod render;
 mod setup;

@@ -1,7 +1,7 @@
 //! Completed job mappings, attachment relocations and submission ownership.
 
 use super::pack::{commands, encode};
-use super::render::{add_buffer, pectin_v3d_finish_submission};
+use super::render::{add_buffer, finish_submission};
 use crate::abi::SubmitCl;
 use crate::job::finish::Frame;
 use crate::job::render::Job;
@@ -38,6 +38,14 @@ extern "C" fn pectin_v3d_half(value: f32) -> u16 {
 // SAFETY: Unique mfv3d.h entry point for the final control-list packets.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
+    // SAFETY: The native call lends the entire job and separate output.
+    unsafe { end(raw, submit) }
+}
+
+/// # Safety
+/// As for mf_job_end, own the initialized job and its writable command
+/// mappings exclusively. Retain all its BOs through completion.
+pub(crate) unsafe fn end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
     // SAFETY: This output is independent of the input and zero is a valid
     // representation of every field, including on an encoding failure.
     unsafe { submit.write_bytes(0, 1) }
@@ -113,5 +121,5 @@ unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
     job.perf_st_grid = rendered.total;
     // SAFETY: Both command mapping borrows have ended and upload metadata
     // remains exclusive. The caller retains all BOs until completion.
-    unsafe { pectin_v3d_finish_submission(raw, submit, start, end) }
+    unsafe { finish_submission(job, &mut *submit, start, end) }
 }

@@ -74,10 +74,16 @@ unsafe extern "C" fn mf_shader_destroy(dev: *mut Device, shader: *mut Shader) {
 // SAFETY: Unique render destructor with mfv3d.h's ABI.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_destroy(dev: *mut Device, out: *mut RenderPipeline) {
+    // SAFETY: The caller returns the exclusive initialized pipeline.
+    unsafe { destroy_pipeline(dev, &mut *out) }
+}
+
+/// # Safety
+/// Return an exclusive live pipeline after GPU use. Keep any lender alive.
+unsafe fn destroy_pipeline(dev: *mut Device, p: &mut RenderPipeline) {
     // SAFETY: The exclusive record owns each non-null resource exactly once
     // except for the borrowed vertex pair, which is detached before release.
     unsafe {
-        let p = &mut *out;
         if p.vs_borrowed {
             p.cs = Shader::default();
             p.vs = Shader::default();
@@ -130,7 +136,7 @@ impl<'a> Pipeline<'a> {
     fn destroy(&mut self) {
         // SAFETY: open establishes unique pipeline ownership. Borrowed
         // shaders are detached by the destructor.
-        unsafe { mf_pipeline_destroy(self.compiler.device(), self.out) }
+        unsafe { destroy_pipeline(self.compiler.device(), self.out) }
     }
 
     fn finish(&mut self) -> bool {
@@ -478,14 +484,13 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets(
 ) -> bool {
     // SAFETY: The default single-sample form supplies no callback.
     unsafe {
-        mf_pipeline_compile_fs_targets_cb(
+        compile(
             dev,
+            null_mut(),
             fs,
             count,
             attrs,
-            formats,
-            n,
-            mask,
+            targets(formats, n, mask),
             null_mut(),
             None,
             null_mut(),
@@ -721,7 +726,7 @@ unsafe extern "C" fn mf_compute_compile(
     });
     if !compiler.compile(Stage::Compute, cs, key, &mut p.cs) {
         // SAFETY: The pipeline owns all partially initialized resources.
-        unsafe { mf_compute_destroy(dev, p) };
+        unsafe { destroy_compute(dev, p) };
         return false;
     }
     // SAFETY: A successful CS compilation owns compute data. The bridge
@@ -744,7 +749,7 @@ unsafe extern "C" fn mf_compute_compile(
                         size,
                     );
                 }
-                mf_compute_destroy(dev, p);
+                destroy_compute(dev, p);
                 return false;
             }
         }
@@ -757,9 +762,15 @@ unsafe extern "C" fn mf_compute_compile(
 // SAFETY: Unique mfv3d.h compute destructor.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_compute_destroy(dev: *mut Device, out: *mut ComputePipeline) {
+    // SAFETY: The caller returns the exclusive initialized pipeline.
+    unsafe { destroy_compute(dev, &mut *out) }
+}
+
+/// # Safety
+/// Return an exclusive live compute pipeline after GPU use.
+unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) {
     // SAFETY: Each allocation is owned by this pipeline and cleared on release.
     unsafe {
-        let p = &mut *out;
         release_buffer(dev, take(&mut p.spill_bo));
         p.spill_size_per_thread = 0;
         destroy(dev, &mut p.cs);
@@ -799,8 +810,10 @@ unsafe extern "C" fn mf_device_use_user_cache(dev: *mut Device) -> bool {
     let Some(dir) = cache::user_path(&mut path) else {
         return false;
     };
-    // SAFETY: The checked path lives across set_shader_cache_dir.
-    unsafe { mf_device_set_shader_cache_dir(dev, dir.as_ptr()) }
+    // SAFETY: The caller lends the live device. set_directory copies the path.
+    unsafe { Compiler::new(dev, null_mut()) }
+        .cache()
+        .is_some_and(|cache| cache.set_directory(dir))
 }
 
 // SAFETY: Unique process-wide switch declared in mfv3d.h.

@@ -5,7 +5,7 @@
 )]
 
 use super::{Client, GpuInfo, QUEUE_PAIRED, sys};
-use crate::abi::{BackendOps, Buffer, SubmitCl, SubmitCsd, SubmitTfu};
+use crate::abi::{BackendOps, Buffer, Builtin, SubmitCl, SubmitCsd, SubmitTfu};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::null_mut;
@@ -133,6 +133,13 @@ unsafe extern "C" fn bo_alloc_ex(
     need_map: bool,
     out: *mut Buffer,
 ) -> bool {
+    // SAFETY: The caller lends the locked backend and a writable BO.
+    unsafe { allocate(ctx, size, need_map, out) }
+}
+
+/// # Safety
+/// Lend the serialized backend and stable, exclusive output as for bo_alloc_ex.
+unsafe fn allocate(ctx: *mut c_void, size: u32, need_map: bool, out: *mut Buffer) -> bool {
     // SAFETY: The backend pointer is a live, initialized mf_iokit.
     let client = unsafe { &*ctx.cast::<Client>() };
     let (status, [handle, offset, _], count) = client.create_buffer(size);
@@ -176,17 +183,24 @@ unsafe extern "C" fn bo_alloc_ex(
 unsafe extern "C" fn bo_alloc(
     ctx: *mut c_void,
     size: u32,
-    name: *const c_char,
+    _name: *const c_char,
     out: *mut Buffer,
 ) -> bool {
     // SAFETY: The legacy allocation callback always requests a mapping.
-    unsafe { bo_alloc_ex(ctx, size, name, true, out) }
+    unsafe { allocate(ctx, size, true, out) }
 }
 
 /// # Safety
 /// Return an exclusive BO to its originating client after all CPU and GPU
 /// access ends. Its map must be null or the mapping returned at allocation.
 unsafe extern "C" fn bo_free(ctx: *mut c_void, bo: *mut Buffer) {
+    // SAFETY: The caller returns the retired BO to its original backend.
+    unsafe { release(ctx, bo) }
+}
+
+/// # Safety
+/// Lend the serialized backend and return the exclusive BO after all uses.
+unsafe fn release(ctx: *mut c_void, bo: *mut Buffer) {
     // SAFETY: The caller lends the live client and transfers the BO's
     // resources. Unmap before releasing the handle and leave the wrapper to C.
     unsafe {
@@ -215,12 +229,23 @@ unsafe extern "C" fn mf_iokit_cache_sync(client: &Client, bo: *const Buffer) -> 
 /// Supply the same live client and buffer as mf_iokit_cache_sync.
 unsafe extern "C" fn bo_sync(ctx: *mut c_void, bo: *const Buffer) -> bool {
     // SAFETY: The backend is this BO's mf_iokit context.
-    unsafe { mf_iokit_cache_sync(&*ctx.cast::<Client>(), bo) }
+    unsafe { sync(ctx, bo) }
+}
+
+/// # Safety
+/// Supply a live IOKit client and the immutable BO handle and size.
+unsafe fn sync(ctx: *mut c_void, bo: *const Buffer) -> bool {
+    // SAFETY: The backend owns the handle until synchronization finishes.
+    unsafe { (&*ctx.cast::<Client>()).cache_sync((*bo).handle, (*bo).size) }
 }
 
 // SAFETY: The process-wide writer tracker takes two scalar arguments only.
 #[unsafe(no_mangle)]
 extern "C" fn mf_iokit_note_write(handle: u32, seqno: u64) {
+    note_write(handle, seqno);
+}
+
+pub fn note_write(handle: u32, seqno: u64) {
     sys::with_writes(|writes| writes.note(handle, seqno));
 }
 
@@ -307,11 +332,16 @@ unsafe extern "C" fn mf_iokit_submit_tfu_async(client: &Client, job: &SubmitTfu)
 }
 
 macro_rules! submit {
-    ($name:ident, $job:ty) => {
+    ($name:ident, $submit:ident, $job:ty) => {
         /// # Safety
         /// Supply a live client and initialized job. Ensure the referenced
         /// buffers stay live without conflicting CPU access through retirement.
         unsafe extern "C" fn $name(ctx: *mut c_void, job: *const $job) -> bool {
+            // SAFETY: Forward the caller's live client and retained job.
+            unsafe { (IOKIT.$name)(ctx, job) }
+        }
+
+        unsafe fn $submit(ctx: *mut c_void, job: *const $job) -> bool {
             // SAFETY: mf_backend_ops passes the backend and job for this
             // queue. The kernel copies its request before returning to Rust.
             unsafe { (&*ctx.cast::<Client>()).$name(&*job) }
@@ -319,9 +349,9 @@ macro_rules! submit {
     };
 }
 
-submit!(submit_cl, SubmitCl);
-submit!(submit_tfu, SubmitTfu);
-submit!(submit_csd, SubmitCsd);
+submit!(submit_cl, dispatch_cl, SubmitCl);
+submit!(submit_tfu, dispatch_tfu, SubmitTfu);
+submit!(submit_csd, dispatch_csd, SubmitCsd);
 
 extern "C" fn wait_idle(_ctx: *mut c_void) -> bool {
     true // mf_backend_ops submission callbacks wait synchronously
@@ -330,14 +360,21 @@ extern "C" fn wait_idle(_ctx: *mut c_void) -> bool {
 /// # Safety
 /// Supply a live client and a writable uint64_t for supported queries.
 unsafe extern "C" fn get_param(ctx: *mut c_void, param: u32, value: *mut u64) -> bool {
-    // SAFETY: The caller keeps the identity registers live while Mesa probes.
-    let info = unsafe { &(*ctx.cast::<Client>()).info };
-    let Some(result) = info.param(param) else {
+    // SAFETY: The caller lends the live backend while querying its identity.
+    let Some(result) = (unsafe { query(ctx, param) }) else {
         return false;
     };
-    // SAFETY: The supported query has a writable output. Never read its old value.
+    // SAFETY: A successful query grants a writable output slot.
     unsafe { value.write(result) };
     true
+}
+
+/// # Safety
+/// The live backend's identity fields remain immutable for this query.
+unsafe fn query(ctx: *mut c_void, param: u32) -> Option<u64> {
+    // SAFETY: The caller keeps the identity registers live while Mesa probes.
+    let info = unsafe { &(*ctx.cast::<Client>()).info };
+    info.param(param)
 }
 
 // SAFETY: The immutable callback table matches mfv3d.h and is uniquely
@@ -353,4 +390,16 @@ static mf_iokit_ops: BackendOps = BackendOps {
     submit_csd: Some(submit_csd),
     wait_idle: Some(wait_idle),
     get_param: Some(get_param),
+};
+
+pub(crate) const IOKIT: Builtin = Builtin {
+    table: &mf_iokit_ops,
+    allocate,
+    release,
+    param: query,
+    submit_csd: dispatch_csd,
+    #[cfg(not(test))]
+    sync: Some(sync),
+    submit_cl: dispatch_cl,
+    submit_tfu: dispatch_tfu,
 };

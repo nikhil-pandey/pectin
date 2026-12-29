@@ -9,7 +9,7 @@ use crate::abi::{Buffer, Device, MAX_JOB_BOS};
 use crate::compute::{
     Binding, Error, Job, MAX_TEXTURES, Program, Resource, STATE_BYTES, Slot, Texture, Uniforms,
 };
-use crate::device_ffi::{allocate_buffer, mf_perf_record_sync, release_buffer};
+use crate::device_ffi::{allocate_buffer, record_sync, release_buffer};
 use crate::job::pack::Commands;
 use crate::job::texture::TextureBinding;
 use crate::shader::ComputePipeline;
@@ -178,7 +178,8 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
         return Err(Error::Invalid);
     }
     // SAFETY: A live device supplies an immutable backend table.
-    let submit = unsafe { (*(*dev).ops).submit_csd }.ok_or(Error::Invalid)?;
+    let ops = unsafe { &*(*dev).ops };
+    let submit = ops.submit_csd.ok_or(Error::Invalid)?;
     // SAFETY: The caller supplies null or a complete, immutable descriptor
     // and pipeline. No pointer here aliases the scratch slots.
     let dispatch = unsafe { raw.as_ref() }.ok_or(Error::Invalid)?;
@@ -354,12 +355,18 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
     );
     let (synced, skipped) = job.sync_bytes(dispatch.not_first, dispatch.not_last);
     if synced != 0 || skipped != 0 {
-        mf_perf_record_sync(0, synced, skipped, 0, 0);
+        record_sync(0, synced, skipped, 0, 0);
     }
     // SAFETY: The backend consumes this descriptor during the call. CPU
     // writes have finished, the backend handles cache synchronization, and
     // the caller prevents reuse of scratch storage until the GPU is done.
-    if unsafe { submit((*dev).backend, &job.submit) } {
+    let submitted = unsafe {
+        match ops.builtin() {
+            Some(builtin) => (builtin.submit_csd)((*dev).backend, &job.submit),
+            None => submit((*dev).backend, &job.submit),
+        }
+    };
+    if submitted {
         Ok(())
     } else {
         Err(Error::Submission(

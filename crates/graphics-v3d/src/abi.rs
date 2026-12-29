@@ -86,6 +86,29 @@ pub(crate) struct BackendOps {
     pub get_param: Option<unsafe extern "C" fn(*mut c_void, u32, *mut u64) -> bool>,
 }
 
+// Native clients can copy an ops table and override individual callbacks.
+// Match only our two exported static tables. Never compare function addresses,
+// since the linker can fold identical callback code.
+pub(crate) struct Builtin {
+    pub table: &'static BackendOps,
+    pub allocate: unsafe fn(*mut c_void, u32, bool, *mut Buffer) -> bool,
+    pub release: unsafe fn(*mut c_void, *mut Buffer),
+    pub param: unsafe fn(*mut c_void, u32) -> Option<u64>,
+    pub submit_csd: unsafe fn(*mut c_void, *const SubmitCsd) -> bool,
+    #[cfg(not(test))]
+    pub sync: Option<unsafe fn(*mut c_void, *const Buffer) -> bool>,
+    pub submit_cl: unsafe fn(*mut c_void, *const SubmitCl) -> bool,
+    pub submit_tfu: unsafe fn(*mut c_void, *const SubmitTfu) -> bool,
+}
+
+impl BackendOps {
+    pub fn builtin(&self) -> Option<&'static Builtin> {
+        crate::BACKENDS
+            .iter()
+            .find(|backend| core::ptr::eq(backend.table, self))
+    }
+}
+
 #[repr(C)]
 pub(crate) struct Device {
     pub devinfo: *mut c_void,

@@ -1,7 +1,7 @@
 //! Native render-job storage, buffer ownership and borrowed rectangle lists.
 
 use crate::abi::{Buffer, Device, SubmitCl};
-use crate::device_ffi::{mf_perf_record_sync, release_buffer};
+use crate::device_ffi::{record_sync, release_buffer};
 use crate::job::Surface;
 use crate::job::render::{DepthTarget, Grid, Job, LOAD, Pool, Rect, Sync};
 use core::ptr::null_mut;
@@ -94,8 +94,19 @@ unsafe extern "C" fn mf_job_set_zs_targets(
 ) {
     // SAFETY: Copy both targets before taking the exclusive job borrow.
     let targets = unsafe { targets.read() };
-    // SAFETY: This caller owns all mutation of the job before submission.
-    let job = unsafe { &mut *job };
+    // SAFETY: Only the caller can mutate this job before submission.
+    unsafe { set_zs_targets(&mut *job, targets, format, clear_depth, clear_stencil) }
+}
+
+/// # Safety
+/// Retain all attached BOs through completion of this exclusive job.
+unsafe fn set_zs_targets(
+    job: &mut Job,
+    targets: [DepthTarget; 2],
+    format: u32,
+    clear_depth: f32,
+    clear_stencil: u8,
+) {
     job.has_zs = true;
     job.zs_format = format;
     job.clear_depth = clear_depth;
@@ -114,9 +125,34 @@ unsafe extern "C" fn mf_job_set_zs_targets(
 /// surface whose BO the caller retains through GPU completion.
 // SAFETY: Unique mfv3d.h attachment entry point.
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mf_job_set_zs(
+unsafe extern "C" fn mf_job_set_zs(
     job: *mut Job,
     zs: *const Surface,
+    format: u32,
+    load: u32,
+    store: bool,
+    clear_depth: f32,
+    clear_stencil: u8,
+) {
+    // SAFETY: Keep the caller’s surface borrowed only until the job copies it.
+    unsafe {
+        set_zs(
+            job,
+            zs.as_ref(),
+            format,
+            load,
+            store,
+            clear_depth,
+            clear_stencil,
+        )
+    }
+}
+
+/// # Safety
+/// Lend an initialized job exclusively. Retain the surface BO through completion.
+pub(super) unsafe fn set_zs(
+    job: *mut Job,
+    zs: Option<&Surface>,
     mut format: u32,
     load: u32,
     store: bool,
@@ -124,8 +160,7 @@ pub(super) unsafe extern "C" fn mf_job_set_zs(
     clear_stencil: u8,
 ) {
     let mut targets = [DepthTarget::default(); 2];
-    // SAFETY: A null descriptor denotes transient depth/stencil.
-    if let Some(&surf) = unsafe { zs.as_ref() } {
+    if let Some(&surf) = zs {
         format = surf.format;
         targets[0] = DepthTarget {
             surf,
@@ -135,7 +170,7 @@ pub(super) unsafe extern "C" fn mf_job_set_zs(
         };
     }
     // SAFETY: Targets are local initialized records copied during this call.
-    unsafe { mf_job_set_zs_targets(job, &targets, format, clear_depth, clear_stencil) }
+    unsafe { set_zs_targets(&mut *job, targets, format, clear_depth, clear_stencil) }
 }
 
 /// # Safety
@@ -146,7 +181,13 @@ pub(super) unsafe extern "C" fn mf_job_set_zs(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_destroy(job: *mut Job) {
     // SAFETY: The caller owns the job through completion of cleanup.
-    let job = unsafe { &mut *job };
+    unsafe { destroy(&mut *job) }
+}
+
+/// # Safety
+/// Return this job after retirement of any GPU work. Non-pooled buffers
+/// belong exclusively to the job and must be released on its device.
+pub(crate) unsafe fn destroy(job: &mut Job) {
     if !job.pooled {
         for bo in [
             job.bcl_bo,
@@ -190,7 +231,12 @@ unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_touches(job: *const Job, rect: *const Rect) -> bool {
     // SAFETY: Both inputs stay live and immutable for this query.
-    let job = unsafe { &*job };
+    unsafe { touches(&*job, rect) }
+}
+
+/// # Safety
+/// Supply a readable rectangle if this job has usable tile coverage.
+pub(crate) unsafe fn touches(job: &Job, rect: *const Rect) -> bool {
     // SAFETY: Only read the caller's rectangle when coverage is available.
     !job.cover_usable() || job.touches(unsafe { rect.read() })
 }
@@ -303,15 +349,27 @@ unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
 /// writable until submission. Every referenced BO must have live metadata
 /// through GPU completion. No mapping is accessed here.
 // SAFETY: Only test builds expose this private entry point for comparison.
-#[cfg_attr(test, unsafe(no_mangle))]
-pub(super) unsafe extern "C" fn pectin_v3d_finish_submission(
+#[cfg(test)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_v3d_finish_submission(
     job: *mut Job,
     submit: *mut SubmitCl,
     bcl_start: u32,
     bcl_end: u32,
 ) -> bool {
     // SAFETY: Both descriptors are initialized and exclusively lent.
-    let (job, submit) = unsafe { (&mut *job, &mut *submit) };
+    unsafe { finish_submission(&mut *job, &mut *submit, bcl_start, bcl_end) }
+}
+
+/// # Safety
+/// The encoded job exclusively owns its command uploads until submission.
+/// All referenced BO metadata stays live through GPU completion.
+pub(super) unsafe fn finish_submission(
+    job: &mut Job,
+    submit: &mut SubmitCl,
+    bcl_start: u32,
+    bcl_end: u32,
+) -> bool {
     let Some(buffers) = job.bos.get(..job.bo_count as usize) else {
         return false;
     };
@@ -336,7 +394,7 @@ pub(super) unsafe extern "C" fn pectin_v3d_finish_submission(
         sync.record(submit, index, unsafe { &*bo });
     }
     if sync.synced != 0 || sync.skipped != 0 {
-        mf_perf_record_sync(0, sync.synced, sync.skipped, 0, 0);
+        record_sync(0, sync.synced, sync.skipped, 0, 0);
     }
     job.perf_sync_bytes = sync.synced;
     job.perf_skip_bytes = sync.skipped;
