@@ -65,7 +65,7 @@ pub trait Startup {
     fn delay_us(&self, us: u32);
     fn prepare(&self, id: u32, initial: Cursor) -> QueueAddresses;
     fn publish(&self);
-    fn submit(&self, command: &Command) -> bool;
+    fn submit(&self, command: &mut Command) -> bool;
 }
 
 // Match platform::wait_us_until. A ready status wins even at the deadline.
@@ -103,12 +103,12 @@ pub fn start(io: &impl Startup) -> bool {
     io.write(COMPLETIONS + 4, (admin.completion >> 32) as u32);
     io.publish();
     io.write(CONFIG, ENTRY_SIZES | 1);
-    if !wait(io, true) || !io.submit(&Command::request_pair()) {
+    if !wait(io, true) || !io.submit(&mut Command::request_pair()) {
         return false;
     }
 
     // Reset the I/O pair only after Set Features has succeeded.
     let data = io.prepare(1, Cursor::reset()).dma();
-    io.submit(&Command::create(false, IO_DEPTH, data.completion))
-        && io.submit(&Command::create(true, IO_DEPTH, data.submission))
+    io.submit(&mut Command::create(false, IO_DEPTH, data.completion))
+        && io.submit(&mut Command::create(true, IO_DEPTH, data.submission))
 }

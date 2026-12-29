@@ -31,7 +31,7 @@ const _: () = {
 };
 
 impl Admin {
-    pub(super) fn execute(&self, command: &Command, output: impl FnOnce(u32)) -> Outcome {
+    pub(super) fn execute(&self, command: &mut Command, output: impl FnOnce(u32)) -> Outcome {
         let queue = AdminQueue {
             depth: self.depth,
             stride: self.stride,
@@ -91,12 +91,12 @@ impl AdminPort for Admin {
 /// The native owner exclusively lends the initialized admin cursor, live
 /// queue mappings and matching geometry through this synchronous command.
 /// Callbacks must not unwind, retain arguments or re-enter the admin queue.
-/// Supply a complete command and a disjoint writable result word or null.
+/// Supply a private, writable command and a disjoint result word or null.
 // SAFETY: Sole standalone entry for the native admin port in nvme.hpp.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_nvme_admin(
     admin: &Admin,
-    command: &Command,
+    command: &mut Command,
     output: *mut u32,
 ) -> Outcome {
     admin.execute(command, |value| {

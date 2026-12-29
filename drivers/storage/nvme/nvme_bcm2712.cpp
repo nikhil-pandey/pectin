@@ -382,18 +382,20 @@ protocol::Outcome issue_locked(NvmeDriver &d, QueuePair &q, const protocol::Comm
     if (protocol::lost_queue(result)) d.needs_reset = true;
     return result;
 }
-#endif
 
 bool admin_command(NvmeDriver &d, const protocol::Command &cmd, uint64_t timeout_us,
                    uint32_t *value = nullptr) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
     return issue_locked(d, d.admin_q, cmd, timeout_us, value) == protocol::Outcome::success;
+}
 #else
+// Each caller supplies a fresh encoded command. Let Rust tag that storage directly.
+bool admin_command(NvmeDriver &d, protocol::Command cmd, uint64_t timeout_us,
+                   uint32_t *value = nullptr) noexcept {
     QueuePort port{d, d.admin_q, timeout_us};
     const auto admin = port.admin();
     return protocol::pectin_nvme_admin(&admin, &cmd, value) == protocol::Outcome::success;
-#endif
 }
+#endif
 
 /* Offer the allocated host memory buffer. After a controller reset, MR tells
  * the controller that the same buffer returns with its contents intact. */

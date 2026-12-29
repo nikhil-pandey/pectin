@@ -189,7 +189,7 @@ impl controller::Startup for Startup<'_> {
         unsafe { (self.publish)(self.context) }
     }
 
-    fn submit(&self, command: &Command) -> bool {
+    fn submit(&self, command: &mut Command) -> bool {
         self.admin.execute(command, |_| {}) == Outcome::Success
     }
 }

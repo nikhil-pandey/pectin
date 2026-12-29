@@ -213,12 +213,13 @@ impl AdminQueue {
         &self,
         port: &impl AdminPort,
         cursor: Cursor,
-        command: &Command,
+        command: &mut Command,
         output: impl FnOnce(u32),
     ) -> Outcome {
-        let mut tagged = Command { word: command.word };
-        let next = issue(cursor.next, &mut tagged);
-        port.store(cursor.tail, next, &tagged);
+        // Each submission owns its command. Tag it in place to avoid a
+        // freestanding 64-byte copy that can pull in memcpy using XNU's x18.
+        let next = issue(cursor.next, command);
+        port.store(cursor.tail, next, command);
         let tail = posted(cursor.tail, self.depth);
         port.submit(doorbell(self.id, false, self.stride), tail);
 

@@ -212,7 +212,10 @@ static void wrap(unsigned depth) {
     const auto execute = [&](uint32_t *word) { return cursor.execute(device, depth, c, word); };
 #else
     const auto admin = admin_port(device, cursor, depth, 0, 4);
-    const auto execute = [&](uint32_t *word) { return pectin_nvme_admin(&admin, &c, word); };
+    const auto execute = [&](uint32_t *word) {
+        Command submission = c;
+        return pectin_nvme_admin(&admin, &submission, word);
+    };
 #endif
     uint32_t result = 0;
     for (unsigned i = 0; i < 131072; ++i) {

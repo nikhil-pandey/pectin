@@ -269,7 +269,8 @@ static_assert(sizeof(Reply) == 12 && alignof(Reply) == 4);
 static_assert(offsetof(Reply, value) == 0 && offsetof(Reply, id) == 4);
 static_assert(offsetof(Reply, status) == 6 && offsetof(Reply, present) == 8);
 
-extern "C" Outcome pectin_nvme_admin(const Admin *, const Command *, uint32_t *) noexcept;
+// The caller exclusively lends its submission command for in-place tagging.
+extern "C" Outcome pectin_nvme_admin(const Admin *, Command *, uint32_t *) noexcept;
 
 // The owner serializes this cursor and keeps both rings live until return.
 template<class Port>
