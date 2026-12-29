@@ -29,6 +29,7 @@ struct pectin_pipeline_refs {
    uint32_t total, creators;
    bool destroyed;
 };
+/* The render comparison fixture also exercises individual transitions. */
 enum { RP_REF_CREATE = 0, RP_REF_SHARE = 1, RP_REF_QUEUE = 2, RP_REF_CLOSE = 3, RP_REF_RELEASE = 4 };
 struct pectin_pipeline_refs pectin_pipeline_refs(struct pectin_pipeline_refs refs, uint8_t event);
 _Static_assert(sizeof(struct pectin_pipeline_refs) == 12 && _Alignof(struct pectin_pipeline_refs) == 4 &&
@@ -148,27 +149,22 @@ bool pectin_schedule_variant(uint8_t state, uint8_t request, bool destroyed, voi
                              bool (*perform)(void *, uint8_t));
 
 enum { RP_QUEUE_TRANSLATION = 0, RP_STILL_MISSING = 1, RP_QUEUE_VARIANT = 2, RP_NO_WORKERS = 3 };
+struct rp_key;
+struct pectin_lifetime_ops;
+struct pectin_pipeline_jobs;
+/* The render comparison supplies synthetic queue callbacks. */
 int pectin_draw_ready(uint8_t translation, void *context, uint8_t (*lookup)(void *),
                       bool (*perform)(void *, uint8_t));
+int pectin_pipeline_ready(uint8_t translation, void *context, uint8_t (*lookup)(void *),
+                          bool (*missing)(void *), const struct pectin_pipeline_jobs *jobs,
+                          struct mfrp_pipeline *pipeline, const struct rp_key *key);
+void pectin_queue_job(const struct pectin_pipeline_jobs *jobs, struct mfrp_pipeline *pipeline, const struct rp_key *key);
+uint32_t pectin_cancel_background(const struct pectin_lifetime_ops *ops);
+void pectin_pipeline_release(const struct pectin_lifetime_ops *ops, struct mfrp_pipeline *pipeline,
+                             bool creator, bool shared);
 
-/* Enter with the pipeline locked and a new job. Unlock before publishing
- * to the queue or freeing a rejected job. Assign a worker under the queue
- * lock, returning true if none is available. */
-enum {
-   RP_JOB_CREATE_VARIANT = 0, RP_JOB_MARK_TRANSLATION = 1, RP_JOB_RETAIN = 2,
-   RP_JOB_UNLOCK = 3, RP_JOB_PUBLISH = 4, RP_JOB_DISCARD = 5,
-};
-void pectin_queue_job(bool variant, uint8_t translation, bool destroyed, void *context,
-                      bool (*perform)(void *, uint8_t));
-bool pectin_assign_worker(uint32_t *threads, uint32_t idle, uint32_t (*limit)(void), bool (*start)(void));
-
-/* Consume a detached list. Lock returns the variant state or RP_V_MISSING
- * for a translation. Finish releases this job and returns its successor. */
-uint32_t pectin_cancel_background(struct rp_job *, uint8_t (*lock)(struct rp_job *, uint8_t *),
-                                  struct rp_job *(*finish)(struct rp_job *, uint8_t));
-
-/* Under the queue lock, push transfers a new zero-linked job to the queue.
- * Pop returns the oldest job. Drain transfers the whole list for cancellation. */
+/* Workers pop under the queue lock. Push and drain are exported only
+ * in the render comparison archive for its standalone queue checks. */
 void pectin_compile_push(struct pectin_compile_queue *, struct rp_job *);
 struct rp_job *pectin_compile_pop(struct pectin_compile_queue *);
 struct rp_job *pectin_compile_drain(struct pectin_compile_queue *);
@@ -204,7 +200,6 @@ bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const ui
 
 /* Keep the pipeline locked during lookup and demand tracking. The cursor
  * supplies immutable keys newest first and stops at the first match. */
-struct rp_key;
 bool pectin_render_find(const struct rp_key *key, void *cursor, const struct rp_key *(*next)(void *));
 uint8_t pectin_render_values_action(const struct rp_key *key, uint8_t state, bool ok,
                                     struct rp_wanted wanted[8], uint32_t *versions);
@@ -282,15 +277,73 @@ _Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pecti
 struct pectin_pipeline_key pectin_render_share_key(const struct mfrp_pipeline_desc *d, bool disk);
 void pectin_release_key(struct pectin_pipeline_key key);
 
-/* Save both terminated names in the unpublished pipeline. Under the registry
- * lock, advance over immutable local keys. Retain a match before unlocking.
- * A miss initializes the private descriptor with the pipeline's stable storage.
- * Only the constant rows selected by the two masks need initialized bytes. */
-bool pectin_deferred_names(const struct mfrp_pipeline_desc *d, char names[2][128]);
-struct mfrp_pipeline *pectin_share_deferred(struct mfrp_pipeline *head, const struct pectin_pipeline_key *key,
-                                             const struct pectin_pipeline_key *(*next)(struct mfrp_pipeline **),
-                                             const struct mfrp_pipeline_desc *d, struct mfrp_pipeline_desc *out,
-                                             const char names[2][128], struct mfcs_constants tables[2]);
+/* Compiler operations run synchronously. Queue lock protects the queue
+ * and thread count through worker assignment. New workers acquire it
+ * before touching the queue. Allocate returns a fresh zero-linked job or
+ * null. Cancellation detaches the whole queue before locking any pipeline.
+ * finish_cancel applies the action and unlocks, leaving the job and its
+ * reference for Rust to release. */
+struct pectin_worker_settings {
+   int32_t setting;
+   uint32_t configured;
+};
+struct pectin_pipeline_jobs {
+   struct pectin_compile_queue *queue;
+   uint32_t *threads;
+   uint32_t (*lock)(void);
+   void (*unlock)(bool signal);
+   struct pectin_worker_settings (*settings)(void);
+   int32_t (*active)(void);
+   bool (*start)(void);
+   struct rp_job *(*allocate)(struct mfrp_pipeline *);
+   bool (*variant)(struct rp_job *, const struct rp_key *);
+   void (*mark)(struct mfrp_pipeline *);
+   void (*log)(struct mfrp_pipeline *, bool variant);
+   void (*free)(struct rp_job *);
+   uint8_t (*lock_cancel)(struct rp_job *, uint8_t *);
+   void (*finish_cancel)(struct rp_job *, uint8_t);
+   struct pectin_pipeline_refs *(*lock_refs)(struct mfrp_pipeline *, uint8_t *translation);
+   void (*unlock_refs)(struct mfrp_pipeline *);
+};
+_Static_assert(sizeof(struct pectin_worker_settings) == 8 && offsetof(struct pectin_worker_settings, configured) == 4,
+               "pectin_worker_settings");
+_Static_assert(sizeof(struct pectin_pipeline_jobs) == 128 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
+               offsetof(struct pectin_pipeline_jobs, queue) == 0 && offsetof(struct pectin_pipeline_jobs, threads) == 8 &&
+               offsetof(struct pectin_pipeline_jobs, lock) == 16 && offsetof(struct pectin_pipeline_jobs, unlock) == 24 &&
+               offsetof(struct pectin_pipeline_jobs, settings) == 32 && offsetof(struct pectin_pipeline_jobs, active) == 40 &&
+               offsetof(struct pectin_pipeline_jobs, start) == 48 && offsetof(struct pectin_pipeline_jobs, allocate) == 56 &&
+               offsetof(struct pectin_pipeline_jobs, variant) == 64 && offsetof(struct pectin_pipeline_jobs, mark) == 72 &&
+               offsetof(struct pectin_pipeline_jobs, log) == 80 && offsetof(struct pectin_pipeline_jobs, free) == 88 &&
+               offsetof(struct pectin_pipeline_jobs, lock_cancel) == 96 &&
+               offsetof(struct pectin_pipeline_jobs, finish_cancel) == 104 &&
+               offsetof(struct pectin_pipeline_jobs, lock_refs) == 112 &&
+               offsetof(struct pectin_pipeline_jobs, unlock_refs) == 120, "pectin_pipeline_jobs");
+
+/* The pipeline lock lends the reference counts exclusively through unlock.
+ * The registry pins its list and immutable keys. Lock the device only after
+ * removing a pipeline and dropping the last reference, or on creation failure.
+ * drop_stages transfers the original key. Finish frees the pipeline and
+ * unlocks the device after all deferred GPU work has drained. */
+struct pectin_pending_ops;
+struct pectin_lifetime_ops {
+   const struct pectin_pipeline_jobs *jobs;
+   const struct pectin_pending_ops *pending;
+   struct mfrp_pipeline *(*lock_registry)(void);
+   void (*unlock_registry)(void);
+   void (*unlink)(struct mfrp_pipeline *);
+   struct rp_variant *(*lock_device)(struct mfrp_pipeline *);
+   struct rp_variant *(*drop_variant)(struct rp_variant *);
+   struct pectin_pipeline_key (*drop_stages)(struct mfrp_pipeline *);
+   void (*finish)(struct mfrp_pipeline *);
+};
+_Static_assert(sizeof(struct pectin_lifetime_ops) == 72 && _Alignof(struct pectin_lifetime_ops) == 8 &&
+               offsetof(struct pectin_lifetime_ops, jobs) == 0 && offsetof(struct pectin_lifetime_ops, pending) == 8 &&
+               offsetof(struct pectin_lifetime_ops, lock_registry) == 16 &&
+               offsetof(struct pectin_lifetime_ops, unlock_registry) == 24 &&
+               offsetof(struct pectin_lifetime_ops, unlink) == 32 && offsetof(struct pectin_lifetime_ops, lock_device) == 40 &&
+               offsetof(struct pectin_lifetime_ops, drop_variant) == 48 &&
+               offsetof(struct pectin_lifetime_ops, drop_stages) == 56 &&
+               offsetof(struct pectin_lifetime_ops, finish) == 64, "pectin_lifetime_ops");
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&
@@ -448,8 +501,34 @@ enum {
    RP_CREATE_REJECT_LINKED = 4, RP_CREATE_FREE = 5, RP_CREATE_DEFER = 6, RP_CREATE_TRANSLATE = 7,
    RP_CREATE_DESTROY = 8,
 };
-bool pectin_render_create(const struct mfrp_pipeline_desc *, void *context,
-                          bool (*apply)(void *, uint8_t, const struct pectin_samples *, const struct pectin_color_plan *));
+/* Fresh fields are disjoint, zeroed and unpublished. Reserve returns
+ * descriptor storage only after both names and the key have been saved.
+ * The registry lock pins every key during iteration and insertion. */
+struct pectin_fresh_pipeline {
+   struct mfrp_pipeline *pipeline;
+   struct pectin_pipeline_refs *refs;
+   char (*names)[2][128];
+   struct mfcs_constants (*tables)[2];
+};
+struct pectin_creation_ops {
+   const struct pectin_lifetime_ops *lifetime;
+   bool (*apply)(void *, uint8_t, const struct pectin_samples *, const struct pectin_color_plan *);
+   struct pectin_fresh_pipeline (*fresh)(void *);
+   struct mfrp_pipeline_desc *(*reserve)(void *, bool valid);
+   const struct pectin_pipeline_key *(*next)(struct mfrp_pipeline **);
+   void (*insert)(struct mfrp_pipeline *, struct pectin_pipeline_key);
+};
+_Static_assert(sizeof(struct pectin_fresh_pipeline) == 32 && _Alignof(struct pectin_fresh_pipeline) == 8 &&
+               offsetof(struct pectin_fresh_pipeline, pipeline) == 0 && offsetof(struct pectin_fresh_pipeline, refs) == 8 &&
+               offsetof(struct pectin_fresh_pipeline, names) == 16 && offsetof(struct pectin_fresh_pipeline, tables) == 24,
+               "pectin_fresh_pipeline");
+_Static_assert(sizeof(struct pectin_creation_ops) == 48 && _Alignof(struct pectin_creation_ops) == 8 &&
+               offsetof(struct pectin_creation_ops, lifetime) == 0 && offsetof(struct pectin_creation_ops, apply) == 8 &&
+               offsetof(struct pectin_creation_ops, fresh) == 16 && offsetof(struct pectin_creation_ops, reserve) == 24 &&
+               offsetof(struct pectin_creation_ops, next) == 32 && offsetof(struct pectin_creation_ops, insert) == 40,
+               "pectin_creation_ops");
+struct mfrp_pipeline *pectin_render_create(const struct mfrp_pipeline_desc *, void *context,
+                                            const struct pectin_creation_ops *ops);
 bool pectin_render_translate(const struct mfrp_pipeline_desc *, void *context, bool (*apply)(void *, uint8_t));
 /* first is UINT8_MAX if the vertex shader has no attributes. */
 void pectin_fixed_position(const struct mfrp_pipeline_desc *, uint8_t first, uint32_t buffers, bool *fixed,

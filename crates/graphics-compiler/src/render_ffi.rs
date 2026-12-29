@@ -1,6 +1,8 @@
 //! C exports for graphics/compiler/mfcs_render.h.
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
+mod lifetime;
+
 use crate::render::{
     self, Blend, BlendMode, Color, Primitive, ShaderIo, VertexBinding, VertexFormat, VertexLayout,
 };
@@ -368,6 +370,13 @@ const _: () = {
 // SAFETY: The only implementation of pectin_render_share_key in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> OwnedKey {
+    // SAFETY: The native disk cache or comparison fixture retains the descriptor.
+    unsafe { share_key(d, disk) }
+}
+
+/// # Safety
+/// Lend live, immutable constants and terminated names for both stages.
+unsafe fn share_key(d: &Descriptor, disk: bool) -> OwnedKey {
     let stages = [
         (d.vs_bitcode, d.vs_size, d.vs_name, d.vs_constants),
         (d.fs_bitcode, d.fs_size, d.fs_name, d.fs_constants),
@@ -402,9 +411,7 @@ unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> Owne
 /// # Safety
 /// Lend the two terminated names of an unlinked deferred descriptor and
 /// its new pipeline's disjoint, zeroed name buffers until return.
-// SAFETY: Sole implementation of pectin_deferred_names in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_deferred_names(d: &Descriptor, names: &mut templates::Names) -> bool {
+unsafe fn deferred_names(d: &Descriptor, names: &mut templates::Names) -> bool {
     let source = [d.vs_name, d.fs_name].map(|name| {
         // SAFETY: Both stages have a live, terminated name for this call.
         unsafe { CStr::from_ptr(name) }.to_bytes_with_nul()
@@ -429,9 +436,7 @@ impl OwnedKey {
 /// OwnedKey::as_bytes. Lend the descriptor and optional constant tables, plus
 /// disjoint fresh descriptor storage and the new pipeline's zeroed tables and
 /// saved names. Keep that storage and the bitcode stable until destruction.
-// SAFETY: Sole implementation of pectin_share_deferred in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_share_deferred(
+unsafe fn share_deferred(
     mut head: *mut c_void,
     key: &OwnedKey,
     next: unsafe extern "C" fn(*mut *mut c_void) -> *const OwnedKey,
@@ -485,6 +490,13 @@ unsafe extern "C" fn pectin_share_deferred(
 // SAFETY: Unique destructor for the private key record in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_release_key(key: OwnedKey) {
+    // SAFETY: The native caller transfers its uniquely owned Rust allocation.
+    unsafe { release_key(key) };
+}
+
+/// # Safety
+/// Transfer one unchanged key after its final reader, or a zeroed record.
+unsafe fn release_key(key: OwnedKey) {
     if !key.bytes.is_null() {
         // SAFETY: Reconstruct the same allocation after its final native use.
         drop(unsafe { Vec::from_raw_parts(key.bytes, key.len, key.capacity) });
@@ -821,33 +833,6 @@ impl Descriptor {
             fragment_linked: self.fs_linked_count != 0,
         }
     }
-}
-
-/// # Safety
-/// Lend the initialized immutable descriptor and private creation context.
-/// Each callback must execute synchronously without retaining the sample
-/// state or color plan or unwinding. Defer consumes the pipeline even on failure.
-// SAFETY: Sole implementation of pectin_render_create in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_create(
-    d: &Descriptor,
-    context: *mut c_void,
-    apply: unsafe extern "C" fn(
-        *mut c_void,
-        templates::Create,
-        &render::Samples,
-        Option<&render::ColorPlan>,
-    ) -> bool,
-) -> bool {
-    d.stages().create(
-        &d.state,
-        d.defer_translation != 0,
-        |step, samples, colors| {
-            // SAFETY: mfrp_pipeline_create owns the context. The sample state
-            // and optional color plan are borrowed only for this callback.
-            unsafe { apply(context, step, samples, colors) }
-        },
-    )
 }
 
 /// # Safety

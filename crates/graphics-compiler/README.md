@@ -3,6 +3,16 @@
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. The native caller in
 [`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock, backend allocations, submissions and diagnostics.
 
+[Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
+and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its
+own names and constant tables. The compiler publishes it before queuing translation. Each accepted job takes a
+reference under the pipeline lock and releases that lock before publication to the worker queue.
+
+Cancellation detaches the queue before inspecting the jobs. A draw may already have taken over compilation.
+Each detached job still drops its reference. The last creator unlinks the pipeline before dropping its own
+reference. When the final reference goes away, the compiler drains pending GPU work if the pipeline has variants,
+then releases those variants, the shader templates and the registry key.
+
 [Shadow selection](src/shadow/cache.rs) identifies a reusable pinned texture or requests a new layout.
 [Reservation](src/shadow.rs) applies eviction, wrapping, allocation, copy and pin rules while that lock stays held.
 The caller records a miss before attempting a new allocation and counts a reused entry only after pinning succeeds.
@@ -46,5 +56,5 @@ duplicate handles. Each required storage wait precedes its writer wait. A failed
 Accepted asynchronous jobs publish writes to the backend's existing writer table, skipping only proven shared reads.
 
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
-individual decisions and synthetic geometry used by the existing C comparisons. The offline fixtures use that
-archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
+individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
+fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.

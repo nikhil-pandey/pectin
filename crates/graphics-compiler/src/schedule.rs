@@ -431,10 +431,11 @@ pub(crate) fn finish_vertex(
 // lock, then drops its pipeline reference outside that lock. A queued job
 // holds only the latter, even if a draw has already taken over its work.
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct References {
-    total: u32,
+    pub(crate) total: u32,
     creators: u32,
-    destroyed: bool,
+    pub(crate) destroyed: bool,
 }
 
 #[repr(u8)]
