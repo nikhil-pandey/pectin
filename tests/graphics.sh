@@ -123,7 +123,7 @@ llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
     air_libs=("$out/lib/libair2nir.a")
-    if [[ "$name" == air_lower || "$name" == math_nir ]]; then
+    if [[ "$name" == air_lower || "$name" == math_nir || "$name" == unroll_nir ]]; then
         air_libs=("${air_comparison[@]}")
     fi
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \

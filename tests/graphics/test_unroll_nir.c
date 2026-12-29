@@ -1,4 +1,5 @@
 /* Compare the complete optimization sequence, including restored compiler options. */
+#define PECTIN_AIR_POINTER_TEST
 #include "air_lower.h"
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir_serialize.h"

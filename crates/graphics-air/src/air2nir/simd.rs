@@ -12,10 +12,11 @@ use crate::nir::{
     simd::{Barrier, Reduction, Tile},
 };
 
-// mf_air_simd_status in air_lower.h. The translator owns error formatting.
-#[repr(u32)]
+// The comparison fixture uses mf_air_simd_status in air_lower.h.
+#[cfg_attr(feature = "comparison", repr(u32))]
 pub(crate) enum Status {
     Other,
+    #[cfg(feature = "comparison")]
     Handled,
     Missing,
     Scratch,

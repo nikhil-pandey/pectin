@@ -114,6 +114,7 @@ unsafe extern "C" fn run(shader: Raw) {
 /// Lend a valid, exclusive NIR shader with entry point and compiler
 /// options for the duration of the optimization sequence.
 // SAFETY: Sole implementation of mf_air_unroll in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_unroll(shader: Raw) {
     Shader(shader).unroll();
@@ -127,15 +128,6 @@ impl Shader {
             unsafe { pectin_air_unroll_passes(self.0, 64, run) }
         }
     }
-}
-
-/// # Safety
-/// Lend a valid, exclusive NIR shader with an entry point and compiler
-/// options. Discard any handles to definitions that lowering may replace.
-// SAFETY: Sole implementation of mf_air_lower_int64 in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_lower_int64(shader: Raw) -> bool {
-    crate::air2nir::lower_int64(&mut Shader(shader))
 }
 
 /// # Safety

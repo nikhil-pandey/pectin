@@ -134,6 +134,7 @@ impl<'m> Value<'m> {
 /// Supply an attached block from a live immutable function and a separate,
 /// aligned, writable bool for the cycle flag, as in air2nir.c.
 // SAFETY: Sole definition of mf_air_block_uniform in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_block_uniform(
     block: Block<'_>,

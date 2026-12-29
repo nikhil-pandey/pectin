@@ -95,23 +95,21 @@ bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bit
 unsigned mf_air_raw_bits(LLVMTypeRef t);
 /* A borrowed static string, or NULL for a plain address. */
 const char *mf_air_opaque_use(LLVMValueRef pointer);
-#endif
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 
-#ifdef PECTIN_AIR_POINTER_TEST
 /* Block order visits reachable blocks once in reverse postorder. The callback
  * marks a block in a fresh set and returns true on its first visit. The output
  * has capacity slots. A zero result reports failure. */
 typedef bool (*mf_air_visit_block)(void *seen, LLVMBasicBlockRef block);
 unsigned mf_air_block_order(LLVMValueRef fn, LLVMBasicBlockRef *out, unsigned capacity,
                             void *seen, mf_air_visit_block visit);
-#endif
 
 /* For emulated 32-lane SIMD groups, all threads must reach a barrier equally
  * often. Bits in uniform_args denote threadgroup-uniform function arguments. */
 bool mf_air_block_uniform(LLVMBasicBlockRef block, uint64_t uniform_args, bool *in_cycle);
+#endif
 
 enum aval_kind {
    AV_VALUE,

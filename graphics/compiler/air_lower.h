@@ -16,10 +16,9 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
                LLVMRealULT == 12 && LLVMRealULE == 13 && LLVMRealUNE == 14 && LLVMRealPredicateTrue == 15,
                "LLVM real predicates");
 
-void mf_air_unroll(nir_shader *shader);
-bool mf_air_lower_int64(nir_shader *shader);
-
 #ifdef PECTIN_AIR_POINTER_TEST
+void mf_air_unroll(nir_shader *shader);
+
 enum air_bit_kind {
    AIR_CTZ,
    AIR_CLZ,
@@ -182,6 +181,17 @@ struct mf_air_tile_state {
    uint32_t scratch, count;
    struct mf_air_publication published[16];
 };
+_Static_assert(sizeof(struct mf_air_publication) == 16 && _Alignof(struct mf_air_publication) == 8 &&
+               offsetof(struct mf_air_publication, offset) == 8 && offsetof(struct mf_air_publication, is_float) == 12,
+               "AIR lane publication");
+_Static_assert(sizeof(struct mf_air_tile_state) == 272 && _Alignof(struct mf_air_tile_state) == 8 &&
+               offsetof(struct mf_air_tile_state, scratch) == 8 && offsetof(struct mf_air_tile_state, count) == 12 &&
+               offsetof(struct mf_air_tile_state, published) == 16, "AIR tile state");
+
+/* The block lookup borrows the translator's map synchronously. */
+typedef bool (*mf_air_same_block)(void *blocks, LLVMBasicBlockRef block, nir_def *value);
+
+#ifdef PECTIN_AIR_POINTER_TEST
 enum mf_air_simd_status {
    MF_SIMD_OTHER,
    MF_SIMD_HANDLED,
@@ -196,24 +206,15 @@ struct mf_air_simd_result {
    uint32_t status;
    bool has_subgroups;
 };
-_Static_assert(sizeof(struct mf_air_publication) == 16 && _Alignof(struct mf_air_publication) == 8 &&
-               offsetof(struct mf_air_publication, offset) == 8 && offsetof(struct mf_air_publication, is_float) == 12,
-               "AIR lane publication");
-_Static_assert(sizeof(struct mf_air_tile_state) == 272 && _Alignof(struct mf_air_tile_state) == 8 &&
-               offsetof(struct mf_air_tile_state, scratch) == 8 && offsetof(struct mf_air_tile_state, count) == 12 &&
-               offsetof(struct mf_air_tile_state, published) == 16, "AIR tile state");
 _Static_assert(sizeof(struct mf_air_simd_result) == 16 && _Alignof(struct mf_air_simd_result) == 8 &&
                offsetof(struct mf_air_simd_result, status) == 8 && offsetof(struct mf_air_simd_result, has_subgroups) == 12,
                "AIR SIMD result");
 
-/* The block lookup borrows the translator's map synchronously. Pass NULL
- * for tile outside tile functions. args is the same array as mf_air_intrinsic. */
-typedef bool (*mf_air_same_block)(void *blocks, LLVMBasicBlockRef block, nir_def *value);
+/* Pass NULL for tile outside tile functions. args is the same array as mf_air_intrinsic. */
 struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, const char *name, nir_def *const *args,
                                            uint32_t count, bool int64, struct mf_air_tile_state *tile,
                                            void *blocks, mf_air_same_block same_block);
 
-#ifdef PECTIN_AIR_POINTER_TEST
 /* Store errors still leave the primary result available. An empty
  * normalized name uses the callee. */
 struct mf_air_arithmetic_result {

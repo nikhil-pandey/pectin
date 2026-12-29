@@ -229,6 +229,7 @@ pub(crate) fn emit<'a>(
                 c"%s with 32-wide SIMD-groups (a tile function's) is not supported",
             ));
         }
+        #[cfg(feature = "comparison")]
         Err(simd::Status::Handled) => return Ok(Output::Barrier),
     }
 

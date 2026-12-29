@@ -1,12 +1,19 @@
 //! Subgroup builders and the tile publication cache shared with air2nir.c.
 
 use super::{Builder, Def, Pred};
+#[cfg(feature = "comparison")]
 use crate::air2nir::simd::{self, Status};
-use crate::llvm::{Value, ir::flow::Block};
-use core::ffi::{CStr, c_char, c_void};
+#[cfg(feature = "comparison")]
+use crate::llvm::Value;
+use crate::llvm::ir::flow::Block;
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of, size_of};
-use core::ptr::null_mut;
-use core::slice;
+#[cfg(feature = "comparison")]
+use core::{
+    ffi::{CStr, c_char},
+    ptr::null_mut,
+    slice,
+};
 
 // Indices into reduction_ops in air_math_abi.c, independent of Mesa's
 // generated opcode numbering.
@@ -127,6 +134,7 @@ pub(super) struct State {
     published: [Publication; 16],
 }
 
+#[cfg(feature = "comparison")]
 #[repr(C)]
 struct Output {
     value: *mut c_void,
@@ -140,6 +148,10 @@ const _: () = {
     assert!(size_of::<State>() == 272 && align_of::<State>() == 8);
     assert!(offset_of!(State, scratch) == 8 && offset_of!(State, count) == 12);
     assert!(offset_of!(State, published) == 16);
+};
+
+#[cfg(feature = "comparison")]
+const _: () = {
     assert!(size_of::<Output>() == 16 && align_of::<Output>() == 8);
     assert!(offset_of!(Output, status) == 8 && offset_of!(Output, has_subgroups) == 12);
 };
@@ -195,6 +207,7 @@ impl<'a> Tile<'a, '_> {
 /// creation and exclusively borrowed here. Its block map and synchronous
 /// lookup must belong to the same translation.
 // SAFETY: Sole definition of mf_air_simd_call in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_simd_call<'a>(
     b: Builder<'a>,

@@ -494,6 +494,7 @@ unsafe extern "C" fn mf_air_global_is_fixed_table(global: Value<'_>) -> bool {
 /// # Safety
 /// Supply a live LLVM value and keep its module immutable for the call.
 // SAFETY: Sole definition of mf_air_sqrt_feeds_compare in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
     analysis::sqrt_feeds_compare(root)
