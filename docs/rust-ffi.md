@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `326e738`.** The 26 hosted Bazel, freestanding Bazel and
+freestanding Cargo driver archives agree on 500 project names. The new standalone entry
+[`pectin_nvme_admin`](../crates/driver-nvme/src/ffi/admin.rs) shares queue code with startup.
+The [controller](../crates/driver-nvme/src/controller.rs) submits directly in Rust.
+
 **December 29, 2026 · Linux ARM64 · `48fbc1f`.** The 26 driver archives agree on 499 project names
 across hosted Bazel, freestanding Bazel and freestanding Cargo. At `4c656cf`, SD negotiation stopped
 calling `pectin_sdhci_host_control`. At `48fbc1f`, NVMe startup stopped calling `pectin_nvme_settled`.
@@ -68,6 +73,7 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After direct NVMe command generation at `a10e5d7` | 461 | 460 | 1 | 723 |
 | After SD bus control at `4c656cf`, checked at `82e4070` | 460 | 459 | 1 | 722 |
 | After NVMe startup at `48fbc1f` | 459 | 458 | 1 | 719 |
+| After NVMe admin at `7891679`, checked at `326e738` | 460 | 459 | 1 | 716 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -129,6 +135,17 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `326ed9a`, [variant selection](../crates/graphics-compiler/src/render_ffi/variants.rs) brought
+production exports to 133 and comparison exports to 217. The compiler object imports 105 `pectin_*`
+names with diagnostics off and 108 with them on. Polls borrow only the lookup operations. The
+[clip](../tests/graphics/test_clip.c), [argument buffer](../tests/graphics/test_argument_buffer.c)
+and [configuration](../tests/graphics/test_config.c) probes select the comparison archive.
+
+The compiler scan at `326e738` found 27 roots and 273 possible pairs, up from 251 pairs as more
+callers share operation tables. Of these, 84 end in `pectin_*`. Counting each final native caller
+and Rust destination once gives 47 edges, down from 64. No possible route starts at
+`pectin_pipeline_ready`. Confirm actual calls before removing shared entries.
 
 At `70203b4`, [pipeline lifetimes](../crates/graphics-compiler/src/render_ffi/lifetime.rs) moved
 behind `pectin_pipeline_ready` and `pectin_pipeline_release` and existing creation and cancellation
@@ -309,6 +326,11 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `326e738`, [kernel classification and planning](../crates/graphics-metal/native/kernel.h)
+added two device calls. Both architectures imported 48 Metal functions in both diagnostic modes.
+The production compositor render table shrank to 56 bytes. Only the geometry comparison supplies
+a scale callback. The compositor still defines 132 production and 284 comparison names.
 
 At `82e4070`, the [color adapter](../crates/graphics-compositor/src/color_ffi.rs) added `pectin_ws_tint`,
 `pectin_ws_display_colors` and `mfws_ycc_matrix`. Both Metal architectures import all three in both
@@ -694,6 +716,12 @@ is direct during negotiation. The controller still calls `pectin_sdhci_internal_
 initializes the card at 400 kHz. The two storage routes still have 17 and 32 pairs. Trace the candidate
 through its actual owner before changing a controller. Both LLVM direct call scans again found zero
 pairs in 110 units across 52 Rust packages.
+
+At `326e738`, both modes found 66 candidates after the same metadata exclusion. Neither
+`pectin_nvme_start` nor `pectin_nvme_admin` returned to Rust through a native operation.
+Negotiation and inspection still have 17 candidates each and block submission has 32. The
+linked image alone shows 35 address loads and only the inspection route. Check the tables too.
+The direct LLVM scans of default and all-feature builds found zero pairs across 110 units.
 
 ### Boundaries that still have native consumers
 

@@ -256,6 +256,12 @@ The table already counts these functions.
   the source. At `48fbc1f`, [NVMe startup](../crates/driver-nvme/src/controller.rs) took over status
   polling and cursor initialization. A ready status at the deadline succeeds. Keep the existing
   100 µs delay, wrapping elapsed time, DMA clearing and barrier before queue publication.
+- **NVMe administration.** At `290ca95` and `7891679`, [the queue](../crates/driver-nvme/src/queue.rs)
+  took over command IDs, cursor advances, acknowledgements and failure decisions for startup and
+  standalone admin requests. Tag each private submission in place to avoid [P100](issues/fixed/100-nvme-command-copy.md).
+  Native code serializes the queue, orders DMA, reads completion slots, rings doorbells and waits.
+  Copy the reply before acknowledgement because the controller can immediately reuse its slot.
+  [Interrupt and polled I/O](issues/open/073-nvme-polled-completions.md) remain a separate concern.
 - **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
   handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
   every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations

@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `326ed9a`, Rust took over [variant lookup and compilation](../crates/graphics-compiler/src/render_ffi/variants.rs).
+Polls can enqueue a missing key. Only a worker, prediction or draw can claim compilation. Keep the
+native job alive outside the pipeline lock through both nested joins, including fragment failure.
+Publish the result and diagnostic before waking waiters. The native adapter owns pthread operations,
+translation and V3D compilation. Preserve the clip, configuration and argument-buffer probes.
+
 At `70203b4`, [pipeline ownership](../crates/graphics-compiler/src/render_ffi/lifetime.rs) began
 retaining a job before publishing it and detaching cancelled jobs before inspecting their pipelines.
 The registry lock covers unlinking. Drop that lock before the final release takes the device lock.
@@ -234,6 +240,14 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `326e738`, [WindowServer kernels](../crates/graphics-metal/src/kernel.rs) began planning capture,
+downsampling, HDR backdrop and blur. Preserve the second availability check for ordinary capture and
+the dirty destination check for HDR. Copy the complete blur taps before binding can wait. The device
+still owns texture lifetimes, submission and marking writes.
+Production [geometry](../crates/graphics-compositor/src/geometry_ffi.rs)
+shares the target-specific rounding used by display contrast. Only the C comparison uses the host
+compiler's arithmetic callback. GCC on ARM64 contracts the original expression at `-O2` but not at `-O0`.
 
 At `82e4070`, [display color programs](../crates/graphics-compositor/src/color/display.rs)
 began consuming ten initialized words per scanout tint. The

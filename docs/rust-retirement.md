@@ -147,6 +147,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [SD bus negotiation](../crates/driver-sdhci/src/bus.rs) | At `4c656cf`, the host control export retired and negotiation uses the clock helper directly. | Verify 400 kHz startup, UHS selection, tuning and retries. |
 | [Display color programs](../crates/graphics-compositor/src/color/display.rs) | At `82e4070`, Rust took over scanout tint decoding, tone, matrix and YCC conversion. | Verify SDR, HDR, contrast and inversion on both displays. |
 | [NVMe startup](../crates/driver-nvme/src/controller.rs) | At `48fbc1f`, readiness and cursor initialization became direct Rust calls. | Verify reset, queue creation and failure recovery. |
+| [NVMe administration](../crates/driver-nvme/src/ffi/admin.rs) | At `7891679`, startup submits its own Rust commands and uses the same queue as standalone requests. [P100](issues/fixed/100-nvme-command-copy.md) fixed the freestanding copy. | Check timeouts, queue wrap and controller reset. |
+| [Variant scheduling](../crates/graphics-compiler/src/render_ffi/variants.rs) | At `326ed9a`, the production compiler dropped from 152 to 133 exports. Polls have no compile or wait hooks. | Check concurrent compilation, cancellation and error publication. |
+| [WindowServer kernels](../crates/graphics-metal/src/kernel.rs) | At `326e738`, the native HDR matcher left production and the render table dropped its scale callback. | Compare capture, downsampling, HDR and blur on the signed plug-in. |
 
 ### Changes after d970067
 
