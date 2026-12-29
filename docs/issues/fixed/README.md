@@ -115,6 +115,7 @@ reference when evaluating the effect of the rewrite.
 | P093 | [Read scanout pixels from aligned byte storage](093-scanout-pixel-readback.md) | Test | `ed26652` | Confirmed | Host only |
 | P094 | [Keep HDMI divider checks constant under GCC sanitizers](094-hdmi-rate-assertion.md) | Test | `9a49003` | Confirmed | Host only |
 | P096 | [Match the HEVC provider’s scripted software callbacks to the engine table](096-hevc-provider-callbacks.md) | Test | `54d7555` | Confirmed | Host only |
+| P100 | [Tag NVMe submissions without a copy that uses x18](100-nvme-command-copy.md) | Build | `7891679` | Confirmed | Host only |
 
 ## macOS host verification
 
