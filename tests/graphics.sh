@@ -16,18 +16,38 @@ for name in packets display damage draw pixels blend fragment_inputs image_input
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
+# The standalone compositor workloads keep their no_std archive. Compiler
+# workloads use the complete renderer and its single shared V3D backend.
+(
+    cd "$root"
+    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
+        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
+        --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
+        //crates/graphics-air:comparison //crates/graphics-compiler:comparison \
+        //crates/graphics-compositor //crates/graphics-compositor:comparison \
+        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
+)
+air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
+
+v3d_native=("$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o)
+renderer_native=("${v3d_native[@]}" "$out"/obj/{compositor,stream}_abi.o)
+xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a
+compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
+v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}")
+
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
-    "$out/lib/libmfv3d.a" -o damage_rust
+    libmfv3d_standalone.a -o damage_rust
 ./damage_rust
 # Repeat the same fixed-function pass and packet checks with the plug-in's grid.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
-    "$out/lib/libmfv3d.a" -o draw_rust
+    libmfv3d_standalone.a -o draw_rust
 ./draw_rust
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
-    "$out/lib/libpectin_graphics_compiler.a" -o texture_access
+    -Wl,-dead_strip "$out/lib/libmfv3d.a" -o texture_access
 ./texture_access
 ./diagnostics disabled
 ROOT="$root/graphics"
@@ -44,24 +64,13 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     capture="$(mktemp -d "$tests/gpu-parity.XXXXXX")"
     trap 'rm -rf "$capture"' EXIT
     xcrun clang $CFLAGS -Wl,-dead_strip "$root/tools/graphics/gpu_test/gpu_test.c" \
-        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
+        libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
         -framework IOKit -o "$capture/reference"
     "$capture/reference" --offline --dump "$capture/native" > "$capture/native.log"
     "$out/bin/pectin-gpu-test" --offline --dump "$capture/rust" | tee "$capture/rust.log"
     diff -u "$capture/native.log" "$capture/rust.log"
     diff -rq "$capture/native" "$capture/rust"
 )
-
-# Build private operations only for the host workloads that compare them with native implementations.
-(
-    cd "$root"
-    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
-        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
-        --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:comparison //crates/graphics-compiler:comparison //crates/graphics-compositor:comparison \
-        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
-)
-air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
 # Geometry reads a single record and its point diameter. The integral
 # fixture uses the device table builder. Metal's device_unit checks each half.
@@ -79,18 +88,12 @@ for name in arguments geometry integral; do
 done
 
 # Exercise internal pass and cache operations with an offline GPU.
-compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
-# mip_cache, prepared and v3d71_cl each link the standalone V3D comparison archive.
-v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
-                "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o)
+# The comparison compiler enables the separate TFU operation used by mip_cache.
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
-    compiler="$compiler_comparison"
-    v3d=("$out/lib/libmfv3d.a")
-    if [[ $name == mip_cache ]]; then v3d=("${v3d_comparison[@]}"); fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$compiler" "${v3d[@]}" libdiagnostics.a \
+        "$compiler_comparison" "${renderer_native[@]}" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -126,9 +129,8 @@ for name in compositor_failures color_nir; do
     xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
         -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$out/lib/libpectin_graphics_compiler.a" \
         bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
-        "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o "$out/obj/stream_abi.o" \
+        "${v3d_native[@]}" "$out/obj/stream_abi.o" \
         libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -158,14 +160,14 @@ reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
     reflection_modules+=("$name.bc")
-    compiler="$out/lib/libpectin_graphics_compiler.a"
+    compiler=("$out/lib/libmfv3d.a")
     if [[ $name == clip || $name == config || $name == argument_buffer ]]; then
-        compiler="$compiler_comparison"
+        compiler=("$compiler_comparison" "${renderer_native[@]}")
     fi
     # This host-only executable links the local LLVM archives.
     xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-        "$compiler" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+        "$out/lib/libair2nir.a" "${compiler[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+        -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
     "./$name"
 done
 
@@ -180,13 +182,13 @@ done
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/test_air2nir_fc.c" -o air2nir_fc \
     "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-    "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+    -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ./air2nir_fc .
 
 xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
     "${air_comparison[@]}" \
-    "$out/lib/libpectin_mesa.a" "$out/lib/libpectin_graphics_compiler.a" \
+    "$out/lib/libpectin_mesa.a" "$out/lib/libmfv3d.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \
     simd.bc imageblock.bc arithmetic.bc specialization.bc
@@ -200,7 +202,7 @@ for check in thread address,undefined; do
 done
 xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wl,-dead_strip \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$out/lib/libmfv3d.a" -o stream
+    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" libmfv3d_standalone.a -o stream
 ./stream
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
@@ -211,8 +213,8 @@ done
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" \
     "$root/crates/graphics-compositor/native/compositor_abi.c" -o shared_jobs \
-    "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-    "$compiler_comparison" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+    "$out/lib/libair2nir.a" "$compiler_comparison" "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
 # The Mesa cache workload counts calls to private preparation passes. Link
@@ -223,7 +225,7 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$roo
 ./prepared
 
 for name in register_intervals byte_dot v3d71_cl mfws; do
-    v3d=("$out/lib/libmfv3d.a")
+    v3d=(libmfv3d_standalone.a)
     if [[ $name == v3d71_cl ]]; then v3d=("${v3d_comparison[@]}"); fi
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
         "${v3d[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit

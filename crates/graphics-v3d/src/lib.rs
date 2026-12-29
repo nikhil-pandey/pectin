@@ -5,11 +5,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, feature = "diagnostic", panic = "unwind"))]
+#[cfg(any(test, feature = "hosted", panic = "unwind"))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), not(feature = "diagnostic"), panic = "abort"))]
+#[cfg(all(not(test), not(feature = "hosted"), panic = "abort"))]
 #[panic_handler]
 #[allow(
     unsafe_code,
@@ -24,6 +24,12 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod abi;
+#[cfg(not(test))]
+pub mod compiler {
+    //! Rust interfaces for the Metal render compiler.
+    pub use crate::shader::Inputs as Prediction;
+    pub use crate::shader::ffi::{Fragment, LenderInputs, compatible};
+}
 #[cfg(not(test))]
 pub mod compositor;
 mod compute;

@@ -46,7 +46,6 @@ struct pectin_compile_queue {
    struct rp_job *head, *tail;
 };
 
-enum { RP_PROBE_COMPATIBLE = 0, RP_PROBE_PROGRAM = 1, RP_PROBE_BORROWED = 2, RP_PROBE_INPUTS = 3 };
 enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2, RP_PREDICT_ENABLED = 3 };
 
 struct pectin_compile_options {
@@ -669,33 +668,49 @@ _Static_assert(sizeof(struct pectin_variant_lookup) == 80 && _Alignof(struct pec
                offsetof(struct pectin_variant_lookup, status) == 64 &&
                offsetof(struct pectin_variant_lookup, check) == 72, "pectin_variant_lookup");
 
-/* Both searches use the same locked list. Only completed shaders reach
- * the compatibility probes. The fragment input callback can start a
- * worker on a private clone. The caller joins it before reusing the job. */
+/* V3D consumes the fragment root on entry. The private compile job
+ * keeps every other field live through prediction and worker joins. */
+struct pectin_fragment_stage {
+   struct mf_device *dev;
+   struct nir_shader *fs;
+   const uint8_t *attrs;
+   const enum mf_format *formats;
+   const struct mf_fs_ms *samples;
+   struct mf_render_pipeline *out;
+   FILE *log;
+   uint32_t count, n, mask;
+};
+_Static_assert(sizeof(struct pectin_fragment_stage) == 72 && _Alignof(struct pectin_fragment_stage) == 8 &&
+               offsetof(struct pectin_fragment_stage, dev) == 0 && offsetof(struct pectin_fragment_stage, fs) == 8 &&
+               offsetof(struct pectin_fragment_stage, attrs) == 16 && offsetof(struct pectin_fragment_stage, formats) == 24 &&
+               offsetof(struct pectin_fragment_stage, samples) == 32 && offsetof(struct pectin_fragment_stage, out) == 40 &&
+               offsetof(struct pectin_fragment_stage, log) == 48 && offsetof(struct pectin_fragment_stage, count) == 56 &&
+               offsetof(struct pectin_fragment_stage, n) == 60 && offsetof(struct pectin_fragment_stage, mask) == 64,
+               "pectin_fragment_stage");
+struct pectin_fragment_target {
+   struct pectin_fragment_stage fragment;
+   void *vertex;
+   bool *started;
+   uint64_t *elapsed;
+};
+_Static_assert(sizeof(struct pectin_fragment_target) == 96 && _Alignof(struct pectin_fragment_target) == 8 &&
+               offsetof(struct pectin_fragment_target, fragment) == 0 && offsetof(struct pectin_fragment_target, vertex) == 72 &&
+               offsetof(struct pectin_fragment_target, started) == 80 && offsetof(struct pectin_fragment_target, elapsed) == 88,
+               "pectin_fragment_target");
+
 struct pectin_lender_ops {
    const struct pectin_variant_lookup *lookup;
    const struct rp_key *(*key)(const struct rp_variant *);
-   bool (*probe)(const struct rp_variant *, const struct rp_variant *, const struct mf_fs_inputs *, uint8_t);
+   const struct mf_render_pipeline *(*pipeline)(const struct rp_variant *);
    bool (*predict)(void *, const struct mf_fs_inputs *, uint8_t);
+   struct pectin_fragment_target (*target)(void *, bool);
+   uint64_t (*now)(void);
 };
-_Static_assert(sizeof(struct pectin_lender_ops) == 32 && _Alignof(struct pectin_lender_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_lender_ops) == 48 && _Alignof(struct pectin_lender_ops) == 8 &&
                offsetof(struct pectin_lender_ops, lookup) == 0 && offsetof(struct pectin_lender_ops, key) == 8 &&
-               offsetof(struct pectin_lender_ops, probe) == 16 && offsetof(struct pectin_lender_ops, predict) == 24,
+               offsetof(struct pectin_lender_ops, pipeline) == 16 && offsetof(struct pectin_lender_ops, predict) == 24 &&
+               offsetof(struct pectin_lender_ops, target) == 32 && offsetof(struct pectin_lender_ops, now) == 40,
                "pectin_lender_ops");
-struct pectin_vertex_event {
-   const struct pectin_lender_ops *lenders;
-   struct mfrp_pipeline *pipeline;
-   const struct rp_variant *entry;
-   void *job;
-   bool *started;
-};
-_Static_assert(sizeof(struct pectin_vertex_event) == 40 && _Alignof(struct pectin_vertex_event) == 8 &&
-               offsetof(struct pectin_vertex_event, lenders) == 0 && offsetof(struct pectin_vertex_event, pipeline) == 8 &&
-               offsetof(struct pectin_vertex_event, entry) == 16 && offsetof(struct pectin_vertex_event, job) == 24 &&
-               offsetof(struct pectin_vertex_event, started) == 32, "pectin_vertex_event");
-_Static_assert(offsetof(struct mf_fs_inputs, valid) == 0 && sizeof(((struct mf_fs_inputs *)0)->valid) == 1,
-               "fragment input validity");
-void pectin_start_vertex(void *event, const struct mf_fs_inputs *);
 
 struct pectin_attribute_ops;
 struct pectin_fragment_ops;

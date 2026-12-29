@@ -75,8 +75,8 @@ pub(crate) struct ComputePipeline {
 }
 
 #[repr(C)]
-struct Inputs {
-    valid: bool,
+pub struct Inputs {
+    pub valid: bool,
     n: u32,
     slots: [u8; 64],
 }

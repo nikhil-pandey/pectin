@@ -2,32 +2,48 @@
 //! early prediction has only fragment input slots. The final decision
 //! compares the compiled V3D fragment programs after both workers finish.
 
-use super::{Context, Entry, Lookup, Pipeline, Scratch, VariantKey};
+use super::{Context, Entry, Lookup, Scratch, VariantKey};
 use crate::schedule::{VertexStep, compile};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
+use pectin_graphics_v3d::compiler::{self as v3d, Fragment, LenderInputs, Prediction};
 
-type Inputs = *const c_void;
+#[repr(C)]
+struct Target {
+    fragment: Fragment,
+    vertex: Scratch,
+    started: *mut bool,
+    elapsed: *mut u64,
+}
+
+const _: () = {
+    assert!(size_of::<Target>() == 96 && align_of::<Target>() == 8);
+    assert!(offset_of!(Target, fragment) == 0 && offset_of!(Target, vertex) == 72);
+    assert!(offset_of!(Target, started) == 80 && offset_of!(Target, elapsed) == 88);
+};
 
 #[repr(C)]
 pub(super) struct Lenders {
     pub(super) lookup: &'static Lookup,
     key: unsafe extern "C" fn(Entry) -> *const VariantKey,
-    probe: unsafe extern "C" fn(Entry, Entry, Inputs, compile::Probe) -> bool,
-    predict: unsafe extern "C" fn(Scratch, Inputs, compile::Prediction) -> bool,
+    pipeline: unsafe extern "C" fn(Entry) -> *const c_void,
+    predict: unsafe extern "C" fn(Scratch, &Prediction, compile::Prediction) -> bool,
+    target: unsafe extern "C" fn(Scratch, bool) -> Target,
+    now: extern "C" fn() -> u64,
 }
 
 const _: () = {
-    assert!(size_of::<Lenders>() == 32 && align_of::<Lenders>() == 8);
+    assert!(size_of::<Lenders>() == 48 && align_of::<Lenders>() == 8);
     assert!(offset_of!(Lenders, lookup) == 0 && offset_of!(Lenders, key) == 8);
-    assert!(offset_of!(Lenders, probe) == 16 && offset_of!(Lenders, predict) == 24);
+    assert!(offset_of!(Lenders, pipeline) == 16 && offset_of!(Lenders, predict) == 24);
+    assert!(offset_of!(Lenders, target) == 32 && offset_of!(Lenders, now) == 40);
 };
 
 impl Context<'_> {
     // The requester owns the compiling variant and its immutable key. A
     // completed lender stays pinned by the same pipeline after unlocking.
-    fn lender(&self, ops: &Lenders, requested: Entry, inputs: Inputs) -> Entry {
+    fn lender(&self, ops: &Lenders, requested: Entry, inputs: Option<&Prediction>) -> Entry {
         self.lock();
         // SAFETY: The requester is already linked. Both the key and list
         // are immutable throughout this locked search.
@@ -37,18 +53,16 @@ impl Context<'_> {
             let (state, ok) = self.status(entry);
             (entry, state, ok, key)
         });
-        let found = compile::lender(
-            requested,
-            key,
-            inputs.is_null(),
-            candidates,
-            |entry, probe| {
-                // SAFETY: Only a published, successful candidate reaches a
-                // probe. The prediction supplies input slots. A final comparison
-                // instead uses the requester's completed fragment program.
-                unsafe { (ops.probe)(entry, requested, inputs, probe) }
-            },
-        );
+        let inputs = match inputs {
+            Some(inputs) => LenderInputs::Predicted(inputs),
+            // SAFETY: Only the final search reads the completed requester.
+            None => LenderInputs::Compiled(unsafe { (ops.pipeline)(requested) }),
+        };
+        let found = compile::lender(requested, key, candidates, |entry| {
+            // SAFETY: Only published, successful candidates pass the key
+            // filter. The lock pins their programs through this comparison.
+            unsafe { v3d::compatible((ops.pipeline)(entry), inputs) }
+        });
         self.unlock();
         found.unwrap_or(ptr::null_mut())
     }
@@ -79,6 +93,14 @@ impl Context<'_> {
                             ops.attributes.stencil(job, u32::from(key.stencil_step));
                         }
                         LowerPointSize => ops.attributes.point(job),
+                        CompileLayerFragment | CompileFragment => {
+                            return self.fragment(
+                                ops.lenders,
+                                job,
+                                entry,
+                                matches!(step, CompileLayerFragment),
+                            );
+                        }
                         _ => return (ops.compile)(job, step, layer),
                     }
                 }
@@ -86,7 +108,7 @@ impl Context<'_> {
             },
             |step| {
                 if matches!(step, VertexStep::FindLender) {
-                    lender = self.lender(ops.lenders, entry, ptr::null());
+                    lender = self.lender(ops.lenders, entry, None);
                     return !lender.is_null();
                 }
                 // SAFETY: Both workers are finished before vertex cleanup.
@@ -97,51 +119,36 @@ impl Context<'_> {
         // SAFETY: Publish the result and wake waiters under the lock.
         unsafe { (ops.publish)(job, result) };
     }
-}
 
-#[repr(C)]
-struct VertexEvent {
-    lenders: &'static Lenders,
-    pipeline: Pipeline,
-    entry: Entry,
-    job: Scratch,
-    started: *mut bool,
-}
-
-const _: () = {
-    assert!(size_of::<VertexEvent>() == 40 && align_of::<VertexEvent>() == 8);
-    assert!(offset_of!(VertexEvent, lenders) == 0 && offset_of!(VertexEvent, pipeline) == 8);
-    assert!(offset_of!(VertexEvent, entry) == 16 && offset_of!(VertexEvent, job) == 24);
-    assert!(offset_of!(VertexEvent, started) == 32);
-};
-
-/// # Safety
-/// V3D lends the immutable mf_fs_inputs and invokes this callback at most
-/// once, synchronously on the fragment compiler thread. The event belongs
-/// to its caller and points to a private vertex job. The started flag is
-/// disjoint from all fields touched by the worker. Join any started worker
-/// before releasing the job, including if the fragment compilation fails.
-// SAFETY: Implements the mf_fs_inputs_cb callback in mfv3d.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_start_vertex(event: &VertexEvent, inputs: Inputs) {
-    let ops = event.lenders;
-    let context = Context {
-        lookup: ops.lookup,
-        pipeline: event.pipeline,
-        error: ptr::null_mut(),
-        size: 0,
-    };
-    // SAFETY: Check the native environment on the fragment thread at
-    // notification time. V3D initializes the leading bool even on failure.
-    let enabled = unsafe { (ops.predict)(event.job, inputs, compile::Prediction::Enabled) };
-    // SAFETY: mfcs_render.h checks that valid is the first byte of mf_fs_inputs.
-    let valid = unsafe { *inputs.cast::<bool>() };
-    let started = compile::start_vertex(enabled, valid, |step| match step {
-        compile::Prediction::FindLender => !context.lender(ops, event.entry, inputs).is_null(),
-        // SAFETY: Only Start copies the input slots and clones the shader.
-        // Only a failed thread start can release that unpublished clone.
-        _ => unsafe { (ops.predict)(event.job, inputs, step) },
-    });
-    // SAFETY: The caller owns this flag until it decides whether to join.
-    unsafe { event.started.write(started) };
+    // V3D invokes the prediction once, synchronously, unless the fragment
+    // key requires clip distances. Layered programs never predict inputs.
+    fn fragment(&self, ops: &Lenders, job: Scratch, entry: Entry, layered: bool) -> bool {
+        // SAFETY: The private job has prepared both stages. Its fragment
+        // root transfers once, even when the compilation fails.
+        let target = unsafe { (ops.target)(job, layered) };
+        let start = (ops.now)();
+        let predict = |inputs: &Prediction| {
+            let step = |step| {
+                // SAFETY: Only Start copies the slots and starts a worker on
+                // a separate clone. FreeClone releases an unpublished clone.
+                unsafe { (ops.predict)(target.vertex, inputs, step) }
+            };
+            let enabled = step(compile::Prediction::Enabled);
+            let started = compile::start_vertex(enabled, inputs.valid, |action| match action {
+                compile::Prediction::FindLender => !self.lender(ops, entry, Some(inputs)).is_null(),
+                _ => step(action),
+            });
+            // SAFETY: The started flag is disjoint from the worker fields.
+            // compile::run joins every started worker, including on failure.
+            unsafe { target.started.write(started) };
+        };
+        // SAFETY: The target lends immutable bindings and exclusive output.
+        // The early search inspects only other, completed pipelines.
+        let ok = unsafe { target.fragment.compile((!layered).then_some(predict)) };
+        if !layered || ok {
+            // SAFETY: This timer belongs only to the fragment thread.
+            unsafe { target.elapsed.write((ops.now)().wrapping_sub(start)) };
+        }
+        ok
+    }
 }

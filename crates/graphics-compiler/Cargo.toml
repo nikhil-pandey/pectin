@@ -6,11 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pectin-graphics-compositor = { path = "../graphics-compositor" }
 pectin-graphics-layout = { path = "../graphics-layout" }
+pectin-graphics-v3d = { path = "../graphics-v3d", features = ["hosted"] }
 
 [lib]
 crate-type = ["staticlib"]
 
 [features]
 # Individual operations and geometry callbacks for standalone C comparisons.
-comparison = []
+comparison = ["pectin-graphics-v3d/tfu-test"]

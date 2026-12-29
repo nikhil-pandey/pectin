@@ -211,7 +211,7 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     """Build the plug-in for one architecture."""
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
-    mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_mesa.a"]
+    renderer = out / "lib/libmfv3d.a"
     res_dir = subprocess.check_output([CLANG, "-print-resource-dir"], text=True).strip()
     res_inc = f"{res_dir}/include"
 
@@ -249,7 +249,7 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
         hevc_objs.extend([str(adapter), "-load_hidden", str(hevc_archive)])
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
     link_libs = [str(TBD / name) for name in TBDS]
-    lib_mtime = mfws_libs[0].stat().st_mtime
+    lib_mtime = renderer.stat().st_mtime
     compositor_inputs = (
         "mfws.h", "batch.h", "color_nir.h", "display.h", "draw_plan.h", "drawing.h", "flight.h", "geometry.h",
         "order.h", "params.h", "picture.h", "pipeline.h", "pool.h", "recording.h", "render.h", "rings.h", "runtime.h",
@@ -261,6 +261,8 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     mfws_srcs.append(compositor / "native/compositor_abi.c")
     mfws_srcs.append(compositor / "native/stream_abi.c")
     mfws_srcs.extend((compositor / "src").rglob("*.rs"))
+    # Reject pre-merge archives that lack the compiler half of the renderer.
+    mfws_srcs.append(GRAPHICS / "build.sh")
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]
     if stale:
         raise RuntimeError(
@@ -271,10 +273,10 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     rt = Path(subprocess.check_output(["xcrun", "clang", "-print-resource-dir"], text=True).strip())
     llvm_libdir = subprocess.check_output([LLVM_CONFIG, "--libdir"], text=True).strip()
-    mfcs_libs = [str(out / "lib/libair2nir.a"), str(out / "lib/libpectin_graphics_compiler.a"), "-L" + llvm_libdir] + (
+    mfcs_libs = [str(out / "lib/libair2nir.a"), str(renderer), "-L" + llvm_libdir] + (
         out / "llvm-static.libs").read_text().split()
     print(f"[METAL] linking the AIR compute back end (mfcs, static LLVM) for {arch}")
-    link_libs = mfcs_libs + [str(p) for p in mfws_libs] + link_libs + [
+    link_libs = mfcs_libs + [str(out / "lib/libpectin_mesa.a")] + link_libs + [
         "-syslibroot", sdk, "-framework", "IOKit", "-lexpat", "-lz", "-lc++", "-lSystem",
         str(rt / "lib" / "darwin" / "libclang_rt.osx.a")]
     print(f"[METAL] linking the V3D back end from {GRAPHICS}")

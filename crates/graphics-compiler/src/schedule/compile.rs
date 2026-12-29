@@ -4,24 +4,14 @@ use super::{Variant, VertexResult, VertexStep, finish_vertex};
 use crate::render::stage::VariantKey;
 use core::mem::offset_of;
 
-#[repr(u8)]
-pub(crate) enum Probe {
-    Compatible = 0,
-    HasProgram = 1,
-    Borrowed = 2,
-    InputsMatch = 3,
-}
-
 // The list is newest first. Until a variant publishes Done, its shader
 // records may still be changing on another thread.
 pub(crate) fn lender<'a, T: Copy + Eq>(
     requested: T,
     key: &VariantKey,
-    compiled_fragment: bool,
     mut candidates: impl Iterator<Item = (T, Variant, bool, &'a VariantKey)>,
-    mut probe: impl FnMut(T, Probe) -> bool,
+    mut compatible: impl FnMut(T) -> bool,
 ) -> Option<T> {
-    use Probe::*;
     let (bindings, layer, points) = key.vertex();
     if layer != 0 {
         return None;
@@ -34,12 +24,7 @@ pub(crate) fn lender<'a, T: Copy + Eq>(
         if other_layer != 0 || other_points != points || other_bindings != bindings {
             return None;
         }
-        let compatible = if compiled_fragment {
-            probe(entry, Compatible)
-        } else {
-            probe(entry, HasProgram) && !probe(entry, Borrowed) && probe(entry, InputsMatch)
-        };
-        compatible.then_some(entry)
+        compatible(entry).then_some(entry)
     })
 }
 

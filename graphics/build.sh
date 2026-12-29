@@ -15,7 +15,7 @@ mkdir -p "$OUT/obj" "$OUT/lib" "$OUT/bin" "$OUT/generated"
 
 # Build the Rust components for this slice, including Intel app support.
 rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
-rust_targets=(//crates/graphics-air //crates/graphics-compiler //crates/graphics-compositor)
+rust_targets=(//crates/graphics-air //crates/graphics-compiler)
 rust_targets+=(//crates/graphics-metal:device)
 if [[ "$ARCH" == arm64 ]]; then
   rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
@@ -39,8 +39,8 @@ if [[ "$ARCH" == arm64 ]]; then
   "$OUT/bin/compile-fixed" "$ROOT/metal/shaders/programs.sha256" "$OUT/generated/pectin_programs.h"
 fi
 
-# The compositor archive already contains the shared Rust V3D backend.
-COMPOSITOR="$RUST_LIBS/graphics-compositor/libpectin_graphics_compositor.a"
+# Both Rust renderers and their shared V3D backend live in one archive.
+RENDERER="$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a"
 V3D_NATIVE="$PROJECT/crates/graphics-v3d/native"
 AIR_NATIVE="$PROJECT/crates/graphics-air/native"
 SOURCES=(
@@ -59,7 +59,7 @@ for src in "${SOURCES[@]}"; do
   OBJS+=("$obj")
 done
 rm -f "$OUT/lib/libmfv3d.a"
-xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$COMPOSITOR"
+xcrun libtool -static -o "$OUT/lib/libmfv3d.a" "${OBJS[@]}" "$RENDERER"
 install -m 644 "$RUST_LIBS/graphics-metal/libpectin_graphics_metal_device.a" "$OUT/lib/libpectin_graphics_metal_device.a"
 
 LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
@@ -77,7 +77,6 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   rm -f "$OUT/lib/libair2nir.a"
   xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air_entry_abi.o" "$OUT/obj/air_math_abi.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
     "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
-  install -m 644 "$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a" "$OUT/lib/libpectin_graphics_compiler.a"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"
   echo "$LLVM_STATIC" > "$OUT/llvm-static.libs"

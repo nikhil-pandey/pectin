@@ -1,6 +1,21 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
+config_setting(
+    name = "metal",
+    constraint_values = ["@platforms//os:macos"],
+    values = {"compilation_mode": "opt"},
+)
+
+RENDERER_FLAGS = select({
+    ":metal": [
+        "-Cpanic=abort",
+        "-Cembed-bitcode=yes",
+        "-Clto=fat",
+    ],
+    "//conditions:default": [],
+})
+
 COMPILER_SRCS = [
     "src/coarsen.rs",
     "src/coarsen/hoist.rs",
@@ -76,7 +91,12 @@ rust_static_library(
     srcs = COMPILER_SRCS,
     crate_name = "pectin_graphics_compiler",
     edition = "2024",
-    deps = ["//crates/graphics-layout"],
+    rustc_flags = RENDERER_FLAGS,
+    deps = [
+        "//crates/graphics-compositor:renderer",
+        "//crates/graphics-layout",
+        "//crates/graphics-v3d:renderer",
+    ],
     visibility = ["//tests/graphics:__pkg__"],
 )
 
@@ -92,7 +112,12 @@ rust_static_library(
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_comparison",
     edition = "2024",
-    deps = ["//crates/graphics-layout"],
+    rustc_flags = RENDERER_FLAGS,
+    deps = [
+        "//crates/graphics-compositor:renderer_comparison",
+        "//crates/graphics-layout",
+        "//crates/graphics-v3d:renderer_comparison",
+    ],
     visibility = [
         "//tests/graphics/dispatch:__pkg__",
         "//tests/graphics/pass:__pkg__",

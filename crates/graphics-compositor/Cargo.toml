@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 pectin-graphics-v3d = { path = "../graphics-v3d" }

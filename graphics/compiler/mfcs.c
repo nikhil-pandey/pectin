@@ -3535,56 +3535,12 @@ rp_variant_key(const struct rp_variant *v)
    return &v->key;
 }
 
-static bool
-rp_lender_shader(const struct rp_variant *candidate, const struct rp_variant *requested,
-                 const struct mf_fs_inputs *inputs, uint8_t probe)
+static const struct mf_render_pipeline *
+rp_lender_pipeline(const struct rp_variant *v)
 {
-   const struct mf_render_pipeline *rp = &candidate->rp;
-   switch (probe) {
-   case RP_PROBE_COMPATIBLE: return mf_pipeline_vs_compatible(rp, &requested->rp);
-   case RP_PROBE_PROGRAM: return rp->vs.prog_data != NULL;
-   case RP_PROBE_BORROWED: return rp->vs_borrowed;
-   case RP_PROBE_INPUTS: return mf_pipeline_fs_inputs_equal(rp, inputs);
-   default: return false;
-   }
+   return &v->rp;
 }
 
-#if 0 /* V3D now calls the Rust input callback directly. */
-struct rp_prediction {
-   struct rp_vs_job *job;
-   const struct mf_fs_inputs *inputs;
-};
-
-static bool
-rp_predict_vertex(void *context, uint8_t step)
-{
-   const struct rp_prediction *prediction = context;
-   struct rp_vs_job *j = prediction->job;
-   switch (step) {
-   case RP_PREDICT_START:
-      j->in = *prediction->inputs;
-      j->clone = nir_shader_clone(NULL, j->vs);
-      return rp_thread_start(&j->t, rp_vs_thread, j, false);
-   case RP_PREDICT_FREE:
-      ralloc_free(j->clone);
-      j->clone = NULL;
-      return true;
-   default: return false;
-   }
-}
-
-/* Called once on the fragment thread as soon as its input slots are known. */
-static void
-rp_fs_inputs_known(void *ctx, const struct mf_fs_inputs *in)
-{
-   struct rp_vs_job *j = ctx;
-   struct rp_prediction prediction = { .job = j, .inputs = in };
-   const char *alongside = getenv("MFRP_VS_ALONGSIDE");
-   j->started = pectin_start_vertex(&rp_lenders, j->p, j->v, in,
-                                     !alongside || atoi(alongside) != 0, in->valid, &prediction);
-}
-
-#else
 static bool
 rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
 {
@@ -3605,7 +3561,6 @@ rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
    default: return false;
    }
 }
-#endif
 
 /* 8 MiB: the compiler recurses over the shader's control flow (as
  * v3d_compile's own strategy threads) */
@@ -3694,6 +3649,21 @@ struct rp_compile_job {
    nir_variable *point_size, *position, *stencil;
    unsigned point_bits;
 };
+
+static struct pectin_fragment_target
+rp_fragment_target(void *storage, bool layered)
+{
+   struct rp_compile_job *job = storage;
+   struct mfrp_pipeline *p = job->p;
+   struct rp_variant *v = job->v;
+   if (!layered)
+      job->vertex = (struct rp_vs_job){ .p = p, .v = v, .vs = job->vs };
+   return (struct pectin_fragment_target){
+      .fragment = { &g_dev, job->fs, p->attr_comps, p->rt_fmt, &job->ms, &v->rp, g_log,
+                    p->nattrs, p->nrt, v->tex32 },
+      .vertex = &job->vertex, .started = &job->vertex.started, .elapsed = &job->fs_us,
+   };
+}
 
 struct rp_attribute_input {
    struct pectin_nir_alu alu;
@@ -3980,6 +3950,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       break;
    case RP_FREE_FS: ralloc_free(job->fs); break;
    case RP_FREE_VS: ralloc_free(job->vs); break;
+#if 0 /* The Rust compiler transfers the fragment directly to V3D. */
    case RP_COMPILE_LAYER_FS: {
       const uint64_t tf = rp_now_us();
       if (!mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, p->attr_comps, p->rt_fmt, p->nrt,
@@ -3988,28 +3959,25 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       job->fs_us = rp_now_us() - tf;
       break;
    }
+#endif
    case RP_COMPILE_LAYER_VS:
       return mf_pipeline_compile_layered_vertex(&g_dev, job->vs, primitive, &v->rp, g_log);
    case RP_START_CS:
       job->coordinate.vs_bin = nir_shader_clone(NULL, job->vs);
       return rp_thread_start(&job->coordinate_thread, rp_cs_thread, &job->coordinate, false);
+#if 0 /* The Rust prediction borrows the slots on the fragment thread. */
    case RP_COMPILE_FS: {
       uint8_t comps[MFRP_MAX_ATTRS];
       for (unsigned i = 0; i < p->nattrs; i++)
          comps[i] = p->attr_comps[i];
       job->vertex = (struct rp_vs_job){ .p = p, .v = v, .vs = job->vs };
       const uint64_t tf = rp_now_us();
-#if 0 /* The callback only borrows V3D's input slots until it returns. */
       const bool ok = mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, comps, p->rt_fmt, p->nrt,
                                                         v->tex32, &job->ms, rp_fs_inputs_known, &job->vertex, &v->rp, g_log);
-#else
-      struct pectin_vertex_event event = { &rp_lenders, p, v, &job->vertex, &job->vertex.started };
-      const bool ok = mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, comps, p->rt_fmt, p->nrt,
-                                                        v->tex32, &job->ms, pectin_start_vertex, &event, &v->rp, g_log);
-#endif
       job->fs_us = rp_now_us() - tf;
       return ok;
    }
+#endif
    case RP_JOIN_CS:
       pthread_join(job->coordinate_thread, NULL);
       return job->coordinate.ok;
@@ -5012,7 +4980,8 @@ static const struct pectin_variant_lookup rp_variant_lookup = {
 };
 
 static const struct pectin_lender_ops rp_lenders = {
-   .lookup = &rp_variant_lookup, .key = rp_variant_key, .probe = rp_lender_shader, .predict = rp_predict_vertex,
+   .lookup = &rp_variant_lookup, .key = rp_variant_key, .pipeline = rp_lender_pipeline,
+   .predict = rp_predict_vertex, .target = rp_fragment_target, .now = rp_now_us,
 };
 
 static const struct pectin_variant_ops rp_variant_ops = {

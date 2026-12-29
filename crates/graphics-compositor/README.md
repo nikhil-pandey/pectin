@@ -1,9 +1,10 @@
 # Pectin compositor
 
-The Metal build packs `//crates/graphics-compositor:graphics-compositor` and the native adapters in `libmfv3d.a`.
-The compositor depends on [V3D](../graphics-v3d/src/compositor.rs) as a Rust library. Both use the same IOKit
-writer tracker, performance counters and abort handler in each slice. The standalone GPU diagnostic links its
-own hosted V3D backend.
+The [Metal build](../../graphics/build.sh) packs the compositor, [compiler](../graphics-compiler/README.md)
+and their native adapters in `libmfv3d.a`. Both renderers use the same [V3D](../graphics-v3d/src/compositor.rs)
+library, IOKit writer tracker and performance counters. The compiler supplies the hosted runtime.
+The standalone compositor archive retains its own V3D abort handler on optimized macOS builds.
+The standalone GPU diagnostic links its own hosted V3D backend.
 
 The first draw or hardware clear [starts the device](src/runtime_ffi.rs) under the compositor lock. Rust marks
 the attempt before opening the native log, attaches the borrowed IOKit connection and tries the user's shader

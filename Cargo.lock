@@ -293,7 +293,9 @@ version = "0.1.0"
 name = "pectin-graphics-compiler"
 version = "0.1.0"
 dependencies = [
+ "pectin-graphics-compositor",
  "pectin-graphics-layout",
+ "pectin-graphics-v3d",
 ]
 
 [[package]]

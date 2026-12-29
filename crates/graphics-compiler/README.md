@@ -3,6 +3,12 @@
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. The native caller in
 [`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock, backend allocations, submissions and diagnostics.
 
+The [Metal renderer archive](../../graphics/build.sh) links the compiler, compositor and one shared V3D backend.
+The compiler already uses the hosted runtime. Its V3D dependency uses the same runtime to avoid a second
+[panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
+workloads retain their separate archives. Compiler comparisons include the individual TFU transfer used by the
+mip cache fixture.
+
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
 Failed records remain in the list so a repeat request reports the previous failure. The native cursor and
@@ -38,7 +44,8 @@ keeps a private native job alive until both the coordinate and vertex workers ha
 fragment compilation fails. Publication wakes waiters only after the result and any diagnostic are ready.
 
 [Vertex shader reuse](src/render_ffi/variants/lender.rs) searches that same list twice. When V3D predicts
-fragment inputs, a matching vertex program can avoid starting a worker. Once compilation finishes, V3D checks
+fragment inputs, it lends the slots to a synchronous Rust closure before compiling. A matching vertex program
+can avoid starting a worker. Once compilation finishes, V3D checks
 the actual fragment programs for compatibility. Only successful completed variants with matching vertex
 bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 

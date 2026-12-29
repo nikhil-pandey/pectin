@@ -4,6 +4,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+// The deployment archive supplies both renderers. Resolve their V3D
+// dependency once so job tracking and shader state stay process-wide.
+use pectin_graphics_compositor as _;
+
 mod coarsen;
 mod coarsen_ffi;
 mod compiler;

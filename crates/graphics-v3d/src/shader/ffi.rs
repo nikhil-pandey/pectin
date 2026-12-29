@@ -21,7 +21,7 @@ use core::ptr::null_mut;
 use core::slice;
 
 type Ptr = *mut c_void;
-type Callback = Option<unsafe extern "C" fn(Ptr, *const Inputs)>;
+const NO_PREDICTION: Option<fn(&Inputs)> = None;
 
 // SAFETY: Mesa's v3d_compiler.h and the matching wrappers in mfv3d_shader_abi.c.
 // Each program data pointer must match its compiled stage and stay live
@@ -342,8 +342,8 @@ fn coordinate(compiler: &Compiler<'_>, bin: Nir, mask: u32, out: &mut Shader) ->
 /// # Safety
 /// Supply a live device, optional FILE, a transferred fragment root and
 /// optionally a transferred vertex root. Lend readable attribute bytes and
-/// sample parameters if present, a synchronous callback/context pair and
-/// disjoint output storage. The callback may not retain its input pointer.
+/// sample parameters if present and disjoint output storage. The prediction
+/// runs synchronously before the fragment program is compiled.
 #[allow(
     clippy::too_many_arguments,
     reason = "shared mfv3d.h pipeline argument list"
@@ -356,8 +356,7 @@ unsafe fn compile(
     attrs: *const u8,
     targets: Targets<'_>,
     samples: *const Samples,
-    callback: Callback,
-    ctx: Ptr,
+    predict: Option<impl FnOnce(&Inputs)>,
     out: *mut RenderPipeline,
     log: Ptr,
 ) -> bool {
@@ -378,12 +377,6 @@ unsafe fn compile(
     let defaults = Samples::default();
     // SAFETY: A non-null sample pointer borrows the initialized mf_fs_ms.
     let samples = unsafe { samples.as_ref() }.unwrap_or(&defaults);
-    let predict = callback.map(|cb| {
-        move |input: &Inputs| {
-            // SAFETY: The caller guarantees a live matching callback and context.
-            unsafe { cb(ctx, input) }
-        }
-    });
     pipeline.fragment(fs, &targets, samples, predict)
         && vs.is_none_or(|vs| pipeline.vertices(vs, targets.mask))
 }
@@ -436,8 +429,7 @@ pub(crate) unsafe fn compile_diagnostic(
             components.as_ptr(),
             targets,
             null_mut(),
-            None,
-            null_mut(),
+            NO_PREDICTION,
             out,
             log,
         )
@@ -478,8 +470,7 @@ pub unsafe fn compile_compositor(
             components.as_ptr(),
             targets,
             null_mut(),
-            None,
-            null_mut(),
+            NO_PREDICTION,
             out,
             null_mut(),
         )
@@ -499,7 +490,7 @@ macro_rules! render_export {
             $($param:$ty,)* out: *mut RenderPipeline, log: Ptr) -> bool {
             // SAFETY: Array lengths and transferred roots come directly from
             // the native caller. These forms have no prediction callback.
-            unsafe { compile(dev, vs, fs, count, attrs, $targets, null_mut(), None, null_mut(), out, log) }
+            unsafe { compile(dev, vs, fs, count, attrs, $targets, null_mut(), NO_PREDICTION, out, log) }
         }
     };
 }
@@ -509,10 +500,63 @@ render_export!(mf_pipeline_compile, swap: bool, blend: bool =>
 render_export!(mf_pipeline_compile_3d, swap: bool, blend: bool, depth_only: bool, mask: u32 =>
     Targets { swap, blend, depth_only, mask, ..Targets::default() });
 
+/// A fragment root and the private target storage lent by mfcs_render.h.
+/// Only the NIR root is transferred. The compiler owns the stage output.
+#[repr(C)]
+pub struct Fragment {
+    dev: Ptr,
+    fs: Ptr,
+    attrs: *const u8,
+    formats: *const u32,
+    samples: *const Samples,
+    out: *mut RenderPipeline,
+    log: Ptr,
+    count: u32,
+    n: u32,
+    mask: u32,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Fragment>() == 72 && align_of::<Fragment>() == 8);
+    assert!(offset_of!(Fragment, dev) == 0 && offset_of!(Fragment, fs) == 8);
+    assert!(offset_of!(Fragment, attrs) == 16 && offset_of!(Fragment, formats) == 24);
+    assert!(offset_of!(Fragment, samples) == 32 && offset_of!(Fragment, out) == 40);
+    assert!(offset_of!(Fragment, log) == 48 && offset_of!(Fragment, count) == 56);
+    assert!(offset_of!(Fragment, n) == 60 && offset_of!(Fragment, mask) == 64);
+};
+
+impl Fragment {
+    /// # Safety
+    /// Transfer the private FS exactly once. Lend a live device, optional
+    /// log, sample state, min(count, 16) attribute bytes, min(n, 8) formats
+    /// and an exclusive pipeline slot. The prediction may start workers
+    /// with independent storage but must not touch that slot.
+    pub unsafe fn compile(self, predict: Option<impl FnOnce(&Inputs)>) -> bool {
+        // SAFETY: The descriptor borrows live fields through this call.
+        // compile consumes the transferred fragment on every return path.
+        unsafe {
+            compile(
+                self.dev.cast(),
+                null_mut(),
+                self.fs,
+                self.count,
+                self.attrs,
+                targets(self.formats, self.n, self.mask),
+                self.samples,
+                predict,
+                self.out,
+                self.log,
+            )
+        }
+    }
+}
+
 /// # Safety
 /// Follow compile's contract for the transferred fragment shader, callback
 /// and output. The formats array supplies min(n,8) values if n is nonzero.
-// SAFETY: Unique callback-enabled fragment compiler declared by mfv3d.h.
+// SAFETY: The standalone command-list fixture retains the original mfv3d.h call.
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
     dev: *mut Device,
@@ -523,11 +567,17 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
     n: u32,
     mask: u32,
     samples: *const Samples,
-    callback: Callback,
+    callback: Option<unsafe extern "C" fn(Ptr, *const Inputs)>,
     ctx: Ptr,
     out: *mut RenderPipeline,
     log: Ptr,
 ) -> bool {
+    let predict = callback.map(|cb| {
+        move |input: &Inputs| {
+            // SAFETY: The caller guarantees a live matching callback and context.
+            unsafe { cb(ctx, input) }
+        }
+    });
     // SAFETY: All caller borrows last through this synchronous fragment compile.
     unsafe {
         compile(
@@ -538,8 +588,7 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
             attrs,
             targets(formats, n, mask),
             samples,
-            callback,
-            ctx,
+            predict,
             out,
             log,
         )
@@ -547,7 +596,7 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
 }
 
 /// # Safety
-/// As for mf_pipeline_compile_fs_targets_cb with no callback or sample state.
+/// Transfer a private fragment root and lend the target arrays and output.
 // SAFETY: Unique simple fragment compiler declared by mfv3d.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_compile_fs_targets(
@@ -571,8 +620,7 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets(
             attrs,
             targets(formats, n, mask),
             null_mut(),
-            None,
-            null_mut(),
+            NO_PREDICTION,
             out,
             log,
         )
@@ -736,24 +784,37 @@ unsafe extern "C" fn mf_pipeline_finish_vertex(
     }
 }
 
+/// The early search only has predicted slots. The final search compares
+/// the two live fragment programs after all compilation workers join.
+#[derive(Clone, Copy)]
+pub enum LenderInputs<'a> {
+    Predicted(&'a Inputs),
+    Compiled(*const c_void),
+}
+
 /// # Safety
-/// Borrow two initialized pipelines including each populated shader.
-// SAFETY: Unique mfv3d.h vertex sharing check.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_vs_compatible(
-    a: *const RenderPipeline,
-    b: *const RenderPipeline,
-) -> bool {
-    // SAFETY: Each live FS is accessed only through its stage-specific view.
+/// Lend an immutable initialized candidate and, for the final check, a
+/// completed requester. Keep both pipelines and their program data live.
+pub unsafe fn compatible(candidate: *const c_void, inputs: LenderInputs<'_>) -> bool {
+    // SAFETY: The compiler only inspects published, successful candidates
+    // under the pipeline lock. An early prediction never reads the output
+    // currently being initialized by fragment compilation.
     unsafe {
-        if (*a).vs.prog_data.is_null() || (*a).vs_borrowed {
+        let candidate = &*candidate.cast::<RenderPipeline>();
+        if candidate.vs.prog_data.is_null() || candidate.vs_borrowed {
             return false;
         }
-        let Some(left) = slots((*a).fs.prog_data, Stage::Fragment) else {
+        let Some(left) = slots(candidate.fs.prog_data, Stage::Fragment) else {
             return false;
         };
-        slots((*b).fs.prog_data, Stage::Fragment)
-            .is_some_and(|right| left.as_slice() == right.as_slice())
+        match inputs {
+            LenderInputs::Predicted(right) => right.valid && left.as_slice() == right.as_slice(),
+            LenderInputs::Compiled(requested) => {
+                let data = (*requested.cast::<RenderPipeline>()).fs.prog_data;
+                slots(data, Stage::Fragment)
+                    .is_some_and(|right| left.as_slice() == right.as_slice())
+            }
+        }
     }
 }
 

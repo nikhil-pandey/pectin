@@ -138,6 +138,26 @@ rust_library(
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
+# The renderer embeds one backend into the hosted Metal compiler. The
+# compositor uses the very same crate so both share job and shader state.
+[
+    rust_library(
+        name = name,
+        testonly = comparison,
+        srcs = V3D_SRCS,
+        crate_features = ["hosted"] + (["tfu-test"] if comparison else []),
+        crate_name = "pectin_graphics_v3d",
+        edition = "2024",
+        deps = ["//crates/graphics-layout"],
+        rustc_flags = BACKEND_FLAGS,
+        visibility = [
+            "//crates/graphics-compiler:__pkg__",
+            "//crates/graphics-compositor:__pkg__",
+        ],
+    )
+    for name, comparison in [("renderer", False), ("renderer_comparison", True)]
+]
+
 # The standalone GPU diagnostic has its own hosted runtime.
 rust_library(
     name = "diagnostic",
@@ -146,7 +166,7 @@ rust_library(
         "src/diagnostic/pipeline.rs",
         "src/diagnostic/render.rs",
     ],
-    crate_features = ["diagnostic"],
+    crate_features = ["diagnostic", "hosted"],
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -193,7 +213,7 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(

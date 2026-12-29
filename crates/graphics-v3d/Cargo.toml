@@ -12,8 +12,9 @@ pectin-graphics-layout = { path = "../graphics-layout" }
 crate-type = ["rlib", "staticlib"]
 
 [features]
-# The standalone GPU tool owns the hosted runtime and links this backend once.
-diagnostic = []
+# The Metal compiler and the GPU tool each supply their own hosted runtime.
+hosted = []
+diagnostic = ["hosted"]
 # Host blur and command-list fixtures encode a TFU transfer separately.
 tfu-test = []
 # The Mesa cache and mip layout fixtures also call private operations.
