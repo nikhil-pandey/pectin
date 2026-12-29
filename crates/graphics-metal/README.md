@@ -337,6 +337,24 @@ matched the reference vertex bytes with competing quiet and signaling NaNs, infi
 The retained HDR matcher appears only in the native comparison build's dependency lists on ARM64
 and Intel. Live captures, blur rendering and dirty-output recovery on the 8 GB Pi 5 remain open.
 
+### Buffer placement and texture reuse
+
+The [heap planner](src/heap.rs) ports the buffer ranges in [device.m](../../graphics/metal/device.m)
+and the [texture cache](../../graphics/metal/heap_cache.h) at `cb2c523`. An automatic buffer takes the first
+256-byte-aligned gap. A placement request checks the supplied length at its original offset and leaves the
+automatic ranges untouched. A zero-length request still creates a four-byte buffer. The
+[storage adapter](src/heap_ffi.rs) grows only the locked range array and keeps its old allocation on failure.
+
+WindowServer retains at most 256 texture allocations. The cache prefers the previous frame's allocation
+sequence among matching shapes. It then considers the oldest matching shape and the smallest suitable
+allocation, keeping the older entry on a tie. A reused mapping carries the CPU and GPU cache flags.
+Only matching single-level textures inherit the old content generation.
+
+The [native adapter](native/heap.h) keeps the original heap layout. Objective-C holds the heap lock for
+each mutation, including the diagnostic count snapshot. It unlocks before submitting outstanding work,
+invalidating the buffer and freeing the mapping. After each eviction the planner recomputes the budget.
+The [original cache workload](../../tests/graphics/test_heap_cache.c) still uses the retained C header.
+
 ### Argument buffers and vertex records
 
 The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/metal/arguments.h) and the

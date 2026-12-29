@@ -31,6 +31,8 @@ DEVICE_SRCS = [
     "src/encoder.rs",
     "src/encoder_ffi.rs",
     "src/fragment.rs",
+    "src/heap.rs",
+    "src/heap_ffi.rs",
     "src/integral.rs",
     "src/integral_ffi.rs",
     "src/kernel.rs",

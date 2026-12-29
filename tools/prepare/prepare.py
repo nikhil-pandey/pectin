@@ -93,7 +93,7 @@ NON_RUNTIME_SOURCES = {
         "air2nir.c", "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs_zstd_stubs.c",
     },
     "graphics/compositor": {"hdr_backdrop_match.h", "mfws.c", "stage_damage.inc", "stream.c"},
-    "graphics/metal": {"integral.h"},
+    "graphics/metal": {"heap_cache.h", "integral.h"},
     "graphics/metal/packaging": {"slice.cpp", "slice.hpp"},
     "graphics/metal/shaders": {"compile.cpp", "link.py", "recipes.hpp"},
     "graphics/v3d": {

@@ -36,6 +36,8 @@ mod draw_ffi;
 mod encoder;
 mod encoder_ffi;
 mod fragment;
+mod heap;
+mod heap_ffi;
 mod integral;
 mod integral_ffi;
 mod kernel;

@@ -166,7 +166,11 @@ extern int dladdr(const void *addr, PectinDlInfo *info);
 
 static int gIsWindowServer = 0;
 #include "diagnostics.h"
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/heap.h"
+#else
 #include "heap_cache.h"
+#endif
 
 static void pectin_public_log(const char *msg) {
     struct __attribute__((packed)) {
@@ -5376,6 +5380,29 @@ static PectinV3DBuffer *rv_heap_back(PectinV3DHeap *h) {   /* locked */
     }
     return h->_back;
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(sizeof(struct rv_span) == 16 && _Alignof(struct rv_span) == 8 &&
+               offsetof(struct rv_span, off) == 0 && offsetof(struct rv_span, len) == 8, "heap span");
+
+static PectinHeapRanges rv_heap_ranges(PectinV3DHeap *h) {
+    return (PectinHeapRanges){ h->_used, h->_nUsed, h->_capUsed, h->_usedSize };
+}
+static void rv_heap_set_ranges(PectinV3DHeap *h, PectinHeapRanges ranges) {
+    if (h->_nUsed == ranges.count) return; /* placement or an unchanged automatic table */
+    h->_used = ranges.spans;
+    h->_nUsed = ranges.count;
+    h->_capUsed = ranges.capacity;
+    h->_usedSize = ranges.used;
+}
+static void rv_heap_release_range(PectinV3DHeap *h, NSUInteger off) {
+    if (h->_type) return;
+    rv_heap_lock(&h->_lock);
+    PectinHeapRanges ranges = rv_heap_ranges(h);
+    pectin_metal_heap_release(&ranges, off);
+    rv_heap_set_ranges(h, ranges);
+    rv_heap_unlock(&h->_lock);
+}
+#else
 static void rv_heap_release_range(PectinV3DHeap *h, NSUInteger off) {
     if (h->_type) return;
     rv_heap_lock(&h->_lock);
@@ -5401,6 +5428,7 @@ static BOOL rv_heap_gap(PectinV3DHeap *h, NSUInteger len, NSUInteger align, NSUI
     if (largest) *largest = big;
     return found;
 }
+#endif
 /* QuartzCore takes every blur and shadow surface from a heap and releases it after use. The heap
  * keeps that memory (rv_heap_cache_limit) because a new BO is zeroed and mapped by the kernel.
  * The contents of a new heap texture are undefined in Metal, so nothing has to be cleared.
@@ -5413,16 +5441,28 @@ static void rv_heap_free_mem(const struct rv_heap_mem *m) {
     rv_release_bo(gDev.conn, m->handle);
 }
 static void rv_heap_drop_kept(PectinV3DHeap *h) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    struct rv_heap_mem old[rv_heap_cache_max];
+    rv_heap_lock(&h->_lock);
+    const size_t count = pectin_metal_heap_drain(&h->_kept, old);
+    rv_heap_unlock(&h->_lock);
+    for (size_t i = 0; i < count; ++i) rv_heap_free_mem(&old[i]);
+#else
     struct rv_heap_cache old;
     rv_heap_lock(&h->_lock);
     old = h->_kept;
     h->_kept.count = 0; h->_kept.bytes = 0; h->_kept.peak = h->_kept.used;
     rv_heap_unlock(&h->_lock);
     for (uint32_t i = 0; i < old.count; ++i) rv_heap_free_mem(&old.entry[i]);
+#endif
 }
 static BOOL rv_heap_keep_texture(PectinV3DHeap *h, PectinV3DTexture *t) {
     rv_heap_lock(&h->_lock);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    pectin_metal_heap_account(&h->_kept, t->_rvHeapBytes, 0, false);
+#else
     h->_kept.used -= t->_rvHeapBytes;
+#endif
     rv_heap_unlock(&h->_lock);
     if (!t->_boHandle || !t->_ownedBoMap || t->_uifBoHandle || t->_csMirH) return NO;
     const struct rv_heap_mem m = { .bytes = t->_rvHeapBytes, .map = t->_ownedBoMap,
@@ -5433,21 +5473,35 @@ static BOOL rv_heap_keep_texture(PectinV3DHeap *h, PectinV3DTexture *t) {
     struct rv_heap_mem old;
     for (;;) {
         rv_heap_lock(&h->_lock);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinHeapAction action = pectin_metal_heap_keep(&h->_kept, h->_size, m, &old);
+        rv_heap_unlock(&h->_lock);
+        if (action != PectinHeapEvict) return action == PectinHeapKeep;
+#else
         const uint64_t limit = rv_heap_cache_limit(&h->_kept, h->_size);
         const BOOL full = rv_heap_cache_evict(&h->_kept, &m, limit, &old);
         const BOOL kept = !full && rv_heap_cache_keep(&h->_kept, &m, limit);
         rv_heap_unlock(&h->_lock);
         if (!full) return kept;
+#endif
         rv_heap_free_mem(&old);
     }
 }
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t, uint32_t *kept) {
+static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t, uint32_t *kept, uint64_t *allocation) {
 #else
 static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
 #endif
     struct rv_heap_mem m;
     rv_heap_lock(&h->_lock);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinHeapTexture request = { t->_allocationBytes, t->_width, t->_height, t->_pixelFormat, t->_rvLevels };
+    const BOOL found = pectin_metal_heap_reuse(&h->_kept, request, &m);
+    if (found) t->_rvHeapBefore = m.before;
+    else *allocation = m.bytes;
+    /* Another allocator can mutate the cache as soon as the lock is released. */
+    *kept = h->_kept.count;
+#else
     const BOOL found = rv_heap_cache_take(&h->_kept, t->_allocationBytes, (uint32_t)t->_width, (uint32_t)t->_height,
                                           (uint32_t)t->_pixelFormat, &m);
     if (found) {
@@ -5455,9 +5509,6 @@ static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
         t->_rvHeapBefore = h->_kept.last;
         h->_kept.last = m.handle;
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-    /* Another allocator can mutate the cache as soon as the lock is released. */
-    *kept = h->_kept.count;
 #endif
     rv_heap_unlock(&h->_lock);
     if (!found) return NO;
@@ -5465,15 +5516,34 @@ static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
     t->_ownedBoMap = m.map; t->_contents = (void *)(uintptr_t)m.map;
     t->_cpuDirty = m.cpu_dirty; t->_gpuNeedsCpuSync = m.needs_cpu_sync;
     /* the old picture is still there */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    if (m.gen) t->_contentGen = m.gen;
+#else
     if (m.width == t->_width && m.height == t->_height && m.format == t->_pixelFormat && t->_rvLevels == 1 && m.gen)
         t->_contentGen = m.gen;
+#endif
     return YES;
 }
 static id rv_heap_buffer(PectinV3DHeap *h, NSUInteger length, BOOL placed, NSUInteger off) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const NSUInteger len = ((length ? length : 4) + RV_HEAP_ALIGN - 1) & ~(NSUInteger)(RV_HEAP_ALIGN - 1);
+#endif
     PectinV3DBuffer *b = nil;
     rv_heap_lock(&h->_lock);
     PectinV3DBuffer *back = rv_heap_back(h);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    if (back) {
+        PectinHeapRanges ranges = rv_heap_ranges(h);
+        const PectinHeapBuffer binding = pectin_metal_heap_reserve(&ranges, h->_size, back->_gpuVa, length, placed, off);
+        rv_heap_set_ranges(h, ranges);
+        if (binding.valid) {
+            b = [[PectinV3DBuffer alloc] init];
+            b->_device = h->_device; b->_conn = back->_conn; b->_length = binding.length;
+            b->_boHandle = back->_boHandle; b->_gpuVa = binding.address;
+            b->_rvHeap = [h retain]; b->_rvHeapOff = binding.offset;
+        }
+    }
+#else
     BOOL ok = NO;
     if (back && placed) {
         ok = off <= h->_size && length <= h->_size - off;
@@ -5499,6 +5569,7 @@ static id rv_heap_buffer(PectinV3DHeap *h, NSUInteger length, BOOL placed, NSUIn
         b->_rvHeap = [h retain]; b->_rvHeapOff = off;
         /* a new BO is zero; memory of a heap holds whatever was there, as Metal says */
     }
+#endif
     rv_heap_unlock(&h->_lock);
     return b;
 }
@@ -5513,11 +5584,18 @@ PECTIN_RESOLVE_FALLBACK
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment {
     if (_type) return 0;
     if (gIsWindowServer || !_size) return (_size > _usedSize) ? (_size - _usedSize) : (16UL * 1024UL * 1024UL);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    rv_heap_lock(&_lock);
+    const NSUInteger big = pectin_metal_heap_available(rv_heap_ranges(self), _size, alignment);
+    rv_heap_unlock(&_lock);
+    return big;
+#else
     NSUInteger off = 0, at = 0, big = 0;
     rv_heap_lock(&_lock);
     rv_heap_gap(self, 1, alignment > RV_HEAP_ALIGN ? alignment : RV_HEAP_ALIGN, &off, &at, &big);
     rv_heap_unlock(&_lock);
     return big & ~(NSUInteger)(RV_HEAP_ALIGN - 1);
+#endif
 }
 - (NSUInteger)storageMode { return _storageMode; }
 - (NSUInteger)cpuCacheMode { return _cpuCacheMode; }
@@ -14181,11 +14259,14 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
           ((pf == 1u || pf == 10u || pf == 11u) && w >= 8 && h >= 8 && bytes <= 4u * 1024u * 1024u)));
 #endif
     if (wantHwBo && gDev.conn) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        uint64_t in1 = bytes, out3[3] = {0, 0, 0}; uint32_t oc = 3;
+#endif
         if (heap) {
             tex->_rvHeap = [heap retain];
 #ifndef PECTIN_METAL_RENDER_REFERENCE
             uint32_t kept;
-            const BOOL reused = rv_heap_reuse(heap, tex, &kept);
+            const BOOL reused = rv_heap_reuse(heap, tex, &kept, &in1);
 #else
             const BOOL reused = rv_heap_reuse(heap, tex);
             const uint32_t kept = PECTIN_GRAPHICS_DIAGNOSTICS ? heap->_kept.count : 0;
@@ -14198,14 +14279,20 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
                 return rv_tex_swizzled(tex, desc);
             }
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         uint64_t in1 = heap ? rv_heap_alloc_bytes(bytes) : bytes, out3[3] = {0, 0, 0}; uint32_t oc = 3;
+#endif
         if (IOConnectCallScalarMethod(gDev.conn, 2, &in1, 1, out3, &oc) == KERN_SUCCESS) {
             if (heap) {
                 tex->_rvHeapBytes = in1;
                 rv_heap_lock(&heap->_lock);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+                tex->_rvHeapBefore = pectin_metal_heap_account(&heap->_kept, in1, (uint32_t)out3[0], true);
+#else
                 rv_heap_cache_use(&heap->_kept, in1);
                 tex->_rvHeapBefore = heap->_kept.last;
                 heap->_kept.last = (uint32_t)out3[0];
+#endif
                 rv_heap_unlock(&heap->_lock);
             }
             tex->_boHandle = (uint32_t)out3[0]; tex->_gpuVa = (uint32_t)out3[1];
@@ -15797,15 +15884,23 @@ static void pectin_warn_stub_library(void) {
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(id)desc {
     NSUInteger w = desc ? [desc width] : 256;
     NSUInteger h = desc ? [desc height] : 256;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_metal_heap_size(true, w, h);
+#else
     if (!w) w = 1; if (!h) h = 1;
     NSUInteger sz = (((w * 4) + 63) & ~63UL) * h;
     MTLSizeAndAlign r = { sz ? sz : 4096, 64 };
     return r;
+#endif
 }
 - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)len options:(NSUInteger)opts {
     (void)opts;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_metal_heap_size(false, len, 0);
+#else
     MTLSizeAndAlign r = { (len + 255) & ~255UL, 256 };   /* RV_HEAP_ALIGN */
     return r;
+#endif
 }
 - (id)newDefaultLibraryWithBundle:(id)b error:(NSError **)err {
     RV_BASE_LIB1(newDefaultLibraryWithBundle:error:, b);
