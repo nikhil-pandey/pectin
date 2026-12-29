@@ -15,7 +15,24 @@ pub use crate::job::Surface as Image;
 pub use crate::job::format::{BGRA8_UNORM, D24S8, D32F};
 pub use crate::job::{RASTER, UIF_XOR};
 
-pub struct Context(NonNull<abi::Device>);
+mod pipeline;
+mod render;
+
+pub use pipeline::{Compute, Pipeline};
+pub use render::{Depth, Draw, Index, Job, Stencil};
+
+pub struct Context {
+    device: NonNull<abi::Device>,
+    log: *mut c_void,
+}
+
+// SAFETY: libc provides fallible storage with the alignment required for
+// the native LP64 descriptors. Release each allocation exactly once.
+unsafe extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+    fn calloc(count: usize, size: usize) -> *mut c_void;
+    fn free(ptr: *mut c_void);
+}
 
 pub struct Buffer<'a> {
     context: &'a Context,
@@ -41,12 +58,16 @@ impl Context {
     /// keep it live until this context and its buffers are finished. The
     /// backend must initialize private mappings and complete CPU/GPU cache
     /// synchronization and all GPU accesses before returning from submit.
-    pub unsafe fn from_raw(device: *mut c_void) -> Option<Self> {
-        NonNull::new(device.cast()).map(Self)
+    /// Lend the native stdout FILE for the lifetime of the context.
+    pub unsafe fn from_raw(device: *mut c_void, log: *mut c_void) -> Option<Self> {
+        Some(Self {
+            device: NonNull::new(device.cast())?,
+            log,
+        })
     }
 
     pub fn as_ptr(&self) -> *mut c_void {
-        self.0.as_ptr().cast()
+        self.device.as_ptr().cast()
     }
 
     pub fn buffer(&self, name: &CStr, words: usize) -> Option<Buffer<'_>> {
@@ -56,7 +77,7 @@ impl Context {
         }
         // SAFETY: The backend borrows the name and device during allocation.
         // Its result is owned exclusively by this buffer until Drop.
-        let raw = unsafe { allocate_buffer(self.0.as_ptr(), bytes, name.as_ptr(), true) };
+        let raw = unsafe { allocate_buffer(self.device.as_ptr(), bytes, name.as_ptr(), true) };
         let bo = NonNull::new(raw)?;
         // SAFETY: The allocator returned a newly initialized record.
         let info = unsafe { bo.as_ref() };
@@ -86,8 +107,8 @@ impl Context {
 }
 
 impl Buffer<'_> {
-    pub fn as_ptr(&self) -> *mut c_void {
-        self.bo.as_ptr().cast()
+    pub(crate) fn raw(&self) -> *mut abi::Buffer {
+        self.bo.as_ptr()
     }
 
     pub fn word_count(&self) -> usize {
@@ -119,7 +140,7 @@ impl Drop for Buffer<'_> {
     fn drop(&mut self) {
         // SAFETY: Release the unique BO after all synchronous users finish,
         // including when the initial mapping failed validation.
-        unsafe { release_buffer(self.context.0.as_ptr(), self.bo.as_ptr()) }
+        unsafe { release_buffer(self.context.device.as_ptr(), self.bo.as_ptr()) }
     }
 }
 
@@ -159,7 +180,7 @@ impl Transfer<'_> {
     /// Both surfaces must belong to this device and cover the full transfer.
     /// No other CPU or GPU access may overlap the destination.
     pub unsafe fn submit(self) -> bool {
-        let dev = self.context.0.as_ptr();
+        let dev = self.context.device.as_ptr();
         // SAFETY: The live diagnostic device has the offline or IOKit table.
         // The transfer borrows both BOs until synchronous submission returns.
         unsafe {

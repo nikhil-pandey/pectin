@@ -12,12 +12,12 @@ use super::{
 };
 use crate::{
     cli::Options,
-    workload::{self, Draw, Target},
+    workload::{self, Target},
 };
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{null, null_mut};
-use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Image};
-pub(crate) use pectin_graphics_v3d::diagnostic::{Buffer, Surface};
+use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Draw, Image};
+pub(crate) use pectin_graphics_v3d::diagnostic::{Buffer, Pipeline, Surface};
 use std::ffi::CString;
 
 pub(super) type Handle = *mut c_void;
@@ -30,74 +30,23 @@ pub(crate) enum Format {
     DepthStencil = v3d::D24S8,
 }
 
-// SAFETY: gpu_test_abi.c checks the V3D surface layout and keeps
-// self-referential jobs at stable addresses.
+// SAFETY: gpu_test_abi.c lends native device storage, checks the surface
+// layout and validates the command records without retaining them.
 // gpu_nir_abi.c implements deserialization with the pinned Mesa version.
 unsafe extern "C" {
-    fn pectin_gpu_open(offline: bool) -> Handle;
+    fn pectin_gpu_open(offline: bool, log: *mut Handle) -> Handle;
     fn pectin_gpu_close(device: Handle, counters: bool);
     fn pectin_gpu_kernel_us(device: Handle) -> u64;
     fn pectin_gpu_last_error(device: Handle) -> u32;
     fn pectin_gpu_tile(uif: *const Image, linear: *mut u32, store: bool);
     fn pectin_gpu_deserialize(device: Handle, bytes: *const u8, size: usize) -> Handle;
     fn ralloc_free(data: Handle);
-    fn pectin_gpu_compile(
-        device: Handle,
-        vs: Handle,
-        fs: Handle,
-        components: *const u8,
-        use_3d: bool,
-        depth_only: bool,
-        mask: u32,
-        counts: *mut u32,
-    ) -> Handle;
-    fn pectin_gpu_pipeline_destroy(device: Handle, pipe: Handle);
-    fn pectin_gpu_begin(
-        device: Handle,
-        color: *const Image,
-        clear: *const f32,
-        depth: *const Image,
-        format: u32,
-        store: bool,
-    ) -> Handle;
-    fn pectin_gpu_draw_init(
-        pass: Handle,
-        pipe: Handle,
-        vb: Handle,
-        stride: u32,
-        offset: u32,
-        first: u32,
-        count: u32,
-        width: u32,
-        height: u32,
-    );
-    fn pectin_gpu_draw_texture(pass: Handle, tex: *const Image, linear: bool, ubo: Handle);
-    fn pectin_gpu_draw_index(
-        pass: Handle,
-        index: Handle,
-        size: u32,
-        wide: bool,
-        base: i32,
-        ccw: bool,
-    );
-    fn pectin_gpu_draw_depth(pass: Handle, write: bool, always: bool);
-    fn pectin_gpu_draw_stencil(pass: Handle, replace: bool, reference: u8);
-    fn pectin_gpu_draw(pass: Handle) -> bool;
-    fn pectin_gpu_validate(pass: Handle, name: *const c_char, dir: *const c_char) -> bool;
-    fn pectin_gpu_submit(pass: Handle) -> bool;
-    fn pectin_gpu_tiles(pass: Handle, state: bool, offset: *mut u32, size: *mut u32) -> *const u32;
-    fn pectin_gpu_destroy(pass: Handle);
-    fn pectin_gpu_compute_compile(device: Handle, cs: Handle, shared: *mut u32) -> Handle;
-    fn pectin_gpu_dispatch(
-        device: Handle,
-        pipe: Handle,
-        groups: u32,
-        a: Handle,
-        b: Handle,
-        c: Handle,
-        uniform: Handle,
+    fn pectin_gpu_validate(
+        job: *const c_void,
+        submit: *const c_void,
+        name: *const c_char,
+        dir: *const c_char,
     ) -> bool;
-    fn pectin_gpu_compute_destroy(device: Handle, pipe: Handle);
 }
 
 pub(crate) struct Device {
@@ -108,22 +57,16 @@ pub(crate) struct Device {
     dump: Option<CString>,
 }
 
-pub(crate) struct Pipeline<'a> {
-    gpu: &'a Device,
-    raw: Handle,
-    pub counts: [u32; 3],
-}
-
 pub(crate) struct Compute<'a> {
     gpu: &'a Device,
-    raw: Handle,
+    pipeline: v3d::Compute<'a>,
     pub shared: u32,
     kernel: Kernel,
 }
 
 pub(crate) struct Job<'a> {
     gpu: &'a Device,
-    raw: Handle,
+    encoded: v3d::Job<'a>,
 }
 
 impl Device {
@@ -131,12 +74,13 @@ impl Device {
     /// Called once on the main thread. The optional MFAP payload must be
     /// trusted NIR from the matching test_air2nir build.
     pub(super) unsafe fn open(options: &Options<'_>) -> Option<Self> {
+        let mut log = null_mut();
         // SAFETY: The caller serializes the process-wide signal probe and
         // starts the watchdog once. Success transfers a new context to us.
-        let raw = unsafe { pectin_gpu_open(options.offline) };
+        let raw = unsafe { pectin_gpu_open(options.offline, &mut log) };
         // SAFETY: pectin_gpu_open returns the device at the start of the
-        // owned context. Only this thread uses it and all jobs are synchronous.
-        let context = unsafe { Context::from_raw(raw) }?;
+        // owned context and lends stdout for its lifetime. All jobs are synchronous.
+        let context = unsafe { Context::from_raw(raw, log) }?;
         Some(Self {
             context,
             offline: options.offline,
@@ -230,27 +174,15 @@ impl Device {
         components: [u8; 2],
         shader: Shader,
     ) -> Option<Pipeline<'_>> {
-        let use_3d = matches!(shader, Shader::Color | Shader::Depth | Shader::SampleDepth);
-        let mut counts = [0; 3];
-        // SAFETY: The two component counts and three program instruction
-        // counts are borrowed only for this consuming call.
-        let raw = unsafe {
-            pectin_gpu_compile(
-                self.context.as_ptr(),
-                vs,
-                fs,
-                components.as_ptr(),
-                use_3d,
+        // SAFETY: V3D consumes both roots and copies the two attributes.
+        unsafe {
+            self.context.compile(
+                [vs, fs],
+                components,
                 shader == Shader::Depth,
                 u32::from(shader == Shader::SampleDepth),
-                counts.as_mut_ptr(),
             )
-        };
-        (!raw.is_null()).then(|| Pipeline {
-            gpu: self,
-            raw,
-            counts,
-        })
+        }
     }
 
     pub fn encode<'a>(
@@ -259,61 +191,36 @@ impl Device {
         target: Target<'a>,
         draws: &[Draw<'a>],
     ) -> Option<Job<'a>> {
-        // The largest diagnostic pass contains two draws. These fixed
-        // workloads do not split a full control list across multiple jobs.
-        if draws.len() > 2 {
-            return None;
-        }
-        let color = target.color.map_or(null(), |s| s.image());
-        let clear = target.clear.as_ref().map_or(null(), |c| c.as_ptr());
-        let depth = target.depth.map_or(null(), |s| s.image());
-        if color.is_null() && depth.is_null() {
-            return None;
-        }
-        let format = target.depth_format.map_or(0, |f| f as u32);
-        // SAFETY: The target borrows every supplied surface for the job's
-        // lifetime. Clear values are copied on entry and the job never moves.
-        let raw = unsafe {
-            pectin_gpu_begin(
-                self.context.as_ptr(),
-                color,
-                clear,
-                depth,
-                format,
+        // SAFETY: The fixed workloads use matching layouts and retain
+        // every resource on this device for the encoded job's lifetime.
+        let encoded = unsafe {
+            self.context.encode(
+                target.color,
+                target.clear.as_ref(),
+                target.depth,
+                target.depth_format.map_or(0, |f| f as u32),
                 target.store,
+                draws,
             )
-        };
-        if raw.is_null() {
-            return None;
-        }
-        let mut job = Job { gpu: self, raw };
-        for draw in draws {
-            if !job.draw(draw) {
-                return None;
-            }
-        }
+        }?;
+        let (job, submit) = encoded.descriptors();
         let dir = self.dump.as_ref().map_or(null(), |dir| dir.as_ptr());
-        // SAFETY: End and validate the exclusive job before exposing it to
-        // submission. The native decoder consumes or copies both paths.
-        let valid = unsafe { pectin_gpu_validate(raw, name.as_ptr(), dir) };
-        valid.then_some(job)
+        // SAFETY: The native decoder borrows the stationary command
+        // descriptors and paths only until validation and any CLIF dump finish.
+        let valid = unsafe { pectin_gpu_validate(job, submit, name.as_ptr(), dir) };
+        valid.then_some(Job { gpu: self, encoded })
     }
 
     pub fn compute(&self, kernel: Kernel) -> Option<Compute<'_>> {
-        let mut shared = 0;
-        // SAFETY: The compiler takes ownership of this live device's fresh
-        // compute shader and writes a scalar on success.
-        let raw = unsafe {
-            pectin_gpu_compute_compile(
-                self.context.as_ptr(),
-                nir::compute(self.context.as_ptr(), kernel),
-                &mut shared,
-            )
-        };
-        (!raw.is_null()).then(|| Compute {
+        // SAFETY: V3D consumes this device's newly constructed compute NIR.
+        let pipeline = unsafe {
+            self.context
+                .compute(nir::compute(self.context.as_ptr(), kernel))
+        }?;
+        Some(Compute {
             gpu: self,
-            raw,
-            shared,
+            shared: pipeline.shared,
+            pipeline,
             kernel,
         })
     }
@@ -337,73 +244,11 @@ pub(crate) fn tile(surface: &mut Surface<'_>, linear: &mut [u32], store: bool) {
     unsafe { pectin_gpu_tile(image, linear.as_mut_ptr(), store) }
 }
 
-impl Drop for Pipeline<'_> {
-    fn drop(&mut self) {
-        // SAFETY: Every draw and job borrows the owned pipeline.
-        unsafe { pectin_gpu_pipeline_destroy(self.gpu.context.as_ptr(), self.raw) }
-    }
-}
-
-impl<'a> Job<'a> {
-    fn draw(&mut self, draw: &Draw<'a>) -> bool {
-        let end = u64::from(draw.first) + u64::from(draw.count);
-        if let Some(index) = &draw.index {
-            let bytes = if index.wide { 4 } else { 2 };
-            if end * bytes > u64::from(index.bytes)
-                || index.bytes as usize > index.buffer.word_count() * 4
-            {
-                return false;
-            }
-        } else if end.saturating_mul(draw.stride.into()) > draw.vertices.word_count() as u64 * 4 {
-            return false;
-        }
-        // SAFETY: These setters copy scalar state into one native mf_draw.
-        // All referenced pipeline and buffer owners are borrowed for 'a, so
-        // their mappings outlive validation, submission and job destruction.
-        unsafe {
-            pectin_gpu_draw_init(
-                self.raw,
-                draw.pipe.raw,
-                draw.vertices.as_ptr(),
-                draw.stride,
-                draw.offset,
-                draw.first,
-                draw.count,
-                draw.size[0],
-                draw.size[1],
-            );
-            if let Some(texture) = draw.texture {
-                pectin_gpu_draw_texture(
-                    self.raw,
-                    texture.image(),
-                    draw.linear,
-                    draw.uniform.map_or(null_mut(), |u| u.as_ptr()),
-                );
-            }
-            if let Some(index) = &draw.index {
-                pectin_gpu_draw_index(
-                    self.raw,
-                    index.buffer.as_ptr(),
-                    index.bytes,
-                    index.wide,
-                    index.base,
-                    index.ccw,
-                );
-            }
-            if let Some(depth) = draw.depth {
-                pectin_gpu_draw_depth(self.raw, depth.write, depth.always);
-            }
-            if let Some(stencil) = draw.stencil {
-                pectin_gpu_draw_stencil(self.raw, stencil.replace, stencil.reference);
-            }
-            pectin_gpu_draw(self.raw)
-        }
-    }
-
+impl Job<'_> {
     pub fn submit(&self, phase: &'static CStr) -> bool {
         // SAFETY: Only a validated job reaches this call. Backend submission
         // synchronizes CPU and GPU accesses before returning.
-        let (ok, wall) = timed(Some(phase), || unsafe { pectin_gpu_submit(self.raw) });
+        let (ok, wall) = timed(Some(phase), || unsafe { self.encoded.submit() });
         if !self.gpu.offline {
             let status = if ok { "ok" } else { "FAILED" };
             println!(
@@ -421,26 +266,7 @@ impl<'a> Job<'a> {
     }
 
     pub fn tiles(&self, state: bool) -> Option<(u32, u32, impl Fn(usize) -> u32 + '_)> {
-        let (mut offset, mut bytes) = (0, 0);
-        // SAFETY: The job owns both tile BOs. On success the accessor
-        // returns the map with its matching size and offset.
-        let map = unsafe { pectin_gpu_tiles(self.raw, state, &mut offset, &mut bytes) };
-        if map.is_null() || !map.is_aligned() {
-            return None;
-        }
-        Some((offset, bytes, move |i| {
-            assert!(i < bytes as usize / 4);
-            // SAFETY: Read only whole aligned words after the blocking wait.
-            // The closure cannot outlive this job.
-            unsafe { map.add(i).read_volatile() }
-        }))
-    }
-}
-
-impl Drop for Job<'_> {
-    fn drop(&mut self) {
-        // SAFETY: Releases only job-owned allocations, also on partial setup.
-        unsafe { pectin_gpu_destroy(self.raw) }
+        self.encoded.tiles(state)
     }
 }
 
@@ -452,15 +278,12 @@ impl Compute<'_> {
         b: &Buffer<'_>,
         add: Option<(&Buffer<'_>, &Buffer<'_>)>,
     ) -> (bool, u64) {
-        let (c, uniform) = match (self.kernel, add) {
+        match (self.kernel, add) {
             (Kernel::VecAdd, Some((c, u)))
-                if c.word_count() == a.word_count() && u.word_count() >= 4 =>
-            {
-                (c.as_ptr(), u.as_ptr())
-            }
-            (Kernel::Shared, None) => (null_mut(), null_mut()),
+                if c.word_count() == a.word_count() && u.word_count() >= 4 => {}
+            (Kernel::Shared, None) => {}
             _ => return (false, 0),
-        };
+        }
         if a.word_count() != b.word_count()
             || !a.word_count().is_multiple_of(nir::GROUP_SIZE as usize)
         {
@@ -471,22 +294,7 @@ impl Compute<'_> {
         // optional UBO has at least 16 bytes and all BOs remain live until
         // this synchronous dispatch finishes and cache maintenance completes.
         timed((!self.gpu.offline).then_some(phase), || unsafe {
-            pectin_gpu_dispatch(
-                self.gpu.context.as_ptr(),
-                self.raw,
-                groups,
-                a.as_ptr(),
-                b.as_ptr(),
-                c,
-                uniform,
-            )
+            self.pipeline.dispatch(groups, a, b, add)
         })
-    }
-}
-
-impl Drop for Compute<'_> {
-    fn drop(&mut self) {
-        // SAFETY: No dispatch outlives the pipeline that it borrows.
-        unsafe { pectin_gpu_compute_destroy(self.gpu.context.as_ptr(), self.raw) }
     }
 }

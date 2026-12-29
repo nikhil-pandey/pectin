@@ -388,6 +388,14 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch) -> bool {
     // SAFETY: Forward exactly the caller's lifetime and ownership contract.
+    unsafe { dispatch_job(dev, dispatch) }
+}
+
+/// # Safety
+/// Lend a live device and matching pipeline and bindings through the
+/// synchronous dispatch. Serialize access to the device scratch slots.
+unsafe fn dispatch_job(dev: *mut Device, dispatch: *const Dispatch) -> bool {
+    // SAFETY: This caller retains all dispatch inputs through completion.
     match unsafe { run(dev, dispatch) } {
         Ok(()) => true,
         Err(error) => {
@@ -395,4 +403,30 @@ unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch)
             false
         }
     }
+}
+
+/// # Safety
+/// All buffers must belong to dev and cover every thread of the supplied
+/// diagnostic pipeline. Retain mappings and serialize device use through
+/// the synchronous dispatch. A non-null uniform supplies at least 16 bytes.
+#[cfg(all(feature = "diagnostic", not(test)))]
+pub(crate) unsafe fn dispatch_diagnostic(
+    dev: *mut Device,
+    pipeline: &ComputePipeline,
+    groups: u32,
+    buffers: [*mut Buffer; 3],
+    uniform: *mut Buffer,
+) -> bool {
+    // SAFETY: A zero descriptor has no active bindings. All fields are
+    // integers, bools, floats or nullable pointers as in mf_compute_dispatch.
+    let mut dispatch: Dispatch = unsafe { core::mem::zeroed() };
+    dispatch.pipeline = pipeline;
+    dispatch.count = [groups, 1, 1];
+    dispatch.ssbo_bo[..3].copy_from_slice(&buffers);
+    if !uniform.is_null() {
+        dispatch.ubo_bo[1] = uniform;
+        dispatch.ubo_size[1] = 16;
+    }
+    // SAFETY: The local descriptor only references the caller's retained BOs.
+    unsafe { dispatch_job(dev, &dispatch) }
 }

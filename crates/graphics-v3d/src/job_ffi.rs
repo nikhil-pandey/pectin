@@ -164,8 +164,8 @@ impl job::Transfer {
     }
 }
 
-mod draw;
+pub(crate) mod draw;
 pub(crate) mod finish;
 mod pack;
 pub(crate) mod render;
-mod setup;
+pub(crate) mod setup;

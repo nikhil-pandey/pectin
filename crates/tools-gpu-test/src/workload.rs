@@ -8,6 +8,7 @@ mod quads;
 
 use crate::cli::Options;
 use crate::ffi::{Buffer, Device, Format, Job, Pipeline, Surface};
+use pectin_graphics_v3d::diagnostic::{Depth, Draw, Index, Stencil};
 use std::ffi::{CStr, OsStr};
 use std::fs::{DirBuilder, File};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -100,64 +101,6 @@ impl<'a> Target<'a> {
             depth: None,
             depth_format: None,
             store: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Index<'a> {
-    pub buffer: &'a Buffer<'a>,
-    pub bytes: u32,
-    pub wide: bool,
-    pub base: i32,
-    pub ccw: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Depth {
-    pub write: bool,
-    pub always: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Stencil {
-    pub replace: bool,
-    pub reference: u8,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Draw<'a> {
-    pub pipe: &'a Pipeline<'a>,
-    pub vertices: &'a Buffer<'a>,
-    pub stride: u32,
-    pub offset: u32,
-    pub size: [u32; 2],
-    pub first: u32,
-    pub count: u32,
-    pub texture: Option<&'a Surface<'a>>,
-    pub linear: bool,
-    pub uniform: Option<&'a Buffer<'a>>,
-    pub index: Option<Index<'a>>,
-    pub depth: Option<Depth>,
-    pub stencil: Option<Stencil>,
-}
-
-impl<'a> Draw<'a> {
-    fn quad(pipe: &'a Pipeline<'a>, vertices: &'a Buffer<'a>, size: [u32; 2]) -> Self {
-        Self {
-            pipe,
-            vertices,
-            size,
-            stride: 16,
-            offset: 8,
-            first: 0,
-            count: 6,
-            texture: None,
-            linear: false,
-            uniform: None,
-            index: None,
-            depth: None,
-            stencil: None,
         }
     }
 }

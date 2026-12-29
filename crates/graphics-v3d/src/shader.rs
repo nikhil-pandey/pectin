@@ -4,7 +4,7 @@
 #[cfg(not(test))]
 mod cache;
 #[cfg(not(test))]
-mod ffi;
+pub(crate) mod ffi;
 #[cfg(not(test))]
 mod mesa;
 #[cfg(not(test))]

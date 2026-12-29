@@ -10,8 +10,10 @@ Use `--dump DIR` to write a CLIF file for each render pass.
 Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its
 own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
 The [Rust workloads](src/workload.rs) use [V3D directly](../graphics-v3d/src/diagnostic.rs) for mapped buffers,
-surface layout and texture transfers. The [native device bridge](native/gpu_test_abi.c) retains signal recovery,
-stable job storage and Mesa tiling alongside the [NIR builders](native/gpu_nir_abi.c). The
+surface layout, texture transfers, [pipeline ownership](../graphics-v3d/src/diagnostic/pipeline.rs) and
+[stationary render jobs](../graphics-v3d/src/diagnostic/render.rs). The [native device bridge](native/gpu_test_abi.c)
+retains signal recovery, device discovery, Mesa tiling and command validation alongside the
+[NIR builders](native/gpu_nir_abi.c). The
 [build](native/build.sh) links the four native V3D adapters and the
 [C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Keep it available when retiring
 test references.

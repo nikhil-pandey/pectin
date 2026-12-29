@@ -123,3 +123,22 @@ pub(crate) unsafe fn end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
     // remains exclusive. The caller retains all BOs until completion.
     unsafe { finish_submission(job, &mut *submit, start, end) }
 }
+
+/// # Safety
+/// Supply a live device with a synchronous CL backend and a complete command
+/// list. Retain all BOs without conflicting CPU or GPU access until return.
+#[cfg(not(test))]
+pub(crate) unsafe fn submit(dev: *mut crate::abi::Device, submit: &SubmitCl) -> bool {
+    // SAFETY: Read only immutable device fields and lend the submission
+    // until the matching backend completes its cache maintenance.
+    unsafe {
+        let ops = &*(*dev).ops;
+        let backend = (*dev).backend;
+        match ops.builtin() {
+            Some(builtin) => (builtin.submit_cl)(backend, submit),
+            None => ops
+                .submit_cl
+                .is_some_and(|callback| callback(backend, submit)),
+        }
+    }
+}

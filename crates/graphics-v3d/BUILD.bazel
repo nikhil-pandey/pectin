@@ -128,7 +128,11 @@ rust_library(
 # The standalone GPU diagnostic has its own hosted runtime.
 rust_library(
     name = "diagnostic",
-    srcs = V3D_SRCS + ["src/diagnostic.rs"],
+    srcs = V3D_SRCS + [
+        "src/diagnostic.rs",
+        "src/diagnostic/pipeline.rs",
+        "src/diagnostic/render.rs",
+    ],
     crate_features = ["diagnostic"],
     crate_name = "pectin_graphics_v3d",
     edition = "2024",

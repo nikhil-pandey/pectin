@@ -8,10 +8,11 @@ use super::{Surface, UIF_NO_XOR, UIF_XOR, uif_pad};
 use core::mem::{align_of, offset_of, size_of};
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct TextureBinding {
     pub surface: *const Surface,
-    linear_filter: bool,
-    clamp_to_edge: bool,
+    pub(super) linear_filter: bool,
+    pub(super) clamp_to_edge: bool,
     sampler_explicit: bool,
     min_linear: u8,
     mag_linear: u8,

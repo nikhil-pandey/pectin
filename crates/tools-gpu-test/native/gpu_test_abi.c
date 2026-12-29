@@ -120,8 +120,9 @@ struct gpu_context {
 };
 
 struct mf_device *
-pectin_gpu_open(bool offline)
+pectin_gpu_open(bool offline, FILE **log)
 {
+   *log = stdout;
    pthread_t wd;
    pthread_create(&wd, NULL, pectin_gpu_watchdog, NULL);
 
@@ -223,6 +224,7 @@ pectin_gpu_tile(const struct mf_surface *uif, uint32_t *linear, bool store)
                            mode, 4, uif->padded_height_ub * 8, &box);
 }
 
+#if 0 /* The Rust diagnostic owns compilation, command storage and draw setup. */
 struct mf_render_pipeline *
 pectin_gpu_compile(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
                    const uint8_t components[2], bool use_3d, bool depth_only, uint32_t mask, uint32_t counts[3])
@@ -422,4 +424,28 @@ pectin_gpu_compute_destroy(struct mf_device *dev, struct mf_compute_pipeline *pi
 {
    mf_compute_destroy(dev, pipe);
    free(pipe);
+}
+#endif
+
+/* The native decoder consumes borrowed, fully encoded records. */
+bool
+pectin_gpu_validate(const struct mf_job *job, const struct mf_submit_cl *submit,
+                    const char *name, const char *dir)
+{
+   struct mf_cl_stats st;
+   uint32_t errors = mf_validate_submit(job->dev, submit, job->bos, job->bo_count, &st, stdout);
+   printf("         %s encoded: BCL %u packets, RCL %u, tile list %u, %u draw(s), %u supertiles, "
+          "%u BOs; validation %u error(s)\n",
+          name, st.bcl_packets, st.rcl_packets, st.gtl_packets, st.draws, st.supertiles,
+          job->bo_count, errors);
+   if (dir) {
+      char path[1024];
+      snprintf(path, sizeof(path), "%s/%s.clif", dir, name);
+      FILE *f = fopen(path, "w");
+      if (f) {
+         mf_clif_dump(job->dev, submit, job->bos, job->bo_count, f, true);
+         fclose(f);
+      }
+   }
+   return errors == 0;
 }

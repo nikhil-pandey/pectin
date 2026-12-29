@@ -217,7 +217,7 @@ unsafe extern "C" fn mf_job_begin_pooled_mrt(
 /// # Safety
 /// Supply a live device, stationary job output, optional idle pool, and
 /// readable surface and clear records with BOs retained through completion.
-unsafe fn begin_color(
+pub(crate) unsafe fn begin_color(
     dev: *mut Device,
     raw: *mut Job,
     pool: *mut Pool,
@@ -266,6 +266,22 @@ unsafe extern "C" fn mf_job_begin_depth_only(
     store: bool,
     depth: f32,
     stencil: u8,
+) -> bool {
+    // SAFETY: Forward the same device and retained depth/stencil BO.
+    unsafe { begin_depth(dev, raw, pool, zs, load, store, (depth, stencil)) }
+}
+
+/// # Safety
+/// Lend a live device, exclusive stationary job, optional idle pool and
+/// retained depth/stencil surface through completion.
+pub(crate) unsafe fn begin_depth(
+    dev: *mut Device,
+    raw: *mut Job,
+    pool: *mut Pool,
+    zs: *const Surface,
+    load: u32,
+    store: bool,
+    (depth, stencil): (f32, u8),
 ) -> bool {
     // SAFETY: The supplied descriptor is null or initialized and immutable.
     let Some(surface) = (unsafe { zs.as_ref() }) else {

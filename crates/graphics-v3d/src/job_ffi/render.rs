@@ -150,7 +150,7 @@ unsafe extern "C" fn mf_job_set_zs(
 
 /// # Safety
 /// Lend an initialized job exclusively. Retain the surface BO through completion.
-pub(super) unsafe fn set_zs(
+pub(crate) unsafe fn set_zs(
     job: *mut Job,
     zs: Option<&Surface>,
     mut format: u32,

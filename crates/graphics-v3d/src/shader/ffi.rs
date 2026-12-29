@@ -80,7 +80,7 @@ unsafe extern "C" fn mf_pipeline_destroy(dev: *mut Device, out: *mut RenderPipel
 
 /// # Safety
 /// Return an exclusive live pipeline after GPU use. Keep any lender alive.
-unsafe fn destroy_pipeline(dev: *mut Device, p: &mut RenderPipeline) {
+pub(crate) unsafe fn destroy_pipeline(dev: *mut Device, p: &mut RenderPipeline) {
     // SAFETY: The exclusive record owns each non-null resource exactly once
     // except for the borrowed vertex pair, which is detached before release.
     unsafe {
@@ -406,6 +406,44 @@ unsafe fn targets<'a>(formats: *const u32, n: u32, mask: u32) -> Targets<'a> {
     }
 }
 
+/// # Safety
+/// Transfer the two diagnostic NIR roots and lend this device, writable
+/// output and log until compilation completes. Both roots are consumed.
+#[cfg(feature = "diagnostic")]
+pub(crate) unsafe fn compile_diagnostic(
+    dev: *mut Device,
+    [vs, fs]: [Ptr; 2],
+    components: &[u8; 2],
+    depth_only: bool,
+    mask: u32,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // The two diagnostic pipeline variants differ only in these fields.
+    let targets = Targets {
+        depth_only,
+        mask,
+        ..Targets::default()
+    };
+    // SAFETY: The diagnostic's two attributes and both roots are live.
+    // Neither compilation form uses sample state or a prediction callback.
+    unsafe {
+        compile(
+            dev,
+            vs,
+            fs,
+            2,
+            components.as_ptr(),
+            targets,
+            null_mut(),
+            None,
+            null_mut(),
+            out,
+            log,
+        )
+    }
+}
+
 macro_rules! render_export {
     ($name:ident, $($param:ident : $ty:ty),* => $targets:expr) => {
         /// # Safety
@@ -712,6 +750,20 @@ unsafe extern "C" fn mf_compute_compile(
     out: *mut ComputePipeline,
     log: Ptr,
 ) -> bool {
+    // SAFETY: The caller transfers its shader and lends disjoint storage.
+    unsafe { compile_compute(dev, cs, mask, out, log) }
+}
+
+/// # Safety
+/// Transfer a compute NIR root built for this device. Lend live device,
+/// log and disjoint writable output records until return.
+pub(crate) unsafe fn compile_compute(
+    dev: *mut Device,
+    cs: Ptr,
+    mask: u32,
+    out: *mut ComputePipeline,
+    log: Ptr,
+) -> bool {
     // SAFETY: Zero represents an empty pipeline. The compiler borrows the
     // device and log independently of the transferred root and new record.
     let (compiler, cs, p) = unsafe {
@@ -768,7 +820,7 @@ unsafe extern "C" fn mf_compute_destroy(dev: *mut Device, out: *mut ComputePipel
 
 /// # Safety
 /// Return an exclusive live compute pipeline after GPU use.
-unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) {
+pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) {
     // SAFETY: Each allocation is owned by this pipeline and cleared on release.
     unsafe {
         release_buffer(dev, take(&mut p.spill_bo));

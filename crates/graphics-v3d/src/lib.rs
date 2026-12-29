@@ -30,7 +30,7 @@ mod compute;
 mod compute_ffi;
 mod device;
 mod device_ffi;
-#[cfg(feature = "diagnostic")]
+#[cfg(all(feature = "diagnostic", not(test)))]
 pub mod diagnostic;
 #[cfg(not(test))]
 mod iokit;

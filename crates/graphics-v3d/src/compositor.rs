@@ -6,7 +6,7 @@
     reason = "The native compositor owns these opaque records"
 )]
 
-use crate::abi::{Device, SubmitCl};
+use crate::abi::SubmitCl;
 use crate::iokit::Client;
 use crate::job::render::Job;
 use crate::{device_ffi, job_ffi};
@@ -78,19 +78,8 @@ pub unsafe fn destroy_job(job: *mut c_void) {
 /// mf_submit_cl. Retain the referenced BOs without conflicting CPU or GPU
 /// access until submission and cache maintenance finish.
 pub unsafe fn submit_cl(dev: *mut c_void, submit: *const c_void) -> bool {
-    let dev = dev.cast::<Device>();
-    // SAFETY: Read only the immutable backend fields. The caller supplies
-    // a complete submission and the backend retains no descriptor pointer.
-    unsafe {
-        let ops = &*(*dev).ops;
-        let backend = (*dev).backend;
-        match ops.builtin() {
-            Some(builtin) => (builtin.submit_cl)(backend, submit.cast()),
-            None => ops
-                .submit_cl
-                .is_some_and(|callback| callback(backend, submit.cast())),
-        }
-    }
+    // SAFETY: The backend retains no pointer to the complete command record.
+    unsafe { job_ffi::finish::submit(dev.cast(), &*submit.cast()) }
 }
 
 /// # Safety

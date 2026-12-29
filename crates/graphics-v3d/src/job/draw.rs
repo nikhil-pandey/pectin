@@ -18,6 +18,7 @@ use core::mem::{align_of, offset_of, size_of};
 pub(crate) const MAX_TEXTURES: usize = 24;
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct VertexBuffer {
     pub bo: *mut Buffer,
     pub offset: u32,
@@ -25,6 +26,7 @@ pub(crate) struct VertexBuffer {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct StencilFace {
     func: u8,
     fail_op: u8,
@@ -36,6 +38,7 @@ struct StencilFace {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Blend {
     src_rgb: u8,
     dst_rgb: u8,
@@ -53,6 +56,7 @@ pub(crate) struct Target {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Draw {
     pub pipeline: *const RenderPipeline,
     pub vb: VertexBuffer,
@@ -126,6 +130,70 @@ pub(crate) struct Draw {
     pub used_count: u32,
     pub counter_bo: *mut Buffer,
     counter_offset: u32,
+}
+
+#[cfg(all(feature = "diagnostic", not(test)))]
+impl Draw {
+    /// Translate the standalone tool's two-attribute draws to mfv3d.h.
+    pub(crate) fn diagnostic(input: &crate::diagnostic::Draw<'_>) -> Self {
+        // mf_compare, mf_stencil_op and mf_cull_mode in mfv3d.h.
+        const LESS: u8 = 1;
+        const EQUAL: u8 = 2;
+        const ALWAYS: u8 = 7;
+        const KEEP: u8 = 1;
+        const REPLACE: u8 = 2;
+        const CULL_BACK: u8 = 2;
+
+        let mut draw = Self {
+            pipeline: input.pipe.raw.as_ptr(),
+            vb: VertexBuffer {
+                bo: input.vertices.raw(),
+                stride: input.stride,
+                offset: 0,
+            },
+            first_vertex: input.first,
+            vertex_count: input.count,
+            vp_w: input.size[0] as f32,
+            vp_h: input.size[1] as f32,
+            ..Self::default()
+        };
+        draw.attr_offsets[1] = input.offset;
+        if let Some(texture) = input.texture {
+            draw.num_textures = 1;
+            draw.textures[0].surface = texture.image();
+            draw.textures[0].linear_filter = input.linear;
+            draw.textures[0].clamp_to_edge = true;
+            if let Some(ubo) = input.uniform {
+                draw.ubo_bo[1] = ubo.raw();
+            }
+        }
+        if let Some(index) = input.index {
+            draw.cull_mode = CULL_BACK;
+            draw.front_ccw = index.ccw;
+            draw.index_bo = index.buffer.raw();
+            draw.index_buffer_size = index.bytes;
+            draw.index_type = u8::from(index.wide); // MF_INDEX_U16 = 0, MF_INDEX_U32 = 1
+            draw.base_vertex = index.base;
+        }
+        if let Some(depth) = input.depth {
+            draw.depth_enable = true;
+            draw.depth_write = depth.write;
+            draw.depth_func = if depth.always { ALWAYS } else { LESS };
+        }
+        if let Some(stencil) = input.stencil {
+            draw.stencil_enable = true;
+            draw.stencil_front = StencilFace {
+                func: if stencil.replace { ALWAYS } else { EQUAL },
+                fail_op: KEEP,
+                depth_fail_op: KEEP,
+                pass_op: if stencil.replace { REPLACE } else { KEEP },
+                compare_mask: 0xff,
+                write_mask: if stencil.replace { 0xff } else { 0 },
+                reference: stencil.reference,
+            };
+        }
+        draw
+    }
 }
 
 #[repr(C)]

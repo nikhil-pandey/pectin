@@ -273,8 +273,16 @@ unsafe extern "C" fn mf_job_draw_new_bos(raw: *const Job, draw: *const Draw) -> 
 // SAFETY: Unique mfv3d.h draw entry point. The encoder never submits work.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_draw(raw: *mut Job, draw: *const Draw) -> bool {
-    // SAFETY: All draw inputs are immutable and disjoint from the exclusive job.
-    let (job, draw, p) = unsafe { (&mut *raw, &*draw, &*(*draw).pipeline) };
+    // SAFETY: The native caller supplies a complete immutable draw.
+    unsafe { encode(&mut *raw, &*draw) }
+}
+
+/// # Safety
+/// Own a stationary initialized job and disjoint writable command lists.
+/// Lend the complete draw, retaining all BOs and shaders through completion.
+pub(crate) unsafe fn encode(job: &mut Job, draw: &Draw) -> bool {
+    // SAFETY: The draw retains its compiled pipeline.
+    let p = unsafe { &*draw.pipeline };
     if !draw.compatible(p, job) {
         job.failed = true;
         return false;
