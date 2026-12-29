@@ -14,7 +14,7 @@ use crate::order::{self, Jobs, Raster, State};
 use crate::recording::Recording;
 use crate::schedule::HeldClear;
 use crate::storage::Buffer;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 
 #[repr(C)]
 pub(crate) struct Native {
@@ -25,8 +25,14 @@ pub(crate) struct Native {
     cache: *mut bool,
     pub(crate) load: *const u32,
     pub(crate) color: *const [f32; 4],
+    #[cfg(feature = "comparison")]
     asynchronous: unsafe extern "C" fn() -> bool,
-    off: unsafe extern "C" fn(*const c_char) -> bool,
+    #[cfg(feature = "comparison")]
+    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
+    #[cfg(not(feature = "comparison"))]
+    switches: *mut crate::runtime::Switches,
+    #[cfg(not(feature = "comparison"))]
+    read: Option<unsafe extern "C" fn(*mut u8, usize)>,
     copy_job: unsafe extern "C" fn(bool),
     save_clear: unsafe extern "C" fn(),
     begin_clear: unsafe extern "C" fn() -> bool,
@@ -89,13 +95,38 @@ impl Jobs for Driver<'_> {
     }
 
     fn asynchronous(&self) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: Synchronous backend query under the caller's lock.
-        unsafe { (self.0.asynchronous)() }
+        unsafe {
+            (self.0.asynchronous)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The locked device storage is stationary before and after
+        // initialization. Only the built-in IOKit backend provides a client.
+        unsafe {
+            crate::v3d::asynchronous((*self.0.finish).device)
+        }
     }
 
     fn off(&self, word: &CStr) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: The NUL-terminated switch name lives through the query.
-        unsafe { (self.0.off)(word.as_ptr()) }
+        unsafe {
+            (self.0.off)(word.as_ptr())
+        }
+        #[cfg(not(feature = "comparison"))]
+        {
+            let Some(read) = self.0.read else {
+                return false;
+            };
+            // SAFETY: The diagnostic cache is exclusively available under
+            // g_lock. The reader cannot reenter the compositor or retain bytes.
+            unsafe {
+                (*self.0.switches).off(self.clock(), word.to_bytes(), |bytes| {
+                    read(bytes.as_mut_ptr(), bytes.len())
+                })
+            }
+        }
     }
 
     fn copy_job(&mut self, restoring: bool) {
@@ -105,8 +136,13 @@ impl Jobs for Driver<'_> {
     }
 
     fn save_clear(&mut self) {
-        // SAFETY: The native clear-only job has closed and is ready to destroy.
+        // SAFETY: The closed clear still owns its destination for replay.
         unsafe { (self.0.save_clear)() }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The surface was saved before releasing the closed job.
+        unsafe {
+            crate::v3d::destroy_job((*self.0.finish).job)
+        }
     }
 
     fn begin_clear(&mut self) -> bool {
@@ -362,17 +398,20 @@ const _: () = {
     assert!(offset_of!(Native, open) == 0 && offset_of!(Native, parked) == 8);
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
-    assert!(offset_of!(Native, color) == 48 && offset_of!(Native, asynchronous) == 56);
-    assert!(offset_of!(Native, off) == 64 && offset_of!(Native, copy_job) == 72);
+    assert!(offset_of!(Native, color) == 48 && offset_of!(Native, copy_job) == 72);
     assert!(offset_of!(Native, save_clear) == 80 && offset_of!(Native, begin_clear) == 88);
     assert!(offset_of!(Native, finish) == 96);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Native, asynchronous) == 56 && offset_of!(Native, off) == 64);
         assert!(offset_of!(Native, wait) == 104 && size_of::<Native>() == 128);
         assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
     }
     #[cfg(not(feature = "comparison"))]
-    assert!(size_of::<Native>() == 104);
+    {
+        assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
+        assert!(size_of::<Native>() == 104);
+    }
     assert!(align_of::<View>() == 8);
     assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
     assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);

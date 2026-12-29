@@ -22,7 +22,7 @@ pub(crate) struct Client {
     last_kr: AtomicU32,
     last_fault: AtomicU32,
     live_bos: AtomicU32,
-    has_v2: bool,
+    pub(crate) has_v2: bool,
     queued_compute: bool,
     render_pending: AtomicU32,
     borrowed: bool,

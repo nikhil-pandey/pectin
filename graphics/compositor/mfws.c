@@ -259,13 +259,14 @@ read_switches(uint8_t *bytes, size_t capacity)
    }
 }
 
+static struct pectin_switches g_switches;
+
 static bool
 mfws_off(const char *word)
 {
    if (!PECTIN_GRAPHICS_DIAGNOSTICS)
       return false;
-   static struct pectin_switches switches;
-   return pectin_ws_off(&switches, mf_perf_now_ns(), word, read_switches);
+   return pectin_ws_off(&g_switches, mf_perf_now_ns(), word, read_switches);
 }
 
 static const struct pectin_order g_order;
@@ -361,11 +362,13 @@ get_pipe(uint64_t key)
 
 /* ---- batches ---------------------------------------------------------------- */
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static inline bool
 has_async_v2(void)
 {
    return g_dev.ops == &mf_iokit_ops && ((struct mf_iokit *)g_dev.backend)->has_v2;
 }
+#endif
 
 /* Display completion can update the diagnostic while drawing holds g_lock. */
 static uint32_t
@@ -436,7 +439,9 @@ static void
 save_clear(void)
 {
    g_clear_dst = g_batch.dst;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    mf_job_destroy(&g_batch.job);
+#endif
 }
 
 static bool
@@ -647,12 +652,13 @@ finish_batch(bool discard, bool used_cache)
 static const struct pectin_order g_order = {
    .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
-   .asynchronous = has_async_v2, .off = mfws_off, .copy_job = copy_job, .save_clear = save_clear,
+   .copy_job = copy_job, .save_clear = save_clear,
    .begin_clear = begin_held_clear,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .finish = finish_batch, .wait = wait_all_locked, .clock = mf_perf_now_ns,
+   .asynchronous = has_async_v2, .off = mfws_off, .finish = finish_batch,
+   .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
-   .finish = &g_finish,
+   .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL, .finish = &g_finish,
 #endif
 };
 
@@ -771,6 +777,7 @@ client_texture(const void *draw, uint32_t slot)
    };
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 same_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding)
 {
@@ -812,6 +819,25 @@ copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding bind
    return pectin_copy_upload(binding, upload_data(&d->tex[slot], fmt), cache,
                              g_dev.ops == &mf_iokit_ops ? g_dev.backend : NULL);
 }
+#else
+static struct pectin_upload_data
+upload_fields(const void *draw, uint32_t slot, int fmt)
+{
+   const struct mfws_draw *d = draw;
+   return upload_data(&d->tex[slot], fmt);
+}
+
+static void
+log_upload(uint32_t bytes, const char *label, bool cached)
+{
+   if (cached)
+      logf_("mfws: big cache BO allocated (%u MiB)", bytes >> 20);
+   else
+      logf_("mfws: %s BO (%u bytes) alloc failed", label, bytes);
+}
+
+static const struct pectin_upload_ops g_allocator = {.device = &g_dev, .log = log_upload};
+#endif
 
 static bool
 matches_held_target(const void *draw)
@@ -830,10 +856,11 @@ begin_draw(const void *draw)
 static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
    .cache = &g_big_cache.snapshot, .pool = &g_uploads, .fields = texture_fields, .texture = client_texture,
-   .matches = same_upload, .allocator = &g_allocator, .copy = copy_upload, .held_matches = matches_held_target,
-   .begin = begin_draw,
+   .allocator = &g_allocator, .held_matches = matches_held_target, .begin = begin_draw,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .wait = wait_slot_locked,
+   .matches = same_upload, .copy = copy_upload, .wait = wait_slot_locked,
+#else
+   .upload = upload_fields,
 #endif
 };
 

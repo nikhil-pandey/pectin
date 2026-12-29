@@ -6,7 +6,7 @@
     reason = "The native compositor owns these opaque records"
 )]
 
-use crate::abi::SubmitCl;
+use crate::abi::{Device, SubmitCl};
 use crate::iokit::Client;
 use crate::job::render::Job;
 use crate::{device_ffi, job_ffi};
@@ -22,6 +22,29 @@ pub use crate::iokit::ffi::note_write;
 pub unsafe fn initialize(dev: *mut c_void, ops: *const c_void, backend: *mut c_void) -> bool {
     // SAFETY: The caller supplies the native records and their lifetimes.
     unsafe { device_ffi::initialize(dev.cast(), ops.cast(), backend) }
+}
+
+/// # Safety
+/// Supply stationary mf_device storage with stable ops and backend fields.
+/// Only the built-in IOKit table identifies a borrowed mf_iokit client.
+pub unsafe fn iokit_client(dev: *const c_void) -> *mut c_void {
+    let dev = dev.cast::<Device>();
+    // SAFETY: Only inspect the table identity, including before attachment.
+    if core::ptr::eq(unsafe { (*dev).ops }, crate::iokit::ffi::IOKIT.table) {
+        // SAFETY: The matching built-in device has a live backend.
+        unsafe { (*dev).backend }
+    } else {
+        core::ptr::null_mut()
+    }
+}
+
+/// # Safety
+/// Supply the same device and live backend as iokit_client.
+pub unsafe fn asynchronous(dev: *const c_void) -> bool {
+    // SAFETY: The device is stationary through this query.
+    let client = unsafe { iokit_client(dev) }.cast::<Client>();
+    // SAFETY: A non-null result is a live client with a fixed queue version.
+    !client.is_null() && unsafe { (*client).has_v2 }
 }
 
 /// # Safety

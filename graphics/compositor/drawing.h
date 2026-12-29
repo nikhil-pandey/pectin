@@ -31,9 +31,15 @@ struct pectin_texture_ops {
    struct pectin_upload_pool *pool;
    struct pectin_texture_fields (*fields)(const void *, uint32_t slot, int format);
    struct pectin_client_texture (*texture)(const void *, uint32_t slot);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*matches)(const void *, uint32_t slot, int format, struct pectin_binding);
+#else
+   struct pectin_upload_data (*upload)(const void *, uint32_t slot, int format);
+#endif
    const struct pectin_upload_ops *allocator;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*copy)(const void *, uint32_t slot, int format, struct pectin_binding, bool cache);
+#endif
    bool (*held_matches)(const void *);
    bool (*begin)(const void *);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -108,16 +114,19 @@ CHECK_FIELD(pectin_texture_ops, cache, 32);
 CHECK_FIELD(pectin_texture_ops, pool, 40);
 CHECK_FIELD(pectin_texture_ops, fields, 48);
 CHECK_FIELD(pectin_texture_ops, texture, 56);
-CHECK_FIELD(pectin_texture_ops, matches, 64);
 CHECK_FIELD(pectin_texture_ops, allocator, 72);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_FIELD(pectin_texture_ops, matches, 64);
 CHECK_FIELD(pectin_texture_ops, copy, 80);
 CHECK_FIELD(pectin_texture_ops, held_matches, 88);
 CHECK_FIELD(pectin_texture_ops, begin, 96);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_texture_ops, 112, 8);
 CHECK_FIELD(pectin_texture_ops, wait, 104);
 #else
-CHECK_LAYOUT(pectin_texture_ops, 104, 8);
+CHECK_LAYOUT(pectin_texture_ops, 96, 8);
+CHECK_FIELD(pectin_texture_ops, upload, 64);
+CHECK_FIELD(pectin_texture_ops, held_matches, 80);
+CHECK_FIELD(pectin_texture_ops, begin, 88);
 #endif
 CHECK_LAYOUT(pectin_binding_status, 16, 8);
 CHECK_FIELD(pectin_binding_status, reason, 0);

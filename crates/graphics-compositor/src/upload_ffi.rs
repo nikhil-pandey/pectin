@@ -168,7 +168,7 @@ unsafe fn same_rows(
 }
 
 #[repr(C)]
-struct Upload {
+pub(crate) struct Upload {
     image: Image,
     pitch: u32,
     second_pitch: u32,
@@ -201,9 +201,7 @@ unsafe fn mapping(binding: Binding) -> Option<(NonNull<Buffer>, *mut u8)> {
 /// # Safety
 /// Under g_lock, supply the matched live snapshot and validated current
 /// client planes, stable and readable for their active rows throughout.
-// SAFETY: Unique storage.h export. No saved client address is dereferenced.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> bool {
+pub(crate) unsafe fn same_upload(binding: Binding, source: Upload) -> bool {
     // SAFETY: The matching snapshot retains its BO and validated layout.
     let Some((_, packed)) = (unsafe { mapping(binding) }) else {
         return false;
@@ -239,9 +237,7 @@ unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> boo
 /// Supply the allocated staging BO and validated, disjoint current client
 /// rows under g_lock. The packed range must be free of GPU readers. A
 /// non-null client must own the supplied IOKit BO through synchronization.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_copy_upload(
+pub(crate) unsafe fn copy_upload(
     binding: Binding,
     source: Upload,
     cache: bool,
@@ -272,4 +268,29 @@ unsafe extern "C" fn pectin_copy_upload(
         let bo = bo.as_ptr();
         crate::v3d::cache_sync(client, (*bo).handle, (*bo).size)
     }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Keep both validated client planes and the matched snapshot live under g_lock.
+// SAFETY: Unique storage.h export for the mfws.c comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> bool {
+    // SAFETY: The native adapter retains the snapshot and current client.
+    unsafe { same_upload(binding, source) }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the idle mapped staging range and validated sources as for copy_upload.
+// SAFETY: Unique storage.h export for the mfws.c comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_copy_upload(
+    binding: Binding,
+    source: Upload,
+    cache: bool,
+    client: *mut c_void,
+) -> bool {
+    // SAFETY: The fixture supplies the owning client for a cached IOKit BO.
+    unsafe { copy_upload(binding, source, cache, client) }
 }

@@ -37,8 +37,12 @@ struct Operations<'a> {
     pool: *mut UploadPool,
     fields: unsafe extern "C" fn(Draw, u32, i32) -> Fields,
     texture: unsafe extern "C" fn(Draw, u32) -> Texture,
+    #[cfg(not(feature = "comparison"))]
+    upload: unsafe extern "C" fn(Draw, u32, i32) -> crate::upload_ffi::Upload,
+    #[cfg(feature = "comparison")]
     matches: unsafe extern "C" fn(Draw, u32, i32, Binding) -> bool,
     allocator: &'a UploadOps,
+    #[cfg(feature = "comparison")]
     copy: unsafe extern "C" fn(Draw, u32, i32, Binding, bool) -> bool,
     held_matches: unsafe extern "C" fn(Draw) -> bool,
     begin: unsafe extern "C" fn(Draw) -> bool,
@@ -96,9 +100,18 @@ impl Textures for SourceDraw<'_> {
     }
 
     fn matches(&self, slot: usize, format: i32, binding: Binding) -> bool {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted comparison receives a validated snapshot.
+        unsafe {
+            (self.ops.matches)(self.draw, slot as u32, format, binding)
+        }
+        #[cfg(not(feature = "comparison"))]
         // SAFETY: Only the active snapshot prefix can match. Its BO remains
         // mapped and only this draw's client addresses may be read.
-        unsafe { (self.ops.matches)(self.draw, slot as u32, format, binding) }
+        unsafe {
+            let source = (self.ops.upload)(self.draw, slot as u32, format);
+            crate::upload_ffi::same_upload(binding, source)
+        }
     }
 
     fn wrap(&mut self, client: Client) -> Handle {
@@ -123,9 +136,19 @@ impl Textures for SourceDraw<'_> {
     }
 
     fn copy(&mut self, slot: usize, format: i32, binding: Binding, cache: bool) -> bool {
-        // SAFETY: This allocation covers both validated planes. The native
-        // operation checks the mapping before copying any opaque client bytes.
-        unsafe { (self.ops.copy)(self.draw, slot as u32, format, binding, cache) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script owns the validated staging allocation.
+        unsafe {
+            (self.ops.copy)(self.draw, slot as u32, format, binding, cache)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The idle allocation covers both validated planes. The
+        // locked device owns the mapping and any required IOKit sync.
+        unsafe {
+            let source = (self.ops.upload)(self.draw, slot as u32, format);
+            let client = crate::v3d::iokit_client(self.ops.allocator.device);
+            crate::upload_ffi::copy_upload(binding, source, cache, client)
+        }
     }
 
     fn held_matches(&self) -> bool {
@@ -341,13 +364,18 @@ const _: () = {
     assert!(offset_of!(Ops, synced) == 16 && offset_of!(Ops, uploads) == 24);
     assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, pool) == 40);
     assert!(offset_of!(Ops, fields) == 48 && offset_of!(Ops, texture) == 56);
-    assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, allocator) == 72);
-    assert!(offset_of!(Ops, copy) == 80 && offset_of!(Ops, held_matches) == 88);
-    assert!(offset_of!(Ops, begin) == 96);
+    assert!(offset_of!(Ops, allocator) == 72);
     #[cfg(feature = "comparison")]
-    assert!(offset_of!(Ops, wait) == 104 && size_of::<Ops>() == 112);
+    {
+        assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, copy) == 80);
+        assert!(offset_of!(Ops, held_matches) == 88 && offset_of!(Ops, begin) == 96);
+        assert!(offset_of!(Ops, wait) == 104 && size_of::<Ops>() == 112);
+    }
     #[cfg(not(feature = "comparison"))]
-    assert!(size_of::<Ops>() == 104);
+    {
+        assert!(offset_of!(Ops, upload) == 64 && offset_of!(Ops, held_matches) == 80);
+        assert!(offset_of!(Ops, begin) == 88 && size_of::<Ops>() == 96);
+    }
     assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);
     assert!(offset_of!(Status, reason) == 0 && offset_of!(Status, ready) == 8);
 };

@@ -53,8 +53,13 @@ struct pectin_upload_pool {
    struct mf_bo *compact[24];
 };
 struct pectin_upload_ops {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct mf_bo *(*create)(uint32_t bytes, const char *name, const char *label, bool cache);
    void (*destroy)(struct mf_bo *);
+#else
+   struct mf_device *device;
+   void (*log)(uint32_t bytes, const char *label, bool cached);
+#endif
 };
 
 /* Pointers from the current draw only. Cached source addresses are identity
@@ -65,9 +70,11 @@ struct pectin_upload_data {
    const void *pixels, *second;
 };
 struct mf_iokit;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_same_upload(struct pectin_binding, struct pectin_upload_data);
 /* Supply the owning IOKit client for cache synchronization, NULL for other backends. */
 bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *);
+#endif
 
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
 struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
@@ -191,8 +198,13 @@ CHECK_FIELD(pectin_upload_pool, cache, 512);
 CHECK_FIELD(pectin_upload_pool, capacity, 520);
 CHECK_FIELD(pectin_upload_pool, compact, 528);
 CHECK_LAYOUT(pectin_upload_ops, 16, 8);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_upload_ops, create, 0);
 CHECK_FIELD(pectin_upload_ops, destroy, 8);
+#else
+CHECK_FIELD(pectin_upload_ops, device, 0);
+CHECK_FIELD(pectin_upload_ops, log, 8);
+#endif
 CHECK_LAYOUT(pectin_upload_data, 48, 8);
 CHECK_FIELD(pectin_upload_data, image, 0);
 CHECK_FIELD(pectin_upload_data, pitch, 20);
