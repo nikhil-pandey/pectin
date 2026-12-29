@@ -77,8 +77,9 @@ unsafe fn copy_plane(
 /// # Safety
 /// mfws.c validates source extents and reserves a separate writable staging
 /// allocation using the layout from pectin_upload_size before calling.
+#[cfg(feature = "comparison")]
 // SAFETY: Unique C export declared in upload.h.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_copy_planes(
     image: Image,
     dst: *mut u8,
@@ -90,21 +91,39 @@ unsafe extern "C" fn pectin_copy_planes(
     second: *const u8,
     second_src_pitch: u32,
 ) {
-    let bytes = image.width * bytes_per_pixel(image.fmt);
-    // SAFETY: First plane fits the allocation, including padding for a matching pitch.
-    unsafe { copy_plane(dst, pitch, src, src_pitch, bytes, image.height) };
-    if image.two_planes() && !second.is_null() {
-        // SAFETY: The second plane starts at the reserved offset in the same allocation.
-        unsafe {
-            copy_plane(
-                dst.add(offset as usize),
-                second_pitch,
-                second,
-                second_src_pitch,
-                image.second_bytes(),
-                image.second_rows(),
-            )
-        };
+    let upload = Upload {
+        image,
+        pitch: src_pitch,
+        second_pitch: second_src_pitch,
+        pixels: src,
+        second,
+    };
+    // SAFETY: The caller supplies a disjoint staging allocation for both planes.
+    unsafe { upload.copy_to(dst, pitch, offset, second_pitch) }
+}
+
+impl Upload {
+    /// # Safety
+    /// Keep each source row readable and disjoint from this reserved staging
+    /// region, including the padding copied for matching pitches.
+    unsafe fn copy_to(self, dst: *mut u8, pitch: u32, offset: u32, second_pitch: u32) {
+        let image = self.image;
+        let bytes = image.width * bytes_per_pixel(image.fmt);
+        // SAFETY: First plane fits the allocation, including padding for a matching pitch.
+        unsafe { copy_plane(dst, pitch, self.pixels, self.pitch, bytes, image.height) };
+        if image.two_planes() && !self.second.is_null() {
+            // SAFETY: The second plane starts at the reserved offset in the same allocation.
+            unsafe {
+                copy_plane(
+                    dst.add(offset as usize),
+                    second_pitch,
+                    self.second,
+                    self.second_pitch,
+                    image.second_bytes(),
+                    image.second_rows(),
+                )
+            };
+        }
     }
 }
 
@@ -117,9 +136,24 @@ unsafe extern "C" {
 /// # Safety
 /// Both buffers must remain readable and stable for the active
 /// bytes of every row. Neither padding nor a previous client pointer is read.
+#[cfg(feature = "comparison")]
 // SAFETY: Unique C export declared in upload.h.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_same_rows(
+    packed: *const u8,
+    stride: u32,
+    source: *const u8,
+    pitch: u32,
+    bytes: u32,
+    height: u32,
+) -> bool {
+    // SAFETY: The comparison supplies both active row ranges for the call.
+    unsafe { same_rows(packed, stride, source, pitch, bytes, height) }
+}
+
+/// # Safety
+/// Keep both ranges stable and readable for the active bytes of each row.
+unsafe fn same_rows(
     packed: *const u8,
     stride: u32,
     source: *const u8,
@@ -177,7 +211,7 @@ unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> boo
     source.image.matches(
         // SAFETY: The client and snapshot have identical active dimensions.
         |bytes, rows| unsafe {
-            pectin_same_rows(
+            same_rows(
                 packed,
                 binding.pitch,
                 source.pixels,
@@ -189,7 +223,7 @@ unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> boo
         // SAFETY: Called only for a validated second plane. The offset lies
         // in the packed allocation and the client supplies its own pitch.
         |bytes, rows| unsafe {
-            pectin_same_rows(
+            same_rows(
                 packed.add(binding.alpha_offset as usize),
                 binding.alpha_pitch,
                 source.second,
@@ -221,16 +255,11 @@ unsafe extern "C" fn pectin_copy_upload(
     // SAFETY: Source pitches cover each active row and the reservation
     // includes padding copied for equal pitches. Both planes finish before sync.
     unsafe {
-        pectin_copy_planes(
-            source.image,
+        source.copy_to(
             packed,
             binding.pitch,
             binding.alpha_offset,
             binding.alpha_pitch,
-            source.pixels,
-            source.pitch,
-            source.second,
-            source.second_pitch,
         )
     }
     // Ordinary uploads are synchronized by the job. The persistent cache

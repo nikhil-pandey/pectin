@@ -144,6 +144,20 @@ impl Completions for Locked<'_> {
 
 impl Operations {
     /// # Safety
+    /// Hold the queue lock, release state borrows and supply the backend
+    /// responsible for all outstanding submissions.
+    unsafe fn wait_all(&self, client: Client, traced: bool) {
+        flight::wait_all(
+            &mut Locked(Backend {
+                ops: self,
+                client,
+                next: null(),
+            }),
+            traced,
+        );
+    }
+
+    /// # Safety
     /// Hold g_lock and supply a slot in 0..NSUB and the backend that owns
     /// its pending sequence. Release queue and recording borrows before entry.
     pub(crate) unsafe fn wait_slot(&self, client: Client, index: i32) {
@@ -174,14 +188,8 @@ unsafe extern "C" fn pectin_wait_slot(ops: &Operations, client: Client, index: i
 // SAFETY: Unique definition matching flight.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wait_all(ops: &Operations, client: Client, traced: bool) {
-    flight::wait_all(
-        &mut Locked(Backend {
-            ops,
-            client,
-            next: null(),
-        }),
-        traced,
-    );
+    // SAFETY: The caller supplies the locked queue and its live backend.
+    unsafe { ops.wait_all(client, traced) }
 }
 
 const _: () = {
@@ -346,7 +354,7 @@ impl flight::Commands for Batch<'_> {
     fn wait_traced(&self) {
         // SAFETY: The queue now owns the submitted job. No borrow survives
         // recovery or the traced drain.
-        unsafe { pectin_wait_all(self.ops.waits, self.client, true) }
+        unsafe { self.ops.waits.wait_all(self.client, true) }
     }
 
     fn trace(&self, slot: i32, elapsed_us: u64) {

@@ -165,6 +165,43 @@ unsafe extern "C" fn start_once(ctx: *mut c_void) {
     }
 }
 
+fn on_worker() -> bool {
+    // SAFETY: The release store publishes the process-lifetime worker handle.
+    RUNNING.load(Acquire) && unsafe { pectin_stream_here() }
+}
+
+fn position() -> u64 {
+    HEAD.0.load(SeqCst)
+}
+
+fn wait_until(position: u64) {
+    if TAIL.0.load(Acquire) >= position || on_worker() {
+        return;
+    }
+    AWAITED.fetch_max(position, SeqCst);
+    wake();
+    let start = pectin_stream_time();
+    while pectin_stream_time().wrapping_sub(start) < WAIT_NS {
+        if TAIL.0.load(Acquire) >= position {
+            return;
+        }
+        pause();
+    }
+    pectin_stream_done_lock();
+    WAITING.fetch_add(1, SeqCst);
+    while TAIL.0.load(SeqCst) < position {
+        // SAFETY: done_lock is held and the wait reacquires it before returning.
+        unsafe {
+            pectin_stream_wait();
+        }
+    }
+    WAITING.fetch_sub(1, SeqCst);
+    // SAFETY: This thread still owns done_lock, including after a wait.
+    unsafe {
+        pectin_stream_done_unlock();
+    }
+}
+
 // SAFETY: All names and signatures below are the sole definitions of the
 // corresponding declarations in stream.h in the production library.
 macro_rules! exports {
@@ -190,40 +227,19 @@ exports! {
         RUNNING.load(Acquire)
     }
     extern "C" fn mf_stream_here() -> bool {
-        // SAFETY: The release store publishes the process-lifetime worker handle.
-        RUNNING.load(Acquire) && unsafe { pectin_stream_here() }
+        on_worker()
     }
     extern "C" fn mf_stream_awaited() -> bool {
         AWAITED.load(SeqCst) > TAIL.0.load(Relaxed)
     }
     extern "C" fn mf_stream_position() -> u64 {
-        HEAD.0.load(SeqCst)
+        position()
     }
     extern "C" fn mf_stream_drain() {
-        mf_stream_wait(mf_stream_position());
+        wait_until(position());
     }
     extern "C" fn mf_stream_wait(position: u64) {
-        if TAIL.0.load(Acquire) >= position || mf_stream_here() {
-            return;
-        }
-        AWAITED.fetch_max(position, SeqCst);
-        wake();
-        let start = pectin_stream_time();
-        while pectin_stream_time().wrapping_sub(start) < WAIT_NS {
-            if TAIL.0.load(Acquire) >= position {
-                return;
-            }
-            pause();
-        }
-        pectin_stream_done_lock();
-        WAITING.fetch_add(1, SeqCst);
-        while TAIL.0.load(SeqCst) < position {
-            // SAFETY: done_lock is held and the wait reacquires it before returning.
-            unsafe { pectin_stream_wait(); }
-        }
-        WAITING.fetch_sub(1, SeqCst);
-        // SAFETY: This thread still owns done_lock, including after a wait.
-        unsafe { pectin_stream_done_unlock(); }
+        wait_until(position);
     }
     /// # Safety
     /// Called by the consumer only, for a live record in its current window.
@@ -256,7 +272,7 @@ exports! {
         if skip != 0 {
             let end = at.wrapping_add(skip.into());
             if end > RING {
-                mf_stream_wait(end - RING);
+                wait_until(end - RING);
             }
             // SAFETY: A multiple of 16 bytes remains and the consumer is
             // finished with this range. Publish a skip record before wrapping.
@@ -272,7 +288,7 @@ exports! {
         }
         let end = at.wrapping_add(size.into());
         if end > RING {
-            mf_stream_wait(end - RING);
+            wait_until(end - RING);
         }
         let op = slot(at);
         // SAFETY: The wait freed this contiguous region. The record lock
@@ -298,7 +314,7 @@ exports! {
         }
     }
     extern "C" fn mf_stream_lock() {
-        if !mf_stream_here() {
+        if !on_worker() {
             LOOKING.fetch_add(1, SeqCst);
             pectin_stream_state_lock();
             LOOKING.fetch_sub(1, SeqCst);
@@ -307,7 +323,7 @@ exports! {
     /// # Safety
     /// The caller must hold the state lock.
     unsafe extern "C" fn mf_stream_unlock() {
-        if !mf_stream_here() {
+        if !on_worker() {
             // SAFETY: This thread owns the state lock until this release.
             unsafe { pectin_stream_state_unlock(); }
         }
