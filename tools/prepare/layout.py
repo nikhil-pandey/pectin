@@ -306,6 +306,35 @@ def rosetta(work, release, usr):
         adapt.translate(intel / "System/Library/dyld", system, usr, work / "translations")
 
 
+def sparse_input(path, target):
+    # Keep paths on one line even when the checkout contains quotes or newlines.
+    size = path.stat().st_size
+    header = f"{target} {size} {json.dumps(str(path.resolve()))}\n"
+    pairs = "".join(f"{begin} {end}\n" for begin, end in apfs.allocated_ranges(path, size))
+    return header + pairs
+
+
+def extents(path, target):
+    data = sparse_input(path, target).encode()
+    return json.loads(installer_output(data, "extents", failure="Failed to plan sparse APFS transfers"))
+
+
+def write_plan(work, parts, isc, image, fat, backup_offset):
+    iboot = sparse_input(isc, parts[3][2])
+    system = sparse_input(image, parts[2][2])
+    files = "".join(f"{path.stat().st_size} {json.dumps(str(path.resolve()))}\n"
+                    for path in (work / "start", fat, work / "end"))
+    data = f"{iboot}\n{system}\n{files}".encode()
+    return installer_output(data, "writes", str(parts[1][2]), str(backup_offset), failure="Failed to plan drive writes")
+
+
+def prebuilt_write_plan(work, parts, isc, image, fat, backup_offset):
+    ranges = [*apfs.extents(isc, parts[3][2]), *apfs.extents(image, parts[2][2])]
+    for path, target in [(fat, parts[1][2]), (work / "end", backup_offset), (work / "start", 0)]:
+        ranges.append(dict(file=str(path.resolve()), offset=target, skip=0, length=path.stat().st_size))
+    return json.dumps(ranges).encode()
+
+
 def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
              ssh_key=None, hdmi_boot="logo", uart_log="brief", uart_console="debug",
              fan_curve="default", intel=False, prebuilt=False):
@@ -344,7 +373,5 @@ def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
     # Zero the persistent store even on reused media. Publish the primary GPT last.
     (work / "start").write_bytes(primary.ljust(2*MIB, b"\0"))
     (work / "end").write_bytes(secondary)
-    ranges = [*apfs.extents(isc, parts[3][2]), *apfs.extents(image, parts[2][2])]
-    for path, target in [(fat, parts[1][2]), (work / "end", size-len(secondary)), (work / "start", 0)]:
-        ranges.append(dict(file=str(path.resolve()), offset=target, skip=0, length=path.stat().st_size))
-    (work / "writes.json").write_text(json.dumps(ranges))
+    plan = prebuilt_write_plan if prebuilt else write_plan
+    (work / "writes.json").write_bytes(plan(work, parts, isc, image, fat, size - len(secondary)))

@@ -1,9 +1,10 @@
-//! Prepare the GPT and per-drive BOOT files for the unprivileged installer.
+//! Prepare the GPT, BOOT files and ordered write plan for the unprivileged installer.
 #![forbid(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod boot;
 mod gpt;
+mod plan;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,10 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
             io::stdin().lock().read_to_end(&mut ids)?;
             gpt::partition_map(size, &ids)?
         }
+        [command] if command == "extents" => plan::extents(&template()?)?.into_bytes(),
+        [command, boot, backup] if command == "writes" => {
+            plan::writes(&template()?, boot.parse()?, backup.parse()?)?.into_bytes()
+        }
         [command, root, hdmi, uart] if command == "cmdline" => {
             boot::boot_command(&template()?, root, hdmi, uart)?.into_bytes()
         }
@@ -27,7 +32,7 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected gpt SIZE, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected gpt SIZE, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };

@@ -5,6 +5,7 @@ INSTALLER_SRCS = [
     "src/boot.rs",
     "src/gpt.rs",
     "src/main.rs",
+    "src/plan.rs",
 ]
 
 rust_binary(

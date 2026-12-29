@@ -1,13 +1,13 @@
-# Partition map and per-drive boot settings
+# Partition map, per-drive boot settings and write plan
 
-[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to generate the GPT partition map
-and render two BOOT files on the preparation Mac. [layout.py](../../tools/prepare/layout.py) creates the UUIDs
-and passes the same system partition UUID to both operations. The tool runs without elevated privileges and
-has no drive or volume interface.
+[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to generate the GPT partition map,
+render two BOOT files and plan the drive writes on the preparation Mac. [layout.py](../../tools/prepare/layout.py)
+creates the UUIDs and passes the same system partition UUID to the map and BOOT renderers. The tool runs without
+elevated privileges and has no drive or volume interface.
 
 ## Installer interface
 
-The [command](src/main.rs) reads binary GUIDs or a UTF-8 template from standard input. It writes the result
+The [command](src/main.rs) reads binary GUIDs, UTF-8 templates or extent records from standard input. It writes the result
 to standard output or reports an error on standard error and exits unsuccessfully.
 
 | Arguments | Input and effect |
@@ -15,26 +15,43 @@ to standard output or reports an error on standard error and exits unsuccessfull
 | `gpt SIZE` | Read four type and partition GUID pairs followed by the disk GUID. Generate the [partition map](src/gpt.rs) for a drive of `SIZE` bytes. |
 | `cmdline ROOT HDMI UART` | Bind the [command template](../../config/cmdline.txt) to the macOS partition UUID. Preserve default spacing and update the console, quiet and verbose options for other selections. |
 | `config UART CONSOLE FAN` | Apply firmware logging, board-specific header UART edits and the optional quiet fan curve to the runtime's [firmware configuration](../../config/config.txt). |
+| `extents` | Read one sparse image description and emit its JSON entries for the existing installer fixture. |
+| `writes BOOT_OFFSET BACKUP_OFFSET` | Read two sparse image descriptions and three whole-file records. Emit the complete [ordered write plan](src/plan.rs) as JSON. |
 
 The GPT input uses 16-byte GUIDs in on-disk order, starting with the store, BOOT, system and iBoot partitions.
 The output starts with 34 sectors for the protective MBR, primary header and partition array. The final 33
-sectors contain the backup array and header. Python reads the four byte ranges from the primary entries, pads
-the start to 2 MiB to clear the store and schedules that write last.
+sectors contain the backup array and header. Python reads the four byte ranges from the primary entries and
+pads the start to 2 MiB to clear the store.
 The [Swift writer](../../tools/prepare/Sources/PectinSetup/Drive.swift) retains drive selection, identity checks,
 transfer and read-back.
 
 The [installer options](../../tools/prepare/README.md#boot-settings) supply the modes. The renderer checks them
 again, including the verbose HDMI and UART conflict and the requirement to enable logging for the header console.
 
+### Write planning
+
+[apfs.py](../../tools/prepare/apfs.py) calls `SEEK_DATA` and `SEEK_HOLE` on the detached iBoot and system
+images. Each description starts with `OFFSET SIZE PATH`, followed by one `BEGIN END` line per allocated range.
+All numbers are decimal byte counts. Paths are absolute and encoded with Python's `json.dumps` so control
+characters, non-ASCII text and quotes stay within one line. For `writes`, send iBoot then system, each
+followed by a blank line, then three `SIZE PATH` lines in disk order for the start, FAT and end files.
+
+Rust checks the sparse ranges and bridges gaps up to and including 1 MiB. It emits iBoot and system extents
+with the full `sourceSize`, followed by the complete FAT file, backup GPT and finally the primary GPT with
+the cleared store. The backup offset comes from the generated GPT length, independently of the end file's
+observed size. Python writes `writes.json` only after the command succeeds.
+
+### Installation paths
+
 Source-based drive preparation builds the tool through [Bazel](BUILD.bazel) once per invocation. A build or
-generation error stops preparation. Even on a verified runtime cache hit, the installer creates a fresh map and
-BOOT files. The [runtime source key](../../tools/prepare/prepare.py) excludes the tool and command template
+generation error stops preparation. Even on a verified runtime cache hit, the installer creates a fresh map,
+BOOT files and write plan. The [runtime source key](../../tools/prepare/prepare.py) excludes the tool and command template
 because both are per-drive inputs. The `build` command stops before drive assembly.
 
 An explicit `--runtime` keeps the existing toolchain-independent path. It uses `prebuilt_partition_map`,
-`prebuilt_boot_command` and `prebuilt_boot_config` in [layout.py](../../tools/prepare/layout.py). These functions
-also serve as the Python reference. The installer never runs a host tool from the supplied runtime. The format 5
-receipt and signature checks are unchanged.
+`prebuilt_boot_command`, `prebuilt_boot_config` and `prebuilt_write_plan` in [layout.py](../../tools/prepare/layout.py).
+These functions also serve as the Python reference. The installer never runs a host tool from the supplied runtime.
+The format 5 receipt and signature checks are unchanged.
 
 ## Host checks
 
@@ -49,6 +66,11 @@ python3 -B tools/prepare/test_prepare.py
 To compare maps, supply the same root UUID and fix `uuid4()` in the comparison process to return identical
 store, BOOT, iBoot and disk UUIDs in order. Compare both complete GPT buffers, partition tuples and size
 rejections. The [installer suite](../../tools/prepare/test_prepare.py) runs `test_map` through Rust.
+
+For write planning, `test_sparse_plan` exercises the same Rust coalescing function used by `writes`.
+Compare `write_plan` and `prebuilt_write_plan` on the same sparse files with fixed GUIDs. Check the full
+JSON bytes, both GPT files and the cleared store. Repeat with paths containing quotes, newlines and Unicode.
+See [host evidence](../../docs/rust-host-tools.md#write-plan) for the simulated assemblies.
 
 To compare renderers, pass the same UUID, templates and modes to both sets of functions in `layout.py`.
 Compare the UTF-8 output bytes and rejection messages, including the final newline, board filters and fan settings.

@@ -119,11 +119,9 @@ def iboot(image, size):
         disk("verifyVolume", item["ContainerReference"])
 
 
-def extents(image, target):
-    """Only copy allocated ranges of sparse, destination-sized APFS images."""
-    size = image.stat().st_size
+def allocated_ranges(image, size):
+    """Read the host filesystem's data/hole pairs, checking progress before seeking again."""
     with image.open("rb") as f:
-        first = None
         pos = 0
         while pos < size:
             try:
@@ -135,16 +133,23 @@ def extents(image, target):
             end = os.lseek(f.fileno(), begin, os.SEEK_HOLE)
             if not pos <= begin < end <= size or begin % 512 or end % 512 or (not pos and begin):
                 raise ValueError("Unexpected sparse APFS extent")
-            # Bridge short gaps instead of reopening the file for every small APFS extent.
-            if first is None:
-                first = begin
-            elif begin - pos > (1 << 20):
-                yield dict(file=str(image.resolve()), offset=target+first, skip=first, length=pos-first, sourceSize=size)
-                first = begin
+            yield begin, end
             pos = end
-        if first is None:
+        if not pos:
             raise ValueError("Empty APFS image")
-        yield dict(file=str(image.resolve()), offset=target+first, skip=first, length=pos-first, sourceSize=size)
+
+
+def extents(image, target):
+    """Plan sparse APFS transfers for the toolchain-independent --runtime path."""
+    size = image.stat().st_size
+    first = pos = 0
+    for begin, end in allocated_ranges(image, size):
+        # Bridge short gaps instead of reopening the file for every small APFS extent.
+        if begin - pos > (1 << 20):
+            yield dict(file=str(image.resolve()), offset=target+first, skip=first, length=pos-first, sourceSize=size)
+            first = begin
+        pos = end
+    yield dict(file=str(image.resolve()), offset=target+first, skip=first, length=pos-first, sourceSize=size)
 
 
 def check_group(item, size, expected=None):

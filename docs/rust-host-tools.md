@@ -2,8 +2,9 @@
 
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, transfers,
 the Apple device tree, its initial NVRAM bank and the Stage 1 property index. Python coordinates assembly and
-publishes the completed image. Source-based installations use Rust for GPT generation and per-drive BOOT settings.
-See [verification and retained interfaces](rust-migration.md#partition-maps-render-attachments-and-driver-events).
+publishes the completed image. Source-based installations use Rust for GPT generation, per-drive BOOT settings
+and [ordered write plans](#write-plan). See
+[partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
@@ -89,11 +90,9 @@ The fixtures used sparse files and simulated filesystem creation. No install or 
 
 ### Next independent steps
 
-1. **Write planning.** Compare extent handling and ordered `writes.json` generation on regular files. Include
-   the cleared store, backup GPT and final primary write. Keep the Swift bounds checks and consent independent.
-2. **Output publication.** Move the shared helper with its parent callers. Preserve separate commit points,
+1. **Output publication.** Move the shared helper with its parent callers. Preserve separate commit points,
    permissions and cancellation. Repeat the failure checks before switching publication.
-3. **Prebuilt installations.** Keep matching both paths against the same templates, modes and UUIDs.
+2. **Prebuilt installations.** Keep matching both paths against the same templates, modes, UUIDs and file extents.
    Verify release packaging and host tool provenance before changing the toolchain-independent path.
 
 ## Source map
@@ -153,7 +152,7 @@ logic as it moves. The following paths are relative to [tools/prepare](../tools/
 | Consent and process control | [Sources/Prepare/main.swift](../tools/prepare/Sources/Prepare/main.swift), `Sources/PectinSetup/{Process,Progress}.swift`, `progress.py` | Keep prompts, cancellations, argument boundaries, terminal process group, exit status and per-pass byte progress. Preserve the separate confirmation for legacy setup removal. |
 | Media | `Sources/PectinSetup/{Release,Media}.swift`, `restore.py`, `sources.py` | Check exact release, archive size, digest, protected partial downloads and the Erase identity. Verify compressed members and unpacked payloads. Keep LZFSE, Apple image handling, tool checks and dependency downloads at their existing interfaces. |
 | Runtime | `Sources/PectinSetup/Preparation.swift`, [prepare.py](../tools/prepare/prepare.py), `26B131.json` | Keep private scratch cleanup, the build lock, source-key reuse and format 5 receipt. `build` stops before disk planning. An explicit `--runtime` still requires verification. |
-| Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) | Compare partition CRCs and UUIDs, per-drive BOOT files, sparse extents, detached xART role update, System/Data group, iBoot verification and the ordered `writes.json`. |
+| Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) and [tools-installer](../crates/tools-installer/README.md) | Rust generates the source installer's GPT, per-drive BOOT files and ordered `writes.json`. Keep filesystem seeks, detached xART role update, System/Data group and iBoot verification in Python. |
 | Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
 | Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
 
@@ -192,6 +191,27 @@ Use identical fixture UUIDs for byte comparisons. Preserve `file`, `offset`, `sk
 `sourceSize`. Check all ranges, overlaps and file sizes before the first write. Keep iBoot and system extents
 ahead of FAT, backup GPT and finally the primary GPT with the cleared store. Require the existing `ERASE`
 confirmation and recheck the target. Skipping read-back still requires complete writes and synchronization.
+
+For source installations, [layout.py](../tools/prepare/layout.py) passes file sizes, resolved paths and partition
+offsets to [the Rust planner](../crates/tools-installer/src/plan.rs). [The filesystem adapter](../tools/prepare/apfs.py)
+keeps the existing `SEEK_DATA` and `SEEK_HOLE` calls and checks progress before seeking again. This keeps the Rust
+tool independent of native file descriptors. Rust checks the sparse ranges, bridges gaps through 1 MiB and emits
+the JSON entries in write order. Python pads the primary file through the store and publishes the plan only after
+the tool succeeds. Explicit `--runtime` uses `prebuilt_write_plan` and `apfs.extents` without invoking a build tool.
+Swift independently validates the plan and retains all drive access.
+
+Compared with `3d268fa`, 222 sparse cases matched, including 200 generated maps, the exact gap boundary,
+empty and sparse regular files, malformed ranges and seek errors. Six simulated assemblies from 31 GB to 4 TB
+produced 42 entries per path. The Rust plan matched the original JSON bytes on the same files. After switching
+the caller, the source and prebuilt paths matched the reference after normalizing scratch directory names,
+including quotes, newlines and Unicode. Both GPT files and the cleared store matched byte for byte. Ten malformed
+path or file descriptions failed before output. A forced planner failure left `writes.json` absent and did not
+invoke the prebuilt planner.
+
+The existing [`test_sparse_plan`](../tools/prepare/test_prepare.py) compares both paths on the same regular file.
+All three installer Bazel targets passed in the default, release and sanitizer profiles. Python passed 25 cases
+and skipped one without the Rosetta package. Swift passed 11, including transfer and read-back on regular files.
+Physical installation, read-back, eject and Pi startup remain open.
 
 ## Verification
 

@@ -422,7 +422,8 @@ class Tests(unittest.TestCase):
                 file.seek(64 << 20)
                 file.write(b"B" * 4096)
                 file.truncate(128 << 20)
-            ranges = list(apfs.extents(image, 512))
+            ranges = layout.extents(image, 512)
+            self.assertEqual(ranges, list(apfs.extents(image, 512)))
             self.assertEqual(len(ranges), 2)
             for entry in ranges:
                 self.assertEqual(entry["sourceSize"], 128 << 20)
