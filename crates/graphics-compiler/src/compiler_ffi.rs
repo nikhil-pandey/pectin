@@ -4,6 +4,7 @@
     reason = "C exports and the caller-owned compute submission callback"
 )]
 
+mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
 
@@ -22,27 +23,6 @@ const _: () = {
     assert!(core::mem::offset_of!(Size, axis) == 0);
 };
 
-// SAFETY: Unique implementation of the value-only pectin_cs_plan ABI.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_cs_plan(
-    groups: Size,
-    threads: Size,
-    grid: Size,
-    bounded: bool,
-    retile_ok: bool,
-    coarsen_ok: bool,
-    has_barrier: bool,
-) -> Plan {
-    compiler::plan(
-        groups.axis,
-        threads.axis,
-        bounded.then_some(grid.axis),
-        retile_ok,
-        coarsen_ok,
-        has_barrier,
-    )
-}
-
 type Submit = unsafe extern "C" fn(*mut c_void, Slice, *mut u64) -> bool;
 
 #[repr(C)]
@@ -54,23 +34,22 @@ struct Launch {
     uneven: bool,
     context: *mut c_void,
     submit: Submit,
-    decay: extern "C" fn(f32, f32) -> f32,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Launch>() == 96 && align_of::<Launch>() == 8);
+    assert!(size_of::<Launch>() == 88 && align_of::<Launch>() == 8);
     assert!(offset_of!(Launch, region) == 0 && offset_of!(Launch, physical) == 44);
     assert!(offset_of!(Launch, us_per_wg) == 56 && offset_of!(Launch, peak_us) == 60);
     assert!(offset_of!(Launch, uneven) == 64 && offset_of!(Launch, context) == 72);
-    assert!(offset_of!(Launch, submit) == 80 && offset_of!(Launch, decay) == 88);
+    assert!(offset_of!(Launch, submit) == 80);
 };
 
 /// # Safety
 /// The caller must supply live, non-unwinding callbacks and a valid submission
 /// context for this call. Submit writes the elapsed microseconds on success and
 /// must not retain the time pointer. Decay must accept any two float values.
-unsafe fn run_box(launch: Launch) -> RunResult {
+unsafe fn run_box(launch: Launch, decay: impl FnOnce(f32, f32) -> f32) -> RunResult {
     compiler::run(
         launch.region,
         launch.physical.axis,
@@ -84,7 +63,7 @@ unsafe fn run_box(launch: Launch) -> RunResult {
             let ok = unsafe { (launch.submit)(launch.context, slice, &mut us) };
             ok.then_some(us)
         },
-        |old, top| (launch.decay)(old, top),
+        decay,
     )
 }
 
@@ -124,23 +103,6 @@ unsafe extern "C" fn pectin_cs_finish(
     )
 }
 
-// SAFETY: Unique scalar export declared in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_image_end(base: u32, width: u32, height: u32, bytes: u32) -> u32 {
-    compiler::image_end(base, width, height, bytes)
-}
-
-/// # Safety
-/// Lend the aligned, initialized length array in the variant key for the call.
-// SAFETY: Unique definition matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_place(
-    shared: u32,
-    lengths: &[u16; compiler::BUFFERS],
-) -> compiler::Placement {
-    compiler::place(shared, lengths)
-}
-
 use crate::compiler::{Access, Usage};
 
 // SAFETY: Unique value-only export matching mfcs_dispatch.h.
@@ -149,24 +111,6 @@ extern "C" fn pectin_cs_thread_limit(usage: Usage, advertised: bool) -> u32 {
     usage.thread_limit(advertised)
 }
 
-/// # Safety
-/// Keep the locked dispatch context, 31 buffers, 16 textures and all planned
-/// boxes live. The synchronous callback must not unwind or retain the context.
-// SAFETY: Sole implementation of pectin_cs_preflight in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_preflight(
-    usage: Usage,
-    pending: bool,
-    queued: bool,
-    boxes: u32,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
-) -> bool {
-    usage.prepare(pending, queued, boxes, |step, index, read| {
-        // SAFETY: Each step uses a bounded index into its corresponding array.
-        unsafe { perform(context, step, index, read) }
-    })
-}
 use core::ffi::{CStr, c_char};
 
 // SAFETY: Sole value-only implementation of pectin_cs_usage in mfcs_dispatch.h.
@@ -210,7 +154,7 @@ use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::mem::MaybeUninit;
 
-use crate::compiler::variant::{self, Step, Variant};
+use crate::compiler::variant;
 
 /// # Safety
 /// Supply a valid cleanup mode and an exclusive live compute shader. The
@@ -225,19 +169,6 @@ unsafe extern "C" fn pectin_cs_cleanup(
 ) {
     // SAFETY: The caller lends the shader for this sequence of passes.
     mode.run(|pass| unsafe { apply(shader, pass) });
-}
-
-/// # Safety
-/// Supply a live, initialized texture key array for all MFCS_MAX_TEXTURES slots.
-// SAFETY: Unique implementation of pectin_cs_forbidden in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_forbidden(
-    formats: &[u8; crate::texture::SLOTS],
-    exact: u32,
-    writes: u32,
-    raster: u32,
-) -> u32 {
-    variant::forbidden(formats, exact, writes, raster)
 }
 
 // SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
@@ -274,23 +205,6 @@ extern "C" fn pectin_cs_packed_words(
     offset: u32,
 ) -> u32 {
     variant::packed_words(components, bits, full_mask, base, alignment, offset)
-}
-
-/// # Safety
-/// Lend the aligned, initialized scratch cursor exclusively for the call.
-/// No mapped storage or client pointers cross this boundary.
-// SAFETY: Unique implementation of pectin_cs_buffer in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_buffer(
-    scratch: &mut compiler::Scratch,
-    bytes: u32,
-    client: bool,
-    offset: u32,
-    size: u32,
-    used: bool,
-    written: bool,
-) -> compiler::BufferBinding {
-    scratch.bind(bytes, client, offset, size, used, written)
 }
 
 use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome};
@@ -337,8 +251,10 @@ const _: () = {
 /// inline sampler prefix. Keep the native context live, the zeroed diagnostic
 /// exclusive and all callbacks synchronous and non-unwinding. Lock grants
 /// the resources required by dispatch_locked. Until unlock the context may
-/// read the plan and mutate the key's per-box fields. Unlock must drop both
-/// pointers, release the compiler lock and report any native diagnostic.
+/// read the plan. Each lookup borrows the current box key only until
+/// resolution and supplies the private cursor and output required by
+/// cache::Request::resolve. Unlock must drop the plan, release the compiler
+/// lock and report any native diagnostic.
 /// After preparation, resources lends the first variant's complete unit
 /// prefix, descriptor tables, initialized keys and zeroed exclusive scratch.
 /// Only written buffers need handles. View may retain neither pointer.
@@ -352,9 +268,12 @@ unsafe extern "C" fn pectin_cs_dispatch(
     context: *mut c_void,
     inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
     half_to_float: extern "C" fn(u16) -> f32,
-    lock: unsafe extern "C" fn(*mut c_void, *const Plan, *mut VariantKey) -> Locked,
+    lock: unsafe extern "C" fn(*mut c_void, *const Plan) -> Locked,
     unlock: unsafe extern "C" fn(*mut c_void) -> bool,
     ops: &Operations,
+    begin: unsafe extern "C" fn(*mut c_void, u32, &VariantKey) -> cache::Request,
+    variants: &cache::Ops,
+    bind_storage: unsafe extern "C" fn(*mut c_void, u32, u32),
     queue: &pending::Ops,
     access: unsafe extern "C" fn(
         *mut c_void,
@@ -412,9 +331,8 @@ unsafe extern "C" fn pectin_cs_dispatch(
             )
         },
         |plan, key| {
-            // SAFETY: The immutable plan and exclusively borrowed key outlive
-            // this entire sequence. The native job drops both at unlock.
-            let locked = unsafe { lock(context, plan, key) };
+            // SAFETY: The native job borrows the immutable plan until unlock.
+            let locked = unsafe { lock(context, plan) };
             let upload = |used| {
                 // SAFETY: Every box has compiled, so the first variant and
                 // the zeroed parameter block are available under the lock.
@@ -444,8 +362,14 @@ unsafe extern "C" fn pectin_cs_dispatch(
                         // context retains the bindings during earlier waits.
                         pending.wait(unsafe { access(context, step, index, read) });
                     }
-                    // SAFETY: The current box belongs to the live dispatch plan.
-                    Compile => return unsafe { (ops.prepare)(context, step, index, read) },
+                    Compile => {
+                        key.select(plan, index);
+                        // SAFETY: Resolve one planned box under the compiler lock.
+                        // The cursor drops its key borrow before the next box.
+                        let request = unsafe { begin(context, index, key) };
+                        // SAFETY: No other callback uses this cursor or output.
+                        return unsafe { request.resolve(key, variants) };
+                    }
                 }
                 true
             };
@@ -473,10 +397,10 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 dispatch_locked(
                     locked,
                     plan.count,
-                    context,
-                    ops,
+                    (context, ops),
                     (prepare, finish),
                     upload,
+                    |inputs, index| bind_storage(context, index, inputs.storage_span(index)),
                     select,
                 )
             };
@@ -503,10 +427,8 @@ struct Locked {
 
 #[repr(C)]
 struct Operations {
-    prepare: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
     buffer: unsafe extern "C" fn(*mut c_void, u32) -> Buffer,
     bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
-    bind_storage: unsafe extern "C" fn(*mut c_void, u32),
     bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
     bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
     publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
@@ -521,14 +443,11 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<Operations>() == 80 && align_of::<Operations>() == 8);
-    assert!(offset_of!(Operations, prepare) == 0 && offset_of!(Operations, buffer) == 8);
-    assert!(
-        offset_of!(Operations, bind_buffer) == 16 && offset_of!(Operations, bind_storage) == 24
-    );
-    assert!(offset_of!(Operations, bind_used) == 32 && offset_of!(Operations, bind_unit) == 40);
-    assert!(offset_of!(Operations, publish) == 48 && offset_of!(Operations, select_box) == 56);
-    assert!(offset_of!(Operations, record_box) == 64 && offset_of!(Operations, finish) == 72);
+    assert!(size_of::<Operations>() == 64 && align_of::<Operations>() == 8);
+    assert!(offset_of!(Operations, buffer) == 0 && offset_of!(Operations, bind_buffer) == 8);
+    assert!(offset_of!(Operations, bind_used) == 16 && offset_of!(Operations, bind_unit) == 24);
+    assert!(offset_of!(Operations, publish) == 32 && offset_of!(Operations, select_box) == 40);
+    assert!(offset_of!(Operations, record_box) == 48 && offset_of!(Operations, finish) == 56);
 };
 
 /// # Safety
@@ -542,24 +461,24 @@ const _: () = {
 unsafe fn dispatch_locked<R>(
     locked: Locked,
     boxes: u32,
-    context: *mut c_void,
-    ops: &Operations,
-    (prepare, finish): (
-        impl Fn(compiler::Preparation, u32, bool) -> bool,
+    (context, ops): (*mut c_void, &Operations),
+    (mut prepare, finish): (
+        impl FnMut(compiler::Preparation, u32, bool) -> bool,
         impl Fn(compiler::SubmitStep, u32, RunResult),
     ),
     params: impl Fn(u32) -> (u32, R),
+    storage: impl Fn(&R, u32),
     view: impl Fn(&R, u32, u32) -> (JobView, bool),
 ) -> Outcome {
     let driver = Driver {
-        prepare: &prepare,
+        prepare: &mut prepare,
         params: &params,
         // SAFETY: Only declared buffer slots are projected by the native reader.
         buffer: &|i| unsafe { (ops.buffer)(context, i) },
         // SAFETY: The same slot is still live. Scratch reserves each copy or clear.
         bind_buffer: &|i, binding| unsafe { (ops.bind_buffer)(context, i, binding) },
         // SAFETY: Only active, validated storage textures are requested.
-        bind_storage: &|i| unsafe { (ops.bind_storage)(context, i) },
+        bind_storage: &storage,
         // SAFETY: Called only for an address-reading pipeline with a live used list.
         bind_used: &|| unsafe { (ops.bind_used)(context) },
         view: &view,
@@ -572,7 +491,7 @@ unsafe fn dispatch_locked<R>(
         run_box: &|index| {
             // SAFETY: The selected variant and dispatch remain live until
             // record_box, including when a slice fails to submit.
-            let result = unsafe { run_box((ops.select_box)(context, index)) };
+            let result = unsafe { run_box((ops.select_box)(context, index), compiler::decay) };
             // SAFETY: Update this variant before another box may select it.
             unsafe { (ops.record_box)(context, index, result) };
             result
@@ -606,46 +525,6 @@ unsafe extern "C" fn pectin_cs_create(
 
 type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
 type CacheStep = unsafe extern "C" fn(*mut c_void, Cache, u32) -> bool;
-
-/// # Safety
-/// Lend the initialized key and exclusively control the pipeline's list until
-/// return. Each non-null cursor result must reference a complete, immutable
-/// variant_key and report its status through the temporary output without
-/// retaining it. Callbacks are synchronous and must not unwind. Keep the
-/// inserted node live even on failure, and transfer the clone only at Compile.
-// SAFETY: Unique implementation of pectin_cs_get_variant in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_get_variant(
-    key: &pipeline::Key,
-    count: u32,
-    context: *mut c_void,
-    next: NextVariant,
-    perform: CacheStep,
-    describe: unsafe extern "C" fn(*mut c_void) -> Variant,
-    apply: unsafe extern "C" fn(*mut c_void, Step) -> bool,
-) -> bool {
-    pipeline::request(
-        key,
-        count,
-        || {
-            let mut compiled = false;
-            // SAFETY: The exclusive cursor returns a live key or null at list
-            // end. The status slot is writable for this one callback.
-            let candidate = unsafe {
-                next(context, &mut compiled)
-                    .cast::<pipeline::Key>()
-                    .as_ref()
-            }?;
-            Some((candidate, compiled))
-        },
-        // SAFETY: Acquisition steps retain the node and transfer its clone once.
-        |step, serial| unsafe { perform(context, step, serial) },
-        // SAFETY: Lowering completed and populated the variant description.
-        || unsafe { describe(context) },
-        // SAFETY: Only the active, exclusively owned clone is modified.
-        |step| unsafe { apply(context, step) },
-    )
-}
 
 /// # Safety
 /// Supply an exclusive cursor over the live, acyclic list. Advance before

@@ -3,6 +3,17 @@
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. The native caller in
 [`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock, backend allocations, submissions and diagnostics.
 
+[Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
+through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
+Failed records remain in the list so a repeat request reports the previous failure. The native cursor and
+shader clone stay under the lock. Rust selects the texture mask, runs the cleanup passes before hoisting
+and reads the resulting shared size before placing threadgroup buffers.
+
+Binding starts after all boxes compile. The first variant supplies the common sampler and texture fields.
+Rust computes byte spans only for storage bindings. A query-only texture contributes dimensions to the
+parameter block. The timing estimate uses a fused multiply-add on ARM64 and separate operations on Intel
+to match the native slice schedule.
+
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
 and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its
 own names and constant tables. The compiler publishes it before queuing translation. Each accepted job takes a
@@ -70,6 +81,7 @@ Accepted asynchronous jobs publish writes to the backend's existing writer table
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
 individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
 fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
+The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures acquire a variant by key. The configuration fixture also probes prediction,
 configuration bytes and fragment specialization. These three use the comparison archive for those private calls.
 The other synthetic AIR modules link the production compiler.

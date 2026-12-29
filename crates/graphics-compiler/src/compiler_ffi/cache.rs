@@ -1,0 +1,121 @@
+//! One locked cache request, including any lowering of the newly inserted
+//! variant. Mesa owns the clone and its current shared-memory requirement.
+
+use super::{CacheStep, NextVariant, VariantKey};
+use crate::compiler::pipeline::{self, Cache};
+use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
+use core::ffi::c_void;
+use core::mem::offset_of;
+use core::ptr;
+
+type Entry = *mut c_void;
+
+#[repr(C)]
+pub(super) struct Request {
+    context: *mut c_void,
+    current: *const Entry,
+    output: *mut Entry,
+    count: u32,
+    exact: u32,
+    writes: u32,
+}
+
+#[repr(C)]
+struct Program {
+    variant: Variant,
+    shader: *mut c_void,
+    shared: *const u32,
+}
+
+#[repr(C)]
+pub(super) struct Ops {
+    next: NextVariant,
+    perform: CacheStep,
+    describe: unsafe extern "C" fn(*mut c_void) -> Program,
+    apply: unsafe extern "C" fn(*mut c_void, Step, Option<&crate::compiler::Placement>) -> bool,
+    cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
+}
+
+const _: () = {
+    assert!(size_of::<Request>() == 40 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, context) == 0 && offset_of!(Request, current) == 8);
+    assert!(offset_of!(Request, output) == 16 && offset_of!(Request, count) == 24);
+    assert!(offset_of!(Request, exact) == 28 && offset_of!(Request, writes) == 32);
+    assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
+    assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
+    assert!(offset_of!(Program, shared) == 48);
+    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
+    assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
+    assert!(offset_of!(Ops, cleanup) == 32);
+};
+
+impl Request {
+    /// # Safety
+    /// Hold the compiler lock throughout. Each cursor result denotes a live
+    /// immutable key. Current tracks the cursor or new record and output is
+    /// an exclusive, disjoint slot. Keep the node even on failure. Describe
+    /// lends the clone and its shared-size field until Compile or Discard.
+    /// All callbacks are synchronous, never unwind and retain no temporaries.
+    pub(super) unsafe fn resolve(self, key: &VariantKey, ops: &Ops) -> bool {
+        let context = self.context;
+        // SAFETY: The checked layout of VariantKey has no padding. The
+        // comparison includes all explicit reserved bytes of sampler keys.
+        let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
+        let ok = pipeline::request(
+            bytes,
+            self.count,
+            || {
+                let mut compiled = false;
+                // SAFETY: Each step advances the private cursor. The returned
+                // key stays live under the lock, including on a failed hit.
+                let candidate = unsafe {
+                    (ops.next)(context, &mut compiled)
+                        .cast::<pipeline::Key>()
+                        .as_ref()
+                }?;
+                Some((candidate, compiled))
+            },
+            |step, serial| {
+                let argument = if matches!(step, Cache::Lower) {
+                    key.forbidden(self.exact, self.writes)
+                } else {
+                    serial
+                };
+                // SAFETY: Insert publishes the node before lowering. Only
+                // Compile and Discard consume the clone, exactly once.
+                unsafe { (ops.perform)(context, step, argument) }
+            },
+            || {
+                // SAFETY: Lower succeeded, so the active clone is live.
+                let program = unsafe { (ops.describe)(context) };
+                program.variant.prepare(|step| {
+                    let mut placement = None;
+                    match step.stage {
+                        Stage::Hoist => Cleanup::Hoist.run(|pass| {
+                            // SAFETY: Each synchronous pass operates only on this clone.
+                            unsafe { (ops.cleanup)(program.shader, pass) }
+                        }),
+                        Stage::Place => {
+                            // SAFETY: Read the current field after any mailbox
+                            // created during hoisting and before placement.
+                            placement = Some(key.placement(unsafe { *program.shared }));
+                        }
+                        _ => {}
+                    }
+                    // SAFETY: Only Place borrows this temporary layout.
+                    unsafe { (ops.apply)(context, step, placement.as_ref()) }
+                })
+            },
+        );
+        let selected = if ok {
+            // SAFETY: A successful hit or compile left its live node selected.
+            unsafe { *self.current }
+        } else {
+            ptr::null_mut()
+        };
+        // SAFETY: Publish once after lookup or compilation has completed.
+        unsafe { *self.output = selected };
+        ok
+    }
+}

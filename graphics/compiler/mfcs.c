@@ -1131,7 +1131,7 @@ struct variant_context {
 };
 
 static bool
-apply_variant_step(void *data, struct pectin_cs_step step)
+apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_cs_placement *placement)
 {
    struct variant_context *ctx = data;
    nir_shader *s = ctx->s;
@@ -1147,7 +1147,6 @@ apply_variant_step(void *data, struct pectin_cs_step step)
       s->info.shared_size = step.image_end;
       break;
    case CS_HOIST:
-      pectin_cs_cleanup(CS_CLEANUP_HOIST, s, cs_cleanup_pass);
       hoist_imageblock_flushes(s, key->local);
       break;
    case CS_GUARD:
@@ -1170,7 +1169,7 @@ apply_variant_step(void *data, struct pectin_cs_step step)
       return lower_imageblock_flushes(s, lc, phys_wg, p->info.imageblock_shared_base, p->info.imageblock_pixel_bytes);
    }
    case CS_PLACE: {
-      struct tg_place tp = { .layout = pectin_cs_place(s->info.shared_size, key->tg_len) };
+      struct tg_place tp = { .layout = *placement };
       s->info.shared_size = tp.layout.total;
       s->info.shared_memory_explicit_layout = true;
       NIR_PASS(_, s, nir_shader_instructions_pass, place_tg_buffers, nir_metadata_control_flow, &tp);
@@ -1208,7 +1207,7 @@ cs_next_variant(void *context, bool *compiled)
 }
 
 static bool
-cs_lower_variant(struct variant_context *ctx)
+cs_lower_variant(struct variant_context *ctx, uint32_t forbidden)
 {
    struct variant *v = ctx->v;
    const struct variant_key *key = ctx->key;
@@ -1224,8 +1223,7 @@ cs_lower_variant(struct variant_context *ctx)
       .fetches = &v->fetches,
       .nunits = &v->nunits,
       .tex32 = &ctx->tex32,
-      .tmu_forbidden_mask = pectin_cs_forbidden(key->tex_fmt, p->exact_tex_mask,
-                                                p->usage.tex_write_mask, key->raster_reads),
+      .tmu_forbidden_mask = forbidden,
       .max_units = MF_CS_MAX_TEXTURES,
       .ib_w = key->ib_w,
       .ib_h = key->ib_h,
@@ -1237,13 +1235,13 @@ cs_lower_variant(struct variant_context *ctx)
    return !ctx->lc.failed;
 }
 
-static struct pectin_cs_variant
+static struct pectin_cs_program
 cs_describe_variant(void *context)
 {
    const struct variant_context *ctx = context;
    const struct mfcs_pipeline *p = ctx->p;
    const struct variant_key *key = ctx->key;
-   return (struct pectin_cs_variant){
+   const struct pectin_cs_variant variant = {
       .local = {key->local[0], key->local[1], key->local[2]},
       .whole = {key->whole[0], key->whole[1], key->whole[2]},
       .base = p->info.imageblock_shared_base, .pixel_bytes = p->info.imageblock_pixel_bytes,
@@ -1251,6 +1249,7 @@ cs_describe_variant(void *context)
       .bounded = key->bounded, .coarsened = key->coarsened,
       .flush = ctx->lc.has_ib_flush, .buffers = p->info.tg_buffer_mask != 0,
    };
+   return (struct pectin_cs_program){variant, ctx->s, &ctx->s->info.shared_size};
 }
 
 static bool
@@ -1281,7 +1280,7 @@ cs_compile_variant(struct variant_context *ctx)
 }
 
 static bool
-cs_cache_step(void *context, uint8_t step, uint32_t serial)
+cs_cache_step(void *context, uint8_t step, uint32_t argument)
 {
    struct variant_context *ctx = context;
    struct mfcs_pipeline *p = ctx->p;
@@ -1297,10 +1296,10 @@ cs_cache_step(void *context, uint8_t step, uint32_t serial)
       ctx->v->key = *ctx->key;
       ctx->v->next = p->variants;
       p->variants = ctx->v;
-      p->nvariants = serial;
+      p->nvariants = argument;
       break;
    case CS_CACHE_LOWER:
-      return cs_lower_variant(ctx);
+      return cs_lower_variant(ctx, argument);
    case CS_CACHE_DISCARD:
       ralloc_free(ctx->s);
       if (ctx->lc.failed)
@@ -1315,6 +1314,16 @@ cs_cache_step(void *context, uint8_t step, uint32_t serial)
       break;
    case CS_CACHE_COMPILE:
       return cs_compile_variant(ctx);
+   default: abort();
+   }
+   return true;
+}
+
+static bool
+cs_release_step(void *context, uint8_t step, uint32_t unused)
+{
+   const struct variant_context *ctx = context;
+   switch (step) {
    case CS_CACHE_DESTROY:
       mf_compute_destroy(&g_dev, &ctx->v->cp);
       break;
@@ -1326,20 +1335,36 @@ cs_cache_step(void *context, uint8_t step, uint32_t serial)
    return true;
 }
 
+static const struct pectin_cs_cache_ops cs_cache_ops = {
+   .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
+   .apply = apply_variant_step, .cleanup = cs_cleanup_pass,
+};
+
+static struct pectin_cs_request
+cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
+           char *err, size_t err_size, struct variant **output)
+{
+   *ctx = (struct variant_context){.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
+   return (struct pectin_cs_request){ctx, &ctx->v, output, p->nvariants, p->exact_tex_mask, p->usage.tex_write_mask};
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON
 static struct variant *
 get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
 {
-   struct variant_context ctx = {.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
-   const bool ok = pectin_cs_get_variant((const uint8_t *)key, p->nvariants, &ctx, cs_next_variant, cs_cache_step,
-                                         cs_describe_variant, apply_variant_step);
-   return ok ? ctx.v : NULL;
+   struct variant_context ctx;
+   struct variant *output;
+   const struct pectin_cs_request request = cs_request(&ctx, p, key, err, err_size, &output);
+   pectin_cs_compare_variant(key, request, &cs_cache_ops);
+   return output;
 }
+#endif
 
 static void
 cs_release_variants_locked(struct mfcs_pipeline *p)
 {
    struct variant_context ctx = {.p = p, .next = p->variants};
-   pectin_cs_release_variants(&ctx, cs_next_variant, cs_cache_step);
+   pectin_cs_release_variants(&ctx, cs_next_variant, cs_release_step);
 }
 
 #if 0 /* Rust now unpacks both LOD clamps and calls Mesa directly. */
@@ -1431,7 +1456,7 @@ struct cs_submission {
    struct mfcs_pipeline *pipeline;
    const struct mfcs_bindings *bindings;
    const struct pectin_cs_plan *plan;
-   struct variant_key *key;
+   struct variant_context cache;
    struct variant *variants[8];
    struct mf_compute_dispatch *dispatch;
    struct mf_bo *bos, *used_wraps, **used;
@@ -1442,22 +1467,6 @@ struct cs_submission {
    uint64_t start;
 };
 
-#if 0 /* Rust now schedules the selected box without re-entering through C. */
-static struct pectin_cs_result
-cs_run_box(void *context, uint32_t index)
-{
-   const struct cs_submission *job = context;
-   struct variant *v = job->variants[index];
-   job->dispatch->pipeline = &v->cp;
-   const struct pectin_cs_result result = pectin_cs_run(
-      job->plan->boxes[index], cs_size(v->cp.local_size), v->uneven, v->us_per_wg, v->peak_us,
-      cs_submit, job->dispatch, cs_decay);
-   v->us_per_wg = result.us_per_wg;
-   v->peak_us = result.peak_us;
-   return result;
-}
-#endif
-
 static struct pectin_cs_launch
 cs_select_box(void *context, uint32_t index)
 {
@@ -1467,7 +1476,7 @@ cs_select_box(void *context, uint32_t index)
    return (struct pectin_cs_launch){
       .region = job->plan->boxes[index], .physical = cs_size(v->cp.local_size),
       .us_per_wg = v->us_per_wg, .peak_us = v->peak_us, .uneven = v->uneven,
-      .context = job->dispatch, .submit = cs_submit, .decay = cs_decay,
+      .context = job->dispatch, .submit = cs_submit,
    };
 }
 
@@ -1566,37 +1575,11 @@ cs_pending_access(void *context, uint8_t step, uint32_t index, bool read_only)
    return (struct pectin_access){t->handle, t->va, 0, t->owned_bo && read_only};
 }
 
-static bool
-cs_prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
+static struct pectin_cs_request
+cs_begin_variant(void *context, uint32_t index, const struct variant_key *key)
 {
    struct cs_submission *job = context;
-   switch (step) {
-#if 0 /* Rust handles pending storage before compiling the boxes. */
-   case CS_DRAIN:
-      rp_drain_locked();
-      return true;
-   case CS_WAIT_BUFFER: {
-      const struct mfcs_buffer *b = &job->bindings->buffers[index];
-      rp_wait_access_locked(b->handle, b->va, b->owned_bo && read_only);
-      return true;
-   }
-   case CS_WAIT_TEXTURE: {
-      const struct mfcs_texture *t = &job->bindings->textures[index];
-      rp_wait_access_locked(t->handle, t->va, t->owned_bo && read_only);
-      return true;
-   }
-#endif
-
-   case CS_COMPILE_BOX: {
-      const struct pectin_cs_box *box = &job->plan->boxes[index];
-      memcpy(job->key->local, box->local, sizeof(job->key->local));
-      job->key->bounded = box->bounded;
-      job->key->coarsened = box->coarsened;
-      job->variants[index] = get_variant(job->pipeline, job->key, job->err, job->err_size);
-      return job->variants[index] != NULL;
-   }
-   default: abort();
-   }
+   return cs_request(&job->cache, job->pipeline, key, job->err, job->err_size, &job->variants[index]);
 }
 
 static struct pectin_cs_resources
@@ -1610,20 +1593,18 @@ cs_resources(void *context)
                   SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
    _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
    memset(g_scratch->map, 0, CS_PARAM_BYTES);
-#if 0 /* The Rust dispatcher fills the upload after projecting the tables. */
-   pectin_compute_params(g_scratch->map, job->plan->grid, job->key->ib_w, job->key->ib_h, used,
-                         job->bindings->textures);
-#endif
    memset(d, 0, sizeof(*d));
    d->ubo_bo[MFCS_PARAM_UBO] = g_scratch;
    d->ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
+   /* The local dimensions and edge flags can differ across boxes. The
+    * validated sampler, swizzle and imageblock fields are common to all. */
    const struct variant *v = job->variants[0];
    return (struct pectin_cs_resources){
       .words = g_scratch->map, .grid = job->plan->grid,
       .textures = job->bindings->textures, .buffers = job->bindings->buffers,
-      .samplers = job->key->smp, .swizzles = job->key->tex_swz,
+      .samplers = v->key.smp, .swizzles = v->key.tex_swz,
       .units = v->units, .fetches = &v->fetches, .count = v->nunits,
-      .written = job->pipeline->usage.buf_write_mask, .width = job->key->ib_w, .height = job->key->ib_h,
+      .written = job->pipeline->usage.buf_write_mask, .width = v->key.ib_w, .height = v->key.ib_h,
    };
 }
 
@@ -1674,12 +1655,12 @@ cs_bind_buffer(void *context, uint32_t index, struct pectin_cs_binding binding)
 }
 
 static void
-cs_bind_storage(void *context, uint32_t index)
+cs_bind_storage(void *context, uint32_t index, uint32_t span)
 {
    const struct cs_submission *job = context;
    const struct mfcs_texture *t = &job->bindings->textures[index];
    struct mf_compute_dispatch *d = job->dispatch;
-   const uint32_t slot = MFCS_TEX_SSBO_BASE + index, span = tex_byte_span(t);
+   const uint32_t slot = MFCS_TEX_SSBO_BASE + index;
    d->ssbo_bo[slot] = wrap_bo_ex(&job->bos[MFCS_MAX_BUFFERS + index], t->handle, t->va, span,
                                   t->gpu_clean != 0, t->no_post_sync != 0);
    d->ssbo_offset[slot] = t->offset;
@@ -1713,10 +1694,6 @@ cs_view(void *context, uint32_t unit, const struct pectin_tmu_binding *binding, 
    struct cs_submission *job = context;
    const struct variant *v = job->variants[0];
    const struct rp_unit *un = &v->units[unit];
-#if 0 /* Rust now plans the binding directly from the selected unit. */
-   job->binding = pectin_cs_texture(*un, job->bindings->textures, job->key->smp, job->key->tex_swz,
-                                    v->fetches, used, job->bindings->buffers, job->pipeline->usage.buf_write_mask);
-#endif
    job->binding = *binding;
    if (job->binding.format == UINT8_MAX) {
       snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
@@ -1785,49 +1762,13 @@ cs_inputs(void *context)
    return in;
 }
 
-#if 0 /* Retain the previous locked submission sequence for comparison. */
-struct cs_request {
-   struct mfcs_pipeline *pipeline;
-   const struct mfcs_bindings *bindings;
-   char *err;
-   size_t err_size;
-};
-
-static uint8_t
-cs_dispatch_boxes(void *context, const struct pectin_cs_plan *plan, struct variant_key *key)
-{
-   const struct cs_request *request = context;
-   struct mfcs_pipeline *p = request->pipeline;
-   pthread_mutex_lock(&g_lock);
-   /* The kernel restricts joint render/compute dispatch to disjoint sets of pinned allocations. */
-   const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
-   static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
-   struct mf_compute_dispatch d;
-   struct cs_shadow_ref shadows[MF_CS_MAX_TEXTURES] = {0};
-   struct cs_submission job = {
-      .pipeline = p, .bindings = request->bindings, .plan = plan, .key = key, .dispatch = &d,
-      .bos = bos, .shadows = shadows, .err = request->err, .err_size = request->err_size,
-   };
-   static const struct pectin_cs_operations ops = {
-      .prepare = cs_prepare_step, .params = cs_params, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
-      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .view = cs_view, .bind_unit = cs_bind_unit,
-      .publish = cs_publish, .run_box = cs_run_box, .finish = cs_finish_step,
-   };
-   const uint8_t result = pectin_cs_dispatch_locked(p->usage, p->info.buffer_mask, p->info.reads_addresses,
-                                                    pending, pending && g_kio_used->queued_compute, plan->count, &job, &ops);
-   pthread_mutex_unlock(&g_lock);
-   return result == PECTIN_CS_NO_VARIANT && request->err[0] ? PECTIN_CS_FAILED : result;
-}
-#endif
-
 static struct pectin_cs_locked
-cs_lock(void *context, const struct pectin_cs_plan *plan, struct variant_key *key)
+cs_lock(void *context, const struct pectin_cs_plan *plan)
 {
    struct cs_submission *job = context;
    const struct mfcs_pipeline *p = job->pipeline;
    pthread_mutex_lock(&g_lock);
    job->plan = plan;
-   job->key = key;
    /* Joint render/compute dispatch requires disjoint sets of pinned allocations. */
    const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
    return (struct pectin_cs_locked){
@@ -1841,7 +1782,6 @@ cs_unlock(void *context)
 {
    struct cs_submission *job = context;
    job->plan = NULL;
-   job->key = NULL;
    pthread_mutex_unlock(&g_lock);
    return job->err[0] != 0;
 }
@@ -1860,13 +1800,14 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .err = err, .err_size = err_size,
    };
    static const struct pectin_cs_operations ops = {
-      .prepare = cs_prepare_step, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
-      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .bind_unit = cs_bind_unit,
+      .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
+      .bind_used = cs_bind_used, .bind_unit = cs_bind_unit,
       .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
    };
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
-                                            cs_lock, cs_unlock, &ops, &rp_pending_ops, cs_pending_access,
+                                            cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops, cs_bind_storage,
+                                            &rp_pending_ops, cs_pending_access,
                                             cs_shadow_hold, cs_written, cs_resources, cs_view, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);

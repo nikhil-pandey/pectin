@@ -221,6 +221,19 @@ impl WorkgroupBox {
     }
 }
 
+// Match Clang's default contraction on Apple targets. A one-bit change in
+// the estimate can change the number of groups in the next submission.
+pub(crate) fn decay(previous: f32, top: f32) -> f32 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        (top - previous).mul_add(0.1, previous)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        previous + (top - previous) * 0.1
+    }
+}
+
 pub fn run(
     region: WorkgroupBox,
     physical: Dimensions,

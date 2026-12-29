@@ -37,11 +37,11 @@ pub(crate) enum Outcome {
 }
 
 pub(crate) struct Driver<'a, Resources> {
-    pub prepare: &'a dyn Fn(Preparation, u32, bool) -> bool,
+    pub prepare: &'a mut dyn FnMut(Preparation, u32, bool) -> bool,
     pub params: &'a dyn Fn(u32) -> (u32, Resources),
     pub buffer: &'a dyn Fn(u32) -> Buffer,
     pub bind_buffer: &'a dyn Fn(u32, BufferBinding),
-    pub bind_storage: &'a dyn Fn(u32),
+    pub bind_storage: &'a dyn Fn(&Resources, u32),
     pub bind_used: &'a dyn Fn() -> bool,
     pub view: &'a dyn Fn(&Resources, u32, u32) -> (JobView, bool),
     pub bind_unit: &'a dyn Fn(u32, u32, bool, u32) -> bool,
@@ -61,7 +61,7 @@ impl Dispatch {
     pub(crate) fn run<R>(self, pending: bool, queued: bool, driver: Driver<'_, R>) -> Outcome {
         if !self
             .usage
-            .prepare(pending, queued, self.boxes, driver.prepare)
+            .prepare(pending, queued, self.boxes, &mut *driver.prepare)
         {
             // No scratch modifications, copies or allocations before every
             // box has compiled. The caller reports allocation failure if
@@ -75,7 +75,7 @@ impl Dispatch {
         let (units, resources) = (driver.params)(used);
         let mut read_only = 0;
         let mut shadows = 0;
-        let ready = self.bind_storage(&driver, storage, &mut read_only)
+        let ready = self.bind_storage(&driver, &resources, storage, &mut read_only)
             && (!self.reads_addresses || (driver.bind_used)())
             && bind_units(&driver, &resources, units, used, &mut shadows);
         let logging = (driver.publish)(read_only, if ready { units } else { 0 });
@@ -96,7 +96,13 @@ impl Dispatch {
         }
     }
 
-    fn bind_storage<R>(&self, driver: &Driver<'_, R>, storage: u32, read_only: &mut u64) -> bool {
+    fn bind_storage<R>(
+        &self,
+        driver: &Driver<'_, R>,
+        resources: &R,
+        storage: u32,
+        read_only: &mut u64,
+    ) -> bool {
         let mut scratch = Scratch {
             next: (COMPUTE_WORDS * size_of::<u32>()) as u32,
             zero: 0,
@@ -132,7 +138,7 @@ impl Dispatch {
         for index in 0..SLOTS as u32 {
             let bit = 1 << index;
             if storage & bit != 0 {
-                (driver.bind_storage)(index);
+                (driver.bind_storage)(resources, index);
                 if self.usage.tex_write_mask & bit == 0 {
                     *read_only |= 1u64 << (TEXTURE_BASE + index);
                 }

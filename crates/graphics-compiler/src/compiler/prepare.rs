@@ -39,6 +39,21 @@ const _: () = {
 };
 
 impl VariantKey {
+    pub(crate) fn select(&mut self, plan: &Plan, index: u32) {
+        let region = plan.boxes[index as usize];
+        self.local = region.local;
+        self.bounded = region.bounded as u8;
+        self.coarsened = region.coarsened as u8;
+    }
+
+    pub(crate) fn forbidden(&self, exact: u32, writes: u32) -> u32 {
+        super::variant::forbidden(&self.formats, exact, writes, self.raster_reads)
+    }
+
+    pub(crate) fn placement(&self, shared: u32) -> super::Placement {
+        super::place(shared, &self.lengths)
+    }
+
     pub(crate) fn bind<'a>(
         &mut self,
         memory: Memory,

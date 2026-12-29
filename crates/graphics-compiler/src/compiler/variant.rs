@@ -154,7 +154,7 @@ pub(crate) enum Stage {
 pub(crate) struct Step {
     image_end: u32,
     physical: [u16; 3],
-    stage: Stage,
+    pub(crate) stage: Stage,
 }
 
 const _: () = {

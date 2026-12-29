@@ -1,6 +1,9 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
+use super::{CacheStep, NextVariant, Plan, VariantKey, cache};
 use super::{JobView, Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
+use crate::compiler::pipeline;
+use crate::compiler::variant::{Step, Variant};
 use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
@@ -29,10 +32,9 @@ unsafe extern "C" fn pectin_cs_run(
         uneven,
         context,
         submit,
-        decay,
     };
     // SAFETY: The comparison keeps its simulated dispatch live until return.
-    unsafe { super::run_box(launch) }
+    unsafe { super::run_box(launch, |old, top| decay(old, top)) }
 }
 
 /// # Safety
@@ -48,6 +50,8 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
+    prepare: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
+    storage: unsafe extern "C" fn(*mut c_void, u32),
     params: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     view: unsafe extern "C" fn(*mut c_void, u32, u32, &mut JobView) -> bool,
 ) -> Outcome {
@@ -58,19 +62,19 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
         pending,
         queued,
     };
-    // SAFETY: Both callbacks use the live comparison context. The view slot
+    // SAFETY: Callbacks use the live comparison context. The view slot
     // is initialized, exclusive and borrowed only during the callback.
     unsafe {
         super::dispatch_locked(
             locked,
             boxes,
-            context,
-            ops,
+            (context, ops),
             (
-                |step, index, read| (ops.prepare)(context, step, index, read),
+                |step, index, read| prepare(context, step, index, read),
                 |step, index, result| (ops.finish)(context, step, index, result),
             ),
             |used| (params(context, used), ()),
+            |(), index| storage(context, index),
             |(), unit, used| {
                 let mut output = JobView::default();
                 let mips = view(context, unit, used, &mut output);
@@ -142,4 +146,145 @@ unsafe extern "C" fn pectin_cs_stage_key(
         |slot| unsafe { bound_sampler(&samplers[slot]) },
         inline,
     )
+}
+
+// SAFETY: Unique implementation of the value-only pectin_cs_plan ABI.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_cs_plan(
+    groups: Size,
+    threads: Size,
+    grid: Size,
+    bounded: bool,
+    retile_ok: bool,
+    coarsen_ok: bool,
+    has_barrier: bool,
+) -> Plan {
+    compiler::plan(
+        groups.axis,
+        threads.axis,
+        bounded.then_some(grid.axis),
+        retile_ok,
+        coarsen_ok,
+        has_barrier,
+    )
+}
+
+// SAFETY: Unique scalar export declared in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_image_end(base: u32, width: u32, height: u32, bytes: u32) -> u32 {
+    compiler::image_end(base, width, height, bytes)
+}
+
+/// # Safety
+/// Lend the aligned, initialized length array in the variant key for the call.
+// SAFETY: Unique definition matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_place(
+    shared: u32,
+    lengths: &[u16; compiler::BUFFERS],
+) -> compiler::Placement {
+    compiler::place(shared, lengths)
+}
+
+/// # Safety
+/// Keep the locked dispatch context, 31 buffers, 16 textures and all planned
+/// boxes live. The synchronous callback must not unwind or retain the context.
+// SAFETY: Sole implementation of pectin_cs_preflight in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_preflight(
+    usage: Usage,
+    pending: bool,
+    queued: bool,
+    boxes: u32,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
+) -> bool {
+    usage.prepare(pending, queued, boxes, |step, index, read| {
+        // SAFETY: Each step uses a bounded index into its corresponding array.
+        unsafe { perform(context, step, index, read) }
+    })
+}
+
+/// # Safety
+/// Supply a live, initialized texture key array for all MFCS_MAX_TEXTURES slots.
+// SAFETY: Unique implementation of pectin_cs_forbidden in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_forbidden(
+    formats: &[u8; crate::texture::SLOTS],
+    exact: u32,
+    writes: u32,
+    raster: u32,
+) -> u32 {
+    variant::forbidden(formats, exact, writes, raster)
+}
+
+/// # Safety
+/// Lend the aligned, initialized scratch cursor exclusively for the call.
+/// No mapped storage or client pointers cross this boundary.
+// SAFETY: Unique implementation of pectin_cs_buffer in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_buffer(
+    scratch: &mut compiler::Scratch,
+    bytes: u32,
+    client: bool,
+    offset: u32,
+    size: u32,
+    used: bool,
+    written: bool,
+) -> compiler::BufferBinding {
+    scratch.bind(bytes, client, offset, size, used, written)
+}
+
+/// # Safety
+/// Lend the initialized key and exclusively control the pipeline's list until
+/// return. Each non-null cursor result must reference a complete, immutable
+/// variant_key and report its status through the temporary output without
+/// retaining it. Callbacks are synchronous and must not unwind. Keep the
+/// inserted node live even on failure, and transfer the clone only at Compile.
+// SAFETY: Unique implementation of pectin_cs_get_variant in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_get_variant(
+    key: &pipeline::Key,
+    count: u32,
+    context: *mut c_void,
+    next: NextVariant,
+    perform: CacheStep,
+    describe: unsafe extern "C" fn(*mut c_void) -> Variant,
+    apply: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+) -> bool {
+    pipeline::request(
+        key,
+        count,
+        || {
+            let mut compiled = false;
+            // SAFETY: The exclusive cursor returns a live key or null at list
+            // end. The status slot is writable for this one callback.
+            let candidate = unsafe {
+                next(context, &mut compiled)
+                    .cast::<pipeline::Key>()
+                    .as_ref()
+            }?;
+            Some((candidate, compiled))
+        },
+        // SAFETY: Acquisition steps retain the node and transfer its clone once.
+        |step, serial| unsafe { perform(context, step, serial) },
+        || {
+            // SAFETY: Lowering initialized the description. Only the active
+            // clone is modified by the synchronous preparation steps.
+            unsafe { describe(context).prepare(|step| apply(context, step)) }
+        },
+    )
+}
+
+/// # Safety
+/// Supply the same private cursor and live native clone as for dispatch.
+// SAFETY: Unique entry for the variant_nir comparison in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_compare_variant(
+    key: &VariantKey,
+    request: cache::Request,
+    ops: &cache::Ops,
+) -> bool {
+    // SAFETY: The comparison owns its pipeline and result slot exclusively.
+    unsafe { request.resolve(key, ops) }
 }

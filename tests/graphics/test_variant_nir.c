@@ -3,7 +3,9 @@
 static bool capture(struct mf_device *, struct nir_shader *, uint32_t, struct mf_compute_pipeline *, FILE *);
 #define mf_compute_compile capture
 #define main existing_main
+#define PECTIN_COMPILER_COMPARISON 1
 #include "test_coarsen_nir.c"
+#undef PECTIN_COMPILER_COMPARISON
 #undef main
 #include "variant_reference.inc"
 #undef mf_compute_compile

@@ -1,5 +1,6 @@
 /* Run the original dispatch planner and submit loop against the Rust archive.
  * Retain only the fields of the native pipeline and command that they access. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "graphics/compiler/mfcs_dispatch.h"
 #include "graphics/compiler/mfcs_shadow.h"
 #include <assert.h>
@@ -554,7 +555,7 @@ select_binding_box(void *data, uint32_t index)
    return (struct pectin_cs_launch){
       .region.groups = {first + 1, 1, 1}, .physical.axis = {1, 1, 1},
       .us_per_wg = t->box.us_per_wg, .peak_us = t->box.peak_us,
-      .context = &t->box, .submit = submit_binding, .decay = cs_decay,
+      .context = &t->box, .submit = submit_binding,
    };
 }
 
@@ -571,8 +572,8 @@ static void
 compare_bindings(void)
 {
    static const struct pectin_cs_operations ops = {
-      .prepare = bind_prepare, .buffer = read_buffer, .bind_buffer = bind_buffer,
-      .bind_storage = bind_storage, .bind_used = bind_used, .bind_unit = bind_unit,
+      .buffer = read_buffer, .bind_buffer = bind_buffer,
+      .bind_used = bind_used, .bind_unit = bind_unit,
       .publish = publish_bindings, .select_box = select_binding_box, .record_box = record_binding_box,
       .finish = trace_step,
    };
@@ -582,7 +583,7 @@ compare_bindings(void)
       };
       const struct pectin_cs_usage usage = {.tex_query_mask = 2, .tex_write_mask = 1, .tex_read_mask = 0x8001};
       const uint8_t result = pectin_cs_dispatch_locked(usage, 0x40000002, true, false, false, 2, &t, &ops,
-                                                       bind_params, read_view);
+                                                       bind_prepare, bind_storage, bind_params, read_view);
       if (i == 0) {
          assert(result == PECTIN_CS_NO_VARIANT && !t.bound && !t.completion.count);
          continue;

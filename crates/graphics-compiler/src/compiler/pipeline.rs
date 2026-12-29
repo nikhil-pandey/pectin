@@ -1,7 +1,5 @@
 //! Compute template publication and the per-pipeline variant cache.
 //! Native code retains Mesa shaders and stable, individually allocated records.
-use super::variant::{Step, Variant};
-
 #[repr(u8)]
 pub(crate) enum Create {
     NoBackend,
@@ -67,8 +65,7 @@ pub(crate) fn request<'a>(
     count: u32,
     mut next: impl FnMut() -> Option<(&'a Key, bool)>,
     mut perform: impl FnMut(Cache, u32) -> bool,
-    describe: impl FnOnce() -> Variant,
-    apply: impl FnMut(Step) -> bool,
+    prepare: impl FnOnce() -> bool,
 ) -> bool {
     use Cache::*;
     while let Some((candidate, compiled)) = next() {
@@ -85,7 +82,7 @@ pub(crate) fn request<'a>(
     if !perform(Insert, count.wrapping_add(1)) {
         return false;
     }
-    if !perform(Lower, 0) || !describe().prepare(apply) {
+    if !perform(Lower, 0) || !prepare() {
         perform(Discard, 0);
         return false;
     }

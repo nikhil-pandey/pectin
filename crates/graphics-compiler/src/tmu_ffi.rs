@@ -123,6 +123,13 @@ const _: () = {
 
 impl ComputeResources {
     /// # Safety
+    /// Use a validated, bound storage slot in the live, immutable texture table.
+    pub(crate) unsafe fn storage_span(&self, index: u32) -> u32 {
+        // SAFETY: Storage bindings select only fully initialized descriptors.
+        unsafe { (*self.textures)[index as usize].assume_init_ref() }.source_span()
+    }
+
+    /// # Safety
     /// Supply the zeroed, exclusive mapped parameter block and immutable
     /// grid and texture table. Every selected descriptor is initialized.
     pub(crate) unsafe fn upload(&mut self, used: u32) {
