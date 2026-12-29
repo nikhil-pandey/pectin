@@ -12,7 +12,7 @@ use crate::recording::Recording;
 use crate::recording_ffi::{self, Mixer};
 use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
 use crate::v3d;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -63,9 +63,13 @@ pub(crate) struct Operations {
     queue: *mut Queue,
     parts: *const u32,
     now_us: unsafe extern "C" fn() -> u64,
+    order: *const Native,
+    drawn: *mut [Drawn; 256],
+    recovery: *mut crate::submission::Recovery,
+    report: unsafe extern "C" fn(*const c_char, crate::runtime::Failure),
+    describe_wait: unsafe extern "C" fn(i32, *mut c_char, usize),
     #[cfg(feature = "comparison")]
     now_ns: unsafe extern "C" fn() -> u64,
-    failed: unsafe extern "C" fn(i32),
 }
 
 // The command list is borrowed only for dependency checks. V3D retains
@@ -132,13 +136,29 @@ impl Completions for Locked<'_> {
 
     fn failed(&mut self, index: i32) {
         assert!((0..crate::submission::SLOTS).contains(&index));
-        // SAFETY: The failed slot remains available for diagnostics. The
-        // callback can update the queue and release pending receipts.
-        unsafe { (self.0.ops.failed)(index) }
+        // SAFETY: The failed slot remains available for diagnostics. Queue
+        // and recording borrows have ended before releasing pending receipts.
+        unsafe { self.0.ops.fail(index, self.0.ops.describe_wait) }
     }
 }
 
 impl Operations {
+    /// # Safety
+    /// Hold g_lock with no queue, history or recording loan. The formatter
+    /// writes a NUL-terminated diagnostic and retains no pointer to it.
+    unsafe fn fail<T>(&self, fault: T, describe: unsafe extern "C" fn(T, *mut c_char, usize)) {
+        let mut reason = [0; 96];
+        // SAFETY: Snapshot the kernel error and draw count before recovery.
+        unsafe { describe(fault, reason.as_mut_ptr(), reason.len()) };
+        // SAFETY: Recovery holds exclusive access to disjoint globals. The
+        // owners of pending AIR passes keep receipts live until publication.
+        let failure = unsafe {
+            recording_ffi::failed_job(&*self.order, &mut *self.drawn, &mut *self.recovery)
+        };
+        // SAFETY: Logging borrows the completed message only during this call.
+        unsafe { (self.report)(reason.as_ptr(), failure) };
+    }
+
     /// # Safety
     /// Hold the queue lock, release state borrows and supply the backend
     /// responsible for all outstanding submissions.
@@ -194,14 +214,13 @@ const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
-    assert!(offset_of!(Operations, now_us) == 16);
+    assert!(offset_of!(Operations, now_us) == 16 && offset_of!(Operations, order) == 24);
+    assert!(offset_of!(Operations, drawn) == 32 && offset_of!(Operations, recovery) == 40);
+    assert!(offset_of!(Operations, report) == 48 && offset_of!(Operations, describe_wait) == 56);
     #[cfg(feature = "comparison")]
-    {
-        assert!(offset_of!(Operations, now_ns) == 24 && offset_of!(Operations, failed) == 32);
-        assert!(size_of::<Operations>() == 40);
-    }
+    assert!(offset_of!(Operations, now_ns) == 64 && size_of::<Operations>() == 72);
     #[cfg(not(feature = "comparison"))]
-    assert!(offset_of!(Operations, failed) == 24 && size_of::<Operations>() == 32);
+    assert!(size_of::<Operations>() == 64);
 };
 
 #[repr(C)]
@@ -212,7 +231,6 @@ pub(crate) struct Finish<'a> {
     synced: *mut crate::batch::SyncHistory,
     target: *const Buffer,
     twin: *const u32,
-    drawn: *mut [Drawn; 256],
     mix: Mixer,
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
@@ -220,7 +238,7 @@ pub(crate) struct Finish<'a> {
     pub(crate) job: *mut c_void,
     pub(crate) device: *mut c_void,
     job_failed: *const bool,
-    failed: unsafe extern "C" fn(flight::Fault),
+    describe_submission: unsafe extern "C" fn(flight::Fault, *mut c_char, usize),
     trace: unsafe extern "C" fn(i32, u64, i32, u64, bool),
 }
 
@@ -247,7 +265,7 @@ impl flight::Commands for Batch<'_> {
         unsafe {
             recording_ffi::remember_picture(
                 recording,
-                &mut *self.ops.drawn,
+                &mut *self.ops.waits.drawn,
                 &*self.order.color,
                 self.ops.mix,
             )
@@ -322,7 +340,7 @@ impl flight::Commands for Batch<'_> {
 
     fn failed(&self, fault: flight::Fault) {
         // SAFETY: Diagnostics and recovery run with no outstanding state loan.
-        unsafe { (self.ops.failed)(fault) }
+        unsafe { self.ops.waits.fail(fault, self.ops.describe_submission) }
     }
 
     fn publish(&self, sequence: u64) {
@@ -418,13 +436,13 @@ unsafe extern "C" fn pectin_finish_batch(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, waits) == 0 && offset_of!(Ops, client) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
-    assert!(offset_of!(Ops, drawn) == 48 && offset_of!(Ops, mix) == 56);
-    assert!(offset_of!(Ops, trace_picture) == 64 && offset_of!(Ops, uploads) == 72);
-    assert!(offset_of!(Ops, streams) == 80 && offset_of!(Ops, job) == 88);
-    assert!(offset_of!(Ops, device) == 96 && offset_of!(Ops, job_failed) == 104);
-    assert!(offset_of!(Ops, failed) == 112 && offset_of!(Ops, trace) == 120);
+    assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
+    assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, streams) == 72);
+    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
+    assert!(offset_of!(Ops, job_failed) == 96 && offset_of!(Ops, describe_submission) == 104);
+    assert!(offset_of!(Ops, trace) == 112);
 };

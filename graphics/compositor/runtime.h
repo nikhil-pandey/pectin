@@ -6,7 +6,6 @@
 #include "schedule.h"
 
 enum { PECTIN_WS_OFF, PECTIN_WS_ON, PECTIN_WS_CHECK_RESUME };
-struct pectin_ws_failure { uint64_t number, seconds; };
 struct pectin_switches { uint64_t next; uint8_t bytes[256]; };
 struct pectin_ws_statistics {
    uint64_t draws, declined, failures, tris, fused_encs, hw_clears;

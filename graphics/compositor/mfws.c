@@ -272,15 +272,20 @@ mfws_off(const char *word)
 static const struct pectin_order g_order;
 
 static void
-go_dead(const char *why)
+report_failure(const char *why, struct pectin_ws_failure failure)
 {
-   const struct pectin_ws_failure failure = pectin_ws_failed_job(&g_order, g_drawn, &g_recovery);
    if (!failure.seconds) {
       logf_("mfws: %s (failure #%llu, continuing after GPU reset)", why, (unsigned long long)failure.number);
       return;
    }
    logf_("mfws: %s (failure #%llu) - GPU path off for %llu s", why, (unsigned long long)failure.number,
          (unsigned long long)failure.seconds);
+}
+
+static void
+go_dead(const char *why)
+{
+   report_failure(why, pectin_ws_failed_job(&g_order, g_drawn, &g_recovery));
 }
 
 /* ---- shaders ---------------------------------------------------------------- */
@@ -378,18 +383,17 @@ mfws_last_kr(const struct mf_iokit *client)
 }
 
 static void
-wait_failed(int idx)
+describe_wait(int idx, char *why, size_t size)
 {
    const struct pectin_flight *sl = &g_queue.jobs[idx];
-   char why[96];
-   snprintf(why, sizeof(why), "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(g_dev.backend),
+   snprintf(why, size, "WAIT_SEQNO failed (kr 0x%x, %u draws, target %ux%u)", mfws_last_kr(g_dev.backend),
             sl->draws, sl->width, sl->height);
-   go_dead(why);
 }
 
 static const struct pectin_wait_ops g_wait = {
    .queue = &g_queue, .parts = &g_batch.record.parts,
-   .now_us = now_us, .failed = wait_failed,
+   .now_us = now_us, .order = &g_order, .drawn = g_drawn, .recovery = &g_recovery,
+   .report = report_failure, .describe_wait = describe_wait,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    .now_ns = mf_perf_now_ns,
 #endif
@@ -599,18 +603,16 @@ submit_commands(const struct mf_submit_cl *commands)
 #endif
 
 static void
-submission_failed(uint32_t fault)
+describe_submission(uint32_t fault, char *why, size_t size)
 {
    if (fault == PECTIN_OVERFLOW) {
-      go_dead("job encoding overflowed");
+      snprintf(why, size, "job encoding overflowed");
       return;
    }
    const bool async = fault == PECTIN_FAILED_ASYNC;
-   char why[96];
-   snprintf(why, sizeof(why), "%s failed (kr 0x%x, %u draws, target %ux%u)",
+   snprintf(why, size, "%s failed (kr 0x%x, %u draws, target %ux%u)",
             async ? "SUBMIT_CL2" : "SUBMIT_CL", mfws_last_kr(async ? g_dev.backend : &g_kio),
             g_batch.record.progress.draws, g_batch.dst.width, g_batch.dst.height);
-   go_dead(why);
 }
 
 /* ---- synctrack: textures already cache-synced at their current content ----
@@ -635,10 +637,10 @@ trace_submission(int idx, uint64_t elapsed_us, int load, uint64_t render_px, boo
 
 static const struct pectin_finish g_finish = {
    .waits = &g_wait, .client = &g_dev.backend, .sources = &g_batch.foreign, .synced = &g_synced,
-   .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .drawn = g_drawn, .mix = hash_bytes,
+   .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .mix = hash_bytes,
    .trace_picture = trace_picture, .uploads = &g_uploads, .streams = stream_buffers,
    .job = &g_batch.job, .device = &g_dev, .job_failed = &g_batch.job.failed,
-   .failed = submission_failed, .trace = trace_submission,
+   .describe_submission = describe_submission, .trace = trace_submission,
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON

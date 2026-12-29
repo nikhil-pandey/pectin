@@ -147,6 +147,18 @@ unsafe extern "C" fn pectin_ws_failed_job(
     history: &mut [Drawn; 256],
     recovery: &mut Recovery,
 ) -> Failure {
+    // SAFETY: The native draw and pool failures release their storage loans.
+    unsafe { failed_job(order, history, recovery) }
+}
+
+/// # Safety
+/// Hold the queue lock with disjoint recovery and history, and keep every
+/// pending AIR receipt live until its release store.
+pub(crate) unsafe fn failed_job(
+    order: &Native,
+    history: &mut [Drawn; 256],
+    recovery: &mut Recovery,
+) -> Failure {
     // SAFETY: The native lock grants exclusive access between callbacks.
     let mut jobs = unsafe { order.driver() };
     recording::failed(&mut jobs, history, recovery, |address| {
