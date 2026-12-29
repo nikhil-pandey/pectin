@@ -16,10 +16,5 @@ static_assert(offsetof(Descriptor, control) == 0 && offsetof(Descriptor, low) ==
 static_assert(offsetof(Descriptor, high) == 8);
 static_assert(sizeof(Segment) == 16 && alignof(Segment) == 8);
 static_assert(offsetof(Segment, address) == 0 && offsetof(Segment, bytes) == 8);
-extern "C" uint32_t pectin_sdhci_internal_clock(uint32_t, uint32_t) noexcept;
-
-inline uint32_t internal_clock(uint32_t source, uint32_t target) noexcept {
-    return pectin_sdhci_internal_clock(source, target);
-}
 
 } // namespace pectin::sdhci

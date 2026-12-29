@@ -326,12 +326,14 @@ bool enable_clock(uint32_t target_hz, uint32_t clk) noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool set_clock(uint32_t target_hz) noexcept {
     gate_clock();
     if (target_hz == 0u) return true;
     const uint32_t clk = internal_clock(g_ctl.base_clock_hz, target_hz);
     return enable_clock(target_hz, clk);
 }
+#endif
 
 bool wait_inhibit(uint32_t mask, uint32_t timeout_ms) noexcept {
     const Deadline dl(static_cast<uint64_t>(timeout_ms) * 1000ULL);
@@ -819,20 +821,8 @@ bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept
     return ok;
 }
 #else
-// Reinitialization can enter transfer again with a separate request.
-struct RetryRequest {
-    uint64_t lba;
-    uint32_t count;
-    bool read;
-    uint8_t *buffer;
-    const Segment *segments = nullptr;
-    uint32_t segment_count = 0;
-    void *cache = nullptr;
-};
-
-EngineRequest engine_request(void *p) noexcept {
-    const auto &request = *static_cast<RetryRequest *>(p);
-    return {request.lba, g_ctl.desc_pa, request.count, g_ctl.capacity.blocks(), request.read,
+EngineRequest engine_request(const RetryRequest *request) noexcept {
+    return {request->lba, g_ctl.desc_pa, request->count, g_ctl.capacity.blocks(), request->read,
             g_ctl.sdhc, g_ctl.has_cmd23, g_ctl.use_adma2 && g_ctl.desc_va};
 }
 
@@ -850,38 +840,33 @@ constexpr EngineOps kEngineOps{
         if (spin) __asm__ volatile("yield");
         else udelay(1u);
     },
-    [](void *p, uint32_t block) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
+    [](const RetryRequest *request, uint32_t block) noexcept {
         auto *data_port = reinterpret_cast<volatile uint32_t *>(g_ctl.mmio.raw() + command::data);
-        auto *words = reinterpret_cast<uint32_t *>(request.buffer + static_cast<size_t>(block) * 512u);
-        if (request.read) {
+        auto *words = reinterpret_cast<uint32_t *>(request->buffer + static_cast<size_t>(block) * 512u);
+        if (request->read) {
             for (uint32_t w = 0; w < 128u; ++w) words[w] = *data_port;
         } else {
             for (uint32_t w = 0; w < 128u; ++w) *data_port = words[w];
         }
         __asm__ volatile("dsb sy" ::: "memory");
     },
-    [](void *p) noexcept -> Scatter {
-        const auto &request = *static_cast<RetryRequest *>(p);
-        if (request.segments)
-            return {g_ctl.desc_va, request.segments, kMaxAdmaDescs, request.segment_count};
+    [](const RetryRequest *request) noexcept -> Scatter {
+        if (request->segments)
+            return {g_ctl.desc_va, request->segments, kMaxAdmaDescs, request->segment_count};
         return {g_ctl.desc_va, g_ctl.dma_segs, kMaxAdmaDescs, g_ctl.dma_seg_count};
     },
     [](uint32_t count) noexcept { cpu_cache_clean_inv(g_ctl.desc_va, static_cast<size_t>(count) * sizeof(Descriptor)); },
-    [](void *p, uint32_t bytes) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
-        void *cache = request.segments ? request.cache : g_ctl.bounce;
+    [](const RetryRequest *request, uint32_t bytes) noexcept {
+        void *cache = request->segments ? request->cache : g_ctl.bounce;
         if (cache) cpu_cache_clean_inv(cache, bytes);
     },
-    [](void *p, uint32_t st, uint32_t aerr, uint32_t cerr) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
+    [](const RetryRequest *request, uint32_t st, uint32_t aerr, uint32_t cerr) noexcept {
         klog("[pectin:sd] ADMA2 err st=0x%08x admaErr=0x%x acmdErr=0x%x lba=%llu cnt=%u\n",
-             st, aerr, cerr, static_cast<unsigned long long>(request.lba), request.count);
+             st, aerr, cerr, static_cast<unsigned long long>(request->lba), request->count);
     },
-    [](void *p, uint32_t st) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
+    [](const RetryRequest *request, uint32_t st) noexcept {
         klog("[pectin:sd] ADMA2 transfer timeout lba=%llu cnt=%u rd=%d st=0x%08x\n",
-             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0, st);
+             static_cast<unsigned long long>(request->lba), request->count, request->read ? 1 : 0, st);
     },
 };
 
@@ -894,24 +879,21 @@ bool transfer_adma2_once(uint64_t lba, uint32_t count, bool is_read,
 }
 
 constexpr RetryOps kRetryOps{
-    [](void *p) noexcept -> RetrySettings {
-        const auto &request = *static_cast<RetryRequest *>(p);
-        return {g_ctl.active_mhz, g_ctl.use_adma2 && request.buffer == g_ctl.bounce, g_ctl.uhs_1v8, g_ctl.recovering};
+    [](const RetryRequest *request) noexcept -> RetrySettings {
+        return {g_ctl.active_mhz, g_ctl.use_adma2 && request->buffer == g_ctl.bounce, g_ctl.uhs_1v8, g_ctl.recovering};
     },
     &kEngineOps,
     engine_request,
     []() noexcept { return g_ctl.cd_enabled && card_physically_absent_fast(); },
-    [](void *p) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
+    [](const RetryRequest *request) noexcept {
         klog("[pectin:sd] transfer aborted: card removed (lba=%llu cnt=%u rd=%d)\n",
-             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0);
+             static_cast<unsigned long long>(request->lba), request->count, request->read ? 1 : 0);
     },
     [](uint32_t loops) noexcept { klog("[pectin:sd] retuning failed (loops=%u)\n", loops); },
     [](uint32_t us) noexcept { udelay(us); },
-    [](void *p, bool adma) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
+    [](const RetryRequest *request, bool adma) noexcept {
         klog("[pectin:sd] transfer failed after 3 attempts (lba=%llu cnt=%u rd=%d adma=%d)\n",
-             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0, adma ? 1 : 0);
+             static_cast<unsigned long long>(request->lba), request->count, request->read ? 1 : 0, adma ? 1 : 0);
     },
     []() noexcept { return g_ctl.health; },
     [](bus::Health health) noexcept { g_ctl.health = health; },
@@ -927,7 +909,6 @@ constexpr RetryOps kRetryOps{
         g_ctl.speed_limit = next;
         return read_only;
     },
-    []() noexcept { return init_card_locked(true); },
     [](bool read_only) noexcept {
         g_ctl.recovering = false;
         g_ctl.read_only = read_only;
@@ -936,18 +917,16 @@ constexpr RetryOps kRetryOps{
         __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
         klog("[pectin:sd] card did not come back at %u MHz -> offline\n", next);
     },
-    [](void *p, uint32_t count) noexcept {
-        return static_cast<RetryRequest *>(p)->buffer != g_ctl.bounce || count <= g_ctl.capacity.blocks();
+    [](const RetryRequest *request, uint32_t count) noexcept {
+        return request->buffer != g_ctl.bounce || count <= g_ctl.capacity.blocks();
     },
     led::sd_request,
 };
 
+extern const bus::Card kCard;
+
 bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    RetryRequest request{lba, count, is_read, buf};
-    TuningPort port;
-    const auto commands = command::callbacks(port);
-    const auto tuner = bus::make_tuner(port, commands);
-    return pectin_sdhci_retry(&kRetryOps, &tuner, &request, count);
+    return pectin_sdhci_retry(&kCard, lba, count, is_read, buf);
 }
 #endif
 
@@ -974,15 +953,21 @@ bool verify_lba0_gpt() noexcept {
 
 void power_off_slot_locked() noexcept {
     if (!g_ctl.mmio.valid()) return;
+#ifdef PECTIN_CPP_REFERENCE
     (void)set_clock(0u);
+#else
+    gate_clock();
+#endif
     g_ctl.mmio.wr32(kRegHostCtl1, 0u);
     g_ctl.mmio.wr16(kRegHostCtl2_16, 0u);
     gio_set_sd_rails(false, false);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool g_cmd0_failed = false;
 /* Set when a pass ends with no card response at all (CMD8 and every CMD55 timed out). */
 bool g_no_card_response = false;
+#endif
 uint64_t g_pass_start_us = 0;
 
 /* Every step of an init pass is bounded on its own; this caps the whole pass. */
@@ -1120,21 +1105,15 @@ struct CardBus {
     bool select(bus::Mode mode, unsigned limit) const { return switch_cmd6_mode(mode, limit); }
 #else
 struct CardBus : TuningPort {
-    RetryRequest request{};
-    uint8_t *saved = nullptr;
-
-    const RetryOps &retry_ops() const { return kRetryOps; }
     uint64_t blocks() const { return g_ctl.block_count; }
-    RetryRequest *reader(uint32_t count) {
-        request = {0, count, true, g_ctl.bounce};
-        return &request;
-    }
-    void snapshot(uint32_t bytes) {
+    uint8_t *bounce() const { return g_ctl.bounce; }
+    const uint8_t *snapshot(uint32_t bytes) const {
         // Keep the existing scratch offset, including during nested recovery.
-        saved = g_ctl.bounce + 4096u;
+        uint8_t *saved = g_ctl.bounce + 4096u;
         mem_copy(saved, g_ctl.bounce, bytes);
+        return saved;
     }
-    bool matches(uint32_t bytes) const {
+    bool matches(const uint8_t *saved, uint32_t bytes) const {
         for (uint32_t i = 0; i < bytes; ++i) {
             if (g_ctl.bounce[i] != saved[i]) return false;
         }
@@ -1195,11 +1174,13 @@ struct CardBus : TuningPort {
 static_assert(kRespNone == 0 && kResp136 == 9 && kResp48 == 0x1a && kResp48NoCrc == 2 && kResp48Busy == 0x1b);
 static_assert(kAcmd41TimeoutUs == 1000000);
 
+bool begin_card_pass(bool allow_uhs_1v8) noexcept;
+void publish_card(void *, Identification card, bus::Selection selected) noexcept;
+
 constexpr StartOps kStartOps{
     []() noexcept { return now_usec(); },
     [](uint32_t us) noexcept { udelay(us); },
     [](uint32_t index) noexcept {
-        if (index == 0) g_cmd0_failed = true;
         if (index == 11)
             klog("[pectin:sd] CMD11 1.8V switch failed -> retrying clean 3.3V init\n");
         else
@@ -1207,7 +1188,6 @@ constexpr StartOps kStartOps{
     },
     [](const PowerReport *r) noexcept {
         if (!r->ready) {
-            g_no_card_response = r->no_response;
             klog("[pectin:sd] ACMD41 timeout after %llu ms (%u tries, CMD55 fail=%u ACMD41 fail=%u, v2=%d ocr=0x%08x) "
                  "-> card not usable\n",
                  static_cast<unsigned long long>(r->ms), r->attempts, r->cmd55_failures,
@@ -1223,7 +1203,6 @@ constexpr StartOps kStartOps{
         g_ctl.uhs_1v8 = true;
         klog("[pectin:sd] CMD11 1.8V UHS-I signaling switch OK! (ocr=0x%08x)\n", ocr);
     },
-    []() noexcept { return pass_budget_ok("CMD2"); },
     [](const uint32_t *words) noexcept {
         for (unsigned i = 0; i < 4; ++i) g_ctl.cid[i] = words[i];
     },
@@ -1241,12 +1220,43 @@ constexpr StartOps kStartOps{
              scr[0], scr[1], scr[2], scr[3], counted ? 1 : 0);
     },
     [](uint8_t speed) noexcept { g_ctl.speed_class = speed; },
+    []() noexcept {
+        int no_uhs = 0;
+        kpi_PE_parse_boot_argn("pectin_sdhci_no_uhs", &no_uhs, sizeof(no_uhs));
+        return no_uhs != 0;
+    },
+    begin_card_pass,
+    [](void *) noexcept {
+        int max_mhz = 200;
+        kpi_PE_parse_boot_argn("pectin_sdhci_mhz", &max_mhz, sizeof(max_mhz));
+        return ModeRequest{max_mhz, g_ctl.speed_limit, g_ctl.uhs_1v8};
+    },
+    publish_card,
+    [](bool no_response) noexcept {
+        if (no_response)
+            klog("[pectin:sd] no response to CMD8/CMD55 at 3.3V -> no card in the slot, skipping 3.3V retry\n");
+        else
+            klog("[pectin:sd] UHS-I init pass failed -> falling back to 3.3V High-Speed\n");
+    },
+    power_off_slot_locked,
+    [](bool ok, uint64_t ms) noexcept {
+        klog("[pectin:sd] card init %s in %llu ms\n", ok ? "OK" : "FAILED", static_cast<unsigned long long>(ms));
+    },
 };
-#endif
 
+// All invocation-specific state lives on the Rust stack. The slot lock
+// serializes this stateless port and its controller, including verification.
+CardBus g_card_port;
+constexpr auto kCommands = command::callbacks(g_card_port);
+constexpr auto kTuner = bus::make_tuner(g_card_port, kCommands);
+constexpr auto kCard = bus::make_card(g_card_port, kTuner, kRetryOps, kStartOps);
+
+bool begin_card_pass(bool allow_uhs_1v8) noexcept {
+#else
 bool init_card_pass(bool allow_uhs_1v8) noexcept {
     g_cmd0_failed = false;
     g_no_card_response = false;
+#endif
     g_pass_start_us = now_usec();
     const uint32_t cap0 = g_ctl.mmio.rd32(kRegCap0);
     const uint32_t cap1 = g_ctl.mmio.rd32(kRegCap1);
@@ -1289,9 +1299,14 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     g_ctl.mmio.wr32(kRegIntSigEn, (g_ctl.irq_enabled && g_ctl.cd_enabled) ? kIntCdBits : 0u);
     g_ctl.mmio.wr32(command::interrupt, 0xFFFFFFFFu);
 
-    if (!set_clock(400000u)) return false;
+#ifndef PECTIN_CPP_REFERENCE
+    return true;
+}
+#endif
 
 #ifdef PECTIN_CPP_REFERENCE
+    if (!set_clock(400000u)) return false;
+
     uint32_t resp[4] = {};
     if (!send_cmd(0u, 0u, kRespNone, nullptr)) {
         g_cmd0_failed = true;
@@ -1405,28 +1420,21 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     if (send_cmd(55u, g_ctl.rca, kResp48, resp) && read_small_pio(13u, 0u, 64u, ssr)) {
         g_ctl.speed_class = ssr[8];
     }
-#else
-    TuningPort hardware;
-    const auto commands = command::callbacks(hardware);
-    const auto tuner = bus::make_tuner(hardware, commands);
-    const auto card = pectin_sdhci_identify(&kStartOps, &tuner, allow_uhs_1v8);
-    if (!card.ok) return false;
-    const uint32_t cid3 = card.cid3, cid2 = card.cid2, csd_ver = card.version;
-#endif
 
     if (!pass_budget_ok("bus speed switch")) return false;
     int max_mhz = 200;
     kpi_PE_parse_boot_argn("pectin_sdhci_mhz", &max_mhz, sizeof(max_mhz));
-#ifdef PECTIN_CPP_REFERENCE
     if (g_ctl.speed_limit && (max_mhz <= 0 || unsigned(max_mhz) > g_ctl.speed_limit)) max_mhz = int(g_ctl.speed_limit);
     CardBus port;
     const auto selected = bus::negotiate(port, g_ctl.uhs_1v8, max_mhz);
-#else
-    CardBus port;
-    const auto selected = bus::negotiate(port, g_ctl.uhs_1v8, max_mhz, g_ctl.speed_limit);
-#endif
     if (selected.name) g_ctl.mode_name = selected.name;
     if (!selected.mhz) return false;
+#else
+void publish_card(void *, Identification card, bus::Selection selected) noexcept {
+    const uint32_t cid3 = card.cid3, cid2 = card.cid2, csd_ver = card.version;
+    if (selected.name) g_ctl.mode_name = selected.name;
+    if (!selected.mhz) return;
+#endif
     g_ctl.active_mhz = selected.mhz;
 
     g_ctl.read_only = false;
@@ -1443,7 +1451,9 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
          g_ctl.read_only ? 1 : 0,
          static_cast<unsigned long long>(g_ctl.block_count),
          static_cast<unsigned long long>(g_ctl.capacity_bytes / (1024ULL * 1024ULL)));
+#ifdef PECTIN_CPP_REFERENCE
     return true;
+#endif
 }
 
 bool init_card_locked(bool skip_cd_detect) noexcept {
@@ -1454,6 +1464,9 @@ bool init_card_locked(bool skip_cd_detect) noexcept {
     }
     /* Card detect before the rail power cycle: an empty slot is never powered or probed. */
     if (!skip_cd_detect && detect_card() == CardDetect::Absent) return false;
+#ifndef PECTIN_CPP_REFERENCE
+    return pectin_sdhci_initialize(&kCard);
+#else
 
     const uint64_t t0 = now_usec();
     bool ok = false;
@@ -1479,6 +1492,7 @@ bool init_card_locked(bool skip_cd_detect) noexcept {
     klog("[pectin:sd] card init %s in %llu ms\n", ok ? "OK" : "FAILED",
          static_cast<unsigned long long>((now_usec() - t0) / 1000ULL));
     return ok;
+#endif
 }
 
 /* =========================================================================

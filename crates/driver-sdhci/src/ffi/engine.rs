@@ -7,6 +7,19 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
+// Native I/O borrows this immutable request only during a callback.
+// Its raw buffer mappings can be reused by a nested verification.
+#[repr(C)]
+pub struct Buffer {
+    pub(super) lba: u64,
+    pub(super) count: u32,
+    pub(super) read: bool,
+    pub(super) buffer: *mut u8,
+    pub(super) segments: *const Segment,
+    pub(super) segment_count: u32,
+    pub(super) cache: *mut c_void,
+}
+
 #[repr(C)]
 struct Scatter {
     table: *mut MaybeUninit<Descriptor>,
@@ -24,15 +37,20 @@ pub struct EngineOps {
     deadline: unsafe extern "C" fn(u64) -> u64,
     expired: unsafe extern "C" fn(u64) -> bool,
     pause: unsafe extern "C" fn(bool),
-    block: unsafe extern "C" fn(*mut c_void, u32),
-    scatter: unsafe extern "C" fn(*mut c_void) -> Scatter,
+    block: unsafe extern "C" fn(&Buffer, u32),
+    scatter: unsafe extern "C" fn(&Buffer) -> Scatter,
     clean_table: unsafe extern "C" fn(u32),
-    clean_data: unsafe extern "C" fn(*mut c_void, u32),
-    error: unsafe extern "C" fn(*mut c_void, u32, u32, u32),
-    timeout: unsafe extern "C" fn(*mut c_void, u32),
+    clean_data: unsafe extern "C" fn(&Buffer, u32),
+    error: unsafe extern "C" fn(&Buffer, u32, u32, u32),
+    timeout: unsafe extern "C" fn(&Buffer, u32),
 }
 
 const _: () = {
+    assert!(size_of::<Buffer>() == 48 && align_of::<Buffer>() == 8);
+    assert!(offset_of!(Buffer, lba) == 0 && offset_of!(Buffer, count) == 8);
+    assert!(offset_of!(Buffer, read) == 12 && offset_of!(Buffer, buffer) == 16);
+    assert!(offset_of!(Buffer, segments) == 24 && offset_of!(Buffer, segment_count) == 32);
+    assert!(offset_of!(Buffer, cache) == 40);
     assert!(size_of::<Request>() == 32 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, lba) == 0 && offset_of!(Request, descriptor_address) == 8);
     assert!(offset_of!(Request, blocks) == 16 && offset_of!(Request, capacity) == 20);
@@ -53,7 +71,7 @@ const _: () = {
 
 pub(super) struct Device<'a> {
     pub(super) ops: &'a EngineOps,
-    pub(super) context: *mut c_void,
+    pub(super) context: &'a Buffer,
 }
 
 impl Port for Device<'_> {
@@ -150,7 +168,7 @@ impl Port for Device<'_> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sdhci_adma(
     ops: &EngineOps,
-    context: *mut c_void,
+    context: &Buffer,
     request: Request,
 ) -> bool {
     request.adma(&Device { ops, context })

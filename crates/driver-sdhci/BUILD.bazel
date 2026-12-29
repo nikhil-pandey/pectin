@@ -9,6 +9,7 @@ exports_files(
         "native/command.hpp",
         "native/engine.hpp",
         "native/retry.hpp",
+        "native/start.hpp",
         "native/transfer.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],

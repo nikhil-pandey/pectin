@@ -87,8 +87,9 @@ pub trait Port {
     fn start_clock(&self, target_hz: u32, control: u32) -> bool;
     fn blocks(&self) -> u64;
     fn reader(&self, blocks: u32) -> impl retry::Port + '_;
-    fn snapshot(&self, bytes: u32);
-    fn matches(&self, bytes: u32) -> bool;
+    type Snapshot;
+    fn snapshot(&self, bytes: u32) -> Self::Snapshot;
+    fn matches(&self, saved: Self::Snapshot, bytes: u32) -> bool;
     fn log_tuning(&self, mode: u8, limit: u32, result: Tuning, verified: bool);
 }
 
@@ -183,8 +184,8 @@ fn verify(card: &impl Port) -> bool {
     if !retry::run(&card.reader(blocks), blocks) {
         return false;
     }
-    card.snapshot(bytes);
-    retry::run(&card.reader(blocks), blocks) && card.matches(bytes)
+    let saved = card.snapshot(bytes);
+    retry::run(&card.reader(blocks), blocks) && card.matches(saved, bytes)
 }
 
 fn tune_and_verify(card: &impl Port, mode: u8, limit: u32) -> bool {
@@ -206,10 +207,8 @@ fn high_speed(card: &impl Port) {
     card.write_control1(card.read_control1() | 4);
 }
 
-fn clock(card: &impl Port, mhz: u32) -> bool {
-    // Negotiation requests 1..=200 MHz. Read the source frequency after
-    // the native controller gates the clock and selects BCM2712 pin timing.
-    let hz = mhz * 1_000_000;
+pub fn clock(card: &impl Port, hz: u32) -> bool {
+    // Read the source after gating the clock and selecting BCM2712 pin timing.
     let source = card.prepare_clock();
     card.start_clock(hz, internal_clock(source, hz))
 }
@@ -247,7 +246,7 @@ pub fn negotiate(
             }
             control(card, mode);
             high_speed(card);
-            if !clock(card, mhz) {
+            if !clock(card, mhz * 1_000_000) {
                 continue;
             }
             if mode == DDR50 {
@@ -255,7 +254,7 @@ pub fn negotiate(
                     continue;
                 }
             } else if !tune_and_verify(card, mode, current) {
-                clock(card, 25);
+                clock(card, 25_000_000);
                 continue;
             }
             return (Some(name), mhz);
@@ -275,5 +274,8 @@ pub fn negotiate(
             mhz = 25;
         }
     }
-    (Some(name), if clock(card, mhz) { mhz } else { 0 })
+    (
+        Some(name),
+        if clock(card, mhz * 1_000_000) { mhz } else { 0 },
+    )
 }

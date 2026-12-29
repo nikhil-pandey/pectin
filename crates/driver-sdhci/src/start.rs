@@ -1,10 +1,11 @@
-//! Card activation and identification from sdhci_bcm2712.cpp at 274b010.
+//! Initialization, activation and identification from sdhci_bcm2712.cpp at cf1ce10.
 #![forbid(unsafe_code)]
 
-use crate::bus::Tuner;
+use crate::bus::{self, Tuner};
 use crate::card;
 use crate::command::{Host, Request};
 use crate::transfer;
+use core::ffi::CStr;
 
 const RESPONSE_48: u32 = 0x1a;
 const RESPONSE_136: u32 = 9;
@@ -20,20 +21,23 @@ pub struct PowerReport {
     pub ocr: u32,
     pub v2: bool,
     pub ready: bool,
-    pub no_response: bool,
 }
 
 #[repr(C)]
-#[derive(Default)]
 pub struct Identification {
     pub cid3: u32,
     pub cid2: u32,
     pub version: u32,
-    pub ok: bool,
 }
 
-pub trait Port {
-    fn tuner(&self) -> &impl Tuner;
+#[repr(C)]
+pub struct ModeRequest {
+    pub requested: i32,
+    pub speed_limit: u32,
+    pub low_voltage: bool,
+}
+
+pub trait Port: bus::Port {
     fn now(&self) -> u64;
     fn delay(&self, us: u32);
     fn failed(&self, index: u32);
@@ -41,13 +45,25 @@ pub trait Port {
     fn high_capacity(&self, enabled: bool);
     fn switch_voltage(&self) -> bool;
     fn voltage_ready(&self, ocr: u32);
-    fn time_left(&self) -> bool;
     fn cid(&self, words: &[u32; 4]);
     fn rca(&self, address: u32);
     fn capacity(&self, bytes: u64, blocks: u64);
     fn wide(&self);
     fn scr(&self, bytes: &[u8; 8], counted: bool);
     fn speed(&self, class: u8);
+    fn disable_uhs(&self) -> bool;
+    fn begin_pass(&self, allow_1v8: bool) -> bool;
+    fn mode_request(&self) -> ModeRequest;
+    fn publish(&self, id: Identification, name: Option<&'static CStr>, mhz: u32);
+    fn report_retry(&self, no_response: bool);
+    fn power_off(&self);
+    fn finish(&self, ok: bool, ms: u64);
+}
+
+enum Failure {
+    Cmd0,
+    NoResponse,
+    Other,
 }
 
 fn send(host: &impl Host, index: u32, parameter: u32, flags: u32, reply: &mut [u32; 4]) -> bool {
@@ -59,7 +75,7 @@ fn send(host: &impl Host, index: u32, parameter: u32, flags: u32, reply: &mut [u
     .execute(host, Some(reply), &mut [])
 }
 
-fn activate(port: &impl Port, allow_1v8: bool, reply: &mut [u32; 4]) -> Option<bool> {
+fn activate(port: &impl Port, allow_1v8: bool, reply: &mut [u32; 4]) -> Result<bool, Failure> {
     let tuner = port.tuner();
     let host = tuner.commands();
     let reset = Request {
@@ -69,7 +85,7 @@ fn activate(port: &impl Port, allow_1v8: bool, reply: &mut [u32; 4]) -> Option<b
     };
     if !reset.execute(host, None, &mut []) {
         port.failed(0);
-        return None;
+        return Err(Failure::Cmd0);
     }
     port.delay(2000);
 
@@ -104,37 +120,40 @@ fn activate(port: &impl Port, allow_1v8: bool, reply: &mut [u32; 4]) -> Option<b
         ocr,
         v2: request.v2,
         ready: power.ready,
-        no_response: power.no_response,
     });
     if !power.ready {
-        return None;
+        return Err(if power.no_response {
+            Failure::NoResponse
+        } else {
+            Failure::Other
+        });
     }
     port.high_capacity(power.high_capacity);
     if power.switch_1v8 {
         if !send(host, 11, 0, RESPONSE_48, reply) || !port.switch_voltage() {
             port.failed(11);
-            return None;
+            return Err(Failure::Other);
         }
         port.voltage_ready(ocr);
     }
-    Some(power.high_capacity)
+    Ok(power.high_capacity)
 }
 
 // Preserve partial publication on failure. A successful CMD2 updates the
 // CID even if the address or card-specific data cannot subsequently be read.
-pub fn identify(port: &impl Port, allow_1v8: bool) -> Option<Identification> {
+fn identify(port: &impl Port, allow_1v8: bool) -> Result<Identification, Failure> {
     let mut reply = [0; 4];
     let high_capacity = activate(port, allow_1v8, &mut reply)?;
-    if !port.time_left() {
-        return None;
+    if !port.time_left(c"CMD2") {
+        return Err(Failure::Other);
     }
     let host = port.tuner().commands();
     let required = |index, parameter, flags, words: &mut [u32; 4]| {
         if send(host, index, parameter, flags, words) {
-            Some(())
+            Ok(())
         } else {
             port.failed(index);
-            None
+            Err(Failure::Other)
         }
     };
     required(2, 0, RESPONSE_136, &mut reply)?;
@@ -176,10 +195,62 @@ pub fn identify(port: &impl Port, allow_1v8: bool) -> Option<Identification> {
     if read(13, &mut status) {
         port.speed(status[8]);
     }
-    Some(Identification {
+    Ok(Identification {
         cid3,
         cid2,
         version,
-        ok: true,
     })
+}
+
+fn pass(port: &impl Port, allow_1v8: bool) -> Result<(), Failure> {
+    if !port.begin_pass(allow_1v8) || !bus::clock(port, 400_000) {
+        return Err(Failure::Other);
+    }
+    let id = identify(port, allow_1v8)?;
+    if !port.time_left(c"bus speed switch") {
+        return Err(Failure::Other);
+    }
+    let request = port.mode_request();
+    let (name, mhz) = bus::negotiate(
+        port,
+        request.low_voltage,
+        request.requested,
+        request.speed_limit,
+    );
+    // Keep any reported mode name even if its final clock failed.
+    port.publish(id, name, mhz);
+    if mhz == 0 {
+        Err(Failure::Other)
+    } else {
+        Ok(())
+    }
+}
+
+// The initial probe and each speed reduction enter with the slot locked.
+// A speed reduction sets recovering before calling us. Verification reads
+// in that pass can retry commands but cannot start another initialization.
+pub fn initialize(port: &impl Port) -> bool {
+    let start = port.now();
+    let ok = if port.disable_uhs() {
+        pass(port, false).is_ok()
+    } else {
+        match pass(port, true) {
+            Ok(()) => true,
+            // CMD0, CMD8 and CMD55 already ran at 3.3 V and 400 kHz.
+            Err(Failure::Cmd0) => false,
+            Err(Failure::NoResponse) => {
+                port.report_retry(true);
+                false
+            }
+            Err(Failure::Other) => {
+                port.report_retry(false);
+                pass(port, false).is_ok()
+            }
+        }
+    };
+    if !ok {
+        port.power_off();
+    }
+    port.finish(ok, port.now().wrapping_sub(start) / 1000);
+    ok
 }

@@ -16,7 +16,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::slice;
 
 use crate::identity::{self, Cid};
-use crate::transfer::{self, Descriptor, Segment};
+use crate::transfer::{Descriptor, Segment};
 
 const _: () = {
     assert!(size_of::<Descriptor>() == 12 && align_of::<Descriptor>() == 4);
@@ -29,12 +29,6 @@ const _: () = {
     assert!(offset_of!(Cid, manufacturer) == 6 && offset_of!(Cid, name) == 7);
     assert!(offset_of!(Cid, revision) == 13 && offset_of!(Cid, date) == 17);
 };
-
-// SAFETY: Both native frequencies and the returned control word are scalars.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_internal_clock(source: u32, target: u32) -> u32 {
-    transfer::internal_clock(source, target)
-}
 
 // SAFETY: The native identity adapter receives only pointers to static C strings.
 #[unsafe(no_mangle)]

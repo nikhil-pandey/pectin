@@ -3,6 +3,7 @@
 #include "command.hpp"
 #ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-sdhci/native/retry.hpp"
+#include "../../crates/driver-sdhci/native/start.hpp"
 #endif
 #include <cstring>
 #include <cassert>
@@ -21,7 +22,13 @@ struct Card {
     unsigned switched = 0, clocks = 0, tuning = 0, checks = 0;
     bool time = true, tuned = true, readable = true, selectable = true;
     bus::Capabilities capabilities() { return caps; }
+#ifdef PECTIN_CPP_REFERENCE
     bool time_left(const char *) { return time; }
+#else
+    bool time_left(const char *stage) {
+        return !strcmp(stage, "CMD2") || !strcmp(stage, "bus speed switch") || time;
+    }
+#endif
     bool select(bus::Mode m, unsigned limit) {
 #ifdef PECTIN_CPP_REFERENCE
         assert(limit == (m == bus::high_speed ? 0 : caps.limit()));
@@ -50,52 +57,53 @@ struct Card {
             [](uint64_t us) noexcept { return us; },
             [](uint64_t) noexcept { return true; },
             [](bool) noexcept {},
-            [](void *, uint32_t) noexcept {},
-            [](void *) noexcept { return Scatter{}; },
+            [](const RetryRequest *, uint32_t) noexcept {},
+            [](const RetryRequest *) noexcept { return Scatter{}; },
             [](uint32_t) noexcept {},
-            [](void *, uint32_t) noexcept {},
-            [](void *, uint32_t, uint32_t, uint32_t) noexcept {},
-            [](void *, uint32_t) noexcept {},
+            [](const RetryRequest *, uint32_t) noexcept {},
+            [](const RetryRequest *, uint32_t, uint32_t, uint32_t) noexcept {},
+            [](const RetryRequest *, uint32_t) noexcept {},
         };
         static constexpr RetryOps ops{
-            [](void *) noexcept { return RetrySettings{0, false, false, true}; },
+            [](const RetryRequest *) noexcept { return RetrySettings{0, false, false, true}; },
             &engine,
-            [](void *) noexcept { return EngineRequest{0, 0, 4, 4, true, true, false, false}; },
+            [](const RetryRequest *) noexcept { return EngineRequest{0, 0, 4, 4, true, true, false, false}; },
             []() noexcept { return false; },
-            [](void *) noexcept {},
+            [](const RetryRequest *) noexcept {},
             [](uint32_t) noexcept {},
             [](uint32_t) noexcept {},
-            [](void *, bool) noexcept {},
+            [](const RetryRequest *, bool) noexcept {},
             []() noexcept { return bus::Health{}; },
             [](bus::Health) noexcept {},
             []() noexcept { return CardKey{}; },
             [](unsigned) noexcept { return false; },
-            []() noexcept { return false; },
             [](bool) noexcept {},
             [](unsigned) noexcept {},
-            [](void *, uint32_t) noexcept { return true; },
+            [](const RetryRequest *, uint32_t) noexcept { return true; },
             [](bool) noexcept {},
         };
         return ops;
     }
     uint64_t blocks() const { return 4; }
-    Card *reader(uint32_t) { return this; }
-    void snapshot(uint32_t) {}
-    bool matches(uint32_t) { return verify(); }
+    alignas(4) uint8_t scratch[4096 + 2048]{};
+    uint8_t *bounce() { return scratch; }
+    const uint8_t *snapshot(uint32_t) { return scratch + 4096; }
+    bool matches(const uint8_t *, uint32_t) { return verify(); }
     uint16_t hc2 = 0xffff, mode_control = 0;
     uint32_t hc1 = 0, argument = 0, index = 0;
     void wr32(unsigned offset, uint32_t value) {
         if (offset == command::argument) argument = value;
         if (offset == command::issue) index = value >> 24;
     }
-    uint32_t rd32(unsigned) const { return 0; }
+    uint32_t rd32(unsigned) const { return index == 41 ? 0xc0000000u : 0u; }
     bool available(unsigned) const { return true; }
     void recover() {}
     void inhibited(unsigned) {}
     void busy_expired(unsigned) {}
     void receive(uint8_t *data, unsigned bytes) {
-        assert(index == 6 && bytes == 64);
         memset(data, 0, bytes);
+        if (index == 51 || index == 13) return;
+        assert(index == 6 && bytes == 64);
         if (argument == 0x00ffffff) {
             data[13] = caps.access;
             data[7] = caps.current;
@@ -126,11 +134,52 @@ struct Card {
         mode_control = hc2;
         return 200000000;
     }
-    bool start_clock(uint32_t hz, uint32_t) { return clock(hz / 1000000); }
+    bool start_clock(uint32_t hz, uint32_t) { return hz == 400000 || clock(hz / 1000000); }
+    ModeRequest request{};
+    bus::Selection selected{};
 #endif
     bool verify() { ++checks; return readable; }
     bool tune_and_verify(bus::Mode, unsigned) { ++tuning; return tuned && verify(); }
 };
+
+#ifndef PECTIN_CPP_REFERENCE
+// Enter through the production initializer. Complete the identification
+// commands and supply the fixture's voltage and speed at the bus switch.
+// Run a single pass so an expired budget remains visible to the caller.
+namespace pectin::sdhci::bus {
+static Selection negotiate(::Card &card, bool low_voltage, int requested, unsigned speed_limit = 0) {
+    static constexpr StartOps start{
+        []() noexcept { return uint64_t{0}; },
+        [](uint32_t) noexcept {},
+        [](uint32_t) noexcept {},
+        [](const PowerReport *) noexcept {},
+        [](bool) noexcept {},
+        []() noexcept { return true; },
+        [](uint32_t) noexcept {},
+        [](const uint32_t *) noexcept {},
+        [](uint32_t) noexcept {},
+        [](uint64_t, uint64_t) noexcept {},
+        []() noexcept {},
+        [](const uint8_t *, bool) noexcept {},
+        [](uint8_t) noexcept {},
+        []() noexcept { return true; },
+        [](bool) noexcept { return true; },
+        [](void *p) noexcept { return static_cast<::Card *>(p)->request; },
+        [](void *p, Identification, Selection selected) noexcept { static_cast<::Card *>(p)->selected = selected; },
+        [](bool) noexcept {},
+        []() noexcept {},
+        [](bool, uint64_t) noexcept {},
+    };
+    card.request = {requested, speed_limit, low_voltage};
+    card.selected = {};
+    const auto commands = command::callbacks(card);
+    const auto tuner = make_tuner(card, commands);
+    const auto port = make_card(card, tuner, card.retry_ops(), start);
+    if (!pectin_sdhci_initialize(&port)) return {};
+    return card.selected;
+}
+} // namespace pectin::sdhci::bus
+#endif
 
 static void speeds() {
     for (unsigned i = 0; i != 256; ++i) {
@@ -213,6 +262,7 @@ static void step_down() {
     assert(slowest.mhz == 25 && !c.switched);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 static void clock_control() {
     CHECK_SDHCI(internal_clock(200000000, 0) == 0);
     CHECK_SDHCI(internal_clock(200000000, 200000000) == 1);
@@ -228,7 +278,6 @@ static void clock_control() {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
 static void capacities() {
     uint32_t words[4]{};
     const CardData card{words};
@@ -367,6 +416,9 @@ int main() {
     capacities();
 #endif
     speeds();
+#ifdef PECTIN_CPP_REFERENCE
+    // The Rust divisor sweep runs directly in driver-sdhci/src/transfer/tests.rs.
     clock_control();
+#endif
     puts("PASS SDHCI command phases, capacity, bus selection, clock, ADMA2 descriptors and block commands");
 }
