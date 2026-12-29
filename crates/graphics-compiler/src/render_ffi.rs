@@ -2,10 +2,12 @@
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
 mod lifetime;
+pub(crate) mod variants;
 
-use crate::render::{
-    self, Blend, BlendMode, Color, Primitive, ShaderIo, VertexBinding, VertexFormat, VertexLayout,
-};
+use crate::render::{self, Blend, BlendMode, Color, VertexBinding, VertexFormat, VertexLayout};
+
+#[cfg(feature = "comparison")]
+use crate::render::{Primitive, ShaderIo};
 
 // SAFETY: Unique value-only implementation of pectin_render_vertex_format.
 #[unsafe(no_mangle)]
@@ -25,6 +27,7 @@ extern "C" fn pectin_render_binding(
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_samples.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_samples(count: u32, coverage: bool, mask: bool) -> render::Samples {
     render::samples(count, coverage, mask)
@@ -74,12 +77,14 @@ extern "C" fn rp_target_blend_factor(format: u32, factor: u8) -> u8 {
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_predict.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_predict(io: ShaderIo, topology: u8) -> Primitive {
     io.predict(topology)
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_primitive.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_primitive(
     io: ShaderIo,
@@ -93,6 +98,7 @@ extern "C" fn pectin_render_primitive(
 }
 
 // SAFETY: Sole value-only implementation of pectin_render_stencil_draws.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_stencil_draws(
     front: u8,
@@ -127,7 +133,9 @@ unsafe extern "C" fn pectin_render_coverage(
     })
 }
 
-use crate::specialization::{self, Fields, Key, MAX_FIELDS, Wanted};
+use crate::specialization::{self, Fields, Key};
+#[cfg(feature = "comparison")]
+use crate::specialization::{MAX_FIELDS, Wanted};
 
 /// # Safety
 /// Pass an initialized 128-field array and a separate initialized count.
@@ -237,6 +245,7 @@ unsafe extern "C" fn pectin_fragment_shader(
 /// Keep the 128 fields and 128 words initialized and immutable. Provide exclusive
 /// access to a separate initialized 32-byte key until return.
 // SAFETY: The draw owns the key separately from the initialized scratch words and published fields.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_pack(
     fields: &Fields,
@@ -251,6 +260,7 @@ unsafe extern "C" fn pectin_render_pack(
 /// Hold the pipeline lock for exclusive access to the eight initialized entries
 /// and separate version count. Keep the disjoint 32-byte key initialized and immutable.
 // SAFETY: The pipeline lock protects the version count and history. The draw owns the key.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_want(
     wanted: &mut [Wanted; 8],
@@ -612,175 +622,6 @@ extern "C" fn pectin_render_xr_valid_store(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_xr_store<'a>(b: Alu<'a>, rgba: Def<'a>, mask: u32) -> Def<'a> {
     b.xr_store(rgba, mask)
-}
-
-use crate::pass::Texture;
-use crate::pass_ffi::{Buffer, copy_fragment_value};
-use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
-use crate::schedule::{Action, Variant};
-use crate::texture::{INLINE, SLOTS, Sampler};
-use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
-
-/// # Safety
-/// The pipeline lock must pin the list and all initialized, immutable keys.
-/// The synchronous callback advances the native cursor, returning its current
-/// key or null at the end. It may not unwind.
-// SAFETY: Sole implementation of pectin_render_find in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_find(
-    key: &VariantKey,
-    cursor: *mut c_void,
-    next: unsafe extern "C" fn(*mut c_void) -> *const VariantKey,
-) -> bool {
-    key.find(core::iter::from_fn(|| {
-        // SAFETY: Each non-null key is live and immutable under the lock.
-        unsafe { next(cursor).as_ref() }
-    }))
-}
-
-/// # Safety
-/// Lend the initialized fields, immutable buffer descriptors and a disjoint
-/// initialized draw key. Each selected binding initializes bytes, contents
-/// when bytes is null, and the length for a present source. Its in-bounds
-/// field bytes stay initialized, readable and unchanged for this call.
-// SAFETY: Sole implementation of pectin_render_values_key in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_values_key(
-    key: &mut VariantKey,
-    fields: &Fields,
-    count: u32,
-    buffers: &[MaybeUninit<Buffer>; crate::compiler::BUFFERS],
-) -> bool {
-    key.specialize(fields, count, |slot, offset, out| {
-        let Some(buffer) = buffers.get(slot) else {
-            return false;
-        };
-        // SAFETY: Only a selected binding and its in-bounds source bytes are read.
-        unsafe { copy_fragment_value(buffer, offset, out) }
-    })
-}
-
-/// # Safety
-/// Keep the initialized draw key immutable. Hold the pipeline lock for
-/// exclusive access to the separate initialized demand table and version count.
-// SAFETY: Sole implementation of pectin_render_values_action in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_values_action(
-    key: &VariantKey,
-    state: Variant,
-    ok: bool,
-    wanted: &mut [Wanted; 8],
-    versions: &mut u32,
-) -> Action {
-    key.values_action(state, ok, wanted, versions)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_predictable.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_predictable(
-    vertex_textures: u32,
-    vertex_samplers: u32,
-    fragment_textures: u32,
-    fragment_samplers: u32,
-    tmu_textures: u32,
-    tmu_samplers: u32,
-) -> bool {
-    stage::predictable(
-        vertex_textures,
-        vertex_samplers,
-        fragment_textures,
-        fragment_samplers,
-        tmu_textures,
-        tmu_samplers,
-    )
-}
-
-/// # Safety
-/// Lend exclusive access to the 16 zeroed fragment bindings allocated by rp_predict_key.
-// SAFETY: Sole implementation of pectin_render_predict_bindings.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_predict_bindings(mask: u32, textures: &mut [Texture; SLOTS]) {
-    stage::predict_bindings(mask, textures)
-}
-
-#[repr(C)]
-struct StageInputs<'a> {
-    texture_mask: u32,
-    sampler_mask: u32,
-    inline_count: u32,
-    dimensions: &'a [MaybeUninit<u8>; SLOTS],
-    inline_bits: &'a [MaybeUninit<u64>; INLINE],
-    textures: &'a [MaybeUninit<Texture>; SLOTS],
-    samplers: &'a [MaybeUninit<Sampler>; SLOTS],
-}
-
-const _: () = {
-    assert!(size_of::<StageInputs>() == 48 && align_of::<StageInputs>() == 8);
-    assert!(
-        offset_of!(StageInputs, texture_mask) == 0 && offset_of!(StageInputs, sampler_mask) == 4
-    );
-    assert!(
-        offset_of!(StageInputs, inline_count) == 8 && offset_of!(StageInputs, dimensions) == 16
-    );
-    assert!(offset_of!(StageInputs, inline_bits) == 24 && offset_of!(StageInputs, textures) == 32);
-    assert!(offset_of!(StageInputs, samplers) == 40);
-};
-
-/// # Safety
-/// Both stages and all their arrays remain immutable and live until return.
-/// Initialize selected handles and valid flags, bound descriptors and their
-/// dimensions, the first min(inline_count, 8) words, and all TMU masks.
-/// Lend exclusive disjoint output storage for the key and any sampler snapshot.
-// SAFETY: Sole implementation of pectin_render_key in mfcs_texture.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_key(
-    output: &mut MaybeUninit<VariantKey>,
-    state: KeyState,
-    stages: &[StageInputs<'_>; 2],
-    texture_samplers: &[u32; SLOTS],
-    samplers: Option<&mut MaybeUninit<Samplers>>,
-    half_to_float: extern "C" fn(u16) -> f32,
-) -> StageStatus {
-    let key = output.write(VariantKey::new(state.raster_mask, stages[1].texture_mask));
-    key.prepare(
-        state,
-        texture_samplers,
-        |index, stage| {
-            let input = &stages[index];
-            // SAFETY: Only declared inline words are decoded during this call.
-            let inline =
-                unsafe { inline_samplers(input.inline_bits, input.inline_count, half_to_float) };
-            stage.prepare(
-                input.texture_mask,
-                input.sampler_mask,
-                // SAFETY: Only selected slots reach the readers. Bound slots are initialized.
-                |slot| unsafe { bound_texture(&input.textures[slot], &input.dimensions[slot]) },
-                // SAFETY: The selected flag and any valid sampler are initialized.
-                |slot| unsafe { bound_sampler(&input.samplers[slot]) }.unwrap_or_default(),
-                inline,
-            )
-        },
-        |original| {
-            if let Some(samplers) = samplers {
-                samplers.write(*original);
-            }
-        },
-    )
-}
-
-/// # Safety
-/// Lend the initialized key exclusively. Keep the disjoint 64-byte input
-/// live and immutable, with its first min(size, 64) bytes initialized.
-// SAFETY: Sole implementation of pectin_render_config_key in mfcs_texture.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_config_key(
-    key: &mut VariantKey,
-    size: u8,
-    config: &[MaybeUninit<u8>; 64],
-    stencil: u8,
-) {
-    // SAFETY: configure visits only the declared, capacity-limited prefix.
-    key.configure(size, stencil, |i| unsafe { config[i].assume_init() });
 }
 
 // SAFETY: Value-only export matching mfcs_render.h.

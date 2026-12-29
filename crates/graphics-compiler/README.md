@@ -13,6 +13,13 @@ Each detached job still drops its reference. The last creator unlinks the pipeli
 reference. When the final reference goes away, the compiler drains pending GPU work if the pipeline has variants,
 then releases those variants, the shader templates and the registry key.
 
+[Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
+A poll can inspect an existing key and enqueue a copy of a missing one. It has no wait or compile callbacks.
+A draw checks for an already compiled fragment specialization before requesting the general key. A draw or
+prediction can claim queued work under the pipeline lock. The owner releases the lock before compiling and
+keeps a private native job alive until both the coordinate and vertex workers have joined, including when
+fragment compilation fails. Publication wakes waiters only after the result and any diagnostic are ready.
+
 [Shadow selection](src/shadow/cache.rs) identifies a reusable pinned texture or requests a new layout.
 [Reservation](src/shadow.rs) applies eviction, wrapping, allocation, copy and pin rules while that lock stays held.
 The caller records a miss before attempting a new allocation and counts a reused entry only after pinning succeeds.
@@ -58,3 +65,6 @@ Accepted asynchronous jobs publish writes to the backend's existing writer table
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
 individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
 fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
+The clip and argument-buffer fixtures acquire a variant by key. The configuration fixture also probes prediction,
+configuration bytes and fragment specialization. These three use the comparison archive for those private calls.
+The other synthetic AIR modules link the production compiler.

@@ -17,6 +17,7 @@ use core::ffi::c_int;
 /// Pass the status and indices from the matching Rust stage key. The slot
 /// must be addressable, but only bound textures require initialized fields.
 // SAFETY: Unique implementation of pectin_binding_diagnostic in mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_binding_diagnostic(
     status: crate::pass::BindingStatus,

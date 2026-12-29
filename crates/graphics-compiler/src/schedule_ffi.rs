@@ -4,12 +4,15 @@
     reason = "Call synchronous native compiler steps and borrow the locked job queue"
 )]
 
-use crate::schedule::{self, Action, Request, Translation, Variant, compile};
+use crate::schedule::{self, Translation, Variant, compile};
+#[cfg(feature = "comparison")]
+use crate::schedule::{Action, Request};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr::null_mut;
 
 // SAFETY: Unique by-value export. Native discriminants are checked in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_translation_action(
     state: Translation,
@@ -20,6 +23,7 @@ extern "C" fn pectin_translation_action(
 }
 
 // SAFETY: Unique by-value export matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_variant_action(
     state: Variant,
@@ -35,6 +39,7 @@ extern "C" fn pectin_variant_action(
 /// callback must wait or run synchronously without unwinding, returning a
 /// valid translation state with the lock held again in either case.
 // SAFETY: Sole definition matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ensure_translated(
     state: Translation,
@@ -50,6 +55,7 @@ unsafe extern "C" fn pectin_ensure_translated(
 /// and the private error and prediction storage live through the last step.
 /// The callback must complete each step synchronously without unwinding.
 // SAFETY: Sole definition matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_run_translation(
     configured: bool,
@@ -67,6 +73,7 @@ unsafe extern "C" fn pectin_run_translation(
 /// reference. Steps run synchronously without unwinding. Rust requests one
 /// final unlock on every path and never borrows the variant across a wait.
 // SAFETY: Sole definition matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_schedule_variant(
     state: Variant,
@@ -321,26 +328,4 @@ unsafe extern "C" fn pectin_start_vertex(
 ) -> bool {
     // SAFETY: The native prediction is never borrowed or retained by Rust.
     compile::start_vertex(enabled, valid, |step| unsafe { perform(context, step) })
-}
-
-/// # Safety
-/// Hold a live pipeline reference and exclusively own the compiling variant.
-/// Supply a live native job through all steps. Callbacks must complete each
-/// operation without unwinding, join any started workers when requested and
-/// consume each shader only on its designated transfer or release step.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_variant(
-    options: compile::Options,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, compile::Step, u8) -> bool,
-    vertex: unsafe extern "C" fn(*mut c_void, schedule::VertexStep) -> bool,
-) -> compile::Outcome {
-    compile::run(
-        options,
-        // SAFETY: The job stays native, including storage shared with workers.
-        |step, primitive| unsafe { perform(context, step, primitive) },
-        // SAFETY: Both worker jobs have completed before any finishing step.
-        |step| unsafe { vertex(context, step) },
-    )
 }

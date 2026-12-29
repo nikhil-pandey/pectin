@@ -25,7 +25,7 @@ struct Settings {
 }
 
 #[repr(C)]
-struct Jobs {
+pub(super) struct Jobs {
     queue: *mut Queue,
     threads: *mut u32,
     lock: unsafe extern "C" fn() -> u32,
@@ -40,12 +40,12 @@ struct Jobs {
     free: unsafe extern "C" fn(*mut Job),
     lock_cancel: unsafe extern "C" fn(*mut Job, *mut Translation) -> Variant,
     finish_cancel: unsafe extern "C" fn(*mut Job, Action),
-    lock_refs: unsafe extern "C" fn(Pipeline, *mut Translation) -> *mut References,
-    unlock_refs: unsafe extern "C" fn(Pipeline),
+    pub(super) lock_refs: unsafe extern "C" fn(Pipeline, *mut Translation) -> *mut References,
+    pub(super) unlock_refs: unsafe extern "C" fn(Pipeline),
 }
 
 #[repr(C)]
-struct Ops {
+pub(super) struct Ops {
     jobs: &'static Jobs,
     pending: &'static pending::Ops,
     lock_registry: unsafe extern "C" fn() -> Pipeline,
@@ -141,7 +141,7 @@ impl Ops {
 
     /// # Safety
     /// Consume one pipeline reference outside the registry and queue locks.
-    unsafe fn release(&self, pipeline: Pipeline) {
+    pub(super) unsafe fn release(&self, pipeline: Pipeline) {
         // SAFETY: Only the owner of the last reference may destroy the pipeline.
         if unsafe { self.update(pipeline, ReferenceEvent::Release) }.total == 0 {
             // SAFETY: The registry and all jobs have let go of the pipeline.
@@ -154,7 +154,7 @@ impl Jobs {
     /// # Safety
     /// Retain a live pipeline throughout. A non-null key is immutable and
     /// complete. The job allocator returns a new zero-linked node or null.
-    unsafe fn enqueue(&self, pipeline: Pipeline, key: *const c_void) {
+    pub(super) unsafe fn enqueue(&self, pipeline: Pipeline, key: *const c_void) {
         use schedule::QueueStep::*;
         // SAFETY: Allocation happens before acquiring the pipeline lock.
         let job = unsafe { (self.allocate)(pipeline) };
@@ -191,6 +191,17 @@ impl Jobs {
             true
         });
     }
+    pub(super) fn no_workers(&self) -> bool {
+        // SAFETY: Recheck after publication under the queue lock. Native
+        // code keeps both counters and the table live for the whole process.
+        unsafe {
+            (self.lock)();
+            let none = *self.threads == 0;
+            (self.unlock)(false);
+            none
+        }
+    }
+
     /// # Safety
     /// Transfer a fresh retained node. Lock protects the initialized queue
     /// and both worker counts. New workers must acquire it before popping.
@@ -317,90 +328,27 @@ unsafe extern "C" fn pectin_render_create(
 }
 
 /// # Safety
-/// Release one creator or worker reference. For a creator, shared reports
-/// whether the pipeline has a registry key. Hold none of the native locks.
+/// Release one creator reference outside the native locks. Shared reports
+/// whether the pipeline has a registry key.
 // SAFETY: Sole production pipeline release entry in mfcs_render.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_release(
-    ops: &Ops,
-    pipeline: Pipeline,
-    creator: bool,
-    shared: bool,
-) {
-    if creator {
-        if shared {
-            // SAFETY: Prevent a new match until the last creator unlinks.
-            unsafe { (ops.lock_registry)() };
-        }
-        // SAFETY: The creator holds its own reference through registry unlock.
-        let refs = unsafe { ops.update(pipeline, ReferenceEvent::Close) };
-        if shared {
-            if refs.destroyed {
-                // SAFETY: This is the last creator under the registry lock.
-                unsafe { (ops.unlink)(pipeline) };
-            }
-            // SAFETY: Final release never nests the registry and device locks.
-            unsafe { (ops.unlock_registry)() };
-        }
+unsafe extern "C" fn pectin_pipeline_release(ops: &Ops, pipeline: Pipeline, shared: bool) {
+    if shared {
+        // SAFETY: Prevent a new match until the last creator unlinks.
+        unsafe { (ops.lock_registry)() };
     }
-    // SAFETY: Both workers and creators drop exactly one reference.
+    // SAFETY: The creator holds its own reference through registry unlock.
+    let refs = unsafe { ops.update(pipeline, ReferenceEvent::Close) };
+    if shared {
+        if refs.destroyed {
+            // SAFETY: This is the last creator under the registry lock.
+            unsafe { (ops.unlink)(pipeline) };
+        }
+        // SAFETY: Final release never nests the registry and device locks.
+        unsafe { (ops.unlock_registry)() };
+    }
+    // SAFETY: The creator drops exactly one reference after unlinking.
     unsafe { ops.release(pipeline) };
-}
-
-/// # Safety
-/// Retain the pipeline and its complete immutable variant key through publication.
-// SAFETY: Sole entry for draw-time specialization in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_queue_job(jobs: &Jobs, pipeline: Pipeline, key: *const c_void) {
-    // SAFETY: The native request holds its pipeline reference and draw key.
-    unsafe { jobs.enqueue(pipeline, key) };
-}
-
-/// # Safety
-/// Retain the pipeline, context and key scratch. Lookup populates the key
-/// only after translation. No unclaimed variant pointer survives unlock.
-// SAFETY: Sole poll entry in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_ready(
-    translation: Translation,
-    context: *mut c_void,
-    lookup: unsafe extern "C" fn(*mut c_void) -> Action,
-    missing: unsafe extern "C" fn(*mut c_void) -> bool,
-    jobs: &Jobs,
-    pipeline: Pipeline,
-    key: *const c_void,
-) -> i32 {
-    use schedule::PollStep::*;
-    schedule::draw_ready(
-        translation,
-        // SAFETY: The native lookup runs at most once after publication.
-        || unsafe { lookup(context) },
-        |step| match step {
-            QueueTranslation => {
-                // SAFETY: No variant key is needed for a translation.
-                unsafe { jobs.enqueue(pipeline, ptr::null()) };
-                true
-            }
-            QueueVariant => {
-                // SAFETY: Lookup initialized the key and a second lookup
-                // still found the variant missing.
-                unsafe { jobs.enqueue(pipeline, key) };
-                true
-            }
-            // SAFETY: The second lookup uses only initialized key scratch.
-            StillMissing => unsafe { missing(context) },
-            NoWorkers => {
-                // SAFETY: Recheck the count under the queue lock after
-                // publication, even if a worker has already consumed the job.
-                unsafe {
-                    (jobs.lock)();
-                    let none = *jobs.threads == 0;
-                    (jobs.unlock)(false);
-                    none
-                }
-            }
-        },
-    )
 }
 
 /// # Safety

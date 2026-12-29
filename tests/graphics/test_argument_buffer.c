@@ -1,7 +1,9 @@
 /* Shaders follow buffer addresses they read from an argument buffer, and a job lists the buffers that
  * useResource: named, as nothing else tells it what those addresses reach. Textures and samplers in one
  * get slots of their own, for the caller to bind. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #include "air_reflect.h"
 #include "mfv3d_offline.h"
 

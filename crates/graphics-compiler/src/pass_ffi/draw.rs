@@ -12,6 +12,7 @@ use super::{
 use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
 use crate::render::{DrawTarget, raster};
+use crate::render_ffi::variants;
 use crate::resources::FixedLayout;
 use crate::resources::{Arena, Upload};
 use crate::shadow::BufferPool;
@@ -51,10 +52,12 @@ struct Ops {
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
     split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
     completion: &'static finish::Ops,
+    variants: &'static variants::Ops,
+    selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 184 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
@@ -65,7 +68,8 @@ const _: () = {
     assert!(offset_of!(Ops, counter) == 112 && offset_of!(Ops, raster) == 120);
     assert!(offset_of!(Ops, vertex) == 128 && offset_of!(Ops, slots) == 136);
     assert!(offset_of!(Ops, fixed) == 144 && offset_of!(Ops, split) == 152);
-    assert!(offset_of!(Ops, completion) == 160);
+    assert!(offset_of!(Ops, completion) == 160 && offset_of!(Ops, variants) == 168);
+    assert!(offset_of!(Ops, selection) == 176);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -243,11 +247,32 @@ impl Native<'_> {
 unsafe extern "C" fn pectin_render_encode(batch: Batch, context: *mut c_void, ops: &Ops) -> bool {
     let native = Native { context, ops };
     let mut frame = None;
+    let mut selection = None;
     batch.run(
         // SAFETY: Called only for active stencil output, before a subdraw.
         |step| unsafe { (ops.stencil)(context, step) },
         |step, arg| {
             match step {
+                Step::Prepare => {
+                    // SAFETY: A nonempty subdraw owns this projection through
+                    // variant selection, with no global lock held yet.
+                    let draw = unsafe { (ops.selection)(context) };
+                    // SAFETY: Both stage views stay live until selection ends.
+                    let ok = unsafe { draw.prepare(ops.variants) };
+                    selection = Some(draw);
+                    return ok.into();
+                }
+                Step::ValuesVariant | Step::GeneralVariant => {
+                    let specialized = matches!(step, Step::ValuesVariant);
+                    return selection
+                        .as_ref()
+                        .is_some_and(|draw| {
+                            // SAFETY: Only a successful Prepare reaches selection.
+                            unsafe { draw.select(ops.variants, specialized) }
+                        })
+                        .into();
+                }
+                Step::Lock => selection = None,
                 Step::SplitResources | Step::SplitList => {
                     let mut prepare = false;
                     // SAFETY: The draw owns a fresh completion context.

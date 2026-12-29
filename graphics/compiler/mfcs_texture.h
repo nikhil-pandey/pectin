@@ -65,25 +65,6 @@ struct sampler_key pectin_sampler_key(struct mfcs_sampler sampler);
 struct pectin_sampler_state pectin_sampler_state(struct sampler_key key, bool present,
                                                   uint32_t channels, uint32_t swizzle);
 
-/* Build the predicted fragment textures in zeroed scratch storage. */
-bool pectin_render_predictable(uint32_t vs_tex, uint32_t vs_smp, uint32_t fs_tex, uint32_t fs_smp,
-                               uint32_t tmu_tex, uint32_t tmu_smp);
-void pectin_render_predict_bindings(uint32_t mask, struct mfcs_texture textures[MFCS_MAX_TEXTURES]);
-
-struct pectin_stage_status {
-   uint8_t status, slot, expected; /* first PECTIN_BIND_* error and its texture slot */
-   bool fragment;
-};
-_Static_assert(sizeof(struct pectin_stage_status) == 4 && _Alignof(struct pectin_stage_status) == 1 &&
-               offsetof(struct pectin_stage_status, status) == 0 && offsetof(struct pectin_stage_status, slot) == 1 &&
-               offsetof(struct pectin_stage_status, expected) == 2 && offsetof(struct pectin_stage_status, fragment) == 3,
-               "pectin_stage_status");
-
-struct pectin_key_state {
-   uint32_t raster_mask, tmu_textures, tmu_samplers;
-   uint8_t layer_prim, points;
-   bool prediction;
-};
 struct pectin_key_stage {
    uint32_t tex_mask, smp_mask, inline_count;
    const uint8_t *dimensions;
@@ -91,27 +72,17 @@ struct pectin_key_stage {
    const struct mfcs_texture *textures;
    const struct mfcs_sampler *samplers;
 };
-_Static_assert(sizeof(struct pectin_key_state) == 16 && _Alignof(struct pectin_key_state) == 4 &&
-               offsetof(struct pectin_key_state, raster_mask) == 0 && offsetof(struct pectin_key_state, tmu_textures) == 4 &&
-               offsetof(struct pectin_key_state, tmu_samplers) == 8 && offsetof(struct pectin_key_state, layer_prim) == 12 &&
-               offsetof(struct pectin_key_state, points) == 13 && offsetof(struct pectin_key_state, prediction) == 14,
-               "render variant state");
 _Static_assert(sizeof(struct pectin_key_stage) == 48 && _Alignof(struct pectin_key_stage) == 8 &&
                offsetof(struct pectin_key_stage, tex_mask) == 0 && offsetof(struct pectin_key_stage, smp_mask) == 4 &&
                offsetof(struct pectin_key_stage, inline_count) == 8 && offsetof(struct pectin_key_stage, dimensions) == 16 &&
                offsetof(struct pectin_key_stage, inline_bits) == 24 && offsetof(struct pectin_key_stage, textures) == 32 &&
                offsetof(struct pectin_key_stage, samplers) == 40, "render variant stage");
 
-/* Lend vertex and fragment arrays for this call. Initialize selected handles and valid flags,
- * complete bound descriptors and their dimensions, and the first min(inline_count, 8) words.
- * The exclusive key and optional sampler outputs are disjoint. */
+#ifdef PECTIN_COMPILER_COMPARISON
 struct rp_key;
-struct pectin_stage_status pectin_render_key(
-   struct rp_key *key, struct pectin_key_state state, const struct pectin_key_stage stages[2],
-   const uint32_t texture_samplers[MFCS_MAX_TEXTURES], struct sampler_key *original,
-   float (*half_to_float)(uint16_t));
 /* Only the first min(size, MFRP_MAX_CONFIG) bytes must be initialized. */
 void pectin_render_config_key(struct rp_key *key, uint8_t size, const uint8_t config[MFRP_MAX_CONFIG], uint8_t stencil);
+#endif
 
 struct pectin_cs_usage;
 struct pectin_cs_key_status {
@@ -126,7 +97,7 @@ _Static_assert(sizeof(struct pectin_cs_key_status) == 8 && _Alignof(struct pecti
 /* Comparison exports for the inline decoder and compute key builder. */
 struct sampler_key pectin_sampler_inline(uint64_t bits, float (*half_to_float)(uint16_t));
 
-/* Same binding inputs as pectin_render_key. Supply separate zeroed key arrays
+/* Supply selected descriptors, inline sampler prefixes, separate zeroed key arrays
  * and the original dispatch dimensions. A null grid selects groups times local. */
 struct pectin_cs_key_status pectin_cs_stage_key(
    const struct pectin_cs_usage *usage, const uint32_t groups[3], const uint32_t local[3], const uint32_t *grid,

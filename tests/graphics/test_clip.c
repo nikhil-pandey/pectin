@@ -1,6 +1,8 @@
 /* Compile the pair as a render pipeline. Translating each stage alone
  * misses the fragment inputs generated from vertex clip distances. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #include "mfv3d_offline.h"
 #include "broadcom/compiler/v3d_compiler.h"
 

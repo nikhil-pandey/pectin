@@ -33,10 +33,10 @@ pub(crate) fn predict_bindings(mask: u32, textures: &mut [Texture; SLOTS]) {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct StageStatus {
-    status: BindingStatus,
-    slot: u8,
-    expected: u8,
-    fragment: bool,
+    pub(crate) status: BindingStatus,
+    pub(crate) slot: u8,
+    pub(crate) expected: u8,
+    pub(crate) fragment: bool,
 }
 
 const _: () = {
@@ -89,18 +89,18 @@ impl StageKey<'_> {
 
 #[repr(C)]
 pub(crate) struct KeyState {
-    pub raster_mask: u32,
-    tmu_textures: u32,
-    tmu_samplers: u32,
-    layer_prim: u8,
-    points: u8,
-    prediction: bool,
+    pub(crate) raster_mask: u32,
+    pub(crate) tmu_textures: u32,
+    pub(crate) tmu_samplers: u32,
+    pub(crate) layer_prim: u8,
+    pub(crate) points: u8,
+    pub(crate) prediction: bool,
 }
 
 pub(crate) type Samplers = [Key; SLOTS + INLINE];
 
 #[repr(C)]
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Bindings {
     formats: [u8; SLOTS],
     swizzles: [u32; SLOTS],
@@ -120,7 +120,7 @@ impl Bindings {
 // Lookup compares every byte. The C and Rust layouts both name the
 // reserved bytes so that whole-record copies preserve their zero values.
 #[repr(C)]
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct VariantKey {
     layer_prim: u8,
     points: u8,

@@ -582,9 +582,9 @@ pub struct ShaderIo {
 
 #[repr(C)]
 pub struct Primitive {
-    kind: u8,
-    layer_prim: u8,
-    points: u8,
+    pub(crate) kind: u8,
+    pub(crate) layer_prim: u8,
+    pub(crate) points: u8,
     restart: bool,
 }
 
