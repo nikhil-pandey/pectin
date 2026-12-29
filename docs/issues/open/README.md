@@ -45,6 +45,7 @@ Rust follows the one-second threshold at both limits.
 | P076 | [Camera capture slot ownership during conversion](076-camera-frame-ownership.md) | Camera | `78de17a` | Inspected | Pending |
 | P083 | [Metal attachment layer count can wrap](083-metal-attachment-layers.md) | Metal | `1c256e0` | Inspected | Pending |
 | P086 | [Mesa shifts a packet byte past the signed integer limit](086-mesa-packet-shift.md) | GPU diagnostic | `ee0ab1a` | Confirmed | Host only |
+| P098 | [Wi-Fi image verification expects an older boot layout](098-wifi-image-layout.md) | Wi-Fi | `cc34ed2` | Confirmed | Host only |
 
 ## Raspberry Pi investigations
 
