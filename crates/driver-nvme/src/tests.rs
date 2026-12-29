@@ -1,7 +1,8 @@
 //! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp.
-use crate::controller::settled;
+use crate::controller::{fatal, settled};
+use crate::io;
 use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
-use crate::queue::{Command, Outcome, decode_status, doorbell};
+use crate::queue::{Command, Outcome, decode_status, doorbell, lost_queue};
 
 #[test]
 fn commands() {
@@ -66,6 +67,7 @@ fn commands() {
 #[test]
 fn controller_and_completion_status() {
     for value in 0..4096 {
+        assert_eq!(fatal(value), value & 2 != 0);
         assert_eq!(settled(value, false), value & 1 == 0);
         assert_eq!(settled(value, true), value & 1 != 0 && value & 2 == 0);
     }
@@ -146,4 +148,54 @@ fn mapping() {
         max_bytes + 4097,
         true
     ));
+}
+
+// Existing run_io workload in tests/drivers/nvme_host_test.cpp.
+#[test]
+fn completion_policy() {
+    use Outcome::*;
+    let commands = [
+        Command::transfer(false, 0, 1, 4096, 0),
+        Command::transfer(true, 0, 1, 4096, 0),
+        Command::deallocate(4096, 1),
+        Command::flush(),
+    ];
+    let results = [Success, NoRetry, Timeout, OutOfSync, DeviceError];
+    for (index, mut command) in commands.into_iter().enumerate() {
+        let words = command.word;
+        for first in results {
+            for last in results {
+                for flags in 0..4 {
+                    let cfs = flags & 1 != 0;
+                    let recovered = flags & 2 != 0;
+                    let mut sent = 0;
+                    let mut resets = 0;
+                    let ok = io::run(&mut command, |cmd| {
+                        assert_eq!(cmd.word, words);
+                        assert!(sent < 2);
+                        let outcome = if sent == 0 { first } else { last };
+                        sent += 1;
+                        if outcome != Success && (lost_queue(outcome) || cfs) {
+                            resets += 1;
+                            if !recovered {
+                                return None;
+                            }
+                        }
+                        Some(outcome)
+                    });
+                    let reset = |r| r != Success && (cfs || r == Timeout || r == OutOfSync);
+                    let again = index == 0
+                        && first != NoRetry
+                        && first != Success
+                        && (!reset(first) || recovered);
+                    assert_eq!(sent, 1 + u32::from(again));
+                    assert_eq!(
+                        resets,
+                        u32::from(reset(first)) + u32::from(again && reset(last))
+                    );
+                    assert_eq!(ok, first == Success || (again && last == Success));
+                }
+            }
+        }
+    }
 }

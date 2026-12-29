@@ -1,6 +1,7 @@
 //! Discard and unmap ranges from drivers/storage/nvme/nvme_bcm2712.cpp.
 #![forbid(unsafe_code)]
 
+use crate::io::{self, Port};
 use crate::queue::Command;
 use pectin_platform_pcie::dma;
 
@@ -39,18 +40,21 @@ impl Iterator for Extent {
 }
 
 pub trait Device {
-    /// A successful publication reserves the DMA slot until the matching submit.
-    fn publish(&self, batch: &[Range]) -> Option<u64>;
-    fn submit(&self, command: &Command) -> bool;
+    type Queue: Port;
+    /// A successful publication reserves the DMA page on the returned controller.
+    fn publish(&self, batch: &[Range]) -> Option<(Self::Queue, u64)>;
+    fn release(&self, queue: Self::Queue, success: bool);
 }
 
 fn send(io: &impl Device, batch: &[Range]) -> bool {
-    let Some(physical) = io.publish(batch) else {
+    let Some((queue, physical)) = io.publish(batch) else {
         return false;
     };
-    // Nothing may exit early after publication. Submit releases the slot
-    // even when the controller rejects the command.
-    io.submit(&Command::deallocate(dma(physical), batch.len() as u32))
+    let mut command = Command::deallocate(dma(physical), batch.len() as u32);
+    let success = io::command(&queue, &mut command);
+    // The DMA page must also be released on failed command slot acquisition.
+    io.release(queue, success);
+    success
 }
 
 // Discard checks each chunk against the live drive. An oversized request may already

@@ -812,7 +812,13 @@ _MAILBOX_HEADERS = [
                 "//:drivers/storage/nvme/smart.hpp",
             ],
         ),
-        ("rust", ["//crates/driver-nvme:native/nvme.hpp"]),
+        (
+            "rust",
+            [
+                "//crates/driver-nvme:native/nvme.hpp",
+                "//crates/driver-storage:native/storage.hpp",
+            ],
+        ),
     ]
 ]
 
@@ -934,16 +940,16 @@ _AUDIO_SLOT_HEADERS = [
     cc_test(
         name = suite + "_" + implementation,
         size = "small",
-        srcs = [suite + "_host_test.cpp"] + headers + (adapters + extra_headers if implementation == "rust" else []),
+        srcs = [suite + "_host_test.cpp"] + headers + adapters,
         copts = _KPI_COPTS + ["-Idrivers/storage"],
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
         target_compatible_with = _APPLE_SILICON if suite in ["media", "request"] else [],
         visibility = ["//crates/driver-storage:__pkg__"] + (["//crates/driver-sdhci:__pkg__"] if suite == "partition" else []),
         deps = ["//crates/driver-storage"] if implementation == "rust" else [],
     )
-    for suite, headers, extra_headers in [
-        ("block", ["//:drivers/storage/block_io.hpp"], []),
-        ("media", ["//:drivers/storage/media.hpp"] + _KPI_HEADERS, []),
+    for suite, headers in [
+        ("block", ["//:drivers/storage/block_io.hpp"]),
+        ("media", ["//:drivers/storage/media.hpp"] + _KPI_HEADERS),
         (
             "partition",
             [
@@ -951,14 +957,15 @@ _AUDIO_SLOT_HEADERS = [
                 "//:drivers/storage/partition_map.hpp",
                 "//:drivers/storage/sdhci/card_layout.hpp",
             ],
-            ["//crates/driver-sdhci:native/card_layout.hpp"],
         ),
-        ("request", ["//:drivers/storage/request.hpp"] + _KPI_HEADERS, []),
+        ("request", ["//:drivers/storage/request.hpp"] + _KPI_HEADERS),
     ]
     for implementation, adapters in [
         ("cpp", []),
         ("rust", ["//crates/driver-storage:native/storage.hpp"]),
     ]
+    # The Rust block and partition workloads call the shared library directly.
+    if suite not in ["block", "partition"] or implementation == "cpp"
 ]
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No

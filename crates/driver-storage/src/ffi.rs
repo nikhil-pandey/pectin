@@ -4,22 +4,17 @@
     reason = "Native callbacks, borrowed disk and firmware bytes, C linkage and kernel trap"
 )]
 
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
-use pectin_driver_block::block::{self, Chunk, Measurement, Progress, Query};
+use pectin_driver_block::block::{self, Measurement, Query};
 
 const _: () = {
     assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);
-    assert!(size_of::<Chunk>() == 32 && align_of::<Chunk>() == 8);
-    assert!(offset_of!(Chunk, lba) == 0 && offset_of!(Chunk, offset) == 8);
-    assert!(offset_of!(Chunk, blocks) == 16 && offset_of!(Chunk, bytes) == 24);
-    assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
-    assert!(offset_of!(Progress, bytes) == 0 && offset_of!(Progress, complete) == 8);
     assert!(size_of::<Measurement>() == 16 && align_of::<Measurement>() == 8);
     assert!(offset_of!(Measurement, value) == 0 && offset_of!(Measurement, valid) == 8);
     assert!(size_of::<HdmiAudioNode>() == 28 && align_of::<HdmiAudioNode>() == 4);
@@ -55,49 +50,6 @@ const _: () = {
     assert!(offset_of!(Target, hz) == 72 && offset_of!(Target, address) == 76);
     assert!(offset_of!(Target, mode) == 77 && offset_of!(Target, spi) == 78);
 };
-
-#[repr(C)]
-pub struct Request {
-    context: *mut c_void,
-    transfer: unsafe extern "C" fn(*mut c_void, Chunk) -> bool,
-    copy: Option<unsafe extern "C" fn(*mut c_void, u64, u64) -> bool>,
-}
-
-const _: () = {
-    assert!(size_of::<Request>() == 24 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, context) == 0 && offset_of!(Request, transfer) == 8);
-    assert!(offset_of!(Request, copy) == 16);
-};
-
-/// # Safety
-/// Keep the callback records immutable and their contexts, controller and
-/// buffers live through the last synchronous call. Callbacks must not throw.
-// SAFETY: storage.hpp pairs the callbacks with the caller's stack contexts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_issue(
-    first: u64,
-    count: u64,
-    sector: u32,
-    maximum: u32,
-    write: bool,
-    request: &Request,
-) -> Progress {
-    block::issue(first, count, sector, maximum, |chunk| {
-        let transfer = request.transfer;
-        // SAFETY: The live context is passed back only to its synchronous transfer.
-        let device = |chunk| unsafe { transfer(request.context, chunk) };
-        let Some(copy) = request.copy else {
-            return device(chunk);
-        };
-        block::buffered(
-            chunk,
-            write,
-            // SAFETY: The caller lends the controller's bounce buffer for the copy.
-            |offset, bytes| unsafe { copy(request.context, offset, bytes) },
-            device,
-        )
-    })
-}
 
 // SAFETY: Only scalar request fields cross the interface.
 #[unsafe(no_mangle)]

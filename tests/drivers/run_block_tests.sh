@@ -19,5 +19,8 @@ run_suite() {
 }
 for suite in block media partition request; do
     run_suite -DPECTIN_CPP_REFERENCE
-    run_suite "$tmp/bazel-bin/crates/driver-storage/libpectin_driver_storage.a"
+    # Block and partition workloads run directly in driver-block:unit above.
+    if [ "$suite" != block ] && [ "$suite" != partition ]; then
+        run_suite "$tmp/bazel-bin/crates/driver-storage/libpectin_driver_storage.a"
+    fi
 done

@@ -226,6 +226,7 @@ version = "0.1.0"
 name = "pectin-driver-nvme"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-block",
  "pectin-platform-pcie",
 ]
 

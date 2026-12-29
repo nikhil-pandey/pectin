@@ -15,22 +15,37 @@
 using namespace pectin::nvme::protocol;
 
 #ifndef PECTIN_CPP_REFERENCE
-// Exercise the production DSM builder through a one-range Unmap. The Rust
-// command fixture also checks the original bus address directly.
+// Exercise the production DSM builder through a one-range Unmap. Capture the
+// private command as the queue stores it and remove only the assigned tag.
 static Command deallocate(uint64_t page) {
     struct Capture {
         uint64_t physical;
         Command command;
-    } capture{page, {}};
-    const Trim io{&capture,
-        [](void *ctx, const Range *, uint32_t, uint64_t *physical) noexcept {
-            *physical = static_cast<Capture *>(ctx)->physical;
+    };
+    static Capture capture;
+    capture = {page, {}};
+    const Operations operations{
+        [](void *, bool) noexcept { return Claim{0, nullptr}; },
+        [](void *) noexcept -> Submission { return {io_depth, 4, 1, 0, 0, true, true}; },
+        [](void *ctx, uint32_t, uint16_t, uint16_t, const Command *cmd) noexcept {
+            auto &command = static_cast<Capture *>(ctx)->command;
+            command = *cmd;
+            command.word[0] &= 0xffff;
+        },
+        [](void *, uint32_t, bool) noexcept {},
+        []() noexcept -> uint64_t { return 0; },
+        [](void *, uint32_t, uint64_t, bool, bool) noexcept { return Wait{}; },
+        [](void *, bool) noexcept { return 0u; },
+        [](void *, uint32_t, bool, bool) noexcept {},
+        [](void *, bool) noexcept {},
+    };
+    const Trim io{&operations,
+        [](const Range *, uint32_t, uint64_t *physical, void **owner) noexcept {
+            *physical = capture.physical;
+            *owner = &capture;
             return true;
         },
-        [](void *ctx, const Command *cmd) noexcept {
-            static_cast<Capture *>(ctx)->command = *cmd;
-            return true;
-        }};
+        [](void *, bool) noexcept {}};
     const Extent extent{0, 1};
     const bool ok = pectin_nvme_unmap(&extent, 1, 1, &io);
     assert(ok);
@@ -325,8 +340,8 @@ static void startup() {
         // The Rust controller checks these same words in src/tests.rs.
         assert(settled(value, false) == !(value & 1));
         assert(settled(value, true) == ((value & 1) && !(value & 2)));
-#endif
         assert(fatal(value) == bool(value & 2));
+#endif
     }
 
     struct Registers {
@@ -413,8 +428,8 @@ static void startup() {
     }
 }
 
-static void completion_policy() {
 #ifdef PECTIN_CPP_REFERENCE
+static void completion_policy() {
     // The Rust status sweep calls queue::decode_status directly.
     for (unsigned status = 0; status < 65536; ++status) {
         const auto code = (status >> 1) & 255;
@@ -423,7 +438,6 @@ static void completion_policy() {
         if (code || type) expected = (status >> 15) ? Outcome::no_retry : Outcome::device_error;
         assert(decode_status(status) == expected);
     }
-#endif
     const Command commands[] = {transfer(false, 0, 1, 4096, 0), transfer(true, 0, 1, 4096, 0),
                                 deallocate(4096), flush()};
     const Outcome results[] = {Outcome::success, Outcome::no_retry, Outcome::timeout,
@@ -448,6 +462,7 @@ static void completion_policy() {
         assert(ok == (first == Outcome::success || (again && last == Outcome::success)));
     }
 }
+#endif
 
 static void host_memory_buffer() {
     constexpr uint64_t mib = 1 << 20;
@@ -492,7 +507,10 @@ int main() {
     host_memory_buffer();
     smart_requests();
     smart_sampling();
+#ifdef PECTIN_CPP_REFERENCE
+    // driver-nvme/src/tests.rs checks the same outcome and retry matrix.
     completion_policy();
+#endif
     startup();
     reports();
     mapping();

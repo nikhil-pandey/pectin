@@ -11,8 +11,10 @@ mod controller;
 mod ffi;
 mod host_memory;
 mod identify;
+mod io;
 mod pages;
 mod queue;
+mod request;
 mod smart;
 mod trim;
 

@@ -14,6 +14,7 @@ rust_library(
     crate_name = "pectin_driver_block",
     edition = "2024",
     visibility = [
+        "//crates/driver-nvme:__pkg__",
         "//crates/driver-sdhci:__pkg__",
         "//crates/driver-storage:__pkg__",
     ],
@@ -22,7 +23,10 @@ rust_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = BLOCK_SRCS + ["src/gpt/tests.rs"],
+    srcs = BLOCK_SRCS + [
+        "src/block/tests.rs",
+        "src/gpt/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
@@ -45,6 +49,7 @@ test_suite(
         ":unit",
     ],
     visibility = [
+        "//crates/driver-nvme:__pkg__",
         "//crates/driver-sdhci:__pkg__",
         "//crates/driver-storage:__pkg__",
     ],

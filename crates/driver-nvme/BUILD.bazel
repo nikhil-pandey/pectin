@@ -10,11 +10,15 @@ NVME_SRCS = [
     "src/controller.rs",
     "src/ffi.rs",
     "src/ffi/admin.rs",
+    "src/ffi/io.rs",
+    "src/ffi/request.rs",
     "src/host_memory.rs",
     "src/identify.rs",
+    "src/io.rs",
     "src/lib.rs",
     "src/pages.rs",
     "src/queue.rs",
+    "src/request.rs",
     "src/smart.rs",
     "src/trim.rs",
 ]
@@ -25,7 +29,10 @@ rust_static_library(
     crate_name = "pectin_driver_nvme",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-pcie"],
+    deps = [
+        "//crates/driver-block",
+        "//crates/platform-pcie",
+    ],
 )
 
 rust_test(
@@ -34,7 +41,10 @@ rust_test(
     srcs = NVME_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-pcie"],
+    deps = [
+        "//crates/driver-block",
+        "//crates/platform-pcie",
+    ],
 )
 
 rust_clippy_test(
@@ -59,6 +69,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/driver-block:tests",
         "//tests/drivers:nvme_cpp",
         "//tests/drivers:nvme_rust",
     ],

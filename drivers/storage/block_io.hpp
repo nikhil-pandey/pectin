@@ -1,7 +1,4 @@
 #pragma once
-#ifndef PECTIN_CPP_REFERENCE
-#include "../../crates/driver-storage/native/storage.hpp"
-#else
 #include <stdint.h>
 
 namespace pectin::storage {
@@ -46,4 +43,3 @@ bool buffered(Chunk chunk, bool write, Copy copy, Device device) {
 }
 
 } // namespace pectin::storage
-#endif

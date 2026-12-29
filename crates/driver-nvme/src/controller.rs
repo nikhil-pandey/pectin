@@ -112,3 +112,37 @@ pub fn start(io: &impl Startup) -> bool {
     io.submit(&mut Command::create(false, IO_DEPTH, data.completion))
         && io.submit(&mut Command::create(true, IO_DEPTH, data.submission))
 }
+
+#[repr(C)]
+pub struct HostMemory {
+    pub physical: u64,
+    pub pages: u32,
+    pub entries: u32,
+}
+
+pub enum Recovery {
+    Failed,
+    Online,
+    Returned(bool),
+}
+
+// Reset disables the host memory buffer. The new queues go online before
+// returning the existing descriptors, just as after the initial startup.
+pub fn recover(io: &impl Startup, online: impl FnOnce() -> HostMemory) -> Recovery {
+    if !start(io) {
+        return Recovery::Failed;
+    }
+    let memory = online();
+    if memory.entries == 0 {
+        return Recovery::Online;
+    }
+    const ENABLE: u32 = 1;
+    const RETURN: u32 = 2;
+    let mut command = Command::host_memory(
+        ENABLE | RETURN,
+        memory.pages,
+        pectin_platform_pcie::dma(memory.physical),
+        memory.entries,
+    );
+    Recovery::Returned(io.submit(&mut command))
+}

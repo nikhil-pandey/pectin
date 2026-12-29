@@ -26,6 +26,7 @@ from rosetta import adapt
 # Match exact paths so new files are included. Remove an entry in the same change
 # that restores a production caller, including a header or generator dependency.
 NON_RUNTIME_SOURCES = {
+    "crates/driver-block/src/block": {"tests.rs"},
     "crates/driver-block/src/gpt": {"tests.rs"},
     "crates/driver-bluetooth/src/hcd": {"tests.rs"},
     "crates/driver-camera/src": {"tests.rs"},
@@ -84,6 +85,7 @@ NON_RUNTIME_SOURCES = {
     "drivers/sensors": {"fan_control.hpp"},
     "drivers/serial": {"line.hpp"},
     "drivers/spi": {"ssi.hpp"},
+    "drivers/storage": {"block_io.hpp"},
     "drivers/storage/nvme": {"controller.hpp", "host_memory.hpp", "pages.hpp", "queue.hpp", "smart.hpp"},
     "drivers/video": {"check.h", "hevc_check.c", "hevc_layout.c", "hevc_regs.c"},
     "drivers/wifi": {"wifi_native_scan_worker.cpp"},

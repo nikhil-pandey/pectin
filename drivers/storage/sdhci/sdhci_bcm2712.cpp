@@ -16,7 +16,9 @@
 #include "bus.hpp"
 #include "command.hpp"
 #include "card_layout.hpp"
-#ifndef PECTIN_CPP_REFERENCE
+#ifdef PECTIN_CPP_REFERENCE
+#include "block_io.hpp"
+#else
 #include "../../../crates/driver-sdhci/native/io.hpp"
 #include "../../../crates/driver-sdhci/native/retry.hpp"
 #include "../../../crates/driver-sdhci/native/start.hpp"
@@ -29,7 +31,6 @@
 #include "platform.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
-#include "block_io.hpp"
 #include "request.hpp"
 #include "vc_mailbox.hpp"
 

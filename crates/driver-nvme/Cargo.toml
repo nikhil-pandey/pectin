@@ -9,4 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-driver-block = { path = "../driver-block" }
 pectin-platform-pcie = { path = "../platform-pcie" }

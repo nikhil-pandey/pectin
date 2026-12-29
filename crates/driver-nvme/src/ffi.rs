@@ -5,10 +5,13 @@
 )]
 
 mod admin;
+mod io;
+mod request;
 
 use admin::Admin;
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
+use io::{Operations, Queue};
 
 use crate::controller::{self, QueueAddresses, Timing};
 use crate::host_memory::{self, Plan};
@@ -19,7 +22,7 @@ use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
 
 #[repr(C)]
-pub struct Startup<'a> {
+pub struct Startup {
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
     timeout_ms: unsafe extern "C" fn(*mut c_void) -> u32,
@@ -28,14 +31,14 @@ pub struct Startup<'a> {
     delay_us: unsafe extern "C" fn(*mut c_void, u32),
     prepare: unsafe extern "C" fn(*mut c_void, u32, Cursor) -> QueueAddresses,
     publish: unsafe extern "C" fn(*mut c_void),
-    admin: &'a Admin,
+    admin: Admin,
 }
 
 #[repr(C)]
-pub struct Trim {
-    context: *mut c_void,
-    publish: unsafe extern "C" fn(*mut c_void, *const Range, u32, &mut u64) -> bool,
-    submit: unsafe extern "C" fn(*mut c_void, &Command) -> bool,
+struct Trim<'a> {
+    operations: &'a Operations,
+    publish: unsafe extern "C" fn(*const Range, u32, &mut u64, &mut *mut c_void) -> bool,
+    release: unsafe extern "C" fn(*mut c_void, bool),
 }
 
 const _: () = {
@@ -46,15 +49,15 @@ const _: () = {
     );
     assert!(size_of::<QueueAddresses>() == 16 && align_of::<QueueAddresses>() == 8);
     assert!(offset_of!(QueueAddresses, completion) == 8);
-    assert!(size_of::<Startup>() == 72 && align_of::<Startup>() == 8);
+    assert!(size_of::<Startup>() == 128 && align_of::<Startup>() == 8);
     assert!(offset_of!(Startup, context) == 0 && offset_of!(Startup, write) == 8);
     assert!(offset_of!(Startup, timeout_ms) == 16 && offset_of!(Startup, now_us) == 24);
     assert!(offset_of!(Startup, status) == 32 && offset_of!(Startup, delay_us) == 40);
     assert!(offset_of!(Startup, prepare) == 48 && offset_of!(Startup, publish) == 56);
     assert!(offset_of!(Startup, admin) == 64);
     assert!(size_of::<Trim>() == 24 && align_of::<Trim>() == 8);
-    assert!(offset_of!(Trim, context) == 0 && offset_of!(Trim, publish) == 8);
-    assert!(offset_of!(Trim, submit) == 16);
+    assert!(offset_of!(Trim, operations) == 0 && offset_of!(Trim, publish) == 8);
+    assert!(offset_of!(Trim, release) == 16);
     assert!(
         size_of::<Command>() == 64 && align_of::<Command>() == 64 && offset_of!(Command, word) == 0
     );
@@ -128,12 +131,6 @@ pub extern "C" fn pectin_nvme_timing(low: u32, high: u32) -> Timing {
     controller::timing(low, high)
 }
 
-// SAFETY: The caller supplies a CSTS word by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_fatal(status: u32) -> bool {
-    controller::fatal(status)
-}
-
 // SAFETY: The configuration word is copied by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_shutdown(config: u32) -> u32 {
@@ -152,7 +149,7 @@ pub extern "C" fn pectin_nvme_shutdown_ms(rtd3e_us: u32) -> u32 {
     controller::shutdown_ms(rtd3e_us)
 }
 
-impl controller::Startup for Startup<'_> {
+impl controller::Startup for Startup {
     fn write(&self, offset: u32, value: u32) {
         // SAFETY: Startup writes only aligned configuration and admin queue registers.
         unsafe { (self.write)(self.context, offset, value) }
@@ -201,7 +198,7 @@ impl controller::Startup for Startup<'_> {
 /// exclusivity and DMA requirements as pectin_nvme_admin.
 // SAFETY: enable_controller_and_create_ioq takes the I/O queue offline first.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_start(io: &Startup<'_>) -> bool {
+pub unsafe extern "C" fn pectin_nvme_start(io: &Startup) -> bool {
     controller::start(io)
 }
 
@@ -247,39 +244,45 @@ pub extern "C" fn pectin_nvme_write_cache_state() -> Command {
     Command::write_cache_state()
 }
 
-impl trim::Device for Trim {
-    fn publish(&self, batch: &[Range]) -> Option<u64> {
+impl<'a> trim::Device for Trim<'a> {
+    type Queue = Queue<'a>;
+
+    fn publish(&self, batch: &[Range]) -> Option<(Self::Queue, u64)> {
         let mut physical = 0;
-        // SAFETY: The native callback copies 1..=64 initialized ranges before
-        // returning and borrows the disjoint output only for this call.
+        let mut context = core::ptr::null_mut();
+        // SAFETY: The callback copies 1..=64 initialized ranges before returning
+        // and lends the controller owning this DMA page through release.
         let published = unsafe {
             (self.publish)(
-                self.context,
                 batch.as_ptr(),
                 batch.len() as u32,
                 &mut physical,
+                &mut context,
             )
         };
-        published.then_some(physical)
+        let queue = Queue {
+            context,
+            operations: self.operations,
+        };
+        published.then_some((queue, physical))
     }
 
-    fn submit(&self, command: &Command) -> bool {
-        // SAFETY: The previous publish reserved this context's DMA slot.
-        // Native submission consumes the command and releases the slot.
-        unsafe { (self.submit)(self.context, command) }
+    fn release(&self, queue: Self::Queue, success: bool) {
+        // SAFETY: The matched publication reserved this owner's DMA page.
+        unsafe { (self.release)(queue.context, success) }
     }
 }
 
 /// # Safety
 /// Supply a live capacity reader and the synchronous callbacks described by
 /// pectin_nvme_unmap. A zero capacity rejects the current chunk.
-// SAFETY: blk_doDiscard owns the request context and checks the live controller.
+// SAFETY: blk_doDiscard supplies the static table and checks the live controller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_discard(
+unsafe extern "C" fn pectin_nvme_discard(
     start: u64,
     blocks: u64,
     capacity: unsafe extern "C" fn() -> u64,
-    io: &Trim,
+    io: &Trim<'_>,
 ) -> bool {
     trim::discard(
         Extent { start, blocks },
@@ -291,16 +294,17 @@ pub unsafe extern "C" fn pectin_nvme_discard(
 
 /// # Safety
 /// Lend count aligned, initialized IOKit extents in a single allocation,
-/// unchanged until return. Pair the live context with non-throwing callbacks
-/// that copy each batch synchronously, return its physical address on success,
-/// then consume the command and release the matching slot even on failure.
-// SAFETY: blk_doUnmap borrows the extents and keeps the context on its stack.
+/// unchanged until return. Keep the immutable callbacks live. On successful
+/// publication, copy the ranges synchronously, reserve their DMA page and
+/// return its address and owner until release. The owner's operations must
+/// meet the same contract as pectin_nvme_synchronize.
+// SAFETY: blk_doUnmap borrows the extents and supplies the static table.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_unmap(
+unsafe extern "C" fn pectin_nvme_unmap(
     extents: *const Extent,
     count: u32,
     total: u64,
-    io: &Trim,
+    io: &Trim<'_>,
 ) -> bool {
     if extents.is_null() || count == 0 {
         return true;
@@ -340,30 +344,10 @@ pub extern "C" fn pectin_nvme_usable(bytes: u64, minimum: u64) -> bool {
     host_memory::usable(bytes, minimum)
 }
 
-// SAFETY: nvme.hpp passes the checked native Outcome enum.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_lost_queue(result: Outcome) -> bool {
-    queue::lost_queue(result)
-}
-
-// SAFETY: The caller supplies a command dword, a valid Outcome and a flag.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_retry(word: u32, result: Outcome, repeated: bool) -> bool {
-    queue::retry(word, result, repeated)
-}
-
 // SAFETY: Returns an initialized cursor, including on first use.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_reset() -> Cursor {
     Cursor::reset()
-}
-
-/// # Safety
-/// Lend a live, initialized and aligned command exclusively for this call.
-// SAFETY: submit_io_slots tags a local command before storing it in the ring.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_tag(command: &mut Command, id: u16) {
-    command.tag(id);
 }
 
 /// # Safety

@@ -1,0 +1,47 @@
+# Pectin NVMe
+
+The [controller](src/controller.rs) configures the two queue pairs. Startup and standalone admin commands share
+the [synchronous admin queue](src/queue.rs). Each admin command has one owner through completion.
+
+## Ordinary I/O
+
+[Mapped requests](src/request.rs) use the [shared block library](../driver-block/src/block.rs) for individual
+and buffered transfers. The [native driver](../../drivers/storage/nvme/nvme_bcm2712.cpp) checks mapping
+eligibility and retains each IOKit descriptor until its final use. It prepares a bounce mapping if the original
+buffer cannot be mapped directly. Buffered writes copy in before submission. Buffered reads copy out after
+successful completion. Both reuse the bounce mapping from offset zero.
+
+A larger direct request can submit up to eight commands per doorbell. Only the first claim waits for a slot.
+Each slot has its own physical region page list. The [adapter](src/ffi/request.rs) writes the list before the
+native store barrier. The [queue](src/io.rs) tags private commands and submits the batch under the native IRQ
+lock. All commands share one deadline. Reads synchronize the entire range before releasing the slots. Release
+the whole batch before retrying a failed read as a single command, with its usual retry allowance. The byte
+count stops at the first unrecovered failure. Writes, flushes and deallocations never retry.
+
+When a blocking claim finds a pending reset, the driver drains the outstanding slots and takes both
+queues offline under the I/O lock. [Recovery](src/controller.rs) calls the same Rust startup sequence as
+registration. Once the queues are online, it returns any existing host memory buffer to the controller.
+The [adapter](src/ffi/io.rs) keeps the driver as the callback context across this sequence. The driver
+publishes the result, wakes blocked callers and resumes the original slot attempt before dropping the lock.
+If startup or the host memory command fails, the driver goes offline and the claim fails.
+
+[Trim](src/trim.rs) and raw I/O share an auxiliary DMA page. The controller that published a range list keeps
+that page reserved through command submission, including a failed slot claim. The native driver performs the
+raw copies and barriers and returns the page after the last chunk or first failure.
+
+## Completion ownership
+
+The interrupt handler and a waiting thread call the same [completion drain](src/io.rs) under the IRQ lock.
+The [native callbacks](native/nvme.hpp) read each volatile entry behind the phase and data barriers, publish
+the cursor, verify the complete tag and wake the matching slot. Rust advances the cursor from copied fields
+and acknowledges each nonempty drain once. It never borrows the live cursor. The waiter holds the IRQ lock
+through the drain and the subsequent slot check, including registration of a sleep if needed. Only the
+interrupt handler calls `pectin_nvme_reap` from C++. The native polled path can take the I/O lock when
+interrupts are enabled. [P073](../../docs/issues/open/073-nvme-polled-completions.md) tracks whether the
+interrupt consumer can run during polled I/O.
+
+Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
+Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch
+with a nonzero result can pull in a [copy that uses x18](../../docs/issues/fixed/100-nvme-command-copy.md).
+Verify live controller reset, sustained I/O, trim and completion ownership in the
+[final Pi pass](../../docs/rust-migration.md#final-pi-verification).

@@ -3,7 +3,8 @@
 [Shared requests](../driver-block/src/block.rs) split SD and NVMe transfers into chunks. SD tries aligned physical segments
 when the live controller supports ADMA2. A failed direct transfer still gets its buffered attempt. Writes copy
 into the bounce buffer before transfer. Reads copy out after a successful transfer. The completion byte count
-includes only chunks that finish both operations.
+includes only chunks that finish both operations. The [NVMe driver](../driver-nvme/README.md) calls the chunk
+loop directly for buffered and raw I/O. Its native mapping check still uses `pectin_storage_direct`.
 
 ## Inspecting SD startup media
 
@@ -18,5 +19,6 @@ The [native adapter](../driver-sdhci/native/card_layout.hpp) copies the validate
 scratch sector into the primary position just before submission. Both a Rust slice copy and a byte loop linked
 a freestanding `memcpy` that uses the kernel's reserved `x18` register.
 
-Run `bazelisk test //crates/driver-storage:tests //crates/driver-sdhci:tests` for the existing host workloads.
+Run `bazelisk test //crates/driver-storage:tests //crates/driver-sdhci:tests //crates/driver-nvme:tests`
+for the existing host workloads.
 Physical DMA, card removal and recovery remain in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

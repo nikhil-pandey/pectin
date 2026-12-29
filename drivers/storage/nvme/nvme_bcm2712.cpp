@@ -8,6 +8,7 @@
 
 #include "nvme_bcm2712.hpp"
 #ifdef PECTIN_CPP_REFERENCE
+#include "block_io.hpp"
 #include "controller.hpp"
 #include "host_memory.hpp"
 #include "smart.hpp"
@@ -19,7 +20,6 @@
 #include "nvstore_ean.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
-#include "block_io.hpp"
 #include "request.hpp"
 #include "power_plane.hpp"
 #include "media.hpp"
@@ -463,9 +463,44 @@ void set_io_online(NvmeDriver &d, bool on) noexcept {
     kpi_ml_set_interrupts_enabled(prev);
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+static_assert(NvmeDriver::kMaxIoSlots == 32);
+const protocol::Drain completion_operations{
+    [](void *ctx) noexcept -> protocol::Entry {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        auto &q = d.io_q;
+        auto *entry = q.cq_dma.as<volatile protocol::Completion>() + q.cursor.head;
+        platform::dsb_ld();
+        if (bool(entry->status & 1u) != q.cursor.phase) return {};
+        platform::dsb_ld();
+        const uint16_t cid = entry->id;
+        const uint16_t status = entry->status;
+        return {q.cursor.head, cid, status, true};
+    },
+    [](void *ctx, uint32_t index, uint16_t cid, protocol::Consumed consumed) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        auto &cursor = d.io_q.cursor;
+        cursor.head = consumed.head;
+        if (consumed.wrapped) cursor.phase = !cursor.phase;
+        auto &slot = d.io_slots[index];
+        if (slot.in_use && slot.tag == cid && !slot.done) {
+            slot.result = consumed.outcome;
+            __atomic_store_n(&slot.done, true, __ATOMIC_RELEASE);
+            (void)kpi_thread_wakeup_prim(&slot.done, true, kThreadAwakened);
+        }
+    },
+    [](void *ctx, uint32_t offset) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        d.bar0.wr32(offset, d.io_q.cursor.head);
+        platform::dsb_st();
+    },
+};
+#endif
+
 void reap_io_cq_locked(NvmeDriver &d) noexcept {
     if (!d.io_online) return;
     auto &q = d.io_q;
+#ifdef PECTIN_CPP_REFERENCE
     bool reaped = false;
     for (;;) {
         auto *entry = q.cq_dma.as<volatile protocol::Completion>() + q.cursor.head;
@@ -473,15 +508,11 @@ void reap_io_cq_locked(NvmeDriver &d) noexcept {
         if (bool(entry->status & 1u) != q.cursor.phase) break;
         platform::dsb_ld();
         const uint16_t cid = entry->id;
-#ifdef PECTIN_CPP_REFERENCE
         const auto outcome = protocol::decode_status(entry->status);
         if (++q.cursor.head == q.depth) {
             q.cursor.head = 0;
             q.cursor.phase = !q.cursor.phase;
         }
-#else
-        const auto outcome = q.cursor.complete(q.depth, entry->status);
-#endif
         reaped = true;
         auto &slot = d.io_slots[cid & (NvmeDriver::kMaxIoSlots - 1u)];
         if (slot.in_use && slot.tag == cid && !slot.done) {
@@ -494,6 +525,9 @@ void reap_io_cq_locked(NvmeDriver &d) noexcept {
         d.bar0.wr32(protocol::doorbell(q.qid, protocol::Queue::completion, d.db_stride_bytes), q.cursor.head);
         platform::dsb_st();
     }
+#else
+    protocol::pectin_nvme_reap(&d, &completion_operations, q.depth, q.qid, d.db_stride_bytes);
+#endif
 }
 
 void nvme_interrupt(OSObject *, void *, IOService *, int) noexcept {
@@ -571,6 +605,35 @@ bool setup_msix(NvmeDriver &d) noexcept {
     return (pcie1_cfg_rd32(d.rc, 1u, 0u, 0u, uint16_t(cap)) & (enable | function_mask)) == enable;
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+// The callback context must outlive the call that constructs this table.
+// Borrow the controller directly and rebuild the admin view on each access.
+protocol::Startup controller_port(void *ctx) noexcept {
+    auto &d = *static_cast<NvmeDriver *>(ctx);
+    auto &q = d.admin_q;
+    const auto admin = protocol::admin_port<[](void *ctx) {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        return QueuePort{d, d.admin_q, 1000000};
+    }>(ctx, q.cursor, q.depth, q.qid, d.db_stride_bytes);
+    return {
+        ctx,
+        [](void *ctx, uint32_t offset, uint32_t value) noexcept {
+            static_cast<NvmeDriver *>(ctx)->bar0.wr32(offset, value);
+        },
+        [](void *ctx) noexcept { return static_cast<NvmeDriver *>(ctx)->timeout_ms; },
+        [](void *) noexcept { return now_usec(); },
+        [](void *ctx) noexcept { return static_cast<NvmeDriver *>(ctx)->bar0.rd32(protocol::status); },
+        [](void *, uint32_t us) noexcept { kpi_IODelay(us); },
+        [](void *ctx, uint32_t id, protocol::Cursor initial) noexcept {
+            auto &d = *static_cast<NvmeDriver *>(ctx);
+            return (id ? d.io_q : d.admin_q).prepare(initial);
+        },
+        [](void *) noexcept { platform::dsb_st(); },
+        admin,
+    };
+}
+#endif
+
 bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
     set_io_online(driver, false);
 #ifdef PECTIN_CPP_REFERENCE
@@ -585,27 +648,17 @@ bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
     const auto submit = [&](const protocol::Command &cmd) {
         return admin_command(driver, cmd, 1000000);
     };
-#else
-    struct Wait {
-        NvmeDriver &driver;
-        uint32_t timeout_ms() const { return driver.timeout_ms; }
-        uint64_t now_us() const { return now_usec(); }
-        uint32_t status() const { return driver.bar0.rd32(protocol::status); }
-        void delay_us(uint32_t us) const { kpi_IODelay(us); }
-    };
-    const Wait wait{driver};
-    const auto prepare = [&](unsigned id, protocol::Cursor initial) {
-        return (id ? driver.io_q : driver.admin_q).prepare(initial);
-    };
-    QueuePort port{driver, driver.admin_q, 1000000};
-    const auto submit = port.admin();
-#endif
     if (!protocol::start(driver.bar0, wait, prepare, platform::dsb_st, submit)) return false;
+#else
+    const auto port = controller_port(&driver);
+    if (!protocol::pectin_nvme_start(&port)) return false;
+#endif
     driver.needs_reset = false;
     set_io_online(driver, true);
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool nvme_recover_controller_locked(NvmeDriver &d) noexcept {
     ++d.resets;
     klog("[pectin:nvme] Controller timeout/CFS detected; executing reset recovery #%u\n", d.resets);
@@ -619,6 +672,7 @@ bool nvme_recover_controller_locked(NvmeDriver &d) noexcept {
     }
     return ok;
 }
+#endif
 
 void drain_io_locked(NvmeDriver &d) noexcept {
     __atomic_add_fetch(&d.drain_waiters, 1u, __ATOMIC_ACQ_REL);
@@ -644,6 +698,7 @@ int try_claim_slot(NvmeDriver &d) noexcept {
     return -1;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 [[clang::noinline]] int acquire_io_slot(NvmeDriver &d) noexcept {
     if (const int fast = try_claim_slot(d); fast >= 0) return fast;
     platform::ScopedIoLock guard(d.lock);
@@ -685,11 +740,7 @@ int try_claim_slot(NvmeDriver &d) noexcept {
         d.io_slots[s].done = false;
         cmds[i].tag(tag);
         mem_copy(sq + q.cursor.tail, &cmds[i], sizeof(protocol::Command));
-#ifdef PECTIN_CPP_REFERENCE
         q.cursor.tail = (q.cursor.tail + 1u == q.depth) ? 0u : static_cast<uint16_t>(q.cursor.tail + 1u);
-#else
-        q.cursor.posted(q.depth);
-#endif
     }
     platform::dsb_st();
     d.bar0.wr32(protocol::doorbell(q.qid, protocol::Queue::submission, d.db_stride_bytes), q.cursor.tail);
@@ -736,6 +787,14 @@ protocol::Outcome execute_io_slot(NvmeDriver &d, uint32_t slot_idx, protocol::Co
             __atomic_store_n(&d.needs_reset, true, __ATOMIC_RELEASE);
         }
     }
+#else
+[[clang::noinline]] void release_io_slot(void *ctx, uint32_t slot_idx, bool failed, bool reset) noexcept {
+    auto &d = *static_cast<NvmeDriver *>(ctx);
+    if (failed) {
+        if (reset) __atomic_store_n(&d.needs_reset, true, __ATOMIC_RELEASE);
+        if (d.lock) kpi_IOLockUnlock(d.lock);
+    }
+#endif
     d.io_slots[slot_idx].in_use = false;
     d.io_slots[slot_idx].done = false;
     const uint32_t prev = __atomic_fetch_and(&d.slot_mask, ~(1u << slot_idx), __ATOMIC_ACQ_REL);
@@ -750,27 +809,171 @@ protocol::Outcome execute_io_slot(NvmeDriver &d, uint32_t slot_idx, protocol::Co
     }
 }
 
-bool submit_io_cmd(NvmeDriver &d, const protocol::Command &cmd) noexcept {
 #ifdef PECTIN_CPP_REFERENCE
+bool submit_io_cmd(NvmeDriver &d, const protocol::Command &cmd) noexcept {
     bool may_repeat = (cmd.word[0] & 0xffu) == 2u;
-#else
-    bool repeated = false;
-#endif
     for (;;) {
         const int slot = acquire_io_slot(d);
         if (slot < 0) return false;
         const auto outcome = execute_io_slot(d, static_cast<uint32_t>(slot), cmd);
         release_io_slot(d, static_cast<uint32_t>(slot), outcome);
         if (outcome == protocol::Outcome::success) return true;
-#ifdef PECTIN_CPP_REFERENCE
         if (!may_repeat || outcome == protocol::Outcome::no_retry) return false;
         may_repeat = false;
-#else
-        if (!protocol::retry(cmd, outcome, repeated)) return false;
-        repeated = true;
-#endif
     }
 }
+#else
+protocol::Claim claim_locked(NvmeDriver &d, bool recovered) noexcept;
+
+const protocol::Recovery recovery_operations{
+    controller_port,
+    [](void *ctx) noexcept -> protocol::HostMemory {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        d.needs_reset = false;
+        set_io_online(d, true);
+        const auto &hmb = d.hmb;
+        if (!hmb.count) return {};
+        return {hmb.list.phys, static_cast<uint32_t>(hmb.bytes / protocol::page_size), hmb.count};
+    },
+    [](void *ctx, bool returned, bool success) noexcept -> protocol::Claim {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        if (returned) d.hmb.enabled = success;
+        if (!success) {
+            set_io_online(d, false);
+            d.online = false;
+            d.info.online = false;
+            klog("[pectin:nvme] Controller reset recovery failed; marking offline\n");
+        }
+        __atomic_store_n(&d.resetting, false, __ATOMIC_RELEASE);
+        kpi_IOLockWakeup(d.lock, &d.io_free_wait, false);
+        if (success) return claim_locked(d, true);
+        if (d.lock) kpi_IOLockUnlock(d.lock);
+        return {-1, nullptr};
+    },
+};
+
+// The slow claim keeps the I/O lock across a reset and resumes at the same
+// slot attempt. A non-reset return always drops the lock.
+[[clang::noinline]] protocol::Claim claim_locked(NvmeDriver &d, bool recovered) noexcept {
+    for (;;) {
+        if (!recovered) {
+            if (!d.online) {
+                if (d.lock) kpi_IOLockUnlock(d.lock);
+                return {-1, nullptr};
+            }
+            if (d.needs_reset && !d.resetting) {
+                __atomic_store_n(&d.resetting, true, __ATOMIC_RELEASE);
+                drain_io_locked(d);
+                ++d.resets;
+                klog("[pectin:nvme] Controller timeout/CFS detected; executing reset recovery #%u\n", d.resets);
+                set_io_online(d, false);
+                return {-1, &recovery_operations};
+            }
+        }
+        __atomic_add_fetch(&d.free_waiters, 1u, __ATOMIC_ACQ_REL);
+        const int slot = try_claim_slot(d);
+        if (slot < 0) (void)kpi_IOLockSleep(d.lock, &d.io_free_wait, kThreadUnint);
+        __atomic_sub_fetch(&d.free_waiters, 1u, __ATOMIC_ACQ_REL);
+        if (slot >= 0) {
+            if (d.lock) kpi_IOLockUnlock(d.lock);
+            return {slot, nullptr};
+        }
+        recovered = false;
+    }
+}
+
+// Rust drains completions under this same IRQ lock. Resume before checking
+// the slot or arming the sleep so an interrupt cannot race the waiter.
+[[clang::noinline]] protocol::Wait wait_io_slot(void *ctx, uint32_t index, uint64_t deadline,
+                                               bool resume, bool prev) noexcept {
+    auto &d = *static_cast<NvmeDriver *>(ctx);
+    auto &slot = d.io_slots[index];
+    const auto result = [](protocol::Outcome outcome) noexcept {
+        return protocol::Wait{outcome, 0, 0, 0, false, nullptr};
+    };
+    if (!resume && __atomic_load_n(&slot.done, __ATOMIC_ACQUIRE)) return result(slot.result);
+    for (;;) {
+        if (!resume) {
+            prev = kpi_ml_set_interrupts_enabled(false);
+            kpi_IOSimpleLockLock(d.irq_lock);
+            if (!slot.done && d.io_online) {
+                auto &q = d.io_q;
+                return {protocol::Outcome::timeout, q.depth, d.db_stride_bytes, q.qid, prev, &completion_operations};
+            }
+        }
+        const bool finished = slot.done;
+        int wres = kThreadAwakened;
+        if (!finished) wres = kpi_assert_wait_deadline(&slot.done, kThreadUnint, deadline);
+        kpi_IOSimpleLockUnlock(d.irq_lock);
+        kpi_ml_set_interrupts_enabled(prev);
+        if (finished) return result(slot.result);
+        if (wres == kThreadWaiting) (void)kpi_thread_block(nullptr);
+        if (__atomic_load_n(&slot.done, __ATOMIC_ACQUIRE)) return result(slot.result);
+        uint64_t now = 0;
+        kpi_clock_get_uptime(&now);
+        if (now >= deadline) return result(protocol::Outcome::timeout);
+        resume = false;
+    }
+}
+
+const protocol::Operations io_operations{
+    [](void *ctx, bool wait) noexcept -> protocol::Claim {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        const int slot = try_claim_slot(d);
+        if (!wait || slot >= 0) return {slot, nullptr};
+        if (d.lock) kpi_IOLockLock(d.lock);
+        return claim_locked(d, false);
+    },
+    [](void *ctx) noexcept -> protocol::Submission {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        const bool prev = kpi_ml_set_interrupts_enabled(false);
+        kpi_IOSimpleLockLock(d.irq_lock);
+        if (!d.io_online) {
+            kpi_IOSimpleLockUnlock(d.irq_lock);
+            kpi_ml_set_interrupts_enabled(prev);
+            return {};
+        }
+        auto &q = d.io_q;
+        return {q.depth, d.db_stride_bytes, q.qid, d.io_tag_gen, q.cursor.tail, prev, true};
+    },
+    [](void *ctx, uint32_t index, uint16_t generation, uint16_t next, const protocol::Command *cmd) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        auto &q = d.io_q;
+        d.io_tag_gen = generation;
+        d.io_slots[index].tag = static_cast<uint16_t>(cmd->word[0] >> 16);
+        d.io_slots[index].done = false;
+        mem_copy(q.sq_dma.as<protocol::Command>() + q.cursor.tail, cmd, sizeof(*cmd));
+        q.cursor.tail = next;
+    },
+    [](void *ctx, uint32_t offset, bool prev) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        platform::dsb_st();
+        d.bar0.wr32(offset, d.io_q.cursor.tail);
+        platform::dsb_st();
+        kpi_IOSimpleLockUnlock(d.irq_lock);
+        kpi_ml_set_interrupts_enabled(prev);
+    },
+    []() noexcept {
+        uint64_t now = 0, span = 0;
+        kpi_clock_get_uptime(&now);
+        kpi_nanoseconds_to_absolutetime(5000000ULL * 1000ULL, &span);
+        return now + span;
+    },
+    wait_io_slot,
+    [](void *ctx, bool lost) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        if (d.lock) kpi_IOLockLock(d.lock);
+        ++d.io_errors;
+        return lost ? 0u : d.bar0.rd32(protocol::status);
+    },
+    release_io_slot,
+    [](void *ctx, bool write) noexcept {
+        auto &d = *static_cast<NvmeDriver *>(ctx);
+        if (write) __atomic_add_fetch(&d.write_ops, 1u, __ATOMIC_RELAXED);
+        else __atomic_add_fetch(&d.read_ops, 1u, __ATOMIC_RELAXED);
+    },
+};
+#endif
 
 bool sample_health_locked(NvmeDriver &d, uint64_t timeout_us) noexcept {
     if (d.needs_reset) return false;
@@ -859,17 +1062,14 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 [[clang::noinline]] bool nvme_rw_chunk(NvmeDriver &d, IOMemoryDescriptor *md, const BufferMapping &mapping,
                    uint64_t md_offset, uint64_t lba, uint32_t nblocks, bool is_write) noexcept {
     if (nblocks == 0u || lba >= d.info.total_blocks || nblocks > (d.info.total_blocks - lba)) return false;
     const uint64_t total_bytes = static_cast<uint64_t>(nblocks) * d.info.sector_bytes;
     if (total_bytes > d.info.max_transfer_bytes) return false;
 
-#ifdef PECTIN_CPP_REFERENCE
     bool may_repeat = !is_write;
-#else
-    bool repeated = false;
-#endif
     for (;;) {
         const int slot = acquire_io_slot(d);
         if (slot < 0) return false;
@@ -891,15 +1091,28 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
             else __atomic_add_fetch(&d.read_ops, 1u, __ATOMIC_RELAXED);
             return true;
         }
-#ifdef PECTIN_CPP_REFERENCE
         if (!may_repeat || outcome == protocol::Outcome::no_retry) return false;
         may_repeat = false;
-#else
-        if (!protocol::retry(io, outcome, repeated)) return false;
-        repeated = true;
-#endif
     }
 }
+#else
+storage::Progress mapped_io(NvmeDriver &d, IOMemoryDescriptor *md, const BufferMapping &mapping,
+                            uint64_t block, uint64_t count, uint32_t maximum, bool write,
+                            const void *context = nullptr, protocol::Copy copy = nullptr) noexcept {
+    const protocol::Buffer buffer{
+        md, &mapping, d.prp_list_dma.as<volatile uint64_t>(), d.prp_list_dma.phys,
+        d.info.total_blocks, d.info.sector_bytes, d.info.max_transfer_bytes,
+        [](void *md, uint64_t offset, uint64_t *length) noexcept {
+            return storage::segment(static_cast<IOMemoryDescriptor *>(md), offset, length);
+        },
+        [](const void *mapping, uint64_t offset, uint64_t bytes) noexcept {
+            static_cast<const BufferMapping *>(mapping)->sync(offset, bytes);
+        },
+        platform::dsb_st, context, copy,
+    };
+    return protocol::pectin_nvme_request({&d, &io_operations}, &buffer, block, count, maximum, write);
+}
+#endif
 
 // For buffers that the drive can't use directly (storage::direct) or the kernel can't map, such as those that
 // IOKit assembles from parts. Returns the number of blocks moved.
@@ -921,18 +1134,23 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
                 return length == (is_write ? kpi_IOMemoryDescriptor_readBytes(buffer, offset, bytes, length)
                                            : kpi_IOMemoryDescriptor_writeBytes(buffer, offset, bytes, length));
             };
+#ifdef PECTIN_CPP_REFERENCE
             const auto drive = [&](uint64_t lba, uint32_t count) {
                 return nvme_rw_chunk(d, md, mapping, 0u, lba, count, is_write);
             };
             if (mapping.va) {
-#ifdef PECTIN_CPP_REFERENCE
                 moved = storage::issue(block, nblks, sector_bytes, step, [&](storage::Chunk chunk) {
                     return storage::buffered(chunk, is_write, copy, drive);
                 }).bytes / sector_bytes;
-#else
-                moved = storage::buffered(block, nblks, sector_bytes, step, is_write, copy, drive).bytes / sector_bytes;
-#endif
             }
+#else
+            if (mapping.va) {
+                const auto copy_bytes = [](const void *ctx, uint64_t offset, uint64_t length) noexcept {
+                    return (*static_cast<const decltype(copy) *>(ctx))(offset, length);
+                };
+                moved = mapped_io(d, md, mapping, block, nblks, step, is_write, &copy, copy_bytes).bytes / sector_bytes;
+            }
+#endif
         }
         (void)kpi_IOGeneralMemoryDescriptor_complete(md, kIODirectionInOut);
     }
@@ -1261,8 +1479,12 @@ storage::Media describe_nvme(void *) noexcept {
 
 IOReturn blk_doSynchronizeCache(void *) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
+#ifdef PECTIN_CPP_REFERENCE
     const auto fl = protocol::flush();
     return submit_io_cmd(*g_nvme, fl) ? kIOReturnSuccess : kIOReturnIOError;
+#else
+    return protocol::pectin_nvme_synchronize({g_nvme, &io_operations}) ? kIOReturnSuccess : kIOReturnIOError;
+#endif
 }
 
 // IONVMeBlockStorageDevice: the volatile write cache, switched with Set Features.
@@ -1283,14 +1505,9 @@ IOReturn blk_setWriteCacheState(void *, bool enable) noexcept {
 }
 
 #ifndef PECTIN_CPP_REFERENCE
-// A request records the controller whose DMA slot it acquired. Submission
-// releases that same slot, including after a failed command.
-struct TrimRequest {
-    NvmeDriver *owner;
-    static bool publish(void *, const protocol::Range *, uint32_t, uint64_t *) noexcept;
-    static bool submit(void *, const protocol::Command *) noexcept;
-    const protocol::Trim callbacks{this, publish, submit};
-};
+bool publish_trim(const protocol::Range *, uint32_t, uint64_t *, void **) noexcept;
+void release_trim(void *, bool) noexcept;
+const protocol::Trim trim_operations{&io_operations, publish_trim, release_trim};
 #endif
 
 IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
@@ -1312,8 +1529,7 @@ IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
         if (!g_nvme || !g_nvme->online || !g_nvme->info.supports_trim) return 0;
         return g_nvme->info.total_blocks;
     };
-    TrimRequest request{};
-    return protocol::pectin_nvme_discard(block, nblks, capacity, &request.callbacks)
+    return protocol::pectin_nvme_discard(block, nblks, capacity, &trim_operations)
         ? kIOReturnSuccess : kIOReturnIOError;
 #endif
 }
@@ -1321,7 +1537,7 @@ IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
 #ifdef PECTIN_CPP_REFERENCE
 bool trim_batch(NvmeDriver &d, const protocol::Range *ranges, uint32_t count) noexcept {
 #else
-bool TrimRequest::publish(void *ctx, const protocol::Range *ranges, uint32_t count, uint64_t *physical) noexcept {
+bool publish_trim(const protocol::Range *ranges, uint32_t count, uint64_t *physical, void **owner) noexcept {
     auto &d = *g_nvme;
 #endif
     if (!count || count > 256u) return false;
@@ -1336,24 +1552,25 @@ bool TrimRequest::publish(void *ctx, const protocol::Range *ranges, uint32_t cou
     platform::dsb_st();
 #ifdef PECTIN_CPP_REFERENCE
     const auto dsm = protocol::deallocate(platform::phys_to_bcm2712_dma(d.prp_list_dma.phys + trim_off), count);
+    const bool ok = submit_io_cmd(d, dsm);
 #else
-    static_cast<TrimRequest *>(ctx)->owner = &d;
+    *owner = &d;
     *physical = d.prp_list_dma.phys + trim_off;
     return true;
 }
 
-bool TrimRequest::submit(void *ctx, const protocol::Command *command) noexcept {
-    auto &d = *static_cast<TrimRequest *>(ctx)->owner;
-    const auto &dsm = *command;
+void release_trim(void *owner, bool ok) noexcept {
+    auto &d = *static_cast<NvmeDriver *>(owner);
 #endif
-    const bool ok = submit_io_cmd(d, dsm);
     if (ok) __atomic_add_fetch(&d.trim_ops, 1u, __ATOMIC_RELAXED);
     {
         platform::ScopedIoLock guard(d.lock);
         d.trim_busy = false;
         kpi_IOLockWakeup(d.lock, &d.trim_busy, true);
     }
+#ifdef PECTIN_CPP_REFERENCE
     return ok;
+#endif
 }
 
 IOReturn blk_doUnmap(void *, IOBlockStorageDeviceExtent *extents, uint32_t extentsCount,
@@ -1385,8 +1602,7 @@ IOReturn blk_doUnmap(void *, IOBlockStorageDeviceExtent *extents, uint32_t exten
     }
     return flush_batch() ? kIOReturnSuccess : kIOReturnIOError;
 #else
-    TrimRequest request{};
-    return protocol::pectin_nvme_unmap(extents, extentsCount, g_nvme->info.total_blocks, &request.callbacks)
+    return protocol::pectin_nvme_unmap(extents, extentsCount, g_nvme->info.total_blocks, &trim_operations)
         ? kIOReturnSuccess : kIOReturnIOError;
 #endif
 }
@@ -1416,6 +1632,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
         if (!mapping.va || !storage::direct(mapping.va, is_write)) {
             done_blks = copy_blocks(d, buffer, block, nblks, is_write);
             all_ok = done_blks == nblks;
+#ifdef PECTIN_CPP_REFERENCE
         } else if (nblks <= max_blks_per_cmd) {
             all_ok = nvme_rw_chunk(d, buffer, mapping, 0ULL, block, static_cast<uint32_t>(nblks), is_write);
             done_blks = all_ok ? nblks : 0ULL;
@@ -1488,11 +1705,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
                         if (is_write) __atomic_add_fetch(&d.write_ops, 1u, __ATOMIC_RELAXED);
                         else __atomic_add_fetch(&d.read_ops, 1u, __ATOMIC_RELAXED);
                         done_blks += chunk_blks[i];
-#ifdef PECTIN_CPP_REFERENCE
                     } else if (!is_write && outcomes[i] != protocol::Outcome::no_retry &&
-#else
-                    } else if (protocol::retry(cmds[i], outcomes[i], false) &&
-#endif
                                nvme_rw_chunk(d, buffer, mapping, chunk_off[i], chunk_lba[i], chunk_blks[i], false)) {
                         done_blks += chunk_blks[i];
                     } else {
@@ -1501,6 +1714,12 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
                     }
                 }
             }
+#else
+        } else {
+            const auto result = mapped_io(d, buffer, mapping, block, nblks, max_blks_per_cmd, is_write);
+            all_ok = result.complete;
+            done_blks = result.bytes / sector_bytes;
+#endif
         }
     }
     complete_storage(completion, all_ok ? kIOReturnSuccess : kIOReturnIOError, done_blks * sector_bytes);
@@ -1573,6 +1792,7 @@ static bool raw_io_nvme(const storage::RawDiskRef &ref, bool is_write, uint64_t 
         g_nvme->trim_busy = true;
     }
     const uint64_t aux_off = static_cast<uint64_t>(NvmeDriver::kMaxIoSlots) * protocol::page_size;
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t scratch_dma_pa = platform::phys_to_bcm2712_dma(g_nvme->prp_list_dma.phys + aux_off);
     auto *scratch_va = g_nvme->prp_list_dma.as<uint8_t>() + aux_off;
 
@@ -1597,6 +1817,24 @@ static bool raw_io_nvme(const storage::RawDiskRef &ref, bool is_write, uint64_t 
         }
         done += chunk;
     }
+#else
+    struct Raw {
+        uint8_t *scratch, *buffer;
+        bool write;
+    } raw{g_nvme->prp_list_dma.as<uint8_t>() + aux_off, buf, is_write};
+    const bool ok = protocol::pectin_nvme_raw(
+        {g_nvme, &io_operations}, lba, nblks, bs, max_chunk_blks, is_write, g_nvme->prp_list_dma.phys + aux_off, &raw,
+        [](void *ctx, uint64_t offset, uint64_t bytes) noexcept {
+            const auto &raw = *static_cast<Raw *>(ctx);
+            if (raw.write) {
+                mem_copy(raw.scratch, raw.buffer + offset, bytes);
+                platform::dsb_st();
+            } else {
+                platform::dsb_ld();
+                mem_copy(raw.buffer + offset, raw.scratch, bytes);
+            }
+        });
+#endif
     {
         platform::ScopedIoLock guard(g_nvme->lock);
         g_nvme->trim_busy = false;

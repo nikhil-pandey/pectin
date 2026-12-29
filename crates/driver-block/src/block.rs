@@ -1,6 +1,9 @@
 //! Block transfers and media reports from drivers/storage at fa7c578.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Chunk {

@@ -50,11 +50,15 @@ impl Command {
 
     pub fn transfer(write: bool, lba: u64, blocks: u32, first: u64, second: u64) -> Self {
         let mut cmd = Self::new(if write { 1 } else { 2 }, 1);
-        cmd.pair(6, first);
-        cmd.pair(8, second);
+        cmd.set_pages(first, second);
         cmd.pair(10, lba);
         cmd.word[12] = blocks.wrapping_sub(1);
         cmd
+    }
+
+    pub fn set_pages(&mut self, first: u64, second: u64) {
+        self.pair(6, first);
+        self.pair(8, second);
     }
 
     pub fn flush() -> Self {
