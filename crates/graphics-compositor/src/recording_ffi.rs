@@ -179,22 +179,36 @@ unsafe extern "C" fn pectin_repeat_candidate(state: &Recording, clear: bool, fai
     state.eligible(clear, failed)
 }
 
+pub(crate) type Mixer = unsafe extern "C" fn(u64, *const c_void, usize) -> u64;
+
 /// # Safety
-/// Lend an eligible recording, initialized clear color and a separate
-/// exclusive history. The native mixer must read synchronously, retain and
-/// modify no bytes, and neither reenter the compositor nor unwind.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_remember_picture(
+/// The native mixer must read synchronously, retain and modify no bytes,
+/// and neither reenter the compositor nor unwind.
+pub(crate) unsafe fn remember_picture(
     state: &Recording,
     history: &mut [Drawn; 256],
     color: &[f32; 4],
-    mix: unsafe extern "C" fn(u64, *const c_void, usize) -> u64,
+    mix: Mixer,
 ) -> bool {
     state.remember(history, color, |hash, words| {
         // SAFETY: Both complete arrays remain initialized for the native call.
         unsafe { mix(hash, words.as_ptr().cast(), size_of_val(words)) }
     })
+}
+
+/// # Safety
+/// Lend an eligible recording, initialized clear color and a separate
+/// exclusive history. The mixer must satisfy remember_picture's contract.
+// SAFETY: Unique comparison export matching recording.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_remember_picture(
+    state: &Recording,
+    history: &mut [Drawn; 256],
+    color: &[f32; 4],
+    mix: Mixer,
+) -> bool {
+    // SAFETY: The comparison supplies the same synchronous native mixer.
+    unsafe { remember_picture(state, history, color, mix) }
 }
 
 const _: () = {

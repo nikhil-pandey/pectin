@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::order::Jobs;
+use crate::recording::Recording;
 use crate::runtime;
 use crate::schedule::Pending;
 use crate::storage::{Buffer, Foreign};
@@ -209,7 +210,8 @@ pub enum Fault {
 }
 
 pub trait Commands {
-    fn remember(&self) -> bool;
+    fn remember(&self, recording: &Recording) -> bool;
+    fn trace_picture(&self, same: bool);
     fn encode(&self) -> bool;
     fn destroy(&self);
     fn asynchronous(&self) -> bool;
@@ -228,13 +230,20 @@ pub trait Commands {
 }
 
 pub fn finish(jobs: &mut impl Jobs, commands: &impl Commands, batch: Closed) {
-    if batch.discard
-        || (jobs.state().open.eligible(batch.clear, batch.failed)
-            && !jobs.off(c"samepic")
-            && commands.remember())
-    {
+    if batch.discard {
         commands.destroy();
         return;
+    }
+    if jobs.state().open.eligible(batch.clear, batch.failed) && !jobs.off(c"samepic") {
+        // Record the new generation even when this picture can be skipped.
+        let same = commands.remember(jobs.state().open);
+        if commands.tracing() {
+            commands.trace_picture(same);
+        }
+        if same {
+            commands.destroy();
+            return;
+        }
     }
     submission::dispatch(
         || commands.encode(),

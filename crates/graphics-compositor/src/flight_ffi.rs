@@ -4,7 +4,10 @@
 
 use crate::flight::{self, Completions, Device, Publication, Queue, Timing, Wait};
 use crate::order::Jobs;
-use crate::storage::{Buffer, Foreign};
+use crate::picture::Drawn;
+use crate::recording::Recording;
+use crate::recording_ffi::{self, Mixer};
+use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
 use core::ffi::c_void;
 use core::ptr::null;
 
@@ -207,8 +210,13 @@ struct Finish<'a> {
     sources: *const Foreign,
     synced: *mut crate::batch::SyncHistory,
     target: *const u32,
-    remember: unsafe extern "C" fn() -> bool,
-    encode: unsafe extern "C" fn(Context) -> bool,
+    drawn: *mut [Drawn; 256],
+    mix: Mixer,
+    trace_picture: unsafe extern "C" fn(bool),
+    uploads: *const UploadPool,
+    measure: unsafe extern "C" fn(Context) -> StreamBuffers,
+    job: *mut c_void,
+    end: unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool,
     destroy: unsafe extern "C" fn(Context),
     submit: unsafe extern "C" fn(Submission) -> bool,
     submit_async: unsafe extern "C" fn(Client, Submission, &mut bool) -> u64,
@@ -225,18 +233,46 @@ struct Batch<'a> {
     ops: &'a Finish<'a>,
     context: Context,
     client: Client,
-    list: Submission,
+    list: *mut c_void,
 }
 
 impl flight::Commands for Batch<'_> {
-    fn remember(&self) -> bool {
-        // SAFETY: Only eligible clear jobs reach the native color and hash inputs.
-        unsafe { (self.ops.remember)() }
+    fn remember(&self, recording: &Recording) -> bool {
+        // SAFETY: Only an eligible closed clear reaches this point. Its color
+        // remains initialized until destruction. The history is disjoint and
+        // the native mixer only reads the supplied words under g_lock.
+        unsafe {
+            recording_ffi::remember_picture(
+                recording,
+                &mut *self.ops.drawn,
+                &*self.ops.order.color,
+                self.ops.mix,
+            )
+        }
+    }
+
+    fn trace_picture(&self, same: bool) {
+        // SAFETY: No recording or history borrow survives the comparison.
+        unsafe { (self.ops.trace_picture)(same) }
     }
 
     fn encode(&self) -> bool {
-        // SAFETY: The native recording is live and the output list is writable.
-        unsafe { (self.ops.encode)(self.context) }
+        // SAFETY: The closed job is live. Measurement returns its current
+        // slot's streams and saves the native job counters for tracing.
+        let streams = unsafe { (self.ops.measure)(self.context) };
+        // SAFETY: g_lock protects the initialized pool and disjoint state.
+        // No callback runs until all five buffer fields have been updated.
+        let (uploads, mut jobs) = unsafe { (&*self.ops.uploads, self.ops.order.driver()) };
+        let state = jobs.state();
+        let slot = state.queue.slots.current as usize;
+        for (buffer, bytes) in uploads.writes(slot, streams, state.open) {
+            // SAFETY: Each present slot BO is live and exclusively writable
+            // before encoding. No other field or mapped memory is borrowed.
+            unsafe { (*buffer.cast::<Buffer>().as_ptr()).upload_bytes = bytes };
+        }
+        // SAFETY: mf_job_end receives the native job and writable command
+        // list after the queue, recording and pool borrows have ended.
+        unsafe { (self.ops.end)(self.ops.job, self.list) }
     }
 
     fn destroy(&self) {
@@ -334,7 +370,7 @@ unsafe extern "C" fn pectin_finish_batch(
     ops: &Finish<'_>,
     context: Context,
     client: Client,
-    list: Submission,
+    list: *mut c_void,
     closed: flight::Closed,
 ) {
     // SAFETY: The native lock grants exclusive access between callbacks.
@@ -354,13 +390,15 @@ unsafe extern "C" fn pectin_finish_batch(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, waits) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, remember) == 40);
-    assert!(offset_of!(Ops, encode) == 48 && offset_of!(Ops, destroy) == 56);
-    assert!(offset_of!(Ops, submit) == 64 && offset_of!(Ops, submit_async) == 72);
-    assert!(offset_of!(Ops, failed) == 80 && offset_of!(Ops, outputs) == 88);
-    assert!(offset_of!(Ops, note_write) == 96 && offset_of!(Ops, tracing) == 104);
-    assert!(offset_of!(Ops, trace) == 112);
+    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, drawn) == 40);
+    assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
+    assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, measure) == 72);
+    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, end) == 88);
+    assert!(offset_of!(Ops, destroy) == 96 && offset_of!(Ops, submit) == 104);
+    assert!(offset_of!(Ops, submit_async) == 112 && offset_of!(Ops, failed) == 120);
+    assert!(offset_of!(Ops, outputs) == 128 && offset_of!(Ops, note_write) == 136);
+    assert!(offset_of!(Ops, tracing) == 144 && offset_of!(Ops, trace) == 152);
 };

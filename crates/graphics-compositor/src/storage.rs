@@ -27,7 +27,7 @@ pub struct Buffer {
     client_mapped: bool,
     shared_read: bool,
     binning: bool,
-    upload_bytes: u32,
+    pub(crate) upload_bytes: u32,
     name: [u8; 32],
     pub(crate) surface_id: u32,
 }
@@ -333,6 +333,28 @@ pub struct UploadSlot {
 }
 
 impl UploadPool {
+    // mf_bo_wrote in mfv3d.h skips missing buffers. A present buffer
+    // with no new bytes still needs a nonzero marker because zero requests
+    // synchronization of the whole allocation.
+    pub(crate) fn writes(
+        &self,
+        slot: usize,
+        streams: StreamBuffers,
+        recording: &crate::recording::Recording,
+    ) -> impl Iterator<Item = (NonNull<c_void>, u32)> {
+        let (vertices, params) = recording.progress.stream_bytes();
+        let usage = Usage::new((vertices, params), recording.small, recording.large);
+        [
+            (streams.compact, usage.compact_used()),
+            (streams.vertex, vertices),
+            (streams.params, params),
+            (self.small[slot], recording.small),
+            (self.large.slots[slot], recording.large),
+        ]
+        .into_iter()
+        .filter_map(|(buffer, bytes)| Some((buffer?, bytes.max(1))))
+    }
+
     pub fn acquire(
         &mut self,
         plan: Storage,

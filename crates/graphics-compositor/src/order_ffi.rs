@@ -22,7 +22,7 @@ pub(crate) struct Native {
     held: *mut HeldClear,
     cache: *mut bool,
     load: *const u32,
-    color: *const [f32; 4],
+    pub(crate) color: *const [f32; 4],
     asynchronous: unsafe extern "C" fn() -> bool,
     off: unsafe extern "C" fn(*const c_char) -> bool,
     copy_job: unsafe extern "C" fn(bool),

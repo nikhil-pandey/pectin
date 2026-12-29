@@ -93,12 +93,14 @@ _Static_assert(COMPACT_BYTES == 16384 && VB_SIZE == 524288 && PARAM_SIZE == 1515
                UPLOAD_SM_SIZE == 1048576 && UPLOAD_LG_SIZE == 10485760 && BIG_CACHE_MAX == 67108864 &&
                MAX_FOREIGN == 40, "draw ring capacities");
 
+#if 0 /* Retain the original encoding inputs with encode_batch below. */
 static struct pectin_usage
 ring_usage(void)
 {
    const struct pectin_recording *r = &g_batch.record;
    return (struct pectin_usage){r->progress.vb_used, r->progress.param_used, r->small, r->large};
 }
+#endif
 
 static struct pectin_stream_buffers
 stream_buffers(void)
@@ -502,6 +504,7 @@ hash_bytes(uint64_t h, const void *data, size_t n)
    return h ? h : 1;
 }
 
+#if 0 /* Retain the original picture comparison for upstream changes. */
 /* Whether the target already shows what the closing batch draws. Otherwise notes that it will. */
 static bool
 same_picture_locked(void)
@@ -511,6 +514,14 @@ same_picture_locked(void)
    if (mf_perf_tracing())
       mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
    return same;
+}
+#endif
+
+static void
+trace_picture(bool same)
+{
+   const struct mfws_surface *t = &g_batch.dst;
+   mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
 }
 
 /* The command list borrows slot storage until the GPU finishes. The native
@@ -522,6 +533,7 @@ struct batch_dispatch {
    bool used_big;
 };
 
+#if 0 /* Retain the original stream accounting for upstream changes. */
 static bool
 encode_batch(void *context)
 {
@@ -540,6 +552,18 @@ encode_batch(void *context)
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
+}
+#endif
+
+static struct pectin_stream_buffers
+measure_batch(void *context)
+{
+   struct batch_dispatch *job = context;
+   const struct mf_job *jb = &g_batch.job;
+   job->render_px = mf_job_render_px(jb);
+   job->load = (int)jb->load;
+   mf_perf_record_job((uint64_t)jb->width * jb->height, job->render_px, job->load);
+   return stream_buffers();
 }
 
 static void
@@ -607,8 +631,9 @@ finish_batch(bool discard, bool used_cache)
 {
    static const struct pectin_finish ops = {
       .order = &g_order, .waits = &g_wait, .sources = &g_batch.foreign, .synced = &g_synced,
-      .target = &g_batch.dst_bo.handle, .remember = same_picture_locked,
-      .encode = encode_batch, .destroy = destroy_recording, .submit = submit_commands,
+      .target = &g_batch.dst_bo.handle, .drawn = g_drawn, .mix = hash_bytes, .trace_picture = trace_picture,
+      .uploads = &g_uploads, .measure = measure_batch, .job = &g_batch.job, .end = mf_job_end,
+      .destroy = destroy_recording, .submit = submit_commands,
       .submit_async = mf_iokit_submit_cl_async, .failed = submission_failed, .outputs = submission_outputs,
       .note_write = mf_iokit_note_write, .tracing = mf_perf_tracing, .trace = trace_submission,
    };
