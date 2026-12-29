@@ -121,7 +121,10 @@ class MmioRegion {
 
 public:
     bool map(uint64_t address, size_t bytes) noexcept {
-        const auto pages = IoPages::covering(address, bytes);
+        return map_pages(IoPages::covering(address, bytes), bytes);
+    }
+
+    bool map_pages(const IoPages &pages, size_t bytes) noexcept {
         if (!pages.length) return false;
         const auto mapped = kpi_ml_io_map(pages.start, pages.length);
         if (!mapped) return false;

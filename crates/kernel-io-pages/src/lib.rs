@@ -1,4 +1,5 @@
 //! Whole-page I/O mappings from kernel/runtime/vma2_kpi.hpp.
+#![no_std]
 #![forbid(unsafe_code)]
 
 #[derive(Default)]
@@ -8,6 +9,13 @@ pub struct IoPages {
     pub length: u64,
     pub displacement: u64,
 }
+
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<IoPages>() == 24 && align_of::<IoPages>() == 8);
+    assert!(offset_of!(IoPages, start) == 0 && offset_of!(IoPages, length) == 8);
+    assert!(offset_of!(IoPages, displacement) == 16);
+};
 
 impl IoPages {
     pub fn covering(physical: u64, bytes: usize, mask: u64) -> Self {

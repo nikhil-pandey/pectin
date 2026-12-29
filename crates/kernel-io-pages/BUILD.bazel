@@ -1,0 +1,23 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "kernel-io-pages",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_kernel_io_pages",
+    edition = "2024",
+    visibility = [
+        "//crates/kernel-iokit:__pkg__",
+        "//crates/platform-rp1:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":kernel-io-pages"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":kernel-io-pages"],
+)

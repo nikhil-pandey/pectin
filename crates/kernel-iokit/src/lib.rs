@@ -8,4 +8,3 @@
 extern crate std;
 
 mod ffi;
-mod pages;

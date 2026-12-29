@@ -2793,7 +2793,7 @@ They need no separate `kernel-abi` package.
 | [GPT partition selection](../kernel/runtime/nvstore_ean.cpp) · `find_store_partition` | [`kernel-keystore/src/gpt.rs`](../crates/kernel-keystore/src/gpt.rs) | ✓ | ✓ | ✓ | — | — |
 | [CRC32](../kernel/runtime/nvstore_ean.cpp) · `crc32_update` and `crc32` | [`kernel-keystore/src/crc32.rs`](../crates/kernel-keystore/src/crc32.rs) | ✓ | ✓ | ✓ | — | — |
 | [Journal metadata](../kernel/runtime/nvstore_ean.cpp) · `build_meta` and `meta_valid` | [`kernel-keystore/src/journal.rs`](../crates/kernel-keystore/src/journal.rs) | ✓ | ✓ | ✓ | — | — |
-| [I/O page range and displacement](../kernel/runtime/vma2_kpi.hpp) · `IoPages::covering` | [`kernel-iokit/src/pages.rs`](../crates/kernel-iokit/src/pages.rs) | ✓ | ✓ | ✓ | — | — |
+| [I/O page range and displacement](../kernel/runtime/vma2_kpi.hpp) · `IoPages::covering` | [`kernel-io-pages/src/lib.rs`](../crates/kernel-io-pages/src/lib.rs) | ✓ | ✓ | ✓ | — | — |
 | [One-shot discovery and actions after root lookup](../kernel/runtime/root_search.cpp) · `begin_discovery`, `report_media` and `finish_search` | [`kernel-runtime/src/startup.rs`](../crates/kernel-runtime/src/startup.rs) | ✓ | ✓ | ✓ | — | — |
 | [Scanout result conversion](../kernel/runtime/root_search.cpp) · `addon_target` and `addon_flip` | [`kernel-runtime/src/startup.rs`](../crates/kernel-runtime/src/startup.rs) | ✓ | ✓ | ✓ | — | — |
 

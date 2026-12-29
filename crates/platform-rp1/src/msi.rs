@@ -1,6 +1,8 @@
 //! PCIe MSI windows and RP1 MSI-X setup from rp1_msi.{hpp,cpp} at fa7c578.
 #![forbid(unsafe_code)]
 
+use pectin_kernel_io_pages::IoPages;
+
 use crate::endpoint::{Access, TABLE_OFFSET};
 use crate::pcie::{Registers, Window};
 
@@ -10,6 +12,7 @@ pub const MIP1_BASE: u64 = 0x10_0013_1000;
 pub const MIP_SIZE: u32 = 0xc0;
 pub const VECTOR_COUNT: u32 = 64;
 
+const BANK_SIZE: u32 = 0x1000;
 const MASKED: u32 = 1;
 const ENABLE: u32 = 1;
 const IACK_ENABLE: u32 = 8;
@@ -58,14 +61,18 @@ pub fn prepare(
     bridge: &impl Registers,
     base: u64,
     last_source: u32,
-    map: impl FnOnce(u64, u64, u64, u32) -> bool,
+    page_mask: u64,
+    map: impl FnOnce(&IoPages, &IoPages, &IoPages, u32, u32) -> bool,
 ) -> Option<u32> {
     let endpoint = Access::for_msi(host)?;
     let (cap, entries) = endpoint.msix(last_source, VECTOR_COUNT)?;
+    let bank = |offset| IoPages::covering(base.wrapping_add(offset), BANK_SIZE as usize, page_mask);
+    // The native mapper rejects an empty range only when it reaches that bank.
     if !map(
-        base.wrapping_add(u64::from(TABLE_OFFSET)),
-        base.wrapping_add(0x108000),
-        MIP_BASE,
+        &bank(u64::from(TABLE_OFFSET)),
+        &bank(0x108000),
+        &IoPages::covering(MIP_BASE, MIP_SIZE as usize, page_mask),
+        BANK_SIZE,
         MIP_SIZE,
     ) {
         return None;

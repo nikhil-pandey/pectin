@@ -2,6 +2,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin {
+struct IoPages;
+}
+
 namespace pectin::rp1 {
 
 // The native driver keeps the configuration lock and owns the mappings.
@@ -31,8 +35,9 @@ extern "C" uint32_t pectin_rp1_link_speed(const uint8_t *, uint32_t) noexcept;
 extern "C" uint64_t pectin_rp1_dma(uint64_t) noexcept;
 extern "C" bool pectin_rp1_map_message_window(const Registers *, uint64_t mip) noexcept;
 extern "C" unsigned pectin_rp1_prepare(const Registers *host, const Registers *table, const Registers *bridge,
-                                      uint64_t base, unsigned lastSource,
-                                      bool (*map)(uint64_t, uint64_t, uint64_t, uint32_t) noexcept) noexcept;
+                                      uint64_t base, unsigned lastSource, uint64_t pageMask,
+                                      bool (*map)(const IoPages *, const IoPages *, const IoPages *,
+                                                  uint32_t bankSize, uint32_t mipSize) noexcept) noexcept;
 extern "C" uint64_t pectin_rp1_claim(uint64_t active, unsigned count, unsigned line, unsigned vector) noexcept;
 extern "C" bool pectin_rp1_program(const Registers *table, const Registers *bridge, const Registers *mip,
                                    unsigned entries, unsigned line, unsigned vector, bool level, unsigned lines) noexcept;

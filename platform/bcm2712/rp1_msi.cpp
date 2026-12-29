@@ -24,9 +24,11 @@ bool prepare(uint64_t base) {
 #ifdef PECTIN_RUST_RP1
     if (!host.map(platform::kPcie2RcBase, 0x10000)) return false;
     const auto rc = registers(host), routes = registers(table), source = registers(bridge);
-    const auto entries = pectin_rp1_prepare(&rc, &routes, &source, base, header::source(5),
-        [](uint64_t msix, uint64_t apbs, uint64_t controller, uint32_t size) noexcept {
-            return table.map(msix, 0x1000) && bridge.map(apbs, 0x1000) && mip.map(controller, size);
+    const auto entries = pectin_rp1_prepare(&rc, &routes, &source, base, header::source(5), kHostPageSize - 1,
+        [](const IoPages *msix, const IoPages *apbs, const IoPages *controller,
+           uint32_t bankSize, uint32_t mipSize) noexcept {
+            return table.map_pages(*msix, bankSize) && bridge.map_pages(*apbs, bankSize) &&
+                   mip.map_pages(*controller, mipSize);
         });
     if (!entries) return false;
 #else

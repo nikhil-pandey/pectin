@@ -6,6 +6,7 @@
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
+use pectin_kernel_io_pages::IoPages;
 use pectin_platform_firmware::Tree;
 
 use crate::endpoint::{self, Endpoint};
@@ -88,8 +89,9 @@ pub unsafe extern "C" fn pectin_rp1_map_message_window(host: &Callbacks, mip: u6
 
 /// # Safety
 /// Hold the configuration lock. Supply live, non-throwing callbacks for PCIe2
-/// configuration and BAR7, and a mapper that makes both 4 KiB banks accessible
-/// on success. The records stay immutable even when the native mappings change.
+/// configuration and BAR7. The mapper must consume the three page ranges
+/// synchronously and make all regions accessible on success. The records stay
+/// immutable even when the native mappings change.
 // SAFETY: rp1_msi.cpp supplies the mapper and the exact register banks it initializes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_prepare(
@@ -98,7 +100,8 @@ pub unsafe extern "C" fn pectin_rp1_prepare(
     bridge: &Callbacks,
     base: u64,
     last_source: u32,
-    map: unsafe extern "C" fn(u64, u64, u64, u32) -> bool,
+    page_mask: u64,
+    map: unsafe extern "C" fn(&IoPages, &IoPages, &IoPages, u32, u32) -> bool,
 ) -> u32 {
     msi::prepare(
         host,
@@ -106,10 +109,11 @@ pub unsafe extern "C" fn pectin_rp1_prepare(
         bridge,
         base,
         last_source,
-        |msix, apbs, mip, size| {
+        page_mask,
+        |msix, apbs, mip, bank_size, mip_size| {
             // SAFETY: The native mapper initializes table and bridge synchronously
             // before either bank is used, and retains ownership of both mappings.
-            unsafe { map(msix, apbs, mip, size) }
+            unsafe { map(msix, apbs, mip, bank_size, mip_size) }
         },
     )
     .unwrap_or_default()

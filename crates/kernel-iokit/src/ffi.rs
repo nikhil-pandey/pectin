@@ -1,15 +1,7 @@
 //! C linkage for native/pages.hpp.
 #![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
 
-use core::mem::{align_of, offset_of, size_of};
-
-use crate::pages::IoPages;
-
-const _: () = {
-    assert!(size_of::<IoPages>() == 24 && align_of::<IoPages>() == 8);
-    assert!(offset_of!(IoPages, start) == 0 && offset_of!(IoPages, length) == 8);
-    assert!(offset_of!(IoPages, displacement) == 16);
-};
+use pectin_kernel_io_pages::IoPages;
 
 // SAFETY: All arguments are scalars. Both sides check the IoPages layout returned by value.
 #[unsafe(no_mangle)]

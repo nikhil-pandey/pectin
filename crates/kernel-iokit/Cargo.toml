@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+pectin-kernel-io-pages = { path = "../kernel-io-pages" }

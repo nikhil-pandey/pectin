@@ -19,13 +19,18 @@ RP1_SRCS = [
     "src/pcie.rs",
 ]
 
+RP1_DEPS = [
+    "//crates/kernel-io-pages",
+    "//crates/platform-firmware",
+]
+
 rust_static_library(
     name = "platform-rp1",
     srcs = RP1_SRCS,
     crate_name = "pectin_platform_rp1",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-firmware"],
+    deps = RP1_DEPS,
 )
 
 rust_test(
@@ -34,17 +39,23 @@ rust_test(
     srcs = RP1_SRCS + ["src/firmware/header/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
+    deps = RP1_DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-rp1", ":unit"],
+    targets = [
+        ":platform-rp1",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-rp1", ":unit"],
+    targets = [
+        ":platform-rp1",
+        ":unit",
+    ],
 )
 
 test_suite(
