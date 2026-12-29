@@ -352,6 +352,62 @@ unsafe extern "C" fn mf_air_to_nir_linked(
     unsafe { translate(input, vary, info, error, capacity) }
 }
 
+/// One unpublished compute or render stage lent by the native pipeline.
+/// Varyings belong to the pipeline and survive both render translations.
+#[repr(C)]
+pub struct Stage {
+    device: Handle,
+    bitcode: *const u8,
+    size: usize,
+    name: *const c_char,
+    constants: *const Constants,
+    linked: *const Linked,
+    count: u32,
+    opencl: bool,
+    info: *mut Info,
+    shader: *mut Handle,
+    error: *mut c_char,
+    capacity: usize,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Stage>() == 88 && align_of::<Stage>() == 8);
+    assert!(offset_of!(Stage, device) == 0 && offset_of!(Stage, bitcode) == 8);
+    assert!(offset_of!(Stage, size) == 16 && offset_of!(Stage, name) == 24);
+    assert!(offset_of!(Stage, constants) == 32 && offset_of!(Stage, linked) == 40);
+    assert!(offset_of!(Stage, count) == 48 && offset_of!(Stage, opencl) == 52);
+    assert!(offset_of!(Stage, info) == 56 && offset_of!(Stage, shader) == 64);
+    assert!(offset_of!(Stage, error) == 72 && offset_of!(Stage, capacity) == 80);
+};
+
+impl Stage {
+    /// # Safety
+    /// Keep the device, name, bitcode, selected constants and linked functions
+    /// readable through translation. Lend disjoint writable info, shader and
+    /// diagnostic slots. The caller owns the returned NIR root on success.
+    pub unsafe fn translate(self, varyings: &mut Varyings) -> bool {
+        let input = Input {
+            device: self.device,
+            bitcode: self.bitcode,
+            size: self.size,
+            name: self.name,
+            // SAFETY: A non-null table stays immutable throughout this call.
+            constants: unsafe { self.constants.as_ref() },
+            linked: self.linked,
+            count: self.count,
+            opencl: self.opencl,
+        };
+        // SAFETY: The retained job lends its exclusive unpublished outputs
+        // until the completed shader or a null failure result is installed.
+        unsafe {
+            let shader = translate(input, Some(varyings), self.info, self.error, self.capacity);
+            self.shader.write(shader);
+            !shader.is_null()
+        }
+    }
+}
+
 struct Input<'a> {
     device: Handle,
     bitcode: *const u8,

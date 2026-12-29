@@ -128,7 +128,7 @@ done
 for name in compositor_failures color_nir; do
     xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
         -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
+        "$root/tests/graphics/test_$name.c" -o "$name" \
         bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
         "${v3d_native[@]}" "$out/obj/stream_abi.o" \
         libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
@@ -139,12 +139,8 @@ done
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
-    air_libs=("$out/lib/libair2nir.a")
-    if [[ "$name" == air_lower || "$name" == math_nir || "$name" == unroll_nir ]]; then
-        air_libs=("${air_comparison[@]}")
-    fi
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "$root/tests/graphics/test_$name.c" -o "$name" "${air_libs[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}"
+        "$root/tests/graphics/test_$name.c" -o "$name" "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}"
     "./$name"
 done
 
@@ -187,8 +183,7 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
 
 xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
-    "${air_comparison[@]}" \
-    "$out/lib/libpectin_mesa.a" "$out/lib/libmfv3d.a" \
+    "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \
     simd.bc imageblock.bc arithmetic.bc specialization.bc

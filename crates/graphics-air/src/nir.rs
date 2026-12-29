@@ -156,3 +156,26 @@ unsafe extern "C" fn mf_bc_texel(
     )
     .0
 }
+
+/// # Safety
+/// Borrow one exclusive NIR builder and three live 32-bit definitions from
+/// its shader. Coordinates must be texel indices within a single 4x4 block.
+#[cfg(not(test))]
+pub unsafe fn block_texel(
+    builder: *mut c_void,
+    kind: u32,
+    signed: bool,
+    block: *mut c_void,
+    x: *mut c_void,
+    y: *mut c_void,
+) -> *mut c_void {
+    let [block, x, y] = [block, x, y].map(|value| Def(value, PhantomData));
+    assert!((1..=5).contains(&kind));
+    assert_eq!(
+        block.components(),
+        if matches!(kind, 1 | 4) { 2 } else { 4 }
+    );
+    assert_eq!(x.components(), 1);
+    assert_eq!(y.components(), 1);
+    crate::bc::texel(Builder(builder, PhantomData), kind, signed, block, x, y).0
+}

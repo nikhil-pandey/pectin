@@ -26,4 +26,3 @@ mod specialization;
 mod texture;
 mod texture_ffi;
 mod tmu_ffi;
-mod zstd_stubs;

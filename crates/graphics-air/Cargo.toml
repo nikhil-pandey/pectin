@@ -6,8 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
 
 [features]
+# The renderer supplies the panic runtime.
+hosted = []
 # Only the standalone AIR comparisons call individual pointer walks and stores.
 comparison = []

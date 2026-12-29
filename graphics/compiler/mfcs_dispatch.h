@@ -125,7 +125,9 @@ enum {
    CS_PIPELINE_SCAN, CS_PIPELINE_PRINT_SHADER, CS_PIPELINE_LOG,
 };
 struct pectin_cs_analysis;
-bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t), const struct pectin_cs_analysis *);
+struct pectin_air_stage;
+bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t), const struct pectin_cs_analysis *,
+                      struct pectin_air_stage (*begin)(void *), void (*end)(void));
 #ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_test_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
 #endif

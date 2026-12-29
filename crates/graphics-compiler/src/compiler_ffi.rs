@@ -481,10 +481,14 @@ unsafe fn dispatch_locked<R>(
 }
 
 use crate::compiler::pipeline::{self, Cache, Create};
+use pectin_graphics_air::compiler::{Stage, Varyings};
+use pectin_graphics_v3d::compiler::{now_ns, record_setup};
 
 /// # Safety
 /// Supply a live creation context and a synchronous, non-unwinding driver.
 /// A successful translation retains its shader until release or publication.
+/// The begin callback acquires the compiler lock and supplies a stage meeting
+/// Stage::translate's contract. End releases that same lock on either outcome.
 /// The creation job and analysis callbacks must meet the requirements of
 /// analysis::Ops::scan for the newly translated template.
 // SAFETY: Unique implementation of pectin_cs_create in mfcs_dispatch.h.
@@ -494,8 +498,24 @@ unsafe extern "C" fn pectin_cs_create(
     context: *mut c_void,
     perform: unsafe extern "C" fn(*mut c_void, Create) -> bool,
     analysis: &crate::coarsen_ffi::analysis::Ops,
+    begin: unsafe extern "C" fn(*mut c_void) -> Stage,
+    end: unsafe extern "C" fn(),
 ) -> bool {
     pipeline::create(ready, |step| {
+        if matches!(step, Create::Translate) {
+            let mut varyings = Varyings::default();
+            // SAFETY: Allocate has installed a private pipeline. Acquire
+            // the lock before timing translation into its exclusive fields.
+            let stage = unsafe { begin(context) };
+            let start = now_ns();
+            // SAFETY: The creation job retains all inputs and the local
+            // varying table is independent of the new pipeline and log.
+            let ok = unsafe { stage.translate(&mut varyings) };
+            record_setup(now_ns().wrapping_sub(start), 0);
+            // SAFETY: The matching begin acquired this lock on this thread.
+            unsafe { end() };
+            return ok;
+        }
         let scan = matches!(step, Create::Scan);
         // SAFETY: All operations use the caller's live context sequentially.
         let result = unsafe { perform(context, step) };

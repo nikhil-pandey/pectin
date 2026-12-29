@@ -83,7 +83,6 @@ COMPILER_SRCS = [
     "src/texture/tmu.rs",
     "src/texture_ffi.rs",
     "src/tmu_ffi.rs",
-    "src/zstd_stubs.rs",
 ]
 
 rust_static_library(
@@ -93,6 +92,7 @@ rust_static_library(
     edition = "2024",
     rustc_flags = RENDERER_FLAGS,
     deps = [
+        "//crates/graphics-air:renderer",
         "//crates/graphics-compositor:renderer",
         "//crates/graphics-layout",
         "//crates/graphics-v3d:renderer",
@@ -114,6 +114,7 @@ rust_static_library(
     edition = "2024",
     rustc_flags = RENDERER_FLAGS,
     deps = [
+        "//crates/graphics-air:renderer",
         "//crates/graphics-compositor:renderer_comparison",
         "//crates/graphics-layout",
         "//crates/graphics-v3d:renderer_comparison",

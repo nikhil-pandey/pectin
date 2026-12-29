@@ -5,11 +5,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, panic = "unwind"))]
+#[cfg(any(test, feature = "hosted", panic = "unwind"))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), panic = "abort"))]
+#[cfg(all(not(test), not(feature = "hosted"), panic = "abort"))]
 #[panic_handler]
 #[allow(
     unsafe_code,
@@ -39,3 +39,13 @@ mod reflect;
 mod stitch;
 #[cfg(not(test))]
 mod storage;
+#[cfg(not(test))]
+mod zstd_stubs;
+
+#[cfg(not(test))]
+pub mod compiler {
+    //! Direct entry points for the Metal pipeline compiler.
+    pub use crate::air2nir::interface::Varyings;
+    pub use crate::llvm::translate::Stage;
+    pub use crate::nir::block_texel;
+}

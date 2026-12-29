@@ -15,7 +15,7 @@ mkdir -p "$OUT/obj" "$OUT/lib" "$OUT/bin" "$OUT/generated"
 
 # Build the Rust components for this slice, including Intel app support.
 rust_flags=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
-rust_targets=(//crates/graphics-air //crates/graphics-compiler)
+rust_targets=(//crates/graphics-compiler)
 rust_targets+=(//crates/graphics-metal:device)
 if [[ "$ARCH" == arm64 ]]; then
   rust_flags=(--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76)
@@ -39,7 +39,7 @@ if [[ "$ARCH" == arm64 ]]; then
   "$OUT/bin/compile-fixed" "$ROOT/metal/shaders/programs.sha256" "$OUT/generated/pectin_programs.h"
 fi
 
-# Both Rust renderers and their shared V3D backend live in one archive.
+# The Rust renderer archive includes AIR, the compositor and the shared V3D backend.
 RENDERER="$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a"
 V3D_NATIVE="$PROJECT/crates/graphics-v3d/native"
 AIR_NATIVE="$PROJECT/crates/graphics-air/native"
@@ -72,11 +72,11 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   # flags LLVM itself was built with: C++17, no RTTI, no exceptions.
   "$CXX" $MACHINE -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 -g -std=c++17 -fno-rtti -fno-exceptions \
     -DNDEBUG -I$LLVM_INC -c "$ROOT/compiler/air2nir_passes.cpp" -o "$OUT/obj/air2nir_passes.o"
-  # Metal compute pipelines from AIR (the Metal plug-in links libair2nir.a)
+  # libair2nir.a provides the native LLVM, Mesa and Metal pipeline adapters.
   "$CC" $CFLAGS -c "$ROOT/compiler/mfcs.c" -o "$OUT/obj/mfcs.o"
   rm -f "$OUT/lib/libair2nir.a"
-  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air_entry_abi.o" "$OUT/obj/air_math_abi.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
-    "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
+  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air_entry_abi.o" "$OUT/obj/air_math_abi.o" \
+    "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"
   echo "$LLVM_STATIC" > "$OUT/llvm-static.libs"

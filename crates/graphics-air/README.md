@@ -1,7 +1,9 @@
 # AIR shader translation
 
-[The graphics build](../../graphics/build.sh) combines the production Rust archive with LLVM and Mesa adapters
-in `libair2nir.a`. Rebuild the Rust archive, [entry adapter](native/air_entry_abi.c),
+[The graphics build](../../graphics/build.sh) embeds AIR in the Rust renderer in `libmfv3d.a` and keeps the
+native LLVM, Mesa and pipeline adapters in `libair2nir.a`. It links the [LLVM zstd stubs](src/zstd_stubs.rs)
+once with AIR, including in standalone reflection comparisons. Rebuild the Rust renderer,
+[entry adapter](native/air_entry_abi.c),
 [math adapter](native/air_math_abi.c) and [NIR adapter](native/air_nir_abi.c) together after changing a shared
 record or callback signature. An old object can link successfully even when it uses the wrong argument layout.
 

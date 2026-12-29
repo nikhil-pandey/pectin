@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
@@ -89,6 +90,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/nir/simd.rs",
     "src/nir/texture.rs",
     "src/nir/values.rs",
+    "src/zstd_stubs.rs",
 ]
 
 AIR_FLAGS = select({
@@ -107,6 +109,20 @@ rust_static_library(
     edition = "2024",
     rustc_flags = AIR_FLAGS,
     visibility = ["//tests/graphics:__pkg__"],
+)
+
+# The compiler directly invokes AIR and owns the final renderer archive.
+rust_library(
+    name = "renderer",
+    srcs = AIR_SRCS,
+    crate_features = ["hosted"],
+    crate_name = "pectin_graphics_air",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": ["-Cpanic=abort", "-Cembed-bitcode=yes"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//crates/graphics-compiler:__pkg__"],
 )
 
 # Standalone reflection, lowering and math fixtures compare individual operations.
@@ -147,7 +163,7 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
+    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer"],
 )
 
 rustfmt_test(

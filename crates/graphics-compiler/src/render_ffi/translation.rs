@@ -12,8 +12,9 @@ use crate::render::{
 use crate::texture::tmu::{DRAW_UNITS, Usage};
 use crate::tmu_ffi::{Walk, scan};
 use core::ffi::{c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr;
+use pectin_graphics_air::compiler::{Stage, Varyings};
 
 type Pipeline = *mut c_void;
 
@@ -23,12 +24,6 @@ pub(super) struct Source {
     descriptor: *const Descriptor,
     error: *mut c_char,
     size: usize,
-}
-
-#[repr(C)]
-struct Varyings {
-    count: u32,
-    names: [[MaybeUninit<u8>; 128]; 32],
 }
 
 #[repr(C)]
@@ -81,6 +76,7 @@ pub(super) struct Ops {
     hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
     walk: Walk,
     publish: unsafe extern "C" fn(&Context, &Usage, &Usage, &Usage),
+    stage: unsafe extern "C" fn(&Context, bool) -> Stage,
 }
 
 const _: () = {
@@ -88,7 +84,6 @@ const _: () = {
     assert!(offset_of!(Source, pipeline) == 0 && offset_of!(Source, descriptor) == 8);
     assert!(offset_of!(Source, error) == 16 && offset_of!(Source, size) == 24);
     assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
-    assert!(offset_of!(Varyings, count) == 0 && offset_of!(Varyings, names) == 4);
     assert!(size_of::<Context>() == 4168 && align_of::<Context>() == 8);
     assert!(offset_of!(Context, pipeline) == 0 && offset_of!(Context, descriptor) == 8);
     assert!(offset_of!(Context, varyings) == 16 && offset_of!(Context, vs_constants) == 4120);
@@ -103,7 +98,7 @@ const _: () = {
     assert!(offset_of!(Inspection, vertex) == 0 && offset_of!(Inspection, fragment) == 8);
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
-    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
     assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, read) == 24);
     assert!(offset_of!(Ops, restore) == 32 && offset_of!(Ops, release) == 40);
@@ -112,7 +107,7 @@ const _: () = {
     assert!(offset_of!(Ops, float_input) == 80 && offset_of!(Ops, append) == 88);
     assert!(offset_of!(Ops, report) == 96 && offset_of!(Ops, inspect) == 104);
     assert!(offset_of!(Ops, hash) == 112 && offset_of!(Ops, walk) == 120);
-    assert!(offset_of!(Ops, publish) == 128);
+    assert!(offset_of!(Ops, publish) == 128 && offset_of!(Ops, stage) == 136);
 };
 
 impl Source {
@@ -142,10 +137,7 @@ impl Source {
         let mut ctx = Context {
             pipeline: self.pipeline,
             descriptor: d,
-            varyings: Varyings {
-                count: 0,
-                names: [[MaybeUninit::new(0); 128]; 32],
-            },
+            varyings: Varyings::default(),
             vs_constants: vs.as_ref().map_or(ptr::null(), ptr::from_ref),
             fs_constants: fs.as_ref().map_or(ptr::null(), ptr::from_ref),
             error: self.error,
@@ -201,6 +193,15 @@ impl Context {
                 unsafe { (ops.release)(cached.pair) };
                 hit
             }
+            Step::Vertex | Step::Fragment => {
+                // SAFETY: The frontend lock covers both calls. The returned
+                // input borrows the descriptor and packed constants, with
+                // disjoint output fields in the unpublished native pipeline.
+                let stage = unsafe { (ops.stage)(self, matches!(step, Step::Fragment)) };
+                // SAFETY: This table belongs to the translation context and
+                // carries the vertex slots into the fragment translation.
+                unsafe { stage.translate(&mut self.varyings) }
+            }
             Step::Validate | Step::ValidateVertexOnly => {
                 // SAFETY: Position rewriting precedes the native shader queries.
                 // Only the translator can append to this pipeline's attributes.
@@ -242,7 +243,7 @@ impl Context {
                 let mut sizes = [0; 2];
                 // SAFETY: Both serialized blobs are complete at this point.
                 unsafe { (ops.sizes)(self.pipeline, &mut sizes) };
-                if let Some(header) = Header::store(sizes[0], sizes[1], self.varyings.count) {
+                if let Some(header) = Header::store(sizes[0], sizes[1], self.varyings.count()) {
                     // SAFETY: Native code copies the retained AIR records and
                     // blobs without reading padding as Rust values.
                     unsafe { (ops.store)(self.pipeline, header) };

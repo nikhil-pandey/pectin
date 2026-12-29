@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pectin-graphics-air = { path = "../graphics-air", features = ["hosted"] }
 pectin-graphics-compositor = { path = "../graphics-compositor" }
 pectin-graphics-layout = { path = "../graphics-layout" }
 pectin-graphics-v3d = { path = "../graphics-v3d", features = ["hosted"] }

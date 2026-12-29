@@ -38,7 +38,9 @@
 #include "util/box.h"
 #include "util/hash_table.h"
 #include "util/mesa-blake3.h"
+#ifdef PECTIN_COMPILER_COMPARISON
 #include "air_bc.h"
+#endif
 #include "util/half_float.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
@@ -537,6 +539,47 @@ struct cs_creation {
    struct cs_scan scan;
 };
 
+/* The compiler calls AIR directly while these inputs and unpublished
+ * pipeline fields are borrowed from a single native creation job. */
+struct pectin_air_stage {
+   struct mf_device *device;
+   const void *bitcode;
+   size_t size;
+   const char *name;
+   const struct mf_air_constants *constants;
+   const struct mfrp_linked_function *linked;
+   uint32_t count;
+   bool opencl;
+   struct mf_air_info *info;
+   struct nir_shader **shader;
+   char *error;
+   size_t capacity;
+};
+_Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_air_stage) == 8 &&
+               offsetof(struct pectin_air_stage, device) == 0 && offsetof(struct pectin_air_stage, bitcode) == 8 &&
+               offsetof(struct pectin_air_stage, size) == 16 && offsetof(struct pectin_air_stage, name) == 24 &&
+               offsetof(struct pectin_air_stage, constants) == 32 && offsetof(struct pectin_air_stage, linked) == 40 &&
+               offsetof(struct pectin_air_stage, count) == 48 && offsetof(struct pectin_air_stage, opencl) == 52 &&
+               offsetof(struct pectin_air_stage, info) == 56 && offsetof(struct pectin_air_stage, shader) == 64 &&
+               offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
+               "pectin_air_stage");
+
+static struct pectin_air_stage
+cs_begin_translation(void *storage)
+{
+   struct cs_creation *job = storage;
+   struct mfcs_pipeline *p = job->pipeline;
+   pthread_mutex_lock(&g_lock);
+   return (struct pectin_air_stage){ &g_dev, job->bitcode, job->size, job->name, job->constants, job->linked,
+                                    job->linked_count, job->opencl, &p->info, &p->tmpl, job->err, job->err_size };
+}
+
+static void
+cs_end_translation(void)
+{
+   pthread_mutex_unlock(&g_lock);
+}
+
 static struct cs_scan_source
 cs_template_source(void *storage)
 {
@@ -576,6 +619,7 @@ cs_create_step(void *context, uint8_t step)
       if (!job->pipeline)
          snprintf(job->err, job->err_size, "out of memory");
       return job->pipeline != NULL;
+#if 0 /* Rust translates and records setup time while holding g_lock. */
    case CS_PIPELINE_TRANSLATE: {
       struct mf_air_varyings vary;
       memset(&vary, 0, sizeof(vary));
@@ -588,6 +632,7 @@ cs_create_step(void *context, uint8_t step)
       pthread_mutex_unlock(&g_lock);
       return p->tmpl != NULL;
    }
+#endif
    case CS_PIPELINE_IS_KERNEL:
       return p->info.stage == MESA_SHADER_COMPUTE;
    case CS_PIPELINE_WRONG_STAGE:
@@ -630,7 +675,8 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
-   return pectin_cs_create(g_ok, &job, cs_create_step, &cs_analysis) ? job.pipeline : NULL;
+   return pectin_cs_create(g_ok, &job, cs_create_step, &cs_analysis, cs_begin_translation, cs_end_translation)
+             ? job.pipeline : NULL;
 }
 
 struct mfcs_pipeline *
@@ -2986,11 +3032,25 @@ rp_publish_masks(const struct rp_translate_context *ctx, const struct pectin_tex
          (unsigned long long)(ctx->elapsed / 1000));
 }
 
+static struct pectin_air_stage
+rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
+{
+   struct mfrp_pipeline *p = ctx->pipeline;
+   const struct mfrp_pipeline_desc *d = ctx->desc;
+   if (fragment)
+      return (struct pectin_air_stage){ &g_dev, d->fs_bitcode, d->fs_size, d->fs_name, ctx->fs_fc, d->fs_linked,
+                                       d->fs_linked_count, false, &p->fs.info, &p->fs.tmpl, ctx->err, ctx->err_size };
+   return (struct pectin_air_stage){ &g_dev, d->vs_bitcode, d->vs_size, d->vs_name, ctx->vs_fc, d->vs_linked,
+                                    d->vs_linked_count, false, &p->vs.info, &p->vs.tmpl, ctx->err, ctx->err_size };
+}
+
 static bool
 rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
 {
    struct mfrp_pipeline *p = ctx->pipeline;
+#if 0 /* Used by the retained native cache and translation steps. */
    const struct mfrp_pipeline_desc *d = ctx->desc;
+#endif
    switch (step) {
 #if 0 /* The Rust translator computes the key and validates cached records. */
    case RP_TEMPLATE_DISK_KEY:
@@ -3005,6 +3065,7 @@ rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
    case RP_TEMPLATE_LOCK:
       pthread_mutex_lock(&g_front_lock);
       return true;
+#if 0 /* Rust shares the varying table across both AIR translations. */
    case RP_TEMPLATE_VERTEX:
       p->vs.tmpl = mf_air_to_nir_linked(&g_dev, d->vs_bitcode, d->vs_size, d->vs_name, ctx->vs_fc,
                                         (const struct mf_air_linked_function *)d->vs_linked, d->vs_linked_count, false,
@@ -3015,6 +3076,7 @@ rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
                                         (const struct mf_air_linked_function *)d->fs_linked, d->fs_linked_count, false,
                                         &ctx->vary, &p->fs.info, ctx->err, ctx->err_size);
       return p->fs.tmpl != NULL;
+#endif
    case RP_TEMPLATE_NULL_FRAGMENT:
       p->fs.tmpl = rp_null_fs(&p->fs.info);
       return p->fs.tmpl != NULL;
@@ -4700,8 +4762,9 @@ struct pectin_template_ops {
    pectin_texture_walk walk;
    void (*publish)(const struct rp_translate_context *, const struct pectin_texture_usage *,
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
+   struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 136 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 144 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
                offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, read) == 24 &&
                offsetof(struct pectin_template_ops, restore) == 32 && offsetof(struct pectin_template_ops, release) == 40 &&
@@ -4710,7 +4773,8 @@ _Static_assert(sizeof(struct pectin_template_ops) == 136 && _Alignof(struct pect
                offsetof(struct pectin_template_ops, float_input) == 80 && offsetof(struct pectin_template_ops, append) == 88 &&
                offsetof(struct pectin_template_ops, report) == 96 && offsetof(struct pectin_template_ops, inspect) == 104 &&
                offsetof(struct pectin_template_ops, hash) == 112 && offsetof(struct pectin_template_ops, walk) == 120 &&
-               offsetof(struct pectin_template_ops, publish) == 128, "template operations");
+               offsetof(struct pectin_template_ops, publish) == 128 &&
+               offsetof(struct pectin_template_ops, stage) == 136, "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
    .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
@@ -4718,7 +4782,7 @@ static const struct pectin_template_ops rp_template_ops = {
    .sizes = rp_packed_sizes, .store = rp_disk_write, .inputs = rp_shader_inputs,
    .indirect = rp_indirect_resources, .float_input = rp_float_input, .append = rp_append_attribute,
    .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
-   .walk = walk_textures, .publish = rp_publish_masks,
+   .walk = walk_textures, .publish = rp_publish_masks, .stage = rp_air_stage,
 };
 
 static const struct pectin_creation_ops rp_creation_ops = {

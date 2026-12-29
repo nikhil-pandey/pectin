@@ -181,24 +181,51 @@ builders! {
     83 format_pack_11f11f10f(x: Def<'a>) -> Def;
     84 pack_half_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
     85 mip_load(offset: Def<'a>) -> Def;
-    86 bc(kind: u32, signed: bool, block: Def<'a>, x: Def<'a>, y: Def<'a>) -> Def;
-    87 ishr(x: Def<'a>, y: Def<'a>) -> Def;
-    88 ishr_imm(x: Def<'a>, y: u32) -> Def;
-    89 frcp(x: Def<'a>) -> Def;
-    90 fsub_imm(x: f64, y: Def<'a>) -> Def;
-    91 tile_word(target: Def<'a>) -> Def;
+    86 ishr(x: Def<'a>, y: Def<'a>) -> Def;
+    87 ishr_imm(x: Def<'a>, y: u32) -> Def;
+    88 frcp(x: Def<'a>) -> Def;
+    89 fsub_imm(x: f64, y: Def<'a>) -> Def;
+    90 tile_word(target: Def<'a>) -> Def;
+}
+
+impl<'a> Alu<'a> {
+    pub(crate) fn bc(
+        self,
+        kind: u32,
+        signed: bool,
+        block: Def<'a>,
+        x: Def<'a>,
+        y: Def<'a>,
+    ) -> Def<'a> {
+        // SAFETY: The sampler lends the builder and all three operands from
+        // this shader. Texture coordinates were reduced to the current block.
+        let result = unsafe {
+            pectin_graphics_air::compiler::block_texel(
+                self.nir,
+                kind,
+                signed,
+                block.0.as_ptr(),
+                x.0.as_ptr(),
+                y.0.as_ptr(),
+            )
+        };
+        Def(
+            NonNull::new(result).expect("Mesa returned null for bc"),
+            PhantomData,
+        )
+    }
 }
 
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 784 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, param) == 736);
-    assert!(offset_of!(Ops, constant_zero) == 744);
-    assert!(offset_of!(Ops, load) == 752);
-    assert!(offset_of!(Ops, store) == 760);
-    assert!(offset_of!(Ops, push_if) == 768);
-    assert!(offset_of!(Ops, pop_if) == 776);
+    assert!(size_of::<Ops>() == 776 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, param) == 728);
+    assert!(offset_of!(Ops, constant_zero) == 736);
+    assert!(offset_of!(Ops, load) == 744);
+    assert!(offset_of!(Ops, store) == 752);
+    assert!(offset_of!(Ops, push_if) == 760);
+    assert!(offset_of!(Ops, pop_if) == 768);
     assert!(size_of::<Builder>() == 64 && align_of::<Builder>() == 8);
     assert!(size_of::<Alu>() == 16 && align_of::<Alu>() == 8);
     assert!(offset_of!(Alu, nir) == 0);

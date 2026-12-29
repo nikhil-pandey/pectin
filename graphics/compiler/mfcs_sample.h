@@ -47,15 +47,6 @@ sample_mip_load(nir_builder *b, nir_def *offset)
                        .range_base = 0, .range = ~0u);
 }
 
-static nir_def *
-sample_bc(nir_builder *b, unsigned kind, bool sign, nir_def *block, nir_def *x, nir_def *y)
-{
-   if (kind < 1 || kind > 5 || block->num_components != (kind == 1 || kind == 4 ? 2 : 4) ||
-       x->num_components != 1 || y->num_components != 1)
-      abort();
-   return mf_bc_texel(b, kind, sign, block, x, y);
-}
-
 /* The packed words are 32-bit NIR operands. Narrow only at the store. */
 static void
 sample_store(nir_builder *b, nir_def *idx, nir_def *addr, nir_def *value, unsigned bytes)
@@ -160,12 +151,11 @@ sample_store(nir_builder *b, nir_def *idx, nir_def *addr, nir_def *value, unsign
    X(83, nir_format_pack_11f11f10f, nir_def *)                                    \
    X(84, nir_pack_half_2x16_split, nir_def *, nir_def *)                          \
    X(85, sample_mip_load, nir_def *)                                              \
-   X(86, sample_bc, unsigned, bool, nir_def *, nir_def *, nir_def *)              \
-   X(87, nir_ishr, nir_def *, nir_def *)                                          \
-   X(88, nir_ishr_imm, nir_def *, unsigned)                                       \
-   X(89, nir_frcp, nir_def *)                                                     \
-   X(90, nir_fsub_imm, double, nir_def *)                                         \
-   X(91, sample_tile_word, nir_def *)
+   X(86, nir_ishr, nir_def *, nir_def *)                                          \
+   X(87, nir_ishr_imm, nir_def *, unsigned)                                       \
+   X(88, nir_frcp, nir_def *)                                                     \
+   X(89, nir_fsub_imm, double, nir_def *)                                         \
+   X(90, sample_tile_word, nir_def *)
 
 struct pectin_sample_ops {
 #define FIELD(i, fn, ...) nir_def *(*fn)(nir_builder *, __VA_ARGS__);
@@ -234,13 +224,13 @@ _Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && 
                "sampler address modes");
 _Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
 _Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
-_Static_assert(sizeof(struct pectin_sample_ops) == 784 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
-_Static_assert(offsetof(struct pectin_sample_ops, param) == 736, "param");
-_Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 744, "constant_zero");
-_Static_assert(offsetof(struct pectin_sample_ops, load) == 752, "load");
-_Static_assert(offsetof(struct pectin_sample_ops, store) == 760, "store");
-_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 768, "push_if");
-_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 776, "pop_if");
+_Static_assert(sizeof(struct pectin_sample_ops) == 776 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
+_Static_assert(offsetof(struct pectin_sample_ops, param) == 728, "param");
+_Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 736, "constant_zero");
+_Static_assert(offsetof(struct pectin_sample_ops, load) == 744, "load");
+_Static_assert(offsetof(struct pectin_sample_ops, store) == 752, "store");
+_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 760, "push_if");
+_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 768, "pop_if");
 _Static_assert(sizeof(struct pectin_sample_builder) == 64 && _Alignof(struct pectin_sample_builder) == 8, "pectin_sample_builder");
 _Static_assert(sizeof(struct pectin_nir_alu) == 16 && _Alignof(struct pectin_nir_alu) == 8, "pectin_nir_alu");
 _Static_assert(offsetof(struct pectin_nir_alu, nir) == 0, "nir");

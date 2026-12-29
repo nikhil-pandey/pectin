@@ -3,8 +3,8 @@
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. The native caller in
 [`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock, backend allocations, submissions and diagnostics.
 
-The [Metal renderer archive](../../graphics/build.sh) links the compiler, compositor and one shared V3D backend.
-The compiler already uses the hosted runtime. Its V3D dependency uses the same runtime to avoid a second
+The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, compositor and one shared V3D backend.
+The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
 [panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
 workloads retain their separate archives. Compiler comparisons include the mip layout used by the mip cache fixture.
 
@@ -34,6 +34,9 @@ deferred work. It packs the selected constant rows before starting the timer. Di
 Mesa hashes the key and both bitcode modules and owns the cached payload through restoration. A failed copy or
 clone resets both stages before the frontend lock is taken for translation. Fresh and restored shaders pass
 the same input checks and texture scans before release or packing. Only the worker publishes a deferred result.
+Compute and render stages call [AIR](../graphics-air/src/llvm/translate.rs) directly. Both render stages share
+the varying table under the frontend lock. Compute retains the device lock through setup timing. The
+[texture builder](src/sampling_nir.rs) uses the AIR block decoder after checking the component counts.
 
 [Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
 A poll can inspect an existing key and enqueue a copy of a missing one. It has no wait or compile callbacks.

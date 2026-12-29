@@ -143,12 +143,30 @@ const THREADGROUP_BUFFERS: u32 = 31;
 // Compare the full incoming name, then store at most 127 bytes plus NUL,
 // matching varying_slot's strcmp and snprintf even for long names.
 #[repr(C)]
-pub(crate) struct Varyings {
+pub struct Varyings {
     count: u32,
     names: [[u8; 128]; 32],
 }
 
+const _: () = {
+    assert!(core::mem::offset_of!(Varyings, count) == 0);
+    assert!(core::mem::offset_of!(Varyings, names) == 4);
+};
+
+impl Default for Varyings {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            names: [[0; 128]; 32],
+        }
+    }
+}
+
 impl Varyings {
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
     fn slot(&mut self, name: &[u8]) -> Result<u32, Problem> {
         for (i, saved) in self.names.iter().take(self.count as usize).enumerate() {
             if saved.split(|&b| b == 0).next() == Some(name) {
