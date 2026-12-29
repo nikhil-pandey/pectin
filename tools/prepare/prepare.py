@@ -53,6 +53,7 @@ NON_RUNTIME_SOURCES = {
     },
     "crates/graphics-metal/src/slice": {"tests.rs"},
     "crates/graphics-v3d/src": {"diagnostic.rs", "iokit_test.rs"},
+    "crates/graphics-v3d/src/diagnostic": {"pipeline.rs", "render.rs"},
     "crates/graphics-v3d/src/shader/nir": {"prepared_test.rs"},
     "crates/hevc-commands/src/layout": {"tests.rs"},
     "crates/hevc-decoder/src": {"contexts.rs"},
