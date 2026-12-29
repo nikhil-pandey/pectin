@@ -1,22 +1,13 @@
 //! Cache metadata shared by the compute and render paths under the compiler lock.
 #![forbid(unsafe_code)]
 
-use super::{Acquisition, Key, LEVELS, MipStore, Removals};
+use super::{Acquisition, Key, MipStore, Removals};
 use core::mem::offset_of;
+use pectin_graphics_layout::image::Miptree;
 
 // Match the initialized prefix of shadow_cache_ent in mfcs.c. Its final
 // mf_surface and all GPU allocations remain native. Only the dimensions
 // of each mf_miptree slice are needed to recognize a raster mip store.
-#[repr(C)]
-struct Level {
-    offset: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-    padded_height: u32,
-    tiling: u32,
-}
-
 #[repr(C)]
 pub(crate) struct Entry {
     key: Key,
@@ -26,35 +17,33 @@ pub(crate) struct Entry {
     pins: u32,
     valid: bool,
     evicted: bool,
-    tree_levels: u32,
-    tree_size: u32,
-    slices: [Level; LEVELS],
+    tree: Miptree,
 }
 
 const _: () = {
-    assert!(size_of::<Level>() == 24 && align_of::<Level>() == 4);
-    assert!(offset_of!(Level, width) == 4 && offset_of!(Level, height) == 8);
     assert!(size_of::<Entry>() == 544 && align_of::<Entry>() == 8);
     assert!(offset_of!(Entry, key) == 0 && offset_of!(Entry, lru_tick) == 152);
     assert!(offset_of!(Entry, surface_id) == 160 && offset_of!(Entry, dirty_levels) == 164);
     assert!(offset_of!(Entry, pins) == 168 && offset_of!(Entry, valid) == 172);
-    assert!(offset_of!(Entry, evicted) == 173 && offset_of!(Entry, tree_levels) == 176);
-    assert!(offset_of!(Entry, tree_size) == 180 && offset_of!(Entry, slices) == 184);
+    assert!(offset_of!(Entry, evicted) == 173 && offset_of!(Entry, tree) == 176);
 };
 
-pub(crate) fn select(entries: &[Option<&Entry>], view: &Key, render: bool) -> (u32, Acquisition) {
+pub(crate) fn select<'a, Handle>(
+    entries: impl Iterator<Item = (Handle, &'a Entry)>,
+    view: &Key,
+    render: bool,
+) -> (Option<Handle>, Acquisition) {
     if view.generation != 0 {
-        for (index, entry) in entries.iter().enumerate() {
-            let Some(entry) = entry else { continue };
+        for (handle, entry) in entries {
             if entry.valid
                 && let Some(dirty) = entry.key.lookup(view, entry.dirty_levels, entry.pins)
                 && dirty != u32::MAX
             {
-                return (index as u32, Acquisition::plan(view.levels, dirty, render));
+                return (Some(handle), Acquisition::plan(view.levels, dirty, render));
             }
         }
     }
-    (u32::MAX, Acquisition::plan(view.levels, u32::MAX, render))
+    (None, Acquisition::plan(view.levels, u32::MAX, render))
 }
 
 pub(crate) fn store_mip(
@@ -72,7 +61,8 @@ pub(crate) fn store_mip(
         let mut changed = 0;
         if entry.valid {
             for (level, slice) in entry
-                .slices
+                .tree
+                .slice
                 .iter()
                 .enumerate()
                 .take(entry.key.levels as usize)

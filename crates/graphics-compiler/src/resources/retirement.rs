@@ -125,23 +125,28 @@ impl Access {
 // Rendering is ordered, but the next geometry step can overlap it.
 // Recheck client storage before binning or a CPU sync, then wait for
 // any queued writer before exposing the buffer to geometry.
-pub(crate) fn wait_inputs(
-    bindings: &[Binding],
-    mut storage: impl FnMut(Access),
-    mut writer: impl FnMut(u32) -> bool,
-) -> bool {
-    for bo in bindings {
-        if bo.binning || !bo.no_sync {
-            storage(Access {
-                handle: bo.handle,
-                offset: bo.offset,
-                surface_id: bo.surface_id,
-                shared_read: bo.shared_read,
-            });
-        }
-        if bo.binning && !writer(bo.handle) {
-            return false;
-        }
+#[repr(C)]
+pub(crate) struct InputWait {
+    pub(crate) access: Access,
+    pub(crate) writer: bool,
+}
+
+const _: () = {
+    assert!(size_of::<InputWait>() == 20 && align_of::<InputWait>() == 4);
+    assert!(core::mem::offset_of!(InputWait, access) == 0);
+    assert!(core::mem::offset_of!(InputWait, writer) == 16);
+};
+
+impl Binding {
+    pub(crate) fn input_wait(&self) -> Option<InputWait> {
+        (self.binning || !self.no_sync).then_some(InputWait {
+            access: Access {
+                handle: self.handle,
+                offset: self.offset,
+                surface_id: self.surface_id,
+                shared_read: self.shared_read,
+            },
+            writer: self.binning,
+        })
     }
-    true
 }

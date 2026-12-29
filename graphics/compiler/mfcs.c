@@ -679,11 +679,13 @@ rp_mip_slot(const struct lower_ctx *lc, unsigned t)
    return RP_MIP_TABLE + slot * RP_MIP_SLOT_BYTES;
 }
 
+#if 0 /* Retain the previous format queries for upstream comparison. */
 static uint32_t
 uif_param(const struct mfcs_texture *t)
 {
    return mf_surface_s8_layout(t->width, t->height, t->kind == MFCS_TEX_2D_MS);
 }
+#endif
 
 #include "mfcs_sample.h"
 
@@ -1360,6 +1362,7 @@ job_view(const struct mfcs_texture *bt, uint32_t format)
    return (struct pectin_job_view){bt->handle, bt->offset, bt->pitch, bt->width, bt->height, format, bt->levels};
 }
 
+#if 0 /* Retain the previous format queries for upstream comparison. */
 static uint32_t
 astc_block_height(uint32_t format)
 {
@@ -1371,6 +1374,13 @@ tex_byte_span(const struct mfcs_texture *bt)
 {
    const uint32_t block_height = pectin_texture_block_height(bt->pixel_format, astc_block_height);
    return pectin_pass_texture_span(bt, block_height);
+}
+#endif
+
+static uint32_t
+tex_byte_span(const struct mfcs_texture *bt)
+{
+   return pectin_pass_texture_span(bt);
 }
 
 static int shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
@@ -1543,7 +1553,7 @@ cs_params(void *context, uint32_t used)
    _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
    memset(g_scratch->map, 0, CS_PARAM_BYTES);
    pectin_compute_params(g_scratch->map, job->plan->grid, job->key->ib_w, job->key->ib_h, used,
-                         job->bindings->textures, uif_param);
+                         job->bindings->textures);
    memset(d, 0, sizeof(*d));
    d->ubo_bo[MFCS_PARAM_UBO] = g_scratch;
    d->ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
@@ -2482,7 +2492,7 @@ rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples)
       return true;
    case RP_CREATE_COLORS: {
       const struct pectin_color_plan colors =
-         pectin_render_colors(d->color, d->fs_bitcode != NULL, samples->msaa, p->ms.alpha_to_one, mf_format_blends);
+         pectin_render_colors(d->color, d->fs_bitcode != NULL, samples->msaa, p->ms.alpha_to_one);
       if (colors.error != PECTIN_COLOR_OK) {
          const unsigned i = colors.failed;
          if (colors.error == PECTIN_COLOR_FORMAT)
@@ -3851,6 +3861,7 @@ rp_predict_key(const struct mfrp_pipeline *p, struct rp_key *key)
 
 /* ---- passes ---------------------------------------------------------------- */
 
+enum { RP_CHUNK_CAPACITY = 128 };
 struct rp_chunk {
    struct rp_chunk *next;
    uint32_t used, cap;
@@ -4169,6 +4180,19 @@ shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid)
 static void
 shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
 {
+   struct pectin_mip_store store = {
+      .next_gen = next_gen, .offset = rt->offset, .stride = rt->stride,
+      .width = rt->width, .height = rt->height, .layers = root ? root->layers : 0,
+      .is_2d = root && root->kind == MFCS_TEX_2D, .raster = rt->tiling == MF_TILING_RASTER,
+   };
+   shadow_cache_remove_locked(pectin_shadow_store_mip(g_shadow_cache, g_shadow_cache_n, rt->bo->handle,
+                                                      root, rt->format, &store));
+}
+
+#if 0 /* Retain the previous mip store, preparation and insertion for upstream comparison. */
+static void
+shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
+{
    const struct pectin_shadow_key key = root ? pectin_shadow_key(root, rt->format) : (struct pectin_shadow_key){0};
    struct pectin_mip_store store = {
       .next_gen = next_gen, .offset = rt->offset, .stride = rt->stride,
@@ -4209,6 +4233,7 @@ shadow_cache_insert_locked(const struct pectin_shadow_key *key, uint32_t sid, co
    g_shadow_cache_bytes += dst->bo->size;
    return ent;
 }
+#endif
 
 static void
 shadow_cache_unpin_locked(struct shadow_cache_ent *ent)
@@ -4424,7 +4449,7 @@ rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bo
            bool no_post_sync, bool shared_read)
 {
    if (!ps->wraps || ps->wraps->used == ps->wraps->cap) {
-      const uint32_t cap = 128;
+      const uint32_t cap = RP_CHUNK_CAPACITY;
       struct rp_chunk *c = calloc(1, sizeof(*c) + cap * sizeof(struct mf_bo));
       if (!c)
          return NULL;
@@ -4745,22 +4770,16 @@ mfrp_finish(struct mfrp_ticket *ticket)
    return !__atomic_load_n(&ticket->failed, __ATOMIC_ACQUIRE);
 }
 
-static const struct pectin_pass_formats rp_formats = {
-   .cpp = mf_format_cpp,
-   .resolvable = mf_format_tlb_resolvable,
-   .uif_size = mf_surface_uif_size_fmt,
-};
-
 uint32_t
 mfrp_zs_pitch(uint32_t width, uint32_t height)
 {
-   return pectin_pass_pitch(&rp_formats, width, height, true);
+   return pectin_pass_pitch(width, height, true);
 }
 
 uint32_t
 mfrp_s8_pitch(uint32_t width, uint32_t height)
 {
-   return pectin_pass_pitch(&rp_formats, width, height, false);
+   return pectin_pass_pitch(width, height, false);
 }
 
 void
@@ -4966,6 +4985,7 @@ mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
       ps->rts[0].surf.bo->surface_id = output.sid;
 }
 
+#if 0 /* Original IOKit callbacks, retained for comparison. */
 static bool
 rp_wait_writer(uint32_t handle)
 {
@@ -4980,6 +5000,24 @@ rp_wait_inputs(const struct mfrp_pass *ps)
    for (const struct rp_chunk *c = ps->wraps; c && g_kio_used; c = c->next)
       if (!pectin_wait_inputs(c->bo, c->used, rp_wait_storage_locked, rp_wait_writer))
          return false;
+   return true;
+}
+
+#endif
+
+static bool
+rp_wait_inputs(const struct mfrp_pass *ps)
+{
+   /* Waiting can retire older passes. This pass's bindings are immutable. */
+   struct pectin_input_wait waits[RP_CHUNK_CAPACITY];
+   for (const struct rp_chunk *c = ps->wraps; c && g_kio_used; c = c->next) {
+      const uint32_t count = pectin_input_waits(c->bo, c->used, waits);
+      for (uint32_t i = 0; i < count; i++) {
+         rp_wait_storage_locked(waits[i].access);
+         if (waits[i].writer && !mf_iokit_wait_writer(g_kio_used, waits[i].access.handle))
+            return false;
+      }
+   }
    return true;
 }
 
@@ -5022,8 +5060,16 @@ rp_submit_async(struct mfrp_pass *ps, struct mf_submit_cl *sub)
    ps->receipt = mf_iokit_submit_cl_async(g_kio_used, sub, &ps->post_sync);
    if (!ps->receipt)
       return false;
+#if 0 /* Original IOKit callback. */
    for (const struct rp_chunk *c = ps->wraps; c; c = c->next)
       pectin_note_writes(c->bo, c->used, ps->receipt, mf_iokit_note_write);
+#endif
+   uint32_t handles[RP_CHUNK_CAPACITY];
+   for (const struct rp_chunk *c = ps->wraps; c; c = c->next) {
+      const uint32_t count = pectin_write_handles(c->bo, c->used, handles);
+      for (uint32_t i = 0; i < count; i++)
+         mf_iokit_note_write(handles[i], ps->receipt);
+   }
    ps->submitted = *sub;
    rp_in_flight(ps);
 #if PECTIN_GRAPHICS_DIAGNOSTICS
@@ -5123,7 +5169,7 @@ rp_preserve_targets(struct mfrp_pass *ps, char *err, size_t err_size)
          .zs_format = ps->zs_fmt, .has_depth = ps->has_depth, .has_stencil = ps->has_stencil, .zs_on = true,
       };
       struct mf_zs_target intermediate[2] = {0};
-      if (!pectin_job_preserve_aspects(&rp_formats, &plan, ps->zs, intermediate, ps->zs_scratch, rp_allocate_aspect)) {
+      if (!pectin_job_preserve_aspects(&plan, ps->zs, intermediate, ps->zs_scratch, rp_allocate_aspect)) {
          snprintf(err, err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
          return false;
       }
@@ -5272,7 +5318,7 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    }
    struct rp_begin begin = {.desc = d};
    const struct pectin_pass_diagnostic error = pectin_begin_pass(
-      &rp_formats, d, &begin, rp_begin_allocate, rp_begin_bind, rp_begin_pool, rp_begin_retire, rp_begin_job);
+      d, &begin, rp_begin_allocate, rp_begin_bind, rp_begin_pool, rp_begin_retire, rp_begin_job);
    if (error.text[0])
       snprintf(err, err_size, "%s", error.text);
    if (!begin.pass)
@@ -5383,6 +5429,7 @@ rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct 
    return false;
 }
 
+#if 0 /* Retain the previous acquisition callback and caller for upstream comparison. */
 struct shadow_request {
    struct mfrp_pass *pass;
    const struct mfcs_texture *texture;
@@ -5512,6 +5559,164 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
       const struct pectin_shadow_key *raster = selected ? &selected->key : &key;
       mf_surface_init_raster(&sh->src, job.src, bt->offset, bt->width, bt->height, bt->pitch, mf);
       sh->mt = selected ? selected->mt : job.mt;
+      memcpy(sh->level_offset, raster->level_offset, sizeof(sh->level_offset));
+      memcpy(sh->level_pitch, raster->level_pitch, sizeof(sh->level_pitch));
+   }
+   return &sh->dst;
+}
+#endif
+
+struct shadow_request {
+   struct mfrp_pass *pass;
+   const struct mfcs_texture *texture;
+   const struct pectin_shadow_key *key;
+   struct mf_miptree mt;
+   struct mf_bo *src;
+   struct mf_surface dst;
+   char *err;
+   size_t err_size;
+};
+
+static bool
+shadow_wrap_source(void *data, uint32_t span)
+{
+   struct shadow_request *job = data;
+   const struct mfcs_texture *bt = job->texture;
+   job->src = rp_wrap_ex(job->pass, bt->handle, bt->va, span, bt->gpu_clean != 0, true, bt->owned_bo);
+   if (job->src && bt->surface_id)
+      job->src->surface_id = bt->surface_id;
+   return job->src != NULL;
+}
+
+static bool
+shadow_allocate(void *data, uint32_t need, const struct mf_miptree *tree, struct pectin_shadow_allocation *allocation)
+{
+   struct shadow_request *job = data;
+   const struct pectin_shadow_key *key = job->key;
+   struct mf_bo *bo = rp_bo_take_locked(need, false, "mfrp_tex");
+   if (!bo)
+      return false;
+   if (tree) {
+      job->mt = *tree;
+      mf_surface_init_miptree_level(&job->dst, bo, 0, tree, 0, key->format);
+   } else {
+      mf_surface_init_uif(&job->dst, bo, 0, key->width, key->height, key->format);
+   }
+   *allocation = (struct pectin_shadow_allocation){g_shadow_cache_bytes, g_shadow_cache_n, bo->size};
+   return true;
+}
+
+static bool
+shadow_fill(void *data, const struct shadow_cache_ent *entry, uint32_t mask, uint32_t span)
+{
+   struct shadow_request *job = data;
+   const struct mfcs_texture *bt = job->texture;
+   const struct pectin_shadow_key *raster = entry ? &entry->key : job->key;
+   const struct mf_miptree *tree = entry ? &entry->mt : &job->mt;
+   const struct mf_surface *dst = entry ? &entry->dst : &job->dst;
+   struct mf_bo src_bo;
+   struct mf_surface source;
+   wrap_bo_ex(&src_bo, bt->handle, bt->va, span, bt->gpu_clean != 0, true);
+   mf_surface_init_raster(&source, &src_bo, bt->offset, bt->width, bt->height, bt->pitch, job->key->format);
+   return tfu_fill_shadow_locked(&source, dst, job->key->levels, mask, raster->level_offset,
+                                 raster->level_pitch, tree, bt->width, bt->height, bt->pixel_format,
+                                 NULL, job->err, job->err_size);
+}
+
+static void
+shadow_recycle(void *data)
+{
+   struct shadow_request *job = data;
+   rp_bo_give_locked(job->dst.bo);
+}
+
+static struct shadow_cache_ent *
+shadow_create_entry(void *data)
+{
+   const struct shadow_request *job = data;
+   struct shadow_cache_ent *entry = calloc(1, sizeof(*entry));
+   if (entry) {
+      entry->key = *job->key;
+      entry->surface_id = job->texture->surface_id;
+      entry->mt = job->mt;
+      entry->dst = job->dst;
+   }
+   return entry;
+}
+
+/* The caller holds g_lock from selection through publication of the pin.
+ * Render owns the deferred source. Compute receives a completed copy. */
+static const struct mf_surface *
+shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf,
+                      struct cs_shadow_ref *compute, char *err, size_t err_size)
+{
+   static const struct pectin_shadow_ops ops = {
+      .wrap = shadow_wrap_source, .slots = shadow_cache_slots_locked, .remove = shadow_cache_remove_locked,
+      .allocate = shadow_allocate, .fill = shadow_fill, .recycle = shadow_recycle, .create_entry = shadow_create_entry,
+   };
+   const struct pectin_shadow_selection selection = pectin_shadow_select(g_shadow_cache, g_shadow_cache_n, bt, mf,
+                                                                        ps != NULL);
+   /* Record a miss before layout or allocation, even if either fails.
+    * Hits and deferred refreshes count only after successful pinning. */
+   if (!selection.entry)
+      mf_perf_record_shadow_miss();
+   struct shadow_request job = {.pass = ps, .texture = bt, .key = &selection.key, .err = err, .err_size = err_size};
+   const struct pectin_shadow_result result = pectin_shadow_reserve(
+      &selection, bt, g_shadow_cache_n, &g_shadow_lru, &job, &ops);
+   struct shadow_cache_ent *entry = result.entry;
+   switch (result.status) {
+   case SHADOW_READY:
+      if (entry) {
+         g_shadow_cache[g_shadow_cache_n++] = entry;
+         g_shadow_cache_bytes += entry->dst.bo->size;
+      }
+      break;
+   case SHADOW_REUSED:
+      job.dst = entry->dst;
+      job.dst.levels = selection.key.levels;
+      if (selection.plan.hit)
+         mf_perf_record_shadow_hit();
+      else
+         mf_perf_record_shadow_miss();
+      break;
+   case SHADOW_LAYOUT_ERROR:
+      snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, selection.key.levels);
+      return NULL;
+   case SHADOW_BIND_ERROR:
+      snprintf(err, err_size, "could not bind raster mip chain");
+      return NULL;
+   case SHADOW_MEMORY_ERROR:
+      snprintf(err, err_size, "out of GPU memory for a %ux%u texture copy", bt->width, bt->height);
+      return NULL;
+   case SHADOW_FILL_ERROR:
+      return NULL; /* TFU already supplied the diagnostic. */
+   default: abort();
+   }
+
+   if (compute) {
+      compute->cache_ent = entry;
+      if (!entry)
+         compute->uncached_bo = job.dst.bo;
+      compute->dst = job.dst;
+      return &compute->dst;
+   }
+
+   struct rp_shadow *sh = &ps->shadow[ps->nshadow++];
+   memset(sh, 0, sizeof(*sh));
+   sh->handle = bt->handle;
+   sh->offset = bt->offset;
+   sh->pitch = bt->pitch;
+   sh->width = bt->width;
+   sh->height = bt->height;
+   sh->mtl = bt->pixel_format;
+   sh->levels = selection.key.levels;
+   sh->dst = job.dst;
+   sh->cache_ent = entry;
+   sh->needs_copy = selection.plan.deferred;
+   if (selection.plan.deferred) {
+      const struct pectin_shadow_key *raster = entry ? &entry->key : &selection.key;
+      mf_surface_init_raster(&sh->src, job.src, bt->offset, bt->width, bt->height, bt->pitch, mf);
+      sh->mt = entry ? entry->mt : job.mt;
       memcpy(sh->level_offset, raster->level_offset, sizeof(sh->level_offset));
       memcpy(sh->level_pitch, raster->level_pitch, sizeof(sh->level_pitch));
    }
@@ -5788,7 +5993,7 @@ rp_draw_params(struct rp_draw_context *ctx)
       return false;
    }
    memset(pb, 0, pbytes);
-   pectin_render_params((uint32_t *)pb, dr->base_vertex, v->mip_used, st->vs.textures, st->fs.textures, uif_param);
+   pectin_render_params((uint32_t *)pb, dr->base_vertex, v->mip_used, st->vs.textures, st->fs.textures);
    ctx->ubos[MFCS_PARAM_UBO] = tb;
    ctx->offs[MFCS_PARAM_UBO] = toff;
    memset(&ctx->draw, 0, sizeof(ctx->draw));

@@ -34,7 +34,7 @@ pub(crate) enum Surface {
 impl Descriptor {
     pub(crate) fn begin(
         &self,
-        formats: &Formats,
+        formats: &impl Formats,
         mut allocate: impl FnMut(&Pass) -> bool,
         mut bind: impl FnMut(Surface, u32, &Attachment, &Target) -> bool,
         mut pool: impl FnMut(u32) -> bool,

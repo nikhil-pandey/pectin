@@ -1,6 +1,6 @@
 //! Attachments shared by successive V3D jobs in one Metal render pass.
 
-use super::{Formats, Native, Pass, Target};
+use super::{Formats, Native, Pass, Target, V3d};
 use crate::resources::split_aspects;
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -71,7 +71,6 @@ pub(crate) fn preserve_colors(colors: &mut [Color; 8], count: u32) {
 impl Pass {
     pub(crate) fn preserve_aspects(
         &self,
-        formats: &Formats,
         next: &mut [Aspect; 2],
         intermediate: &mut [Aspect; 2],
         mut allocate: impl FnMut(u32, &Target, &mut Surface) -> bool,
@@ -92,7 +91,7 @@ impl Pass {
                     Native::S8 as u8
                 };
                 let scratch =
-                    formats.scratch(self.width, self.height, self.samples, self.layers, format);
+                    V3d.scratch(self.width, self.height, self.samples, self.layers, format);
                 if scratch.bytes == 0 || !allocate(index as u32, &scratch, &mut aspect.surface) {
                     return false;
                 }

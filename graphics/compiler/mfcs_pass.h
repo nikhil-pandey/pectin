@@ -28,13 +28,11 @@ struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_textu
  * Initialize width, height, layers and pixel format in each header, including
  * unbound slots. Stencil8 reads kind for the UIF query. Other formats read pitch. */
 _Static_assert(MFCS_MAX_TEXTURES == 16, "Rust parameter texture slots");
-typedef uint32_t (*pectin_layout_pitch)(const struct mfcs_texture *);
 void pectin_compute_params(uint32_t words[1128], const uint32_t grid[3], uint32_t width, uint32_t height,
-                           uint32_t used, const struct mfcs_texture textures[16], pectin_layout_pitch pitch);
+                           uint32_t used, const struct mfcs_texture textures[16]);
 uint32_t pectin_render_param_bytes(uint32_t mip_used);
 void pectin_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_used,
-                          const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16],
-                          pectin_layout_pitch pitch);
+                          const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16]);
 
 /* Map constant fragment buffer indices to the table populated by pectin_bind_stage. */
 uint32_t pectin_fragment_ubo(uint32_t index);
@@ -159,10 +157,9 @@ bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uin
                           uint32_t target_sid, uint32_t target_handle);
 bool pectin_partial_store(struct pectin_pass_store);
 bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
-/* After an async submission, lend one immutable wrapper chunk at a time
- * under the compiler lock. The writer callback returns synchronously. */
-void pectin_note_writes(const struct mf_bo *wrappers, uint32_t count, uint64_t receipt,
-                        void (*note)(uint32_t, uint64_t));
+/* Lend one immutable wrapper chunk at a time under the compiler lock.
+ * Each output array holds count elements. Use only the returned prefix. */
+uint32_t pectin_write_handles(const struct mf_bo *wrappers, uint32_t count, uint32_t *handles);
 
 /* Synchronous steps under the compiler lock. Keep the native context and
  * pass alive through the call. Mirror preparation and mip storage require
@@ -245,8 +242,14 @@ typedef bool (*pectin_pass_conflicts)(uint32_t index, struct pectin_access acces
 void pectin_wait_storage(struct pectin_access access, uint32_t pending, uint32_t (*output)(uint32_t),
                          pectin_pass_conflicts conflicts, void (*retire)(void));
 bool pectin_resource_idle(uint32_t handle, uint32_t pending, pectin_pass_conflicts conflicts);
-bool pectin_wait_inputs(const struct mf_bo *wrappers, uint32_t count,
-                        void (*storage)(struct pectin_access), bool (*writer)(uint32_t));
+struct pectin_input_wait {
+   struct pectin_access access;
+   bool writer;
+};
+_Static_assert(sizeof(struct pectin_input_wait) == 20 && _Alignof(struct pectin_input_wait) == 4 &&
+               offsetof(struct pectin_input_wait, access) == 0 && offsetof(struct pectin_input_wait, writer) == 16,
+               "input wait");
+uint32_t pectin_input_waits(const struct mf_bo *wrappers, uint32_t count, struct pectin_input_wait *waits);
 
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 struct pectin_counter {
@@ -320,7 +323,7 @@ struct pectin_pass_diagnostic pectin_binding_diagnostic(uint8_t status, uint8_t 
  * An empty diagnostic means the first job is ready. */
 enum { RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL };
 struct pectin_pass_diagnostic pectin_begin_pass(
-   const struct pectin_pass_formats *formats, const struct mfrp_pass_desc *descriptor, void *context,
+   const struct mfrp_pass_desc *descriptor, void *context,
    bool (*allocate)(void *, const struct pectin_pass *),
    bool (*bind)(void *, uint8_t, uint32_t, const struct mfrp_attachment *, const struct pectin_pass_target *),
    bool (*pool)(void *, uint32_t), bool (*retire)(void *), bool (*start)(void *, bool));
@@ -331,8 +334,23 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
                offsetof(struct mfrp_pass_desc, height) == 964 && offsetof(struct mfrp_pass_desc, samples) == 968 &&
                offsetof(struct mfrp_pass_desc, layers) == 972, "mfrp_pass_desc");
 
-/* All inputs are initialized, immutable and live through the call.
- * Supply the three native format queries and use unmodified pass plans. */
+uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture);
+uint32_t pectin_pass_pitch(uint32_t width, uint32_t height, bool combined);
+
+/* Standalone comparisons only. Supply synthetic format queries and
+ * unmodified pass plans. Keep all inputs immutable and live through the call. */
+typedef uint32_t (*pectin_layout_pitch)(const struct mfcs_texture *);
+void pectin_test_compute_params(uint32_t words[1128], const uint32_t grid[3], uint32_t width, uint32_t height,
+                           uint32_t used, const struct mfcs_texture textures[16], pectin_layout_pitch pitch);
+void pectin_test_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_used,
+                          const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16],
+                          pectin_layout_pitch pitch);
+
+struct pectin_pass_diagnostic pectin_test_begin_pass(
+   const struct pectin_pass_formats *formats, const struct mfrp_pass_desc *descriptor, void *context,
+   bool (*allocate)(void *, const struct pectin_pass *),
+   bool (*bind)(void *, uint8_t, uint32_t, const struct mfrp_attachment *, const struct pectin_pass_target *),
+   bool (*pool)(void *, uint32_t), bool (*retire)(void *), bool (*start)(void *, bool));
 struct pectin_pass_diagnostic pectin_pass_diagnostic(const struct pectin_pass_target *target,
                                                        const struct mfrp_attachment *attachment, uint32_t index);
 struct pectin_pass pectin_pass_plan(uint32_t width, uint32_t height, uint32_t samples, uint32_t layers,
@@ -346,10 +364,10 @@ struct pectin_pass_target pectin_pass_resolve(const struct pectin_pass_formats *
 struct pectin_pass_target pectin_pass_depth_stencil(const struct pectin_pass_formats *formats,
                                                      const struct pectin_pass *pass,
                                                      const struct mfrp_attachment *attachment, bool stencil);
-uint32_t pectin_pass_pitch(const struct pectin_pass_formats *formats, uint32_t width, uint32_t height, bool combined);
+uint32_t pectin_test_pass_pitch(const struct pectin_pass_formats *formats, uint32_t width, uint32_t height, bool combined);
 struct pectin_pass_target pectin_pass_scratch(const struct pectin_pass_formats *formats, uint32_t width,
                                                uint32_t height, uint32_t samples, uint32_t layers, uint8_t format);
-uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
+uint32_t pectin_test_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
 
 /* Under the compiler lock lend all eight initialized color slots. Use
  * a copy for loads and the running job for intermediate stores. The two
@@ -358,7 +376,7 @@ uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture, uint32_t b
 void pectin_job_load_colors(struct mf_rt_target colors[8], uint32_t count, uint32_t jobs);
 void pectin_job_preserve_colors(struct mf_rt_target colors[8], uint32_t count);
 bool pectin_job_preserve_aspects(
-   const struct pectin_pass_formats *formats, const struct pectin_pass *pass,
+   const struct pectin_pass *pass,
    struct mf_zs_target next[2], struct mf_zs_target intermediate[2], void *context,
    bool (*allocate)(void *, uint32_t, const struct pectin_pass_target *, struct mf_surface *));
 

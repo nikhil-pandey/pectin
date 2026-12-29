@@ -47,12 +47,6 @@ extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
     job::uif_size(width, height, job::format::RGBA8_UNORM)
 }
 
-// SAFETY: Unique value-only export matching mfv3d.h.
-#[unsafe(no_mangle)]
-extern "C" fn mf_surface_s8_layout(width: u32, height: u32, msaa: bool) -> u32 {
-    job::stencil_layout(width, height, msaa)
-}
-
 // SAFETY: Test-only comparison against the original native texture padding.
 #[cfg(test)]
 #[unsafe(no_mangle)]
@@ -129,7 +123,7 @@ unsafe extern "C" fn mf_surface_init_miptree_level(
     format: u32,
 ) {
     // SAFETY: The tree is aligned and shared read-only for this call.
-    let surface = unsafe { &*tree }.surface(bo, base, level, format);
+    let surface = job::miptree_surface(unsafe { &*tree }, bo, base, level, format);
     // SAFETY: Initialize the exclusive output without reading its prior contents.
     unsafe { out.write(surface.unwrap_or_default()) }
 }

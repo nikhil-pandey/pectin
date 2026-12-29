@@ -10,3 +10,7 @@ pectin-graphics-layout = { path = "../graphics-layout" }
 
 [lib]
 crate-type = ["staticlib"]
+
+[features]
+# Individual operations and geometry callbacks for standalone C comparisons.
+comparison = []

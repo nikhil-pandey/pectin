@@ -13,7 +13,7 @@ cc_test(
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-compiler:__pkg__"],
     deps = [
-        "//crates/graphics-compiler",
+        "//crates/graphics-compiler:comparison",
         "//graphics/v3d:offline_headers",
         "@mesa//:shader_headers",
     ],

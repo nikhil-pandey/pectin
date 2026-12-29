@@ -30,19 +30,12 @@ struct pectin_shadow_transfers {
    uint8_t levels[PECTIN_SHADOW_LEVELS], count;
    bool chain, sync;
 };
-struct pectin_copy_mode {
-   bool queued, wait;
-};
 _Static_assert(sizeof(struct pectin_shadow_transfers) == 18 && _Alignof(struct pectin_shadow_transfers) == 1 &&
                offsetof(struct pectin_shadow_transfers, levels) == 0 && offsetof(struct pectin_shadow_transfers, count) == 15 &&
                offsetof(struct pectin_shadow_transfers, chain) == 16 && offsetof(struct pectin_shadow_transfers, sync) == 17,
                "pectin_shadow_transfers");
-_Static_assert(sizeof(struct pectin_copy_mode) == 2 && _Alignof(struct pectin_copy_mode) == 1 &&
-               offsetof(struct pectin_copy_mode, queued) == 0 && offsetof(struct pectin_copy_mode, wait) == 1,
-               "pectin_copy_mode");
 /* Validate the surface layout and level count (at most PECTIN_SHADOW_LEVELS) before planning. */
 struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
-struct pectin_copy_mode pectin_shadow_mode(bool queue, bool destination_clean, bool source_clean);
 
 /* Under g_lock, lend the copied cursor exclusively. Each slot retains its
  * flag and optional cache pin through fill. The copied state excludes dirty
@@ -100,7 +93,22 @@ struct pectin_shadow_key {
 };
 
 struct mfcs_texture;
-struct pectin_shadow_key pectin_shadow_key(const struct mfcs_texture *texture, uint32_t format);
+
+struct pectin_mip_store {
+   uint64_t next_gen;
+   uint32_t offset, stride, width, height, layers, is_2d, raster;
+   uint32_t level_width[PECTIN_SHADOW_LEVELS], level_height[PECTIN_SHADOW_LEVELS];
+};
+
+struct pectin_shadow_slot {
+   uint64_t lru_tick;
+   uint32_t handle, offset, surface_id, bytes, pins;
+};
+
+struct pectin_shadow_removals {
+   uint32_t count;
+   uint8_t index[RP_SHADOW_CACHE_MAX]; /* each index is relative to the list after earlier removals */
+};
 
 enum { PECTIN_SHADOW_CACHED, PECTIN_SHADOW_SINGLE, PECTIN_SHADOW_CHAIN, PECTIN_SHADOW_INVALID };
 struct pectin_shadow_acquisition {
@@ -113,57 +121,70 @@ _Static_assert(sizeof(struct pectin_shadow_acquisition) == 8 && _Alignof(struct 
                offsetof(struct pectin_shadow_acquisition, layout) == 4 &&
                offsetof(struct pectin_shadow_acquisition, deferred) == 5 &&
                offsetof(struct pectin_shadow_acquisition, hit) == 6, "pectin_shadow_acquisition");
-/* Supply the lookup result, including UINT32_MAX on a miss. */
-struct pectin_shadow_acquisition pectin_shadow_acquire(uint32_t levels, uint32_t dirty, bool render);
+struct mf_miptree;
+struct pectin_shadow_selection {
+   struct pectin_shadow_key key;
+   struct shadow_cache_ent *entry;
+   struct pectin_shadow_acquisition plan;
+};
 
-/* Execute a selection under g_lock with its native source and destination.
- * Layout, wrap, allocate and fill return success. Prepare evicts as needed
- * and returns whether to try insertion. All other results are ignored.
- * The callback retains no borrowed data after the call. */
+/* Hold g_lock throughout acquisition. The active table prefix contains
+ * live, distinct entries. Pass the unchanged selection to reserve.
+ * Only remove can change the table. It runs on a
+ * miss before allocation and consumes indices in compaction order.
+ * Allocation reports the actual pooled BO size and current cache totals.
+ * Fill uses a selected surface or the allocation if entry is null.
+ * create_entry returns an unpublished, initialized entry or null. Publish
+ * a new entry only on SHADOW_READY. SHADOW_REUSED returns an existing pin.
+ * The callbacks are synchronous and must not retain scratch pointers. */
+struct pectin_shadow_allocation {
+   uint64_t used;
+   uint32_t count, bytes;
+};
+struct pectin_shadow_ops {
+   bool (*wrap)(void *context, uint32_t span);
+   void (*slots)(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX]);
+   void (*remove)(struct pectin_shadow_removals removals);
+   bool (*allocate)(void *context, uint32_t need, const struct mf_miptree *tree,
+                    struct pectin_shadow_allocation *allocation);
+   bool (*fill)(void *context, const struct shadow_cache_ent *entry, uint32_t mask, uint32_t span);
+   void (*recycle)(void *context);
+   struct shadow_cache_ent *(*create_entry)(void *context);
+};
 enum {
-   SHADOW_MISS, SHADOW_LAYOUT_CHAIN, SHADOW_LAYOUT_ERROR, SHADOW_WRAP, SHADOW_BIND_ERROR,
-   SHADOW_PREPARE, SHADOW_ALLOCATE, SHADOW_MEMORY_ERROR, SHADOW_FILL, SHADOW_INVALIDATE,
-   SHADOW_RECYCLE, SHADOW_PIN, SHADOW_HIT, SHADOW_INSERT,
+   SHADOW_READY, SHADOW_REUSED, SHADOW_LAYOUT_ERROR, SHADOW_BIND_ERROR, SHADOW_MEMORY_ERROR, SHADOW_FILL_ERROR,
 };
-typedef bool (*pectin_shadow_step)(void *context, uint8_t step);
-bool pectin_shadow_execute(const struct pectin_shadow_acquisition *plan, void *context, pectin_shadow_step perform);
-
-struct pectin_mip_store {
-   uint64_t next_gen;
-   uint32_t offset, stride, width, height, layers, is_2d, raster;
-   uint32_t level_width[PECTIN_SHADOW_LEVELS], level_height[PECTIN_SHADOW_LEVELS];
+struct pectin_shadow_result {
+   struct shadow_cache_ent *entry;
+   uint8_t status;
 };
+_Static_assert(sizeof(struct pectin_shadow_allocation) == 16 && _Alignof(struct pectin_shadow_allocation) == 8 &&
+               offsetof(struct pectin_shadow_allocation, used) == 0 && offsetof(struct pectin_shadow_allocation, count) == 8 &&
+               offsetof(struct pectin_shadow_allocation, bytes) == 12, "pectin_shadow_allocation");
+_Static_assert(sizeof(struct pectin_shadow_ops) == 56 && _Alignof(struct pectin_shadow_ops) == 8 &&
+               offsetof(struct pectin_shadow_ops, wrap) == 0 && offsetof(struct pectin_shadow_ops, slots) == 8 &&
+               offsetof(struct pectin_shadow_ops, remove) == 16 && offsetof(struct pectin_shadow_ops, allocate) == 24 &&
+               offsetof(struct pectin_shadow_ops, fill) == 32 && offsetof(struct pectin_shadow_ops, recycle) == 40 &&
+               offsetof(struct pectin_shadow_ops, create_entry) == 48, "pectin_shadow_ops");
+_Static_assert(sizeof(struct pectin_shadow_selection) == 168 && _Alignof(struct pectin_shadow_selection) == 8 &&
+               offsetof(struct pectin_shadow_selection, key) == 0 && offsetof(struct pectin_shadow_selection, entry) == 152 &&
+               offsetof(struct pectin_shadow_selection, plan) == 160, "pectin_shadow_selection");
+_Static_assert(sizeof(struct pectin_shadow_result) == 16 && _Alignof(struct pectin_shadow_result) == 8 &&
+               offsetof(struct pectin_shadow_result, entry) == 0 && offsetof(struct pectin_shadow_result, status) == 8,
+               "pectin_shadow_result");
+struct pectin_shadow_selection pectin_shadow_select(struct shadow_cache_ent *const entries[RP_SHADOW_CACHE_MAX],
+                                                   uint32_t count, const struct mfcs_texture *texture,
+                                                   uint32_t format, bool render);
+struct pectin_shadow_result pectin_shadow_reserve(const struct pectin_shadow_selection *selection,
+                                                 const struct mfcs_texture *texture, uint32_t count,
+                                                 uint64_t *clock, void *context, const struct pectin_shadow_ops *ops);
 
-uint32_t pectin_shadow_dirty(uint32_t dirty, uint32_t levels);
-/* A miss returns UINT32_MAX. A hit returns the levels to refresh. */
-uint32_t pectin_shadow_lookup(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *view,
-                              uint32_t dirty, uint32_t pins);
-/* Zero means evict this entry. Otherwise mark the returned levels dirty. */
-uint32_t pectin_shadow_store(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *root,
-                             const struct pectin_mip_store *store);
-
-struct pectin_shadow_slot {
-   uint64_t lru_tick;
-   uint32_t handle, offset, surface_id, bytes, pins;
-};
-
-struct pectin_shadow_removals {
-   uint32_t count;
-   uint8_t index[RP_SHADOW_CACHE_MAX]; /* each index is relative to the list after earlier removals */
-};
-
-/* The locked table has distinct, initialized entries followed by nulls.
- * Rust borrows only the prefix preceding dst, checked in mfcs.c. Selection
- * sets slot to UINT32_MAX on a miss. Mip stores borrow the table exclusively
- * and use the store dimensions as scratch until the removal plan returns. */
-struct pectin_shadow_acquisition pectin_shadow_select(struct shadow_cache_ent *const entries[RP_SHADOW_CACHE_MAX],
-                                                     uint32_t count, const struct pectin_shadow_key *view,
-                                                     bool render, uint32_t *slot);
+/* Mip stores borrow the table exclusively and use the store dimensions
+ * as scratch until the removal plan returns. */
 struct pectin_shadow_removals pectin_shadow_store_mip(struct shadow_cache_ent *entries[RP_SHADOW_CACHE_MAX],
                                                      uint32_t count, uint32_t handle,
-                                                     const struct pectin_shadow_key *root, struct pectin_mip_store *store);
-void pectin_shadow_pin(struct shadow_cache_ent *entry, uint64_t *clock, const struct pectin_shadow_acquisition *plan);
-void pectin_shadow_finish(struct shadow_cache_ent *entry, bool success, uint32_t remaining);
+                                                     const struct mfcs_texture *root, uint32_t format,
+                                                     struct pectin_mip_store *store);
 /* Detach returns true when no pins remain and native storage may be freed.
  * On final unpin, remove an abandoned entry from the table or recycle an
  * already detached allocation directly. */
@@ -173,12 +194,8 @@ uint8_t pectin_shadow_unpin(struct shadow_cache_ent *entry);
 
 /* The scratch array describes the cache in order. The planner can compact
  * the scratch slots while selecting the next entry. */
-struct pectin_shadow_removals pectin_shadow_evict(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
-                                                 uint32_t count, uint32_t need, uint32_t handle, uint32_t offset);
 struct pectin_shadow_removals pectin_shadow_invalidate(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
                                                       uint32_t count, uint32_t handle, uint32_t surface_id);
-bool pectin_shadow_cacheable(uint64_t gen, uint32_t need);
-bool pectin_shadow_fits(uint32_t count, uint64_t used, uint32_t bytes);
 
 _Static_assert(sizeof(struct pectin_bo_pool) == 104 && _Alignof(struct pectin_bo_pool) == 4 &&
                offsetof(struct pectin_bo_pool, size) == 0 && offsetof(struct pectin_bo_pool, count) == 96 &&
@@ -204,5 +221,28 @@ _Static_assert(sizeof(struct pectin_shadow_slot) == 32 && _Alignof(struct pectin
 _Static_assert(sizeof(struct pectin_shadow_removals) == 68 && _Alignof(struct pectin_shadow_removals) == 4 &&
                offsetof(struct pectin_shadow_removals, count) == 0 &&
                offsetof(struct pectin_shadow_removals, index) == 4, "pectin_shadow_removals");
+
+/* Only the standalone shadow comparison archive exports these operations. */
+struct pectin_shadow_key pectin_shadow_key(const struct mfcs_texture *texture, uint32_t format);
+struct pectin_copy_mode {
+   bool queued, wait;
+};
+_Static_assert(sizeof(struct pectin_copy_mode) == 2 && _Alignof(struct pectin_copy_mode) == 1 &&
+               offsetof(struct pectin_copy_mode, queued) == 0 && offsetof(struct pectin_copy_mode, wait) == 1,
+               "pectin_copy_mode");
+struct pectin_copy_mode pectin_shadow_mode(bool queue, bool destination_clean, bool source_clean);
+/* Supply the lookup result, including UINT32_MAX on a miss. */
+struct pectin_shadow_acquisition pectin_shadow_acquire(uint32_t levels, uint32_t dirty, bool render);
+uint32_t pectin_shadow_dirty(uint32_t dirty, uint32_t levels);
+/* A miss returns UINT32_MAX. A hit returns the levels to refresh. */
+uint32_t pectin_shadow_lookup(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *view,
+                              uint32_t dirty, uint32_t pins);
+/* Zero means evict this entry. Otherwise mark the returned levels dirty. */
+uint32_t pectin_shadow_store(const struct pectin_shadow_key *cached, const struct pectin_shadow_key *root,
+                             const struct pectin_mip_store *store);
+struct pectin_shadow_removals pectin_shadow_evict(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
+                                                 uint32_t count, uint32_t need, uint32_t handle, uint32_t offset);
+bool pectin_shadow_cacheable(uint64_t gen, uint32_t need);
+bool pectin_shadow_fits(uint32_t count, uint64_t used, uint32_t bytes);
 
 #endif

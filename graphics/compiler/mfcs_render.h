@@ -469,8 +469,12 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(enum mf_format) == 4 &&
                offsetof(struct pectin_color_plan, blends) == 128 &&
                offsetof(struct pectin_color_plan, software) == 176 &&
                offsetof(struct pectin_color_plan, failed) == 179, "pipeline colors");
-/* Supply all eight initialized colors. The format query runs synchronously. */
+/* Supply all eight initialized colors. */
 struct pectin_color_plan pectin_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,
+                                              bool msaa, bool alpha_to_one);
+
+/* Supply all eight initialized colors. The format query runs synchronously. */
+struct pectin_color_plan pectin_test_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,
                                               bool msaa, bool alpha_to_one, bool (*blends)(enum mf_format));
 
 struct pectin_shader_io {

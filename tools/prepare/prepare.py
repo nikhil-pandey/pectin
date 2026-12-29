@@ -45,6 +45,9 @@ NON_RUNTIME_SOURCES = {
     "crates/driver-usb/src/bridge": {"tests.rs"},
     "crates/driver-wifi/src": {"tests.rs"},
     "crates/graphics-air/src": {"reflect_test.rs"},
+    "crates/graphics-compiler/src/compiler_ffi": {"comparison.rs"},
+    "crates/graphics-compiler/src/pass_ffi": {"comparison.rs"},
+    "crates/graphics-compiler/src/shadow_ffi": {"comparison.rs"},
     "crates/graphics-compositor/comparison": {
         "batch_ffi.rs", "mod.rs", "picture_ffi.rs", "rings_ffi.rs", "schedule_ffi.rs", "submission_ffi.rs",
     },

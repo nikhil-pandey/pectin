@@ -200,11 +200,9 @@ pub(crate) fn can_share(surface: bool, callback: bool, writes_memory: bool, fail
 
 // Preserve wrapper order, including distinct bindings of the same handle.
 // Only a proven shared read can skip writer tracking.
-pub(crate) fn note_writes(bindings: &[Binding], mut note: impl FnMut(u32)) {
-    for bo in bindings {
-        if !bo.shared_read {
-            note(bo.handle);
-        }
+impl Binding {
+    pub(crate) fn write_handle(&self) -> Option<u32> {
+        (!self.shared_read).then_some(self.handle)
     }
 }
 

@@ -1,0 +1,211 @@
+//! Synthetic geometry and single-operation queries for the host comparisons.
+
+use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, render_params};
+use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
+use core::ffi::c_void;
+use core::mem::offset_of;
+
+#[repr(C)]
+pub(super) struct FormatTable {
+    cpp: extern "C" fn(u32) -> u32,
+    resolvable: extern "C" fn(u32) -> bool,
+    uif_size: extern "C" fn(u32, u32, u32) -> u32,
+}
+
+const _: () = {
+    assert!(size_of::<FormatTable>() == 24 && align_of::<FormatTable>() == 8);
+    assert!(offset_of!(FormatTable, cpp) == 0);
+    assert!(offset_of!(FormatTable, resolvable) == 8);
+    assert!(offset_of!(FormatTable, uif_size) == 16);
+};
+
+impl Formats for FormatTable {
+    fn cpp(&self, format: u32) -> u32 {
+        (self.cpp)(format)
+    }
+
+    fn resolvable(&self, format: u32) -> bool {
+        (self.resolvable)(format)
+    }
+
+    fn uif_size(&self, width: u32, height: u32, format: u32) -> u32 {
+        (self.uif_size)(width, height, format)
+    }
+}
+
+// SAFETY: Unique implementation of pectin_pass_plan, with scalar inputs.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pass_plan(
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    depth: u32,
+    stencil: u32,
+) -> Pass {
+    Pass::new(width, height, samples, layers, depth, stencil)
+}
+
+/// # Safety
+/// Lend the immutable, initialized attachment and its unmodified target
+/// returned by one of the three attachment queries, aligned for the call.
+// SAFETY: Unique implementation of pectin_pass_diagnostic in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_diagnostic(
+    target: &Target,
+    attachment: &Attachment,
+    index: u32,
+) -> Diagnostic {
+    target.diagnostic(attachment, index)
+}
+
+/// # Safety
+/// Lend aligned, initialized, immutable records for the call. The pass must
+/// come from pectin_pass_plan. The three format queries must be live
+/// non-null, non-unwinding mfv3d.h functions with the declared scalar ABI.
+// SAFETY: Unique implementation of pectin_pass_color in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_color(
+    formats: &FormatTable,
+    pass: &Pass,
+    attachment: &Attachment,
+    index: u32,
+) -> Target {
+    attachment.color(pass, index, formats)
+}
+
+/// # Safety
+/// The same borrow and callback requirements as pectin_pass_color apply.
+/// Supply the native format returned for this attachment's color target.
+// SAFETY: Unique implementation of pectin_pass_resolve in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_resolve(
+    formats: &FormatTable,
+    pass: &Pass,
+    attachment: &Attachment,
+    format: u8,
+) -> Target {
+    attachment.resolve(pass, format, formats)
+}
+
+/// # Safety
+/// The same borrow and callback requirements as pectin_pass_color apply.
+// SAFETY: Unique implementation of pectin_pass_depth_stencil in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_depth_stencil(
+    formats: &FormatTable,
+    pass: &Pass,
+    attachment: &Attachment,
+    stencil: bool,
+) -> Target {
+    attachment.depth_stencil(pass, stencil, formats)
+}
+
+/// # Safety
+/// Supply a fully initialized, immutable descriptor and format table as for
+/// pectin_pass_color. The synchronous, non-unwinding callbacks own a live
+/// native context. They must not retain references to plans or targets.
+/// Successful allocation takes the compiler lock for all remaining steps.
+/// The caller frees a partial pass on failure and releases the lock on return.
+// SAFETY: Sole implementation of pectin_test_begin_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_begin_pass(
+    formats: &FormatTable,
+    descriptor: &Descriptor,
+    context: *mut c_void,
+    allocate: unsafe extern "C" fn(*mut c_void, &Pass) -> bool,
+    bind: unsafe extern "C" fn(*mut c_void, Surface, u32, &Attachment, &Target) -> bool,
+    pool: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    retire: unsafe extern "C" fn(*mut c_void) -> bool,
+    start: unsafe extern "C" fn(*mut c_void, bool) -> bool,
+) -> Diagnostic {
+    // SAFETY: The fixture supplies the matching format queries and pass callbacks.
+    unsafe {
+        begin_pass(
+            formats, descriptor, context, allocate, bind, pool, retire, start,
+        )
+    }
+}
+
+/// # Safety
+/// Lend the immutable, initialized format callbacks described by pectin_pass_color.
+// SAFETY: Unique implementation of pectin_test_pass_pitch in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_pass_pitch(
+    formats: &FormatTable,
+    width: u32,
+    height: u32,
+    combined: bool,
+) -> u32 {
+    formats.stencil_pitch(width, height, combined)
+}
+
+/// # Safety
+/// Lend the immutable, initialized format callbacks described by pectin_pass_color.
+/// Supply a native depth or stencil format supported by the UIF size query.
+// SAFETY: Unique implementation of pectin_pass_scratch in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_scratch(
+    formats: &FormatTable,
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    format: u8,
+) -> Target {
+    formats.scratch(width, height, samples, layers, format)
+}
+
+/// # Safety
+/// The texture descriptor must be live, initialized, aligned and immutable
+/// for the call. None of the described GPU memory is accessed.
+// SAFETY: Unique implementation of pectin_test_texture_span in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_texture_span(texture: &Texture, block_height: u32) -> u32 {
+    texture.byte_span(block_height)
+}
+
+type Pitch = unsafe extern "C" fn(*const Texture) -> u32;
+
+/// # Safety
+/// Supply a zeroed, exclusive parameter block and an immutable grid and
+/// binding table. Each selected slot must be initialized. The pitch query
+/// is synchronous, read-only, non-unwinding and retains no pointers.
+// SAFETY: Unique implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_compute_params(
+    words: &mut [u32; params::COMPUTE_WORDS],
+    grid: &[u32; 3],
+    width: u32,
+    height: u32,
+    mask: u32,
+    textures: &Textures,
+    pitch: Pitch,
+) {
+    // SAFETY: The fixture lends the same slots with its own synchronous query.
+    unsafe {
+        compute_params(words, grid, width, height, mask, textures, |texture| {
+            pitch(texture)
+        })
+    }
+}
+
+/// # Safety
+/// Lend an exclusive, aligned block of pectin_render_param_bytes(mask)
+/// zeroed bytes. All immutable slots must provide width, height, layers,
+/// pixel format and either raster pitch or stencil layout inputs.
+/// Masked slots also supply a handle and, if bound, a complete descriptor. The pitch query must be
+/// synchronous, read-only and non-unwinding, retaining no pointers.
+// SAFETY: Sole implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_render_params(
+    words: *mut u32,
+    base_vertex: i32,
+    mask: u32,
+    vs: &Textures,
+    fs: &Textures,
+    pitch: Pitch,
+) {
+    // SAFETY: The fixture lends the same slots with its own synchronous query.
+    unsafe { render_params(words, base_vertex, mask, vs, fs, |texture| pitch(texture)) }
+}

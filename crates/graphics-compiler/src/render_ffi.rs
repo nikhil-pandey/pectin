@@ -31,10 +31,33 @@ extern "C" fn pectin_render_samples(count: u32, coverage: bool, mask: bool) -> r
 
 /// # Safety
 /// The eight initialized pipeline colors stay readable and immutable during
-/// this call. The native format query accepts every mapped render format.
+/// this call.
 // SAFETY: Unique implementation of the private mfcs_render.h export.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_colors(
+    colors: *const [Color; 8],
+    fragment: bool,
+    msaa: bool,
+    alpha_to_one: bool,
+) -> render::ColorPlan {
+    // SAFETY: mfrp_pipeline_create borrows the descriptor for the whole call.
+    let colors = unsafe { &*colors };
+    render::color_plan(
+        colors,
+        fragment,
+        msaa,
+        alpha_to_one,
+        pectin_graphics_layout::image::blends,
+    )
+}
+
+/// # Safety
+/// The eight initialized pipeline colors stay readable and immutable during
+/// this call. The native format query accepts every mapped render format.
+// SAFETY: Unique implementation of the private mfcs_render.h export.
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_render_colors(
     colors: *const [Color; 8],
     fragment: bool,
     msaa: bool,

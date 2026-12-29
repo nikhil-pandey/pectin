@@ -579,7 +579,7 @@ check_pipeline_colors(void)
       [0] = {.pixel_format = 80, .write_mask = 15},
       [7] = {.pixel_format = 70, .blend = 1, .src_a = 16, .write_mask = 3},
    };
-   struct pectin_color_plan plan = pectin_render_colors(c, true, false, false, blendable_format);
+   struct pectin_color_plan plan = pectin_test_render_colors(c, true, false, false, blendable_format);
    assert(!plan.error && plan.count == 8 && plan.software);
    assert(plan.formats[0] == MF_FORMAT_BGRA8_UNORM && plan.formats[7] == MF_FORMAT_RGBA8_UNORM);
    assert(!memcmp(plan.colors, c, sizeof(c)));
@@ -587,17 +587,17 @@ check_pipeline_colors(void)
       struct pectin_shader_blend expected = reference_shader(&c[i]);
       assert(!memcmp(&plan.blends[i], &expected, sizeof(expected)));
    }
-   plan = pectin_render_colors(c, false, true, true, blendable_format);
+   plan = pectin_test_render_colors(c, false, true, true, blendable_format);
    assert(!plan.error && plan.count == 8 && !plan.software);
    assert(!plan.colors[7].blend && !plan.colors[7].write_mask && !plan.colors[0].write_mask);
    c[7].src_a = 19;
-   plan = pectin_render_colors(c, false, false, false, blendable_format);
+   plan = pectin_test_render_colors(c, false, false, false, blendable_format);
    assert(plan.error == PECTIN_COLOR_BLEND && plan.failed == 7);
    c[4].pixel_format = 554;
-   plan = pectin_render_colors(c, true, false, false, blendable_format);
+   plan = pectin_test_render_colors(c, true, false, false, blendable_format);
    assert(plan.error == PECTIN_COLOR_XR && plan.failed == 4);
    c[2].pixel_format = UINT32_MAX;
-   plan = pectin_render_colors(c, true, false, false, blendable_format);
+   plan = pectin_test_render_colors(c, true, false, false, blendable_format);
    assert(plan.error == PECTIN_COLOR_FORMAT && plan.failed == 2);
 }
 

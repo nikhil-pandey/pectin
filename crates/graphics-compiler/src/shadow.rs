@@ -7,10 +7,11 @@ pub(crate) mod cache;
 use crate::pass::Texture;
 use crate::resources::{pass_queues, retirement};
 use core::mem::offset_of;
+use pectin_graphics_layout::image::{self, Miptree};
 
 const POOL_CAPACITY: usize = 24;
 const POOL_BYTES: u64 = 64 << 20;
-const LEVELS: usize = 15;
+const LEVELS: usize = image::MAX_LEVELS;
 pub const CAPACITY: usize = 64;
 const CACHE_BYTES: u64 = 128 << 20;
 
@@ -115,6 +116,7 @@ impl BufferPool {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Key {
     generation: u64,
     handle: u32,
@@ -236,21 +238,33 @@ pub(crate) struct Acquisition {
 }
 
 #[repr(u8)]
-pub(crate) enum AcquireStep {
-    Miss,
-    LayoutChain,
+pub(crate) enum AcquireStatus {
+    Ready,
+    Reused,
     LayoutError,
-    Wrap,
     BindError,
-    Prepare,
-    Allocate,
     MemoryError,
-    Fill,
-    Invalidate,
-    Recycle,
-    Pin,
-    Hit,
-    Insert,
+    FillError,
+}
+
+// Measure the actual pooled buffer against the cache after eviction.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Allocation {
+    used: u64,
+    count: u32,
+    bytes: u32,
+}
+
+pub(crate) trait Storage {
+    fn wrap(&mut self) -> bool;
+    fn slots(&self, slots: &mut [Slot; CAPACITY]);
+    fn remove(&mut self, removals: Removals);
+    fn allocate(&mut self, need: u32, tree: Option<&Miptree>) -> Option<Allocation>;
+    fn fill(&mut self, mask: u32) -> bool;
+    fn recycle(&mut self);
+    fn create_entry(&mut self);
+    fn entry(&mut self) -> Option<&mut cache::Entry>;
 }
 
 impl Acquisition {
@@ -278,49 +292,86 @@ impl Acquisition {
         }
     }
 
-    pub(crate) fn execute(&self, mut perform: impl FnMut(AcquireStep) -> bool) -> bool {
-        use AcquireStep::*;
+    pub(crate) fn execute(
+        &self,
+        key: &Key,
+        count: usize,
+        clock: &mut u64,
+        storage: &mut impl Storage,
+    ) -> AcquireStatus {
+        use AcquireStatus::*;
 
-        let cached = self.layout == Layout::Cached;
-        if !cached {
-            perform(Miss);
-            if self.layout == Layout::Invalid
-                || (self.layout == Layout::Chain && !perform(LayoutChain))
-            {
-                perform(LayoutError);
-                return false;
+        if self.layout == Layout::Cached {
+            if self.deferred && !storage.wrap() {
+                return BindError;
+            }
+            if self.copy_now != 0 && !storage.fill(self.copy_now) {
+                if let Some(entry) = storage.entry() {
+                    entry.finish(false, 0);
+                }
+                return FillError;
+            }
+            if let Some(entry) = storage.entry() {
+                entry.pin(clock, self);
+            }
+            return Reused;
+        }
+
+        let tree = match self.layout {
+            Layout::Invalid => return LayoutError,
+            Layout::Chain => {
+                let Some(tree) = Miptree::layout(key.width, key.height, key.format, key.levels)
+                else {
+                    return LayoutError;
+                };
+                Some(tree)
+            }
+            _ => None,
+        };
+
+        // A failed wrap on a miss still evicts before reporting the
+        // allocation failure. Single-level sizing also follows the wrap.
+        let wrapped = !self.deferred || storage.wrap();
+        let need = match &tree {
+            Some(tree) => tree.size,
+            None => image::uif_size(key.width, key.height, key.format),
+        };
+        let prepare = cacheable(key.generation, need);
+        if prepare {
+            let mut slots = [Slot::default(); CAPACITY];
+            storage.slots(&mut slots);
+            storage.remove(evict(
+                &mut slots[..count],
+                need,
+                key.handle,
+                key.level_offset[0],
+            ));
+        }
+        if !wrapped {
+            return MemoryError;
+        }
+        let Some(allocation) = storage.allocate(need, tree.as_ref()) else {
+            return MemoryError;
+        };
+        if self.copy_now != 0 && !storage.fill(self.copy_now) {
+            storage.recycle();
+            return FillError;
+        }
+        if prepare && fits(allocation.count, allocation.used, allocation.bytes) {
+            // If entry allocation fails the caller keeps the uncached BO.
+            storage.create_entry();
+            if let Some(entry) = storage.entry() {
+                entry.pin(clock, self);
             }
         }
-
-        let wrapped = !self.deferred || perform(Wrap);
-        if cached && !wrapped {
-            perform(BindError);
-            return false;
-        }
-        // Even a failed wrap on a miss prepares the cache, including
-        // evictions, before reporting the destination allocation failure.
-        let cacheable = !cached && perform(Prepare);
-        if !cached && (!wrapped || !perform(Allocate)) {
-            perform(MemoryError);
-            return false;
-        }
-
-        if self.copy_now != 0 && !perform(Fill) {
-            perform(if cached { Invalidate } else { Recycle });
-            return false;
-        }
-        if cached {
-            perform(Pin);
-            perform(if self.hit { Hit } else { Miss });
-        } else if cacheable {
-            // Failed insertion leaves the caller owning an uncached buffer.
-            perform(Insert);
-        }
-        true
+        Ready
     }
 }
 
 const _: () = {
+    assert!(size_of::<Allocation>() == 16 && align_of::<Allocation>() == 8);
+    assert!(offset_of!(Allocation, used) == 0 && offset_of!(Allocation, count) == 8);
+    assert!(offset_of!(Allocation, bytes) == 12);
     assert!(Layout::Cached as u8 == 0 && Layout::Single as u8 == 1);
     assert!(Layout::Chain as u8 == 2 && Layout::Invalid as u8 == 3);
     assert!(size_of::<Acquisition>() == 8 && align_of::<Acquisition>() == 4);
@@ -337,7 +388,7 @@ pub fn fits(count: u32, used: u64, bytes: u32) -> bool {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Slot {
     lru_tick: u64,
     handle: u32,

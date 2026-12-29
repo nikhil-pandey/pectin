@@ -231,7 +231,7 @@ check_creation(void)
       for (unsigned fail = 0; fail <= COUNT(order); ++fail) {
          if (fail && order[fail - 1] == ACQUIRE_POOL) continue;
          struct creation c = {.fail = fail};
-         const struct pectin_pass_diagnostic error = pectin_begin_pass(
+         const struct pectin_pass_diagnostic error = pectin_test_begin_pass(
             &formats, &d, &c, allocate_pass, bind_surface, acquire_pool, retire_pass, start_job);
          assert(c.count == (fail ? fail : COUNT(order)) && !memcmp(c.events, order, c.count));
          if (!fail)
@@ -247,7 +247,7 @@ check_creation(void)
    d.color[1].resolve = 1;
    d.color[1].resolve_handle = 0;
    struct creation c = {0};
-   struct pectin_pass_diagnostic error = pectin_begin_pass(
+   struct pectin_pass_diagnostic error = pectin_test_begin_pass(
       &formats, &d, &c, allocate_pass, bind_surface, acquire_pool, retire_pass, start_job);
    assert(c.count == 2 && !memcmp(c.events, order, c.count));
    assert(!strcmp(error.text, "colour attachment 1: multisample resolve without a resolve texture"));
@@ -259,8 +259,8 @@ check_images(void)
    for (unsigned w = 0; w < COUNT(sizes); w++) {
       for (unsigned h = 0; h < COUNT(sizes); h++) {
          uint32_t width = sizes[w], height = sizes[h];
-         assert(pectin_pass_pitch(&formats, width, height, true) == reference_zs_pitch(width, height));
-         assert(pectin_pass_pitch(&formats, width, height, false) == reference_s8_pitch(width, height));
+         assert(pectin_test_pass_pitch(&formats, width, height, true) == reference_zs_pitch(width, height));
+         assert(pectin_test_pass_pitch(&formats, width, height, false) == reference_s8_pitch(width, height));
          for (unsigned i = 0; i < 4; i++) {
             uint32_t f = i & 1 ? 2 : 1, layers = i == 2 ? 256 : 1;
             enum mf_format fmt = i < 2 ? MF_FORMAT_S8 : MF_FORMAT_D32F;
@@ -302,7 +302,7 @@ check_textures(void)
                }
                assert(!memcmp(&tex, &ref, sizeof(ref)));
                for (unsigned side = 1; side <= 12; side++)
-                  assert(pectin_pass_texture_span(&tex, side) == reference_span(&ref, side));
+                  assert(pectin_test_texture_span(&tex, side) == reference_span(&ref, side));
                textures++;
             }
          }
@@ -604,7 +604,14 @@ check_copy_and_input_waits(void)
       };
    const unsigned waits[] = {1, 3, 103, 4, 104};
    nevents = 0;
-   assert(!pectin_wait_inputs(inputs, COUNT(inputs), wait_storage, wait_writer));
+   struct pectin_input_wait plan[COUNT(inputs)];
+   const uint32_t count = pectin_input_waits(inputs, COUNT(inputs), plan);
+   bool ok = true;
+   for (uint32_t i = 0; i < count && ok; ++i) {
+      wait_storage(plan[i].access);
+      if (plan[i].writer) ok = wait_writer(plan[i].access.handle);
+   }
+   assert(!ok);
    assert(nevents == COUNT(waits) && !memcmp(events, waits, sizeof(waits)));
 }
 
@@ -865,14 +872,14 @@ check_params(void)
       const uint32_t mask = trial == 0 ? 0 : trial <= 32 ? 1u << (trial - 1) : trial * 2654435761u;
       uint32_t before[1128] = {0}, after[1128] = {0};
       reference_compute(before, grid, trial, 17, mask, inputs);
-      pectin_compute_params(after, grid, trial, 17, mask, inputs, uif_param);
+      pectin_test_compute_params(after, grid, trial, 17, mask, inputs, uif_param);
       assert(!memcmp(before, after, sizeof(before)));
 
       uint32_t original[2240] = {0}, port[2240] = {0};
       const int32_t base = (int32_t)trial - 2048;
       const uint32_t bytes = reference_render(original, base, mask, inputs, inputs + 16);
       assert(pectin_render_param_bytes(mask) == bytes && bytes <= sizeof(port));
-      pectin_render_params(port, base, mask, inputs, inputs + 16, uif_param);
+      pectin_test_render_params(port, base, mask, inputs, inputs + 16, uif_param);
       assert(!memcmp(original, port, sizeof(original)));
    }
 }

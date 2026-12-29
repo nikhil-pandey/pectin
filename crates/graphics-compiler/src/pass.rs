@@ -17,13 +17,22 @@ const DEPTH32_STENCIL8: u32 = 260;
 const MAX_LAYERS: u32 = 256;
 const MAX_LEVELS: usize = 15;
 
-// Value-only geometry queries from mfv3d.h. The compiler uses the job
-// encoder's format table and UIF padding rules for allocations as well.
-#[repr(C)]
-pub struct Formats {
-    cpp: extern "C" fn(u32) -> u32,
-    resolvable: extern "C" fn(u32) -> bool,
-    uif_size: extern "C" fn(u32, u32, u32) -> u32,
+// The native comparison supplies synthetic dimensions. Production queries
+// the same V3D format and geometry code as the job encoder.
+pub(crate) struct V3d;
+
+impl Formats for V3d {
+    fn cpp(&self, format: u32) -> u32 {
+        pectin_graphics_layout::image::cpp(format)
+    }
+
+    fn resolvable(&self, format: u32) -> bool {
+        pectin_graphics_layout::image::blends(format)
+    }
+
+    fn uif_size(&self, width: u32, height: u32, format: u32) -> u32 {
+        pectin_graphics_layout::image::uif_size(width, height, format)
+    }
 }
 
 #[repr(u8)]
@@ -227,7 +236,7 @@ fn sample_scale(samples: u32) -> u32 {
 }
 
 impl Attachment {
-    pub fn color(&self, pass: &Pass, index: u32, formats: &Formats) -> Target {
+    pub fn color(&self, pass: &Pass, index: u32, formats: &impl Formats) -> Target {
         if self.pixel_format == 0 {
             return Target::skipped(Status::Unused);
         }
@@ -241,7 +250,7 @@ impl Attachment {
             return Target::skipped(Status::NoMemory);
         }
         let scale = sample_scale(pass.samples);
-        let cpp = (formats.cpp)(format.into());
+        let cpp = formats.cpp(format.into());
         // Preserve the unsigned 32-bit products used for color surfaces. The
         // separate depth/stencil path checks its end address in 64 bits.
         if !self.pitch.is_multiple_of(16)
@@ -280,7 +289,7 @@ impl Attachment {
 
     // Resolve validation follows the allocation of the primary surface.
     // A supplied resolve texture remains available for a late store action.
-    pub fn resolve(&self, pass: &Pass, format: u8, formats: &Formats) -> Target {
+    pub fn resolve(&self, pass: &Pass, format: u8, formats: &impl Formats) -> Target {
         if self.resolve_handle == 0 {
             return Target::skipped(if self.resolve != 0 {
                 Status::MissingResolve
@@ -291,13 +300,13 @@ impl Attachment {
         if pass.samples != 4 {
             return Target::skipped(Status::SingleSampleResolve);
         }
-        if !(formats.resolvable)(format.into()) {
+        if !formats.resolvable(format.into()) {
             return Target::skipped(Status::Unresolvable);
         }
         if self.resolve_va == 0
             || !self.resolve_pitch.is_multiple_of(16)
             || !self.resolve_offset.is_multiple_of(16)
-            || self.resolve_pitch < self.width.wrapping_mul((formats.cpp)(format.into()))
+            || self.resolve_pitch < self.width.wrapping_mul(formats.cpp(format.into()))
         {
             return Target::skipped(Status::ResolveAlignment);
         }
@@ -313,7 +322,7 @@ impl Attachment {
         }
     }
 
-    pub fn depth_stencil(&self, pass: &Pass, stencil: bool, formats: &Formats) -> Target {
+    pub fn depth_stencil(&self, pass: &Pass, stencil: bool, formats: &impl Formats) -> Target {
         if self.pixel_format == 0 || (self.load != 1 && self.store == 0) {
             return Target::skipped(Status::Unused);
         }
@@ -346,7 +355,7 @@ impl Attachment {
                     || self.pitch < formats.stencil_pitch(width, height, combined)))
             || u64::from(pitch)
                 < (u64::from(scale) * u64::from(self.width))
-                    .wrapping_mul(u64::from((formats.cpp)(storage as u32)))
+                    .wrapping_mul(u64::from(formats.cpp(storage as u32)))
             || end > u64::from(u32::MAX)
             || end > (1u64 << 32) - u64::from(self.va)
             || (pass.layers > 1
@@ -375,25 +384,25 @@ impl Attachment {
     }
 }
 
-impl Formats {
-    pub fn stencil_pitch(&self, width: u32, height: u32, combined: bool) -> u32 {
+pub(crate) trait Formats {
+    fn cpp(&self, format: u32) -> u32;
+    fn resolvable(&self, format: u32) -> bool;
+    fn uif_size(&self, width: u32, height: u32, format: u32) -> u32;
+
+    fn stencil_pitch(&self, width: u32, height: u32, combined: bool) -> u32 {
         pectin_graphics_layout::stencil_pitch(width, height, combined, |w, h| {
-            (self.uif_size)(w, h, Native::S8 as u32)
+            self.uif_size(w, h, Native::S8 as u32)
         })
     }
 
-    pub fn scratch(
-        &self,
-        width: u32,
-        height: u32,
-        samples: u32,
-        layers: u32,
-        format: u8,
-    ) -> Target {
+    fn scratch(&self, width: u32, height: u32, samples: u32, layers: u32, format: u8) -> Target {
         let scale = sample_scale(samples);
         let width = width.wrapping_mul(scale);
         let height = height.wrapping_mul(scale);
-        let image = (self.uif_size)(width, height, format.into()).wrapping_add(4095) & !4095;
+        let image = self
+            .uif_size(width, height, format.into())
+            .wrapping_add(4095)
+            & !4095;
         Target {
             bytes: image.checked_mul(layers).unwrap_or(0),
             width,
@@ -407,7 +416,7 @@ impl Formats {
 
 const TEX_2D: u8 = 0;
 const TEX_3D: u8 = 4;
-const TEX_2D_MS: u8 = 6;
+pub(crate) const TEX_2D_MS: u8 = 6;
 
 #[repr(C)]
 pub struct Texture {
@@ -474,6 +483,10 @@ impl Texture {
         self.levels = 1;
     }
 
+    pub(crate) fn source_span(&self) -> u32 {
+        self.byte_span(crate::texture::format::block_height(self.pixel_format))
+    }
+
     pub fn byte_span(&self, block_height: u32) -> u32 {
         let side = block_height.max(1);
         let rows = |height: u32| height.wrapping_add(side - 1) / side;
@@ -505,10 +518,6 @@ impl Texture {
 const _: () = {
     assert!(size_of::<Diagnostic>() == 192 && align_of::<Diagnostic>() == 1);
     assert!(offset_of!(Diagnostic, text) == 0);
-    assert!(size_of::<Formats>() == 24 && align_of::<Formats>() == 8);
-    assert!(offset_of!(Formats, cpp) == 0);
-    assert!(offset_of!(Formats, resolvable) == 8);
-    assert!(offset_of!(Formats, uif_size) == 16);
     assert!(size_of::<Pass>() == 24 && align_of::<Pass>() == 4);
     assert!(offset_of!(Pass, width) == 0);
     assert!(offset_of!(Pass, height) == 4);

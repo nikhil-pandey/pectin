@@ -463,13 +463,15 @@ pub fn lookup(metal: u32) -> Option<&'static Format> {
 
 // BC and ETC rows always cover four texels, including BC formats read
 // through memory. Only ASTC needs the geometry of the native TMU format.
-pub(crate) fn block_height(metal: u32, astc_height: impl FnOnce(u32) -> u32) -> u32 {
+pub(crate) fn block_height(metal: u32) -> u32 {
     let Some(format) = lookup(metal) else {
         return 1;
     };
     match format.kind {
         Bc | Etc => 4,
-        Astc => astc_height(format.tmu.into()),
+        Astc => pectin_graphics_layout::image::block(format.tmu.into())
+            .height
+            .into(),
         _ => 1,
     }
 }
