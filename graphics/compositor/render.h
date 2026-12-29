@@ -7,18 +7,22 @@
 
 /* Read the current slot again after waiting for producers. No device or
  * frame callback accesses the slot itself. A successful prepare returns a
- * frame-owned UIF surface, writes the initialized base parameter pointer
- * and leaves the frame's TFU command valid for synchronous submission. */
+ * frame-owned UIF surface and leaves the frame's TFU command valid for
+ * synchronous submission. The fixture also supplies its base parameter block. */
 struct draw_params;
+struct pectin_param_input;
 struct pectin_blur_ops {
    struct mf_device *device;
    struct mf_bo **(*slot)(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    struct mf_bo *(*create)(struct mf_device *, uint32_t size, const char *name, bool need_map);
    void (*destroy)(struct mf_device *, struct mf_bo *);
-#endif
    struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
                                  struct mf_bo *, struct draw_params **);
+#else
+   struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
+                                 struct mf_bo *);
+#endif
    bool (*submit)(void *);
 };
 
@@ -68,6 +72,7 @@ CHECK_READ(glass_matrix, 120);
 CHECK_READ(glass_complement, 128);
 CHECK_READ(unbounded, 136);
 #undef CHECK_READ
+_Static_assert(sizeof(struct mfws_surface) >= 176 && _Alignof(struct mfws_surface) == 8, "texture prefix");
 #define CHECK_SOURCE(field, offset) _Static_assert(offsetof(struct mfws_surface, field) == offset, #field)
 CHECK_SOURCE(handle, 0);
 CHECK_SOURCE(surface_id, 4);
@@ -87,8 +92,8 @@ CHECK_SOURCE(cparams, 160);
 CHECK_SOURCE(cclamp, 168);
 #undef CHECK_SOURCE
 
-/* Borrow the original client vertices and exclusive scratch rectangles
- * only after encoding succeeds. The arrays hold 512 and 256 rectangles. */
+/* Keep the original client vertices through encoding. Only a successful
+ * draw can write the scratch arrays of 512 and 256 rectangles. */
 struct pectin_coverage_inputs {
    const struct mfws_vertex *vertices;
    const uint8_t *valid;
@@ -122,18 +127,25 @@ struct pectin_render_ops {
    const struct pectin_pipelines *pipelines;
 #endif
    const struct pectin_draw_job *job;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    uint32_t (*emit)(void *, const struct pectin_raster *, const struct pectin_bound *,
                     const struct pectin_selected *, uint32_t bytes, uint64_t key, struct mf_rect *clip);
+#else
+   /* Project initialized scalars and opaque array addresses only after
+    * a nonempty vertex emission. The frame retains all client inputs. */
+   void (*parameters)(void *, const struct pectin_raster *, const struct pectin_bound *,
+                      uint64_t key, struct pectin_param_input *);
+#endif
    const struct pectin_blur_ops *blur;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*encode)(void *, const struct pectin_draw_plan *, const struct pectin_raster *, const struct pectin_bound *,
                   const struct pectin_draw_bindings *);
    void (*destroy)(void *);
-#else
-   struct pectin_pixels (*pixels)(void *, const struct pectin_bound *);
-   struct pectin_coverage_inputs (*coverage)(const struct mfws_draw *);
-#endif
    void (*trace)(void *, struct mf_rect clip, struct blur_region, bool tiled);
+#else
+   struct pectin_coverage_inputs (*coverage)(const struct mfws_draw *);
+   void (*trace)(void *, struct mf_rect clip, struct blur_region, bool tiled, int reach);
+#endif
 };
 
 /* The draw and target are validated before entry. The job supplies the
@@ -198,12 +210,11 @@ CHECK_OP(fields, 8);
 CHECK_OP(blur_source, 24);
 CHECK_OP(pipelines, 32);
 CHECK_OP(job, 40);
-CHECK_OP(emit, 48);
+CHECK_OP(parameters, 48);
 CHECK_OP(blur, 56);
-CHECK_OP(pixels, 64);
-CHECK_OP(coverage, 72);
-CHECK_OP(trace, 80);
-_Static_assert(sizeof(struct pectin_render_ops) == 88, "render operations");
+CHECK_OP(coverage, 64);
+CHECK_OP(trace, 72);
+_Static_assert(sizeof(struct pectin_render_ops) == 80, "render operations");
 #endif
 #undef CHECK_OP
 #endif

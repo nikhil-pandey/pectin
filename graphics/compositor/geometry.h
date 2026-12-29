@@ -48,6 +48,7 @@ scale_and_add(float coordinate, float scale, float halo)
    return coordinate * scale + halo;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 uint32_t pectin_vertices(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count, bool strip,
                          uint32_t width, uint32_t height, float (*transform)(float, float, float),
                          float *output, struct mf_rect *clip);
@@ -58,6 +59,7 @@ emit_vertices(const struct mfws_draw *d, float *output, struct mf_rect *clip)
    return pectin_vertices(d->verts, d->vok, d->count, d->strip, d->dst.width, d->dst.height, scale_and_add,
                           output, clip);
 }
+#endif
 
 struct pectin_blur_source {
    int taps, symmetry;

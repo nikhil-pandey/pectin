@@ -64,8 +64,8 @@ struct pectin_draw_plan pectin_plan_draw(const struct pectin_pipeline *, const s
 uint32_t pectin_draw_action(const struct pectin_draw_plan *, const struct pectin_draw_inputs *,
                             const struct pectin_draw_room *, const bool readers[24], struct mf_bo *const *bos);
 bool pectin_record_draw(struct pectin_draw_progress *, uint32_t op, uint32_t vertices, uint32_t params);
-int pectin_blur_reach(const float *offsets, uint32_t taps, uint32_t width, uint32_t height);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+int pectin_blur_reach(const float *offsets, uint32_t taps, uint32_t width, uint32_t height);
 void pectin_draw_record(struct mf_draw *, const struct pectin_draw_bindings *, const struct pectin_raster *);
 uint64_t pectin_hash_draw(uint64_t initial, const struct pectin_draw_plan *, const struct mf_draw *,
                           const struct pectin_raster *, const struct pectin_pixels *,

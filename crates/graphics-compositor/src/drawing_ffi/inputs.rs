@@ -83,6 +83,18 @@ const _: () = {
 
 impl Inputs {
     /// # Safety
+    /// Supply the first recorded blur's validated tap pairs and first
+    /// texture. Unused trailing tap storage may be uninitialized.
+    pub(super) unsafe fn blur_reach(&self) -> i32 {
+        let source = self.textures[0];
+        // SAFETY: Only the first recorded blur reaches this diagnostic.
+        let (count, width, height) = unsafe { (*self.taps, (*source).width, (*source).height) };
+        // SAFETY: The normalized blur provides one through eight pairs.
+        let offsets = unsafe { core::slice::from_raw_parts(self.offsets, count as usize) };
+        crate::draw_plan::blur_reach(offsets, width, height)
+    }
+
+    /// # Safety
     /// Supply the normalized stages and accepted raster for this live draw.
     /// Each operation initializes only its selected fields. The diagnostic
     /// reader holds g_lock and cannot mutate client data.

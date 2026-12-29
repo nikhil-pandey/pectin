@@ -931,13 +931,15 @@ static const struct pectin_draw_job g_draw_job = {
 #endif
 };
 
-/* All mapped addresses and the temporary UIF surface are borrowed from
- * this draw's slot. The encoder consumes them synchronously. */
+/* The frame retains the draw and temporary UIF surface through encoding.
+ * The production Rust encoder holds the mapped addresses. */
 struct draw_frame {
    const struct mfws_draw *draw;
    struct stage_draw stages;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    float *vertices;
    struct draw_params *params;
+#endif
    struct mf_surface uif;
    struct mf_submit_tfu tfu;
 };
@@ -980,6 +982,7 @@ draw_fields(const struct mfws_draw *d)
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static uint32_t
 emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bound *bound,
           const struct pectin_selected *streams, uint32_t bytes, uint64_t key, struct mf_rect *clip)
@@ -994,6 +997,16 @@ emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bou
    }
    return count;
 }
+#else
+static void
+draw_parameters(void *context, const struct pectin_raster *bl, const struct pectin_bound *bound,
+                uint64_t key, struct pectin_param_input *out)
+{
+   const struct draw_frame *frame = context;
+   *out = parameter_fields(frame->draw, &frame->stages, key, bl->sb, bl->wm,
+                           bound->pitch, bound->alpha_offset, bound->alpha_pitch);
+}
+#endif
 
 #if 0 /* Retain the previous blur transfer for upstream comparison. */
 enum { PECTIN_BLUR_DONE, PECTIN_BLUR_ALLOC_FAILED, PECTIN_BLUR_COPY_FAILED };
@@ -1038,13 +1051,19 @@ blur_slot(void)
 
 static struct mf_surface *
 prepare_blur(void *context, const struct pectin_bound *bound, struct blur_region crop, uint32_t offset,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
              struct mf_bo *bo, struct draw_params **params)
+#else
+             struct mf_bo *bo)
+#endif
 {
    struct draw_frame *frame = context;
    struct mf_surface raster;
    mf_surface_init_raster(&raster, bound->buffers[0], offset, crop.w, crop.h, bound->pitch[0], MF_FORMAT_RGBA16F);
    mf_surface_init_uif(&frame->uif, bo, 0, crop.w, crop.h, MF_FORMAT_RGBA16F);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    *params = frame->params;
+#endif
    return mf_tfu_raster_to_uif(&g_dev, &raster, &frame->uif, &frame->tfu) ? &frame->uif : NULL;
 }
 
@@ -1063,6 +1082,7 @@ static const struct pectin_blur_ops g_blur = {
    .prepare = prepare_blur, .submit = submit_blur,
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_pixels
 draw_pixels(void *context, const struct pectin_bound *bound)
 {
@@ -1076,7 +1096,6 @@ draw_pixels(void *context, const struct pectin_bound *bound)
    return pixels;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pectin_raster *bl,
             const struct pectin_bound *bound, const struct pectin_draw_bindings *bindings)
@@ -1099,12 +1118,18 @@ encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pec
 #endif
 
 static void
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool tiled)
+#else
+trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool tiled, int reach)
+#endif
 {
    const struct draw_frame *frame = context;
    const struct mfws_draw *d = frame->draw;
    const struct mfws_surface *s = &d->tex[0];
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    const int reach = pectin_blur_reach(d->blur_off, d->blur_taps, s->width, s->height);
+#endif
    snprintf(g_batch.blur, sizeof(g_batch.blur), "/b%dx%d:%ux%u:%dx%d:%d/%c%ux%u-g%u-l%u-f%u",
             d->blur_taps, d->blur_sym, s->width, s->height, clip.x1 - clip.x0, clip.y1 - clip.y0,
             reach, tiled ? 'T' : 'R', crop.w, crop.h, (unsigned)s->gpu_clean,
@@ -1113,14 +1138,14 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 
 static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .job = &g_draw_job,
-   .emit = emit_draw, .blur = &g_blur,
+   .blur = &g_blur,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    .settings = pipeline_settings, .keys = draw_keys, .pipeline = get_pipe,
    .select_target = select_target, .raster = raster_plan, .crop = blur_region,
-   .encode = encode_draw, .destroy = destroy_recording,
+   .emit = emit_draw, .encode = encode_draw, .destroy = destroy_recording,
 #else
    .fields = draw_fields, .raster = raster_fields, .blur_source = blur_source, .pipelines = &g_pipelines,
-   .pixels = draw_pixels, .coverage = coverage_inputs,
+   .parameters = draw_parameters, .coverage = coverage_inputs,
 #endif
    .trace = trace_blur,
 };
@@ -1212,13 +1237,13 @@ copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, 
    return mf_job_copy(&g_batch.job, &copy, touch, n);
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 write_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
 {
    memcpy((uint8_t *)bindings->vertex->map + bindings->vertex_offset, quad->vertices, sizeof(quad->vertices));
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 encode_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
 {
@@ -1255,7 +1280,7 @@ static const struct pectin_scanout_ops g_scanout = {
    .pipeline = get_pipe,
    .begin = begin_scanout, .encode = encode_scanout, .store = store_scanout, .destroy = destroy_scanout,
 #else
-   .pipelines = &g_pipelines, .vertices = write_scanout, .twin = &g_batch.twin_bo,
+   .pipelines = &g_pipelines, .twin = &g_batch.twin_bo,
 #endif
 };
 

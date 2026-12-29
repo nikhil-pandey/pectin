@@ -24,7 +24,6 @@ struct pectin_scanout_ops {
    void (*destroy)(bool reset_twin);
 #else
    const struct pectin_pipelines *pipelines;
-   void (*vertices)(const struct pectin_draw_bindings *, const struct pectin_quad *);
    struct mf_bo *twin;
 #endif
 };
@@ -56,12 +55,11 @@ CHECK_OP(encode, 80);
 CHECK_OP(store, 88);
 CHECK_OP(destroy, 96);
 #else
-_Static_assert(sizeof(struct pectin_scanout_ops) == 88, "scanout ops");
+_Static_assert(sizeof(struct pectin_scanout_ops) == 80, "scanout ops");
 CHECK_OP(copy, 48);
 CHECK_OP(job, 56);
 CHECK_OP(pipelines, 64);
-CHECK_OP(vertices, 72);
-CHECK_OP(twin, 80);
+CHECK_OP(twin, 72);
 #endif
 #undef CHECK_OP
 #endif

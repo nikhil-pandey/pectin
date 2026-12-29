@@ -16,6 +16,20 @@ use crate::{
 use core::ffi::{CStr, c_char};
 use core::ptr::NonNull;
 
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Supply an admitted mapped stream or packed upload with a validated
+/// offset. The caller keeps the BO and mapping live through its last
+/// access and ensures any writes are exclusive and in the reserved range.
+pub(crate) unsafe fn mapped(buffer: Handle, offset: u32) -> *mut u8 {
+    let bo = buffer.expect("admitted buffer").cast::<Buffer>();
+    // SAFETY: Read only the map pointer. The BO may retain uninitialized
+    // fields, and a compact BO can back two disjoint ranges of one draw.
+    let base = unsafe { (*bo.as_ptr()).map }.expect("mapped draw storage");
+    // SAFETY: Admission covers this offset within the live mapping.
+    unsafe { base.cast::<u8>().as_ptr().add(offset as usize) }
+}
+
 // SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {

@@ -202,13 +202,10 @@ PARAM_OFFSET(pectin_param_input, tex, 192);
 #undef PARAM_OFFSET
 _Static_assert(PARAM_STRIDE == 1024 && CPROG_BYTES == 672 && SB_VCM == 5, "parameter ABI");
 
-void pectin_write_params(struct draw_params *out, uint32_t bytes, const struct pectin_param_input *in);
-void pectin_blur_crop(struct draw_params *out, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
-
-static inline void
-write_params(struct draw_params *out, uint32_t bytes, const struct mfws_draw *d, const struct stage_draw *n,
-             uint64_t cp_key, int sb, uint32_t mask, const uint32_t pitch[2],
-             const uint32_t alpha_off[2], const uint32_t alpha_pitch[2])
+static inline struct pectin_param_input
+parameter_fields(const struct mfws_draw *d, const struct stage_draw *n, uint64_t cp_key,
+                 int sb, uint32_t mask, const uint32_t pitch[2],
+                 const uint32_t alpha_off[2], const uint32_t alpha_pitch[2])
 {
    struct pectin_param_input in = {
       .op = n->op, .texfn = d->texfn, .sb = sb, .mask = mask,
@@ -247,6 +244,20 @@ write_params(struct draw_params *out, uint32_t bytes, const struct mfws_draw *d,
          tex->next[3] = s->next_offset;
       }
    }
+   return in;
+}
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+void pectin_write_params(struct draw_params *out, uint32_t bytes, const struct pectin_param_input *in);
+void pectin_blur_crop(struct draw_params *out, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+
+static inline void
+write_params(struct draw_params *out, uint32_t bytes, const struct mfws_draw *d, const struct stage_draw *n,
+             uint64_t cp_key, int sb, uint32_t mask, const uint32_t pitch[2],
+             const uint32_t alpha_off[2], const uint32_t alpha_pitch[2])
+{
+   const struct pectin_param_input in = parameter_fields(d, n, cp_key, sb, mask, pitch, alpha_off, alpha_pitch);
    pectin_write_params(out, bytes, &in);
 }
+#endif
 #endif

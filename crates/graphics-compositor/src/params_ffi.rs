@@ -4,15 +4,24 @@
 use crate::params::{Input, Params, STRIDE};
 use core::mem::MaybeUninit;
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply a valid params.h projection and the exclusive mapped reservation
+/// described by write, including the space for every active program.
+// SAFETY: Unique definition of the matching params.h declaration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_write_params(out: *mut Params, bytes: u32, input: &Input<'_>) {
+    // SAFETY: The comparison lends the complete reservation and client inputs.
+    unsafe { write(out, bytes, input) }
+}
+
 /// # Safety
 /// The caller holds the compositor lock and lends aligned, exclusive output
 /// storage of the declared byte length. It reserves one stride per selected program after
 /// the base block. The params.h adapter supplies a stable input whose array
 /// pointers refer to the indicated lengths, disjoint from the output. Opaque
 /// arrays may be partly initialized. No pointer is retained.
-// SAFETY: The sole definition of the matching params.h declaration.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_write_params(out: *mut Params, bytes: u32, input: &Input<'_>) {
+pub(crate) unsafe fn write(out: *mut Params, bytes: u32, input: &Input<'_>) {
     let bytes = bytes as usize;
     assert!((STRIDE..=3 * STRIDE).contains(&bytes) && bytes.is_multiple_of(STRIDE));
     // SAFETY: The first stride is exactly one Params and every field admits

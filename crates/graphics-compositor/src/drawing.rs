@@ -340,7 +340,7 @@ pub struct Bound {
     pitch: [u32; 2],
     alpha_offset: [u32; 2],
     alpha_pitch: [u32; 2],
-    samples: [Sample; 2],
+    pub(crate) samples: [Sample; 2],
 }
 
 #[repr(C)]

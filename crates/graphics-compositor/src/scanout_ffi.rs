@@ -41,8 +41,6 @@ struct Operations<'a> {
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(bool),
     #[cfg(not(feature = "comparison"))]
-    vertices: unsafe extern "C" fn(&Bindings, &Quad),
-    #[cfg(not(feature = "comparison"))]
     twin: *mut crate::storage::Buffer,
 }
 
@@ -131,7 +129,12 @@ impl Request for Call<'_> {
         // SAFETY: Admission reserved six vertices in this slot. The mapped
         // write ends before V3D consumes the full-screen conversion record.
         unsafe {
-            (self.ops.vertices)(bindings, quad);
+            let dst = crate::storage_ffi::mapped(bindings.vertex, bindings.vertex_offset);
+            core::ptr::copy_nonoverlapping(
+                core::ptr::from_ref(quad).cast(),
+                dst,
+                size_of::<Quad>(),
+            );
             self.ops.job.encode(self.ops.order, bindings, None, |_| {})
         }
     }
@@ -266,7 +269,7 @@ const _: () = {
     #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, copy) == 48 && offset_of!(Ops, job) == 56);
-        assert!(offset_of!(Ops, pipelines) == 64 && offset_of!(Ops, vertices) == 72);
-        assert!(offset_of!(Ops, twin) == 80 && size_of::<Ops>() == 88);
+        assert!(offset_of!(Ops, pipelines) == 64 && offset_of!(Ops, twin) == 72);
+        assert!(size_of::<Ops>() == 80);
     }
 };

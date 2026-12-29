@@ -220,6 +220,7 @@ unsafe extern "C" fn pectin_record_draw(
     progress.record(op, vertices, params)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the first validated blur draw's initialized tap pairs.
 // SAFETY: Unique definition matching draw_plan.h.
@@ -242,6 +243,38 @@ pub(crate) struct NativePixels {
     params: *const MaybeUninit<u8>,
     packed: [*const MaybeUninit<u8>; 2],
     sources: [Sample; 2],
+}
+
+#[cfg(not(feature = "comparison"))]
+impl NativePixels {
+    /// # Safety
+    /// Lend the emitted ranges and their live bindings for this draw.
+    /// Every bound CPU upload must retain its admitted packed mapping.
+    pub(crate) unsafe fn emitted(
+        vertices: *const crate::geometry_ffi::Vertex,
+        params: *const crate::params::Params,
+        bindings: &Bindings,
+        samples: [Sample; 2],
+        count: usize,
+    ) -> Self {
+        let mut packed = [core::ptr::null(); 2];
+        for slot in 0..count {
+            let buffer = bindings.textures[slot];
+            if buffer.is_some() && samples[slot].handle == 0 {
+                // SAFETY: Only a packed upload uses a CPU mapping here.
+                // The hash mixer accepts the full rows, including padding.
+                packed[slot] = unsafe {
+                    crate::storage_ffi::mapped(buffer, bindings.texture_offsets[slot]).cast()
+                };
+            }
+        }
+        Self {
+            vertices: vertices.cast(),
+            params: params.cast(),
+            packed,
+            sources: samples,
+        }
+    }
 }
 
 const _: () = {

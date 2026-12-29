@@ -37,6 +37,12 @@ current slot after replay. The native adapter installs the surface wrappers and 
 Rust attaches AIR passes through [V3D](../graphics-v3d/src/compositor.rs) and retains a receipt only after
 the job accepts the pass. The V3D job parity and compositor comparison archives still expose `mf_job_call`.
 
+The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.
+An empty or fully clipped draw stops before the native adapter projects the parameter fields. The encoder
+keeps the mapped addresses through a tiled blur transfer, updating the crop only on success. Its picture
+hash covers the emitted vertices and the whole parameter reservation, including unwritten program tails.
+Scanout conversions use the same mapped buffer access to copy a six-vertex quad.
+
 For ordinary draws and scanout conversions, [V3D](../graphics-v3d/src/compositor.rs) clears the entire
 `mf_draw` and lends its 1,008-byte 2D prefix to the [record writer](src/draw_plan_ffi.rs). Ordinary draws
 update the picture hash before encoding. The native byte mixer can read mapped rows that include unwritten

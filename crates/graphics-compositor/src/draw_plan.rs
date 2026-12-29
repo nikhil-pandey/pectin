@@ -351,7 +351,7 @@ pub fn blur_reach(offsets: &[[f32; 2]], width: u32, height: u32) -> i32 {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Sample {
     pub(crate) generation: u64,
     pub(crate) handle: u32,

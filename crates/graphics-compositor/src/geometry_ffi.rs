@@ -274,6 +274,38 @@ unsafe extern "C" fn pectin_cover(
 impl CoverageInputs {
     #[cfg(not(feature = "comparison"))]
     /// # Safety
+    /// The validated draw owns count vertices and optional validity bytes.
+    /// The active slot reserves three output vertices per source triangle
+    /// in a mapped range separate from every input and the clip rectangle.
+    pub(crate) unsafe fn emit(
+        &self,
+        fields: &Inputs,
+        target: &crate::display::Target,
+        output: *mut Vertex,
+        clip: &mut Rect,
+    ) -> u32 {
+        let input = VertexList {
+            vertices: self.vertices,
+            valid: self.valid,
+            // SAFETY: Raster admission has validated the vertex count.
+            count: unsafe { *fields.count },
+            strip: self.strip,
+        };
+        // SAFETY: The admitted streams cover this draw. scale is the
+        // native transform with the original floating-point contraction.
+        unsafe {
+            emit(
+                input,
+                [target.width, target.height],
+                fields.scale,
+                output,
+                clip,
+            )
+        }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
     /// Supply the exclusive job immediately after encoding these triangles.
     /// Hold g_lock across measurement and the V3D coverage update, retaining
     /// the source vertices, validity flags and disjoint scratch rectangles.
@@ -338,6 +370,14 @@ impl CoverageInputs {
     }
 }
 
+struct VertexList {
+    vertices: *const Vertex,
+    valid: *const u8,
+    count: u32,
+    strip: bool,
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The draw owns count vertices and optional validity bytes. Only valid
 /// vertices need initialized positions. The output is separate, writable
@@ -356,6 +396,33 @@ unsafe extern "C" fn pectin_vertices(
     output: *mut Vertex,
     clip: *mut Rect,
 ) -> u32 {
+    let input = VertexList {
+        vertices,
+        valid,
+        count,
+        strip,
+    };
+    // SAFETY: The comparison lends the same disjoint input and output ranges.
+    unsafe { emit(input, [width, height], transform, output, clip) }
+}
+
+/// # Safety
+/// Supply count live vertices and optional validity bytes. Only valid
+/// positions are read. The output has three slots per triangle, disjoint
+/// from the input and the exclusive clip. The transform must be pure.
+unsafe fn emit(
+    input: VertexList,
+    [width, height]: [u32; 2],
+    transform: extern "C" fn(f32, f32, f32) -> f32,
+    output: *mut Vertex,
+    clip: *mut Rect,
+) -> u32 {
+    let VertexList {
+        vertices,
+        valid,
+        count,
+        strip,
+    } = input;
     let count = count as usize;
     let allowed = |i: usize| {
         // SAFETY: Both callers enumerate only indices below count.

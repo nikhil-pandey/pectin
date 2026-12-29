@@ -1,5 +1,5 @@
-//! render.h operations. A native frame owns the client draw, the optional
-//! tiled surface and the mapped addresses until the encoder returns.
+//! render.h operations. A native frame keeps the client draw and optional
+//! tiled surface live. The encoder holds its own mapped stream addresses.
 
 use super::{Draw, Native, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
@@ -19,7 +19,11 @@ use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
 use crate::validation::Surface;
 use crate::validation::presentation::{Color, Quad};
 use core::ffi::c_void;
-use core::ptr::{NonNull, null_mut};
+#[cfg(not(feature = "comparison"))]
+use core::mem::MaybeUninit;
+use core::ptr::NonNull;
+#[cfg(feature = "comparison")]
+use core::ptr::null_mut;
 
 type Frame = *mut c_void;
 type Device = *mut c_void;
@@ -37,8 +41,11 @@ struct Blur {
     ) -> Option<NonNull<Buffer>>,
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Device, NonNull<Buffer>),
+    #[cfg(feature = "comparison")]
     prepare:
         unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>, &mut *mut Params) -> Handle,
+    #[cfg(not(feature = "comparison"))]
+    prepare: unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>) -> Handle,
     submit: unsafe extern "C" fn(Frame) -> bool,
 }
 
@@ -101,17 +108,36 @@ pub(super) struct Commands<'a> {
     #[cfg(not(feature = "comparison"))]
     pipelines: &'a crate::pipeline_ffi::Pipelines,
     job: &'a DrawJob,
+    #[cfg(feature = "comparison")]
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
+    #[cfg(not(feature = "comparison"))]
+    parameters: unsafe extern "C" fn(
+        Frame,
+        &Raster,
+        &Bound,
+        u64,
+        &mut MaybeUninit<crate::params::Input<'_>>,
+    ),
     blur: &'a Blur,
     #[cfg(feature = "comparison")]
     encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Frame),
     #[cfg(not(feature = "comparison"))]
-    pixels: unsafe extern "C" fn(Frame, &Bound) -> crate::draw_plan_ffi::NativePixels,
-    #[cfg(not(feature = "comparison"))]
     coverage: unsafe extern "C" fn(Draw) -> crate::geometry_ffi::CoverageInputs,
+    #[cfg(feature = "comparison")]
     trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
+    #[cfg(not(feature = "comparison"))]
+    trace: unsafe extern "C" fn(Frame, Rect, Crop, bool, i32),
+}
+
+// Only a nonempty emission can be tiled or encoded. Keep raw addresses,
+// never references to the stream allocations across a producer wait.
+#[cfg(not(feature = "comparison"))]
+struct Emitted {
+    vertices: *const crate::geometry_ffi::Vertex,
+    params: *mut Params,
+    coverage: crate::geometry_ffi::CoverageInputs,
 }
 
 // Created only by the locked entry point below. Callbacks receive the same
@@ -125,6 +151,8 @@ struct Encoder<'a> {
     target: &'a Target,
     #[cfg(not(feature = "comparison"))]
     fields: super::inputs::Inputs,
+    #[cfg(not(feature = "comparison"))]
+    emitted: Option<Emitted>,
 }
 
 impl Renderer for Encoder<'_> {
@@ -266,6 +294,7 @@ impl Renderer for Encoder<'_> {
         unsafe { (self.ops.job.streams)() }
     }
 
+    #[cfg(feature = "comparison")]
     fn emit(
         &mut self,
         raster: &Raster,
@@ -278,6 +307,50 @@ impl Renderer for Encoder<'_> {
         // SAFETY: The admitted streams cover this vertex and parameter
         // reservation. Native code retains all possibly unwritten bytes.
         unsafe { (self.ops.emit)(self.frame, raster, bound, streams, bytes, key, clip) }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    fn emit(
+        &mut self,
+        raster: &Raster,
+        bound: &Bound,
+        streams: &Selected,
+        bytes: u32,
+        key: u64,
+        clip: &mut Rect,
+    ) -> u32 {
+        // SAFETY: Binding selected the active job under g_lock. Copy its
+        // offset before borrowing either mapped range or calling native code.
+        let mut jobs = unsafe { self.ops.textures.order.driver() };
+        let (offset, _) = jobs.state().open.progress.stream_bytes();
+        // SAFETY: Admission reserved space for every candidate triangle.
+        let vertices = unsafe { crate::storage_ffi::mapped(streams.vertex, offset).cast() };
+        // SAFETY: The draw and scratch addresses stay live through encoding.
+        // No rectangle storage is touched until the job accepts this draw.
+        let coverage = unsafe { (self.ops.coverage)(self.draw) };
+        // SAFETY: Client vertices and the writable output are disjoint.
+        let count = unsafe { coverage.emit(&self.fields, self.target, vertices, clip) };
+        if count == 0 {
+            return 0;
+        }
+        // SAFETY: The parameter reservation is disjoint from the emitted
+        // vertices even when both ranges use the compact BO.
+        let params =
+            unsafe { crate::storage_ffi::mapped(streams.params, streams.param_offset).cast() };
+        let mut input = MaybeUninit::uninit();
+        // SAFETY: params.h initializes the whole descriptor. Its array
+        // pointers borrow the live draw as possibly unwritten words. The
+        // plan reserved one extra stride for each selected color program.
+        unsafe {
+            (self.ops.parameters)(self.frame, raster, bound, key, &mut input);
+            crate::params_ffi::write(params, bytes, input.assume_init_ref());
+        }
+        self.emitted = Some(Emitted {
+            vertices,
+            params,
+            coverage,
+        });
+        count
     }
 
     fn capacity(&self) -> u32 {
@@ -293,7 +366,10 @@ impl Renderer for Encoder<'_> {
 
     fn blur(&mut self, bound: &Bound, crop: Crop, copy: BlurCopy) -> Result<Handle, Failure> {
         let ops = self.ops.blur;
+        #[cfg(feature = "comparison")]
         let mut params = null_mut();
+        #[cfg(not(feature = "comparison"))]
+        let params = self.emitted.as_ref().expect("nonempty blur draw").params;
         // SAFETY: Reacquire the current slot after all waits. The callbacks
         // use only the supplied BO, device and frame, never the slot itself.
         let slot = unsafe { &mut *(ops.slot)() };
@@ -304,14 +380,24 @@ impl Renderer for Encoder<'_> {
             |old| unsafe { ops.release(old) },
             // SAFETY: The active slot retains its private BO through retirement.
             || unsafe { ops.allocate(crop.bytes) },
-            // SAFETY: The validated crop and binding describe an idle source.
-            // The frame owns the UIF surface and TFU command through submit.
-            |bo| unsafe { (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params) },
+            |bo| {
+                #[cfg(feature = "comparison")]
+                // SAFETY: The fixture returns its initialized parameter block.
+                unsafe {
+                    (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params)
+                }
+                #[cfg(not(feature = "comparison"))]
+                // SAFETY: The validated crop and binding describe an idle source.
+                // The frame owns the UIF surface and TFU command through submit.
+                unsafe {
+                    (ops.prepare)(self.frame, bound, crop, copy.offset, bo)
+                }
+            },
             // SAFETY: Only a successfully prepared command reaches submission.
             || unsafe { (ops.submit)(self.frame) },
         )?;
-        // SAFETY: Successful preparation returned the live, exclusively lent
-        // base parameter block written by emit. Publish the crop before hashing.
+        // SAFETY: The base block written by emit is still exclusively held.
+        // Publish the crop only after a successful transfer and before hashing.
         unsafe { (*params).crop(crop.x, crop.y, crop.width, crop.height) };
         Ok(surface)
     }
@@ -326,16 +412,23 @@ impl Renderer for Encoder<'_> {
     #[cfg(not(feature = "comparison"))]
     fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool {
         let order = self.ops.textures.order;
+        let emitted = self.emitted.take().expect("nonempty draw");
         let hash = |record: &crate::draw_plan::Record| {
             // SAFETY: The recording stays in its slot under g_lock. Copy
             // the hash before projecting any mapped client data.
             let mut jobs = unsafe { order.driver() };
             let initial = jobs.state().open.hash;
             if initial != 0 {
-                // SAFETY: The frame and bound textures own the emitted
+                // SAFETY: The active slot and bound textures own the emitted
                 // ranges. The byte mixer accepts uninitialized row padding.
                 let hash = unsafe {
-                    let pixels = (self.ops.pixels)(self.frame, bound);
+                    let pixels = crate::draw_plan_ffi::NativePixels::emitted(
+                        emitted.vertices,
+                        emitted.params,
+                        bindings,
+                        bound.samples,
+                        self.stages.count as usize,
+                    );
                     let mix = (*order.finish).mix;
                     crate::draw_plan_ffi::hash_draw(initial, plan, record, raster, &pixels, mix)
                 };
@@ -350,7 +443,7 @@ impl Renderer for Encoder<'_> {
         // SAFETY: Only a successful draw can update coverage. The client
         // vertices and locked scratch rectangles stay live through the call.
         unsafe {
-            (self.ops.coverage)(self.draw).record(
+            emitted.coverage.record(
                 self.ops.job.job,
                 raster.triangles,
                 plan.opaque,
@@ -375,8 +468,18 @@ impl Renderer for Encoder<'_> {
     }
 
     fn trace(&self, clip: Rect, crop: Crop, tiled: bool) {
+        #[cfg(feature = "comparison")]
         // SAFETY: The first recorded blur supplies initialized tap metadata.
-        unsafe { (self.ops.trace)(self.frame, clip, crop, tiled) }
+        unsafe {
+            (self.ops.trace)(self.frame, clip, crop, tiled)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: This blur has a validated tap prefix. The native formatter
+        // retains no pointer to the client draw or the crop.
+        unsafe {
+            let reach = self.fields.blur_reach();
+            (self.ops.trace)(self.frame, clip, crop, tiled, reach)
+        }
     }
 }
 
@@ -410,6 +513,8 @@ pub(super) unsafe fn record(
         // SAFETY: The draw lends addresses without accessing inactive
         // texture or vertex data. The frame retains them through recording.
         fields: unsafe { (ops.fields)(draw) },
+        #[cfg(not(feature = "comparison"))]
+        emitted: None,
     };
     render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
 }
@@ -513,10 +618,10 @@ const _: () = {
     {
         assert!(offset_of!(Ops, fields) == 8 && offset_of!(Ops, blur_source) == 24);
         assert!(offset_of!(Ops, pipelines) == 32 && offset_of!(Ops, job) == 40);
-        assert!(offset_of!(Ops, emit) == 48 && offset_of!(Ops, blur) == 56);
-        assert!(offset_of!(Ops, trace) == 80 && size_of::<Ops>() == 88);
+        assert!(offset_of!(Ops, parameters) == 48 && offset_of!(Ops, blur) == 56);
+        assert!(offset_of!(Ops, coverage) == 64 && offset_of!(Ops, trace) == 72);
+        assert!(size_of::<Ops>() == 80);
         assert!(size_of::<Blur>() == 32);
         assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
-        assert!(offset_of!(Ops, pixels) == 64 && offset_of!(Ops, coverage) == 72);
     }
 };
