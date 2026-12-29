@@ -455,10 +455,15 @@ fn trace_timing(event: TimedEvent<'_>, ns: u64) {
 /// # Safety
 /// Supply null or lend a readable NUL-terminated name until return.
 // SAFETY: Export mfv3d.h's compute timer with its optional name.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_record_csd(ns: u64, name: *const c_char) {
     // SAFETY: A non-null input is a C string borrowed for this call.
     let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) });
+    record_compute(ns, name);
+}
+
+pub fn record_compute(ns: u64, name: Option<&CStr>) {
     trace_timing(TimedEvent::Compute(name), ns);
     with_frame(|frame| frame.counters.csd(ns, name));
 }

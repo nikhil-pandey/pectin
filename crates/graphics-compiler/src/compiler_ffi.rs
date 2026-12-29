@@ -11,7 +11,8 @@ mod comparison;
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};
 use crate::shadow_ffi::storage::{Hold, Invalidation};
-use core::ffi::c_void;
+use core::cell::Cell;
+use core::ffi::{CStr, c_char, c_void};
 
 #[repr(C)]
 struct Size {
@@ -207,10 +208,12 @@ const _: () = {
 /// Only written buffers need handles. The shadow job lends one exclusive
 /// slot per acquired texture until release. Bind_unit consumes the borrowed
 /// sampler binding immediately or reports a format error on null.
+/// A ready pipeline retains a NUL-terminated name through submission.
 // SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch(
     usage: *const Usage,
+    name: *const c_char,
     groups: *const u32,
     local: *const [u32; 3],
     grid: *const [u32; 3],
@@ -352,9 +355,20 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 }
                 true
             };
+            let start = Cell::new(0);
             let finish = |step, index, result| {
                 use compiler::SubmitStep::*;
                 match step {
+                    Begin => start.set(now_ns()),
+                    Record => {
+                        // SAFETY: The locked submission formats any failure
+                        // before the timer stops and retains its pipeline name.
+                        unsafe { (ops.finish)(context, step, index, result) };
+                        let ns = now_ns().wrapping_sub(start.get());
+                        // SAFETY: Only a ready, bound dispatch can reach Record.
+                        let name = unsafe { CStr::from_ptr(name) };
+                        record_compute(ns, Some(name));
+                    }
                     // SAFETY: Each acquired slot transfers its pin or buffer once.
                     ReleaseShadow => unsafe {
                         pending.cache().release(shadow(context, index), true)
@@ -482,7 +496,7 @@ unsafe fn dispatch_locked<R>(
 
 use crate::compiler::pipeline::{self, Cache, Create};
 use pectin_graphics_air::compiler::{Stage, Varyings};
-use pectin_graphics_v3d::compiler::{now_ns, record_setup};
+use pectin_graphics_v3d::compiler::{now_ns, record_compute, record_setup};
 
 /// # Safety
 /// Supply a live creation context and a synchronous, non-unwinding driver.

@@ -352,8 +352,8 @@ struct pectin_shadow_ops;
 struct pectin_tmu_binding;
 struct pectin_shadow_hold;
 struct pectin_invalidation;
-bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *groups, const uint32_t *local,
-                        const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
+bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const char *name, const uint32_t *groups,
+                        const uint32_t *local, const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
                         float (*half_to_float)(uint16_t),
                         struct pectin_cs_locked (*lock)(void *, const struct pectin_cs_plan *),
                         bool (*unlock)(void *), const struct pectin_cs_operations *,

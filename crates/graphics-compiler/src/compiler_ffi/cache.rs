@@ -7,6 +7,7 @@ use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
+use pectin_graphics_v3d::compiler::{now_ns, record_setup};
 
 type Entry = *mut c_void;
 
@@ -65,6 +66,7 @@ impl Request {
         // SAFETY: The checked layout of VariantKey has no padding. The
         // comparison includes all explicit reserved bytes of sampler keys.
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
+        let mut start = 0;
         let ok = pipeline::request(
             bytes,
             self.count,
@@ -81,12 +83,18 @@ impl Request {
             },
             |step, serial| {
                 let argument = match step {
+                    Cache::Insert => {
+                        start = now_ns();
+                        serial
+                    }
                     Cache::Lower => key.forbidden(self.exact, self.writes),
                     Cache::Compile => {
                         // SAFETY: All lowering and packing has completed.
                         // Validate this variant and analyze a private clone of
                         // its template before the backend consumes the shader.
-                        u32::from(unsafe { ops.analysis.uneven(context, ops.cleanup) })
+                        let uneven = unsafe { ops.analysis.uneven(context, ops.cleanup) };
+                        record_setup(0, now_ns().wrapping_sub(start));
+                        u32::from(uneven)
                     }
                     _ => serial,
                 };

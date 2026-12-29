@@ -1417,7 +1417,9 @@ struct variant_context {
    nir_shader *s;
    struct lower_ctx lc;
    uint32_t tex32;
+#if 0 /* Rust owns the lowering timer. */
    uint64_t lower_start;
+#endif
    struct cs_scan scan;
    char *err;
    size_t err_size;
@@ -1755,7 +1757,9 @@ cs_compile_variant(struct variant_context *ctx, bool uneven)
    v->uneven = cs_has_uneven_loop(p->tmpl);
 #endif
    v->uneven = uneven;
+#if 0 /* Recorded directly after divergence analysis. */
    mf_perf_record_setup(0, mf_perf_now_ns() - ctx->lower_start);
+#endif
    v->ok = mf_compute_compile(&g_dev, s, ctx->tex32, &v->cp, g_log);
    if (!v->ok) {
       snprintf(ctx->err, ctx->err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name,
@@ -1780,7 +1784,9 @@ cs_cache_step(void *context, uint8_t step, uint32_t argument)
       snprintf(ctx->err, ctx->err_size, "%s: this binding/threadgroup combination failed to compile earlier", p->name);
       break;
    case CS_CACHE_INSERT:
+#if 0 /* The Rust cache starts timing before insertion. */
       ctx->lower_start = mf_perf_now_ns();
+#endif
       ctx->v = calloc(1, sizeof(*ctx->v));
       if (!ctx->v)
          return false;
@@ -1966,7 +1972,9 @@ struct cs_submission {
    struct cs_shadow_ref *shadows;
    char *err;
    size_t err_size;
+#if 0 /* Rust owns the submission timer. */
    uint64_t start;
+#endif
 };
 
 static struct pectin_cs_launch
@@ -2014,16 +2022,20 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
    const struct mf_compute_dispatch *d = job->dispatch;
    const uint32_t *whole = job->plan->whole;
    switch (step) {
+#if 0 /* Rust records the total time across all selected boxes. */
    case CS_BEGIN:
       job->start = mf_perf_now_ns();
       break;
+#endif
    case CS_RECORD:
       if (!total.ok)
          snprintf(job->err, job->err_size,
                   "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
                   job->pipeline->name, rp_last_kr(), total.slices, d->all_x, d->all_y, d->all_z,
                   whole[0], whole[1], whole[2], total.us_per_wg);
+#if 0 /* Rust finishes timing after any failure text is ready. */
       mf_perf_record_csd(mf_perf_now_ns() - job->start, job->pipeline->name);
+#endif
       break;
 #if 0 /* Compute and render now release pins through the same Rust controller. */
    case CS_RELEASE_SHADOW:
@@ -2289,7 +2301,8 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
    };
    struct pectin_pass_diagnostic reason = {0};
-   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
+   const bool complete = pectin_cs_dispatch(usage, usage ? p->name : NULL, tgs, tpg, grid, &job,
+                                            cs_inputs, _mesa_half_to_float,
                                             cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops, cs_bind_storage,
                                             &rp_pending_ops, cs_pending_access,
                                             cs_shadow_hold, cs_written, cs_resources, &request, &shadow_ops,

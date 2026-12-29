@@ -28,6 +28,7 @@ mod abi;
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
     pub use crate::compositor::{destroy_job, has_room};
+    pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
         append_trace, now_ns, record_render_pass, record_setup, record_shadow_hit,
         record_shadow_miss, record_shadow_tfu, record_sync, tracing,
