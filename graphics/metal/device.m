@@ -5441,7 +5441,11 @@ static BOOL rv_heap_keep_texture(PectinV3DHeap *h, PectinV3DTexture *t) {
         rv_heap_free_mem(&old);
     }
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t, uint32_t *kept) {
+#else
 static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
+#endif
     struct rv_heap_mem m;
     rv_heap_lock(&h->_lock);
     const BOOL found = rv_heap_cache_take(&h->_kept, t->_allocationBytes, (uint32_t)t->_width, (uint32_t)t->_height,
@@ -5451,6 +5455,10 @@ static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
         t->_rvHeapBefore = h->_kept.last;
         h->_kept.last = m.handle;
     }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    /* Another allocator can mutate the cache as soon as the lock is released. */
+    *kept = h->_kept.count;
+#endif
     rv_heap_unlock(&h->_lock);
     if (!found) return NO;
     t->_boHandle = m.handle; t->_gpuVa = m.va; t->_rvHeapBytes = m.bytes;
@@ -14175,10 +14183,16 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     if (wantHwBo && gDev.conn) {
         if (heap) {
             tex->_rvHeap = [heap retain];
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            uint32_t kept;
+            const BOOL reused = rv_heap_reuse(heap, tex, &kept);
+#else
             const BOOL reused = rv_heap_reuse(heap, tex);
+            const uint32_t kept = PECTIN_GRAPHICS_DIAGNOSTICS ? heap->_kept.count : 0;
+#endif
             if (PECTIN_GRAPHICS_DIAGNOSTICS)
                 mf_perf_trace("H%lux%lu/f%lu/%c/k%u/m%lu", (unsigned long)w, (unsigned long)h, (unsigned long)pf,
-                              reused ? 'r' : 'n', heap->_kept.count, (unsigned long)(heap->_size >> 20));
+                              reused ? 'r' : 'n', kept, (unsigned long)(heap->_size >> 20));
             if (reused) {
                 texture_resource_id(tex);
                 return rv_tex_swizzled(tex, desc);
