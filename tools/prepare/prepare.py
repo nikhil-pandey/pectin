@@ -54,6 +54,7 @@ NON_RUNTIME_SOURCES = {
         "submission_ffi.rs", "validation_ffi.rs",
     },
     "crates/graphics-metal/src/draw_ffi": {"comparison.rs"},
+    "crates/graphics-metal/src/integral": {"tests.rs"},
     "crates/graphics-metal/src/slice": {"tests.rs"},
     "crates/graphics-metal/src/transfer_ffi": {"comparison.rs"},
     "crates/graphics-metal/src/vertex_ffi": {"comparison.rs"},
@@ -90,6 +91,7 @@ NON_RUNTIME_SOURCES = {
         "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs_zstd_stubs.c",
     },
     "graphics/compositor": {"hdr_backdrop_match.h", "stage_damage.inc", "stream.c"},
+    "graphics/metal": {"integral.h"},
     "graphics/metal/packaging": {"slice.cpp", "slice.hpp"},
     "graphics/metal/shaders": {"compile.cpp", "recipes.hpp"},
     "graphics/v3d": {

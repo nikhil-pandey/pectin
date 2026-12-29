@@ -1,8 +1,15 @@
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 #include "integral.h"
+#else
+#include "../../crates/graphics-metal/native/blur.h"
+#include <string.h>
+#endif
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
+// Rust checks the same encodings directly in graphics-metal/src/integral/tests.rs.
 static void check_half(void) {
     for (unsigned i = 0; i < 65536; i += 4) {
         uint16_t values[4] = {i, i+1, i+2, i+3};
@@ -15,6 +22,7 @@ static void check_half(void) {
         }
     }
 }
+#endif
 
 static void check_table(int half) {
     enum { W = 19, H = 23, cells = (W + 1) * (H + 1) * 4 };
@@ -46,7 +54,11 @@ static void check_table(int half) {
                 }
             }
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         pectin_integral(actual, data + 1, len, pitch, W, H, half);
+#else
+        pectin_metal_integral(actual, data + 1, len, pitch, W, H, half != 0, false);
+#endif
         for (size_t j=0; j<cells; j++) if (reference[j] != actual[j]) {
             fprintf(stderr, "half=%d len=%zu index=%zu expected=%a got=%a\n",half,len,j,reference[j],actual[j]);
             break;
@@ -56,9 +68,15 @@ static void check_table(int half) {
 }
 
 int main(void) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     check_half();
+#endif
     check_table(1);
     check_table(0);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     puts("PASS all half encodings and unaligned, padded, truncated integral images");
+#else
+    puts("PASS unaligned, padded, truncated integral images");
+#endif
     return 0;
 }

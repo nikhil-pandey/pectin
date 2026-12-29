@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -63,8 +63,9 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
-# The vertex fixture also reads a single record and its point diameter.
-for name in arguments geometry; do
+# Geometry reads a single record and its point diameter. The integral
+# fixture uses the device table builder. Metal's device_unit checks each half.
+for name in arguments geometry integral; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"

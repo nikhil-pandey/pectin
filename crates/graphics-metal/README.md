@@ -15,6 +15,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
+| `_rvDraw:` blur and glass | [Blur kernels and glass face](src/blur.rs), [summed-area tables](src/integral.rs) | Locate active fields, synchronize the source, own the table allocation and issue the draw |
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
@@ -204,6 +205,20 @@ for 1,048,576 draws. It compared the first refusal and detail or all bytes of th
 descriptors with simulated surface bindings. It also matched 262,144 pixel format queries, 131,072 color
 programs and 65,536 clipped areas. The ARM64 and Intel reference objects stayed byte-identical with
 diagnostics on and off. The signed macOS workloads and live WindowServer rendering remain open.
+
+### WindowServer blur and glass
+
+The [blur decoder](src/blur.rs) selects offsets and weights for six layouts. It validates only active
+fields and shares the exposure conversion with variable blur. The adapter uses a complete inline half
+when available. Otherwise it checks the bound offset before subtracting it from the buffer length.
+An absent or short binding leaves exposure at 1.0.
+
+Both GPU and CPU variable blur read a [summed-area table](src/integral.rs) prepared on the CPU.
+Flush and synchronize the source before reading it. Each row accumulates complete pixels from left to
+right and carries its sum across missing pixels. The top and left borders are zero. The
+[table fixture](../../tests/graphics/test_integral.c) compares every cell against a scalar calculation
+for both encodings. Run `bazel test //crates/graphics-metal:device_unit` to check all 65,536 half
+encodings and signed zero [directly in Rust](src/integral/tests.rs).
 
 ### WindowServer fragment uniforms
 

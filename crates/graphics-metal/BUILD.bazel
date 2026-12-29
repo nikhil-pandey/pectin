@@ -20,6 +20,8 @@ config_setting(
 DEVICE_SRCS = [
     "src/attachment.rs",
     "src/attachment_ffi.rs",
+    "src/blur.rs",
+    "src/blur_ffi.rs",
     "src/copy.rs",
     "src/copy_ffi.rs",
     "src/descriptor.rs",
@@ -29,6 +31,8 @@ DEVICE_SRCS = [
     "src/encoder.rs",
     "src/encoder_ffi.rs",
     "src/fragment.rs",
+    "src/integral.rs",
+    "src/integral_ffi.rs",
     "src/kernel.rs",
     "src/kernel/backdrop.rs",
     "src/kernel_ffi.rs",
@@ -123,11 +127,21 @@ rust_test(
     edition = "2024",
 )
 
+rust_test(
+    name = "device_unit",
+    size = "small",
+    srcs = DEVICE_SRCS + ["src/integral/tests.rs"],
+    crate_root = "src/device.rs",
+    edition = "2024",
+    deps = ["//crates/graphics-layout"],
+)
+
 rust_clippy_test(
     name = "clippy",
     targets = [
         ":comparison",
         ":device",
+        ":device_unit",
         ":graphics-metal",
         ":prepare-slice",
         ":unit",
@@ -139,6 +153,7 @@ rustfmt_test(
     targets = [
         ":comparison",
         ":device",
+        ":device_unit",
         ":graphics-metal",
         ":prepare-slice",
         ":unit",
@@ -149,6 +164,7 @@ test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":device_unit",
         ":rustfmt",
         ":unit",
         "//tests/graphics:arguments_c",

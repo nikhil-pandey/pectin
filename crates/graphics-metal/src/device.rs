@@ -26,6 +26,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 mod attachment;
 mod attachment_ffi;
+mod blur;
+mod blur_ffi;
 mod copy;
 mod copy_ffi;
 mod descriptor;
@@ -34,6 +36,8 @@ mod draw_ffi;
 mod encoder;
 mod encoder_ffi;
 mod fragment;
+mod integral;
+mod integral_ffi;
 mod kernel;
 mod kernel_ffi;
 mod math_ffi;

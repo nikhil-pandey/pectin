@@ -123,7 +123,9 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 #include "arguments.h"
 #include "transfer.h"
 #include "bc67.h"
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 #include "integral.h"
+#endif
 
 @class NSString, NSArray, NSError, Protocol, NSMethodSignature, NSInvocation;
 extern const char *protocol_getName(Protocol *p);
@@ -519,6 +521,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #define RV_MAX_LEVELS 15 /* = MFCS_MAX_LEVELS */
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/attachment.h"
+#include "../../crates/graphics-metal/native/blur.h"
 #include "../../crates/graphics-metal/native/draw.h"
 #include "../../crates/graphics-metal/native/kernel.h"
 #include "../../crates/graphics-metal/native/sampling.h"
@@ -7554,6 +7557,21 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                            NSUInteger it, NSInteger bv, BOOL dynamicShader, const uint8_t *config, NSUInteger configLength);
 static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, BOOL dynamicShader);
 #ifndef PECTIN_METAL_RENDER_REFERENCE
+static PectinBytes pectin_bound_bytes(PectinV3DBuffer *buffer, NSUInteger offset);
+
+static PectinBytes rv_fragment_bytes(PectinV3DRenderCommandEncoder *e, NSUInteger slot, NSUInteger inlineMin) {
+    const PectinInlineData *data = &e->_fragmentData[slot];
+    if (data->length >= inlineMin) return (PectinBytes){pectin_inline_bytes(data), data->length};
+    return pectin_bound_bytes(e->_fbufs[slot], e->_foffs[slot]);
+}
+
+static float rv_blur_edr(PectinV3DRenderCommandEncoder *e) {
+    // Only a complete inline half shadows the buffer. Compute availability
+    // by subtraction so the last two NSUInteger offsets cannot wrap.
+    const PectinBytes edr = rv_fragment_bytes(e, 6, 2);
+    return pectin_metal_blur_edr(edr.base, edr.bytes);
+}
+
 static PectinMetalShader rv_draw_shader(PectinV3DRenderPipelineState *pso) {
     if (!pso) return (PectinMetalShader){0};
     return (PectinMetalShader){pso->_rvVs, pso->_rvFs, pso->_rvTexFn, pso->_rvQcIn0};
@@ -8520,6 +8538,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
         if (R.hasT0) R.t0.normalized = 1;
         if (R.hasT1) R.t1.normalized = 1;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinBytes variable = rv_fragment_bytes(self, 1, 1);
+        int vbOk = R.hasT0 && variable.base && variable.bytes >= pectin_metal_blur_bytes(0, true) &&
+                   !rv_off("vblur") && pectin_metal_variable_blur(variable.base, &R.vb);
+        R.vbEdr = rv_blur_edr(self);
+#else
         const uint8_t *vu = NULL; NSUInteger vl = 0;
         if (_fragmentData[1].length) { vu = pectin_inline_bytes(&_fragmentData[1]); vl = _fragmentData[1].length; }
         else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
@@ -8537,6 +8561,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             else if (_fbufs[6] && _fbufs[6]->_contents && _foffs[6] + 2 <= _fbufs[6]->_length) eu = (const uint8_t *)_fbufs[6]->_contents + _foffs[6];
             if (eu) { uint16_t h; memcpy(&h, eu, 2); float e = rv_half_to_float(h); if (rv_isfinite(e) && e > 0.0f && e < 16.0f) R.vbEdr = e; }
         }
+#endif
         if (vbOk) {
             mfws_flush();
             // Even the GPU draw uses a table built by the CPU. Synchronize its
@@ -8555,6 +8580,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_tex_sync_for_cpu(tex0);
             /* summed-area table of the source level 0 (premultiplied RGBA as floats) */
             int W = R.t0.w, H = R.t0.h;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            const size_t tableBytes = pectin_metal_integral_bytes(W, H);
+            R.sat = tableBytes ? (float *)malloc(tableBytes) : NULL;
+            if (R.sat) {
+                R.satW = W; R.satH = H;
+                const PectinAlphaColumns columns = pectin_metal_integral(
+                    R.sat, R.t0.base, R.t0.len, R.t0.pitch, W, H, R.t0.pf == 115u, sRvDbgAll || traceBlur);
+                if (sRvDbgAll || traceBlur)
+                    RV_LOG("  backdrop alpha columns=[%d,%d)", columns.low, columns.high);
+#else
             R.sat = (W > 0 && H > 0 && (size_t)W * (size_t)H <= (size_t)4096 * 2048)
                   ? (float *)malloc((size_t)(W + 1) * (size_t)(H + 1) * 4u * sizeof(float)) : NULL;
             if (R.sat) {
@@ -8573,6 +8608,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                     }
                     RV_LOG("  backdrop alpha columns=[%d,%d)", hi ? lo : 0, hi);
                 }
+#endif
             } else vbOk = 0;
         }
         if (rv_trace_on())
@@ -8589,6 +8625,23 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     } else if (R.fs == RV_FS_BLUR) {
         R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
         if (R.hasT0) R.t0.normalized = 1;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        _Static_assert(RV_BLUR_DS4 == 0 && RV_BLUR_NARROW3 == 1 && RV_BLUR_DS6 == 2 && RV_BLUR_DS8 == 3 &&
+                       RV_BLUR_DSB2 == 4 && RV_BLUR_DSB4 == 5, "QuartzCore blur layouts");
+        const PectinBytes uniforms = rv_fragment_bytes(self, 1, 1);
+        const int kind = pso->_rvBlurKind;
+        int bOk = R.hasT0 && uniforms.base && uniforms.bytes >= pectin_metal_blur_bytes(kind, false) &&
+                  !rv_off_word("blur");
+        if (bOk) {
+            const PectinBlur blur = pectin_metal_blur(kind, uniforms.base, &R.blurOff, &R.blurW);
+            R.blurTaps = blur.taps;
+            R.blurDivA = blur.divide_alpha;
+            R.blurSym = blur.symmetry;
+            R.blurUniformW = 0;
+            bOk = blur.valid;
+        }
+        R.blurEdr = rv_blur_edr(self);
+#else
         const uint8_t *bu = NULL; NSUInteger bl = 0;
         if (_fragmentData[1].length) { bu = pectin_inline_bytes(&_fragmentData[1]); bl = _fragmentData[1].length; }
         else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
@@ -8636,6 +8689,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             else if (_fbufs[6] && _fbufs[6]->_contents && _foffs[6] + 2 <= _fbufs[6]->_length) eu = (const uint8_t *)_fbufs[6]->_contents + _foffs[6];
             if (eu) { uint16_t h; memcpy(&h, eu, 2); float e = rv_half_to_float(h); if (rv_isfinite(e) && e > 0.0f && e < 16.0f) R.blurEdr = e; }
         }
+#endif
         if (!bOk) {
             if (verts != stackVerts) free(verts);
             if (vok != stackOk) free(vok);
@@ -8660,6 +8714,14 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         /* Decode GlassBackgroundUniforms (fragment buffer 1, 240B):
          * face_cm0..2 = 3 x half4 @80..103, face_opacity = half @182;
          * GlassBackgroundUniformsExt (fragment buffer 9, 28B): max_luma_complement = float @16. */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinBytes face = rv_fragment_bytes(self, 1, 1);
+        const PectinGlassFace glass = pectin_metal_glass(face.base, face.bytes, &R.glassCm);
+        R.glassOp = glass.opacity;
+        R.glassCmOk = glass.valid;
+        const PectinBytes extension = rv_fragment_bytes(self, 9, 1);
+        R.glassMlc = pectin_metal_glass_complement(extension.base, extension.bytes);
+#else
         const uint8_t *gu = NULL; NSUInteger gl = 0;
         if (_fragmentData[1].length) { gu = pectin_inline_bytes(&_fragmentData[1]); gl = _fragmentData[1].length; }
         else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
@@ -8686,6 +8748,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             float mlc = 0.0f; memcpy(&mlc, ge + 16, 4);
             if (rv_isfinite(mlc) && mlc > 0.0f && mlc < 16.0f) R.glassMlc = mlc;
         }
+#endif
         if (rv_trace_on())
             RV_LOG("  glass-tex cmOk=%d op=%g mlc=%g cm=[%g %g %g %g|%g %g %g %g|%g %g %g %g]",
                    R.glassCmOk, R.glassOp, R.glassMlc,
