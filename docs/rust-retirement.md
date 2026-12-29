@@ -162,6 +162,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Block library](../crates/driver-block/) | At `3c38ea7`, the storage and SD drivers began sharing Rust types. At `460c128` and `d62631b`, SD submission and inspection began calling the same engines directly. | [P103](issues/open/103-sd-recovery-buffer.md), media replacement, raw requests and read-back after repair. |
 | [V3D transfers](../crates/graphics-layout/src/transfer.rs) | At `b3f657a`, two compiler exports and three V3D exports left production. Comparison archives retain the operations needed by each fixture. | Verify transfers, completion receipts and cache synchronization. |
 | [WindowServer draws](../crates/graphics-metal/README.md#windowserver-blur-and-glass) | At `4d2a62c`, `9f76064` and `d543941`, Metal retired the integral header from production and combined vertex selection with geometry. | Verify exposure, blur, clipped draws and indexed inputs on the signed plug-in. |
+| [Render passes](../crates/graphics-compiler/src/pass_ffi/start.rs) | At `50ca185`, shared wrapper allocation and WindowServer bounds reduced production exports by 22. | Keep the existing pass, mip, depth and shared-job comparisons. Check live submission and teardown. |
+| [Metal inputs](../crates/graphics-metal/src/window.rs) | At `c5806f2`, three combined operations took over uniform, fragment and texture queries. | Check the signed slices, incomplete inputs, dirty textures and WindowServer rendering. |
+| [NVMe](../crates/driver-nvme/README.md) | At `077932b`, ordinary and raw I/O began calling the block and queue libraries directly. The storage submission export left both builds. | Check retry, discard and polled completion. Verify boot and sustained I/O in the final Pi pass. |
 
 ### Changes after d970067
 

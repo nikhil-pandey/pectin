@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `077932b`.** The 26 hosted and freestanding driver archives
+define the same 486 project names. Both synthetic links select 445 functions and one data symbol, with
+682 direct branches to those functions. [NVMe](../crates/driver-nvme/README.md) has 36 names, storage seven
+and SDHCI nine. The [driver table review](#driver-callback-tables) found no remaining storage callback
+that invokes Rust policy through C++. Both [direct scans](#checking-direct-calls-in-llvm-ir) found zero
+matching calls in 114 units across 53 packages. Neither check proves the absence of arbitrary indirect calls.
+
+The [pass changes](../crates/graphics-compiler/src/pass_ffi/start.rs) at `50ca185` reduced production compiler
+exports from 118 to 96. The comparison archive still defines 214. The native object imported 87 and 90
+`pectin_*` names with diagnostics off and on, excluding the host-only lookup shim. At `c5806f2`, both Darwin
+architectures imported 63 `pectin_metal_*` names in each mode. [Initial raster and fragment reads](../crates/graphics-metal/native/window.h)
+and [sample selection](../crates/graphics-metal/native/sampling.h) combine formerly separate queries.
+The signed bundle still needs verification.
+
 **December 29, 2026 · Linux ARM64 · `d62631b`.** The 26 driver archives agree on 487 project names.
 At `460c128`, [SD request submission](../crates/driver-sdhci/src/ffi/io.rs) replaced `pectin_sdhci_adma`
 with `pectin_sdhci_issue`. At `d62631b`, [inspection](../crates/driver-sdhci/src/ffi/inspect.rs) replaced
@@ -105,6 +119,7 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After SD initialization at `cf2a955` and shared block requests at `3c38ea7` | 448 | 447 | 1 | 696 |
 | After SD submission at `460c128` | 448 | 447 | 1 | 693 |
 | After SD inspection at `d62631b` | 447 | 446 | 1 | 692 |
+| After NVMe requests at `077932b` | 446 | 445 | 1 | 682 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -827,6 +842,14 @@ path as well. A scan that misses a registered callback cannot establish its abse
 The two direct scans at `d62631b` included 112 Cargo units from 53 packages plus the Metal device
 and its test binary, which have a separate Bazel crate root. Neither scan found a Rust call through
 a C symbol defined by Rust.
+
+At `077932b`, the 47 native units built at `-O0` and with production optimizations no longer refer to
+`pectin_storage_issue`. [Requests](../crates/driver-nvme/src/ffi/request.rs) enter NVMe directly.
+[Interrupts and waits](../crates/driver-nvme/src/ffi/io.rs) share the drain operation. The optimized scan
+found four candidate pairs from [keystore recovery](../crates/kernel-keystore/src/ffi.rs) only. Its parameters
+are two metadata pages, two generation numbers and a floor. [The caller](../kernel/runtime/nvstore_ean.cpp)
+passes a field beside the disk operations. None of the four functions is passed to recovery.
+The unoptimized scan and the separate scan of 35 address loads in the linked image found no candidates.
 
 ### Boundaries that still have native consumers
 

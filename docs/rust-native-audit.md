@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `50ca185`, [pass creation](../crates/graphics-compiler/src/pass_ffi/start.rs) began reserving a job and
+building its [buffer wrappers](../crates/graphics-compiler/src/pass_ffi/wrappers.rs) under the compiler lock.
+[WindowServer coverage](../crates/graphics-compiler/src/pass_ffi/bounds.rs) reads positions from uploads or
+their mirrors and preserves previous tile updates when the next position is unavailable. Keep the first error,
+lock lifetime and cleanup order observable through the existing render workloads.
+
 At `b3f657a`, [shared V3D transfer encoding](../crates/graphics-layout/src/transfer.rs) replaced
 calls through the surface and texture format unit (TFU) interfaces. The
 [compiler loop](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) synchronizes the source once
@@ -265,6 +271,11 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `c5806f2`, [fragment selection](../crates/graphics-metal/src/window.rs) and
+[sampling](../crates/graphics-metal/src/sampling.rs) began resolving texture slots and filters for a
+WindowServer draw. Objective-C retains the objects, checks dirty resources and dispatches the encoder.
+The reference device objects matched on ARM64 and Intel with diagnostics off and on.
 
 At `4d2a62c`, [blur and glass](../crates/graphics-metal/src/blur.rs) began using a
 [Rust integral image](../crates/graphics-metal/src/integral.rs) after native synchronization.

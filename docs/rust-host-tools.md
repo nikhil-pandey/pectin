@@ -307,6 +307,11 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `077932b`, the last production caller of [the block comparison header](../drivers/storage/block_io.hpp)
+moved to Rust. The installer excludes that header and [the direct block cases](../crates/driver-block/src/block/tests.rs).
+Keep [the NVMe request adapter](../crates/driver-nvme/src/ffi/request.rs) and the shared block implementation
+in both source keys. Recheck the fingerprints on the next installer run.
+
 At `3c38ea7`, the installer began tracking [driver-block](../crates/driver-block/) in both modes.
 The GPT tests moved with their owner. SD command tests, the new half conversion tests and the
 retained native integral header stay outside the key. At `d62631b`, both modes counted 1,245 inputs,

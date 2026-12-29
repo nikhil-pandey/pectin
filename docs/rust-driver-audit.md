@@ -256,6 +256,12 @@ The table already counts these functions.
   the source. At `48fbc1f`, [NVMe startup](../crates/driver-nvme/src/controller.rs) took over status
   polling and cursor initialization. A ready status at the deadline succeeds. Keep the existing
   100 µs delay, wrapping elapsed time, DMA clearing and barrier before queue publication.
+- **NVMe I/O.** At `077932b`, [requests](../crates/driver-nvme/src/request.rs) began calling
+  [block planning](../crates/driver-block/src/block.rs) directly. Preserve one deadline per batch, release
+  slots before a single-command read retry and stop at the first unrecovered failure. The
+  [queue adapter](../crates/driver-nvme/src/ffi/io.rs) shares completion with interrupts. The native driver
+  holds the IRQ lock, orders volatile reads and DMA, wakes matching tags and rings the doorbell.
+  Separate polled access remains subject to [P073](issues/open/073-nvme-polled-completions.md).
 - **NVMe administration.** At `290ca95` and `7891679`, [the queue](../crates/driver-nvme/src/queue.rs)
   took over command IDs, cursor advances, acknowledgements and failure decisions for startup and
   standalone admin requests. Tag each private submission in place to avoid [P100](issues/fixed/100-nvme-command-copy.md).
