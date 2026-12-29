@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 namespace pectin::v3d {
@@ -13,6 +14,21 @@ extern "C" bool pectin_gpu_conversion(uint32_t pitch, uint64_t size, uint32_t wi
 
 namespace pectin::v3d_svc {
 
+struct BusyTime {
+    uint64_t cl_us, csd_us, tfu_us;
+};
+
+struct Utilization {
+    uint8_t device, renderer, tiler;
+};
+
+static_assert(sizeof(BusyTime) == 24 && alignof(BusyTime) == 8);
+static_assert(offsetof(BusyTime, cl_us) == 0 && offsetof(BusyTime, csd_us) == 8 && offsetof(BusyTime, tfu_us) == 16);
+static_assert(sizeof(Utilization) == 3 && alignof(Utilization) == 1);
+static_assert(offsetof(Utilization, device) == 0 && offsetof(Utilization, renderer) == 1);
+static_assert(offsetof(Utilization, tiler) == 2);
+
+extern "C" Utilization pectin_gpu_utilization(BusyTime current, BusyTime previous, uint64_t elapsed_us) noexcept;
 extern "C" bool pectin_gpu_submit_valid(bool input, uint64_t size, uint64_t required,
                                         bool queued, bool output) noexcept;
 extern "C" int32_t pectin_gpu_completion(uint32_t result) noexcept;

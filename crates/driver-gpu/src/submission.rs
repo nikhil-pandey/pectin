@@ -1,4 +1,4 @@
-//! GPU job validation and scanout reuse.
+//! GPU job validation, queued cache maintenance and scanout reuse.
 use crate::queue::MAX_BUFFERS;
 
 #[repr(C)]
@@ -13,6 +13,17 @@ pub struct Commands {
 }
 
 impl Commands {
+    // Among mapped allocations, only dedicated tile buffers can skip the
+    // second clean. Check both start addresses even for empty command lists.
+    fn tile_scratch(&self, base: u32, bytes: u64) -> bool {
+        if base == 0 || (base != self.tiles && base != self.state) {
+            return false;
+        }
+        let start = u64::from(base);
+        let span = start..start.wrapping_add(bytes);
+        !span.contains(&u64::from(self.bin)) && !span.contains(&u64::from(self.render))
+    }
+
     // Endpoints are exclusive. A render-only job needs no tile allocation.
     pub fn spans(&self, mut contains: impl FnMut(u32, u32) -> bool) -> bool {
         if self.bin > self.bin_end || self.render > self.render_end {
@@ -28,6 +39,42 @@ impl Commands {
             return false;
         }
         self.render == self.render_end || contains(self.render, self.render_end - self.render)
+    }
+}
+
+#[repr(C)]
+pub struct QueuedBuffer {
+    pub bytes: u64,
+    pub base: u32,
+    pub allocated: bool,
+    pub mapped: bool,
+    pub cleaned: bool,
+    pub d4_enabled: bool,
+}
+
+#[repr(u8)]
+pub enum CacheSync {
+    Both,
+    Before,
+    Skip,
+}
+
+impl QueuedBuffer {
+    pub fn cache_sync(self, commands: Option<&Commands>) -> CacheSync {
+        if !self.d4_enabled {
+            return CacheSync::Both;
+        }
+        if !self.mapped {
+            return CacheSync::Skip;
+        }
+        if !self.allocated || !commands.is_some_and(|job| job.tile_scratch(self.base, self.bytes)) {
+            return CacheSync::Both;
+        }
+        if self.cleaned {
+            CacheSync::Skip
+        } else {
+            CacheSync::Before
+        }
     }
 }
 

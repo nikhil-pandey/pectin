@@ -794,10 +794,13 @@ void update_perf_stats() noexcept {
 #if PECTIN_EL2_DIAGNOSTICS
     publish_entry_classes(now);
 #endif
+#ifdef PECTIN_CPP_REFERENCE
     static v3d::PerfStats s_prev{};
+#endif
     v3d::PerfStats cur{};
     v3d::query_perf_stats(cur);
 
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t d_cl = (cur.cl_us >= s_prev.cl_us) ? (cur.cl_us - s_prev.cl_us) : 0ULL;
     const uint64_t d_csd = (cur.csd_us >= s_prev.csd_us) ? (cur.csd_us - s_prev.csd_us) : 0ULL;
     const uint64_t d_tfu = (cur.tfu_us >= s_prev.tfu_us) ? (cur.tfu_us - s_prev.tfu_us) : 0ULL;
@@ -813,6 +816,12 @@ void update_perf_stats() noexcept {
     const uint64_t dev_pct = pct(d_cl + d_csd + d_tfu);
     const uint64_t ren_pct = pct(d_cl + d_csd);
     const uint64_t til_pct = pct(d_cl + d_tfu);
+#else
+    static BusyTime previous{};
+    const BusyTime current{cur.cl_us, cur.csd_us, cur.tfu_us};
+    const auto [dev_pct, ren_pct, til_pct] = pectin_gpu_utilization(current, previous, elapsed_us);
+    previous = current;
+#endif
 
     const auto display_stats = display::scanout_stats(0u);
     const auto second_stats = display::scanout_stats(1u);

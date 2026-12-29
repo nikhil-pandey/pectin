@@ -2064,6 +2064,7 @@ struct SyncSpan {
     bool post_sync;
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Only skip cache maintenance for GPU-private tile scratch that does not overlap command streams. */
 inline bool is_pure_tile_scratch(const BoEntry &bo, const QueuedJob &job) noexcept {
     if (job.type != kJobCl || bo.kind != kBoKindAlloc) return false;
@@ -2077,6 +2078,7 @@ inline bool is_pure_tile_scratch(const BoEntry &bo, const QueuedJob &job) noexce
     if (job.cl.rcl_start >= bo_start && job.cl.rcl_start < bo_end) return false;
     return true;
 }
+#endif
 
 // Both engines use the same address space and cache. Dispatch only adjacent
 // disjoint jobs. Wait for both completion bits before cleaning or unpinning.
@@ -2166,6 +2168,7 @@ void worker_thread(void *) noexcept {
                         }
                     }
                     if (dup) continue;
+#ifdef PECTIN_CPP_REFERENCE
                     if (g.d4_opt_enabled) {
                         if (!bo->cpu_mapped) {
                             g.d4_skipped_syncs += 2u;
@@ -2192,6 +2195,19 @@ void worker_thread(void *) noexcept {
                     spans[nspans].size = bo->size_bytes;
                     spans[nspans].post_sync = true;
                     ++nspans;
+#else
+                    const QueuedBuffer buffer{bo->size_bytes, bo->gpu_va, bo->kind == kBoKindAlloc,
+                                              bo->cpu_mapped, bo->tile_scratch_cleaned, g.d4_opt_enabled};
+                    const auto sync = pectin_gpu_cache_sync(buffer, job.type == kJobCl ? &job.cl : nullptr);
+                    if (sync != CacheSync::Both) {
+                        const unsigned skipped = sync == CacheSync::Skip ? 2u : 1u;
+                        g.d4_skipped_syncs += skipped;
+                        g.d4_skipped_bytes += bo->size_bytes * skipped;
+                        if (sync == CacheSync::Skip) continue;
+                        bo->tile_scratch_cleaned = true;
+                    }
+                    spans[nspans++] = {bo->kvaddr, bo->size_bytes, sync == CacheSync::Both};
+#endif
                 }
                 kpi_IOLockUnlock(g.lock);
                 for (uint32_t i = 0; i < nspans; ++i) {

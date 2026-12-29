@@ -10,9 +10,10 @@ use core::mem::{align_of, offset_of, size_of};
 use core::slice;
 
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
+use crate::performance::{BusyTime, Utilization};
 use crate::queue::{self, Exception, History, MAX_BUFFERS, Outcome};
 use crate::recovery::{self, Overflow, Reserve};
-use crate::submission::{self, Commands, Handles, Job, Mapping};
+use crate::submission::{self, CacheSync, Commands, Handles, Job, Mapping, QueuedBuffer};
 
 #[repr(C)]
 pub struct BufferTable<'a> {
@@ -41,6 +42,17 @@ const _: () = {
     assert!(offset_of!(BufferUse, released) == 1);
     assert!(size_of::<Bounds>() == 16 && align_of::<Bounds>() == 8);
     assert!(offset_of!(Bounds, base) == 8 && offset_of!(Bounds, used) == 12);
+    assert!(size_of::<QueuedBuffer>() == 16 && align_of::<QueuedBuffer>() == 8);
+    assert!(offset_of!(QueuedBuffer, bytes) == 0 && offset_of!(QueuedBuffer, base) == 8);
+    assert!(offset_of!(QueuedBuffer, allocated) == 12 && offset_of!(QueuedBuffer, mapped) == 13);
+    assert!(offset_of!(QueuedBuffer, cleaned) == 14 && offset_of!(QueuedBuffer, d4_enabled) == 15);
+    assert!(size_of::<CacheSync>() == 1);
+    assert!(size_of::<BusyTime>() == 24 && align_of::<BusyTime>() == 8);
+    assert!(offset_of!(BusyTime, cl_us) == 0 && offset_of!(BusyTime, csd_us) == 8);
+    assert!(offset_of!(BusyTime, tfu_us) == 16);
+    assert!(size_of::<Utilization>() == 3 && align_of::<Utilization>() == 1);
+    assert!(offset_of!(Utilization, device) == 0 && offset_of!(Utilization, renderer) == 1);
+    assert!(offset_of!(Utilization, tiler) == 2);
     assert!(size_of::<BufferTable>() == 32 && align_of::<BufferTable>() == 8);
     assert!(offset_of!(BufferTable, buffers) == 8 && offset_of!(BufferTable, bounds) == 16);
     assert!(offset_of!(BufferTable, slots) == 24);
@@ -347,6 +359,29 @@ pub unsafe extern "C" fn pectin_gpu_endpoints(
         },
         queued,
     )
+}
+
+/// # Safety
+/// Supply null for other engines. For a control-list job, lend its aligned,
+/// initialized, immutable PectinClJob payload until return.
+// SAFETY: The worker owns the queued copy and selects only its active union
+// member. The buffer fields are copied under the BO lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_cache_sync(
+    buffer: QueuedBuffer,
+    commands: Option<&Commands>,
+) -> CacheSync {
+    buffer.cache_sync(commands)
+}
+
+// SAFETY: The service supplies both counter snapshots and elapsed time by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpu_utilization(
+    current: BusyTime,
+    previous: BusyTime,
+    elapsed_us: u64,
+) -> Utilization {
+    current.utilization(previous, elapsed_us)
 }
 
 // SAFETY: Only scalar addresses, lengths and the cached handle are copied.
