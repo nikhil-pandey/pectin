@@ -9,7 +9,9 @@ record or callback signature. An old object can link successfully even when it u
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate
    old handles. [Specialization](src/llvm/ir/specialize.rs) and [interface binding](src/air2nir/interface.rs)
-   use the types and metadata of the current module.
+   use the types and metadata of the current module. [Binding records](src/air2nir/interface/bindings.rs)
+   create variables, publish resource slots and track return destinations. Keep completed bindings and their
+   [shader metadata](src/nir/interface.rs) visible even when a later argument fails.
 2. [Control flow](src/llvm/ir/flow.rs) walks reachable blocks and places incoming phi stores at their
    predecessors. The [value resolver](src/air2nir/values.rs) shares constant and address lookups within one
    shader. Preserve the insertion point when creating a definition that must dominate later uses.

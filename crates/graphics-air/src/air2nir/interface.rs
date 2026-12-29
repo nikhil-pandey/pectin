@@ -1,12 +1,15 @@
 //! Decode the Metal argument and return records before Mesa creates I/O
 //! variables. LLVM can supply longer records than the Metal ABI consumes.
 
+mod bindings;
+
 use super::specialize::{integer_expression, predicate};
 use super::{analysis, compute, imageblock};
 use crate::llvm::ir::{Scalar, Type};
 use crate::llvm::{MAX_OPS, Value};
 use crate::nir::{Builder, Def};
 use crate::storage::Diagnostic;
+pub(crate) use bindings::Outputs;
 use core::fmt::Write;
 
 #[derive(Default)]
@@ -164,6 +167,7 @@ impl Varyings {
 
 // air_analysis.h. Mesa receives a resolved operation and only the fields
 // needed to materialize it. The names still borrow the LLVM module.
+#[derive(Clone, Copy)]
 #[repr(u32)]
 pub(crate) enum InputOp {
     Null,
@@ -192,6 +196,7 @@ pub(crate) enum InputOp {
     Tile,
 }
 
+#[derive(Clone, Copy)]
 #[repr(u32)]
 pub(crate) enum OutputOp {
     Absent,

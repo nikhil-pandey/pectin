@@ -205,20 +205,39 @@ _Static_assert(sizeof(struct aval) == 256 && _Alignof(struct aval) == 8 &&
                offsetof(struct aval, cand) == 240 && offsetof(struct aval, which) == 248,
                "shader-owned AIR cache entries");
 
+_Static_assert(sizeof(struct mf_air_info) == 704 && _Alignof(struct mf_air_info) == 8 &&
+               offsetof(struct mf_air_info, stage) == 0 && offsetof(struct mf_air_info, vertex_input_mask) == 4 &&
+               offsetof(struct mf_air_info, vertex_input_components) == 8 && offsetof(struct mf_air_info, buffer_mask) == 24 &&
+               offsetof(struct mf_air_info, buffer_size) == 28 && offsetof(struct mf_air_info, texture_mask) == 152 &&
+               offsetof(struct mf_air_info, sampler_mask) == 156 && offsetof(struct mf_air_info, render_target_mask) == 160 &&
+               offsetof(struct mf_air_info, inline_sampler_count) == 164 && offsetof(struct mf_air_info, inline_sampler_bits) == 168 &&
+               offsetof(struct mf_air_info, instructions) == 232 && offsetof(struct mf_air_info, blocks) == 236 &&
+               offsetof(struct mf_air_info, phis) == 240 && offsetof(struct mf_air_info, function_constants) == 248 &&
+               offsetof(struct mf_air_info, fb_fetch_mask) == 264 && offsetof(struct mf_air_info, texture_dim) == 268 &&
+               offsetof(struct mf_air_info, imageblock_pixel_bytes) == 284 && offsetof(struct mf_air_info, imageblock_shared_base) == 288 &&
+               offsetof(struct mf_air_info, imageblock_min_w) == 292 && offsetof(struct mf_air_info, imageblock_min_h) == 296 &&
+               offsetof(struct mf_air_info, tile_rt_mask) == 300 && offsetof(struct mf_air_info, tg_buffer_mask) == 304 &&
+               offsetof(struct mf_air_info, tg_buffer_size) == 308 && offsetof(struct mf_air_info, writes_layer) == 432 &&
+               offsetof(struct mf_air_info, reads_layer) == 433 && offsetof(struct mf_air_info, writes_stencil) == 434 &&
+               offsetof(struct mf_air_info, writes_point_size) == 435 && offsetof(struct mf_air_info, reads_point_coord) == 436 &&
+               offsetof(struct mf_air_info, reads_addresses) == 437 && offsetof(struct mf_air_info, writes_addresses) == 438 &&
+               offsetof(struct mf_air_info, arg_resources) == 440 && offsetof(struct mf_air_info, arg_resource_count) == 696,
+               "AIR shader info");
+
 struct mf_air_values {
    struct ctx *ctx;
    nir_builder *builder;
    LLVMTargetDataRef layout;
-   uint64_t (*slots)[8];
-   uint32_t *count;
+   struct mf_air_info *info;
+   bool *private_arrays;
    const bool *failed;
    bool int64;
 };
 
 _Static_assert(sizeof(struct mf_air_values) == 56 && _Alignof(struct mf_air_values) == 8 &&
                offsetof(struct mf_air_values, ctx) == 0 && offsetof(struct mf_air_values, builder) == 8 &&
-               offsetof(struct mf_air_values, layout) == 16 && offsetof(struct mf_air_values, slots) == 24 &&
-               offsetof(struct mf_air_values, count) == 32 && offsetof(struct mf_air_values, failed) == 40 &&
+               offsetof(struct mf_air_values, layout) == 16 && offsetof(struct mf_air_values, info) == 24 &&
+               offsetof(struct mf_air_values, private_arrays) == 32 && offsetof(struct mf_air_values, failed) == 40 &&
                offsetof(struct mf_air_values, int64) == 48 &&
                MF_AIR_INLINE_SAMPLER_BASE == 16 && MF_AIR_MAX_INLINE_SAMPLERS == 8,
                "Rust AIR value lookup");
@@ -226,8 +245,7 @@ _Static_assert(sizeof(struct mf_air_values) == 56 && _Alignof(struct mf_air_valu
 static struct mf_air_values
 values(struct ctx *c)
 {
-   return (struct mf_air_values){ c, &c->b, c->td, &c->info->inline_sampler_bits,
-                                  &c->info->inline_sampler_count, &c->failed, c->io.int64 };
+   return (struct mf_air_values){ c, &c->b, c->td, c->info, &c->has_priv, &c->failed, c->io.int64 };
 }
 
 /* ralloc owns each entry through shader emission, including across insertions. */
@@ -245,16 +263,9 @@ pectin_air_new(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
 }
 
 void
-pectin_air_bound(struct ctx *c, enum aval_kind kind, uint32_t slot, uint32_t size)
+pectin_air_shared_layout(nir_builder *b)
 {
-   if (kind == AV_PTR_SHARED) {
-      c->b.shader->info.shared_memory_explicit_layout = true;
-      c->b.shader->info.shared_size = size;
-   } else if (kind == AV_SAMPLER) {
-      c->info->sampler_mask |= 1u << slot;
-   } else {
-      c->has_priv = true;
-   }
+   b->shader->info.shared_memory_explicit_layout = true;
 }
 
 _Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
@@ -496,6 +507,7 @@ io_load(struct ctx *c, nir_variable *var, LLVMTypeRef t)
 }
 #endif
 
+#if 0 /* Rust widens return values and tracks the compact array length. */
 void
 pectin_air_store_output(struct ctx *c, nir_variable *var, nir_def *d)
 {
@@ -524,7 +536,7 @@ _Static_assert(sizeof(struct outputs) == 200 && _Alignof(struct outputs) == 8 &&
                offsetof(struct outputs, var) == 0 && offsetof(struct outputs, n) == 192,
                "AIR return bindings");
 
-#if 0 /* Original binding decisions, retained for upstream comparison. */
+/* Original binding decisions, retained for upstream comparison. */
 bool
 pectin_air_input(struct ctx *c, LLVMValueRef fn, const struct mf_air_io_binding *binding)
 {
@@ -903,8 +915,7 @@ pectin_air_output(struct ctx *c, LLVMTypeRef ret, struct outputs *o, unsigned e,
 }
 #endif
 
-/* Materialize one validated operation. Rust owns stage selection, locations,
- * varying registration and the per-function tile and threadgroup state. */
+#if 0 /* Retain the original materialization and output publication for comparison. */
 void
 pectin_air_input_value(struct ctx *c, LLVMValueRef arg, nir_def *value)
 {
@@ -1114,6 +1125,142 @@ pectin_air_output(struct ctx *c, struct outputs *o, enum mf_air_output_op op, co
    o->var[o->n++] = var;
 }
 
+#endif
+
+_Static_assert(MF_AIR_TG_PARAM_OFF == 4384 && MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_IB_PARAM_OFF == 272 &&
+               MF_AIR_MAX_TG_BUFFERS == 31 && MAX_AGG == 24 && MAX_CLIP_DISTANCES == 8,
+               "AIR interface parameters");
+
+/* Only Mesa's variable layout and generated input builders require its headers. */
+nir_def *
+pectin_air_load_input(nir_builder *b, enum mf_air_input_op op, const struct mf_air_io_plan *plan)
+{
+   const unsigned loc = plan->location;
+   switch (op) {
+   case AIR_IN_UNDEF:
+      return nir_undef(b, plan->components, plan->bits);
+   case AIR_IN_VERTEX:
+   case AIR_IN_FLAT:
+   case AIR_IN_LINEAR:
+   case AIR_IN_SMOOTH: {
+      const struct glsl_type *gt = glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
+      const char *name = op == AIR_IN_VERTEX ? "attr" : md_str(plan->name);
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, name);
+      if (op == AIR_IN_VERTEX) {
+         var->data.location = VERT_ATTRIB_GENERIC0 + loc;
+      } else {
+         var->data.location = VARYING_SLOT_VAR0 + loc;
+         var->data.interpolation = op == AIR_IN_FLAT ? INTERP_MODE_FLAT :
+                                   op == AIR_IN_LINEAR ? INTERP_MODE_NOPERSPECTIVE : INTERP_MODE_SMOOTH;
+         var->data.centroid = plan->centroid;
+         var->data.sample = plan->sample;
+      }
+      if (plan->center) {
+         nir_deref_instr *dv = nir_build_deref_var(b, var);
+         return nir_interp_deref_at_offset(b, plan->components, 32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
+      }
+      return nir_load_var(b, var);
+   }
+   case AIR_IN_SAMPLE_ID:
+      return nir_load_sample_id(b);
+   case AIR_IN_SAMPLE_MASK:
+      return nir_load_sample_mask_in(b);
+   case AIR_IN_POSITION: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(), "air.position");
+      var->data.location = VARYING_SLOT_POS;
+      var->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
+      return nir_load_var(b, var);
+   }
+   case AIR_IN_FETCH: {
+      nir_def *comp[4];
+      for (unsigned i = 0; i < 4; i++)
+         comp[i] = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)loc), .base = 0, .component = i);
+      return nir_vec(b, comp, plan->components);
+   }
+   case AIR_IN_LAYER: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_uint_type(),
+                                              "air.render_target_array_index");
+      var->data.location = VARYING_SLOT_LAYER;
+      var->data.interpolation = INTERP_MODE_FLAT;
+      return nir_load_var(b, var);
+   }
+   case AIR_IN_FRONT_FACE:
+      return nir_load_front_face(b, 1);
+   case AIR_IN_POINT_COORD: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec_type(2), "air.point_coord");
+      var->data.location = VARYING_SLOT_PNTC;
+      return nir_load_var(b, var);
+   }
+   case AIR_IN_VERTEX_ID:
+      return nir_load_vertex_id(b);
+   case AIR_IN_INSTANCE_ID:
+      return nir_load_instance_id(b);
+   case AIR_IN_BASE_INSTANCE:
+      return nir_load_base_instance(b);
+   case AIR_IN_BASE_VERTEX:
+      return nir_load_base_vertex(b);
+   default:
+      UNREACHABLE("resource inputs are bound directly in Rust");
+   }
+}
+
+void
+pectin_air_imageblock_base(struct ctx *c)
+{
+   c->ib_base_const = nir_load_const_instr_create(c->b.shader, 1, 32);
+   c->ib_base_const->value[0].u32 = 0;
+   nir_builder_instr_insert(&c->b, &c->ib_base_const->instr);
+}
+
+void
+pectin_air_imageblock_size(struct ctx *c, nir_def *size)
+{
+   c->ib_size_def = size;
+}
+
+nir_variable *
+pectin_air_output_variable(nir_builder *b, enum mf_air_output_op op, const struct mf_air_io_plan *plan)
+{
+   nir_shader *shader = b->shader;
+   const struct glsl_type *type = op == AIR_OUT_CLIP ? glsl_array_type(glsl_float_type(), plan->components, 0) :
+      glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
+   nir_variable *var = nir_variable_create(shader, nir_var_shader_out, type, md_str(plan->name));
+   switch (op) {
+   case AIR_OUT_ABSENT:
+      UNREACHABLE("absent output has no variable");
+   case AIR_OUT_CLIP:
+      var->data.location = VARYING_SLOT_CLIP_DIST0;
+      var->data.compact = true;
+      shader->info.clip_distance_array_size = plan->components;
+      break;
+   case AIR_OUT_POSITION:    var->data.location = VARYING_SLOT_POS; break;
+   case AIR_OUT_POINT_SIZE:  var->data.location = VARYING_SLOT_PSIZ; break;
+   case AIR_OUT_VARYING:     var->data.location = VARYING_SLOT_VAR0 + plan->location; break;
+   case AIR_OUT_COLOR:
+   case AIR_OUT_SECOND_SOURCE:
+      var->data.location = FRAG_RESULT_DATA0 + plan->location;
+      if (op == AIR_OUT_SECOND_SOURCE)
+         var->data.index = 1;
+      break;
+   case AIR_OUT_DEPTH:
+      var->data.location = FRAG_RESULT_DEPTH;
+      shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
+      break;
+   case AIR_OUT_STENCIL:     var->data.location = FRAG_RESULT_STENCIL; break;
+   case AIR_OUT_SAMPLE_MASK: var->data.location = FRAG_RESULT_SAMPLE_MASK; break;
+   case AIR_OUT_LAYER:       var->data.location = VARYING_SLOT_LAYER; break;
+   }
+   return var;
+}
+
+void
+pectin_air_store_clip(nir_builder *b, nir_variable *var, nir_def *value, unsigned count)
+{
+   nir_deref_instr *array = nir_build_deref_var(b, var);
+   for (unsigned i = 0; i < count; ++i)
+      nir_store_deref(b, nir_build_deref_array_imm(b, array, i), nir_channel(b, value, i), 1);
+}
+
 #if 0 /* Rust reports interface errors when binding the entry. */
 static void
 interface_error(struct ctx *c, const struct mf_air_io_error *error)
@@ -1181,15 +1328,6 @@ nir_variable *
 pectin_air_private_array(nir_builder *b, uint32_t words)
 {
    return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), "priv");
-}
-
-void
-pectin_air_access(struct ctx *c, bool write)
-{
-   if (write)
-      c->info->writes_addresses = true;
-   else
-      c->info->reads_addresses = true;
 }
 
 #if 0 /* Retain the original LLVM transfer dispatch. */
@@ -1676,23 +1814,6 @@ _Static_assert(MF_AIR_MAX_ARG_RESOURCES == 32 &&
                offsetof(struct mf_air_arg_resource, offset) == 0 && offsetof(struct mf_air_arg_resource, buffer) == 4 &&
                offsetof(struct mf_air_arg_resource, slot) == 5 && offsetof(struct mf_air_arg_resource, sampler) == 6,
                "AIR argument resource layout");
-struct mf_air_resource_fields {
-   struct mf_air_arg_resource (*records)[MF_AIR_MAX_ARG_RESOURCES];
-   uint32_t *count, *mask;
-};
-_Static_assert(sizeof(struct mf_air_resource_fields) == 24 && _Alignof(struct mf_air_resource_fields) == 8 &&
-               offsetof(struct mf_air_resource_fields, records) == 0 &&
-               offsetof(struct mf_air_resource_fields, count) == 8 &&
-               offsetof(struct mf_air_resource_fields, mask) == 16, "AIR resource fields");
-
-struct mf_air_resource_fields
-pectin_air_resource_fields(struct ctx *c, bool sampler)
-{
-   struct mf_air_info *info = c->info;
-   return (struct mf_air_resource_fields){ &info->arg_resources, &info->arg_resource_count,
-                                           sampler ? &info->sampler_mask : &info->texture_mask };
-}
-
 #if 0 /* Retained for upstream comparison. Rust resolves argument-buffer slots directly. */
 static void
 load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampler)
@@ -2119,23 +2240,17 @@ struct mf_air_calls {
    struct mf_air_tile_state *tile;
    void *blocks;
    mf_air_same_block same_block;
-   uint8_t (*dimensions)[16];
-   const uint32_t *texture_mask;
-   uint32_t *buffer_mask, *min_w, *min_h;
    bool *gradients, *subgroups;
-   uint32_t members, pixel_bytes;
+   uint32_t members;
    bool fragment, opencl;
 };
-_Static_assert(sizeof(struct mf_air_calls) == 128 && _Alignof(struct mf_air_calls) == 8 &&
+_Static_assert(sizeof(struct mf_air_calls) == 80 && _Alignof(struct mf_air_calls) == 8 &&
                offsetof(struct mf_air_calls, size) == 0 && offsetof(struct mf_air_calls, base) == 8 &&
                offsetof(struct mf_air_calls, offsets) == 16 && offsetof(struct mf_air_calls, targets) == 24 &&
                offsetof(struct mf_air_calls, tile) == 32 && offsetof(struct mf_air_calls, blocks) == 40 &&
-               offsetof(struct mf_air_calls, same_block) == 48 && offsetof(struct mf_air_calls, dimensions) == 56 &&
-               offsetof(struct mf_air_calls, texture_mask) == 64 && offsetof(struct mf_air_calls, buffer_mask) == 72 &&
-               offsetof(struct mf_air_calls, min_w) == 80 && offsetof(struct mf_air_calls, min_h) == 88 &&
-               offsetof(struct mf_air_calls, gradients) == 96 && offsetof(struct mf_air_calls, subgroups) == 104 &&
-               offsetof(struct mf_air_calls, members) == 112 && offsetof(struct mf_air_calls, pixel_bytes) == 116 &&
-               offsetof(struct mf_air_calls, fragment) == 120 && offsetof(struct mf_air_calls, opencl) == 121,
+               offsetof(struct mf_air_calls, same_block) == 48 && offsetof(struct mf_air_calls, gradients) == 56 &&
+               offsetof(struct mf_air_calls, subgroups) == 64 && offsetof(struct mf_air_calls, members) == 72 &&
+               offsetof(struct mf_air_calls, fragment) == 76 && offsetof(struct mf_air_calls, opencl) == 77,
                "AIR call metadata");
 
 LLVMBasicBlockRef *
@@ -2187,13 +2302,10 @@ pectin_air_map_blocks(struct ctx *c, LLVMBasicBlockRef const *order, unsigned no
    if (multi)
       c->info->blocks = norder;
 
-   struct mf_air_info *info = c->info;
    struct mf_air_calls calls = {
       .size = c->ib_size_def, .base = c->ib_base_const ? &c->ib_base_const->def : NULL,
       .offsets = &c->io.offsets, .targets = &c->io.targets, .members = c->io.members,
       .tile = c->io.simd32 ? &c->tile : NULL, .blocks = c->blocks, .same_block = same_block,
-      .dimensions = &info->texture_dim, .texture_mask = &info->texture_mask, .buffer_mask = &info->buffer_mask,
-      .min_w = &info->imageblock_min_w, .min_h = &info->imageblock_min_h, .pixel_bytes = info->imageblock_pixel_bytes,
       .gradients = &c->has_gradients, .subgroups = &c->has_subgroups,
       .fragment = b->shader->info.stage == MESA_SHADER_FRAGMENT, .opencl = c->opencl,
    };
@@ -2660,16 +2772,13 @@ pectin_air_link_depth(struct ctx *c, const char *name)
 
 struct mf_air_start {
    struct mf_air_values values;
-   struct outputs outputs;
    struct mf_air_interface *io;
    struct mf_air_varyings *vary;
    nir_shader *shader;
-   const bool *private_arrays;
 };
-_Static_assert(sizeof(struct mf_air_start) == 288 && _Alignof(struct mf_air_start) == 8 &&
-               offsetof(struct mf_air_start, values) == 0 && offsetof(struct mf_air_start, outputs) == 56 &&
-               offsetof(struct mf_air_start, io) == 256 && offsetof(struct mf_air_start, vary) == 264 &&
-               offsetof(struct mf_air_start, shader) == 272 && offsetof(struct mf_air_start, private_arrays) == 280,
+_Static_assert(sizeof(struct mf_air_start) == 80 && _Alignof(struct mf_air_start) == 8 &&
+               offsetof(struct mf_air_start, values) == 0 && offsetof(struct mf_air_start, io) == 56 &&
+               offsetof(struct mf_air_start, vary) == 64 && offsetof(struct mf_air_start, shader) == 72,
                "AIR entry state");
 
 #if 0 /* Rust owns entry translation between Mesa setup and cleanup. */
@@ -2696,7 +2805,7 @@ pectin_air_start(struct ctx *c, struct mf_device *dev, const char *name, unsigne
       c->b.shader->info.workgroup_size[2] = 1;
    }
 
-#if 0 /* Rust reads the signature and borrows the zeroed output table. */
+#if 0 /* Rust reads the signature and owns the output table. */
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
 #endif
@@ -2714,19 +2823,16 @@ pectin_air_start(struct ctx *c, struct mf_device *dev, const char *name, unsigne
       interface_error(c, &error);
 #else
    return (struct mf_air_start){
-      .values = values(c), .io = &c->io, .vary = c->vary, .shader = c->b.shader, .private_arrays = &c->has_priv,
+      .values = values(c), .io = &c->io, .vary = c->vary, .shader = c->b.shader,
    };
 }
 
 void
 pectin_air_publish_interface(struct ctx *c)
 {
-   struct mf_air_info *info = c->info;
    const int stage = c->b.shader->info.stage;
 #endif
    c->tile.uniform_args = c->io.uniform_args;
-   info->tg_buffer_mask = c->io.tg_mask;
-   info->tile_rt_mask = c->io.tile_mask;
    if (stage == MESA_SHADER_FRAGMENT)
       c->b.shader->info.fs.uses_sample_shading = c->io.per_sample;
 
@@ -2754,7 +2860,6 @@ pectin_air_publish_interface(struct ctx *c)
 void
 pectin_air_patch_imageblock(struct ctx *c, uint32_t base)
 {
-   c->info->imageblock_shared_base = base;
    c->ib_base_const->value[0].u32 = base;
 }
 

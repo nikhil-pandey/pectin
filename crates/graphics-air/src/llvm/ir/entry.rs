@@ -3,28 +3,22 @@
 
 use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{Interface, Varyings};
-use crate::nir::{
-    passes,
-    values::{Outputs, Values},
-};
+use crate::nir::{passes, values::Values};
 use core::{ffi::c_char, mem::offset_of};
 
 #[repr(C)]
 struct Start<'a> {
     values: Values<'a>,
-    outputs: Outputs<'a>,
     io: *mut Interface,
     vary: *mut Varyings,
     shader: Handle,
-    private_arrays: *const bool,
 }
 
 const _: () = {
     type State = Start<'static>;
-    assert!(size_of::<State>() == 288 && align_of::<State>() == 8);
-    assert!(offset_of!(State, values) == 0 && offset_of!(State, outputs) == 56);
-    assert!(offset_of!(State, io) == 256 && offset_of!(State, vary) == 264);
-    assert!(offset_of!(State, shader) == 272 && offset_of!(State, private_arrays) == 280);
+    assert!(size_of::<State>() == 80 && align_of::<State>() == 8);
+    assert!(offset_of!(State, values) == 0 && offset_of!(State, io) == 56);
+    assert!(offset_of!(State, vary) == 64 && offset_of!(State, shader) == 72);
 };
 
 // SAFETY: The air2nir.c adapters allocate, update and release Mesa objects
@@ -59,26 +53,28 @@ impl<'a> Start<'a> {
         // does not expose them to Mesa before these borrows end.
         let bound = unsafe {
             let io = &mut *self.io;
-            let signature = Signature::new(ctx, values.b, entry, &mut self.outputs);
-            let result = signature.bind(io, self.vary.as_mut(), inputs, outputs);
-            values.int64 = io.int64;
+            let signature = Signature::new(entry);
+            let result = signature.bind(values, io, self.vary.as_mut(), inputs, outputs);
+            let info = values.info();
+            info.tg_buffer_mask = io.tg_mask;
+            info.tile_rt_mask = io.tile_mask;
             result
         };
-        if let Err(error) = bound {
-            error.report(values.error());
-        }
+        let bound = bound.map_err(|error| error.report(values.error()));
         // SAFETY: Publish the completed prefix even on a binding failure.
         unsafe { pectin_air_publish_interface(ctx) };
+        let Ok(bindings) = bound else { return };
         if values.failed() {
             return;
         }
 
         // SAFETY: The module, bindings and per-entry arena stay live through
         // emission. The builder and cache remain exclusive to this pass.
-        let Some(calls) = (unsafe { flow::emit(ctx, entry, &self.outputs, values) }) else {
+        let Some(calls) = (unsafe { flow::emit(ctx, entry, &bindings, values) }) else {
             return;
         };
-        if let Some(block) = calls.allocation(values.b) {
+        if let Some(block) = calls.allocation(values.b, values.info()) {
+            values.info().imageblock_shared_base = block.base;
             // SAFETY: An explicit imageblock has a shader-owned base constant.
             unsafe { pectin_air_patch_imageblock(ctx, block.base) };
             values.b.set_shared_size(block.shared_size);
@@ -91,7 +87,7 @@ impl<'a> Start<'a> {
             passes::finish(
                 self.shader,
                 values.b.compute(),
-                *self.private_arrays,
+                values.private_arrays(),
                 subgroups,
                 values.int64,
                 gradients,

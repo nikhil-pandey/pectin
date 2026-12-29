@@ -1,10 +1,10 @@
 //! Assemble return structs and clip-distance arrays in the shader value cache.
 
-use crate::air2nir::values::AGGREGATE;
+use crate::air2nir::{interface::Outputs, values::AGGREGATE};
 use crate::llvm::{Value, ir::Instruction};
 use crate::nir::{
     Def,
-    values::{MEMBERS, Outputs, Values},
+    values::{MEMBERS, Values},
 };
 use core::fmt::Write;
 
@@ -106,7 +106,7 @@ impl<'a> Values<'a> {
     pub(super) fn return_value(&mut self, outputs: &Outputs<'a>, value: Value<'a>) {
         if outputs.len() == 1 && value.struct_types().is_none() {
             let def = self.plain(value);
-            self.store_output(outputs, 0, def);
+            outputs.store(self, 0, def);
             return;
         }
         let Some(entry) = self
@@ -117,7 +117,7 @@ impl<'a> Values<'a> {
             return;
         };
         for index in 0..outputs.len() {
-            self.store_output(outputs, index, self.member(entry, index));
+            outputs.store(self, index, self.member(entry, index));
         }
     }
 }

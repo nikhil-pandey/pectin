@@ -38,7 +38,7 @@ impl<'a> Values<'a> {
             || name.starts_with(b"llvm.assume")
             || name.starts_with(b"llvm.experimental.noalias.scope.decl")
             || self.memory_intrinsic(inst, name)
-            || (calls.opencl && self.opencl_call(inst, count, calls))
+            || (calls.opencl && self.opencl_call(inst, count))
         {
             return;
         }
@@ -81,7 +81,7 @@ impl<'a> Values<'a> {
         let Some(result) = texture::emit(b, &mut call, &mut effects) else {
             return false;
         };
-        calls.texture(effects);
+        calls.texture(self.info(), effects);
         let v = inst.value();
         match result {
             Err(error) => self.call_error(error, inst.callee_name()),
@@ -112,10 +112,16 @@ impl<'a> Values<'a> {
     ) -> bool {
         use imageblock::{Output, Status};
         let b = self.b;
+        let layout = calls.layout(self.info());
         let mut call = tex::Call::new(self, inst, count, false);
         let mut effects = imageblock::Effects::default();
-        let result = imageblock::emit(b, &mut call, calls.layout(), &mut effects);
-        calls.imageblock(&effects);
+        let result = imageblock::emit(b, &mut call, layout, &mut effects);
+        let info = self.info();
+        if let Some(slot @ 0..16) = effects.slot {
+            info.texture_dim[slot as usize] = 0; // MF_AIR_TEX_2D
+        }
+        info.imageblock_min_w = info.imageblock_min_w.max(effects.min_w);
+        info.imageblock_min_h = info.imageblock_min_h.max(effects.min_h);
         let v = inst.value();
         match result {
             Err(Status::Other) => return false,
@@ -183,7 +189,7 @@ impl<'a> Values<'a> {
         }
     }
 
-    fn opencl_call(&mut self, inst: Instruction<'a>, count: u32, calls: &mut Calls<'a>) -> bool {
+    fn opencl_call(&mut self, inst: Instruction<'a>, count: u32) -> bool {
         let b = self.b;
         let mut call = tex::Call::new(self, inst, count, false);
         let mut mask = 0;
@@ -191,7 +197,7 @@ impl<'a> Values<'a> {
         let name = inst.callee_name();
         let v = inst.value();
         if !matches!(result, Err(opencl::Error::Other)) {
-            calls.buffers(mask);
+            self.info().buffer_mask |= mask;
             match result {
                 Err(opencl::Error::InvalidTexture) => {
                     self.call_error(c"%s of a texture that is not an argument", name);

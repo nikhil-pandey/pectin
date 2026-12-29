@@ -17,7 +17,7 @@ pub(crate) mod memory;
 pub(crate) mod offset;
 
 // enum aval_kind in air_analysis.h and the limit for SSBO candidates.
-const UBO: u32 = 2;
+pub(super) const UBO: u32 = 2;
 pub(super) const SSBO: u32 = 3;
 pub(super) const SHARED: u32 = 4;
 pub(crate) const PRIVATE: u32 = 5;

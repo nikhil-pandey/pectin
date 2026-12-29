@@ -4,17 +4,14 @@ use super::{
     Handle, Instruction, LLVMGetFirstBasicBlock, LLVMIsAArgument, LLVMIsAFunction,
     LLVMIsAInstruction, Value, opcode,
 };
+use crate::air2nir::interface::Outputs;
 use crate::air2nir::{flow, pointer};
 use crate::llvm::{
     Module,
     pointer::{Pointer, Table},
     translate::report,
 };
-use crate::nir::{
-    Builder, Local,
-    calls::Calls,
-    values::{Outputs, Values},
-};
+use crate::nir::{Builder, Local, calls::Calls, values::Values};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;

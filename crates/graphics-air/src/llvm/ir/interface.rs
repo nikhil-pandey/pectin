@@ -3,10 +3,10 @@
 
 use super::{Handle, LLVMGetElementType, LLVMGetTypeKind, Value, read_type};
 use crate::air2nir::interface::{
-    self, Error, Input, InputOp, Interface, OutputOp, Plan, Problem, ReturnType, Varyings,
+    self, Error, Interface, Outputs, Plan, Problem, ReturnType, Varyings,
 };
 use crate::llvm::MAX_OPS;
-use crate::nir::{Builder, Def, values::Outputs};
+use crate::nir::values::{MEMBERS, Values};
 use core::marker::PhantomData;
 use core::mem::offset_of;
 
@@ -21,9 +21,7 @@ const _: () = {
     assert!(offset_of!(Plan, floating) == 24 && offset_of!(Plan, sample) == 27);
 };
 
-// SAFETY: llvm-c/Core.h borrows opaque handles. The callbacks in air2nir.c
-// consume a single plan or shader definition synchronously and never access
-// the borrowed interface or varying table.
+// SAFETY: llvm-c/Core.h borrows opaque handles from the same live module.
 unsafe extern "C" {
     fn LLVMGlobalGetValueType(function: Handle) -> Handle;
     fn LLVMGetReturnType(ty: Handle) -> Handle;
@@ -32,30 +30,17 @@ unsafe extern "C" {
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
     fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
     fn LLVMGetArrayLength2(ty: Handle) -> u64;
-    fn pectin_air_input(ctx: Handle, arg: Handle, op: InputOp, plan: &Plan<'_>);
-    fn pectin_air_input_value(ctx: Handle, arg: Handle, value: Def<'_>);
-    fn pectin_air_output(ctx: Handle, vars: &mut Outputs<'_>, op: OutputOp, plan: &Plan<'_>);
 }
 
-pub(super) struct Signature<'a, 's> {
-    ctx: Handle,
-    builder: Builder<'a>,
+pub(super) struct Signature<'a> {
     function: Value<'a>,
     ret: Handle,
-    vars: &'s mut Outputs<'a>,
 }
 
-impl<'a, 's> Signature<'a, 's> {
+impl<'a> Signature<'a> {
     /// # Safety
-    /// The entry belongs to the immutable module and the context owns
-    /// the builder. Native callbacks may only append to the zeroed output
-    /// table through vars and never access the borrowed interface or varyings.
-    pub(super) unsafe fn new(
-        ctx: Handle,
-        builder: Builder<'a>,
-        function: Value<'a>,
-        vars: &'s mut Outputs<'a>,
-    ) -> Self {
+    /// The entry is a function in the immutable module.
+    pub(super) unsafe fn new(function: Value<'a>) -> Self {
         // SAFETY: The entry is a function. Void has no outputs to bind.
         let ret = unsafe {
             let ty = LLVMGetReturnType(LLVMGlobalGetValueType(function.0));
@@ -65,13 +50,7 @@ impl<'a, 's> Signature<'a, 's> {
                 ty
             }
         };
-        Self {
-            ctx,
-            builder,
-            function,
-            ret,
-            vars,
-        }
+        Self { function, ret }
     }
 
     fn argument(&self, index: u32) -> Value<'a> {
@@ -113,12 +92,15 @@ impl<'a, 's> Signature<'a, 's> {
 
     pub(super) fn bind(
         self,
+        values: &mut Values<'a>,
         io: &mut Interface,
         mut varyings: Option<&mut Varyings>,
         inputs: Value<'a>,
         outputs: Value<'a>,
-    ) -> Result<(), Error<'a>> {
+    ) -> Result<Outputs<'a>, Error<'a>> {
         io.prepare(self.function, inputs);
+        values.int64 = io.int64;
+        let mut vars = Outputs::default();
         let mut entries = [Value::default(); MAX_OPS];
         let mut tile = Default::default();
         for node in inputs.record(&mut entries) {
@@ -127,22 +109,16 @@ impl<'a, 's> Signature<'a, 's> {
             }
             let input = interface::binding(*node, false).ok_or(Problem::Predicate)?;
             let arg = self.argument(input.index);
-            match io.input(self.builder, &mut tile, varyings.as_deref_mut(), input, arg)? {
-                Input::Skip => {}
-                Input::Emit(op, plan) => {
-                    // SAFETY: A planned operation has a live argument and
-                    // validated indices. Its metadata borrows this module.
-                    unsafe { pectin_air_input(self.ctx, arg.0, op, &plan) };
-                }
-                Input::Value(value) => {
-                    // SAFETY: The definition belongs to this shader and
-                    // the argument is in the current function's signature.
-                    unsafe { pectin_air_input_value(self.ctx, arg.0, value) };
-                }
-            }
+            io.input(values.b, &mut tile, varyings.as_deref_mut(), input, arg)?
+                .bind(values, arg);
         }
         if !self.ret.is_null() {
-            for (index, node) in outputs.record(&mut entries).iter().take(24).enumerate() {
+            for (index, node) in outputs
+                .record(&mut entries)
+                .iter()
+                .take(MEMBERS)
+                .enumerate()
+            {
                 let output = interface::binding(*node, true).ok_or(Problem::Predicate)?;
                 let result = if output.present {
                     self.result(index as u32)
@@ -150,11 +126,9 @@ impl<'a, 's> Signature<'a, 's> {
                     None
                 };
                 let (op, plan) = io.output(varyings.as_deref_mut(), output, result)?;
-                // SAFETY: The bounded prefix fits the zeroed output table.
-                // Each callback appends exactly one entry, including holes.
-                unsafe { pectin_air_output(self.ctx, self.vars, op, &plan) };
+                vars.bind(values, op, &plan);
             }
         }
-        Ok(())
+        Ok(vars)
     }
 }

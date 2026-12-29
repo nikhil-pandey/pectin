@@ -61,7 +61,16 @@ impl<'a> Values<'a> {
                 return None;
             }
         };
-        Some(self.publish_global(v, kind, slot, offset, table, size))
+        let entry = self.publish_global(v, kind, slot, offset, table);
+        match kind {
+            SHARED => {
+                self.b.shared_layout();
+                self.b.set_shared_size(size);
+            }
+            SAMPLER => self.info().sampler_mask |= 1 << slot,
+            _ => self.mark_private(),
+        }
+        Some(entry)
     }
 
     pub(super) fn null(&mut self, v: Value<'a>) -> Entry<'a> {

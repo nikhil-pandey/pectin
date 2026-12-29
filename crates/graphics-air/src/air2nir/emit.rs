@@ -11,15 +11,12 @@ use super::{
     pointer::lower,
     values::VALUE,
 };
+use crate::air2nir::interface::Outputs;
 use crate::llvm::{
     Value,
     ir::{Instruction, opcode::*},
 };
-use crate::nir::{
-    Def, MAX_COMPONENTS,
-    values::{Outputs, Values},
-    vector_width,
-};
+use crate::nir::{Def, MAX_COMPONENTS, values::Values, vector_width};
 use core::fmt::Write;
 
 fn kind_name(kind: u32) -> &'static str {

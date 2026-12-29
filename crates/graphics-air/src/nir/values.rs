@@ -2,16 +2,15 @@
 //! owns each zero-initialized aval separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-use super::texture::Operand;
 use super::{Builder, Def, Local, Pred, memory, pointer::RawAddress};
+use super::{interface::Info, texture::Operand};
 use crate::air2nir::{
     analysis::Shape,
     constants::{self, Binding},
     pointer::{
         lower::Address,
-        offset::{self, Resource, ResourceError},
+        offset::{self, ResourceError},
     },
-    texture::InlineSamplers,
 };
 use crate::llvm::pointer::PrivateVariable;
 use crate::llvm::{
@@ -51,31 +50,10 @@ pub(crate) struct Values<'a> {
     ctx: Ptr,
     pub(crate) b: Builder<'a>,
     layout: Ptr,
-    slots: *mut InlineSamplers,
-    count: *mut u32,
+    info: *mut Info,
+    private: *mut bool,
     failed: *const bool,
     pub(crate) int64: bool,
-}
-
-// The binding pass zeroes every slot before recording the output variables
-// in return-value order. A null binding is a skipped output.
-#[repr(C)]
-pub(crate) struct Outputs<'a> {
-    vars: [Local<'a>; MEMBERS],
-    count: u32,
-}
-
-impl Outputs<'_> {
-    pub(crate) fn len(&self) -> usize {
-        self.count as usize
-    }
-}
-
-#[repr(C)]
-struct ResourceFields {
-    records: *mut [Resource; 32],
-    count: *mut u32,
-    mask: *mut u32,
 }
 
 // air2nir.c stores scalar and pointer destinations in one list and
@@ -96,12 +74,6 @@ pub(crate) enum Destination<'a> {
 }
 
 const _: () = {
-    type Out = Outputs<'static>;
-    assert!(size_of::<Out>() == 200 && align_of::<Out>() == 8);
-    assert!(offset_of!(Out, vars) == 0 && offset_of!(Out, count) == 192);
-    assert!(size_of::<ResourceFields>() == 24 && align_of::<ResourceFields>() == 8);
-    assert!(offset_of!(ResourceFields, records) == 0 && offset_of!(ResourceFields, count) == 8);
-    assert!(offset_of!(ResourceFields, mask) == 16);
     type Dest = Phi<'static>;
     assert!(size_of::<Dest>() == 32 && align_of::<Dest>() == 8);
     assert!(offset_of!(Dest, value) == 0 && offset_of!(Dest, var) == 8);
@@ -117,8 +89,8 @@ const _: () = {
     type Native = Values<'static>;
     assert!(size_of::<Native>() == 56 && align_of::<Native>() == 8);
     assert!(offset_of!(Native, ctx) == 0 && offset_of!(Native, b) == 8);
-    assert!(offset_of!(Native, layout) == 16 && offset_of!(Native, slots) == 24);
-    assert!(offset_of!(Native, count) == 32 && offset_of!(Native, failed) == 40);
+    assert!(offset_of!(Native, layout) == 16 && offset_of!(Native, info) == 24);
+    assert!(offset_of!(Native, private) == 32 && offset_of!(Native, failed) == 40);
     assert!(offset_of!(Native, int64) == 48);
 };
 
@@ -140,11 +112,9 @@ unsafe extern "C" {
     fn pectin_air_phi<'a>(ctx: Ptr, aggregate: bool, index: u32) -> *const Phi<'a>;
     fn pectin_air_cached<'a>(ctx: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
     fn pectin_air_new<'a>(ctx: Ptr, v: Value<'a>, kind: u32) -> Entry<'a>;
-    fn pectin_air_bound(ctx: Ptr, kind: u32, slot: u32, size: u32);
+    fn pectin_air_imageblock_base(ctx: Ptr);
+    fn pectin_air_imageblock_size(ctx: Ptr, size: Def<'_>);
     fn pectin_air_private_array(b: Builder<'_>, words: u32) -> PrivateVariable;
-    fn pectin_air_resource_fields(ctx: Ptr, sampler: bool) -> ResourceFields;
-    fn pectin_air_access(ctx: Ptr, write: bool);
-    fn pectin_air_store_output<'a>(ctx: Ptr, var: Local<'a>, def: Def<'a>);
     fn pectin_air_constant_table(b: Builder<'_>, bytes: *const u8, words: u32) -> PrivateVariable;
     fn pectin_air_constant_cursor(b: Builder<'_>, after: Ptr, saved: *mut Cursor);
     fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
@@ -346,17 +316,25 @@ impl<'a> Values<'a> {
         self.edit(entry).offset = offset;
     }
 
-    pub(crate) fn store_output(
-        &mut self,
-        outputs: &Outputs<'a>,
-        index: usize,
-        def: Option<Def<'a>>,
-    ) {
-        if let (Some(var), Some(def)) = (outputs.vars[index].optional(), def) {
-            // SAFETY: Binding created this output in the same shader. Mesa
-            // widens narrow results and stores only the declared array lanes.
-            unsafe { pectin_air_store_output(self.ctx, var, def) };
-        }
+    pub(crate) fn info(&mut self) -> &mut Info {
+        // SAFETY: The current entry exclusively owns the initialized record.
+        // This borrow ends before any lookup or a native action on the context.
+        unsafe { &mut *self.info }
+    }
+
+    pub(crate) fn private_arrays(&self) -> bool {
+        // SAFETY: The translator always initializes the per-shader flag.
+        unsafe { *self.private }
+    }
+
+    pub(crate) fn imageblock_base(&mut self) {
+        // SAFETY: The context keeps the new shader constant through lowering.
+        unsafe { pectin_air_imageblock_base(self.ctx) }
+    }
+
+    pub(crate) fn imageblock_size(&mut self, size: Def<'a>) {
+        // SAFETY: The builder created this two-component UBO load in the shader.
+        unsafe { pectin_air_imageblock_size(self.ctx, size) }
     }
 
     pub(crate) fn allocated_size(&self, inst: Instruction<'a>) -> u64 {
@@ -373,8 +351,12 @@ impl<'a> Values<'a> {
         let entry = self.create(v, kind);
         self.edit(entry).private = private;
         self.set_offset(entry, self.b.imm_int(0));
+        self.mark_private();
+    }
+
+    pub(crate) fn mark_private(&mut self) {
         // SAFETY: This only marks the current shader as using private storage.
-        unsafe { pectin_air_bound(self.ctx, kind, 0, 0) };
+        unsafe { *self.private = true };
     }
 
     pub(crate) fn resource_slot(
@@ -383,24 +365,27 @@ impl<'a> Values<'a> {
         sampler: bool,
     ) -> Result<u32, ResourceError> {
         let address = self.address(entry);
-        // SAFETY: The exclusive context lends disjoint, initialized fields of
-        // mf_air_info. Only shader definitions are inspected during this
-        // borrow. The table, count and selected class mask stay in the caller.
-        unsafe {
-            let fields = pectin_air_resource_fields(self.ctx, sampler);
-            offset::resource_slot(
-                address,
-                sampler,
-                &mut *fields.records,
-                &mut *fields.count,
-                &mut *fields.mask,
-            )
-        }
+        let info = self.info();
+        let mask = if sampler {
+            &mut info.sampler_mask
+        } else {
+            &mut info.texture_mask
+        };
+        offset::resource_slot(
+            address,
+            sampler,
+            &mut info.arg_resources,
+            &mut info.arg_resource_count,
+            mask,
+        )
     }
 
     pub(crate) fn mark_access(&mut self, write: bool) {
-        // SAFETY: This updates only the selected field in this shader's info.
-        unsafe { pectin_air_access(self.ctx, write) };
+        if write {
+            self.info().writes_addresses = true;
+        } else {
+            self.info().reads_addresses = true;
+        }
     }
 
     pub(crate) fn binding<'s>(&mut self, v: Value<'a>, storage: &'s Storage) -> Binding<'s> {
@@ -408,16 +393,17 @@ impl<'a> Values<'a> {
         // SAFETY: The call borrows the module's target layout and exclusively
         // lends the two disjoint initialized sampler fields. Binding cannot
         // reenter the cache and retains only the caller's temporary storage.
-        unsafe {
-            constants::bind(
-                Global::borrow(v, self.layout),
-                storage,
-                self.b.compute(),
-                self.b.shared_size(),
-                &mut *self.slots,
-                &mut *self.count,
-            )
-        }
+        let global = unsafe { Global::borrow(v, self.layout) };
+        let b = self.b;
+        let info = self.info();
+        constants::bind(
+            global,
+            storage,
+            b.compute(),
+            b.shared_size(),
+            &mut info.inline_sampler_bits,
+            &mut info.inline_sampler_count,
+        )
     }
 
     pub(crate) fn publish_global(
@@ -427,7 +413,6 @@ impl<'a> Values<'a> {
         slot: u32,
         offset: Option<u32>,
         table: Option<&[u8]>,
-        size: u32,
     ) -> Entry<'a> {
         let private = table.map_or(PrivateVariable::default(), |bytes| {
             assert!((4..=16384).contains(&bytes.len()) && bytes.len().is_multiple_of(4));
@@ -444,9 +429,6 @@ impl<'a> Values<'a> {
         }
         record.private = private;
         assert!(slot < 32);
-        // SAFETY: Only shader metadata changes. No cache borrow is live,
-        // and the slot is in range for a 32-bit sampler mask.
-        unsafe { pectin_air_bound(self.ctx, kind, slot, size) };
         entry
     }
 
