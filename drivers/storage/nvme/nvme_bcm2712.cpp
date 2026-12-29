@@ -107,7 +107,11 @@ struct QueuePair {
 
     protocol::QueueAddresses prepare() noexcept {
         reset();
+#ifdef PECTIN_CPP_REFERENCE
         return {platform::phys_to_bcm2712_dma(sq_dma.phys), platform::phys_to_bcm2712_dma(cq_dma.phys)};
+#else
+        return {sq_dma.phys, cq_dma.phys};
+#endif
     }
 };
 
@@ -1228,6 +1232,17 @@ IOReturn blk_setWriteCacheState(void *, bool enable) noexcept {
     return kIOReturnSuccess;
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+// A request records the controller whose DMA slot it acquired. Submission
+// releases that same slot, including after a failed command.
+struct TrimRequest {
+    NvmeDriver *owner;
+    static bool publish(void *, const protocol::Range *, uint32_t, uint64_t *) noexcept;
+    static bool submit(void *, const protocol::Command *) noexcept;
+    const protocol::Trim callbacks{this, publish, submit};
+};
+#endif
+
 IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     if (!g_nvme->info.supports_trim) return kIOReturnUnsupported;
@@ -1243,11 +1258,22 @@ IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
     }
     return kIOReturnSuccess;
 #else
-    return protocol::pectin_nvme_discard(block, nblks, trim_range) ? kIOReturnSuccess : kIOReturnIOError;
+    const auto capacity = []() noexcept -> uint64_t {
+        if (!g_nvme || !g_nvme->online || !g_nvme->info.supports_trim) return 0;
+        return g_nvme->info.total_blocks;
+    };
+    TrimRequest request{};
+    return protocol::pectin_nvme_discard(block, nblks, capacity, &request.callbacks)
+        ? kIOReturnSuccess : kIOReturnIOError;
 #endif
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool trim_batch(NvmeDriver &d, const protocol::Range *ranges, uint32_t count) noexcept {
+#else
+bool TrimRequest::publish(void *ctx, const protocol::Range *ranges, uint32_t count, uint64_t *physical) noexcept {
+    auto &d = *g_nvme;
+#endif
     if (!count || count > 256u) return false;
     {
         platform::ScopedIoLock guard(d.lock);
@@ -1258,7 +1284,18 @@ bool trim_batch(NvmeDriver &d, const protocol::Range *ranges, uint32_t count) no
     const uint64_t trim_off = static_cast<uint64_t>(NvmeDriver::kMaxIoSlots) * protocol::page_size;
     mem_copy(d.prp_list_dma.as<uint8_t>() + trim_off, ranges, count * sizeof(protocol::Range));
     platform::dsb_st();
+#ifdef PECTIN_CPP_REFERENCE
     const auto dsm = protocol::deallocate(platform::phys_to_bcm2712_dma(d.prp_list_dma.phys + trim_off), count);
+#else
+    static_cast<TrimRequest *>(ctx)->owner = &d;
+    *physical = d.prp_list_dma.phys + trim_off;
+    return true;
+}
+
+bool TrimRequest::submit(void *ctx, const protocol::Command *command) noexcept {
+    auto &d = *static_cast<TrimRequest *>(ctx)->owner;
+    const auto &dsm = *command;
+#endif
     const bool ok = submit_io_cmd(d, dsm);
     if (ok) __atomic_add_fetch(&d.trim_ops, 1u, __ATOMIC_RELAXED);
     {
@@ -1298,10 +1335,8 @@ IOReturn blk_doUnmap(void *, IOBlockStorageDeviceExtent *extents, uint32_t exten
     }
     return flush_batch() ? kIOReturnSuccess : kIOReturnIOError;
 #else
-    const auto submit = [](const protocol::Range *ranges, uint32_t count) noexcept {
-        return trim_batch(*g_nvme, ranges, count);
-    };
-    return protocol::pectin_nvme_unmap(extents, extentsCount, g_nvme->info.total_blocks, submit)
+    TrimRequest request{};
+    return protocol::pectin_nvme_unmap(extents, extentsCount, g_nvme->info.total_blocks, &request.callbacks)
         ? kIOReturnSuccess : kIOReturnIOError;
 #endif
 }
@@ -1448,6 +1483,7 @@ bool read_temperature_millic(uint32_t *out_millic) noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept {
     if (!g_nvme || !g_nvme->online || !g_nvme->info.supports_trim || block_count == 0u) return false;
     if (start_lba >= g_nvme->info.total_blocks || block_count > (g_nvme->info.total_blocks - start_lba)) {
@@ -1456,6 +1492,7 @@ bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept {
     const protocol::Range r{0u, block_count, start_lba};
     return trim_batch(*g_nvme, &r, 1u);
 }
+#endif
 
 bool raw_disk_for_provider(const IORegistryEntry *provider, storage::RawDiskRef &ref) noexcept {
     if (!provider || !g_nvme || !g_nvme->online || !g_blk_inst) return false;

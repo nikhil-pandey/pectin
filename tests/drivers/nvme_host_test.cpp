@@ -14,6 +14,30 @@
 
 using namespace pectin::nvme::protocol;
 
+#ifndef PECTIN_CPP_REFERENCE
+// Exercise the production DSM builder through a one-range Unmap. The Rust
+// command fixture also checks the original bus address directly.
+static Command deallocate(uint64_t page) {
+    struct Capture {
+        uint64_t physical;
+        Command command;
+    } capture{page, {}};
+    const Trim io{&capture,
+        [](void *ctx, const Range *, uint32_t, uint64_t *physical) noexcept {
+            *physical = static_cast<Capture *>(ctx)->physical;
+            return true;
+        },
+        [](void *ctx, const Command *cmd) noexcept {
+            static_cast<Capture *>(ctx)->command = *cmd;
+            return true;
+        }};
+    const Extent extent{0, 1};
+    const bool ok = pectin_nvme_unmap(&extent, 1, 1, &io);
+    assert(ok);
+    return capture.command;
+}
+#endif
+
 static void smart_requests() {
     using namespace pectin;
     using namespace pectin::nvme::smart;

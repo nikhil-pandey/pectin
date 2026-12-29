@@ -57,7 +57,7 @@ pub unsafe extern "C" fn pectin_rp1_link_speed(cell: *const u8, size: u32) -> u3
 // SAFETY: pcie.hpp passes and returns scalar addresses.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_rp1_dma(physical: u64) -> u64 {
-    pcie::DMA_BASE | physical
+    pcie::dma(physical)
 }
 
 /// # Safety

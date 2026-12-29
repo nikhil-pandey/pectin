@@ -1,0 +1,16 @@
+# Pectin BCM2712 PCIe windows
+
+[RP1](../platform-rp1/src/ffi.rs) and [NVMe](../driver-nvme/src/controller.rs) share the BCM2712 inbound
+window definitions and DMA address calculation from [pcie.hpp](../../platform/bcm2712/pcie.hpp).
+This safe `no_std` library has no native exports or panic handler. Each driver keeps its own static archive.
+
+The 64 GiB BAR4 window on both root complexes exposes physical memory at bus address `1 << 36`. The existing
+address conversion sets that bit with a bitwise OR. It leaves an address with the bit already set unchanged.
+
+NVMe startup resets each queue pair before translating its physical addresses. For
+[discard and unmap](../driver-nvme/src/trim.rs), the [native driver](../../drivers/storage/nvme/nvme_bcm2712.cpp)
+reserves the shared DMA slot, copies the ranges and issues the store barrier. Rust translates the returned physical
+address and encodes a Dataset Management command. Submission releases the same slot even if the command fails.
+
+Run `bazelisk test //crates/platform-pcie:all //crates/platform-rp1:tests //crates/driver-nvme:tests` for the
+hosted checks. Live controller verification remains in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

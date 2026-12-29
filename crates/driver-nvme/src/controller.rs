@@ -48,6 +48,15 @@ pub struct QueueAddresses {
     pub completion: u64,
 }
 
+impl QueueAddresses {
+    fn dma(self) -> Self {
+        Self {
+            submission: pectin_platform_pcie::dma(self.submission),
+            completion: pectin_platform_pcie::dma(self.completion),
+        }
+    }
+}
+
 pub fn start(
     mut write: impl FnMut(u32, u32),
     mut wait: impl FnMut(bool) -> bool,
@@ -68,7 +77,7 @@ pub fn start(
     if !wait(false) {
         return false;
     }
-    let admin = prepare(0);
+    let admin = prepare(0).dma();
     write(QUEUE_SIZES, (ADMIN_DEPTH - 1) * 0x10001);
     write(SUBMISSIONS, admin.submission as u32);
     write(SUBMISSIONS + 4, (admin.submission >> 32) as u32);
@@ -81,7 +90,7 @@ pub fn start(
     }
 
     // Reset the I/O pair only after Set Features has succeeded.
-    let data = prepare(1);
+    let data = prepare(1).dma();
     submit(&Command::create(false, IO_DEPTH, data.completion))
         && submit(&Command::create(true, IO_DEPTH, data.submission))
 }

@@ -221,6 +221,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-nvme"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-pcie",
+]
 
 [[package]]
 name = "pectin-driver-nvram"
@@ -392,11 +395,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pectin-platform-pcie"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-platform-rp1"
 version = "0.1.0"
 dependencies = [
  "pectin-kernel-io-pages",
  "pectin-platform-firmware",
+ "pectin-platform-pcie",
 ]
 
 [[package]]

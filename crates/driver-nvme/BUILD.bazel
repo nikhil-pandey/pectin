@@ -24,6 +24,7 @@ rust_static_library(
     crate_name = "pectin_driver_nvme",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/platform-pcie"],
 )
 
 rust_test(
@@ -32,16 +33,23 @@ rust_test(
     srcs = NVME_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/platform-pcie"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-nvme", ":unit"],
+    targets = [
+        ":driver-nvme",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-nvme", ":unit"],
+    targets = [
+        ":driver-nvme",
+        ":unit",
+    ],
 )
 
 test_suite(

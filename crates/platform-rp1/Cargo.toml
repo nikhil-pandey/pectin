@@ -11,3 +11,4 @@ crate-type = ["staticlib"]
 [dependencies]
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
 pectin-platform-firmware = { path = "../platform-firmware" }
+pectin-platform-pcie = { path = "../platform-pcie" }

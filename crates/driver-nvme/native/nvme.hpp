@@ -71,6 +71,13 @@ struct Startup {
     bool (*submit)(void *, const Command *) noexcept;
 };
 
+// Each successful publication reserves one physical DMA page until submit.
+struct Trim {
+    void *context;
+    bool (*publish)(void *, const Range *, uint32_t, uint64_t *physical) noexcept;
+    bool (*submit)(void *, const Command *) noexcept;
+};
+
 struct Appended {
     uint64_t first;
     uint32_t count;
@@ -95,6 +102,8 @@ static_assert(sizeof(Startup) == 48 && alignof(Startup) == 8);
 static_assert(offsetof(Startup, context) == 0 && offsetof(Startup, write) == 8);
 static_assert(offsetof(Startup, wait) == 16 && offsetof(Startup, prepare) == 24);
 static_assert(offsetof(Startup, publish) == 32 && offsetof(Startup, submit) == 40);
+static_assert(sizeof(Trim) == 24 && alignof(Trim) == 8);
+static_assert(offsetof(Trim, context) == 0 && offsetof(Trim, publish) == 8 && offsetof(Trim, submit) == 16);
 static_assert(sizeof(Appended) == 16 && alignof(Appended) == 8 && offsetof(Appended, first) == 0);
 static_assert(offsetof(Appended, count) == 8 && offsetof(Appended, valid) == 12);
 
@@ -112,10 +121,8 @@ Command pectin_nvme_transfer(bool, uint64_t, uint32_t, uint64_t, uint64_t) noexc
 Command pectin_nvme_flush() noexcept;
 Command pectin_nvme_write_cache(bool) noexcept;
 Command pectin_nvme_write_cache_state() noexcept;
-Command pectin_nvme_deallocate(uint64_t, uint32_t) noexcept;
-bool pectin_nvme_discard(uint64_t, uint64_t, bool (*)(uint64_t, uint32_t) noexcept) noexcept;
-bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t,
-                       bool (*)(const Range *, uint32_t) noexcept) noexcept;
+bool pectin_nvme_discard(uint64_t, uint64_t, uint64_t (*capacity)() noexcept, const Trim *) noexcept;
+bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t, const Trim *) noexcept;
 Command pectin_nvme_host_memory(uint32_t, uint32_t, uint64_t, uint32_t) noexcept;
 HostMemoryPlan pectin_nvme_plan(uint32_t, uint32_t, uint32_t, uint16_t, uint64_t) noexcept;
 bool pectin_nvme_usable(uint64_t, uint64_t) noexcept;
@@ -166,7 +173,6 @@ inline Command transfer(bool write, uint64_t lba, uint32_t blocks, uint64_t firs
 inline Command flush() noexcept { return pectin_nvme_flush(); }
 inline Command write_cache(bool enable) noexcept { return pectin_nvme_write_cache(enable); }
 inline Command write_cache_state() noexcept { return pectin_nvme_write_cache_state(); }
-inline Command deallocate(uint64_t range, uint32_t count = 1) noexcept { return pectin_nvme_deallocate(range, count); }
 inline Command host_memory(uint32_t flags, uint32_t pages, uint64_t list, uint32_t entries) noexcept {
     return pectin_nvme_host_memory(flags, pages, list, entries);
 }

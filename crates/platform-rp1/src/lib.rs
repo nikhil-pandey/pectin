@@ -7,8 +7,9 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+use pectin_platform_pcie as pcie;
+
 mod endpoint;
 mod ffi;
 mod firmware;
 mod msi;
-mod pcie;

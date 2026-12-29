@@ -1,4 +1,5 @@
 //! BCM2712 inbound windows from platform/bcm2712/pcie.hpp at fa7c578.
+#![no_std]
 #![forbid(unsafe_code)]
 
 pub trait Registers {
@@ -6,7 +7,12 @@ pub trait Registers {
     fn write(&self, offset: u32, value: u32);
 }
 
-pub const DMA_BASE: u64 = 1 << 36;
+const DMA_BASE: u64 = 1 << 36;
+
+/// Both PCIe root complexes expose the same BAR4 alias for physical memory.
+pub const fn dma(physical: u64) -> u64 {
+    DMA_BASE | physical
+}
 
 pub fn link_speed(cell: Option<[u8; 4]>) -> u32 {
     cell.map(u32::from_be_bytes)

@@ -16,12 +16,12 @@ RP1_SRCS = [
     "src/firmware/header.rs",
     "src/lib.rs",
     "src/msi.rs",
-    "src/pcie.rs",
 ]
 
 RP1_DEPS = [
     "//crates/kernel-io-pages",
     "//crates/platform-firmware",
+    "//crates/platform-pcie",
 ]
 
 rust_static_library(

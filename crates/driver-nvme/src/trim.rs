@@ -1,6 +1,9 @@
 //! Discard and unmap ranges from drivers/storage/nvme/nvme_bcm2712.cpp.
 #![forbid(unsafe_code)]
 
+use crate::queue::Command;
+use pectin_platform_pcie::dma;
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Extent {
@@ -35,13 +38,31 @@ impl Iterator for Extent {
     }
 }
 
-// Discard checks each chunk in trim_range. An oversized request may already
-// have submitted a valid prefix before the first out-of-bounds chunk.
-pub fn discard(mut extent: Extent, mut submit: impl FnMut(u64, u32) -> bool) -> bool {
-    extent.all(|range| submit(range.start, range.blocks))
+pub trait Device {
+    /// A successful publication reserves the DMA slot until the matching submit.
+    fn publish(&self, batch: &[Range]) -> Option<u64>;
+    fn submit(&self, command: &Command) -> bool;
 }
 
-pub fn unmap(extents: &[Extent], total: u64, mut submit: impl FnMut(&[Range]) -> bool) -> bool {
+fn send(io: &impl Device, batch: &[Range]) -> bool {
+    let Some(physical) = io.publish(batch) else {
+        return false;
+    };
+    // Nothing may exit early after publication. Submit releases the slot
+    // even when the controller rejects the command.
+    io.submit(&Command::deallocate(dma(physical), batch.len() as u32))
+}
+
+// Discard checks each chunk against the live drive. An oversized request may already
+// have submitted a valid prefix before the first out-of-bounds chunk.
+pub fn discard(mut extent: Extent, capacity: impl Fn() -> u64, io: &impl Device) -> bool {
+    extent.all(|range| {
+        let total = capacity();
+        range.start < total && u64::from(range.blocks) <= total - range.start && send(io, &[range])
+    })
+}
+
+pub fn unmap(extents: &[Extent], total: u64, io: &impl Device) -> bool {
     let mut batch = [Range::default(); 64];
     let mut count = 0;
     for &extent in extents {
@@ -60,12 +81,12 @@ pub fn unmap(extents: &[Extent], total: u64, mut submit: impl FnMut(&[Range]) ->
             *slot = range;
             count += 1;
             if count == batch.len() {
-                if !submit(&batch) {
+                if !send(io, &batch) {
                     return false;
                 }
                 count = 0;
             }
         }
     }
-    count == 0 || batch.get(..count).is_some_and(submit)
+    count == 0 || batch.get(..count).is_some_and(|ranges| send(io, ranges))
 }
