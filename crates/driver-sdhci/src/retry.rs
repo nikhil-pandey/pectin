@@ -63,9 +63,8 @@ fn attempts(port: &impl Port, blocks: u32, settings: Settings) -> bool {
                 index: 12,
                 parameter: 0,
                 flags: 0x1b,
-                bytes: 0,
             };
-            stop.execute(host);
+            stop.execute(host, Some(&mut [0; 4]), &mut []);
         }
         if attempt.retune {
             let result = bus::tune(tuner);

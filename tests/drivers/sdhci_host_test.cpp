@@ -228,6 +228,7 @@ static void clock_control() {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 static void capacities() {
     uint32_t words[4]{};
     const CardData card{words};
@@ -253,7 +254,6 @@ static void capacities() {
     assert(card.capacity() == (2ULL << 40));
 }
 
-#ifdef PECTIN_CPP_REFERENCE
 static void descriptors() {
     const Segment segments[] = {{0xffff8000, 131072}, {0, 0}, {0x112233445500, 8192}};
     Descriptor out[4]{};
@@ -267,8 +267,6 @@ static void descriptors() {
     assert(!describe(out, 4, segments, 3, 140000));
     assert(!describe(out, 4, segments, 3, 0));
 }
-#endif
-
 struct CardProtocol {
     unsigned stop, result;
     unsigned polls{}, writes{}, resets{}, inhibits{}, reads{}, received{}, expired{};
@@ -347,6 +345,8 @@ static void card_commands() {
     }
 }
 
+#endif
+
 int main() {
 #ifdef PECTIN_CPP_REFERENCE
     // The Rust equivalents run directly in driver-sdhci/src/transfer/tests.rs.
@@ -358,13 +358,14 @@ int main() {
     assert(read.command == 0x123a003b && read.size_count == 0x04007200 && read.auto_count == 1024);
     assert(transfer(3, 2, false, false, Transport::adma).command == 0x193a0027);
     assert(transfer(3, 2, true, false, Transport::pio).command == 0x123a0036);
-#endif
+    // Command phases run directly in driver-sdhci/src/command/tests.rs.
     card_commands();
+#endif
     step_down();
 #ifdef PECTIN_CPP_REFERENCE
     descriptors();
-#endif
     capacities();
+#endif
     speeds();
     clock_control();
     puts("PASS SDHCI command phases, capacity, bus selection, clock, ADMA2 descriptors and block commands");

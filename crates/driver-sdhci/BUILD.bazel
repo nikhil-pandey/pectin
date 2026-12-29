@@ -25,9 +25,11 @@ SDHCI_SRCS = [
     "src/ffi/command.rs",
     "src/ffi/engine.rs",
     "src/ffi/retry.rs",
+    "src/ffi/start.rs",
     "src/identity.rs",
     "src/lib.rs",
     "src/retry.rs",
+    "src/start.rs",
     "src/transfer.rs",
 ]
 
@@ -43,6 +45,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = SDHCI_SRCS + [
+        "src/command/tests.rs",
         "src/tests.rs",
         "src/transfer/tests.rs",
     ],

@@ -4,7 +4,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use super::command::Callbacks;
 use super::retry::{Ops, Transfer};
-use crate::bus::{self, Capabilities, Health, Port, SwitchStatus, Tuning};
+use crate::bus::{self, Capabilities, Health, Port, Tuning};
 use crate::command::Host;
 
 #[repr(C)]
@@ -27,7 +27,6 @@ pub struct Tuner<'a> {
 pub struct Card<'a> {
     context: *mut c_void,
     tuner: &'a Tuner<'a>,
-    status: *const [u8; 64],
     log_capabilities: unsafe extern "C" fn(*mut c_void, Capabilities),
     time_left: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
     read_control1: unsafe extern "C" fn(*mut c_void) -> u32,
@@ -55,15 +54,15 @@ const _: () = {
     assert!(offset_of!(Tuner, context) == 0 && offset_of!(Tuner, commands) == 8);
     assert!(offset_of!(Tuner, read_control2) == 16 && offset_of!(Tuner, write_control2) == 24);
     assert!(offset_of!(Tuner, deadline) == 32 && offset_of!(Tuner, expired) == 40);
-    assert!(size_of::<Card>() == 120 && align_of::<Card>() == 8);
+    assert!(size_of::<Card>() == 112 && align_of::<Card>() == 8);
     assert!(offset_of!(Card, context) == 0 && offset_of!(Card, tuner) == 8);
-    assert!(offset_of!(Card, status) == 16 && offset_of!(Card, log_capabilities) == 24);
-    assert!(offset_of!(Card, time_left) == 32 && offset_of!(Card, read_control1) == 40);
-    assert!(offset_of!(Card, write_control1) == 48 && offset_of!(Card, prepare_clock) == 56);
-    assert!(offset_of!(Card, start_clock) == 64 && offset_of!(Card, retry) == 72);
-    assert!(offset_of!(Card, blocks) == 80 && offset_of!(Card, reader) == 88);
-    assert!(offset_of!(Card, snapshot) == 96 && offset_of!(Card, matches) == 104);
-    assert!(offset_of!(Card, log_tuning) == 112);
+    assert!(offset_of!(Card, log_capabilities) == 16);
+    assert!(offset_of!(Card, time_left) == 24 && offset_of!(Card, read_control1) == 32);
+    assert!(offset_of!(Card, write_control1) == 40 && offset_of!(Card, prepare_clock) == 48);
+    assert!(offset_of!(Card, start_clock) == 56 && offset_of!(Card, retry) == 64);
+    assert!(offset_of!(Card, blocks) == 72 && offset_of!(Card, reader) == 80);
+    assert!(offset_of!(Card, snapshot) == 88 && offset_of!(Card, matches) == 96);
+    assert!(offset_of!(Card, log_tuning) == 104);
 };
 
 impl bus::Tuner for Tuner<'_> {
@@ -95,12 +94,6 @@ impl bus::Tuner for Tuner<'_> {
 impl Port for Card<'_> {
     fn tuner(&self) -> &impl bus::Tuner {
         self.tuner
-    }
-
-    fn switch_status(&self) -> SwitchStatus {
-        // SAFETY: A successful CMD6 filled the native 64-byte buffer and ran
-        // the PIO barrier. Copy the fields before the next command can write.
-        SwitchStatus::decode(unsafe { &*self.status })
     }
 
     fn log_capabilities(&self, caps: Capabilities) {
@@ -168,11 +161,10 @@ impl Port for Card<'_> {
 
 /// # Safety
 /// Lend immutable callback tables paired with a live, serialized card for the
-/// entire call. All callbacks must be synchronous and non-throwing. Each CMD6
-/// receive must fill the same 64-byte status buffer, exclusively during PIO.
-/// Retain four CMD12 reply words, a transfer request and the controller's
+/// entire call. Access each command result only during its synchronous,
+/// non-throwing callback. Retain the transfer request and the controller
 /// bounce buffer with space for a 2 KiB snapshot at byte 4096. A reentrant
-/// negotiation needs independent request and reply storage. Each verification
+/// negotiation needs independent request storage. Each verification
 /// read must meet the same buffer and descriptor rules as pectin_sdhci_retry.
 // SAFETY: native/bus.hpp supplies the record and retains the card and its I/O buffers.
 #[unsafe(no_mangle)]

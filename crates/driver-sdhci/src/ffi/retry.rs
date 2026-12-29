@@ -148,7 +148,8 @@ impl Port for Transfer<'_> {
 
 /// # Safety
 /// Hold the controller lock and lend immutable callback tables, the matching
-/// request, a valid transfer buffer and four writable response words throughout.
+/// request and a valid transfer buffer throughout. Access each command result
+/// only during its synchronous callback.
 /// For ADMA, lend initialized segments and a separate, aligned descriptor
 /// table with exclusive CPU access between the inhibit wait and cache clean.
 /// Keep the data buffer mapped throughout DMA. PIO accesses one block at a time.

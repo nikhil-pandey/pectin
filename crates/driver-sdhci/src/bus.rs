@@ -79,7 +79,6 @@ pub struct Tuning {
 
 pub trait Port {
     fn tuner(&self) -> &impl Tuner;
-    fn switch_status(&self) -> SwitchStatus;
     fn log_capabilities(&self, caps: Capabilities);
     fn time_left(&self, stage: &'static CStr) -> bool;
     fn read_control1(&self) -> u32;
@@ -99,17 +98,16 @@ fn read_block(index: u32, parameter: u32) -> Request {
         index,
         parameter,
         flags: 0x3a,
-        bytes: 64,
     }
 }
 
-pub struct SwitchStatus {
+struct SwitchStatus {
     caps: Capabilities,
     selected: u8,
 }
 
 impl SwitchStatus {
-    pub fn decode(bytes: &[u8; 64]) -> Self {
+    fn decode(bytes: &[u8; 64]) -> Self {
         Self {
             caps: Capabilities {
                 access: bytes[13],
@@ -121,9 +119,10 @@ impl SwitchStatus {
 }
 
 fn switch(card: &impl Port, parameter: u32) -> Option<SwitchStatus> {
+    let mut status = [0; 64];
     read_block(6, parameter)
-        .execute(card.tuner().commands())
-        .then(|| card.switch_status())
+        .execute(card.tuner().commands(), None, &mut status)
+        .then(|| SwitchStatus::decode(&status))
 }
 
 fn capabilities(card: &impl Port) -> Capabilities {
@@ -158,7 +157,7 @@ pub fn tune(port: &impl Tuner) -> Tuning {
     while loops <= 40 && !port.expired(end) {
         // CMD19 polls Buffer Read Ready itself. The controller consumes
         // the tuning block without a host payload read.
-        read_block(19, 0).start(|register, value| host.write(register, value));
+        read_block(19, 0).start(64, |register, value| host.write(register, value));
         let status = host.poll(READABLE, 10_000, 0);
         if status != 0 {
             host.write(Register::Interrupt, status);

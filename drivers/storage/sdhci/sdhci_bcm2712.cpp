@@ -18,6 +18,7 @@
 #include "card_layout.hpp"
 #ifndef PECTIN_CPP_REFERENCE
 #include "../../../crates/driver-sdhci/native/retry.hpp"
+#include "../../../crates/driver-sdhci/native/start.hpp"
 #include "../../../crates/driver-sdhci/native/identity.hpp"
 #endif
 #include "boot_device.hpp"
@@ -458,6 +459,7 @@ struct CardPort {
     }
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 bool send_cmd(uint32_t index, uint32_t parameter, uint32_t response, uint32_t *reply) noexcept {
     CardPort port;
     return command::execute(g_ctl.mmio, port, {index, parameter, response}, reply, nullptr);
@@ -468,10 +470,14 @@ bool read_small_pio(uint32_t index, uint32_t parameter, uint32_t count, uint8_t 
     return command::execute(g_ctl.mmio, port, command::read(index, parameter, count), nullptr, bytes);
 }
 
+#endif
+
 /* SD 3.01 CMD11 3.3V -> 1.8V signaling switch (uses gio_aon pin 3 = 1) */
 bool switch_to_1v8_signaling() noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     uint32_t resp[4] = {};
     if (!send_cmd(11u, 0u, kResp48, resp)) return false;
+#endif
 
     /* 1. Stop SDCLK and wait for DAT[3:0] (PSTATE bits [23:20]) to go LOW */
     uint32_t clk = g_ctl.mmio.rd32(kRegClockCtl);
@@ -813,8 +819,7 @@ bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept
     return ok;
 }
 #else
-// Each transfer retains its request and CMD12 response words across all
-// retries. Reinitialization can enter transfer again with a separate context.
+// Reinitialization can enter transfer again with a separate request.
 struct RetryRequest {
     uint64_t lba;
     uint32_t count;
@@ -939,10 +944,8 @@ constexpr RetryOps kRetryOps{
 
 bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
     RetryRequest request{lba, count, is_read, buf};
-    uint32_t reply[4];
     TuningPort port;
-    command::Exchange<TuningPort, TuningPort> state{port, port, reply, nullptr, 0};
-    const auto commands = command::callbacks(state);
+    const auto commands = command::callbacks(port);
     const auto tuner = bus::make_tuner(port, commands);
     return pectin_sdhci_retry(&kRetryOps, &tuner, &request, count);
 }
@@ -1188,6 +1191,59 @@ struct CardBus : TuningPort {
     }
 };
 
+#ifndef PECTIN_CPP_REFERENCE
+static_assert(kRespNone == 0 && kResp136 == 9 && kResp48 == 0x1a && kResp48NoCrc == 2 && kResp48Busy == 0x1b);
+static_assert(kAcmd41TimeoutUs == 1000000);
+
+constexpr StartOps kStartOps{
+    []() noexcept { return now_usec(); },
+    [](uint32_t us) noexcept { udelay(us); },
+    [](uint32_t index) noexcept {
+        if (index == 0) g_cmd0_failed = true;
+        if (index == 11)
+            klog("[pectin:sd] CMD11 1.8V switch failed -> retrying clean 3.3V init\n");
+        else
+            klog("[pectin:sd] CMD%u failed\n", index);
+    },
+    [](const PowerReport *r) noexcept {
+        if (!r->ready) {
+            g_no_card_response = r->no_response;
+            klog("[pectin:sd] ACMD41 timeout after %llu ms (%u tries, CMD55 fail=%u ACMD41 fail=%u, v2=%d ocr=0x%08x) "
+                 "-> card not usable\n",
+                 static_cast<unsigned long long>(r->ms), r->attempts, r->cmd55_failures,
+                 r->acmd41_failures, r->v2 ? 1 : 0, r->ocr);
+        } else {
+            klog("[pectin:sd] ACMD41 ready after %llu ms (%u tries, v2=%d ocr=0x%08x)\n",
+                 static_cast<unsigned long long>(r->ms), r->attempts, r->v2 ? 1 : 0, r->ocr);
+        }
+    },
+    [](bool high_capacity) noexcept { g_ctl.sdhc = high_capacity; },
+    switch_to_1v8_signaling,
+    [](uint32_t ocr) noexcept {
+        g_ctl.uhs_1v8 = true;
+        klog("[pectin:sd] CMD11 1.8V UHS-I signaling switch OK! (ocr=0x%08x)\n", ocr);
+    },
+    []() noexcept { return pass_budget_ok("CMD2"); },
+    [](const uint32_t *words) noexcept {
+        for (unsigned i = 0; i < 4; ++i) g_ctl.cid[i] = words[i];
+    },
+    [](uint32_t address) noexcept { g_ctl.rca = address; },
+    [](uint64_t bytes, uint64_t blocks) noexcept {
+        g_ctl.capacity_bytes = bytes;
+        g_ctl.block_count = blocks;
+    },
+    []() noexcept { g_ctl.mmio.wr32(kRegHostCtl1, 0x00000F02u); },
+    [](const uint8_t *scr, bool counted) noexcept {
+        for (unsigned i = 0; i < 8; ++i) g_ctl.scr[i] = scr[i];
+        g_ctl.has_scr = true;
+        g_ctl.has_cmd23 = counted;
+        klog("[pectin:sd] SCR=%02x%02x%02x%02x cmd23=%d\n",
+             scr[0], scr[1], scr[2], scr[3], counted ? 1 : 0);
+    },
+    [](uint8_t speed) noexcept { g_ctl.speed_class = speed; },
+};
+#endif
+
 bool init_card_pass(bool allow_uhs_1v8) noexcept {
     g_cmd0_failed = false;
     g_no_card_response = false;
@@ -1235,6 +1291,7 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
 
     if (!set_clock(400000u)) return false;
 
+#ifdef PECTIN_CPP_REFERENCE
     uint32_t resp[4] = {};
     if (!send_cmd(0u, 0u, kRespNone, nullptr)) {
         g_cmd0_failed = true;
@@ -1243,7 +1300,6 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     }
     udelay(2000u);
 
-#ifdef PECTIN_CPP_REFERENCE
     const bool v2 = send_cmd(8u, 0x000001AAu, kResp48, resp) && ((resp[0] & 0xFFFu) == 0x1AAu);
     /* Request HCS (SDHC/SDXC), XPC (Max Performance power budget), and S18R (1.8V UHS-I!) */
     uint32_t acmd41_arg = 0x00FF8000u;
@@ -1251,13 +1307,6 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
         acmd41_arg |= 0x40000000u | 0x10000000u;
         if (allow_uhs_1v8) acmd41_arg |= 0x01000000u;  /* S18R */
     }
-#else
-    const bool cmd8_ok = send_cmd(8u, 0x000001AAu, kResp48, resp);
-    const auto request = pectin_sdhci_power_request(cmd8_ok, resp[0], allow_uhs_1v8);
-    const bool v2 = request.v2;
-    const uint32_t acmd41_arg = request.argument;
-    PowerStatus power{};
-#endif
 
     /* SD Physical Layer Spec 4.2.3: repeat ACMD41 until the card leaves the busy state, for at
      * most 1 s from the first ACMD41. Bounded by elapsed time, not attempts. */
@@ -1272,30 +1321,19 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
             ++cmd55_fail;
         } else if (send_cmd(41u, acmd41_arg, kResp48NoCrc, resp)) {
             ocr = resp[0];
-#ifdef PECTIN_CPP_REFERENCE
             if ((ocr & 0x80000000u) != 0u) {
                 ready = true;
                 break;
             }
-#endif
         } else {
             ++acmd41_fail;
         }
-#ifndef PECTIN_CPP_REFERENCE
-        power = pectin_sdhci_power_status(ocr, v2, allow_uhs_1v8, attempts, cmd55_fail);
-        ready = power.ready;
-        if (ready) break;
-#endif
         if (acmd_dl.expired()) break;
         udelay(2000u);
     }
     const uint64_t acmd_ms = (now_usec() - acmd_t0) / 1000ULL;
     if (!ready) {
-#ifdef PECTIN_CPP_REFERENCE
         g_no_card_response = !v2 && cmd55_fail == attempts;
-#else
-        g_no_card_response = power.no_response;
-#endif
         klog("[pectin:sd] ACMD41 timeout after %llu ms (%u tries, CMD55 fail=%u ACMD41 fail=%u, v2=%d ocr=0x%08x) "
              "-> card not usable\n",
              static_cast<unsigned long long>(acmd_ms), attempts, cmd55_fail, acmd41_fail, v2 ? 1 : 0, ocr);
@@ -1303,15 +1341,10 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     }
     klog("[pectin:sd] ACMD41 ready after %llu ms (%u tries, v2=%d ocr=0x%08x)\n",
          static_cast<unsigned long long>(acmd_ms), attempts, v2 ? 1 : 0, ocr);
-#ifdef PECTIN_CPP_REFERENCE
     g_ctl.sdhc = ((ocr & 0x40000000u) != 0u);
 
     /* Execute SD 3.01 CMD11 1.8V voltage switch if card accepted S18A */
     if (allow_uhs_1v8 && ((ocr & 0x01000000u) != 0u)) {
-#else
-    g_ctl.sdhc = power.high_capacity;
-    if (power.switch_1v8) {
-#endif
         if (switch_to_1v8_signaling()) {
             g_ctl.uhs_1v8 = true;
             klog("[pectin:sd] CMD11 1.8V UHS-I signaling switch OK! (ocr=0x%08x)\n", ocr);
@@ -1372,6 +1405,14 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     if (send_cmd(55u, g_ctl.rca, kResp48, resp) && read_small_pio(13u, 0u, 64u, ssr)) {
         g_ctl.speed_class = ssr[8];
     }
+#else
+    TuningPort hardware;
+    const auto commands = command::callbacks(hardware);
+    const auto tuner = bus::make_tuner(hardware, commands);
+    const auto card = pectin_sdhci_identify(&kStartOps, &tuner, allow_uhs_1v8);
+    if (!card.ok) return false;
+    const uint32_t cid3 = card.cid3, cid2 = card.cid2, csd_ver = card.version;
+#endif
 
     if (!pass_budget_ok("bus speed switch")) return false;
     int max_mhz = 200;

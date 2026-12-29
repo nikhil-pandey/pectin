@@ -11,12 +11,6 @@ enum Register : uint32_t {
 enum Event : uint32_t { complete = 1, finished = 2, readable = 32, error = 0x8000 };
 constexpr uint64_t timeout = 100000, busy_timeout = 500000, block_timeout = 1000000;
 
-struct Request {
-    unsigned index;
-    uint32_t parameter, flags;
-    unsigned bytes = 0;
-};
-
 using Write = void (*)(void *, uint32_t, uint32_t) noexcept;
 
 struct Callbacks {
@@ -27,69 +21,33 @@ struct Callbacks {
     void (*recover)(void *) noexcept;
     void (*inhibited)(void *, unsigned) noexcept;
     void (*busy_expired)(void *, unsigned) noexcept;
-    void (*receive)(void *) noexcept;
-    void (*reply)(void *) noexcept;
+    void (*receive)(void *, uint8_t *, unsigned) noexcept;
+    uint32_t (*read)(void *, uint32_t) noexcept;
 };
 
-static_assert(sizeof(Request) == 16 && alignof(Request) == 4);
-static_assert(offsetof(Request, index) == 0 && offsetof(Request, parameter) == 4);
-static_assert(offsetof(Request, flags) == 8 && offsetof(Request, bytes) == 12);
 static_assert(sizeof(Callbacks) == 72 && alignof(Callbacks) == 8);
 static_assert(offsetof(Callbacks, context) == 0 && offsetof(Callbacks, write) == 8);
 static_assert(offsetof(Callbacks, available) == 16 && offsetof(Callbacks, poll) == 24);
 static_assert(offsetof(Callbacks, recover) == 32 && offsetof(Callbacks, inhibited) == 40);
 static_assert(offsetof(Callbacks, busy_expired) == 48 && offsetof(Callbacks, receive) == 56);
-static_assert(offsetof(Callbacks, reply) == 64);
+static_assert(offsetof(Callbacks, read) == 64);
 
-extern "C" bool pectin_sdhci_execute(Request, const Callbacks *) noexcept;
-
-constexpr Request read(unsigned index, uint32_t parameter, unsigned bytes) {
-    return {index, parameter, 0x3a, bytes};
-}
-
-// Both references may denote the same object. The caller lends this record
-// and its native buffers only for the synchronous command or negotiation.
-template<class IO, class Host>
-struct Exchange {
-    IO &io;
-    Host &host;
-    uint32_t *reply;
-    uint8_t *payload;
-    unsigned bytes;
-};
-
-template<class IO, class Host>
-Callbacks callbacks(Exchange<IO, Host> &context) {
-    using Context = Exchange<IO, Host>;
+// Only the synchronous callback borrows the current command's result.
+template<class Port>
+constexpr Callbacks callbacks(Port &port) {
     return {
-        &context,
-        [](void *p, uint32_t offset, uint32_t value) noexcept {
-            static_cast<Context *>(p)->io.wr32(offset, value);
-        },
-        [](void *p, unsigned mask) noexcept { return static_cast<Context *>(p)->host.available(mask); },
+        &port,
+        [](void *p, uint32_t offset, uint32_t value) noexcept { static_cast<Port *>(p)->wr32(offset, value); },
+        [](void *p, unsigned mask) noexcept { return static_cast<Port *>(p)->available(mask); },
         [](void *p, Event event, uint64_t budget, unsigned spins) noexcept {
-            return static_cast<Context *>(p)->host.poll(event, budget, spins);
+            return static_cast<Port *>(p)->poll(event, budget, spins);
         },
-        [](void *p) noexcept { static_cast<Context *>(p)->host.recover(); },
-        [](void *p, unsigned index) noexcept { static_cast<Context *>(p)->host.inhibited(index); },
-        [](void *p, unsigned index) noexcept { static_cast<Context *>(p)->host.busy_expired(index); },
-        [](void *p) noexcept {
-            auto &ctx = *static_cast<Context *>(p);
-            ctx.host.receive(ctx.payload, ctx.bytes);
-        },
-        [](void *p) noexcept {
-            auto &ctx = *static_cast<Context *>(p);
-            if (ctx.reply)
-                for (unsigned i = 0; i < 4; ++i) ctx.reply[i] = ctx.io.rd32(response + i * 4);
-        },
+        [](void *p) noexcept { static_cast<Port *>(p)->recover(); },
+        [](void *p, unsigned index) noexcept { static_cast<Port *>(p)->inhibited(index); },
+        [](void *p, unsigned index) noexcept { static_cast<Port *>(p)->busy_expired(index); },
+        [](void *p, uint8_t *bytes, unsigned count) noexcept { static_cast<Port *>(p)->receive(bytes, count); },
+        [](void *p, uint32_t offset) noexcept { return static_cast<Port *>(p)->rd32(offset); },
     };
-}
-
-template<class IO, class Host>
-bool execute(IO &io, Host &host, Request request, uint32_t *reply, uint8_t *payload) {
-    Exchange<IO, Host> context{io, host, reply, payload, request.bytes};
-    const auto commands = callbacks(context);
-    return pectin_sdhci_execute(request, &commands);
 }
 
 } // namespace pectin::sdhci::command

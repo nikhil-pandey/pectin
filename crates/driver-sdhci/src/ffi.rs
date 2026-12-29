@@ -9,6 +9,7 @@ mod card;
 mod command;
 mod engine;
 mod retry;
+mod start;
 
 use core::ffi::c_char;
 use core::mem::{align_of, offset_of, size_of};
@@ -28,18 +29,6 @@ const _: () = {
     assert!(offset_of!(Cid, manufacturer) == 6 && offset_of!(Cid, name) == 7);
     assert!(offset_of!(Cid, revision) == 13 && offset_of!(Cid, date) == 17);
 };
-
-// SAFETY: The native reader passes the high CSD response word by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_version(word3: u32) -> u32 {
-    transfer::version(word3)
-}
-
-// SAFETY: Only the three CSD words containing capacity fields are needed.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_capacity(word1: u32, word2: u32, word3: u32) -> u64 {
-    transfer::capacity(word1, word2, word3)
-}
 
 // SAFETY: Both native frequencies and the returned control word are scalars.
 #[unsafe(no_mangle)]

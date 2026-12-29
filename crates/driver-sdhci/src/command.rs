@@ -1,12 +1,19 @@
 //! BCM2712 command phases from drivers/storage/sdhci/command.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[repr(u32)]
 pub enum Register {
     AutoCount = 0x00,
     Block = 0x04,
     Argument = 0x08,
     Issue = 0x0c,
+    Response0 = 0x10,
+    Response1 = 0x14,
+    Response2 = 0x18,
+    Response3 = 0x1c,
     Control = 0x28,
     Interrupt = 0x30,
     AutoError = 0x3c,
@@ -24,12 +31,10 @@ pub(crate) const TIMEOUT: u64 = 100_000;
 const BUSY_TIMEOUT: u64 = 500_000;
 pub(crate) const BLOCK_TIMEOUT: u64 = 1_000_000;
 
-#[repr(C)]
 pub struct Request {
     pub index: u32,
     pub parameter: u32,
     pub flags: u32,
-    pub bytes: u32,
 }
 
 pub trait Host {
@@ -39,8 +44,8 @@ pub trait Host {
     fn recover(&self);
     fn inhibited(&self, index: u32);
     fn busy_expired(&self, index: u32);
-    fn receive(&self);
-    fn reply(&self);
+    fn receive(&self, bytes: &mut [u8]);
+    fn read(&self, offset: Register) -> u32;
 }
 
 impl Request {
@@ -48,15 +53,15 @@ impl Request {
         self.flags & 3 == 3
     }
 
-    pub fn start(&self, write: impl Fn(Register, u32)) {
+    pub fn start(&self, bytes: u32, write: impl Fn(Register, u32)) {
         write(Interrupt, u32::MAX);
-        if self.bytes != 0 {
-            write(Block, 0x17000 | (self.bytes & 0xfff));
+        if bytes != 0 {
+            write(Block, 0x17000 | (bytes & 0xfff));
         }
         write(Argument, self.parameter);
         // The controller combines Transfer Mode and Command into one write.
         let code = ((self.index & 63) << 24) | ((self.flags & 255) << 16);
-        write(Issue, code | if self.bytes == 0 { 0 } else { 0x10 });
+        write(Issue, code | if bytes == 0 { 0 } else { 0x10 });
     }
 
     fn wait(&self, host: &impl Host, event: u32, budget: u64, spins: u32) -> bool {
@@ -75,9 +80,15 @@ impl Request {
         false
     }
 
-    pub fn execute(&self, host: &impl Host) -> bool {
+    pub fn execute(
+        &self,
+        host: &impl Host,
+        reply: Option<&mut [u32; 4]>,
+        payload: &mut [u8],
+    ) -> bool {
+        let bytes = payload.len() as u32;
         // CMD12 must be allowed to stop an ongoing transfer.
-        let data = self.bytes != 0;
+        let data = bytes != 0;
         let inhibit = if data || (self.busy() && self.index != 12) {
             3
         } else {
@@ -89,7 +100,7 @@ impl Request {
             }
             return false;
         }
-        self.start(|offset, value| host.write(offset, value));
+        self.start(bytes, |offset, value| host.write(offset, value));
         let timeout = if self.index == 0 { 10_000 } else { TIMEOUT };
         if !self.wait(host, COMPLETE, timeout, if data { 0 } else { 256 }) {
             return false;
@@ -98,7 +109,7 @@ impl Request {
             if !self.wait(host, READABLE, BLOCK_TIMEOUT, 0) {
                 return false;
             }
-            host.receive();
+            host.receive(payload);
             return self.wait(host, FINISHED, TIMEOUT, 0);
         }
         if self.busy() {
@@ -107,7 +118,14 @@ impl Request {
             }
             host.available(2);
         }
-        host.reply();
+        if let Some(words) = reply {
+            for (word, register) in words
+                .iter_mut()
+                .zip([Response0, Response1, Response2, Response3])
+            {
+                *word = host.read(register);
+            }
+        }
         true
     }
 }

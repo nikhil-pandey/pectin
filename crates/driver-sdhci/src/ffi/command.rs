@@ -2,7 +2,7 @@
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::command::{Host, Register, Request};
+use crate::command::{Host, Register};
 
 type Write = unsafe extern "C" fn(*mut c_void, u32, u32);
 
@@ -15,20 +15,17 @@ pub struct Callbacks {
     recover: unsafe extern "C" fn(*mut c_void),
     inhibited: unsafe extern "C" fn(*mut c_void, u32),
     busy_expired: unsafe extern "C" fn(*mut c_void, u32),
-    receive: unsafe extern "C" fn(*mut c_void),
-    reply: unsafe extern "C" fn(*mut c_void),
+    receive: unsafe extern "C" fn(*mut c_void, *mut u8, u32),
+    read: unsafe extern "C" fn(*mut c_void, u32) -> u32,
 }
 
 const _: () = {
-    assert!(size_of::<Request>() == 16 && align_of::<Request>() == 4);
-    assert!(offset_of!(Request, index) == 0 && offset_of!(Request, parameter) == 4);
-    assert!(offset_of!(Request, flags) == 8 && offset_of!(Request, bytes) == 12);
     assert!(size_of::<Callbacks>() == 72 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, write) == 8);
     assert!(offset_of!(Callbacks, available) == 16 && offset_of!(Callbacks, poll) == 24);
     assert!(offset_of!(Callbacks, recover) == 32 && offset_of!(Callbacks, inhibited) == 40);
     assert!(offset_of!(Callbacks, busy_expired) == 48 && offset_of!(Callbacks, receive) == 56);
-    assert!(offset_of!(Callbacks, reply) == 64);
+    assert!(offset_of!(Callbacks, read) == 64);
 };
 
 impl Host for Callbacks {
@@ -62,23 +59,13 @@ impl Host for Callbacks {
         unsafe { (self.busy_expired)(self.context, index) }
     }
 
-    fn receive(&self) {
-        // SAFETY: Native code owns the payload and its matching byte count.
-        unsafe { (self.receive)(self.context) }
+    fn receive(&self, bytes: &mut [u8]) {
+        // SAFETY: The port fills this exact payload before returning.
+        unsafe { (self.receive)(self.context, bytes.as_mut_ptr(), bytes.len() as u32) }
     }
 
-    fn reply(&self) {
-        // SAFETY: Native code owns and checks the optional four-word output.
-        unsafe { (self.reply)(self.context) }
+    fn read(&self, register: Register) -> u32 {
+        // SAFETY: The selected 32-bit response register is in the live mapping.
+        unsafe { (self.read)(self.context, register as u32) }
     }
-}
-
-/// # Safety
-/// Lend a live, immutable callback record with a matching serialized controller
-/// and port. Keep all callbacks synchronous and non-throwing and provide storage
-/// for the requested payload or optional four-word response through return.
-// SAFETY: native/command.hpp retains both output pointers in the paired context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_execute(request: Request, host: &Callbacks) -> bool {
-    request.execute(host)
 }

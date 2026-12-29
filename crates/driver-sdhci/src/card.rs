@@ -49,7 +49,6 @@ pub fn detect(
 const HIGH_CAPACITY: u32 = 1 << 30;
 const LOW_VOLTAGE: u32 = 1 << 24;
 
-#[repr(C)]
 pub struct PowerRequest {
     pub argument: u32,
     pub v2: bool,
@@ -67,7 +66,6 @@ pub fn power_request(cmd8_ok: bool, echo: u32, allow_1v8: bool) -> PowerRequest 
     PowerRequest { argument, v2 }
 }
 
-#[repr(C)]
 pub struct PowerStatus {
     pub ready: bool,
     pub no_response: bool,
