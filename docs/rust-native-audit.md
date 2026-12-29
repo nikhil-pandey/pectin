@@ -162,6 +162,10 @@ The [draw recorder](../crates/graphics-compositor/src/draw_plan_ffi.rs) handles 
 cleanup in Rust. [Target selection](../crates/graphics-compositor/src/order_ffi.rs) can query a parked job before
 moving it. [Read footprints and blur](../crates/graphics-compositor/src/geometry_ffi.rs) retain distinct validity
 rules. The native adapter keeps the client and job storage alive for each projection.
+At `f6c6511`, [draw emission](../crates/graphics-compositor/src/drawing_ffi/render.rs) took over mapped
+vertex and parameter writes. At `3a24ab7`, [pooled targets](../crates/graphics-compositor/src/pool_ffi.rs)
+and [scanout copies](../crates/graphics-compositor/src/scanout_ffi.rs) began calling V3D directly. Keep buffer
+addresses stationary through retirement. The temporary UIF descriptor need only survive draw encoding.
 The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 
@@ -286,7 +290,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 | Starting points | Remaining decision or constraint |
 | --- | --- |
 | [Camera](../crates/driver-camera/native/rp1.hpp), [audio](../crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
-| [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. Keep the 512-byte copy in `reconstruct` native while the freestanding helper uses reserved x18. |
+| [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-storage/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
 | [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
@@ -371,6 +375,10 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   [Make](../Makefile) checks the Rust output against the existing digest.
 
 ## Assembly
+
+The counts below cover standalone assembly files. The [Stage 1 templates](../crates/tools-image-builder/native/)
+moved from Python strings at `4bdb1a2` and `ced038d`. Their assembled prefix still declares `_start` once.
+The [Rust generator](../crates/tools-image-builder/src/stage1.rs) selects instructions and payload addresses.
 
 Eight files outside the tests declare 21 globals. The three test files declare another 21. Count operands of
 `.global` and `.globl` per file, splitting on commas. The count includes aliases, range boundaries and

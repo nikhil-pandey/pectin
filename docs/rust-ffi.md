@@ -5,8 +5,13 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `ced038d`.** The 26 hosted driver archives and 26 freestanding
-archives define the same 507 project names. At `160a214`, [the GPU driver](../crates/driver-gpu/README.md)
+**December 29, 2026 · Linux ARM64 · `3a24ab7`.** The 26 hosted driver archives and 26 freestanding
+archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
+replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
+and `pectin_storage_root_entry` with `pectin_storage_inspect`. Neither former partition helper remains
+as a hosted-only export.
+
+At `ced038d`, both sets defined 507 names. At `160a214`, [the GPU driver](../crates/driver-gpu/README.md)
 added `pectin_gpu_cache_sync` and `pectin_gpu_utilization`. Each has one direct native caller. GPU functions
 selected by the synthetic link rose from 20 to 22.
 
@@ -40,6 +45,7 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After HEVC mapping and audio changes at `21171d7` | 468 | 467 | 1 | 737 |
 | After direct register planning at `2c8fd2e` | 465 | 464 | 1 | 734 |
 | After GPU cache and counter changes at `e9f2aea` | 467 | 466 | 1 | 736 |
+| After SD inspection at `3a24ab7` | 463 | 462 | 1 | 732 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -80,6 +86,11 @@ The comparison archive supplies the former and keeps `pectin_test_render_colors`
 Production defines 199 names on Linux ARM64 and both Darwin targets. The Linux comparison archive defines
 223. Native `mfcs.o` imports 165 `pectin_*` names, down from 167.
 
+At `6878705`, the [dispatcher](../crates/graphics-compiler/src/compiler_ffi.rs) began calling the locked
+sequence and box scheduler directly. Only the comparison archive exposes `pectin_cs_dispatch_locked`,
+`pectin_cs_run` and `pectin_cs_finish`. The production and comparison archives define 196 and 223 names,
+respectively. Native `mfcs.o` imports 163 `pectin_*` names.
+
 ### AIR and the GPU diagnostic at `a9ca482`
 
 The [AIR archive](../crates/graphics-air/BUILD.bazel) has 55 production symbols. Eighteen additional names
@@ -117,8 +128,10 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `5fd91ac`, recording and cleanup | 154 | 58 |
 | `2e85b38`, target switching and blur | 150 | 53 |
 | `26f7c84`, draw and scanout pipeline lookup | 145 | 48 |
+| `f6c6511`, mapped vertices and parameters | 142 | 45 |
+| `3a24ab7`, pooled surfaces, copies and TFU | 138 | 38 |
 
-Both columns count `mf*` and `pectin_*` names. At `26f7c84`, the set contains 143 functions
+Both columns count `mf*` and `pectin_*` names. At `3a24ab7`, the set contains 136 functions
 and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
 Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
 and `pectin_finish_batch` from production. The comparison archive still defines 280 names.
@@ -135,6 +148,11 @@ entry points remain in the comparison archive.
 At `26f7c84`, production dropped `pectin_cached_pipeline`, `pectin_copy_trim`, `pectin_texture_keys`,
 `pectin_video_texels` and `pectin_ws_off`. Diagnostic builds import one additional name. The Objective-C
 device still needs `mfws_cprog_ok`. Comparison builds retain the scripted cache and switch readers.
+
+At `f6c6511`, `pectin_vertices`, `pectin_write_params` and `pectin_blur_reach` left production.
+At `3a24ab7`, `mf_job_begin_pooled_mrt`, `mf_job_copy`, `mf_job_copy_only` and `pectin_wrap_target`
+followed. The compiler still needs the public raster, UIF and transfer entry points. The compositor
+uses [ordinary Rust calls](../crates/graphics-v3d/src/compositor.rs) and honors backend overrides.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -379,6 +397,27 @@ At `2dd6628`, the [camera master](../crates/driver-camera/src/i2c.rs) also start
 The GPU submission row also describes the baseline. The [current submission](../crates/driver-gpu/src/submission.rs)
 resolves the range through the [Rust memory index](../crates/driver-gpu/src/memory.rs). Native callbacks
 read the buffer bounds and check ownership under the lock. Range containment alone cannot grant access.
+
+### Tracing indirect calls in local builds
+
+Direct symbol checks miss calls made through function pointers. The following locations came from
+tracing the Linux ARM64 build at `3a24ab7` and then checking the source. They are a work list.
+A callback that performs I/O can itself enter Rust for a separate device operation.
+
+| Caller | Native step | Destination or next check |
+| --- | --- | --- |
+| Fan, LED, two HEVC calls and four RP1 calls | [Tree view](../crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
+| [Card inspection](../crates/driver-storage/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | The controller calls Rust for attempt and recovery policy. Preserve the lock, DMA completion and read-back. No callback is needed to classify a GPT entry. |
+| [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
+| [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](../platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
+| [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](../graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
+| [AIR](../graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |
+
+For the driver, disassemble the synthetic ELF and follow function addresses loaded into argument registers
+before direct calls to selected Rust symbols. Check each branch from those callbacks against the Rust objects.
+For graphics, emit LLVM IR for the three mixed C files with diagnostics off, inlining disabled and `-O0`.
+Follow callback arguments and operation tables back to symbols in the Rust archives. These checks can miss
+runtime-selected pointers and can include unused table entries. Confirm each route against its callers.
 
 ### Boundaries that still have native consumers
 

@@ -251,6 +251,12 @@ The table already counts these functions.
   [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
   Test media and repaired headers still use the
   [original checksum](../drivers/storage/sdhci/card_layout.hpp) for comparison.
+  At `647777a`, [driver-storage](../crates/driver-storage/src/gpt/card.rs) took over the complete inspection,
+  including backup eligibility, reconstruction, comparison with the recorded GPT-order UUID and read-back.
+  The [controller adapter](../crates/driver-sdhci/native/card_layout.hpp) still copies the verified header
+  and completes each transfer before Rust borrows the buffer. The native copy avoids the
+  [reserved-register constraint](issues/open/082-reserved-register.md).
+  The checksum case moved into the [storage cases](../crates/driver-storage/src/gpt/tests.rs).
   Rust now interprets [card presence and voltage replies](../crates/driver-sdhci/src/card.rs), checks card
   identity during recovery, applies the [reduced speed limit](../crates/driver-sdhci/src/bus.rs) and plans
   [ADMA and PIO attempts](../crates/driver-sdhci/src/transfer.rs), including stop commands and retuning.

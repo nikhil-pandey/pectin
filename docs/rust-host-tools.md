@@ -307,6 +307,9 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `3a24ab7`, the same 134 exclusions held for 1,168 inputs including 680 crate files. Both settings
+tracked changes to the two new storage paths, compute dispatch, draw emission, storage, pooling and V3D.
+
 At `ced038d`, both settings covered 1,167 inputs, including 679 crate files. All 134 exclusions held.
 Edits to each of the eight templates, Stage 1 generator, compiler sampler and attachment logic, compositor
 input projection and pipeline lookup changed the key in both configurations.

@@ -108,6 +108,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Compiler](rust-ffi.md#compiler-calls-at-9af5dbc) | At `9af5dbc`, Rust took over inline sampler and attachment decisions without calling back through C. | Mesa converts half floats. Recheck the signed plug-in and disabled rasterization. |
 | [Pipeline lookup](../crates/graphics-compositor/src/pipeline_ffi.rs) | At `26f7c84`, draws and scanout shared the Rust cache. Five operations left the production interface. | Native code creates the pipelines and retains their addresses. Check cold and warm starts. |
 | [Startup generation](rust-host-tools.md#stage-1-source) | At `4bdb1a2` and `ced038d`, Rust took over Stage 1 generation, then combined patch placement and payload transfers. | Preserve the ARM64 templates. Recheck both final images and board startup. |
+| [Emission and copies](rust-ffi.md#combined-compositor-and-v3d) | At `f6c6511` and `3a24ab7`, direct calls replaced three mapped draw helpers and four pool and copy exports. | Preserve C comparisons and check live buffer reuse, paired scanout and blur. |
+| [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | At `6878705`, Rust started running each box directly under the compiler lock. Three exports left production. | Retain the native mutex, submission callbacks and timing arithmetic. Check a failed slice and a subsequent launch. |
+| [SD inspection](../crates/driver-storage/src/gpt/card.rs) | At `647777a`, one operation replaced five. Partition tests dropped the SDHCI archive dependency. | Retain the opt-in repair rule, verified sector copy, transfer callback and read-back. Check startup selection and card removal. |
 
 ### Changes after d970067
 
