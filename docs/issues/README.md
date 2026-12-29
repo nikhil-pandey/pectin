@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 25 | 17 |
+| [Open](open/README.md) | 26 | 17 |
 | [Fixed and improved](fixed/README.md) | 60 | 27 |
 
 ## Apple silicon findings
@@ -36,6 +36,8 @@ On December 28, 2026, [P084](fixed/084-wifi-generator-key.md) confirmed that cha
 script generator alone left the installer cache key unchanged. The fix covers both Intel app settings.
 During the same day's display port, the kernel build caught a [Rust AVI packet copy](fixed/085-display-copy.md)
 that used XNU's reserved x18 register. Both driver configurations passed after the fix.
+An extra UBSan run found a [signed shift in Mesa’s command decoder](open/086-mesa-packet-shift.md)
+when both GPU launchers validated the first clear pass. The normal offline comparisons still matched.
 
 ## Memory and performance
 
