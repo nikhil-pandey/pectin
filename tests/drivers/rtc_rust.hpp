@@ -9,13 +9,36 @@ inline constexpr uint32_t kRegTime = 0, kRegAlarm = 1, kRegAlarmEnable = 3;
 inline constexpr uint32_t kRegBbatChgVolts = 4, kRegBbatChgVoltsMax = 6, kRegBbatVolts = 7;
 inline constexpr uint32_t kMinValidEpoch = 1704067200;
 
-// The host fixture also passes null frames, which cannot reach the transport.
-extern "C" bool pectin_rtc_response(bool write, const uint32_t *frame, uint32_t *out) noexcept;
+// Replay one reply through the live clock operations. The transport has no
+// context argument, so lend the frame on this thread until the call returns.
+inline thread_local const uint32_t *pending_reply{};
+inline void ignore_failure(bool, uint32_t, uint32_t, bool, const uint32_t *) noexcept {}
+
+inline constexpr Mailbox reply_mailbox{
+    [](uint32_t *frame) noexcept {
+        if (!pending_reply) return Reply::failed;
+        for (uint32_t i = 0; i < kMboxRtcWords; ++i) frame[i] = pending_reply[i];
+        return Reply::received;
+    },
+    ignore_failure,
+};
+
 inline bool parse_get_rtc_reg_response(const uint32_t *frame, uint32_t &value) noexcept {
-    return pectin_rtc_response(false, frame, &value);
+    pending_reply = frame;
+    const auto sample = pectin_rtc_sample(reply_mailbox);
+    pending_reply = nullptr;
+    if (!sample.readable) return false;
+    value = sample.raw;
+    return true;
 }
+
 inline bool parse_set_rtc_reg_response(const uint32_t *frame) noexcept {
-    return pectin_rtc_response(true, frame, nullptr);
+    // Fresh history and the original request epoch always reach the mailbox.
+    uint32_t written = 0;
+    pending_reply = frame;
+    const auto result = MailboxClock<reply_mailbox>{}.update(1796842731u, 0, 0, written);
+    pending_reply = nullptr;
+    return result == Change::stored;
 }
 
 // Keep the original register bank behind the same frame boundary as the driver.
@@ -29,7 +52,7 @@ inline constexpr Mailbox simulated_mailbox{
         frame[4] = 0x80000008u;
         return Reply::received;
     },
-    [](bool, uint32_t, uint32_t, bool, const uint32_t *) noexcept {},
+    ignore_failure,
 };
 
 template<class Firmware>

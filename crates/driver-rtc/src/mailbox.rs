@@ -31,7 +31,8 @@ pub fn request(write: bool, register: u32, value: u32) -> Frame {
     [BYTES, 0, tag(write), PAYLOAD, PAYLOAD, register, value, 0]
 }
 
-pub fn response(write: bool, frame: &Frame) -> Option<u32> {
+pub fn response(write: bool, frame: Option<&Frame>) -> Option<u32> {
+    let frame = frame?;
     // Firmware can report 0, 4 or 8 bytes with a valid value in word 6.
     // Only the response bit is required in the tag length field.
     (frame[0] >= BYTES && frame[1] == SUCCESS && frame[2] == tag(write) && frame[4] & RESPONSE != 0)
@@ -64,7 +65,7 @@ impl Mailbox {
             Reply::Failed => false,
             Reply::Received => true,
         };
-        if received && let Some(result) = response(write, &frame) {
+        if let Some(result) = response(write, received.then_some(&frame)) {
             return Some(result);
         }
         // A failed call can still leave a partial response. Keep both the

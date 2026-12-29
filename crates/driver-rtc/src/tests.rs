@@ -42,15 +42,15 @@ fn mailbox_framing() {
     let mut get = [32, 0x8000_0000, 0x0003_0087, 8, 0x8000_0008, TIME, time, 0];
     for length in [8, 4, 0] {
         get[4] = 0x8000_0000 | length;
-        assert_eq!(response(false, &get), Some(time));
+        assert_eq!(response(false, Some(&get)), Some(time));
     }
     get[4] = 0x8000_0008;
     get[6] = 0x9000_0000;
-    assert_eq!(response(false, &get), Some(0x9000_0000));
+    assert_eq!(response(false, Some(&get)), Some(0x9000_0000));
     for (index, value) in [(1, 0x8000_0001), (4, 8), (4, 0), (2, 0x0003_8087), (0, 28)] {
         let mut bad = get;
         bad[index] = value;
-        assert_eq!(response(false, &bad), None);
+        assert_eq!(response(false, Some(&bad)), None);
     }
 
     assert_eq!(
@@ -58,30 +58,28 @@ fn mailbox_framing() {
         [32, 0, 0x0003_8087, 8, 8, TIME, time, 0]
     );
     let mut set = [32, 0x8000_0000, 0x0003_8087, 8, 0x8000_0008, TIME, time, 0];
-    assert!(response(true, &set).is_some());
+    assert!(response(true, Some(&set)).is_some());
     set[4] = 0x8000_0000;
-    assert!(response(true, &set).is_some());
+    assert!(response(true, Some(&set)).is_some());
     set[4] = 8;
-    assert!(response(true, &set).is_none());
+    assert!(response(true, Some(&set)).is_none());
     set[4] = 0x8000_0008;
     set[1] = 0x8000_0001;
-    assert!(response(true, &set).is_none());
+    assert!(response(true, Some(&set)).is_none());
     set[1] = 0x8000_0000;
     set[2] = 0x0003_0087;
-    assert!(response(true, &set).is_none());
+    assert!(response(true, Some(&set)).is_none());
 }
 
 #[test]
 #[allow(
     unsafe_code,
-    reason = "Only the native response and summary interfaces accept null frames and buffers"
+    reason = "The native summary interface permits a null buffer"
 )]
 fn null_native_arguments() {
-    let mut value = MaybeUninit::new(0x9000_0000);
-    // SAFETY: Both parsers permit a null frame. GET has a separate writable output word.
-    assert!(!unsafe { ffi::pectin_rtc_response(false, None, Some(&mut value)) });
-    // SAFETY: SET takes no output word and permits a null frame.
-    assert!(!unsafe { ffi::pectin_rtc_response(true, None, None) });
+    // A failed transport has no reply to parse, for either GET or SET.
+    assert_eq!(response(false, None), None);
+    assert_eq!(response(true, None), None);
     // SAFETY: The summary adapter accepts a null buffer regardless of the capacity.
     let len = unsafe { ffi::pectin_rtc_summary(present_battery(), core::ptr::null_mut(), 10) };
     assert_eq!(len, 0);

@@ -1,4 +1,4 @@
-//! C linkage for native/rtc_policy.hpp and the host response fixture. No native address survives a call.
+//! C linkage for native/rtc_policy.hpp. No native address survives a call.
 #![allow(
     unsafe_code,
     reason = "C linkage, native output buffers and the kernel panic trap"
@@ -8,8 +8,6 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::battery::{self, BatteryTelemetry};
 use crate::clock::{self, Change, Sample, Snapshot, WriteLimiter};
-#[cfg(not(target_os = "none"))]
-use crate::mailbox;
 use crate::mailbox::{Frame, Mailbox, Reply};
 
 const _: () = {
@@ -40,26 +38,6 @@ const _: () = {
         Reply::Unavailable as u8 == 0 && Reply::Failed as u8 == 1 && Reply::Received as u8 == 2
     );
 };
-
-/// # Safety
-/// A non-null frame must contain eight initialized words. A non-null result
-/// must be exclusively writable and disjoint from the frame.
-// SAFETY: The native parsers supply a response and a separate optional result.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_response(
-    write: bool,
-    frame: Option<&Frame>,
-    out: Option<&mut MaybeUninit<u32>>,
-) -> bool {
-    let Some(value) = frame.and_then(|frame| mailbox::response(write, frame)) else {
-        return false;
-    };
-    if let Some(out) = out {
-        out.write(value);
-    }
-    true
-}
 
 // SAFETY: Scalar arguments and result. Zero lies outside the valid epoch range.
 #[unsafe(no_mangle)]
