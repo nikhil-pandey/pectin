@@ -307,6 +307,12 @@ IOReturn regulatory_country(void *, void *, uint8_t *data) noexcept {
 
 IOReturn set_regulatory_country(void *, void *, const uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
+#if defined(PECTIN_RUST_WIFI)
+    char country[2];
+    if (!pectin_wifi_regulatory_country(data + 4, country)) return kIOReturnBadArgument;
+    const char c0 = country[0];
+    const char c1 = country[1];
+#else
     auto up = [](uint8_t c) noexcept -> char {
         if (c >= 'a' && c <= 'z') c = static_cast<uint8_t>(c - 'a' + 'A');
         return (c >= 'A' && c <= 'Z') ? static_cast<char>(c) : '\0';
@@ -314,6 +320,7 @@ IOReturn set_regulatory_country(void *, void *, const uint8_t *data) noexcept {
     const char c0 = up(data[4]);
     const char c1 = up(data[5]);
     if (!c0 || !c1) return kIOReturnBadArgument;
+#endif
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     IOReturn rc = kIOReturnNotReady;
@@ -404,6 +411,10 @@ IOReturn station_bss_info(void *, uint8_t *data) noexcept {
     const int16_t rssi = station.cached_rssi;
     const int16_t noise = station.cached_noise;
     IOReturn result = static_cast<IOReturn>(0xe0822403u);
+#if defined(PECTIN_RUST_WIFI)
+    static_assert(kWclBeaconHeaderBytes == 0x44 && sizeof(station.active_beacon) == 0x44 + 2048);
+    if (active && pectin_wifi_bss_info(data, station.active_beacon, len, rssi, noise)) result = kIOReturnSuccess;
+#else
     if (active && len >= kWclBeaconHeaderBytes && len <= kWclBeaconBytesMax) {
         mem_zero(data, kWclBeaconBytesMax);
         mem_copy(data, station.active_beacon, len);
@@ -416,12 +427,19 @@ IOReturn station_bss_info(void *, uint8_t *data) noexcept {
         }
         result = kIOReturnSuccess;
     }
+#endif
     kpi_IOLockUnlock(station.lock);
     return result;
 }
 
 IOReturn station_traffic_counters(void *, uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
+#if defined(PECTIN_RUST_WIFI)
+    const auto &station = *registry.endpoint;
+    const auto tx = station.tx_packets;
+    const auto rx = station.rx_packets;
+    pectin_wifi_traffic_counters(data, tx, rx, now_usec());
+#else
     auto store_u64 = [](uint8_t *p, uint64_t v) noexcept {
         store_le32(p, static_cast<uint32_t>(v));
         store_le32(p + 4, static_cast<uint32_t>(v >> 32));
@@ -431,6 +449,7 @@ IOReturn station_traffic_counters(void *, uint8_t *data) noexcept {
     store_u64(data + 16, station.tx_packets);
     store_u64(data + 24, station.rx_packets);
     store_u64(data + 48, now_usec() * 1000ULL);
+#endif
     return kIOReturnSuccess;
 }
 
@@ -439,6 +458,14 @@ IOReturn station_extended_bss_info(void *, uint8_t *data) noexcept {
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     const bool active = station.associated || station.connected;
+#if defined(PECTIN_RUST_WIFI)
+    static_assert(sizeof(station.active_rsn) == 64);
+    IOReturn result = static_cast<IOReturn>(0xe0822403u);
+    if (active) {
+        pectin_wifi_extended_bss_info(data, station.active_bss.chanspec, station.active_rsn, station.active_rsn_len);
+        result = kIOReturnSuccess;
+    }
+#else
     const bool is_5g = (station.active_bss.chanspec & 0xc000u) == 0xc000u;
     const size_t rsn_len = station.active_rsn_len;
     IOReturn result = static_cast<IOReturn>(0xe0822403u);
@@ -465,6 +492,7 @@ IOReturn station_extended_bss_info(void *, uint8_t *data) noexcept {
             mem_copy(data + 288, station.active_rsn, rsn_len);
         result = kIOReturnSuccess;
     }
+#endif
     kpi_IOLockUnlock(station.lock);
     return result;
 }

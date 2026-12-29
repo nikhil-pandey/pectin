@@ -1,5 +1,6 @@
 //! CYW43455 scan records, station policy and firmware requests.
 //! Ported from drivers/wifi/cyw43455_{scan,station}.hpp at fa7c578.
+//! Personal BSS selection and copying follow cyw43455_link.cpp at fb64a6e.
 #![forbid(unsafe_code)]
 
 use core::mem::MaybeUninit;
@@ -361,27 +362,90 @@ pub fn hidden_ssid(ssid: &[u8]) -> bool {
     ssid.iter().all(|&byte| byte == 0)
 }
 
-pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
+// The station honors a reported control channel. Unlike WCL channel validation,
+// derivation here accepts any band and any primary in the range 1..=196.
+fn control_channel(chanspec: u16, channel: u8) -> u8 {
     let width = (chanspec >> 11) & 7;
-    if width == 2 {
+    if channel != 0 || !(2..=5).contains(&width) {
+        return channel;
+    }
+    let center = chanspec & 0xff;
+    let sideband = (chanspec >> 8) & 7;
+    let subchannels = 1 << (width - 2);
+    if sideband >= subchannels {
+        return 0;
+    }
+    let primary = (center + 4 * sideband).saturating_sub(2 * (subchannels - 1));
+    if primary <= 196 { primary as u8 } else { 0 }
+}
+
+#[repr(C)]
+pub struct StationBss {
+    pub bssid: [u8; 6],
+    pub chanspec: u16,
+    pub rssi: i16,
+    pub rsn_bytes: u16,
+    pub channel: u8,
+    pub sae_h2e: bool,
+    pub rsnxe_bytes: u8,
+    // A default-constructed StationBss leaves the extension storage uninitialized.
+    pub rsnxe: [MaybeUninit<u8>; 17],
+    pub rsn: [u8; 257],
+}
+
+impl StationBss {
+    pub fn copy_personal(&mut self, bss: &ScanBss<'_>, rsn: &[u8]) {
+        // Each IE contains a two-byte header and at most 255 payload bytes.
+        if rsn.len() > self.rsn.len() {
+            return;
+        }
+        write_field(&mut self.bssid, bss.bssid);
+        self.chanspec = bss.chanspec;
+        self.rssi = bss.rssi;
+        self.channel = control_channel(bss.chanspec, bss.control_channel);
+        let extension = find_ie(bss.information_elements, 244).unwrap_or_default();
+        // Even an extension too large to retain can advertise SAE hash-to-element.
+        self.sae_h2e = extension.get(2).is_some_and(|flags| flags & (1 << 5) != 0);
+        self.rsnxe_bytes = 0;
+        if extension.len() <= self.rsnxe.len() {
+            self.rsnxe_bytes = extension.len() as u8;
+            copy_field(&mut self.rsnxe, extension);
+        }
+        self.rsn_bytes = rsn.len() as u16;
+        write_field(&mut self.rsn, rsn);
+    }
+
+    pub fn select_personal(
+        &mut self,
+        bss: &ScanBss<'_>,
+        rank: u32,
+        selected_rank: Option<u32>,
+        open: bool,
+        sae: bool,
+    ) -> bool {
+        if rank == u32::MAX
+            || selected_rank.is_some_and(|old| rank > old || (rank == old && bss.rssi <= self.rssi))
+        {
+            return false;
+        }
+        let rsn = find_ie(bss.information_elements, 48).unwrap_or_default();
+        if !open && !rsn_personal(rsn, sae) {
+            return false;
+        }
+        self.copy_personal(bss, if open { &[] } else { rsn });
+        true
+    }
+}
+
+pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
+    if (chanspec >> 11) & 7 == 2 {
         return chanspec; // Already 20 MHz.
     }
-    let mut primary = u16::from(channel);
-    if primary == 0 && (3..=5).contains(&width) {
-        let center = chanspec & 0xff;
-        let sideband = (chanspec >> 8) & 7;
-        let subchannels = 1 << (width - 2);
-        if sideband < subchannels {
-            let derived = (center + 4 * sideband).saturating_sub(2 * (subchannels - 1));
-            if (1..=196).contains(&derived) {
-                primary = derived;
-            }
-        }
-    }
+    let primary = control_channel(chanspec, channel);
     if primary == 0 {
         0
     } else {
-        (chanspec & 0xc000) | 0x1000 | primary
+        (chanspec & 0xc000) | 0x1000 | u16::from(primary)
     }
 }
 

@@ -3,7 +3,9 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::apple::BEACON_HEADER;
 use crate::reports::{self, Quality, Rate};
+use crate::station_ffi::ByteView;
 
 const _: () = {
     assert!(size_of::<Rate>() == 8 && align_of::<Rate>() == 2);
@@ -17,6 +19,79 @@ const _: () = {
 
 fn zero<const N: usize>(record: &mut MaybeUninit<[u8; N]>) -> &mut [u8; N] {
     record.write([0; N])
+}
+
+/// # Safety
+/// Supply the two initialized request bytes and two separate writable bytes.
+// SAFETY: The controller lends the country field and a stack result before locking.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_regulatory_country(
+    code: &[u8; 2],
+    out: &mut MaybeUninit<[u8; 2]>,
+) -> bool {
+    let Some(country) = reports::regulatory_country(code) else {
+        return false;
+    };
+    out.write(country);
+    true
+}
+
+/// # Safety
+/// Exclusively lend a full beacon reply and a separate immutable station cache
+/// with its reported prefix initialized when the length is in range.
+// SAFETY: The registry holds the station lock through the copy into the caller's reply.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_bss_info(
+    out: &mut MaybeUninit<[u8; reports::BEACON_BYTES]>,
+    beacon: *const u8,
+    len: usize,
+    rssi: i16,
+    noise: i16,
+) -> bool {
+    if !(BEACON_HEADER..=reports::BEACON_BYTES).contains(&len) {
+        return false;
+    }
+    let view = ByteView::new(beacon, len);
+    // SAFETY: Only the initialized prefix within active_beacon is borrowed.
+    let Some(beacon) = (unsafe { view.as_slice() }) else {
+        return false;
+    };
+    reports::bss_info(zero(out), beacon, rssi, noise);
+    true
+}
+
+/// # Safety
+/// Exclusively lend the 56-byte traffic reply.
+// SAFETY: The registry supplies the full caller buffer and snapshots by value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_traffic_counters(
+    out: &mut MaybeUninit<[u8; 56]>,
+    tx: u64,
+    rx: u64,
+    now_usec: u64,
+) {
+    reports::traffic_counters(zero(out), tx, rx, now_usec);
+}
+
+/// # Safety
+/// Exclusively lend the 548-byte reply and a separate immutable station cache
+/// with its reported prefix initialized when the length is in range.
+// SAFETY: The registry holds the station lock until the reply is complete.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_extended_bss_info(
+    out: &mut MaybeUninit<[u8; 548]>,
+    chanspec: u16,
+    rsn: *const u8,
+    len: usize,
+) {
+    let view = ByteView::new(rsn, len);
+    let element = if len <= reports::ACTIVE_RSN_BYTES {
+        // SAFETY: The length fits active_rsn and the lock protects the reported bytes.
+        unsafe { view.as_slice() }.unwrap_or_default()
+    } else {
+        &[]
+    };
+    reports::extended_bss_info(zero(out), chanspec, element);
 }
 
 /// # Safety

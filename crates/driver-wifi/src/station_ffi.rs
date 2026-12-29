@@ -9,7 +9,7 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
-use crate::station;
+use crate::station::{self, StationBss};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -142,6 +142,12 @@ const _: () = {
     );
     assert!(offset_of!(ScanBss, capability) == 20 && offset_of!(ScanBss, ssid) == 24);
     assert!(offset_of!(ScanBss, information_elements) == 40);
+    assert!(size_of::<StationBss>() == 290 && align_of::<StationBss>() == 2);
+    assert!(offset_of!(StationBss, bssid) == 0 && offset_of!(StationBss, chanspec) == 6);
+    assert!(offset_of!(StationBss, rssi) == 8 && offset_of!(StationBss, rsn_bytes) == 10);
+    assert!(offset_of!(StationBss, channel) == 12 && offset_of!(StationBss, sae_h2e) == 13);
+    assert!(offset_of!(StationBss, rsnxe_bytes) == 14 && offset_of!(StationBss, rsnxe) == 15);
+    assert!(offset_of!(StationBss, rsn) == 32);
 };
 
 /// # Safety
@@ -402,6 +408,45 @@ pub unsafe extern "C" fn pectin_wifi_matches_personal_network(
 pub unsafe extern "C" fn pectin_wifi_hidden_ssid(ssid: ByteView) -> bool {
     // SAFETY: The caller holds the scan record during this borrow.
     unsafe { ssid.as_slice() }.is_some_and(station::hidden_ssid)
+}
+
+/// # Safety
+/// Lend the scan record, its two views and the RSN element immutably.
+/// Exclusively lend a separate, constructed StationBss. Its extension bytes
+/// may be uninitialized and only the populated prefixes are overwritten.
+// SAFETY: confirm_wpa2_roam holds the query response and a separate output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_copy_personal_bss(
+    bss: &ScanBss,
+    rsn: ByteView,
+    selected: &mut StationBss,
+) {
+    // SAFETY: Both views and the element borrow the live firmware response.
+    if let (Some(record), Some(rsn)) = (unsafe { bss.as_bss() }, unsafe { rsn.as_slice() }) {
+        selected.copy_personal(&record, rsn);
+    }
+}
+
+/// # Safety
+/// Lend the scan record and its views immutably. Exclusively lend a separate
+/// constructed StationBss. Its extension bytes may be uninitialized.
+// SAFETY: The scan worker owns both records between the native callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_select_personal_bss(
+    bss: &ScanBss,
+    rank: u32,
+    found: bool,
+    selected_rank: u32,
+    open: bool,
+    sae: bool,
+    selected: &mut StationBss,
+) -> bool {
+    // Borrow in place. Moving this record pulls in memcpy, which uses XNU's x18.
+    // SAFETY: The worker retains the scan buffer throughout selection.
+    let Some(ref record) = (unsafe { bss.as_bss() }) else {
+        return false;
+    };
+    selected.select_personal(record, rank, found.then_some(selected_rank), open, sae)
 }
 
 // SAFETY: The native adapter passes both station fields by value.

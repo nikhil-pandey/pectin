@@ -9,9 +9,16 @@ static_assert(static_cast<unsigned>(SaeRequest::Invalid) == 0 && static_cast<uns
 static_assert(static_cast<unsigned>(AccessCategory::BestEffort) == 0 &&
               static_cast<unsigned>(AccessCategory::Background) == 1 &&
               static_cast<unsigned>(AccessCategory::Video) == 2 && static_cast<unsigned>(AccessCategory::Voice) == 3);
+static_assert(kRsnxeMax == 17 && kRsnIeMax == 257);
+static_assert(sizeof(StationBss) == 290 && alignof(StationBss) == 2);
+static_assert(offsetof(StationBss, bssid) == 0 && offsetof(StationBss, chanspec) == 6);
+static_assert(offsetof(StationBss, rssi) == 8 && offsetof(StationBss, rsn_bytes) == 10);
+static_assert(offsetof(StationBss, channel) == 12 && offsetof(StationBss, sae_h2e) == 13);
+static_assert(offsetof(StationBss, rsnxe_bytes) == 14 && offsetof(StationBss, rsnxe) == 15);
+static_assert(offsetof(StationBss, rsn) == 32);
 
 // The worker lends initialized input bytes and separate command storage for
-// each call. Pass only the populated fields of StationBss to Rust.
+// each call. A StationBss destination may have uninitialized rsnxe bytes.
 extern "C" {
 bool pectin_wifi_matches_bssid(const uint8_t *, const uint8_t *) noexcept;
 void pectin_wifi_pack_sae_events(uint8_t *, const uint8_t *) noexcept;
@@ -24,6 +31,9 @@ bool pectin_wifi_dhcp_frame(ByteView) noexcept;
 bool pectin_wifi_rsn_personal(ByteView, bool) noexcept;
 bool pectin_wifi_matches_personal_network(const ScanBss *, ByteView, const uint8_t *, const uint8_t *) noexcept;
 bool pectin_wifi_hidden_ssid(ByteView) noexcept;
+void pectin_wifi_copy_personal_bss(const ScanBss *, ByteView rsn, StationBss *) noexcept;
+bool pectin_wifi_select_personal_bss(const ScanBss *, uint32_t rank, bool found, uint32_t selected_rank,
+                                     bool open, bool sae, StationBss *) noexcept;
 uint16_t pectin_wifi_station_join_chanspec(uint16_t, uint8_t) noexcept;
 void pectin_wifi_pack_station_join(uint8_t *, ByteView, const uint8_t *, uint16_t, uint8_t) noexcept;
 ByteView pectin_wifi_sae_event_body(ByteView) noexcept;

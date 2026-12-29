@@ -15,6 +15,10 @@ static_assert(kChannelDataBytes == 16 && kRateDataBytes == 24 && kDriverAvailabi
 static_assert(kRssiBytes == 52 && kLinkQualityBytes == 592);
 
 extern "C" {
+bool pectin_wifi_regulatory_country(const uint8_t *, char *) noexcept;
+bool pectin_wifi_bss_info(uint8_t *, const uint8_t *beacon, size_t len, int16_t rssi, int16_t noise) noexcept;
+void pectin_wifi_traffic_counters(uint8_t *, uint64_t tx, uint64_t rx, uint64_t now_usec) noexcept;
+void pectin_wifi_extended_bss_info(uint8_t *, uint16_t chanspec, const uint8_t *rsn, size_t len) noexcept;
 void pectin_wifi_card_capabilities(uint8_t *) noexcept;
 void pectin_wifi_assoc_event(uint8_t *, uint16_t, uint16_t, bool, const uint8_t *) noexcept;
 void pectin_wifi_set_ssid_event(uint8_t *, uint16_t, uint16_t, const uint8_t *) noexcept;

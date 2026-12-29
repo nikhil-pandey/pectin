@@ -335,6 +335,9 @@ struct PersonalScan {
 };
 
 void copy_personal_bss(const ScanBss &bss, ByteView rsn, StationBss &selected) noexcept {
+#if defined(PECTIN_RUST_WIFI)
+    pectin_wifi_copy_personal_bss(&bss, rsn, &selected);
+#else
     mem_copy(selected.bssid, bss.bssid, 6);
     selected.chanspec = bss.chanspec;
     selected.rssi = bss.rssi;
@@ -358,6 +361,7 @@ void copy_personal_bss(const ScanBss &bss, ByteView rsn, StationBss &selected) n
     selected.sae_h2e = rsnxe.count >= 3 && (rsnxe.bytes[2] & (1u << 5));
     selected.rsn_bytes = static_cast<uint16_t>(rsn.count);
     if (rsn.count) mem_copy(selected.rsn, rsn.bytes, rsn.count);
+#endif
 }
 
 void select_personal_bss(void *context, const ScanBss &bss) noexcept {
@@ -368,11 +372,16 @@ void select_personal_bss(void *context, const ScanBss &bss) noexcept {
     if (selection.rank && hidden_ssid(bss.ssid)) named.ssid = selection.ssid;
     if (!matches_personal_network(named, selection.ssid, selection.bssid)) return;
     const uint32_t rank = selection.rank ? selection.rank(selection.rank_context, bss) : 0;
+#if defined(PECTIN_RUST_WIFI)
+    if (!pectin_wifi_select_personal_bss(&bss, rank, selection.found, selection.selected_rank,
+                                         selection.open, selection.sae, &selected)) return;
+#else
     if (rank == UINT32_MAX || (selection.found &&
         (rank > selection.selected_rank || (rank == selection.selected_rank && bss.rssi <= selected.rssi)))) return;
     const auto rsn = find_ie(bss.information_elements, 48);
     if (!selection.open && !rsn_personal(rsn, selection.sae)) return;
     copy_personal_bss(bss, selection.open ? ByteView{} : rsn, selected);
+#endif
     if (selection.on_selected) selection.on_selected(selection.selected_context, named);
     selection.selected_rank = rank;
     selection.found = true;

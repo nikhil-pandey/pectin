@@ -1,4 +1,12 @@
 //! Apple80211 event and query records for 26B131.
+//! Station replies follow drivers/wifi/wifi_native_registry.cpp at fb64a6e.
+
+use crate::apple::{BEACON_HEADER, BEACON_IE_MAX};
+use crate::station::write_field;
+
+pub const BEACON_BYTES: usize = BEACON_HEADER + BEACON_IE_MAX;
+// StationEndpoint retains up to 64 bytes of the 257-byte field in the reply.
+pub const ACTIVE_RSN_BYTES: usize = 64;
 
 #[repr(C)]
 pub struct Rate {
@@ -152,6 +160,53 @@ pub fn availability(data: &mut [u8; 248], available: bool, reason: u32) {
 
 pub fn valid_dbm(dbm: i16) -> bool {
     (-127..=-1).contains(&dbm)
+}
+
+pub fn regulatory_country(code: &[u8; 2]) -> Option<[u8; 2]> {
+    let [first, second] = code.map(|byte| byte.to_ascii_uppercase());
+    (first.is_ascii_uppercase() && second.is_ascii_uppercase()).then_some([first, second])
+}
+
+pub fn bss_info(data: &mut [u8; BEACON_BYTES], beacon: &[u8], rssi: i16, noise: i16) {
+    write_field(data, beacon);
+    if valid_dbm(rssi) {
+        data[0x30..0x34].copy_from_slice(&i32::from(rssi).to_le_bytes());
+    }
+    if valid_dbm(noise) {
+        data[0x34..0x36].copy_from_slice(&noise.to_le_bytes());
+        if valid_dbm(rssi) {
+            data[0x36..0x38].copy_from_slice(&(rssi - noise).max(0).to_le_bytes());
+        }
+    }
+}
+
+pub fn traffic_counters(data: &mut [u8; 56], tx: u64, rx: u64, now_usec: u64) {
+    data[16..24].copy_from_slice(&tx.to_le_bytes());
+    data[24..32].copy_from_slice(&rx.to_le_bytes());
+    data[48..56].copy_from_slice(&now_usec.wrapping_mul(1000).to_le_bytes());
+}
+
+pub fn extended_bss_info(data: &mut [u8; 548], chanspec: u16, rsn: &[u8]) {
+    // apple80211_rate_set_data followed by single-stream HT and VHT MCS records.
+    const OFDM_RATES: [u8; 8] = [6, 9, 12, 18, 24, 36, 48, 54];
+    data[0] = 1;
+    data[4] = OFDM_RATES.len() as u8;
+    for (record, rate) in data[8..188]
+        .as_chunks_mut::<12>()
+        .0
+        .iter_mut()
+        .zip(OFDM_RATES)
+    {
+        record[0] = 1;
+        record[4] = rate;
+    }
+    data[188] = 1;
+    data[192] = 0xff;
+    if chanspec & 0xc000 == 0xc000 {
+        data[204] = 1;
+        data[208] = 2;
+    }
+    write_field(&mut data[288..545], rsn);
 }
 
 pub fn rssi(data: &mut [u8; 52], dbm: i16) {
