@@ -578,9 +578,13 @@ impl Context<'_> {
             error: [0; 256],
         };
         let mut prediction = MaybeUninit::uninit();
+        // Source borrows the job's diagnostic array by pointer. Capture the
+        // same pointer for publication so the closure does not also borrow
+        // the whole job mutably while translation writes that array.
+        let job_ptr = &raw mut translation;
         // SAFETY: Only the thread that marked the deferred pipeline running
         // may read the descriptor and write templates before publication.
-        let source = unsafe { (ops.source)(&raw mut translation) };
+        let source = unsafe { (ops.source)(job_ptr) };
         // SAFETY: The worker retains this descriptor through publication.
         let configured = unsafe { source.configured() };
         schedule::run_translation(configured, |step| match step {
@@ -601,7 +605,7 @@ impl Context<'_> {
             }
             // SAFETY: Native template work and publication are synchronous.
             // The error buffer stays private until publication copies it.
-            _ => unsafe { (ops.translate)(&mut translation, step) },
+            _ => unsafe { (ops.translate)(job_ptr, step) },
         });
     }
 
