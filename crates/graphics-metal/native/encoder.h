@@ -13,13 +13,6 @@ typedef struct {
     bool valid;
 } PectinMetalRecord;
 
-// A zero width means this selector cannot record the pointer.
-typedef struct {
-    size_t max_count;
-    uint8_t width, count_index;
-    bool range, objects;
-} PectinMetalPointer;
-
 typedef enum : uint8_t {
     PectinInlineEmpty, PectinInlineLocal, PectinInlineReuse, PectinInlineGrow,
 } PectinMetalInlineCopy;
@@ -55,12 +48,7 @@ _Static_assert(sizeof(PectinMetalArrayElement) == 16 && _Alignof(PectinMetalArra
 _Static_assert(sizeof(PectinMetalRecord) == 16 && _Alignof(PectinMetalRecord) == 8 &&
                offsetof(PectinMetalRecord, offset) == 0 && offsetof(PectinMetalRecord, valid) == 8 &&
                sizeof(PectinMetalInlineCopy) == 1, "Metal encoder record");
-_Static_assert(sizeof(PectinMetalPointer) == 16 && _Alignof(PectinMetalPointer) == 8 &&
-               offsetof(PectinMetalPointer, max_count) == 0 && offsetof(PectinMetalPointer, width) == 8 &&
-               offsetof(PectinMetalPointer, count_index) == 9 && offsetof(PectinMetalPointer, range) == 10 &&
-               offsetof(PectinMetalPointer, objects) == 11, "Metal recorded pointer");
 
-PectinMetalPointer pectin_metal_recorded_pointer(const char *selector, size_t index, size_t arguments);
 size_t pectin_metal_argument_offset(size_t base, size_t element, size_t stride, bool reflected);
 PectinMetalArrayElement pectin_metal_array_element(size_t index, size_t ids, size_t length);
 PectinMetalRecord pectin_metal_record(size_t length, size_t base, size_t index, size_t stride, size_t bytes);

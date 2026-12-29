@@ -1,0 +1,61 @@
+#pragma once
+/* Private to PectinV3DRecEncoder. Start with zeroed storage. Only Rust
+ * changes a recording's lists and every recorder disposes its own lists. */
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct {
+    void **items;
+    size_t count, capacity;
+} PectinMetalList;
+
+typedef struct {
+    PectinMetalList calls, memory, objects;
+    size_t *segments, segment_count;
+} PectinMetalRecording;
+
+// A borrowed projection from a parallel encoder. The owner retains each
+// sub-encoder until the merge has taken its own references.
+typedef struct {
+    const PectinMetalRecording *recording;
+    const char *error;
+    bool ended;
+} PectinMetalChild;
+
+typedef struct {
+    void *(*pointer)(id signature, id invocation, size_t index);
+    size_t (*count)(id invocation, size_t index, bool range);
+    void (*replace)(id invocation, size_t index, void *copy);
+    void (*prepare)(id invocation);
+    id (*retain)(id object);
+    void (*release)(id object);
+    PectinMetalChild (*child)(id recorder);
+    void (*reset)(id encoder);
+    void (*invoke)(id invocation, id encoder);
+} PectinMetalRecordingOps;
+
+_Static_assert(sizeof(PectinMetalList) == 24 && _Alignof(PectinMetalList) == 8 &&
+               offsetof(PectinMetalList, items) == 0 && offsetof(PectinMetalList, count) == 8 &&
+               offsetof(PectinMetalList, capacity) == 16, "Metal recording list");
+_Static_assert(sizeof(PectinMetalRecording) == 88 && _Alignof(PectinMetalRecording) == 8 &&
+               offsetof(PectinMetalRecording, calls) == 0 && offsetof(PectinMetalRecording, memory) == 24 &&
+               offsetof(PectinMetalRecording, objects) == 48 && offsetof(PectinMetalRecording, segments) == 72 &&
+               offsetof(PectinMetalRecording, segment_count) == 80, "Metal recording");
+_Static_assert(sizeof(PectinMetalChild) == 24 && _Alignof(PectinMetalChild) == 8 &&
+               offsetof(PectinMetalChild, recording) == 0 && offsetof(PectinMetalChild, error) == 8 &&
+               offsetof(PectinMetalChild, ended) == 16, "Metal sub-encoder");
+_Static_assert(sizeof(PectinMetalRecordingOps) == 72 && _Alignof(PectinMetalRecordingOps) == 8 &&
+               offsetof(PectinMetalRecordingOps, pointer) == 0 && offsetof(PectinMetalRecordingOps, count) == 8 &&
+               offsetof(PectinMetalRecordingOps, replace) == 16 && offsetof(PectinMetalRecordingOps, prepare) == 24 &&
+               offsetof(PectinMetalRecordingOps, retain) == 32 && offsetof(PectinMetalRecordingOps, release) == 40 &&
+               offsetof(PectinMetalRecordingOps, child) == 48 && offsetof(PectinMetalRecordingOps, reset) == 56 &&
+               offsetof(PectinMetalRecordingOps, invoke) == 64, "Metal recording messages");
+
+// Return NULL on success, a borrowed diagnostic on failure. An empty diagnostic
+// asks the caller to describe the unsupported argument or unended sub-encoder.
+const char *pectin_metal_capture(PectinMetalRecording *, const PectinMetalRecordingOps *,
+                                 id signature, id invocation, const char *name, size_t arguments, size_t *index);
+const char *pectin_metal_merge(PectinMetalRecording *, const PectinMetalRecordingOps *,
+                               const id *children, size_t count, id tail, bool failed, size_t *index);
+void pectin_metal_replay(const PectinMetalRecording *, const PectinMetalRecordingOps *, id encoder, bool render);
+void pectin_metal_dispose(PectinMetalRecording *, const PectinMetalRecordingOps *);

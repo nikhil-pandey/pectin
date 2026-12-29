@@ -42,6 +42,7 @@ mod kernel;
 mod kernel_ffi;
 mod math_ffi;
 mod recording;
+mod recording_ffi;
 mod sampling;
 mod sampling_ffi;
 mod surface;

@@ -524,6 +524,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #include "../../crates/graphics-metal/native/blur.h"
 #include "../../crates/graphics-metal/native/draw.h"
 #include "../../crates/graphics-metal/native/kernel.h"
+#include "../../crates/graphics-metal/native/recording.h"
 #include "../../crates/graphics-metal/native/sampling.h"
 #include "../../crates/graphics-metal/native/uniform.h"
 #endif
@@ -10813,19 +10814,25 @@ RV_TILE_SETTERS
     PectinV3DCommandBuffer *_cb; /* not retained: the command buffer's ops hold the recorder */
     int _kind;                     /* 0 blit, 1 compute, 2 render */
     id _desc;                      /* render: a copy of the pass descriptor */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     id *_inv;
     NSUInteger _ninv, _capInv;
     void **_mem;                   /* copies of what pointer arguments point to */
     NSUInteger _nmem, _capMem;
     id *_ids;                      /* retained objects of id-array arguments */
     NSUInteger _nids, _capIds;
+#else
+    PectinMetalRecording _recording;
+#endif
     NSString *_label;
     char _err[240];
     BOOL _ended;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     /* a parallel render encoder's sub-encoders one after the other: the invocation indices
      * where the next sub-encoder starts - the draw state goes back to a new encoder's there */
     NSUInteger *_segs;
     NSUInteger _nsegs;
+#endif
     NSUInteger _dispType;          /* compute: the MTLDispatchType it was made with */
 }
 @end
@@ -10916,14 +10923,59 @@ static BOOL rv_rec_ptr_arg(id inv, SEL sel, NSUInteger idx, NSUInteger nargs, si
 #else
 _Static_assert(sizeof(id) == 8 && sizeof(NSUInteger) == 8 && sizeof(float) == 4 &&
                sizeof(MTLViewport) == 48 && sizeof(MTLScissorRect) == 32, "Metal pointer element widths");
+
+/* Only Objective-C projects NSInvocation arguments or sends messages to
+ * recorded objects. Rust owns their copies and the ordering of the calls. */
+static void *rv_rec_pointer(id sig, id inv, size_t i) {
+    const char *ty = [sig getArgumentTypeAtIndex:i];
+    while (ty && *ty && rv_chr("rnNoORV", *ty)) ++ty;
+    if (!ty || *ty != '^') return NULL;
+    void *p = NULL;
+    [inv getArgument:&p atIndex:(NSInteger)i];
+    return p;
+}
+static size_t rv_rec_count(id inv, size_t i, bool range) {
+    if (range) {
+        NSRange value = {0, 0};
+        [inv getArgument:&value atIndex:(NSInteger)i];
+        return value.length;
+    }
+    NSUInteger count = 0;
+    [inv getArgument:&count atIndex:(NSInteger)i];
+    return count;
+}
+static void rv_rec_replace(id inv, size_t i, void *p) { [inv setArgument:&p atIndex:(NSInteger)i]; }
+static void rv_rec_prepare(id inv) {
+    [inv setTarget:nil];
+    [inv retainArguments];
+}
+static id rv_rec_retain(id object) { return [object retain]; }
+static void rv_rec_release(id object) { [object release]; }
+static PectinMetalChild rv_rec_child(id object) {
+    PectinV3DRecEncoder *r = object;
+    return (PectinMetalChild){&r->_recording, r->_err[0] ? r->_err : NULL, r->_ended != NO};
+}
+static void rv_rec_reset(id encoder) { [(PectinV3DAppRenderEncoder *)encoder rvResetDrawState]; }
+static void rv_rec_invoke(id inv, id encoder) { [inv invokeWithTarget:encoder]; }
+
+static const PectinMetalRecordingOps rv_rec_ops = {
+    .pointer = rv_rec_pointer, .count = rv_rec_count, .replace = rv_rec_replace, .prepare = rv_rec_prepare,
+    .retain = rv_rec_retain, .release = rv_rec_release, .child = rv_rec_child,
+    .reset = rv_rec_reset, .invoke = rv_rec_invoke,
+};
+
 #endif
 
 @implementation PectinV3DRecEncoder
 - (void)dealloc {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 0; i < _ninv; ++i) [_inv[i] release];
     for (NSUInteger i = 0; i < _nids; ++i) [_ids[i] release];
     for (NSUInteger i = 0; i < _nmem; ++i) free(_mem[i]);
     free(_inv); free(_ids); free(_mem); free(_segs);
+#else
+    pectin_metal_dispose(&_recording, &rv_rec_ops);
+#endif
     if (_desc) [_desc release];
     if (_label) [_label release];
     [super dealloc];
@@ -10974,6 +11026,7 @@ _Static_assert(sizeof(id) == 8 && sizeof(NSUInteger) == 8 && sizeof(float) == 4 
         return;
     }
     const NSUInteger n = sig ? [sig numberOfArguments] : 2;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 2; i < n; ++i) {
         const char *ty = [sig getArgumentTypeAtIndex:i];
         while (ty && *ty && rv_chr("rnNoORV", *ty)) ++ty;
@@ -10982,23 +11035,10 @@ _Static_assert(sizeof(id) == 8 && sizeof(NSUInteger) == 8 && sizeof(float) == 4 
         [inv getArgument:&p atIndex:(NSInteger)i];
         if (!p) continue;
         size_t cnt = 0;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
         size_t el = 0;
         BOOL ids = NO;
         const BOOL known = rv_rec_ptr_arg(inv, sel, i, n, &el, &cnt, &ids);
         const size_t limit = el ? (size_t)-1 / el : SIZE_MAX;
-#else
-        const PectinMetalPointer arg = pectin_metal_recorded_pointer(sel ? sel_getName(sel) : "", i, n);
-        const size_t el = arg.width, limit = arg.max_count;
-        const BOOL known = el != 0, ids = arg.objects;
-        if (known && arg.range) {
-            NSRange range = {0, 0};
-            [inv getArgument:&range atIndex:arg.count_index];
-            cnt = range.length;
-        } else if (known) {
-            [inv getArgument:&cnt atIndex:arg.count_index];
-        }
-#endif
         if (!known) {
             snprintf(m, sizeof(m), "deferred command buffer: -%s (pointer argument %lu) cannot be recorded",
                      sel_getName(sel), (unsigned long)(i - 2));
@@ -11030,6 +11070,16 @@ _Static_assert(sizeof(id) == 8 && sizeof(NSUInteger) == 8 && sizeof(float) == 4 
     [inv retainArguments];
     if (!rv_rec_grow((void ***)&_inv, &_ninv, &_capInv)) { [self rvRecFail:"deferred command buffer: out of memory"]; return; }
     _inv[_ninv++] = [inv retain];
+#else
+    size_t index = 0;
+    const char *error = pectin_metal_capture(&_recording, &rv_rec_ops, sig, inv, sel ? sel_getName(sel) : "", n, &index);
+    if (error && !error[0]) {
+        snprintf(m, sizeof(m), "deferred command buffer: -%s (pointer argument %lu) cannot be recorded",
+                 sel_getName(sel), (unsigned long)index);
+        error = m;
+    }
+    if (error) [self rvRecFail:error];
+#endif
 }
 - (void)endEncoding { _ended = YES; }
 @end
@@ -11057,6 +11107,7 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: no encoder to run on");
         return;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     NSUInteger seg = 0;
     for (NSUInteger i = 0; i < r->_ninv; ++i) {
         while (seg < r->_nsegs && r->_segs[seg] <= i) {
@@ -11065,6 +11116,9 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
         }
         [r->_inv[i] invokeWithTarget:real];
     }
+#else
+    pectin_metal_replay(&r->_recording, &rv_rec_ops, real, r->_kind == 2);
+#endif
     [real endEncoding];
     [real release];
 }
@@ -11246,6 +11300,7 @@ static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
     m->_desc = _desc ? [_desc retain] : nil;
     m->_ended = YES;
     if (_err[0]) [m rvRecFail:_err];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     m->_segs = (NSUInteger *)calloc(_nsub ? _nsub : 1, sizeof(NSUInteger));
     if (!m->_segs) [m rvRecFail:"parallel render encoder: out of memory"];
     for (NSUInteger k = 0; k <= _nsub && !m->_err[0]; ++k) {
@@ -11267,6 +11322,17 @@ static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
             m->_inv[m->_ninv++] = [r->_inv[i] retain];
         }
     }
+#else
+    size_t index = 0;
+    const char *error = pectin_metal_merge(&m->_recording, &rv_rec_ops, (const id *)_subs, _nsub, _tail,
+                                           m->_err[0] != 0, &index);
+    char reason[120];
+    if (error && !error[0]) {
+        snprintf(reason, sizeof(reason), "parallel render encoder: sub-encoder %lu was not ended", (unsigned long)index);
+        error = reason;
+    }
+    if (error) [m rvRecFail:error];
+#endif
     if (rv_cb_defers(_cb)) rv_cb_add_op(_cb, RV_OP_ENCODER, m, 0);
     else rv_rec_replay(m, _cb);
     [m release];

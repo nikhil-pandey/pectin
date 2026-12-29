@@ -38,6 +38,7 @@ DEVICE_SRCS = [
     "src/kernel_ffi.rs",
     "src/math_ffi.rs",
     "src/recording.rs",
+    "src/recording_ffi.rs",
     "src/sampling.rs",
     "src/sampling_ffi.rs",
     "src/surface.rs",

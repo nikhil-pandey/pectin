@@ -1,20 +1,42 @@
-//! Deferred encoder pointer arguments from graphics/metal/device.m at 577ec4d.
+//! Deferred encoder arguments and replay from graphics/metal/device.m.
 #![forbid(unsafe_code)]
-
-#[derive(Default)]
-#[repr(C)]
-pub(crate) struct Pointer {
-    pub max_count: usize,
-    pub width: u8,
-    pub count_index: u8,
-    pub range: bool,
-    pub objects: bool,
-}
 
 // NSInvocation numbers self and _cmd before the selector's arguments.
 const FIRST: usize = 2;
 
-pub(crate) fn pointer(name: &[u8], index: usize, arguments: usize) -> Option<Pointer> {
+struct Pointer {
+    width: usize,
+    count_index: usize,
+    range: bool,
+    objects: bool,
+}
+
+pub(crate) struct ArgumentCopy {
+    pub(crate) bytes: usize,
+    pub(crate) objects: usize,
+}
+
+pub(crate) enum Error {
+    Unsupported,
+    TooLarge,
+}
+
+pub(crate) fn copy(
+    name: &[u8],
+    index: usize,
+    arguments: usize,
+    count: impl FnOnce(usize, bool) -> usize,
+) -> Result<ArgumentCopy, Error> {
+    let pointer = pointer(name, index, arguments).ok_or(Error::Unsupported)?;
+    let count = count(pointer.count_index, pointer.range);
+    let bytes = count.checked_mul(pointer.width).ok_or(Error::TooLarge)?;
+    Ok(ArgumentCopy {
+        bytes,
+        objects: if pointer.objects { count } else { 0 },
+    })
+}
+
+fn pointer(name: &[u8], index: usize, arguments: usize) -> Option<Pointer> {
     // Only colon-terminated parts count, up to the original 16-part limit.
     let mut parts: [&[u8]; 16] = [&[]; 16];
     let mut count = 0;
@@ -69,10 +91,29 @@ pub(crate) fn pointer(name: &[u8], index: usize, arguments: usize) -> Option<Poi
         (width, source)
     };
     Some(Pointer {
-        max_count: usize::MAX / width,
-        width: width as u8,
-        count_index: (source + FIRST) as u8,
+        width,
+        count_index: source + FIRST,
         range: parts[source] == b"withRange",
         objects,
     })
+}
+
+// An empty sub-encoder can share its start index with the next one.
+// Keep every nonzero reset, including those before a tail store action.
+pub(crate) fn replay<T: Copy>(
+    calls: &[T],
+    segments: &[usize],
+    render: bool,
+    mut reset: impl FnMut(),
+    mut invoke: impl FnMut(T),
+) {
+    let mut starts = segments.iter().copied().peekable();
+    for (index, call) in calls.iter().copied().enumerate() {
+        while let Some(start) = starts.next_if(|&start| start <= index) {
+            if start != 0 && render {
+                reset();
+            }
+        }
+        invoke(call);
+    }
 }
