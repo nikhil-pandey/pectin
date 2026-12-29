@@ -9,8 +9,8 @@ use super::{Format, Status};
 use crate::kern_ffi::{Buffer, Caps, Client, Job, Open};
 use crate::kern_v3d::{Submission, VERSION};
 use core::mem::{MaybeUninit, offset_of};
-use pectin_hevc_commands::{Sizes, sizes};
-use pectin_hevc_decoder::{Decoder, Fifo, Picture, Status as ParserStatus};
+use pectin_hevc_bitstream::{Decoder, Fifo, Picture, Status as ParserStatus};
+use pectin_hevc_layout::{Sizes, sizes};
 
 pub(super) const FRAMES: usize = 20;
 pub(super) const STREAMS: usize = 4;

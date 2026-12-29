@@ -3,11 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(not(feature = "library"))]
-use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
 
-pub(crate) const MAX_SLOTS: usize = 32;
+pub const MAX_SLOTS: usize = 32;
 pub(crate) const MAX_REFS: usize = 16;
 pub(crate) const MAX_ACTIVE: usize = 15;
 pub(crate) const MAX_COLS: usize = 20;
@@ -47,41 +45,7 @@ pub enum Status {
     FifoFull,
 }
 
-pub(crate) type DecodeResult<T = ()> = Result<T, Status>;
-
-#[cfg(not(feature = "library"))]
-pub(crate) fn status_text(status: u32) -> &'static CStr {
-    const TEXT: &[&CStr] = &[
-        c"OK: accepted",
-        c"SKIPPED: not decoded by rule: RASL after a random access point, other layer, or NAL without effect",
-        c"E_ARGUMENT: caller error",
-        c"E_STATE: call or NAL out of sequence",
-        c"E_SYNTAX: truncated or malformed header, or value outside the standard",
-        c"E_NEED_IRAP: waiting for a random access picture",
-        c"E_NO_PARAMETER_SET: SPS or PPS not received",
-        c"E_PARAMETER_CHANGE: SPS changed inside a coded video sequence",
-        c"E_PROFILE: not Main, Main 10 or Main Still Picture",
-        c"E_LEVEL: level above the configured limit",
-        c"E_CHROMA: not 4:2:0",
-        c"E_BIT_DEPTH: not 8/8 or 10/10 bit",
-        c"E_SIZE: picture size outside the decoder range",
-        c"E_CTB_SIZE: coding tree block smaller than 16",
-        c"E_EXTENSION: range, 3D or screen content extension",
-        c"E_TILES_AND_WPP: tiles together with wavefront",
-        c"E_TILE_COUNT: more than 20x22 tiles",
-        c"E_PARTITION: slice, tile or wavefront partition breaks the standard",
-        c"E_SEGMENT_COUNT: more than 600 slice segments",
-        c"E_SLICE_MISMATCH: slices of one picture disagree",
-        c"E_MISSING_REFERENCE: a picture needed for prediction is absent",
-        c"E_NO_MOTION: collocated picture has no stored motion vectors",
-        c"E_NO_SLOT: no free frame slot: release one and send the NAL again",
-        c"E_FIFO_FULL: command buffer too small",
-        c"E_ADDRESS: buffer misaligned, out of range, too small or overlapping",
-    ];
-    TEXT.get(status as usize)
-        .copied()
-        .unwrap_or(c"unknown status")
-}
+pub type DecodeResult<T = ()> = Result<T, Status>;
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]

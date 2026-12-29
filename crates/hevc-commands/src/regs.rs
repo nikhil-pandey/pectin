@@ -6,8 +6,8 @@ use crate::abi::{
     Buffers, MAX_REFS, MAX_SLOTS, PHASE1_WRITES, PHASE2_WRITES, Picture, Slot, Status, Window,
     Write,
 };
-use crate::layout::stripe_samples;
 use core::mem::MaybeUninit;
+use pectin_hevc_layout::stripe_samples;
 
 impl Window {
     fn fits(&self, need: u64) -> bool {

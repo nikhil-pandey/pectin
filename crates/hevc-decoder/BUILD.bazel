@@ -1,21 +1,6 @@
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
-load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
-
-DECODER_SRCS = [
-    "src/decoder.rs",
-    "src/decoder_ffi.rs",
-    "src/emit.rs",
-    "src/ffi.rs",
-    "src/lib.rs",
-    "src/pace.rs",
-    "src/params.rs",
-    "src/slice.rs",
-    "src/types.rs",
-]
-
-LIBRARY_SRCS = [s for s in DECODER_SRCS if s not in ["src/decoder_ffi.rs", "src/ffi.rs"]]
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
 config_setting(
     name = "metal",
@@ -23,29 +8,20 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-# The VideoToolbox engine shares the same parser, DPB and pacing state in Rust.
-rust_library(
+alias(
     name = "decoder",
-    srcs = LIBRARY_SRCS,
-    compile_data = ["//media/hevc/lib:cabac.h"],
-    crate_features = ["library"],
-    crate_name = "pectin_hevc_decoder",
-    edition = "2024",
-    rustc_flags = select({
-        ":metal": [
-            "-Cpanic=abort",
-            "-Cembed-bitcode=yes",
-        ],
-        "//conditions:default": [],
-    }),
+    actual = "//crates/hevc-bitstream",
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
 rust_static_library(
     name = "hevc-decoder",
     testonly = True,
-    srcs = DECODER_SRCS,
-    compile_data = ["//media/hevc/lib:cabac.h"],
+    srcs = [
+        "src/decoder_ffi.rs",
+        "src/ffi.rs",
+        "src/lib.rs",
+    ],
     crate_name = "pectin_hevc_decoder",
     edition = "2024",
     # Resolve core's panic paths within this archive before linking other Rust archives.
@@ -58,6 +34,7 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
+    deps = [":decoder"],
 )
 
 # Emit the same binary stream for both the native comparison and the Makefile digest.
@@ -75,29 +52,20 @@ rust_binary(
     deps = [":decoder"],
 )
 
-rust_test(
+# Keep the existing focused Make and Bazel checks on the shared implementation.
+test_suite(
     name = "unit",
-    size = "small",
-    srcs = LIBRARY_SRCS + ["src/pace/tests.rs"],
-    compile_data = ["//media/hevc/lib:cabac.h"],
-    crate_features = ["library"],
-    crate_root = "src/lib.rs",
-    edition = "2024",
+    tests = ["//crates/hevc-bitstream:unit"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [
-        ":contexts",
-        ":decoder",
-        ":hevc-decoder",
-        ":unit",
-    ],
+    targets = [":contexts", ":hevc-decoder"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":contexts", ":hevc-decoder", ":unit"],
+    targets = [":contexts", ":hevc-decoder"],
 )
 
 test_suite(
@@ -105,7 +73,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        ":unit",
+        "//crates/hevc-bitstream:tests",
         "//tests/hevc:contexts_parity",
         "//tests/hevc:decoder_parity",
         "//tests/hevc:pace_c",

@@ -4,7 +4,7 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-#[cfg(all(test, feature = "library"))]
+#[cfg(test)]
 mod tests;
 
 const LEVELS: usize = 8;
@@ -55,7 +55,6 @@ const _: () = {
     assert!(offset_of!(Pace, dropped) == 1056);
 };
 
-#[cfg(feature = "library")]
 impl Default for Pace {
     fn default() -> Self {
         Self {
@@ -72,7 +71,6 @@ impl Default for Pace {
 }
 
 impl Pace {
-    #[cfg(feature = "library")]
     pub fn highest_layer(&self) -> u8 {
         ALL - self.dropped
     }

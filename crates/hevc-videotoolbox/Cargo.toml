@@ -9,5 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
-pectin-hevc-commands = { path = "../hevc-commands", features = ["library"] }
-pectin-hevc-decoder = { path = "../hevc-decoder", features = ["library"] }
+pectin-hevc-bitstream = { path = "../hevc-bitstream" }
+pectin-hevc-layout = { path = "../hevc-layout" }

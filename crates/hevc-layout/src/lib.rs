@@ -1,8 +1,34 @@
 //! SAND columns and decoder scratch space.
 
+#![no_std]
 #![forbid(unsafe_code)]
 
-use crate::abi::{MAX_SIDE, Sizes, Status};
+pub const MAX_SIDE: u32 = 4096;
+
+#[repr(u32)]
+pub enum Status {
+    Ok = 0,
+    Argument = 2,
+    BitDepth = 11,
+    Size = 12,
+    Address = 24,
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Sizes {
+    pub columns: u32,
+    pub column_height: u32,
+    pub luma_pitch: u32,
+    pub chroma_offset: u32,
+    pub output: u32,
+    pub motion_pitch: u32,
+    pub motion: u32,
+    pub prediction: u32,
+    pub coefficients: u32,
+    pub fifo: u32,
+    pub bitstream: u32,
+}
 
 #[cfg(test)]
 mod tests;
@@ -11,7 +37,7 @@ const PAGE: u32 = 16384;
 const STRIPE_BYTES: u32 = 128;
 const MAX_LUMA: u32 = 8_912_896;
 
-pub(crate) fn stripe_samples(depth: u32) -> u32 {
+pub fn stripe_samples(depth: u32) -> u32 {
     if depth == 8 { 128 } else { 96 }
 }
 

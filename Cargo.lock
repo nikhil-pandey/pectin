@@ -297,19 +297,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "pectin-hevc-commands"
+name = "pectin-hevc-bitstream"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-hevc-commands"
+version = "0.1.0"
+dependencies = [
+ "pectin-hevc-layout",
+]
+
+[[package]]
 name = "pectin-hevc-decoder"
+version = "0.1.0"
+dependencies = [
+ "pectin-hevc-bitstream",
+]
+
+[[package]]
+name = "pectin-hevc-layout"
 version = "0.1.0"
 
 [[package]]
 name = "pectin-hevc-videotoolbox"
 version = "0.1.0"
 dependencies = [
- "pectin-hevc-commands",
- "pectin-hevc-decoder",
+ "pectin-hevc-bitstream",
+ "pectin-hevc-layout",
 ]
 
 [[package]]

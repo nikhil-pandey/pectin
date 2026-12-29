@@ -1,0 +1,58 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+config_setting(
+    name = "metal",
+    constraint_values = ["@platforms//os:macos"],
+    values = {"compilation_mode": "opt"},
+)
+
+rust_library(
+    name = "hevc-layout",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_hevc_layout",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": [
+            "-Cpanic=abort",
+            "-Cembed-bitcode=yes",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = [
+        "//crates/hevc-commands:__pkg__",
+        "//crates/hevc-videotoolbox:__pkg__",
+    ],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = [
+        "src/lib.rs",
+        "src/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//crates/hevc-commands:__pkg__"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":hevc-layout", ":unit"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":unit"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        ":unit",
+    ],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+)

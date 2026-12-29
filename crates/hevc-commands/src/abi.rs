@@ -3,39 +3,12 @@
 #![forbid(unsafe_code)]
 
 use core::mem::{align_of, offset_of, size_of};
+pub(crate) use pectin_hevc_layout::{MAX_SIDE, Sizes, Status};
 
 pub(crate) const MAX_REFS: usize = 16;
 pub(crate) const MAX_SLOTS: usize = 32;
-pub(crate) const MAX_SIDE: u32 = 4096;
-#[cfg(not(feature = "library"))]
 pub(crate) const PHASE1_WRITES: usize = 6;
-#[cfg(not(feature = "library"))]
 pub(crate) const PHASE2_WRITES: usize = 80;
-
-#[repr(u32)]
-pub enum Status {
-    Ok = 0,
-    Argument = 2,
-    BitDepth = 11,
-    Size = 12,
-    Address = 24,
-}
-
-#[derive(Default)]
-#[repr(C)]
-pub struct Sizes {
-    pub columns: u32,
-    pub column_height: u32,
-    pub luma_pitch: u32,
-    pub chroma_offset: u32,
-    pub output: u32,
-    pub motion_pitch: u32,
-    pub motion: u32,
-    pub prediction: u32,
-    pub coefficients: u32,
-    pub fifo: u32,
-    pub bitstream: u32,
-}
 
 #[repr(C)]
 pub(crate) struct Picture {

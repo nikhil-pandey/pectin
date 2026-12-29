@@ -19,7 +19,7 @@ use crate::kern_v3d::Submission;
 pub(crate) use ffi::Engine;
 use ffi::{Client, Image, Storage, Token, WorkerId};
 use kernel::{Command, Connection, FRAMES, STREAMS, Session};
-use pectin_hevc_decoder::{Decoder, Pace, Picture, Sps, Status as ParserStatus, starts_picture};
+use pectin_hevc_bitstream::{Decoder, Pace, Picture, Sps, Status as ParserStatus, starts_picture};
 use worker::Worker;
 
 const JOBS: usize = 64;

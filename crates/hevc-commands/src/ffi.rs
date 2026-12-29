@@ -5,7 +5,7 @@
 )]
 
 use crate::abi::{Buffers, PHASE1_WRITES, PHASE2_WRITES, Picture, Sizes, Status, Write};
-use crate::{check, layout, regs};
+use crate::{check, regs};
 use core::mem::MaybeUninit;
 
 /// # Safety
@@ -23,7 +23,7 @@ pub unsafe extern "C" fn hfe_sizes(
     let Some(output) = output else {
         return Status::Argument;
     };
-    match layout::sizes(width, height, depth) {
+    match pectin_hevc_layout::sizes(width, height, depth) {
         Ok(sizes) => {
             output.write(sizes);
             Status::Ok

@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-use pectin_hevc_decoder::{Fifo, Slice};
+use pectin_hevc_bitstream::{Fifo, Slice};
 use std::io::{self, Write};
 use std::mem::MaybeUninit;
 

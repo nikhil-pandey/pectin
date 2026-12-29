@@ -1,12 +1,5 @@
-load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
-
-LAYOUT_SRCS = [
-    "src/abi.rs",
-    "src/layout.rs",
-    "src/lib.rs",
-]
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
 config_setting(
     name = "metal",
@@ -14,52 +7,45 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-# The engine embeds the layout planner without the kernel command entry points.
-rust_library(
+alias(
     name = "layout",
-    srcs = LAYOUT_SRCS,
-    crate_features = ["library"],
-    crate_name = "pectin_hevc_commands",
-    edition = "2024",
-    rustc_flags = select({
-        ":metal": [
-            "-Cpanic=abort",
-            "-Cembed-bitcode=yes",
-        ],
-        "//conditions:default": [],
-    }),
+    actual = "//crates/hevc-layout",
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
 rust_static_library(
     name = "hevc-commands",
-    srcs = LAYOUT_SRCS + [
+    srcs = [
+        "src/abi.rs",
         "src/check.rs",
         "src/ffi.rs",
+        "src/lib.rs",
         "src/regs.rs",
     ],
     crate_name = "pectin_hevc_commands",
     edition = "2024",
+    rustc_flags = select({
+        ":metal": ["-Cpanic=abort"],
+        "//conditions:default": [],
+    }),
     visibility = ["//tests/hevc:__pkg__"],
+    deps = [":layout"],
 )
 
-rust_test(
+# Keep the existing focused Make and Bazel checks on the shared implementation.
+test_suite(
     name = "unit",
-    size = "small",
-    srcs = LAYOUT_SRCS + ["src/layout/tests.rs"],
-    crate_features = ["library"],
-    crate_root = "src/lib.rs",
-    edition = "2024",
+    tests = ["//crates/hevc-layout:unit"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-commands", ":layout", ":unit"],
+    targets = [":hevc-commands"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":hevc-commands", ":unit"],
+    targets = [":hevc-commands"],
 )
 
 test_suite(
@@ -67,7 +53,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        ":unit",
+        "//crates/hevc-layout:tests",
         "//tests/hevc:commands_parity",
         "//tests/hevc:layout_c",
         "//tests/hevc:layout_parity",

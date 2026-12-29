@@ -1,4 +1,4 @@
-//! Portable HEVC decoder logic.
+//! Standalone HEVC decoder and pacing entry points for native comparisons.
 
 #![no_std]
 #![deny(unsafe_code)]
@@ -11,7 +11,7 @@ extern crate std;
 
 // The Metal plug-in cannot use thread-local storage in its ARM64e slice.
 // Keep the native abort boundary independent of Rust's hosted panic runtime.
-#[cfg(all(not(test), not(feature = "library"), panic = "abort"))]
+#[cfg(all(not(test), panic = "abort"))]
 #[panic_handler]
 #[allow(
     unsafe_code,
@@ -25,23 +25,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
-mod decoder;
-#[cfg(not(feature = "library"))]
 mod decoder_ffi;
-mod emit;
-#[cfg(not(feature = "library"))]
 mod ffi;
-mod pace;
-mod params;
-mod slice;
-mod types;
 
-// The engine must snapshot the DPB on a leading picture and update slot counts
-// after creating the hardware session. Keep the C adapters private.
-#[cfg(feature = "library")]
-pub use {
-    decoder::starts_picture,
-    emit::Fifo,
-    pace::Pace,
-    types::{Decoder, Picture, Slice, Sps, Status},
-};
+pub use pectin_hevc_bitstream::{Decoder, Fifo, Pace, Picture, Slice, Sps, Status, starts_picture};

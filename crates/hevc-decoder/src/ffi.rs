@@ -1,8 +1,8 @@
 //! C exports for media/hevc/src/pace.h.
 #![allow(unsafe_code, reason = "Preserve the three native pacing entry points")]
 
-use crate::pace::Pace;
 use core::ffi::c_uint;
+use pectin_hevc_bitstream::Pace;
 
 // Keep the exported names explicit. All three methods share one borrowing contract.
 macro_rules! export_pace {
