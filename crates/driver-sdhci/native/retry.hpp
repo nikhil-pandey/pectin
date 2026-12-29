@@ -27,12 +27,14 @@ struct RetryOps {
     bool (*initialize)() noexcept;
     void (*finish)(bool) noexcept;
     void (*offline)(unsigned) noexcept;
+    bool (*admit)(void *, uint32_t) noexcept;
+    void (*activity)(bool) noexcept;
 };
 
 static_assert(sizeof(RetrySettings) == 8 && alignof(RetrySettings) == 4);
 static_assert(offsetof(RetrySettings, mhz) == 0 && offsetof(RetrySettings, adma) == 4);
 static_assert(offsetof(RetrySettings, low_voltage) == 5 && offsetof(RetrySettings, recovering) == 6);
-static_assert(sizeof(RetryOps) == 120 && alignof(RetryOps) == 8);
+static_assert(sizeof(RetryOps) == 136 && alignof(RetryOps) == 8);
 static_assert(offsetof(RetryOps, settings) == 0 && offsetof(RetryOps, adma) == 8);
 static_assert(offsetof(RetryOps, pio) == 16 && offsetof(RetryOps, absent) == 24);
 static_assert(offsetof(RetryOps, removed) == 32 && offsetof(RetryOps, retune_failed) == 40);
@@ -40,7 +42,8 @@ static_assert(offsetof(RetryOps, delay_us) == 48 && offsetof(RetryOps, failed) =
 static_assert(offsetof(RetryOps, health) == 64 && offsetof(RetryOps, publish) == 72);
 static_assert(offsetof(RetryOps, identity) == 80 && offsetof(RetryOps, begin) == 88);
 static_assert(offsetof(RetryOps, initialize) == 96 && offsetof(RetryOps, finish) == 104);
-static_assert(offsetof(RetryOps, offline) == 112);
+static_assert(offsetof(RetryOps, offline) == 112 && offsetof(RetryOps, admit) == 120);
+static_assert(offsetof(RetryOps, activity) == 128);
 
 extern "C" bool pectin_sdhci_retry(const RetryOps *, const bus::Tuner *, void *, uint32_t) noexcept;
 

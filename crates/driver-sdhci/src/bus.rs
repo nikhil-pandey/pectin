@@ -6,6 +6,7 @@ use core::ffi::CStr;
 
 use crate::{
     command::{Host, READABLE, Register, Request},
+    retry,
     transfer::internal_clock,
 };
 
@@ -85,7 +86,10 @@ pub trait Port {
     fn write_control1(&self, value: u32);
     fn prepare_clock(&self) -> u32;
     fn start_clock(&self, target_hz: u32, control: u32) -> bool;
-    fn verify(&self) -> bool;
+    fn blocks(&self) -> u64;
+    fn reader(&self, blocks: u32) -> impl retry::Port + '_;
+    fn snapshot(&self, bytes: u32);
+    fn matches(&self, bytes: u32) -> bool;
     fn log_tuning(&self, mode: u8, limit: u32, result: Tuning, verified: bool);
 }
 
@@ -171,9 +175,22 @@ pub fn tune(port: &impl Tuner) -> Tuning {
     Tuning { loops, tuned }
 }
 
+// Verify the new bus timing with two CRC-checked reads of the same prefix,
+// regardless of the disk format. The native bounce buffer also owns the
+// snapshot. A recovery during either transfer can reenter negotiation.
+fn verify(card: &impl Port) -> bool {
+    let blocks = if card.blocks() >= 4 { 4 } else { 1 };
+    let bytes = blocks * 512;
+    if !retry::run(&card.reader(blocks), blocks) {
+        return false;
+    }
+    card.snapshot(bytes);
+    retry::run(&card.reader(blocks), blocks) && card.matches(bytes)
+}
+
 fn tune_and_verify(card: &impl Port, mode: u8, limit: u32) -> bool {
     let result = tune(card.tuner());
-    let ready = result.tuned && card.verify();
+    let ready = result.tuned && verify(card);
     card.log_tuning(mode, limit, result, ready);
     ready
 }
@@ -235,7 +252,7 @@ pub fn negotiate(
                 continue;
             }
             if mode == DDR50 {
-                if !card.verify() {
+                if !verify(card) {
                     continue;
                 }
             } else if !tune_and_verify(card, mode, current) {

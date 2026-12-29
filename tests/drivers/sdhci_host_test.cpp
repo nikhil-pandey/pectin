@@ -1,6 +1,9 @@
 #include "transfer.hpp"
 #include "bus.hpp"
 #include "command.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-sdhci/native/retry.hpp"
+#endif
 #include <cstring>
 #include <cassert>
 #include <cstdio>
@@ -36,6 +39,34 @@ struct Card {
 #ifdef PECTIN_CPP_REFERENCE
     void high_speed() {}
 #else
+    // Both prefix reads complete via PIO. The comparison supplies the
+    // fixture's verification result once per mode, as in the reference.
+    const RetryOps &retry_ops() const {
+        static constexpr RetryOps ops{
+            [](void *) noexcept { return RetrySettings{0, false, false, true}; },
+            [](void *) noexcept { return false; },
+            [](void *) noexcept { return true; },
+            []() noexcept { return false; },
+            [](void *) noexcept {},
+            [](uint32_t) noexcept {},
+            [](uint32_t) noexcept {},
+            [](void *, bool) noexcept {},
+            []() noexcept { return bus::Health{}; },
+            [](bus::Health) noexcept {},
+            []() noexcept { return CardKey{}; },
+            [](unsigned) noexcept { return false; },
+            []() noexcept { return false; },
+            [](bool) noexcept {},
+            [](unsigned) noexcept {},
+            [](void *, uint32_t) noexcept { return true; },
+            [](bool) noexcept {},
+        };
+        return ops;
+    }
+    uint64_t blocks() const { return 4; }
+    Card *reader(uint32_t) { return this; }
+    void snapshot(uint32_t) {}
+    bool matches(uint32_t) { return verify(); }
     uint16_t hc2 = 0xffff, mode_control = 0;
     uint32_t hc1 = 0, argument = 0, index = 0;
     void wr32(unsigned offset, uint32_t value) {

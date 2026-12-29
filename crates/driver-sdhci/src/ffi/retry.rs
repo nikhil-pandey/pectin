@@ -24,13 +24,15 @@ pub struct Ops {
     initialize: unsafe extern "C" fn() -> bool,
     finish: unsafe extern "C" fn(bool),
     offline: unsafe extern "C" fn(u32),
+    admit: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    activity: unsafe extern "C" fn(bool),
 }
 
 const _: () = {
     assert!(size_of::<Settings>() == 8 && align_of::<Settings>() == 4);
     assert!(offset_of!(Settings, mhz) == 0 && offset_of!(Settings, adma) == 4);
     assert!(offset_of!(Settings, low_voltage) == 5 && offset_of!(Settings, recovering) == 6);
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, settings) == 0 && offset_of!(Ops, adma) == 8);
     assert!(offset_of!(Ops, pio) == 16 && offset_of!(Ops, absent) == 24);
     assert!(offset_of!(Ops, removed) == 32 && offset_of!(Ops, retune_failed) == 40);
@@ -38,18 +40,29 @@ const _: () = {
     assert!(offset_of!(Ops, health) == 64 && offset_of!(Ops, publish) == 72);
     assert!(offset_of!(Ops, identity) == 80 && offset_of!(Ops, begin) == 88);
     assert!(offset_of!(Ops, initialize) == 96 && offset_of!(Ops, finish) == 104);
-    assert!(offset_of!(Ops, offline) == 112);
+    assert!(offset_of!(Ops, offline) == 112 && offset_of!(Ops, admit) == 120);
+    assert!(offset_of!(Ops, activity) == 128);
 };
 
-struct Transfer<'a> {
-    ops: &'a Ops,
-    tuner: &'a Tuner<'a>,
-    context: *mut c_void,
+pub(super) struct Transfer<'a> {
+    pub(super) ops: &'a Ops,
+    pub(super) tuner: &'a Tuner<'a>,
+    pub(super) context: *mut c_void,
 }
 
 impl Port for Transfer<'_> {
     fn tuner(&self) -> &impl bus::Tuner {
         self.tuner
+    }
+
+    fn admit(&self, blocks: u32) -> bool {
+        // SAFETY: The locked slot can check the live request against its capacity.
+        unsafe { (self.ops.admit)(self.context, blocks) }
+    }
+
+    fn activity(&self, active: bool) {
+        // SAFETY: The platform owns the activity LED for each paired request.
+        unsafe { (self.ops.activity)(active) }
     }
 
     fn settings(&self) -> Settings {

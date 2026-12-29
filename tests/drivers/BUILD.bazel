@@ -775,7 +775,9 @@ _MAILBOX_HEADERS = [
             "rust",
             [
                 "//crates/driver-sdhci:native/bus.hpp",
+                "//crates/driver-sdhci:native/card.hpp",
                 "//crates/driver-sdhci:native/command.hpp",
+                "//crates/driver-sdhci:native/retry.hpp",
                 "//crates/driver-sdhci:native/transfer.hpp",
             ],
         ),

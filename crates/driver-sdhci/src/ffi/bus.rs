@@ -3,6 +3,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 
 use super::command::Callbacks;
+use super::retry::{Ops, Transfer};
 use crate::bus::{self, Capabilities, Health, Port, SwitchStatus, Tuning};
 use crate::command::Host;
 
@@ -33,7 +34,11 @@ pub struct Card<'a> {
     write_control1: unsafe extern "C" fn(*mut c_void, u32),
     prepare_clock: unsafe extern "C" fn(*mut c_void) -> u32,
     start_clock: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
-    verify: unsafe extern "C" fn(*mut c_void) -> bool,
+    retry: &'a Ops,
+    blocks: unsafe extern "C" fn(*mut c_void) -> u64,
+    reader: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
+    snapshot: unsafe extern "C" fn(*mut c_void, u32),
+    matches: unsafe extern "C" fn(*mut c_void, u32) -> bool,
     log_tuning: unsafe extern "C" fn(*mut c_void, u8, u32, Tuning, bool),
 }
 
@@ -50,13 +55,15 @@ const _: () = {
     assert!(offset_of!(Tuner, context) == 0 && offset_of!(Tuner, commands) == 8);
     assert!(offset_of!(Tuner, read_control2) == 16 && offset_of!(Tuner, write_control2) == 24);
     assert!(offset_of!(Tuner, deadline) == 32 && offset_of!(Tuner, expired) == 40);
-    assert!(size_of::<Card>() == 88 && align_of::<Card>() == 8);
+    assert!(size_of::<Card>() == 120 && align_of::<Card>() == 8);
     assert!(offset_of!(Card, context) == 0 && offset_of!(Card, tuner) == 8);
     assert!(offset_of!(Card, status) == 16 && offset_of!(Card, log_capabilities) == 24);
     assert!(offset_of!(Card, time_left) == 32 && offset_of!(Card, read_control1) == 40);
     assert!(offset_of!(Card, write_control1) == 48 && offset_of!(Card, prepare_clock) == 56);
-    assert!(offset_of!(Card, start_clock) == 64 && offset_of!(Card, verify) == 72);
-    assert!(offset_of!(Card, log_tuning) == 80);
+    assert!(offset_of!(Card, start_clock) == 64 && offset_of!(Card, retry) == 72);
+    assert!(offset_of!(Card, blocks) == 80 && offset_of!(Card, reader) == 88);
+    assert!(offset_of!(Card, snapshot) == 96 && offset_of!(Card, matches) == 104);
+    assert!(offset_of!(Card, log_tuning) == 112);
 };
 
 impl bus::Tuner for Tuner<'_> {
@@ -126,9 +133,31 @@ impl Port for Card<'_> {
         unsafe { (self.start_clock)(self.context, target_hz, control) }
     }
 
-    fn verify(&self) -> bool {
-        // SAFETY: Verification is synchronous and C++ owns the entire read buffer.
-        unsafe { (self.verify)(self.context) }
+    fn blocks(&self) -> u64 {
+        // SAFETY: The locked slot reports its current sector count by value.
+        unsafe { (self.blocks)(self.context) }
+    }
+
+    fn reader(&self, blocks: u32) -> impl crate::retry::Port + '_ {
+        Transfer {
+            ops: self.retry,
+            tuner: self.tuner,
+            // SAFETY: The card retains this request through all retries.
+            // Nested negotiations use a different card and command table.
+            context: unsafe { (self.reader)(self.context, blocks) },
+        }
+    }
+
+    fn snapshot(&self, bytes: u32) {
+        // SAFETY: A completed read initialized the prefix. The card owns
+        // a separate region of the bounce buffer for the native copy.
+        unsafe { (self.snapshot)(self.context, bytes) }
+    }
+
+    fn matches(&self, bytes: u32) -> bool {
+        // SAFETY: The second complete read initialized the same prefix.
+        // No reference to either region lives across a controller operation.
+        unsafe { (self.matches)(self.context, bytes) }
     }
 
     fn log_tuning(&self, mode: u8, limit: u32, result: Tuning, verified: bool) {
@@ -141,6 +170,9 @@ impl Port for Card<'_> {
 /// Lend immutable callback tables paired with a live, serialized card for the
 /// entire call. All callbacks must be synchronous and non-throwing. Each CMD6
 /// receive must fill the same 64-byte status buffer, exclusively during PIO.
+/// Retain four CMD12 reply words, a transfer request and the controller's
+/// bounce buffer with space for a 2 KiB snapshot at byte 4096. A reentrant
+/// negotiation needs independent request and reply storage.
 // SAFETY: native/bus.hpp supplies the record and retains the card and its I/O buffers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sdhci_negotiate(

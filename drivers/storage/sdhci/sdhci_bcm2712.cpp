@@ -868,26 +868,27 @@ constexpr RetryOps kRetryOps{
         __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
         klog("[pectin:sd] card did not come back at %u MHz -> offline\n", next);
     },
+    [](void *p, uint32_t count) noexcept {
+        return static_cast<RetryRequest *>(p)->buffer != g_ctl.bounce || count <= g_ctl.capacity.blocks();
+    },
+    led::sd_request,
 };
 
 bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    if (buf == g_ctl.bounce && count > g_ctl.capacity.blocks()) return false;
-    led::sd_request(true);
     RetryRequest request{lba, count, is_read, buf};
     uint32_t reply[4];
     TuningPort port;
     command::Exchange<TuningPort, TuningPort> state{port, port, reply, nullptr, 0};
     const auto commands = command::callbacks(state);
     const auto tuner = bus::make_tuner(port, commands);
-    const bool ok = pectin_sdhci_retry(&kRetryOps, &tuner, &request, count);
-    led::sd_request(false);
-    return ok;
+    return pectin_sdhci_retry(&kRetryOps, &tuner, &request, count);
 }
 #endif
 
 /* =========================================================================
  * Card Initialization: UHS-I SDR104 (200 MHz) + Tuning + Safe Fallback
  * ========================================================================= */
+#ifdef PECTIN_CPP_REFERENCE
 /* Verify tuned UHS-I data reads on ANY card (GPT, MBR, FAT32, exFAT, Linux, or blank):
  * SDHCI verifies the 16-bit CRC on every block; two consecutive reads of LBA 0..3 must both
  * succeed with zero CRC errors and return identical bytes. */
@@ -903,6 +904,7 @@ bool verify_lba0_gpt() noexcept {
     }
     return true;
 }
+#endif
 
 void power_off_slot_locked() noexcept {
     if (!g_ctl.mmio.valid()) return;
@@ -1041,6 +1043,7 @@ CardDetect detect_card() noexcept {
 
 #ifdef PECTIN_CPP_REFERENCE
 struct CardBus {
+    bool verify() const { return verify_lba0_gpt(); }
     bus::Capabilities capabilities() const {
         uint8_t data[64]{};
         if (!read_small_pio(6, 0x00ffffff, sizeof data, data)) return {3, 1};
@@ -1051,12 +1054,32 @@ struct CardBus {
     bool select(bus::Mode mode, unsigned limit) const { return switch_cmd6_mode(mode, limit); }
 #else
 struct CardBus : TuningPort {
+    RetryRequest request{};
+    uint8_t *saved = nullptr;
+
+    const RetryOps &retry_ops() const { return kRetryOps; }
+    uint64_t blocks() const { return g_ctl.block_count; }
+    RetryRequest *reader(uint32_t count) {
+        request = {0, count, true, g_ctl.bounce};
+        return &request;
+    }
+    void snapshot(uint32_t bytes) {
+        // Keep the existing scratch offset, including during nested recovery.
+        saved = g_ctl.bounce + 4096u;
+        mem_copy(saved, g_ctl.bounce, bytes);
+    }
+    bool matches(uint32_t bytes) const {
+        for (uint32_t i = 0; i < bytes; ++i) {
+            if (g_ctl.bounce[i] != saved[i]) return false;
+        }
+        return true;
+    }
+
     void log_capabilities(bus::Capabilities caps) const {
         klog("[pectin:sd] CMD6 caps: access_g1=0x%02x curlim_g4=0x%02x\n", caps.access, caps.current);
     }
 #endif
     bool time_left(const char *name) const { return pass_budget_ok(name); }
-    bool verify() const { return verify_lba0_gpt(); }
 
 #ifdef PECTIN_CPP_REFERENCE
     bool clock(unsigned mhz) const { return set_clock(mhz * 1000000); }

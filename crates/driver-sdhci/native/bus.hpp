@@ -3,6 +3,10 @@
 #include <stdint.h>
 #include "command.hpp"
 
+namespace pectin::sdhci {
+struct RetryOps;
+}
+
 namespace pectin::sdhci::bus {
 
 enum Mode : uint8_t { high_speed = 1, sdr50 = 2, sdr104 = 3, ddr50 = 4 };
@@ -44,7 +48,11 @@ struct Card {
     void (*write_control1)(void *, uint32_t) noexcept;
     uint32_t (*prepare_clock)(void *) noexcept;
     bool (*start_clock)(void *, uint32_t, uint32_t) noexcept;
-    bool (*verify)(void *) noexcept;
+    const RetryOps *retry;
+    uint64_t (*blocks)(void *) noexcept;
+    void *(*reader)(void *, uint32_t) noexcept;
+    void (*snapshot)(void *, uint32_t) noexcept;
+    bool (*matches)(void *, uint32_t) noexcept;
     void (*log_tuning)(void *, Mode, unsigned, Tuning, bool) noexcept;
 };
 
@@ -60,13 +68,15 @@ static_assert(sizeof(Tuner) == 48 && alignof(Tuner) == 8);
 static_assert(offsetof(Tuner, context) == 0 && offsetof(Tuner, commands) == 8);
 static_assert(offsetof(Tuner, read_control2) == 16 && offsetof(Tuner, write_control2) == 24);
 static_assert(offsetof(Tuner, deadline) == 32 && offsetof(Tuner, expired) == 40);
-static_assert(sizeof(Card) == 88 && alignof(Card) == 8);
+static_assert(sizeof(Card) == 120 && alignof(Card) == 8);
 static_assert(offsetof(Card, context) == 0 && offsetof(Card, tuner) == 8);
 static_assert(offsetof(Card, status) == 16 && offsetof(Card, log_capabilities) == 24);
 static_assert(offsetof(Card, time_left) == 32 && offsetof(Card, read_control1) == 40);
 static_assert(offsetof(Card, write_control1) == 48 && offsetof(Card, prepare_clock) == 56);
-static_assert(offsetof(Card, start_clock) == 64 && offsetof(Card, verify) == 72);
-static_assert(offsetof(Card, log_tuning) == 80);
+static_assert(offsetof(Card, start_clock) == 64 && offsetof(Card, retry) == 72);
+static_assert(offsetof(Card, blocks) == 80 && offsetof(Card, reader) == 88);
+static_assert(offsetof(Card, snapshot) == 96 && offsetof(Card, matches) == 104);
+static_assert(offsetof(Card, log_tuning) == 112);
 
 extern "C" Selection pectin_sdhci_negotiate(const Card *, bool, int, unsigned) noexcept;
 
@@ -85,7 +95,8 @@ Tuner make_tuner(Port &port, const command::Callbacks &commands) {
 template<class Port>
 Selection negotiate(Port &card, bool low_voltage, int requested, unsigned speed_limit = 0) {
     uint8_t status[64]{};
-    command::Exchange<Port, Port> state{card, card, nullptr, status, sizeof status};
+    uint32_t reply[4]; // A failed verification read can issue CMD12.
+    command::Exchange<Port, Port> state{card, card, reply, status, sizeof status};
     const auto commands = command::callbacks(state);
     const auto tuner = make_tuner(card, commands);
     const Card callbacks{
@@ -98,7 +109,11 @@ Selection negotiate(Port &card, bool low_voltage, int requested, unsigned speed_
         [](void *p, uint32_t hz, uint32_t control) noexcept {
             return static_cast<Port *>(p)->start_clock(hz, control);
         },
-        [](void *p) noexcept { return static_cast<Port *>(p)->verify(); },
+        &card.retry_ops(),
+        [](void *p) noexcept { return static_cast<Port *>(p)->blocks(); },
+        [](void *p, uint32_t count) noexcept -> void * { return static_cast<Port *>(p)->reader(count); },
+        [](void *p, uint32_t bytes) noexcept { static_cast<Port *>(p)->snapshot(bytes); },
+        [](void *p, uint32_t bytes) noexcept { return static_cast<Port *>(p)->matches(bytes); },
         [](void *p, Mode mode, unsigned limit, Tuning result, bool verified) noexcept {
             static_cast<Port *>(p)->log_tuning(mode, limit, result, verified);
         },

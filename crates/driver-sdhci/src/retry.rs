@@ -16,6 +16,8 @@ pub struct Settings {
 
 pub trait Port {
     fn tuner(&self) -> &impl Tuner;
+    fn admit(&self, blocks: u32) -> bool;
+    fn activity(&self, active: bool);
     fn settings(&self) -> Settings;
     fn adma(&self) -> bool;
     fn pio(&self) -> bool;
@@ -99,7 +101,7 @@ fn step_down(port: &impl Port, mhz: u32) -> bool {
     }
 }
 
-pub fn run(port: &impl Port, blocks: u32) -> bool {
+fn transfer(port: &impl Port, blocks: u32) -> bool {
     // The controller lock stabilizes these settings until reinitialization.
     let settings = port.settings();
     let recovering = settings.recovering;
@@ -115,5 +117,15 @@ pub fn run(port: &impl Port, blocks: u32) -> bool {
         // same command and do not increment the slot's counters again.
         return attempts(port, blocks, port.settings());
     }
+    ok
+}
+
+pub fn run(port: &impl Port, blocks: u32) -> bool {
+    if !port.admit(blocks) {
+        return false;
+    }
+    port.activity(true);
+    let ok = transfer(port, blocks);
+    port.activity(false);
     ok
 }

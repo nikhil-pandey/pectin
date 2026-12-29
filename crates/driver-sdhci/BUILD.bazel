@@ -4,8 +4,10 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 exports_files(
     [
         "native/bus.hpp",
+        "native/card.hpp",
         "native/card_layout.hpp",
         "native/command.hpp",
+        "native/retry.hpp",
         "native/transfer.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
