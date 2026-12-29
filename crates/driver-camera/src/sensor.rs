@@ -87,7 +87,7 @@ const TUNING: &[(u16, u8)] = &[
     (0x4793, 0x10), (0x4797, 0x0e), (0x479b, 0x0e),
 ];
 
-pub fn standby(mut write: impl FnMut(u16, u8) -> Status) -> Status {
+pub fn standby(mut write: impl FnMut(u8, u16, u8) -> Status) -> Status {
     // IMX219PQH5-C p. 41. Access keys, mask and PLL bytes are individual transactions.
     const UNLOCK: &[(u16, u8)] = &[
         (0x0100, 0),
@@ -123,7 +123,7 @@ pub fn standby(mut write: impl FnMut(u16, u8) -> Status) -> Status {
     ];
     for sequence in [UNLOCK, TUNING, CLOCKS] {
         for &(reg, value) in sequence {
-            let status = write(reg, value);
+            let status = write(0x10, reg, value);
             if status != Status::Ok {
                 return status;
             }
@@ -155,7 +155,7 @@ pub fn register_gain(reg: u8) -> u32 {
 }
 
 pub fn configure(bus: &mut Master<'_, impl Bus>, mode: &Mode, bars: bool) -> Status {
-    let status = standby(|reg, value| bus.byte(0x10, reg, value));
+    let status = standby(|address, reg, value| bus.byte(address, reg, value));
     if status != Status::Ok {
         return status;
     }

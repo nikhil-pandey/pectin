@@ -213,21 +213,6 @@ pub unsafe extern "C" fn pectin_camera_probe(
 }
 
 /// # Safety
-/// Supply a live context and non-throwing synchronous sensor writer returning a valid I2cStatus.
-// SAFETY: The host adapter borrows the mock writer only until this sequence returns.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_standby(
-    context: *mut c_void,
-    write: unsafe extern "C" fn(*mut c_void, u16, u8) -> Status,
-) -> Status {
-    sensor::standby(|reg, value| {
-        // SAFETY: The writer is paired with the live sensor by the caller.
-        unsafe { write(context, reg, value) }
-    })
-}
-
-/// # Safety
 /// Supply a master as for i2c_init and a separate initialized immutable mode.
 // SAFETY: rp1.hpp lends the mode from the native caller's stack.
 #[unsafe(no_mangle)]

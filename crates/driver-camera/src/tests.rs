@@ -1,9 +1,35 @@
-//! Scalar and string descriptor cases from tests/drivers/cam_rp1_host_test.cpp.
+//! Camera cases from tests/drivers/cam_rp1_host_test.cpp.
 #![forbid(unsafe_code)]
 
 use crate::capture::range;
-use crate::sensor::{clamp_exposure, gain_register, register_gain};
+use crate::i2c::Status;
+use crate::sensor::{clamp_exposure, gain_register, register_gain, standby};
 use crate::uvc::string_descriptor;
+
+#[test]
+fn imx219_standby_stops_at_first_failure() {
+    fn run(fail_at: usize) -> (Status, usize) {
+        let mut writes = 0;
+        let status = standby(|address, _, _| {
+            assert_eq!(address, 0x10);
+            writes += 1;
+            if writes == fail_at {
+                Status::TxAbort
+            } else {
+                Status::Ok
+            }
+        });
+        (status, writes)
+    }
+
+    let (status, total) = run(0);
+    assert!(status == Status::Ok);
+    for fail_at in 1..=total {
+        let (status, writes) = run(fail_at);
+        assert!(status == Status::TxAbort);
+        assert_eq!(writes, fail_at);
+    }
+}
 
 #[test]
 fn imx219_exposure_and_gain() {

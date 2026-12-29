@@ -264,6 +264,7 @@ void test_dw_i2c_framing() {
  * Test (b): Multi-sensor auto-probe dispatch & IMX219 exposure/gain/mode math
  * ========================================================================= */
 void test_sensor_probe_and_imx219() {
+#ifdef PECTIN_CPP_REFERENCE
     /* An interrupted unlock or PLL change must never continue programming. */
     struct Sensor {
         unsigned writes = 0, fail = 0;
@@ -279,6 +280,7 @@ void test_sensor_probe_and_imx219() {
         assert(imx219_standby(interrupted) == I2cStatus::TxAbort);
         assert(interrupted.writes == i);
     }
+#endif
 
     /* 1. Empty bus -> probe returns false cleanly */
     {

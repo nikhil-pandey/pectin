@@ -75,7 +75,6 @@ extern "C" {
 bool pectin_camera_i2c_init(CameraMaster *, bool) noexcept;
 I2cStatus pectin_camera_i2c_transfer(CameraMaster *, uint8_t, const uint8_t *, size_t, uint8_t *, size_t) noexcept;
 CameraProbe pectin_camera_probe(CameraMaster *, const SensorProbeEntry *) noexcept;
-I2cStatus pectin_camera_standby(void *, I2cStatus (*)(void *, uint16_t, uint8_t) noexcept) noexcept;
 I2cStatus pectin_camera_configure(CameraMaster *, const CameraMode *, bool) noexcept;
 I2cStatus pectin_camera_stream(CameraMaster *, SensorId, bool) noexcept;
 I2cStatus pectin_camera_exposure(CameraMaster *, SensorId, uint32_t, uint16_t) noexcept;
@@ -154,13 +153,6 @@ bool probe_known_sensors(Master &i2c, SensorProbeResult &out) noexcept {
         }
     }
     return false;
-}
-
-template <class Sensor>
-I2cStatus imx219_standby(Sensor &sensor) noexcept {
-    return pectin_camera_standby(&sensor, [](void *context, uint16_t reg, uint8_t value) noexcept {
-        return static_cast<Sensor *>(context)->write_reg16_u8(kImx219I2cAddr, reg, value);
-    });
 }
 
 template <class Master>
