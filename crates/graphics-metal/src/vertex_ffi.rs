@@ -7,7 +7,7 @@
 use crate::encoder::Geometry;
 use crate::sampling::Vertex;
 use crate::vertex::project::{self, Transform};
-use crate::vertex::{self, Pulled, Sources};
+use crate::vertex::{self, Inputs, Pulled, Request, Sources};
 use core::mem::{MaybeUninit, offset_of};
 
 const _: () = {
@@ -15,18 +15,37 @@ const _: () = {
     assert!(offset_of!(Sources, position) == 0 && offset_of!(Sources, texture0) == 1);
     assert!(offset_of!(Sources, texture1) == 2 && offset_of!(Sources, color) == 3);
     assert!(offset_of!(Sources, transform) == 4);
+    assert!(size_of::<Request>() == 32 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, count) == 0 && offset_of!(Request, index_bytes) == 8);
+    assert!(offset_of!(Request, index_type) == 16 && offset_of!(Request, shader) == 24);
+    assert!(offset_of!(Request, indexed) == 28 && offset_of!(Request, packed) == 29);
+    assert!(size_of::<Inputs>() == 40 && align_of::<Inputs>() == 8);
+    assert!(offset_of!(Inputs, count) == 0 && offset_of!(Inputs, geometry) == 8);
+    assert!(offset_of!(Inputs, sources) == 24 && offset_of!(Inputs, texture_matrix) == 29);
+    assert!(offset_of!(Inputs, wide) == 31 && offset_of!(Inputs, valid) == 32);
 };
 
 /// # Safety
-/// Both arrays must be readable, initialized and immutable for this call.
-// SAFETY: Unique native/encoder.h symbol. The encoder owns both pipeline arrays.
+/// Lend both initialized pipeline arrays and the active configuration bytes
+/// (matrix flags and, after validation, the record kind) until return.
+// SAFETY: The encoder retains all three bindings for native/projection.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_vertex_sources(
-    shader: i32,
+unsafe extern "C" fn pectin_metal_vertex_inputs(
+    request: Request,
     formats: &[u8; 8],
     buffers: &[u8; 8],
-) -> Sources {
-    vertex::sources(shader, formats, buffers)
+    config: Buffer,
+) -> Inputs {
+    let length = if config.base.is_null() {
+        0
+    } else {
+        config.length
+    };
+    request.prepare(formats, buffers, length, |index| {
+        assert!(index < length);
+        // SAFETY: The encoder lends each selected byte within this binding.
+        unsafe { *config.base.add(index) }
+    })
 }
 
 #[repr(C)]

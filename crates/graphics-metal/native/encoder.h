@@ -66,11 +66,10 @@ PectinMetalArrayElement pectin_metal_array_element(size_t index, size_t ids, siz
 PectinMetalRecord pectin_metal_record(size_t length, size_t base, size_t index, size_t stride, size_t bytes);
 uint64_t pectin_metal_texture_id(uint32_t issued);
 size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
-struct PectinGeometry pectin_metal_geometry(uint8_t kind, bool packed);
 #ifdef PECTIN_METAL_VERTEX_COMPARISON
+struct PectinGeometry pectin_metal_geometry(uint8_t kind, bool packed);
 // Borrow the initialized fields of a complete vertex only for this read.
 PectinMetalVertex pectin_metal_vertex(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
 float pectin_metal_point_size(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
 #endif
-PectinMetalSources pectin_metal_vertex_sources(int32_t shader, const uint8_t formats[8], const uint8_t buffers[8]);
 PectinMetalInlineCopy pectin_metal_inline_copy(size_t length, size_t capacity, size_t local);

@@ -23,7 +23,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `dispatchThreadgroups:threadsPerThreadgroup:` and [`rv_gpu_kernel`](../../graphics/compositor/mfws_glue.inc) | [WindowServer capture, downsampling, HDR and blur commands](src/kernel.rs) | Hold the uniform bindings, check dirty textures, copy opaque tap bytes and submit draws |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
-| WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
+| WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Sampling and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` | [Deferred argument sizes, count sources and object arrays](src/recording.rs) | Read NSInvocation arguments, copy storage, retain resources and replay calls |
 | Command buffers and queues | Scheduling and presentation decisions | Own callbacks, locks, events and IOSurfaces |
@@ -343,15 +343,20 @@ shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5.
 
 ### Vertex pulls and deferred commands
 
-The [WindowServer encoder](../../graphics/metal/device.m) supplies the vertex shader kind, formats and
-buffer slots to [Rust](src/vertex.rs). Rust picks the position, two texture coordinates, color and
-transform binding. The [vertex adapter](src/vertex_ffi.rs) borrows only complete, initialized fields
+The [input planner](src/vertex.rs) translates `_rvDraw:` in the [WindowServer encoder](../../graphics/metal/device.m)
+at `9f76064`. It caps draws at 65,536 vertices and clips indexed draws to complete 16- or 32-bit entries.
+A short index buffer can leave zero vertices without skipping binding lookup. Rust selects the position,
+two texture coordinates, color and transform binding. For generic QuartzCore draws it validates the two
+matrix flags and calls the [record layout helper](src/encoder.rs) directly. Invalid flags stop the draw
+before the slot 1 lookup. A missing or short record still reaches the layout trace before rejection.
+
+The [vertex adapter](src/vertex_ffi.rs) borrows only complete, initialized fields
 for one read. It skips record padding and reads the separate diameter only for an accepted point.
 Descriptor attributes preserve half-precision NaN payloads. Generic QuartzCore colors quiet signaling
 NaNs as the original `_Float16` cast did.
 
-The [projection stage](src/vertex/project.rs) follows `_rvDraw:` at `288b9aa`. The device clips the
-index count, retains the [selected bindings](native/projection.h) and allocates both vertex arrays.
+The [projection stage](src/vertex/project.rs) follows `_rvDraw:` at `288b9aa`. The device retains the
+[selected bindings](native/projection.h) and allocates both vertex arrays.
 Rust checks the model-view-projection matrix, selects texture transforms, pulls indexed or sequential
 vertices and widens to double precision only after the perspective divide. ARM64 rounds the second
 matrix product first, then fuses the other three. Each rejected slot receives only the validity byte and
@@ -360,9 +365,13 @@ matrix product first, then fuses the other three. Each rejected slot receives on
 Points and lines emit two triangles per accepted primitive. Lines shift by 1/1024 pixel against the
 dominant direction so the first pixel is included and the last excluded.
 
-The existing [geometry assertions](../../tests/graphics/test_geometry.c) now call the production record
-and diameter readers through [comparison-only exports](src/vertex_ffi/comparison.rs). A temporary
-AddressSanitizer and UndefinedBehaviorSanitizer replay matched 262,144 draws per profile. It compared
+The existing [geometry assertions](../../tests/graphics/test_geometry.c) call the production layout,
+record and diameter helpers through [comparison-only exports](src/vertex_ffi/comparison.rs).
+An AddressSanitizer and UndefinedBehaviorSanitizer replay of input selection matched 1,048,576 draws
+per profile, including 797,914 skips and 12,525 accepted empty draws. Both branches agreed on binding
+lookups and trace order. The ARM64 and Intel reference objects stayed byte-identical in both diagnostic modes.
+
+A separate sanitized replay of projection matched 262,144 draws per profile. It compared
 the matrices, viewport, masks, maximum texture coordinate, all 3,815,342 vertex slots including
 1,663,494 rejections, and 4,607,022 expanded vertices. The signed bundle and live coverage remain open.
 

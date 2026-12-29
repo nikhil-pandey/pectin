@@ -23,6 +23,7 @@ _Static_assert(sizeof(PectinGeometry) == 16 && _Alignof(PectinGeometry) == 4 &&
                "Metal vertex layout");
 #endif
 
+#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_METAL_VERTEX_COMPARISON)
 static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t length, bool packed) {
     if (!config || length < 3) return (PectinGeometry){0};
 #ifndef PECTIN_METAL_RENDER_REFERENCE
@@ -37,7 +38,6 @@ static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t lengt
 #endif
 }
 
-#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_METAL_VERTEX_COMPARISON)
 static inline const uint8_t *pectin_record_at(PectinGeometry layout, const uint8_t *base,
                                                size_t bytes, size_t index) {
 #ifndef PECTIN_METAL_RENDER_REFERENCE

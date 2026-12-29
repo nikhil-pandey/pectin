@@ -16,7 +16,7 @@ pub(crate) struct Sources {
     pub transform: u8,
 }
 
-pub(crate) fn sources(shader: i32, formats: &[u8; 8], buffers: &[u8; 8]) -> Sources {
+fn sources(shader: i32, formats: &[u8; 8], buffers: &[u8; 8]) -> Sources {
     let mut slots = Sources {
         position: -1,
         texture0: -1,
@@ -55,6 +55,67 @@ pub(crate) fn sources(shader: i32, formats: &[u8; 8], buffers: &[u8; 8]) -> Sour
         }
     }
     slots
+}
+
+// _rvDraw: at 9f76064. An indexed draw may clip to zero complete entries
+// and still proceed through binding lookup and projection.
+#[repr(C)]
+pub(crate) struct Request {
+    pub count: usize,
+    pub index_bytes: usize,
+    pub index_type: usize,
+    pub shader: i32,
+    pub indexed: bool,
+    pub packed: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Inputs {
+    pub count: usize,
+    pub geometry: Geometry,
+    pub sources: Sources,
+    pub texture_matrix: [bool; 2],
+    pub wide: bool,
+    pub valid: bool,
+}
+
+impl Request {
+    pub(crate) fn prepare(
+        self,
+        formats: &[u8; 8],
+        buffers: &[u8; 8],
+        length: usize,
+        config: impl Fn(usize) -> u8,
+    ) -> Inputs {
+        let wide = self.index_type == 1;
+        let mut count = self.count.min(65536);
+        if self.indexed {
+            count = count.min(self.index_bytes / if wide { 4 } else { 2 });
+        }
+        let mut inputs = Inputs {
+            count,
+            geometry: Geometry::default(),
+            sources: sources(self.shader, formats, buffers),
+            texture_matrix: [false; 2],
+            wide,
+            valid: true,
+        };
+        if self.shader == Vertex::QuartzGeneric as i32 {
+            // Only a complete pair can reject the draw before the slot 1 lookup.
+            if length >= 2 && (config(0) > 1 || config(1) > 1) {
+                inputs.valid = false;
+                return inputs;
+            }
+            inputs.texture_matrix = [length >= 1 && config(0) != 0, length >= 2 && config(1) != 0];
+            if length >= 3 {
+                inputs.geometry = geometry(config(2), self.packed);
+            }
+        } else {
+            let position = inputs.sources.position;
+            inputs.valid = position >= 0 && formats[position as usize] != 0;
+        }
+        inputs
+    }
 }
 
 // rv_half_to_float expands the NaN payload verbatim. The generic QuartzCore

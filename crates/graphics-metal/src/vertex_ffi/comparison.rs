@@ -2,6 +2,12 @@
 use super::{Buffer, Geometry, Pulled};
 use core::mem::offset_of;
 
+// SAFETY: The geometry fixture passes only a configuration byte and flag.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_geometry(kind: u8, packed: bool) -> Geometry {
+    crate::encoder::geometry(kind, packed)
+}
+
 const _: () = {
     assert!(size_of::<Pulled>() == 52 && align_of::<Pulled>() == 4);
     assert!(offset_of!(Pulled, position) == 0 && offset_of!(Pulled, texture0) == 16);

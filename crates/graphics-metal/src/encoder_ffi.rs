@@ -100,12 +100,6 @@ extern "C" fn pectin_metal_texture_count(first: usize, count: usize, limit: usiz
     encoder::texture_count(first, count, limit)
 }
 
-// SAFETY: Unique native/encoder.h symbol. Only a configuration byte and flag are read.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_geometry(kind: u8, packed: bool) -> Geometry {
-    encoder::geometry(kind, packed)
-}
-
 // SAFETY: Unique native/encoder.h symbol. The storage choice enum is output only.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_inline_copy(length: usize, capacity: usize, local: usize) -> InlineCopy {

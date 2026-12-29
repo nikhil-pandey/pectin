@@ -12,6 +12,19 @@ typedef struct {
 } PectinVertexBuffer;
 
 typedef struct {
+    size_t count, index_bytes, index_type;
+    int32_t shader;
+    bool indexed, packed;
+} PectinVertexRequest;
+
+typedef struct {
+    size_t count;
+    PectinGeometry geometry;
+    PectinMetalSources sources;
+    bool texture_matrix[2], wide, valid;
+} PectinVertexInputs;
+
+typedef struct {
     PectinVertexBuffer buffer;
     uint32_t stride;
     uint16_t offset;
@@ -42,6 +55,16 @@ typedef struct {
 _Static_assert(sizeof(PectinVertexBuffer) == 16 && _Alignof(PectinVertexBuffer) == 8 &&
                offsetof(PectinVertexBuffer, base) == 0 && offsetof(PectinVertexBuffer, length) == 8,
                "Metal vertex buffer");
+_Static_assert(sizeof(PectinVertexRequest) == 32 && _Alignof(PectinVertexRequest) == 8 &&
+               offsetof(PectinVertexRequest, count) == 0 && offsetof(PectinVertexRequest, index_bytes) == 8 &&
+               offsetof(PectinVertexRequest, index_type) == 16 && offsetof(PectinVertexRequest, shader) == 24 &&
+               offsetof(PectinVertexRequest, indexed) == 28 && offsetof(PectinVertexRequest, packed) == 29,
+               "Metal vertex request");
+_Static_assert(sizeof(PectinVertexInputs) == 40 && _Alignof(PectinVertexInputs) == 8 &&
+               offsetof(PectinVertexInputs, count) == 0 && offsetof(PectinVertexInputs, geometry) == 8 &&
+               offsetof(PectinVertexInputs, sources) == 24 && offsetof(PectinVertexInputs, texture_matrix) == 29 &&
+               offsetof(PectinVertexInputs, wide) == 31 && offsetof(PectinVertexInputs, valid) == 32,
+               "Metal vertex inputs");
 _Static_assert(sizeof(PectinVertexAttribute) == 24 && _Alignof(PectinVertexAttribute) == 8 &&
                offsetof(PectinVertexAttribute, buffer) == 0 && offsetof(PectinVertexAttribute, stride) == 16 &&
                offsetof(PectinVertexAttribute, offset) == 20 && offsetof(PectinVertexAttribute, format) == 22 &&
@@ -60,12 +83,17 @@ _Static_assert(sizeof(PectinVertexBatch) == 16 && _Alignof(PectinVertexBatch) ==
                offsetof(PectinVertexBatch, primitives) == 0 && offsetof(PectinVertexBatch, maximum) == 8,
                "Metal vertex batch");
 
+// Lend the pipeline arrays and active fields in the first three configuration
+// bytes. Check valid before looking up generic records in slot 1.
+PectinVertexInputs pectin_metal_vertex_inputs(PectinVertexRequest, const uint8_t formats[8],
+                                             const uint8_t buffers[8], PectinVertexBuffer config);
+
 // The device holds a zeroed transform, fills in the optional viewport and
 // lends initialized matrix data (64 bytes of MVP, 16 or 32 texture bytes).
 bool pectin_metal_vertex_mvp(PectinVertexBuffer, PectinVertexTransform *);
 void pectin_metal_vertex_transform(PectinVertexBuffer, bool, bool, size_t, size_t, PectinVertexTransform *);
 
-// The encoder caps count at 65536 and clips to the readable index range
+// Use the input plan's count, capped at 65536 and clipped to the index range
 // (count 16-bit entries, or 32-bit when wide). Only the active complete
 // attribute or record fields need to be initialized. Lend separate outputs
 // for count vertices and validity bytes. A rejected slot gets UV0 only.

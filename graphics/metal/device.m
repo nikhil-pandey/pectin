@@ -7674,7 +7674,9 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
     NSUInteger dbpp = pectin_bpp(_colorTex->_pixelFormat);
     if (dbpp != 1 && dbpp != 2 && dbpp != 4 && dbpp != 8) { ++gRvStatSkips; return YES; }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (cnt > 65536u) cnt = 65536u;
+#endif
     uint64_t t0Ticks = mach_absolute_time();
 
     /* Keep ordering with any open hardware pass of the legacy path. */
@@ -7693,14 +7695,25 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (!ib->_contents || ibo >= ib->_length) { ++gRvStatSkips; return YES; }
         ip = (const uint8_t *)ib->_contents + ibo;
         ipLen = ib->_length - ibo;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         NSUInteger isz = (it == 1u) ? 4u : 2u;
         if (cnt * isz > ipLen) cnt = ipLen / isz;
+#endif
     }
 
     /* ---- vertex attribute sources ---- */
     int vs = pso->_rvVs;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-    const PectinMetalSources sources = pectin_metal_vertex_sources(vs, pso->_rvAttrFmt, pso->_rvAttrBuf);
+    NSUInteger cfgLen = 0;
+    const uint8_t *cfg = vs == RV_VS_QC_GEN ? rv_enc_vbuf(self, 0, &cfgLen) : NULL;
+    const PectinVertexRequest request = {
+        .count = cnt, .index_bytes = ipLen, .index_type = it, .shader = vs,
+        .indexed = indexed, .packed = pso->_packedVertexColor,
+    };
+    const PectinVertexInputs inputs = pectin_metal_vertex_inputs(
+        request, pso->_rvAttrFmt, pso->_rvAttrBuf, (PectinVertexBuffer){ cfg, cfgLen });
+    cnt = inputs.count;
+    const PectinMetalSources sources = inputs.sources;
     const int aPos = sources.position, aTc0 = sources.texture0, aTc1 = sources.texture1, aCol = sources.color;
 #else
     int aPos = -1, aTc0 = -1, aTc1 = -1, aCol = -1;
@@ -7719,14 +7732,24 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
 #endif
     NSUInteger genLen = 0;
     const uint8_t *genBuf = NULL;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinGeometry geometry = inputs.geometry;
+    const int genTm0 = inputs.texture_matrix[0], genTm1 = inputs.texture_matrix[1];
+    if (vs == RV_VS_QC_GEN) {
+#else
     PectinGeometry geometry = {0};
     int genTm0 = 0, genTm1 = 0;
     if (vs == RV_VS_QC_GEN) {
         NSUInteger cfgLen = 0;
         const uint8_t *cfg = rv_enc_vbuf(self, 0, &cfgLen);
+#endif
         if (rv_trace_on() && cfg && cfgLen >= 16)
             RV_LOG("  vcfg n=%lu %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", (unsigned long)cnt,
                    cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6], cfg[7], cfg[8], cfg[9], cfg[10], cfg[11], cfg[12], cfg[13], cfg[14], cfg[15]);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (!inputs.valid) { ++gRvStatSkips; return YES; }
+        genBuf = rv_enc_vbuf(self, 1, &genLen);
+#else
         /* VertexShaderConfig: byte0/byte1 = texture unit 0/1 uses a texture matrix (vertex buffer 3),
          * like the VfxU10/VfxU11 specialised vertex shaders. */
         if (cfg && cfgLen >= 2 && (cfg[0] > 1u || cfg[1] > 1u)) { ++gRvStatSkips; return YES; }
@@ -7734,11 +7757,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         genTm1 = (cfg && cfgLen >= 2) ? cfg[1] : 0;
         genBuf = rv_enc_vbuf(self, 1, &genLen);
         geometry = pectin_geometry(cfg, cfgLen, pso->_packedVertexColor);
+#endif
         if (traceShapes && pt <= 2u)
             RV_LOG("shape layout kind=%u stride=%u packed=%d", geometry.kind, geometry.stride, geometry.packed);
         if (!genBuf || !geometry.stride || genLen < geometry.stride) { ++gRvStatSkips; return YES; }
     } else {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (!inputs.valid) { ++gRvStatSkips; return YES; }
+#else
         if (aPos < 0 || !pso->_rvAttrFmt[aPos]) { ++gRvStatSkips; return YES; }
+#endif
     }
 
     /* ---- transforms: MVP, viewport, texture matrix ---- */
@@ -7844,7 +7872,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
 #ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinVertexDraw vertexDraw = {
         .indices = ip, .start = vstart, .count = cnt, .primitive = pt, .base = bv,
-        .records = { genBuf, genLen }, .geometry = geometry, .wide = it == 1u, .tint = pso->_rvGlassTint == 1,
+        .records = { genBuf, genLen }, .geometry = geometry, .wide = inputs.wide, .tint = pso->_rvGlassTint == 1,
     };
     if (vs != RV_VS_QC_GEN) {
         const int attrs[] = { aPos, aTc0, aTc1, aCol };
