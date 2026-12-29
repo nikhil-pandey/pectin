@@ -23,7 +23,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 ### Texture allocation
 
 The [graphics build](../../graphics/build.sh) builds `//crates/graphics-metal:device` separately for arm64 and
-optional x86_64. The [plug-in build](../../graphics/metal/build.py) selects `PECTIN_RUST_METAL_TEXTURE` and links the
+optional x86_64. The [plug-in build](../../graphics/metal/build.py) uses Rust texture planning by default and links the
 matching archive before deriving arm64e from arm64. The [device crate root](src/device.rs) keeps the hosted
 compiler and its thread-local storage out of the plug-in.
 
@@ -58,7 +58,7 @@ forms a pointer, including [ranges that wrap NSUInteger](../../docs/issues/fixed
 Objective-C retains an identical texture directly. For a new view it imports GPU storage under the existing
 lock, retains the root and creates the corresponding decoded view when needed.
 
-Both branches of `PECTIN_RUST_METAL_TEXTURE` passed all 34 [Metal host checks](../../tests/metal.sh).
+The original native and Rust texture paths passed all 34 [Metal host checks](../../tests/metal.sh).
 Temporary traces matched 763 descriptor calls and 384 size checks across 21 workloads. The 25 view requests
 included eight refusals, three retained textures and 14 new views spanning 22 levels. The comparison covered
 refusal text, [swizzles](../../tests/metal/swz_host_test.m), dimensions, image counts, pointer offsets, lengths
@@ -80,6 +80,12 @@ Only the [transfer fixture](../../tests/graphics/test_transfer.c) calls a single
 Its [comparison target](BUILD.bazel) adds the [standalone export](src/transfer_ffi/comparison.rs) to the
 same Rust device sources. The production archive uses the check inside the transfer planner.
 The [offline suite](../../tests/graphics.sh) links the comparison archive only for that fixture.
+The same workload uses `PECTIN_METAL_TEXTURE_REFERENCE` for the retained C implementation.
+
+Making Rust the default for textures preserved all 16 cross-compiled `device.m` objects byte for byte.
+The comparison covered ARM64 and Intel, diagnostics on and off, and all four combinations of native
+and Rust render and texture code. Both production objects import 36 Metal operations. The comparison
+archive adds only `pectin_metal_block_range`.
 
 Both planners passed the [3,360 texture boxes and stride checks](../../tests/graphics/test_transfer.c) and all
 34 [Metal host checks](../../tests/metal.sh). Across seven workloads, 259 ordered trace records matched, including

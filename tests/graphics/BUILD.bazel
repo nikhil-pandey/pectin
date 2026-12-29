@@ -29,7 +29,8 @@ METAL_RUST_HEADERS = {
 METAL_TEST_DEFINES = {
     "arguments_c": ["PECTIN_METAL_RENDER_REFERENCE"],
     "geometry_c": ["PECTIN_METAL_RENDER_REFERENCE"],
-    "transfer_rust": ["PECTIN_RUST_METAL_TEXTURE", "PECTIN_METAL_TRANSFER_COMPARISON"],
+    "transfer_c": ["PECTIN_METAL_TEXTURE_REFERENCE"],
+    "transfer_rust": ["PECTIN_METAL_TRANSFER_COMPARISON"],
 }
 
 METAL_RUST_LIBS = {
@@ -55,7 +56,10 @@ METAL_RUST_LIBS = {
             ":sanitize": ["asan"],
             "//conditions:default": [],
         }),
-        local_defines = METAL_TEST_DEFINES.get(component + "_" + implementation, []),
+        local_defines = METAL_TEST_DEFINES.get(
+            component + "_" + implementation,
+            [],
+        ),
         visibility = ["//crates/graphics-metal:__pkg__"],
         deps = [METAL_RUST_LIBS[component]] if implementation == "rust" else [],
     )

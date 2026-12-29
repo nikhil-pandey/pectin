@@ -226,7 +226,6 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
         "-I", str(OUT / "mesa-build/src/broadcom/cle"),
         "-I", str(OUT.parent / "mesa/src"),
         "-O2", "-fno-stack-protector", "-fno-builtin",
-        "-DPECTIN_RUST_METAL_TEXTURE",
         "-DPECTIN_RUST_COMPOSITOR_DAMAGE",
         "-DPECTIN_RUST_V3D_GRID",
         "-DPECTIN_GRAPHICS_DIAGNOSTICS=" + os.environ.get("PECTIN_GRAPHICS_DIAGNOSTICS", "0"),

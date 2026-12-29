@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets transfer integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -91,10 +91,12 @@ done
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
-# Repeat the same compressed blocks and strided boxes, including direct block bounds checks.
+# Check compressed blocks and strided boxes with both planners, including direct block bounds checks.
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
+    -DPECTIN_METAL_TEXTURE_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" -o transfer
+./transfer
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_METAL_TEXTURE -DPECTIN_METAL_TRANSFER_COMPARISON \
-    "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
+    -DPECTIN_METAL_TRANSFER_COMPARISON "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
     bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o transfer_rust
 ./transfer_rust
 

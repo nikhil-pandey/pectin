@@ -25,7 +25,7 @@ typedef struct {
 } PectinTransfer;
 
 #include "../../crates/graphics-metal/native/transfer.h"
-#ifndef PECTIN_RUST_METAL_TEXTURE
+#ifdef PECTIN_METAL_TEXTURE_REFERENCE
 // A partial block is valid only at the end of the mip. Validate texel
 // bounds before rounding the copy up to full blocks.
 static inline int pectin_block_range(size_t origin, size_t extent, size_t limit, size_t side) {

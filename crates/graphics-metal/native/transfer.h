@@ -43,7 +43,7 @@ typedef struct {
     size_t offset, length;
 } PectinMetalSpan;
 
-#ifdef PECTIN_RUST_METAL_TEXTURE
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
 _Static_assert(sizeof(PectinBlitError) == 4 && sizeof(PectinRunError) == 4 && sizeof(PectinBufferError) == 4,
                "Metal blit errors");
 _Static_assert(sizeof(PectinBlock) == 2 && _Alignof(PectinBlock) == 1 &&
