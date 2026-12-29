@@ -9,13 +9,15 @@ Native code still clears the queue during initialization, maps firmware, allocat
 system UUID parser and commits journal updates. The [follow-up](rust-migration.md#installer-firmware-cpu-and-metal-transfers)
 moved version and memory replies, CPU sampling, power rails, EL1 arithmetic and IRQ ownership into Rust.
 The [next ports](rust-migration.md#partition-maps-render-attachments-and-driver-events) moved fan polling,
-GPIO events and floating-point operand selection. The EL1 adapter retains ten C functions. The VideoCore
-mailbox driver still assembles display modes from EDID.
+GPIO events and floating-point operand selection. The [host converter and EL1](#early-boot-and-cpu-support)
+now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now assembles monitor
+timings in Rust. The native mailbox caller still reads and traverses EDID blocks.
 
 This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,
-Pi verification and removal separately. The counts include inline helpers, templates, compile-time checks and
-wrappers of Rust calls. A selected definition can disappear during compilation or linking. Use the named work
-below to plan a port. Counting every selected definition as unfinished Rust work would overstate the backlog.
+Pi verification and [dependency retirement](rust-retirement.md) separately. The counts include inline helpers,
+templates, compile-time checks and wrappers of Rust calls. A selected definition can disappear during compilation
+or linking. Use the named work below to plan a port. Counting every selected definition as unfinished Rust work
+would overstate the backlog.
 
 ## What the builds select
 
@@ -52,7 +54,7 @@ provide comparison bodies only. Two files fall outside the source lists and 42 h
 definition containing a conditional branch counts once. For example, production `parse_bootargs` calls Rust and
 its C++ comparison lives inside the same function in [boot_device.cpp](../drivers/storage/boot_device.cpp).
 The 554 comparison sites count *additional definitions*, including the nine C source files in these directories.
-The classification applies to these builds. Check consumers in other components before retiring any header.
+The classification applies to these builds. Check other consumers before dropping a dependency on a shared header.
 
 ## First ports with host coverage
 
@@ -92,8 +94,11 @@ The table already counts these functions.
 - **GPIO and buses.** [Rust](../crates/driver-gpio/src/events.rs) counts rising and falling edges with saturation
   and decides readiness and reply flags. [`gpioInterrupt`](../drivers/gpio/edges.hpp) and
   [`collect`](../drivers/gpio/header.cpp) still own clearing, interrupt acknowledgement, record storage,
-  wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback. The
-  [I²C timing entry](../drivers/i2c/designware.hpp) already calls Rust. The legacy
+  wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback.
+  [I²C header transfers](../crates/driver-i2c/src/transaction.rs) call `timing::compute` directly in Rust.
+  The [callback record](../crates/driver-i2c/native/transaction.hpp) shrank from 48 to 40 bytes. The
+  [camera](../crates/driver-camera/native/rp1.hpp) still uses [the timing export](../drivers/i2c/designware.hpp).
+  Both optimized and native sanitizer runs matched 4,786 transfers and 3,332,165 ordered events. The legacy
   [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
@@ -105,18 +110,26 @@ The table already counts these functions.
 
 ### Display and HDMI audio
 
-- **EDID assembly.** In [vc_mailbox.cpp](../platform/bcm2712/vc_mailbox.cpp), move `edid_block_checksum_ok`,
-  `edid_block0_header_ok`, `edid_add_timing_full`, `edid_add_timing`, `fill_cvt_rb`, `parse_edid_dtd`,
-  `edid_add_cea_vic`, `edid_parse_cea_block`, `aspect_consistent` and selection inside `parse_edid_full` into
-  `driver-display`. Reuse the [existing decoder](../crates/driver-display/src/edid.rs) for detailed timings and sink
-  fields. Preserve refresh comparisons in millihertz, the strict 300 mHz merge threshold, preferred mode and VIC
-  precedence. Keep reads, retries and status capture in `bsc_ddc_read_block`, `edid_read_more` and
-  `read_ddc_edid_mask`. The [extension](../tests/drivers/edid_extension_test.cpp) and
-  [hot-plug](../tests/drivers/hotplug_host_test.cpp) workloads cover parts of this path. Compare complete mode
-  lists from both ports before claiming parity. The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
+- **EDID mode lists.** At `85db49b`, [Rust](../crates/driver-display/src/modes/edid.rs) took over assembly of
+  the 32-entry timing list, VIC precedence, preferred mode and physical size selection, CVT reduced blanking
+  and high refresh rates. Timings with the same resolution merge when their refresh rates differ by less than
+  300 mHz. The [six entry points](../crates/driver-display/native/edid_modes.hpp) accept decoded values and
+  borrow the caller’s storage. [Host comparisons](rust-migration.md#host-comparisons-and-retired-dependencies)
+  matched 6,000 simulated lists across two ports. Verify both physical ports through hot-plug and mode changes.
+- **Raw EDID and DDC.** [The mailbox](../platform/bcm2712/vc_mailbox.cpp) still checks block headers and
+  checksums, traverses raw base and CEA descriptors and owns DDC reads, retries and status capture. The
+  [existing Rust decoder](../crates/driver-display/src/edid.rs) handles individual detailed timings and sink
+  fields. Trace `parse_edid_dtd`, `edid_parse_cea_block` and `parse_edid_full` with the
+  [extension](../tests/drivers/edid_extension_test.cpp) and [hot-plug](../tests/drivers/hotplug_host_test.cpp)
+  workloads before moving more of the parser. The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
   remain visible to the compiler, but the selected [`checked`](../platform/bcm2712/display_properties.hpp)
   routes fixed display requests through the Rust mailbox helper. Verify a runtime caller before porting the
   generic multi-tag parser.
+- **Display test interfaces.** At `15f0158`, the [display and scanout interfaces](../crates/driver-display/src/)
+  dropped seven unused or test exports and restricted five HDR, SDR and tint helpers to hosted builds. The
+  [Rust cases](../crates/driver-display/src/scanout/tests.rs) exercise channel blending and cursor clipping
+  directly. The [native fixture](../tests/drivers/scanout_host_test.cpp) keeps the C++ comparisons and exercises
+  the Rust redraw path through `Displays::give`.
 - **Notifications and scanout.** In [display_hotplug.hpp](../drivers/display/display_hotplug.hpp), separate
   `NotifyTable::find`, `find_or_add`, `register_port` and `remove` from Mach port ownership. In
   [display_bcm2712.cpp](../drivers/display/display_bcm2712.cpp), isolate the eligibility and state changes in
@@ -149,7 +162,10 @@ The table already counts these functions.
   from DMA reads, USB requests and completion. [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
   already uses Rust for frame decisions. Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
-- **HEVC.** [`layout`](../drivers/video/hevc_service.cpp) still orders stream, FIFO, prediction, coefficient,
+- **HEVC.** The [kernel service](../drivers/video/hevc_service.cpp) still needs `hfe_sizes`, `hfe_registers` and
+  `hfe_check_fifo` from [the command archive](../crates/hevc-commands/src/ffi.rs). The
+  [VideoToolbox session](../crates/hevc-videotoolbox/src/engine_kernel.rs) calls the Rust size planner directly.
+  The service’s `layout` function still orders stream, FIFO, prediction, coefficient,
   output and motion windows. Move that ordering, chroma offsets and table counts into `driver-hevc`. Preserve
   the measure-then-populate passes. `Plan::place`, `Plan::leaves` and `tables` already call Rust for window
   and segment checks. Keep descriptor traversal and page-table publication native. [`phase`, `run` and
@@ -213,13 +229,15 @@ The table already counts these functions.
   translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
   handles ownership. [Scalar](../crates/kernel-el1/src/float.rs) and [complex](../crates/kernel-el1/src/complex.rs)
   operations select operands and fold results in Rust. [The two native assembly calls](../crates/kernel-el1/src/instructions.rs)
-  perform arithmetic while preserving live state. The [ten EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
-  [A76 classification](../kernel/translation/a76.h), [kept slots](../kernel/translation/kept_sites.h),
+  perform arithmetic while preserving live state. The [nine EL1 bindings](../crates/kernel-el1/native/el1_bindings.c)
+  retain [kept slots](../kernel/translation/kept_sites.h),
   [volatile flag scan](../kernel/translation/flag_sites.h), [faultable scalar access](../kernel/translation/scalar.h),
   [lane operations](../kernel/translation/lanes.h) and [GIC register access](../kernel/translation/gic.h).
   Keep the [x86](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h)
-  references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/native/host_abi.c)
-  shares A76 classification. Compare both consumers and the translated image digest before moving it.
+  references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/src/main.rs)
+  and [EL1](../crates/kernel-el1/src/shim.rs) call the [shared Rust classifier](../crates/kernel-a76/src/lib.rs)
+  directly. Keep [`a76.h`](../kernel/translation/a76.h) for [comparison](../tests/cpu/platform.c).
+  Verify the translated image digest and live exception handling separately.
   Check the [16 KiB EL1 limit](../kernel/translation/el1.py) and [reserved register](issues/open/082-reserved-register.md).
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
   own mappings and the native calling convention. Keep them with [IOKit registration](../kernel/runtime/iokit.cpp),
@@ -258,8 +276,9 @@ git ls-tree -r --name-only 78de17a -- drivers platform kernel |
    include-only fragments through their owners. Subtract every selected site before classifying the remainder.
    [freeze_probe.cpp](../kernel/runtime/freeze_probe.cpp) supplies `rd_isr`, `sample_this_cpu`, `log_event`,
    `probe_thread` and `start`. [wifi_native_scan_worker.cpp](../drivers/wifi/wifi_native_scan_worker.cpp)
-   supplies `run_passive_wcl_scan`. Neither file appears in the source lists. Confirm a consumer before porting
-   or deleting either. The separate [scan event callbacks](../drivers/wifi/wifi_native_scan_events.cpp) are built.
+   supplies `run_passive_wcl_scan`. Neither file appears in the source lists. Keep both at their original paths
+   for upstream changes. Confirm a consumer before porting either. The separate
+   [scan event callbacks](../drivers/wifi/wifi_native_scan_events.cpp) are built.
 
 When a caller changes, recheck its preprocessor branches and the other consumers of shared headers. Record the
 selected replacement and host evidence in the [file map](rust-migration.md#driver-and-metal-source-map). Keep

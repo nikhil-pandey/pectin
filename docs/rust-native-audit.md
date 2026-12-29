@@ -14,8 +14,9 @@ checks blit regions, strides and mip selection. [Render-pass setup](../crates/gr
 now selects images and initial store and resolve actions, checks sample counts and bounds the render area.
 Check [layer-count arithmetic](issues/open/083-metal-attachment-layers.md) separately. Next compare draw
 classification and late store actions in the [Metal device](../crates/graphics-metal/README.md#device-source-map).
-The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has ten functions after the arithmetic,
-interrupt and floating-point ports. The adapter counts below describe the original snapshot.
+The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has nine functions after the arithmetic,
+interrupt, floating-point and A76 ports. Four [host bindings](../crates/tools-cpu-translate/native/host_abi.c)
+remain for standard I/O. See [current comparison consumers](#current-comparison-consumers) for graphics and HEVC.
 Keep [Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
 The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
 
@@ -94,7 +95,7 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 
 | Source and owner | Definitions | Work and existing checks |
 | --- | ---: | --- |
-| [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | Move `pectin_grid` once for [V3D](../crates/graphics-v3d/native/mfv3d_device_abi.c) (budget 255) and [Metal](../graphics/metal/renderer/pass.h) (256). Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
+| [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../graphics/metal/renderer/pass.h) uses the same calculation through `pectin_grid` with 256. Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
 | [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Review `draw_room` and `copy_blur`. Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
 | Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
 | [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
@@ -129,7 +130,7 @@ include these distinct interfaces.
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep SDK lock, semaphore, pthread and Mach storage native. Review `fixed_priority`, `set_priority` and `start_thread` for priority and worker settings. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47). Keep private uniform enums, allocation and generated builders native. Review stage choices in `pectin_fixed_compile` and preserve the `binding` IDs and [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
-| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | EL1 (18) and host (5) both call [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Move shared instruction policy for both modes together. Keep stdio access separate from freestanding code and check GIC and vector ABI assertions. |
+| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Keep the original header for [comparison](../tests/cpu/platform.c), stdio on the host and GIC and vector ABI checks in EL1. |
 | [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
 
 ### C++ headers in crates
@@ -144,9 +145,11 @@ the function body. Many wrappers still perform work around that call. Review tho
 | [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. Keep the 512-byte copy in `reconstruct` native while the freestanding helper uses reserved x18. |
 | [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
-The seven extra definitions are `default_params`, `cap_index`, `collapse_to_endpoints` and `append_dec` in
-[DVFS](../crates/driver-power/native/dvfs_policy.hpp) and the three hosted streaming wrappers in
-[identity](../crates/kernel-keystore/native/identity.hpp). Keep those interfaces for the existing host workloads.
+At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
+`append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
+[native fixture](../tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
+stopped needing these four wrappers. The other three
+[hosted streaming wrappers](../crates/kernel-keystore/native/identity.hpp) still serve the identity workload.
 
 ## Retained comparisons
 
@@ -157,10 +160,50 @@ include a source file or extract part of it. Check those consumers before retire
 | --- | ---: | --- |
 | Compiler `air_bc.c`, `air_math.c`, `air_reflect.c`, `air_stitch.c`, `air_metadata.h`, `mfcs_zstd_stubs.c` | 97 | `graphics-air` and `graphics-compiler`. Preserve [reflection and stitching fixtures](../graphics/compiler/BUILD.bazel) and compare the compatibility exports. |
 | Compositor `stream.c` | 22 | `graphics-compositor`. The offline suite still runs ThreadSanitizer on the C implementation. |
-| Metal `packaging/slice.*`, `shaders/compile.cpp`, `shaders/recipes.hpp` | 36 | `graphics-metal`. Compare shader records byte for byte and run both slice converters against the [SDK fixture](../tests/metal/test_slice.cpp). |
+| Metal `packaging/slice.*`, `shaders/compile.cpp`, `shaders/recipes.hpp` | 36 | `graphics-metal`. Preserve the original tools and headers for [shader and slice comparisons](#current-comparison-consumers). |
 | V3D `mfv3d_*.c` and `mfv3d_cl.h` | 172 | `graphics-v3d`. [Bazel](../graphics/v3d/BUILD.bazel) extracts shader reference fragments and exposes the job source. [Queue tests](../tests/graphics/test_queue.c) inspect internal state. |
 | HEVC `lib/` (68), `src/` (122) and `plugin/` (2) | 192 | `hevc-commands`, `hevc-decoder`, `hevc-videotoolbox`. Keep the duplicate `hfe_check_fifo` source accounted for under both consumers. [Contexts](../tests/hevc/contexts.c) includes `emit.c` directly. [The Makefile](../Makefile) still compares headers and runs C fixtures. |
 | GPU `gpu_test.c` (27) and Rosetta `hook.c` (12) | 39 | `tools-gpu-test` and `rosetta-hook`. Compare offline logs and command dumps, then live GPU results. Verify the optional translator image and translated applications when the Apple package is available. |
+
+### Current comparison consumers
+
+These changes follow `9c4c52b`. The counts above stay tied to the original audit. Track
+[final retirement](rust-retirement.md) and hardware verification separately.
+
+- **Fixed shaders.** The retained [C++ compiler](../graphics/metal/shaders/compile.cpp) and
+  [recipes](../graphics/metal/shaders/recipes.hpp) matched the [Rust recipes](../crates/graphics-metal/src/recipes.rs)
+  with the [V3D](../crates/graphics-metal/native/fixed.c) and [NIR](../crates/graphics-metal/native/nir.c) adapters.
+  All 11 JSON records (31,056 bytes) and the 42,701-byte generated header matched byte for byte. The
+  [linker](../graphics/metal/shaders/link.py) checked [29 program hashes](../graphics/metal/shaders/programs.sha256)
+  for 11,296 resident bytes. All seven [shader checks](../tests/graphics/test_shaders.py) and both notice checks passed.
+- **Metal slice conversion.** The [C++ SDK workload](../tests/metal/test_slice.cpp) from `967b21c` retains
+  its assertions and checks [11 shared words](../tests/metal/slice_words.inc) against native bitfields. The
+  [Rust fixture](../crates/graphics-metal/src/slice/tests.rs) uses those words to call the converter directly,
+  covering offsets, bindings, rebases, empty pages and invalid records. The
+  [former test adapter](../tests/metal/slice_rust.hpp) from `4c4a4e6` is dormant. `make test-slice` passed. All six
+  Metal targets passed uncached in default, optimized and native sanitizer builds. The Rust command,
+  [original C++ tool](../graphics/metal/packaging/slice.cpp) and existing arm64e output matched across all
+  32,090,352 bytes.
+- **V3D teardown.** At `39e83ec`, [`mf_device_finish`](../crates/graphics-v3d/src/device_ffi.rs) began calling
+  [`free_cache`](../crates/graphics-v3d/src/shader/sys.rs) directly in Rust. After GPU use and compilation end,
+  teardown drains the cache queue and frees the cache before destroying the compiler. The production ABI dropped
+  `mf_shader_cache_free`. The [host stub](../tests/graphics/device_mesa.c) still checks this ordering.
+- **V3D cache tests.** Only [the prepared shader workload](../tests/graphics/test_prepared.c) needs
+  `pectin_prepare_render`, `pectin_prepare_kernel`, `pectin_prepare_stored` and `pectin_shader_is_entry`.
+  [Its test adapter](../crates/graphics-v3d/src/shader/nir/prepared_test.rs) now builds in
+  [`//crates/graphics-v3d:prepared_test`](../crates/graphics-v3d/BUILD.bazel). Swapping only the V3D archive
+  removed those four local symbols from both signed ARM slices. Each still exported only `PectinV3DDevice`.
+  Signature and notice checks passed, as did the native workload with ASan and UBSan.
+- **HEVC layout.** The [VideoToolbox session](../crates/hevc-videotoolbox/src/engine_kernel.rs) now uses
+  [`hevc-commands:layout`](../crates/hevc-commands/BUILD.bazel) directly. The [Metal build](../graphics/metal/build.py)
+  links the provider without a separate command archive. The [kernel service](../drivers/video/hevc_service.cpp)
+  still calls all three command exports. The [engine comparison](../tests/hevc/BUILD.bazel) links the original
+  C layout for the C engine. [Direct Rust cases](../crates/hevc-commands/src/layout/tests.rs) exercise stripe and
+  row boundaries alongside the existing C, Rust ABI and parity targets.
+- **HEVC contexts.** At `861b610`, [separate processes](../tests/hevc/contexts_parity.sh) replaced the
+  `pectin_test_contexts` bridge. The [C fixture](../tests/hevc/contexts.c) and
+  [Rust emitter](../crates/hevc-decoder/src/contexts.rs) matched all 491,520 bytes from 1,536 CABAC cases.
+  [Make](../Makefile) checks the Rust output against the existing digest.
 
 ## Assembly
 

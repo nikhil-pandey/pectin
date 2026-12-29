@@ -170,10 +170,12 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 `config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
-[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 82 native files and five Rust test sources by
-exact path. The [CABAC comparison](../crates/hevc-decoder/src/contexts.rs) is excluded. The shared
-[decoder](../crates/hevc-decoder/src/emit.rs), [table](../media/hevc/lib/cabac.h) and ordinary unit tests in
-the listed crates remain covered. Remove an exclusion in the same change that restores a production consumer.
+[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 82 native files, five Rust test sources and the
+[GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
+[standalone GPU tool](../crates/tools-gpu-test/README.md) links that module. The five test sources include the
+[CABAC comparison](../crates/hevc-decoder/src/contexts.rs). The shared [decoder](../crates/hevc-decoder/src/emit.rs),
+[table](../media/hevc/lib/cabac.h) and ordinary unit tests in the listed crates remain covered.
+Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).
 
 ### Write plan

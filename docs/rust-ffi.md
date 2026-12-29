@@ -1,0 +1,275 @@
+# Rust and native interfaces
+
+[Driver imports](#driver-imports) · [Hosted helpers](#hosted-helpers) · [Metal bundle](#metal-bundle) ·
+[Call paths](#call-paths-to-review) · [Test dependencies](#test-dependencies) · [Reproduction](#reproduce-the-inventory)
+
+**Baseline at `9c4c52b` · December 28, 2026 · macOS 27.2.1 (26B131) target.** This revision records the
+[integrated build at `f9007ad`](rust-migration.md#validation-at-f9007ad) with documentation changes only.
+The counts below come from the Apple silicon build products and the corresponding source. They describe static
+dependencies. They cannot establish runtime frequency, exercise a callback or provide 8 GB Pi 5 sign-off.
+
+**For current status, see the [dependency changes](rust-retirement.md#dependency-changes) and
+[integration record](rust-migration.md#integration-and-test-record).** The tables describe the baseline,
+including work since completed. Links open the current sources. Use `git show 9c4c52b:path/to/file` to review
+an earlier caller.
+
+Follow the [Phase 22 work order](rust-retirement.md#work-order). Record each build's last caller, what moved to
+Rust, the new import and export sets and the tests that still exercise the interface. Keep the original C and
+C++ sources, headers, fragments and fixtures in place for upstream work. Track [hardware verification and final
+retirement](rust-retirement.md#verification-and-sign-off) separately.
+
+## Driver imports
+
+The [driver builder](../kernel/interfaces/build.py) selects the intersection of native undefined names and Rust
+archive definitions for each configuration. It makes one relocatable object per archive, retaining just the
+selected globals. The [driver and platform units](rust-retirement.md#drivers-and-platform) overlap those objects.
+
+| AArch64 build | Native objects | Rust objects | Selected names | Final functions | Final data | Direct branch sites |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full driver with native Wi-Fi | 56 | 27 | 486 | 483 | 1 | 795 |
+| Local synthetic driver | 47 | 27 | 451 | 450 | 1 | 722 |
+
+- Both retain `pectin_ethernet_capabilities`. The full link drops `pectin_wifi_pack_sae_tx` and
+  `pectin_wifi_wcl_channel` after the native objects requested them. The release Wi-Fi tests contain a direct
+  branch to each. Preserve both callers when changing the [station](../crates/driver-wifi/native/station.hpp)
+  and [scan](../drivers/wifi/wifi_native_wcl_scan.cpp) interfaces.
+- Only `driver-wifi` changes its selected set. The full driver requests 81 names and the synthetic one 46.
+  They share 45. Only the synthetic driver requests `pectin_wifi_dhcp_frame`. The builder also inspects
+  `driver_wifi_abi.o` with all 85 Wi-Fi archive names and excludes that object from the link.
+- The union of the two drivers is **487** distinct names. The 27 freestanding archives define **516**.
+  The corresponding hosted archives define **538**, including all 516. That leaves 29 available to freestanding
+  builds but unselected by either driver and 22 available only to hosted builds.
+
+The table counts unique `pectin_*` and `hfe_*` names per crate before final linking. **Tests** counts names
+targeted by direct branches in 47 release executables from the driver and Wi-Fi suites. It excludes data,
+indirect calls, other suites and the standalone scripts. A zero does not establish a coverage gap.
+
+| Crate | Full | Synthetic | Freestanding archive | Hosted archive | Tests |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hevc-commands | 3 | 3 | 3 | 3 | 0 |
+| driver-audio | 24 | 24 | 25 | 25 | 25 |
+| driver-bluetooth | 9 | 9 | 9 | 9 | 9 |
+| driver-camera | 22 | 22 | 31 | 31 | 24 |
+| driver-display | 98 | 98 | 106 | 111 | 95 |
+| driver-ethernet | 20 | 20 | 20 | 20 | 17 |
+| driver-gpio | 8 | 8 | 8 | 8 | 6 |
+| driver-gpu | 22 | 22 | 22 | 22 | 22 |
+| driver-hevc | 9 | 9 | 9 | 9 | 0 |
+| driver-i2c | 2 | 2 | 2 | 2 | 2 |
+| driver-nvme | 34 | 34 | 34 | 37 | 36 |
+| driver-nvram | 1 | 1 | 1 | 1 | 0 |
+| driver-power | 27 | 27 | 28 | 34 | 28 |
+| driver-rtc | 15 | 15 | 16 | 17 | 16 |
+| driver-sdhci | 19 | 19 | 21 | 21 | 15 |
+| driver-sensors | 12 | 12 | 15 | 19 | 12 |
+| driver-serial | 7 | 7 | 7 | 7 | 6 |
+| driver-spi | 2 | 2 | 2 | 2 | 2 |
+| driver-storage | 12 | 12 | 12 | 12 | 6 |
+| driver-usb | 8 | 8 | 8 | 8 | 7 |
+| driver-wifi | 81 | 46 | 85 | 85 | 75 |
+| kernel-iokit | 1 | 1 | 1 | 1 | 1 |
+| kernel-keystore | 14 | 14 | 14 | 17 | 16 |
+| kernel-runtime | 6 | 6 | 6 | 6 | 6 |
+| platform-bcm2712 | 6 | 6 | 6 | 6 | 3 |
+| platform-mailbox | 10 | 10 | 11 | 11 | 8 |
+| platform-rp1 | 14 | 14 | 14 | 14 | 6 |
+| **Total** | **486** | **451** | **516** | **538** | **443** |
+
+## Hosted helpers
+
+Of the 51 names outside both driver selections, **46 functions** have 346 direct branch sites in the release
+executables and **one data array** supplies RTC protocol constants. The remaining four have source references
+but no confirmed use in that sample. Preserve native ABI assertions, error checks and caller behavior when
+moving repeated algorithm checks into [direct Rust workloads](rust-migration.md#which-tests-use-ffi).
+
+All names below start with `pectin_`. The middle column lists the **22** already gated at the baseline by
+`#[cfg(not(target_os = "none"))]`. The last column lists **25** that also appeared in the freestanding
+archives. Check other consumers before restricting a symbol to tests. Keep the safe functions used by larger
+production operations.
+
+| [Driver](../tests/drivers/BUILD.bazel) or [Wi-Fi](../tests/wifi/BUILD.bazel) test | Hosted only | Also in freestanding archive |
+| --- | --- | --- |
+| `audio_formats_rust` | — | `audio_has_speakers` |
+| `camera_host_rust` | — | `camera_{bt601,clamp_exposure,dphy_range,gain_register,i2c_transfer,nv12,register_gain,standby,string}` |
+| `hdr_rust` | — | `display_{hdr_pointer,sdr_pointer}`, `scanout_{after,apply,light_tone}` |
+| `hotplug_host_rust`, `scanout_host_rust` | `display_same_id`, `scanout_{channel,over,set,span}` | — |
+| `nvme_rust` | `nvme_{create,decode_status,request_pair}` | — |
+| `cpu_dvfs_rust` | `dvfs_{append,cap,collapse}`, `pmic_{microwatts,paired,read}` | `dvfs_load` |
+| `rtc_rust` | [`rtc_protocol` data](../tests/drivers/rtc_rust.hpp) | `rtc_voltage` |
+| `partition_rust`, `sdhci_rust` | — | `sdhci_{checksum,limit}` |
+| `fan_rust` | `fan_{filter,sample,slew,trips_update}` | `smc_{attributes,find_key,target_rpm}` |
+| `native_wcl_rust`, `sdio_rust` | — | `wifi_{wide_channel_flag,extended}` |
+| `keystore_identity_rust` | `keystore_sha256_{final,init,update}` | — |
+| `mailbox_rust` | — | `mailbox_mhz` |
+
+### Unconfirmed uses
+
+Trace each inline caller with the implementation flags enabled. Recheck the standalone workloads and both
+driver links before disconnecting an export. Keep compile-time checks and their runtime equivalents distinct.
+
+| Symbol | Source still naming it | What to verify |
+| --- | --- | --- |
+| `pectin_display_fits_vertical` | [Board timing](../drivers/display/board_timing.hpp) | The runtime branch of a `constexpr` wrapper can disappear when [Rust mode selection](../crates/driver-display/src/modes.rs) checks the full request. Check DTD rejection. |
+| `pectin_scanout_fits` | [`Rect::fits`](../drivers/display/scanout.hpp) | Check all native rectangle callers against the [Rust bounds check](../crates/driver-display/src/scanout.rs). |
+| `pectin_scanout_premultiply` | [Cursor](../drivers/display/cursor.hpp) | The [fixture](../tests/drivers/scanout_host_test.cpp) uses constant assertions. The live Rust branch calls `pectin_scanout_cursor_pixel`. Compare alpha and tint together. |
+| `pectin_wifi_valid_ies` | [Scan wrapper](../crates/driver-wifi/native/station_scan.hpp) | Trace scan and join selectors. Keep the Rust validation used by [station parsing](../crates/driver-wifi/src/station.rs) and [Apple records](../crates/driver-wifi/src/apple.rs). |
+
+## Metal bundle
+
+The [graphics build](../graphics/build.sh) and [Metal link](../graphics/metal/build.py) use a separate ABI.
+These are distinct names requested across first-party object boundaries in the ARM64 bundle. All matched
+local symbols in `device.arm64`. The counts include function addresses and data. They exclude SDK, LLVM and
+Mesa definitions, Rust internal symbols, standalone tools and calls through pointers supplied by a caller.
+
+| Rust archive | Native imports from Rust | Rust imports from native | First-party native objects |
+| --- | ---: | ---: | --- |
+| graphics-air | 49 | 260 | `device.arm64`, `mfcs`, `air2nir`, cleanup passes and AIR math and NIR builders |
+| graphics-compiler | 177 | 0 | `mfcs`, `device.arm64` |
+| graphics-compositor | 75 | 15 | `mfws`, `device.arm64`, `stream_abi` |
+| graphics-v3d | 86 | 89 | `mfcs`, `mfws`, `device.arm64`, V3D device, job, shader and IOKit adapters |
+| graphics-metal device | 17 | 0 | `device.arm64` |
+| hevc-videotoolbox | 9 | 6 | `hevc_provider_spi.arm64` |
+| hevc-commands | 0 | 0 | Rust imports `hfe_sizes` across archives |
+| **Total** | **413** | **370** | |
+
+The baseline V3D archive defined 112 names beginning with `mf_` or `pectin_`. Native bundle inputs requested
+84 of those plus `mfcs_perf_add_sync` and `mfcs_perf_scanout`, giving the 86 above. The other 28 need a
+consumer check. For example, [the shader preparation test](../tests/graphics/test_prepared.c) calls
+`pectin_prepare_{render,kernel,stored}` and `pectin_shader_is_entry`.
+The [GPU diagnostic](../crates/tools-gpu-test/native/gpu_test_abi.c) uses `mf_device_finish`, which calls
+`mf_shader_cache_free` inside Rust. Moving the four preparation helpers
+to a test archive changes the archive count without changing those 86 imports. The finished ARM64 bundle
+exports only `_OBJC_CLASS_$_PectinV3DDevice` to its clients.
+
+The [provider adapter](../crates/hevc-videotoolbox/native/provider_spi.c) takes the addresses
+of eight Rust class callbacks and invokes `mhp_start` from its constructor. Rust imports the class table,
+four constant objects or arrays and `mhp_image_name`. Preserve those layouts, the log callback, Core Foundation
+ownership and registration order. The Intel slice omits the provider. Check it separately from ARM64 and
+the derived ARM64e slice. The [Intel check](rust-migration.md#workloads-and-native-boundaries) resolved 17
+Metal imports in a relocatable link. It did not execute an application.
+
+## Call paths to review
+
+### Rust callers of Rust symbols
+
+These functions use C linkage even when both endpoints are Rust. A native comparison can provide a different
+implementation of the same symbol. Check the **actual link** and each test configuration before changing it.
+
+| Retirement unit | Route at `9c4c52b` | Change to check and remaining consumer |
+| --- | --- | --- |
+| [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](../crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | Share the Rust layout and result directly, as the engine already does for the decoder. Preserve [layout checks](../tests/hevc/commands_layout.c) and all three `hfe_*` imports in [the driver](../drivers/video/hevc_service.cpp). |
+| [HEVC provider](rust-retirement.md#hevc) | [Provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) declares nine [`mhe_*`](../crates/hevc-videotoolbox/src/engine_ffi.rs), six [`mhs_*`](../crates/hevc-videotoolbox/src/software_ffi.rs) and [`sand_convert`](../crates/hevc-videotoolbox/src/sand_ffi.rs) in the same crate. | Use typed internal calls where possible. Keep the callback signatures for copied clients, nested frame delivery and teardown. [Provider parity](../tests/hevc/provider_parity.c) supplies scripted symbols in [a separate target](../crates/hevc-videotoolbox/BUILD.bazel). |
+| [V3D teardown](rust-retirement.md#graphics-and-diagnostics) | [Device finish](../crates/graphics-v3d/src/device_ffi.rs) redeclares [`mf_shader_cache_free`](../crates/graphics-v3d/src/shader/sys.rs). | Call the Rust cache owner directly in the full build. Preserve the drain before freeing the compiler and the [host stub](../tests/graphics/device_mesa.c) where the shader module is excluded. |
+| [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Device harness](../crates/tools-gpu-test/src/ffi/device.rs) imports `mf_bo_{create,destroy}`, `mf_surface_init_{raster,uif}`, `mf_surface_uif_size_fmt` and `mf_tfu_raster_to_uif` from Rust V3D. | Share the Rust operations behind the diagnostic. Keep the public V3D ABI for Metal, the compiler and native fixtures. Check offline command dumps and live device readback separately. |
+
+One false match is `pectin_fixed_layout`. [The fixed shader tool](../crates/graphics-metal/src/nir/compiler.rs)
+links [its own C implementation](../crates/graphics-metal/native/fixed.c). The same name in
+[the Rust pass ABI](../crates/graphics-compiler/src/pass_ffi.rs) belongs to the plug-in.
+
+### Rust through native code and back
+
+Each row identifies a real path through a function pointer or native body. The right column distinguishes
+decisions that can move together from native side effects the current caller must still perform.
+
+| Unit | Path at `9c4c52b` | Action and constraint |
+| --- | --- | --- |
+| [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](../drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
+| [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust clock](../crates/driver-rtc/src/clock.rs) → [register callbacks](../crates/driver-rtc/native/rtc_policy.hpp) → [firmware](../drivers/rtc/rtc_bcm2712.cpp) → [mailbox](../platform/bcm2712/vc_mailbox.cpp) → Rust request, reply and FIFO helpers | Move frame decisions together. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
+| [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
+| [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](../crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](../kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
+| [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](../graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
+| [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](../graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](../tests/graphics/shadow/) and [pass](../tests/graphics/pass/) parity. |
+| [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](../graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep SDK locks, semaphores and worker creation in [the stream adapter](../crates/graphics-compositor/native/stream_abi.c). |
+| [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](../crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
+| [Metal texture pitch](rust-retirement.md#metal) | [Rust image layout](../crates/graphics-metal/src/texture.rs) → [device-selected](../graphics/metal/device.m) `mfrp_zs_pitch` or `mfrp_s8_pitch` → [`pectin_pass_pitch`](../graphics/compiler/mfcs.c) → [Rust stencil pitch](../crates/graphics-compiler/src/pass.rs) → V3D `mf_surface_uif_size_fmt` via `rp_formats` | Share the pitch calculation across Rust owners. Compare single and combined planes, tiny mips, 4× samples and both architectures. Keep selector dispatch and texture ownership in Objective-C. |
+| [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Rust harness](../crates/tools-gpu-test/src/ffi/device.rs) → [`pectin_gpu_begin`, `pectin_gpu_draw`, `pectin_gpu_validate`](../crates/tools-gpu-test/native/gpu_test_abi.c) → Rust `mf_job_*` | Separate draw defaults from native record construction. Preserve signal recovery and the independent [command decoder](../tests/graphics/command_decoder.c). |
+
+The I²C row shows the baseline. The [updated header transaction](../crates/driver-i2c/src/transaction.rs)
+computes timing directly. The header object now requests only `pectin_i2c_transfer` from that crate.
+The camera still requests `pectin_i2c_timing`, so the driver-wide symbol count alone misses the change.
+
+### Boundaries that still have native consumers
+
+- **Hardware.** The Rust driver objects have no unresolved functions. Callbacks still carry
+  [controller writes and completion waits](../crates/driver-nvme/native/nvme.hpp),
+  [SDHCI recovery](../crates/driver-sdhci/native/command.hpp),
+  [storage transfers](../crates/driver-storage/native/storage.hpp),
+  [firmware lookups](../crates/platform-firmware/src/ffi.rs) and [DDC access](../crates/driver-display/src/edid_ffi.rs).
+  Check buffer initialization, lock scope, callback lifetime and failure order at both ends. For example,
+  moving an NVMe retry decision leaves volatile completion reads, barriers and doorbells with the controller.
+- **CPU.** At the baseline `platform.elf` retains ten [EL1 C functions](../crates/kernel-el1/native/el1_bindings.c).
+  Three cover GIC operations, three cover vector operations and four cover A76 classification, kept slots,
+  flag sites and scalar access. The [host translator](../crates/tools-cpu-translate/native/host_abi.c)
+  used a different classification mode and four stdio helpers. Preserve
+  [assembly entry and fault intervals](rust-native-audit.md#assembly), EL2 secondary entry, the Rosetta
+  continuation and live floating-point registers. Check both images and QEMU.
+- **Graphics.** Keep [LLVM passes and generated Mesa builders](rust-native-audit.md#shader-translation-and-compilation),
+  the [fixed shader compiler](../crates/graphics-metal/native/fixed.c) and the
+  [Metal device](../graphics/metal/device.m) tied to the SDK interfaces they use. Trace Objective-C selectors,
+  blocks, resource lifetimes and submissions separately from portable rendering decisions. Recheck both the
+  shader records and the signed bundle after a link change.
+
+## Test dependencies
+
+At the baseline each of the three [host profiles](rust-migration.md#validation-at-f9007ad) passed 271 targets.
+The **164 external targets** comprised 58 matched native and Rust pairs, 46 parity targets and two single
+checks. The release [`texture_access`](../tests/graphics/test_texture_access.c) binary contains
+`pectin_base_copy`, `pectin_raster_reads` and `pectin_record_fetch`. [`gpu_service`](../tests/drivers/gpu_service_test.cpp)
+checks a native class. The other targets were 44 Clippy, 44 rustfmt and 19 unit targets containing 95 Rust tests.
+Sanitizers covered native callers. Rust instrumentation remained open.
+
+| Consumer at `9c4c52b` | What the test actually needs |
+| --- | --- |
+| [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/src/host.rs) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
+| [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-decoder/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
+| [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](../tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
+| [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
+| [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. The [RTC null checks](../crates/driver-rtc/src/tests.rs) deliberately call the ABI and the [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) supplies Rust functions with C calling convention. Preserve these distinctions when counting direct cases. |
+
+## Reproduce the inventory
+
+Use products from **one revision** with matching toolchain, architecture and profile. To reproduce these
+tables, run the builds on `9c4c52b`. For a later port, use the matching revision throughout. Keep the two driver
+directories separate and snapshot the paths from each build before another configuration changes the Bazel
+symlinks. Use the [local 26B131 build](runtime.md#build-and-verify) for full objects and the ARM64 Metal
+bundle. Follow the [CI configuration](../.github/workflows/ci.yml) for the synthetic build and the Apple
+silicon test profiles. Keep private inputs and outputs local.
+
+```sh
+git diff --stat f9007ad 9c4c52b
+git grep -n 'extern "C" {' 9c4c52b -- 'crates/*/src/*.rs'
+git grep -n 'extern "C" fn(' 9c4c52b -- 'crates/*/src/*.rs'
+bazelisk test --config=ci --config=release --nocache_test_results //crates/...
+python3 kernel/interfaces/build.py --compile-only --synthetic-kpi --build-dir build/ffi-synthetic
+```
+
+1. **Collect driver sets.** Use the `crates` tuple in `build_rust_objects`. Replace hyphens with underscores
+   to find the 27 object stems and the corresponding `libpectin_<stem>.a` files. For each configuration,
+   take the other `.o` files as callers, excluding `driver_wifi_abi.o`. Read imports with `llvm-nm -ju`
+   and definitions with `llvm-nm -jg --defined-only`. Match whole names against `^(pectin|hfe)_[A-Za-z0-9_]+$`.
+   This excludes archive member headings. Deduplicate the names. Check that each archive's intersection with
+   caller imports equals the matching relocatable object's global definitions.
+2. **Inspect linked code.** Intersect each selected set with `llvm-nm` output on `pi5_kext.elf` and
+   `pi5_kext_SYNTHETIC_DO_NOT_DEPLOY.elf` respectively. Count `T` and `R` separately. In
+   `llvm-objdump -d --no-show-raw-insn`, count only `b` and `bl` with an exact symbolic destination in the
+   selected set. Exclude offsets, conditional branches and indirect calls. Look at each calling object again
+   when more than one caller imports a name.
+3. **Inspect Mach-O archives.** Strip one leading underscore on Mach-O names. To avoid processing unrelated
+   Rust toolchain bitcode, list members with `ar -t` and inspect each `pectin*.o` member with
+   `ar -p "$archive" "$member" | llvm-nm -jg --defined-only -`. Use `-ju` for imports. Union each archive's
+   definitions and subtract them from its imports. For hosted driver exports, use the same whole-name filter
+   as in step 1. Compare with the freestanding archives and subtract the union of both driver selections.
+4. **Check tests.** Select the 45 passing `_rust` targets in `//tests/drivers` and `//tests/wifi` from the
+   release log. For the three script targets, inspect their five binaries instead. These are
+   `hdmi_kms_host_rust{,_forced}`, `nvstore_host_rust` and `startup_host_rust{,_addon}`.
+   Intersect exact branch destinations from step 2 with the hosted definitions. Count distinct names once
+   across executables and count branch sites separately. Check data references and callback registration in
+   source. Search [the standalone suites](../Makefile) and included fragments before concluding a name is unused.
+5. **Check the ARM64 plug-in.** Use the eleven native objects in `build/graphics/out/obj` plus
+   `device.arm64.o` and `hevc_provider_spi.arm64.o` in `build/graphics/PectinMetal`. Select only the seven
+   Rust archives in the [bundle table](#metal-bundle). Use ordinary C identifiers matching
+   `^[A-Za-z][A-Za-z0-9_]*$` after removing the Mach-O prefix. Intersect native imports with each Rust
+   definition set, then Rust imports with native definitions. Check both sets against
+   `llvm-nm -j --defined-only build/graphics/PectinMetal/device.arm64`. Omit `-g` for the final image because
+   the linker hides internal symbols. Follow registration tables, callbacks and same-crate declarations in
+   source even if the linker resolved them within an object.
