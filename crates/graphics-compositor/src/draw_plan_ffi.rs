@@ -24,13 +24,14 @@ use core::mem::MaybeUninit;
 // command lists on the original job, including its failure flag.
 #[repr(C)]
 pub(crate) struct DrawJob {
-    job: *const c_void,
+    pub(crate) job: *mut c_void,
     buffers: *const Handle,
     count: *const u32,
     foreign: *const u32,
     second_store: *const bool,
     copy: *const bool,
     pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
+    #[cfg(feature = "comparison")]
     has_room: unsafe extern "C" fn(*const c_void, u32, u32) -> bool,
 }
 
@@ -55,8 +56,11 @@ impl DrawJob {
             room.foreign = *self.foreign;
             room.second_store = *self.second_store;
             room.copy = *self.copy;
-            room.commands_fit =
-                (self.has_room)(self.job, draw_plan::BCL_BYTES, draw_plan::INDIRECT_BYTES);
+            #[cfg(feature = "comparison")]
+            let has_room = self.has_room;
+            #[cfg(not(feature = "comparison"))]
+            let has_room = crate::v3d::has_room;
+            room.commands_fit = has_room(self.job, draw_plan::BCL_BYTES, draw_plan::INDIRECT_BYTES);
         }
         let buffers = if room.count == 0 {
             &[]
@@ -70,11 +74,15 @@ impl DrawJob {
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<DrawJob>() == 64 && align_of::<DrawJob>() == 8);
+    assert!(align_of::<DrawJob>() == 8);
     assert!(offset_of!(DrawJob, job) == 0 && offset_of!(DrawJob, buffers) == 8);
     assert!(offset_of!(DrawJob, count) == 16 && offset_of!(DrawJob, foreign) == 24);
     assert!(offset_of!(DrawJob, second_store) == 32 && offset_of!(DrawJob, copy) == 40);
-    assert!(offset_of!(DrawJob, streams) == 48 && offset_of!(DrawJob, has_room) == 56);
+    assert!(offset_of!(DrawJob, streams) == 48);
+    #[cfg(feature = "comparison")]
+    assert!(size_of::<DrawJob>() == 64 && offset_of!(DrawJob, has_room) == 56);
+    #[cfg(not(feature = "comparison"))]
+    assert!(size_of::<DrawJob>() == 56);
 };
 
 #[cfg(feature = "comparison")]

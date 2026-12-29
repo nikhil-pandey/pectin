@@ -13,8 +13,10 @@ struct draw_params;
 struct pectin_blur_ops {
    struct mf_device *device;
    struct mf_bo **(*slot)(void);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct mf_bo *(*create)(struct mf_device *, uint32_t size, const char *name, bool need_map);
    void (*destroy)(struct mf_device *, struct mf_bo *);
+#endif
    struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
                                  struct mf_bo *, struct draw_params **);
    bool (*submit)(void *);
@@ -34,7 +36,9 @@ struct pectin_render_ops {
    const struct pectin_blur_ops *blur;
    bool (*encode)(void *, const struct pectin_draw_plan *, const struct pectin_raster *, const struct pectin_bound *,
                   const struct pectin_draw_bindings *);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*destroy)(void *);
+#endif
    void (*trace)(void *, struct mf_rect clip, struct blur_region, bool tiled);
 };
 
@@ -55,17 +59,24 @@ bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key
    bool (*begin)(const struct mfws_surface *, const struct pectin_color *));
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)
-_Static_assert(sizeof(struct pectin_blur_ops) == 48 && _Alignof(struct pectin_blur_ops) == 8, "blur operations");
+_Static_assert(_Alignof(struct pectin_blur_ops) == 8, "blur operations");
 CHECK_OP(device, 0);
 CHECK_OP(slot, 8);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(struct pectin_blur_ops) == 48, "scripted blur operations");
 CHECK_OP(create, 16);
 CHECK_OP(destroy, 24);
 CHECK_OP(prepare, 32);
 CHECK_OP(submit, 40);
+#else
+_Static_assert(sizeof(struct pectin_blur_ops) == 32, "blur operations");
+CHECK_OP(prepare, 16);
+CHECK_OP(submit, 24);
+#endif
 #undef CHECK_OP
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_render_ops, field) == offset, "render " #field)
-_Static_assert(sizeof(struct pectin_render_ops) == 104 && _Alignof(struct pectin_render_ops) == 8, "render operations");
+_Static_assert(_Alignof(struct pectin_render_ops) == 8, "render operations");
 CHECK_OP(textures, 0);
 CHECK_OP(select_target, 8);
 CHECK_OP(raster, 16);
@@ -77,7 +88,13 @@ CHECK_OP(job, 56);
 CHECK_OP(emit, 64);
 CHECK_OP(blur, 72);
 CHECK_OP(encode, 80);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(struct pectin_render_ops) == 104, "scripted render operations");
 CHECK_OP(destroy, 88);
 CHECK_OP(trace, 96);
+#else
+_Static_assert(sizeof(struct pectin_render_ops) == 96, "render operations");
+CHECK_OP(trace, 88);
+#endif
 #undef CHECK_OP
 #endif

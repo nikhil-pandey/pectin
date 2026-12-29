@@ -16,7 +16,7 @@ use crate::stage::Raster;
 use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
 use crate::validation::Surface;
 use crate::validation::presentation::{Color, Quad};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::ptr::{NonNull, null_mut};
 
 type Frame = *mut c_void;
@@ -26,11 +26,53 @@ type Device = *mut c_void;
 struct Blur {
     device: Device,
     slot: unsafe extern "C" fn() -> *mut Option<NonNull<Buffer>>,
-    create: unsafe extern "C" fn(Device, u32, *const c_char, bool) -> Option<NonNull<Buffer>>,
+    #[cfg(feature = "comparison")]
+    create: unsafe extern "C" fn(
+        Device,
+        u32,
+        *const core::ffi::c_char,
+        bool,
+    ) -> Option<NonNull<Buffer>>,
+    #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Device, NonNull<Buffer>),
     prepare:
         unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>, &mut *mut Params) -> Handle,
     submit: unsafe extern "C" fn(Frame) -> bool,
+}
+
+impl Blur {
+    /// # Safety
+    /// Hold the device live and retain the new allocation until the last
+    /// GPU use. Only the GPU writes this UIF buffer, so it needs no pre-sync.
+    unsafe fn allocate(&self, bytes: u32) -> Option<NonNull<Buffer>> {
+        let name = c"mfws_blur";
+        #[cfg(feature = "comparison")]
+        // SAFETY: The fixture supplies its own device and allocation pair.
+        let bo = unsafe { (self.create)(self.device, bytes, name.as_ptr(), false) }?;
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The device owns the backend and allocates an unmapped BO.
+        let bo = NonNull::new(unsafe {
+            crate::v3d::create_buffer(self.device, bytes, name, false).cast::<Buffer>()
+        })?;
+        // SAFETY: Allocation transfers exclusive ownership to this slot.
+        unsafe { (*bo.as_ptr()).no_sync = true };
+        Some(bo)
+    }
+
+    /// # Safety
+    /// Return the slot's exclusive BO after its previous user retired.
+    unsafe fn release(&self, bo: NonNull<Buffer>) {
+        #[cfg(feature = "comparison")]
+        // SAFETY: Return the allocation to the matching fixture.
+        unsafe {
+            (self.destroy)(self.device, bo)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The slot relinquishes its allocation on the same device.
+        unsafe {
+            crate::v3d::destroy_buffer(self.device, bo.as_ptr().cast())
+        }
+    }
 }
 
 #[repr(C)]
@@ -46,6 +88,7 @@ struct Commands<'a> {
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
     blur: &'a Blur,
     encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
+    #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Frame),
     trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
 }
@@ -142,7 +185,7 @@ impl Renderer for Encoder<'_> {
 
     fn wait(&mut self, slot: i32) {
         // SAFETY: The pending producer has a valid slot. No queue borrow is live.
-        unsafe { (self.ops.textures.wait)(slot) }
+        unsafe { self.ops.textures.wait_slot(slot) }
     }
 
     fn blur(&mut self, bound: &Bound, crop: Crop, copy: BlurCopy) -> Result<Handle, Failure> {
@@ -155,14 +198,9 @@ impl Renderer for Encoder<'_> {
             slot,
             copy.allocate,
             // SAFETY: The prior user of this slot retired before job begin.
-            |old| unsafe { (ops.destroy)(ops.device, old) },
-            // SAFETY: A successful allocation yields a private BO. Only the
-            // GPU writes this UIF buffer, so it needs no CPU pre-sync.
-            || unsafe {
-                let bo = (ops.create)(ops.device, crop.bytes, c"mfws_blur".as_ptr(), false)?;
-                (*bo.as_ptr()).no_sync = true;
-                Some(bo)
-            },
+            |old| unsafe { ops.release(old) },
+            // SAFETY: The active slot retains its private BO through retirement.
+            || unsafe { ops.allocate(crop.bytes) },
             // SAFETY: The validated crop and binding describe an idle source.
             // The frame owns the UIF surface and TFU command through submit.
             |bo| unsafe { (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params) },
@@ -182,8 +220,17 @@ impl Renderer for Encoder<'_> {
     }
 
     fn destroy(&mut self) {
-        // SAFETY: Only a failed, inactive recording is destroyed.
-        unsafe { (self.ops.destroy)(self.frame) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script owns this failed recording until destruction.
+        unsafe {
+            (self.ops.destroy)(self.frame)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Only a failed, inactive recording is destroyed. No borrows
+        // of this job or its streams remain.
+        unsafe {
+            crate::v3d::destroy_job(self.ops.job.job)
+        }
     }
 
     fn trace(&self, clip: Rect, crop: Crop, tiled: bool) {
@@ -272,16 +319,27 @@ unsafe extern "C" fn pectin_hardware_clear(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Commands<'static>;
-    assert!(size_of::<Blur>() == 48 && align_of::<Blur>() == 8);
+    assert!(align_of::<Blur>() == 8);
     assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
-    assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
-    assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0 && offset_of!(Ops, switch) == 8);
     assert!(offset_of!(Ops, raster) == 16 && offset_of!(Ops, settings) == 24);
     assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
     assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
     assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
-    assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, destroy) == 88);
-    assert!(offset_of!(Ops, trace) == 96);
+    assert!(offset_of!(Ops, encode) == 80);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(size_of::<Blur>() == 48);
+        assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
+        assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
+        assert!(offset_of!(Ops, destroy) == 88 && offset_of!(Ops, trace) == 96);
+        assert!(size_of::<Ops>() == 104);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(size_of::<Blur>() == 32);
+        assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
+        assert!(offset_of!(Ops, trace) == 88 && size_of::<Ops>() == 96);
+    }
 };

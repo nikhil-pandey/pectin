@@ -238,7 +238,7 @@ unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> boo
 /// # Safety
 /// Supply the allocated staging BO and validated, disjoint current client
 /// rows under g_lock. The packed range must be free of GPU readers. A
-/// supplied sync callback must accept this client and BO synchronously.
+/// non-null client must own the supplied IOKit BO through synchronization.
 // SAFETY: Unique definition matching storage.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_copy_upload(
@@ -246,7 +246,6 @@ unsafe extern "C" fn pectin_copy_upload(
     source: Upload,
     cache: bool,
     client: *mut c_void,
-    sync: Option<unsafe extern "C" fn(*mut c_void, *const Buffer) -> bool>,
 ) -> bool {
     // SAFETY: This binding comes from the reservation for this exact upload.
     let Some((bo, packed)) = (unsafe { mapping(binding) }) else {
@@ -264,6 +263,13 @@ unsafe extern "C" fn pectin_copy_upload(
     }
     // Ordinary uploads are synchronized by the job. The persistent cache
     // marks its BO no_sync and must complete its own IOKit sync first.
-    // SAFETY: The locked client and its cache BO stay live through the call.
-    !cache || sync.is_none_or(|sync| unsafe { sync(client, bo.as_ptr()) })
+    if !cache || client.is_null() {
+        return true;
+    }
+    // SAFETY: Both planes are complete and the locked IOKit client owns
+    // the BO. Only its initialized handle and size fields are read.
+    unsafe {
+        let bo = bo.as_ptr();
+        crate::v3d::cache_sync(client, (*bo).handle, (*bo).size)
+    }
 }

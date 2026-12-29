@@ -52,10 +52,7 @@ struct pectin_upload_pool {
    uint32_t capacity;
    struct mf_bo *compact[24];
 };
-struct pectin_wait_ops;
 struct pectin_upload_ops {
-   const struct pectin_wait_ops *waits;
-   void *const *client;
    struct mf_bo *(*create)(uint32_t bytes, const char *name, const char *label, bool cache);
    void (*destroy)(struct mf_bo *);
 };
@@ -69,8 +66,8 @@ struct pectin_upload_data {
 };
 struct mf_iokit;
 bool pectin_same_upload(struct pectin_binding, struct pectin_upload_data);
-bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *,
-                         bool (*sync)(struct mf_iokit *, const struct mf_bo *));
+/* Supply the owning IOKit client for cache synchronization, NULL for other backends. */
+bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *);
 
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
 struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
@@ -193,11 +190,9 @@ CHECK_FIELD(pectin_upload_pool, attempted, 488);
 CHECK_FIELD(pectin_upload_pool, cache, 512);
 CHECK_FIELD(pectin_upload_pool, capacity, 520);
 CHECK_FIELD(pectin_upload_pool, compact, 528);
-CHECK_LAYOUT(pectin_upload_ops, 32, 8);
-CHECK_FIELD(pectin_upload_ops, waits, 0);
-CHECK_FIELD(pectin_upload_ops, client, 8);
-CHECK_FIELD(pectin_upload_ops, create, 16);
-CHECK_FIELD(pectin_upload_ops, destroy, 24);
+CHECK_LAYOUT(pectin_upload_ops, 16, 8);
+CHECK_FIELD(pectin_upload_ops, create, 0);
+CHECK_FIELD(pectin_upload_ops, destroy, 8);
 CHECK_LAYOUT(pectin_upload_data, 48, 8);
 CHECK_FIELD(pectin_upload_data, image, 0);
 CHECK_FIELD(pectin_upload_data, pitch, 20);

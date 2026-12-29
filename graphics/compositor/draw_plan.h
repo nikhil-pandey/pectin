@@ -26,12 +26,14 @@ struct pectin_draw_room {
  * pointers stay at the batch's home address across park and restore.
  * Only the first *count BO pointers are initialized. */
 struct pectin_draw_job {
-   const struct mf_job *job;
+   struct mf_job *job;
    struct mf_bo *const *buffers;
    const uint32_t *count, *foreign;
    const bool *second_store, *copy;
    struct pectin_stream_buffers (*streams)(void);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*has_room)(const struct mf_job *, uint32_t bcl_bytes, uint32_t indirect_bytes);
+#endif
 };
 enum { PECTIN_DRAW_CONTINUE, PECTIN_DRAW_QUEUE, PECTIN_DRAW_DRAIN };
 struct pectin_draw_bindings {
@@ -102,7 +104,6 @@ CHECK_FIELD(pectin_draw_room, second_store, 49);
 CHECK_FIELD(pectin_draw_room, copy, 50);
 CHECK_FIELD(pectin_draw_room, cache_used, 51);
 CHECK_FIELD(pectin_draw_room, commands_fit, 52);
-CHECK_LAYOUT(pectin_draw_job, 64, 8);
 CHECK_FIELD(pectin_draw_job, job, 0);
 CHECK_FIELD(pectin_draw_job, buffers, 8);
 CHECK_FIELD(pectin_draw_job, count, 16);
@@ -110,7 +111,12 @@ CHECK_FIELD(pectin_draw_job, foreign, 24);
 CHECK_FIELD(pectin_draw_job, second_store, 32);
 CHECK_FIELD(pectin_draw_job, copy, 40);
 CHECK_FIELD(pectin_draw_job, streams, 48);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_draw_job, 64, 8);
 CHECK_FIELD(pectin_draw_job, has_room, 56);
+#else
+CHECK_LAYOUT(pectin_draw_job, 56, 8);
+#endif
 CHECK_LAYOUT(pectin_draw_bindings, 96, 8);
 CHECK_FIELD(pectin_draw_bindings, pipeline, 0);
 CHECK_FIELD(pectin_draw_bindings, vertex, 8);

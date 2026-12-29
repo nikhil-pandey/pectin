@@ -23,6 +23,7 @@ struct Operations<'a> {
     displays: &'a Displays,
     target: unsafe extern "C" fn(Surface) -> Target,
     source: unsafe extern "C" fn(Surface) -> Source,
+    #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(i32),
     create: unsafe extern "C" fn(Surface, Raster, Option<&Scanout>, *const f32) -> bool,
     configure: unsafe extern "C" fn(bool, bool, bool),
@@ -49,9 +50,17 @@ impl Pool for Destination<'_> {
     }
 
     fn wait(&self, slot: i32) {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted waiter borrows only the selected slot.
+        unsafe {
+            (self.ops.wait)(slot)
+        }
+        #[cfg(not(feature = "comparison"))]
         // SAFETY: The order controller supplied the current slot. No state
-        // borrow survives the native sequence wait or cache synchronization.
-        unsafe { (self.ops.wait)(slot) }
+        // borrow survives the sequence wait or cache synchronization.
+        unsafe {
+            self.ops.order.wait_slot(slot)
+        }
     }
 
     fn create(&self, raster: Raster, twin: Option<&Scanout>, clear: Option<&[f32; 4]>) -> bool {
@@ -145,10 +154,19 @@ unsafe extern "C" fn pectin_end_encoding(order: &Native) -> bool {
 const _: () = {
     use core::mem::offset_of;
     type Ops = Operations<'static>;
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
     assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, source) == 24);
-    assert!(offset_of!(Ops, wait) == 32 && offset_of!(Ops, create) == 40);
-    assert!(offset_of!(Ops, configure) == 48 && offset_of!(Ops, destroy) == 56);
-    assert!(offset_of!(Ops, attach) == 64);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Ops, wait) == 32 && offset_of!(Ops, create) == 40);
+        assert!(offset_of!(Ops, configure) == 48 && offset_of!(Ops, destroy) == 56);
+        assert!(offset_of!(Ops, attach) == 64 && size_of::<Ops>() == 72);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(offset_of!(Ops, create) == 32 && offset_of!(Ops, configure) == 40);
+        assert!(offset_of!(Ops, destroy) == 48 && offset_of!(Ops, attach) == 56);
+        assert!(size_of::<Ops>() == 64);
+    }
 };

@@ -413,9 +413,9 @@ macro_rules! shared_recorder {
 shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,
     disk_hit: bool, disk_attempt: bool, stored: bool) => record_compile, compile);
 shared_recorder!(#[cfg(test)] mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => record_kcall, kcall);
-shared_recorder!(mf_perf_record_mfws(ns: u64) => record_mfws, mfws);
-shared_recorder!(mf_perf_record_job_latency(ns: u64) => record_latency, latency);
-shared_recorder!(mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32)
+shared_recorder!(#[cfg(test)] mf_perf_record_mfws(ns: u64) => record_mfws, mfws);
+shared_recorder!(#[cfg(test)] mf_perf_record_job_latency(ns: u64) => record_latency, latency);
+shared_recorder!(#[cfg(test)] mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32)
     => record_sync, sync);
 
 // SAFETY: mfcs.h exposes the same counters to Metal.

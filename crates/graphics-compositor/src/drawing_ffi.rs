@@ -42,7 +42,25 @@ struct Operations<'a> {
     copy: unsafe extern "C" fn(Draw, u32, i32, Binding, bool) -> bool,
     held_matches: unsafe extern "C" fn(Draw) -> bool,
     begin: unsafe extern "C" fn(Draw) -> bool,
+    #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(i32),
+}
+
+impl Operations<'_> {
+    /// # Safety
+    /// Hold g_lock with a valid producer slot and no outstanding queue borrow.
+    unsafe fn wait_slot(&self, slot: i32) {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted waiter borrows only the selected slot.
+        unsafe {
+            (self.wait)(slot)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The caller releases all state borrows before this wait.
+        unsafe {
+            self.order.wait_slot(slot)
+        }
+    }
 }
 
 // Created only at the locked entry points below. The native operations
@@ -98,7 +116,10 @@ impl Textures for SourceDraw<'_> {
         // SAFETY: Admission drained cache readers before replacement. The
         // locked pool is disjoint from the queue and recording, which are
         // unborrowed after staging copied the current slot and storage plan.
-        unsafe { ops.allocator.acquire(&mut *ops.pool, storage, slot) }
+        unsafe {
+            ops.allocator
+                .acquire(&mut *ops.pool, storage, slot, |owner| ops.wait_slot(owner))
+        }
     }
 
     fn copy(&mut self, slot: usize, format: i32, binding: Binding, cache: bool) -> bool {
@@ -244,7 +265,7 @@ unsafe extern "C" fn pectin_prepare_blur(
     textures.blur(&mut jobs, crop, capacity, |slot| {
         // SAFETY: Each index is a pending producer and the temporary queue
         // borrow has ended before the native wait mutates that slot.
-        unsafe { (ops.wait)(slot) }
+        unsafe { ops.wait_slot(slot) }
     })
 }
 
@@ -315,14 +336,18 @@ const _: () = {
     assert!(offset_of!(Request, normalise) == 16 && offset_of!(Request, validate) == 24);
     assert!(offset_of!(Request, render) == 32 && offset_of!(Request, log) == 40);
     type Ops = Operations<'static>;
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);
     assert!(offset_of!(Ops, synced) == 16 && offset_of!(Ops, uploads) == 24);
     assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, pool) == 40);
     assert!(offset_of!(Ops, fields) == 48 && offset_of!(Ops, texture) == 56);
     assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, allocator) == 72);
     assert!(offset_of!(Ops, copy) == 80 && offset_of!(Ops, held_matches) == 88);
-    assert!(offset_of!(Ops, begin) == 96 && offset_of!(Ops, wait) == 104);
+    assert!(offset_of!(Ops, begin) == 96);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Ops, wait) == 104 && size_of::<Ops>() == 112);
+    #[cfg(not(feature = "comparison"))]
+    assert!(size_of::<Ops>() == 104);
     assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);
     assert!(offset_of!(Status, reason) == 0 && offset_of!(Status, ready) == 8);
 };

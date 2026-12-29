@@ -18,7 +18,13 @@ cc_library(
     srcs = ["//crates/graphics-compositor:native/stream_abi.c"],
     hdrs = ["//graphics/compositor:stream.h"],
     copts = ["-Igraphics/compositor"],
-    linkopts = ["-pthread"],
+    # The shared Rust archive includes V3D. Standalone compositor workloads
+    # only need the reachable functions, including in unoptimized builds.
+    linkopts = ["-pthread"] + select({
+        "@platforms//os:linux": ["-Wl,--gc-sections"],
+        "@platforms//os:macos": ["-Wl,-dead_strip"],
+        "//conditions:default": [],
+    }),
     visibility = ["//tests/graphics:__pkg__"],
     deps = select({
         "@platforms//os:linux": [":linux_headers"],

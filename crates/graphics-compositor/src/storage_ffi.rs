@@ -13,7 +13,7 @@ use crate::{
     rings::Usage,
     storage::{self, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers},
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::ptr::NonNull;
 
 // SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
@@ -157,17 +157,14 @@ unsafe extern "C" fn pectin_bind_large(pool: &mut LargePool, slot: u32) {
 
 #[repr(C)]
 pub(crate) struct UploadOps {
-    waits: *const crate::flight_ffi::Operations,
-    client: *const *mut c_void,
     create: unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> Handle,
     destroy: unsafe extern "C" fn(NonNull<Buffer>),
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<UploadOps>() == 32 && align_of::<UploadOps>() == 8);
-    assert!(offset_of!(UploadOps, waits) == 0 && offset_of!(UploadOps, client) == 8);
-    assert!(offset_of!(UploadOps, create) == 16 && offset_of!(UploadOps, destroy) == 24);
+    assert!(size_of::<UploadOps>() == 16 && align_of::<UploadOps>() == 8);
+    assert!(offset_of!(UploadOps, create) == 0 && offset_of!(UploadOps, destroy) == 8);
 };
 
 impl UploadOps {
@@ -182,13 +179,12 @@ impl UploadOps {
         pool: &mut UploadPool,
         plan: Storage,
         slot: UploadSlot,
+        wait: impl FnOnce(i32),
     ) -> Handle {
         pool.acquire(
             plan,
             slot,
-            // SAFETY: The previous owner is a valid slot. Only the upload pool
-            // stays borrowed while wait failure can release shared receipts.
-            |owner| unsafe { (*self.waits).wait_slot(*self.client, owner) },
+            wait,
             // SAFETY: The allocator consumes static names, returns a live BO
             // or null and checks the cache mapping before publication.
             |bytes, name, label, cache| unsafe {

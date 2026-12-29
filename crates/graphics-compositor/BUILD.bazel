@@ -91,6 +91,7 @@ rust_static_library(
     srcs = COMPOSITOR_SRCS,
     crate_name = "pectin_graphics_compositor",
     edition = "2024",
+    deps = ["//crates/graphics-v3d:backend"],
     rustc_flags = COMPOSITOR_FLAGS,
     visibility = ["//tests/graphics:__subpackages__"],
 )
@@ -110,6 +111,7 @@ rust_static_library(
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_compositor_comparison",
     edition = "2024",
+    deps = ["//crates/graphics-v3d:backend"],
     rustc_flags = COMPOSITOR_FLAGS,
     visibility = ["//tests/graphics:__pkg__"],
 )

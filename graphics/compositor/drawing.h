@@ -36,7 +36,9 @@ struct pectin_texture_ops {
    bool (*copy)(const void *, uint32_t slot, int format, struct pectin_binding, bool cache);
    bool (*held_matches)(const void *);
    bool (*begin)(const void *);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*wait)(int slot);
+#endif
 };
 struct pectin_binding_status { const char *reason; bool ready; };
 struct blur_region { uint32_t x, y, w, h, size; };
@@ -98,7 +100,6 @@ CHECK_FIELD(pectin_bound, pitch, 24);
 CHECK_FIELD(pectin_bound, alpha_offset, 32);
 CHECK_FIELD(pectin_bound, alpha_pitch, 40);
 CHECK_FIELD(pectin_bound, samples, 48);
-CHECK_LAYOUT(pectin_texture_ops, 112, 8);
 CHECK_FIELD(pectin_texture_ops, order, 0);
 CHECK_FIELD(pectin_texture_ops, foreign, 8);
 CHECK_FIELD(pectin_texture_ops, synced, 16);
@@ -112,7 +113,12 @@ CHECK_FIELD(pectin_texture_ops, allocator, 72);
 CHECK_FIELD(pectin_texture_ops, copy, 80);
 CHECK_FIELD(pectin_texture_ops, held_matches, 88);
 CHECK_FIELD(pectin_texture_ops, begin, 96);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_texture_ops, 112, 8);
 CHECK_FIELD(pectin_texture_ops, wait, 104);
+#else
+CHECK_LAYOUT(pectin_texture_ops, 104, 8);
+#endif
 CHECK_LAYOUT(pectin_binding_status, 16, 8);
 CHECK_FIELD(pectin_binding_status, reason, 0);
 CHECK_FIELD(pectin_binding_status, ready, 8);

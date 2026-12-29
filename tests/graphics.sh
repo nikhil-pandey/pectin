@@ -31,7 +31,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
-    "$out/lib/libpectin_graphics_compositor.a" -o damage_rust
+    "$out/lib/libmfv3d.a" -o damage_rust
 ./damage_rust
 # Repeat the same fixed-function pass and packet checks with the plug-in's grid.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
@@ -47,7 +47,6 @@ OUT="$out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 source "$ROOT/flags.sh"
 read -ra libs < "$out/mesa.libs"
-graphics_libs=("$out/lib/libmfv3d.a" "$out/lib/libpectin_graphics_compositor.a")
 # Build the same command decoder used by the standalone GPU diagnostic.
 bash "$root/crates/tools-gpu-test/native/build.sh"
 # Exercise the same offline workload through both launchers, including the
@@ -66,11 +65,11 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 )
 
 # Exercise internal pass and cache operations with an offline GPU.
-for name in mip_cache depth_stencil open_passes compositor_failures sampling_nir texel_nir tmu_nir \
+for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$out/lib/libpectin_graphics_compiler.a" "${graphics_libs[@]}" libdiagnostics.a \
+        "$out/lib/libpectin_graphics_compiler.a" "$out/lib/libmfv3d.a" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -94,13 +93,18 @@ done
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
-# The compositor comparison also exercises expressions below the complete shader entry points.
-xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-    "$root/tests/graphics/test_color_nir.c" -o color_nir "$out/lib/libair2nir.a" \
-    "$out/lib/libpectin_graphics_compiler.a" "$out/lib/libmfv3d.a" \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a libdiagnostics.a \
-    "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
-./color_nir
+# Both fixtures include mfws.c. Keep the recovery clock and shader expression
+# checks private, with one V3D backend and the same native adapters.
+for name in compositor_failures color_nir; do
+    xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
+        -fsanitize=address,undefined -fno-sanitize-recover=all \
+        "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
+        "$out/lib/libpectin_graphics_compiler.a" \
+        bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+        "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o "$out/obj/stream_abi.o" \
+        libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+    "./$name"
+done
 
 # Compare serialized NIR before optimization can erase differences.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
@@ -129,7 +133,7 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     reflection_modules+=("$name.bc")
     # This host-only executable links the local LLVM archives.
     xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+        "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
         "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -144,7 +148,7 @@ done
 # Compile the specialized fragment through the V3D backend with the table absent and present.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/test_air2nir_fc.c" -o air2nir_fc \
-    "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+    "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ./air2nir_fc .
 
@@ -163,8 +167,9 @@ for check in thread address,undefined; do
         -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$ROOT/compositor/stream.c" -o stream_c
     TSAN_OPTIONS=halt_on_error=1 ./stream_c
 done
-xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "${graphics_libs[@]}" -o stream
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wl,-dead_strip \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$out/lib/libmfv3d.a" -o stream
 ./stream
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
@@ -174,7 +179,7 @@ done
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" "$ROOT/compositor/mfws.c" -o shared_jobs \
-    "$out/lib/libair2nir.a" "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+    "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
@@ -187,7 +192,7 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$roo
 
 for name in register_intervals byte_dot v3d71_cl mfws; do
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
-        "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     if [[ "$name" == mfws ]]; then
         python3 -B - <<'REPLAY'
 import subprocess

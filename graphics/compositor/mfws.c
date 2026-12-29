@@ -160,11 +160,19 @@ gpu_environment(void)
 int
 mfws_enabled(void)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    const uint32_t path = pectin_ws_probe(gpu_environment, mf_perf_now_ns);
+#else
+   const uint32_t path = pectin_ws_probe(gpu_environment);
+#endif
    if (path != PECTIN_WS_CHECK_RESUME)
       return path == PECTIN_WS_ON;
    pthread_mutex_lock(&g_lock);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    if (pectin_ws_resume(&g_recovery, mf_perf_now_ns))
+#else
+   if (pectin_ws_resume(&g_recovery))
+#endif
       logf_("mfws: GPU path on again");
    pthread_mutex_unlock(&g_lock);
    return !pectin_ws_dead();
@@ -208,7 +216,7 @@ init_locked(uint32_t conn)
    g_log = fopen("/private/tmp/mfws.log", "a");
    logf_("mfws: init (conn 0x%x)", conn);
    const bool attached = mf_iokit_attach(&g_kio, conn, g_log);
-   const struct pectin_setup setup = {&g_dev, mf_device_init, user_cache, init_slot, log_setup};
+   const struct pectin_setup setup = {&g_dev, user_cache, init_slot, log_setup};
    return pectin_ws_initialize(setup, &g_queue.slots, attached, &mf_iokit_ops, &g_kio, NULL);
 }
 
@@ -227,7 +235,7 @@ mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *l
    g_inited = true;
    pectin_ws_force_backend();
    g_log = log_path ? fopen(log_path, "w") : NULL;
-   const struct pectin_setup setup = {&g_dev, mf_device_init, test_cache, init_slot, NULL};
+   const struct pectin_setup setup = {&g_dev, test_cache, init_slot, NULL};
    const bool ok = pectin_ws_initialize(setup, &g_queue.slots, true, ops, backend, cache_dir);
    pthread_mutex_unlock(&g_lock);
    return ok;
@@ -377,11 +385,14 @@ wait_failed(int idx)
 }
 
 static const struct pectin_wait_ops g_wait = {
-   .queue = &g_queue, .parts = &g_batch.record.parts, .needs_wait = mf_render_needs_wait,
-   .now_us = now_us, .wait = mf_iokit_wait_seqno, .now_ns = mf_perf_now_ns, .latency = mf_perf_record_job_latency,
-   .record_sync = mf_perf_record_sync, .sync = mf_iokit_cache_sync, .failed = wait_failed,
+   .queue = &g_queue, .parts = &g_batch.record.parts,
+   .now_us = now_us, .failed = wait_failed,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .now_ns = mf_perf_now_ns,
+#endif
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 wait_slot_locked(int idx)
 {
@@ -393,6 +404,7 @@ wait_all_locked(void)
 {
    pectin_wait_all(&g_wait, g_dev.backend, false);
 }
+#endif
 
 /* ---- clearfold: a clear-only job becomes the clear of the next pass on its target ----
  * WindowServer clears an offscreen target, renders something else, then draws into the cleared target
@@ -445,12 +457,14 @@ struct read_area {
    struct mf_rect rect;
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 job_touches(const void *batch, const void *rect)
 {
    const struct batch *b = batch;
    return mf_job_touches(&b->job, rect);
 }
+#endif
 
 static void
 trace_access(uint32_t dst, bool reads_dst, bool samples_target, bool untouched)
@@ -475,7 +489,12 @@ switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uin
    struct pectin_job_view view = {
       .home = &g_batch, .batch = b, .size = sizeof(*b), .buffers = b->job.bos, .count = b->job.bo_count,
       .twin = b->twin_bo.handle, .target = ref_of(&b->dst), .dst = target, .reads = reads, .nreads = n,
-      .touches = job_touches, .tracing = mf_perf_tracing, .trace = trace_access,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+      .touches = job_touches, .tracing = mf_perf_tracing,
+#else
+      .job = &b->job,
+#endif
+      .trace = trace_access,
    };
    if (area && area->of) {
       const struct mfws_surface *s = area->of;
@@ -567,6 +586,7 @@ measure_batch(void *context)
    return stream_buffers();
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 destroy_recording(void *context)
 {
@@ -574,11 +594,16 @@ destroy_recording(void *context)
    mf_job_destroy(&g_batch.job);
 }
 
+#endif
+
+#if 0 /* Kept for upstream changes. Rust now submits the recording directly. */
 static bool
 submit_commands(const struct mf_submit_cl *commands)
 {
    return g_dev.ops->submit_cl(g_dev.backend, commands);
 }
+
+#endif
 
 static void
 submission_failed(uint32_t fault)
@@ -633,10 +658,8 @@ finish_batch(bool discard, bool used_cache)
    static const struct pectin_finish ops = {
       .order = &g_order, .waits = &g_wait, .sources = &g_batch.foreign, .synced = &g_synced,
       .target = &g_batch.dst_bo.handle, .drawn = g_drawn, .mix = hash_bytes, .trace_picture = trace_picture,
-      .uploads = &g_uploads, .measure = measure_batch, .job = &g_batch.job, .end = mf_job_end,
-      .destroy = destroy_recording, .submit = submit_commands,
-      .submit_async = mf_iokit_submit_cl_async, .failed = submission_failed, .outputs = submission_outputs,
-      .note_write = mf_iokit_note_write, .tracing = mf_perf_tracing, .trace = trace_submission,
+      .uploads = &g_uploads, .measure = measure_batch, .job = &g_batch.job, .device = &g_dev,
+      .failed = submission_failed, .outputs = submission_outputs, .trace = trace_submission,
    };
    struct batch_dispatch job;
    job.used_big = used_cache;
@@ -651,8 +674,12 @@ static const struct pectin_order g_order = {
    .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
    .asynchronous = has_async_v2, .off = mfws_off, .copy_job = copy_job, .save_clear = save_clear,
-   .begin_clear = begin_held_clear, .finish = finish_batch, .wait = wait_all_locked,
-   .clock = mf_perf_now_ns, .elapsed = mf_perf_record_mfws,
+   .begin_clear = begin_held_clear, .finish = finish_batch,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .wait = wait_all_locked, .clock = mf_perf_now_ns,
+#else
+   .waits = &g_wait, .client = &g_dev.backend,
+#endif
 };
 
 static bool
@@ -734,7 +761,10 @@ attach_part(struct mf_job *part, uint32_t *draws)
 
 static const struct pectin_pool g_pool = {
    .order = &g_order, .displays = &g_twins, .target = target_key, .source = pool_source,
-   .wait = wait_slot_locked, .create = create_pooled, .configure = configure_pooled,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .wait = wait_slot_locked,
+#endif
+   .create = create_pooled, .configure = configure_pooled,
    .destroy = destroy_pooled, .attach = attach_part,
 };
 
@@ -798,15 +828,15 @@ destroy_upload(struct mf_bo *bo)
 }
 
 static const struct pectin_upload_ops g_allocator = {
-   .waits = &g_wait, .client = &g_dev.backend, .create = create_upload, .destroy = destroy_upload,
+   .create = create_upload, .destroy = destroy_upload,
 };
 
 static bool
 copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding, bool cache)
 {
    const struct mfws_draw *d = draw;
-   return pectin_copy_upload(binding, upload_data(&d->tex[slot], fmt), cache, g_dev.backend,
-                             g_dev.ops == &mf_iokit_ops ? mf_iokit_cache_sync : NULL);
+   return pectin_copy_upload(binding, upload_data(&d->tex[slot], fmt), cache,
+                             g_dev.ops == &mf_iokit_ops ? g_dev.backend : NULL);
 }
 
 static bool
@@ -827,7 +857,10 @@ static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
    .cache = &g_big_cache.snapshot, .pool = &g_uploads, .fields = texture_fields, .texture = client_texture,
    .matches = same_upload, .allocator = &g_allocator, .copy = copy_upload, .held_matches = matches_held_target,
-   .begin = begin_draw, .wait = wait_slot_locked,
+   .begin = begin_draw,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .wait = wait_slot_locked,
+#endif
 };
 
 static void
@@ -846,7 +879,10 @@ log_decline(uint32_t number, const char *why, const struct mfws_draw *d)
 static const struct pectin_draw_job g_draw_job = {
    .job = &g_batch.job, .buffers = g_batch.job.bos, .count = &g_batch.job.bo_count,
    .foreign = &g_batch.foreign.count, .second_store = &g_batch.job.color1_store, .copy = &g_batch.job.has_copy,
-   .streams = stream_buffers, .has_room = mf_job_has_room,
+   .streams = stream_buffers,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .has_room = mf_job_has_room,
+#endif
 };
 
 /* All mapped addresses and the temporary UIF surface are borrowed from
@@ -959,7 +995,10 @@ submit_blur(void *context)
 }
 
 static const struct pectin_blur_ops g_blur = {
-   .device = &g_dev, .slot = blur_slot, .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
+   .device = &g_dev, .slot = blur_slot,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
+#endif
    .prepare = prepare_blur, .submit = submit_blur,
 };
 
@@ -1005,7 +1044,10 @@ static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .select_target = select_target, .raster = raster_plan, .settings = pipeline_settings,
    .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
    .emit = emit_draw, .blur = &g_blur, .encode = encode_draw,
-   .destroy = destroy_recording, .trace = trace_blur,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .destroy = destroy_recording,
+#endif
+   .trace = trace_blur,
 };
 
 static struct pectin_binding_status

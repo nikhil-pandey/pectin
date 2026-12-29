@@ -15,7 +15,9 @@ struct pectin_pool {
    const struct pectin_displays *displays;
    struct pectin_target_key (*target)(const struct mfws_surface *);
    struct pectin_pool_source (*source)(const struct mfws_surface *);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*wait)(int slot);
+#endif
    bool (*create)(const struct mfws_surface *, struct pectin_raster_storage,
                   const struct pectin_scanout *twin, const float *clear);
    void (*configure)(bool paired, bool bbox, bool tile_cover);
@@ -36,16 +38,25 @@ bool pectin_end_encoding(const struct pectin_order *);
 _Static_assert(sizeof(struct pectin_pool_source) == 16 && _Alignof(struct pectin_pool_source) == 8 &&
                offsetof(struct pectin_pool_source, generation) == 0 && offsetof(struct pectin_pool_source, surface) == 8 &&
                offsetof(struct pectin_pool_source, same_clear) == 12, "pool source");
-_Static_assert(sizeof(struct pectin_pool) == 72 && _Alignof(struct pectin_pool) == 8, "pool operations");
+_Static_assert(_Alignof(struct pectin_pool) == 8, "pool operations");
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_pool, field) == offset, "pool " #field)
 CHECK_OP(order, 0);
 CHECK_OP(displays, 8);
 CHECK_OP(target, 16);
 CHECK_OP(source, 24);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(struct pectin_pool) == 72, "scripted pool operations");
 CHECK_OP(wait, 32);
 CHECK_OP(create, 40);
 CHECK_OP(configure, 48);
 CHECK_OP(destroy, 56);
 CHECK_OP(attach, 64);
+#else
+_Static_assert(sizeof(struct pectin_pool) == 64, "pool operations");
+CHECK_OP(create, 32);
+CHECK_OP(configure, 40);
+CHECK_OP(destroy, 48);
+CHECK_OP(attach, 56);
+#endif
 #undef CHECK_OP
 #endif

@@ -211,7 +211,7 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     """Build the plug-in for one architecture."""
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
-    mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_graphics_compositor.a", out / "lib/libpectin_mesa.a"]
+    mfws_libs = [out / "lib/libmfv3d.a", out / "lib/libpectin_mesa.a"]
     res_dir = subprocess.check_output([CLANG, "-print-resource-dir"], text=True).strip()
     res_inc = f"{res_dir}/include"
 

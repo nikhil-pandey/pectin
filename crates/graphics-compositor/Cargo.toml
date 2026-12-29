@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[dependencies]
+pectin-graphics-v3d = { path = "../graphics-v3d" }
+
 [features]
 # Standalone C workloads compare individual operations with their retained implementations.
 comparison = []

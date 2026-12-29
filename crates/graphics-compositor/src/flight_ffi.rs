@@ -10,6 +10,7 @@ use crate::picture::Drawn;
 use crate::recording::Recording;
 use crate::recording_ffi::{self, Mixer};
 use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
+use crate::v3d;
 use core::ffi::c_void;
 use core::ptr::null;
 
@@ -62,18 +63,14 @@ type Submission = *const c_void;
 pub(crate) struct Operations {
     queue: *mut Queue,
     parts: *const u32,
-    needs_wait: unsafe extern "C" fn(Submission, &Buffer, bool) -> bool,
     now_us: unsafe extern "C" fn() -> u64,
-    wait: unsafe extern "C" fn(Client, u64) -> bool,
+    #[cfg(feature = "comparison")]
     now_ns: unsafe extern "C" fn() -> u64,
-    latency: unsafe extern "C" fn(u64),
-    record_sync: unsafe extern "C" fn(u64, u64, u64, u32, u32),
-    sync: unsafe extern "C" fn(Client, &Buffer) -> bool,
     failed: unsafe extern "C" fn(i32),
 }
 
-// The command list is borrowed only for dependency checks. Neither it nor
-// the IOKit client is projected into Rust or retained beyond this call.
+// The command list is borrowed only for dependency checks. V3D retains
+// neither the list nor the client beyond this call.
 struct Backend<'a> {
     ops: &'a Operations,
     client: Client,
@@ -83,9 +80,9 @@ struct Backend<'a> {
 impl Device for Backend<'_> {
     fn needs_wait(&self, target: &Buffer, post: bool) -> bool {
         self.next.is_null()
-            // SAFETY: mf_render_needs_wait reads only the initialized command
-            // fields and the pending slot's immutable destination wrapper.
-            || unsafe { (self.ops.needs_wait)(self.next, target, post) }
+            // SAFETY: Successful encoding leaves a complete list, borrowed
+            // only while the pending destination is checked.
+            || unsafe { v3d::needs_wait(self.next, target.handle, post && !target.no_post_sync) }
     }
 
     fn now_us(&self) -> u64 {
@@ -95,28 +92,30 @@ impl Device for Backend<'_> {
 
     fn wait(&self, sequence: u64) -> bool {
         // SAFETY: The pending job belongs to this live IOKit client.
-        unsafe { (self.ops.wait)(self.client, sequence) }
+        unsafe { v3d::wait_seqno(self.client, sequence) }
     }
 
     fn now_ns(&self) -> u64 {
-        // SAFETY: Same synchronous clock as at publication.
-        unsafe { (self.ops.now_ns)() }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The host clock is valid while running the comparison.
+        unsafe {
+            (self.ops.now_ns)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        v3d::now_ns()
     }
 
     fn latency(&self, ns: u64) {
-        // SAFETY: Synchronous performance counter accepting a scalar.
-        unsafe { (self.ops.latency)(ns) }
+        v3d::record_latency(ns)
     }
 
     fn skipped(&self, bytes: u32) {
-        // SAFETY: mf_perf_record_sync accepts a skipped BO's size and count.
-        unsafe { (self.ops.record_sync)(0, 0, u64::from(bytes), 0, 1) }
+        v3d::record_sync(0, 0, u64::from(bytes), 0, 1)
     }
 
     fn sync(&self, target: &Buffer) -> bool {
-        // SAFETY: The client owns this BO through post-sync. The callback
-        // reads the wrapper synchronously after a successful sequence wait.
-        unsafe { (self.ops.sync)(self.client, target) }
+        // SAFETY: The client owns the BO through post-sync after a successful wait.
+        unsafe { v3d::cache_sync(self.client, target.handle, target.size) }
     }
 }
 
@@ -146,7 +145,7 @@ impl Operations {
     /// # Safety
     /// Hold the queue lock, release state borrows and supply the backend
     /// responsible for all outstanding submissions.
-    unsafe fn wait_all(&self, client: Client, traced: bool) {
+    pub(crate) unsafe fn wait_all(&self, client: Client, traced: bool) {
         flight::wait_all(
             &mut Locked(Backend {
                 ops: self,
@@ -172,6 +171,7 @@ impl Operations {
     }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked flight.h operations, a slot in 0..NSUB and the
 /// compositor backend that owns any pending sequence in that slot.
@@ -182,6 +182,7 @@ unsafe extern "C" fn pectin_wait_slot(ops: &Operations, client: Client, index: i
     unsafe { ops.wait_slot(client, index) }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked flight.h operations and the backend that owns all
 /// pending jobs. For tracing, the last-submitted index names the new job.
@@ -194,12 +195,16 @@ unsafe extern "C" fn pectin_wait_all(ops: &Operations, client: Client, traced: b
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Operations>() == 80 && align_of::<Operations>() == 8);
+    assert!(align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
-    assert!(offset_of!(Operations, needs_wait) == 16 && offset_of!(Operations, now_us) == 24);
-    assert!(offset_of!(Operations, wait) == 32 && offset_of!(Operations, now_ns) == 40);
-    assert!(offset_of!(Operations, latency) == 48 && offset_of!(Operations, record_sync) == 56);
-    assert!(offset_of!(Operations, sync) == 64 && offset_of!(Operations, failed) == 72);
+    assert!(offset_of!(Operations, now_us) == 16);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Operations, now_ns) == 24 && offset_of!(Operations, failed) == 32);
+        assert!(size_of::<Operations>() == 40);
+    }
+    #[cfg(not(feature = "comparison"))]
+    assert!(offset_of!(Operations, failed) == 24 && size_of::<Operations>() == 32);
 };
 
 type Context = *mut c_void;
@@ -217,14 +222,9 @@ struct Finish<'a> {
     uploads: *const UploadPool,
     measure: unsafe extern "C" fn(Context) -> StreamBuffers,
     job: *mut c_void,
-    end: unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool,
-    destroy: unsafe extern "C" fn(Context),
-    submit: unsafe extern "C" fn(Submission) -> bool,
-    submit_async: unsafe extern "C" fn(Client, Submission, &mut bool) -> u64,
+    device: *mut c_void,
     failed: unsafe extern "C" fn(flight::Fault),
     outputs: unsafe extern "C" fn(Context) -> flight::Outputs,
-    note_write: unsafe extern "C" fn(u32, u64),
-    tracing: unsafe extern "C" fn() -> bool,
     trace: unsafe extern "C" fn(Context, i32, u64),
 }
 
@@ -273,12 +273,12 @@ impl flight::Commands for Batch<'_> {
         }
         // SAFETY: mf_job_end receives the native job and writable command
         // list after the queue, recording and pool borrows have ended.
-        unsafe { (self.ops.end)(self.ops.job, self.list) }
+        unsafe { v3d::end_job(self.ops.job, self.list) }
     }
 
     fn destroy(&self) {
         // SAFETY: Release the recording once, without freeing slot storage.
-        unsafe { (self.ops.destroy)(self.context) }
+        unsafe { v3d::destroy_job(self.ops.job) }
     }
 
     fn asynchronous(&self) -> bool {
@@ -303,13 +303,13 @@ impl flight::Commands for Batch<'_> {
 
     fn submit(&self) -> bool {
         // SAFETY: The backend consumes the encoded list synchronously.
-        unsafe { (self.ops.submit)(self.list) }
+        unsafe { v3d::submit_cl(self.ops.device, self.list) }
     }
 
     fn submit_async(&self, post: &mut bool) -> u64 {
         // SAFETY: The client owns this list's resources. The post flag is
         // initialized and writable only during this call.
-        unsafe { (self.ops.submit_async)(self.client, self.list, post) }
+        unsafe { v3d::submit_cl_async(self.client, self.list, post) }
     }
 
     fn failed(&self, fault: flight::Fault) {
@@ -342,13 +342,11 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn note_write(&self, handle: u32, sequence: u64) {
-        // SAFETY: Both scalars belong to the accepted asynchronous job.
-        unsafe { (self.ops.note_write)(handle, sequence) }
+        v3d::note_write(handle, sequence)
     }
 
     fn tracing(&self) -> bool {
-        // SAFETY: Read-only diagnostic query under the compositor lock.
-        unsafe { (self.ops.tracing)() }
+        v3d::tracing()
     }
 
     fn wait_traced(&self) {
@@ -398,15 +396,13 @@ unsafe extern "C" fn pectin_finish_batch(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, waits) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, drawn) == 40);
     assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
     assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, measure) == 72);
-    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, end) == 88);
-    assert!(offset_of!(Ops, destroy) == 96 && offset_of!(Ops, submit) == 104);
-    assert!(offset_of!(Ops, submit_async) == 112 && offset_of!(Ops, failed) == 120);
-    assert!(offset_of!(Ops, outputs) == 128 && offset_of!(Ops, note_write) == 136);
-    assert!(offset_of!(Ops, tracing) == 144 && offset_of!(Ops, trace) == 152);
+    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
+    assert!(offset_of!(Ops, failed) == 96 && offset_of!(Ops, outputs) == 104);
+    assert!(offset_of!(Ops, trace) == 112);
 };

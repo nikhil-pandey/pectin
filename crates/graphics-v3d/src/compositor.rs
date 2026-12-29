@@ -10,7 +10,7 @@ use crate::abi::SubmitCl;
 use crate::iokit::Client;
 use crate::job::render::Job;
 use crate::{device_ffi, job_ffi};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 
 pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tracing};
 pub use crate::iokit::ffi::note_write;
@@ -21,6 +21,42 @@ pub use crate::iokit::ffi::note_write;
 pub unsafe fn initialize(dev: *mut c_void, ops: *const c_void, backend: *mut c_void) -> bool {
     // SAFETY: The caller supplies the native records and their lifetimes.
     unsafe { device_ffi::initialize(dev.cast(), ops.cast(), backend) }
+}
+
+/// # Safety
+/// Supply a live mf_device and backend. The backend must return an
+/// initialized allocation or retain nothing on failure. Release a non-null
+/// result on the same device after its last GPU use.
+pub unsafe fn create_buffer(
+    dev: *mut c_void,
+    bytes: u32,
+    name: &CStr,
+    mapped: bool,
+) -> *mut c_void {
+    // SAFETY: The name is borrowed only through allocation and the name copy.
+    unsafe { device_ffi::allocate_buffer(dev.cast(), bytes, name.as_ptr(), mapped).cast() }
+}
+
+/// # Safety
+/// Return exclusive ownership of a retired mf_bo to its live mf_device.
+pub unsafe fn destroy_buffer(dev: *mut c_void, buffer: *mut c_void) {
+    // SAFETY: No command list or mapping user still borrows the allocation.
+    unsafe { device_ffi::release_buffer(dev.cast(), buffer.cast()) }
+}
+
+/// # Safety
+/// Lend a complete, immutable mf_submit_cl for the next draw. The earlier
+/// render only needs a wait if the CPU must service the shared BO.
+pub unsafe fn needs_wait(next: *const c_void, handle: u32, post: bool) -> bool {
+    // SAFETY: Successful job encoding initialized the entire command record.
+    let next = unsafe { &*next.cast::<SubmitCl>() };
+    next.prefer_userspace_sync
+        && next
+            .bo_handles
+            .iter()
+            .take(next.bo_handle_count as usize)
+            .enumerate()
+            .any(|(i, &bo)| bo == handle && (post || next.bo_nosync_mask & (1u64 << i) == 0))
 }
 
 /// # Safety

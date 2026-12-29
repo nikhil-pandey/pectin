@@ -8,20 +8,8 @@
 #[cfg(any(test, panic = "unwind"))]
 extern crate std;
 
-// Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), panic = "abort"))]
-#[panic_handler]
-#[allow(
-    unsafe_code,
-    reason = "libSystem supplies abort for the native plug-in"
-)]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    // SAFETY: C's abort(void) takes no arguments and never returns.
-    unsafe extern "C" {
-        safe fn abort() -> !;
-    }
-    abort()
-}
+// The embedded V3D backend owns the abort handler for the ARM64e slice.
+use pectin_graphics_v3d::compositor as v3d;
 
 mod batch;
 mod color;

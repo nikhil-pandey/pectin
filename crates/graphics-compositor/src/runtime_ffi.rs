@@ -1,5 +1,4 @@
-//! runtime.h ABI. Only native code reads the clock, environment and files,
-//! and it rechecks the pause deadline after acquiring the compositor lock.
+//! runtime.h ABI. Probe the pause deadline again after acquiring the compositor lock.
 #![allow(
     unsafe_code,
     reason = "Compositor runtime state and native I/O callbacks"
@@ -14,6 +13,7 @@ use crate::{
 };
 use core::ffi::{CStr, c_char, c_void};
 
+#[cfg(feature = "comparison")]
 type Clock = unsafe extern "C" fn() -> u64;
 
 type Device = *mut c_void;
@@ -21,7 +21,6 @@ type Device = *mut c_void;
 #[repr(C)]
 struct Setup {
     device: Device,
-    initialize: unsafe extern "C" fn(Device, *const c_void, *mut c_void) -> bool,
     cache: unsafe extern "C" fn(Device, *const c_char) -> bool,
     allocate: unsafe extern "C" fn(i32) -> bool,
     report: Option<unsafe extern "C" fn(Startup)>,
@@ -29,10 +28,9 @@ struct Setup {
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Setup>() == 40 && align_of::<Setup>() == 8);
-    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, initialize) == 8);
-    assert!(offset_of!(Setup, cache) == 16 && offset_of!(Setup, allocate) == 24);
-    assert!(offset_of!(Setup, report) == 32);
+    assert!(size_of::<Setup>() == 32 && align_of::<Setup>() == 8);
+    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, cache) == 8);
+    assert!(offset_of!(Setup, allocate) == 16 && offset_of!(Setup, report) == 24);
 };
 
 /// # Safety
@@ -52,7 +50,7 @@ unsafe extern "C" fn pectin_ws_initialize(
     runtime::initialize(
         slots,
         // SAFETY: Device and backend match mf_device_init upon attachment.
-        || attached && unsafe { (setup.initialize)(setup.device, ops, backend) },
+        || attached && unsafe { crate::v3d::initialize(setup.device, ops, backend) },
         // SAFETY: Cache configuration runs only on a live device. The
         // production adapter accepts null to select the user's cache.
         || unsafe { (setup.cache)(setup.device, directory) },
@@ -72,10 +70,15 @@ unsafe extern "C" fn pectin_ws_initialize(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ws_probe(
     environment: unsafe extern "C" fn() -> u8,
-    clock: Clock,
+    #[cfg(feature = "comparison")] clock: Clock,
 ) -> Path {
-    // SAFETY: Both callbacks are valid on this thread throughout the probe.
-    runtime::probe(|| unsafe { environment() }, || unsafe { clock() })
+    #[cfg(feature = "comparison")]
+    // SAFETY: The script lends a synchronous monotonic clock during this probe.
+    let now = || unsafe { clock() };
+    #[cfg(not(feature = "comparison"))]
+    let now = crate::v3d::now_ns;
+    // SAFETY: The environment callback stays valid throughout this probe.
+    runtime::probe(|| unsafe { environment() }, now)
 }
 
 /// # Safety
@@ -83,9 +86,16 @@ unsafe extern "C" fn pectin_ws_probe(
 /// nanoseconds without unwinding or reentering the compositor.
 // SAFETY: Unique definition matching runtime.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_resume(recovery: &mut Recovery, clock: Clock) -> bool {
-    // SAFETY: The synchronous clock cannot access the borrowed recovery.
-    runtime::resume(recovery, || unsafe { clock() })
+unsafe extern "C" fn pectin_ws_resume(
+    recovery: &mut Recovery,
+    #[cfg(feature = "comparison")] clock: Clock,
+) -> bool {
+    #[cfg(feature = "comparison")]
+    // SAFETY: The scripted clock cannot access the borrowed recovery.
+    let now = || unsafe { clock() };
+    #[cfg(not(feature = "comparison"))]
+    let now = crate::v3d::now_ns;
+    runtime::resume(recovery, now)
 }
 
 #[cfg(feature = "comparison")]

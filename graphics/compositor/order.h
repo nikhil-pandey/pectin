@@ -22,9 +22,14 @@ struct pectin_order {
    void (*save_clear)(void);
    bool (*begin_clear)(void);
    void (*finish)(bool discard, bool used_cache);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*wait)(void);
    uint64_t (*clock)(void);
    void (*elapsed)(uint64_t ns);
+#else
+   const struct pectin_wait_ops *waits;
+   void *const *client;
+#endif
 };
 
 /* Only the active candidate is queried. Home and batch coincide for an
@@ -42,8 +47,12 @@ struct pectin_job_view {
    uint32_t nreads;
    struct pectin_read_raster raster;
    const void *rect;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*touches)(const void *, const void *);
    bool (*tracing)(void);
+#else
+   const struct mf_job *job;
+#endif
    void (*trace)(uint32_t, bool, bool, bool);
 };
 
@@ -66,7 +75,6 @@ _Static_assert(PECTIN_QUEUE == 0 && PECTIN_DRAIN == 1 && PECTIN_FORCE == 2 && PE
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, open, 0);
 CHECK_FIELD(pectin_order, parked, 8);
 CHECK_FIELD(pectin_order, queue, 16);
@@ -80,9 +88,16 @@ CHECK_FIELD(pectin_order, copy_job, 72);
 CHECK_FIELD(pectin_order, save_clear, 80);
 CHECK_FIELD(pectin_order, begin_clear, 88);
 CHECK_FIELD(pectin_order, finish, 96);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_order, wait, 104);
+CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, clock, 112);
 CHECK_FIELD(pectin_order, elapsed, 120);
+#else
+CHECK_LAYOUT(pectin_order, 120, 8);
+CHECK_FIELD(pectin_order, waits, 104);
+CHECK_FIELD(pectin_order, client, 112);
+#endif
 CHECK_LAYOUT(pectin_read_raster, 24, 4);
 CHECK_FIELD(pectin_read_raster, handle, 0);
 CHECK_FIELD(pectin_read_raster, va, 4);
@@ -90,7 +105,6 @@ CHECK_FIELD(pectin_read_raster, offset, 8);
 CHECK_FIELD(pectin_read_raster, width, 12);
 CHECK_FIELD(pectin_read_raster, height, 16);
 CHECK_FIELD(pectin_read_raster, pitch, 20);
-CHECK_LAYOUT(pectin_job_view, 128, 8);
 CHECK_FIELD(pectin_job_view, home, 0);
 CHECK_FIELD(pectin_job_view, batch, 8);
 CHECK_FIELD(pectin_job_view, size, 16);
@@ -103,9 +117,16 @@ CHECK_FIELD(pectin_job_view, reads, 56);
 CHECK_FIELD(pectin_job_view, nreads, 64);
 CHECK_FIELD(pectin_job_view, raster, 68);
 CHECK_FIELD(pectin_job_view, rect, 96);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_job_view, 128, 8);
 CHECK_FIELD(pectin_job_view, touches, 104);
 CHECK_FIELD(pectin_job_view, tracing, 112);
 CHECK_FIELD(pectin_job_view, trace, 120);
+#else
+CHECK_LAYOUT(pectin_job_view, 120, 8);
+CHECK_FIELD(pectin_job_view, job, 104);
+CHECK_FIELD(pectin_job_view, trace, 112);
+#endif
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD
 #endif

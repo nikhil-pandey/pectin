@@ -31,9 +31,16 @@ pub(crate) struct Native {
     save_clear: unsafe extern "C" fn(),
     begin_clear: unsafe extern "C" fn() -> bool,
     finish: unsafe extern "C" fn(bool, bool),
+    #[cfg(not(feature = "comparison"))]
+    waits: *const crate::flight_ffi::Operations,
+    #[cfg(not(feature = "comparison"))]
+    client: *const *mut c_void,
+    #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(),
+    #[cfg(feature = "comparison")]
     clock: unsafe extern "C" fn() -> u64,
-    elapsed: unsafe extern "C" fn(u64),
+    #[cfg(feature = "comparison")]
+    elapsed: Option<unsafe extern "C" fn(u64)>,
 }
 
 // The function table is immutable. Only state() borrows the globals, so a
@@ -41,6 +48,15 @@ pub(crate) struct Native {
 pub(crate) struct Driver<'a>(&'a Native);
 
 impl Native {
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
+    /// Hold g_lock and release all queue and recording borrows. The slot must
+    /// be valid for the current backend, including after a replacement.
+    pub(crate) unsafe fn wait_slot(&self, slot: i32) {
+        // SAFETY: The shared wait table and backend pointer are live under the lock.
+        unsafe { (*self.waits).wait_slot(*self.client, slot) }
+    }
+
     /// # Safety
     /// Hold g_lock for this driver's lifetime. Grant exclusive access to the
     /// state between synchronous native callbacks as specified by order.h.
@@ -103,18 +119,36 @@ impl Jobs for Driver<'_> {
     }
 
     fn wait(&mut self) {
-        // SAFETY: The locked queue remains available through all waits.
-        unsafe { (self.0.wait)() }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script lends a synchronous drain under the queue lock.
+        unsafe {
+            (self.0.wait)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: No state borrow survives this call. The backend remains
+        // live across the drain and any associated recovery.
+        unsafe {
+            (*self.0.waits).wait_all(*self.0.client, false)
+        }
     }
 
     fn clock(&self) -> u64 {
-        // SAFETY: Native monotonic clock, no access to the borrowed state.
-        unsafe { (self.0.clock)() }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted clock has no access to the borrowed state.
+        unsafe {
+            (self.0.clock)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        crate::v3d::now_ns()
     }
 
     fn elapsed(&self, ns: u64) {
-        // SAFETY: Synchronous performance counter taking a duration by value.
-        unsafe { (self.0.elapsed)(ns) }
+        #[cfg(feature = "comparison")]
+        if let Some(elapsed) = self.0.elapsed {
+            // SAFETY: The scripted counter accepts a duration by value.
+            return unsafe { elapsed(ns) };
+        }
+        crate::v3d::record_mfws(ns);
     }
 }
 
@@ -132,7 +166,11 @@ struct View {
     nreads: u32,
     raster: Raster,
     rect: *const c_void,
+    #[cfg(not(feature = "comparison"))]
+    job: *const c_void,
+    #[cfg(feature = "comparison")]
     touches: unsafe extern "C" fn(*const c_void, *const c_void) -> bool,
+    #[cfg(feature = "comparison")]
     tracing: unsafe extern "C" fn() -> bool,
     trace: unsafe extern "C" fn(u32, bool, bool, bool),
 }
@@ -178,12 +216,19 @@ impl View {
             order::reads_buffer(self.target.handle, self.dst, buffers)
         };
         let untouched = || {
+            #[cfg(feature = "comparison")]
+            let (touches, job) = (self.touches, self.batch.cast());
+            #[cfg(not(feature = "comparison"))]
+            let (touches, job) = (crate::v3d::job_touches, self.job);
             !self.rect.is_null() && self.raster == target
-                // SAFETY: A supplied rectangle and job remain live for mf_job_touches.
-                && !unsafe { (self.touches)(self.batch.cast(), self.rect) }
+                // SAFETY: The rectangle and candidate job remain live through the query.
+                && !unsafe { touches(job, self.rect) }
         };
-        // SAFETY: Native diagnostic hooks are synchronous, read-only queries.
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted diagnostic is a synchronous read-only query.
         let tracing = unsafe { (self.tracing)() };
+        #[cfg(not(feature = "comparison"))]
+        let tracing = crate::v3d::tracing();
         let trace = tracing.then_some(|writes, samples, untouched| {
             // SAFETY: The trace receives only scalar values.
             unsafe { (self.trace)(self.dst.handle, writes, samples, untouched) }
@@ -303,22 +348,39 @@ unsafe extern "C" fn pectin_order_take(native: &Native, dst: Target, held_matche
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Native>() == 128 && align_of::<Native>() == 8);
+    assert!(align_of::<Native>() == 8);
     assert!(offset_of!(Native, open) == 0 && offset_of!(Native, parked) == 8);
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
     assert!(offset_of!(Native, color) == 48 && offset_of!(Native, asynchronous) == 56);
     assert!(offset_of!(Native, off) == 64 && offset_of!(Native, copy_job) == 72);
     assert!(offset_of!(Native, save_clear) == 80 && offset_of!(Native, begin_clear) == 88);
-    assert!(offset_of!(Native, finish) == 96 && offset_of!(Native, wait) == 104);
-    assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
-    assert!(size_of::<View>() == 128 && align_of::<View>() == 8);
+    assert!(offset_of!(Native, finish) == 96);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Native, wait) == 104 && size_of::<Native>() == 128);
+        assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(offset_of!(Native, waits) == 104 && offset_of!(Native, client) == 112);
+        assert!(size_of::<Native>() == 120);
+    }
+    assert!(align_of::<View>() == 8);
     assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
     assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);
     assert!(offset_of!(View, count) == 32 && offset_of!(View, twin) == 36);
     assert!(offset_of!(View, target) == 40 && offset_of!(View, dst) == 48);
     assert!(offset_of!(View, reads) == 56 && offset_of!(View, nreads) == 64);
     assert!(offset_of!(View, raster) == 68 && offset_of!(View, rect) == 96);
-    assert!(offset_of!(View, touches) == 104 && offset_of!(View, tracing) == 112);
-    assert!(offset_of!(View, trace) == 120);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(View, touches) == 104 && offset_of!(View, tracing) == 112);
+        assert!(offset_of!(View, trace) == 120 && size_of::<View>() == 128);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(offset_of!(View, job) == 104 && offset_of!(View, trace) == 112);
+        assert!(size_of::<View>() == 120);
+    }
 };

@@ -280,6 +280,9 @@ dependencies = [
 [[package]]
 name = "pectin-graphics-compositor"
 version = "0.1.0"
+dependencies = [
+ "pectin-graphics-v3d",
+]
 
 [[package]]
 name = "pectin-graphics-layout"

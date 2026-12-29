@@ -218,15 +218,6 @@ unsafe fn release(ctx: *mut c_void, bo: *mut Buffer) {
 /// # Safety
 /// Lend a live client and readable handle and size fields. Complete prior
 /// CPU or GPU writes before synchronizing for the next reader.
-// SAFETY: Unique CACHE_SYNC implementation declared by mfv3d_iokit.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_cache_sync(client: &Client, bo: *const Buffer) -> bool {
-    // SAFETY: Only the handle and size fields are borrowed for this call.
-    unsafe { client.cache_sync((*bo).handle, (*bo).size) }
-}
-
-/// # Safety
-/// Supply the same live client and buffer as mf_iokit_cache_sync.
 unsafe extern "C" fn bo_sync(ctx: *mut c_void, bo: *const Buffer) -> bool {
     // SAFETY: The backend is this BO's mf_iokit context.
     unsafe { sync(ctx, bo) }
