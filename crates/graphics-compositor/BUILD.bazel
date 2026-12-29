@@ -20,6 +20,8 @@ config_setting(
 COMPOSITOR_SRCS = [
     "src/batch.rs",
     "src/color.rs",
+    "src/color/display.rs",
+    "src/color_ffi.rs",
     "src/color_nir.rs",
     "src/compositor.rs",
     "src/damage.rs",

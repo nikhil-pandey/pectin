@@ -102,6 +102,11 @@ _Static_assert(sizeof(((struct mfws_surface *)0)->ycc) == 12 * sizeof(float), "y
 _Static_assert(MFWS_CPROG_FLOATS * sizeof(float) == CPROG_BYTES, "cparams");
 
 #define PARAM_OFFSET(type, field, value) _Static_assert(offsetof(struct type, field) == value, #type "." #field)
+_Static_assert(sizeof(struct mfws_tint) == 44 && _Alignof(struct mfws_tint) == 4 && MFWS_CP_TONE == 31,
+               "display color program");
+PARAM_OFFSET(mfws_tint, matrix, 0);
+PARAM_OFFSET(mfws_tint, contrast, 36);
+PARAM_OFFSET(mfws_tint, inverted, 40);
 _Static_assert(sizeof(struct tex_params) == 32 && _Alignof(struct tex_params) == 4, "tex_params");
 PARAM_OFFSET(tex_params, sx, 0);
 PARAM_OFFSET(tex_params, sy, 4);

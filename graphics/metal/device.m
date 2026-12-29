@@ -11848,9 +11848,13 @@ static kern_return_t rv_direct_call(uint64_t op, uint32_t sid, uint64_t a, uint6
 struct rv_tint { uint32_t id; struct mfws_tint colors; };
 static struct rv_tint rv_tint_read(uint64_t id, const uint64_t from[10]) {   /* the matrix and the tone */
     struct rv_tint tint = {.id = (uint32_t)id};
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    tint.colors = pectin_ws_tint(from);
+#else
     for (int i = 0; i < 9; ++i) tint.colors.matrix[i] = (float)((double)(int64_t)from[i] / 4294967296.0);
     tint.colors.contrast = (float)(from[9] & 0x7fffffffu) / 65536.0f;
     tint.colors.inverted = (from[9] >> 31) & 1;
+#endif
     return tint;
 }
 static struct rv_tint rv_tint_of(unsigned which) {

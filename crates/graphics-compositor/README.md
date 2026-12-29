@@ -65,6 +65,21 @@ step returns `UINT32_MAX` so the adapter can still distinguish a valid empty pro
 The native `PECTIN_METAL_RENDER_REFERENCE` device still calls `mfws_cprog_ok` from the production archive.
 Both entries use the same validator.
 
+The [display color planner](src/color/display.rs) decodes the direct scanout reply and builds the
+contrast, inversion, matrix and transfer steps for SDR or HDR10. It also builds the three Y′CbCr
+conversion rows for the stored video range, full range or raw packed samples. The
+[Metal adapter](../../graphics/metal/device.m) lends ten initialized words and keeps the decoded tint live
+through submission. [The compositor header](../../graphics/compositor/mfws.h) attaches the caller's
+parameter array to the source surface. The native reference device retains the original calculations.
+
+The ARM64 compiler combines the multiply and add in each video row offset and the contrast offset.
+The [Rust boundary](src/color_ffi.rs) uses the ARM64 intrinsics for this single rounding because scalar
+`mul_add` is unavailable in `no_std`. The Intel build keeps two rounding steps. Target assembly confirmed
+three double-precision and one single-precision fused operation on ARM64 and separate operations on Intel.
+A temporary replay matched 1,048,576 tint decodes, display programs and video matrices per profile.
+The existing [offline compositor workload](../../tests/graphics/test_mfws.c) matched its baseline, including
+the tinted desktop and Y′CbCr cases. Live video, display color and conversion checks remain open.
+
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
 slot of the stationary native pipeline array. Each Mesa builder stays on the C stack for one synchronous
 [emitter](src/color_nir.rs) call so Rust needs no copy of Mesa's private builder layout. The fragment emitter

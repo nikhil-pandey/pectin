@@ -6,6 +6,8 @@
 use crate::color_nir::{Builder, Def};
 use core::f64::consts::{LN_2, LOG2_E};
 
+pub(crate) mod display;
+
 const LOG_FLOOR: f32 = f32::from_bits(0x1f80_0000); // 2^-64
 
 const PROGRAM_OPS: u32 = 6;

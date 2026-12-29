@@ -136,6 +136,9 @@ static inline int mfws_fmt_has_plane1(int fmt)
  * Else the conversion Apple GPUs apply to the YCBCR8 formats: luma/chroma coefficients kr, kb
  * (BT.601 0.299/0.114, BT.709 0.2126/0.0722, SMPTE 240M 0.212/0.087, BT.2020 0.2627/0.0593) and
  * video range (Y' 16..235, C 16..240 around 128) or full range (Y' 0..255, C around 128). */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+void mfws_ycc_matrix(float m[12], int raw, double kr, double kb, int full);
+#else
 static inline void mfws_ycc_matrix(float m[12], int raw, double kr, double kb, int full)
 {
    if (raw) {
@@ -158,6 +161,7 @@ static inline void mfws_ycc_matrix(float m[12], int raw, double kr, double kb, i
       m[r * 4 + 3] = (float)(yo + (a + c) * co);
    }
 }
+#endif
 /* Texture functions on stage 0 (op IMG only; the stand-in's RV_TF_*) */
 enum { MFWS_TF_NONE = 0, MFWS_TF_LUMC = 1, MFWS_TF_CM3 = 2, MFWS_TF_SDRN = 3, MFWS_TF_MIX = 4,
        MFWS_TF_GAIN = 5, MFWS_TF_CMA = 6, MFWS_TF_CM3NB = 7, MFWS_TF_CM4 = 8 };
@@ -262,12 +266,22 @@ struct mfws_draw {
 /* What macOS makes of a display's colours: contrast (0 to 1) and inversion of the sRGB signal, then a matrix by rows in
  * linear light. */
 struct mfws_tint { float matrix[9], contrast; int inverted; };
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+/* Ten initialized words from the direct scanout reply. */
+struct mfws_tint pectin_ws_tint(const uint64_t from[10]);
+/* Tint storage, if present, must be disjoint from the writable parameter array. */
+uint32_t pectin_ws_display_colors(float white, const struct mfws_tint *tint, float params[MFWS_CPROG_FLOATS]);
+#endif
 /* The colour program that turns a finished desktop picture into what a display gets. For an HDR display WindowServer
  * draws in BT.2020 with the sRGB curve, so only the curve changes. white: nits of 1.0 in HDR10, 0 for SDR.
  * tint: NULL for the colours as they are. The target clamps to [0, 1]. */
 static inline void mfws_display_colors(struct mfws_surface *tex, float white, const struct mfws_tint *tint,
                                        float params[MFWS_CPROG_FLOATS])
 {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+   tex->cprog = pectin_ws_display_colors(white, tint, params);
+   tex->cparams = params;
+#else
    static const float same[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
    static const float decode[5] = { 2.4f, 1.0f / 1.055f, 0.055f / 1.055f, 1.0f / 12.92f, 0.04045f };
    /* 1.055 ^ 2.4 */
@@ -310,6 +324,7 @@ static inline void mfws_display_colors(struct mfws_surface *tex, float white, co
             params[28 * step + 4 * i + c] = encode[i];
       tex->cprog |= 6u << (5 * step);
    }
+#endif
 }
 /* Can mfws run this colour program? The opcodes that read curves or cubes from textures are not done. */
 int mfws_cprog_ok(uint32_t prog);

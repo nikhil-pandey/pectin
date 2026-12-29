@@ -13,6 +13,7 @@ use pectin_graphics_v3d::compositor as v3d;
 
 mod batch;
 mod color;
+mod color_ffi;
 mod color_nir;
 #[cfg(feature = "comparison")]
 #[path = "../comparison/mod.rs"]
