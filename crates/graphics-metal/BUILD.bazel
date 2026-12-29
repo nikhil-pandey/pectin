@@ -46,6 +46,7 @@ rust_static_library(
         ],
         "//conditions:default": [],
     }),
+    deps = ["//crates/graphics-layout"],
     visibility = ["//tests/graphics:__pkg__"],
 )
 

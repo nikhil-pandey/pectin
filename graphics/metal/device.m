@@ -13481,9 +13481,8 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     NSUInteger bpp = pectin_bpp(pf);
     const PectinBlock block = pectin_block(pf);
 #ifdef PECTIN_RUST_METAL_TEXTURE
-    const PectinMetalBlock storage = { block.width, block.height, bpp,
-                                      pf == 260 ? mfrp_zs_pitch : pf == 253 ? mfrp_s8_pitch : NULL };
-    const PectinMetalImage base = pectin_metal_image(storage, w, h, kind == RV_TEX_2D_MS);
+    const PectinMetalBlock storage = { block.width, block.height, bpp, pf };
+    const PectinMetalImage base = pectin_metal_texture_image(storage, w, h, kind == RV_TEX_2D_MS);
     NSUInteger pitch = base.pitch, bytes = base.bytes;
 #else
     /* 4x: the samples, rows of 2 x width pixels, 2 x height of them (_rvKind) */
@@ -13510,7 +13509,7 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     NSUInteger total = bytes * imgs0;
     if (levels > 1) {
 #ifdef PECTIN_RUST_METAL_TEXTURE
-        const PectinMetalMipChain chain = pectin_metal_mip_chain(storage, base, w, h, dep, imgs, levels);
+        const PectinMetalMipChain chain = pectin_metal_texture_mips(storage, base, w, h, dep, imgs, levels);
         levels = chain.levels;
         total = chain.bytes;
         memcpy(tex->_rvLvlOff, chain.offsets, levels * sizeof(NSUInteger));

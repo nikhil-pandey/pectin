@@ -55,6 +55,7 @@ rust_static_library(
     ],
     crate_name = "pectin_graphics_compiler",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     visibility = [
         "//tests/graphics:__pkg__",
         "//tests/graphics/dispatch:__pkg__",

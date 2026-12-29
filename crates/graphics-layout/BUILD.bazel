@@ -1,0 +1,26 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "graphics-layout",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_graphics_layout",
+    edition = "2024",
+    # The Metal device and V3D plug-in link with fat LTO on both Darwin slices.
+    rustc_flags = ["-Cembed-bitcode=yes"],
+    visibility = [
+        "//crates/graphics-compiler:__pkg__",
+        "//crates/graphics-metal:__pkg__",
+        "//crates/graphics-v3d:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":graphics-layout"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":graphics-layout"],
+)

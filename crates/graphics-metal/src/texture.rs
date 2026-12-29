@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 use core::num::NonZeroUsize;
+use pectin_graphics_layout::{stencil_pitch, stencil_size};
 
 pub(crate) const MAX_LEVELS: usize = 15;
 
@@ -22,7 +23,7 @@ pub(crate) struct Block {
     pub width: NonZeroUsize,
     pub height: NonZeroUsize,
     pub bytes: usize,
-    pub uif_pitch: Option<extern "C" fn(u32, u32) -> u32>,
+    pub format: usize,
 }
 
 #[repr(C)]
@@ -44,11 +45,15 @@ impl Block {
     pub(crate) fn image(&self, width: usize, height: usize, multisample: bool) -> Image {
         // A 4× sample grid doubles both dimensions. Raster rows align to 64 bytes.
         let scale = if multisample { 2 } else { 1 };
-        let pitch = if let Some(uif_pitch) = self.uif_pitch {
+        const STENCIL8: usize = 253;
+        const DEPTH32_STENCIL8: usize = 260;
+        let pitch = if matches!(self.format, STENCIL8 | DEPTH32_STENCIL8) {
             // Match the native uint32_t dimensions passed to mfrp_{zs,s8}_pitch.
-            uif_pitch(
+            stencil_pitch(
                 width.wrapping_mul(scale) as u32,
                 height.wrapping_mul(scale) as u32,
+                self.format == DEPTH32_STENCIL8,
+                stencil_size,
             ) as usize
         } else {
             let columns = width.div_ceil(self.width.get());

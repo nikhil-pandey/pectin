@@ -100,6 +100,7 @@ rust_static_library(
     srcs = V3D_SRCS,
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     rustc_flags = V3D_FLAGS,
     visibility = ["//tests/graphics:__pkg__"],
 )
@@ -112,6 +113,7 @@ rust_library(
     crate_features = ["diagnostic"],
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     rustc_flags = select({
         ":metal": [
             "-Cpanic=abort",
@@ -130,6 +132,7 @@ rust_static_library(
     crate_features = ["prepared-test"],
     crate_name = "pectin_graphics_prepared_test",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     rustc_flags = V3D_FLAGS,
 )
 
@@ -141,6 +144,7 @@ rust_static_library(
     srcs = BACKEND_SRCS,
     crate_name = "pectin_graphics_backend_test",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     rustc_flags = ["--cfg=test"],
     visibility = ["//tests/graphics:__pkg__"],
 )
@@ -152,6 +156,7 @@ rust_static_library(
     crate_name = "pectin_graphics_iokit_test",
     crate_root = "src/iokit_test.rs",
     edition = "2024",
+    deps = ["//crates/graphics-layout"],
     rustc_flags = ["--cfg=test"],
     visibility = ["//tests/graphics:__pkg__"],
 )

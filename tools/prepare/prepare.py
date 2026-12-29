@@ -167,7 +167,7 @@ def source_key(build, intel):
                       "crates/driver-rtc", "crates/driver-sdhci", "crates/driver-sensors", "crates/driver-serial",
                       "crates/driver-spi", "crates/driver-storage", "crates/driver-usb", "crates/driver-wifi",
                       "crates/graphics-air", "crates/graphics-compiler", "crates/graphics-compositor",
-                      "crates/graphics-metal", "crates/graphics-v3d",
+                      "crates/graphics-layout", "crates/graphics-metal", "crates/graphics-v3d",
                       "crates/hevc-commands", "crates/hevc-decoder", "crates/hevc-videotoolbox",
                       "crates/kernel-a76", "crates/kernel-el1", "crates/kernel-el2", "crates/kernel-iokit",
                       "crates/kernel-keystore", "crates/kernel-runtime", "crates/platform-bcm2712",

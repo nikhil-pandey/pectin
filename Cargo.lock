@@ -263,9 +263,16 @@ version = "0.1.0"
 [[package]]
 name = "pectin-graphics-compiler"
 version = "0.1.0"
+dependencies = [
+ "pectin-graphics-layout",
+]
 
 [[package]]
 name = "pectin-graphics-compositor"
+version = "0.1.0"
+
+[[package]]
+name = "pectin-graphics-layout"
 version = "0.1.0"
 
 [[package]]
@@ -275,6 +282,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-graphics-v3d"
 version = "0.1.0"
+dependencies = [
+ "pectin-graphics-layout",
+]
 
 [[package]]
 name = "pectin-hevc-commands"

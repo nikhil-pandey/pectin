@@ -54,7 +54,14 @@ Thank you to the ravynOS community and the developers of the open-source project
 
 ## Graphics and firmware
 
-- **Mesa** provides the VideoCore VII compiler. The project adapts Mesa’s [V3D submission interface](graphics/v3d/mfv3d.h), [NIR options](graphics/v3d/nir_options.h), [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](graphics/v3d/mfv3d_job.c), [Rust job and texture layout routines](crates/graphics-v3d/src/job.rs) adapted from Mesa 26.3.2 Vulkan image and format handling and `src/broadcom/common/v3d_tiling.c`, and [BC6H and BC7 tables](graphics/compiler/bc67.h). The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt) cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the [compiler patches](third_party/mesa/patches/). See also the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
+- **Mesa** provides the VideoCore VII compiler. The project adapts Mesa’s
+  [V3D submission interface](graphics/v3d/mfv3d.h), [NIR options](graphics/v3d/nir_options.h),
+  [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](graphics/v3d/mfv3d_job.c) and
+  [BC6H and BC7 tables](graphics/compiler/bc67.h). The [Rust job encoder](crates/graphics-v3d/src/job.rs)
+  and [shared texture layout routines](crates/graphics-layout/src/lib.rs) adapt Mesa 26.3.2 Vulkan image
+  and format handling and `src/broadcom/common/v3d_tiling.c`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
+  cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the
+  [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
 - The [Rust binning commands](crates/graphics-v3d/src/job/pack.rs) and [job setup](crates/graphics-v3d/src/job/setup.rs)
   follow Mesa 26.3.2 `src/broadcom/cle/v3d_packet.xml`, `src/broadcom/vulkan/v3dvx_cmd_buffer.c` and
   `src/gallium/drivers/v3d/v3d_job.c` through Pectin's native job encoder. The Mesa MIT notices above apply.

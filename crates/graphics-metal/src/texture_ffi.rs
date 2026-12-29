@@ -14,7 +14,7 @@ const _: () = {
     let word = size_of::<usize>();
     assert!(size_of::<Block>() == 4 * word && align_of::<Block>() == word);
     assert!(offset_of!(Block, width) == 0 && offset_of!(Block, height) == word);
-    assert!(offset_of!(Block, bytes) == 2 * word && offset_of!(Block, uif_pitch) == 3 * word);
+    assert!(offset_of!(Block, bytes) == 2 * word && offset_of!(Block, format) == 3 * word);
     assert!(size_of::<Image>() == 2 * word && align_of::<Image>() == word);
     assert!(offset_of!(Image, pitch) == 0 && offset_of!(Image, bytes) == word);
     assert!(size_of::<MipChain>() == (2 + 2 * MAX_LEVELS) * word && align_of::<MipChain>() == word);
@@ -24,9 +24,8 @@ const _: () = {
 };
 
 // SAFETY: Sole definition in the plug-in. pixels.h supplies nonzero block dimensions.
-// The optional mfrp pitch callback accepts two scalar dimensions and retains nothing.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_image(
+extern "C" fn pectin_metal_texture_image(
     block: Block,
     width: usize,
     height: usize,
@@ -35,9 +34,9 @@ extern "C" fn pectin_metal_image(
     block.image(width, height, multisample)
 }
 
-// SAFETY: Same block contract as pectin_metal_image. The caller owns the returned arrays.
+// SAFETY: Same block contract as pectin_metal_texture_image. The caller owns the returned arrays.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_mip_chain(
+extern "C" fn pectin_metal_texture_mips(
     block: Block,
     base: Image,
     width: usize,

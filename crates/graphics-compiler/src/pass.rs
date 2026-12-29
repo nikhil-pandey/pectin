@@ -376,26 +376,10 @@ impl Attachment {
 }
 
 impl Formats {
-    // Raster S8 loads can stall on a narrow last tile. Each image holds
-    // a full padded UIF S8 plane, even at 1x1. Combined images have two
-    // equal 64-byte-aligned halves for D32F and S8.
     pub fn stencil_pitch(&self, width: u32, height: u32, combined: bool) -> u32 {
-        if width == 0 || height == 0 {
-            return 0;
-        }
-        let size = (self.uif_size)(width, height, Native::S8 as u32);
-        let row = size.wrapping_add(height - 1) / height;
-        let minimum = if combined {
-            width.wrapping_mul(4)
-        } else {
-            width
-        };
-        let pitch = row.max(minimum).wrapping_add(63) & !63;
-        if combined {
-            pitch.wrapping_mul(2)
-        } else {
-            pitch
-        }
+        pectin_graphics_layout::stencil_pitch(width, height, combined, |w, h| {
+            (self.uif_size)(w, h, Native::S8 as u32)
+        })
     }
 
     pub fn scratch(

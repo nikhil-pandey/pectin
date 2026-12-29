@@ -7,7 +7,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
-| `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, obtain pixel block details and UIF pitches, own texture objects, heaps and IOKit mappings |
+| `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
@@ -26,8 +26,9 @@ optional x86_64. The [plug-in build](../../graphics/metal/build.py) selects `PEC
 matching archive before deriving arm64e from arm64. The [device crate root](src/device.rs) keeps the hosted
 compiler and its thread-local storage out of the plug-in.
 
-The [native interface](native/texture.h) passes block geometry and the existing depth or stencil pitch callback
-by value. Rust returns the size of **one** level-zero image before the device allocates the texture object.
+The [native interface](native/texture.h) passes block geometry and the Metal pixel format by value.
+Rust uses the [shared V3D layout](../graphics-layout/README.md) for Stencil8 and Depth32Float_Stencil8.
+It returns the size of **one** level-zero image before the device allocates the texture object.
 If the descriptor requests mipmaps, Rust also returns the level count, pitches, offsets and full allocation size.
 Each level holds every array slice or cube face. Depth shrinks at each level for 3D textures.
 The [ABI adapter](src/texture_ffi.rs) has no access to object memory or pixel storage.

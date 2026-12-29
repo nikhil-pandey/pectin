@@ -9,6 +9,9 @@
 
 use crate::abi::{Buffer, SubmitTfu};
 use core::mem::{align_of, offset_of, size_of};
+use pectin_graphics_layout::{
+    self as layout, LAST_UNPADDED_ROW, PAGE_BYTES, align, blocks, padding,
+};
 
 // mfv3d.h accepts arithmetic on format identifiers (including the intermediate
 // ASTC sizes). Preserve the native default case for unrecognized values.
@@ -217,35 +220,6 @@ pub(crate) fn block(fmt: u32) -> Block {
     Block { width, height }
 }
 
-const PAGE_BYTES: u32 = 4096;
-// A UIF row is four 256-byte blocks. The cache spans eight pages.
-const CACHE_ROWS: u32 = 8 * PAGE_BYTES / 1024;
-const ONE_AND_HALF_PAGES: u32 = 6;
-const LAST_UNPADDED_ROW: u32 = CACHE_ROWS - ONE_AND_HALF_PAGES;
-
-// Keep the native DIV_ROUND_UP_U and ALIGN_U unsigned arithmetic at the
-// representable limits, including when callers query a size before allocation.
-fn blocks(size: u32, unit: u32) -> u32 {
-    size.wrapping_add(unit - 1) / unit
-}
-
-fn align(size: u32, unit: u32) -> u32 {
-    blocks(size, unit) * unit
-}
-
-fn padding(rows: u32) -> u32 {
-    let offset = rows % CACHE_ROWS;
-    if offset == 0 {
-        0
-    } else if rows >= CACHE_ROWS && offset < ONE_AND_HALF_PAGES {
-        ONE_AND_HALF_PAGES - offset
-    } else if offset > LAST_UNPADDED_ROW {
-        CACHE_ROWS - offset
-    } else {
-        0
-    }
-}
-
 struct Geometry {
     cpp: u32,
     block_w: u32,
@@ -257,19 +231,14 @@ struct Geometry {
 impl Geometry {
     fn new(fmt: u32) -> Self {
         let cpp = cpp(fmt);
-        // Mesa v3d_utile_width/height. Each microtile holds 64 bytes.
-        let utile_w = match cpp {
-            1 | 2 => 8,
-            4 | 8 => 4,
-            _ => 2,
-        };
+        let (utile_w, utile_h) = layout::utile(cpp);
         let tile = block(fmt);
         Self {
             cpp,
             block_w: tile.width.into(),
             block_h: tile.height.into(),
             utile_w,
-            utile_h: 64 / (utile_w * cpp),
+            utile_h,
         }
     }
 
@@ -287,14 +256,8 @@ impl Geometry {
         } else if mip && w <= 2 * uw {
             (UBLINEAR_2, align(w, 2 * uw), align(h, uh))
         } else {
-            let rows = blocks(h, uh);
-            let rows = rows + padding(rows);
-            let tiling = if rows.is_multiple_of(CACHE_ROWS) {
-                UIF_XOR
-            } else {
-                UIF_NO_XOR
-            };
-            (tiling, align(w, 4 * uw), rows.wrapping_mul(uh))
+            let (pitch, height, xor) = layout::uif(w, h, self.utile_w, self.utile_h);
+            (if xor { UIF_XOR } else { UIF_NO_XOR }, pitch, height)
         };
         Level {
             width,
