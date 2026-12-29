@@ -43,20 +43,7 @@ The [installer source key](../tools/prepare/prepare.py) now includes the Rust pr
 
 The [image builder](../crates/tools-image-builder/README.md) takes an ordered list of payloads. Rust checks
 transfer bounds, emits the assembly and writes zero-filled gaps and aligned data. The Python `output_file`
-context still serves [build.py](../kernel/build.py), [patch.py](../kernel/patch.py) and the packer. Publication
-happens only after the Rust writer succeeds.
-
-The parent owns the temporary file and decides whether to replace the destination. `prepare_kernel` opens
-two such contexts before binding the platform. Their replacements happen separately, in reverse order.
-`finish` publishes after platform checks. `PackedImage.write` waits for the writer to exit successfully.
-The [reference writer](../kernel/image.py) uses the same helper. Moving the rename into the writer would
-give a child process permission to publish after cancellation of the parent. Keep publication with the
-orchestrating process as it moves to Rust.
-
-A temporary comparison at `f9007ad` matched 8,320 bytes and mode `0600` under umasks `022` and `077`.
-Invalid prefixes, truncated input, a simulated write error, a keyboard interrupt and a failed rename preserved
-the previous destination and left no temporary file. Replacement of a symlink left its target intact.
-This check covers handled errors. It does not establish durability after a power loss or an uncatchable signal.
+context keeps [publication](#output-publication) with the parent process until the writer succeeds.
 
 The [device tree builder](../crates/tools-device-tree/README.md) reads the template, edits the tree and returns
 both serialized bytes and a property index. Keep the [Python reference](../crates/tools-device-tree/reference.py)
@@ -88,10 +75,47 @@ The inputs included every sector offset within a MiB and protective MBR saturati
 Six simulated drive assemblies produced the same 42 write entries after normalizing temporary paths.
 The fixtures used sparse files and simulated filesystem creation. No install or physical read-back ran.
 
+### Output publication
+
+**Installer scratch files.** [Swift](../tools/prepare/Sources/PectinSetup/Preparation.swift) creates a private
+`0700` directory. The [launcher](../pectin-prepare) sets umask `077`. After the filesystem checks,
+[layout.py](../tools/prepare/layout.py) writes `start` and `end`, obtains the complete [write plan](#write-plan)
+and only then opens `writes.json` for a direct write. Redirecting the Rust tool's stdout to that file would
+truncate it before validation. Keep the write in the parent. The same rule applies to explicit `--runtime`,
+which generates the plan locally in Python.
+
+The [process runner](../tools/prepare/Sources/PectinSetup/Process.swift) must report a successful exit before
+Swift passes the plan to the drive workflow. A failed write may leave a partial file in scratch. Swift attempts
+to remove the directory on scope exit. The [writer](../tools/prepare/Sources/PectinSetup/Drive.swift) independently
+decodes the plan and checks all ranges and source files before transferring data.
+
+On December 28, 2026, eight regular-file cases matched across source and prebuilt installations before and after
+the planner switch (`3d268fa` and `d64f361`, 32 runs). New files had mode `0644` under umask `022` and `0600`
+under `077`. Rewriting an existing file preserved its inode and mode `0640`. A rejected extent left the destination
+untouched with or without an existing plan. Interrupting the parent before the write preserved the old plan. A 64-byte
+file size limit and a simulated interrupt after 31 bytes each propagated a failure and left the corresponding
+prefix in scratch.
+
+**Kernel images.** The [shared context manager](../kernel/image.py) gives the parent a same-directory temporary
+file and replaces the destination after a successful close. [`prepare_kernel`](../kernel/build.py) opens the
+reference and platform contexts before binding and commits them separately in reverse order. If the reference
+rename fails, the platform image is already published. [`finish`](../kernel/patch.py) opens its output only
+after the final platform checks. [`PackedImage.write`](../kernel/pack.py) directs the Rust writer to the
+temporary file and waits for a successful exit. Giving the child the destination path would let it replace
+the image after the parent was cancelled. Move the context with its orchestrating callers when they move to Rust.
+
+The comparison at `f9007ad` matched 8,320 bytes and mode `0600` under umasks `022` and `077`. A simulated
+write failure preserved the previous file. The December 28 repeat at `f9582e1` matched permissions and all bytes.
+Seven failures preserved the old destination and left no temporary file. These covered two invalid prefix
+lengths, short and excess payloads, a 64-byte file size limit, an interrupt and a failed rename. Replacing a
+symlink left its target intact. Four paired-context trials covered success, interruption and failure of each rename. All three
+[`RuntimeImage` cases](../tests/test_fileset.py) passed. These checks cover handled errors. Power loss and
+uncatchable signals remain outside that guarantee.
+
 ### Next independent steps
 
-1. **Output publication.** Move the shared helper with its parent callers. Preserve separate commit points,
-   permissions and cancellation. Repeat the failure checks before switching publication.
+1. **Parent orchestration.** Repeat the [publication checks](#output-publication) as each owning process moves.
+   Preserve the separate image replacements and the installer's success check before Swift consumes the plan.
 2. **Prebuilt installations.** Keep matching both paths against the same templates, modes, UUIDs and file extents.
    Verify release packaging and host tool provenance before changing the toolchain-independent path.
 
