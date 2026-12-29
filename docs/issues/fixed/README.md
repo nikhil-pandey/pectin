@@ -118,6 +118,8 @@ reference when evaluating the effect of the rewrite.
 | P100 | [Tag NVMe submissions without a copy that uses x18](100-nvme-command-copy.md) | Build | `7891679` | Confirmed | Host only |
 | P101 | [Check vertex count and validity before logging](101-vertex-diagnostics.md) | Metal | `5e98037` | Confirmed | Pending |
 | P102 | [Check the offset before reading blur exposure](102-blur-exposure.md) | Metal | `4d2a62c` | Confirmed | Pending |
+| P105 | [Initialize NVMe polled state in place](105-nvme-polled-copy.md) | Build | `ce4d164` | Confirmed | Host only |
+| P106 | [Use one pointer for a deferred translation job](106-translation-borrow.md) | Compiler | `239ca26` | Inspected | Host only |
 
 ## macOS host verification
 
