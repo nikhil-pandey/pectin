@@ -7,7 +7,7 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::format::{self, PcmRate, Rates, StreamFormat};
+use crate::format::{self, PcmRate, Rates, StreamFormat, StreamWords};
 use crate::loan::Loan;
 use crate::sink::{self, LpcmRates};
 use crate::transport::{self, Subframe};
@@ -17,6 +17,10 @@ const _: () = {
     assert!(size_of::<LpcmRates>() == 9 && align_of::<LpcmRates>() == 1);
     assert!(size_of::<StreamFormat>() == 8 && align_of::<StreamFormat>() == 4);
     assert!(offset_of!(StreamFormat, channels) == 4 && offset_of!(StreamFormat, bits) == 5);
+    assert!(size_of::<StreamWords>() == 24 && align_of::<StreamWords>() == 4);
+    assert!(offset_of!(StreamWords, config) == 4 && offset_of!(StreamWords, mapping) == 8);
+    assert!(offset_of!(StreamWords, packet) == 12 && offset_of!(StreamWords, recovery_n) == 16);
+    assert!(offset_of!(StreamWords, cts) == 20);
     assert!(size_of::<PcmRate>() == 16 && align_of::<PcmRate>() == 4);
     assert!(offset_of!(PcmRate, mai_divider) == 4 && offset_of!(PcmRate, cta_bit) == 8);
     assert!(offset_of!(PcmRate, mai_code) == 9 && offset_of!(PcmRate, iec_code) == 10);
@@ -96,6 +100,18 @@ pub extern "C" fn pectin_audio_packets_per_second(tmds: u32, a: u32, b: u32, dep
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_fits_link(channels: u32, hz: u32, packets: u32) -> bool {
     format::fits_link(channels, hz, packets)
+}
+
+// SAFETY: Only scalar inputs and a checked-layout result cross the boundary.
+// A zero CTS signals failure. Every valid clock yields a positive CTS.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_stream_words(
+    tmds_hz: u32,
+    sample_hz: u32,
+    n: u32,
+    channels: u32,
+) -> StreamWords {
+    format::stream_words(tmds_hz, sample_hz, n, channels).unwrap_or_default()
 }
 
 // SAFETY: The stream supplies the sample width by value.

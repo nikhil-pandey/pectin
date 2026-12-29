@@ -13,6 +13,10 @@ struct Subframe {
 
 static_assert(sizeof(StreamFormat) == 8 && alignof(StreamFormat) == 4);
 static_assert(offsetof(StreamFormat, channels) == 4 && offsetof(StreamFormat, bits) == 5);
+static_assert(sizeof(StreamWords) == 24 && alignof(StreamWords) == 4);
+static_assert(offsetof(StreamWords, config) == 4 && offsetof(StreamWords, mapping) == 8);
+static_assert(offsetof(StreamWords, packet) == 12 && offsetof(StreamWords, recovery_n) == 16);
+static_assert(offsetof(StreamWords, cts) == 20);
 static_assert(sizeof(PcmRate) == 16 && alignof(PcmRate) == 4);
 static_assert(offsetof(PcmRate, mai_divider) == 4 && offsetof(PcmRate, cta_bit) == 8);
 static_assert(offsetof(PcmRate, mai_code) == 9 && offsetof(PcmRate, iec_code) == 10);
@@ -27,6 +31,7 @@ StreamFormat pectin_audio_default_format(const PcmRate *, LpcmRates) noexcept;
 LpcmRates pectin_audio_fitting_rates(const PcmRate *, LpcmRates, uint32_t packets) noexcept;
 uint32_t pectin_audio_packets_per_second(uint32_t tmds, uint32_t a, uint32_t b, uint32_t depth) noexcept;
 bool pectin_audio_fits_link(uint32_t channels, uint32_t hz, uint32_t packets) noexcept;
+StreamWords pectin_audio_stream_words(uint32_t tmds_hz, uint32_t sample_hz, uint32_t n, uint32_t channels) noexcept;
 uint8_t pectin_audio_word_length(uint32_t bits) noexcept;
 Subframe pectin_audio_subframe(int32_t sample, uint32_t frame, uint32_t channel, uint8_t rate, uint8_t length) noexcept;
 bool pectin_audio_dma_block(uint64_t samples, uint64_t block, uint64_t fifo, uint32_t request,

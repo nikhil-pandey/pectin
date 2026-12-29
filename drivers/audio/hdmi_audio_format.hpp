@@ -53,6 +53,10 @@ struct PcmRate {
     uint32_t n = hdmi_packets::base_n(hz);
 };
 
+struct StreamWords {
+    uint32_t run, config, mapping, packet, recovery_n, cts;
+};
+
 template<uint32_t Hz>
 consteval PcmRate pcm_rate() noexcept {
     constexpr uint32_t fields = pcm_fields<Hz>();

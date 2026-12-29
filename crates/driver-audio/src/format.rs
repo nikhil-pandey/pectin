@@ -1,4 +1,5 @@
-//! Playback policy from drivers/audio/hdmi_audio_format.hpp.
+//! Playback policy from drivers/audio/{hdmi_audio_format.hpp,hdmi_audio_bcm2712.cpp}
+//! and clock recovery from drivers/display/hdmi_packets.hpp.
 //! See Project Malum (https://github.com/Cam396/ProjectMalum/commit/bf11e5c)
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
@@ -24,6 +25,62 @@ pub struct StreamFormat {
     pub hz: u32,
     pub channels: u8,
     pub bits: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct StreamWords {
+    pub run: u32,
+    pub config: u32,
+    pub mapping: u32,
+    pub packet: u32,
+    pub recovery_n: u32,
+    pub cts: u32,
+}
+
+const MAX_FIELD: u32 = (1 << 20) - 1;
+
+fn valid_n(sample_hz: u32, n: u32) -> bool {
+    matches!(
+        sample_hz,
+        32_000 | 44_100 | 48_000 | 88_200 | 96_000 | 176_400 | 192_000
+    ) && n <= MAX_FIELD
+        && 300 * n <= 128 * sample_hz
+        && 128 * sample_hz <= 1500 * n
+}
+
+fn nearest_cts(tmds_hz: u32, sample_hz: u32, n: u32) -> Option<u32> {
+    if !(25_000_000..=600_000_000).contains(&tmds_hz) || !valid_n(sample_hz, n) {
+        return None;
+    }
+    let numerator = u64::from(tmds_hz) * u64::from(n);
+    let denominator = 128 * u64::from(sample_hz);
+    // Reject an out-of-range exact value before rounding ties upward.
+    if numerator > u64::from(MAX_FIELD) * denominator {
+        return None;
+    }
+    Some(((numerator + denominator / 2) / denominator) as u32)
+}
+
+pub fn stream_words(tmds_hz: u32, sample_hz: u32, n: u32, channels: u32) -> Option<StreamWords> {
+    let cts = nearest_cts(tmds_hz, sample_hz, n)?;
+    if !(1..=8).contains(&channels) {
+        return None;
+    }
+    // MAI uses a bit per channel and a nibble per slot in the identity map.
+    let mask = (1 << channels) - 1;
+    const WHOLE_SAMPLE: u32 = 1 << 12;
+    const CHANNEL_ALIGNMENT: u32 = 1 << 13;
+    const ENABLE: u32 = 1 << 3;
+    const START_RECOVERY: u32 = 1 << 24;
+    Some(StreamWords {
+        run: WHOLE_SAMPLE | CHANNEL_ALIGNMENT | (channels << 4) | ENABLE,
+        config: 0x0c00_0000 | mask,
+        mapping: 0x7654_3210 & (u32::MAX >> (32 - 4 * channels)),
+        packet: 0x2100_2000 | mask,
+        recovery_n: START_RECOVERY | n,
+        cts,
+    })
 }
 
 pub fn supported_format(table: &Rates, sink: LpcmRates, format: StreamFormat) -> Option<&PcmRate> {

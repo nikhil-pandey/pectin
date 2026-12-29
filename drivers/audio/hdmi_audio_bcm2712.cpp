@@ -81,6 +81,23 @@ constexpr uint32_t recovery_request(const PcmRate &rate) noexcept {
     return kStartRecovery | rate.n;
 }
 
+constexpr StreamWords stream_words(uint32_t tmds, const PcmRate &rate, uint32_t channels) noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+    if (!__builtin_is_constant_evaluated())
+        return pectin_audio_stream_words(tmds, rate.hz, rate.n, channels);
+#endif
+    uint32_t cts{};
+    if (!hdmi_packets::nearest_cts(tmds, rate.hz, rate.n, cts)) return {};
+    return {
+        .run = mai_running(channels),
+        .config = kMaiChannels | channel_mask(channels),
+        .mapping = channel_map(channels),
+        .packet = kPacketChannels | channel_mask(channels),
+        .recovery_n = recovery_request(rate),
+        .cts = cts,
+    };
+}
+
 static_assert((kStartRecovery & audio_wire::max_parameter) == 0);
 static_assert([] {
     for (const auto &rate : kPcmRates) {
@@ -570,7 +587,8 @@ namespace {
 struct StreamStart {
     const PcmRate &rate;
     const StreamFormat &format;
-    uint32_t cts, tmds;
+    StreamWords words;
+    uint32_t tmds;
     bool configured = false;
 
     bool current() const noexcept { return same_stream_link(); }
@@ -582,10 +600,10 @@ struct StreamStart {
     }
     bool program() noexcept {
         const transaction::Words settings{
-            .divider = rate.mai_divider, .reset = kMai.reset, .run = mai_running(format.channels),
+            .divider = rate.mai_divider, .reset = kMai.reset, .run = words.run,
             .format = rate.mai_format(), .thresholds = mai_thresholds(),
-            .config = kMaiChannels | channel_mask(format.channels), .mapping = channel_map(format.channels),
-            .packet = kPacketChannels | channel_mask(format.channels), .recovery_n = recovery_request(rate), .cts = cts,
+            .config = words.config, .mapping = words.mapping,
+            .packet = words.packet, .recovery_n = words.recovery_n, .cts = words.cts,
         };
         const auto result = transaction::setup<kMaiBytes, kAudioCoreBytes, stream_registers>(
             g_mai, g_hdmi, same_stream_link, settings);
@@ -677,8 +695,8 @@ bool start(const StreamFormat &format) noexcept {
              format.hz, format.channels, format.bits);
         return false;
     }
-    uint32_t cts = 0;
-    if (!hdmi_packets::nearest_cts(tmds, rate->hz, rate->n, cts)) {
+    const auto words = stream_words(tmds, *rate, format.channels);
+    if (!words.cts) {
         vlog("[pectin:audio] start rejected: invalid HDMI%u clock for audio\n", g_sink_port);
         return false;
     }
@@ -708,7 +726,7 @@ bool start(const StreamFormat &format) noexcept {
         (void)stop_locked();
         return false;
     }
-    StreamStart stream{*rate, format, cts, tmds};
+    StreamStart stream{*rate, format, words, tmds};
     return transaction::start(stream);
 }
 
