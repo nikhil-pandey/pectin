@@ -4,6 +4,7 @@
 use crate::bus::{self, Health, Tuner};
 use crate::card::{self, CardKey, Recovery};
 use crate::command::{Host, Request};
+use crate::engine;
 use crate::transfer;
 
 #[repr(C)]
@@ -19,8 +20,8 @@ pub trait Port {
     fn admit(&self, blocks: u32) -> bool;
     fn activity(&self, active: bool);
     fn settings(&self) -> Settings;
-    fn adma(&self) -> bool;
-    fn pio(&self) -> bool;
+    fn request(&self) -> engine::Request;
+    fn engine(&self) -> impl engine::Port + '_;
     fn absent(&self) -> bool;
     fn removed(&self);
     fn retune_failed(&self, loops: u32);
@@ -40,10 +41,12 @@ fn attempts(port: &impl Port, blocks: u32, settings: Settings) -> bool {
     let tuner = port.tuner();
     let host = tuner.commands();
     for attempt in plan.attempts {
+        let request = port.request();
+        let device = port.engine();
         let ok = if attempt.adma {
-            port.adma()
+            request.adma(&device)
         } else {
-            port.pio()
+            request.pio(&device)
         };
         if ok {
             return true;

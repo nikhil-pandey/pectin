@@ -42,10 +42,25 @@ struct Card {
     // Both prefix reads complete via PIO. The comparison supplies the
     // fixture's verification result once per mode, as in the reference.
     const RetryOps &retry_ops() const {
+        static constexpr EngineOps engine{
+            [](uint32_t, uint32_t) noexcept { return true; },
+            [](uint32_t reg) noexcept -> uint32_t { return reg == command::interrupt ? 0x23 : 0; },
+            [](uint32_t, uint32_t) noexcept {},
+            [](uint32_t event, uint64_t, uint32_t) noexcept { return event; },
+            [](uint64_t us) noexcept { return us; },
+            [](uint64_t) noexcept { return true; },
+            [](bool) noexcept {},
+            [](void *, uint32_t) noexcept {},
+            [](void *) noexcept { return Scatter{}; },
+            [](uint32_t) noexcept {},
+            [](void *, uint32_t) noexcept {},
+            [](void *, uint32_t, uint32_t, uint32_t) noexcept {},
+            [](void *, uint32_t) noexcept {},
+        };
         static constexpr RetryOps ops{
             [](void *) noexcept { return RetrySettings{0, false, false, true}; },
-            [](void *) noexcept { return false; },
-            [](void *) noexcept { return true; },
+            &engine,
+            [](void *) noexcept { return EngineRequest{0, 0, 4, 4, true, true, false, false}; },
             []() noexcept { return false; },
             [](void *) noexcept {},
             [](uint32_t) noexcept {},
@@ -238,6 +253,7 @@ static void capacities() {
     assert(card.capacity() == (2ULL << 40));
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 static void descriptors() {
     const Segment segments[] = {{0xffff8000, 131072}, {0, 0}, {0x112233445500, 8192}};
     Descriptor out[4]{};
@@ -251,6 +267,7 @@ static void descriptors() {
     assert(!describe(out, 4, segments, 3, 140000));
     assert(!describe(out, 4, segments, 3, 0));
 }
+#endif
 
 struct CardProtocol {
     unsigned stop, result;
@@ -331,6 +348,8 @@ static void card_commands() {
 }
 
 int main() {
+#ifdef PECTIN_CPP_REFERENCE
+    // The Rust equivalents run directly in driver-sdhci/src/transfer/tests.rs.
     const auto single = transfer(9, 1, true, false, Transport::adma_counted);
     assert(single.command == 0x113a0011 && single.argument == 4608 && !single.auto_count);
     const auto write = transfer(5, 1, false, true, Transport::pio);
@@ -339,9 +358,12 @@ int main() {
     assert(read.command == 0x123a003b && read.size_count == 0x04007200 && read.auto_count == 1024);
     assert(transfer(3, 2, false, false, Transport::adma).command == 0x193a0027);
     assert(transfer(3, 2, true, false, Transport::pio).command == 0x123a0036);
+#endif
     card_commands();
     step_down();
+#ifdef PECTIN_CPP_REFERENCE
     descriptors();
+#endif
     capacities();
     speeds();
     clock_control();

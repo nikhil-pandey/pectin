@@ -34,7 +34,7 @@ pub struct Card<'a> {
     write_control1: unsafe extern "C" fn(*mut c_void, u32),
     prepare_clock: unsafe extern "C" fn(*mut c_void) -> u32,
     start_clock: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
-    retry: &'a Ops,
+    retry: &'a Ops<'a>,
     blocks: unsafe extern "C" fn(*mut c_void) -> u64,
     reader: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
     snapshot: unsafe extern "C" fn(*mut c_void, u32),
@@ -172,7 +172,8 @@ impl Port for Card<'_> {
 /// receive must fill the same 64-byte status buffer, exclusively during PIO.
 /// Retain four CMD12 reply words, a transfer request and the controller's
 /// bounce buffer with space for a 2 KiB snapshot at byte 4096. A reentrant
-/// negotiation needs independent request and reply storage.
+/// negotiation needs independent request and reply storage. Each verification
+/// read must meet the same buffer and descriptor rules as pectin_sdhci_retry.
 // SAFETY: native/bus.hpp supplies the record and retains the card and its I/O buffers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sdhci_negotiate(

@@ -575,6 +575,7 @@ struct TuningPort : CardPort {
 /* =========================================================================
  * Data Transfer Engines: 64-bit ADMA2 Scatter-Gather Direct DMA + PIO Fallback
  * ========================================================================= */
+#ifdef PECTIN_CPP_REFERENCE
 void issue_transfer(uint64_t lba, uint32_t count, bool is_read, Transport path) noexcept {
     const auto request = transfer(lba, count, is_read, g_ctl.sdhc, path);
     g_ctl.mmio.wr32(command::block, request.size_count);
@@ -733,6 +734,8 @@ bool transfer_pio_once(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf)
     return is_read || wait_inhibit(0x02u, 1000u);
 }
 
+#endif
+
 bool init_card_locked(bool skip_cd_detect) noexcept;
 
 #ifdef PECTIN_CPP_REFERENCE
@@ -817,21 +820,81 @@ struct RetryRequest {
     uint32_t count;
     bool read;
     uint8_t *buffer;
+    const Segment *segments = nullptr;
+    uint32_t segment_count = 0;
+    void *cache = nullptr;
 };
+
+EngineRequest engine_request(void *p) noexcept {
+    const auto &request = *static_cast<RetryRequest *>(p);
+    return {request.lba, g_ctl.desc_pa, request.count, g_ctl.capacity.blocks(), request.read,
+            g_ctl.sdhc, g_ctl.has_cmd23, g_ctl.use_adma2 && g_ctl.desc_va};
+}
+
+static_assert(kRegSdmaArg2 == 0 && kRegHostCtl1 == 0x28 && kRegAutoCmdErr == 0x3c && kRegAdmaErr == 0x54);
+static_assert(kRegAdmaAddrLo == 0x58 && kRegAdmaAddrHi == 0x5c && kDataTimeoutUs == 3000000 && kBlockSize == 512);
+
+constexpr EngineOps kEngineOps{
+    wait_inhibit,
+    [](uint32_t reg) noexcept { return g_ctl.mmio.rd32(reg); },
+    [](uint32_t reg, uint32_t value) noexcept { g_ctl.mmio.wr32(reg, value); },
+    poll_int,
+    [](uint64_t us) noexcept { return Deadline(us).end; },
+    Deadline::reached,
+    [](bool spin) noexcept {
+        if (spin) __asm__ volatile("yield");
+        else udelay(1u);
+    },
+    [](void *p, uint32_t block) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        auto *data_port = reinterpret_cast<volatile uint32_t *>(g_ctl.mmio.raw() + command::data);
+        auto *words = reinterpret_cast<uint32_t *>(request.buffer + static_cast<size_t>(block) * 512u);
+        if (request.read) {
+            for (uint32_t w = 0; w < 128u; ++w) words[w] = *data_port;
+        } else {
+            for (uint32_t w = 0; w < 128u; ++w) *data_port = words[w];
+        }
+        __asm__ volatile("dsb sy" ::: "memory");
+    },
+    [](void *p) noexcept -> Scatter {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        if (request.segments)
+            return {g_ctl.desc_va, request.segments, kMaxAdmaDescs, request.segment_count};
+        return {g_ctl.desc_va, g_ctl.dma_segs, kMaxAdmaDescs, g_ctl.dma_seg_count};
+    },
+    [](uint32_t count) noexcept { cpu_cache_clean_inv(g_ctl.desc_va, static_cast<size_t>(count) * sizeof(Descriptor)); },
+    [](void *p, uint32_t bytes) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        void *cache = request.segments ? request.cache : g_ctl.bounce;
+        if (cache) cpu_cache_clean_inv(cache, bytes);
+    },
+    [](void *p, uint32_t st, uint32_t aerr, uint32_t cerr) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        klog("[pectin:sd] ADMA2 err st=0x%08x admaErr=0x%x acmdErr=0x%x lba=%llu cnt=%u\n",
+             st, aerr, cerr, static_cast<unsigned long long>(request.lba), request.count);
+    },
+    [](void *p, uint32_t st) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        klog("[pectin:sd] ADMA2 transfer timeout lba=%llu cnt=%u rd=%d st=0x%08x\n",
+             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0, st);
+    },
+};
+
+// Direct I/O lends mapped segments for one attempt. The storage caller
+// still owns the mapping and decides whether to retry through the bounce buffer.
+bool transfer_adma2_once(uint64_t lba, uint32_t count, bool is_read,
+                         const Segment *segs, uint32_t seg_count, void *cache_va) noexcept {
+    RetryRequest request{lba, count, is_read, nullptr, segs, seg_count, cache_va};
+    return pectin_sdhci_adma(&kEngineOps, &request, engine_request(&request));
+}
 
 constexpr RetryOps kRetryOps{
     [](void *p) noexcept -> RetrySettings {
         const auto &request = *static_cast<RetryRequest *>(p);
         return {g_ctl.active_mhz, g_ctl.use_adma2 && request.buffer == g_ctl.bounce, g_ctl.uhs_1v8, g_ctl.recovering};
     },
-    [](void *p) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
-        return transfer_adma2_once(request.lba, request.count, request.read);
-    },
-    [](void *p) noexcept {
-        const auto &request = *static_cast<RetryRequest *>(p);
-        return transfer_pio_once(request.lba, request.count, request.read, request.buffer);
-    },
+    &kEngineOps,
+    engine_request,
     []() noexcept { return g_ctl.cd_enabled && card_physically_absent_fast(); },
     [](void *p) noexcept {
         const auto &request = *static_cast<RetryRequest *>(p);

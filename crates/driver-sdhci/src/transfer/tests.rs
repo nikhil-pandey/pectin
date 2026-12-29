@@ -1,5 +1,47 @@
 //! Transfer cases from tests/drivers/sdhci_host_test.cpp.
-use super::{capacity, internal_clock, transfer, version};
+use super::{
+    ADMA, ADMA_COUNTED, Descriptor, PIO, Segment, capacity, describe, internal_clock, transfer,
+    version,
+};
+
+#[test]
+fn descriptors() {
+    let segments = [
+        Segment {
+            address: 0xffff_8000,
+            bytes: 131072,
+        },
+        Segment {
+            address: 0,
+            bytes: 0,
+        },
+        Segment {
+            address: 0x1122_3344_5500,
+            bytes: 8192,
+        },
+    ];
+    let fill = |out: &mut [Descriptor], bytes| {
+        let mut slots = out.iter_mut();
+        describe(&segments, bytes, |descriptor| {
+            let Some(slot) = slots.next() else {
+                return false;
+            };
+            *slot = descriptor;
+            true
+        })
+    };
+    let mut out = [Descriptor::default(); 4];
+    assert_eq!(fill(&mut out, 131584), 3);
+    assert!(out[0].control == 0x21 && out[0].low == 0xffff_8000 && out[0].high == 0);
+    assert!(out[1].control == 0x21 && out[1].low == 0x8000 && out[1].high == 1);
+    assert!(out[2].control == 0x0200_0023 && out[2].low == 0x3344_5500 && out[2].high == 0x1122);
+    assert_eq!(out[3].control, 0);
+    assert_eq!(fill(&mut out[..1], 65536), 1);
+    assert_eq!(out[0].control, 0x23);
+    assert_eq!(fill(&mut out[..1], 65537), 0);
+    assert_eq!(fill(&mut out, 140000), 0);
+    assert_eq!(fill(&mut out, 0), 0);
+}
 
 #[test]
 fn clock_control() {
@@ -54,11 +96,6 @@ fn capacities() {
 
 #[test]
 fn block_commands() {
-    // Transport values from native/transfer.hpp.
-    const PIO: u32 = 0;
-    const ADMA: u32 = 1;
-    const ADMA_COUNTED: u32 = 2;
-
     let single = transfer(9, 1, true, false, ADMA_COUNTED);
     assert_eq!(single.command, 0x113a_0011);
     assert_eq!(single.argument, 4608);

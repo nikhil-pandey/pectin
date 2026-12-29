@@ -3,20 +3,26 @@
 
 #[repr(u32)]
 pub enum Register {
+    AutoCount = 0x00,
     Block = 0x04,
     Argument = 0x08,
     Issue = 0x0c,
+    Control = 0x28,
     Interrupt = 0x30,
+    AutoError = 0x3c,
+    AdmaError = 0x54,
+    AddressLow = 0x58,
+    AddressHigh = 0x5c,
 }
 use Register::*;
 
-const COMPLETE: u32 = 1;
-const FINISHED: u32 = 2;
+pub(crate) const COMPLETE: u32 = 1;
+pub(crate) const FINISHED: u32 = 2;
 pub(crate) const READABLE: u32 = 32;
-const ERROR: u32 = 0x8000;
-const TIMEOUT: u64 = 100_000;
+pub(crate) const ERROR: u32 = 0x8000;
+pub(crate) const TIMEOUT: u64 = 100_000;
 const BUSY_TIMEOUT: u64 = 500_000;
-const BLOCK_TIMEOUT: u64 = 1_000_000;
+pub(crate) const BLOCK_TIMEOUT: u64 = 1_000_000;
 
 #[repr(C)]
 pub struct Request {

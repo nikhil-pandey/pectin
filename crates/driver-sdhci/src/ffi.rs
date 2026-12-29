@@ -7,14 +7,15 @@
 mod bus;
 mod card;
 mod command;
+mod engine;
 mod retry;
 
 use core::ffi::c_char;
-use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+use core::mem::{align_of, offset_of, size_of};
 use core::slice;
 
 use crate::identity::{self, Cid};
-use crate::transfer::{self, Descriptor, Segment, Transfer};
+use crate::transfer::{self, Descriptor, Segment};
 
 const _: () = {
     assert!(size_of::<Descriptor>() == 12 && align_of::<Descriptor>() == 4);
@@ -22,52 +23,11 @@ const _: () = {
     assert!(offset_of!(Descriptor, high) == 8);
     assert!(size_of::<Segment>() == 16 && align_of::<Segment>() == 8);
     assert!(offset_of!(Segment, address) == 0 && offset_of!(Segment, bytes) == 8);
-    assert!(size_of::<Transfer>() == 16 && align_of::<Transfer>() == 4);
-    assert!(offset_of!(Transfer, size_count) == 0 && offset_of!(Transfer, argument) == 4);
-    assert!(offset_of!(Transfer, auto_count) == 8 && offset_of!(Transfer, command) == 12);
     assert!(size_of::<Cid>() == 28 && align_of::<Cid>() == 4);
     assert!(offset_of!(Cid, serial) == 0 && offset_of!(Cid, application) == 4);
     assert!(offset_of!(Cid, manufacturer) == 6 && offset_of!(Cid, name) == 7);
     assert!(offset_of!(Cid, revision) == 13 && offset_of!(Cid, date) == 17);
 };
-
-/// # Safety
-/// Lend count initialized segments and capacity writable, possibly uninitialized
-/// descriptors in separate, aligned contiguous allocations. Exclude other access
-/// to the table including DMA until return. The controller must be idle, and
-/// C++ must clean the emitted range before issuing the next transfer.
-// SAFETY: transfer_adma2_once waits for inhibit, lends the prepared table,
-// then performs cache maintenance and programs the controller.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_describe(
-    table: *mut MaybeUninit<Descriptor>,
-    capacity: u32,
-    segments: *const Segment,
-    count: u32,
-    bytes: u32,
-) -> u32 {
-    if bytes == 0 || capacity == 0 || count == 0 {
-        return 0;
-    }
-    // SAFETY: The caller provides the two disjoint arrays above. Both u32
-    // counts fit even after multiplying by the element size on 64-bit targets.
-    let table = unsafe { slice::from_raw_parts_mut(table, capacity as usize) };
-    // SAFETY: The segment list is initialized, stable and aligned for the call.
-    let segments = unsafe { slice::from_raw_parts(segments, count as usize) };
-    transfer::describe(table, segments, bytes)
-}
-
-// SAFETY: native/transfer.hpp passes scalar geometry and uses the checked register layout.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_transfer(
-    lba: u64,
-    blocks: u32,
-    read: bool,
-    high_capacity: bool,
-    path: u32,
-) -> Transfer {
-    transfer::transfer(lba, blocks, read, high_capacity, path)
-}
 
 // SAFETY: The native reader passes the high CSD response word by value.
 #[unsafe(no_mangle)]

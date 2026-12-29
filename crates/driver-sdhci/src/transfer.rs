@@ -1,8 +1,6 @@
 //! ADMA2, block commands and card geometry from drivers/storage/sdhci/transfer.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
-use core::mem::MaybeUninit;
-
 #[cfg(test)]
 mod tests;
 
@@ -35,6 +33,7 @@ pub fn attempts(can_adma: bool, blocks: u32, low_voltage: bool, mhz: u32) -> Tra
     }
 }
 
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Descriptor {
     pub control: u32,
@@ -51,11 +50,10 @@ pub struct Segment {
 // One 96-bit descriptor per 64 KiB or shorter run. A full run encodes as length zero.
 // Keep the already emitted prefix even if the table or segment list runs out.
 pub fn describe(
-    table: &mut [MaybeUninit<Descriptor>],
     segments: &[Segment],
     mut bytes: u32,
+    mut emit: impl FnMut(Descriptor) -> bool,
 ) -> u32 {
-    let mut slots = table.iter_mut();
     let mut emitted = 0;
     for segment in segments {
         if bytes == 0 {
@@ -64,18 +62,17 @@ pub fn describe(
         let take = segment.bytes.min(bytes);
         let mut offset = 0;
         while offset < take {
-            let Some(slot) = slots.next() else {
-                return 0;
-            };
             let length = (take - offset).min(65536);
             let address = segment.address.wrapping_add(u64::from(offset));
             bytes -= length;
             let flags = if bytes == 0 { 0x23 } else { 0x21 };
-            slot.write(Descriptor {
+            if !emit(Descriptor {
                 control: (length << 16) | flags,
                 low: address as u32,
                 high: (address >> 32) as u32,
-            });
+            }) {
+                return 0;
+            }
             offset += length;
             emitted += 1;
         }
@@ -83,7 +80,6 @@ pub fn describe(
     if bytes == 0 { emitted } else { 0 }
 }
 
-#[repr(C)]
 pub struct Transfer {
     pub size_count: u32,
     pub argument: u32,
@@ -91,9 +87,11 @@ pub struct Transfer {
     pub command: u32,
 }
 
+pub const PIO: u32 = 0;
+pub const ADMA: u32 = 1;
+pub const ADMA_COUNTED: u32 = 2;
+
 pub fn transfer(lba: u64, blocks: u32, read: bool, high_capacity: bool, path: u32) -> Transfer {
-    const PIO: u32 = 0;
-    const ADMA_COUNTED: u32 = 2;
     let multiple = blocks > 1;
     let counted = multiple && path == ADMA_COUNTED;
     let mut mode = u32::from(path != PIO);

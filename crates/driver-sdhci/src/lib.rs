@@ -10,6 +10,7 @@ extern crate std;
 mod bus;
 mod card;
 mod command;
+mod engine;
 mod ffi;
 mod identity;
 mod retry;
