@@ -4821,6 +4821,52 @@ struct rp_copy_job {
    size_t err_size;
 };
 
+#if 0 /* Retain the previous shadow copy callback for upstream comparison. */
+static uint32_t
+rp_copy_step(void *data, uint8_t step, uint32_t index, uint32_t value)
+{
+   struct rp_copy_job *job = data;
+   struct mfrp_pass *ps = job->pass;
+   struct rp_shadow *sh = &ps->shadow[ps->nshadow_copied];
+   switch (step) {
+   case RP_COPY_NEEDED: return sh->needs_copy;
+   case RP_COPY_DESTINATION: return sh->dst.bo->handle;
+   case RP_COPY_PENDING: return in_flight_count;
+   case RP_COPY_READER_COUNT: {
+      const struct mfrp_pass *prior = in_flight[index];
+      return __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE) ? 0 : prior->nshadow;
+   }
+   case RP_COPY_READER_DESTINATION: return in_flight[index]->shadow[value].dst.bo->handle;
+   case RP_COPY_SUBMIT_READER:
+      (void)pectin_pass_receipt(in_flight[index], rp_retire_step);
+      break;
+   case RP_COPY_QUEUES: return rp_queues(ps);
+   case RP_COPY_DESTINATION_CLEAN: return sh->dst.bo->no_sync;
+   case RP_COPY_SOURCE_CLEAN: return sh->src.bo->no_sync;
+   case RP_COPY_WAIT:
+      rp_wait_storage_locked((struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id,
+                                                    sh->src.bo->shared_read});
+      break;
+   case RP_COPY_LEVELS: return sh->levels;
+   case RP_COPY_DIRTY: return sh->cache_ent ? sh->cache_ent->dirty_levels : 0;
+   case RP_COPY_FILL:
+      return tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, value, sh->level_offset, sh->level_pitch,
+                                    &sh->mt, sh->width, sh->height, sh->mtl, index ? sh->receipts : NULL,
+                                    job->err, job->err_size);
+   case RP_COPY_PUBLISH:
+      sh->needs_copy = false;
+      if (sh->cache_ent)
+         pectin_shadow_finish(sh->cache_ent, true, value);
+      break;
+   case RP_COPY_ADVANCE:
+      ps->nshadow_copied++;
+      break;
+   default: abort();
+   }
+   return 0;
+}
+#endif
+
 static struct pectin_copy_slot
 rp_copy_slot(void *data, uint32_t index)
 {
