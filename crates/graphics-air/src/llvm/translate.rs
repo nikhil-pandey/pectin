@@ -297,15 +297,17 @@ unsafe extern "C" fn mf_air_to_nir(
 ) -> Handle {
     // SAFETY: A zero count permits the null descriptor array.
     unsafe {
-        mf_air_to_nir_linked(
-            device,
-            bitcode,
-            size,
-            name,
-            constants,
-            core::ptr::null(),
-            0,
-            false,
+        translate(
+            Input {
+                device,
+                bitcode,
+                size,
+                name,
+                constants,
+                linked: core::ptr::null(),
+                count: 0,
+                opencl: false,
+            },
             vary,
             info,
             error,
@@ -336,6 +338,51 @@ unsafe extern "C" fn mf_air_to_nir_linked(
     error: *mut c_char,
     capacity: usize,
 ) -> Handle {
+    let input = Input {
+        device,
+        bitcode,
+        size,
+        name,
+        constants,
+        linked,
+        count,
+        opencl,
+    };
+    // SAFETY: Forward the linked inputs and exclusive outputs unchanged.
+    unsafe { translate(input, vary, info, error, capacity) }
+}
+
+struct Input<'a> {
+    device: Handle,
+    bitcode: *const u8,
+    size: usize,
+    name: *const c_char,
+    constants: Option<&'a Constants>,
+    linked: *const Linked,
+    count: u32,
+    opencl: bool,
+}
+
+/// # Safety
+/// Meet the input and output requirements of mf_air_to_nir_linked.
+/// An empty descriptor array may use a null pointer.
+unsafe fn translate(
+    input: Input<'_>,
+    vary: Option<&mut Varyings>,
+    info: *mut Info,
+    error: *mut c_char,
+    capacity: usize,
+) -> Handle {
+    let Input {
+        device,
+        bitcode,
+        size,
+        name,
+        constants,
+        linked,
+        count,
+        opencl,
+    } = input;
     // SAFETY: Zero initializes every scalar, flag and array, including
     // padding in the caller's C record. Clear both outputs before parsing.
     let (info, error) = unsafe {
