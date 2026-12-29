@@ -1,7 +1,7 @@
 //! Native adapters in native/identity.hpp, native/engine.hpp and native/service.hpp.
 #![allow(
     unsafe_code,
-    reason = "C linkage, synchronous firmware and bus callbacks, and kernel-owned buffers"
+    reason = "C linkage, synchronous bus callbacks, and kernel-owned buffers"
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -44,31 +44,23 @@ const _: () = {
 };
 
 /// # Safety
-/// Lend a live TreeView and its immutable firmware copy until return.
-// SAFETY: identity.hpp supplies the boot device's copy and shared reader.
+/// Lend the immutable firmware copy until return.
+// SAFETY: identity.hpp supplies the boot device's bounded copy.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_hevc_observe(tree: Tree<'_>) -> u32 {
     probe::observe(&tree)
 }
 
 /// # Safety
-/// Lend a TreeView over the same immutable, initialized allocation of size
-/// bytes as data until return. A non-null sibling output must be disjoint
-/// from the tree and exclusively writable for 40 bytes.
+/// Lend the immutable firmware copy until return. A non-null sibling output
+/// must be disjoint from the tree and exclusively writable for 40 bytes.
 // SAFETY: The native caller supplies either null or its 40-byte stack buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_hevc_identity(
     tree: Tree<'_>,
-    data: *const u8,
-    size: u32,
     mut sibling: Option<&mut [MaybeUninit<u8>; 40]>,
 ) -> u32 {
-    if data.is_null() || !(40..=0x100000).contains(&size) {
-        return 25;
-    }
-    // SAFETY: The boot device retains the bounded firmware copy for this call.
-    let bytes = unsafe { core::slice::from_raw_parts(data, size as usize) };
-    let result = identity::check(&tree, bytes, |name| {
+    let result = identity::check(&tree, |name| {
         if let Some(out) = sibling.as_mut() {
             for (byte, value) in out.iter_mut().zip(name.iter().copied().take(39).chain([0])) {
                 byte.write(value);

@@ -8,6 +8,7 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
+use pectin_platform_firmware::{FDT_MAX, property};
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
@@ -246,7 +247,7 @@ pub unsafe extern "C" fn pectin_wifi_fdt_property(
     length: &mut u32,
 ) -> *const u8 {
     *length = 0;
-    if size as usize > firmware::FDT_MAX || path.is_null() || key.is_null() {
+    if size as usize > FDT_MAX || path.is_null() || key.is_null() {
         return core::ptr::null();
     }
     // SAFETY: Native callers supply two live terminated strings.
@@ -256,7 +257,7 @@ pub unsafe extern "C" fn pectin_wifi_fdt_property(
     let copy = ByteView::new(tree, size as usize);
     // SAFETY: The caller holds this many bytes of the same immutable copy.
     let tree = unsafe { copy.as_slice() };
-    let Some(value) = tree.and_then(|tree| firmware::property(tree, path, key)) else {
+    let Some(value) = tree.and_then(|tree| property(tree, path, key)) else {
         return core::ptr::null();
     };
     *length = value.len() as u32;
@@ -273,7 +274,7 @@ pub unsafe extern "C" fn pectin_wifi_board_mac(
     size: u32,
     out: &mut MaybeUninit<[u8; 6]>,
 ) -> bool {
-    if size as usize > firmware::FDT_MAX {
+    if size as usize > FDT_MAX {
         return false;
     }
     let copy = ByteView::new(tree, size as usize);

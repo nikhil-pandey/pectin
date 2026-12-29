@@ -147,7 +147,7 @@ pub unsafe extern "C" fn pectin_rp1_program(
 }
 
 /// # Safety
-/// Lend the immutable firmware copy and its paired lookup for the entire call.
+/// Lend the initialized, immutable firmware copy for the entire call.
 // SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_pcie1_msi(tree: Tree<'_>) -> bool {
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn pectin_rp1_pcie1_msi(tree: Tree<'_>) -> bool {
 }
 
 /// # Safety
-/// Lend the immutable firmware copy and its paired lookup for the entire call.
+/// Lend the initialized, immutable firmware copy for the entire call.
 // SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_eth_interrupt(tree: Tree<'_>) -> bool {
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn pectin_rp1_eth_interrupt(tree: Tree<'_>) -> bool {
 }
 
 /// # Safety
-/// Lend the immutable firmware copy and its paired lookup for the entire call.
+/// Lend the initialized, immutable firmware copy for the entire call.
 // SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_usb_interrupts(tree: Tree<'_>) -> u32 {
@@ -201,7 +201,7 @@ const _: () = {
 /// # Safety
 /// Supply an immutable firmware view, an acyclic, null-terminated list of
 /// initialized targets (possibly empty), and an exclusive, zeroed output.
-/// The tree, callback and list must stay valid and immutable through return.
+/// The tree and list must stay valid and immutable through return.
 // SAFETY: boot_device.cpp owns the native list and header_config.hpp lends a
 // fresh output. Only the original head is returned, with no ownership transfer.
 #[unsafe(no_mangle)]

@@ -9,6 +9,7 @@ exports_files(
 rust_library(
     name = "platform-firmware",
     srcs = [
+        "src/fdt.rs",
         "src/ffi.rs",
         "src/lib.rs",
     ],
@@ -18,6 +19,7 @@ rust_library(
         "//crates/driver-hevc:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-sensors:__pkg__",
+        "//crates/driver-wifi:__pkg__",
         "//crates/platform-mailbox:__pkg__",
         "//crates/platform-rp1:__pkg__",
     ],

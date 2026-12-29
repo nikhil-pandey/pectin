@@ -17,13 +17,13 @@ static_assert(sizeof(Heartbeat) == 12 && alignof(Heartbeat) == 4);
 static_assert(offsetof(Heartbeat, short_pause) == 4 && offsetof(Heartbeat, long_pause) == 8);
 
 extern "C" {
-Config pectin_led_discover(firmware::TreeView) noexcept;
+Config pectin_led_discover(firmware::Tree) noexcept;
 bool pectin_led_initial(Start, bool active_low, bool high) noexcept;
 Heartbeat pectin_led_heartbeat(uint32_t load, int64_t scale) noexcept;
 }
 
 inline Config discover(firmware::Tree tree) noexcept {
-    return pectin_led_discover(firmware::view(tree));
+    return pectin_led_discover(tree);
 }
 
 } // namespace pectin::led

@@ -267,6 +267,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-wifi"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-firmware",
+]
 
 [[package]]
 name = "pectin-graphics-air"

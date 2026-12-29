@@ -81,7 +81,7 @@ static_assert(source(kI2cVector) == 8 && source(kSpiVector) == 19);
 inline Config discover(firmware::Tree t, bool headerConsole,Target *targets=nullptr) {
 #ifdef PECTIN_RUST_RP1
     Config config{};
-    pectin_rp1_header_discover(firmware::view(t), headerConsole, targets, &config);
+    pectin_rp1_header_discover(t, headerConsole, targets, &config);
     return config;
 #else
     using namespace firmware;

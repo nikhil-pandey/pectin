@@ -6,8 +6,17 @@
 
 use core::ffi::CStr;
 
+mod fdt;
 mod ffi;
-pub use ffi::{Property, Tree};
+pub use fdt::{FDT_MAX, property};
+pub use ffi::Tree;
+
+impl Properties for Tree<'_> {
+    #[inline(always)]
+    fn get(&self, node: &CStr, key: &CStr) -> Option<&[u8]> {
+        property(self.bytes()?, node.to_bytes(), key.to_bytes())
+    }
+}
 
 /// Borrow property values from a firmware tree without exposing its backing storage.
 pub trait Properties {

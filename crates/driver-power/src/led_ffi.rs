@@ -14,8 +14,7 @@ const _: () = {
 };
 
 /// # Safety
-/// Lend an initialized firmware view whose callback and immutable property
-/// bytes remain valid through this synchronous call.
+/// Lend the initialized, immutable firmware copy throughout the call.
 // SAFETY: led_policy.hpp supplies the bounded firmware tree. No bytes escape.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_led_discover(tree: Tree<'_>) -> Config {
