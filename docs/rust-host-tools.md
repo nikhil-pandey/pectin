@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `a49035a`, nine individual edits changed both keys. The 1,172 inputs include 684 crate files and
+all four files of [kernel-io-pages](../crates/kernel-io-pages/). All 134 exclusions held. At `7dbceb6`,
+13 individual AIR, V3D and compositor edits changed both keys among 1,169 inputs.
+
 At `a9051bd`, ten edits to production Rust inputs for SDIO, AIR, V3D and compositor pipelines changed
 both keys. At `2425270`, the three RTC inputs did too. Both revisions covered the same 1,169 inputs,
 681 crate files and 134 exclusions.

@@ -5,11 +5,16 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `2425270`.** The 26 hosted driver archives and 26 freestanding
+**December 29, 2026 · Linux ARM64 · `a49035a`.** The 26 hosted driver archives and 26 freestanding
 archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
 replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
 and `pectin_storage_root_entry` with `pectin_storage_inspect`. Neither former partition helper remains
 as a hosted-only export.
+
+At `a49035a`, all 26 bare-metal Cargo archives matched their Bazel counterparts by named project
+exports. The selected Rust objects had no unresolved symbols. [RP1](../crates/platform-rp1/src/msi.rs)
+uses the safe [page library](../crates/kernel-io-pages/src/lib.rs) directly. Other native consumers
+still use `pectin_iokit_covering`.
 
 At `ced038d`, both sets defined 507 names. At `160a214`, [the GPU driver](../crates/driver-gpu/README.md)
 added `pectin_gpu_cache_sync` and `pectin_gpu_utilization`. Each has one direct native caller. GPU functions
@@ -119,6 +124,11 @@ integer width and device stores directly. Only the comparison archive exposes `m
 `mf_air_stores_device_memory`. The AIR production archive defines 53 names, the comparison archive
 defines 73 and `air2nir.o` imports 34 from Rust.
 
+At `e2e2877`, [global resolution](../crates/graphics-air/src/air2nir/constants.rs) replaced four
+calls with `mf_air_global`. Only comparisons need `mf_air_global_is_fixed_table`. At `7dbceb6`,
+the production and comparison archives defined 50 and 71 names respectively. The native object
+imported 31. The count includes the `mf*` and `pectin_*` families.
+
 ### Combined compositor and V3D
 
 At `aed206d`, the [Metal build](../graphics/build.sh) started packing a single Rust archive into
@@ -140,8 +150,9 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `3a24ab7`, pooled surfaces, copies and TFU | 138 | 38 |
 | `cf01bba`, device setup and stream allocation | 138 | 33 |
 | `a9051bd`, pipeline compilation | 133 | 27 |
+| `7dbceb6`, recovery, clears and timed flushes | 129 | 23 |
 
-Both columns count `mf*` and `pectin_*` names. At `a9051bd`, the set contains 131 functions
+Both columns count `mf*` and `pectin_*` names. At `7dbceb6`, the set contains 127 functions
 and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
 Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
 and `pectin_finish_batch` from production. Through `3a24ab7` the comparison archive defined 280 names.
@@ -173,6 +184,11 @@ At `a9051bd`, [cache misses](../crates/graphics-compositor/src/pipeline_ffi.rs) 
 remain comparison-only. Production passes scoped emitters to Mesa adapters. The three private
 `mf_pipeline_compile_` variants for unsigned, two-plane and multiple targets left both archives.
 The comparison archive now defines 279 names including the comparison lookup.
+
+At `7dbceb6`, [session operations](../crates/graphics-compositor/src/runtime_ffi.rs) put the recovery
+recheck, clear decisions and draw submission under Rust control. Native code retains its mutex and
+captures the profiling return address. Both diagnostic settings import 23 project names. The comparison
+archive defines 280 names.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -449,6 +465,19 @@ At `93af4d5`, [SDIO discovery](../crates/driver-wifi/src/sdio.rs) began construc
 arguments directly in Rust. The two callbacks now issue complete commands. The synthetic scan at
 `a9051bd` found 43 address loads and five possible paths back into Rust, down from 45 and seven.
 The remaining roots are RP1 preparation, NVMe unmap, storage inspection, buffered I/O and request issue.
+
+At `a49035a`, the driver scan still found 43 address loads. Four roots remained after RP1 mapping
+moved into Rust. They involve storage and NVMe. At `7dbceb6`, a scan of the three mixed graphics
+objects found the following possible paths through native code. Counts can include unused table entries.
+
+| Native file | Roots with possible re-entry | Candidate pairs |
+| --- | ---: | ---: |
+| `air2nir.c` | 6 | 24 |
+| `mfcs.c` | 36 | 350 |
+| `mfws.c` | 0 | 0 |
+
+The compositor's two scoped Mesa builder callbacks still cross the native boundary. The scan does not
+resolve every function pointer. For the compiler, start with draw steps, pass completion and submission.
 
 ### Boundaries that still have native consumers
 

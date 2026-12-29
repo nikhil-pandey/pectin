@@ -77,6 +77,10 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `e2e2877`, [AIR globals](../crates/graphics-air/src/air2nir/constants.rs) began sharing one
+resolver for threadgroup allocation, inline sampler slots and private tables. The temporary bytes live
+through the synchronous Mesa call. C retains the builder cursor, cache insertion and shader flags.
+
 At `29260ee`, [arithmetic lowering](../crates/graphics-air/src/air2nir/call.rs) began using the first
 operand lookup for secondary writes by `modf`, `sincos`, `lgamma` and `remquo`. The result carries the
 address-write flag and first store diagnostic. The native translator still owns the LLVM value cache.
@@ -151,6 +155,11 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `7dbceb6`, [session management](../crates/graphics-compositor/src/runtime_ffi.rs) preserved separate
+critical sections for the recovery recheck, hardware clear and ordinary draw. A declined selective flush
+releases its lock before the ordinary flush. The timing interval includes lock contention and unlock.
+C supplies the native mutex, diagnostics and caller address.
 
 At `a9051bd`, [pipeline compilation](../crates/graphics-compositor/src/pipeline_ffi.rs) began handing
 both shaders directly to V3D. Native code lends a fresh stack builder to each synchronous emitter to

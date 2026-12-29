@@ -126,6 +126,10 @@ The table already counts these functions.
   to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
   At `2425270`, the [simulated register bank](../crates/driver-rtc/src/tests/firmware.rs) began
   implementing the same Rust transport directly. Check persistence and alarm behavior on the Pi.
+- **RP1 interrupts.** At `a49035a`, [MSI-X setup](../crates/platform-rp1/src/msi.rs) began planning
+  three page ranges directly with [kernel-io-pages](../crates/kernel-io-pages/README.md). The live
+  [native adapter](../platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first
+  failed bank. Check interrupt routing and repeated setup on the reference board.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),

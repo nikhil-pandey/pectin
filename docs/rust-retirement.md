@@ -118,6 +118,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [CIS and WLAN cores](../crates/driver-wifi/src/sdio.rs) | At `93af4d5`, two native callbacks stopped re-entering the Rust command planners. | Preserve command errors, window invalidation and native scratch ownership. Check firmware startup on the Pi. |
 | [Pipeline cache](../crates/graphics-compositor/src/pipeline_ffi.rs) | At `a9051bd`, two named emitters and three private compiler variants left production. | Keep stack builders in the Mesa adapter. Verify failed compilations and cached draws on the Pi. |
 | [RTC transport](../crates/driver-rtc/src/tests/firmware.rs) | At `2425270`, eight Rust cases dropped the C calling convention and shared thread-local state. | Keep the native workload for pointer, callback and ABI checks. |
+| [AIR globals](../crates/graphics-air/src/air2nir/constants.rs) | At `e2e2877`, four calls became one. The comparison archive retains fixed-table classification. | Compare entry order, sampler exhaustion and shared size on live workloads. |
+| [Compositor session](../crates/graphics-compositor/src/runtime_ffi.rs) | At `7dbceb6`, recovery, draw admission, clears and timed flushes retired four production definitions. | Keep native lock operations and caller capture. Exercise selective flush and recovery on device. |
+| [RP1 mapping](../crates/platform-rp1/src/msi.rs) | At `a49035a`, the [shared library](../crates/kernel-io-pages/src/lib.rs) removed three indirect page calculations. | Keep the IOKit entry point for other native mappings. Verify interrupt delivery. |
 
 ### Changes after d970067
 

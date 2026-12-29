@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#sdio-discovery-rtc-and-shader-compilation)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#rp1-mappings-air-globals-and-compositor-locking)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`2425270`](#sdio-discovery-rtc-and-shader-compilation) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`a49035a`](#rp1-mappings-air-globals-and-compositor-locking) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 50 packages and 562 Rust files, including tests |
-| Tests | [Linux ARM64 checks](#rust-addresssanitizer-on-linux-arm64) include 261 targets with Rust and native instrumentation. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
+| Rust workspace | 51 packages and 562 Rust files, including tests |
+| Tests | [Linux ARM64 checks](#rp1-mappings-air-globals-and-compositor-locking) include 263 targets with Rust and native instrumentation. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [503 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 463. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
@@ -69,10 +69,10 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | --- | --- | --- |
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and qualify Rust instrumentation on macOS |
 | 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing, FIFO validation, register plans and session calls | Live provider callbacks, playback, seek and teardown on the Pi |
-| 5–8 | V3D shader traversal, timing and cache teardown, AIR entry analysis and bindings, pointer lowering, compute scheduling and bindings, sampler and attachment plans, deferred copies, compositor setup, draws, mapped writes, pipeline compilation, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
+| 5–8 | V3D shader traversal, timing and cache teardown, AIR globals, entry analysis, bindings and pointer lowering, compute scheduling and bindings, sampler and attachment plans, deferred copies, compositor setup, draws, mapped writes, pipeline compilation, clears, flush timing, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
-| 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
+| 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, shared block I/O, NVMe deallocation, SD card detection, power negotiation and recovery | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
@@ -207,6 +207,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Prepare compute resources and initialize the compositor through direct Rust calls.
 - [x] Compare [SDIO commands, paired AIR results and compositor pipelines](#sdio-discovery-rtc-and-shader-compilation).
       Run the eight RTC unit cases without a C calling convention.
+- [x] Share [I/O page calculations](#rp1-mappings-air-globals-and-compositor-locking) between RP1 and IOKit.
+      Compare AIR global resolution and compositor recovery, clears and flush timing.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
@@ -313,7 +315,7 @@ flowchart TD
     V3dTiming --> Code
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · Direct pointer phi stores"]
-    PhiStore --> StageBindings["6 · AIR entry analysis, bindings and specialization"]
+    PhiStore --> StageBindings["6 · AIR globals, bindings and specialization"]
     StageBindings --> PipelinePlans["6 · Inline samplers, attachment plans and compute bindings"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
@@ -357,7 +359,7 @@ flowchart TD
     Header --> I2cTiming["13 and 16 · Shared Rust timing for both I²C controllers"]
     I2cTiming --> Code
     Targets --> Code
-    Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>I/O page ranges and startup"]
+    Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>shared I/O pages and startup"]
     KernelPolicy --> JournalEdits["14 · Journal reads, swaps and erasures"]
     JournalEdits --> Code
     KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
@@ -404,7 +406,7 @@ flowchart TD
     Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
     UploadWait --> DrawRoom["7 · Draw capacity, blur copies and crop updates"]
     DrawRoom --> CloseBatch["7 · Picture comparison and upload lengths"]
-    CloseBatch --> PairClear["7 · Validate scanout pairs and plan clears in Rust"]
+    CloseBatch --> PairClear["7 · Scanout pairs, clears, recovery and timed flushes"]
     PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust setup, pipelines, targets and copies"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
@@ -933,6 +935,7 @@ flowchart TD
     CoolingTree --> TreeView[Shared Rust property lookup and cell decoding]
     Activity --> TreeView
     Rp1Pci --> TreeView
+    Rp1Pci --> IoPages
     NvStore --> JournalPlan[Recovery, commit order and write planning]
     JournalPlan --> JournalEdits[Read padding, key swaps and erasures]
     NvStore --> BoardKeys[Board identity derivation]
@@ -1034,7 +1037,7 @@ flowchart TD
     Interface --> StageBindings[Integer widths, vertex stores, varying slots and return checks]
     StageBindings --> ThreadValues
     StageBindings -.-> AirNative
-    AIR --> Globals[Constant initializers and layout]
+    AIR --> Globals[Shared memory, inline samplers and constant tables]
     MemoryOps --> Atomics[Atomic operations and OpenCL memory calls]
     Pointers --> Addresses[Pointer comparisons, selects and phi stores]
     Addresses --> MemoryOps[Loads, stores and memory intrinsics]
@@ -1211,7 +1214,7 @@ flowchart TD
     Scanout --> DrawRoom
     Drawing --> BlurCopy[Blur allocation and TFU copy order]
     BlurCopy --> BlurCrop[Update crop after successful fill]
-    Drawing --> EncodeDraw[Draw encoding, clear planning and execution order]
+    Drawing --> EncodeDraw[Draw admission, hardware clears and fallback order]
     EncodeDraw --> Batch[Batch order and texture sync]
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
@@ -1220,7 +1223,7 @@ flowchart TD
     Slots --> Flight[Pending jobs and completion accounting]
     Flight --> Waits[Direct V3D waits, pending dependencies and post-sync]
     Waits --> Device
-    Waits --> Runtime[GPU availability, recovery and diagnostics]
+    Waits --> Runtime[GPU availability, locked recovery and flush timing]
     Flight --> Order[Park, restore and replay deferred clears]
     Order --> Pool[Job slots, secondary targets and shared pass retries]
     Pool --> BatchFinish[Device setup, stream allocation, recovery and batch completion]
@@ -1379,11 +1382,11 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/interface.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/interface.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1416,7 +1419,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64), [original host converter retired](#continuous-retirement-and-direct-rust-calls) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Verify [sensor and activity LED policies](#driver-and-metal-source-map) on the same board. |
-| 12. Platform | [Board identity](#phase-12-board-identity) and [shared firmware reader](#shared-firmware-reader-and-graphics-setup) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Check [RP1 discovery, DMA windows and mailbox traffic](#board-header-and-kernel-checks). |
+| 12. Platform | [Board identity](#phase-12-board-identity), [firmware reader](#shared-firmware-reader-and-graphics-setup) and [RP1 mappings](#rp1-mappings-air-globals-and-compositor-locking) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Check [RP1 discovery, DMA windows and mailbox traffic](#board-header-and-kernel-checks). |
 | 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth), [PHY transitions and Bluetooth startup](#storage-networking-and-graphics-after-fb64a6e) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
@@ -2513,7 +2516,7 @@ before coding and create a package only when its first implementation lands.
 | 11 | Fan control first, then sensors, clock and power management | `driver-sensors`, `driver-rtc`, `driver-power` |
 | 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-firmware`, `platform-rp1`, `platform-mailbox` |
 | 13 | GPIO, UART, I²C and SPI | `driver-gpio`, `driver-serial`, `driver-i2c`, `driver-spi` |
-| 14 | [NVRAM, kernel runtime and shared driver interfaces](#phase-14-nvram-and-kernel-runtime) | `driver-nvram`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
+| 14 | [NVRAM, kernel runtime and shared driver interfaces](#phase-14-nvram-and-kernel-runtime) | `driver-nvram`, `kernel-io-pages`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
 | 15 | [USB, Ethernet and Bluetooth](#phase-15-usb-ethernet-and-bluetooth) | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
 | 16 | [Camera, audio and hardware video decoding](#driver-and-metal-source-map) | `driver-camera`, `driver-audio`, `driver-hevc` |
 | 17 | [Storage, boot device selection, NVMe and SDHCI](#driver-and-metal-source-map) | `driver-storage`, `driver-nvme`, `driver-sdhci` |
@@ -2831,6 +2834,9 @@ C++ controls which copy to load and when to flush data and metadata to disk.
 Rust returns the full page range and the requested byte's displacement within the first page. A zero length
 rejects an empty request, an overflowing address or a rounded range spanning the full address space.
 [C++](../kernel/runtime/vma2_kpi.hpp) calls `ml_io_map` and accesses the registers.
+At `a49035a`, [RP1 interrupt setup](../crates/platform-rp1/src/msi.rs) began using the same
+[page library](../crates/kernel-io-pages/README.md) directly. Map the host first, validate the endpoint,
+then map MSI-X, the bridge and the interrupt controller in order. A failed mapping stops the sequence.
 
 **Startup.** The [startup adapter](../crates/kernel-runtime/native/startup_policy.hpp) lends Rust the discovery
 flag before querying the boot argument. This consumes the first attempt even if the board is disabled. A failed
@@ -3127,7 +3133,7 @@ separately from the hardware behavior they exercise.
 
 #### Which tests use FFI?
 
-The [Linux ARM64 run](#shared-firmware-reader-and-graphics-setup) covers 116 Rust cases across 22 unit targets,
+The [Linux ARM64 run](#rp1-mappings-air-globals-and-compositor-locking) covers 116 Rust cases across 22 unit targets,
 up from [105 across the same targets](#integrated-checks-at-229e0b4). Count the interface by following the caller.
 
 - The [eleven power cases](../crates/driver-power/src/tests.rs) call Rust directly, including the decimal
@@ -4505,6 +4511,37 @@ a value. Locked offline Cargo checks, both HEVC release configurations, freestan
 503 names. Each synthetic link selected 463 with 730 direct branches, 507,076 bytes of executable code
 and the existing x18 warning. Neither build includes the target kernel's real addresses or signature.
 Full signed builds and hardware verification remain open.
+
+### RP1 mappings, AIR globals and compositor locking
+
+**December 29, 2026 · Linux ARM64 · `a49035a`.**
+
+- At `e2e2877`, 152 global references produced identical output before and after the port, including
+  638,348 bytes of NIR and metadata and 21,320 bytes of diagnostics. Cases included shared alignment
+  and overflow, reused and exhausted sampler slots, aggregate padding, missing initializers and tables
+  from zero bytes to beyond 32-bit sizes. All 122 full translations matched.
+- At `7dbceb6`, six simulated graphics runs matched with native ASan and UBSan, with and without Rust
+  ASan. The comparisons excluded timing and disabled leak checks. Before and after the port, 229 cache
+  files and 11 command dumps matched. Both shader generators agreed on 29 hashes and 42,701 header bytes.
+  Both diagnostic settings of the Metal device compiled for ARM64 and Intel with the same 31 warnings.
+  Neither set of Darwin production archives imported a named C symbol supplied by Rust. The ordering fixture covers held
+  clears. Direct execution of `mfws_flush_for` remains open.
+- At `a49035a`, 315 simulated RP1 preparation traces matched both earlier Rust and retained C++. They
+  covered bank failures, address overflow and displacement, locks, register order and repeated setup.
+  A trial combining the static library and reusable code in one Cargo package lost the panic handler
+  when RP1 built alone and duplicated it when both drivers built. The separate safe library keeps each
+  handler with its driver. Both drivers built separately and together, and all 35 freestanding packages
+  built together with locked offline Cargo for `aarch64-unknown-none-softfloat` and with Bazel lint.
+
+The default, release, native Clang ASan and UBSan, and combined nightly Rust ASan and Clang profiles each
+passed 261 targets at `7dbceb6` and 263 at `a49035a`, skipping 28 macOS targets. The GCC sanitizer run at
+`2425270` passed 261. The combined runs covered 116 cases in 22 instrumented Rust unit binaries and
+instrumented accesses in 50 of 51 static libraries. The value-only NVRAM initializer remains the exception.
+Locked offline Cargo workspace checks, both HEVC panic configurations, fileset and notice checks passed.
+The 26 driver archives matched by project symbol across hosted Bazel, freestanding Bazel and freestanding
+Cargo builds. Of 503 names the synthetic link selected 463, with 730 direct branches. The executable
+section grew by 224 bytes to 507,300. Reserved-register checks passed with the existing compiler warning.
+The full kernel builds, signatures and final board checks remain open.
 
 ### Remaining native work and hardware gates
 
