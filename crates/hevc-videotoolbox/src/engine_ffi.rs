@@ -6,7 +6,19 @@
 
 use super::kernel::{Connection, Frame};
 use super::{Format, Job, Parser, Queue};
-use crate::engine_client::{Client as NativeClient, Info, Sand, Status};
+use crate::engine_client::{Info, Sand, Status};
+#[cfg(not(test))]
+use crate::provider_ffi;
+use crate::sample_abi::Kept;
+#[cfg(not(test))]
+use crate::software_session::{self, Session};
+
+#[cfg(not(test))]
+type Destination = *mut provider_ffi::Provider;
+#[cfg(test)]
+use crate::native_client::Client as Destination;
+#[cfg(test)]
+type Session = c_void;
 use crate::ffi::engine_samples::{Held, Snapshot};
 use crate::threads::*;
 use core::cell::UnsafeCell;
@@ -32,40 +44,72 @@ impl Image {
     }
 }
 
-// Only create() may turn an engine.h callback table into callable operations.
-// It requires every callback and its context to remain valid through teardown.
-pub(super) struct Client(NativeClient);
+// Only create() may turn the provider's address into callable operations.
+// The provider owns the engine and lives through its last nested emission.
+// The comparison replaces this address with a copy of the engine.h table.
+#[derive(Clone, Copy)]
+pub(super) struct Client(Destination);
 
+#[cfg(not(test))]
 impl Client {
     pub(super) fn note(&self, what: &CStr, value: i32) {
-        // SAFETY: engine.h allows synchronous notes on either thread, even under lock.
-        unsafe { (self.0.note)(what.as_ptr(), value) }
+        provider_ffi::note(what, value);
     }
 
+    /// # Safety
+    /// Lend the first sample's immutable header and snapshot through open.
+    unsafe fn start_software(&self, first: *const Kept) -> *mut Session {
+        // SAFETY: The live provider borrows only the geometry and parameter sets.
+        unsafe { provider_ffi::software_open(self.0, first) }
+    }
+
+    /// # Safety
+    /// Keep the synchronized frame alive and exclude writes through this copy.
+    unsafe fn copy_frame(&self, _: &Token, picture: &Sand, range: u32) -> Image {
+        // SAFETY: take synchronizes and lends one completed frame through this call.
+        Image(unsafe { provider_ffi::take(self.0, picture, range) })
+    }
+
+    pub(super) fn emit(&self, job: Job) {
+        // SAFETY: The worker dequeued this job exactly once before unlocking.
+        // The provider takes the token and image and may invalidate itself.
+        unsafe {
+            provider_ffi::emit(
+                self.0,
+                job.token.0,
+                job.status,
+                job.taken.0,
+                job.asynchronous,
+            )
+        };
+    }
+}
+
+impl Client {
     pub(super) fn wants(&self, sets: &Snapshot, length: u32) -> bool {
         if !sets.complete() {
             return true;
         }
         sets.with_probe(length, |first| {
-            // SAFETY: The callback borrows the temporary header only while
-            // opening. Its set reference is live through the matching close.
-            let session = unsafe { (self.0.software_open)(self.0.context, first) };
-            if session.is_null() {
-                return false;
-            }
-            // SAFETY: The constructor returned this session exclusively.
-            unsafe { (self.0.software_close)(session) };
-            true
+            // SAFETY: The temporary header and snapshot outlive the probe session.
+            unsafe { self.session(first) }.is_some()
+        })
+    }
+
+    /// # Safety
+    /// Supply a live sample or a temporary header with a retained snapshot.
+    unsafe fn session(&self, first: *const Kept) -> Option<Software> {
+        // SAFETY: Only the immutable fields are read synchronously during creation.
+        let session = NonNull::new(unsafe { self.start_software(first) })?;
+        Some(Software {
+            session,
+            client: *self,
         })
     }
 
     pub(super) fn open(&self, first: &Held) -> Option<Software> {
-        // SAFETY: The retained sample and context outlive this synchronous call.
-        let session = unsafe { (self.0.software_open)(self.0.context, first.address()) };
-        NonNull::new(session).map(|session| Software {
-            session,
-            client: self.0,
-        })
+        // SAFETY: The retained sample and provider outlive the synchronous call.
+        unsafe { self.session(first.address()) }
     }
 
     pub(super) fn take(
@@ -90,55 +134,38 @@ impl Client {
             width: info.width,
             height: info.height,
         };
-        // SAFETY: The frame is complete, synchronized and loaned to this worker
-        // until the callback finishes copying. Its use count still excludes writes.
-        Image(unsafe { (self.0.take)(self.0.context, token.0, &picture, info.full_range) })
-    }
-
-    pub(super) fn emit(&self, job: Job) {
-        // SAFETY: The worker dequeued this job exactly once before unlocking.
-        // Ownership of the token and any completed image passes to the callback.
-        unsafe {
-            (self.0.emit)(
-                self.0.context,
-                job.token.0,
-                job.status,
-                job.taken.0,
-                job.asynchronous,
-            )
-        };
+        // SAFETY: The worker still holds the completed frame's use count.
+        // The synchronized mapping and token live through the copy.
+        unsafe { self.copy_frame(token, &picture, info.full_range) }
     }
 }
 
 pub(super) struct Software {
-    session: NonNull<c_void>,
-    client: NativeClient,
+    session: NonNull<Session>,
+    client: Client,
 }
 
+#[cfg(not(test))]
 impl Software {
     pub fn give(&mut self, k: &Held, hidden: bool, reset: bool) {
-        // SAFETY: Only the worker uses this session. The software decoder
-        // retains the sample for any asynchronous use, per software.h.
-        unsafe { (self.client.software_give)(self.session.as_ptr(), k.address(), hidden, reset) };
+        // SAFETY: Only the worker uses this session. The decoder retains the
+        // sample for any asynchronous use before this call returns.
+        unsafe { software_session::give(self.session.as_ptr(), k.address(), hidden, reset) };
     }
+
     pub fn take(&mut self, k: &Held, status: &mut Status) -> Image {
-        // SAFETY: k remains live while the decoder waits, fills a valid
-        // mhe_status and transfers any image to this job.
+        // SAFETY: The worker retains k while the decoder waits for its image.
         Image(unsafe {
-            (self.client.software_take)(
-                self.client.context,
-                self.session.as_ptr(),
-                k.address(),
-                status,
-            )
+            provider_ffi::software_take(self.client.0, self.session.as_ptr(), k.address(), status)
         })
     }
 }
 
+#[cfg(not(test))]
 impl Drop for Software {
     fn drop(&mut self) {
         // SAFETY: We own the sole worker-side session reference.
-        unsafe { (self.client.software_close)(self.session.as_ptr()) }
+        unsafe { software_session::close(self.session.as_ptr()) }
     }
 }
 
@@ -447,15 +474,15 @@ pub(crate) fn available() -> bool {
 }
 
 /// # Safety
-/// The copied engine.h callbacks and context must stay valid through destruction
+/// The provider or copied callbacks must stay valid through destruction
 /// and all nested emissions. Only emit may reenter from the worker. Transfer
 /// the returned owner to destroy exactly once.
 pub(crate) unsafe fn create(
     data: &[u8],
-    client: &NativeClient,
+    destination: Destination,
     software: bool,
 ) -> Option<NonNull<Engine>> {
-    let client = Client(*client);
+    let client = Client(destination);
     let (queue, kernel, format) = Queue::create(data, &client, software).ok()?;
     let owner = Handle::new(client, kernel, queue)?;
     if let Some(format) = format {
@@ -515,10 +542,71 @@ pub(crate) unsafe fn destroy(raw: NonNull<Engine>) {
 }
 
 // The session comparison supplies an engine.h client in place of the provider.
-#[cfg(any(test, not(target_arch = "aarch64")))]
+#[cfg(test)]
 mod comparison {
     use super::*;
     use crate::ffi::input;
+    use crate::native_client::Client as NativeClient;
+
+    impl Client {
+        pub(in crate::engine) fn note(&self, what: &CStr, value: i32) {
+            // SAFETY: engine.h permits notes on either thread, even under lock.
+            unsafe { (self.0.note)(what.as_ptr(), value) }
+        }
+
+        pub(super) unsafe fn start_software(&self, first: *const Kept) -> *mut Session {
+            // SAFETY: The caller lends the header and snapshot throughout open.
+            unsafe { (self.0.software_open)(self.0.context, first.cast()) }
+        }
+
+        pub(super) unsafe fn copy_frame(&self, token: &Token, picture: &Sand, range: u32) -> Image {
+            // SAFETY: The worker holds both token and completed frame until return.
+            Image(unsafe { (self.0.take)(self.0.context, token.0, picture, range) })
+        }
+
+        pub(in crate::engine) fn emit(&self, job: Job) {
+            // SAFETY: The job transfers its one token and owned image after unlocking.
+            unsafe {
+                (self.0.emit)(
+                    self.0.context,
+                    job.token.0,
+                    job.status,
+                    job.taken.0,
+                    job.asynchronous,
+                )
+            };
+        }
+    }
+
+    impl Software {
+        pub fn give(&mut self, k: &Held, hidden: bool, reset: bool) {
+            let client = &self.client.0;
+            // SAFETY: The worker lends this session and retained sample to the script.
+            unsafe {
+                (client.software_give)(self.session.as_ptr(), k.address().cast(), hidden, reset)
+            };
+        }
+
+        pub fn take(&mut self, k: &Held, status: &mut Status) -> Image {
+            let client = &self.client.0;
+            // SAFETY: The callback returns a valid status and transfers the image.
+            Image(unsafe {
+                (client.software_take)(
+                    client.context,
+                    self.session.as_ptr(),
+                    k.address().cast(),
+                    status,
+                )
+            })
+        }
+    }
+
+    impl Drop for Software {
+        fn drop(&mut self) {
+            // SAFETY: The scripted session belongs exclusively to this worker.
+            unsafe { (self.client.0.software_close)(self.session.as_ptr()) }
+        }
+    }
 
     /// # Safety
     /// Lend the hvcC bytes immutably and a disjoint writable result on success.
@@ -555,7 +643,7 @@ mod comparison {
             let Some(data) = input(data, size) else {
                 return Status::Unsupported;
             };
-            let Some(owner) = create(data, client, software) else {
+            let Some(owner) = create(data, *client, software) else {
                 return Status::Unsupported;
             };
             out.write(owner.as_ptr());

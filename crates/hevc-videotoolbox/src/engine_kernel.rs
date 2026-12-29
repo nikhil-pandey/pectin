@@ -1,4 +1,4 @@
-//! Caller side of kern.h. One connection per engine and one set of buffers
+//! Decoder buffer ownership. One connection per engine and one set of buffers
 //! per coded format. CLOSE precedes unmapping even on a partial open.
 #![allow(
     unsafe_code,
@@ -6,7 +6,7 @@
 )]
 
 use super::{Format, Status};
-use crate::kern_ffi::{self as api, Buffer, Caps, Client, Job, Open};
+use crate::kern_ffi::{Buffer, Caps, Client, Job, Open};
 use crate::kern_v3d::{Submission, VERSION};
 use core::mem::{MaybeUninit, offset_of};
 use pectin_hevc_commands::{Sizes, sizes};
@@ -96,31 +96,14 @@ pub(super) struct Connection {
 
 impl Connection {
     pub fn connect() -> Option<Self> {
-        let mut out = MaybeUninit::uninit();
-        // SAFETY: Exclusive output. Success initializes a client we own until drop.
-        if !unsafe { api::mhk_connect(&mut out) } {
-            return None;
-        }
-        let mut conn = Self {
-            // SAFETY: The successful open wrote the entire client.
-            client: unsafe { out.assume_init() },
-            limits: Caps::default(),
-        };
-        conn.limits = conn.query()?;
-        Some(conn)
+        let client = Client::connect()?;
+        let mut limits = Caps::default();
+        client.query(&mut limits).then_some(Self { client, limits })
     }
 
     pub fn query(&self) -> Option<Caps> {
-        let mut out = MaybeUninit::uninit();
-        // SAFETY: This connection stays open and the query writes one complete reply.
-        unsafe { api::mhk_query(&self.client, &mut out).then(|| out.assume_init()) }
-    }
-
-    fn create(&self, size: u32) -> Option<Buffer> {
-        let mut out = MaybeUninit::uninit();
-        // SAFETY: The result remains owned by this session until close. The API
-        // releases partial mappings on failure and initializes the slot on success.
-        unsafe { api::mhk_create(&self.client, size as usize, &mut out).then(|| out.assume_init()) }
+        let mut caps = Caps::default();
+        self.client.query(&mut caps).then_some(caps)
     }
 
     pub fn submit(&self, command: &Command, serial: &mut u64) -> Submission {
@@ -130,20 +113,12 @@ impl Connection {
         // SAFETY: Pointer provenance covers the header and all FIFO words. The
         // command starts zeroed and the decoder writes every submitted entry.
         // The engine reserves the bitstream and all frames until completion.
-        unsafe { api::mhk_submit(&self.client, &raw const command.job, serial) }
+        unsafe { self.client.submit(&raw const command.job, serial) }
     }
 
     pub fn wait(&self, id: u32, serial: u64, micros: u32) -> u32 {
-        // SAFETY: A pending job prevents session replacement during the wait.
-        // The zero-time poll for abandoned jobs runs under the queue lock.
-        unsafe { api::mhk_wait(&self.client, id, serial, micros, None) }
-    }
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        // SAFETY: The last engine owner has released every mapping and session.
-        unsafe { api::mhk_disconnect(&mut self.client) }
+        // The pending job or the queue lock prevents session replacement.
+        self.client.wait(id, serial, micros).0
     }
 }
 
@@ -165,30 +140,29 @@ impl Session {
         if self.open {
             // SAFETY: No pending CPU users after drain. The kernel pins buffers
             // for abandoned jobs through their actual completion (hevc_uapi.h).
-            unsafe { api::mhk_close(&conn.client, self.id) };
+            unsafe { conn.client.close(self.id) };
         }
         self.open = false;
         self.width = 0;
         self.frames = 0;
         for buffer in self.frame.iter_mut().chain(&mut self.streams) {
             // SAFETY: Each mapping belongs to this connection or is still empty.
-            unsafe { api::mhk_destroy(&conn.client, buffer) };
+            unsafe { conn.client.destroy(buffer) };
         }
     }
 
     fn allocate(&mut self, conn: &Connection, mut open: Open) -> Option<u32> {
         for i in 0..open.frames as usize {
-            self.frame[i] = conn.create(self.sizes.output)?;
+            self.frame[i] = conn.client.create(self.sizes.output as usize)?;
             open.frame_bo[i] = self.frame[i].handle;
         }
         for i in 0..STREAMS {
-            self.streams[i] = conn.create(self.sizes.bitstream)?;
+            self.streams[i] = conn.client.create(self.sizes.bitstream as usize)?;
             open.bitstream_bo[i] = self.streams[i].handle;
         }
-        let mut id = MaybeUninit::uninit();
         // SAFETY: The descriptor names the buffers just allocated on this
         // client. On success our session owns all of them through close.
-        unsafe { api::mhk_open(&conn.client, &open, &mut id).then(|| id.assume_init()) }
+        unsafe { conn.client.open(&open) }
     }
 
     pub fn open(
@@ -260,7 +234,7 @@ impl Session {
 
     pub fn sync(&self, conn: &Connection, stream: usize) {
         // SAFETY: The feeder has finished writing this reserved bitstream.
-        unsafe { api::mhk_sync(&conn.client, &self.streams[stream]) };
+        unsafe { conn.client.sync(&self.streams[stream]) };
     }
 
     pub fn frame(&mut self, slot: usize) -> Frame {
@@ -287,7 +261,6 @@ impl Frame {
     pub fn synced(&self, conn: &Connection) -> Option<(*const u8, usize)> {
         // SAFETY: The worker has observed MH_DONE. It holds the frame through
         // the client's synchronous copy, before reuse or session replacement.
-        unsafe { api::mhk_sync(&conn.client, &self.buffer) }
-            .then_some((self.buffer.map, self.buffer.size))
+        unsafe { conn.client.sync(&self.buffer) }.then_some((self.buffer.map, self.buffer.size))
     }
 }

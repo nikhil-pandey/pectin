@@ -60,7 +60,11 @@ rust_static_library(
 rust_static_library(
     name = "sessions",
     testonly = True,
-    srcs = SESSION_SRCS,
+    srcs = SESSION_SRCS + [
+        "src/comparison/client.rs",
+        "src/comparison/kept.rs",
+        "src/comparison/kernel.rs",
+    ],
     crate_name = "pectin_hevc_sessions",
     edition = "2024",
     rustc_flags = ["--cfg=test"] + select({
@@ -81,7 +85,7 @@ rust_clippy_test(
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":hevc-videotoolbox"],
+    targets = [":hevc-videotoolbox", ":provider_test", ":sessions"],
 )
 
 test_suite(
@@ -104,6 +108,7 @@ rust_static_library(
     name = "provider_test",
     testonly = True,
     srcs = [
+        "src/comparison/client.rs",
         "src/engine_client.rs",
         "src/framework.rs",
         "src/hook.rs",

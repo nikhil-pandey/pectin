@@ -5,7 +5,7 @@
     reason = "late-bound VideoToolbox calls, pthread synchronization and retained C samples"
 )]
 
-use super::{CFRelease, Kept, free, kept_release, kept_retain, malloc};
+use super::{CFRelease, Kept, Sample, free, malloc};
 use crate::framework::{framework, symbol};
 use crate::software::{Deadline, MALFUNCTION, Time, Timing, decode_flags};
 use crate::threads::{
@@ -205,7 +205,7 @@ unsafe extern "C" fn finished(
         }
         pthread_mutex_unlock(lock);
         if first {
-            kept_release(k);
+            drop(Sample(k));
         }
     }
 }
@@ -214,7 +214,7 @@ unsafe extern "C" fn finished(
 /// CoreMedia returns the block's one retained sample exactly once at disposal.
 unsafe extern "C" fn unkeep(context: Context, _: Context, _: usize) {
     // SAFETY: The block owns this reference independently of the callback.
-    unsafe { kept_release(context.cast()) };
+    drop(Sample(context.cast()));
 }
 
 /// # Safety
@@ -332,14 +332,7 @@ pub(crate) unsafe fn open(first: *const Kept, attributes: Object) -> *mut Sessio
 /// The worker owns the session and lends a live sample once per session, in
 /// decode order (software.h). Any previous session using it must already be
 /// closed. Its bytes remain immutable through block disposal.
-// SAFETY: The engine copies this C callback. The comparison also calls it by name.
-#[cfg_attr(
-    any(test, not(target_arch = "aarch64")),
-    unsafe(export_name = "mhs_give")
-)]
-pub(crate) unsafe extern "C" fn give(session: Context, sample: Context, hidden: bool, reset: bool) {
-    let s = session.cast::<Session>();
-    let k = sample.cast::<Kept>();
+pub(crate) unsafe fn give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bool) {
     // SAFETY: The previous session is quiescent. Any untaken image still owns
     // a retain. The new callback is not registered until DecodeFrame.
     let (vt, time, size) = unsafe {
@@ -359,10 +352,10 @@ pub(crate) unsafe extern "C" fn give(session: Context, sample: Context, hidden: 
     };
     let mut block = null();
     let mut sample = null();
-    // SAFETY: kept_new places size bytes after the header. CoreMedia copies the
+    // SAFETY: Sample::new places size bytes after the header. CoreMedia copies the
     // block source and timing, and unkeep balances the block's extra reference.
     let mut status = unsafe {
-        kept_retain(k);
+        Sample::retain(k).into_raw();
         let result = (vt.CMBlockBufferCreateWithMemoryBlock)(
             null(),
             k.add(1).cast(),
@@ -375,7 +368,7 @@ pub(crate) unsafe extern "C" fn give(session: Context, sample: Context, hidden: 
             &mut block,
         );
         if result != 0 {
-            kept_release(k);
+            drop(Sample(k));
             result
         } else {
             (vt.CMSampleBufferCreateReady)(
@@ -397,7 +390,7 @@ pub(crate) unsafe extern "C" fn give(session: Context, sample: Context, hidden: 
         if status == 0 && reset {
             (vt.CMSetAttachment)(sample, *vt.reset, kCFBooleanTrue, 1);
         }
-        kept_retain(k);
+        Sample::retain(k).into_raw();
         if status == 0 {
             status = (vt.VTDecompressionSessionDecodeFrame)(
                 (*s).session,
@@ -467,22 +460,9 @@ pub(crate) unsafe fn take(s: *mut Session, k: *mut Kept) -> (Context, i32) {
 }
 
 /// # Safety
-/// The sole worker transfers a session from open. No other worker call may
-/// overlap close. Only VideoToolbox callbacks may still be in flight.
-// SAFETY: The engine copies this C callback. The comparison also calls it by name.
-#[cfg_attr(
-    any(test, not(target_arch = "aarch64")),
-    unsafe(export_name = "mhs_close")
-)]
-pub(crate) unsafe extern "C" fn software_close(session: Context) {
-    // SAFETY: The engine hands back the session from open after its last use.
-    unsafe { close(session.cast()) };
-}
-
-/// # Safety
 /// Take sole ownership of an initialized session, including a partially
 /// opened session whose mutex and condition variable have been initialized.
-unsafe fn close(s: *mut Session) {
+pub(crate) unsafe fn close(s: *mut Session) {
     // SAFETY: Wait and invalidate before destroying the callback context.
     // Each non-null session and format is owned by its create call.
     unsafe {
@@ -502,7 +482,7 @@ unsafe fn close(s: *mut Session) {
         while !(*s).owed.is_null() {
             let k = (*s).owed;
             (*s).owed = (*k).later;
-            kept_release(k);
+            drop(Sample(k));
         }
         pthread_cond_destroy(&raw mut (*s).change);
         pthread_mutex_destroy(&raw mut (*s).lock);
@@ -510,9 +490,23 @@ unsafe fn close(s: *mut Session) {
     }
 }
 
-#[cfg(any(test, not(target_arch = "aarch64")))]
+#[cfg(test)]
 mod comparison {
     use super::*;
+
+    // SAFETY: The scripted worker lends a live session and a retained sample in decode order.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mhs_give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bool) {
+        // SAFETY: The previous session has closed and this session gets the sample once.
+        unsafe { give(s, k, hidden, reset) };
+    }
+
+    // SAFETY: The scripted worker returns the session after its last use.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mhs_close(s: *mut Session) {
+        // SAFETY: No other worker call overlaps close.
+        unsafe { close(s) };
+    }
 
     // SAFETY: This is the no-argument software.h resolver.
     #[unsafe(no_mangle)]

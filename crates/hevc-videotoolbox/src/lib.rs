@@ -22,23 +22,35 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
+// The Intel Metal slice omits HEVC. The session comparisons run on either host.
+#[cfg(any(test, target_arch = "aarch64"))]
 mod engine;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod engine_client;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod ffi;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod framework;
-// Only ARM Metal slices include the provider and its NEON converter.
-// The portable session comparisons also run without a provider.
 #[cfg(all(not(test), target_arch = "aarch64"))]
 mod hook;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod kept;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod kern_ffi;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod kern_v3d;
+#[cfg(test)]
+#[path = "comparison/client.rs"]
+mod native_client;
 #[cfg(all(not(test), target_arch = "aarch64"))]
 mod provider;
 #[cfg(all(not(test), target_arch = "aarch64"))]
 mod provider_ffi;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod sample_abi;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod software;
+#[cfg(any(test, target_arch = "aarch64"))]
 mod threads;
 
 #[cfg(all(not(test), target_arch = "aarch64"))]

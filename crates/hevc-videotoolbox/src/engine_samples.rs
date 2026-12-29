@@ -5,9 +5,8 @@
     reason = "Share the intrusive, reference-counted kept.h allocations"
 )]
 
-use super::{Kept, List, Sample, Sets, kept_new, kept_retain, kept_sets_add, kept_sets_release};
+use super::{Kept, List, Sample, Sets, add_set, release_sets};
 use crate::kept;
-use core::ffi::c_void;
 use core::mem::zeroed;
 use core::ops::Deref;
 
@@ -17,7 +16,7 @@ pub(crate) struct Snapshot(*mut Sets);
 impl Snapshot {
     pub fn add(&mut self, nal: &[u8]) -> bool {
         // SAFETY: Exclusive owner of the slot. The NAL is live through the copy.
-        unsafe { kept_sets_add(&mut self.0, nal.as_ptr(), nal.len()) }
+        unsafe { add_set(&mut self.0, nal) }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -36,13 +35,13 @@ impl Snapshot {
         types == 7
     }
 
-    pub fn with_probe<T>(&self, length: u32, open: impl FnOnce(*const c_void) -> T) -> T {
+    pub fn with_probe<T>(&self, length: u32, open: impl FnOnce(*const Kept) -> T) -> T {
         // SAFETY: All fields accept zero and software_open only reads length,
         // sets and the zeroed format. The snapshot stays live for the call.
         let mut first: Kept = unsafe { zeroed() };
         first.length = length;
         first.sets = self.0;
-        open((&raw const first).cast())
+        open(&raw const first)
     }
 
     fn retain(&self) -> *mut Sets {
@@ -57,7 +56,7 @@ impl Snapshot {
 impl Drop for Snapshot {
     fn drop(&mut self) {
         // SAFETY: We exclusively return this reference, or null for an empty set.
-        unsafe { kept_sets_release(self.0) }
+        unsafe { release_sets(self.0) }
     }
 }
 
@@ -65,9 +64,7 @@ pub(crate) struct Input(Sample);
 
 impl Input {
     pub fn new(data: &[u8], length: u32) -> Option<Self> {
-        // SAFETY: The input slice covers all bytes copied by kept_new.
-        let raw = unsafe { kept_new(data.as_ptr(), data.len(), length) };
-        (!raw.is_null()).then(|| Self(Sample(raw)))
+        Sample::new(data, length).map(Self)
     }
 
     pub fn prepare(self, sets: &Snapshot, number: u64, reset: bool) -> Queued {
@@ -113,8 +110,8 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    pub fn address(&self) -> *mut c_void {
-        self.sample.0.cast()
+    pub fn address(&self) -> *mut Kept {
+        self.sample.0
     }
     pub fn kind(&self) -> u32 {
         self.sample.kind()
@@ -126,7 +123,7 @@ impl Held {
     pub fn retain(&self) -> Self {
         Self {
             // SAFETY: The parent reference lives through this atomic increment.
-            sample: Sample(unsafe { kept_retain(self.sample.0) }),
+            sample: unsafe { Sample::retain(self.sample.0) },
         }
     }
 
@@ -161,7 +158,7 @@ impl Held {
     }
 
     pub fn flags(&self) -> kept::Flags {
-        // SAFETY: Read only classification fields fixed by kept_new. In
+        // SAFETY: Read only classification fields fixed at allocation. In
         // particular, never borrow the header across writes by software_give.
         unsafe {
             let k = self.sample.0;
@@ -204,7 +201,7 @@ impl History {
             // owns each link. The returned reference can outlive this borrow.
             unsafe {
                 let sample = Held {
-                    sample: Sample(kept_retain(next)),
+                    sample: Sample::retain(next),
                 };
                 next = (*next).next;
                 Some(sample)

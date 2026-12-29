@@ -11,6 +11,8 @@
 mod engine_client;
 mod framework;
 mod hook;
+#[path = "comparison/client.rs"]
+mod native_client;
 mod provider;
 mod provider_ffi;
 mod sample_abi;
@@ -21,14 +23,16 @@ mod sample_abi;
 mod software;
 
 // Only this target binds the provider's session operations to the scripts in
-// provider_parity.c. Its callbacks use the same engine.h table as production.
+// provider_parity.c. Only these scripted calls need the engine.h table.
 #[allow(
     unsafe_code,
     reason = "scripted engine.h symbols from provider_parity.c"
 )]
 mod engine {
-    use crate::engine_client::{Client, Info, Status};
-    use core::ffi::c_void;
+    use crate::engine_client::{Info, Sand, Status};
+    use crate::native_client::Client;
+    use crate::{provider_ffi, software_session};
+    use core::ffi::{CStr, c_char, c_void};
     use core::ptr::{NonNull, null_mut};
 
     pub(crate) type Engine = c_void;
@@ -75,13 +79,61 @@ mod engine {
         (status == Status::Ok).then_some(info)
     }
 
+    type Object = *mut c_void;
+
+    unsafe extern "C" fn take(p: Object, _: Object, picture: &Sand, range: u32) -> Object {
+        // SAFETY: The script lends a synchronized frame to its live provider.
+        unsafe { provider_ffi::take(p.cast(), picture, range) }
+    }
+
+    unsafe extern "C" fn emit(
+        p: Object,
+        token: Object,
+        status: Status,
+        image: Object,
+        asynchronous: bool,
+    ) {
+        // SAFETY: The script transfers the accepted token and owned image once.
+        unsafe { provider_ffi::emit(p.cast(), token, status, image, asynchronous) }
+    }
+
+    unsafe extern "C" fn software_open(p: Object, first: *const c_void) -> Object {
+        // SAFETY: Both provider and immutable sample fields survive the call.
+        unsafe { provider_ffi::software_open(p.cast(), first.cast()) }
+    }
+
+    unsafe extern "C" fn software_take(
+        p: Object,
+        session: Object,
+        sample: Object,
+        status: &mut Status,
+    ) -> Object {
+        // SAFETY: The script lends a live session, retained sample and status slot.
+        unsafe { provider_ffi::software_take(p.cast(), session, sample.cast(), status) }
+    }
+
+    unsafe extern "C" fn note(what: *const c_char, value: i32) {
+        // SAFETY: engine.h lends a terminated message through this call.
+        provider_ffi::note(unsafe { CStr::from_ptr(what) }, value);
+    }
+
     /// # Safety
     /// Keep the copied client and its context live until the script destroys the engine.
     pub(crate) unsafe fn create(
         data: &[u8],
-        client: &Client,
+        provider: *mut provider_ffi::Provider,
         software: bool,
     ) -> Option<NonNull<Engine>> {
+        let client = Client {
+            context: provider.cast(),
+            take,
+            emit,
+            software_open,
+            software_give: software_session::give,
+            software_take,
+            software_close: software_session::software_close,
+            note,
+        };
         let mut engine = null_mut();
         let create = if software {
             mhe_create_software
@@ -89,7 +141,7 @@ mod engine {
             mhe_create
         };
         // SAFETY: The caller supplies the callbacks. The script writes the owner on success.
-        let status = unsafe { create(data.as_ptr(), data.len(), client, &mut engine) };
+        let status = unsafe { create(data.as_ptr(), data.len(), &client, &mut engine) };
         if status != Status::Ok {
             return None;
         }
@@ -127,6 +179,7 @@ mod software_session {
     use core::ffi::c_void;
 
     type Context = *mut c_void;
+    pub(crate) type Session = c_void;
 
     // SAFETY: The script checks the attributes, borrows each Kept for one call
     // and returns a retained image or null via the software.h interface.

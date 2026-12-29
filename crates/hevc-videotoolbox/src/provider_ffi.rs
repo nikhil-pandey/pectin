@@ -1,4 +1,4 @@
-//! WebKit's VTVideoDecoderSPI and the engine.h callbacks. CoreMedia provides
+//! WebKit's VTVideoDecoderSPI and the decoder session. CoreMedia provides
 //! the storage, the session caller owns the engine and format, and only the
 //! worker uses the pool after start. Never borrow the whole provider during
 //! a callback. An emission may synchronously invalidate the decoder.
@@ -7,7 +7,7 @@
     reason = "dyld notification, CoreFoundation ownership and VideoToolbox SPI"
 )]
 
-use crate::engine_client::{ASYNCHRONOUS, Client, Planes, Sand, Status};
+use crate::engine_client::{ASYNCHRONOUS, Planes, Sand, Status};
 use crate::framework::{framework, symbol};
 use crate::hook;
 use crate::provider::*;
@@ -25,7 +25,7 @@ type Note = unsafe extern "C" fn(*const c_char, i32);
 type Factory = unsafe extern "C" fn(u32, Object, *mut Context) -> i32;
 
 #[repr(C)]
-struct Provider {
+pub(crate) struct Provider {
     session: Context,
     engine: Option<NonNull<engine::Engine>>,
     format: Object,
@@ -155,18 +155,14 @@ unsafe fn vt() -> &'static Api {
     unsafe { &*(&raw const API).cast::<Api>() }
 }
 
-// SAFETY: provider.h's optional hook is installed once by the constructor
-// before registering callbacks. Clients may only change it while quiescent.
-#[unsafe(no_mangle)]
-static mut mhp_note: Option<Note> = None;
+// The constructor installs the native logger before publishing any callback.
+static mut LOGGER: Option<Note> = None;
 
-/// # Safety
-/// The engine lends a terminated message for this call.
-unsafe extern "C" fn note(what: *const c_char, value: i32) {
+pub(crate) fn note(what: &CStr, value: i32) {
     // SAFETY: The constructor's function lives for the life of the bundle.
-    if let Some(log) = unsafe { mhp_note } {
+    if let Some(log) = unsafe { LOGGER } {
         // SAFETY: No reference to the message escapes the logging call.
-        unsafe { log(what, value) };
+        unsafe { log(what.as_ptr(), value) };
     }
 }
 
@@ -336,18 +332,13 @@ unsafe fn fresh(p: *mut Provider, pixels: Pixels) -> Option<Owned> {
 /// # Safety
 /// The worker lends a live provider and a synchronized, unmapped-for-write
 /// frame until this call returns. Transfer the resulting image to emit.
-unsafe extern "C" fn take(
-    context: Context,
-    _: Context,
-    picture: &Sand,
-    full_range: u32,
-) -> Context {
+pub(crate) unsafe fn take(p: *mut Provider, picture: &Sand, full_range: u32) -> Context {
     let pixels = Pixels::new(picture.depth, full_range, picture.width, picture.height);
     // SAFETY: The freshly allocated buffer has the requested dimensions and
     // two planes. The lock grants exclusive access through conversion, and
     // the SAND converter validates both row strides before writing.
     unsafe {
-        let Some(image) = fresh(context.cast(), pixels) else {
+        let Some(image) = fresh(p, pixels) else {
             return null_mut();
         };
         let vt = vt();
@@ -373,8 +364,7 @@ unsafe extern "C" fn take(
 
 /// # Safety
 /// Lend a live retained kept.h sample or the constructor's probe header.
-unsafe fn crop(sample: Object) -> Crop {
-    let k = sample.cast::<Kept>();
+unsafe fn crop(k: *const Kept) -> Crop {
     // SAFETY: Only immutable geometry is read, never software callback fields.
     unsafe {
         Crop {
@@ -389,8 +379,10 @@ unsafe fn crop(sample: Object) -> Crop {
 /// # Safety
 /// The engine supplies its live context and a retained first sample. The
 /// returned software session belongs to the worker through software_close.
-unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
-    let p = context.cast::<Provider>();
+pub(crate) unsafe fn software_open(
+    p: *mut Provider,
+    first: *const Kept,
+) -> *mut software_session::Session {
     // SAFETY: The software decoder borrows the header and attributes during creation.
     // Use the client pool directly when no extra cropping is required.
     unsafe {
@@ -403,7 +395,7 @@ unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
             let Some(attributes) = wish(whole) else {
                 return null_mut();
             };
-            return software_session::open(first.cast(), attributes.0).cast();
+            return software_session::open(first, attributes.0);
         }
         if offer(p, crop.pixels) != 0 {
             return null_mut();
@@ -413,11 +405,7 @@ unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
         if pool.is_null() {
             return null_mut();
         }
-        software_session::open(
-            first.cast(),
-            (vt.CVPixelBufferPoolGetPixelBufferAttributes)(pool),
-        )
-        .cast()
+        software_session::open(first, (vt.CVPixelBufferPoolGetPixelBufferAttributes)(pool))
     }
 }
 
@@ -485,16 +473,15 @@ unsafe fn cut(p: *mut Provider, source: Context, crop: &Crop) -> Option<Owned> {
 /// # Safety
 /// The sole worker lends its session and a sample submitted to that session.
 /// Transfer any returned image to emit exactly once.
-unsafe extern "C" fn software_take(
-    context: Context,
-    session: Context,
-    sample: Context,
+pub(crate) unsafe fn software_take(
+    p: *mut Provider,
+    session: *mut software_session::Session,
+    sample: *mut Kept,
     status: &mut Status,
 ) -> Context {
-    let p = context.cast::<Provider>();
     // SAFETY: The worker supplies the session from software_open and its
     // retained sample. Completion transfers any retained buffer to us.
-    let (b, result) = unsafe { software_session::take(session.cast(), sample.cast()) };
+    let (b, result) = unsafe { software_session::take(session, sample) };
     *status = software_status(result);
     if b.is_null() {
         return null_mut();
@@ -529,8 +516,8 @@ unsafe extern "C" fn software_take(
 /// # Safety
 /// The worker passes one accepted token, its owned image or null, and the
 /// live session context. The session may synchronously invalidate itself.
-unsafe extern "C" fn emit(
-    context: Context,
+pub(crate) unsafe fn emit(
+    p: *mut Provider,
     token: Context,
     status: Status,
     taken: Context,
@@ -539,7 +526,7 @@ unsafe extern "C" fn emit(
     // SAFETY: Read the session before emitting. Do not access the provider
     // afterward. The image is borrowed by VideoToolbox only through the call.
     unsafe {
-        let session = (*context.cast::<Provider>()).session;
+        let session = (*p).session;
         (vt().VTDecoderSessionEmitDecodedFrame)(
             session,
             token,
@@ -576,17 +563,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
     let Some(header) = (unsafe { copy_hvcc(format) }) else {
         return UNSUPPORTED;
     };
-    let client = Client {
-        context: p.cast(),
-        take,
-        emit,
-        software_open,
-        software_give: software_session::give,
-        software_take,
-        software_close: software_session::software_close,
-        note,
-    };
-    // SAFETY: Start owns the engine slot. The new engine copies the client
+    // SAFETY: Start owns the engine slot. The new engine borrows the provider
     // and can synchronously request software attributes during creation.
     // Publish the owner only when creation has returned.
     let (software, info) = unsafe {
@@ -597,7 +574,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
         if (software || info.is_some())
             && let Some(data) = data
         {
-            (*p).engine = engine::create(data, &client, software);
+            (*p).engine = engine::create(data, p, software);
         }
         (software, info)
     };
@@ -626,8 +603,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
                 c"start in software"
             } else {
                 c"start"
-            }
-            .as_ptr(),
+            },
             result,
         );
         result
@@ -636,9 +612,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
 
 /// # Safety
 /// CoreMedia serializes teardown and keeps the object's derived storage live.
-// SAFETY: This is the CMBaseClass invalidate slot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
+unsafe fn invalidate(object: Context) {
     // SAFETY: Detach the engine before draining callbacks. Destruction also
     // handles calls from emit itself. Release the retained format only once.
     unsafe {
@@ -651,6 +625,15 @@ unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
         }
         (*p).format = null();
     }
+}
+
+/// # Safety
+/// CoreMedia serializes teardown and keeps the object's derived storage live.
+// SAFETY: This is the CMBaseClass invalidate slot.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
+    // SAFETY: The current decoder owns this storage throughout invalidation.
+    unsafe { invalidate(object) };
     0
 }
 
@@ -660,7 +643,7 @@ unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mhp_finalize(object: Context) {
     // SAFETY: Finalization also works after an earlier invalidate.
-    unsafe { mhp_invalidate(object) };
+    unsafe { invalidate(object) };
 }
 
 /// # Safety
@@ -872,7 +855,7 @@ unsafe fn make(codec: u32, allocator: Object, out: *mut Context, software: bool)
             || (!software && !engine::available())
         {
             if !software {
-                note(c"factory refused".as_ptr(), codec as i32);
+                note(c"factory refused", codec as i32);
             }
             return UNSUPPORTED;
         }
@@ -949,8 +932,7 @@ unsafe fn enter(codec: u32, name: Object, hardware: bool) {
                 c"registered"
             } else {
                 c"registered without hardware"
-            }
-            .as_ptr(),
+            },
             result,
         );
     }
@@ -991,14 +973,6 @@ unsafe extern "C" fn image_added(header: Object, _: isize) {
     }
 }
 
-// SAFETY: provider.h exposes this no-argument initializer.
-#[unsafe(no_mangle)]
-extern "C" fn mhp_install() {
-    // SAFETY: dyld takes a process-lifetime C callback, including for images
-    // already mapped when the Metal plug-in was loaded.
-    unsafe { _dyld_register_func_for_add_image(image_added) };
-}
-
 /// # Safety
 /// The plug-in constructor passes a nullable terminated process name and a
 /// process-lifetime logging callback before any provider call is possible.
@@ -1009,7 +983,10 @@ unsafe extern "C" fn mhp_start(program: *const c_char, log: Note) {
     let name = (!program.is_null()).then(|| unsafe { CStr::from_ptr(program) });
     if hook::install_in(name) {
         // SAFETY: Only the constructor writes the note hook, before publication.
-        unsafe { mhp_note = Some(log) };
-        mhp_install();
+        // dyld takes a process-lifetime callback, including for images already loaded.
+        unsafe {
+            LOGGER = Some(log);
+            _dyld_register_func_for_add_image(image_added);
+        }
     }
 }

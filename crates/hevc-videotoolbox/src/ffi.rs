@@ -1,9 +1,12 @@
-//! Ownership and C layout for media/hevc/src/kept.h.
+//! Own intrusive samples and immutable parameter snapshots shared with the software decoder.
 #![allow(
     unsafe_code,
-    reason = "C owns intrusive links and references to variable-size allocations"
+    reason = "Shared references to variable-size sample and parameter allocations"
 )]
 
+#[cfg(test)]
+#[path = "comparison/kept.rs"]
+mod comparison;
 #[path = "engine_samples.rs"]
 pub(crate) mod engine_samples;
 #[path = "software_ffi.rs"]
@@ -24,8 +27,8 @@ fn retain_reference(refs: &AtomicU32) {
         .expect("HEVC reference count overflow");
 }
 
-// SAFETY: The C allocator owns both flexible arrays. The engine links CoreFoundation
-// and software.c stores a retained CVImageBufferRef in the image field.
+// SAFETY: malloc owns both flexible arrays. The software decoder stores a
+// retained CVImageBufferRef in the image field until consumed or released.
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
@@ -72,6 +75,7 @@ fn allocate<T>(payload: usize) -> *mut T {
 
 /// # Safety
 /// Nonempty inputs must be readable, initialized and immutable for the borrow.
+#[cfg(test)]
 pub(crate) unsafe fn input<'a>(data: *const u8, size: usize) -> Option<&'a [u8]> {
     if size == 0 {
         return Some(&[]);
@@ -84,23 +88,10 @@ pub(crate) unsafe fn input<'a>(data: *const u8, size: usize) -> Option<&'a [u8]>
 }
 
 /// # Safety
-/// The NAL must be readable and immutable for the call.
-// SAFETY: This is the kept.h identifier entry point used by engine.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_set_id(nal: *const u8, size: usize) -> u32 {
-    // SAFETY: The caller lends this NAL during identification.
-    unsafe { input(nal, size) }
-        .and_then(kept::identify)
-        .map_or(255, |(key, _)| u32::from(key & 255))
-}
-
-/// # Safety
-/// A non-null pointer must transfer one live reference from kept_sets_add.
-// SAFETY: This matches the nullable release function in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_sets_release(sets: *mut Sets) {
-    // SAFETY: The transferred reference keeps the aligned atomic alive. The C engine
-    // also increments this count atomically, and only its last owner frees storage.
+/// Return a single reference or null for an empty snapshot.
+unsafe fn release_sets(sets: *mut Sets) {
+    // SAFETY: The transferred reference keeps the aligned atomic alive.
+    // Only the last owner frees the storage.
     if !sets.is_null() && unsafe { (*sets).refs.fetch_sub(1, SeqCst) } == 1 {
         // SAFETY: This was the last reference to a malloc allocation.
         unsafe { free(sets.cast()) };
@@ -147,15 +138,8 @@ fn make_sets(entries: &[Entry<'_>], layers: u32) -> *mut Sets {
 }
 
 /// # Safety
-/// The slot must be exclusive and either empty or own one live immutable set
-/// snapshot. The NAL must remain readable until the new snapshot is copied.
-// SAFETY: This matches the copy-on-write slot and return contract in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_sets_add(slot: &mut *mut Sets, nal: *const u8, size: usize) -> bool {
-    // SAFETY: The caller lends the complete NAL during this update.
-    let Some(nal) = (unsafe { input(nal, size) }) else {
-        return false;
-    };
+/// The exclusive slot owns a reference to an immutable snapshot or is empty.
+unsafe fn add_set(slot: &mut *mut Sets, nal: &[u8]) -> bool {
     let Some((key, mut layers)) = kept::identify(nal) else {
         return true;
     };
@@ -179,126 +163,77 @@ unsafe extern "C" fn kept_sets_add(slot: &mut *mut Sets, nal: *const u8, size: u
         return false;
     }
     // SAFETY: No borrowed bytes of the old snapshot are used after this point.
-    unsafe { kept_sets_release(*slot) };
+    unsafe { release_sets(*slot) };
     *slot = new;
     true
 }
 
-/// # Safety
-/// Supply a live sample, an exclusive initialized cursor, and two disjoint
-/// writable output slots. Successful results borrow the sample's payload.
-// SAFETY: This matches kept.h, including untouched outputs on error and end.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_next(
-    sample: *const Kept,
-    at: &mut usize,
-    nal: *mut *const u8,
-    size: *mut usize,
-) -> i32 {
-    // SAFETY: kept_new initialized the entire trailing allocation. Read only
-    // immutable fields since software callbacks may be updating other fields.
-    let (data, length) = unsafe {
-        (
-            slice::from_raw_parts(sample.add(1).cast(), (*sample).size),
-            (*sample).length,
-        )
-    };
-    match kept::next(data, length, at) {
-        Ok(Some(bytes)) => {
-            // SAFETY: The caller owns the output slots, which may be uninitialized.
-            unsafe {
-                nal.write(bytes.as_ptr());
-                size.write(bytes.len());
-            }
-            1
-        }
-        Ok(None) => 0,
-        Err(()) => -1,
-    }
-}
-
-/// # Safety
-/// The sample bytes must be readable and immutable for the call. Transfer the
-/// returned reference to kept_add or balance it with kept_release.
-// SAFETY: The result is the native flexible-array allocation described by kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_new(data: *const u8, size: usize, length: u32) -> *mut Kept {
-    // SAFETY: The engine provides the complete sample for the duration of the call.
-    let Some(data) = (unsafe { input(data, size) }) else {
-        return null_mut();
-    };
-    let raw = allocate::<Kept>(size);
-    if raw.is_null() {
-        return raw;
-    }
-    let flags = kept::inspect(data, length);
-    // SAFETY: We exclusively own a zeroed header and exactly size bytes after it.
-    // No callback can acquire this sample until the completed header is returned.
-    unsafe {
-        (*raw).refs = AtomicU32::new(1);
-        (*raw).size = size;
-        (*raw).length = length;
-        (*raw).kind = flags.kind;
-        (*raw).broken = flags.broken;
-        (*raw).disposable = flags.disposable;
-        (*raw).temporal = flags.temporal;
-        (*raw).joins = flags.joins;
-        ptr::copy_nonoverlapping(data.as_ptr(), raw.add(1).cast(), size);
-    }
-    raw
-}
-
-/// # Safety
-/// The caller holds a live sample reference and must balance the added one.
-// SAFETY: This is the non-null retained reference contract in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_retain(sample: *mut Kept) -> *mut Kept {
-    // SAFETY: The existing owner keeps the atomic alive during the increment.
-    unsafe { retain_reference(&(*sample).refs) };
-    sample
-}
-
-/// # Safety
-/// Transfer one live reference or null. Non-null sets and image fields must
-/// carry their own retained references when the last sample owner releases it.
-// SAFETY: This is the nullable release contract in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_release(sample: *mut Kept) {
-    // SAFETY: Only the atomic is accessed until exclusive ownership is established.
-    if sample.is_null() || unsafe { (*sample).refs.fetch_sub(1, SeqCst) } != 1 {
-        return;
-    }
-    // SAFETY: We now own the last reference. engine.c retains the snapshot and
-    // software.c retains the image until mhs_take clears it or we release it here.
-    unsafe {
-        kept_sets_release((*sample).sets);
-        if !(*sample).image.is_null() {
-            CFRelease((*sample).image);
-        }
-        free(sample.cast());
-    }
-}
-
-// One reference transferred from the engine, never a borrow of the whole struct.
-// software.c can concurrently update done, image, later and status.
+// Never borrow the whole header. The software decoder can update done, image,
+// later and status concurrently while another owner reads immutable fields.
 pub(super) struct Sample(*mut Kept);
 
 impl Sample {
+    fn new(data: &[u8], length: u32) -> Option<Self> {
+        let size = data.len();
+        let raw = allocate::<Kept>(size);
+        if raw.is_null() {
+            return None;
+        }
+        let flags = kept::inspect(data, length);
+        // SAFETY: We exclusively own a zeroed header and exactly size bytes after it.
+        // No callback can acquire this sample until the completed header is returned.
+        unsafe {
+            (*raw).refs = AtomicU32::new(1);
+            (*raw).size = size;
+            (*raw).length = length;
+            (*raw).kind = flags.kind;
+            (*raw).broken = flags.broken;
+            (*raw).disposable = flags.disposable;
+            (*raw).temporal = flags.temporal;
+            (*raw).joins = flags.joins;
+            ptr::copy_nonoverlapping(data.as_ptr(), raw.add(1).cast(), size);
+        }
+        Some(Self(raw))
+    }
+
+    fn into_raw(self) -> *mut Kept {
+        ManuallyDrop::new(self).0
+    }
+
+    /// # Safety
+    /// Hold a live reference through the increment.
+    unsafe fn retain(sample: *mut Kept) -> Self {
+        // SAFETY: The existing owner keeps the atomic alive during the increment.
+        unsafe { retain_reference(&(*sample).refs) };
+        Self(sample)
+    }
+
     pub fn kind(&self) -> u32 {
         // SAFETY: The sample owns a reference and the kind is immutable.
         unsafe { (*self.0).kind }
     }
 
     pub fn reset(&self) -> bool {
-        // SAFETY: engine.c initializes reset before handing off the sample.
+        // SAFETY: The feeder initializes reset before handing off the sample.
         unsafe { (*self.0).reset }
     }
 }
 
 impl Drop for Sample {
     fn drop(&mut self) {
-        // SAFETY: A sample not transferred to the list still owns its reference.
-        unsafe { kept_release(self.0) };
+        let sample = self.0;
+        // SAFETY: Only the atomic is accessed until exclusive ownership is established.
+        if unsafe { (*sample).refs.fetch_sub(1, SeqCst) } != 1 {
+            return;
+        }
+        // SAFETY: The last owner releases the snapshot and any image left by software decoding.
+        unsafe {
+            release_sets((*sample).sets);
+            if !(*sample).image.is_null() {
+                CFRelease((*sample).image);
+            }
+            free(sample.cast());
+        }
     }
 }
 
@@ -336,7 +271,7 @@ impl List {
     }
 
     pub fn push(&mut self, sample: Sample, cra: bool) {
-        let raw = ManuallyDrop::new(sample).0;
+        let raw = sample.into_raw();
         // SAFETY: The incoming sample transfers its reference to the list. Both
         // next fields are exclusively owned here. The old tail, if any, is live.
         unsafe {
@@ -353,29 +288,4 @@ impl List {
             self.cra = raw;
         }
     }
-}
-
-/// # Safety
-/// Supply an exclusively borrowed, zero-initialized or previously maintained
-/// list and transfer a live sample reference whose next field is unlinked.
-// SAFETY: engine.c serializes list changes and transfers the job's reference.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_add(list: &mut List, sample: *mut Kept) {
-    kept::add(list, Sample(sample));
-}
-
-/// # Safety
-/// Exclusively lend a zero-initialized or previously maintained list and links.
-// SAFETY: The native list owns one reference per member as specified in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_clear(list: &mut List) {
-    list.clear(false);
-}
-
-/// # Safety
-/// Exclusively lend a zero-initialized or previously maintained list and links.
-// SAFETY: The native list owns one reference per member as specified in kept.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kept_lose(list: &mut List) {
-    list.clear(true);
 }

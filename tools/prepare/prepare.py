@@ -55,6 +55,7 @@ NON_RUNTIME_SOURCES = {
     "crates/hevc-decoder/src": {"contexts.rs"},
     "crates/hevc-decoder/src/pace": {"tests.rs"},
     "crates/hevc-videotoolbox/src": {"provider_test.rs"},
+    "crates/hevc-videotoolbox/src/comparison": {"client.rs", "kept.rs", "kernel.rs"},
     "crates/kernel-el1/src": {"host.rs"},
     "crates/kernel-el2/src": {"host.rs"},
     "crates/kernel-keystore/src/journal": {"tests.rs"},
