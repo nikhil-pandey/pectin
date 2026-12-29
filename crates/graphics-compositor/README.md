@@ -15,17 +15,19 @@ The [session](src/runtime_ffi.rs) checks GPU availability before reading client 
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
 Standalone draws zero their sequence before the probe and publish the result before unlocking.
 
-The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends surface fields and opaque device resources
-to Rust. Rust checks the dimensions and format before selecting a scanout pair or planning a clear. The adapter
-reads the pair's layout only after validation. An empty [clear](src/drawing_ffi/render.rs) skips the color read.
-The hardware attempt releases the mutex before a fallback draw probes availability again. The native frame
-borrows all six vertices until the ordinary Rust draw returns.
+The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends client descriptors and opaque device
+resources to Rust. Rust checks the dimensions and format before selecting a scanout pair or planning a clear.
+The adapter reads the pair's layout only after validation. An empty [clear](src/drawing_ffi/render.rs) skips
+the color read. A replacement clear updates only the active V3D job's load action, bounding-box flag and color.
+The hardware attempt releases the mutex before the fallback draw probes availability again. Rust copies the
+destination into a zeroed [draw frame](src/drawing_ffi/frame.rs), preserving uninitialized fields, and lends
+the six vertices to the same submission function used by the native draw entries.
 
 The [client adapter](src/drawing_ffi/client.rs) checks both descriptor layouts against
 [drawing.h](../../graphics/compositor/drawing.h). It reads active fields through raw pointers because clients
 may leave unused fields uninitialized. Rust resolves the texture slots before reading the blend mode, validates
-the destination, then requests the full target key. The native frame keeps a copy of the normalized stages
-through encoding. Only the comparison archive exports those individual decisions.
+the destination, then reads the full target key. The Rust encoder keeps the normalized stages through
+recording. Only the comparison archive uses a native draw frame and exports the individual decisions.
 
 Texture validation reads mip layout only for a GPU buffer with a positive mix. A CPU image supplies integer
 addresses for snapshot identity and the original pointers for pixel comparisons and uploads. The snapshot
@@ -66,7 +68,8 @@ standalone copy. Only the V3D job parity and compositor comparison builds expose
 `mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler still uses the public raster, UIF and TFU APIs.
 
 The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.
-An empty or fully clipped draw stops before the native adapter projects the parameter fields. The encoder
+An empty or fully clipped draw stops before Rust reads the parameter fields. The encoder borrows partially
+initialized arrays as opaque words and reads program pointers only for assigned color program IDs. It
 keeps the mapped addresses through a tiled blur transfer, updating the crop only on success. The cropped
 UIF descriptor lives through encoding. The slot retains its BO even after a failed TFU submission. The picture
 hash covers the emitted vertices and the whole parameter reservation, including unwritten program tails.

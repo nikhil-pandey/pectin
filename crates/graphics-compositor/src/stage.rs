@@ -149,7 +149,7 @@ pub struct Raster {
     pub(crate) hardware_blend: i32,
     pub(crate) custom: i32,
     pub(crate) factors: [i32; 6],
-    mask: u32,
+    pub(crate) mask: u32,
     pub(crate) disabled: u32,
     pub(crate) clip: crate::geometry::Rect,
     pub(crate) triangles: u32,
@@ -186,12 +186,13 @@ const _: () = {
     assert!(offset_of!(Draw, vertices) == 40 && offset_of!(Draw, strip) == 44);
 };
 
+pub(crate) const STATE: i32 = 2;
+
 impl Draw {
     pub fn raster(&self, triangle_limit: u32) -> Raster {
         use crate::compositor::{RGBA16F, XR10, XR10_1P, XR10_2P};
         const NONE: i32 = 0;
         const SOURCE_OVER: i32 = 1;
-        const STATE: i32 = 2;
         let mut plan = Raster::default();
         if self.blend == STATE
             && self

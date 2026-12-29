@@ -46,12 +46,14 @@ struct pectin_binding_status { const char *reason; bool ready; };
 struct blur_region { uint32_t x, y, w, h, size; };
 struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 
-/* Enter unlocked. The draw stays live until submission returns. Project only the active
- * fields. After validation, prepare copies the stages into the frame and
- * returns the full target key. No callback retains a borrowed pointer. */
+/* Enter unlocked. The draw stays live until submission returns. Only the
+ * comparison copies its normalized stages into a separate native frame.
+ * No callback retains a borrowed pointer. */
 struct pectin_draw_ops {
    const struct pectin_setup *setup;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_target_key (*prepare)(void *frame, const struct stage_draw *);
+#endif
    const struct pectin_render_ops *render;
    void (*log)(uint32_t number, const char *reason, const struct mfws_draw *);
    const struct pectin_session *session;
@@ -68,8 +70,11 @@ struct pectin_binding_status pectin_bind_textures(const struct pectin_texture_op
 struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, const struct pectin_bound *,
                                             struct blur_region, uint32_t capacity);
 /* A standalone draw lends an exclusive sequence output. Ordinary draws pass NULL. */
-int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *, void *frame,
-                      uint64_t *sequence);
+int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+                       void *frame,
+#endif
+                       uint64_t *sequence);
 
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
@@ -153,12 +158,21 @@ CHECK_FIELD(mfws_draw, verts, 1320);
 CHECK_FIELD(mfws_draw, vok, 1328);
 CHECK_FIELD(mfws_draw, count, 1336);
 CHECK_FIELD(mfws_draw, strip, 1340);
-CHECK_LAYOUT(pectin_draw_ops, 40, 8);
+_Static_assert(MFWS_OP_COLOR == 0 && MFWS_BLEND_NONE == 0 && MFWS_BLEND_STATE == 2 && MF_LOAD_CLEAR == 2,
+               "draw and clear state");
 CHECK_FIELD(pectin_draw_ops, setup, 0);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_draw_ops, 40, 8);
 CHECK_FIELD(pectin_draw_ops, prepare, 8);
 CHECK_FIELD(pectin_draw_ops, render, 16);
 CHECK_FIELD(pectin_draw_ops, log, 24);
 CHECK_FIELD(pectin_draw_ops, session, 32);
+#else
+CHECK_LAYOUT(pectin_draw_ops, 32, 8);
+CHECK_FIELD(pectin_draw_ops, render, 8);
+CHECK_FIELD(pectin_draw_ops, log, 16);
+CHECK_FIELD(pectin_draw_ops, session, 24);
+#endif
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);

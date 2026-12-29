@@ -1057,20 +1057,17 @@ static const struct pectin_draw_job g_draw_job = {
 #endif
 };
 
-/* The frame retains the draw through encoding. The production Rust encoder
- * holds the mapped addresses and temporary UIF surface. */
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+/* The comparison frame retains the draw through encoding. */
 struct draw_frame {
    const struct mfws_draw *draw;
    struct stage_draw stages;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    float *vertices;
    struct draw_params *params;
    struct mf_surface uif;
    struct mf_submit_tfu tfu;
-#endif
 };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 select_target(void *context, bool track, bool blur, struct mfws_ref reads[2])
 {
@@ -1093,19 +1090,6 @@ draw_keys(void *context, uint32_t *blocks, bool *unbounded)
    *unbounded = d->dst.fmt == MFWS_FMT_RGBA16F && d->unbounded;
    return texture_keys(g_cprogs, d, &frame->stages, blocks);
 }
-#else
-static struct pectin_draw_fields
-draw_fields(const struct mfws_draw *d)
-{
-   return (struct pectin_draw_fields){
-      .dst = ref_of(&d->dst), .textures = {&d->tex[0], &d->tex[1]},
-      .vertices = &d->verts, .count = &d->count, .offsets = d->blur_off, .taps = &d->blur_taps,
-      .valid = &d->vok, .scale = scale_and_add, .format = d->dst.fmt, .texture_fn = d->texfn,
-      .divide_alpha = &d->blur_div_a, .symmetry = &d->blur_sym, .variable = d->vb,
-      .edge = &d->copy_edge, .copy = d->copy_rc, .glass_matrix = &d->glass_cm_ok,
-      .glass_complement = &d->glass_mlc, .unbounded = &d->unbounded,
-   };
-}
 #endif
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1122,15 +1106,6 @@ emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bou
                    bound->pitch, bound->alpha_offset, bound->alpha_pitch);
    }
    return count;
-}
-#else
-static void
-draw_parameters(void *context, const struct pectin_raster *bl, const struct pectin_bound *bound,
-                uint64_t key, struct pectin_param_input *out)
-{
-   const struct draw_frame *frame = context;
-   *out = parameter_fields(frame->draw, &frame->stages, key, bl->sb, bl->wm,
-                           bound->pitch, bound->alpha_offset, bound->alpha_pitch);
 }
 #endif
 
@@ -1243,11 +1218,13 @@ static void
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool tiled)
 #else
-trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool tiled, int reach)
+trace_blur(const struct mfws_draw *d, struct mf_rect clip, struct blur_region crop, bool tiled, int reach)
 #endif
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    const struct draw_frame *frame = context;
    const struct mfws_draw *d = frame->draw;
+#endif
    const struct mfws_surface *s = &d->tex[0];
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    const int reach = pectin_blur_reach(d->blur_off, d->blur_taps, s->width, s->height);
@@ -1258,6 +1235,10 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
             (unsigned)s->linear, (unsigned)s->fmt);
 }
 
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+static struct mf_rect g_touch[512], g_full[256]; /* under g_lock */
+#endif
+
 static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .job = &g_draw_job,
    .blur = &g_blur,
@@ -1266,12 +1247,12 @@ static const struct pectin_render_ops g_render = {
    .select_target = select_target, .raster = raster_plan, .crop = blur_region,
    .emit = emit_draw, .encode = encode_draw, .destroy = destroy_recording,
 #else
-   .fields = draw_fields, .raster = raster_fields, .blur_source = blur_source, .pipelines = &g_pipelines,
-   .parameters = draw_parameters, .coverage = coverage_inputs,
+   .scale = scale_and_add, .pipelines = &g_pipelines, .touch = &g_touch, .full = &g_full,
 #endif
    .trace = trace_blur,
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_target_key
 prepare_frame(void *context, const struct stage_draw *stages)
 {
@@ -1279,10 +1260,13 @@ prepare_frame(void *context, const struct stage_draw *stages)
    frame->stages = *stages;
    return target_key(&frame->draw->dst);
 }
+#endif
 
 static const struct pectin_draw_ops g_draw = {
-   .setup = &g_setup,
-   .prepare = prepare_frame, .render = &g_render, .log = log_decline, .session = &g_session,
+   .setup = &g_setup, .render = &g_render, .log = log_decline, .session = &g_session,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .prepare = prepare_frame,
+#endif
 };
 
 int
@@ -1296,9 +1280,11 @@ mfws_draw(uint32_t conn, const struct mfws_draw *d)
    const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, false);
    pthread_mutex_unlock(&g_lock);
    return result.status;
-#else
+#elif defined(PECTIN_COMPOSITOR_COMPARISON)
    struct draw_frame frame = {.draw = d};
    return pectin_submit_draw(&g_draw, conn, d, &frame, NULL);
+#else
+   return pectin_submit_draw(&g_draw, conn, d, NULL);
 #endif
 }
 
@@ -1315,9 +1301,11 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
    *seq = result.sequence;
    pthread_mutex_unlock(&g_lock);
    return result.status;
-#else
+#elif defined(PECTIN_COMPOSITOR_COMPARISON)
    struct draw_frame frame = {.draw = d};
    return pectin_submit_draw(&g_draw, conn, d, &frame, seq);
+#else
+   return pectin_submit_draw(&g_draw, conn, d, seq);
 #endif
 }
 
@@ -1440,6 +1428,7 @@ mfws_onepass(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[
    return stored;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 replace_clear(const struct pectin_color *color)
 {
@@ -1448,7 +1437,6 @@ replace_clear(const struct pectin_color *color)
    memcpy(g_batch.job.clear_color, color->rgba, sizeof(color->rgba));
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_clear(const struct mfws_surface *dst, const struct pectin_color *color)
 {
@@ -1487,25 +1475,6 @@ draw_clear(uint32_t conn, const struct mfws_surface *dst, const struct pectin_qu
    d.count = 6;
    return mfws_draw(conn, &d);
 }
-#else
-static void
-prepare_clear_draw(struct mfws_draw *draw, const struct mfws_surface *dst, const struct pectin_quad *quad)
-{
-   memset(draw, 0, sizeof(*draw));
-   draw->dst = *dst;
-   draw->op = MFWS_OP_COLOR;
-   draw->blend = MFWS_BLEND_NONE;
-   draw->write_mask = 15;
-   draw->clip_x1 = (int)dst->width;
-   draw->clip_y1 = (int)dst->height;
-   draw->verts = quad->vertices;
-   draw->count = 6;
-}
-
-static const struct pectin_clear_ops g_clear = {
-   .draw = &g_draw, .fields = clear_fields, .target = target_key,
-   .replace = replace_clear, .prepare = prepare_clear_draw,
-};
 #endif
 
 int
@@ -1517,9 +1486,7 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
    const struct pectin_color input = {{rgba[0], rgba[1], rgba[2], rgba[3]}};
    return pectin_clear_surface(conn, dst, clear_fields(dst), input, hardware_clear, draw_clear);
 #else
-   struct mfws_draw draw;
-   struct draw_frame frame = {.draw = &draw};
-   return pectin_submit_clear(&g_clear, conn, dst, rgba, &draw, &frame);
+   return pectin_submit_clear(&g_draw, conn, dst, rgba);
 #endif
 }
 

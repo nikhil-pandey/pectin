@@ -86,8 +86,8 @@ struct pectin_session;
 void pectin_flush(const struct pectin_session *, const struct pectin_order *, uintptr_t caller);
 bool pectin_try_flush_for(const struct pectin_session *, const struct pectin_order *, uintptr_t caller,
                           const uint32_t *handles, uint32_t count, bool diagnostics);
-uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);
 #else
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key);

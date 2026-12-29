@@ -95,6 +95,20 @@ pub unsafe fn configure_pooled(job: *mut c_void, paired: bool, bbox: bool, tile_
 }
 
 /// # Safety
+/// Supply the exclusive active color job selected for a replacement clear.
+/// The target and its BOs must remain live through submission.
+pub unsafe fn replace_clear(job: *mut c_void, color: [f32; 4]) {
+    const LOAD_CLEAR: u32 = 2; // MF_LOAD_CLEAR
+    let job = job.cast::<Job>();
+    // SAFETY: Only the load action, bounding-box flag and clear color change.
+    unsafe {
+        (*job).load = LOAD_CLEAR;
+        (*job).render_bbox_only = false;
+        (*job).clear_color = color;
+    }
+}
+
+/// # Safety
 /// Supply an exclusive recording, a copy surface with BO retained through
 /// completion, and a disjoint array of count initialized mf_rect entries.
 pub unsafe fn copy_scanout(

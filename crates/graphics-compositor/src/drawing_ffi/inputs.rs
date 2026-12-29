@@ -1,7 +1,7 @@
-//! render.h borrows field addresses once for the normalized draw. Inactive
+//! Borrow field addresses once for the normalized draw. Inactive
 //! slots, program fields and unused matrix coefficients may be uninitialized.
 
-use super::client::Source;
+use super::client::{ClientDraw, Source};
 use crate::batch::SurfaceRef;
 use crate::compositor::{RGBA16F, X420, YCC_2P};
 use crate::drawing::Stages;
@@ -13,7 +13,6 @@ use crate::stage::{
     BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, Raster, VBLUR,
 };
 
-#[repr(C)]
 pub(crate) struct Inputs {
     pub(crate) dst: SurfaceRef,
     pub(crate) textures: [*const Source; 2],
@@ -35,21 +34,44 @@ pub(crate) struct Inputs {
     unbounded: *const i32,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Inputs>() == 144 && align_of::<Inputs>() == 8);
-    assert!(offset_of!(Inputs, dst) == 0 && offset_of!(Inputs, textures) == 8);
-    assert!(offset_of!(Inputs, vertices) == 24 && offset_of!(Inputs, count) == 32);
-    assert!(offset_of!(Inputs, offsets) == 40 && offset_of!(Inputs, taps) == 48);
-    assert!(offset_of!(Inputs, valid) == 56 && offset_of!(Inputs, scale) == 64);
-    assert!(offset_of!(Inputs, format) == 72 && offset_of!(Inputs, texture_fn) == 76);
-    assert!(offset_of!(Inputs, divide_alpha) == 80 && offset_of!(Inputs, symmetry) == 88);
-    assert!(offset_of!(Inputs, variable) == 96 && offset_of!(Inputs, edge) == 104);
-    assert!(offset_of!(Inputs, copy) == 112 && offset_of!(Inputs, glass_matrix) == 120);
-    assert!(offset_of!(Inputs, glass_complement) == 128 && offset_of!(Inputs, unbounded) == 136);
-};
-
 impl Inputs {
+    /// # Safety
+    /// Keep the validated draw alive through recording. Stage selection
+    /// initialized texfn and target validation inspected the destination.
+    pub(super) unsafe fn project(
+        draw: super::Draw,
+        scale: extern "C" fn(f32, f32, f32) -> f32,
+    ) -> Self {
+        let draw = draw.cast::<ClientDraw>();
+        // SAFETY: Lend addresses for every other field, including the
+        // vertices and both textures. Their consumers check which are active.
+        unsafe {
+            Self {
+                dst: (*draw).dst.reference,
+                textures: [
+                    &raw const (*draw).textures[0],
+                    &raw const (*draw).textures[1],
+                ],
+                vertices: &raw const (*draw).verts,
+                count: &raw const (*draw).count,
+                offsets: (&raw const (*draw).blur_off).cast(),
+                taps: &raw const (*draw).blur_taps,
+                valid: &raw const (*draw).vok,
+                scale,
+                format: (*draw).dst.fmt,
+                texture_fn: (*draw).texfn,
+                divide_alpha: &raw const (*draw).blur_div_a,
+                symmetry: &raw const (*draw).blur_sym,
+                variable: (&raw const (*draw).vb).cast(),
+                edge: &raw const (*draw).copy_edge,
+                copy: &raw const (*draw).copy_rc,
+                glass_matrix: &raw const (*draw).glass_cm_ok,
+                glass_complement: &raw const (*draw).glass_mlc,
+                unbounded: &raw const (*draw).unbounded,
+            }
+        }
+    }
+
     /// # Safety
     /// Supply the first recorded blur's validated tap pairs and first
     /// texture. Unused trailing tap storage may be uninitialized.

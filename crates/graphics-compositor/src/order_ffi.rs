@@ -522,24 +522,29 @@ unsafe extern "C" fn pectin_try_flush_for(
         return false;
     }
     // SAFETY: The synchronous operation borrows the handles only if needed.
-    unsafe {
-        timed_flush(session, caller, || {
-            pectin_order_flush_for(native, handles, count)
-        })
-    };
+    unsafe { timed_flush(session, caller, || flush_for(native, handles, count)) };
     true
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply locked native storage per order.h. On a held clear, provide
 /// count readable, disjoint handles for this call. Null is valid at zero.
-// SAFETY: Only the comparison calls this operation by its order.h name.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
+// SAFETY: Unique comparison export matching order.h.
+#[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_order_flush_for(
     native: &Native,
     handles: *const u32,
     count: u32,
 ) -> bool {
+    // SAFETY: The fixture owns the locked controller and handle array.
+    unsafe { flush_for(native, handles, count) }
+}
+
+/// # Safety
+/// Hold g_lock. Lend count readable handles if a held clear is inspected.
+/// The caller may supply a null pointer at zero.
+unsafe fn flush_for(native: &Native, handles: *const u32, count: u32) -> bool {
     order::flush_for(&mut Driver(native), |held| {
         let reads = if count == 0 {
             &[]

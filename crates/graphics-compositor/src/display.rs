@@ -20,8 +20,8 @@ pub struct Target {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pitch: u32,
-    format: i32,
-    alpha_offset: u32,
+    pub(crate) format: i32,
+    pub(crate) alpha_offset: u32,
     pub(crate) alpha_pitch: u32,
 }
 

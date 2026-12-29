@@ -57,6 +57,7 @@ struct draw_params {
 _Static_assert(CPROG_BYTES <= PARAM_STRIDE, "PARAM_STRIDE too small for a colour program");
 _Static_assert(sizeof(struct draw_params) <= PARAM_STRIDE, "PARAM_STRIDE too small");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* Only pass initialized scalar inputs. The arrays may contain unused slots.
  * Rust borrows their storage as opaque words for the duration of this call. */
 struct pectin_param_texture {
@@ -78,6 +79,7 @@ struct pectin_param_input {
    const float *blur_off, *blur_w, *blur_edr, *vb, *vb_edr, *hk, *sdf_k, *copy_rc;
    struct pectin_param_texture tex[2];
 };
+#endif
 
 #define DRAW_WORDS(field, words) \
    _Static_assert(sizeof(((struct mfws_draw *)0)->field) == (words) * sizeof(float), #field)
@@ -154,6 +156,8 @@ PARAM_OFFSET(draw_params, pad_gcm, 860);
 PARAM_OFFSET(draw_params, ycc, 864);
 PARAM_OFFSET(draw_params, ycc2p, 960);
 PARAM_OFFSET(draw_params, next, 992);
+_Static_assert(PARAM_STRIDE == 1024 && CPROG_BYTES == 672 && SB_VCM == 5, "parameter ABI");
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 _Static_assert(sizeof(struct pectin_param_texture) == 72 && _Alignof(struct pectin_param_texture) == 8, "pectin_param_texture");
 PARAM_OFFSET(pectin_param_texture, format, 0);
 PARAM_OFFSET(pectin_param_texture, normalized, 4);
@@ -199,8 +203,6 @@ PARAM_OFFSET(pectin_param_input, hk, 168);
 PARAM_OFFSET(pectin_param_input, sdf_k, 176);
 PARAM_OFFSET(pectin_param_input, copy_rc, 184);
 PARAM_OFFSET(pectin_param_input, tex, 192);
-#undef PARAM_OFFSET
-_Static_assert(PARAM_STRIDE == 1024 && CPROG_BYTES == 672 && SB_VCM == 5, "parameter ABI");
 
 static inline struct pectin_param_input
 parameter_fields(const struct mfws_draw *d, const struct stage_draw *n, uint64_t cp_key,
@@ -247,7 +249,6 @@ parameter_fields(const struct mfws_draw *d, const struct stage_draw *n, uint64_t
    return in;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_write_params(struct draw_params *out, uint32_t bytes, const struct pectin_param_input *in);
 void pectin_blur_crop(struct draw_params *out, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
@@ -260,4 +261,5 @@ write_params(struct draw_params *out, uint32_t bytes, const struct mfws_draw *d,
    pectin_write_params(out, bytes, &in);
 }
 #endif
+#undef PARAM_OFFSET
 #endif

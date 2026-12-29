@@ -235,19 +235,19 @@ pub fn scissor(mut clip: Rect, points: impl Iterator<Item = Point>) -> Option<Re
 // four-tap kernel. The crop includes the halo and native tile alignment.
 #[repr(C)]
 pub struct BlurSource {
-    taps: i32,
-    symmetry: i32,
-    dst_width: u32,
-    dst_height: u32,
-    handle: u32,
-    width: u32,
-    height: u32,
-    pitch: u32,
-    offset: u32,
-    format: i32,
-    clean: bool,
-    normalized: bool,
-    linear: bool,
+    pub(crate) taps: i32,
+    pub(crate) symmetry: i32,
+    pub(crate) dst_width: u32,
+    pub(crate) dst_height: u32,
+    pub(crate) handle: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pitch: u32,
+    pub(crate) offset: u32,
+    pub(crate) format: i32,
+    pub(crate) clean: bool,
+    pub(crate) normalized: bool,
+    pub(crate) linear: bool,
 }
 
 impl BlurSource {

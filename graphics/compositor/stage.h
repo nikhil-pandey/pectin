@@ -34,6 +34,7 @@ _Static_assert(offsetof(struct pectin_raster, x1) == 56, "raster.x1");
 _Static_assert(offsetof(struct pectin_raster, y1) == 60, "raster.y1");
 _Static_assert(offsetof(struct pectin_raster, ntri) == 64, "raster.ntri");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_raster_fields {
    int format, blend;
    struct pectin_blend_state state;
@@ -68,7 +69,6 @@ raster_fields(const struct mfws_draw *d)
    };
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_raster pectin_raster_plan(struct pectin_raster_fields, uint32_t triangle_limit);
 
 static inline struct pectin_raster

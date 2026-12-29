@@ -80,6 +80,7 @@ _Static_assert(sizeof(struct blur_region) == 20 && _Alignof(struct blur_region) 
                offsetof(struct blur_region, w) == 8 && offsetof(struct blur_region, h) == 12 &&
                offsetof(struct blur_region, size) == 16, "blur crop");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_blur_source
 blur_source(const struct mfws_draw *d)
 {
@@ -92,7 +93,6 @@ blur_source(const struct mfws_draw *d)
    };
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_blur_source(struct pectin_blur_source, bool (*off)(const char *));
 bool pectin_measure_blur(struct blur_region *, struct mf_rect, uint32_t (*size)(uint32_t, uint32_t));
 
@@ -127,7 +127,8 @@ cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int 
    else
       mf_job_cover(&g_batch.job, touch, counts.touched, full, counts.full);
 }
-#else
+#endif
+#if 0 /* Rust now supplies the original vertex pointers to coverage. */
 static struct pectin_coverage_inputs
 coverage_inputs(const struct mfws_draw *d)
 {

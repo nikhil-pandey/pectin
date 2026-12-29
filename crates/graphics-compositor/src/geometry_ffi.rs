@@ -228,11 +228,11 @@ const WHOLE_DRAW: Coverage = Coverage {
 
 #[repr(C)]
 pub(crate) struct CoverageInputs {
-    vertices: *const Vertex,
-    valid: *const u8,
-    touch: *mut [Rect; MAX_TRIANGLES],
-    full: *mut [Rect; MAX_TRIANGLES / 2],
-    strip: bool,
+    pub(crate) vertices: *const Vertex,
+    pub(crate) valid: *const u8,
+    pub(crate) touch: *mut [Rect; MAX_TRIANGLES],
+    pub(crate) full: *mut [Rect; MAX_TRIANGLES / 2],
+    pub(crate) strip: bool,
 }
 
 const _: () = {

@@ -7,11 +7,13 @@
 
 mod client;
 #[cfg(not(feature = "comparison"))]
+mod frame;
+#[cfg(not(feature = "comparison"))]
 pub(crate) mod inputs;
 mod render;
 
 use crate::batch::SyncHistory;
-use crate::drawing::{self, Fields, ResultCode, Stages, Tables, Texture, Textures};
+use crate::drawing::{self, Fields, ResultCode, Tables, Texture, Textures};
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
@@ -20,7 +22,7 @@ use crate::storage_ffi::UploadOps;
 use crate::{
     batch::SurfaceRef,
     draw_plan::{Action, Inputs, Plan, Room},
-    drawing::{BlurCopy, Bound, Failure, Prepared},
+    drawing::{BlurCopy, Bound, Failure, Prepared, Stages},
     geometry::Crop,
     order::Jobs,
     schedule::Pending,
@@ -341,6 +343,7 @@ unsafe extern "C" fn pectin_prepare_blur(
 #[repr(C)]
 struct DrawOps<'a> {
     setup: &'a crate::runtime_ffi::Setup,
+    #[cfg(feature = "comparison")]
     prepare: unsafe extern "C" fn(*mut c_void, &Stages) -> crate::display::Target,
     render: &'a render::Commands<'a>,
     log: unsafe extern "C" fn(u32, *const c_char, Draw),
@@ -349,8 +352,8 @@ struct DrawOps<'a> {
 
 /// # Safety
 /// Enter unlocked and supply synchronous callbacks per drawing.h.
-/// The native frame owns the live client draw and its temporary storage
-/// through this call. Projection callbacks may not retain the borrowed stages.
+/// The client owns the live draw and temporary storage through this call.
+/// The comparison adapter also lends a private frame for the same draw.
 /// A non-null sequence is an exclusive output for a standalone draw.
 // SAFETY: Unique drawing.h definition.
 #[unsafe(no_mangle)]
@@ -358,7 +361,30 @@ unsafe extern "C" fn pectin_submit_draw(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
-    frame: *mut c_void,
+    #[cfg(feature = "comparison")] frame: *mut c_void,
+    sequence: *mut u64,
+) -> i32 {
+    // SAFETY: The client supplies the draw, callbacks and optional output.
+    unsafe {
+        submit(
+            ops,
+            connection,
+            draw,
+            #[cfg(feature = "comparison")]
+            frame,
+            sequence,
+        )
+    }
+}
+
+/// # Safety
+/// Enter unlocked with a live client draw and the operations in drawing.h.
+/// A non-null sequence output must stay writable until the call returns.
+unsafe fn submit(
+    ops: &DrawOps<'_>,
+    connection: u32,
+    draw: Draw,
+    #[cfg(feature = "comparison")] frame: *mut c_void,
     sequence: *mut u64,
 ) -> i32 {
     let alone = !sequence.is_null();
@@ -370,11 +396,18 @@ unsafe extern "C" fn pectin_submit_draw(
     if !unsafe { ops.session.enabled() } {
         return 0;
     }
-    // SAFETY: The native frame and draw stay live through submission. The
+    // SAFETY: The client draw stays live through submission. The
     // standalone sequence must be published before another thread can draw.
     unsafe {
         ops.session.locked(|| {
-            let result = submit_locked(ops, connection, draw, frame, alone);
+            let result = submit_locked(
+                ops,
+                connection,
+                draw,
+                #[cfg(feature = "comparison")]
+                frame,
+                alone,
+            );
             if alone {
                 sequence.write(result.sequence);
             }
@@ -384,12 +417,12 @@ unsafe extern "C" fn pectin_submit_draw(
 }
 
 /// # Safety
-/// Hold g_lock with the controller, draw and frame required by drawing.h.
+/// Hold g_lock with the controller and client storage required by drawing.h.
 unsafe fn submit_locked(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
-    frame: *mut c_void,
+    #[cfg(feature = "comparison")] frame: *mut c_void,
     alone: bool,
 ) -> ResultCode {
     // SAFETY: g_lock grants access between native operations.
@@ -404,11 +437,21 @@ unsafe fn submit_locked(
         || unsafe { ClientDraw::stages(draw) },
         // SAFETY: The normalized stages select the active target fields.
         |stages| unsafe { ClientDraw::validate(draw, stages) },
-        // SAFETY: Validation enables the full target key. The frame copies
-        // the stages and no mutable order state survives into rendering.
+        // SAFETY: Validation enables the full target key. Only the scripted
+        // frame needs a copy of the stages before recording.
         |stages| unsafe {
+            #[cfg(feature = "comparison")]
             let target = (ops.prepare)(frame, stages);
-            render::record(ops.render, frame, draw, stages, target)
+            #[cfg(not(feature = "comparison"))]
+            let target = Source::target(draw.cast());
+            render::record(
+                ops.render,
+                #[cfg(feature = "comparison")]
+                frame,
+                draw,
+                stages,
+                target,
+            )
         },
         // SAFETY: The draw and static reason remain live through logging.
         |number, reason| unsafe { (ops.log)(number, reason.as_ptr(), draw) },
@@ -418,10 +461,18 @@ unsafe fn submit_locked(
 const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
-    assert!(size_of::<Request>() == 40 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, setup) == 0 && offset_of!(Request, prepare) == 8);
-    assert!(offset_of!(Request, render) == 16 && offset_of!(Request, log) == 24);
-    assert!(offset_of!(Request, session) == 32);
+    assert!(offset_of!(Request, setup) == 0 && align_of::<Request>() == 8);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(size_of::<Request>() == 40 && offset_of!(Request, prepare) == 8);
+        assert!(offset_of!(Request, render) == 16 && offset_of!(Request, log) == 24);
+        assert!(offset_of!(Request, session) == 32);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(size_of::<Request>() == 32 && offset_of!(Request, render) == 8);
+        assert!(offset_of!(Request, log) == 16 && offset_of!(Request, session) == 24);
+    }
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);

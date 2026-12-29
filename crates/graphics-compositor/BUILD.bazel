@@ -32,6 +32,7 @@ COMPOSITOR_SRCS = [
     "src/drawing/render.rs",
     "src/drawing_ffi.rs",
     "src/drawing_ffi/client.rs",
+    "src/drawing_ffi/frame.rs",
     "src/drawing_ffi/inputs.rs",
     "src/drawing_ffi/render.rs",
     "src/flight.rs",

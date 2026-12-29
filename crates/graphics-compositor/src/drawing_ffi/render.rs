@@ -1,9 +1,11 @@
 //! render.h operations. A native frame keeps the client draw live. The
 //! encoder holds the mapped stream addresses and optional tiled surface.
 
+#[cfg(feature = "comparison")]
+use super::Native;
 #[cfg(not(feature = "comparison"))]
-use super::client::Source;
-use super::{Draw, Native, Operations, SourceDraw};
+use super::client::{ClientDraw, Source};
+use super::{Draw, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
 use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room};
@@ -18,8 +20,9 @@ use crate::pipeline::Pipeline;
 use crate::schedule::Pending;
 use crate::stage::Raster;
 use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
-use crate::validation::Surface;
-use crate::validation::presentation::{Color, Quad};
+use crate::validation::presentation::Color;
+#[cfg(feature = "comparison")]
+use crate::validation::{Surface, presentation::Quad};
 use core::ffi::c_void;
 #[cfg(not(feature = "comparison"))]
 use core::mem::MaybeUninit;
@@ -27,6 +30,7 @@ use core::ptr::NonNull;
 #[cfg(feature = "comparison")]
 use core::ptr::null_mut;
 
+#[cfg(feature = "comparison")]
 type Frame = *mut c_void;
 type Device = *mut c_void;
 
@@ -91,17 +95,13 @@ pub(super) struct Commands<'a> {
     #[cfg(feature = "comparison")]
     switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
     #[cfg(not(feature = "comparison"))]
-    fields: unsafe extern "C" fn(Draw) -> super::inputs::Inputs,
+    scale: extern "C" fn(f32, f32, f32) -> f32,
     #[cfg(feature = "comparison")]
     raster: unsafe extern "C" fn(Draw, u32) -> Raster,
-    #[cfg(not(feature = "comparison"))]
-    raster: unsafe extern "C" fn(Draw) -> crate::stage::Draw,
     #[cfg(feature = "comparison")]
     settings: unsafe extern "C" fn(Draw, &Stages, i32, i32) -> Pipeline,
     #[cfg(feature = "comparison")]
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
-    #[cfg(not(feature = "comparison"))]
-    blur_source: unsafe extern "C" fn(Draw) -> crate::geometry::BlurSource,
     #[cfg(feature = "comparison")]
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
     #[cfg(feature = "comparison")]
@@ -111,25 +111,19 @@ pub(super) struct Commands<'a> {
     job: &'a DrawJob,
     #[cfg(feature = "comparison")]
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
-    #[cfg(not(feature = "comparison"))]
-    parameters: unsafe extern "C" fn(
-        Frame,
-        &Raster,
-        &Bound,
-        u64,
-        &mut MaybeUninit<crate::params::Input<'_>>,
-    ),
     blur: &'a Blur,
     #[cfg(feature = "comparison")]
     encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Frame),
     #[cfg(not(feature = "comparison"))]
-    coverage: unsafe extern "C" fn(Draw) -> crate::geometry_ffi::CoverageInputs,
+    touch: *mut [Rect; crate::geometry::MAX_TRIANGLES],
+    #[cfg(not(feature = "comparison"))]
+    full: *mut [Rect; crate::geometry::MAX_TRIANGLES / 2],
     #[cfg(feature = "comparison")]
     trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
     #[cfg(not(feature = "comparison"))]
-    trace: unsafe extern "C" fn(Frame, Rect, Crop, bool, i32),
+    trace: unsafe extern "C" fn(Draw, Rect, Crop, bool, i32),
 }
 
 // Only a nonempty emission can be tiled or encoded. Keep raw addresses,
@@ -145,6 +139,7 @@ struct Emitted {
 // validated draw and frame, with no borrow of mutable job state outstanding.
 struct Encoder<'a> {
     ops: &'a Commands<'a>,
+    #[cfg(feature = "comparison")]
     frame: Frame,
     draw: Draw,
     stages: &'a Stages,
@@ -200,7 +195,7 @@ impl Renderer for Encoder<'_> {
         #[cfg(not(feature = "comparison"))]
         // SAFETY: Normalization and validation established which fields
         // are active, including whether custom blend bytes may be read.
-        unsafe { (self.ops.raster)(self.draw) }.raster(limit)
+        unsafe { ClientDraw::raster(self.draw) }.raster(limit)
     }
 
     #[cfg(feature = "comparison")]
@@ -235,7 +230,7 @@ impl Renderer for Encoder<'_> {
     #[cfg(not(feature = "comparison"))]
     fn crop(&self, crop: &mut Crop) -> bool {
         // SAFETY: Only a validated blur draw reaches this projection.
-        let source = unsafe { (self.ops.blur_source)(self.draw) };
+        let source = unsafe { ClientDraw::blur_source(self.draw) };
         // SAFETY: No state borrow survives while reading the locked switch cache.
         let jobs = unsafe { self.ops.textures.order.driver() };
         if !source.eligible(|| jobs.off(c"blurtmu")) {
@@ -330,7 +325,7 @@ impl Renderer for Encoder<'_> {
         let vertices = unsafe { crate::storage_ffi::mapped(streams.vertex, offset).cast() };
         // SAFETY: The draw and scratch addresses stay live through encoding.
         // No rectangle storage is touched until the job accepts this draw.
-        let coverage = unsafe { (self.ops.coverage)(self.draw) };
+        let coverage = unsafe { ClientDraw::coverage(self.draw, self.ops.touch, self.ops.full) };
         // SAFETY: Client vertices and the writable output are disjoint.
         let count = unsafe { coverage.emit(&self.fields, self.target, vertices, clip) };
         if count == 0 {
@@ -340,13 +335,11 @@ impl Renderer for Encoder<'_> {
         // vertices even when both ranges use the compact BO.
         let params =
             unsafe { crate::storage_ffi::mapped(streams.params, streams.param_offset).cast() };
-        let mut input = MaybeUninit::uninit();
-        // SAFETY: params.h initializes the whole descriptor. Its array
-        // pointers borrow the live draw as possibly unwritten words. The
-        // plan reserved one extra stride for each selected color program.
+        // SAFETY: The nonempty draw supplies the active scalar inputs and
+        // lends opaque arrays until write has copied the reserved blocks.
         unsafe {
-            (self.ops.parameters)(self.frame, raster, bound, key, &mut input);
-            crate::params_ffi::write(params, bytes, input.assume_init_ref());
+            let input = ClientDraw::parameters(self.draw, self.stages, raster, bound, key);
+            crate::params_ffi::write(params, bytes, &input);
         }
         self.emitted = Some(Emitted {
             vertices,
@@ -487,18 +480,19 @@ impl Renderer for Encoder<'_> {
         // retains no pointer to the client draw or the crop.
         unsafe {
             let reach = self.fields.blur_reach();
-            (self.ops.trace)(self.frame, clip, crop, tiled, reach)
+            (self.ops.trace)(self.draw, clip, crop, tiled, reach)
         }
     }
 }
 
 /// # Safety
-/// Hold g_lock. Supply render.h operations, a live native frame containing
-/// this validated draw, its normalized stages and the same target key. Keep
+/// Hold g_lock. Supply render.h operations, a validated client draw, its
+/// normalized stages and the same target key. The comparison also lends a
+/// native frame containing that draw and a copy of the stages. Keep
 /// the disjoint client data, callbacks and order.h storage live throughout.
 pub(super) unsafe fn record(
     ops: &Commands<'_>,
-    frame: Frame,
+    #[cfg(feature = "comparison")] frame: Frame,
     draw: Draw,
     stages: &Stages,
     target: Target,
@@ -515,6 +509,7 @@ pub(super) unsafe fn record(
     let mut uif = MaybeUninit::uninit();
     let mut renderer = Encoder {
         ops,
+        #[cfg(feature = "comparison")]
         frame,
         draw,
         stages,
@@ -523,7 +518,7 @@ pub(super) unsafe fn record(
         #[cfg(not(feature = "comparison"))]
         // SAFETY: The draw lends addresses without accessing inactive
         // texture or vertex data. The frame retains them through recording.
-        fields: unsafe { (ops.fields)(draw) },
+        fields: unsafe { super::inputs::Inputs::project(draw, ops.scale) },
         #[cfg(not(feature = "comparison"))]
         emitted: None,
         #[cfg(not(feature = "comparison"))]
@@ -549,81 +544,56 @@ unsafe extern "C" fn pectin_render_draw(
 }
 
 #[cfg(not(feature = "comparison"))]
-#[repr(C)]
-struct ClearOps<'a> {
-    draw: &'a super::DrawOps<'a>,
-    fields: unsafe extern "C" fn(*const Source) -> Surface,
-    target: unsafe extern "C" fn(*const Source) -> Target,
-    replace: unsafe extern "C" fn(&Color),
-    prepare: unsafe extern "C" fn(*mut c_void, *const Source, &Quad),
-}
-
-#[cfg(not(feature = "comparison"))]
-const _: () = {
-    use core::mem::offset_of;
-    type Ops = ClearOps<'static>;
-    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, draw) == 0 && offset_of!(Ops, fields) == 8);
-    assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, replace) == 24);
-    assert!(offset_of!(Ops, prepare) == 32);
-};
-
-#[cfg(not(feature = "comparison"))]
 /// # Safety
 /// Enter unlocked. Non-null inputs lend the surface's active fields and
-/// four color components on a nonempty surface. The frame points to the
-/// exclusive uninitialized draw. The prepare callback fills it for the
-/// synchronous draw only, retaining no vertices afterwards.
+/// four color components on a nonempty surface. Keep client BOs live
+/// through GPU completion.
 // SAFETY: Sole definition of the production clear entry in render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_clear(
-    ops: &ClearOps<'_>,
+    ops: &super::DrawOps<'_>,
     conn: u32,
     dst: *const Source,
     rgba: *const [f32; 4],
-    draw: *mut c_void,
-    frame: Frame,
 ) -> bool {
     // SAFETY: The availability check precedes every client read, even for
     // rejected clears. Only inspect the height after a nonzero width.
-    if !unsafe { ops.draw.session.enabled() } || dst.is_null() || rgba.is_null() {
+    if !unsafe { ops.session.enabled() } || dst.is_null() || rgba.is_null() {
         return false;
     }
-    // SAFETY: The non-null surface lends these fields of its checked prefix.
+    // SAFETY: The non-null surface lends these descriptor fields.
     if unsafe { (*dst).width == 0 || (*dst).height == 0 } {
         return false;
     }
     // SAFETY: The client lends all four components on a nonempty surface.
     let input = Color(unsafe { rgba.read() });
     // SAFETY: The projection reads storage and VA only for a nonzero handle.
-    let surface = unsafe { (ops.fields)(dst) };
+    let surface = unsafe { Source::clear_fields(dst) };
     render::clear(
         surface,
         input,
         // SAFETY: The lock protects device setup and both job slots. Only a
-        // validated hardware clear may request the full native target key.
+        // validated hardware clear may request the full target key.
         |color| unsafe {
-            ops.draw.session.locked(|| {
-                if !ops.draw.setup.initialize(conn) {
+            ops.session.locked(|| {
+                if !ops.setup.initialize(conn) {
                     return false;
                 }
-                pectin_hardware_clear(
-                    ops.draw.render.textures.order,
-                    (ops.target)(dst),
-                    (*dst).reference,
-                    dst.cast(),
-                    color,
-                    ops.replace,
+                let order = ops.render.textures.order;
+                let target = Source::target(dst);
+                order.switch_target(&target, (*dst).reference, &[], None);
+                let mut jobs = order.driver();
+                render::hardware_clear(
+                    &mut jobs,
+                    target,
+                    || crate::v3d::replace_clear(ops.render.job.job, color.0),
+                    || order.begin(dst.cast(), Some(color.0)),
                 )
             })
         },
-        // SAFETY: The hardware attempt released g_lock. Both the six vertices
-        // and the initialized frame stay live through the ordinary draw, which
-        // must probe availability again before reacquiring the mutex.
-        |quad| unsafe {
-            (ops.prepare)(draw, dst, quad);
-            super::pectin_submit_draw(ops.draw, conn, draw, frame, core::ptr::null_mut()) != 0
-        },
+        // SAFETY: The hardware attempt released g_lock. The six vertices
+        // stay live through the draw, which probes availability again.
+        |quad| unsafe { ClientDraw::clear(ops, conn, dst, quad) },
     )
 }
 
@@ -652,25 +622,20 @@ unsafe extern "C" fn pectin_clear_surface(
     )
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Hold g_lock with a validated destination and color, with synchronous
 /// callbacks as specified in render.h. The fixture switches before entry.
 // SAFETY: Only the comparison calls this operation by its render.h name.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_hardware_clear(
     order: &Native,
     target: Target,
-    #[cfg(not(feature = "comparison"))] reference: SurfaceRef,
     dst: Draw,
     color: &Color,
     replace: unsafe extern "C" fn(&Color),
-    #[cfg(feature = "comparison")] begin: unsafe extern "C" fn(Draw, &Color) -> bool,
+    begin: unsafe extern "C" fn(Draw, &Color) -> bool,
 ) -> bool {
-    #[cfg(not(feature = "comparison"))]
-    // SAFETY: A clear targets the validated surface and reads no textures.
-    unsafe {
-        order.switch_target(&target, reference, &[], None)
-    }
     // SAFETY: The caller grants order.h access between native operations.
     let mut jobs = unsafe { order.driver() };
     render::hardware_clear(
@@ -678,12 +643,8 @@ unsafe extern "C" fn pectin_hardware_clear(
         target,
         // SAFETY: The selected pass is an active, replaceable clear.
         || unsafe { replace(color) },
-        #[cfg(feature = "comparison")]
         // SAFETY: The scripted begin borrows both inputs synchronously.
         || unsafe { begin(dst, color) },
-        #[cfg(not(feature = "comparison"))]
-        // SAFETY: The validated target stays live and no state borrow remains.
-        || unsafe { order.begin(dst, Some(color.0)) },
     )
 }
 
@@ -694,6 +655,7 @@ const _: () = {
     assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0);
+    #[cfg(feature = "comparison")]
     assert!(offset_of!(Ops, raster) == 16);
     #[cfg(feature = "comparison")]
     {
@@ -709,11 +671,10 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, fields) == 8 && offset_of!(Ops, blur_source) == 24);
-        assert!(offset_of!(Ops, pipelines) == 32 && offset_of!(Ops, job) == 40);
-        assert!(offset_of!(Ops, parameters) == 48 && offset_of!(Ops, blur) == 56);
-        assert!(offset_of!(Ops, coverage) == 64 && offset_of!(Ops, trace) == 72);
-        assert!(size_of::<Ops>() == 80);
+        assert!(offset_of!(Ops, scale) == 8 && offset_of!(Ops, pipelines) == 16);
+        assert!(offset_of!(Ops, job) == 24 && offset_of!(Ops, blur) == 32);
+        assert!(offset_of!(Ops, touch) == 40 && offset_of!(Ops, full) == 48);
+        assert!(offset_of!(Ops, trace) == 56 && size_of::<Ops>() == 64);
         assert!(size_of::<Blur>() == 16);
     }
 };

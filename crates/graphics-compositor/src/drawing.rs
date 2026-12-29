@@ -337,9 +337,9 @@ pub enum Failure {
 pub struct Bound {
     buffers: [Handle; 2],
     offsets: [u32; 2],
-    pitch: [u32; 2],
-    alpha_offset: [u32; 2],
-    alpha_pitch: [u32; 2],
+    pub(crate) pitch: [u32; 2],
+    pub(crate) alpha_offset: [u32; 2],
+    pub(crate) alpha_pitch: [u32; 2],
     pub(crate) samples: [Sample; 2],
 }
 

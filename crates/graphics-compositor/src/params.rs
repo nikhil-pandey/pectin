@@ -7,8 +7,8 @@ use crate::stage;
 use core::mem::MaybeUninit;
 
 pub(crate) const STRIDE: usize = 1024;
-const PROGRAM_BYTES: usize = 6 * 7 * 16;
-const SB_VCM: i32 = 5;
+pub(crate) const PROGRAM_BYTES: usize = 6 * 7 * 16;
+pub(crate) const SB_VCM: i32 = 5;
 
 // Opaque copies preserve partially written arrays and all floating-point bit
 // patterns. Only the values used in arithmetic cross the ABI as numbers.
@@ -17,54 +17,55 @@ type Words<const N: usize> = [Word; N];
 type Byte = MaybeUninit<u8>;
 
 #[repr(C)]
-struct TextureInput<'a> {
-    format: i32,
-    normalized: i32,
-    width: u32,
-    height: u32,
-    pitch: u32,
-    alpha_off: u32,
-    alpha_pitch: u32,
-    c_width: u32,
-    c_height: u32,
-    next_mix: f32,
-    next: [u32; 4],
-    ycc: Option<&'a Words<12>>,
-    program: Option<&'a [Byte; PROGRAM_BYTES]>,
+#[derive(Default)]
+pub(crate) struct TextureInput<'a> {
+    pub(crate) format: i32,
+    pub(crate) normalized: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pitch: u32,
+    pub(crate) alpha_off: u32,
+    pub(crate) alpha_pitch: u32,
+    pub(crate) c_width: u32,
+    pub(crate) c_height: u32,
+    pub(crate) next_mix: f32,
+    pub(crate) next: [u32; 4],
+    pub(crate) ycc: Option<&'a Words<12>>,
+    pub(crate) program: Option<&'a [Byte; PROGRAM_BYTES]>,
 }
 
 #[repr(C)]
 pub(crate) struct Input<'a> {
-    op: i32,
-    texfn: i32,
-    sb: i32,
-    mask: u32,
-    glass_ok: i32,
-    glass_cm_ok: i32,
-    vcm_ok: i32,
-    bvcm_ok: i32,
-    taps: i32,
-    edge: i32,
-    blend_state: &'a [Byte; 6],
-    st: &'a [Words<12>; 2],
-    glass: &'a Words<3>,
-    glass_cm: &'a Words<12>,
-    glass_op: &'a Word,
-    glass_mlc: &'a Word,
-    tf: &'a Words<12>,
-    vcm: &'a Words<20>,
-    vcm_p: &'a Words<2>,
-    bvcm: &'a Words<20>,
-    bvcm_p: &'a Words<2>,
-    blur_off: &'a Words<16>,
-    blur_w: &'a Words<8>,
-    blur_edr: &'a Word,
-    vb: &'a Words<14>,
-    vb_edr: &'a Word,
-    hk: &'a Words<28>,
-    sdf_k: &'a Word,
-    copy_rc: &'a Words<4>,
-    tex: [TextureInput<'a>; 2],
+    pub(crate) op: i32,
+    pub(crate) texfn: i32,
+    pub(crate) sb: i32,
+    pub(crate) mask: u32,
+    pub(crate) glass_ok: i32,
+    pub(crate) glass_cm_ok: i32,
+    pub(crate) vcm_ok: i32,
+    pub(crate) bvcm_ok: i32,
+    pub(crate) taps: i32,
+    pub(crate) edge: i32,
+    pub(crate) blend_state: &'a [Byte; 6],
+    pub(crate) st: &'a [Words<12>; 2],
+    pub(crate) glass: &'a Words<3>,
+    pub(crate) glass_cm: &'a Words<12>,
+    pub(crate) glass_op: &'a Word,
+    pub(crate) glass_mlc: &'a Word,
+    pub(crate) tf: &'a Words<12>,
+    pub(crate) vcm: &'a Words<20>,
+    pub(crate) vcm_p: &'a Words<2>,
+    pub(crate) bvcm: &'a Words<20>,
+    pub(crate) bvcm_p: &'a Words<2>,
+    pub(crate) blur_off: &'a Words<16>,
+    pub(crate) blur_w: &'a Words<8>,
+    pub(crate) blur_edr: &'a Word,
+    pub(crate) vb: &'a Words<14>,
+    pub(crate) vb_edr: &'a Word,
+    pub(crate) hk: &'a Words<28>,
+    pub(crate) sdf_k: &'a Word,
+    pub(crate) copy_rc: &'a Words<4>,
+    pub(crate) tex: [TextureInput<'a>; 2],
 }
 
 #[repr(C)]
