@@ -22,6 +22,53 @@ from graphics.metal.notices import verify_notices
 from kernel.image import verify_boot_files
 from rosetta import adapt
 
+# The runtime build skips these comparison sources and dormant files.
+# Match exact paths so new files are included. Remove an entry in the same change
+# that restores a production caller, including a header or generator dependency.
+NON_RUNTIME_SOURCES = {
+    "crates/graphics-air/src": {"reflect_test.rs"},
+    "crates/graphics-v3d/src": {"iokit_test.rs"},
+    "crates/graphics-v3d/src/shader/nir": {"prepared_test.rs"},
+    "crates/hevc-decoder/src": {"contexts.rs"},
+    "crates/hevc-videotoolbox/src": {"provider_test.rs"},
+    "drivers/audio": {"record_loan.hpp", "volume.hpp"},
+    "drivers/bluetooth": {"h4.hpp"},
+    "drivers/gpio": {"requests.hpp"},
+    "drivers/gpu": {"page_arena.hpp"},
+    "drivers/i2c": {"transaction.hpp"},
+    "drivers/power": {"cpu_dvfs_governor.hpp", "cpu_report.hpp", "pmic.hpp", "pwrbtn_bcm2712.hpp"},
+    "drivers/rtc": {"pmic_clock.hpp", "rtc_bcm2712.hpp"},
+    "drivers/sensors": {"fan_control.hpp"},
+    "drivers/serial": {"line.hpp"},
+    "drivers/spi": {"ssi.hpp"},
+    "drivers/storage/nvme": {"controller.hpp", "host_memory.hpp", "pages.hpp", "queue.hpp", "smart.hpp"},
+    "drivers/video": {"hevc_check.c", "hevc_layout.c", "hevc_regs.c"},
+    "drivers/wifi": {"wifi_native_scan_worker.cpp"},
+    "graphics/compiler": {
+        "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs_zstd_stubs.c",
+    },
+    "graphics/compositor": {"stage_damage.inc", "stream.c"},
+    "graphics/metal/packaging": {"slice.cpp", "slice.hpp"},
+    "graphics/metal/shaders": {"compile.cpp", "recipes.hpp"},
+    "graphics/v3d": {
+        "mfv3d_cl.h", "mfv3d_device.c", "mfv3d_iokit.c", "mfv3d_job.c", "mfv3d_offline.c", "mfv3d_shader.c",
+    },
+    "kernel/runtime": {"freeze_probe.cpp", "freeze_probe.hpp"},
+    "kernel/shim": {"el2.c", "power.h", "sampling.h"},
+    "kernel/translation": {
+        "a76.h", "complex_float.h", "controller.c", "el1_shim.c", "float_path.c", "host.c", "saved_state.h",
+        "unaligned.c", "unaligned.h",
+    },
+    "media/hevc/lib": {"check.c", "check.h", "decoder.c", "emit.c", "hevcfe.h", "internal.h", "params.c", "slice.c"},
+    "media/hevc/plugin": {"hook.c"},
+    "media/hevc/src": {
+        "engine.c", "engine.h", "hevc_uapi.h", "kept.c", "kept.h", "kern.h", "kern_v3d.c", "pace.c", "pace.h",
+        "provider.c", "provider.h", "sand.c", "sand.h", "software.c", "software.h",
+    },
+    "platform/bcm2712": {"board_identity.hpp"},
+    "tools/rosetta": {"hook.c"},
+}
+
 
 def product_files(runtime):
     for folder in ["BOOT", "Library/GPUBundles/PectinMetal.bundle"]:
@@ -101,6 +148,8 @@ def source_key(build, intel):
                       "crates/tools-image-builder"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):
+                continue
+            if path.name in NON_RUNTIME_SOURCES.get(str(path.parent), ()):
                 continue
             if path.is_file():
                 h.update(str(path).encode() + b"\0" + path.read_bytes())

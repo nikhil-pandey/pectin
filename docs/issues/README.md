@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 25 | 17 |
-| [Fixed and improved](fixed/README.md) | 58 | 27 |
+| [Fixed and improved](fixed/README.md) | 59 | 27 |
 
 ## Apple silicon findings
 
@@ -31,6 +31,9 @@ The [standard host suites](../rust-migration.md#apple-silicon-host-verification)
   [queue contention](open/003-hevc-queue-lock.md) separately.
 - [P052](open/052-hevc-timestamp-limits.md) triggered signed overflow in the C reference at both timestamp
   limits. Rust preserved the one-second threshold.
+
+On December 28, 2026, [P084](fixed/084-wifi-generator-key.md) confirmed that changing the native Wi-Fi linker
+script generator alone left the installer cache key unchanged. The fix covers both Intel app settings.
 
 ## Memory and performance
 

@@ -8,7 +8,8 @@ See [verification and retained interfaces](rust-migration.md#partition-maps-rend
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
 under `crates/`. Create packages only as their first implementation lands. A reference result, source move, Rust
-comparison, production switch, 8 GB Pi 5 check and reference removal are separate events.
+comparison, production switch, 8 GB Pi 5 check and [final retirement](rust-retirement.md#verification-and-sign-off)
+are separate events. Keep C and C++ sources in place for future upstream changes.
 
 ## First port
 
@@ -156,17 +157,32 @@ logic as it moves. The following paths are relative to [tools/prepare](../tools/
 | Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
 | Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
 
-The installer and writer share two boundaries that deserve independent review.
+### Runtime source key
 
-- **Runtime reuse.** `source_key` enumerates directories explicitly. Include each new producer and its build inputs.
-  Check a rebuild, then reuse of the same verified output. `make graphics` clears the installer stamp and receipt.
-  An explicit `--runtime` skips source comparison, so it cannot prove which implementation built an image.
-  Keep the prebuilt path usable without a source-build toolchain.
-- **Write plan.** Retain 512-byte sectors and the 31,000,000,000-byte minimum, or 60,000,000,000 for Intel apps.
-  Use identical fixture UUIDs for byte comparisons. Preserve `file`, `offset`, `skip`, `length` and optional
-  `sourceSize`. Check all ranges, overlaps and file sizes before the first write. Keep iBoot and system extents
-  ahead of FAT, backup GPT and finally the primary GPT with the cleared store. Require the existing `ERASE`
-  confirmation and recheck the target. Skipping read-back still requires complete writes and synchronization.
+The [installer](../tools/prepare/prepare.py) compares `sources.sha256` with `source_key` for the selected macOS
+build and Intel app setting. A match still requires a valid receipt, boot files, signatures and bundled notices.
+Check a rebuild and reuse separately. `make graphics` clears the stamp and receipt. An explicit `--runtime`
+skips the source comparison and cannot establish which revision produced the supplied files.
+
+Include each producer and its build inputs when wiring a port. The key covers the shared
+[A76 rules](../crates/kernel-a76/src/lib.rs) and the [Wi-Fi verifier](../tests/wifi/verify_wifi_native_wcl.py)
+that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-key.md)). It hashes the base
+`config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
+runtime key because the installer generates fresh drive settings even on a cache hit.
+
+[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 82 native files and five Rust test sources by
+exact path. The [CABAC comparison](../crates/hevc-decoder/src/contexts.rs) is excluded. The shared
+[decoder](../crates/hevc-decoder/src/emit.rs), [table](../media/hevc/lib/cabac.h) and ordinary unit tests in
+the listed crates remain covered. Remove an exclusion in the same change that restores a production consumer.
+Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).
+
+### Write plan
+
+Retain 512-byte sectors and the 31,000,000,000-byte minimum, or 60,000,000,000 for Intel apps.
+Use identical fixture UUIDs for byte comparisons. Preserve `file`, `offset`, `skip`, `length` and optional
+`sourceSize`. Check all ranges, overlaps and file sizes before the first write. Keep iBoot and system extents
+ahead of FAT, backup GPT and finally the primary GPT with the cleared store. Require the existing `ERASE`
+confirmation and recheck the target. Skipping read-back still requires complete writes and synchronization.
 
 ## Verification
 
