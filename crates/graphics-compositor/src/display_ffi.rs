@@ -4,9 +4,15 @@
     reason = "Export display plans and borrow the native pairing table"
 )]
 
-use crate::display::{self, Conversion, Displays, Output, Presentation, Scanout, Target};
-use crate::draw_plan::{Progress, Room};
-use crate::storage::Handle;
+use crate::display::{Displays, Pair, Target};
+use crate::validation::Surface;
+#[cfg(feature = "comparison")]
+use crate::{
+    display::{self, Conversion, Output, Presentation, Scanout},
+    draw_plan::{Progress, Room},
+    storage::Handle,
+};
+use core::ffi::c_void;
 
 // SAFETY: Unique by-value export matching display.h.
 #[unsafe(no_mangle)]
@@ -15,14 +21,36 @@ extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {
 }
 
 /// # Safety
+/// Under g_lock, lend the table exclusively and supply the two live surfaces
+/// described by source and display. The synchronous layout callback reads
+/// only those surfaces. Keep the accepted BO live until removal or replacement.
+// SAFETY: Unique definition matching display.h and its checked pair layout.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_attach_scanout(
+    table: &mut Displays,
+    source: Surface,
+    display: Surface,
+    src: *const c_void,
+    bgra: *const c_void,
+    layout: unsafe extern "C" fn(*const c_void, *const c_void) -> Pair,
+) {
+    table.attach(source, display, || {
+        // SAFETY: Only an accepted pair needs initialized raster and BO fields.
+        unsafe { layout(src, bgra) }
+    });
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
 /// Lend the initialized table exclusively. Supply a validated scanout pair
 /// and keep its BO live until the pair has been removed or replaced.
 // SAFETY: Unique definition matching display.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pair_scanout(table: &mut Displays, source: Target, scanout: Scanout) {
-    table.pair(source, scanout);
+    table.pair(Pair { source, scanout });
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the initialized table and use the result, if any, only until
 /// unlocking or changing the table, whichever happens first.
@@ -32,6 +60,7 @@ unsafe extern "C" fn pectin_find_scanout(table: &Displays, target: Target) -> Op
     table.find(&target)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized table exclusively after flushing affected jobs.
 // SAFETY: Unique definition matching display.h.
@@ -40,12 +69,14 @@ unsafe extern "C" fn pectin_forget_scanout(table: &mut Displays, handle: u32) {
     table.forget(handle);
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching display.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_display_in_use(output: Output, handle: u32) -> bool {
     output.uses(handle)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching display.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_presentation(
@@ -58,6 +89,7 @@ extern "C" fn pectin_presentation(
     output.present(&open, &source, display, count)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the initialized room snapshot and its count live job BO pointers
 /// under g_lock. The resulting handles remain borrowed from the slot.
@@ -74,6 +106,7 @@ unsafe extern "C" fn pectin_conversion(room: &Room, bos: *const Handle) -> Conve
     display::conversion(room, buffers)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized progress exclusively after encoding the indicated
 /// display.h operation. The discriminant must be a PECTIN_PRESENT_* value.

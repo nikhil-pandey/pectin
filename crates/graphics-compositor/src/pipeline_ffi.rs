@@ -4,8 +4,11 @@
     reason = "C entry points, locked cache tables and native shader compilation"
 )]
 
-use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan, Pipeline};
+#[cfg(feature = "comparison")]
+use crate::pipeline::Pipeline;
+use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan};
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value entry point matching pipeline.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {

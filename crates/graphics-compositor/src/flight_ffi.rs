@@ -2,7 +2,9 @@
 //! borrowed BO. Failure recovery runs only after the queue borrow ends.
 #![allow(unsafe_code, reason = "Export the compositor flight.h ABI")]
 
-use crate::flight::{self, Completions, Device, Publication, Queue, Timing, Wait};
+use crate::flight::{self, Completions, Device, Queue};
+#[cfg(feature = "comparison")]
+use crate::flight::{Publication, Timing, Wait};
 use crate::order::Jobs;
 use crate::picture::Drawn;
 use crate::recording::Recording;
@@ -11,6 +13,7 @@ use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
 use core::ffi::c_void;
 use core::ptr::null;
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend a zero-initialized or previously updated queue with valid
 /// indices and a free current slot. Lend live, initialized source wrappers
@@ -26,6 +29,7 @@ unsafe extern "C" fn pectin_publish_submission(
     queue.publish(target, sources, job)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized queue exclusively for a slot in 0..NSUB, holding
 /// g_lock through the subsequent native wait and any required cache sync.
@@ -35,6 +39,7 @@ unsafe extern "C" fn pectin_start_wait(queue: &mut Queue, index: i32) -> Wait {
     queue.start_wait(index)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized queue with a valid last-submitted slot under g_lock.
 // SAFETY: Unique definition matching flight.h.
@@ -43,6 +48,7 @@ unsafe extern "C" fn pectin_latest_submission(queue: &Queue, dead: bool, held: b
     queue.latest(dead, held)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value definition matching flight.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_job_time(timing: Timing, start: u64, end: u64, waiting: bool) -> Timing {
@@ -178,19 +184,6 @@ unsafe extern "C" fn pectin_wait_all(ops: &Operations, client: Client, traced: b
     );
 }
 
-/// # Safety
-/// Supply the locked flight.h operations, the live asynchronous client and
-/// a separate, immutable command list with its BO handle prefix initialized.
-// SAFETY: Unique definition matching flight.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wait_dependencies(
-    ops: &Operations,
-    client: Client,
-    next: Submission,
-) -> bool {
-    flight::wait_dependencies(&mut Locked(Backend { ops, client, next }))
-}
-
 const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<Operations>() == 80 && align_of::<Operations>() == 8);
@@ -286,9 +279,13 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn dependencies(&self) -> bool {
-        // SAFETY: Successful encoding initialized the command list. Waits can
+        // Successful encoding initialized the command list. Waits can
         // recover the queue and invalidate shared passes before submission.
-        unsafe { pectin_wait_dependencies(self.ops.waits, self.client, self.list) }
+        flight::wait_dependencies(&mut Locked(Backend {
+            ops: self.ops.waits,
+            client: self.client,
+            next: self.list,
+        }))
     }
 
     fn now_us(&self) -> u64 {
@@ -316,7 +313,7 @@ impl flight::Commands for Batch<'_> {
         // SAFETY: Native submission succeeded. Disjoint recording, target and
         // source storage are live and the passes retain their aligned receipts.
         unsafe {
-            crate::recording_ffi::pectin_publish_recording(
+            recording_ffi::publish_recording(
                 self.ops.order,
                 &*self.ops.sources,
                 &mut *self.ops.synced,

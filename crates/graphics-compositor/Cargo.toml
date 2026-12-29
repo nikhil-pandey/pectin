@@ -7,3 +7,7 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[features]
+# Standalone C workloads compare individual operations with their retained implementations.
+comparison = []

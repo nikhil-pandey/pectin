@@ -47,8 +47,7 @@ struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *
 /* The outer clear runs unlocked. Its hardware attempt and fallback draw
  * each acquire and release g_lock. The inner clear runs under that lock
  * after switching to the target. Colors and vertices are borrowed. */
-bool pectin_clear_surface(uint32_t conn, const struct mfws_surface *, struct pectin_clear,
-   uint32_t width, uint32_t height,
+bool pectin_clear_surface(uint32_t conn, const struct mfws_surface *, struct pectin_surface, struct pectin_color,
    bool (*hardware)(uint32_t, const struct mfws_surface *, const struct pectin_color *),
    bool (*draw)(uint32_t, const struct mfws_surface *, const struct pectin_quad *));
 bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, const struct mfws_surface *,

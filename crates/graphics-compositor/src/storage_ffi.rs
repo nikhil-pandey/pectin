@@ -5,14 +5,14 @@
     reason = "Borrow native buffer wrappers and export the storage ABI"
 )]
 
-use crate::batch::SyncHistory;
-use crate::compositor::Image;
-use crate::rings::Usage;
-use crate::storage::{
-    self, Buffer, Client, Foreign, Handle, LargePool, Raster, Selected, Snapshot, Source, Stage,
-    Storage, StreamBuffers, UploadPool, UploadSlot,
+use crate::storage::{Buffer, Client, Handle, Storage, UploadPool, UploadSlot};
+#[cfg(feature = "comparison")]
+use crate::{
+    batch::SyncHistory,
+    compositor::Image,
+    rings::Usage,
+    storage::{self, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers},
 };
-
 use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 
@@ -22,6 +22,7 @@ extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {
     client.target(twin)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h. No BO is dereferenced.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_select_streams(
@@ -33,6 +34,7 @@ extern "C" fn pectin_select_streams(
     streams.select(used, vertices, params)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The caller supplies the initialized prefix of the job's BO list under
 /// g_lock. The list may be null for an empty job. No BO is dereferenced.
@@ -55,6 +57,7 @@ unsafe extern "C" fn pectin_draw_fits(
     streams.fits(job, used, vertices, params)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the NSUB initialized cache-reader flags immutably under g_lock.
 // SAFETY: Unique definition matching storage.h.
@@ -67,12 +70,14 @@ unsafe extern "C" fn pectin_drain_cache(
     storage::drain_cache(miss, active, readers)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_raster_storage(format: i32, offset: u32, alpha: u32) -> Raster {
     storage::raster(format, offset, alpha)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The caller exclusively lends the initialized batch table under g_lock.
 /// Previously recorded native pointers remain idle throughout the call.
@@ -82,6 +87,7 @@ unsafe extern "C" fn pectin_wrap_source(sources: &mut Foreign, client: Client) -
     sources.sample(client).unwrap_or(u32::MAX)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Under g_lock, lend the initialized table and a disjoint, exclusively
 /// borrowed sync history after the job is successfully submitted.
@@ -91,6 +97,7 @@ unsafe extern "C" fn pectin_record_sources(sources: &Foreign, sync: &mut SyncHis
     sources.record(sync, target);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply count initialized, immutable snapshots and a live lookup key
 /// under g_lock. An empty table needs no backing storage.
@@ -110,12 +117,14 @@ unsafe extern "C" fn pectin_find_upload(
     storage::find(entries, source).map_or(u32::MAX, |i| i as u32)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_stage_plan(image: Image, have_big: bool) -> Stage {
     storage::stage(image, have_big)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_stage_storage(
@@ -127,6 +136,7 @@ extern "C" fn pectin_stage_storage(
     stage.place(usage, pack_small, capacity)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the locked, initialized pool with its native buffer identities stable.
 // SAFETY: Unique definition matching storage.h.
@@ -135,6 +145,7 @@ unsafe extern "C" fn pectin_large_wait(pool: &LargePool) -> u32 {
     pool.wait_for().unwrap_or(u32::MAX)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend the locked pool after waiting for the previous owner
 /// and successfully allocating the next buffer. The slot is below NSUB.

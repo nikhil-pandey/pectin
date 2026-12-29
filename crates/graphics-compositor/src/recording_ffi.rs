@@ -6,16 +6,18 @@
 )]
 
 use crate::batch::SyncHistory;
-use crate::display::Target;
 use crate::order_ffi::Native;
 use crate::picture::Drawn;
-use crate::recording::{self, MAX_UPLOADS, Receipt, Recording};
+use crate::recording::{self, Receipt, Recording};
 use crate::runtime::Failure;
-use crate::storage::{Foreign, Snapshot};
-use crate::submission::{Recovery, Slots};
+use crate::storage::Foreign;
+use crate::submission::Recovery;
+#[cfg(feature = "comparison")]
+use crate::{display::Target, recording::MAX_UPLOADS, storage::Snapshot, submission::Slots};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized recording exclusively after the native job opens.
 // SAFETY: Unique definition matching recording.h.
@@ -37,6 +39,7 @@ unsafe extern "C" fn pectin_record_write(state: &mut Recording, handle: u32, gen
     state.wrote(handle, generation);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend disjoint initialized recording and snapshot storage.
 /// The entry describes the completed CPU upload. Its BO belongs to the slot.
@@ -52,6 +55,7 @@ unsafe extern "C" fn pectin_record_upload(
     state.stage(table, entry, bytes, large);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the initialized open recording under the compositor lock.
 // SAFETY: Unique definition matching recording.h.
@@ -65,6 +69,7 @@ unsafe extern "C" fn pectin_can_share(
     state.can_share(&target, held, adding)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend a recording with space for one more successful mf_job_call.
 /// Per mfws.h the owner retains the aligned receipt until publication, disjoint
@@ -83,6 +88,7 @@ unsafe fn deliver(receipt: Receipt, value: u64) {
     unsafe { AtomicU64::from_ptr(receipt.as_ptr()).store(value, Ordering::Release) }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the sole owning recording exclusively. Its pending receipts satisfy
 /// the mfws_call lifetime and atomic access contract above.
@@ -98,9 +104,7 @@ unsafe extern "C" fn pectin_publish_parts(state: &mut Recording, value: u64) {
 /// The closed recording owns valid pending receipts as in mfws.h. The
 /// initialized source wrappers and exclusive history are disjoint from
 /// controller state and remain untouched during the diagnostic query.
-// SAFETY: Unique recording.h definition.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn pectin_publish_recording(
+pub(crate) unsafe fn publish_recording(
     order: &Native,
     sources: &Foreign,
     synced: &mut SyncHistory,
@@ -115,6 +119,7 @@ pub(crate) unsafe extern "C" fn pectin_publish_recording(
     });
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend disjoint recordings, slot indices and picture history
 /// under the lock. All pending receipt addresses satisfy mfws_call's contract.
@@ -150,6 +155,7 @@ unsafe extern "C" fn pectin_ws_failed_job(
     })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized source and disjoint slot indices immediately after
 /// copying the native job. No receipt can be published between these steps.
@@ -163,6 +169,7 @@ unsafe extern "C" fn pectin_transfer_recording(
     source.transferred(slots, restoring);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the closing recording and separate cache-use flag exclusively.
 // SAFETY: Unique definition matching recording.h.
@@ -171,6 +178,7 @@ unsafe extern "C" fn pectin_close_recording(state: &mut Recording, cache: &mut b
     state.close(cache)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized recording under the compositor lock.
 // SAFETY: Unique definition matching recording.h.
@@ -196,6 +204,7 @@ pub(crate) unsafe fn remember_picture(
     })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend an eligible recording, initialized clear color and a separate
 /// exclusive history. The mixer must satisfy remember_picture's contract.

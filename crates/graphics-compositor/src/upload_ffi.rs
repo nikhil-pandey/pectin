@@ -6,24 +6,28 @@ use crate::storage::{Binding, Buffer};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+#[cfg(feature = "comparison")]
 // SAFETY: Each pectin_* symbol below has one definition and matches upload.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_fmt_bpp(fmt: i32) -> u32 {
     bytes_per_pixel(fmt)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: The by-value image matches struct pectin_image.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_second_rows(image: Image) -> u32 {
     image.second_rows()
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: The by-value image matches struct pectin_image.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_second_bytes(image: Image) -> u32 {
     image.second_bytes()
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Non-null output pointers must each be writable for one aligned uint32_t.
 // SAFETY: Unique C export declared in upload.h.
@@ -74,7 +78,7 @@ unsafe fn copy_plane(
 /// mfws.c validates source extents and reserves a separate writable staging
 /// allocation using the layout from pectin_upload_size before calling.
 // SAFETY: Unique C export declared in upload.h.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
 unsafe extern "C" fn pectin_copy_planes(
     image: Image,
     dst: *mut u8,
@@ -114,7 +118,7 @@ unsafe extern "C" {
 /// Both buffers must remain readable and stable for the active
 /// bytes of every row. Neither padding nor a previous client pointer is read.
 // SAFETY: Unique C export declared in upload.h.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
 unsafe extern "C" fn pectin_same_rows(
     packed: *const u8,
     stride: u32,

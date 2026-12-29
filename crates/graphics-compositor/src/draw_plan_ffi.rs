@@ -5,15 +5,19 @@
     reason = "Native draw records and opaque mapped byte ranges"
 )]
 
-use crate::draw_plan::{
-    self, Action, Bindings, Inputs, Part, Pixels, Plan, Progress, Record, Room, Sample,
-};
-use crate::pipeline::Pipeline;
-use crate::schedule::Pending;
+use crate::draw_plan::{self, Bindings, Part, Pixels, Plan, Record, Room, Sample};
 use crate::stage::Raster;
 use crate::storage::{Handle, StreamBuffers};
-use crate::validation::Surface;
-use core::ffi::{CStr, c_char, c_void};
+#[cfg(feature = "comparison")]
+use crate::{
+    draw_plan::{Action, Inputs, Progress},
+    pipeline::Pipeline,
+    schedule::Pending,
+    validation::Surface,
+};
+use core::ffi::c_void;
+#[cfg(feature = "comparison")]
+use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 
 // Borrow just the fields that the compositor needs. V3D checks the two
@@ -73,6 +77,7 @@ const _: () = {
     assert!(offset_of!(DrawJob, streams) == 48 && offset_of!(DrawJob, has_room) == 56);
 };
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend an exclusive zero-initialized plan, then its updated state in slot
 /// order. Supply one initialized surface per used texture slot (zero or one).
@@ -91,6 +96,7 @@ unsafe extern "C" fn pectin_draw_input(
         .map_or(core::ptr::null(), CStr::as_ptr)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the same plan exclusively after completing its snapshot lookups.
 // SAFETY: Unique definition matching draw_plan.h.
@@ -99,6 +105,7 @@ unsafe extern "C" fn pectin_reserve_inputs(inputs: &mut Inputs) -> bool {
     inputs.reserve()
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the initialized pipeline and an accepted raster plan. The block
 /// count is the number of texture programs in the key (at most two).
@@ -118,6 +125,7 @@ unsafe extern "C" fn pectin_plan_draw(
     )
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend initialized plans, batch metadata and all NSUB cache flags. For an
 /// active job, provide count immutable BO pointers. No BO is dereferenced.
@@ -153,6 +161,7 @@ unsafe extern "C" fn pectin_draw_record(
     out.write(bindings, raster);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the current batch's initialized progress exclusively after a
 /// successful draw, with the actual number of emitted vertices.

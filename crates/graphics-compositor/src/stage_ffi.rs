@@ -57,12 +57,14 @@ unsafe extern "C" fn pectin_stages(
     true
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique int-to-int export matching stage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_v3d_factor(value: i32) -> i32 {
     stage::factor(value)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique int-to-int export matching stage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_v3d_mode(value: i32) -> i32 {

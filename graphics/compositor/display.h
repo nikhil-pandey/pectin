@@ -19,6 +19,11 @@ enum { PECTIN_PRESENT_REJECT, PECTIN_PRESENT_COPY, PECTIN_PRESENT_CONVERT, PECTI
 struct pectin_conversion { uint64_t key; struct pectin_selected streams; };
 
 bool pectin_same_target(struct pectin_target_key, struct pectin_target_key);
+/* Read the full layouts only after accepting the active display fields.
+ * The projection runs synchronously under g_lock and cannot access the table. */
+void pectin_attach_scanout(struct pectin_displays *, struct pectin_surface source, struct pectin_surface display,
+                           const struct mfws_surface *src, const struct mfws_surface *bgra,
+                           struct pectin_pair (*layout)(const struct mfws_surface *, const struct mfws_surface *));
 void pectin_pair_scanout(struct pectin_displays *, struct pectin_target_key, struct pectin_scanout);
 const struct pectin_scanout *pectin_find_scanout(const struct pectin_displays *, struct pectin_target_key);
 void pectin_forget_scanout(struct pectin_displays *, uint32_t handle);
@@ -48,6 +53,12 @@ static inline struct pectin_scanout
 scanout_storage(const struct mfws_surface *s)
 {
    return (struct pectin_scanout){target_storage(s), s->bo_offset, s->width, s->height, s->pitch};
+}
+
+static inline struct pectin_pair
+pair_layout(const struct mfws_surface *src, const struct mfws_surface *bgra)
+{
+   return (struct pectin_pair){target_key(src), scanout_storage(bgra)};
 }
 
 #define CHECK_LAYOUT(type, size, alignment) \

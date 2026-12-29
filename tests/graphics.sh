@@ -66,7 +66,7 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 )
 
 # Exercise internal pass and cache operations with an offline GPU.
-for name in mip_cache depth_stencil open_passes compositor_failures color_nir sampling_nir texel_nir tmu_nir \
+for name in mip_cache depth_stencil open_passes compositor_failures sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
@@ -83,16 +83,24 @@ done
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
 
-# Link the private pointer checks and shader preparation passes only into
+# Link private pointer checks, compositor expressions and shader preparation passes only into
 # the host workloads that compare them against the native implementations.
 (
     cd "$root"
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:pointer_test //crates/graphics-v3d:prepared_test
+        //crates/graphics-air:pointer_test //crates/graphics-compositor:comparison //crates/graphics-v3d:prepared_test
 )
 pointer_libs=(bazel-bin/crates/graphics-air/libpectin_graphics_pointer_test.a "$out"/obj/air_{math,nir}_abi.o)
+
+# The compositor comparison also exercises expressions below the complete shader entry points.
+xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$root/tests/graphics/test_color_nir.c" -o color_nir "$out/lib/libair2nir.a" \
+    "$out/lib/libpectin_graphics_compiler.a" "$out/lib/libmfv3d.a" \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a libdiagnostics.a \
+    "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./color_nir
 
 # Compare serialized NIR before optimization can erase differences.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"

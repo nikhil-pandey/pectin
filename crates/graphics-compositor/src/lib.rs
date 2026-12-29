@@ -24,9 +24,11 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod batch;
-mod batch_ffi;
 mod color;
 mod color_nir;
+#[cfg(feature = "comparison")]
+#[path = "../comparison/mod.rs"]
+mod comparison;
 mod compositor;
 mod damage;
 mod damage_ffi;
@@ -46,7 +48,6 @@ mod order_ffi;
 mod params;
 mod params_ffi;
 mod picture;
-mod picture_ffi;
 mod pipeline;
 mod pipeline_ffi;
 mod pool;
@@ -54,13 +55,11 @@ mod pool_ffi;
 mod recording;
 mod recording_ffi;
 mod rings;
-mod rings_ffi;
 mod runtime;
 mod runtime_ffi;
 mod scanout;
 mod scanout_ffi;
 mod schedule;
-mod schedule_ffi;
 mod stage;
 mod stage_ffi;
 mod storage;
@@ -68,7 +67,6 @@ mod storage_ffi;
 mod stream;
 mod stream_ffi;
 mod submission;
-mod submission_ffi;
 mod texture;
 mod upload_ffi;
 mod validation;

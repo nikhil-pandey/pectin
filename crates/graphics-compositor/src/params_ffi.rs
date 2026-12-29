@@ -29,6 +29,7 @@ unsafe extern "C" fn pectin_write_params(out: *mut Params, bytes: u32, input: &I
     block.write(input, programs);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// After a successful tiled transfer, lend the same initialized base block
 /// exclusively until the crop has been written. Opaque slots may be unwritten.

@@ -7,18 +7,21 @@
 
 mod render;
 
-use crate::batch::{SurfaceRef, SyncHistory};
-use crate::draw_plan::{Action, Inputs, Plan, Room};
-use crate::drawing::{
-    self, BlurCopy, Bound, Failure, Fields, Prepared, ResultCode, Stages, Tables, Texture, Textures,
-};
-use crate::geometry::Crop;
-use crate::order::Jobs;
+use crate::batch::SyncHistory;
+use crate::drawing::{self, Failure, Fields, ResultCode, Stages, Tables, Texture, Textures};
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
-use crate::schedule::Pending;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
 use crate::storage_ffi::UploadOps;
+#[cfg(feature = "comparison")]
+use crate::{
+    batch::SurfaceRef,
+    draw_plan::{Action, Inputs, Plan, Room},
+    drawing::{BlurCopy, Bound, Prepared},
+    geometry::Crop,
+    order::Jobs,
+    schedule::Pending,
+};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{NonNull, null};
 
@@ -140,6 +143,7 @@ impl From<Result<bool, Failure>> for Status {
     }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the initialized prefix of room.count BO pointers from this same
 /// active job. Hold g_lock until the query returns.
@@ -159,6 +163,7 @@ unsafe fn admission(
     plan.action(inputs, room, readers, list)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply drawing.h storage, callbacks and a live draw under g_lock. Lend
 /// zeroed metadata exclusively and normalized stage data for this draw.
@@ -180,6 +185,7 @@ unsafe extern "C" fn pectin_prepare_textures(
         .map_or(null(), CStr::as_ptr)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the same validated draw, plan, normalized stages and two initialized
 /// read references. The active job supplies room.count BO pointers. Lend a
@@ -221,6 +227,7 @@ unsafe extern "C" fn pectin_bind_textures(
         .into()
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Provide drawing.h operations under g_lock and a bound first texture
 /// selected for a tiled RGBA16F crop. Capacity is the slot's UIF size in bytes.

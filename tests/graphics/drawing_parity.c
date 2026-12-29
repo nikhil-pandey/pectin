@@ -307,12 +307,11 @@ run_clear(unsigned flags, bool original)
 {
    reference = original;
    attempts = replacements = starts = fallbacks = finishes = 0;
-   const float rgba[] = {-1, 0.5f, 2, 1};
+   const struct pectin_color input = {{-1, 0.5f, 2, 1}};
    const struct mfws_surface dst = {
       .handle = 41, .va = 8192, .width = 64, .height = 32, .bpp = 4, .pitch = 512, .len = 16384,
       .fmt = flags & 1 ? MFWS_FMT_RG16U : flags & 2 ? MFWS_FMT_RGBA16F : MFWS_FMT_BGRA8,
    };
-   const struct pectin_clear plan = plan_clear(&dst, rgba);
    open = (struct pectin_recording){.active = flags & 4, .target = target_key(&dst)};
    if (flags & 8)
       open.target.va++;
@@ -321,8 +320,8 @@ run_clear(unsigned flags, bool original)
    load = MF_LOAD_LOAD;
    memset(color, 0, sizeof(color));
    const struct pectin_ws_statistics before = pectin_ws_statistics();
-   bool ok = reference ? reference_clear(&dst, plan, try_clear, fallback_draw) :
-      pectin_clear_surface(47, &dst, plan, dst.width, dst.height, try_clear, fallback_draw);
+   bool ok = reference ? reference_clear(&dst, plan_clear(&dst, input.rgba), try_clear, fallback_draw) :
+      pectin_clear_surface(47, &dst, clear_fields(&dst), input, try_clear, fallback_draw);
    const struct pectin_ws_statistics after = pectin_ws_statistics();
    return (struct clear_result){
       ok, attempts, replacements, starts, fallbacks, finishes, open.active, load == MF_LOAD_CLEAR,

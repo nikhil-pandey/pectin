@@ -127,12 +127,18 @@ display_storage(const struct mfws_surface *s)
    return result;
 }
 
-static inline struct pectin_clear
-plan_clear(const struct mfws_surface *s, const float rgba[4])
+static inline struct pectin_surface
+clear_fields(const struct mfws_surface *s)
 {
    struct pectin_surface dst = display_storage(s);
    if (s->handle)
       dst.va = s->va;
-   return pectin_plan_clear(dst, (struct pectin_color){{rgba[0], rgba[1], rgba[2], rgba[3]}});
+   return dst;
+}
+
+static inline struct pectin_clear
+plan_clear(const struct mfws_surface *s, const float rgba[4])
+{
+   return pectin_plan_clear(clear_fields(s), (struct pectin_color){{rgba[0], rgba[1], rgba[2], rgba[3]}});
 }
 #endif

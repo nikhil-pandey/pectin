@@ -44,7 +44,6 @@ struct pectin_wait_ops {
 
 void pectin_wait_slot(const struct pectin_wait_ops *, struct mf_iokit *, int index);
 void pectin_wait_all(const struct pectin_wait_ops *, struct mf_iokit *, bool traced);
-bool pectin_wait_dependencies(const struct pectin_wait_ops *, struct mf_iokit *, const struct mf_submit_cl *);
 int pectin_publish_submission(struct pectin_flights *, struct mf_bo target, const struct pectin_foreign *,
                               struct pectin_publication);
 uint32_t pectin_start_wait(struct pectin_flights *, int index);

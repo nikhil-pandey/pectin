@@ -1056,8 +1056,12 @@ void
 mfws_onepass_pair(const struct mfws_surface *src, const struct mfws_surface *bgra)
 {
    pthread_mutex_lock(&g_lock);
+#if 0 /* Retain the previous pairing sequence for upstream comparison. */
    if (pectin_display_pair(display_fields(src), display_storage(bgra)))
       pectin_pair_scanout(&g_twins, target_key(src), scanout_storage(bgra));
+#else
+   pectin_attach_scanout(&g_twins, display_fields(src), display_storage(bgra), src, bgra, pair_layout);
+#endif
    pthread_mutex_unlock(&g_lock);
 }
 
@@ -1194,7 +1198,8 @@ mfws_clear(uint32_t conn, const struct mfws_surface *dst, const float rgba[4])
 {
    if (!mfws_enabled() || !dst || !rgba || !dst->width || !dst->height)
       return 0;
-   return pectin_clear_surface(conn, dst, plan_clear(dst, rgba), dst->width, dst->height, hardware_clear, draw_clear);
+   const struct pectin_color input = {{rgba[0], rgba[1], rgba[2], rgba[3]}};
+   return pectin_clear_surface(conn, dst, clear_fields(dst), input, hardware_clear, draw_clear);
 }
 
 int

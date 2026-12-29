@@ -14,7 +14,8 @@ use crate::runtime;
 use crate::schedule::Pending;
 use crate::stage::{self, Raster};
 use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
-use crate::validation::presentation::{self, Clear, Color, Quad};
+use crate::validation::Surface;
+use crate::validation::presentation::{self, Color, Quad};
 use core::ptr::NonNull;
 
 pub trait Renderer {
@@ -168,19 +169,24 @@ pub fn record(
 // The hardware attempt acquires and releases g_lock. A failed attempt must
 // leave it unlocked before the ordinary draw entry point acquires it again.
 pub fn clear(
-    plan: Clear,
-    width: u32,
-    height: u32,
+    surface: Surface,
+    input: Color,
     hardware: impl FnOnce(&Color) -> bool,
     draw: impl FnOnce(&Quad) -> bool,
 ) -> bool {
+    let plan = surface.clear(input);
     if plan.action == presentation::REJECT {
         return false;
     }
     if plan.action == presentation::HARDWARE && hardware(&plan.color) {
         return true;
     }
-    draw(&presentation::quad(width, height, plan.color, false))
+    draw(&presentation::quad(
+        surface.width,
+        surface.height,
+        plan.color,
+        false,
+    ))
 }
 
 pub fn hardware_clear(

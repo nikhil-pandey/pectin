@@ -8,7 +8,9 @@
 use crate::batch::{Batch, SurfaceRef};
 use crate::display::Target;
 use crate::flight::Queue;
-use crate::order::{self, Clear, Jobs, Raster, State};
+#[cfg(feature = "comparison")]
+use crate::order::Clear;
+use crate::order::{self, Jobs, Raster, State};
 use crate::recording::Recording;
 use crate::schedule::HeldClear;
 use crate::storage::Buffer;
@@ -226,6 +228,7 @@ unsafe extern "C" fn pectin_order_submit(native: &Native, mode: u32) -> bool {
     order::submit(&mut Driver(native), mode)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked native state and synchronous callbacks per order.h.
 // SAFETY: Unique export matching order.h.
@@ -234,6 +237,7 @@ unsafe extern "C" fn pectin_order_restore(native: &Native) {
     order::restore(&mut Driver(native))
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked native state and synchronous callbacks per order.h.
 // SAFETY: Unique export matching order.h.
@@ -280,6 +284,7 @@ unsafe extern "C" fn pectin_order_flush_for(
     })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply locked native storage per order.h and a separate target key.
 // SAFETY: Unique export matching order.h.

@@ -14,7 +14,8 @@ use crate::pipeline::Pipeline;
 use crate::schedule::Pending;
 use crate::stage::Raster;
 use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
-use crate::validation::presentation::{Clear, Color, Quad};
+use crate::validation::Surface;
+use crate::validation::presentation::{Color, Quad};
 use core::ffi::{c_char, c_void};
 use core::ptr::{NonNull, null_mut};
 
@@ -220,7 +221,7 @@ unsafe extern "C" fn pectin_render_draw(
 }
 
 /// # Safety
-/// Supply a live destination and its clear plan. Both callbacks must be
+/// Supply a live destination and its active fields. Both callbacks must be
 /// synchronous, unwind-free and retain no temporary color or vertex pointer.
 /// The hardware attempt releases the compositor lock before returning.
 // SAFETY: Unique definition matching render.h.
@@ -228,16 +229,14 @@ unsafe extern "C" fn pectin_render_draw(
 unsafe extern "C" fn pectin_clear_surface(
     conn: u32,
     dst: Draw,
-    plan: Clear,
-    width: u32,
-    height: u32,
+    surface: Surface,
+    input: Color,
     hardware: unsafe extern "C" fn(u32, Draw, &Color) -> bool,
     draw: unsafe extern "C" fn(u32, Draw, &Quad) -> bool,
 ) -> bool {
     render::clear(
-        plan,
-        width,
-        height,
+        surface,
+        input,
         // SAFETY: This callback receives the live target and a clamped color.
         |color| unsafe { hardware(conn, dst, color) },
         // SAFETY: The six vertices stay live through the synchronous call.

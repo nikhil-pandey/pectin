@@ -5,9 +5,13 @@
     reason = "Compositor runtime state and native I/O callbacks"
 )]
 
-use crate::runtime::{self, Failure, Path, Startup, Statistics, Switches};
-use crate::schedule::{HeldClear, Status};
+use crate::runtime::{self, Path, Startup, Statistics, Switches};
 use crate::submission::{Recovery, Slots};
+#[cfg(feature = "comparison")]
+use crate::{
+    runtime::Failure,
+    schedule::{HeldClear, Status},
+};
 use core::ffi::{CStr, c_char, c_void};
 
 type Clock = unsafe extern "C" fn() -> u64;
@@ -84,6 +88,7 @@ unsafe extern "C" fn pectin_ws_resume(recovery: &mut Recovery, clock: Clock) -> 
     runtime::resume(recovery, || unsafe { clock() })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend the disjoint recovery state and held clear under g_lock.
 // SAFETY: Unique definition matching runtime.h.
@@ -128,36 +133,42 @@ extern "C" fn pectin_ws_force_backend() {
     runtime::force_backend()
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition. All shared flags are atomic.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_backend_ready(ready: bool) {
     runtime::backend_ready(ready)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition taking the vertex count by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_drawn(vertices: u32, clear: bool) {
     runtime::drawn(vertices, clear)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition taking the schedule status by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_end_encoding(status: Status) -> bool {
     runtime::end_encoding(status)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition returning the diagnostic number by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_log_decline() -> u32 {
     runtime::log_decline()
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition. No borrowed state crosses the ABI.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_declined() {
     runtime::declined()
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition taking both timestamps by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_elapsed(start: u64, end: u64, waiting: bool) {

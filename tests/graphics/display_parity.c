@@ -48,8 +48,7 @@ static void pairing(void)
          dst.len = 16;
       history[i] = src;
       reference_pair(&ref, &src, &dst);
-      if (pectin_display_pair(display_fields(&src), display_storage(&dst)))
-         pectin_pair_scanout(&table, target_key(&src), scanout_storage(&dst));
+      pectin_attach_scanout(&table, display_fields(&src), display_storage(&dst), &src, &dst, pair_layout);
       assert(table.next == ref.next);
       if (i % 9 == 8) {
          reference_forget(&ref, dst.handle);

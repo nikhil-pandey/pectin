@@ -6,6 +6,7 @@ use crate::draw_plan::{Progress, Room};
 use crate::params::STRIDE;
 use crate::pipeline::ONEPASS;
 use crate::storage::{self, Client, Handle, Selected};
+use crate::validation::Surface;
 use crate::validation::presentation::MAX_RECTS;
 
 // Content generation, synchronization flags and IOSurface identity may change
@@ -61,9 +62,9 @@ pub struct Scanout {
 
 #[repr(C)]
 #[derive(Default)]
-struct Pair {
-    source: Target,
-    scanout: Scanout,
+pub(crate) struct Pair {
+    pub(crate) source: Target,
+    pub(crate) scanout: Scanout,
 }
 
 #[repr(C)]
@@ -73,20 +74,31 @@ pub struct Displays {
 }
 
 impl Displays {
+    pub(crate) fn attach(
+        &mut self,
+        source: Surface,
+        display: Surface,
+        layout: impl FnOnce() -> Pair,
+    ) {
+        if source.can_pair(&display) {
+            self.pair(layout());
+        }
+    }
+
     // A replacement for the same BO updates its raster layout in place.
     // Only a new BO advances the eviction cursor, even after a removal.
-    pub fn pair(&mut self, source: Target, scanout: Scanout) {
+    pub(crate) fn pair(&mut self, new: Pair) {
         let existing = self.pairs.iter().rposition(|pair| {
             pair.scanout.client.handle != 0
-                && pair.source.handle == source.handle
-                && pair.source.va == source.va
+                && pair.source.handle == new.source.handle
+                && pair.source.va == new.source.va
         });
         let index = existing.unwrap_or_else(|| {
             let index = self.next as usize % self.pairs.len();
             self.next = self.next.wrapping_add(1);
             index
         });
-        self.pairs[index] = Pair { source, scanout };
+        self.pairs[index] = new;
     }
 
     pub fn find(&self, target: &Target) -> Option<&Scanout> {

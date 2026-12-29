@@ -336,6 +336,7 @@ const _: () = {
     assert!(offset_of!(Ops, offsets.glass_op) == 860);
 };
 
+// Only test_color_nir.c builds individual shader expressions.
 // SAFETY: Each export is the sole definition of its color_nir.h declaration.
 macro_rules! export {
     ($name:ident($b:ident, $($arg:ident: $ty:ty),*) => $body:expr) => {
@@ -346,6 +347,7 @@ macro_rules! export {
         /// are scalar. Texture slots are 0 or 1. Only the second texture
         /// outside MIX and an unused destination may be null.
         /// No pointer is retained.
+        #[cfg(feature = "comparison")]
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $name<'a>($b: Builder<'a>, $($arg: $ty),*) -> Def<'a> {
             $body

@@ -21,6 +21,7 @@ extern "C" fn pectin_validate_target(
     reason(dst.target(op, blend, edge, taps, [first, second]))
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique validation.h export with the same by-value descriptor.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_validate_texture(
@@ -32,26 +33,31 @@ extern "C" fn pectin_validate_texture(
     reason(src.texture(op, index, target))
 }
 
+#[cfg(feature = "comparison")]
 use crate::validation::presentation::{self, Clear, Color, Quad};
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique validation.h export with checked by-value records.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_plan_clear(dst: Surface, input: Color) -> Clear {
     dst.clear(input)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique validation.h export with checked by-value records.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_display_pair(src: Surface, display: Surface) -> bool {
     src.can_pair(&display)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique validation.h export with checked by-value records.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_tile_copy(src: Surface, display: Surface, count: i32) -> bool {
     src.can_copy_tiles(&display, count)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique validation.h export with checked by-value records.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_full_quad(width: u32, height: u32, color: Color, copy: bool) -> Quad {
