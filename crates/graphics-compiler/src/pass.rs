@@ -615,6 +615,42 @@ pub fn counter(offset: u32, size: usize) -> Option<Counter> {
     })
 }
 
+// A successfully allocated counter publishes exactly one client result
+// slot. The hardware counter layout is independent of the result mode.
+#[repr(C)]
+pub(crate) struct VisibilityTarget {
+    pub(crate) counter: Counter,
+    index: u32,
+    mode: u8,
+}
+
+const _: () = {
+    assert!(size_of::<VisibilityTarget>() == 16 && align_of::<VisibilityTarget>() == 4);
+    assert!(offset_of!(VisibilityTarget, counter) == 0 && offset_of!(VisibilityTarget, index) == 8);
+    assert!(offset_of!(VisibilityTarget, mode) == 12);
+};
+
+const BOOLEAN: u8 = 1;
+const COUNTING: u8 = 2;
+
+pub(crate) fn visibility_target(offset: u32, size: usize, boolean: bool) -> VisibilityTarget {
+    let Some(counter) = counter(offset, size) else {
+        return VisibilityTarget {
+            counter: Counter {
+                buffer: u32::MAX,
+                offset: 0,
+            },
+            index: 0,
+            mode: 0,
+        };
+    };
+    VisibilityTarget {
+        counter,
+        index: offset / 8,
+        mode: if boolean { BOOLEAN } else { COUNTING },
+    }
+}
+
 pub fn visibility(
     modes: &[u8; COUNTERS],
     gpu: &[u8; COUNTER_BYTES],
@@ -624,7 +660,7 @@ pub fn visibility(
         if mode != 0 {
             let at = counter_offset(index);
             let count = u32::from_ne_bytes([gpu[at], gpu[at + 1], gpu[at + 2], gpu[at + 3]]);
-            update(index, mode == 1, count);
+            update(index, mode == BOOLEAN, count);
         }
     }
 }

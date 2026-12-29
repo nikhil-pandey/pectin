@@ -7844,10 +7844,17 @@ mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err
 {
    uint32_t at;
    pthread_mutex_lock(&g_lock);
+#if 0 /* Rust selects the result slot and mode together with the hardware counter. */
    const struct pectin_counter counter = pectin_pass_counter(offset, ps->vis_size);
    const bool ok = rp_counter_storage_locked(ps, offset, counter, &at, err, err_size) != NULL;
    if (ok)
       ps->vis_mode[offset / 8] = boolean ? 1 : 2;
+#else
+   const struct pectin_visibility_target target = pectin_visibility_target(offset, ps->vis_size, boolean);
+   const bool ok = rp_counter_storage_locked(ps, offset, target.counter, &at, err, err_size) != NULL;
+   if (ok)
+      ps->vis_mode[target.index] = target.mode;
+#endif
    pthread_mutex_unlock(&g_lock);
    return ok;
 }

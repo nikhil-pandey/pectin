@@ -1,6 +1,7 @@
 /* Compare pass and view calculations using the same format answers for
  * both implementations. The native depth/stencil test decodes the actual
  * V3D transfers with the driver's full format and UIF implementation. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "graphics/compiler/mfcs_pass.h"
 #include <assert.h>
 #include <string.h>

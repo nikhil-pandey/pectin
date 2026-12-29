@@ -72,15 +72,23 @@ unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_
 
 // SAFETY: Unique value-only export matching mfcs_pass.h.
 #[unsafe(no_mangle)]
+extern "C" fn pectin_visibility_target(
+    offset: u32,
+    size: usize,
+    boolean: c_int,
+) -> crate::pass::VisibilityTarget {
+    crate::pass::visibility_target(offset, size, boolean != 0)
+}
+
+// SAFETY: Direct counter query for the pass comparison archive.
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
 extern "C" fn pectin_pass_counter(offset: u32, size: usize) -> crate::pass::Counter {
     counter(offset, size)
 }
 
 fn counter(offset: u32, size: usize) -> crate::pass::Counter {
-    crate::pass::counter(offset, size).unwrap_or(crate::pass::Counter {
-        buffer: u32::MAX,
-        offset: 0,
-    })
+    crate::pass::visibility_target(offset, size, false).counter
 }
 
 /// # Safety

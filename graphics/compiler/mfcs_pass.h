@@ -286,7 +286,18 @@ struct pectin_counter {
 _Static_assert(sizeof(struct pectin_counter) == 8 && _Alignof(struct pectin_counter) == 4 &&
                offsetof(struct pectin_counter, buffer) == 0 && offsetof(struct pectin_counter, offset) == 4,
                "pectin_counter");
+struct pectin_visibility_target {
+   struct pectin_counter counter;
+   uint32_t index;
+   uint8_t mode;
+};
+_Static_assert(sizeof(struct pectin_visibility_target) == 16 && _Alignof(struct pectin_visibility_target) == 4 &&
+               offsetof(struct pectin_visibility_target, counter) == 0 && offsetof(struct pectin_visibility_target, index) == 8 &&
+               offsetof(struct pectin_visibility_target, mode) == 12, "pectin_visibility_target");
+struct pectin_visibility_target pectin_visibility_target(uint32_t offset, size_t size, int boolean);
+#ifdef PECTIN_COMPILER_COMPARISON
 struct pectin_counter pectin_pass_counter(uint32_t offset, size_t size);
+#endif
 struct pectin_pass_formats {
    uint32_t (*cpp)(enum mf_format);
    bool (*resolvable)(enum mf_format);
