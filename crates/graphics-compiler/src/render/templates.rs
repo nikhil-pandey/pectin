@@ -145,7 +145,7 @@ impl Stages {
         &self,
         state: &super::PipelineState,
         deferred: bool,
-        mut step: impl FnMut(Create, &super::Samples) -> bool,
+        mut step: impl FnMut(Create, &super::Samples, Option<&super::ColorPlan>) -> bool,
     ) -> bool {
         use Create::*;
         let samples = super::samples(
@@ -153,8 +153,20 @@ impl Stages {
             state.alpha_to_coverage != 0,
             state.has_sample_mask != 0,
         );
-        let mut apply = |action| step(action, &samples);
         let rasterize = state.rasterization_enabled != 0;
+        let mut apply = |action| {
+            // VertexOnly clears the fragment module before attachment validation.
+            let colors = matches!(action, Colors).then(|| {
+                super::color_plan(
+                    &state.color,
+                    rasterize && self.fragment,
+                    samples.msaa,
+                    state.alpha_to_one != 0,
+                    pectin_graphics_layout::image::blends,
+                )
+            });
+            step(action, &samples, colors.as_ref())
+        };
         if !rasterize && self.fragment {
             apply(VertexOnly);
         }

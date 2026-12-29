@@ -62,7 +62,6 @@ uint8_t pectin_texture_target(uint32_t metal); /* mf_format or UINT8_MAX */
 uint32_t pectin_texture_swizzle(uint32_t swizzle); /* zero for identity, UINT32_MAX for invalid */
 
 struct sampler_key pectin_sampler_key(struct mfcs_sampler sampler);
-struct sampler_key pectin_sampler_inline(uint64_t bits, float lo, float hi);
 struct pectin_sampler_state pectin_sampler_state(struct sampler_key key, bool present,
                                                   uint32_t channels, uint32_t swizzle);
 
@@ -105,12 +104,12 @@ _Static_assert(sizeof(struct pectin_key_stage) == 48 && _Alignof(struct pectin_k
 
 /* Lend vertex and fragment arrays for this call. Initialize selected handles and valid flags,
  * complete bound descriptors and their dimensions, and the first min(inline_count, 8) words.
- * The decoder retains no pointers. The exclusive key and optional sampler outputs are disjoint. */
+ * The exclusive key and optional sampler outputs are disjoint. */
 struct rp_key;
 struct pectin_stage_status pectin_render_key(
    struct rp_key *key, struct pectin_key_state state, const struct pectin_key_stage stages[2],
    const uint32_t texture_samplers[MFCS_MAX_TEXTURES], struct sampler_key *original,
-   void (*decode)(uint64_t, struct sampler_key *));
+   float (*half_to_float)(uint16_t));
 /* Only the first min(size, MFRP_MAX_CONFIG) bytes must be initialized. */
 void pectin_render_config_key(struct rp_key *key, uint8_t size, const uint8_t config[MFRP_MAX_CONFIG], uint8_t stencil);
 
@@ -124,6 +123,9 @@ _Static_assert(sizeof(struct pectin_cs_key_status) == 8 && _Alignof(struct pecti
                offsetof(struct pectin_cs_key_status, expected) == 2 && offsetof(struct pectin_cs_key_status, level) == 3 &&
                offsetof(struct pectin_cs_key_status, raster_reads) == 4, "pectin_cs_key_status");
 
+/* Comparison exports for the inline decoder and compute key builder. */
+struct sampler_key pectin_sampler_inline(uint64_t bits, float (*half_to_float)(uint16_t));
+
 /* Same binding inputs as pectin_render_key. Supply separate zeroed key arrays
  * and the original dispatch dimensions. A null grid selects groups times local. */
 struct pectin_cs_key_status pectin_cs_stage_key(
@@ -131,7 +133,7 @@ struct pectin_cs_key_status pectin_cs_stage_key(
    uint32_t inline_count, const uint8_t dimensions[MFCS_MAX_TEXTURES], const uint64_t inline_bits[8],
    const struct mfcs_texture textures[MFCS_MAX_TEXTURES], const struct mfcs_sampler samplers[MFCS_MAX_SAMPLERS],
    uint8_t formats[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],
-   struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], void (*decode)(uint64_t, struct sampler_key *));
+   struct sampler_key keys[MFCS_MAX_SAMPLERS + 8], float (*half_to_float)(uint16_t));
 
 /* The 16 argument samplers are followed by inline samplers, which keep their full keys. */
 void pectin_texture_canonicalize(uint8_t textures[MFCS_MAX_TEXTURES], uint32_t swizzles[MFCS_MAX_TEXTURES],

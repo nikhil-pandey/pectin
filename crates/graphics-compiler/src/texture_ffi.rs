@@ -42,10 +42,19 @@ extern "C" fn pectin_sampler_key(sampler: Sampler) -> Key {
     Key::bound(sampler)
 }
 
-// SAFETY: Unique value-only implementation of pectin_sampler_inline.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_sampler_inline(bits: u64, lo: f32, hi: f32) -> Key {
+// AIR packs the two LOD clamps as half floats. Use Mesa's conversion for
+// both fields, including NaNs and subnormals.
+fn inline_key(bits: u64, half_to_float: extern "C" fn(u16) -> f32) -> Key {
+    let lo = half_to_float((bits >> 24) as u16);
+    let hi = half_to_float((bits >> 40) as u16);
     Key::inline(bits, lo, hi)
+}
+
+// SAFETY: Unique comparison export of the production inline sampler decoder.
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+extern "C" fn pectin_sampler_inline(bits: u64, half_to_float: extern "C" fn(u16) -> f32) -> Key {
+    inline_key(bits, half_to_float)
 }
 
 // SAFETY: Unique value-only implementation of pectin_sampler_state.
@@ -118,18 +127,14 @@ pub(crate) unsafe fn bound_sampler(sampler: &MaybeUninit<Sampler>) -> Option<Sam
 }
 
 /// # Safety
-/// Initialize the first min(count, INLINE) words. Keep the synchronous,
-/// non-unwinding decoder live until iteration ends. It must fill its key
-/// without retaining the pointer.
+/// Initialize the first min(count, INLINE) words.
 pub(crate) unsafe fn inline_samplers(
     words: &[MaybeUninit<u64>; texture::INLINE],
     count: u32,
-    decode: unsafe extern "C" fn(u64, &mut Key),
+    half_to_float: extern "C" fn(u16) -> f32,
 ) -> impl Iterator<Item = Key> {
     words.iter().take(count as usize).map(move |bits| {
-        let mut key = Key::default();
-        // SAFETY: Only declared words reach the decoder, each with a fresh key.
-        unsafe { decode(bits.assume_init(), &mut key) };
-        key
+        // SAFETY: Iteration is bounded by the declared prefix and array length.
+        inline_key(unsafe { bits.assume_init() }, half_to_float)
     })
 }

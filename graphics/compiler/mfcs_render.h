@@ -441,14 +441,15 @@ struct pectin_samples {
 struct pectin_samples pectin_render_samples(uint32_t count, bool coverage, bool mask);
 
 /* Supply the initialized immutable descriptor. Each callback runs synchronously.
- * The creation callback borrows the sample state only until it returns. */
+ * Borrow the sample state and, for RP_CREATE_COLORS only, the color plan until return. */
+struct pectin_color_plan;
 enum {
    RP_CREATE_VERTEX_ONLY = 0, RP_CREATE_BAD_SAMPLES = 1, RP_CREATE_ALLOCATE = 2, RP_CREATE_COLORS = 3,
    RP_CREATE_REJECT_LINKED = 4, RP_CREATE_FREE = 5, RP_CREATE_DEFER = 6, RP_CREATE_TRANSLATE = 7,
    RP_CREATE_DESTROY = 8,
 };
 bool pectin_render_create(const struct mfrp_pipeline_desc *, void *context,
-                          bool (*apply)(void *, uint8_t, const struct pectin_samples *));
+                          bool (*apply)(void *, uint8_t, const struct pectin_samples *, const struct pectin_color_plan *));
 bool pectin_render_translate(const struct mfrp_pipeline_desc *, void *context, bool (*apply)(void *, uint8_t));
 /* first is UINT8_MAX if the vertex shader has no attributes. */
 void pectin_fixed_position(const struct mfrp_pipeline_desc *, uint8_t first, uint32_t buffers, bool *fixed,
@@ -469,9 +470,6 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(enum mf_format) == 4 &&
                offsetof(struct pectin_color_plan, blends) == 128 &&
                offsetof(struct pectin_color_plan, software) == 176 &&
                offsetof(struct pectin_color_plan, failed) == 179, "pipeline colors");
-/* Supply all eight initialized colors. */
-struct pectin_color_plan pectin_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,
-                                              bool msaa, bool alpha_to_one);
 
 /* Supply all eight initialized colors. The format query runs synchronously. */
 struct pectin_color_plan pectin_test_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,

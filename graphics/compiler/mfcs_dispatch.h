@@ -262,7 +262,6 @@ bool pectin_cs_finish(bool ready, uint32_t boxes, uint32_t shadows, uint32_t wri
  * per-box key fields but must retain neither the plan nor the key. */
 struct mfcs_texture;
 struct mfcs_sampler;
-struct sampler_key;
 struct variant_key;
 struct pectin_pass_diagnostic;
 struct pectin_cs_inputs {
@@ -284,7 +283,7 @@ _Static_assert(sizeof(struct pectin_cs_inputs) == 96 && _Alignof(struct pectin_c
 
 bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *groups, const uint32_t *local,
                         const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
-                        void (*decode)(uint64_t, struct sampler_key *),
+                        float (*half_to_float)(uint16_t),
                         uint8_t (*submit)(void *, const struct pectin_cs_plan *, struct variant_key *),
                         struct pectin_pass_diagnostic *diagnostic);
 

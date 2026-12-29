@@ -29,8 +29,7 @@ unsafe extern "C" fn pectin_cs_memory(
 /// Lend aligned, immutable input arrays, the initialized usage record, and the
 /// original dispatch dimensions. Each selected slot needs a handle or validity
 /// flag. Bound descriptors and their AIR dimensions must be initialized. Supply
-/// the declared inline prefix (at most eight words) and a synchronous, non-unwinding
-/// decoder that fills the temporary key without retaining it. Lend the three
+/// the declared inline prefix (at most eight words). Lend the three
 /// disjoint, initialized output arrays exclusively until return.
 // SAFETY: Sole implementation of pectin_cs_stage_key in mfcs_texture.h.
 #[unsafe(no_mangle)]
@@ -47,10 +46,10 @@ unsafe extern "C" fn pectin_cs_stage_key(
     formats: &mut [u8; SLOTS],
     swizzles: &mut [u32; SLOTS],
     keys: &mut [Key; SLOTS + INLINE],
-    decode: unsafe extern "C" fn(u64, &mut Key),
+    half_to_float: extern "C" fn(u16) -> f32,
 ) -> variant::KeyStatus {
-    // SAFETY: The caller supplies the declared prefix and decoder until return.
-    let inline = unsafe { inline_samplers(inline_bits, inline_count, decode) };
+    // SAFETY: The caller supplies the declared prefix until return.
+    let inline = unsafe { inline_samplers(inline_bits, inline_count, half_to_float) };
     StageKey {
         formats,
         swizzles,

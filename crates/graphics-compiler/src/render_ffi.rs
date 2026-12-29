@@ -31,28 +31,6 @@ extern "C" fn pectin_render_samples(count: u32, coverage: bool, mask: bool) -> r
 
 /// # Safety
 /// The eight initialized pipeline colors stay readable and immutable during
-/// this call.
-// SAFETY: Unique implementation of the private mfcs_render.h export.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_colors(
-    colors: *const [Color; 8],
-    fragment: bool,
-    msaa: bool,
-    alpha_to_one: bool,
-) -> render::ColorPlan {
-    // SAFETY: mfrp_pipeline_create borrows the descriptor for the whole call.
-    let colors = unsafe { &*colors };
-    render::color_plan(
-        colors,
-        fragment,
-        msaa,
-        alpha_to_one,
-        pectin_graphics_layout::image::blends,
-    )
-}
-
-/// # Safety
-/// The eight initialized pipeline colors stay readable and immutable during
 /// this call. The native format query accepts every mapped render format.
 // SAFETY: Unique implementation of the private mfcs_render.h export.
 #[cfg(feature = "comparison")]
@@ -698,7 +676,7 @@ use crate::pass::Texture;
 use crate::pass_ffi::{Buffer, copy_fragment_value};
 use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
 use crate::schedule::{Action, Variant};
-use crate::texture::{INLINE, Key as SamplerKey, SLOTS, Sampler};
+use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 
 /// # Safety
@@ -810,7 +788,6 @@ const _: () = {
 /// Both stages and all their arrays remain immutable and live until return.
 /// Initialize selected handles and valid flags, bound descriptors and their
 /// dimensions, the first min(inline_count, 8) words, and all TMU masks.
-/// The synchronous decoder fills each temporary key without retaining it.
 /// Lend exclusive disjoint output storage for the key and any sampler snapshot.
 // SAFETY: Sole implementation of pectin_render_key in mfcs_texture.h.
 #[unsafe(no_mangle)]
@@ -820,7 +797,7 @@ unsafe extern "C" fn pectin_render_key(
     stages: &[StageInputs<'_>; 2],
     texture_samplers: &[u32; SLOTS],
     samplers: Option<&mut MaybeUninit<Samplers>>,
-    decode: unsafe extern "C" fn(u64, &mut SamplerKey),
+    half_to_float: extern "C" fn(u16) -> f32,
 ) -> StageStatus {
     let key = output.write(VariantKey::new(state.raster_mask, stages[1].texture_mask));
     key.prepare(
@@ -829,7 +806,8 @@ unsafe extern "C" fn pectin_render_key(
         |index, stage| {
             let input = &stages[index];
             // SAFETY: Only declared inline words are decoded during this call.
-            let inline = unsafe { inline_samplers(input.inline_bits, input.inline_count, decode) };
+            let inline =
+                unsafe { inline_samplers(input.inline_bits, input.inline_count, half_to_float) };
             stage.prepare(
                 input.texture_mask,
                 input.sampler_mask,
@@ -981,19 +959,28 @@ impl Descriptor {
 /// # Safety
 /// Lend the initialized immutable descriptor and private creation context.
 /// Each callback must execute synchronously without retaining the sample
-/// state or unwinding. Defer consumes the allocated pipeline even on failure.
+/// state or color plan or unwinding. Defer consumes the pipeline even on failure.
 // SAFETY: Sole implementation of pectin_render_create in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_create(
     d: &Descriptor,
     context: *mut c_void,
-    apply: unsafe extern "C" fn(*mut c_void, templates::Create, &render::Samples) -> bool,
+    apply: unsafe extern "C" fn(
+        *mut c_void,
+        templates::Create,
+        &render::Samples,
+        Option<&render::ColorPlan>,
+    ) -> bool,
 ) -> bool {
-    d.stages()
-        .create(&d.state, d.defer_translation != 0, |step, samples| {
-            // SAFETY: mfrp_pipeline_create owns the context and lends the sample state only for this call.
-            unsafe { apply(context, step, samples) }
-        })
+    d.stages().create(
+        &d.state,
+        d.defer_translation != 0,
+        |step, samples, colors| {
+            // SAFETY: mfrp_pipeline_create owns the context. The sample state
+            // and optional color plan are borrowed only for this callback.
+            unsafe { apply(context, step, samples, colors) }
+        },
+    )
 }
 
 /// # Safety

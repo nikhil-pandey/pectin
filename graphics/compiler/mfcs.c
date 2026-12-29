@@ -1342,13 +1342,14 @@ cs_release_variants_locked(struct mfcs_pipeline *p)
    pectin_cs_release_variants(&ctx, cs_next_variant, cs_cache_step);
 }
 
-/* Mesa converts AIR's half-float LOD clamps before Rust packs the sampler key. */
+#if 0 /* Rust now unpacks both LOD clamps and calls Mesa directly. */
 static void
 decode_inline_sampler(uint64_t bits, struct sampler_key *k)
 {
    *k = pectin_sampler_inline(bits, _mesa_half_to_float((uint16_t)(bits >> 24)),
                              _mesa_half_to_float((uint16_t)(bits >> 40)));
 }
+#endif
 
 struct cs_shadow_ref {
    struct shadow_cache_ent *cache_ent;
@@ -1756,7 +1757,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    const struct pectin_cs_usage *usage = p && g_ok ? &p->usage : NULL;
    struct cs_request request = {.pipeline = p, .bindings = bind, .err = err, .err_size = err_size};
    struct pectin_pass_diagnostic reason = {0};
-   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &request, cs_inputs, decode_inline_sampler,
+   const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &request, cs_inputs, _mesa_half_to_float,
                                             cs_dispatch_boxes, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
@@ -2453,7 +2454,8 @@ struct rp_create_context {
 };
 
 static bool
-rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples)
+rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
+               const struct pectin_color_plan *plan)
 {
    struct rp_create_context *ctx = data;
    const struct mfrp_pipeline_desc *d = ctx->desc;
@@ -2491,24 +2493,26 @@ rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples)
       p->sample_coverage = d->sample_coverage;
       return true;
    case RP_CREATE_COLORS: {
+#if 0 /* The Rust creation sequence now supplies this plan directly. */
       const struct pectin_color_plan colors =
          pectin_render_colors(d->color, d->fs_bitcode != NULL, samples->msaa, p->ms.alpha_to_one);
-      if (colors.error != PECTIN_COLOR_OK) {
-         const unsigned i = colors.failed;
-         if (colors.error == PECTIN_COLOR_FORMAT)
+#endif
+      if (plan->error != PECTIN_COLOR_OK) {
+         const unsigned i = plan->failed;
+         if (plan->error == PECTIN_COLOR_FORMAT)
             snprintf(err, err_size, "colour attachment %u: pixel format %u is not supported as a render target", i,
                      d->color[i].pixel_format);
-         else if (colors.error == PECTIN_COLOR_XR)
+         else if (plan->error == PECTIN_COLOR_XR)
             snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
          else
             snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
          return false;
       }
-      p->nrt = colors.count;
-      p->ms.software_blend = colors.software;
-      memcpy(p->color, colors.colors, sizeof(colors.colors));
-      memcpy(p->rt_fmt, colors.formats, sizeof(colors.formats));
-      memcpy(p->ms.blend, colors.blends, sizeof(colors.blends));
+      p->nrt = plan->count;
+      p->ms.software_blend = plan->software;
+      memcpy(p->color, plan->colors, sizeof(plan->colors));
+      memcpy(p->rt_fmt, plan->formats, sizeof(plan->formats));
+      memcpy(p->ms.blend, plan->blends, sizeof(plan->blends));
       memcpy(p->layout, d->layout, sizeof(p->layout));
       return true;
    }
@@ -3714,7 +3718,7 @@ rp_build_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, co
       .layer_prim = prim.layer_prim, .points = prim.points, .prediction = !st,
    };
    const struct pectin_stage_status binding =
-      pectin_render_key(key, state, stages, p->fs.tmu_tex_smp, original, decode_inline_sampler);
+      pectin_render_key(key, state, stages, p->fs.tmu_tex_smp, original, _mesa_half_to_float);
    if (binding.status != PECTIN_BIND_READY) {
       const struct mfcs_texture *texture = &stages[binding.fragment].textures[binding.slot];
       const struct pectin_pass_diagnostic reason =

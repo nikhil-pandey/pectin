@@ -193,7 +193,7 @@ unsafe extern "C" fn pectin_cs_track(
 }
 
 use crate::pass::Texture;
-use crate::texture::{INLINE, Key, SLOTS, Sampler};
+use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::mem::MaybeUninit;
 
@@ -332,7 +332,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
     grid: *const [u32; 3],
     context: *mut c_void,
     inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
-    decode: unsafe extern "C" fn(u64, &mut Key),
+    half_to_float: extern "C" fn(u16) -> f32,
     submit: unsafe extern "C" fn(*mut c_void, &Plan, &mut VariantKey) -> Outcome,
     diagnostic: &mut Diagnostic,
 ) -> bool {
@@ -357,9 +357,10 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 memory,
                 |stage| {
                     // SAFETY: Only after memory validation may we read the
-                    // inline prefix. The decoder cannot retain its output.
-                    let inline =
-                        unsafe { inline_samplers(&*input.bits, *input.inline_count, decode) };
+                    // inline prefix.
+                    let inline = unsafe {
+                        inline_samplers(&*input.bits, *input.inline_count, half_to_float)
+                    };
                     stage.compute(
                         dispatch,
                         // SAFETY: Only selected slots are read. Bound slots

@@ -126,8 +126,7 @@ compare_samplers(void)
                       ((uint64_t)(UINT16_MAX - i) << 40) | ((uint64_t)(i & 3) << 56);
       struct sampler_key ref = {0};
       decode_inline_sampler(bits, &ref);
-      struct sampler_key rust = pectin_sampler_inline(bits, _mesa_half_to_float(bits >> 24),
-                                                      _mesa_half_to_float(bits >> 40));
+      struct sampler_key rust = pectin_sampler_inline(bits, _mesa_half_to_float);
       assert(!memcmp(&ref, &rust, sizeof(rust)));
       samplers++;
    }
@@ -279,7 +278,7 @@ compare_compute_keys(void)
          &usage, groups, local, threads, dimensions, &bind, count, bits, &ref);
       struct pectin_cs_key_status actual = pectin_cs_stage_key(
          &usage, groups, local, threads, count, dimensions, bits, bind.textures, bind.samplers,
-         rust.fs_tex, rust.fs_swz, rust.fs_smp, decode_inline_sampler);
+         rust.fs_tex, rust.fs_swz, rust.fs_smp, _mesa_half_to_float);
       assert(!memcmp(&expected, &actual, sizeof(expected)));
       assert(!memcmp(&ref, &rust, sizeof(ref)));
       rejected += actual.status != PECTIN_BIND_READY;
