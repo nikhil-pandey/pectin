@@ -126,6 +126,10 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [AIR values](../crates/graphics-air/src/air2nir/values.rs) | At `3c7466d`, five call emitters and GEP indices began using the resolver directly. | C retains the Mesa cache, cursors and shader metadata. |
 | [NVMe](../crates/driver-nvme/src/trim.rs) | At `a10e5d7`, queue startup and trim began computing bus addresses directly. The standalone deallocation export retired. | Native code owns publication and completion. Verify busy slots and partial failures. |
 | [Draw frames](../crates/graphics-compositor/src/drawing_ffi/frame.rs) | At `9051c75`, Rust took over the client frame, parameters, raster and geometry inputs. Three internal calls dropped the C calling convention. | Preserve inactive fields, native scale-and-add behavior and the timing of recovery and flush operations. |
+| [AIR control flow](../crates/graphics-air/src/llvm/ir/flow.rs) | At `0c05c51`, branches and incoming phi stores began resolving their own operands in Rust. | Keep Mesa cursor and block ownership checks. |
+| [Surface selection](../crates/graphics-compositor/src/drawing_ffi/surface.rs) | At `2b055a5`, Rust replaced nine projection and copy callbacks. | Verify held clears, target changes and post-retirement slot selection. |
+| [Draw encoding](../crates/graphics-compiler/src/pass_ffi/draw.rs) | At `ed15bce`, one native entry replaced seven. Three old entries remain comparison-only. | Check allocation failures and the order of mapping, publication and cleanup. |
+| [AIR dispatch](../crates/graphics-air/src/air2nir/emit.rs) | At `d8f74af`, 16 arithmetic, pointer and vector helper exports moved to comparison builds. | Keep the unordered optimizer check. Verify shader output on the final Pi pass. |
 
 ### Changes after d970067
 

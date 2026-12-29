@@ -110,6 +110,12 @@ At `c9dd03b`, the [compute resource projection](../crates/graphics-compiler/src/
 replaced both `pectin_compute_params` and `pectin_cs_texture` in production and comparison builds.
 The archives define 194 and 221 names. The native object imports 161 `pectin_*` names.
 
+At `ed15bce`, [draw encoding](../crates/graphics-compiler/src/pass_ffi/draw.rs) replaced seven
+C entry points with `pectin_render_encode`. Only comparisons use `pectin_bind_vertices`,
+`pectin_render_draw_batch` and `pectin_render_param_bytes`. Neither archive needs `pectin_bind_stage`,
+`pectin_pass_upload`, `pectin_render_params` or `pectin_render_trace_bindings`. Production defines 188
+names, the comparison build defines 218 and `mfcs.o` imports 155 `pectin_*` names.
+
 At `29260ee`, [paired arithmetic](../crates/graphics-air/src/air2nir/call.rs) stopped calling
 `store_math_result` to look up the destination and call `mf_air_store` again. The latter still handles
 ordinary stores. At `a9051bd`, AIR defines 53 production and 73 comparison names.
@@ -143,6 +149,13 @@ At `3c7466d`, [operand resolution](../crates/graphics-air/src/air2nir/values.rs)
 global and numeric constant exports with `mf_air_get` and `mf_air_getd`. The counts stayed at 50, 71 and
 31 respectively. Texture, imageblock, arithmetic, memory and OpenCL query emission use the resolver
 directly. Only scripted comparisons use the old operand callbacks.
+
+At `0c05c51`, [control flow](../crates/graphics-air/src/llvm/ir/flow.rs) began using the value
+resolver for branch conditions and phi inputs. At `d8f74af`,
+[instruction dispatch](../crates/graphics-air/src/air2nir/emit.rs)
+removed ten native imports and confined 16 standalone helpers to the comparison archive. The production,
+comparison and import counts became 34, 71 and 21. The [unordered comparison](../tests/graphics/test_unordered.c)
+still exercises the same floating-point builder through the comparison archive.
 
 ### Combined compositor and V3D
 
@@ -517,6 +530,12 @@ callers still need `pectin_submit_draw`. In both the default and all-feature che
 covered 52 packages. The 22 remaining matches by short name were distinct functions, including
 the provider test callbacks and the similarly named Rust provider operations. Each run also found
 45 distinct named C function pointer conversions across six crates. Those require separate tracing.
+
+At `d8f74af`, both MIR runs still covered 110 files and found 45 distinct named conversions.
+The native callback scan found 34 possible roots and 333 pairs in `mfcs.c`. Draw encoding accounted
+for 35 pairs, down from 43. Check pass completion, shadow copies and submission under the compiler lock.
+Neither `air2nir.c` nor `mfws.c` had a reachable pair in this scan. Both still have native calls.
+The synthetic driver link again yielded 35 address loads and the one SD inspection route.
 
 ### Boundaries that still have native consumers
 

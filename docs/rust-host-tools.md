@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `ed15bce`, all 29 edits changed both keys across 1,180 inputs, including 692 crate files.
+At `d8f74af`, all 33 edits did so across 1,181 inputs, including 693 crate files. Changing all 136
+excluded files together left both keys unchanged at each revision.
+
 At `dda4b69`, moving the stage and validation adapters out of the production key brought both settings
 to 1,178 inputs, including 690 crate files. All 136 exclusions held and five production edits changed
 both keys. At `b3c5a4c`, the two comparison modules had still changed the keys.

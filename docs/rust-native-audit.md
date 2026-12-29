@@ -77,6 +77,18 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `d8f74af`, [AIR instruction dispatch](../crates/graphics-air/src/air2nir/emit.rs) took over
+arithmetic, comparisons, casts, selections, vectors and freeze. Apply the floating-point flags and count
+each instruction once. Preserve operand order, skip the inactive pointer arm for constant selects and
+keep the first error. At `0c05c51`, [control flow](../crates/graphics-air/src/llvm/ir/flow.rs) began
+resolving the condition even when the successors match. Skip unreachable incoming blocks and restore
+the Mesa cursor after each phi store.
+
+At `ed15bce`, [draw encoding](../crates/graphics-compiler/src/pass_ffi/draw.rs) took over parameter
+packing, stage binding, vertex uploads and arena growth. Attempt the parameter upload even when one of
+the two native table allocations fails. Publish only initialized parameters and completed attributes.
+Keep reuse under the compiler lock and release both tables before unlocking.
+
 At `3c7466d`, the [value resolver](../crates/graphics-air/src/air2nir/values.rs) took over constants,
 aggregate members and GEP offsets. Five call emitters now consume the same resolver. Each shader owns
 its cache entries through Mesa. Restore the builder cursor after constants and insert derived offsets
@@ -160,6 +172,10 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `2b055a5`, [surface access](../crates/graphics-compositor/src/drawing_ffi/surface.rs) replaced
+nine callbacks. Distinguish client, saved and held surface addresses. Copy raw descriptor storage without
+reading inactive fields. Reacquire the current slot after retirement before selecting scanout storage.
 
 At `9051c75`, [draw frames](../crates/graphics-compositor/src/drawing_ffi/frame.rs) took over raster,
 parameter, coverage, blur and clear inputs. The local clear frame preserves uninitialized fields when
