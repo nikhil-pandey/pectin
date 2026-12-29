@@ -1,5 +1,7 @@
 /* An application that encodes on several threads can have more passes open than its idle pools. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #include "mfv3d_offline.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s (%s)\n", __FILE__, __LINE__, #x, err); exit(1); } } while (0)

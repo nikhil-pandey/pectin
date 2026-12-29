@@ -78,7 +78,7 @@ compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_compar
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     compiler="$out/lib/libpectin_graphics_compiler.a"
-    if [[ $name == mip_cache || $name == depth_stencil ]]; then
+    if [[ $name == mip_cache || $name == depth_stencil || $name == open_passes ]]; then
         compiler="$compiler_comparison"
     fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \

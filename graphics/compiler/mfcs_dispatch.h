@@ -6,13 +6,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct pectin_pending_ops;
+struct pectin_access;
+
 /* Run under the compiler lock. Only attach, device and scratch can fail. */
 enum {
    CS_SETUP_DRAIN, CS_SETUP_CLEAR_SHADOWS, CS_SETUP_BEGIN, CS_SETUP_ATTACH, CS_SETUP_DEVICE,
    CS_SETUP_SCRATCH, CS_SETUP_READY, CS_SETUP_FAILED, CS_SETUP_CACHE,
 };
 bool pectin_cs_initialize(bool supplied, bool initialized, bool ready, void *context,
-                           bool (*perform)(void *, uint8_t));
+                           bool (*perform)(void *, uint8_t), const struct pectin_pending_ops *pending);
 
 enum {
    PECTIN_CS_QUERY, PECTIN_CS_FETCH, PECTIN_CS_SAMPLE, PECTIN_CS_BUFFER_READ, PECTIN_CS_BUFFER_WRITE,
@@ -341,6 +344,8 @@ bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *gro
                         float (*half_to_float)(uint16_t),
                         struct pectin_cs_locked (*lock)(void *, const struct pectin_cs_plan *, struct variant_key *),
                         bool (*unlock)(void *), const struct pectin_cs_operations *,
+                        const struct pectin_pending_ops *pending,
+                        struct pectin_access (*access)(void *, uint8_t, uint32_t, bool),
                         struct pectin_cs_resources (*resources)(void *),
                         bool (*view)(void *, uint32_t, const struct pectin_tmu_binding *, struct pectin_job_view *),
                         struct pectin_pass_diagnostic *diagnostic);

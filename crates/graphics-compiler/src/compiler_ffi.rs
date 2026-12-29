@@ -8,6 +8,7 @@
 mod comparison;
 
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
+use crate::pass_ffi::pending::{self, Pending};
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -353,6 +354,13 @@ unsafe extern "C" fn pectin_cs_dispatch(
     lock: unsafe extern "C" fn(*mut c_void, *const Plan, *mut VariantKey) -> Locked,
     unlock: unsafe extern "C" fn(*mut c_void) -> bool,
     ops: &Operations,
+    queue: &pending::Ops,
+    access: unsafe extern "C" fn(
+        *mut c_void,
+        compiler::Preparation,
+        u32,
+        bool,
+    ) -> crate::resources::Access,
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
     view: unsafe extern "C" fn(*mut c_void, u32, &Binding, &mut JobView) -> bool,
     diagnostic: &mut Diagnostic,
@@ -422,9 +430,26 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 let mips = unsafe { view(context, unit, &binding, &mut output) };
                 (output, mips)
             };
+            // SAFETY: The compiler lock covers the pending queue until unlock.
+            let pending = unsafe { Pending::locked(queue) };
+            let prepare = |step, index, read| {
+                use compiler::Preparation::*;
+                match step {
+                    Drain => pending.drain(),
+                    Buffer | Texture => {
+                        // SAFETY: Only declared slots are projected. The native
+                        // context retains the bindings during earlier waits.
+                        pending.wait(unsafe { access(context, step, index, read) });
+                    }
+                    // SAFETY: The current box belongs to the live dispatch plan.
+                    Compile => return unsafe { (ops.prepare)(context, step, index, read) },
+                }
+                true
+            };
             // SAFETY: The lock protects all compiled variants and bindings.
-            let result =
-                unsafe { dispatch_locked(locked, plan.count, context, ops, upload, select) };
+            let result = unsafe {
+                dispatch_locked(locked, plan.count, context, ops, prepare, upload, select)
+            };
             // SAFETY: Every outcome releases the same lock exactly once.
             let diagnosed = unsafe { unlock(context) };
             if matches!(result, Outcome::NoVariant) && diagnosed {
@@ -489,12 +514,12 @@ unsafe fn dispatch_locked<R>(
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
+    prepare: impl Fn(compiler::Preparation, u32, bool) -> bool,
     params: impl Fn(u32) -> (u32, R),
     view: impl Fn(&R, u32, u32) -> (JobView, bool),
 ) -> Outcome {
     let driver = Driver {
-        // SAFETY: Preparation visits bounded resource and planned box indices.
-        prepare: &|step, i, read| unsafe { (ops.prepare)(context, step, i, read) },
+        prepare: &prepare,
         params: &params,
         // SAFETY: Only declared buffer slots are projected by the native reader.
         buffer: &|i| unsafe { (ops.buffer)(context, i) },
@@ -628,8 +653,14 @@ unsafe extern "C" fn pectin_cs_initialize(
     ready: bool,
     context: *mut c_void,
     perform: unsafe extern "C" fn(*mut c_void, compiler::Setup) -> bool,
+    queue: &pending::Ops,
 ) -> bool {
     compiler::initialize(supplied, initialized, ready, |step| {
+        if matches!(step, compiler::Setup::Drain) {
+            // SAFETY: Replacing a backend retains the old device until drain.
+            unsafe { Pending::locked(queue) }.drain();
+            return true;
+        }
         // SAFETY: The native wrapper holds the lock until this call returns.
         unsafe { perform(context, step) }
     })

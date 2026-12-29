@@ -2,7 +2,7 @@
 //! Native state remains opaque. Each projection observes the current pass
 //! after all earlier waits, preparation, copies and publication callbacks.
 
-use super::{Pass, Target, binding_plan, read_visibility};
+use super::{Pass, Target, pending, read_visibility};
 use crate::pass::{
     self,
     targets::{self, Aspect, Color, Surface},
@@ -10,8 +10,7 @@ use crate::pass::{
 use crate::resources::{self, Binding, FinishStep, Job, Step, retirement::InputWait};
 use crate::shadow_ffi::{self, CopyOps};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
-use core::ptr;
+use core::mem::offset_of;
 
 #[repr(C)]
 struct Cursor {
@@ -40,10 +39,10 @@ struct Queue {
 }
 
 #[repr(C)]
-struct Chunk {
-    current: *const c_void,
-    bindings: *const Binding,
-    count: u32,
+struct Trace {
+    begin: unsafe extern "C" fn(*mut c_void) -> bool,
+    start: unsafe extern "C" fn(*mut c_void),
+    end: unsafe extern "C" fn(*mut c_void, bool),
 }
 
 #[repr(C)]
@@ -86,8 +85,8 @@ pub(super) struct Ops {
     copies: &'static CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
     queue: unsafe extern "C" fn(*mut c_void) -> Queue,
-    pending: unsafe extern "C" fn(&mut bool) -> u32,
-    chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
+    pending: &'static pending::Ops,
+    recording: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     wait: unsafe extern "C" fn(InputWait) -> bool,
     note: unsafe extern "C" fn(*mut c_void, u32),
     publish: unsafe extern "C" fn(*mut c_void),
@@ -100,6 +99,7 @@ pub(super) struct Ops {
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
     invalidate: unsafe extern "C" fn(*mut c_void, u8),
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
+    trace: Option<&'static Trace>,
 }
 
 const _: () = {
@@ -108,9 +108,7 @@ const _: () = {
     assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
     assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
     assert!(
-        size_of::<Chunk>() == 24
-            && offset_of!(Chunk, bindings) == 8
-            && offset_of!(Chunk, count) == 16
+        size_of::<Trace>() == 24 && offset_of!(Trace, start) == 8 && offset_of!(Trace, end) == 16
     );
     assert!(size_of::<Preserve>() == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
@@ -122,22 +120,25 @@ const _: () = {
     assert!(size_of::<Depth>() == 3 && offset_of!(Depth, same) == 2);
     assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
-    assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, chunk) == 56);
+    assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, wait) == 64 && offset_of!(Ops, note) == 72);
     assert!(offset_of!(Ops, publish) == 80 && offset_of!(Ops, preserve) == 88);
     assert!(offset_of!(Ops, allocate) == 96 && offset_of!(Ops, install) == 104);
     assert!(offset_of!(Ops, colors) == 112 && offset_of!(Ops, cache) == 120);
     assert!(offset_of!(Ops, restart) == 128 && offset_of!(Ops, depth) == 136);
     assert!(offset_of!(Ops, invalidate) == 144 && offset_of!(Ops, visibility) == 152);
+    assert!(offset_of!(Ops, trace) == 160);
 };
 
 pub(super) struct Native<'a> {
     context: *mut c_void,
     ops: &'a Ops,
+    pending: pending::Pending<'a>,
+    pass: pending::Pass<'a>,
 }
 
 impl<'a> Native<'a> {
@@ -146,7 +147,16 @@ impl<'a> Native<'a> {
     /// mfcs_pass.h and mfcs_shadow.h. Keep the pass, any split preparation,
     /// and the final root alive through every synchronous, non-unwinding call.
     pub(super) unsafe fn new(context: *mut c_void, ops: &'a Ops) -> Self {
-        Self { context, ops }
+        // SAFETY: The recording pass outlives each wait on earlier jobs.
+        let pending = unsafe { pending::Pending::locked(ops.pending) };
+        // SAFETY: The native context owns this recording throughout completion.
+        let pass = unsafe { pending.recording((ops.recording)(context)) };
+        Self {
+            context,
+            ops,
+            pending,
+            pass,
+        }
     }
 
     pub(super) fn split(&self, prepare: bool) -> bool {
@@ -168,6 +178,7 @@ impl<'a> Native<'a> {
                 cursor.count,
                 self.context,
                 self.ops.copies,
+                self.pending,
             )
         }
     }
@@ -220,6 +231,10 @@ impl<'a> Native<'a> {
         use FinishStep::*;
         match step {
             PreserveTargets => self.preserve() && self.perform(step),
+            Drain => {
+                self.pending.drain();
+                true
+            }
             CopyShadows => self.copy() && self.perform(step),
             TryShare => {
                 // SAFETY: Inspect the current sharing hooks only after copies.
@@ -270,37 +285,6 @@ impl<'a> Native<'a> {
         }
     }
 
-    // Snapshot one immutable chunk before a wait can retire an earlier
-    // pass. Duplicate handles and original traversal order are significant.
-    fn bindings<T>(
-        &self,
-        waits: bool,
-        plan: impl Fn(&Binding) -> Option<T>,
-        mut apply: impl FnMut(T) -> bool,
-    ) -> bool {
-        let mut previous = ptr::null();
-        let mut values = [const { MaybeUninit::<T>::uninit() }; 128];
-        loop {
-            // SAFETY: The locked pass retains every wrapper chunk even
-            // across waits. Null selects the first chunk in each traversal.
-            let chunk = unsafe { (self.ops.chunk)(self.context, previous, waits) };
-            if chunk.current.is_null() {
-                return true;
-            }
-            previous = chunk.current;
-            // SAFETY: Each chunk has at most RP_CHUNK_CAPACITY initialized
-            // wrappers. The stack array is disjoint from native storage.
-            let count =
-                unsafe { binding_plan(chunk.bindings, chunk.count, values.as_mut_ptr(), &plan) };
-            for value in &mut values[..count as usize] {
-                // SAFETY: binding_plan initialized exactly this prefix.
-                if !apply(unsafe { value.assume_init_read() }) {
-                    return false;
-                }
-            }
-        }
-    }
-
     pub(super) fn submit(&self, share: bool) -> bool {
         resources::submit(share, |step| {
             // SAFETY: The job and its native command storage remain live
@@ -320,20 +304,36 @@ impl<'a> Native<'a> {
                     )
                 }
                 Step::MakeRoom => {
-                    let mut server = false;
-                    // SAFETY: The lock protects the pending count until retire.
-                    let pending = unsafe { (self.ops.pending)(&mut server) };
-                    pending != resources::in_flight_limit(server) || perform(step)
+                    self.pending.make_room();
+                    true
                 }
-                Step::WaitInputs => self.bindings(true, Binding::input_wait, |input| {
-                    // SAFETY: Storage and writer waits are synchronous.
-                    unsafe { (self.ops.wait)(input) }
+                Step::Mark | Step::Invalidate => {
+                    self.pass.mark(matches!(step, Step::Mark));
+                    true
+                }
+                Step::FinishCopies => self.pass.copies(),
+                Step::WaitInputs => self.pass.bindings(true, Binding::input_wait, |input| {
+                    self.pending.wait(input.access);
+                    // SAFETY: The writer hook observes the same live input
+                    // after the storage wait has retired all conflicting jobs.
+                    !input.writer || unsafe { (self.ops.wait)(input) }
                 }),
                 Step::SubmitAsync => {
+                    if let Some(trace) = self.ops.trace {
+                        // SAFETY: The diagnostic timer belongs to this submission.
+                        if unsafe { (trace.begin)(self.context) } {
+                            self.pending.drain();
+                            // SAFETY: Only the copies are timed after draining.
+                            unsafe { (trace.start)(self.context) };
+                            let ok = self.pass.copies();
+                            // SAFETY: A failed copy marks the ticket before submit.
+                            unsafe { (trace.end)(self.context, ok) };
+                        }
+                    }
                     if !perform(step) {
                         return false;
                     }
-                    self.bindings(false, Binding::write_handle, |handle| {
+                    self.pass.bindings(false, Binding::write_handle, |handle| {
                         // SAFETY: The successful submission owns its receipt.
                         unsafe { (self.ops.note)(self.context, handle) };
                         true

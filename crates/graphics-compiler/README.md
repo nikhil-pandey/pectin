@@ -29,11 +29,15 @@ colors only after the previous job has been destroyed. A final job checks visibi
 and publishes timing and cache updates only after readback. The native adapter retains the compiler lock,
 command storage, GPU mappings, timestamp queries and backend calls throughout these operations.
 
-[Pass dependencies](src/resources/retirement.rs) keep wrapper order, including duplicate handles. The recording
-pass's wrappers stay immutable while the native caller waits on earlier passes. Each required storage wait precedes
-the corresponding writer wait. A failed writer wait stops submission. Accepted asynchronous jobs publish writes
-to the backend's existing writer table, skipping only proven shared reads.
+The [pending queue](src/pass_ffi/pending.rs) applies the same [dependency rules](src/resources/retirement.rs)
+to render and compute work. A storage wait finds the newest conflict before retiring jobs in submission order
+through that pass. Each retirement checks all queued copies, resolves the render receipt and publishes any fault
+before removing the pass and releasing its storage. A ticket wait stops when that ticket has no outstanding jobs.
+
+The recording pass retains its wrapper chunks through these waits. A chunk preserves binding order, including
+duplicate handles. Each required storage wait precedes its writer wait. A failed writer wait stops submission.
+Accepted asynchronous jobs publish writes to the backend's existing writer table, skipping only proven shared reads.
 
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
-individual decisions and synthetic geometry used by the existing C comparisons. The offline mip cache, depth
-and stencil, and shared job fixtures use this archive to exercise copying, submission and splitting in isolation.
+individual decisions and synthetic geometry used by the existing C comparisons. The offline fixtures use that
+archive for isolated copies, submissions, splits and the open-pass limit check.

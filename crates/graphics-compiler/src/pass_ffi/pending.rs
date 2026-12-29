@@ -1,0 +1,272 @@
+//! The compiler lock covers all reads of the pending queue. A wait scans
+//! the original queue before removing any jobs. Native code owns the
+//! atomic receipts and tickets, storage and device operations.
+
+use super::binding_plan;
+use crate::resources::{self, Access, Binding, Store, retirement};
+use core::ffi::c_void;
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr;
+
+#[repr(C)]
+struct Chunk {
+    current: *const c_void,
+    bindings: *const Binding,
+    count: u32,
+}
+
+#[repr(C)]
+struct Transfer {
+    receipts: *mut [u64; 15],
+    levels: u32,
+    handle: u32,
+}
+
+#[repr(C)]
+pub(crate) struct Ops {
+    count: unsafe extern "C" fn() -> u32,
+    server: unsafe extern "C" fn() -> bool,
+    at: unsafe extern "C" fn(u32) -> *mut c_void,
+    output: unsafe extern "C" fn(u32) -> u32,
+    chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
+    perform: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
+    release: unsafe extern "C" fn(*mut c_void),
+    copied: unsafe extern "C" fn(*mut c_void) -> u32,
+    transfer: unsafe extern "C" fn(*mut c_void, u32) -> Transfer,
+    wait: unsafe extern "C" fn(u64) -> bool,
+    invalidate: unsafe extern "C" fn(u32, u32),
+    store: unsafe extern "C" fn(*mut c_void, &mut MaybeUninit<Store>) -> bool,
+    mark: unsafe extern "C" fn(*mut c_void, bool),
+    outstanding: unsafe extern "C" fn(*const c_void) -> bool,
+}
+
+const _: () = {
+    assert!(
+        size_of::<Chunk>() == 24
+            && offset_of!(Chunk, bindings) == 8
+            && offset_of!(Chunk, count) == 16
+    );
+    assert!(
+        size_of::<Transfer>() == 16
+            && offset_of!(Transfer, levels) == 8
+            && offset_of!(Transfer, handle) == 12
+    );
+    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
+    assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
+    assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
+    assert!(offset_of!(Ops, release) == 48 && offset_of!(Ops, copied) == 56);
+    assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, wait) == 72);
+    assert!(offset_of!(Ops, invalidate) == 80 && offset_of!(Ops, store) == 88);
+    assert!(offset_of!(Ops, mark) == 96 && offset_of!(Ops, outstanding) == 104);
+};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pending<'a>(&'a Ops);
+
+pub(super) struct Pass<'a> {
+    pending: Pending<'a>,
+    context: *mut c_void,
+}
+
+impl<'a> Pending<'a> {
+    /// # Safety
+    /// Hold the compiler lock while using this controller. The operations
+    /// must satisfy mfcs_pass.h and retain each job and its storage until
+    /// release. Only retirement can remove jobs from the queue.
+    pub(crate) unsafe fn locked(ops: &'a Ops) -> Self {
+        Self(ops)
+    }
+
+    /// # Safety
+    /// The recording pass and all its projections must remain live for
+    /// the operation. Waiting can retire earlier jobs, never this pass.
+    pub(super) unsafe fn recording(self, context: *mut c_void) -> Pass<'a> {
+        Pass {
+            pending: self,
+            context,
+        }
+    }
+
+    fn count(self) -> u32 {
+        // SAFETY: The lock serializes all queue updates.
+        unsafe { (self.0.count)() }
+    }
+
+    fn conflicts(self, index: u32, access: Access) -> bool {
+        // SAFETY: All scans finish before the first retirement.
+        let pass = unsafe { (self.0.at)(index) };
+        let mut previous = ptr::null();
+        loop {
+            // SAFETY: The queued pass retains each chunk until release.
+            let chunk = unsafe { (self.0.chunk)(pass, previous, false) };
+            if chunk.current.is_null() {
+                return false;
+            }
+            previous = chunk.current;
+            // SAFETY: Each chunk lends its initialized wrapper prefix.
+            let bindings =
+                unsafe { core::slice::from_raw_parts(chunk.bindings, chunk.count as usize) };
+            if access.conflicts(bindings) {
+                return true;
+            }
+        }
+    }
+
+    pub(crate) fn wait(self, access: Access) {
+        access.wait(
+            self.count(),
+            // SAFETY: All read-only queries precede retirement.
+            |index| unsafe { (self.0.output)(index) },
+            |index, access| self.conflicts(index, access),
+            || self.retire(),
+        );
+    }
+
+    pub(crate) fn drain(self) {
+        while self.retire_if_pending() {}
+    }
+
+    pub(super) fn make_room(self) {
+        // SAFETY: The native query reads the current process name.
+        let limit = resources::in_flight_limit(unsafe { (self.0.server)() });
+        if self.count() == limit {
+            self.retire();
+        }
+    }
+
+    pub(super) fn retire_if_pending(self) -> bool {
+        if self.count() == 0 {
+            return false;
+        }
+        self.retire();
+        true
+    }
+
+    // Each caller has established that the queue is nonempty. The
+    // controller removes the oldest pass before releasing its storage.
+    fn retire(self) {
+        // SAFETY: Only this retirement can remove the front entry.
+        let context = unsafe { (self.0.at)(0) };
+        let pass = Pass {
+            pending: self,
+            context,
+        };
+        retirement::retire(|step, value| match step {
+            retirement::Step::FinishCopies => u64::from(pass.copies()),
+            retirement::Step::MarkStore => {
+                pass.mark(value != 0);
+                0
+            }
+            // SAFETY: Every step, including dequeue, keeps the job alive.
+            _ => unsafe { (self.0.perform)(context, step, value) },
+        });
+        // SAFETY: No pass storage is borrowed after the final dequeue.
+        unsafe { (self.0.release)(context) };
+    }
+}
+
+impl Pass<'_> {
+    pub(super) fn copies(&self) -> bool {
+        let ops = self.pending.0;
+        // SAFETY: The pass retains the entire initialized shadow prefix.
+        let count = unsafe { (ops.copied)(self.context) };
+        let mut ok = true;
+        for index in 0..count {
+            // SAFETY: No other access to this shadow's 15 receipt slots
+            // occurs during waits or cache invalidations.
+            let transfer = unsafe { (ops.transfer)(self.context, index) };
+            ok &= retirement::copies(
+                // SAFETY: Each shadow owns an exclusive aligned receipt array.
+                unsafe { &mut *transfer.receipts },
+                transfer.levels,
+                // SAFETY: Wait only on a published copy receipt.
+                |sequence| unsafe { (ops.wait)(sequence) },
+                // SAFETY: Invalidation affects the disjoint cache, not the receipts.
+                || unsafe { (ops.invalidate)(transfer.handle, 0) },
+            );
+        }
+        ok
+    }
+
+    pub(super) fn mark(&self, ok: bool) {
+        let ops = self.pending.0;
+        let mut store = MaybeUninit::<Store>::uninit();
+        // SAFETY: The projection is initialized only for a tracked store
+        // with a live target. A failed write always invalidates the region.
+        let partial = ok
+            && unsafe {
+                (ops.store)(self.context, &mut store) && store.assume_init_ref().partial()
+            };
+        // SAFETY: The output and optional mark hook belong to this pass.
+        unsafe { (ops.mark)(self.context, partial) };
+    }
+
+    // Snapshot one immutable chunk before a wait can retire an earlier
+    // pass. Duplicate handles and original traversal order are significant.
+    pub(super) fn bindings<T>(
+        &self,
+        waits: bool,
+        plan: impl Fn(&Binding) -> Option<T>,
+        mut apply: impl FnMut(T) -> bool,
+    ) -> bool {
+        let mut previous = ptr::null();
+        let mut values = [const { MaybeUninit::<T>::uninit() }; 128];
+        loop {
+            // SAFETY: The locked pass retains every wrapper chunk even
+            // across waits. Null selects the first chunk in each traversal.
+            let chunk = unsafe { (self.pending.0.chunk)(self.context, previous, waits) };
+            if chunk.current.is_null() {
+                return true;
+            }
+            previous = chunk.current;
+            // SAFETY: Each chunk has at most RP_CHUNK_CAPACITY initialized
+            // wrappers. The stack array is disjoint from native storage.
+            let count =
+                unsafe { binding_plan(chunk.bindings, chunk.count, values.as_mut_ptr(), &plan) };
+            for value in &mut values[..count as usize] {
+                // SAFETY: binding_plan initialized exactly this prefix.
+                if !apply(unsafe { value.assume_init_read() }) {
+                    return false;
+                }
+            }
+        }
+    }
+}
+/// # Safety
+/// Enter with the compiler lock and the queue described by Pending::locked.
+/// A non-null ticket remains live until all of its jobs finish.
+// SAFETY: Sole production drain entry in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pending_drain(ops: &Ops, ticket: *const c_void) {
+    // SAFETY: The caller retains the queue under the compiler lock.
+    let pending = unsafe { Pending::locked(ops) };
+    while pending.count() != 0 {
+        // SAFETY: Read the live ticket only while the queue has jobs.
+        if !ticket.is_null() && !unsafe { (ops.outstanding)(ticket) } {
+            break;
+        }
+        pending.retire();
+    }
+}
+
+/// # Safety
+/// Enter with the compiler lock and the queue described by Pending::locked.
+// SAFETY: Sole production storage wait entry in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pending_wait(ops: &Ops, access: Access) {
+    // SAFETY: The caller retains the queue and all wrapper chunks.
+    unsafe { Pending::locked(ops) }.wait(access);
+}
+
+/// # Safety
+/// Enter with the compiler lock and the queue described by Pending::locked.
+// SAFETY: Sole production idle query in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pending_idle(ops: &Ops, handle: u32) -> bool {
+    // SAFETY: No removals or wrapper mutations occur during this scan.
+    let pending = unsafe { Pending::locked(ops) };
+    Access::idle(handle, pending.count(), |index, access| {
+        pending.conflicts(index, access)
+    })
+}

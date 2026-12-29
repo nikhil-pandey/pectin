@@ -41,7 +41,8 @@ struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t
  * flag and optional cache pin through fill. The copied state excludes dirty
  * levels, which must be read after waiting for storage. A reader query
  * acquires the receipt and reports zero views if it is already published.
- * Only wait may retire readers. No reader pointer or index survives it. */
+ * Only a pending storage wait can retire readers. No reader pointer or index survives it. */
+struct pectin_access;
 struct shadow_cache_ent;
 struct pectin_copy_state {
    uint32_t destination, pending, levels;
@@ -57,7 +58,7 @@ struct pectin_copy_ops {
    void *(*reader)(uint32_t index, uint32_t *views);
    uint32_t (*destination)(void *reader, uint32_t slot);
    uint64_t (*retire_step)(void *reader, uint8_t step, uint64_t value);
-   void (*wait)(void *context, uint32_t index);
+   struct pectin_access (*access)(void *context, uint32_t index);
    bool (*fill)(void *context, uint32_t index, bool queued, uint32_t mask);
 };
 _Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_copy_state) == 4 &&
@@ -72,7 +73,7 @@ _Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_c
 _Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
                offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
                offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, retire_step) == 24 &&
-               offsetof(struct pectin_copy_ops, wait) == 32 && offsetof(struct pectin_copy_ops, fill) == 40,
+               offsetof(struct pectin_copy_ops, access) == 32 && offsetof(struct pectin_copy_ops, fill) == 40,
                "pectin_copy_ops");
 
 struct pectin_bo_pool {

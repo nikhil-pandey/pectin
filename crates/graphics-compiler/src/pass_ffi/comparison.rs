@@ -4,8 +4,8 @@ use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, r
 use super::{binding_plan, finish};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
-use crate::resources::Binding;
 use crate::resources::{self, Job, Step, retirement};
+use crate::resources::{Access, Binding, Store};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -262,7 +262,14 @@ unsafe extern "C" fn pectin_test_begin_pass(
     // SAFETY: The fixture supplies the matching format queries and pass callbacks.
     unsafe {
         begin_pass(
-            formats, descriptor, context, allocate, bind, pool, retire, start,
+            formats,
+            descriptor,
+            context,
+            |plan| allocate(context, plan),
+            bind,
+            pool,
+            || retire(context),
+            start,
         )
     }
 }
@@ -504,4 +511,104 @@ unsafe extern "C" fn pectin_test_split(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
     resources::split_aspects(depth, stencil, packed)
+}
+
+// SAFETY: Unique value-only export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_in_flight_limit(window_server: bool) -> u32 {
+    resources::in_flight_limit(window_server)
+}
+
+/// # Safety
+/// The pass owner supplies a live chunk of count initialized client wrappers,
+/// aligned and immutable for this call, including a valid pointer for count zero.
+// SAFETY: Unique export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_conflicts(
+    access: Access,
+    wrappers: *const Binding,
+    count: u32,
+) -> bool {
+    // SAFETY: The locked chunk owns the initialized prefix for this call.
+    access.conflicts(unsafe { core::slice::from_raw_parts(wrappers, count as usize) })
+}
+
+// SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_partial_store(store: Store) -> bool {
+    store.partial()
+}
+
+type Retire = unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64;
+type Conflicts = unsafe extern "C" fn(u32, Access) -> bool;
+
+/// # Safety
+/// Supply the oldest queued pass under the compiler lock and keep it alive
+/// through return. The synchronous, non-unwinding callback must perform the
+/// native operations in mfcs_pass.h, including dequeue without freeing.
+// SAFETY: Sole implementation of pectin_retire_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_retire_pass(pass: *mut c_void, perform: Retire) -> u64 {
+    // SAFETY: The callback owns all access to the pass and queue.
+    retirement::retire(|step, value| unsafe { perform(pass, step, value) })
+}
+
+/// # Safety
+/// Lend the shadow's initialized 15-entry receipt array exclusively under
+/// the compiler lock. The validated mip count selects its active prefix.
+/// Both callbacks must be synchronous, must not unwind and must not touch
+/// the receipt block. The handle belongs to the shadow being checked.
+// SAFETY: Sole implementation of pectin_complete_copies in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_complete_copies(
+    receipts: &mut [u64; 15],
+    levels: u32,
+    handle: u32,
+    wait: unsafe extern "C" fn(u64) -> bool,
+    invalidate: unsafe extern "C" fn(u32, u32),
+) -> bool {
+    retirement::copies(
+        receipts,
+        levels,
+        // SAFETY: Only live queued copies reach the wait callback.
+        |sequence| unsafe { wait(sequence) },
+        // SAFETY: The cache is locked and disjoint from the receipt array.
+        || unsafe { invalidate(handle, 0) },
+    )
+}
+
+/// # Safety
+/// Hold the compiler lock for all callbacks. Supply the live queue length
+/// and read-only queries for each pass. Each retirement consumes its oldest
+/// pass. All callbacks must be synchronous and non-unwinding.
+// SAFETY: Sole implementation of pectin_wait_storage in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wait_storage(
+    access: Access,
+    pending: u32,
+    output: unsafe extern "C" fn(u32) -> u32,
+    conflicts: Conflicts,
+    retire: unsafe extern "C" fn(),
+) {
+    access.wait(
+        pending,
+        // SAFETY: All lookups use live indices before the first removal.
+        |index| unsafe { output(index) },
+        // SAFETY: The read-only query borrows a single live pass.
+        |index, access| unsafe { conflicts(index, access) },
+        // SAFETY: No lookup survives retirement. At most pending passes are consumed.
+        || unsafe { retire() },
+    )
+}
+
+/// # Safety
+/// Lend the locked queue length and a synchronous, non-unwinding read-only
+/// query valid for each queued pass.
+// SAFETY: Sole implementation of pectin_resource_idle in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_resource_idle(handle: u32, pending: u32, conflicts: Conflicts) -> bool {
+    // SAFETY: All lookups use live indices and leave the queue intact.
+    Access::idle(handle, pending, |index, access| unsafe {
+        conflicts(index, access)
+    })
 }

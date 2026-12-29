@@ -100,7 +100,7 @@ pub(crate) struct CopyOps {
     reader: unsafe extern "C" fn(u32, *mut u32) -> *mut c_void,
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     retire_step: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
-    wait: unsafe extern "C" fn(*mut c_void, u32),
+    access: unsafe extern "C" fn(*mut c_void, u32) -> crate::resources::Access,
     fill: unsafe extern "C" fn(*mut c_void, u32, bool, u32) -> bool,
 }
 
@@ -111,7 +111,7 @@ const _: () = {
     assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
     assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
     assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, retire_step) == 24);
-    assert!(offset_of!(CopyOps, wait) == 32 && offset_of!(CopyOps, fill) == 40);
+    assert!(offset_of!(CopyOps, access) == 32 && offset_of!(CopyOps, fill) == 40);
 };
 
 /// # Safety
@@ -119,13 +119,14 @@ const _: () = {
 /// the current pass, its initialized shadow prefix, diagnostics and context.
 /// Each slot supplies a live writable flag and a null or pinned, initialized
 /// cache entry prefix. Keep both aligned and disjoint from the cursor.
-/// The synchronous, non-unwinding callbacks obey mfcs_shadow.h. Only wait
-/// may remove older passes. No callback may access the cursor.
+/// The callbacks obey mfcs_shadow.h. Only the pending storage wait may
+/// remove older passes. No callback may access the cursor.
 pub(crate) unsafe fn copy_shadows(
     copied: &mut u32,
     count: u32,
     context: *mut c_void,
     ops: &CopyOps,
+    pending: crate::pass_ffi::pending::Pending<'_>,
 ) -> bool {
     while *copied < count {
         let index = *copied;
@@ -145,7 +146,7 @@ pub(crate) unsafe fn copy_shadows(
                 // SAFETY: Receipt acquisition and submission retain the reader.
                 |pass, step, value| unsafe { (ops.retire_step)(pass, step, value) },
                 // SAFETY: The source is bound and the current pass cannot retire.
-                || unsafe { (ops.wait)(context, index) },
+                || pending.wait(unsafe { (ops.access)(context, index) }),
                 // SAFETY: The pin survives a wait. End the borrow before fill.
                 || unsafe { slot.entry.as_ref() }.map_or(0, Entry::dirty_levels),
                 // SAFETY: Native code owns the live surfaces and receipt slots.

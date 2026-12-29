@@ -129,7 +129,6 @@ _Static_assert(sizeof(struct pectin_pass_store) == 68 && _Alignof(struct pectin_
                offsetof(struct pectin_pass_store, resolve) == 66 &&
                offsetof(struct pectin_pass_store, raster) == 67, "pectin_pass_store");
 
-bool pectin_partial_store(struct pectin_pass_store);
 /* Synchronous steps under the compiler lock. Keep the native context and
  * pass alive through the call. Mirror preparation and mip storage require
  * the corresponding callback and root texture, respectively. */
@@ -160,7 +159,6 @@ _Static_assert(sizeof(struct pectin_pool_plan) == 16 && _Alignof(struct pectin_p
                offsetof(struct pectin_pool_plan, indirect) == 8 && offsetof(struct pectin_pool_plan, initialize) == 12,
                "render pool plan");
 struct pectin_pool_plan pectin_pool_plan(struct pectin_pools pools, bool compact, bool window_server);
-uint32_t pectin_in_flight_limit(bool window_server);
 struct pectin_access {
    uint32_t handle, offset, surface_id;
    bool shared_read;
@@ -180,7 +178,6 @@ _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                "render buffer wrapper");
 /* A missing pool or binding returns UINT32_MAX. Borrow one chunk at a time. */
 uint32_t pectin_pick_pool(struct pectin_pools pools, bool compact, uint32_t limit);
-bool pectin_conflicts(struct pectin_access access, const struct mf_bo *wrappers, uint32_t count);
 uint32_t pectin_merge_binding(struct pectin_access access, struct mf_bo *wrappers, uint32_t count,
                               uint32_t size, bool no_sync, bool no_post_sync);
 
@@ -194,17 +191,54 @@ enum {
    RP_RETIRE_FAIL, RP_RETIRE_DEQUEUE,
 };
 typedef uint64_t (*pectin_retire_step)(void *pass, uint8_t step, uint64_t value);
-/* Returns the resolved render receipt, or MF_PART_FAILED if none was published. */
-uint64_t pectin_retire_pass(void *pass, pectin_retire_step perform);
-bool pectin_complete_copies(uint64_t receipts[MFCS_MAX_LEVELS], uint32_t levels, uint32_t handle,
-                             bool (*wait)(uint64_t), void (*invalidate)(uint32_t, uint32_t));
+/* The caller holds the compiler lock across scans and retirement.
+ * Each pass lends its wrapper chunks (up to 128 initialized entries)
+ * and copied shadows. Only waits may remove earlier jobs. Receipt blocks
+ * contain MFCS_MAX_LEVELS entries and are exclusive through copy checks.
+ * Dequeue precedes release, which frees the pass. A null ticket drains
+ * the whole queue. A non-null ticket remains live throughout the call. */
+struct pectin_chunk {
+   const void *current;
+   const struct mf_bo *bindings;
+   uint32_t count;
+};
+struct pectin_pending_copy {
+   uint64_t *receipts;
+   uint32_t levels, handle;
+};
+struct pectin_pending_ops {
+   uint32_t (*count)(void);
+   bool (*server)(void);
+   void *(*at)(uint32_t index);
+   uint32_t (*output)(uint32_t index);
+   struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
+   pectin_retire_step perform;
+   void (*release)(void *);
+   uint32_t (*copied)(void *);
+   struct pectin_pending_copy (*transfer)(void *, uint32_t index);
+   bool (*wait)(uint64_t);
+   void (*invalidate)(uint32_t, uint32_t);
+   bool (*store)(void *, struct pectin_pass_store *);
+   void (*mark)(void *, bool partial);
+   bool (*outstanding)(const void *ticket);
+};
+_Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
+               offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
+_Static_assert(sizeof(struct pectin_pending_copy) == 16 && offsetof(struct pectin_pending_copy, levels) == 8 &&
+               offsetof(struct pectin_pending_copy, handle) == 12 && MFCS_MAX_LEVELS == 15, "pectin_pending_copy");
+_Static_assert(sizeof(struct pectin_pending_ops) == 112 && _Alignof(struct pectin_pending_ops) == 8 &&
+               offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
+               offsetof(struct pectin_pending_ops, at) == 16 && offsetof(struct pectin_pending_ops, output) == 24 &&
+               offsetof(struct pectin_pending_ops, chunk) == 32 && offsetof(struct pectin_pending_ops, perform) == 40 &&
+               offsetof(struct pectin_pending_ops, release) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
+               offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, wait) == 72 &&
+               offsetof(struct pectin_pending_ops, invalidate) == 80 && offsetof(struct pectin_pending_ops, store) == 88 &&
+               offsetof(struct pectin_pending_ops, mark) == 96 && offsetof(struct pectin_pending_ops, outstanding) == 104,
+               "pectin_pending_ops");
+void pectin_pending_drain(const struct pectin_pending_ops *ops, const void *ticket);
+void pectin_pending_wait(const struct pectin_pending_ops *ops, struct pectin_access access);
+bool pectin_pending_idle(const struct pectin_pending_ops *ops, uint32_t handle);
 
-/* Query the locked queue by index. No query overlaps retirement. A wait
- * on an input chunk can retire earlier passes, never the chunk's owner. */
-typedef bool (*pectin_pass_conflicts)(uint32_t index, struct pectin_access access);
-void pectin_wait_storage(struct pectin_access access, uint32_t pending, uint32_t (*output)(uint32_t),
-                         pectin_pass_conflicts conflicts, void (*retire)(void));
-bool pectin_resource_idle(uint32_t handle, uint32_t pending, pectin_pass_conflicts conflicts);
 struct pectin_input_wait {
    struct pectin_access access;
    bool writer;
@@ -282,7 +316,7 @@ struct pectin_pass_diagnostic pectin_begin_pass(
    const struct mfrp_pass_desc *descriptor, void *context,
    bool (*allocate)(void *, const struct pectin_pass *),
    bool (*bind)(void *, uint8_t, uint32_t, const struct mfrp_attachment *, const struct pectin_pass_target *),
-   bool (*pool)(void *, uint32_t), bool (*retire)(void *), bool (*start)(void *, bool));
+   bool (*pool)(void *, uint32_t), const struct pectin_pending_ops *pending, bool (*start)(void *, bool));
 
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
@@ -318,11 +352,6 @@ struct pectin_queue {
    uint32_t sid, handle, target_sid, target_handle;
    bool tracked, ticket, queued_compute;
 };
-struct pectin_chunk {
-   const void *current;
-   const struct mf_bo *bindings;
-   uint32_t count;
-};
 struct pectin_preserve {
    struct pectin_pass plan;
    uint32_t count;
@@ -343,6 +372,13 @@ struct pectin_visibility {
    uint8_t *results;
    bool add, ok;
 };
+struct pectin_submit_trace {
+   bool (*begin)(void *);
+   void (*start)(void *);
+   void (*end)(void *, bool);
+};
+_Static_assert(sizeof(struct pectin_submit_trace) == 24 && offsetof(struct pectin_submit_trace, start) == 8 &&
+               offsetof(struct pectin_submit_trace, end) == 16, "pectin_submit_trace");
 struct pectin_completion_ops {
    bool (*perform)(void *, uint8_t);
    bool (*submit)(void *, uint8_t);
@@ -350,8 +386,8 @@ struct pectin_completion_ops {
    const struct pectin_copy_ops *copies;
    struct pectin_share (*share)(void *);
    struct pectin_queue (*queue)(void *);
-   uint32_t (*pending)(bool *server);
-   struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
+   const struct pectin_pending_ops *pending;
+   void *(*recording)(void *);
    bool (*wait)(struct pectin_input_wait);
    void (*note)(void *, uint32_t handle);
    void (*publish)(void *);
@@ -364,6 +400,7 @@ struct pectin_completion_ops {
    struct pectin_depth (*depth)(void *);
    void (*invalidate)(void *, uint8_t);
    struct pectin_visibility (*visibility)(void *, uint32_t index);
+   const struct pectin_submit_trace *trace;
 };
 _Static_assert(sizeof(struct pectin_copy_cursor) == 16 && offsetof(struct pectin_copy_cursor, count) == 8,
                "pectin_copy_cursor");
@@ -372,8 +409,6 @@ _Static_assert(sizeof(struct pectin_share) == 4 && offsetof(struct pectin_share,
 _Static_assert(sizeof(struct pectin_queue) == 40 && offsetof(struct pectin_queue, sid) == 20 &&
                offsetof(struct pectin_queue, target_sid) == 28 && offsetof(struct pectin_queue, tracked) == 36,
                "pectin_queue");
-_Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
-               offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
 _Static_assert(sizeof(struct pectin_preserve) == 48 && offsetof(struct pectin_preserve, count) == 24 &&
                offsetof(struct pectin_preserve, colors) == 32 && offsetof(struct pectin_preserve, next) == 40,
                "pectin_preserve");
@@ -383,18 +418,19 @@ _Static_assert(sizeof(struct pectin_depth) == 3 && offsetof(struct pectin_depth,
 _Static_assert(sizeof(struct pectin_visibility) == 32 && offsetof(struct pectin_visibility, gpu) == 8 &&
                offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
                "pectin_visibility");
-_Static_assert(sizeof(struct pectin_completion_ops) == 160 && _Alignof(struct pectin_completion_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_completion_ops) == 168 && _Alignof(struct pectin_completion_ops) == 8 &&
                offsetof(struct pectin_completion_ops, perform) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
                offsetof(struct pectin_completion_ops, cursor) == 16 && offsetof(struct pectin_completion_ops, copies) == 24 &&
                offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
-               offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, chunk) == 56 &&
+               offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, recording) == 56 &&
                offsetof(struct pectin_completion_ops, wait) == 64 && offsetof(struct pectin_completion_ops, note) == 72 &&
                offsetof(struct pectin_completion_ops, publish) == 80 && offsetof(struct pectin_completion_ops, preserve) == 88 &&
                offsetof(struct pectin_completion_ops, allocate) == 96 && offsetof(struct pectin_completion_ops, install) == 104 &&
                offsetof(struct pectin_completion_ops, colors) == 112 && offsetof(struct pectin_completion_ops, cache) == 120 &&
                offsetof(struct pectin_completion_ops, restart) == 128 && offsetof(struct pectin_completion_ops, depth) == 136 &&
                offsetof(struct pectin_completion_ops, invalidate) == 144 &&
-               offsetof(struct pectin_completion_ops, visibility) == 152, "pectin_completion_ops");
+               offsetof(struct pectin_completion_ops, visibility) == 152 &&
+               offsetof(struct pectin_completion_ops, trace) == 160, "pectin_completion_ops");
 
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
 uint8_t pectin_complete_barrier(bool failed, uint32_t draws, bool prepare, void *context,
@@ -407,6 +443,21 @@ bool pectin_test_split(bool prepare, void *context, const struct pectin_completi
 #endif
 
 /* Individual decisions and callback scripts in the pass comparison. */
+/* Returns the resolved render receipt, or MF_PART_FAILED if none was published. */
+uint64_t pectin_retire_pass(void *pass, pectin_retire_step perform);
+bool pectin_complete_copies(uint64_t receipts[MFCS_MAX_LEVELS], uint32_t levels, uint32_t handle,
+                             bool (*wait)(uint64_t), void (*invalidate)(uint32_t, uint32_t));
+
+/* Query the locked queue by index. No query overlaps retirement. A wait
+ * on an input chunk can retire earlier passes, never the chunk's owner. */
+typedef bool (*pectin_pass_conflicts)(uint32_t index, struct pectin_access access);
+void pectin_wait_storage(struct pectin_access access, uint32_t pending, uint32_t (*output)(uint32_t),
+                         pectin_pass_conflicts conflicts, void (*retire)(void));
+bool pectin_resource_idle(uint32_t handle, uint32_t pending, pectin_pass_conflicts conflicts);
+bool pectin_partial_store(struct pectin_pass_store);
+uint32_t pectin_in_flight_limit(bool window_server);
+bool pectin_conflicts(struct pectin_access access, const struct mf_bo *wrappers, uint32_t count);
+
 bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
 /* Bit zero is depth, bit one is stencil. */
 uint8_t pectin_split_aspects(bool depth, bool stencil, bool packed);
