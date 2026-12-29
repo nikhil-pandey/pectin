@@ -72,7 +72,7 @@ static struct drawn g_drawn[256];
 struct sub_slot {
    struct mf_job_pool pool;
    struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
-   struct mf_bo *compact, *vb, *params;
+   struct mf_bo *vb, *params;
 };
 static struct sub_slot g_slots[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
@@ -103,8 +103,8 @@ ring_usage(void)
 static struct pectin_stream_buffers
 stream_buffers(void)
 {
-   const struct sub_slot *slot = &g_slots[g_queue.slots.current];
-   return (struct pectin_stream_buffers){slot->compact, slot->vb, slot->params};
+   const int i = g_queue.slots.current;
+   return (struct pectin_stream_buffers){g_uploads.compact[i], g_slots[i].vb, g_slots[i].params};
 }
 
 static struct {
@@ -171,10 +171,10 @@ mfws_enabled(void)
 static bool
 init_slot(int i)
 {
-   g_slots[i].compact = mf_bo_create(&g_dev, COMPACT_BYTES, "draw_streams");
+   g_uploads.compact[i] = mf_bo_create(&g_dev, COMPACT_BYTES, "draw_streams");
    g_slots[i].vb = mf_bo_create(&g_dev, VB_SIZE, "mfws_vb");
    g_slots[i].params = mf_bo_create(&g_dev, PARAM_SIZE, "mfws_params");
-   return g_slots[i].compact && g_slots[i].vb && g_slots[i].params;
+   return g_uploads.compact[i] && g_slots[i].vb && g_slots[i].params;
 }
 
 static bool
@@ -531,12 +531,12 @@ encode_batch(void *context)
    const uint64_t render_px = mf_job_render_px(jb);
    const int job_load = (int)jb->load;
    mf_perf_record_job(target_px, render_px, job_load);
-   const struct sub_slot *const own = &g_slots[g_queue.slots.current];
-   mf_bo_wrote(own->compact, pectin_compact_used(ring_usage()));
-   mf_bo_wrote(own->vb, g_batch.record.progress.vb_used);
-   mf_bo_wrote(own->params, g_batch.record.progress.param_used);
-   mf_bo_wrote(g_uploads.small[g_queue.slots.current], g_batch.record.small);
-   mf_bo_wrote(g_uploads.large.slots[g_queue.slots.current], g_batch.record.large);
+   const int i = g_queue.slots.current;
+   mf_bo_wrote(g_uploads.compact[i], pectin_compact_used(ring_usage()));
+   mf_bo_wrote(g_slots[i].vb, g_batch.record.progress.vb_used);
+   mf_bo_wrote(g_slots[i].params, g_batch.record.progress.param_used);
+   mf_bo_wrote(g_uploads.small[i], g_batch.record.small);
+   mf_bo_wrote(g_uploads.large.slots[i], g_batch.record.large);
    job->render_px = render_px;
    job->load = job_load;
    return mf_job_end(&g_batch.job, &job->sub);
@@ -771,13 +771,9 @@ destroy_upload(struct mf_bo *bo)
    mf_bo_destroy(&g_dev, bo);
 }
 
-static struct mf_bo *
-upload_buffer(struct pectin_storage plan)
-{
-   static const struct pectin_upload_ops ops = {wait_slot_locked, create_upload, destroy_upload};
-   const int slot = g_queue.slots.current;
-   return pectin_allocate_upload(&g_uploads, &ops, plan, slot, g_batch.record.large != 0, g_slots[slot].compact);
-}
+static const struct pectin_upload_ops g_allocator = {
+   .waits = &g_wait, .client = &g_dev.backend, .create = create_upload, .destroy = destroy_upload,
+};
 
 static bool
 copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding, bool cache)
@@ -803,8 +799,8 @@ begin_draw(const void *draw)
 
 static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
-   .cache = &g_big_cache.snapshot, .capacity = &g_uploads.capacity, .fields = texture_fields, .texture = client_texture,
-   .matches = same_upload, .allocate = upload_buffer, .copy = copy_upload, .held_matches = matches_held_target,
+   .cache = &g_big_cache.snapshot, .pool = &g_uploads, .fields = texture_fields, .texture = client_texture,
+   .matches = same_upload, .allocator = &g_allocator, .copy = copy_upload, .held_matches = matches_held_target,
    .begin = begin_draw, .wait = wait_slot_locked,
 };
 

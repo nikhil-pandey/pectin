@@ -1,5 +1,5 @@
 //! Private storage.h exports. Upload pool ownership is disjoint from the
-//! recording and queue state that can change during a native wait.
+//! recording and queue state that can change during a wait.
 #![allow(
     unsafe_code,
     reason = "Borrow native buffer wrappers and export the storage ABI"
@@ -13,7 +13,7 @@ use crate::storage::{
     Storage, StreamBuffers, UploadPool, UploadSlot,
 };
 
-use core::ffi::c_char;
+use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 
 // SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
@@ -145,50 +145,46 @@ unsafe extern "C" fn pectin_bind_large(pool: &mut LargePool, slot: u32) {
 }
 
 #[repr(C)]
-struct UploadOps {
-    wait: unsafe extern "C" fn(i32),
+pub(crate) struct UploadOps {
+    waits: *const crate::flight_ffi::Operations,
+    client: *const *mut c_void,
     create: unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> Handle,
     destroy: unsafe extern "C" fn(NonNull<Buffer>),
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<UploadOps>() == 24 && align_of::<UploadOps>() == 8);
-    assert!(offset_of!(UploadOps, wait) == 0 && offset_of!(UploadOps, create) == 8);
-    assert!(offset_of!(UploadOps, destroy) == 16);
+    assert!(size_of::<UploadOps>() == 32 && align_of::<UploadOps>() == 8);
+    assert!(offset_of!(UploadOps, waits) == 0 && offset_of!(UploadOps, client) == 8);
+    assert!(offset_of!(UploadOps, create) == 16 && offset_of!(UploadOps, destroy) == 24);
 };
 
-/// # Safety
-/// Lend the initialized pool exclusively under g_lock. Supply a validated
-/// storage plan, the current slot in 0..NSUB and its compact buffer. The
-/// callbacks obey storage.h and cannot access the pool, even on failure.
-/// The cache may be replaced only after all readers have retired.
-// SAFETY: Unique storage.h definition. Native handles keep their original addresses.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_allocate_upload(
-    pool: &mut UploadPool,
-    ops: &UploadOps,
-    plan: Storage,
-    index: u32,
-    using_large: bool,
-    compact: Handle,
-) -> Handle {
-    pool.acquire(
-        plan,
-        UploadSlot {
-            index,
-            using_large,
-            compact,
-        },
-        // SAFETY: The pool only stores valid owner slots. No queue or
-        // recording borrow survives this synchronous wait.
-        |owner| unsafe { (ops.wait)(owner) },
-        // SAFETY: Names are static C strings. The allocator returns a live
-        // native BO or null and checks the cache mapping before publication.
-        |bytes, name, label, cache| unsafe {
-            (ops.create)(bytes, name.as_ptr(), label.as_ptr(), cache)
-        },
-        // SAFETY: Only an evicted cache BO owned by this pool is destroyed.
-        |old| unsafe { (ops.destroy)(old.cast()) },
-    )
+impl UploadOps {
+    /// # Safety
+    /// Lend the initialized pool exclusively under g_lock with a validated plan
+    /// and the current slot in 0..NSUB. Retire all readers before replacing the
+    /// cache. For large buffer reuse, supply the locked flight.h operations and
+    /// live backend with no outstanding queue or recording borrow. Callbacks
+    /// must not access the pool, even during failure recovery.
+    pub(crate) unsafe fn acquire(
+        &self,
+        pool: &mut UploadPool,
+        plan: Storage,
+        slot: UploadSlot,
+    ) -> Handle {
+        pool.acquire(
+            plan,
+            slot,
+            // SAFETY: The previous owner is a valid slot. Only the upload pool
+            // stays borrowed while wait failure can release shared receipts.
+            |owner| unsafe { (*self.waits).wait_slot(*self.client, owner) },
+            // SAFETY: The allocator consumes static names, returns a live BO
+            // or null and checks the cache mapping before publication.
+            |bytes, name, label, cache| unsafe {
+                (self.create)(bytes, name.as_ptr(), label.as_ptr(), cache)
+            },
+            // SAFETY: Only an evicted cache BO owned by this pool is destroyed.
+            |old| unsafe { (self.destroy)(old.cast()) },
+        )
+    }
 }

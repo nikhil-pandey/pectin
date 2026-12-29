@@ -50,7 +50,7 @@ type Client = *mut c_void;
 type Submission = *const c_void;
 
 #[repr(C)]
-struct Operations {
+pub(crate) struct Operations {
     queue: *mut Queue,
     parts: *const u32,
     needs_wait: unsafe extern "C" fn(Submission, &Buffer, bool) -> bool,
@@ -133,20 +133,30 @@ impl Completions for Locked<'_> {
     }
 }
 
+impl Operations {
+    /// # Safety
+    /// Hold g_lock and supply a slot in 0..NSUB and the backend that owns
+    /// its pending sequence. Release queue and recording borrows before entry.
+    pub(crate) unsafe fn wait_slot(&self, client: Client, index: i32) {
+        flight::wait_slot(
+            &mut Locked(Backend {
+                ops: self,
+                client,
+                next: null(),
+            }),
+            index,
+        );
+    }
+}
+
 /// # Safety
 /// Supply the locked flight.h operations, a slot in 0..NSUB and the
 /// compositor backend that owns any pending sequence in that slot.
 // SAFETY: Unique definition matching flight.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wait_slot(ops: &Operations, client: Client, index: i32) {
-    flight::wait_slot(
-        &mut Locked(Backend {
-            ops,
-            client,
-            next: null(),
-        }),
-        index,
-    );
+    // SAFETY: The pooled job and blur callers release state before waiting.
+    unsafe { ops.wait_slot(client, index) }
 }
 
 /// # Safety

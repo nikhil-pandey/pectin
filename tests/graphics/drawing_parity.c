@@ -15,7 +15,7 @@ static struct pectin_history synced;
 static struct pectin_foreign foreign;
 static struct pectin_snapshot uploads[PECTIN_UPLOAD_SNAPSHOTS], cache;
 static struct mf_bo compact, vertex, params, big;
-static uint32_t capacity;
+static struct pectin_upload_pool pool = {.compact = {&compact}};
 static bool used_cache, no_track, changed, fail_copy, fail_begin;
 static enum mf_load_action load;
 static float color[4];
@@ -87,21 +87,26 @@ matches(const void *draw, uint32_t slot, int format, struct pectin_binding bindi
 }
 
 static struct mf_bo *
-allocate(struct pectin_storage storage)
+create_upload(uint32_t bytes, const char *name, const char *label, bool cached)
 {
-   if (storage.pool == PECTIN_POOL_BIG) {
+   if (cached) {
       assert(!cache.binding.bo && !queue.cache_readers[1]);
-      if (storage.allocate)
-         capacity = storage.allocate;
       return &big;
    }
-   assert(storage.pool == PECTIN_POOL_COMPACT || storage.pool == PECTIN_POOL_SMALL);
+   assert(!strcmp(name, "mfws_upload_sm"));
    return &compact;
 }
+
+static void destroy_upload(struct mf_bo *bo) { assert(bo == &big); }
+
+/* These draws use compact, small and cached uploads only. */
+static const struct pectin_upload_ops allocator = {.create = create_upload, .destroy = destroy_upload};
 
 static bool
 copy(const void *draw, uint32_t slot, int format, struct pectin_binding binding, bool cached)
 {
+   if (cached)
+      assert(!cache.binding.bo && !queue.cache_readers[1]);
    assert(binding.bo == (cached ? &big : &compact));
    copies++;
    return !fail_copy;
@@ -124,8 +129,8 @@ begin(const void *draw)
 
 static const struct pectin_texture_ops ops = {
    .order = &order, .foreign = &foreign, .synced = &synced, .uploads = uploads,
-   .cache = &cache, .capacity = &capacity, .fields = fields, .texture = client, .matches = matches,
-   .allocate = allocate, .copy = copy, .held_matches = held_matches, .begin = begin, .wait = wait_slot,
+   .cache = &cache, .pool = &pool, .fields = fields, .texture = client, .matches = matches,
+   .allocator = &allocator, .copy = copy, .held_matches = held_matches, .begin = begin, .wait = wait_slot,
 };
 
 static struct mfws_draw draw = {.dst.handle = 900};

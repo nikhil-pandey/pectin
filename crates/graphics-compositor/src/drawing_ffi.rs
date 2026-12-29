@@ -17,7 +17,8 @@ use crate::order::Jobs;
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
 use crate::schedule::Pending;
-use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage};
+use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
+use crate::storage_ffi::UploadOps;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{NonNull, null};
 
@@ -30,11 +31,11 @@ struct Operations<'a> {
     synced: *const SyncHistory,
     uploads: *mut [Snapshot; MAX_UPLOADS],
     cache: *mut Snapshot,
-    capacity: *const u32,
+    pool: *mut UploadPool,
     fields: unsafe extern "C" fn(Draw, u32, i32) -> Fields,
     texture: unsafe extern "C" fn(Draw, u32) -> Texture,
     matches: unsafe extern "C" fn(Draw, u32, i32, Binding) -> bool,
-    allocate: unsafe extern "C" fn(Storage) -> Handle,
+    allocator: &'a UploadOps,
     copy: unsafe extern "C" fn(Draw, u32, i32, Binding, bool) -> bool,
     held_matches: unsafe extern "C" fn(Draw) -> bool,
     begin: unsafe extern "C" fn(Draw) -> bool,
@@ -57,7 +58,7 @@ impl Textures for SourceDraw<'_> {
                 synced: &*self.ops.synced,
                 uploads: &mut *self.ops.uploads,
                 cache: &mut *self.ops.cache,
-                capacity: *self.ops.capacity,
+                capacity: (*self.ops.pool).capacity,
             }
         }
     }
@@ -89,10 +90,12 @@ impl Textures for SourceDraw<'_> {
         NonNull::new(bo.cast())
     }
 
-    fn allocate(&mut self, storage: Storage) -> Handle {
-        // SAFETY: Storage comes from stage.place for a validated source.
-        // No table or recording borrow survives a wait or buffer replacement.
-        unsafe { (self.ops.allocate)(storage) }
+    fn allocate(&mut self, storage: Storage, slot: UploadSlot) -> Handle {
+        let ops = self.ops;
+        // SAFETY: Admission drained cache readers before replacement. The
+        // locked pool is disjoint from the queue and recording, which are
+        // unborrowed after staging copied the current slot and storage plan.
+        unsafe { ops.allocator.acquire(&mut *ops.pool, storage, slot) }
     }
 
     fn copy(&mut self, slot: usize, format: i32, binding: Binding, cache: bool) -> bool {
@@ -308,9 +311,9 @@ const _: () = {
     assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);
     assert!(offset_of!(Ops, synced) == 16 && offset_of!(Ops, uploads) == 24);
-    assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, capacity) == 40);
+    assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, pool) == 40);
     assert!(offset_of!(Ops, fields) == 48 && offset_of!(Ops, texture) == 56);
-    assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, allocate) == 72);
+    assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, allocator) == 72);
     assert!(offset_of!(Ops, copy) == 80 && offset_of!(Ops, held_matches) == 88);
     assert!(offset_of!(Ops, begin) == 96 && offset_of!(Ops, wait) == 104);
     assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);

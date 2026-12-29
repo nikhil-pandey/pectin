@@ -10,7 +10,7 @@ use crate::order::{self, Jobs};
 use crate::recording::MAX_UPLOADS;
 use crate::rings::Usage;
 use crate::runtime;
-use crate::storage::{self, Binding, Client, Handle, Snapshot, Source, Storage};
+use crate::storage::{self, Binding, Client, Handle, Snapshot, Source, Storage, UploadSlot};
 use crate::submission::SLOTS;
 use crate::validation::Surface;
 use core::ffi::CStr;
@@ -103,7 +103,7 @@ pub trait Textures {
     fn texture(&self, slot: usize) -> Texture;
     fn matches(&self, slot: usize, format: i32, binding: Binding) -> bool;
     fn wrap(&mut self, client: Client) -> Handle;
-    fn allocate(&mut self, storage: Storage) -> Handle;
+    fn allocate(&mut self, storage: Storage, slot: UploadSlot) -> Handle;
     fn copy(&mut self, slot: usize, format: i32, binding: Binding, cache: bool) -> bool;
     fn held_matches(&self) -> bool;
     fn begin(&mut self) -> bool;
@@ -186,8 +186,15 @@ impl Prepared {
         }
         let offset = storage.offset;
         let large = storage.large();
+        // Admission and clear replay can rotate the slot. Snapshot the owner
+        // before waiting, since failure recovery can change the recording.
+        let state = jobs.state();
+        let upload = UploadSlot {
+            index: state.queue.slots.current as u32,
+            using_large: state.open.large != 0,
+        };
         let binding = Binding {
-            buffer: Some(textures.allocate(storage)?),
+            buffer: Some(textures.allocate(storage, upload)?),
             offset,
             pitch: stage.pitch,
             alpha_offset: stage.alpha_offset,

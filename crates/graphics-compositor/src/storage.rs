@@ -323,13 +323,13 @@ pub struct UploadPool {
     small: [Handle; SLOTS as usize],
     attempted: [bool; SLOTS as usize],
     cache: Handle,
-    capacity: u32,
+    pub(crate) capacity: u32,
+    compact: [Handle; SLOTS as usize],
 }
 
 pub struct UploadSlot {
     pub index: u32,
     pub using_large: bool,
-    pub compact: Handle,
 }
 
 impl UploadPool {
@@ -343,7 +343,7 @@ impl UploadPool {
     ) -> Handle {
         let i = slot.index as usize;
         match plan.pool {
-            COMPACT => slot.compact,
+            COMPACT => self.compact[i],
             SMALL => {
                 // A small-buffer allocation is attempted at most once per slot,
                 // including on failure. Large allocations can be retried.
@@ -508,8 +508,8 @@ const _: () = {
     assert!(offset_of!(LargePool, slots) == 64);
     assert!(offset_of!(LargePool, owners) == 256);
     assert!(offset_of!(LargePool, next) == 288);
-    assert!(size_of::<UploadPool>() == 528 && align_of::<UploadPool>() == 8);
+    assert!(size_of::<UploadPool>() == 720 && align_of::<UploadPool>() == 8);
     assert!(offset_of!(UploadPool, large) == 0 && offset_of!(UploadPool, small) == 296);
     assert!(offset_of!(UploadPool, attempted) == 488 && offset_of!(UploadPool, cache) == 512);
-    assert!(offset_of!(UploadPool, capacity) == 520);
+    assert!(offset_of!(UploadPool, capacity) == 520 && offset_of!(UploadPool, compact) == 528);
 };
