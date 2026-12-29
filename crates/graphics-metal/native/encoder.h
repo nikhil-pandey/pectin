@@ -32,19 +32,23 @@ typedef struct {
     uint8_t transform;
 } PectinMetalSources;
 
+#ifdef PECTIN_METAL_VERTEX_COMPARISON
 typedef struct {
     float position[4], texture0[2], texture1[2], color[4];
     bool valid;
 } PectinMetalVertex;
+#endif
 
 _Static_assert(sizeof(PectinMetalSources) == 5 && _Alignof(PectinMetalSources) == 1 &&
                offsetof(PectinMetalSources, position) == 0 && offsetof(PectinMetalSources, texture0) == 1 &&
                offsetof(PectinMetalSources, texture1) == 2 && offsetof(PectinMetalSources, color) == 3 &&
                offsetof(PectinMetalSources, transform) == 4, "Metal vertex sources");
+#ifdef PECTIN_METAL_VERTEX_COMPARISON
 _Static_assert(sizeof(PectinMetalVertex) == 52 && _Alignof(PectinMetalVertex) == 4 &&
                offsetof(PectinMetalVertex, position) == 0 && offsetof(PectinMetalVertex, texture0) == 16 &&
                offsetof(PectinMetalVertex, texture1) == 24 && offsetof(PectinMetalVertex, color) == 32 &&
                offsetof(PectinMetalVertex, valid) == 48, "Metal vertex fields");
+#endif
 _Static_assert(sizeof(PectinMetalArrayElement) == 16 && _Alignof(PectinMetalArrayElement) == 8 &&
                offsetof(PectinMetalArrayElement, element) == 0 && offsetof(PectinMetalArrayElement, index) == 8,
                "Metal reflected array element");
@@ -63,8 +67,10 @@ PectinMetalRecord pectin_metal_record(size_t length, size_t base, size_t index, 
 uint64_t pectin_metal_texture_id(uint32_t issued);
 size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
 struct PectinGeometry pectin_metal_geometry(uint8_t kind, bool packed);
+#ifdef PECTIN_METAL_VERTEX_COMPARISON
 // Borrow the initialized fields of a complete vertex only for this read.
 PectinMetalVertex pectin_metal_vertex(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
+float pectin_metal_point_size(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
+#endif
 PectinMetalSources pectin_metal_vertex_sources(int32_t shader, const uint8_t formats[8], const uint8_t buffers[8]);
-bool pectin_metal_attribute(const uint8_t *base, size_t available, size_t format, float out[4]);
 PectinMetalInlineCopy pectin_metal_inline_copy(size_t length, size_t capacity, size_t local);

@@ -43,6 +43,7 @@ DEVICE_SRCS = [
     "src/transfer.rs",
     "src/transfer_ffi.rs",
     "src/vertex.rs",
+    "src/vertex/project.rs",
     "src/vertex_ffi.rs",
     "src/view.rs",
     "src/window.rs",
@@ -70,13 +71,14 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The fragment and transfer fixtures inspect individual operations directly.
+# The fragment, vertex and transfer fixtures inspect individual operations directly.
 rust_static_library(
     name = "comparison",
     testonly = True,
     srcs = DEVICE_SRCS + [
         "src/draw_ffi/comparison.rs",
         "src/transfer_ffi/comparison.rs",
+        "src/vertex_ffi/comparison.rs",
     ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_metal_comparison",

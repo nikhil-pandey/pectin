@@ -16,16 +16,6 @@ for name in packets integral display damage draw pixels blend fragment_inputs im
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
-# Run the same argument and vertex workloads against the retained C and plug-in encoders.
-for name in arguments geometry; do
-    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
-        -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
-    "./$name"
-    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" \
-        "$out/lib/libpectin_graphics_metal_device.a" -o "${name}_rust"
-    "./${name}_rust"
-done
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
@@ -72,6 +62,20 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
         //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
+
+# The vertex fixture also reads a single record and its point diameter.
+for name in arguments geometry; do
+    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
+        -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
+    "./$name"
+    encoder=("$out/lib/libpectin_graphics_metal_device.a")
+    if [[ $name == geometry ]]; then
+        encoder=(-DPECTIN_METAL_VERTEX_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
+    fi
+    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${encoder[@]}" -o "${name}_rust"
+    "./${name}_rust"
+done
 
 # Exercise internal pass and cache operations with an offline GPU.
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a

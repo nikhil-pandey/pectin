@@ -1204,6 +1204,9 @@ struct rv_used_set {
 #include "encoder/textures.h"
 #include "encoder/inline_data.h"
 #include "encoder/geometry.h"
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/projection.h"
+#endif
 
 struct rv_mirror_set;
 @interface PectinV3DRenderCommandEncoder : NSObject {
@@ -2147,11 +2150,9 @@ static inline float rv_half_to_float(uint16_t h) {
     return r.f;
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* Fetch one vertex attribute as float4 (missing components default to 0,0,0,1). */
 static int rv_fetch_attr(const uint8_t *p, const uint8_t *end, NSUInteger fmt, float out[4]) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-    return pectin_metal_attribute(p, p && p < end ? (size_t)(end - p) : 0, fmt, out);
-#else
     out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
     if (!p) return 0;
     switch (fmt) {
@@ -2195,8 +2196,8 @@ static int rv_fetch_attr(const uint8_t *p, const uint8_t *end, NSUInteger fmt, f
         default:
             return 0;
     }
-#endif
 }
+#endif
 
 /* Read one texel as BGRA8 (premultiplied as stored), clamp-to-edge. */
 static inline uint32_t rv_texel(const RvTex *t, int x, int y) {
@@ -7722,10 +7723,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
 
     /* ---- transforms: MVP, viewport, texture matrix ---- */
-    float M[16];
 #ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinVertexTransform transform = {0};
+    const float *M = transform.matrix;
     const int mvpSlot = sources.transform;
 #else
+    float M[16];
     int mvpSlot = (vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 2 : 1;
     if (vs == RV_VS_VD_GENERIC) {
         int used1 = 0;
@@ -7736,6 +7739,9 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     {
         NSUInteger ml = 0;
         const uint8_t *mp = rv_enc_vbuf(self, (NSUInteger)mvpSlot, &ml);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const int ok = pectin_metal_vertex_mvp((PectinVertexBuffer){ mp, ml }, &transform);
+#else
         int ok = 0;
         if (mp && ml >= 64) {
             memcpy(M, mp, 64);
@@ -7744,6 +7750,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             for (int i = 0; i < 16; ++i) { if (!rv_isfinite(M[i])) ok = 0; if (M[i] != 0.0f) ++nz; }
             if (nz < 2) ok = 0;
         }
+#endif
         if (!ok) {
             static int sNoMvpLogs = 0;
             if (sNoMvpLogs < 16) {
@@ -7755,6 +7762,23 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinVertexBuffer textureMatrix = {0};
+    if (genTm0 || genTm1 || pso->_rvTexMatrix) {
+        textureMatrix.base = rv_enc_vbuf(self, 3, &textureMatrix.length);
+    }
+    if (_hasVp) {
+        transform.viewport[0] = _vp.originX;
+        transform.viewport[1] = _vp.originY;
+        transform.viewport[2] = _vp.width;
+        transform.viewport[3] = _vp.height;
+    }
+    pectin_metal_vertex_transform(textureMatrix, genTm0 != 0, genTm1 != 0, _colorTex->_width, _colorTex->_height,
+                                  &transform);
+    const float *tm = transform.texture;
+    const double vpX = transform.viewport[0], vpY = transform.viewport[1];
+    const double vpW = transform.viewport[2], vpH = transform.viewport[3];
+#else
     float tm[8] = { 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f };
     if (vs == RV_VS_QC_GEN && (genTm0 || genTm1)) {
         NSUInteger tl = 0;
@@ -7783,6 +7807,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
     double vpX = 0.0, vpY = 0.0, vpW = (double)_colorTex->_width, vpH = (double)_colorTex->_height;
     if (_hasVp && _vp.width > 0.5 && _vp.height > 0.5) { vpX = _vp.originX; vpY = _vp.originY; vpW = _vp.width; vpH = _vp.height; }
+#endif
 
     /* ---- fetch + transform vertices (in draw order) ---- */
     RvVert stackVerts[96];
@@ -7797,6 +7822,28 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         vok = (uint8_t *)malloc(cnt);
         if (!vok) { free(verts); ++gRvStatSkips; return YES; }
     }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinVertexDraw vertexDraw = {
+        .indices = ip, .start = vstart, .count = cnt, .primitive = pt, .base = bv,
+        .records = { genBuf, genLen }, .geometry = geometry, .wide = it == 1u, .tint = pso->_rvGlassTint == 1,
+    };
+    if (vs != RV_VS_QC_GEN) {
+        const int attrs[] = { aPos, aTc0, aTc1, aCol };
+        for (int q = 0; q < 4; ++q) {
+            const int ai = attrs[q];
+            if (ai < 0 || !pso->_rvAttrFmt[ai]) continue;
+            const NSUInteger b = pso->_rvAttrBuf[ai];
+            PectinVertexAttribute *a = &vertexDraw.attributes[q];
+            a->buffer.base = rv_enc_vbuf(self, b, &a->buffer.length);
+            a->stride = b < 8 ? pso->_rvStride[b] : 0;
+            a->offset = pso->_rvAttrOff[ai];
+            a->format = pso->_rvAttrFmt[ai];
+            a->per_vertex = b >= 8 || pso->_rvStep[b] == 1;
+        }
+    }
+    const PectinVertexBatch batch = pectin_metal_project(&vertexDraw, &transform, verts, vok);
+    const float tcMax = batch.maximum;
+#else
     float tcMax = 0.0f;
     for (NSUInteger k = 0; k < cnt; ++k) {
         int64_t vid;
@@ -7852,6 +7899,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (av > tcMax) tcMax = av;
         vok[k] = 1;
     }
+#endif
 
     /* ---- point / line primitives -> exact triangle coverage ----
      * QuartzCore's CPU shape filler (CA::OGL::Shape::Lines::flush, used by render_shape for CAShapeLayer
@@ -7861,11 +7909,18 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
      * vertex; both are reproduced as quads under the triangle top-left rule. */
     NSUInteger ptIn = pt;
     if (pt <= 2u) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const NSUInteger nPrim = batch.primitives;
+#else
         NSUInteger nPrim = (pt == 0u) ? cnt : (pt == 1u) ? cnt / 2u : (cnt >= 2u ? cnt - 1u : 0u);
+#endif
         RvVert *tv = nPrim ? (RvVert *)malloc(nPrim * 6u * sizeof(RvVert)) : NULL;
         uint8_t *tok = nPrim ? (uint8_t *)malloc(nPrim * 6u) : NULL;
         NSUInteger o = 0;
         if (tv && tok) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            o = pectin_metal_expand(&vertexDraw, verts, vok, tv);
+#else
             for (NSUInteger p = 0; p < nPrim; ++p) {
                 RvVert q[4];
                 if (pt == 0u) {
@@ -7906,6 +7961,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 tv[o + 3] = q[0]; tv[o + 4] = q[2]; tv[o + 5] = q[3];
                 o += 6u;
             }
+#endif
         }
         if (verts != stackVerts) free(verts);
         if (vok != stackOk) free(vok);

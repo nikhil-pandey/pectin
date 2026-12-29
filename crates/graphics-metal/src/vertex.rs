@@ -1,6 +1,8 @@
 //! WindowServer vertex pulls from encoder/geometry.h and device.m at 577ec4d.
 #![forbid(unsafe_code)]
 
+pub(crate) mod project;
+
 use crate::draw::Vertex;
 use crate::encoder::{Geometry, geometry, record};
 use core::ops::Range;

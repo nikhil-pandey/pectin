@@ -15,7 +15,7 @@ unsafe extern "C" {
 // Clang contracts these expressions on ARM64 only. Keep the rounding of
 // the original sampling phase, blur coordinates and texture gradients on each architecture.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-pub(crate) fn phase_error(base: f64, slope: f64, position: f64) -> f64 {
+pub(crate) fn affine64(base: f64, slope: f64, position: f64) -> f64 {
     use core::arch::aarch64::{vdup_n_f64, vfma_f64, vget_lane_f64};
     // SAFETY: The target guarantees NEON and lane zero is in bounds.
     unsafe {
@@ -35,7 +35,7 @@ pub(crate) fn affine(base: f32, a: f32, b: f32) -> f32 {
 }
 
 #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
-pub(crate) fn phase_error(base: f64, slope: f64, position: f64) -> f64 {
+pub(crate) fn affine64(base: f64, slope: f64, position: f64) -> f64 {
     base + slope * position
 }
 

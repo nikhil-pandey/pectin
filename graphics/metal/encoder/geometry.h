@@ -37,6 +37,7 @@ static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t lengt
 #endif
 }
 
+#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_METAL_VERTEX_COMPARISON)
 static inline const uint8_t *pectin_record_at(PectinGeometry layout, const uint8_t *base,
                                                size_t bytes, size_t index) {
 #ifndef PECTIN_METAL_RENDER_REFERENCE
@@ -86,8 +87,13 @@ static inline bool pectin_vertex(PectinGeometry layout, const uint8_t *base, siz
 
 static inline float pectin_point_size(PectinGeometry layout, const uint8_t *base, size_t bytes,
                                       size_t index) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_metal_point_size(layout, base, bytes, index);
+#else
     const uint8_t *v = pectin_record_at(layout, base, bytes, index);
     float size = 0;
     if (v && layout.kind == PECTIN_POINT_VERTEX) memcpy(&size, v + 8, sizeof(size));
     return size;
+#endif
 }
+#endif

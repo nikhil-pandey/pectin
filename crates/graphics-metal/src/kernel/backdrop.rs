@@ -1,7 +1,7 @@
 //! The measured quarter-weight capture from graphics/compositor/hdr_backdrop_match.h.
 
 use super::{HDR, Plan, Surfaces, Textures, Vertices, copy, finite};
-use crate::math_ffi::phase_error;
+use crate::math_ffi::affine64;
 
 pub(crate) fn eligible(textures: &Textures) -> bool {
     let [gx, gy, gz] = textures.grid;
@@ -71,7 +71,7 @@ impl Backdrop {
             let nearest = trunc - i32::from(f64::from(trunc) > rounded);
             let delta = f64::from(base) - f64::from(nearest);
             for position in [lo, hi - 1] {
-                if phase_error(delta, f64::from(stride) - step, f64::from(position)).abs()
+                if affine64(delta, f64::from(stride) - step, f64::from(position)).abs()
                     > 1.0 / 4096.0
                 {
                     return None;

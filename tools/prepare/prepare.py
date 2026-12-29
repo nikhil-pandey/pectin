@@ -55,6 +55,7 @@ NON_RUNTIME_SOURCES = {
     "crates/graphics-metal/src/draw_ffi": {"comparison.rs"},
     "crates/graphics-metal/src/slice": {"tests.rs"},
     "crates/graphics-metal/src/transfer_ffi": {"comparison.rs"},
+    "crates/graphics-metal/src/vertex_ffi": {"comparison.rs"},
     "crates/graphics-v3d/src": {"diagnostic.rs", "iokit_test.rs"},
     "crates/graphics-v3d/src/diagnostic": {"pipeline.rs", "render.rs"},
     "crates/graphics-v3d/src/shader/nir": {"prepared_test.rs"},

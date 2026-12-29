@@ -267,6 +267,7 @@ impl Texture {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Vertex {
     pub x: f32,
     pub y: f32,
