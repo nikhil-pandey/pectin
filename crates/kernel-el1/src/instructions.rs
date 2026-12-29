@@ -12,7 +12,6 @@ use crate::{complex, float};
 // and complex_float.S use the AArch64 C ABI and 16-byte snapshots. None
 // of these helpers retain pointers.
 unsafe extern "C" {
-    safe fn el1_instruction(word: u32) -> u32;
     fn x86_run(operation: u32, wide: u32, values: &mut Vector, fpcr: u32) -> u32;
     fn vector_run(
         operation: u32,
@@ -25,10 +24,6 @@ unsafe extern "C" {
     safe fn el1_vector_op(word: u32) -> u32;
     fn el1_sha512_result(op: u32, d: &Vector, n: &Vector, m: &Vector, result: &mut Vector);
     fn el1_lane_result(op: u32, n: u64, m: u64, a: u64, rotate: u32) -> u64;
-}
-
-pub fn replacement(word: u32) -> u32 {
-    el1_instruction(word)
 }
 
 impl Masked {

@@ -1,5 +1,4 @@
 // C linkage for the header-only operations shared with the host CPU suites.
-#include "a76.h"
 #include "flag_sites.h"
 #include "gic.h"
 #include "kept_sites.h"
@@ -17,10 +16,6 @@ _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_oper
                offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
                ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
                "float operands in fast_path.S and float.rs");
-
-uint32_t el1_instruction(uint32_t word) {
-    return a76_instruction(word, application);
-}
 
 unsigned el1_kept_slot(uint64_t pa) {
     return kept_slot(pa);

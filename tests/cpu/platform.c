@@ -9,9 +9,11 @@
 #include <string.h>
 
 #ifdef PECTIN_RUST_EL1
+uint32_t pectin_a76_instruction(uint32_t, int);
 int pectin_claim_locally(int, uint32_t);
 uint32_t pectin_owner_of(int, uint32_t);
 uint64_t pectin_extend_load(uint64_t, unsigned, unsigned);
+#define a76_instruction(word, space) pectin_a76_instruction((word), (space) == kernel_image)
 #define claim_locally pectin_claim_locally
 #define owner_of pectin_owner_of
 #define extend_load pectin_extend_load

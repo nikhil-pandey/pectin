@@ -94,9 +94,9 @@ def source_key(build, intel):
                       "crates/graphics-air", "crates/graphics-compiler", "crates/graphics-compositor",
                       "crates/graphics-metal", "crates/graphics-v3d",
                       "crates/hevc-commands", "crates/hevc-decoder", "crates/hevc-videotoolbox",
-                      "crates/kernel-el1", "crates/kernel-el2", "crates/kernel-iokit", "crates/kernel-keystore",
-                      "crates/kernel-runtime", "crates/platform-bcm2712", "crates/platform-firmware",
-                      "crates/platform-mailbox", "crates/platform-rp1",
+                      "crates/kernel-a76", "crates/kernel-el1", "crates/kernel-el2", "crates/kernel-iokit",
+                      "crates/kernel-keystore", "crates/kernel-runtime", "crates/platform-bcm2712",
+                      "crates/platform-firmware", "crates/platform-mailbox", "crates/platform-rp1",
                       "crates/rosetta-hook", "crates/tools-cpu-translate", "crates/tools-device-tree",
                       "crates/tools-image-builder"]:
         for path in sorted(Path(directory).rglob("*")):

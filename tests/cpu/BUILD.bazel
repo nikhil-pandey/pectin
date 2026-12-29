@@ -38,7 +38,11 @@ cc_test(
     size = "small",
     srcs = ["platform.c"],
     copts = ["-UNDEBUG"],
-    visibility = ["//crates/kernel-el1:__pkg__", "//crates/kernel-el2:__pkg__"],
+    visibility = [
+        "//crates/kernel-a76:__pkg__",
+        "//crates/kernel-el1:__pkg__",
+        "//crates/kernel-el2:__pkg__",
+    ],
     deps = [
         "//kernel/shim:firmware_headers",
         "//kernel/translation:platform_headers",
@@ -51,7 +55,11 @@ cc_test(
     srcs = ["platform.c"],
     copts = ["-UNDEBUG"],
     local_defines = ["PECTIN_RUST_EL1", "PECTIN_RUST_EL2"],
-    visibility = ["//crates/kernel-el1:__pkg__", "//crates/kernel-el2:__pkg__"],
+    visibility = [
+        "//crates/kernel-a76:__pkg__",
+        "//crates/kernel-el1:__pkg__",
+        "//crates/kernel-el2:__pkg__",
+    ],
     deps = [
         "//crates/kernel-el1",
         "//crates/kernel-el2",

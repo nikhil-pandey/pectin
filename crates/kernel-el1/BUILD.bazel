@@ -23,6 +23,7 @@ rust_static_library(
     crate_name = "pectin_kernel_el1",
     edition = "2024",
     visibility = ["//tests/cpu:__pkg__"],
+    deps = ["//crates/kernel-a76"],
 )
 
 rust_clippy_test(

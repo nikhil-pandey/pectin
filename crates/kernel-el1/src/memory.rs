@@ -5,10 +5,10 @@
 )]
 
 use crate::hardware::El1;
-use crate::instructions::replacement;
 use core::arch::asm;
 use core::ffi::c_void;
 use core::ptr;
+use pectin_kernel_a76::Space;
 
 const PAGE_MASK: u64 = 0x3fff;
 const NOP: u32 = 0xd503201f;
@@ -261,7 +261,7 @@ impl Instruction {
             // SAFETY: The EL1 probe covers this complete 16 KiB aligned page.
             // No exclusive reference is formed to concurrently executing code.
             let word = unsafe { read_instruction(page + offset) };
-            let new = replacement(word);
+            let new = Space::Application.instruction(word);
             if word != new {
                 // SAFETY: The probe also grants write access to this aligned word.
                 unsafe {

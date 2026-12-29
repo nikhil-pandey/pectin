@@ -7,6 +7,8 @@
 
 mod ffi;
 
+use pectin_kernel_a76::Space;
+
 fn convert() -> i32 {
     let mut buffer = [0; 4096 * 4];
     loop {
@@ -21,7 +23,9 @@ fn convert() -> i32 {
             return 2;
         }
         for word in words {
-            *word = ffi::a76_kernel_instruction(u32::from_le_bytes(*word)).to_le_bytes();
+            *word = Space::KernelImage
+                .instruction(u32::from_le_bytes(*word))
+                .to_le_bytes();
         }
         if ffi::write(&buffer[..count]) != count {
             return 3;

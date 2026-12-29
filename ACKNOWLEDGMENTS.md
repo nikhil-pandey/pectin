@@ -20,6 +20,9 @@ The [scalar](crates/kernel-el1/src/float.rs) and [complex](crates/kernel-el1/src
 retain Cam396's credit for [x86_float.h](kernel/translation/x86_float.h) and
 [complex_float.h](kernel/translation/complex_float.h) at `1c256e0`. Rust selects operands and processes flags.
 The native assembly still performs floating-point arithmetic and preserves the live registers.
+The [Rust Cortex-A76 instruction rules](crates/kernel-a76/src/lib.rs) translate
+[`a76.h`](kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
+Cam396's [Project Malum credit and license](third_party/licenses/cam396.txt).
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s

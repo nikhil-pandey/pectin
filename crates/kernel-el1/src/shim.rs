@@ -3,9 +3,10 @@
 use crate::context::Context;
 use crate::float::Operands;
 use crate::hardware::El1;
-use crate::instructions::{self, VectorOp};
+use crate::instructions::VectorOp;
 use crate::memory::{self, Fault};
 use crate::{arithmetic, complex, float, unaligned};
+use pectin_kernel_a76::Space;
 
 #[repr(i32)]
 pub enum Status {
@@ -37,7 +38,7 @@ fn emulate(el1: &El1, state: &mut Context) -> Result<(), Fault> {
     let instruction = el1.instruction(pc)?;
     let word = instruction.word;
     let next = pc.wrapping_add(4);
-    if instructions::replacement(word) != word {
+    if Space::Application.instruction(word) != word {
         if !instruction.rewrite_page() {
             emulate_read_only(state, word, next);
         }

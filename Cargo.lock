@@ -292,8 +292,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pectin-kernel-a76"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-kernel-el1"
 version = "0.1.0"
+dependencies = [
+ "pectin-kernel-a76",
+]
 
 [[package]]
 name = "pectin-kernel-el2"
@@ -340,6 +347,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-tools-cpu-translate"
 version = "0.1.0"
+dependencies = [
+ "pectin-kernel-a76",
+]
 
 [[package]]
 name = "pectin-tools-device-tree"

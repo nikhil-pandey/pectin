@@ -6,6 +6,19 @@
 
 use crate::float::{Operands, Vector};
 use crate::{arithmetic, complex, float, irq};
+use pectin_kernel_a76::Space;
+
+// SAFETY: Unique hosted symbol. platform.c supplies a uint32_t and an int
+// indicating whether to use the kernel image rules.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_a76_instruction(word: u32, kernel_image: i32) -> u32 {
+    let space = if kernel_image != 0 {
+        Space::KernelImage
+    } else {
+        Space::Application
+    };
+    space.instruction(word)
+}
 
 // SAFETY: The host archive provides this integer-only symbol for platform.c.
 #[unsafe(no_mangle)]

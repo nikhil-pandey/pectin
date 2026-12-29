@@ -6,22 +6,16 @@ exports_files(
 )
 
 cc_library(
-    name = "a76",
-    hdrs = ["a76.h"],
-    visibility = ["//crates/tools-cpu-translate:__pkg__"],
-)
-
-cc_library(
     name = "platform_headers",
     testonly = True,
     hdrs = [
+        "a76.h",
         "gic.h",
         "lanes.h",
         "scalar.h",
     ],
     includes = ["."],
     visibility = ["//tests/cpu:__pkg__"],
-    deps = [":a76"],
 )
 
 cc_library(

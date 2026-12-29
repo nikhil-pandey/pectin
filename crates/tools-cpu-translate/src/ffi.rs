@@ -1,15 +1,10 @@
 //! Keep libc's block buffering. Line-buffered output can report a final flush
 //! error as a short write, changing the converter's exit status.
-#![allow(
-    unsafe_code,
-    reason = "C linkage for stdio and the shared instruction policy"
-)]
+#![allow(unsafe_code, reason = "C linkage for stdio and process startup")]
 
-// SAFETY: native/host_abi.c uses size_t for byte counts, int for
-// stream status and uint32_t for instructions. All words are accepted. The
+// SAFETY: native/host_abi.c uses size_t for byte counts and int for stream status. The
 // status calls use the process's standard streams and have no preconditions.
 unsafe extern "C" {
-    pub(super) safe fn a76_kernel_instruction(word: u32) -> u32;
     pub(super) safe fn a76_input_error() -> i32;
     pub(super) safe fn a76_flush() -> i32;
     fn a76_read(data: *mut u8, bytes: usize) -> usize;

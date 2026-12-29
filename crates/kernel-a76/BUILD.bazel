@@ -1,0 +1,33 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "kernel-a76",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_kernel_a76",
+    edition = "2024",
+    visibility = [
+        "//crates/kernel-el1:__pkg__",
+        "//crates/tools-cpu-translate:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":kernel-a76"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":kernel-a76"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/cpu:platform_c",
+        "//tests/cpu:platform_rust",
+    ],
+)
