@@ -18,7 +18,9 @@ struct pectin_output { uint32_t handle, draws; bool second, stored, copy; };
 enum { PECTIN_PRESENT_REJECT, PECTIN_PRESENT_COPY, PECTIN_PRESENT_CONVERT, PECTIN_PRESENT_STANDALONE };
 struct pectin_conversion { uint64_t key; struct pectin_selected streams; };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_same_target(struct pectin_target_key, struct pectin_target_key);
+#endif
 /* Read the full layouts only after accepting the active display fields.
  * The projection runs synchronously under g_lock and cannot access the table. */
 void pectin_attach_scanout(struct pectin_displays *, struct pectin_surface source, struct pectin_surface display,
@@ -43,11 +45,13 @@ target_key(const struct mfws_surface *s)
                                  s->pitch, s->fmt, s->alpha_off, s->alpha_pitch};
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static inline bool
 same_surface(const struct mfws_surface *a, const struct mfws_surface *b)
 {
    return pectin_same_target(target_key(a), target_key(b));
 }
+#endif
 
 static inline struct pectin_scanout
 scanout_storage(const struct mfws_surface *s)

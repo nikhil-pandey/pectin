@@ -36,8 +36,21 @@ _Static_assert(offsetof(struct pectin_surface, next_height) == 76, "surface.next
 _Static_assert(offsetof(struct pectin_surface, next_pitch) == 80, "surface.next_pitch");
 _Static_assert(offsetof(struct pectin_surface, next_offset) == 84, "surface.next_offset");
 
-const char *pectin_validate_target(struct pectin_surface dst, int op, int blend, int edge, int taps, int first,
-                                   int second);
+struct pectin_destination {
+   struct pectin_surface surface;
+   int op, blend, edge, taps, formats[2];
+};
+_Static_assert(sizeof(struct pectin_destination) == 112 && _Alignof(struct pectin_destination) == 4,
+               "destination");
+#define CHECK_DST(field, offset) _Static_assert(offsetof(struct pectin_destination, field) == offset, #field)
+CHECK_DST(surface, 0);
+CHECK_DST(op, 88);
+CHECK_DST(blend, 92);
+CHECK_DST(edge, 96);
+CHECK_DST(taps, 100);
+CHECK_DST(formats, 104);
+#undef CHECK_DST
+
 const char *pectin_validate_texture(struct pectin_surface src, int op, int index, uint32_t target);
 
 static inline struct pectin_surface
@@ -74,14 +87,26 @@ surface_fields(const struct mfws_surface *s, int fmt, bool texture)
    return value;
 }
 
-static inline const char *
-validate_target(const struct mfws_draw *d, const struct stage_draw *n)
+static inline struct pectin_destination
+destination_fields(const struct mfws_draw *d, const struct stage_draw *n)
 {
    const bool edge = n->op == MFWS_OP_COPY_CLAMP || n->op == MFWS_OP_CS_CAP_DS ||
                      n->op == MFWS_OP_HDR_BACKDROP_QUARTER;
-   return pectin_validate_target(surface_fields(&d->dst, d->dst.fmt, false), n->op, d->blend, edge ? d->copy_edge : 0,
-                                  n->op == MFWS_OP_CS_BLUR ? d->blur_taps : 0, n->fmt[0], n->fmt[1]);
+   return (struct pectin_destination){
+      surface_fields(&d->dst, d->dst.fmt, false), n->op, d->blend, edge ? d->copy_edge : 0,
+      n->op == MFWS_OP_CS_BLUR ? d->blur_taps : 0, {n->fmt[0], n->fmt[1]},
+   };
 }
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+const char *pectin_validate_target(struct pectin_destination);
+
+static inline const char *
+validate_target(const struct mfws_draw *d, const struct stage_draw *n)
+{
+   return pectin_validate_target(destination_fields(d, n));
+}
+#endif
 
 static inline const char *
 validate_texture(const struct mfws_draw *d, const struct stage_draw *n, int t)

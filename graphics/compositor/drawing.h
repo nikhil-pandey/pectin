@@ -39,10 +39,8 @@ struct pectin_texture_ops {
    const struct pectin_upload_ops *allocator;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*copy)(const void *, uint32_t slot, int format, struct pectin_binding, bool cache);
-#endif
    bool (*held_matches)(const void *);
    bool (*begin)(const void *);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*wait)(int slot);
 #endif
 };
@@ -51,15 +49,16 @@ struct blur_region { uint32_t x, y, w, h, size; };
 struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 struct pectin_draw_result { int status; uint64_t sequence; };
 
-/* Normalisation writes every stage field on success. The validator and
- * renderer return null or static diagnostic strings. The frame and stage
- * pointers are borrowed only during the synchronous callbacks. */
+/* The draw stays live until submission returns. Project only the active
+ * fields. After validation, prepare copies the stages into the frame and
+ * returns the full target key. No callback retains a borrowed pointer. */
 struct pectin_draw_ops {
-   const struct pectin_order *order;
    bool (*initialize)(uint32_t conn);
-   bool (*normalise)(const struct mfws_draw *, struct stage_draw *);
-   const char *(*validate)(const struct mfws_draw *, const struct stage_draw *);
-   struct pectin_binding_status (*render)(const struct mfws_draw *, const struct stage_draw *);
+   struct pectin_stage_fields (*fields)(const struct mfws_draw *);
+   struct pectin_texture_format (*texture)(const void *, uint32_t);
+   struct pectin_destination (*destination)(const struct mfws_draw *, const struct stage_draw *);
+   struct pectin_target_key (*prepare)(void *frame, const struct stage_draw *);
+   const struct pectin_render_ops *render;
    void (*log)(uint32_t number, const char *reason, const struct mfws_draw *);
 };
 
@@ -74,19 +73,20 @@ struct pectin_binding_status pectin_bind_textures(const struct pectin_texture_op
 struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, const struct pectin_bound *,
                                             struct blur_region, uint32_t capacity);
 struct pectin_draw_result pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn,
-                                             const struct mfws_draw *, bool alone);
+                                             const struct mfws_draw *, void *frame, bool alone);
 
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(pectin_draw_ops, 48, 8);
-CHECK_FIELD(pectin_draw_ops, order, 0);
-CHECK_FIELD(pectin_draw_ops, initialize, 8);
-CHECK_FIELD(pectin_draw_ops, normalise, 16);
-CHECK_FIELD(pectin_draw_ops, validate, 24);
-CHECK_FIELD(pectin_draw_ops, render, 32);
-CHECK_FIELD(pectin_draw_ops, log, 40);
+CHECK_LAYOUT(pectin_draw_ops, 56, 8);
+CHECK_FIELD(pectin_draw_ops, initialize, 0);
+CHECK_FIELD(pectin_draw_ops, fields, 8);
+CHECK_FIELD(pectin_draw_ops, texture, 16);
+CHECK_FIELD(pectin_draw_ops, destination, 24);
+CHECK_FIELD(pectin_draw_ops, prepare, 32);
+CHECK_FIELD(pectin_draw_ops, render, 40);
+CHECK_FIELD(pectin_draw_ops, log, 48);
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);
@@ -123,10 +123,10 @@ CHECK_FIELD(pectin_texture_ops, begin, 96);
 CHECK_LAYOUT(pectin_texture_ops, 112, 8);
 CHECK_FIELD(pectin_texture_ops, wait, 104);
 #else
-CHECK_LAYOUT(pectin_texture_ops, 96, 8);
+/* The production renderer lends the validated draw's first field to the pool. */
+_Static_assert(offsetof(struct mfws_draw, dst) == 0, "draw destination");
+CHECK_LAYOUT(pectin_texture_ops, 80, 8);
 CHECK_FIELD(pectin_texture_ops, upload, 64);
-CHECK_FIELD(pectin_texture_ops, held_matches, 80);
-CHECK_FIELD(pectin_texture_ops, begin, 88);
 #endif
 CHECK_LAYOUT(pectin_binding_status, 16, 8);
 CHECK_FIELD(pectin_binding_status, reason, 0);

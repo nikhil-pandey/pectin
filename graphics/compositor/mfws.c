@@ -422,6 +422,7 @@ wait_all_locked(void)
  * dispatch, present and texture release goes through mfws_flush), or a second held clear. */
 static struct mfws_surface g_clear_dst; /* native surface for replay while g_pclear.active */
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool begin_locked(const struct mfws_surface *dst, const float clear[4]);
 
 static bool
@@ -429,6 +430,7 @@ held_surface(const struct mfws_surface *dst)
 {
    return g_pclear.active && same_surface(dst, &g_clear_dst);
 }
+#endif
 
 static void
 copy_job(bool restoring)
@@ -448,11 +450,13 @@ save_clear(void)
 #endif
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_held_clear(void)
 {
    return begin_locked(&g_clear_dst, g_pclear.color);
 }
+#endif
 
 static struct mfws_ref
 ref_of(const struct mfws_surface *s)
@@ -651,16 +655,18 @@ finish_batch(bool discard, bool used_cache)
 }
 #endif
 
+static const struct pectin_pool g_pool;
 static const struct pectin_order g_order = {
    .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
    .copy_job = copy_job, .save_clear = save_clear,
-   .begin_clear = begin_held_clear,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .begin_clear = begin_held_clear,
    .asynchronous = has_async_v2, .off = mfws_off, .finish = finish_batch,
    .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
-   .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL, .finish = &g_finish,
+   .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL,
+   .pool = &g_pool, .finish = &g_finish,
 #endif
 };
 
@@ -689,7 +695,11 @@ twin_surface_locked(const struct pectin_scanout *twin, struct mf_surface *surfac
 static struct pectin_pool_source
 pool_source(const struct mfws_surface *dst)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    return (struct pectin_pool_source){dst->gen, dst->surface_id, held_surface(dst)};
+#else
+   return (struct pectin_pool_source){.generation = dst->gen, .surface = dst->surface_id};
+#endif
 }
 
 /* The V3D job retains pointers into g_batch and the slot pool. Install its
@@ -724,6 +734,7 @@ configure_pooled(bool paired, bool bbox, bool tile_cover)
    g_batch.blur[0] = 0;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 destroy_pooled(const char *fault)
 {
@@ -740,21 +751,25 @@ attach_part(struct mf_job *part, uint32_t *draws)
    *draws = part->draw_count;
    return true;
 }
+#endif
 
 static const struct pectin_pool g_pool = {
    .order = &g_order, .displays = &g_twins, .target = target_key, .source = pool_source,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .wait = wait_slot_locked,
+   .wait = wait_slot_locked, .destroy = destroy_pooled, .attach = attach_part,
+#else
+   .held = &g_clear_dst,
 #endif
    .create = create_pooled, .configure = configure_pooled,
-   .destroy = destroy_pooled, .attach = attach_part,
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_locked(const struct mfws_surface *dst, const float clear[4])
 {
    return pectin_begin_pooled(&g_pool, dst, clear);
 }
+#endif
 
 static struct pectin_texture_fields
 texture_fields(const void *draw, uint32_t slot, int fmt)
@@ -841,6 +856,7 @@ log_upload(uint32_t bytes, const char *label, bool cached)
 static const struct pectin_upload_ops g_allocator = {.device = &g_dev, .log = log_upload};
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 matches_held_target(const void *draw)
 {
@@ -854,12 +870,14 @@ begin_draw(const void *draw)
    const struct mfws_draw *d = draw;
    return begin_locked(&d->dst, NULL);
 }
+#endif
 
 static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
    .cache = &g_big_cache.snapshot, .pool = &g_uploads, .fields = texture_fields, .texture = client_texture,
-   .allocator = &g_allocator, .held_matches = matches_held_target, .begin = begin_draw,
+   .allocator = &g_allocator,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .held_matches = matches_held_target, .begin = begin_draw,
    .matches = same_upload, .copy = copy_upload, .wait = wait_slot_locked,
 #else
    .upload = upload_fields,
@@ -892,7 +910,7 @@ static const struct pectin_draw_job g_draw_job = {
  * this draw's slot. The encoder consumes them synchronously. */
 struct draw_frame {
    const struct mfws_draw *draw;
-   const struct stage_draw *stages;
+   struct stage_draw stages;
    float *vertices;
    struct draw_params *params;
    struct mf_surface uif;
@@ -907,10 +925,10 @@ select_target(void *context, bool track, bool blur, struct mfws_ref reads[2])
    struct read_area area = {0};
    if (track)
       read_area(d, blur, &area);
-   for (int t = 0; t < frame->stages->ntex; ++t)
+   for (int t = 0; t < frame->stages.ntex; ++t)
       reads[t] = ref_of(&d->tex[t]);
    switch_target_locked(&d->dst, ref_of(&d->dst), (uint64_t)d->dst.width * d->dst.height,
-                        reads, frame->stages->ntex, &area);
+                        reads, frame->stages.ntex, &area);
 }
 
 static uint64_t
@@ -919,7 +937,7 @@ draw_keys(void *context, uint32_t *blocks, bool *unbounded)
    const struct draw_frame *frame = context;
    const struct mfws_draw *d = frame->draw;
    *unbounded = d->dst.fmt == MFWS_FMT_RGBA16F && d->unbounded;
-   return texture_keys(g_cprogs, d, frame->stages, blocks);
+   return texture_keys(g_cprogs, d, &frame->stages, blocks);
 }
 
 static uint32_t
@@ -931,7 +949,7 @@ emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bou
    const uint32_t count = emit_vertices(frame->draw, frame->vertices, clip);
    if (count) {
       frame->params = (struct draw_params *)((uint8_t *)streams->params->map + streams->param_offset);
-      write_params(frame->params, bytes, frame->draw, frame->stages, key, bl->sb, bl->wm,
+      write_params(frame->params, bytes, frame->draw, &frame->stages, key, bl->sb, bl->wm,
                    bound->pitch, bound->alpha_offset, bound->alpha_pitch);
    }
    return count;
@@ -1016,7 +1034,7 @@ encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pec
       struct pectin_pixels pixels = {
          .vertices = frame->vertices, .params = frame->params, .sources = {bound->samples[0], bound->samples[1]},
       };
-      for (int t = 0; t < frame->stages->ntex; ++t)
+      for (int t = 0; t < frame->stages.ntex; ++t)
          if (bound->buffers[t] && !bound->samples[t].handle)
             pixels.packed[t] = (const uint8_t *)bound->buffers[t]->map + bound->offsets[t];
       g_batch.record.hash = pectin_hash_draw(g_batch.record.hash, plan, &md, bl, &pixels, hash_bytes);
@@ -1044,25 +1062,28 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 }
 
 static const struct pectin_render_ops g_render = {
-   .textures = &g_textures, .select_target = select_target, .raster = raster_plan, .settings = pipeline_settings,
+   .textures = &g_textures, .select_target = select_target, .settings = pipeline_settings,
    .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
    .emit = emit_draw, .blur = &g_blur, .encode = encode_draw,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .destroy = destroy_recording,
+   .raster = raster_plan, .destroy = destroy_recording,
+#else
+   .raster = raster_fields,
 #endif
    .trace = trace_blur,
 };
 
-static struct pectin_binding_status
-render_frame(const struct mfws_draw *d, const struct stage_draw *stages)
+static struct pectin_target_key
+prepare_frame(void *context, const struct stage_draw *stages)
 {
-   struct draw_frame frame = {.draw = d, .stages = stages};
-   return pectin_render_draw(&g_render, &frame, d, stages, target_key(&d->dst));
+   struct draw_frame *frame = context;
+   frame->stages = *stages;
+   return target_key(&frame->draw->dst);
 }
 
 static const struct pectin_draw_ops g_draw = {
-   .order = &g_order, .initialize = init_locked, .normalise = normalise, .validate = validate_target,
-   .render = render_frame, .log = log_decline,
+   .initialize = init_locked, .fields = stage_fields, .texture = stage_format, .destination = destination_fields,
+   .prepare = prepare_frame, .render = &g_render, .log = log_decline,
 };
 
 int
@@ -1071,7 +1092,8 @@ mfws_draw(uint32_t conn, const struct mfws_draw *d)
    if (!mfws_enabled())
       return 0;
    pthread_mutex_lock(&g_lock);
-   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, false);
+   struct draw_frame frame = {.draw = d};
+   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, false);
    pthread_mutex_unlock(&g_lock);
    return result.status;
 }
@@ -1083,7 +1105,8 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
    if (!mfws_enabled())
       return 0;
    pthread_mutex_lock(&g_lock);
-   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, true);
+   struct draw_frame frame = {.draw = d};
+   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, true);
    *seq = result.sequence;
    pthread_mutex_unlock(&g_lock);
    return result.status;
@@ -1119,11 +1142,13 @@ display_output(void)
    };
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_scanout(const struct mfws_surface *source)
 {
    return begin_locked(source, NULL);
 }
+#endif
 
 static bool
 copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, uint32_t n, bool standalone)
@@ -1164,7 +1189,10 @@ destroy_scanout(bool reset_twin)
 
 static const struct pectin_scanout_ops g_scanout = {
    .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
-   .target = target_key, .scanout = scanout_storage, .begin = begin_scanout, .copy = copy_scanout,
+   .target = target_key, .scanout = scanout_storage, .copy = copy_scanout,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .begin = begin_scanout,
+#endif
    .job = &g_draw_job, .pipeline = get_pipe, .encode = encode_scanout, .store = store_scanout,
    .destroy = destroy_scanout,
 };
@@ -1203,11 +1231,13 @@ replace_clear(const struct pectin_color *color)
    memcpy(g_batch.job.clear_color, color->rgba, sizeof(color->rgba));
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 begin_clear(const struct mfws_surface *dst, const struct pectin_color *color)
 {
    return begin_locked(dst, color->rgba);
 }
+#endif
 
 static bool
 hardware_clear(uint32_t conn, const struct mfws_surface *dst, const struct pectin_color *color)
@@ -1216,7 +1246,11 @@ hardware_clear(uint32_t conn, const struct mfws_surface *dst, const struct pecti
    bool accepted = false;
    if (init_locked(conn)) {
       switch_target_locked(dst, ref_of(dst), (uint64_t)dst->width * dst->height, NULL, 0, NULL);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
       accepted = pectin_hardware_clear(&g_order, target_key(dst), dst, color, replace_clear, begin_clear);
+#else
+      accepted = pectin_hardware_clear(&g_order, target_key(dst), dst, color, replace_clear);
+#endif
    }
    pthread_mutex_unlock(&g_lock);
    return accepted;
@@ -1253,7 +1287,11 @@ mfws_take_clear(const struct mfws_surface *dst)
    if (!g_inited || !dst || !dst->handle)
       return 0;
    pthread_mutex_lock(&g_lock);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    const bool taken = pectin_order_take(&g_order, target_key(dst), held_surface(dst));
+#else
+   const bool taken = pectin_order_take(&g_order, target_key(dst));
+#endif
    pthread_mutex_unlock(&g_lock);
    return taken;
 }

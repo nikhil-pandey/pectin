@@ -21,15 +21,21 @@ struct pectin_pool {
    bool (*create)(const struct mfws_surface *, struct pectin_raster_storage,
                   const struct pectin_scanout *twin, const float *clear);
    void (*configure)(bool paired, bool bbox, bool tile_cover);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*destroy)(const char *fault);
    bool (*attach)(struct mf_job *part, uint32_t *draws);
+#else
+   const struct mfws_surface *held;
+#endif
 };
 
 /* A null clear loads existing contents. Otherwise provide four initialized
  * floats, including when the held clear itself is replayed. Creation copies
  * the surface and clear immediately. Attach reports draws only on success.
  * The AIR pass and receipt have the lifetime and alignment from mfws.h. */
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_begin_pooled(const struct pectin_pool *, const struct mfws_surface *, const float *clear);
+#endif
 bool pectin_join_part(const struct pectin_pool *, bool initialized, const struct mfws_surface *,
                       struct mf_job *, uint64_t *receipt);
 void pectin_submit_others(const struct pectin_pool *, const struct mfws_surface *);
@@ -52,11 +58,10 @@ CHECK_OP(configure, 48);
 CHECK_OP(destroy, 56);
 CHECK_OP(attach, 64);
 #else
-_Static_assert(sizeof(struct pectin_pool) == 64, "pool operations");
+_Static_assert(sizeof(struct pectin_pool) == 56, "pool operations");
 CHECK_OP(create, 32);
 CHECK_OP(configure, 40);
-CHECK_OP(destroy, 48);
-CHECK_OP(attach, 56);
+CHECK_OP(held, 48);
 #endif
 #undef CHECK_OP
 #endif

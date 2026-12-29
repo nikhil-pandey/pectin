@@ -1,7 +1,7 @@
 //! render.h operations. A native frame owns the client draw, the optional
 //! tiled surface and the mapped addresses until the encoder returns.
 
-use super::{Draw, Native, Operations, SourceDraw, Status};
+use super::{Draw, Native, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
 use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room};
@@ -76,10 +76,13 @@ impl Blur {
 }
 
 #[repr(C)]
-struct Commands<'a> {
-    textures: &'a Operations<'a>,
+pub(super) struct Commands<'a> {
+    pub(super) textures: &'a Operations<'a>,
     switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
+    #[cfg(feature = "comparison")]
     raster: unsafe extern "C" fn(Draw, u32) -> Raster,
+    #[cfg(not(feature = "comparison"))]
+    raster: unsafe extern "C" fn(Draw) -> crate::stage::Draw,
     settings: unsafe extern "C" fn(Draw, &Stages, i32, i32) -> Pipeline,
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
@@ -115,8 +118,15 @@ impl Renderer for Encoder<'_> {
     }
 
     fn raster(&self, limit: u32) -> Raster {
+        #[cfg(feature = "comparison")]
         // SAFETY: The draw supplies its active raster fields for this call.
-        unsafe { (self.ops.raster)(self.draw, limit) }
+        unsafe {
+            (self.ops.raster)(self.draw, limit)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Normalization and validation established which fields
+        // are active, including whether custom blend bytes may be read.
+        unsafe { (self.ops.raster)(self.draw) }.raster(limit)
     }
 
     fn settings(&self, raster: &Raster) -> Pipeline {
@@ -243,6 +253,33 @@ impl Renderer for Encoder<'_> {
 /// Hold g_lock. Supply render.h operations, a live native frame containing
 /// this validated draw, its normalized stages and the same target key. Keep
 /// the disjoint client data, callbacks and order.h storage live throughout.
+pub(super) unsafe fn record(
+    ops: &Commands<'_>,
+    frame: Frame,
+    draw: Draw,
+    stages: &Stages,
+    target: Target,
+) -> Result<bool, Failure> {
+    // SAFETY: The caller grants order.h access between native operations.
+    let mut jobs = unsafe { ops.textures.order.driver() };
+    let mut textures = SourceDraw {
+        ops: ops.textures,
+        draw,
+        #[cfg(not(feature = "comparison"))]
+        target: &target,
+    };
+    let mut renderer = Encoder {
+        ops,
+        frame,
+        draw,
+        stages,
+    };
+    render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the locked draw, stages, frame and operations required by record.
 // SAFETY: Unique definition matching render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_draw(
@@ -251,20 +288,9 @@ unsafe extern "C" fn pectin_render_draw(
     draw: Draw,
     stages: &Stages,
     target: Target,
-) -> Status {
-    // SAFETY: The caller grants order.h access between native operations.
-    let mut jobs = unsafe { ops.textures.order.driver() };
-    let mut textures = SourceDraw {
-        ops: ops.textures,
-        draw,
-    };
-    let mut renderer = Encoder {
-        ops,
-        frame,
-        draw,
-        stages,
-    };
-    render::record(&mut jobs, &mut textures, &mut renderer, stages, &target).into()
+) -> super::Status {
+    // SAFETY: The fixture lends the frame and validated draw for this call.
+    unsafe { record(ops, frame, draw, stages, target) }.into()
 }
 
 /// # Safety
@@ -302,7 +328,7 @@ unsafe extern "C" fn pectin_hardware_clear(
     dst: Draw,
     color: &Color,
     replace: unsafe extern "C" fn(&Color),
-    begin: unsafe extern "C" fn(Draw, &Color) -> bool,
+    #[cfg(feature = "comparison")] begin: unsafe extern "C" fn(Draw, &Color) -> bool,
 ) -> bool {
     // SAFETY: The caller grants order.h access between native operations.
     let mut jobs = unsafe { order.driver() };
@@ -311,8 +337,12 @@ unsafe extern "C" fn pectin_hardware_clear(
         target,
         // SAFETY: The selected pass is an active, replaceable clear.
         || unsafe { replace(color) },
-        // SAFETY: A new pass can now borrow the validated destination.
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted begin borrows both inputs synchronously.
         || unsafe { begin(dst, color) },
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The validated target stays live and no state borrow remains.
+        || unsafe { order.begin(dst, Some(color.0)) },
     )
 }
 

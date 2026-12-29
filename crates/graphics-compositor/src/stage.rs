@@ -165,6 +165,7 @@ const _: () = {
     assert!(offset_of!(Raster, triangles) == 64);
 };
 
+#[repr(C)]
 pub struct Draw {
     pub format: i32,
     pub blend: i32,
@@ -175,6 +176,15 @@ pub struct Draw {
     pub vertices: u32,
     pub strip: bool,
 }
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Draw>() == 48 && align_of::<Draw>() == 4);
+    assert!(offset_of!(Draw, format) == 0 && offset_of!(Draw, blend) == 4);
+    assert!(offset_of!(Draw, state) == 8 && offset_of!(Draw, mask) == 14);
+    assert!(offset_of!(Draw, clip) == 16 && offset_of!(Draw, target) == 32);
+    assert!(offset_of!(Draw, vertices) == 40 && offset_of!(Draw, strip) == 44);
+};
 
 impl Draw {
     pub fn raster(&self, triangle_limit: u32) -> Raster {

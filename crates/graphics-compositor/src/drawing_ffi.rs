@@ -8,7 +8,7 @@
 mod render;
 
 use crate::batch::SyncHistory;
-use crate::drawing::{self, Failure, Fields, ResultCode, Stages, Tables, Texture, Textures};
+use crate::drawing::{self, Fields, ResultCode, Stages, Tables, Texture, Textures};
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
@@ -17,13 +17,15 @@ use crate::storage_ffi::UploadOps;
 use crate::{
     batch::SurfaceRef,
     draw_plan::{Action, Inputs, Plan, Room},
-    drawing::{BlurCopy, Bound, Prepared},
+    drawing::{BlurCopy, Bound, Failure, Prepared},
     geometry::Crop,
     order::Jobs,
     schedule::Pending,
 };
-use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{NonNull, null};
+use core::ffi::{c_char, c_void};
+use core::ptr::NonNull;
+#[cfg(feature = "comparison")]
+use core::{ffi::CStr, ptr::null};
 
 type Draw = *const c_void;
 
@@ -44,7 +46,9 @@ struct Operations<'a> {
     allocator: &'a UploadOps,
     #[cfg(feature = "comparison")]
     copy: unsafe extern "C" fn(Draw, u32, i32, Binding, bool) -> bool,
+    #[cfg(feature = "comparison")]
     held_matches: unsafe extern "C" fn(Draw) -> bool,
+    #[cfg(feature = "comparison")]
     begin: unsafe extern "C" fn(Draw) -> bool,
     #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(i32),
@@ -72,6 +76,8 @@ impl Operations<'_> {
 struct SourceDraw<'a> {
     ops: &'a Operations<'a>,
     draw: Draw,
+    #[cfg(not(feature = "comparison"))]
+    target: &'a crate::display::Target,
 }
 
 impl Textures for SourceDraw<'_> {
@@ -152,22 +158,41 @@ impl Textures for SourceDraw<'_> {
     }
 
     fn held_matches(&self) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: Queried only while the locked clear surface is active.
-        unsafe { (self.ops.held_matches)(self.draw) }
+        unsafe {
+            (self.ops.held_matches)(self.draw)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The saved surface is locked and the target validated.
+        unsafe {
+            self.ops.order.held_matches(self.target)
+        }
     }
 
     fn begin(&mut self) -> bool {
-        // SAFETY: The validated target stays live through the native job begin.
-        unsafe { (self.ops.begin)(self.draw) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The validated target stays live through the scripted begin.
+        unsafe {
+            (self.ops.begin)(self.draw)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: drawing.h checks that dst is the first field of mfws_draw.
+        // The live draw lends that validated surface throughout job creation.
+        unsafe {
+            self.ops.order.begin(self.draw, None)
+        }
     }
 }
 
+#[cfg(feature = "comparison")]
 #[repr(C)]
 struct Status {
     reason: *const c_char,
     ready: bool,
 }
 
+#[cfg(feature = "comparison")]
 impl From<Result<bool, Failure>> for Status {
     fn from(result: Result<bool, Failure>) -> Self {
         match result {
@@ -294,57 +319,45 @@ unsafe extern "C" fn pectin_prepare_blur(
 
 #[repr(C)]
 struct DrawOps<'a> {
-    order: &'a Native,
     initialize: unsafe extern "C" fn(u32) -> bool,
-    normalise: unsafe extern "C" fn(Draw, *mut Stages) -> bool,
-    validate: unsafe extern "C" fn(Draw, &Stages) -> *const c_char,
-    render: unsafe extern "C" fn(Draw, &Stages) -> Status,
+    fields: unsafe extern "C" fn(Draw) -> crate::stage_ffi::Fields,
+    texture: crate::stage_ffi::Texture,
+    destination: unsafe extern "C" fn(Draw, &Stages) -> crate::validation_ffi::Destination,
+    prepare: unsafe extern "C" fn(*mut c_void, &Stages) -> crate::display::Target,
+    render: &'a render::Commands<'a>,
     log: unsafe extern "C" fn(u32, *const c_char, Draw),
 }
 
 /// # Safety
 /// Supply a locked controller and synchronous callbacks per drawing.h.
-/// The client draw stays live through this call. Normalisation initializes
-/// stages on success. Validation and rendering return only null or static
-/// NUL-terminated diagnostics. Neither may retain the borrowed stages.
+/// The native frame owns the live client draw and its temporary storage
+/// through this call. Projection callbacks may not retain the borrowed stages.
 // SAFETY: Unique drawing.h definition.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_draw(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
+    frame: *mut c_void,
     alone: bool,
 ) -> ResultCode {
     // SAFETY: g_lock grants access between native operations.
-    let mut jobs = unsafe { ops.order.driver() };
-    let check = |reason: *const c_char| {
-        if reason.is_null() {
-            Ok(())
-        } else {
-            // SAFETY: Both callbacks return static validation or render diagnostics.
-            Err(unsafe { CStr::from_ptr(reason) })
-        }
-    };
+    let mut jobs = unsafe { ops.render.textures.order.driver() };
     drawing::draw(
         &mut jobs,
         alone,
         // SAFETY: The device initializes under g_lock before any draw projection.
         || unsafe { (ops.initialize)(connection) },
-        || {
-            let mut stages = core::mem::MaybeUninit::uninit();
-            // SAFETY: The callback only reads active fields and writes all
-            // stage fields before returning true.
-            let valid = unsafe { (ops.normalise)(draw, stages.as_mut_ptr()) };
-            // SAFETY: A failed normalization leaves the output unread.
-            valid.then(|| unsafe { stages.assume_init() })
-        },
+        // SAFETY: Initialization succeeded. The selector requests only the
+        // active textures and reads blend after resolving the inputs.
+        || unsafe { (ops.fields)(draw).resolve(draw, ops.texture) },
         // SAFETY: The normalized stages select the active target fields.
-        |stages| check(unsafe { (ops.validate)(draw, stages) }),
-        |stages| {
-            // SAFETY: The native frame borrows the validated draw and stages
-            // while no mutable order state is outstanding.
-            let status = unsafe { (ops.render)(draw, stages) };
-            check(status.reason).map(|()| status.ready)
+        |stages| unsafe { (ops.destination)(draw, stages) }.validate(),
+        // SAFETY: Validation enables the full target key. The frame copies
+        // the stages and no mutable order state survives into rendering.
+        |stages| unsafe {
+            let target = (ops.prepare)(frame, stages);
+            render::record(ops.render, frame, draw, stages, target)
         },
         // SAFETY: The draw and static reason remain live through logging.
         |number, reason| unsafe { (ops.log)(number, reason.as_ptr(), draw) },
@@ -354,10 +367,11 @@ unsafe extern "C" fn pectin_submit_draw(
 const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
-    assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, order) == 0 && offset_of!(Request, initialize) == 8);
-    assert!(offset_of!(Request, normalise) == 16 && offset_of!(Request, validate) == 24);
-    assert!(offset_of!(Request, render) == 32 && offset_of!(Request, log) == 40);
+    assert!(size_of::<Request>() == 56 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, initialize) == 0 && offset_of!(Request, fields) == 8);
+    assert!(offset_of!(Request, texture) == 16 && offset_of!(Request, destination) == 24);
+    assert!(offset_of!(Request, prepare) == 32 && offset_of!(Request, render) == 40);
+    assert!(offset_of!(Request, log) == 48);
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);
@@ -373,9 +387,11 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, upload) == 64 && offset_of!(Ops, held_matches) == 80);
-        assert!(offset_of!(Ops, begin) == 88 && size_of::<Ops>() == 96);
+        assert!(offset_of!(Ops, upload) == 64 && size_of::<Ops>() == 80);
     }
-    assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);
-    assert!(offset_of!(Status, reason) == 0 && offset_of!(Status, ready) == 8);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);
+        assert!(offset_of!(Status, reason) == 0 && offset_of!(Status, ready) == 8);
+    }
 };

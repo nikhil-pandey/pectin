@@ -145,6 +145,21 @@ pub unsafe fn end_job(job: *mut c_void) -> Option<Submission> {
 }
 
 /// # Safety
+/// Supply distinct, exclusive initialized mf_job records. Retain the part's
+/// CL storage and BOs through parent completion, with stable BO metadata and
+/// exclusive access to the parent's synchronization flags and both CLs.
+pub unsafe fn attach_job(job: *mut c_void, part: *mut c_void) -> Option<u32> {
+    let part = part.cast::<Job>();
+    // SAFETY: Both jobs are disjoint and their owners retain all storage.
+    if unsafe { job_ffi::setup::call(job.cast(), part) } {
+        // SAFETY: The part remains live after successful attachment.
+        Some(unsafe { (*part).draw_count })
+    } else {
+        None
+    }
+}
+
+/// # Safety
 /// Return an exclusive mf_job after its final GPU use. Pooled storage
 /// belongs to the pool owner and must survive pending submissions.
 pub unsafe fn destroy_job(job: *mut c_void) {

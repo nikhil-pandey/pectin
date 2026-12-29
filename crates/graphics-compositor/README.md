@@ -10,6 +10,16 @@ to Rust. Rust checks the dimensions and format before selecting a scanout pair o
 reads the pair's layout only after validation. Hardware clear and draw callbacks retain their own lock scopes so
 a failed hardware clear can follow the existing draw path.
 
+For each draw the native frame projects the active shader inputs. Rust resolves the texture slots before reading
+the blend mode, validates the projected destination, then requests the full target key. The frame keeps a copy
+of the normalized stages through encoding. Only the comparison archive exports those individual decisions.
+
+Draws, hardware clears, deferred clear replay and standalone scanout share the
+[Rust pool](src/pool.rs) under the compositor lock. Replay can rotate the queue, so the pool waits for the
+current slot after replay. The native adapter installs the surface wrappers and configures the recording.
+Rust attaches AIR passes through [V3D](../graphics-v3d/src/compositor.rs) and retains a receipt only after
+the job accepts the pass. The V3D job parity and compositor comparison archives still expose `mf_job_call`.
+
 The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
 checks matching BOs for CPU sync and waits for their sequences as needed. A failed wait can return shared passes
 to their owners, so submission stops when recovery changes the recording. Successful submissions publish receipts

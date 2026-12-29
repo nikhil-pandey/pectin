@@ -25,7 +25,11 @@ struct pectin_blur_ops {
 struct pectin_render_ops {
    const struct pectin_texture_ops *textures;
    void (*select_target)(void *, bool track, bool blur, struct mfws_ref reads[2]);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_raster (*raster)(const struct mfws_draw *, uint32_t limit);
+#else
+   struct pectin_raster_fields (*raster)(const struct mfws_draw *);
+#endif
    struct pectin_pipeline (*settings)(const struct mfws_draw *, const struct stage_draw *, int hw, int sb);
    bool (*crop)(const struct mfws_draw *, struct blur_region *);
    uint64_t (*keys)(void *, uint32_t *blocks, bool *unbounded);
@@ -45,8 +49,10 @@ struct pectin_render_ops {
 /* The draw and target are validated before entry. The job supplies the
  * initialized BO prefix. Emit consumes the selected slot's reservation.
  * The frame owns any tiled surface through the encode operation. */
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *, void *frame,
    const struct mfws_draw *, const struct stage_draw *, struct pectin_target_key);
+#endif
 
 /* The outer clear runs unlocked. Its hardware attempt and fallback draw
  * each acquire and release g_lock. The inner clear runs under that lock
@@ -54,9 +60,14 @@ struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *
 bool pectin_clear_surface(uint32_t conn, const struct mfws_surface *, struct pectin_surface, struct pectin_color,
    bool (*hardware)(uint32_t, const struct mfws_surface *, const struct pectin_color *),
    bool (*draw)(uint32_t, const struct mfws_surface *, const struct pectin_quad *));
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, const struct mfws_surface *,
    const struct pectin_color *, void (*replace)(const struct pectin_color *),
    bool (*begin)(const struct mfws_surface *, const struct pectin_color *));
+#else
+bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, const struct mfws_surface *,
+   const struct pectin_color *, void (*replace)(const struct pectin_color *));
+#endif
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)
 _Static_assert(_Alignof(struct pectin_blur_ops) == 8, "blur operations");

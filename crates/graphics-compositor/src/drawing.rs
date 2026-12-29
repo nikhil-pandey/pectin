@@ -291,7 +291,8 @@ impl Prepared {
         }
         // The submission above may itself have installed a deferred clear.
         let handles = reads.map(|r| r.handle);
-        let same = jobs.state().held.active && textures.held_matches();
+        let active = jobs.state().held.active;
+        let same = active && textures.held_matches();
         if jobs
             .state()
             .held
@@ -391,7 +392,7 @@ pub fn draw(
     initialize: impl FnOnce() -> bool,
     normalise: impl FnOnce() -> Option<Stages>,
     validate: impl FnOnce(&Stages) -> Result<(), &'static CStr>,
-    render: impl FnOnce(&Stages) -> Result<bool, &'static CStr>,
+    render: impl FnOnce(&Stages) -> Result<bool, Failure>,
     log: impl FnOnce(u32, &CStr),
 ) -> ResultCode {
     let state = jobs.state();
@@ -406,13 +407,16 @@ pub fn draw(
     let result = if !initialize() {
         Ok(false)
     } else if let Some(stages) = normalise() {
-        validate(&stages).and_then(|()| render(&stages))
+        validate(&stages)
+            .map_err(Failure::Declined)
+            .and_then(|()| render(&stages))
     } else {
-        Err(c"normalise/blend")
+        Err(Failure::Declined(c"normalise/blend"))
     };
     let mut ok = match result {
         Ok(ready) => ready,
-        Err(reason) => {
+        Err(Failure::Stopped) => false,
+        Err(Failure::Declined(reason)) => {
             let number = runtime::log_decline();
             if number != 0 {
                 log(number, reason);

@@ -25,13 +25,14 @@ struct pectin_order {
 #endif
    void (*copy_job)(bool restoring);
    void (*save_clear)(void);
-   bool (*begin_clear)(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   bool (*begin_clear)(void);
    void (*finish)(bool discard, bool used_cache);
    void (*wait)(void);
    uint64_t (*clock)(void);
    void (*elapsed)(uint64_t ns);
 #else
+   const struct pectin_pool *pool;
    const struct pectin_finish *finish;
 #endif
 };
@@ -70,7 +71,11 @@ uint64_t pectin_order_nowait(const struct pectin_order *);
 bool pectin_order_selective_flush(const struct pectin_order *);
 bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
 uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);
+#else
+bool pectin_order_take(const struct pectin_order *, struct pectin_target_key);
+#endif
 
 _Static_assert(sizeof(enum mf_load_action) == 4 && _Alignof(enum mf_load_action) == 4 && MF_LOAD_CLEAR == 2,
                "native clear action");
@@ -88,9 +93,9 @@ CHECK_FIELD(pectin_order, load, 40);
 CHECK_FIELD(pectin_order, color, 48);
 CHECK_FIELD(pectin_order, copy_job, 72);
 CHECK_FIELD(pectin_order, save_clear, 80);
-CHECK_FIELD(pectin_order, begin_clear, 88);
 CHECK_FIELD(pectin_order, finish, 96);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_FIELD(pectin_order, begin_clear, 88);
 CHECK_FIELD(pectin_order, asynchronous, 56);
 CHECK_FIELD(pectin_order, off, 64);
 CHECK_FIELD(pectin_order, wait, 104);
@@ -98,6 +103,7 @@ CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, clock, 112);
 CHECK_FIELD(pectin_order, elapsed, 120);
 #else
+CHECK_FIELD(pectin_order, pool, 88);
 CHECK_FIELD(pectin_order, switches, 56);
 CHECK_FIELD(pectin_order, read, 64);
 CHECK_LAYOUT(pectin_order, 104, 8);

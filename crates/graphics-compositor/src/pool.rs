@@ -13,12 +13,12 @@ use core::ffi::CStr;
 pub struct Source {
     generation: u64,
     surface: u32,
-    same_clear: bool,
+    pub(crate) same_clear: bool,
 }
 
 pub trait Pool {
     fn target(&self) -> Target;
-    fn source(&self) -> Source;
+    fn source(&self, target: &Target) -> Source;
     fn wait(&self, slot: i32);
     fn create(&self, raster: Raster, twin: Option<&Scanout>, clear: Option<&[f32; 4]>) -> bool;
     fn configure(&self, paired: bool, bbox: bool, tile_cover: bool);
@@ -32,7 +32,7 @@ pub fn begin(
     target: Target,
     mut clear: Option<[f32; 4]>,
 ) -> bool {
-    let source = pool.source();
+    let source = pool.source(&target);
     let pass = jobs.state().held.begin(
         target.handle,
         source.generation,

@@ -422,14 +422,22 @@ unsafe fn begin_targets(
     !job.failed
 }
 
+#[cfg(test)]
+/// # Safety
+/// Supply the two jobs and retained storage required by call.
+// SAFETY: Unique mfv3d.h entry point in the V3D job comparison archive.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_job_call(raw: *mut Job, called: *mut Job) -> bool {
+    // SAFETY: Native clients retain all referenced BOs through completion.
+    unsafe { call(raw, called) }
+}
+
 /// # Safety
 /// Supply two distinct, exclusive initialized jobs. The parent takes over
 /// the part's binning work. Retain the part's CL storage and all referenced
 /// BOs through parent completion. Keep BO metadata stable and grant write
 /// access to the parent wrappers' synchronization flags and both jobs' CLs.
-// SAFETY: Unique mfv3d.h entry point for joining a general pass to a compositor job.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_call(raw: *mut Job, called: *mut Job) -> bool {
+pub(crate) unsafe fn call(raw: *mut Job, called: *mut Job) -> bool {
     if raw == called {
         return false;
     }

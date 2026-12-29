@@ -26,6 +26,7 @@ struct Operations<'a> {
     fields: unsafe extern "C" fn(Client) -> Surface,
     target: unsafe extern "C" fn(Client) -> Target,
     scanout: unsafe extern "C" fn(Client) -> Scanout,
+    #[cfg(feature = "comparison")]
     begin: unsafe extern "C" fn(Client) -> bool,
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
     job: &'a DrawJob,
@@ -71,8 +72,17 @@ impl Request for Call<'_> {
     }
 
     fn begin(&self) -> bool {
-        // SAFETY: The validated source stays live throughout the native begin.
-        unsafe { (self.ops.begin)(self.source) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The validated source stays live throughout the scripted begin.
+        unsafe {
+            (self.ops.begin)(self.source)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The standalone copy starts with a live source and releases
+        // all state borrows before acquiring the recording slot.
+        unsafe {
+            self.ops.order.begin(self.source, None)
+        }
     }
 
     fn copy(&self, display: &Scanout, damage: &[Rect], standalone: bool) -> bool {
@@ -189,12 +199,22 @@ unsafe extern "C" fn pectin_present_scanout(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Operations<'static>;
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
     assert!(offset_of!(Ops, output) == 16 && offset_of!(Ops, fields) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, scanout) == 40);
-    assert!(offset_of!(Ops, begin) == 48 && offset_of!(Ops, copy) == 56);
-    assert!(offset_of!(Ops, job) == 64 && offset_of!(Ops, pipeline) == 72);
-    assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, store) == 88);
-    assert!(offset_of!(Ops, destroy) == 96);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Ops, begin) == 48 && offset_of!(Ops, copy) == 56);
+        assert!(offset_of!(Ops, job) == 64 && offset_of!(Ops, pipeline) == 72);
+        assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, store) == 88);
+        assert!(offset_of!(Ops, destroy) == 96 && size_of::<Ops>() == 104);
+    }
+    #[cfg(not(feature = "comparison"))]
+    {
+        assert!(offset_of!(Ops, copy) == 48 && offset_of!(Ops, job) == 56);
+        assert!(offset_of!(Ops, pipeline) == 64 && offset_of!(Ops, encode) == 72);
+        assert!(offset_of!(Ops, store) == 80 && offset_of!(Ops, destroy) == 88);
+        assert!(size_of::<Ops>() == 96);
+    }
 };

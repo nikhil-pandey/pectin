@@ -150,13 +150,21 @@ impl Operations {
         let mut reason = [0; 96];
         // SAFETY: Snapshot the kernel error and draw count before recovery.
         unsafe { describe(fault, reason.as_mut_ptr(), reason.len()) };
+        // SAFETY: The formatter wrote a terminated message into local storage.
+        unsafe { self.recover(reason.as_ptr()) }
+    }
+
+    /// # Safety
+    /// Hold g_lock with no queue, history or recording loan. Supply a live
+    /// NUL-terminated diagnostic for the duration of this call.
+    pub(crate) unsafe fn recover(&self, reason: *const c_char) {
         // SAFETY: Recovery holds exclusive access to disjoint globals. The
         // owners of pending AIR passes keep receipts live until publication.
         let failure = unsafe {
             recording_ffi::failed_job(&*self.order, &mut *self.drawn, &mut *self.recovery)
         };
         // SAFETY: Logging borrows the completed message only during this call.
-        unsafe { (self.report)(reason.as_ptr(), failure) };
+        unsafe { (self.report)(reason, failure) };
     }
 
     /// # Safety

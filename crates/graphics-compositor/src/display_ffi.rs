@@ -4,16 +4,17 @@
     reason = "Export display plans and borrow the native pairing table"
 )]
 
-use crate::display::{Displays, Pair, Target};
+use crate::display::{Displays, Pair};
 use crate::validation::Surface;
 #[cfg(feature = "comparison")]
 use crate::{
-    display::{self, Conversion, Output, Presentation, Scanout},
+    display::{self, Conversion, Output, Presentation, Scanout, Target},
     draw_plan::{Progress, Room},
     storage::Handle,
 };
 use core::ffi::c_void;
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching display.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {

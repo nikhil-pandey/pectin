@@ -35,9 +35,12 @@ pub(crate) struct Native {
     read: Option<unsafe extern "C" fn(*mut u8, usize)>,
     copy_job: unsafe extern "C" fn(bool),
     save_clear: unsafe extern "C" fn(),
+    #[cfg(feature = "comparison")]
     begin_clear: unsafe extern "C" fn() -> bool,
     #[cfg(not(feature = "comparison"))]
-    finish: *const crate::flight_ffi::Finish<'static>,
+    pool: *const crate::pool_ffi::Operations<'static>,
+    #[cfg(not(feature = "comparison"))]
+    pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
     #[cfg(feature = "comparison")]
     finish: unsafe extern "C" fn(bool, bool),
     #[cfg(feature = "comparison")]
@@ -53,6 +56,23 @@ pub(crate) struct Native {
 pub(crate) struct Driver<'a>(&'a Native);
 
 impl Native {
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
+    /// Hold g_lock. Supply a live target and release any state borrows before
+    /// the pool can replay a clear, rotate slots or start a new recording.
+    pub(crate) unsafe fn begin(&self, dst: *const c_void, clear: Option<[f32; 4]>) -> bool {
+        // SAFETY: The immutable pool table belongs to this locked controller.
+        unsafe { (*self.pool).begin(dst, clear) }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
+    /// Hold g_lock with the held clear available for a read-only query.
+    pub(crate) unsafe fn held_matches(&self, target: &Target) -> bool {
+        // SAFETY: The saved surface has initialized layout only while held.
+        unsafe { (*self.held).active && (*self.pool).held_matches(target) }
+    }
+
     #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock and release all queue and recording borrows. The slot must
@@ -146,8 +166,19 @@ impl Jobs for Driver<'_> {
     }
 
     fn begin_clear(&mut self) -> bool {
-        // SAFETY: The held surface and color survive the displaced submission.
-        unsafe { (self.0.begin_clear)() }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted clear survives the displaced submission.
+        unsafe {
+            (self.0.begin_clear)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Replay deactivated the held clear without replacing its
+        // surface or color. Copy the color before the pool borrows state.
+        unsafe {
+            let color = (*self.0.held).color;
+            let pool = &*self.0.pool;
+            pool.begin(pool.held, Some(color))
+        }
     }
 
     fn finish(&mut self, discard: bool, used_cache: bool) {
@@ -388,7 +419,14 @@ unsafe extern "C" fn pectin_order_clear(native: &Native, dst: Target) -> Clear {
 /// Supply locked native storage per order.h and a separate target key.
 // SAFETY: Unique export matching order.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_take(native: &Native, dst: Target, held_matches: bool) -> bool {
+unsafe extern "C" fn pectin_order_take(
+    native: &Native,
+    dst: Target,
+    #[cfg(feature = "comparison")] held_matches: bool,
+) -> bool {
+    #[cfg(not(feature = "comparison"))]
+    // SAFETY: No state borrow is live during this query.
+    let held_matches = unsafe { native.held_matches(&dst) };
     order::take(&mut Driver(native), &dst, held_matches)
 }
 
@@ -399,16 +437,18 @@ const _: () = {
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
     assert!(offset_of!(Native, color) == 48 && offset_of!(Native, copy_job) == 72);
-    assert!(offset_of!(Native, save_clear) == 80 && offset_of!(Native, begin_clear) == 88);
+    assert!(offset_of!(Native, save_clear) == 80);
     assert!(offset_of!(Native, finish) == 96);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Native, begin_clear) == 88);
         assert!(offset_of!(Native, asynchronous) == 56 && offset_of!(Native, off) == 64);
         assert!(offset_of!(Native, wait) == 104 && size_of::<Native>() == 128);
         assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
     }
     #[cfg(not(feature = "comparison"))]
     {
+        assert!(offset_of!(Native, pool) == 88);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
         assert!(size_of::<Native>() == 104);
     }
