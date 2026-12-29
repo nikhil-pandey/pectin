@@ -50,14 +50,21 @@ struct pectin_pipelines {
    struct nir_shader *(*vertex)(pectin_vertex_emitter);
    struct nir_shader *(*fragment)(uint64_t key, pectin_fragment_emitter);
    uint64_t (*now_us)(void);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*report)(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions);
+#endif
 };
-_Static_assert(sizeof(struct pectin_pipelines) == 64 && _Alignof(struct pectin_pipelines) == 8 &&
+_Static_assert(_Alignof(struct pectin_pipelines) == 8 &&
                offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
                offsetof(struct pectin_pipelines, device) == 16 && offsetof(struct pectin_pipelines, pipelines) == 24 &&
                offsetof(struct pectin_pipelines, vertex) == 32 && offsetof(struct pectin_pipelines, fragment) == 40 &&
-               offsetof(struct pectin_pipelines, now_us) == 48 && offsetof(struct pectin_pipelines, report) == 56,
-               "pipeline operations");
+               offsetof(struct pectin_pipelines, now_us) == 48, "pipeline operations");
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(struct pectin_pipelines) == 64 && offsetof(struct pectin_pipelines, report) == 56,
+               "comparison log");
+#else
+_Static_assert(sizeof(struct pectin_pipelines) == 56, "production pipeline operations");
+#endif
 
 struct pectin_pipeline {
    int op;

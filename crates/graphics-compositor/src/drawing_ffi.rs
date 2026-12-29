@@ -12,6 +12,8 @@ mod frame;
 pub(crate) mod inputs;
 mod render;
 #[cfg(not(feature = "comparison"))]
+pub(crate) use render::submit_clear;
+#[cfg(not(feature = "comparison"))]
 mod surface;
 
 use crate::batch::SyncHistory;
@@ -343,46 +345,36 @@ unsafe extern "C" fn pectin_prepare_blur(
 }
 
 #[repr(C)]
-struct DrawOps<'a> {
-    setup: &'a crate::runtime_ffi::Setup,
+pub(crate) struct DrawOps<'a> {
+    pub(crate) setup: &'a crate::runtime_ffi::Setup,
     #[cfg(feature = "comparison")]
     prepare: unsafe extern "C" fn(*mut c_void, &Stages) -> crate::display::Target,
     render: &'a render::Commands<'a>,
     log: unsafe extern "C" fn(u32, *const c_char, Draw),
-    session: &'a crate::runtime_ffi::Session,
+    pub(crate) session: &'a crate::runtime_ffi::Session,
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Enter unlocked and supply synchronous callbacks per drawing.h.
-/// The client owns the live draw and temporary storage through this call.
-/// The comparison adapter also lends a private frame for the same draw.
-/// A non-null sequence is an exclusive output for a standalone draw.
-// SAFETY: Unique drawing.h definition.
+/// Enter unlocked with a live client draw, a private frame and synchronous
+/// callbacks. A non-null sequence is an exclusive standalone draw output.
+// SAFETY: Unique drawing.h comparison definition.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_draw(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,
-    #[cfg(feature = "comparison")] frame: *mut c_void,
+    frame: *mut c_void,
     sequence: *mut u64,
 ) -> i32 {
-    // SAFETY: The client supplies the draw, callbacks and optional output.
-    unsafe {
-        submit(
-            ops,
-            connection,
-            draw,
-            #[cfg(feature = "comparison")]
-            frame,
-            sequence,
-        )
-    }
+    // SAFETY: The fixture supplies the draw, callbacks and optional output.
+    unsafe { submit(ops, connection, draw, frame, sequence) }
 }
 
 /// # Safety
 /// Enter unlocked with a live client draw and the operations in drawing.h.
 /// A non-null sequence output must stay writable until the call returns.
-unsafe fn submit(
+pub(crate) unsafe fn submit(
     ops: &DrawOps<'_>,
     connection: u32,
     draw: Draw,

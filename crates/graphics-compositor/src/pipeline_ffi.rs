@@ -111,16 +111,21 @@ pub(crate) struct Pipelines {
     vertex: unsafe extern "C" fn(Vertex) -> *mut c_void,
     fragment: unsafe extern "C" fn(u64, Fragment) -> *mut c_void,
     now_us: unsafe extern "C" fn() -> u64,
+    #[cfg(feature = "comparison")]
     report: unsafe extern "C" fn(u64, bool, u64, u32),
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Pipelines>() == 64 && align_of::<Pipelines>() == 8);
+    assert!(align_of::<Pipelines>() == 8);
     assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
     assert!(offset_of!(Pipelines, device) == 16 && offset_of!(Pipelines, pipelines) == 24);
     assert!(offset_of!(Pipelines, vertex) == 32 && offset_of!(Pipelines, fragment) == 40);
-    assert!(offset_of!(Pipelines, now_us) == 48 && offset_of!(Pipelines, report) == 56);
+    assert!(offset_of!(Pipelines, now_us) == 48);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Pipelines, report) == 56 && size_of::<Pipelines>() == 64);
+    #[cfg(not(feature = "comparison"))]
+    assert!(size_of::<Pipelines>() == 56);
 };
 
 impl Pipelines {
@@ -160,7 +165,20 @@ impl Pipelines {
         // SAFETY: Read the clock after both stages and report only copied values.
         unsafe {
             let elapsed = (self.now_us)().wrapping_sub(start);
+            #[cfg(feature = "comparison")]
             (self.report)(key, count.is_some(), elapsed, count.unwrap_or(0));
+            #[cfg(not(feature = "comparison"))]
+            {
+                let status = if count.is_some() {
+                    "compiled"
+                } else {
+                    "FAILED"
+                };
+                let instructions = count.unwrap_or(0);
+                crate::runtime_ffi::log(crate::runtime::report::Report::new(format_args!(
+                    "mfws: pipeline 0x{key:010x} {status} ({elapsed} us, fs {instructions} QPU instructions)"
+                )));
+            }
         }
         count.is_some()
     }

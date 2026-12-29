@@ -25,10 +25,10 @@ struct pectin_flights {
 enum { PECTIN_WAIT_IDLE, PECTIN_WAIT_SEQUENCE, PECTIN_WAIT_SKIP_SYNC, PECTIN_WAIT_CACHE_SYNC };
 struct pectin_timing { uint64_t total, submission, wait, batches; };
 
-/* Synchronous operations under g_lock. Description callbacks snapshot the
- * error into the supplied string before Rust releases any receipts. Only
- * describe_wait may inspect the queue. BOs and the IOKit client stay live
- * through completion and any post-sync. No callback retains pointers. */
+/* Synchronous operations under g_lock. Rust snapshots the failure before
+ * releasing receipts. The comparison supplies its own description callbacks.
+ * BOs and the IOKit client stay live through completion and any post-sync.
+ * No callback retains pointers. */
 struct mf_iokit;
 struct pectin_order;
 struct drawn;
@@ -40,10 +40,12 @@ struct pectin_wait_ops {
    const struct pectin_order *order;
    struct drawn *drawn;
    struct pectin_recovery *recovery;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*report)(const char *, struct pectin_ws_failure);
    void (*describe_wait)(int index, char *, size_t);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    uint64_t (*now_ns)(void);
+#else
+   const struct mf_iokit *client;
 #endif
 };
 
@@ -82,7 +84,9 @@ struct pectin_finish {
    struct mf_job *job;
    struct mf_device *device;
    const bool *job_failed;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*describe_submission)(uint32_t fault, char *, size_t);
+#endif
    void (*trace)(int slot, uint64_t elapsed_us, int load, uint64_t render_px, bool big);
 };
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -135,16 +139,16 @@ CHECK_FIELD(pectin_wait_ops, now_us, 16);
 CHECK_FIELD(pectin_wait_ops, order, 24);
 CHECK_FIELD(pectin_wait_ops, drawn, 32);
 CHECK_FIELD(pectin_wait_ops, recovery, 40);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_wait_ops, report, 48);
 CHECK_FIELD(pectin_wait_ops, describe_wait, 56);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_wait_ops, 72, 8);
 CHECK_FIELD(pectin_wait_ops, now_ns, 64);
 #else
-CHECK_LAYOUT(pectin_wait_ops, 64, 8);
+CHECK_LAYOUT(pectin_wait_ops, 56, 8);
+CHECK_FIELD(pectin_wait_ops, client, 48);
 #endif
 _Static_assert(MF_PART_DONE == 1, "synchronous receipt");
-CHECK_LAYOUT(pectin_finish, 120, 8);
 CHECK_FIELD(pectin_finish, waits, 0);
 CHECK_FIELD(pectin_finish, client, 8);
 CHECK_FIELD(pectin_finish, sources, 16);
@@ -158,8 +162,14 @@ CHECK_FIELD(pectin_finish, streams, 72);
 CHECK_FIELD(pectin_finish, job, 80);
 CHECK_FIELD(pectin_finish, device, 88);
 CHECK_FIELD(pectin_finish, job_failed, 96);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_finish, 120, 8);
 CHECK_FIELD(pectin_finish, describe_submission, 104);
 CHECK_FIELD(pectin_finish, trace, 112);
+#else
+CHECK_LAYOUT(pectin_finish, 112, 8);
+CHECK_FIELD(pectin_finish, trace, 104);
+#endif
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

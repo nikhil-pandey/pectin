@@ -64,6 +64,7 @@ COMPOSITOR_SRCS = [
     "src/recording_ffi.rs",
     "src/rings.rs",
     "src/runtime.rs",
+    "src/runtime/report.rs",
     "src/runtime_ffi.rs",
     "src/scanout.rs",
     "src/scanout_ffi.rs",

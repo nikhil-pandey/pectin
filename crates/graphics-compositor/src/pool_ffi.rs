@@ -233,7 +233,7 @@ impl Pool for Destination<'_> {
             let ops = &*self.ops.order.finish;
             crate::v3d::destroy_job(ops.job);
             if let Some(fault) = fault {
-                ops.waits.recover(fault.as_ptr());
+                ops.waits.recover(fault);
             }
         }
     }

@@ -71,9 +71,6 @@ bool pectin_clear_surface(uint32_t conn, const struct mfws_surface *, struct pec
 bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key, const struct mfws_surface *,
    const struct pectin_color *, void (*replace)(const struct pectin_color *),
    bool (*begin)(const struct mfws_surface *, const struct pectin_color *));
-#else
-bool pectin_submit_clear(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_surface *,
-                         const float rgba[4]);
 #endif
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)

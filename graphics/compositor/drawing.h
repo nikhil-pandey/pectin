@@ -59,6 +59,7 @@ struct pectin_draw_ops {
    const struct pectin_session *session;
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* Supply normalized stages, two initialized read references, and disjoint
  * zeroed output records. Binding may replace the current job, invalidating
  * the previous room, buffer list and per-job upload snapshots. */
@@ -71,10 +72,8 @@ struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, c
                                             struct blur_region, uint32_t capacity);
 /* A standalone draw lends an exclusive sequence output. Ordinary draws pass NULL. */
 int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *,
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-                       void *frame,
+                       void *frame, uint64_t *sequence);
 #endif
-                       uint64_t *sequence);
 
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \

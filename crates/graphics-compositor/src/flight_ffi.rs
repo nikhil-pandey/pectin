@@ -15,7 +15,16 @@ use crate::recording_ffi;
 use crate::storage::StreamBuffers;
 use crate::storage::{Buffer, Foreign, UploadPool};
 use crate::v3d;
-use core::ffi::{c_char, c_void};
+#[cfg(feature = "comparison")]
+use core::ffi::c_char;
+use core::ffi::{CStr, c_void};
+
+#[cfg(not(feature = "comparison"))]
+// SAFETY: The adapter atomically snapshots the last IOKit diagnostic. A
+// display completion may change that field even while we hold g_lock.
+unsafe extern "C" {
+    fn pectin_ws_last_kr(client: *const c_void) -> u32;
+}
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -69,7 +78,11 @@ pub(crate) struct Operations {
     order: *const Native,
     drawn: *mut [Drawn; 256],
     recovery: *mut crate::submission::Recovery,
+    #[cfg(not(feature = "comparison"))]
+    client: *const c_void,
+    #[cfg(feature = "comparison")]
     report: unsafe extern "C" fn(*const c_char, crate::runtime::Failure),
+    #[cfg(feature = "comparison")]
     describe_wait: unsafe extern "C" fn(i32, *mut c_char, usize),
     #[cfg(feature = "comparison")]
     now_ns: unsafe extern "C" fn() -> u64,
@@ -139,13 +152,25 @@ impl Completions for Locked<'_> {
 
     fn failed(&mut self, index: i32) {
         assert!((0..crate::submission::SLOTS).contains(&index));
+        #[cfg(feature = "comparison")]
         // SAFETY: The failed slot remains available for diagnostics. Queue
         // and recording borrows have ended before releasing pending receipts.
-        unsafe { self.0.ops.fail(index, self.0.ops.describe_wait) }
+        unsafe {
+            self.0.ops.fail(index, self.0.ops.describe_wait)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The client and failed slot stay live through the snapshot.
+        // End the queue borrow before recovery can release pending receipts.
+        unsafe {
+            let status = pectin_ws_last_kr(self.0.client);
+            let reason = (*self.0.ops.queue).wait_error(index, status);
+            self.0.ops.recover(reason.text());
+        }
     }
 }
 
 impl Operations {
+    #[cfg(feature = "comparison")]
     /// # Safety
     /// Hold g_lock with no queue, history or recording loan. The formatter
     /// writes a NUL-terminated diagnostic and retains no pointer to it.
@@ -154,20 +179,26 @@ impl Operations {
         // SAFETY: Snapshot the kernel error and draw count before recovery.
         unsafe { describe(fault, reason.as_mut_ptr(), reason.len()) };
         // SAFETY: The formatter wrote a terminated message into local storage.
-        unsafe { self.recover(reason.as_ptr()) }
+        unsafe { self.recover(CStr::from_ptr(reason.as_ptr())) }
     }
 
     /// # Safety
     /// Hold g_lock with no queue, history or recording loan. Supply a live
     /// NUL-terminated diagnostic for the duration of this call.
-    pub(crate) unsafe fn recover(&self, reason: *const c_char) {
+    pub(crate) unsafe fn recover(&self, reason: &CStr) {
         // SAFETY: Recovery holds exclusive access to disjoint globals. The
         // owners of pending AIR passes keep receipts live until publication.
         let failure = unsafe {
             recording_ffi::failed_job(&*self.order, &mut *self.drawn, &mut *self.recovery)
         };
-        // SAFETY: Logging borrows the completed message only during this call.
-        unsafe { (self.report)(reason, failure) };
+        // SAFETY: The mutex remains held. Both loggers synchronously consume
+        // the completed message after recovery has released all state borrows.
+        unsafe {
+            #[cfg(feature = "comparison")]
+            (self.report)(reason.as_ptr(), failure);
+            #[cfg(not(feature = "comparison"))]
+            crate::runtime_ffi::log(failure.report(reason));
+        }
     }
 
     /// # Safety
@@ -227,11 +258,12 @@ const _: () = {
     assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
     assert!(offset_of!(Operations, now_us) == 16 && offset_of!(Operations, order) == 24);
     assert!(offset_of!(Operations, drawn) == 32 && offset_of!(Operations, recovery) == 40);
+    #[cfg(feature = "comparison")]
     assert!(offset_of!(Operations, report) == 48 && offset_of!(Operations, describe_wait) == 56);
     #[cfg(feature = "comparison")]
     assert!(offset_of!(Operations, now_ns) == 64 && size_of::<Operations>() == 72);
     #[cfg(not(feature = "comparison"))]
-    assert!(size_of::<Operations>() == 64);
+    assert!(offset_of!(Operations, client) == 48 && size_of::<Operations>() == 56);
 };
 
 #[repr(C)]
@@ -252,6 +284,7 @@ pub(crate) struct Finish<'a> {
     pub(crate) job: *mut c_void,
     pub(crate) device: *mut c_void,
     job_failed: *const bool,
+    #[cfg(feature = "comparison")]
     describe_submission: unsafe extern "C" fn(flight::Fault, *mut c_char, usize),
     trace: unsafe extern "C" fn(i32, u64, i32, u64, bool),
 }
@@ -350,8 +383,34 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn failed(&self, fault: flight::Fault) {
+        #[cfg(feature = "comparison")]
         // SAFETY: Diagnostics and recovery run with no outstanding state loan.
-        unsafe { self.ops.waits.fail(fault, self.ops.describe_submission) }
+        unsafe {
+            self.ops.waits.fail(fault, self.ops.describe_submission)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The closed recording still has its initialized destination
+        // and draw count. Read the current backend only for an async failure.
+        // Synchronous errors use the original IOKit client even if a test
+        // installed a replacement backend. No borrow survives into recovery.
+        unsafe {
+            let waits = self.ops.waits;
+            let (operation, client) = match fault {
+                flight::Fault::Overflow => return waits.recover(c"job encoding overflowed"),
+                flight::Fault::Synchronous => ("SUBMIT_CL", waits.client),
+                flight::Fault::Asynchronous => ("SUBMIT_CL2", self.client.cast_const()),
+            };
+            let status = pectin_ws_last_kr(client);
+            let batch = self.order.open;
+            let reason = crate::runtime::report::job_error(
+                operation,
+                status,
+                (*batch).record.progress.draws,
+                (*batch).dst.width,
+                (*batch).dst.height,
+            );
+            waits.recover(reason.text());
+        }
     }
 
     fn publish(&self, sequence: u64) {
@@ -447,13 +506,19 @@ unsafe extern "C" fn pectin_finish_batch(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, waits) == 0 && offset_of!(Ops, client) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
     assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
     assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, streams) == 72);
     assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
-    assert!(offset_of!(Ops, job_failed) == 96 && offset_of!(Ops, describe_submission) == 104);
-    assert!(offset_of!(Ops, trace) == 112);
+    assert!(offset_of!(Ops, job_failed) == 96);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Ops, describe_submission) == 104 && offset_of!(Ops, trace) == 112);
+        assert!(size_of::<Ops>() == 120);
+    }
+    #[cfg(not(feature = "comparison"))]
+    assert!(offset_of!(Ops, trace) == 104 && size_of::<Ops>() == 112);
 };

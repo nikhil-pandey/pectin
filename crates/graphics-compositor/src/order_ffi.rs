@@ -26,7 +26,7 @@ type BatchStorage = Recording;
 #[repr(C)]
 pub(crate) struct BatchStorage {
     pub(crate) record: Recording,
-    dst: crate::drawing_ffi::Source,
+    pub(crate) dst: crate::drawing_ffi::Source,
     dst_bo: Buffer,
     twin_bo: Buffer,
     job: crate::v3d::JobStorage,

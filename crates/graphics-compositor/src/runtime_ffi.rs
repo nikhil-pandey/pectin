@@ -5,7 +5,11 @@
 )]
 
 use crate::rings::{PAGE, PARAM_CAPACITY, VERTEX_CAPACITY};
-use crate::runtime::{self, Path, Startup, Statistics};
+#[cfg(feature = "comparison")]
+use crate::runtime::Statistics;
+#[cfg(not(feature = "comparison"))]
+use crate::runtime::report::Report;
+use crate::runtime::{self, Path, Startup};
 use crate::submission::{Recovery, Slots};
 #[cfg(feature = "comparison")]
 use crate::{
@@ -19,6 +23,49 @@ use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "comparison")]
 type Clock = unsafe extern "C" fn() -> u64;
 
+#[cfg(not(feature = "comparison"))]
+// SAFETY: The adapter owns the file and the attached client. Both calls are
+// synchronous, use no queue storage and never retain a pointer.
+unsafe extern "C" {
+    fn pectin_ws_log_line(line: *const c_char);
+    fn pectin_ws_client_info(version: &mut u32, qpus: &mut u32) -> bool;
+}
+
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Hold g_lock for the duration of the write to the current log.
+pub(crate) unsafe fn log(message: Report) {
+    // SAFETY: The message is terminated and the logger returns before it expires.
+    unsafe { pectin_ws_log_line(message.text().as_ptr()) };
+}
+
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Hold g_lock. Only successful attachment can report Ready.
+unsafe fn log_setup(status: Startup) {
+    let message = match status {
+        Startup::DeviceFailed => {
+            Report::new(format_args!("mfws: device init failed - GPU path off"))
+        }
+        Startup::BuffersFailed => {
+            Report::new(format_args!("mfws: BO allocation failed - GPU path off"))
+        }
+        Startup::Ready => {
+            let (mut version, mut qpus) = (0, 0);
+            // SAFETY: Only this branch has a live IOKit client to inspect.
+            let asynchronous = unsafe { pectin_ws_client_info(&mut version, &mut qpus) };
+            let api = if asynchronous { "v2-async" } else { "v1-sync" };
+            Report::new(format_args!(
+                "mfws: ready, V3D {}.{}, {qpus} QPUs, uAPI {api}",
+                version / 10,
+                version % 10
+            ))
+        }
+    };
+    // SAFETY: The startup operation retains the mutex through logging.
+    unsafe { log(message) };
+}
+
 type Device = *mut c_void;
 type Buffer = *mut c_void;
 
@@ -27,6 +74,7 @@ pub(crate) struct Session {
     lock: unsafe extern "C" fn(),
     unlock: unsafe extern "C" fn(),
     environment: unsafe extern "C" fn() -> u8,
+    #[cfg(feature = "comparison")]
     resumed: unsafe extern "C" fn(),
     recovery: *mut Recovery,
     #[cfg(feature = "comparison")]
@@ -37,12 +85,13 @@ const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<Session>() == 8);
     assert!(offset_of!(Session, lock) == 0 && offset_of!(Session, unlock) == 8);
-    assert!(offset_of!(Session, environment) == 16 && offset_of!(Session, resumed) == 24);
-    assert!(offset_of!(Session, recovery) == 32);
+    assert!(offset_of!(Session, environment) == 16);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Session, resumed) == 24 && offset_of!(Session, recovery) == 32);
     #[cfg(feature = "comparison")]
     assert!(offset_of!(Session, clock) == 40 && size_of::<Session>() == 48);
     #[cfg(not(feature = "comparison"))]
-    assert!(size_of::<Session>() == 40);
+    assert!(offset_of!(Session, recovery) == 24 && size_of::<Session>() == 32);
 };
 
 impl Session {
@@ -88,7 +137,10 @@ impl Session {
         unsafe {
             self.locked(|| {
                 if runtime::resume(&mut *self.recovery, now) {
+                    #[cfg(feature = "comparison")]
                     (self.resumed)();
+                    #[cfg(not(feature = "comparison"))]
+                    log(Report::new(format_args!("mfws: GPU path on again")));
                 }
             });
         }
@@ -96,6 +148,7 @@ impl Session {
     }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply an unlocked session as required by Session::enabled.
 // SAFETY: Unique runtime.h definition for the public availability probe.
@@ -123,7 +176,9 @@ pub(crate) struct Setup {
     slots: *mut Slots,
     open_log: unsafe extern "C" fn(u32) -> *mut c_void,
     backend_log: unsafe extern "C" fn(*const c_char),
+    #[cfg(feature = "comparison")]
     cache: unsafe extern "C" fn(bool),
+    #[cfg(feature = "comparison")]
     report: unsafe extern "C" fn(Startup),
     #[cfg(feature = "comparison")]
     streams: unsafe extern "C" fn(i32) -> Streams,
@@ -138,12 +193,17 @@ const _: () = {
     assert!(offset_of!(Streams, params) == 16);
     #[cfg(not(feature = "comparison"))]
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
-    assert!(size_of::<Setup>() == 72 && align_of::<Setup>() == 8);
+    assert!(align_of::<Setup>() == 8);
     assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
     assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
     assert!(offset_of!(Setup, open_log) == 32 && offset_of!(Setup, backend_log) == 40);
-    assert!(offset_of!(Setup, cache) == 48 && offset_of!(Setup, report) == 56);
-    assert!(offset_of!(Setup, streams) == 64);
+    #[cfg(feature = "comparison")]
+    {
+        assert!(offset_of!(Setup, cache) == 48 && offset_of!(Setup, report) == 56);
+        assert!(offset_of!(Setup, streams) == 64 && size_of::<Setup>() == 72);
+    }
+    #[cfg(not(feature = "comparison"))]
+    assert!(offset_of!(Setup, streams) == 48 && size_of::<Setup>() == 56);
 };
 
 impl Setup {
@@ -216,21 +276,35 @@ impl Setup {
         // before opening the log, even if setup subsequently fails.
         unsafe { self.mark_started() };
         // SAFETY: The native owner retains the optional file and lends it to IOKit.
-        let log = unsafe { (self.open_log)(connection) };
+        let file = unsafe { (self.open_log)(connection) };
         runtime::initialize(
             // SAFETY: Neither the backend nor a logger accesses slot indices.
             unsafe { &mut *self.slots },
             // SAFETY: The client and device are live, disjoint and exclusive.
-            || unsafe { crate::v3d::initialize_iokit(self.device, self.client, connection, log) },
+            || unsafe { crate::v3d::initialize_iokit(self.device, self.client, connection, file) },
             || {
                 // SAFETY: Attachment succeeded. The user cache is best effort.
-                unsafe { (self.cache)(crate::v3d::use_user_cache(self.device)) };
+                unsafe {
+                    let cached = crate::v3d::use_user_cache(self.device);
+                    #[cfg(feature = "comparison")]
+                    (self.cache)(cached);
+                    #[cfg(not(feature = "comparison"))]
+                    {
+                        let state = if cached { "enabled" } else { "unavailable" };
+                        log(Report::new(format_args!("mfws: disk cache {state}")));
+                    }
+                }
                 true
             },
             // SAFETY: Only a successfully initialized device allocates streams.
             |slot| unsafe { self.allocate(slot) },
             // SAFETY: Native logging reads the initialized client on success only.
-            Some(|status| unsafe { (self.report)(status) }),
+            Some(|status| unsafe {
+                #[cfg(feature = "comparison")]
+                (self.report)(status);
+                #[cfg(not(feature = "comparison"))]
+                log_setup(status);
+            }),
         )
     }
 }
@@ -413,19 +487,17 @@ extern "C" fn pectin_ws_elapsed(start: u64, end: u64, waiting: bool) {
     runtime::elapsed(start, end, waiting)
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition returning a snapshot by value.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_ws_statistics(
-    #[cfg(not(feature = "comparison"))] status: &mut *const c_char,
-) -> Statistics {
+extern "C" fn pectin_ws_statistics() -> Statistics {
+    runtime::statistics()
+}
+
+#[cfg(not(feature = "comparison"))]
+// SAFETY: The adapter retains its own static copy of this checked text record.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_ws_statistics() -> Report {
     let statistics = runtime::statistics();
-    #[cfg(not(feature = "comparison"))]
-    {
-        *status = if runtime::dead() {
-            c"OFF".as_ptr()
-        } else {
-            c"on".as_ptr()
-        };
-    }
-    statistics
+    statistics.report(runtime::dead())
 }

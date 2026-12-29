@@ -251,13 +251,14 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     link_libs = [str(TBD / name) for name in TBDS]
     lib_mtime = mfws_libs[0].stat().st_mtime
     compositor_inputs = (
-        "mfws.h", "mfws.c", "batch.h", "color_nir.h", "display.h", "draw_plan.h", "drawing.h", "flight.h", "geometry.h",
+        "mfws.h", "batch.h", "color_nir.h", "display.h", "draw_plan.h", "drawing.h", "flight.h", "geometry.h",
         "order.h", "params.h", "picture.h", "pipeline.h", "pool.h", "recording.h", "render.h", "rings.h", "runtime.h",
         "scanout.h", "schedule.h", "stage.h", "storage.h", "submission.h", "upload.h", "validation.h", "stream.h",
     )
     mfws_srcs = [GRAPHICS / "compositor" / name for name in compositor_inputs]
     compositor = PROJECT / "crates/graphics-compositor"
     mfws_srcs.append(compositor / "native/damage.h")
+    mfws_srcs.append(compositor / "native/compositor_abi.c")
     mfws_srcs.append(compositor / "native/stream_abi.c")
     mfws_srcs.extend((compositor / "src").rglob("*.rs"))
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]

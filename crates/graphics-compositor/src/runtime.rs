@@ -1,6 +1,9 @@
 //! Compositor availability, diagnostic switches and accounting.
 #![forbid(unsafe_code)]
 
+#[cfg(not(feature = "comparison"))]
+pub(crate) mod report;
+
 use crate::flight::Timing;
 use crate::schedule::{HeldClear, Status};
 use crate::submission::{Recovery, SLOTS, Slots};

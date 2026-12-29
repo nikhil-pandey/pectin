@@ -17,7 +17,11 @@ use crate::{
         self, Client, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers,
     },
 };
-use core::ffi::{CStr, c_char};
+#[cfg(not(feature = "comparison"))]
+use crate::{runtime::report::Report, runtime_ffi::log};
+use core::ffi::CStr;
+#[cfg(feature = "comparison")]
+use core::ffi::c_char;
 use core::ptr::NonNull;
 
 /// Stable native addresses. The active slot may change across a wait,
@@ -234,8 +238,6 @@ unsafe extern "C" fn pectin_bind_large(pool: &mut LargePool, slot: u32) {
 pub(crate) struct UploadOps {
     #[cfg(not(feature = "comparison"))]
     pub(crate) device: *mut core::ffi::c_void,
-    #[cfg(not(feature = "comparison"))]
-    log: unsafe extern "C" fn(u32, *const c_char, bool),
     #[cfg(feature = "comparison")]
     create: unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> Handle,
     #[cfg(feature = "comparison")]
@@ -244,11 +246,13 @@ pub(crate) struct UploadOps {
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<UploadOps>() == 16 && align_of::<UploadOps>() == 8);
+    assert!(align_of::<UploadOps>() == 8);
+    #[cfg(feature = "comparison")]
+    assert!(size_of::<UploadOps>() == 16);
     #[cfg(feature = "comparison")]
     assert!(offset_of!(UploadOps, create) == 0 && offset_of!(UploadOps, destroy) == 8);
     #[cfg(not(feature = "comparison"))]
-    assert!(offset_of!(UploadOps, device) == 0 && offset_of!(UploadOps, log) == 8);
+    assert!(offset_of!(UploadOps, device) == 0 && size_of::<UploadOps>() == 8);
 };
 
 impl UploadOps {
@@ -263,11 +267,19 @@ impl UploadOps {
         }
         #[cfg(not(feature = "comparison"))]
         {
+            let failed = || {
+                let label = label.to_str().expect("internal ASCII upload label");
+                // SAFETY: The mutex protects the current log during allocation.
+                unsafe {
+                    log(Report::new(format_args!(
+                        "mfws: {label} BO ({bytes} bytes) alloc failed"
+                    )))
+                };
+            };
             // SAFETY: This device owns the allocation until release.
             let raw = unsafe { crate::v3d::create_buffer(self.device, bytes, name, true) };
             let Some(bo) = NonNull::new(raw.cast::<Buffer>()) else {
-                // SAFETY: Logging only borrows the static diagnostic label.
-                unsafe { (self.log)(bytes, label.as_ptr(), false) };
+                failed();
                 return None;
             };
             if cache {
@@ -275,12 +287,15 @@ impl UploadOps {
                 // explicit IOKit synchronization and require a mapping.
                 unsafe {
                     if (*bo.as_ptr()).map.is_none() {
-                        (self.log)(bytes, label.as_ptr(), false);
+                        failed();
                         self.release(bo);
                         return None;
                     }
                     (*bo.as_ptr()).no_sync = true;
-                    (self.log)(bytes, label.as_ptr(), true);
+                    log(Report::new(format_args!(
+                        "mfws: big cache BO allocated ({} MiB)",
+                        bytes >> 20
+                    )));
                 }
             }
             Some(bo.cast())

@@ -566,9 +566,7 @@ unsafe extern "C" fn pectin_render_draw(
 /// Enter unlocked. Non-null inputs lend the surface's active fields and
 /// four color components on a nonempty surface. Keep client BOs live
 /// through GPU completion.
-// SAFETY: Sole definition of the production clear entry in render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_submit_clear(
+pub(crate) unsafe fn submit_clear(
     ops: &super::DrawOps<'_>,
     conn: u32,
     dst: *const Source,

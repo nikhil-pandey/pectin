@@ -58,7 +58,6 @@ struct pectin_upload_ops {
    void (*destroy)(struct mf_bo *);
 #else
    struct mf_device *device;
-   void (*log)(uint32_t bytes, const char *label, bool cached);
 #endif
 };
 
@@ -214,13 +213,13 @@ CHECK_FIELD(pectin_upload_pool, attempted, 488);
 CHECK_FIELD(pectin_upload_pool, cache, 512);
 CHECK_FIELD(pectin_upload_pool, capacity, 520);
 CHECK_FIELD(pectin_upload_pool, compact, 528);
-CHECK_LAYOUT(pectin_upload_ops, 16, 8);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_LAYOUT(pectin_upload_ops, 16, 8);
 CHECK_FIELD(pectin_upload_ops, create, 0);
 CHECK_FIELD(pectin_upload_ops, destroy, 8);
 #else
+CHECK_LAYOUT(pectin_upload_ops, 8, 8);
 CHECK_FIELD(pectin_upload_ops, device, 0);
-CHECK_FIELD(pectin_upload_ops, log, 8);
 #endif
 CHECK_LAYOUT(pectin_upload_data, 48, 8);
 CHECK_FIELD(pectin_upload_data, image, 0);

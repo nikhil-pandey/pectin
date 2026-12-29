@@ -20,19 +20,26 @@ The [session](src/runtime_ffi.rs) checks GPU availability before reading client 
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
 Standalone draws zero their sequence before the probe and publish the result before unlocking.
 
-The [production entries](src/entry_ffi.rs) borrow immutable native tables. Submission, end encoding, flush
+The [production entries](src/entry_ffi.rs) export the draw, clear, scanout and submission functions from
+[`mfws.h`](../../graphics/compositor/mfws.h) directly. They borrow one immutable table of draw, pool and
+scanout operations from the [native adapter](native/compositor_abi.c). Submission, end encoding, flush
 and held-clear queries check startup before taking the mutex. Scanout detachment, copy, presentation and
 render-pass attachment check it after locking. Pairing, write notifications and backend installation always
-take the mutex. Statistics sample the counters before checking availability. Rust lends the resulting status
-string to the native formatter, which retains its static output buffer.
+take the mutex.
 
-The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends client descriptors and opaque device
-resources to Rust. The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after
+Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. It snapshots a failed wait
+or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
+failures and waits read the active backend. [Statistics](src/runtime/report.rs) sample the counters before
+checking availability and retain the 255-byte text limit. The adapter keeps the static result buffer,
+variadic log and trace calls, file access, pthread lock and native storage. It reads `CLOCK_MONOTONIC` for
+microsecond timings. V3D's nanosecond performance clock uses `CLOCK_UPTIME_RAW` on macOS.
+
+The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after
 the display table accepts a scanout pair. An empty [clear](src/drawing_ffi/render.rs) skips
 the color read. A replacement clear updates only the active V3D job's load action, bounding-box flag and color.
 The hardware attempt releases the mutex before the fallback draw probes availability again. Rust copies the
 destination into a zeroed [draw frame](src/drawing_ffi/frame.rs), preserving uninitialized fields, and lends
-the six vertices to the same submission function used by the native draw entries.
+the six vertices to the same submission function used by the public draw entries.
 
 The [client adapter](src/drawing_ffi/client.rs) checks both descriptor layouts against
 [drawing.h](../../graphics/compositor/drawing.h). It reads active fields through raw pointers because clients
@@ -126,7 +133,7 @@ pending AIR receipts before destroying the recording.
 The [picture hash](src/picture.rs) mixes the draw header, custom blend factors and GPU source identities
 in Rust. Closing an eligible recording mixes the target shape and clear color separately, preserving the
 four-byte tail of the shape and all float bits. Each range retains its own zero check. The native
-[`hash_bytes`](../../graphics/compositor/mfws.c) still reads each active upload row, the vertices and the
+[`hash_bytes`](native/compositor_abi.c) still reads each active upload row, the vertices and the
 parameter reservation because texels, unused attributes and program tails can be unwritten.
 
 The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
@@ -147,6 +154,12 @@ native and Rust layouts. The geometry fixture uses the comparison archive to ins
 consumes them. The damage and end-to-end compositor workloads continue to link the production archive.
 
 ## Comparison sources
+
+The production library and shared-job workload compile [`compositor_abi.c`](native/compositor_abi.c).
+The [failure](../../tests/graphics/test_compositor_failures.c) and [shader](../../tests/graphics/test_color_nir.c)
+fixtures still include the original [`mfws.c`](../../graphics/compositor/mfws.c) with
+`PECTIN_COMPOSITOR_COMPARISON`. The Metal freshness check and installer source key follow the production
+adapter. Both builds retain the original public WindowServer ABI.
 
 The Metal freshness check tracks every Rust file under `src/`. Adapters used only by the C comparisons moved
 to [`comparison/`](comparison/mod.rs). In files shared with production, only the individual comparison entries

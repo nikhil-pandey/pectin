@@ -48,7 +48,7 @@ SOURCES=(
   "$V3D_NATIVE/mfv3d_shader_abi.c"
   "$V3D_NATIVE/mfv3d_job_abi.c"
   "$V3D_NATIVE/mfv3d_iokit_abi.c"
-  "$ROOT/compositor/mfws.c"
+  "$PROJECT/crates/graphics-compositor/native/compositor_abi.c"
   "$PROJECT/crates/graphics-compositor/native/stream_abi.c"
 )
 OBJS=()

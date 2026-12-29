@@ -82,11 +82,7 @@ impl DrawJob {
         }
         // SAFETY: The failed draw has released the job. Return pending AIR
         // receipts before the caller closes and destroys the recording.
-        unsafe {
-            (*order.finish)
-                .waits
-                .recover(c"draw encoding failed".as_ptr())
-        };
+        unsafe { (*order.finish).waits.recover(c"draw encoding failed") };
         false
     }
 
