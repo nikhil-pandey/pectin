@@ -10,6 +10,7 @@
 #endif
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 
 using namespace pectin::display::scanout;
@@ -670,6 +671,19 @@ static void swap_timing() {
     assert(!history.acquire());
 }
 
+// Canvas writes both 64-bit pairs and single 32-bit pixels. Keep the backing
+// storage byte-addressable and read each pixel without aliasing either store.
+template <unsigned Count>
+struct alignas(8) Framebuffer {
+    uint8_t bytes[Count * sizeof(uint32_t)]{};
+
+    uint32_t operator[](unsigned index) const {
+        uint32_t pixel;
+        std::memcpy(&pixel, bytes + index * sizeof(pixel), sizeof(pixel));
+        return pixel;
+    }
+};
+
 static void software_frame() {
     uint32_t request[0x108 / 4]{};
     request[0xd8 / 4] = 0x80000007;
@@ -689,8 +703,8 @@ static void software_frame() {
     SoftwareFrame frame(request, sizeof request, 0);
     assert(frame.count == 2 && frame.planes[0].surface == 19);
     assert(frame.planes[1].surface == 21 && frame.planes[1].slot == 2);
-    alignas(8) uint32_t out[10]{};
-    Canvas target{reinterpret_cast<uint8_t *>(out), 4, 2, 20};
+    Framebuffer<10> out;
+    Canvas target{out.bytes, 4, 2, 20};
     const uint32_t pixels[] = {0x11334455, 0x80112233};
     Image image{reinterpret_cast<const uint8_t *>(pixels), 2, 1, 8, 8};
     auto base = frame.planes[0];
@@ -701,7 +715,7 @@ static void software_frame() {
     image.bytes = 7;
     assert(!frame.paint(target, frame.planes[0], image));
     assert(!frame.painted);
-    for (auto v : out) assert(v == 0);
+    for (auto v : out.bytes) assert(v == 0);
     image.bytes = 8;
     assert(frame.paint(target, frame.planes[0], image) && frame.painted);
     assert(out[0] == 0xff563412 && out[1] == 0xff334455 && out[2] == 0xff112233);
@@ -781,13 +795,15 @@ int main() {
     awaited_swaps();
     surface_displays();
     compositing();
-    alignas(8) uint32_t framebuffer[16]{};
-    const Canvas target{reinterpret_cast<uint8_t *>(framebuffer), 5, 2, 32};
+    Framebuffer<16> framebuffer;
+    const Canvas target{framebuffer.bytes, 5, 2, 32};
     target.clear(0xcc112233);
     for (unsigned i = 0; i < 16; ++i)
         assert(framebuffer[i] == ((i % 8) < 4 ? 0xcc332211 : 0));
-    alignas(8) const uint32_t pixels[] = {1, 2, 3, 4, 5, 6};
-    const Image image{reinterpret_cast<const uint8_t *>(pixels), 5, 1, 24, 24};
+    const uint32_t pixels[] = {1, 2, 3, 4, 5, 6};
+    alignas(8) uint8_t source[sizeof(pixels)];
+    std::memcpy(source, pixels, sizeof(pixels));
+    const Image image{source, 5, 1, 24, 24};
     target.draw(image, {0, 0, 5, 1}, {0, 0, 5, 1}, true);
     for (unsigned i = 0; i < 5; i++) assert(framebuffer[i] == (pixels[i] | 0xff000000));
     target.draw(image, {1, 0, 2, 1}, {1, 1, 4, 1}, true);

@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 27 | 17 |
-| [Fixed and improved](fixed/README.md) | 65 | 27 |
+| [Fixed and improved](fixed/README.md) | 66 | 27 |
 
 ## Apple silicon findings
 
