@@ -145,7 +145,7 @@ rust_library(
         name = name,
         testonly = comparison,
         srcs = V3D_SRCS,
-        crate_features = ["hosted"] + (["tfu-test"] if comparison else []),
+        crate_features = ["hosted"] + (["mip-test"] if comparison else []),
         crate_name = "pectin_graphics_v3d",
         edition = "2024",
         deps = ["//crates/graphics-layout"],

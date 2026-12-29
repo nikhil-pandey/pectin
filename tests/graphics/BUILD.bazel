@@ -86,6 +86,19 @@ cc_test(
     ],
 )
 
+# Standalone compiler fixtures link the reachable operations from the full
+# renderer. Unused Mesa and SDK entry points may share a debug codegen unit.
+cc_library(
+    name = "compiler_link",
+    testonly = True,
+    linkopts = select({
+        "@platforms//os:linux": ["-Wl,--gc-sections"],
+        "@platforms//os:macos": ["-Wl,-dead_strip"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//tests/graphics:__subpackages__"],
+)
+
 cc_test(
     name = "texture_access",
     size = "small",
@@ -96,7 +109,10 @@ cc_test(
     ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-compiler:__pkg__"],
-    deps = ["//crates/graphics-compiler"],
+    deps = [
+        ":compiler_link",
+        "//crates/graphics-compiler",
+    ],
 )
 
 cc_test(
@@ -106,6 +122,7 @@ cc_test(
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-compiler:__pkg__"],
     deps = [
+        ":compiler_link",
         "//crates/graphics-compiler",
         "//graphics/compiler:zstd_reference",
     ],

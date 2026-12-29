@@ -11,5 +11,8 @@ cc_test(
     ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-compiler:__pkg__"],
-    deps = ["//crates/graphics-compiler:comparison"],
+    deps = [
+        "//crates/graphics-compiler:comparison",
+        "//tests/graphics:compiler_link",
+    ],
 )

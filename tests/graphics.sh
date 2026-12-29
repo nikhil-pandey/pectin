@@ -64,7 +64,7 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     capture="$(mktemp -d "$tests/gpu-parity.XXXXXX")"
     trap 'rm -rf "$capture"' EXIT
     xcrun clang $CFLAGS -Wl,-dead_strip "$root/tools/graphics/gpu_test/gpu_test.c" \
-        libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
+        "${v3d_comparison[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
         -framework IOKit -o "$capture/reference"
     "$capture/reference" --offline --dump "$capture/native" > "$capture/native.log"
     "$out/bin/pectin-gpu-test" --offline --dump "$capture/rust" | tee "$capture/rust.log"
@@ -88,7 +88,7 @@ for name in arguments geometry integral; do
 done
 
 # Exercise internal pass and cache operations with an offline GPU.
-# The comparison compiler enables the separate TFU operation used by mip_cache.
+# The comparison compiler enables the mip layout entry used by mip_cache.
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -218,7 +218,7 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
 # The Mesa cache workload counts calls to private preparation passes. Link
-# the same native adapters with the test archive in place of libmfv3d.a.
+# the same native adapters with the preparation and command-list archive.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_prepared.c" -o prepared \
     "${v3d_comparison[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit

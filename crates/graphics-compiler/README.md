@@ -6,8 +6,7 @@ The Rust compiler plans dispatches, prepares render passes and manages texture r
 The [Metal renderer archive](../../graphics/build.sh) links the compiler, compositor and one shared V3D backend.
 The compiler already uses the hosted runtime. Its V3D dependency uses the same runtime to avoid a second
 [panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
-workloads retain their separate archives. Compiler comparisons include the individual TFU transfer used by the
-mip cache fixture.
+workloads retain their separate archives. Compiler comparisons include the mip layout used by the mip cache fixture.
 
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.

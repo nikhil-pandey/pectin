@@ -18,6 +18,7 @@ cc_test(
     visibility = ["//crates/graphics-compiler:__pkg__"],
     deps = [
         "//crates/graphics-compiler:comparison",
+        "//tests/graphics:compiler_link",
         "//graphics/v3d:offline_headers",
     ],
 )
