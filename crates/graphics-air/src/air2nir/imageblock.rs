@@ -21,7 +21,6 @@ pub(crate) fn has_implicit_imageblock(arguments: Value<'_>) -> bool {
     })
 }
 
-#[repr(C)]
 pub(crate) struct Allocation {
     pub base: u32,
     pub shared_size: u32,

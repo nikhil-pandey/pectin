@@ -49,15 +49,6 @@ unsafe extern "C" {
     fn mf_air_run_cleanup_passes(module: Handle) -> c_int;
     fn LLVMGetSection(function: Handle) -> *const c_char;
     fn pectin_air_unresolved(ctx: Handle, name: *const c_char, visible: bool);
-    fn pectin_air_emit(
-        ctx: Handle,
-        dev: Handle,
-        name: *const c_char,
-        function: Handle,
-        stage: u32,
-        inputs: Handle,
-        outputs: Handle,
-    ) -> Handle;
 }
 
 /// # Safety
@@ -280,14 +271,14 @@ impl Translation<'_> {
         // SAFETY: The stage and both metadata operands belong to this
         // entry. The adapter consumes them before the module is dropped.
         Ok(unsafe {
-            pectin_air_emit(
+            super::ir::entry::emit(
                 self.ctx,
                 self.device,
                 self.name.as_ptr(),
-                entry.0,
+                entry,
                 stage,
-                inputs.0,
-                outputs.0,
+                inputs,
+                outputs,
             )
         })
     }

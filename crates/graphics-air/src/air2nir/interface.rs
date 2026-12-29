@@ -6,6 +6,8 @@ use super::{analysis, compute, imageblock};
 use crate::llvm::ir::{Scalar, Type};
 use crate::llvm::{MAX_OPS, Value};
 use crate::nir::{Builder, Def};
+use crate::storage::Diagnostic;
+use core::fmt::Write;
 
 #[derive(Default)]
 pub(crate) struct Binding<'m> {
@@ -243,7 +245,6 @@ pub(crate) enum Input<'a> {
     Value(Def<'a>),
 }
 
-#[repr(u32)]
 pub(crate) enum Problem {
     Predicate,
     Argument,
@@ -269,7 +270,6 @@ pub(crate) enum Problem {
     Varyings,
 }
 
-#[repr(C)]
 pub(crate) struct Error<'m> {
     pub problem: Problem,
     pub index: u32,
@@ -291,6 +291,49 @@ impl From<Problem> for Error<'_> {
 }
 
 impl<'m> Error<'m> {
+    pub(crate) fn report(self, mut msg: Diagnostic<'_>) {
+        use Problem::*;
+        let n = self.number;
+        let _ = match self.problem {
+            Predicate => msg.write_str("function-constant predicate did not fold"),
+            Argument => msg.write_str("malformed argument metadata"),
+            Vertex => msg.write_str("unsupported vertex input type/location"),
+            OpenClBuffers => write!(msg, "more than {} buffer arguments", PARAM_UBO - CL_ARGUMENTS),
+            SharedStage => msg.write_str("threadgroup buffer argument outside compute shader"),
+            SharedIndex => write!(msg, "threadgroup buffer argument index {n}"),
+            AddressSpace => write!(msg, "unsupported buffer address space {n}"),
+            BufferIndex => write!(msg, "unsupported buffer argument index {n}"),
+            TextureIndex => write!(msg, "unsupported texture argument index {n}"),
+            SamplerIndex => write!(msg, "unsupported sampler argument index {n}"),
+            Fragment => msg.write_str("unsupported fragment input"),
+            InputTarget => write!(msg, "unsupported render_target input (index {n})"),
+            TileMember => write!(msg,
+                "implicit imageblock member {}: render target {n} at {} not supported",
+                self.index, self.offset),
+            EmptyTile => msg.write_str(
+                "implicit imageblock without render target members (only [[color(n)]] tile memory is supported)"),
+            Imageblock => {
+                msg.push(b"argument kind air.imageblock (");
+                msg.push(self.name.string().unwrap_or(b"unknown"));
+                msg.write_str(") not supported on V3D")
+            }
+            InputKind | OutputKind => {
+                if matches!(self.problem, InputKind) {
+                    msg.push(b"argument kind ");
+                } else {
+                    msg.push(b"output kind ");
+                }
+                msg.push(self.name.string().unwrap_or(b"(null)"));
+                msg.write_str(" not supported yet")
+            }
+            Output => msg.write_str("unsupported output"),
+            Clip => msg.write_str("unsupported clip distance array"),
+            OutputTarget => write!(msg, "unsupported render_target output (index {n})"),
+            Depth => msg.write_str("unsupported fragment depth type or qualifier"),
+            Varyings => msg.write_str("too many varyings"),
+        };
+    }
+
     fn number(problem: Problem, number: impl Into<i64>) -> Self {
         Self {
             number: number.into(),

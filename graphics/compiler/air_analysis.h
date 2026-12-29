@@ -75,44 +75,17 @@ struct mf_air_io_plan {
    bool floating, center, centroid, sample;
 };
 
-enum mf_air_io_problem {
-   AIR_BAD_PREDICATE, AIR_BAD_ARGUMENT, AIR_BAD_VERTEX, AIR_BAD_CL_BUFFERS, AIR_BAD_SHARED_STAGE,
-   AIR_BAD_SHARED_INDEX, AIR_BAD_ADDRESS_SPACE, AIR_BAD_BUFFER_INDEX, AIR_BAD_TEXTURE_INDEX,
-   AIR_BAD_SAMPLER_INDEX, AIR_BAD_FRAGMENT, AIR_BAD_INPUT_TARGET, AIR_BAD_TILE_MEMBER,
-   AIR_BAD_EMPTY_TILE, AIR_BAD_IMAGEBLOCK, AIR_BAD_INPUT_KIND, AIR_BAD_OUTPUT, AIR_BAD_CLIP,
-   AIR_BAD_OUTPUT_TARGET, AIR_BAD_DEPTH, AIR_BAD_OUTPUT_KIND, AIR_BAD_VARYINGS,
-};
-
-struct mf_air_io_error {
-   enum mf_air_io_problem problem;
-   uint32_t index;
-   int64_t number, offset;
-   LLVMValueRef name;
-};
-
 _Static_assert(sizeof(struct mf_air_interface) == 96 && _Alignof(struct mf_air_interface) == 8 &&
                offsetof(struct mf_air_interface, offsets) == 16 && offsetof(struct mf_air_interface, targets) == 48 &&
                offsetof(struct mf_air_interface, members) == 80 && offsetof(struct mf_air_interface, stage) == 84 &&
                offsetof(struct mf_air_interface, int64) == 88 && offsetof(struct mf_air_interface, per_sample) == 92,
                "AIR interface state");
 _Static_assert(sizeof(enum mf_air_input_op) == 4 && AIR_IN_TILE == 23 &&
-               sizeof(enum mf_air_output_op) == 4 && AIR_OUT_LAYER == 10 &&
-               sizeof(enum mf_air_io_problem) == 4 && AIR_BAD_VARYINGS == 21, "AIR interface operations");
+               sizeof(enum mf_air_output_op) == 4 && AIR_OUT_LAYER == 10, "AIR interface operations");
 _Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_plan) == 8 &&
                offsetof(struct mf_air_io_plan, location) == 8 && offsetof(struct mf_air_io_plan, components) == 16 &&
                offsetof(struct mf_air_io_plan, floating) == 24 && offsetof(struct mf_air_io_plan, sample) == 27,
                "AIR interface plan");
-_Static_assert(sizeof(struct mf_air_io_error) == 32 && _Alignof(struct mf_air_io_error) == 8 &&
-               offsetof(struct mf_air_io_error, number) == 8 && offsetof(struct mf_air_io_error, name) == 24,
-               "AIR interface error");
-
-struct ctx;
-struct outputs;
-struct nir_builder;
-struct mf_air_varyings;
-bool mf_air_bind_interface(struct ctx *ctx, struct nir_builder *builder, LLVMValueRef fn, LLVMValueRef inputs,
-                           LLVMTypeRef ret, LLVMValueRef outputs, struct outputs *vars, struct mf_air_interface *io,
-                           struct mf_air_varyings *varyings, struct mf_air_io_error *error);
 
 #ifdef PECTIN_AIR_POINTER_TEST
 /* All handles borrow a live, immutable LLVM module for the call. The shape
@@ -127,12 +100,14 @@ const char *mf_air_opaque_use(LLVMValueRef pointer);
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* Block order visits reachable blocks once in reverse postorder. The callback
  * marks a block in a fresh set and returns true on its first visit. The output
  * has capacity slots. A zero result reports failure. */
 typedef bool (*mf_air_visit_block)(void *seen, LLVMBasicBlockRef block);
 unsigned mf_air_block_order(LLVMValueRef fn, LLVMBasicBlockRef *out, unsigned capacity,
                             void *seen, mf_air_visit_block visit);
+#endif
 
 /* For emulated 32-lane SIMD groups, all threads must reach a barrier equally
  * often. Bits in uniform_args denote threadgroup-uniform function arguments. */

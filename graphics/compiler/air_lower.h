@@ -121,15 +121,6 @@ bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool
 
 #endif
 
-/* Initial explicit imageblock placement after all shared globals. */
-struct mf_air_imageblock_allocation {
-   uint32_t base, shared_size;
-};
-_Static_assert(sizeof(struct mf_air_imageblock_allocation) == 8 && _Alignof(struct mf_air_imageblock_allocation) == 4 &&
-               offsetof(struct mf_air_imageblock_allocation, shared_size) == 4, "AIR imageblock allocation");
-struct mf_air_imageblock_allocation mf_air_allocate_imageblock(uint32_t shared_size, uint32_t min_w,
-                                                               uint32_t min_h, uint32_t pixel_bytes);
-
 #ifdef PECTIN_AIR_POINTER_TEST
 /* Imageblock argument metadata belongs to the translator. The optional
  * size and base definitions and all results belong to the current shader. */

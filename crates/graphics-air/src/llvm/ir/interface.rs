@@ -6,9 +6,9 @@ use crate::air2nir::interface::{
     self, Error, Input, InputOp, Interface, OutputOp, Plan, Problem, ReturnType, Varyings,
 };
 use crate::llvm::MAX_OPS;
-use crate::nir::{Builder, Def};
+use crate::nir::{Builder, Def, values::Outputs};
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 
 const _: () = {
     assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
@@ -19,14 +19,14 @@ const _: () = {
     assert!(size_of::<Plan>() == 32 && align_of::<Plan>() == 8);
     assert!(offset_of!(Plan, location) == 8 && offset_of!(Plan, components) == 16);
     assert!(offset_of!(Plan, floating) == 24 && offset_of!(Plan, sample) == 27);
-    assert!(size_of::<Error>() == 32 && align_of::<Error>() == 8);
-    assert!(offset_of!(Error, number) == 8 && offset_of!(Error, name) == 24);
 };
 
 // SAFETY: llvm-c/Core.h borrows opaque handles. The callbacks in air2nir.c
 // consume a single plan or shader definition synchronously and never access
 // the borrowed interface or varying table.
 unsafe extern "C" {
+    fn LLVMGlobalGetValueType(function: Handle) -> Handle;
+    fn LLVMGetReturnType(ty: Handle) -> Handle;
     fn LLVMCountParams(function: Handle) -> u32;
     fn LLVMGetParam(function: Handle, index: u32) -> Handle;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
@@ -34,18 +34,46 @@ unsafe extern "C" {
     fn LLVMGetArrayLength2(ty: Handle) -> u64;
     fn pectin_air_input(ctx: Handle, arg: Handle, op: InputOp, plan: &Plan<'_>);
     fn pectin_air_input_value(ctx: Handle, arg: Handle, value: Def<'_>);
-    fn pectin_air_output(ctx: Handle, vars: Handle, op: OutputOp, plan: &Plan<'_>);
+    fn pectin_air_output(ctx: Handle, vars: &mut Outputs<'_>, op: OutputOp, plan: &Plan<'_>);
 }
 
-struct Signature<'a> {
+pub(super) struct Signature<'a, 's> {
     ctx: Handle,
     builder: Builder<'a>,
     function: Value<'a>,
     ret: Handle,
-    vars: Handle,
+    vars: &'s mut Outputs<'a>,
 }
 
-impl<'a> Signature<'a> {
+impl<'a, 's> Signature<'a, 's> {
+    /// # Safety
+    /// The entry belongs to the immutable module and the context owns
+    /// the builder. Native callbacks may only append to the zeroed output
+    /// table through vars and never access the borrowed interface or varyings.
+    pub(super) unsafe fn new(
+        ctx: Handle,
+        builder: Builder<'a>,
+        function: Value<'a>,
+        vars: &'s mut Outputs<'a>,
+    ) -> Self {
+        // SAFETY: The entry is a function. Void has no outputs to bind.
+        let ret = unsafe {
+            let ty = LLVMGetReturnType(LLVMGlobalGetValueType(function.0));
+            if LLVMGetTypeKind(ty) == 0 {
+                core::ptr::null_mut()
+            } else {
+                ty
+            }
+        };
+        Self {
+            ctx,
+            builder,
+            function,
+            ret,
+            vars,
+        }
+    }
+
     fn argument(&self, index: u32) -> Value<'a> {
         // SAFETY: The caller lends a live function for the translation.
         // Only an in-range index can reach LLVMGetParam.
@@ -83,8 +111,8 @@ impl<'a> Signature<'a> {
         }
     }
 
-    fn bind(
-        &self,
+    pub(super) fn bind(
+        self,
         io: &mut Interface,
         mut varyings: Option<&mut Varyings>,
         inputs: Value<'a>,
@@ -128,41 +156,5 @@ impl<'a> Signature<'a> {
             }
         }
         Ok(())
-    }
-}
-
-/// # Safety
-/// Supply a live function, its metadata and optional non-void return type
-/// from one immutable module. The context exclusively owns the builder and
-/// zeroed MAX_AGG output slots. The initialized interface, optional initialized
-/// varying table and writable error slot are disjoint and untouched by native
-/// callbacks. The table is required only for named stage varyings.
-// SAFETY: Sole definition of mf_air_bind_interface in air_analysis.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_bind_interface<'a>(
-    ctx: Handle,
-    builder: Builder<'a>,
-    function: Value<'a>,
-    inputs: Value<'a>,
-    ret: Handle,
-    outputs: Value<'a>,
-    vars: Handle,
-    io: &mut Interface,
-    varyings: Option<&mut Varyings>,
-    error: &mut MaybeUninit<Error<'a>>,
-) -> bool {
-    let signature = Signature {
-        ctx,
-        builder,
-        function,
-        ret,
-        vars,
-    };
-    match signature.bind(io, varyings, inputs, outputs) {
-        Ok(()) => true,
-        Err(reason) => {
-            error.write(reason);
-            false
-        }
     }
 }

@@ -13,6 +13,7 @@ use core::ptr::null;
 use core::ptr::null_mut;
 
 pub(crate) mod constants;
+pub(super) mod entry;
 pub(crate) mod flow;
 pub(crate) mod gep;
 mod interface;

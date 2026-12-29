@@ -1119,6 +1119,7 @@ pectin_air_output(struct ctx *c, struct outputs *o, enum mf_air_output_op op, co
    o->var[o->n++] = var;
 }
 
+#if 0 /* Rust reports interface errors when binding the entry. */
 static void
 interface_error(struct ctx *c, const struct mf_air_io_error *error)
 {
@@ -1157,6 +1158,8 @@ interface_error(struct ctx *c, const struct mf_air_io_error *error)
    case AIR_BAD_VARYINGS:      fail(c, "too many varyings"); break;
    }
 }
+
+#endif
 
 /* ---- memory -------------------------------------------------------------- */
 
@@ -1354,9 +1357,9 @@ pointer_seen(void *data, LLVMValueRef v, bool record)
    struct hash_table *seen = ((struct pointer_walk *)data)->seen;
 #else
 void *
-pectin_air_pointer_table(void)
+pectin_air_pointer_table(struct ctx *c)
 {
-   return _mesa_pointer_hash_table_create(NULL);
+   return _mesa_pointer_hash_table_create(c ? c->vals : NULL);
 }
 
 void
@@ -1366,7 +1369,7 @@ pectin_air_free_pointer_table(void *data)
 }
 
 bool
-pectin_air_pointer_seen(void *data, LLVMValueRef v, bool record)
+pectin_air_pointer_seen(void *data, void *v, bool record)
 {
    struct hash_table *seen = data;
 #endif
@@ -2093,6 +2096,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
  * its (dominated) uses. Switches are removed beforehand by LLVM's lower-switch.
  */
 
+#if 0 /* Rust shares the Mesa identity table adapter with pointer walks. */
 static bool
 visit_block(void *data, LLVMBasicBlockRef block)
 {
@@ -2102,6 +2106,8 @@ visit_block(void *data, LLVMBasicBlockRef block)
    _mesa_hash_table_insert(seen, block, block);
    return true;
 }
+
+#endif
 
 static struct ablock *
 ablock(struct ctx *c, LLVMBasicBlockRef bb)
@@ -2137,9 +2143,13 @@ _Static_assert(sizeof(struct mf_air_calls) == 128 && _Alignof(struct mf_air_call
                offsetof(struct mf_air_calls, fragment) == 120 && offsetof(struct mf_air_calls, opencl) == 121,
                "AIR call metadata");
 
-void mf_air_emit_blocks(struct ctx *c, const struct outputs *outs, struct mf_air_calls *calls,
-                        LLVMBasicBlockRef const *order, unsigned count, bool multi, struct mf_air_values values);
+LLVMBasicBlockRef *
+pectin_air_block_storage(struct ctx *c, unsigned count)
+{
+   return ralloc_array(c->vals, LLVMBasicBlockRef, count);
+}
 
+#if 0 /* The Rust entry orders reachable blocks and drives emission. */
 static void
 emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
 {
@@ -2155,6 +2165,13 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
       fail(c, "cannot order function blocks");
       return;
    }
+#else
+struct mf_air_calls
+pectin_air_map_blocks(struct ctx *c, LLVMBasicBlockRef const *order, unsigned norder, bool multi)
+{
+   nir_builder *b = &c->b;
+   nir_function_impl *impl = b->impl;
+#endif
    c->blocks = _mesa_pointer_hash_table_create(c->vals);
    util_dynarray_init(&c->phis, c->vals);
    util_dynarray_init(&c->aggphis, c->vals);
@@ -2185,12 +2202,25 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
       .gradients = &c->has_gradients, .subgroups = &c->has_subgroups,
       .fragment = b->shader->info.stage == MESA_SHADER_FRAGMENT, .opencl = c->opencl,
    };
+#if 0 /* Original post-emission lowering. */
    mf_air_emit_blocks(c, outs, &calls, order, norder, multi, values(c));
    if (multi && !c->failed) {
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
    }
 }
+
+#else
+   return calls;
+}
+
+void
+pectin_air_lower_blocks(nir_builder *b)
+{
+   nir_lower_goto_ifs(b->shader);
+   nir_lower_vars_to_ssa(b->shader);
+}
+#endif
 
 /* Rust walks the immutable LLVM control flow. These operations own the
  * Mesa cursors, typed temporaries and the shader's value table. */
@@ -2574,7 +2604,6 @@ struct nir_shader *mf_air_translate(struct ctx *c, struct mf_device *dev, const 
                                     const char *name, const struct mf_air_constants *constants,
                                     uint64_t declared[MF_AIR_MAX_FUNCTION_CONSTANTS / 64],
                                     const struct mf_air_linked_function *linked, unsigned linked_count);
-bool mf_air_finish(nir_shader *shader, bool compute, bool private_arrays, bool subgroups, bool int64, bool gradients);
 
 /* ---- entry ----------------------------------------------------------------- */
 
@@ -2636,10 +2665,30 @@ pectin_air_link_depth(struct ctx *c, const char *name)
    fail(c, "visible function %.80s: linked functions call each other more than 8 levels deep", name);
 }
 
+struct mf_air_start {
+   struct mf_air_values values;
+   struct outputs outputs;
+   struct mf_air_interface *io;
+   struct mf_air_varyings *vary;
+   nir_shader *shader;
+   const bool *private_arrays;
+};
+_Static_assert(sizeof(struct mf_air_start) == 288 && _Alignof(struct mf_air_start) == 8 &&
+               offsetof(struct mf_air_start, values) == 0 && offsetof(struct mf_air_start, outputs) == 56 &&
+               offsetof(struct mf_air_start, io) == 256 && offsetof(struct mf_air_start, vary) == 264 &&
+               offsetof(struct mf_air_start, shader) == 272 && offsetof(struct mf_air_start, private_arrays) == 280,
+               "AIR entry state");
+
+#if 0 /* Rust owns entry translation between Mesa setup and cleanup. */
 struct nir_shader *
 pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValueRef fn,
                 unsigned kind, LLVMValueRef inputs, LLVMValueRef outputs)
 {
+#else
+struct mf_air_start
+pectin_air_start(struct ctx *c, struct mf_device *dev, const char *name, unsigned kind)
+{
+#endif
    static const int stages[] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
    const int stage = stages[kind];
    struct mf_air_info *info = c->info;
@@ -2654,8 +2703,10 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
       c->b.shader->info.workgroup_size[2] = 1;
    }
 
+#if 0 /* Rust reads the signature and borrows the zeroed output table. */
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
+#endif
    c->io.stage = kind;
    c->io.opencl = c->opencl;
 #if 0 /* Retained for upstream changes. Rust analyzes the entry in Interface::prepare. */
@@ -2663,16 +2714,30 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
    c->io.int64 = t_int64;
    c->io.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
 #endif
+#if 0
    struct mf_air_io_error error;
    if (!mf_air_bind_interface(c, &c->b, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret,
                               outputs, &outs, &c->io, c->vary, &error))
       interface_error(c, &error);
+#else
+   return (struct mf_air_start){
+      .values = values(c), .io = &c->io, .vary = c->vary, .shader = c->b.shader, .private_arrays = &c->has_priv,
+   };
+}
+
+void
+pectin_air_publish_interface(struct ctx *c)
+{
+   struct mf_air_info *info = c->info;
+   const int stage = c->b.shader->info.stage;
+#endif
    c->tile.uniform_args = c->io.uniform_args;
    info->tg_buffer_mask = c->io.tg_mask;
    info->tile_rt_mask = c->io.tile_mask;
    if (stage == MESA_SHADER_FRAGMENT)
       c->b.shader->info.fs.uses_sample_shading = c->io.per_sample;
 
+#if 0 /* Rust emits the body, places the imageblock and runs final passes. */
    if (!c->failed)
       emit_cfg(c, fn, &outs);
    if (!c->failed && c->info->imageblock_pixel_bytes && c->ib_base_const) {
@@ -2690,6 +2755,26 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
       fail(c, "a 64-bit integer operation has no 32-bit form");
    }
 
+#endif
+}
+
+void
+pectin_air_patch_imageblock(struct ctx *c, uint32_t base)
+{
+   c->info->imageblock_shared_base = base;
+   c->ib_base_const->value[0].u32 = base;
+}
+
+void
+pectin_air_log_int64(struct ctx *c)
+{
+   if (getenv("MFCS_LOG_INT64"))
+      nir_print_shader(c->b.shader, stderr);
+}
+
+nir_shader *
+pectin_air_end(struct ctx *c)
+{
    nir_shader *result = NULL;
    if (!c->failed) {
       nir_validate_shader(c->b.shader, "air2nir");

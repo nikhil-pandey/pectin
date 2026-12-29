@@ -3,13 +3,14 @@
 #[cfg(feature = "comparison")]
 use super::texture::{Call, Script};
 use super::{Builder, Def};
-use crate::air2nir::imageblock::{self, Allocation, Pixel};
+use crate::air2nir::imageblock::Pixel;
 #[cfg(feature = "comparison")]
 use crate::{
-    air2nir::imageblock::{Layout, Output, Status},
+    air2nir::imageblock::{self, Layout, Output, Status},
     llvm::Value,
 };
 use core::ffi::c_void;
+#[cfg(feature = "comparison")]
 use core::mem::{offset_of, size_of};
 #[cfg(feature = "comparison")]
 use core::{ptr::null_mut, slice};
@@ -103,11 +104,6 @@ struct ResultSlot {
     min_h: u32,
 }
 
-const _: () = {
-    assert!(size_of::<Allocation>() == 8 && align_of::<Allocation>() == 4);
-    assert!(offset_of!(Allocation, shared_size) == 4);
-};
-
 #[cfg(feature = "comparison")]
 const _: () = {
     assert!(size_of::<Metadata>() == 48 && align_of::<Metadata>() == 8);
@@ -119,17 +115,6 @@ const _: () = {
     assert!(offset_of!(ResultSlot, slot) == 16 && offset_of!(ResultSlot, min_w) == 20);
     assert!(offset_of!(ResultSlot, min_h) == 24);
 };
-
-// SAFETY: Sole definition of mf_air_allocate_imageblock in air_lower.h.
-#[unsafe(no_mangle)]
-extern "C" fn mf_air_allocate_imageblock(
-    shared_size: u32,
-    min_w: u32,
-    min_h: u32,
-    pixel_bytes: u32,
-) -> Allocation {
-    imageblock::allocate(shared_size, min_w, min_h, pixel_bytes)
-}
 
 /// # Safety
 /// Supply an exclusive builder and a live LLVM call and argument count.

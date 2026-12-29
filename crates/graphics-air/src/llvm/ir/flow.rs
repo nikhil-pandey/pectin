@@ -5,9 +5,13 @@ use super::{
     LLVMIsAInstruction, Value, opcode,
 };
 use crate::air2nir::{flow, pointer};
-use crate::llvm::{Module, pointer::Pointer, translate::report};
+use crate::llvm::{
+    Module,
+    pointer::{Pointer, Table},
+    translate::report,
+};
 use crate::nir::{
-    Local,
+    Builder, Local,
     calls::Calls,
     values::{Outputs, Values},
 };
@@ -146,7 +150,8 @@ unsafe extern "C" fn mf_air_block_uniform(
 /// Supply a live immutable function and a disjoint, writable array of
 /// capacity LLVMBasicBlockRef slots. The callback must accept every block
 /// of this function, update only the supplied visited set and never unwind.
-// SAFETY: Sole definition of mf_air_block_order in air_analysis.h.
+// SAFETY: Sole comparison definition of mf_air_block_order in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_block_order<'m>(
     function: Value<'m>,
@@ -154,6 +159,19 @@ unsafe extern "C" fn mf_air_block_order<'m>(
     capacity: u32,
     seen: Handle,
     visit: unsafe extern "C" fn(Handle, Block<'m>) -> bool,
+) -> u32 {
+    // SAFETY: The caller reserves all capacity slots for this query.
+    // Only blocks reached from this function are passed to visit.
+    unsafe { order(function, out, capacity, |block| visit(seen, block)) }
+}
+
+/// # Safety
+/// The output has capacity writable slots disjoint from the live module.
+unsafe fn order<'m>(
+    function: Value<'m>,
+    out: *mut MaybeUninit<Block<'m>>,
+    capacity: u32,
+    visit: impl FnMut(Block<'m>) -> bool,
 ) -> u32 {
     if capacity == 0 || out.is_null() || !function.present() {
         return 0;
@@ -171,15 +189,20 @@ unsafe extern "C" fn mf_air_block_order<'m>(
     // SAFETY: The caller supplies an exclusive array of opaque pointers.
     // A u32 slot count fits in isize bytes on the driver's 64-bit targets.
     let output = unsafe { slice::from_raw_parts_mut(out, capacity as usize) };
-    flow::reverse_postorder(Block(first, PhantomData), output, |block| {
-        // SAFETY: Only blocks reached from this function's entry are passed.
-        unsafe { visit(seen, block) }
-    })
+    flow::reverse_postorder(Block(first, PhantomData), output, visit)
 }
 
 // SAFETY: llvm-c/Core.h and air2nir.c use opaque pointers. Each adapter
 // operates on a single live function and its exclusive Mesa builder.
 unsafe extern "C" {
+    fn pectin_air_block_storage<'a>(ctx: Handle, capacity: u32) -> *mut MaybeUninit<Block<'a>>;
+    fn pectin_air_map_blocks<'a>(
+        ctx: Handle,
+        order: *const Block<'a>,
+        count: u32,
+        multi: bool,
+    ) -> Calls<'a>;
+    fn pectin_air_lower_blocks(builder: Builder<'_>);
     fn LLVMCountIncoming(phi: Handle) -> u32;
     fn LLVMGetIncomingBlock(phi: Handle, index: u32) -> Handle;
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
@@ -199,16 +222,16 @@ unsafe extern "C" {
     fn pectin_air_phi_cursor(ctx: Handle, pred: Handle) -> bool;
 }
 
-struct Emitter<'a> {
+struct Emitter<'a, 's> {
     ctx: Handle,
-    outputs: &'a Outputs<'a>,
-    calls: &'a mut Calls<'a>,
-    blocks: &'a [Block<'a>],
+    outputs: &'s Outputs<'a>,
+    calls: &'s mut Calls<'a>,
+    blocks: &'s [Block<'a>],
     multi: bool,
-    values: Values<'a>,
+    values: &'s mut Values<'a>,
 }
 
-impl<'a> Emitter<'a> {
+impl<'a> Emitter<'a, '_> {
     fn emit(&mut self, inst: Instruction<'a>) -> bool {
         let value = inst.value();
         if inst.opcode() != opcode::PHI {
@@ -225,7 +248,7 @@ impl<'a> Emitter<'a> {
         if !value.is_pointer() {
             return self.values.define_phi(value);
         }
-        let phi = match pointer::phi(&mut self.values, value) {
+        let phi = match pointer::phi(self.values, value) {
             Ok(phi) => phi,
             Err(message) => {
                 // SAFETY: The diagnostic is static and the context is live.
@@ -330,31 +353,41 @@ impl<'a> Emitter<'a> {
 }
 
 /// # Safety
-/// ctx and the immutable, fully initialized output bindings belong to
-/// one translation. At most MEMBERS outputs are bound. order contains
-/// count live, reachable blocks whose successors are all mapped in ctx.
-/// The array and LLVM module stay immutable throughout emission. The
-/// cache, builder, shader definitions, typed phi temporaries and optional
-/// tile state belong to ctx. Keep every projected field initialized and
-/// live. Only this emitter may mutate them. The same-block callback may
-/// inspect the block map but may not reenter the translator.
-// SAFETY: Sole definition of mf_air_emit_blocks in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_emit_blocks<'a>(
+/// The entry and its metadata belong to one immutable module. The
+/// initialized bindings, cache, builder and optional tile state belong to
+/// the exclusive translation context. The same-block callback only reads
+/// its block map and never reenters translation.
+pub(super) unsafe fn emit<'a>(
     ctx: Handle,
-    outputs: &'a Outputs<'a>,
-    calls: &'a mut Calls<'a>,
-    order: *const Block<'a>,
-    count: u32,
-    multi: bool,
-    values: Values<'a>,
-) {
-    // SAFETY: The caller lends the initialized prefix in reverse postorder.
-    let blocks = unsafe { slice::from_raw_parts(order, count as usize) };
+    function: Value<'a>,
+    outputs: &Outputs<'a>,
+    values: &mut Values<'a>,
+) -> Option<Calls<'a>> {
+    // SAFETY: The entry is live and the arena owns the full pointer array
+    // and a fresh visited set. Release the set before mapping any blocks.
+    let (storage, count, multi) = unsafe {
+        let capacity = LLVMCountBasicBlocks(function.0);
+        let storage = pectin_air_block_storage(ctx, capacity);
+        let mut seen = Table::new(ctx);
+        let count = order(function, storage, capacity, |block| {
+            !seen.seen(block.0, true)
+        });
+        (storage, count, capacity > 1)
+    };
+    if count == 0 {
+        values.error().push(b"cannot order function blocks");
+        return None;
+    }
+    // SAFETY: The initialized prefix contains exactly the reachable blocks
+    // in reverse postorder. Mapping borrows this immutable slice and creates
+    // shader-owned NIR blocks and initialized projections of call state.
+    let blocks = unsafe { slice::from_raw_parts(storage.cast::<Block<'a>>(), count as usize) };
+    // SAFETY: Both the map and the call state live through emission.
+    let mut calls = unsafe { pectin_air_map_blocks(ctx, blocks.as_ptr(), count, multi) };
     let mut emitter = Emitter {
         ctx,
         outputs,
-        calls,
+        calls: &mut calls,
         blocks,
         multi,
         values,
@@ -364,4 +397,12 @@ unsafe extern "C" fn mf_air_emit_blocks<'a>(
     if emitter.blocks() && emitter.stores(false) {
         emitter.stores(true);
     }
+    if values.failed() {
+        return None;
+    }
+    if multi {
+        // SAFETY: All blocks and incoming stores now belong to the shader.
+        unsafe { pectin_air_lower_blocks(values.b) };
+    }
+    Some(calls)
 }

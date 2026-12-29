@@ -36,9 +36,33 @@ type Seen<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool) -> bool;
 // SAFETY: These air2nir.c adapters create, access and destroy a Mesa
 // pointer table. It records identities only, never dereferencing keys.
 unsafe extern "C" {
-    fn pectin_air_pointer_table() -> Handle;
-    fn pectin_air_pointer_seen(data: Handle, value: Value<'_>, record: bool) -> bool;
+    fn pectin_air_pointer_table(ctx: Handle) -> Handle;
+    fn pectin_air_pointer_seen(data: Handle, value: Handle, record: bool) -> bool;
     fn pectin_air_free_pointer_table(data: Handle);
+}
+
+pub(super) struct Table(Handle);
+
+impl Table {
+    /// # Safety
+    /// Supply null for an independent table or a live translation context
+    /// whose allocation arena outlives the table.
+    pub(super) unsafe fn new(ctx: Handle) -> Self {
+        // SAFETY: The caller guarantees the optional arena lifetime.
+        Self(unsafe { pectin_air_pointer_table(ctx) })
+    }
+
+    pub(super) fn seen(&mut self, key: Handle, record: bool) -> bool {
+        // SAFETY: The table is private to this walk and only compares keys.
+        unsafe { pectin_air_pointer_seen(self.0, key, record) }
+    }
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        // SAFETY: The table belongs to this walk and has no other owners.
+        unsafe { pectin_air_free_pointer_table(self.0) };
+    }
 }
 
 impl<'m> Values<'m> {
@@ -48,12 +72,14 @@ impl<'m> Values<'m> {
         inspect: fn(&mut Resolver<'w, 'm>, Value<'m>) -> T,
     ) -> T {
         // SAFETY: Each query has its own table, even after a rejected walk.
-        let data = unsafe { pectin_air_pointer_table() };
-        let mut walk = Resolver { data, values: self };
-        let result = inspect(&mut walk, value);
-        // SAFETY: No walk borrow escapes inspect, including on rejection.
-        unsafe { pectin_air_free_pointer_table(data) };
-        result
+        let table = unsafe { Table::new(core::ptr::null_mut()) };
+        inspect(
+            &mut Resolver {
+                table,
+                values: self,
+            },
+            value,
+        )
     }
 }
 
@@ -65,7 +91,7 @@ pub(crate) trait Walk<'m> {
 }
 
 pub(crate) struct Resolver<'w, 'm> {
-    data: Handle,
+    table: Table,
     values: &'w mut Values<'m>,
 }
 
@@ -83,9 +109,7 @@ impl<'m> Walk<'m> for Resolver<'_, 'm> {
     }
 
     fn seen(&mut self, value: Value<'m>, record: bool) -> bool {
-        // SAFETY: The visited set belongs to the current walk. It stores
-        // only identities of live values and cannot outlive the module.
-        value.present() && unsafe { pectin_air_pointer_seen(self.data, value, record) }
+        value.present() && self.table.seen(value.0, record)
     }
 }
 

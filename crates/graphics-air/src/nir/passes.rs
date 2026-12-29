@@ -141,9 +141,7 @@ unsafe extern "C" fn mf_air_lower_int64(shader: Raw) -> bool {
 /// # Safety
 /// The caller supplies an exclusive shader with a finished CFG, a live
 /// compiler configuration and no outstanding borrows of its definitions.
-// SAFETY: Sole implementation of mf_air_finish in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_finish(
+pub(crate) unsafe fn finish(
     shader: Raw,
     compute: bool,
     private_arrays: bool,

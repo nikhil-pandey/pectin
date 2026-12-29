@@ -45,6 +45,26 @@ const _: () = {
 };
 
 impl<'a> Calls<'a> {
+    pub(crate) fn flags(&self) -> (bool, bool) {
+        // SAFETY: Emission has finished writing these initialized flags.
+        unsafe { (*self.subgroups, *self.gradients) }
+    }
+
+    pub(crate) fn allocation(&self, builder: Builder<'a>) -> Option<imageblock::Allocation> {
+        if self.pixel_bytes == 0 || self.base.0.is_null() {
+            return None;
+        }
+        // SAFETY: Both dimensions belong to the live shader's translation
+        // record, including the minimum size found during call emission.
+        let (width, height) = unsafe { (*self.min_w, *self.min_h) };
+        Some(imageblock::allocate(
+            builder.shared_size(),
+            width,
+            height,
+            self.pixel_bytes,
+        ))
+    }
+
     pub(crate) fn layout(&self) -> imageblock::Layout<'a, '_> {
         let members = self.members.min(8) as usize;
         // SAFETY: The immutable interface arrays are initialized at binding.
