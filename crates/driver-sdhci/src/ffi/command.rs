@@ -74,18 +74,6 @@ impl Host for Callbacks {
 }
 
 /// # Safety
-/// Pair the synchronous, non-throwing write callback with a live context for
-/// the command registers. CMD19 tuning performs the subsequent poll natively.
-// SAFETY: native/command.hpp lends the mapped controller for these writes only.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_start(request: Request, context: *mut c_void, write: Write) {
-    request.start(|register, value| {
-        // SAFETY: The four possible register offsets are fixed by Register.
-        unsafe { write(context, register as u32, value) }
-    });
-}
-
-/// # Safety
 /// Lend a live, immutable callback record with a matching serialized controller
 /// and port. Keep all callbacks synchronous and non-throwing and provide storage
 /// for the requested payload or optional four-word response through return.

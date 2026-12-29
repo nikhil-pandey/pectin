@@ -15,9 +15,6 @@ struct Request {
     unsigned index;
     uint32_t parameter, flags;
     unsigned bytes = 0;
-
-    template<class IO>
-    void start(IO &io) const;
 };
 
 using Write = void (*)(void *, uint32_t, uint32_t) noexcept;
@@ -44,33 +41,27 @@ static_assert(offsetof(Callbacks, recover) == 32 && offsetof(Callbacks, inhibite
 static_assert(offsetof(Callbacks, busy_expired) == 48 && offsetof(Callbacks, receive) == 56);
 static_assert(offsetof(Callbacks, reply) == 64);
 
-extern "C" void pectin_sdhci_start(Request, void *, Write) noexcept;
 extern "C" bool pectin_sdhci_execute(Request, const Callbacks *) noexcept;
-
-// CMD19 tuning issues the request and then polls BRR itself.
-template<class IO>
-void Request::start(IO &io) const {
-    pectin_sdhci_start(*this, &io, [](void *ctx, uint32_t offset, uint32_t value) noexcept {
-        static_cast<IO *>(ctx)->wr32(offset, value);
-    });
-}
 
 constexpr Request read(unsigned index, uint32_t parameter, unsigned bytes) {
     return {index, parameter, 0x3a, bytes};
 }
 
+// Both references may denote the same object. The caller lends this record
+// and its native buffers only for the synchronous command or negotiation.
 template<class IO, class Host>
-bool execute(IO &io, Host &host, Request request, uint32_t *reply, uint8_t *payload) {
-    // Both references may denote the same object. Keep all buffer access
-    // native and lend the context only for this synchronous call.
-    struct Context {
-        IO &io;
-        Host &host;
-        uint32_t *reply;
-        uint8_t *payload;
-        unsigned bytes;
-    } context{io, host, reply, payload, request.bytes};
-    const Callbacks callbacks{
+struct Exchange {
+    IO &io;
+    Host &host;
+    uint32_t *reply;
+    uint8_t *payload;
+    unsigned bytes;
+};
+
+template<class IO, class Host>
+Callbacks callbacks(Exchange<IO, Host> &context) {
+    using Context = Exchange<IO, Host>;
+    return {
         &context,
         [](void *p, uint32_t offset, uint32_t value) noexcept {
             static_cast<Context *>(p)->io.wr32(offset, value);
@@ -92,7 +83,13 @@ bool execute(IO &io, Host &host, Request request, uint32_t *reply, uint8_t *payl
                 for (unsigned i = 0; i < 4; ++i) ctx.reply[i] = ctx.io.rd32(response + i * 4);
         },
     };
-    return pectin_sdhci_execute(request, &callbacks);
+}
+
+template<class IO, class Host>
+bool execute(IO &io, Host &host, Request request, uint32_t *reply, uint8_t *payload) {
+    Exchange<IO, Host> context{io, host, reply, payload, request.bytes};
+    const auto commands = callbacks(context);
+    return pectin_sdhci_execute(request, &commands);
 }
 
 } // namespace pectin::sdhci::command

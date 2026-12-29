@@ -36,8 +36,39 @@ struct Card {
 #ifdef PECTIN_CPP_REFERENCE
     void high_speed() {}
 #else
-    uint16_t hc2 = 0xffff;
-    uint32_t hc1 = 0;
+    uint16_t hc2 = 0xffff, mode_control = 0;
+    uint32_t hc1 = 0, argument = 0, index = 0;
+    void wr32(unsigned offset, uint32_t value) {
+        if (offset == command::argument) argument = value;
+        if (offset == command::issue) index = value >> 24;
+    }
+    uint32_t rd32(unsigned) const { return 0; }
+    bool available(unsigned) const { return true; }
+    void recover() {}
+    void inhibited(unsigned) {}
+    void busy_expired(unsigned) {}
+    void receive(uint8_t *data, unsigned bytes) {
+        assert(index == 6 && bytes == 64);
+        memset(data, 0, bytes);
+        if (argument == 0x00ffffff) {
+            data[13] = caps.access;
+            data[7] = caps.current;
+        } else {
+            const auto mode = bus::Mode(argument & 15);
+            data[16] = select(mode, (argument >> 12) & 15) ? uint8_t(mode) : 15;
+        }
+    }
+    uint32_t poll(command::Event event, uint64_t, unsigned) {
+        if (index == 19) {
+            ++tuning;
+            hc2 = (hc2 & ~0xc0) | (tuned ? 0x80 : 0);
+        }
+        return event;
+    }
+    uint64_t deadline(uint64_t us) const { return us; }
+    bool expired(uint64_t) const { return false; }
+    void log_capabilities(bus::Capabilities) {}
+    void log_tuning(bus::Mode, unsigned, bus::Tuning, bool) {}
     uint16_t read_control2() const { return hc2; }
     void write_control2(uint16_t value) {
         control(bus::Mode(value & 7));
@@ -45,7 +76,10 @@ struct Card {
     }
     uint32_t read_control1() const { return hc1; }
     void write_control1(uint32_t value) { hc1 = value; }
-    uint32_t prepare_clock() const { return 200000000; }
+    uint32_t prepare_clock() {
+        mode_control = hc2;
+        return 200000000;
+    }
     bool start_clock(uint32_t hz, uint32_t) { return clock(hz / 1000000); }
 #endif
     bool verify() { ++checks; return readable; }
@@ -64,10 +98,10 @@ static void speeds() {
         assert(r.mhz == (i & 8 ? 200 : i & 4 ? 100 : 50));
         assert(c.switched == (i & 8 ? 3 : i & 4 ? 2 : i & 16 ? 4 : 1));
 #ifndef PECTIN_CPP_REFERENCE
-        // Check the actual register writes from the 0xffff starting value.
+        // Check the actual register writes from 0xffff before CMD19 updates HC2.
         assert(c.hc1 == 4);
-        if (c.switched == bus::sdr104) assert(c.hc2 == 0xfffb);
-        if (c.switched == bus::sdr50) assert(c.hc2 == 0xff7a);
+        if (c.switched == bus::sdr104) assert(c.mode_control == 0xfffb);
+        if (c.switched == bus::sdr50) assert(c.mode_control == 0xff7a);
 #endif
     }
 #ifdef PECTIN_CPP_REFERENCE

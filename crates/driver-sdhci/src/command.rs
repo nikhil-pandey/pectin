@@ -12,7 +12,7 @@ use Register::*;
 
 const COMPLETE: u32 = 1;
 const FINISHED: u32 = 2;
-const READABLE: u32 = 32;
+pub(crate) const READABLE: u32 = 32;
 const ERROR: u32 = 0x8000;
 const TIMEOUT: u64 = 100_000;
 const BUSY_TIMEOUT: u64 = 500_000;

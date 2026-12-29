@@ -2,7 +2,9 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::bus::{self, Capabilities, Health, Port};
+use super::command::Callbacks;
+use crate::bus::{self, Capabilities, Health, Port, SwitchStatus, Tuning};
+use crate::command::Host;
 
 #[repr(C)]
 pub struct Selection {
@@ -11,19 +13,28 @@ pub struct Selection {
 }
 
 #[repr(C)]
-pub struct Card {
+pub struct Tuner<'a> {
     context: *mut c_void,
-    capabilities: unsafe extern "C" fn(*mut c_void) -> Capabilities,
-    time_left: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
-    select: unsafe extern "C" fn(*mut c_void, u8, u32) -> bool,
+    commands: &'a Callbacks,
     read_control2: unsafe extern "C" fn(*mut c_void) -> u16,
     write_control2: unsafe extern "C" fn(*mut c_void, u16),
+    deadline: unsafe extern "C" fn(*mut c_void, u64) -> u64,
+    expired: unsafe extern "C" fn(*mut c_void, u64) -> bool,
+}
+
+#[repr(C)]
+pub struct Card<'a> {
+    context: *mut c_void,
+    tuner: &'a Tuner<'a>,
+    status: *const [u8; 64],
+    log_capabilities: unsafe extern "C" fn(*mut c_void, Capabilities),
+    time_left: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
     read_control1: unsafe extern "C" fn(*mut c_void) -> u32,
     write_control1: unsafe extern "C" fn(*mut c_void, u32),
     prepare_clock: unsafe extern "C" fn(*mut c_void) -> u32,
     start_clock: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
     verify: unsafe extern "C" fn(*mut c_void) -> bool,
-    tune_and_verify: unsafe extern "C" fn(*mut c_void, u8, u32) -> bool,
+    log_tuning: unsafe extern "C" fn(*mut c_void, u8, u32, Tuning, bool),
 }
 
 const _: () = {
@@ -33,29 +44,24 @@ const _: () = {
     assert!(offset_of!(Health, commands) == 0 && offset_of!(Health, failures) == 8);
     assert!(size_of::<Selection>() == 16 && align_of::<Selection>() == 8);
     assert!(offset_of!(Selection, name) == 0 && offset_of!(Selection, mhz) == 8);
-    assert!(size_of::<Card>() == 96 && align_of::<Card>() == 8);
-    assert!(offset_of!(Card, context) == 0 && offset_of!(Card, capabilities) == 8);
-    assert!(offset_of!(Card, time_left) == 16 && offset_of!(Card, select) == 24);
-    assert!(offset_of!(Card, read_control2) == 32 && offset_of!(Card, write_control2) == 40);
-    assert!(offset_of!(Card, read_control1) == 48 && offset_of!(Card, write_control1) == 56);
-    assert!(offset_of!(Card, prepare_clock) == 64 && offset_of!(Card, start_clock) == 72);
-    assert!(offset_of!(Card, verify) == 80 && offset_of!(Card, tune_and_verify) == 88);
+    assert!(size_of::<Tuning>() == 8 && align_of::<Tuning>() == 4);
+    assert!(offset_of!(Tuning, loops) == 0 && offset_of!(Tuning, tuned) == 4);
+    assert!(size_of::<Tuner>() == 48 && align_of::<Tuner>() == 8);
+    assert!(offset_of!(Tuner, context) == 0 && offset_of!(Tuner, commands) == 8);
+    assert!(offset_of!(Tuner, read_control2) == 16 && offset_of!(Tuner, write_control2) == 24);
+    assert!(offset_of!(Tuner, deadline) == 32 && offset_of!(Tuner, expired) == 40);
+    assert!(size_of::<Card>() == 88 && align_of::<Card>() == 8);
+    assert!(offset_of!(Card, context) == 0 && offset_of!(Card, tuner) == 8);
+    assert!(offset_of!(Card, status) == 16 && offset_of!(Card, log_capabilities) == 24);
+    assert!(offset_of!(Card, time_left) == 32 && offset_of!(Card, read_control1) == 40);
+    assert!(offset_of!(Card, write_control1) == 48 && offset_of!(Card, prepare_clock) == 56);
+    assert!(offset_of!(Card, start_clock) == 64 && offset_of!(Card, verify) == 72);
+    assert!(offset_of!(Card, log_tuning) == 80);
 };
 
-impl Port for Card {
-    fn capabilities(&self) -> Capabilities {
-        // SAFETY: The paired C++ card stays live and serialized during negotiation.
-        unsafe { (self.capabilities)(self.context) }
-    }
-
-    fn time_left(&self, stage: &'static CStr) -> bool {
-        // SAFETY: The live card receives a static NUL-terminated stage name.
-        unsafe { (self.time_left)(self.context, stage.as_ptr()) }
-    }
-
-    fn select(&self, mode: u8, limit: u32) -> bool {
-        // SAFETY: The paired callback takes the mode and current limit by value.
-        unsafe { (self.select)(self.context, mode, limit) }
+impl bus::Tuner for Tuner<'_> {
+    fn commands(&self) -> &impl Host {
+        self.commands
     }
 
     fn read_control2(&self) -> u16 {
@@ -66,6 +72,38 @@ impl Port for Card {
     fn write_control2(&self, value: u16) {
         // SAFETY: The native mapping stays exclusive across the read and write.
         unsafe { (self.write_control2)(self.context, value) }
+    }
+
+    fn deadline(&self, us: u64) -> u64 {
+        // SAFETY: The native timer returns a tick count by value.
+        unsafe { (self.deadline)(self.context, us) }
+    }
+
+    fn expired(&self, end: u64) -> bool {
+        // SAFETY: The same live timer compares the saved tick count.
+        unsafe { (self.expired)(self.context, end) }
+    }
+}
+
+impl Port for Card<'_> {
+    fn tuner(&self) -> &impl bus::Tuner {
+        self.tuner
+    }
+
+    fn switch_status(&self) -> SwitchStatus {
+        // SAFETY: A successful CMD6 filled the native 64-byte buffer and ran
+        // the PIO barrier. Copy the fields before the next command can write.
+        SwitchStatus::decode(unsafe { &*self.status })
+    }
+
+    fn log_capabilities(&self, caps: Capabilities) {
+        // SAFETY: The paired card logs a copy of the two capability bytes.
+        unsafe { (self.log_capabilities)(self.context, caps) }
+    }
+
+    fn time_left(&self, stage: &'static CStr) -> bool {
+        // SAFETY: The live card receives a static NUL-terminated stage name.
+        unsafe { (self.time_left)(self.context, stage.as_ptr()) }
     }
 
     fn read_control1(&self) -> u32 {
@@ -93,9 +131,9 @@ impl Port for Card {
         unsafe { (self.verify)(self.context) }
     }
 
-    fn tune_and_verify(&self, mode: u8, limit: u32) -> bool {
-        // SAFETY: Tuning uses the live card and native-owned memory as above.
-        unsafe { (self.tune_and_verify)(self.context, mode, limit) }
+    fn log_tuning(&self, mode: u8, limit: u32, result: Tuning, verified: bool) {
+        // SAFETY: The live card logs these results by value and owns its MMIO.
+        unsafe { (self.log_tuning)(self.context, mode, limit, result, verified) }
     }
 }
 
@@ -118,12 +156,22 @@ pub extern "C" fn pectin_sdhci_slower(mhz: u32) -> u32 {
 }
 
 /// # Safety
-/// Lend an immutable callback record paired with a live, serialized card for
-/// the entire call. All callbacks must be synchronous and non-throwing.
+/// Lend immutable callback tables paired with a live, serialized controller.
+/// All callbacks must be synchronous and non-throwing.
+// SAFETY: native/bus.hpp retains the command context until tuning returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_sdhci_tune(tuner: &Tuner<'_>) -> Tuning {
+    bus::tune(tuner)
+}
+
+/// # Safety
+/// Lend immutable callback tables paired with a live, serialized card for the
+/// entire call. All callbacks must be synchronous and non-throwing. Each CMD6
+/// receive must fill the same 64-byte status buffer, exclusively during PIO.
 // SAFETY: native/bus.hpp supplies the record and retains the card and its I/O buffers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sdhci_negotiate(
-    card: &Card,
+    card: &Card<'_>,
     low_voltage: bool,
     requested: i32,
     speed_limit: u32,

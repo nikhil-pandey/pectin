@@ -1,9 +1,13 @@
-//! Bus negotiation from drivers/storage/sdhci/bus.hpp at fa7c578.
+//! Bus negotiation from drivers/storage/sdhci/bus.hpp at fa7c578 and
+//! CMD6/CMD19 from drivers/storage/sdhci/sdhci_bcm2712.cpp at 7891679.
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
 
-use crate::transfer::internal_clock;
+use crate::{
+    command::{Host, READABLE, Register, Request},
+    transfer::internal_clock,
+};
 
 // CMD6 group 1 access codes also select the speed in Host Control 2.
 const HIGH_SPEED: u8 = 1;
@@ -11,6 +15,7 @@ const SDR50: u8 = 2;
 const SDR104: u8 = 3;
 const DDR50: u8 = 4;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Capabilities {
     pub access: u8,
@@ -55,25 +60,129 @@ pub fn slower(mhz: u32) -> u32 {
     }
 }
 
-pub trait Port {
-    fn capabilities(&self) -> Capabilities;
-    fn time_left(&self, stage: &'static CStr) -> bool;
-    fn select(&self, mode: u8, limit: u32) -> bool;
+pub trait Tuner {
+    fn commands(&self) -> &impl Host;
     fn read_control2(&self) -> u16;
     fn write_control2(&self, value: u16);
+    fn deadline(&self, us: u64) -> u64;
+    fn expired(&self, end: u64) -> bool;
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Tuning {
+    pub loops: u32,
+    pub tuned: bool,
+}
+
+pub trait Port {
+    fn tuner(&self) -> &impl Tuner;
+    fn switch_status(&self) -> SwitchStatus;
+    fn log_capabilities(&self, caps: Capabilities);
+    fn time_left(&self, stage: &'static CStr) -> bool;
     fn read_control1(&self) -> u32;
     fn write_control1(&self, value: u32);
     fn prepare_clock(&self) -> u32;
     fn start_clock(&self, target_hz: u32, control: u32) -> bool;
     fn verify(&self) -> bool;
-    fn tune_and_verify(&self, mode: u8, limit: u32) -> bool;
+    fn log_tuning(&self, mode: u8, limit: u32, result: Tuning, verified: bool);
+}
+
+// CMD6 and CMD19 both request a single 64-byte block with an R1 response.
+fn read_block(index: u32, parameter: u32) -> Request {
+    Request {
+        index,
+        parameter,
+        flags: 0x3a,
+        bytes: 64,
+    }
+}
+
+pub struct SwitchStatus {
+    caps: Capabilities,
+    selected: u8,
+}
+
+impl SwitchStatus {
+    pub fn decode(bytes: &[u8; 64]) -> Self {
+        Self {
+            caps: Capabilities {
+                access: bytes[13],
+                current: bytes[7],
+            },
+            selected: bytes[16] & 15,
+        }
+    }
+}
+
+fn switch(card: &impl Port, parameter: u32) -> Option<SwitchStatus> {
+    read_block(6, parameter)
+        .execute(card.tuner().commands())
+        .then(|| card.switch_status())
+}
+
+fn capabilities(card: &impl Port) -> Capabilities {
+    if let Some(status) = switch(card, 0x00ff_ffff) {
+        card.log_capabilities(status.caps);
+        status.caps
+    } else {
+        Capabilities {
+            access: 3,
+            current: 1,
+        }
+    }
+}
+
+fn select(card: &impl Port, mode: u8, limit: u32) -> bool {
+    let parameter = 0x80ff_0ff0 | ((limit & 15) << 12) | u32::from(mode & 15);
+    switch(card, parameter).is_some_and(|status| status.selected == mode & 15)
+}
+
+pub fn tune(port: &impl Tuner) -> Tuning {
+    const EXECUTE: u16 = 0x40;
+    const TUNED: u16 = 0x80;
+    let host = port.commands();
+    if !host.available(3) {
+        return Tuning::default();
+    }
+    port.write_control2(port.read_control2() | EXECUTE);
+    let end = port.deadline(150_000);
+    // Report the loop counter verbatim, including 41 on exhaustion.
+    let mut loops = 1;
+    let mut tuned = false;
+    while loops <= 40 && !port.expired(end) {
+        // CMD19 polls Buffer Read Ready itself. The controller consumes
+        // the tuning block without a host payload read.
+        read_block(19, 0).start(|register, value| host.write(register, value));
+        let status = host.poll(READABLE, 10_000, 0);
+        if status != 0 {
+            host.write(Register::Interrupt, status);
+        }
+        let control = port.read_control2();
+        if control & EXECUTE == 0 {
+            tuned = control & TUNED != 0;
+            break;
+        }
+        loops += 1;
+    }
+    host.write(Register::Interrupt, u32::MAX);
+    host.recover();
+    Tuning { loops, tuned }
+}
+
+fn tune_and_verify(card: &impl Port, mode: u8, limit: u32) -> bool {
+    let result = tune(card.tuner());
+    let ready = result.tuned && card.verify();
+    card.log_tuning(mode, limit, result, ready);
+    ready
 }
 
 fn control(card: &impl Port, mode: u8) {
     // Keep the tuned clock on the first SDR104 attempt.
     let clear = if mode == SDR104 { 7 } else { 0x87 };
-    let old = card.read_control2();
-    card.write_control2((old & !clear) | u16::from(mode));
+    let tuner = card.tuner();
+    let old = tuner.read_control2();
+    tuner.write_control2((old & !clear) | u16::from(mode));
 }
 
 fn high_speed(card: &impl Port) {
@@ -105,7 +214,7 @@ pub fn negotiate(
         _ => 200,
     };
     if low_voltage && max >= 50 {
-        let caps = card.capabilities();
+        let caps = capabilities(card);
         let current = limit(caps.current);
         for (mode, mhz, stage, name) in [
             (SDR104, 200, None, c"UHS-SDR104"),
@@ -116,7 +225,7 @@ pub fn negotiate(
             if stage.is_some_and(|stage| !card.time_left(stage)) {
                 return (None, 0);
             }
-            if mhz > max || caps.access & (1 << mode) == 0 || !card.select(mode, current) {
+            if mhz > max || caps.access & (1 << mode) == 0 || !select(card, mode, current) {
                 continue;
             }
             control(card, mode);
@@ -128,7 +237,7 @@ pub fn negotiate(
                 if !card.verify() {
                     continue;
                 }
-            } else if !card.tune_and_verify(mode, current) {
+            } else if !tune_and_verify(card, mode, current) {
                 clock(card, 25);
                 continue;
             }
@@ -139,7 +248,7 @@ pub fn negotiate(
     let mut name = c"DS-25";
     let mut mhz = max.min(50);
     if mhz > 25 {
-        if card.select(HIGH_SPEED, 0) {
+        if select(card, HIGH_SPEED, 0) {
             high_speed(card);
             if low_voltage {
                 control(card, HIGH_SPEED);

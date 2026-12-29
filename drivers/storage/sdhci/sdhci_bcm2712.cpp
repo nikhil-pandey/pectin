@@ -112,17 +112,20 @@ struct Deadline {
         __asm__ volatile("isb\nmrs %0, cntvct_el0" : "=r"(now));
         end = now + (us * freq + 999999ULL) / 1000000ULL;
     }
-    bool expired() const noexcept {
+    static bool reached(uint64_t end) noexcept {
         uint64_t now = 0;
         __asm__ volatile("isb\nmrs %0, cntvct_el0" : "=r"(now));
         return static_cast<int64_t>(now - end) >= 0;
     }
+    bool expired() const noexcept { return reached(end); }
 };
 
 /* SDHCI Host Control 2 (16-bit @ 0x3E) bits */
 inline constexpr uint16_t kHc2Sig1v8    = 0x0008u;
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint16_t kHc2ExecTune  = 0x0040u;
 inline constexpr uint16_t kHc2TunedClk  = 0x0080u;
+#endif
 
 /* SDHCI command response flags (placed in upper 16 bits of command::issue) */
 inline constexpr uint32_t kRespNone    = 0x00u;
@@ -523,6 +526,7 @@ bool switch_to_1v8_signaling() noexcept {
 }
 
 /* SDHCI v3.0 Hardware CMD19 64-byte Sampling Clock Tuning (for SDR104 / SDR50) */
+#ifdef PECTIN_CPP_REFERENCE
 bool execute_tuning(uint32_t *out_loops) noexcept {
     if (!wait_inhibit(0x03u, 500u)) return false;
 
@@ -557,6 +561,23 @@ bool switch_cmd6_mode(uint32_t access_mode, uint32_t cur_limit) noexcept {
     if (!read_small_pio(6u, arg, 64u, status)) return false;
     return ((status[16] & 0x0Fu) == (access_mode & 0x0Fu));
 }
+#else
+struct TuningPort : CardPort {
+    uint32_t rd32(unsigned offset) const { return g_ctl.mmio.rd32(offset); }
+    void wr32(unsigned offset, uint32_t value) const { g_ctl.mmio.wr32(offset, value); }
+    uint16_t read_control2() const { return g_ctl.mmio.rd16(kRegHostCtl2_16); }
+    void write_control2(uint16_t value) const { g_ctl.mmio.wr16(kRegHostCtl2_16, value); }
+    uint64_t deadline(uint64_t us) const { return Deadline(us).end; }
+    bool expired(uint64_t end) const { return Deadline::reached(end); }
+};
+
+bool execute_tuning(uint32_t *out_loops) noexcept {
+    TuningPort port;
+    const auto result = bus::tune(port);
+    if (result.loops && out_loops) *out_loops = result.loops;
+    return result.tuned;
+}
+#endif
 
 /* =========================================================================
  * Data Transfer Engines: 64-bit ADMA2 Scatter-Gather Direct DMA + PIO Fallback
@@ -981,6 +1002,7 @@ CardDetect detect_card() noexcept {
 #endif
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 struct CardBus {
     bus::Capabilities capabilities() const {
         uint8_t data[64]{};
@@ -989,8 +1011,14 @@ struct CardBus {
         return {data[13], data[7]};
     }
 
-    bool time_left(const char *name) const { return pass_budget_ok(name); }
     bool select(bus::Mode mode, unsigned limit) const { return switch_cmd6_mode(mode, limit); }
+#else
+struct CardBus : TuningPort {
+    void log_capabilities(bus::Capabilities caps) const {
+        klog("[pectin:sd] CMD6 caps: access_g1=0x%02x curlim_g4=0x%02x\n", caps.access, caps.current);
+    }
+#endif
+    bool time_left(const char *name) const { return pass_budget_ok(name); }
     bool verify() const { return verify_lba0_gpt(); }
 
 #ifdef PECTIN_CPP_REFERENCE
@@ -1003,8 +1031,6 @@ struct CardBus {
         g_ctl.mmio.wr32(kRegHostCtl1, g_ctl.mmio.rd32(kRegHostCtl1) | 4u);
     }
 #else
-    uint16_t read_control2() const { return g_ctl.mmio.rd16(kRegHostCtl2_16); }
-    void write_control2(uint16_t value) const { g_ctl.mmio.wr16(kRegHostCtl2_16, value); }
     uint32_t read_control1() const { return g_ctl.mmio.rd32(kRegHostCtl1); }
     void write_control1(uint32_t value) const { g_ctl.mmio.wr32(kRegHostCtl1, value); }
     uint32_t prepare_clock() const {
@@ -1014,10 +1040,16 @@ struct CardBus {
     bool start_clock(uint32_t hz, uint32_t control) const { return enable_clock(hz, control); }
 #endif
 
+#ifdef PECTIN_CPP_REFERENCE
     bool tune_and_verify(bus::Mode mode, unsigned current) const {
         uint32_t loops = 0;
         const bool tuned = execute_tuning(&loops);
         const bool ready = tuned && verify();
+#else
+    void log_tuning(bus::Mode mode, unsigned current, bus::Tuning result, bool ready) const {
+        const uint32_t loops = result.loops;
+        const bool tuned = result.tuned;
+#endif
         if (ready && mode == bus::sdr104)
             klog("[pectin:sd] SDR104 200MHz TUNED & VERIFIED! (loops=%u HC2=0x%04x curLim=%u)\n",
                  loops, g_ctl.mmio.rd16(kRegHostCtl2_16), current);
@@ -1027,7 +1059,9 @@ struct CardBus {
         else if (mode == bus::sdr104)
             klog("[pectin:sd] SDR104 tuning/verify failed (tuned=%d loops=%u) -> trying SDR50\n",
                  tuned ? 1 : 0, loops);
+#ifdef PECTIN_CPP_REFERENCE
         return ready;
+#endif
     }
 };
 
