@@ -1,18 +1,8 @@
 //! Render variant compilation. Only the native callbacks touch Mesa shaders,
 //! worker storage, clocks or the pipeline's lock.
 use super::{Variant, VertexResult, VertexStep, finish_vertex};
-pub(crate) use crate::render::stage::Bindings;
+use crate::render::stage::VariantKey;
 use core::mem::offset_of;
-
-#[repr(C)]
-#[derive(Default)]
-pub(crate) struct Candidate {
-    state: u8,
-    layer: u8,
-    points: u8,
-    current: bool,
-    ok: bool,
-}
 
 #[repr(u8)]
 pub(crate) enum Probe {
@@ -24,29 +14,33 @@ pub(crate) enum Probe {
 
 // The list is newest first. Until a variant publishes Done, its shader
 // records may still be changing on another thread.
-pub(crate) fn lender<'a>(
-    bindings: &Bindings,
-    layer: u8,
-    points: u8,
+pub(crate) fn lender<'a, T: Copy + Eq>(
+    requested: T,
+    key: &VariantKey,
     compiled_fragment: bool,
-    mut candidates: impl Iterator<Item = (Candidate, &'a Bindings)>,
-    mut probe: impl FnMut(Probe) -> bool,
-) -> bool {
+    mut candidates: impl Iterator<Item = (T, Variant, bool, &'a VariantKey)>,
+    mut probe: impl FnMut(T, Probe) -> bool,
+) -> Option<T> {
     use Probe::*;
-    layer == 0
-        && candidates.any(|(other, key)| {
-            !other.current
-                && other.state == Variant::Done as u8
-                && other.ok
-                && other.layer == 0
-                && other.points == points
-                && key == bindings
-                && if compiled_fragment {
-                    probe(Compatible)
-                } else {
-                    probe(HasProgram) && !probe(Borrowed) && probe(InputsMatch)
-                }
-        })
+    let (bindings, layer, points) = key.vertex();
+    if layer != 0 {
+        return None;
+    }
+    candidates.find_map(|(entry, state, ok, other)| {
+        if entry == requested || !matches!(state, Variant::Done) || !ok {
+            return None;
+        }
+        let (other_bindings, other_layer, other_points) = other.vertex();
+        if other_layer != 0 || other_points != points || other_bindings != bindings {
+            return None;
+        }
+        let compatible = if compiled_fragment {
+            probe(entry, Compatible)
+        } else {
+            probe(entry, HasProgram) && !probe(entry, Borrowed) && probe(entry, InputsMatch)
+        };
+        compatible.then_some(entry)
+    })
 }
 
 #[repr(u8)]
@@ -196,10 +190,6 @@ pub(crate) fn run(
 }
 
 const _: () = {
-    assert!(size_of::<Candidate>() == 5 && align_of::<Candidate>() == 1);
-    assert!(offset_of!(Candidate, state) == 0 && offset_of!(Candidate, layer) == 1);
-    assert!(offset_of!(Candidate, points) == 2 && offset_of!(Candidate, current) == 3);
-    assert!(offset_of!(Candidate, ok) == 4);
     assert!(size_of::<Options>() == 5 && align_of::<Options>() == 1);
     assert!(offset_of!(Options, layer) == 0 && offset_of!(Options, points) == 1);
     assert!(offset_of!(Options, xr) == 2 && offset_of!(Options, writes_color) == 3);

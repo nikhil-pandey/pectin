@@ -46,23 +46,8 @@ struct pectin_compile_queue {
    struct rp_job *head, *tail;
 };
 
-/* Scan immutable vertex bindings under the pipeline lock. The probe reads
- * the cursor's native shader only after the variant has been published. */
-struct vertex_bindings;
-struct pectin_vs_candidate {
-   uint8_t state, layer, points;
-   bool current, ok;
-};
-_Static_assert(sizeof(struct pectin_vs_candidate) == 5 && _Alignof(struct pectin_vs_candidate) == 1 &&
-               offsetof(struct pectin_vs_candidate, state) == 0 && offsetof(struct pectin_vs_candidate, layer) == 1 &&
-               offsetof(struct pectin_vs_candidate, points) == 2 && offsetof(struct pectin_vs_candidate, current) == 3 &&
-               offsetof(struct pectin_vs_candidate, ok) == 4, "vertex candidate");
 enum { RP_PROBE_COMPATIBLE = 0, RP_PROBE_PROGRAM = 1, RP_PROBE_BORROWED = 2, RP_PROBE_INPUTS = 3 };
-bool pectin_vs_lender(const struct vertex_bindings *, uint8_t layer, uint8_t points, bool compiled_fragment,
-                      void *context, const struct vertex_bindings *(*next)(void *, struct pectin_vs_candidate *),
-                      bool (*probe)(void *, uint8_t));
-enum { RP_PREDICT_LENDER = 0, RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
-bool pectin_start_vertex(bool enabled, bool valid, void *context, bool (*perform)(void *, uint8_t));
+enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
 
 struct pectin_compile_options {
    uint8_t layer, points;
@@ -665,15 +650,31 @@ _Static_assert(sizeof(struct pectin_variant_lookup) == 80 && _Alignof(struct pec
                offsetof(struct pectin_variant_lookup, status) == 64 &&
                offsetof(struct pectin_variant_lookup, check) == 72, "pectin_variant_lookup");
 
-struct pectin_variant_ops {
+/* Both searches use the same locked list. Only completed shaders reach
+ * the compatibility probes. The fragment input callback can start a
+ * worker on a private clone. The caller joins it before reusing the job. */
+struct pectin_lender_ops {
    const struct pectin_variant_lookup *lookup;
+   const struct rp_key *(*key)(const struct rp_variant *);
+   bool (*probe)(const struct rp_variant *, const struct rp_variant *, const struct mf_fs_inputs *, uint8_t);
+   bool (*predict)(void *, uint8_t);
+};
+_Static_assert(sizeof(struct pectin_lender_ops) == 32 && _Alignof(struct pectin_lender_ops) == 8 &&
+               offsetof(struct pectin_lender_ops, lookup) == 0 && offsetof(struct pectin_lender_ops, key) == 8 &&
+               offsetof(struct pectin_lender_ops, probe) == 16 && offsetof(struct pectin_lender_ops, predict) == 24,
+               "pectin_lender_ops");
+bool pectin_start_vertex(const struct pectin_lender_ops *, struct mfrp_pipeline *, const struct rp_variant *,
+                          const struct mf_fs_inputs *, bool enabled, bool valid, void *prediction);
+
+struct pectin_variant_ops {
+   const struct pectin_lender_ops *lenders;
    struct mfcs_texture *(*prediction)(void **);
    void (*free_prediction)(void *);
    struct pectin_variant_values (*values)(struct mfrp_pipeline *, const struct mfrp_draw_state *);
    bool (*request)(void *, uint8_t);
    struct pectin_compile_options (*begin)(void *, struct mfrp_pipeline *, struct rp_variant *);
    bool (*compile)(void *, uint8_t, uint8_t);
-   bool (*vertex)(void *, uint8_t);
+   bool (*vertex)(void *, uint8_t, const struct rp_variant *);
    void (*publish)(void *, uint8_t);
    uint8_t (*advance)(void *, uint8_t);
    bool (*configured)(const struct mfrp_pipeline *);
@@ -681,7 +682,7 @@ struct pectin_variant_ops {
    void (*failure)(const struct mfrp_pipeline *, char *, size_t);
 };
 _Static_assert(sizeof(struct pectin_variant_ops) == 104 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, lookup) == 0 &&
+               offsetof(struct pectin_variant_ops, lenders) == 0 &&
                offsetof(struct pectin_variant_ops, prediction) == 8 &&
                offsetof(struct pectin_variant_ops, free_prediction) == 16 &&
                offsetof(struct pectin_variant_ops, values) == 24 &&

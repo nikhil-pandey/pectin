@@ -2996,52 +2996,68 @@ rp_vs_thread(void *data)
 
 static bool rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached);
 
-struct rp_lender_search {
-   const struct rp_variant *requested, *next, *candidate;
-   const struct mf_render_pipeline *fs_only;
-   const struct mf_fs_inputs *inputs;
-};
-
-static const struct vertex_bindings *
-rp_lender_next(void *context, struct pectin_vs_candidate *out)
-{
-   struct rp_lender_search *search = context;
-   const struct rp_variant *v = search->next;
-   if (!v)
-      return NULL;
-   search->candidate = v;
-   search->next = v->next;
-   *out = (struct pectin_vs_candidate){
-      .state = v->state, .layer = v->key.layer_prim, .points = v->key.points,
-      .current = v == search->requested, .ok = v->ok,
-   };
-   return &v->key.vertex;
-}
-
-static bool
-rp_lender_probe(void *context, uint8_t probe)
-{
-   const struct rp_lender_search *search = context;
-   const struct mf_render_pipeline *rp = &search->candidate->rp;
-   switch (probe) {
-   case RP_PROBE_COMPATIBLE: return mf_pipeline_vs_compatible(rp, search->fs_only);
-   case RP_PROBE_PROGRAM: return rp->vs.prog_data != NULL;
-   case RP_PROBE_BORROWED: return rp->vs_borrowed;
-   case RP_PROBE_INPUTS: return mf_pipeline_fs_inputs_equal(rp, search->inputs);
-   default: return false;
-   }
-}
-
+#if 0 /* Retain the native lookup and input callback from ee579de for upstream comparison. */
+/* The borrowable vertex stage of another compiled variant of p whose FS reads
+ * the given varyings (in), or NULL. */
 static const struct rp_variant *
 rp_vs_lender(struct mfrp_pipeline *p, const struct rp_variant *v, const struct mf_render_pipeline *fs_only,
              const struct mf_fs_inputs *in)
 {
+   const struct rp_variant *lender = NULL;
    pthread_mutex_lock(&p->lock);
-   struct rp_lender_search search = { .requested = v, .next = p->variants, .fs_only = fs_only, .inputs = in };
-   const bool found = pectin_vs_lender(&v->key.vertex, v->key.layer_prim, v->key.points, fs_only != NULL,
-                                       &search, rp_lender_next, rp_lender_probe);
+   for (const struct rp_variant *o = p->variants; o && !lender; o = o->next)
+      if (o != v && o->state == RP_V_DONE && o->ok && !o->key.layer_prim && !v->key.layer_prim &&
+          o->key.points == v->key.points &&
+          !memcmp(&o->key.vertex, &v->key.vertex, sizeof(v->key.vertex)) &&
+          (fs_only ? mf_pipeline_vs_compatible(&o->rp, fs_only)
+                   : (o->rp.vs.prog_data && !o->rp.vs_borrowed && mf_pipeline_fs_inputs_equal(&o->rp, in))))
+         lender = o;
    pthread_mutex_unlock(&p->lock);
-   return found ? search.candidate : NULL;
+   return lender;
+}
+
+/* Called on the FS compiling thread once its input slots are known: start the
+ * render VS unless another variant's vertex stage will be borrowed. */
+static void
+rp_fs_inputs_known(void *ctx, const struct mf_fs_inputs *in)
+{
+   struct rp_vs_job *j = ctx;
+   /* MFRP_VS_ALONGSIDE=0: compile the VS after the FS (for measurements) */
+   if (getenv("MFRP_VS_ALONGSIDE") && atoi(getenv("MFRP_VS_ALONGSIDE")) == 0)
+      return;
+   if (!in->valid || rp_vs_lender(j->p, j->v, NULL, in))
+      return;
+   j->in = *in;
+   j->clone = nir_shader_clone(NULL, j->vs);
+   if (!rp_thread_start(&j->t, rp_vs_thread, j, false)) {
+      ralloc_free(j->clone);
+      j->clone = NULL;
+      return;
+   }
+   j->started = true;
+}
+#endif
+
+static const struct pectin_lender_ops rp_lenders;
+
+static const struct rp_key *
+rp_variant_key(const struct rp_variant *v)
+{
+   return &v->key;
+}
+
+static bool
+rp_lender_shader(const struct rp_variant *candidate, const struct rp_variant *requested,
+                 const struct mf_fs_inputs *inputs, uint8_t probe)
+{
+   const struct mf_render_pipeline *rp = &candidate->rp;
+   switch (probe) {
+   case RP_PROBE_COMPATIBLE: return mf_pipeline_vs_compatible(rp, &requested->rp);
+   case RP_PROBE_PROGRAM: return rp->vs.prog_data != NULL;
+   case RP_PROBE_BORROWED: return rp->vs_borrowed;
+   case RP_PROBE_INPUTS: return mf_pipeline_fs_inputs_equal(rp, inputs);
+   default: return false;
+   }
 }
 
 struct rp_prediction {
@@ -3055,7 +3071,6 @@ rp_predict_vertex(void *context, uint8_t step)
    const struct rp_prediction *prediction = context;
    struct rp_vs_job *j = prediction->job;
    switch (step) {
-   case RP_PREDICT_LENDER: return rp_vs_lender(j->p, j->v, NULL, prediction->inputs) != NULL;
    case RP_PREDICT_START:
       j->in = *prediction->inputs;
       j->clone = nir_shader_clone(NULL, j->vs);
@@ -3075,7 +3090,8 @@ rp_fs_inputs_known(void *ctx, const struct mf_fs_inputs *in)
    struct rp_vs_job *j = ctx;
    struct rp_prediction prediction = { .job = j, .inputs = in };
    const char *alongside = getenv("MFRP_VS_ALONGSIDE");
-   j->started = pectin_start_vertex(!alongside || atoi(alongside) != 0, in->valid, &prediction, rp_predict_vertex);
+   j->started = pectin_start_vertex(&rp_lenders, j->p, j->v, in,
+                                     !alongside || atoi(alongside) != 0, in->valid, &prediction);
 }
 
 /* 8 MiB: the compiler recurses over the shader's control flow (as
@@ -3159,12 +3175,11 @@ struct rp_compile_job {
    struct rp_cs_job coordinate;
    pthread_t coordinate_thread;
    struct rp_vs_job vertex;
-   const struct rp_variant *lender;
    uint64_t start, fs_us, vs_us, t0;
 };
 
 static bool
-rp_vertex_step(void *context, uint8_t step)
+rp_vertex_step(void *context, uint8_t step, const struct rp_variant *lender)
 {
    struct rp_compile_job *job = context;
    struct rp_variant *v = job->v;
@@ -3179,11 +3194,8 @@ rp_vertex_step(void *context, uint8_t step)
    case RP_VS_DROP_COORDINATE: mf_shader_destroy(&g_dev, cs); break;
    case RP_VS_FREE_SOURCE: ralloc_free(job->vs); break;
    case RP_VS_DROP_PIPELINE: mf_pipeline_destroy(&g_dev, &v->rp); break;
-   case RP_VS_FIND_LENDER:
-      job->lender = rp_vs_lender(job->p, v, &v->rp, NULL);
-      return job->lender != NULL;
    case RP_VS_START_TIMER: job->start = rp_now_us(); break;
-   case RP_VS_BORROW: return mf_pipeline_borrow_vs(&g_dev, &v->rp, &job->lender->rp, g_log);
+   case RP_VS_BORROW: return mf_pipeline_borrow_vs(&g_dev, &v->rp, &lender->rp, g_log);
    case RP_VS_FINISH: return mf_pipeline_finish_vertex(&g_dev, cs, vs, &v->rp, g_log);
    case RP_VS_COMPILE: return mf_pipeline_compile_vs_with_cs(&g_dev, job->vs, cs, &v->rp, g_log);
    default: return false;
@@ -4220,8 +4232,12 @@ static const struct pectin_variant_lookup rp_variant_lookup = {
    .head = rp_variant_head, .next = rp_variant_next, .status = rp_variant_status, .check = rp_check_variant,
 };
 
+static const struct pectin_lender_ops rp_lenders = {
+   .lookup = &rp_variant_lookup, .key = rp_variant_key, .probe = rp_lender_shader, .predict = rp_predict_vertex,
+};
+
 static const struct pectin_variant_ops rp_variant_ops = {
-   .lookup = &rp_variant_lookup, .prediction = rp_prediction_bindings, .free_prediction = free,
+   .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
    .values = rp_variant_values, .request = rp_variant_step,
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_step, .publish = rp_publish_compile,
    .advance = rp_advance_translation, .configured = rp_translation_configured,

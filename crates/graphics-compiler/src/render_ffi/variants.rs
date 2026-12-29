@@ -3,6 +3,8 @@
 //! soon as that lock is dropped. Native compile storage stays on the caller's
 //! stack through publication and any worker joins.
 
+mod lender;
+
 use super::lifetime;
 use crate::pass::Texture;
 use crate::pass::{BindingStatus, Diagnostic};
@@ -283,14 +285,14 @@ const _: () = {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    lookup: &'static Lookup,
+    lenders: &'static lender::Lenders,
     prediction: unsafe extern "C" fn(*mut Scratch) -> *mut [Texture; SLOTS],
     free_prediction: unsafe extern "C" fn(Scratch),
     values: unsafe extern "C" fn(Pipeline, State) -> Values,
     request: unsafe extern "C" fn(*mut VariantRequest, schedule::VariantStep) -> bool,
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
     compile: unsafe extern "C" fn(Scratch, compile::Step, u8) -> bool,
-    vertex: unsafe extern "C" fn(Scratch, schedule::VertexStep) -> bool,
+    vertex: unsafe extern "C" fn(Scratch, schedule::VertexStep, Entry) -> bool,
     publish: unsafe extern "C" fn(Scratch, compile::Outcome),
     advance: unsafe extern "C" fn(Pipeline, Action) -> Translation,
     configured: unsafe extern "C" fn(Pipeline) -> bool,
@@ -300,7 +302,7 @@ pub(crate) struct Ops {
 
 const _: () = {
     assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, lookup) == 0);
+    assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
     assert!(offset_of!(Ops, values) == 24);
@@ -338,23 +340,28 @@ impl Context<'_> {
         unsafe { (self.lookup.jobs.unlock_refs)(self.pipeline) };
     }
 
-    // The caller holds the pipeline lock through the last use of the
-    // returned pointer or until it has claimed the variant for compilation.
-    fn find(&self, key: &VariantKey) -> Entry {
+    /// # Safety
+    /// Hold the pipeline lock until the iterator and all key borrows have
+    /// expired. Only a claimed or completed entry may survive unlock.
+    unsafe fn entries(&self) -> impl Iterator<Item = (Entry, &VariantKey)> {
         let mut cursor = Cursor {
             // SAFETY: The lock pins the entire list, newest first.
             next: unsafe { (self.lookup.head)(self.pipeline) },
             current: ptr::null_mut(),
         };
-        let found = key.find(core::iter::from_fn(|| {
+        core::iter::from_fn(move || {
             // SAFETY: The cursor advances synchronously over immutable keys.
-            unsafe { (self.lookup.next)(&mut cursor).as_ref() }
-        }));
-        if found {
-            cursor.current
-        } else {
-            ptr::null_mut()
-        }
+            let key = unsafe { (self.lookup.next)(&mut cursor).as_ref() }?;
+            Some((cursor.current, key))
+        })
+    }
+
+    // The caller holds the pipeline lock through the last use of the
+    // pointer or until it has claimed the variant for compilation.
+    fn find(&self, key: &VariantKey) -> Entry {
+        // SAFETY: Only the matched pointer leaves this locked search.
+        key.find(unsafe { self.entries() })
+            .unwrap_or(ptr::null_mut())
     }
 
     fn status(&self, entry: Entry) -> (Variant, bool) {
@@ -396,20 +403,7 @@ impl Context<'_> {
         let (state, _) = self.status(entry);
         let ready = schedule::schedule_variant(state, mode, destroyed, |step| {
             if matches!(step, schedule::VariantStep::Compile) {
-                // SAFETY: The lock was released after claiming this variant.
-                // The private job is initialized here, never borrowed in Rust,
-                // and reused only after all nested workers have joined.
-                let options = unsafe { (ops.begin)(job, self.pipeline, request.entry) };
-                let result = compile::run(
-                    options,
-                    // SAFETY: The owner retains the job and variant even if a
-                    // shader fails after another worker starts.
-                    |step, layer| unsafe { (ops.compile)(job, step, layer) },
-                    // SAFETY: Both workers are finished before vertex cleanup.
-                    |step| unsafe { (ops.vertex)(job, step) },
-                );
-                // SAFETY: Publish the result and wake waiters under the lock.
-                unsafe { (ops.publish)(job, result) };
+                self.compile(ops, job, request.entry);
                 true
             } else {
                 // SAFETY: The synchronous callback changes the claim or waits
@@ -658,7 +652,7 @@ impl Draw {
             return false;
         }
         // SAFETY: Translation is complete and the draw retains the pipeline.
-        let shader = unsafe { (ops.lookup.shader)(self.pipeline) };
+        let shader = unsafe { (ops.lenders.lookup.shader)(self.pipeline) };
         let primitive = shader.io.primitive(
             self.metal,
             shader.vertex_only,
@@ -669,7 +663,7 @@ impl Draw {
         if primitive.kind == u8::MAX {
             // SAFETY: A null binding diagnostic selects the primitive error.
             unsafe {
-                (ops.lookup.report)(
+                (ops.lenders.lookup.report)(
                     self.pipeline,
                     self.error,
                     self.size,
@@ -697,7 +691,7 @@ impl Draw {
 
     fn context<'a>(&self, ops: &'a Ops) -> Context<'a> {
         Context {
-            lookup: ops.lookup,
+            lookup: ops.lenders.lookup,
             pipeline: self.pipeline,
             error: self.error,
             size: self.size,
@@ -735,7 +729,7 @@ unsafe extern "C" fn pectin_pipeline_ensure(
     job: Scratch,
 ) -> bool {
     Context {
-        lookup: ops.lookup,
+        lookup: ops.lenders.lookup,
         pipeline,
         error,
         size,
@@ -756,7 +750,7 @@ unsafe extern "C" fn pectin_pipeline_work(
     job: Scratch,
 ) {
     let worker = Context {
-        lookup: ops.lookup,
+        lookup: ops.lenders.lookup,
         pipeline,
         error: ptr::null_mut(),
         size: 0,
@@ -851,7 +845,7 @@ mod comparison {
         job: Scratch,
     ) -> Entry {
         Context {
-            lookup: ops.lookup,
+            lookup: ops.lenders.lookup,
             pipeline,
             error,
             size,
@@ -869,7 +863,7 @@ mod comparison {
         output: &mut MaybeUninit<VariantKey>,
     ) -> bool {
         Context {
-            lookup: ops.lookup,
+            lookup: ops.lenders.lookup,
             pipeline,
             error: ptr::null_mut(),
             size: 0,
@@ -888,7 +882,7 @@ mod comparison {
         key: &VariantKey,
     ) -> Entry {
         Context {
-            lookup: ops.lookup,
+            lookup: ops.lenders.lookup,
             pipeline,
             error: ptr::null_mut(),
             size: 0,

@@ -20,6 +20,11 @@ prediction can claim queued work under the pipeline lock. The owner releases the
 keeps a private native job alive until both the coordinate and vertex workers have joined, including when
 fragment compilation fails. Publication wakes waiters only after the result and any diagnostic are ready.
 
+[Vertex shader reuse](src/render_ffi/variants/lender.rs) searches that same list twice. When V3D predicts
+fragment inputs, a matching vertex program can avoid starting a worker. Once compilation finishes, V3D checks
+the actual fragment programs for compatibility. Only successful completed variants with matching vertex
+bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
+
 [Shadow selection](src/shadow/cache.rs) identifies a reusable pinned texture or requests a new layout.
 [Reservation](src/shadow.rs) applies eviction, wrapping, allocation, copy and pin rules while that lock stays held.
 The caller records a miss before attempting a new allocation and counts a reused entry only after pinning succeeds.

@@ -4,7 +4,7 @@
     reason = "Call synchronous native compiler steps and borrow the locked job queue"
 )]
 
-use crate::schedule::{self, Translation, Variant, compile};
+use crate::schedule::{self, Translation, Variant};
 #[cfg(feature = "comparison")]
 use crate::schedule::{Action, Request};
 use core::ffi::c_void;
@@ -275,57 +275,4 @@ extern "C" fn pectin_pipeline_refs(
     event: schedule::ReferenceEvent,
 ) -> schedule::References {
     refs.update(event)
-}
-
-/// # Safety
-/// The pipeline lock must pin all list links and initialized, immutable
-/// bindings for this call. Each next operation must advance the native
-/// cursor and return its key or null at the end. Probes read only the
-/// current published variant. Neither callback may unwind or retain Rust
-/// storage.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_vs_lender(
-    bindings: &compile::Bindings,
-    layer: u8,
-    points: u8,
-    compiled_fragment: bool,
-    context: *mut c_void,
-    next: unsafe extern "C" fn(*mut c_void, *mut compile::Candidate) -> *const compile::Bindings,
-    probe: unsafe extern "C" fn(*mut c_void, compile::Probe) -> bool,
-) -> bool {
-    let candidates = core::iter::from_fn(|| {
-        let mut candidate = compile::Candidate::default();
-        // SAFETY: The cursor only yields immutable, initialized keys pinned
-        // by the lock. It writes metadata to this call's exclusive output.
-        let key = unsafe { next(context, &mut candidate).as_ref() }?;
-        Some((candidate, key))
-    });
-    compile::lender(
-        bindings,
-        layer,
-        points,
-        compiled_fragment,
-        candidates,
-        |step| {
-            // SAFETY: The cursor still identifies the same completed variant.
-            unsafe { probe(context, step) }
-        },
-    )
-}
-
-/// # Safety
-/// Supply a live prediction and prepared shader for each synchronous step.
-/// A successful start transfers the clone to a worker whose job storage must
-/// remain live until the caller joins it. The callback must not unwind.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_start_vertex(
-    enabled: bool,
-    valid: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, compile::Prediction) -> bool,
-) -> bool {
-    // SAFETY: The native prediction is never borrowed or retained by Rust.
-    compile::start_vertex(enabled, valid, |step| unsafe { perform(context, step) })
 }

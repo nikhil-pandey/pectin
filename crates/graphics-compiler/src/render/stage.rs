@@ -200,8 +200,12 @@ impl VariantKey {
     }
 
     // The list is newest first. A pending or failed match still owns its key.
-    pub(crate) fn find<'a>(&self, mut keys: impl Iterator<Item = &'a Self>) -> bool {
-        keys.any(|key| key == self)
+    pub(crate) fn find<'a, T>(&self, mut keys: impl Iterator<Item = (T, &'a Self)>) -> Option<T> {
+        keys.find_map(|(entry, key)| (key == self).then_some(entry))
+    }
+
+    pub(crate) fn vertex(&self) -> (&Bindings, u8, u8) {
+        (&self.vertex, self.layer_prim, self.points)
     }
 
     pub(crate) fn specialize(

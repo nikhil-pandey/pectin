@@ -1,0 +1,110 @@
+//! Both potential lender searches use the published variant list. The
+//! early prediction has only fragment input slots. The final decision
+//! compares the compiled V3D fragment programs after both workers finish.
+
+use super::{Context, Entry, Lookup, Pipeline, Scratch, VariantKey};
+use crate::schedule::{VertexStep, compile};
+use core::ffi::c_void;
+use core::mem::offset_of;
+use core::ptr;
+
+type Inputs = *const c_void;
+
+#[repr(C)]
+pub(super) struct Lenders {
+    pub(super) lookup: &'static Lookup,
+    key: unsafe extern "C" fn(Entry) -> *const VariantKey,
+    probe: unsafe extern "C" fn(Entry, Entry, Inputs, compile::Probe) -> bool,
+    predict: unsafe extern "C" fn(Scratch, compile::Prediction) -> bool,
+}
+
+const _: () = {
+    assert!(size_of::<Lenders>() == 32 && align_of::<Lenders>() == 8);
+    assert!(offset_of!(Lenders, lookup) == 0 && offset_of!(Lenders, key) == 8);
+    assert!(offset_of!(Lenders, probe) == 16 && offset_of!(Lenders, predict) == 24);
+};
+
+impl Context<'_> {
+    // The requester owns the compiling variant and its immutable key. A
+    // completed lender stays pinned by the same pipeline after unlocking.
+    fn lender(&self, ops: &Lenders, requested: Entry, inputs: Inputs) -> Entry {
+        self.lock();
+        // SAFETY: The requester is already linked. Both the key and list
+        // are immutable throughout this locked search.
+        let key = unsafe { &*(ops.key)(requested) };
+        // SAFETY: Consume every native key borrow before unlocking below.
+        let candidates = unsafe { self.entries() }.map(|(entry, key)| {
+            let (state, ok) = self.status(entry);
+            (entry, state, ok, key)
+        });
+        let found = compile::lender(
+            requested,
+            key,
+            inputs.is_null(),
+            candidates,
+            |entry, probe| {
+                // SAFETY: Only a published, successful candidate reaches a
+                // probe. The prediction supplies input slots. A final comparison
+                // instead uses the requester's completed fragment program.
+                unsafe { (ops.probe)(entry, requested, inputs, probe) }
+            },
+        );
+        self.unlock();
+        found.unwrap_or(ptr::null_mut())
+    }
+
+    // The native job owns all shader and thread storage through both joins.
+    // Only the Borrow step can consume a completed lender after the search.
+    pub(super) fn compile(&self, ops: &super::Ops, job: Scratch, entry: Entry) {
+        // SAFETY: The lock was released after claiming the variant. The
+        // private job is reused only after every started worker has joined.
+        let options = unsafe { (ops.begin)(job, self.pipeline, entry) };
+        let mut lender = ptr::null_mut();
+        let result = compile::run(
+            options,
+            // SAFETY: The owner retains the job and variant even if a
+            // shader fails after another worker starts.
+            |step, layer| unsafe { (ops.compile)(job, step, layer) },
+            |step| {
+                if matches!(step, VertexStep::FindLender) {
+                    lender = self.lender(ops.lenders, entry, ptr::null());
+                    return !lender.is_null();
+                }
+                // SAFETY: Both workers are finished before vertex cleanup.
+                // A positive search pins the lender until pipeline release.
+                unsafe { (ops.vertex)(job, step, lender) }
+            },
+        );
+        // SAFETY: Publish the result and wake waiters under the lock.
+        unsafe { (ops.publish)(job, result) };
+    }
+}
+
+/// # Safety
+/// The native fragment callback supplies its current compiling variant,
+/// live input slots and a private prediction job. A started worker receives
+/// its own input copy and shader clone and is joined before the job expires.
+// SAFETY: Sole implementation of the V3D input event in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_start_vertex(
+    ops: &Lenders,
+    pipeline: Pipeline,
+    entry: Entry,
+    inputs: Inputs,
+    enabled: bool,
+    valid: bool,
+    prediction: Scratch,
+) -> bool {
+    let context = Context {
+        lookup: ops.lookup,
+        pipeline,
+        error: ptr::null_mut(),
+        size: 0,
+    };
+    compile::start_vertex(enabled, valid, |step| match step {
+        compile::Prediction::FindLender => !context.lender(ops, entry, inputs).is_null(),
+        // SAFETY: Only Start copies the input slots and clones the shader.
+        // Only a failed thread start can release that unpublished clone.
+        _ => unsafe { (ops.predict)(prediction, step) },
+    })
+}
