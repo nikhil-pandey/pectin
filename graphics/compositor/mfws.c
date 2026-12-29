@@ -13,9 +13,6 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
-#ifndef PECTIN_COMPOSITOR_COMPARISON
-#include <stdatomic.h>
-#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -178,18 +175,6 @@ now_us(void)
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
-/* Setup signals an attempt before opening the log. The flag only guards
- * early returns. The compositor mutex still protects device accesses. */
-static bool
-setup_started(void)
-{
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   return g_inited;
-#else
-   return atomic_load_explicit(&g_inited, memory_order_relaxed);
-#endif
-}
-
 static uint8_t
 gpu_environment(void)
 {
@@ -339,11 +324,16 @@ static const struct pectin_setup g_setup = {
 #endif
 };
 
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+static const struct pectin_context g_context;
+#endif
+
 /* Tests: use any libmfv3d backend instead of attaching to a connection. */
 int mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *log_path, const char *cache_dir);
 int
 mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *log_path, const char *cache_dir)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
 #if 0 /* Previous replacement-backend sequence. */
    g_inited = true;
@@ -356,6 +346,9 @@ mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *l
 #endif
    pthread_mutex_unlock(&g_lock);
    return ok;
+#else
+   return pectin_ws_install_backend(&g_context, ops, backend, log_path, cache_dir);
+#endif
 }
 
 /* Runtime switches: whole words in /private/tmp/pectin_off (the file the plug-in's own switches
@@ -847,11 +840,13 @@ static const struct pectin_order g_order = {
 #endif
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 submit_batch_locked(enum pectin_send mode)
 {
    return pectin_order_submit(&g_order, mode);
 }
+#endif
 
 #if 0 /* Rust performs the drain under the timed flush lock. */
 static bool
@@ -1343,24 +1338,30 @@ mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
 void
 mfws_wrote(uint32_t handle, uint64_t gen)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
    pectin_record_write(&g_batch.record, handle, gen);
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_record_write(&g_context, handle, gen);
+#endif
 }
 
 void
 mfws_onepass_pair(const struct mfws_surface *src, const struct mfws_surface *bgra)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
 #if 0 /* Retain the previous pairing sequence for upstream comparison. */
    if (pectin_display_pair(display_fields(src), display_storage(bgra)))
       pectin_pair_scanout(&g_twins, target_key(src), scanout_storage(bgra));
-#elif defined(PECTIN_COMPOSITOR_COMPARISON)
-   pectin_attach_scanout(&g_twins, display_fields(src), display_storage(bgra), src, bgra, pair_layout);
 #else
-   pectin_attach_scanout(&g_twins, src, bgra);
+   pectin_attach_scanout(&g_twins, display_fields(src), display_storage(bgra), src, bgra, pair_layout);
 #endif
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_attach_scanout(&g_context, src, bgra);
+#endif
 }
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1434,30 +1435,48 @@ static const struct pectin_scanout_ops g_scanout = {
 #endif
 };
 
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+static const struct pectin_context g_context = {
+   .session = &g_session, .setup = &g_setup, .pool = &g_pool, .scanout = &g_scanout,
+};
+#endif
+
 void
 mfws_onepass_forget(uint32_t bgra_handle)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-   pectin_detach_scanout(&g_scanout, setup_started(), bgra_handle);
+   pectin_detach_scanout(&g_scanout, g_inited, bgra_handle);
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_detach_scanout(&g_context, bgra_handle);
+#endif
 }
 
 int
 mfws_copy_tiles(const struct mfws_surface *src, const struct mfws_surface *bgra, int (*rects)[4], int n)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-   const bool copied = pectin_copy_scanout(&g_scanout, setup_started(), src, bgra, rects, n);
+   const bool copied = pectin_copy_scanout(&g_scanout, g_inited, src, bgra, rects, n);
    pthread_mutex_unlock(&g_lock);
    return copied;
+#else
+   return pectin_copy_scanout(&g_context, src, bgra, rects, n);
+#endif
 }
 
 int
 mfws_onepass(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4], int n)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-   const bool stored = pectin_present_scanout(&g_scanout, setup_started(), src, bgra_handle, rects, n);
+   const bool stored = pectin_present_scanout(&g_scanout, g_inited, src, bgra_handle, rects, n);
    pthread_mutex_unlock(&g_lock);
    return stored;
+#else
+   return pectin_present_scanout(&g_context, src, bgra_handle, rects, n);
+#endif
 }
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1533,14 +1552,15 @@ mfws_take_clear(const struct mfws_surface *dst)
    pthread_mutex_unlock(&g_lock);
    return taken;
 #else
-   return pectin_order_take(&g_order, &g_session, setup_started(), dst);
+   return pectin_order_take(&g_context, dst);
 #endif
 }
 
 int
 mfws_submit_async(void)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return 0;
    pthread_mutex_lock(&g_lock);
    /* Keep g_batch open across endEncoding so consecutive encoders targeting the same surface
@@ -1550,6 +1570,9 @@ mfws_submit_async(void)
    const bool pending = pectin_end_encoding(&g_order);
    pthread_mutex_unlock(&g_lock);
    return pending;
+#else
+   return pectin_end_encoding(&g_context);
+#endif
 }
 
 /* overlap: hand everything drawn so far to the GPU without waiting. Returns the number of the last job
@@ -1557,12 +1580,16 @@ mfws_submit_async(void)
 uint64_t
 mfws_submit_nowait(void)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return 0;
    pthread_mutex_lock(&g_lock);
    const uint64_t seq = pectin_order_nowait(&g_order);
    pthread_mutex_unlock(&g_lock);
    return seq;
+#else
+   return pectin_order_nowait(&g_context);
+#endif
 }
 
 /* Wait without g_lock. Return this job's fault directly, since another
@@ -1578,7 +1605,8 @@ mfws_wait_job(uint64_t seq, uint32_t *fault)
 void
 mfws_flush(void)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return;
 #if 0 /* Retain the previous timed drain for upstream comparison. */
    const uint64_t t0 = mf_perf_now_ns();
@@ -1590,56 +1618,72 @@ mfws_flush(void)
 #else
    pectin_flush(&g_session, &g_order, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
 #endif
+#else
+   pectin_flush(&g_context, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
+#endif
 }
 
 void
 mfws_submit(void)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return;
    pthread_mutex_lock(&g_lock);
    submit_batch_locked(PECTIN_SUBMIT);
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_order_submit(&g_context);
+#endif
 }
 
 void
 mfws_submit_others(const struct mfws_surface *dst)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return;
    pthread_mutex_lock(&g_lock);
    pectin_submit_others(&g_pool, dst);
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_submit_others(&g_context, dst);
+#endif
 }
 
 void
 mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, unsigned n)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return;
    pthread_mutex_lock(&g_lock);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    switch_target_locked(NULL, dst, pixels, reads, n, NULL);
-#else
-   pectin_submit_before(&g_order, dst, pixels, reads, n);
-#endif
    pthread_mutex_unlock(&g_lock);
+#else
+   pectin_submit_before(&g_context, dst, pixels, reads, n);
+#endif
 }
 
 int
 mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt)
 {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-   const bool accepted = pectin_join_part(&g_pool, setup_started(), dst, part, receipt);
+   const bool accepted = pectin_join_part(&g_pool, g_inited, dst, part, receipt);
    pthread_mutex_unlock(&g_lock);
    return accepted;
+#else
+   return pectin_join_part(&g_context, dst, part, receipt);
+#endif
 }
 
 /* Switch word in pectin_off: "clearkeep" makes this an ordinary mfws_flush again. */
 void
 mfws_flush_for(const uint32_t *handles, unsigned n)
 {
-   if (!setup_started())
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   if (!g_inited)
       return;
 #if 0 /* Retain the previous selective flush for upstream comparison. */
    if (PECTIN_GRAPHICS_DIAGNOSTICS) {
@@ -1664,16 +1708,27 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
    if (!pectin_try_flush_for(&g_session, &g_order, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
       mfws_flush();
 #endif
+#else
+   const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
+   if (!pectin_try_flush_for(&g_context, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
+      mfws_flush();
+#endif
 }
 
 const char *
 mfws_stats(void)
 {
    static char buf[256];
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    const struct pectin_ws_statistics stats = pectin_ws_statistics();
+   const char *status = pectin_ws_dead() ? "OFF" : "on";
+#else
+   const char *status = NULL;
+   const struct pectin_ws_statistics stats = pectin_ws_statistics(&status);
+#endif
    snprintf(buf, sizeof(buf), "mfws %s: %llu GPU draws (%llu tris, %llu hwclr) in %llu jobs (%llu fused), "
             "%llu declined, %llu failures, submit %llu us (sub %llu + wait %llu)",
-            pectin_ws_dead() ? "OFF" : "on", (unsigned long long)stats.draws, (unsigned long long)stats.tris,
+            status, (unsigned long long)stats.draws, (unsigned long long)stats.tris,
             (unsigned long long)stats.hw_clears, (unsigned long long)stats.timing.batches,
             (unsigned long long)stats.fused_encs, (unsigned long long)stats.declined,
             (unsigned long long)stats.failures, (unsigned long long)stats.timing.total,

@@ -61,10 +61,6 @@ pair_layout(const struct mfws_surface *src, const struct mfws_surface *bgra)
 {
    return (struct pectin_pair){target_key(src), scanout_storage(bgra)};
 }
-#else
-/* Rust validates the display fields before reading either complete layout. */
-void pectin_attach_scanout(struct pectin_displays *, const struct mfws_surface *src,
-                           const struct mfws_surface *bgra);
 #endif
 
 #define CHECK_LAYOUT(type, size, alignment) \

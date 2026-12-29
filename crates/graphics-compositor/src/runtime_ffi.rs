@@ -245,13 +245,27 @@ unsafe extern "C" fn pectin_ws_initialize(setup: &Setup, connection: u32) -> boo
     unsafe { setup.initialize(connection) }
 }
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture must satisfy the same lock and storage contract as install_backend.
+// SAFETY: Unique runtime.h definition. Native device storage stays opaque.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_install_backend(
+    setup: &Setup,
+    ops: *const c_void,
+    backend: *mut c_void,
+    log: *const c_char,
+    directory: *const c_char,
+) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { install_backend(setup, ops, backend, log, directory) }
+}
+
 /// # Safety
 /// Supply the locked runtime.h setup and a live backend with no outstanding
 /// jobs. The optional log and cache paths must be NUL-terminated. Keep the
 /// backend and operations table live through teardown.
-// SAFETY: Unique runtime.h definition. Native device storage stays opaque.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_install_backend(
+pub(crate) unsafe fn install_backend(
     setup: &Setup,
     ops: *const c_void,
     backend: *mut c_void,
@@ -343,6 +357,7 @@ unsafe extern "C" fn pectin_ws_off(
     })
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition. All shared flags are atomic.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_dead() -> bool {
@@ -400,6 +415,17 @@ extern "C" fn pectin_ws_elapsed(start: u64, end: u64, waiting: bool) {
 
 // SAFETY: Unique runtime.h definition returning a snapshot by value.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_ws_statistics() -> Statistics {
-    runtime::statistics()
+extern "C" fn pectin_ws_statistics(
+    #[cfg(not(feature = "comparison"))] status: &mut *const c_char,
+) -> Statistics {
+    let statistics = runtime::statistics();
+    #[cfg(not(feature = "comparison"))]
+    {
+        *status = if runtime::dead() {
+            c"OFF".as_ptr()
+        } else {
+            c"on".as_ptr()
+        };
+    }
+    statistics
 }

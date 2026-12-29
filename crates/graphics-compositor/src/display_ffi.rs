@@ -30,13 +30,7 @@ extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {
 /// Under g_lock, lend the table exclusively and supply live display
 /// descriptors with active storage fields. Only an accepted pair needs
 /// complete layouts. Keep the BO live until removal or replacement.
-// SAFETY: Unique production definition matching display.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_attach_scanout(
-    table: &mut Displays,
-    src: *const Source,
-    bgra: *const Source,
-) {
+pub(crate) unsafe fn attach_scanout(table: &mut Displays, src: *const Source, bgra: *const Source) {
     // SAFETY: Only the BGRA surface needs storage bounds for validation.
     let (source, display) = unsafe { (Source::display_fields(src), Source::display_storage(bgra)) };
     table.attach(source, display, || {

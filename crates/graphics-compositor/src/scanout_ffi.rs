@@ -22,9 +22,9 @@ use core::ffi::c_void;
 type Client = *const c_void;
 
 #[repr(C)]
-struct Operations<'a> {
+pub(crate) struct Operations<'a> {
     order: &'a Native,
-    displays: *mut Displays,
+    pub(crate) displays: *mut Displays,
     #[cfg(feature = "comparison")]
     output: unsafe extern "C" fn() -> Output,
     #[cfg(feature = "comparison")]
@@ -265,12 +265,20 @@ unsafe extern "C" fn mf_job_copy_only(
     unsafe { crate::v3d::copy_scanout(job, copy, rects, count, true) }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Hold g_lock, supply scanout.h operations and lend the initialized display
-/// table exclusively. Keep the display live while detach drains affected jobs.
+/// The fixture must satisfy the same lock and storage contract as detach_scanout.
 // SAFETY: Unique definition matching scanout.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_detach_scanout(ops: &Operations<'_>, initialized: bool, handle: u32) {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { detach_scanout(ops, initialized, handle) }
+}
+
+/// # Safety
+/// Hold g_lock, supply scanout.h operations and lend the initialized display
+/// table exclusively. Keep the display live while detach drains affected jobs.
+pub(crate) unsafe fn detach_scanout(ops: &Operations<'_>, initialized: bool, handle: u32) {
     // SAFETY: The caller grants order.h access between native callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     scanout::detach(&mut jobs, initialized, handle, || {
@@ -281,13 +289,28 @@ unsafe extern "C" fn pectin_detach_scanout(ops: &Operations<'_>, initialized: bo
     unsafe { (*ops.displays).forget(handle) }
 }
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture must satisfy the same lock and storage contract as copy_scanout.
+// SAFETY: Unique definition matching scanout.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_copy_scanout(
+    ops: &Operations<'_>,
+    initialized: bool,
+    source: Client,
+    display: Client,
+    rects: *const Rect,
+    count: i32,
+) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { copy_scanout(ops, initialized, source, display, rects, count) }
+}
+
 /// # Safety
 /// Hold g_lock and supply scanout.h operations. The two surfaces remain live
 /// for the call. For accepted damage, supply count readable int[4] entries
 /// disjoint from the order controller and the display table.
-// SAFETY: Unique definition matching scanout.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_copy_scanout(
+pub(crate) unsafe fn copy_scanout(
     ops: &Operations<'_>,
     initialized: bool,
     source: Client,
@@ -328,13 +351,28 @@ unsafe extern "C" fn pectin_copy_scanout(
     )
 }
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture must satisfy the same lock and storage contract as present_scanout.
+// SAFETY: Unique definition matching scanout.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_present_scanout(
+    ops: &Operations<'_>,
+    initialized: bool,
+    source: Client,
+    handle: u32,
+    rects: *const Rect,
+    count: i32,
+) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { present_scanout(ops, initialized, source, handle, rects, count) }
+}
+
 /// # Safety
 /// Hold g_lock and supply scanout.h operations, a live source raster and an
 /// initialized, read-only display table. For accepted damage, supply count
 /// readable int[4] entries disjoint from native job state.
-// SAFETY: Unique definition matching scanout.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_present_scanout(
+pub(crate) unsafe fn present_scanout(
     ops: &Operations<'_>,
     initialized: bool,
     source: Client,

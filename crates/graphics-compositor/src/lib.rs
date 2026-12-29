@@ -26,6 +26,8 @@ mod draw_plan;
 mod draw_plan_ffi;
 mod drawing;
 mod drawing_ffi;
+#[cfg(not(feature = "comparison"))]
+mod entry_ffi;
 mod flight;
 mod flight_ffi;
 mod fragment;

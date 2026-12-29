@@ -474,9 +474,7 @@ impl Native {
 /// # Safety
 /// Supply locked order.h storage. The independent caller lends nreads
 /// initialized references through any read query. Null is valid at zero.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_submit_before(
+pub(crate) unsafe fn submit_before(
     native: &Native,
     dst: SurfaceRef,
     pixels: u64,
@@ -520,6 +518,7 @@ unsafe extern "C" fn pectin_order_switch(
     });
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked native state and synchronous callbacks per order.h.
 // SAFETY: Unique export matching order.h.
@@ -546,6 +545,7 @@ unsafe extern "C" fn pectin_order_replay(native: &Native) {
     order::replay(&mut Driver(native))
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the locked native state and synchronous callbacks per order.h.
 // SAFETY: Unique export matching order.h.
@@ -567,12 +567,20 @@ unsafe fn timed_flush(session: &Session, caller: usize, work: impl FnOnce() -> b
     crate::v3d::record_flush(caller, elapsed, had_work);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Supply an unlocked session protecting the order.h storage. The caller
-/// address is an opaque performance key captured in the public native entry.
+/// The fixture must satisfy the same lock and storage contract as flush.
 // SAFETY: Unique order.h export for a full flush.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_flush(session: &Session, native: &Native, caller: usize) {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { flush(session, native, caller) }
+}
+
+/// # Safety
+/// Supply an unlocked session protecting the order.h storage. The caller
+/// address is an opaque performance key captured in the public native entry.
+pub(crate) unsafe fn flush(session: &Session, native: &Native, caller: usize) {
     // SAFETY: Only the locked body accesses the job state.
     unsafe {
         timed_flush(session, caller, || {
@@ -581,12 +589,27 @@ unsafe extern "C" fn pectin_flush(session: &Session, native: &Native, caller: us
     };
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Supply the unlocked session as for pectin_flush. If a held clear is
-/// inspected, lend count readable, disjoint handles. Null is valid at zero.
+/// The fixture must satisfy the same lock and storage contract as try_flush_for.
 // SAFETY: Unique order.h export for a selective flush.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_try_flush_for(
+    session: &Session,
+    native: &Native,
+    caller: usize,
+    handles: *const u32,
+    count: u32,
+    diagnostics: bool,
+) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { try_flush_for(session, native, caller, handles, count, diagnostics) }
+}
+
+/// # Safety
+/// Supply the unlocked session as for pectin_flush. If a held clear is
+/// inspected, lend count readable, disjoint handles. Null is valid at zero.
+pub(crate) unsafe fn try_flush_for(
     session: &Session,
     native: &Native,
     caller: usize,
@@ -651,33 +674,6 @@ unsafe extern "C" fn pectin_order_clear(native: &Native, dst: Target) -> Clear {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_order_take(native: &Native, dst: Target, held_matches: bool) -> bool {
     order::take(&mut Driver(native), &dst, held_matches)
-}
-
-#[cfg(not(feature = "comparison"))]
-/// # Safety
-/// Enter unlocked. Supply the live session and controller. A non-null
-/// surface lends its handle, and its layout for a nonzero handle.
-// SAFETY: Sole production definition of the order.h clear query.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_take(
-    native: &Native,
-    session: &Session,
-    initialized: bool,
-    dst: *const crate::drawing_ffi::Source,
-) -> bool {
-    // SAFETY: The handle is the only client field read before acquiring g_lock.
-    if !initialized || dst.is_null() || unsafe { (*dst).reference.handle } == 0 {
-        return false;
-    }
-    // SAFETY: The lock protects both recordings and the held surface.
-    // No state borrow is live when the query starts.
-    unsafe {
-        session.locked(|| {
-            let target = crate::drawing_ffi::Source::target(dst);
-            let matches = native.held_matches(&target);
-            order::take(&mut Driver(native), &target, matches)
-        })
-    }
 }
 
 const _: () = {

@@ -29,6 +29,7 @@ struct pectin_scanout_ops {
 #endif
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* Supply active surface fields and count initialized {x0, y0, x1, y1}
  * rectangles when the requested path uses them. The view exposes the current
  * job's initialized BO prefix only. No callback changes the display table. */
@@ -37,6 +38,7 @@ bool pectin_copy_scanout(const struct pectin_scanout_ops *, bool initialized, co
                          const struct mfws_surface *display, const int (*rects)[4], int count);
 bool pectin_present_scanout(const struct pectin_scanout_ops *, bool initialized, const struct mfws_surface *source,
                             uint32_t handle, const int (*rects)[4], int count);
+#endif
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_scanout_ops, field) == offset, "scanout " #field)
 _Static_assert(_Alignof(struct pectin_scanout_ops) == 8, "scanout ops");

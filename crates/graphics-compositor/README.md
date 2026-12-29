@@ -7,15 +7,24 @@ own hosted V3D backend.
 
 The first draw or hardware clear [starts the device](src/runtime_ffi.rs) under the compositor lock. Rust marks
 the attempt before opening the native log, attaches the borrowed IOKit connection and tries the user's shader
-cache. An unavailable user cache still allows startup. A replacement backend bypasses the environment switch
-and requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
+cache. An unavailable user cache still allows startup. Only the offline workloads call `mfws_init_backend`.
+They exercise the production layout with a replacement backend that bypasses the environment switch and
+requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
 buffers in order, completing all three attempts in a slot before deciding whether to continue.
+The [startup flag](../../docs/issues/open/020-compositor-initialization.md) can be probed before locking.
+Production uses a shared atomic byte with relaxed accesses. The mutex continues to protect the device.
 The [stream adapter](src/storage_ffi.rs) uses the explicit startup index while Rust owns the queue indices.
 Drawing, blur transfers and submission read the current index again after any wait or clear replay.
 
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
 Standalone draws zero their sequence before the probe and publish the result before unlocking.
+
+The [production entries](src/entry_ffi.rs) borrow immutable native tables. Submission, end encoding, flush
+and held-clear queries check startup before taking the mutex. Scanout detachment, copy, presentation and
+render-pass attachment check it after locking. Pairing, write notifications and backend installation always
+take the mutex. Statistics sample the counters before checking availability. Rust lends the resulting status
+string to the native formatter, which retains its static output buffer.
 
 The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends client descriptors and opaque device
 resources to Rust. The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after

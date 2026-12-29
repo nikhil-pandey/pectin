@@ -36,6 +36,7 @@ COMPOSITOR_SRCS = [
     "src/drawing_ffi/inputs.rs",
     "src/drawing_ffi/render.rs",
     "src/drawing_ffi/surface.rs",
+    "src/entry_ffi.rs",
     "src/flight.rs",
     "src/flight_ffi.rs",
     "src/fragment.rs",

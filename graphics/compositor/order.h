@@ -70,32 +70,19 @@ enum { PECTIN_ORDER_REJECT, PECTIN_ORDER_REPLACE, PECTIN_ORDER_BEGIN };
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_order_switch(const struct pectin_order *, const struct pectin_target_key *dst, struct pectin_batch,
                          uint64_t pixels, const struct pectin_job_view *);
-#else
-void pectin_submit_before(const struct pectin_order *, struct mfws_ref dst, uint64_t pixels,
-                          const struct mfws_ref *reads, uint32_t count);
-#endif
 bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_order_restore(const struct pectin_order *);
 void pectin_order_replay(const struct pectin_order *);
-#endif
 uint64_t pectin_order_nowait(const struct pectin_order *);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
-#endif
 /* Enter unlocked. A disabled selective flush returns false after releasing
  * the diagnostic lock so mfws_flush can capture its own caller. */
 struct pectin_session;
 void pectin_flush(const struct pectin_session *, const struct pectin_order *, uintptr_t caller);
 bool pectin_try_flush_for(const struct pectin_session *, const struct pectin_order *, uintptr_t caller,
                           const uint32_t *handles, uint32_t count, bool diagnostics);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 uint32_t pectin_order_clear(const struct pectin_order *, struct pectin_target_key);
 bool pectin_order_take(const struct pectin_order *, struct pectin_target_key, bool held_matches);
-#else
-/* Enter unlocked. The initialized and nonzero handle checks precede g_lock. */
-bool pectin_order_take(const struct pectin_order *, const struct pectin_session *, bool initialized,
-                       const struct mfws_surface *);
 #endif
 
 _Static_assert(sizeof(enum mf_load_action) == 4 && _Alignof(enum mf_load_action) == 4 && MF_LOAD_CLEAR == 2,

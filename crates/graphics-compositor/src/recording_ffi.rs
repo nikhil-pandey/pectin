@@ -31,6 +31,7 @@ unsafe extern "C" fn pectin_begin_recording(
     state.begin(target, surface, generation);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the current recording exclusively under the compositor lock.
 // SAFETY: Unique definition matching recording.h.

@@ -1,5 +1,6 @@
-/* Private compositor runtime. Enabled, dead and statistics may run before
- * g_lock. The caller holds it for all other operations. */
+/* Private compositor runtime. Production entries enter unlocked and Rust
+ * acquires g_lock where required. For the scripted comparison, the caller
+ * holds g_lock around individual operations as specified below. */
 #ifndef PECTIN_RUNTIME_H
 #define PECTIN_RUNTIME_H
 #include "flight.h"
@@ -58,24 +59,21 @@ struct pectin_setup {
    const struct pectin_stream_storage *streams;
 #endif
 };
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_ws_install_backend(const struct pectin_setup *, const struct mf_backend_ops *,
                                void *backend, const char *log, const char *directory);
 
 bool pectin_ws_dead(void);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_ws_initialize(const struct pectin_setup *, uint32_t conn);
 void pectin_ws_force_backend(void);
 void pectin_ws_backend_ready(bool ready);
 uint32_t pectin_ws_probe(uint8_t (*environment)(void), uint64_t (*clock)(void));
 bool pectin_ws_resume(struct pectin_recovery *, uint64_t (*clock)(void));
-#endif
 struct pectin_ws_failure pectin_ws_failure(struct pectin_recovery *, struct pectin_held_clear *, uint64_t now);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_order;
 struct drawn;
 struct pectin_ws_failure pectin_ws_failed_job(const struct pectin_order *, struct drawn *, struct pectin_recovery *);
 bool pectin_ws_off(struct pectin_switches *, uint64_t now, const char *word, void (*read)(uint8_t *, size_t));
-#endif
 
 void pectin_ws_drawn(uint32_t vertices, bool clear);
 bool pectin_ws_end_encoding(struct pectin_status);
@@ -83,6 +81,41 @@ uint32_t pectin_ws_log_decline(void);
 void pectin_ws_declined(void);
 void pectin_ws_elapsed(uint64_t start, uint64_t end, bool waiting);
 struct pectin_ws_statistics pectin_ws_statistics(void);
+#else
+/* Production entries start unlocked. The context and its four tables
+ * are immutable and process-wide. The mutex protects their mutable state.
+ * Surface, receipt and damage lifetimes are specified by mfws.h. */
+struct pectin_context {
+   const struct pectin_session *session;
+   const struct pectin_setup *setup;
+   const struct pectin_pool *pool;
+   const struct pectin_scanout_ops *scanout;
+};
+bool pectin_ws_install_backend(const struct pectin_context *, const struct mf_backend_ops *,
+                               void *backend, const char *log, const char *directory);
+void pectin_record_write(const struct pectin_context *, uint32_t handle, uint64_t generation);
+void pectin_attach_scanout(const struct pectin_context *, const struct mfws_surface *src,
+                           const struct mfws_surface *bgra);
+void pectin_detach_scanout(const struct pectin_context *, uint32_t handle);
+bool pectin_copy_scanout(const struct pectin_context *, const struct mfws_surface *src,
+                         const struct mfws_surface *bgra, const int (*rects)[4], int count);
+bool pectin_present_scanout(const struct pectin_context *, const struct mfws_surface *src,
+                            uint32_t handle, const int (*rects)[4], int count);
+bool pectin_order_take(const struct pectin_context *, const struct mfws_surface *);
+bool pectin_join_part(const struct pectin_context *, const struct mfws_surface *, struct mf_job *, uint64_t *receipt);
+bool pectin_end_encoding(const struct pectin_context *);
+uint64_t pectin_order_nowait(const struct pectin_context *);
+void pectin_order_submit(const struct pectin_context *);
+void pectin_submit_others(const struct pectin_context *, const struct mfws_surface *);
+void pectin_submit_before(const struct pectin_context *, struct mfws_ref dst, uint64_t pixels,
+                          const struct mfws_ref *reads, uint32_t count);
+void pectin_flush(const struct pectin_context *, uintptr_t caller);
+/* A disabled selective flush releases the diagnostic lock before returning
+ * false so mfws_flush can recapture the native caller. */
+bool pectin_try_flush_for(const struct pectin_context *, uintptr_t caller,
+                          const uint32_t *handles, uint32_t count, bool diagnostics);
+struct pectin_ws_statistics pectin_ws_statistics(const char **status);
+#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
@@ -92,6 +125,11 @@ CHECK_LAYOUT(pectin_session, 48, 8);
 CHECK_FIELD(pectin_session, clock, 40);
 #else
 CHECK_LAYOUT(pectin_session, 40, 8);
+CHECK_LAYOUT(pectin_context, 32, 8);
+CHECK_FIELD(pectin_context, session, 0);
+CHECK_FIELD(pectin_context, setup, 8);
+CHECK_FIELD(pectin_context, pool, 16);
+CHECK_FIELD(pectin_context, scanout, 24);
 #endif
 CHECK_FIELD(pectin_session, lock, 0);
 CHECK_FIELD(pectin_session, unlock, 8);

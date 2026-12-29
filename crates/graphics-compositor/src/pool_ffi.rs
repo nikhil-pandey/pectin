@@ -25,7 +25,7 @@ type Surface = *const c_void;
 
 #[repr(C)]
 pub(crate) struct Operations<'a> {
-    order: &'a Native,
+    pub(crate) order: &'a Native,
     displays: *const Displays,
     #[cfg(feature = "comparison")]
     target: unsafe extern "C" fn(Surface) -> Target,
@@ -293,14 +293,28 @@ unsafe extern "C" fn mf_job_call(job: *mut c_void, part: *mut c_void) -> bool {
     unsafe { crate::v3d::attach_job(job, part) }.is_some()
 }
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture must satisfy the same lock and storage contract as join_part.
+// SAFETY: Unique definition matching pool.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_join_part(
+    ops: &Operations<'_>,
+    initialized: bool,
+    dst: Surface,
+    part: *mut c_void,
+    receipt: Option<Receipt>,
+) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { join_part(ops, initialized, dst, part, receipt) }
+}
+
 /// # Safety
 /// Supply locked pool.h operations and a live target. The part must be a
 /// distinct, initialized V3D job available exclusively during attach. Per
 /// mfws.h the caller maintains its BOs, storage and disjoint aligned receipt
 /// until publication and completion, using acquire loads for the receipt.
-// SAFETY: Unique definition matching pool.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_join_part(
+pub(crate) unsafe fn join_part(
     ops: &Operations<'_>,
     initialized: bool,
     dst: Surface,
@@ -328,21 +342,37 @@ unsafe extern "C" fn pectin_join_part(
     })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Supply locked pool.h operations and a live target for the entire call.
+/// The fixture must satisfy the same lock and storage contract as submit_others.
 // SAFETY: Unique definition matching pool.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_submit_others(ops: &Operations<'_>, dst: Surface) {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { submit_others(ops, dst) }
+}
+
+/// # Safety
+/// Supply locked pool.h operations and a live target for the entire call.
+pub(crate) unsafe fn submit_others(ops: &Operations<'_>, dst: Surface) {
     // SAFETY: The caller grants order.h access between native callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     pool::submit_others(&mut jobs, &Destination { ops, dst });
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Supply the initialized order.h controller under g_lock.
+/// The fixture must satisfy the same lock and storage contract as end_encoding.
 // SAFETY: Unique definition matching pool.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_end_encoding(order: &Native) -> bool {
+    // SAFETY: The fixture supplies the original inputs synchronously.
+    unsafe { end_encoding(order) }
+}
+
+/// # Safety
+/// Supply the initialized order.h controller under g_lock.
+pub(crate) unsafe fn end_encoding(order: &Native) -> bool {
     // SAFETY: The caller grants exclusive access to this status snapshot.
     let mut jobs = unsafe { order.driver() };
     runtime::end_encoding(jobs.state().status())
