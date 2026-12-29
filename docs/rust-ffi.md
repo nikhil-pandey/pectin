@@ -123,6 +123,12 @@ entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includ
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
 
+At `01ea78f`, [pending passes](../crates/graphics-compiler/src/pass_ffi/pending.rs) moved seven
+standalone operations behind `pectin_pending_drain`, `pectin_pending_idle` and `pectin_pending_wait`.
+The compiler defines 162 production names and 218 with comparisons. The native object imports 130
+`pectin_*` functions with diagnostics off and 133 with them on. The open pass fixture uses the comparison
+archive to reach the old individual operations.
+
 At `669d62f`, [pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) replaced 16
 production exports with `pectin_complete_pass` and `pectin_complete_barrier`. Draw splits use the
 controller directly. The compiler defines 166 production and 215 comparison names. With diagnostics
@@ -193,6 +199,10 @@ The unused `mf_air_lower_int64` wrapper left both archives. The native unroll ad
 stack-local Mesa options to the [Rust pass](../crates/graphics-air/src/nir/passes.rs) and restores the
 original option pointer on return.
 
+At `685e7ff`, [linking](../crates/graphics-air/src/llvm/translate/link.rs) moved behind the existing
+translation entry. LLVM still consumes each source module. The nine production and 56 comparison
+definitions stayed unchanged.
+
 ### Combined compositor and V3D
 
 At `aed206d`, the [Metal build](../graphics/build.sh) started packing a single Rust archive into
@@ -262,6 +272,11 @@ At `3635872`, [color program packing](../crates/graphics-compositor/src/color.rs
 requires `mfws_cprog_ok`. The production device uses the new call and four new
 [Metal entries](../crates/graphics-metal/src/window_ffi.rs). Both settings of the production compositor
 object import 20 Rust symbols. The Metal device has 40 `pectin_metal_*` imports.
+
+At `e00e009`, [generic fragments](../crates/graphics-metal/src/fragment.rs) added
+`pectin_metal_window_generic` to the device. Each architecture now imports 41 `pectin_metal_*` symbols.
+Only [fixture builds](../crates/graphics-metal/src/draw_ffi/comparison.rs) expose the image, fragment
+and blend grammar separately.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -606,6 +621,11 @@ At `d45e1ed`, the same 110 units in both configurations still had no matching di
 The `mfcs.c` scan found 30 possible roots and 307 pairs, down from 34 and 324. The draw path now
 reaches the entire completion table, even when it uses only the split actions. Check actual callers
 before counting paths as active. The two other mixed units again had no candidates.
+
+At `e00e009`, both LLVM scans of 110 Rust units across 52 packages again found no direct calls to
+Rust-defined C symbols. The mixed object scan found 29 possible roots with 295 pairs for `mfcs.c`
+and none in `air2nir.c` or `mfws.c`. The first figure includes callback table entries that need
+individual review. Queue ownership and pipeline lifetimes still cross the native boundary.
 
 ### Boundaries that still have native consumers
 

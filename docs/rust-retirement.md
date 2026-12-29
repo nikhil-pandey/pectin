@@ -137,6 +137,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [AIR translator](../crates/graphics-air/README.md) | At `ea2d29c` and `036b129`, call and entry dispatch reduced native imports from 15 to one. At `d45e1ed`, four helpers became comparison-only and an unused wrapper retired. | Keep LLVM and Mesa lifetimes local to their adapters. Recheck full shaders after linking. |
 | [Render completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) | At `669d62f`, two entries replaced 16 in production. The draw controller splits passes directly. | Verify shared submissions, failed restarts, visibility and deferred copy order. |
 | [WindowServer stages](../crates/graphics-metal/src/window.rs) | At `3635872`, Rust took over pre-binding reads, draw plans, color program packing and clipped area. | Keep the retained comparison device and verify receipt and fallback behavior. |
+| [Pending passes](../crates/graphics-compiler/src/pass_ffi/pending.rs) | At `01ea78f`, three controller entries replaced seven production exports. | Verify writer waits, pre-blit pins, partial stores and retirement under load. |
+| [Linked functions](../crates/graphics-air/src/llvm/translate/link.rs) | At `685e7ff`, Rust took over visible function linking and fixed [P099](issues/fixed/099-air-linked-declaration.md). | Verify the plug-in and linked application shaders. |
+| [Generic fragments](../crates/graphics-metal/src/fragment.rs) | At `e00e009`, production stopped using the native image and blend grammar for generic draws. | Preserve the three paired fixtures. Check late binding and blend output on the Pi. |
 
 ### Changes after d970067
 

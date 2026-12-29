@@ -91,6 +91,20 @@ waits. Process at most 128 initialized entries per chunk and preserve duplicate 
 asynchronous receipt only after recording all writes. Native callbacks retain the pinned buffers, queue
 access and timestamps.
 
+At `01ea78f`, the [pending pass controller](../crates/graphics-compiler/src/pass_ffi/pending.rs)
+began sharing admission, storage conflicts, writer waits, partial stores and retirement across render
+and compute. Preserve the pins for copies made before a blit. Keep receipt publication, display damage
+and retirement under the existing lock. Native callbacks retain queues, tickets and atomic operations.
+
+At `685e7ff`, the [visible function linker](../crates/graphics-air/src/llvm/translate/link.rs)
+began refreshing metadata after each edit and verifying that the original destination declaration
+survived the link. See [P099](issues/fixed/099-air-linked-declaration.md) for a same-name definition
+that replaces it. Check the calling convention and fixed arguments only after revalidating the handle.
+
+At `e00e009`, [fragment configuration](../crates/graphics-metal/src/fragment.rs) began selecting
+at most two active image slots, preserving pipeline blend precedence. Read the configuration again
+for late binding. Ignore inactive records and short buffers. Clear the second input for a single image.
+
 At `6ef7242`, [memory](../crates/graphics-air/src/air2nir/emit/memory.rs) and
 [aggregate emission](../crates/graphics-air/src/air2nir/emit/aggregate.rs) took over non-call instructions
 and return selection. Preserve allocation rounding and limits, first errors and the publication order of
