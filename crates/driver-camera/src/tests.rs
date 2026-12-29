@@ -1,10 +1,191 @@
 //! Camera cases from tests/drivers/cam_rp1_host_test.cpp.
 #![forbid(unsafe_code)]
 
-use crate::capture::range;
-use crate::i2c::Status;
+use core::cell::{Cell, RefCell};
+use core::num::NonZeroUsize;
+use std::collections::VecDeque;
+use std::vec::Vec;
+
+use crate::capture::{Bus, range, stride};
+use crate::i2c::{Master, State, Status, Timing};
+use crate::image::Plane;
 use crate::sensor::{clamp_exposure, gain_register, register_gain, standby};
 use crate::uvc::string_descriptor;
+
+#[test]
+fn dw_i2c_framing() {
+    // Record IC_DATA_CMD as seen by the controller. Offsets and bits follow
+    // drivers/i2c/designware.hpp independently of the Rust master.
+    const READ: u32 = 1 << 8;
+    const STOP: u32 = 1 << 9;
+    const RESTART: u32 = 1 << 10;
+
+    #[derive(Default)]
+    struct Controller {
+        enabled: Cell<u32>,
+        target: Cell<u32>,
+        commands: RefCell<Vec<u32>>,
+        replies: RefCell<VecDeque<u8>>,
+        pending: Cell<bool>,
+        abort: Cell<bool>,
+    }
+
+    impl Bus for Controller {
+        fn write(&self, reg: u32, value: u32) {
+            match reg {
+                0x04 => self.target.set(value),
+                0x6c => self.enabled.set(value & 1),
+                0x10 => {
+                    self.commands.borrow_mut().push(value);
+                    if value & READ != 0 {
+                        if self.target.get() == 0x36 {
+                            self.abort.set(true);
+                        } else {
+                            self.pending.set(true);
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+
+        fn read(&self, reg: u32) -> u32 {
+            match reg {
+                0x9c => self.enabled.get(),
+                0x70 => (1 << 1) | (1 << 2) | (u32::from(self.pending.get()) << 3),
+                0x10 => {
+                    assert!(self.pending.replace(false));
+                    self.replies.borrow_mut().pop_front().unwrap().into()
+                }
+                0x34 => u32::from(self.abort.get()) << 6,
+                0x80 => u32::from(self.abort.get()), // ABRT_7B_ADDR_NOACK
+                0x40 | 0x54 => {
+                    self.abort.set(false);
+                    0
+                }
+                _ => 0,
+            }
+        }
+
+        fn delay(&self, _: u32) {}
+    }
+
+    let bus = Controller::default();
+    let check = |address, commands: &[u32]| {
+        assert_eq!(bus.target.get(), address);
+        assert_eq!(bus.commands.take(), commands);
+        assert!(!bus.pending.get());
+        assert!(bus.replies.borrow().is_empty());
+    };
+    // 200 MHz timings supplied by the native fixture through driver-i2c.
+    let timing = |hcnt, lcnt| Timing {
+        hcnt,
+        lcnt,
+        spike: 10,
+        hold: 60,
+    };
+    let mut master = Master {
+        bus: &bus,
+        state: &mut State {
+            standard: timing(843, 1139),
+            fast: timing(163, 319),
+            last_abort: 0,
+            address: 0xff,
+            fast_mode: false,
+        },
+    };
+    assert!(master.init(false));
+
+    let mut byte = [0];
+    assert!(master.byte(0x10, 0x0100, 1) == Status::Ok);
+    check(0x10, &[1, 0, STOP | 1]);
+    bus.replies.borrow_mut().push_back(1);
+    assert!(master.transfer(0x10, &[1, 0], &mut byte) == Status::Ok);
+    check(0x10, &[1, 0, READ | RESTART | STOP]);
+    assert_eq!(byte, [1]);
+
+    let mut word = [0; 2];
+    assert!(master.word(0x10, 0x0160, 0x06e3) == Status::Ok);
+    check(0x10, &[1, 0x60, 6, STOP | 0xe3]);
+    bus.replies.borrow_mut().extend([6, 0xe3]);
+    assert!(master.transfer(0x10, &[1, 0x60], &mut word) == Status::Ok);
+    check(0x10, &[1, 0x60, READ | RESTART, READ | STOP]);
+    assert_eq!(u16::from_be_bytes(word), 0x06e3);
+
+    // IMX296 uses a little-endian reply. DW9807 uses an 8-bit register address.
+    bus.replies.borrow_mut().extend([0, 0x4a]);
+    assert!(master.transfer(0x10, &[0x31, 0x48], &mut word) == Status::Ok);
+    check(0x10, &[0x31, 0x48, READ | RESTART, READ | STOP]);
+    assert_eq!(u16::from_le_bytes(word), 0x4a00);
+    bus.replies.borrow_mut().push_back(0xa5);
+    assert!(master.transfer(0x0c, &[2], &mut byte) == Status::Ok);
+    check(0x0c, &[2, READ | RESTART | STOP]);
+    assert_eq!(byte, [0xa5]);
+    assert!(master.transfer(0x0c, &[3, 0x3f], &mut []) == Status::Ok);
+    check(0x0c, &[3, STOP | 0x3f]);
+
+    let mut missing = [0; 2];
+    assert!(master.transfer(0x36, &[0x30, 0x0a], &mut missing) == Status::TxAbort);
+    check(0x36, &[0x30, 0x0a, READ | RESTART]);
+    assert_eq!(missing, [0, 0]);
+    assert_eq!(master.state.last_abort & 1, 1);
+    assert_eq!(master.state.address, 0xff);
+    assert!(!bus.abort.get());
+    bus.replies.borrow_mut().extend([6, 0xe3]);
+    assert!(master.transfer(0x10, &[1, 0x60], &mut word) == Status::Ok);
+    check(0x10, &[1, 0x60, READ | RESTART, READ | STOP]);
+    assert_eq!(u16::from_be_bytes(word), 0x06e3);
+    assert_eq!(master.state.last_abort, 0);
+
+    assert!(master.transfer(0x80, &[1], &mut []) == Status::InvalidArg);
+    assert!(master.transfer(0x10, &[], &mut []) == Status::InvalidArg);
+    check(0x10, &[]);
+}
+
+#[test]
+fn bayer_debayer_nv12() {
+    const WIDTH: usize = 16;
+    const HEIGHT: usize = 8;
+    let pitch = stride(WIDTH as u32, 10);
+    let mut raw = std::vec![0; pitch as usize * HEIGHT];
+    let mut y = [0; WIDTH * HEIGHT];
+    let mut uv = [0; WIDTH * HEIGHT / 2];
+    let convert = |height, src: &[u8], y: &mut [u8], uv: &mut [u8]| {
+        let stride = NonZeroUsize::new(WIDTH).unwrap();
+        crate::ffi::nv12(
+            src,
+            pitch,
+            WIDTH as u32,
+            height,
+            Plane { data: y, stride },
+            Plane { data: uv, stride },
+        )
+    };
+
+    // Expected values from rgb8_to_bt601 in drivers/camera/cam_rp1_regs.hpp.
+    // The C++ fixture also checks the Rust YUY2 output against that calculation.
+    for ([r, g, b], [luma, u, v]) in [
+        ([0, 0, 0], [16, 128, 128]),
+        ([255, 255, 255], [235, 128, 128]),
+        ([255, 0, 0], [82, 90, 240]),
+        ([0, 255, 0], [144, 54, 34]),
+        ([0, 0, 255], [41, 240, 110]),
+        ([128, 128, 128], [126, 128, 128]),
+    ] {
+        for (index, row) in raw.chunks_exact_mut(pitch as usize).enumerate() {
+            let group = if index % 2 == 0 {
+                [r, g, r, g, 0]
+            } else {
+                [g, b, g, b, 0]
+            };
+            row[..WIDTH / 4 * 5].as_chunks_mut::<5>().0.fill(group);
+        }
+        convert(HEIGHT as u32, &raw, &mut y, &mut uv).unwrap();
+        assert_eq!(y, [luma; WIDTH * HEIGHT]);
+        assert_eq!(uv.as_chunks::<2>().0, &[[u, v]; WIDTH * HEIGHT / 4]);
+    }
+    assert!(convert(3, &raw, &mut y, &mut uv).is_none());
+}
 
 #[test]
 fn imx219_standby_stops_at_first_failure() {

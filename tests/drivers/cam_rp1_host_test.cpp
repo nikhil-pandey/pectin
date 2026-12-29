@@ -218,6 +218,8 @@ void test_dw_i2c_framing() {
     assert(i2c.init(false));
     assert(bus.ss_hcnt == ss.hcnt && bus.ss_lcnt == ss.lcnt);
 
+#ifdef PECTIN_CPP_REFERENCE
+    /* Individual Rust transfers run in driver-camera/src/tests.rs. */
     /* 2. 16-bit reg address -> 8-bit & 16-bit BE write/read */
     assert(i2c.write_reg16_u8(0x10u, 0x0100u, 0x01u) == I2cStatus::Ok);
     uint8_t v8 = 0u;
@@ -257,6 +259,19 @@ void test_dw_i2c_framing() {
     /* 6. Invalid argument guards */
     assert(i2c.xfer(0x80u, &v8, 1u, nullptr, 0u) == I2cStatus::InvalidArg);
     assert(i2c.xfer(0x10u, nullptr, 0u, nullptr, 0u) == I2cStatus::InvalidArg);
+#else
+    /* Exercise the native callbacks and recovery through the production probe. */
+    SensorProbeResult result{};
+    assert(!probe_known_sensors(i2c, result));
+    assert((i2c.last_abort_source() & 1u) != 0u);
+    bus.slaves[0x10u].regs[0x0000u] = 0x02u;
+    bus.slaves[0x10u].regs[0x0001u] = 0x19u;
+    assert(probe_known_sensors(i2c, result));
+    assert(result.id == SensorId::Imx219 && result.raw_id_reg == 0x0219u);
+    assert(i2c.last_abort_source() == 0u);
+    assert(bus.restart_seen >= 1u);
+    assert(bus.stop_seen >= 2u);
+#endif
     printf("[PASS] test_dw_i2c_framing\n");
 }
 
@@ -527,8 +542,10 @@ void test_bayer_debayer() {
     const uint32_t src_stride = compute_csi_packed_stride(src_w, 10u);
     std::vector<uint8_t> raw;
     std::vector<uint8_t> yuy2((src_w / 2u) * 2u * (src_h / 2u), 0u);
+#ifdef PECTIN_CPP_REFERENCE
     std::vector<uint8_t> nv12_y(src_w * src_h, 0u);
     std::vector<uint8_t> nv12_uv(src_w * (src_h / 2u), 0u);
+#endif
 
     for (const auto &c : cases) {
         fill_rggb10_packed_patch(raw, src_stride, src_w, src_h, c.r, c.g, c.b);
@@ -544,6 +561,8 @@ void test_bayer_debayer() {
             assert(yuy2[i + 3u] == exp_v);
         }
 
+#ifdef PECTIN_CPP_REFERENCE
+        /* The Rust NV12 case uses the same six patches in driver-camera/src/tests.rs. */
         assert(debayer_rggb10_packed_to_nv12(raw.data(), src_stride, src_w, src_h,
                                              nv12_y.data(), src_w, nv12_uv.data(), src_w));
         for (uint8_t yv : nv12_y) assert(yv == exp_y);
@@ -551,13 +570,16 @@ void test_bayer_debayer() {
             assert(nv12_uv[i + 0u] == exp_u);
             assert(nv12_uv[i + 1u] == exp_v);
         }
+#endif
     }
 
     /* Invalid geometry / null pointer guards */
     assert(!debayer_rggb10_packed_half_to_yuy2(nullptr, src_stride, src_w, src_h, yuy2.data(), src_w));
     assert(!debayer_rggb10_packed_half_to_yuy2(raw.data(), src_stride, 6u, src_h, yuy2.data(), src_w));
+#ifdef PECTIN_CPP_REFERENCE
     assert(!debayer_rggb10_packed_to_nv12(raw.data(), src_stride, src_w, 3u,
                                           nv12_y.data(), src_w, nv12_uv.data(), src_w));
+#endif
     printf("[PASS] test_bayer_debayer\n");
 }
 

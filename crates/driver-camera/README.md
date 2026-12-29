@@ -1,0 +1,21 @@
+# Pectin camera driver
+
+[Sensor probing and setup](src/sensor.rs) use the [polling I²C master](src/i2c.rs). The
+[RP1 adapter](native/rp1.hpp) supplies the native controller callbacks and both [SCL timings](../driver-i2c/src/timing.rs).
+The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, interrupts and DMA buffers.
+The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
+read packed RAW10 groups by value because the capture ring remains under hardware control.
+
+Run `bazelisk test //crates/driver-camera:tests` for the [direct Rust cases](src/tests.rs), both versions of the
+[native fixture](../../tests/drivers/cam_rp1_host_test.cpp), Clippy and formatting.
+
+- Rust checks individual register transfers, command words, byte order, invalid arguments and recovery from a
+  missing device. The Rust-linked native fixture also probes a simulated bus, checks the abort source and
+  repeats the probe successfully on the same controller.
+- NV12 runs only in unit tests. The six 16 × 8 patches use expected bytes from the
+  [C++ BT.601 calculation](../../drivers/camera/cam_rp1_regs.hpp). The Rust test checks both planes and sends
+  a three-row frame through the same geometry check used for YUY2. Both native fixtures retain the independent
+  YUY2 comparison. The C++ reference also runs the original NV12 and individual transfer cases.
+
+The two test interfaces need no hardware. Verify sensor controls, streaming and
+[CAM0 slot reuse](../../docs/issues/open/076-camera-frame-ownership.md) in the final Pi pass.

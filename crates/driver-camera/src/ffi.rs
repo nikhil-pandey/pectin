@@ -154,42 +154,6 @@ pub unsafe extern "C" fn pectin_camera_i2c_init(master: &mut CameraMaster, fast:
 }
 
 /// # Safety
-/// As for i2c_init. Supply disjoint initialized buffers of the given lengths,
-/// with exclusive access to the receive buffer and no overlap with the master.
-// SAFETY: rp1.hpp supplies separate address, payload and result buffers.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_i2c_transfer(
-    master: &mut CameraMaster,
-    address: u8,
-    tx: *const u8,
-    writes: usize,
-    rx: *mut u8,
-    reads: usize,
-) -> Status {
-    if writes > isize::MAX as usize
-        || reads > isize::MAX as usize
-        || (writes != 0 && tx.is_null())
-        || (reads != 0 && rx.is_null())
-    {
-        return Status::InvalidArg;
-    }
-    let tx = if writes == 0 {
-        &[]
-    } else {
-        // SAFETY: Nonempty input has a checked length and stays immutable until return.
-        unsafe { slice::from_raw_parts(tx, writes) }
-    };
-    let rx = if reads == 0 {
-        &mut []
-    } else {
-        // SAFETY: Nonempty output has a checked length and is exclusively borrowed.
-        unsafe { slice::from_raw_parts_mut(rx, reads) }
-    };
-    master.borrow().transfer(address, tx, rx)
-}
-
-/// # Safety
 /// Supply a master as for i2c_init and the five immutable native probe records.
 // SAFETY: The sensor table is static. No pointers from it are retained.
 #[unsafe(no_mangle)]
@@ -563,35 +527,21 @@ pub unsafe extern "C" fn pectin_camera_half_yuy2(
     image::half_yuy2(&raw, width as usize, output).is_some()
 }
 
-/// # Safety
-/// Supply the live RAW10 frame as for half_yuy2, plus disjoint initialized
-/// exclusive Y and UV planes of y_pitch * height and uv_pitch * (height / 2) bytes.
-// SAFETY: The host workload allocates three separate image buffers.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_nv12(
-    src: *const u8,
+// Exercise the same packed RAW10 reader and geometry checks as both YUY2 paths.
+#[cfg(test)]
+pub(super) fn nv12(
+    src: &[u8],
     stride: u32,
     width: u32,
     height: u32,
-    mut y: *mut u8,
-    y_pitch: u32,
-    mut uv: *mut u8,
-    uv_pitch: u32,
-) -> bool {
-    // SAFETY: The input remains mapped through conversion.
-    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
-        return false;
-    };
-    // SAFETY: The caller exclusively lends the full-height Y plane.
-    let Some(luma) = (unsafe { plane(&mut y, y_pitch, height, width as usize) }) else {
-        return false;
-    };
-    // SAFETY: The caller separately lends the half-height UV plane.
-    let Some(chroma) = (unsafe { plane(&mut uv, uv_pitch, height / 2, width as usize) }) else {
-        return false;
-    };
-    image::nv12(&raw, width as usize, luma, chroma).is_some()
+    luma: Plane<'_>,
+    chroma: Plane<'_>,
+) -> Option<()> {
+    let bytes = (stride as usize).checked_mul(height as usize)?;
+    let base = src.get(..bytes)?.as_ptr();
+    // SAFETY: The checked frame is initialized and immutably borrowed through conversion.
+    let raw = unsafe { RawFrame::new(&base, stride, width, height) }?;
+    image::nv12(&raw, width as usize, luma, chroma)
 }
 
 /// # Safety

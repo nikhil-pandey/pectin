@@ -73,7 +73,6 @@ static_assert(sizeof(kSensorProbeTable) == 5 * sizeof(SensorProbeEntry));
 
 extern "C" {
 bool pectin_camera_i2c_init(CameraMaster *, bool) noexcept;
-I2cStatus pectin_camera_i2c_transfer(CameraMaster *, uint8_t, const uint8_t *, size_t, uint8_t *, size_t) noexcept;
 CameraProbe pectin_camera_probe(CameraMaster *, const SensorProbeEntry *) noexcept;
 I2cStatus pectin_camera_configure(CameraMaster *, const CameraMode *, bool) noexcept;
 I2cStatus pectin_camera_stream(CameraMaster *, SensorId, bool) noexcept;
@@ -87,8 +86,6 @@ void pectin_camera_csi_stop(const CameraBus *, uint32_t) noexcept;
 uint32_t pectin_camera_csi_arm(const CameraBus *, uint32_t, uint8_t, uint32_t, uint32_t,
                              uint64_t, uint32_t, uint32_t) noexcept;
 bool pectin_camera_half_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t) noexcept;
-bool pectin_camera_nv12(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t,
-                        uint8_t *, uint32_t) noexcept;
 }
 
 // The state is call-local to the native lock holder. Each operation borrows
@@ -103,43 +100,6 @@ struct DwI2cMaster {
 
     bool init(bool fast = false) noexcept { return pectin_camera_i2c_init(&master, fast); }
     uint32_t last_abort_source() const noexcept { return master.last_abort; }
-
-    I2cStatus xfer(uint8_t addr, const uint8_t *tx, size_t writes, uint8_t *rx, size_t reads) noexcept {
-        return pectin_camera_i2c_transfer(&master, addr, tx, writes, rx, reads);
-    }
-
-    // The host workload also exercises individual transactions outside a sensor sequence.
-    I2cStatus write_reg16_u8(uint8_t addr, uint16_t reg, uint8_t value) noexcept {
-        const uint8_t bytes[] = {uint8_t(reg >> 8), uint8_t(reg), value};
-        return xfer(addr, bytes, sizeof(bytes), nullptr, 0);
-    }
-    I2cStatus write_reg16_u16be(uint8_t addr, uint16_t reg, uint16_t value) noexcept {
-        const uint8_t bytes[] = {uint8_t(reg >> 8), uint8_t(reg), uint8_t(value >> 8), uint8_t(value)};
-        return xfer(addr, bytes, sizeof(bytes), nullptr, 0);
-    }
-    I2cStatus read_reg16_u8(uint8_t addr, uint16_t reg, uint8_t &out) noexcept {
-        const uint8_t bytes[] = {uint8_t(reg >> 8), uint8_t(reg)};
-        return xfer(addr, bytes, sizeof(bytes), &out, 1);
-    }
-    I2cStatus read_reg16_u16be(uint8_t addr, uint16_t reg, uint16_t &out) noexcept {
-        const uint8_t bytes[] = {uint8_t(reg >> 8), uint8_t(reg)};
-        uint8_t reply[2]{};
-        const auto status = xfer(addr, bytes, sizeof(bytes), reply, 2);
-        if (status == I2cStatus::Ok) out = uint16_t(reply[0] << 8 | reply[1]);
-        return status;
-    }
-    I2cStatus read_reg16_u16le(uint8_t addr, uint16_t reg, uint16_t &out) noexcept {
-        const auto status = read_reg16_u16be(addr, reg, out);
-        if (status == I2cStatus::Ok) out = __builtin_bswap16(out);
-        return status;
-    }
-    I2cStatus write_reg8_u8(uint8_t addr, uint8_t reg, uint8_t value) noexcept {
-        const uint8_t bytes[] = {reg, value};
-        return xfer(addr, bytes, sizeof(bytes), nullptr, 0);
-    }
-    I2cStatus read_reg8_u8(uint8_t addr, uint8_t reg, uint8_t &out) noexcept {
-        return xfer(addr, &reg, 1, &out, 1);
-    }
 };
 
 template <class Master>
@@ -201,10 +161,5 @@ uint32_t csi2_start_channel_and_arm(Bus &bus, uint32_t channel, uint8_t type, ui
 inline bool debayer_rggb10_packed_half_to_yuy2(const uint8_t *raw, uint32_t stride, uint32_t w, uint32_t h,
                                               uint8_t *output, uint32_t pitch) noexcept {
     return pectin_camera_half_yuy2(raw, stride, w, h, output, pitch);
-}
-
-inline bool debayer_rggb10_packed_to_nv12(const uint8_t *raw, uint32_t stride, uint32_t w, uint32_t h,
-                                         uint8_t *y, uint32_t y_pitch, uint8_t *uv, uint32_t uv_pitch) noexcept {
-    return pectin_camera_nv12(raw, stride, w, h, y, y_pitch, uv, uv_pitch);
 }
 } // namespace pectin::cam
