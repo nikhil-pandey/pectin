@@ -32,6 +32,7 @@ rust_static_library(
         ],
         "//conditions:default": [],
     }),
+    deps = ["//crates/graphics-v3d:diagnostic"],
 )
 
 rust_test(

@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+pectin-graphics-v3d = { path = "../graphics-v3d", features = ["diagnostic"] }

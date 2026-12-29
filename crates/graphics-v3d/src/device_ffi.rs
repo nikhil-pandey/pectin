@@ -188,8 +188,8 @@ unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
     // SAFETY: The device owns the scratch buffers and cache. Neither the
     // compiler nor its device info may be freed before these are released.
     unsafe {
-        mf_bo_destroy(dev, (*dev).csd_shared_bo);
-        mf_bo_destroy(dev, (*dev).csd_unif_bo);
+        release_buffer(dev, (*dev).csd_shared_bo);
+        release_buffer(dev, (*dev).csd_unif_bo);
         free_cache(dev);
         if !(*dev).compiler.is_null() {
             v3d_compiler_free((*dev).compiler);
@@ -204,9 +204,7 @@ unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
 /// Lend a live device with immutable ops and backend fields and an optional
 /// readable C name. Allocation callbacks must return an initialized mf_bo
 /// on success and retain no allocation or borrowed name on failure.
-// SAFETY: mfv3d.h hands the result to the caller until mf_bo_destroy.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mf_bo_create_ex(
+pub(crate) unsafe fn allocate_buffer(
     dev: *mut Device,
     size: u32,
     name: *const c_char,
@@ -246,24 +244,32 @@ pub(crate) unsafe extern "C" fn mf_bo_create_ex(
 }
 
 /// # Safety
-/// Same lifetime and callback contract as mf_bo_create_ex.
-// SAFETY: mfv3d.h's original allocator always requests a CPU mapping.
+/// Same lifetime and callback contract as allocate_buffer.
+// SAFETY: mfv3d.h hands the result to the caller until mf_bo_destroy.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mf_bo_create(
+unsafe extern "C" fn mf_bo_create_ex(
     dev: *mut Device,
     size: u32,
     name: *const c_char,
+    need_map: bool,
 ) -> *mut Buffer {
+    // SAFETY: Forward the caller's device, name and mapping request unchanged.
+    unsafe { allocate_buffer(dev, size, name, need_map) }
+}
+
+/// # Safety
+/// Same lifetime and callback contract as allocate_buffer.
+// SAFETY: mfv3d.h's original allocator always requests a CPU mapping.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_bo_create(dev: *mut Device, size: u32, name: *const c_char) -> *mut Buffer {
     // SAFETY: Forward the caller's device and name unchanged.
-    unsafe { mf_bo_create_ex(dev, size, name, true) }
+    unsafe { allocate_buffer(dev, size, name, true) }
 }
 
 /// # Safety
 /// Supply null or return a live BO to its originating device with a bo_free
 /// callback. All CPU, backend and GPU uses must have completed.
-// SAFETY: This is the unique mfv3d.h release operation for caller-owned BOs.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mf_bo_destroy(dev: *mut Device, bo: *mut Buffer) {
+pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
     if bo.is_null() {
         return;
     }
@@ -279,6 +285,15 @@ pub(crate) unsafe extern "C" fn mf_bo_destroy(dev: *mut Device, bo: *mut Buffer)
     });
     // SAFETY: The callback consumed the mapping. The wrapper came from calloc.
     unsafe { free(bo.cast()) };
+}
+
+/// # Safety
+/// Return a retired BO to its originating device as required by release_buffer.
+// SAFETY: This is the unique mfv3d.h release operation for caller-owned BOs.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_bo_destroy(dev: *mut Device, bo: *mut Buffer) {
+    // SAFETY: Transfer exclusive ownership under the caller's contract.
+    unsafe { release_buffer(dev, bo) }
 }
 
 #[cfg(not(target_os = "macos"))]

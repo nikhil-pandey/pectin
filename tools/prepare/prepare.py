@@ -27,7 +27,7 @@ from rosetta import adapt
 # that restores a production caller, including a header or generator dependency.
 NON_RUNTIME_SOURCES = {
     "crates/graphics-air/src": {"reflect_test.rs"},
-    "crates/graphics-v3d/src": {"iokit_test.rs"},
+    "crates/graphics-v3d/src": {"diagnostic.rs", "iokit_test.rs"},
     "crates/graphics-v3d/src/shader/nir": {"prepared_test.rs"},
     "crates/hevc-decoder/src": {"contexts.rs"},
     "crates/hevc-videotoolbox/src": {"provider_test.rs"},

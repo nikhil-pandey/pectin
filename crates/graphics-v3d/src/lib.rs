@@ -5,11 +5,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, panic = "unwind"))]
+#[cfg(any(test, feature = "diagnostic", panic = "unwind"))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), panic = "abort"))]
+#[cfg(all(not(test), not(feature = "diagnostic"), panic = "abort"))]
 #[panic_handler]
 #[allow(
     unsafe_code,
@@ -28,6 +28,8 @@ mod compute;
 mod compute_ffi;
 mod device;
 mod device_ffi;
+#[cfg(feature = "diagnostic")]
+pub mod diagnostic;
 #[cfg(not(test))]
 mod iokit;
 mod job;

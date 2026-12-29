@@ -9,7 +9,7 @@ use crate::abi::{Buffer, Device, MAX_JOB_BOS};
 use crate::compute::{
     Binding, Error, Job, MAX_TEXTURES, Program, Resource, STATE_BYTES, Slot, Texture, Uniforms,
 };
-use crate::device_ffi::{mf_bo_create_ex, mf_bo_destroy, mf_perf_record_sync};
+use crate::device_ffi::{allocate_buffer, mf_perf_record_sync, release_buffer};
 use crate::job::pack::Commands;
 use crate::job::texture::TextureBinding;
 use crate::shader::ComputePipeline;
@@ -159,11 +159,11 @@ unsafe fn scratch(
         return previous;
     }
     // SAFETY: The device allocator copies the name and returns an owned BO or null.
-    let next = unsafe { mf_bo_create_ex(dev, size, name.as_ptr(), mapped) };
+    let next = unsafe { allocate_buffer(dev, size, name.as_ptr(), mapped) };
     if !next.is_null() {
         // SAFETY: Retire the old BO only once replacement has succeeded.
         unsafe {
-            mf_bo_destroy(dev, previous);
+            release_buffer(dev, previous);
             *slot = next;
         }
     }

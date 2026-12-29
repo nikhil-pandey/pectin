@@ -30,6 +30,8 @@ xcrun clang $CFLAGS -I"$root/tests/graphics" -c "$root/tests/graphics/command_de
 xcrun ar rcs libdiagnostics.a validation.o decoder.o clif.o dump42.o dump71.o
 
 source_dir="$root/crates/tools-gpu-test/native"
+# The tool archive already contains the Rust V3D backend. Only its four
+# native adapters are needed from the renderer build.
 xcrun clang $CFLAGS -Wl,-dead_strip "$source_dir/gpu_test_abi.c" "$source_dir/gpu_nir_abi.c" "$tool" \
-    "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
+    "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
     -framework IOKit -o "$out/bin/pectin-gpu-test"

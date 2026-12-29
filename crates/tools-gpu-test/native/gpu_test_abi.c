@@ -195,13 +195,7 @@ pectin_gpu_close(struct gpu_context *ctx, bool counters)
    free(ctx);
 }
 
-uint32_t *
-pectin_gpu_map(struct mf_bo *bo, uint32_t bytes)
-{
-   return bytes <= bo->size ? bo->map : NULL;
-}
-
-/* Match the records in ffi.rs. */
+/* Match the shared Rust V3D records in job.rs and abi.rs. */
 _Static_assert(sizeof(struct mf_surface) == 40 && _Alignof(struct mf_surface) == 8 &&
                offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8 &&
                offsetof(struct mf_surface, width) == 12 && offsetof(struct mf_surface, height) == 16 &&
@@ -214,12 +208,6 @@ _Static_assert(sizeof(struct mf_submit_tfu) == 72 && _Alignof(struct mf_submit_t
                "mf_submit_tfu ABI");
 _Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_D32F == 5 && MF_FORMAT_D24S8 == 6 &&
                MF_TILING_UIF_XOR == 2, "surface constants");
-
-bool
-pectin_gpu_submit_tfu(struct mf_device *dev, const struct mf_submit_tfu *tfu)
-{
-   return dev->ops->submit_tfu(dev->backend, tfu);
-}
 
 void
 pectin_gpu_tile(const struct mf_surface *uif, uint32_t *linear, bool store)

@@ -110,6 +110,8 @@ const _: () = {
     assert!(offset_of!(Buffer, surface_id) == 68);
     assert!(size_of::<SubmitCl>() == 568 && align_of::<SubmitCl>() == 8);
     assert!(size_of::<SubmitTfu>() == 72 && align_of::<SubmitTfu>() == 4);
+    assert!(offset_of!(SubmitTfu, icfg) == 0 && offset_of!(SubmitTfu, iis) == 8);
+    assert!(offset_of!(SubmitTfu, ios) == 24 && offset_of!(SubmitTfu, v71_ioc) == 44);
     assert!(size_of::<SubmitCsd>() == 312 && align_of::<SubmitCsd>() == 8);
     assert!(size_of::<BackendOps>() == 72 && align_of::<BackendOps>() == 8);
     assert!(offset_of!(BackendOps, bo_alloc) == 0);

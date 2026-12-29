@@ -14,7 +14,7 @@ use super::{
     Vpm,
 };
 use crate::abi::Device;
-use crate::device_ffi::{mf_bo_create_ex, mf_bo_destroy};
+use crate::device_ffi::{allocate_buffer, release_buffer};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, take};
 use core::ptr::null_mut;
@@ -54,7 +54,7 @@ unsafe fn destroy(dev: *mut Device, shader: &mut Shader) {
     // SAFETY: Both native destructors accept null and release the original
     // allocations. The cleared record no longer carries either pointer.
     unsafe {
-        mf_bo_destroy(dev, owned.bo);
+        release_buffer(dev, owned.bo);
         ralloc_free(owned.prog_data);
     }
 }
@@ -87,7 +87,7 @@ unsafe extern "C" fn mf_pipeline_destroy(dev: *mut Device, out: *mut RenderPipel
             destroy(dev, shader);
         }
         p.has_gs = false;
-        mf_bo_destroy(dev, take(&mut p.spill_bo));
+        release_buffer(dev, take(&mut p.spill_bo));
     }
 }
 
@@ -175,7 +175,7 @@ impl<'a> Pipeline<'a> {
             unsafe {
                 let count = pectin_v3d_qpus((*dev).devinfo);
                 let size = 4u32.wrapping_mul(count).wrapping_mul(spill);
-                p.spill_bo = mf_bo_create_ex(dev, size, c"spill".as_ptr(), false);
+                p.spill_bo = allocate_buffer(dev, size, c"spill".as_ptr(), false);
             }
             if p.spill_bo.is_null() {
                 return false;
@@ -735,7 +735,7 @@ unsafe extern "C" fn mf_compute_compile(
             let size = 4u32
                 .wrapping_mul(count)
                 .wrapping_mul(p.spill_size_per_thread);
-            p.spill_bo = mf_bo_create_ex(dev, size, c"csd_spill".as_ptr(), false);
+            p.spill_bo = allocate_buffer(dev, size, c"csd_spill".as_ptr(), false);
             if p.spill_bo.is_null() {
                 if !log.is_null() {
                     fprintf(
@@ -760,7 +760,7 @@ unsafe extern "C" fn mf_compute_destroy(dev: *mut Device, out: *mut ComputePipel
     // SAFETY: Each allocation is owned by this pipeline and cleared on release.
     unsafe {
         let p = &mut *out;
-        mf_bo_destroy(dev, take(&mut p.spill_bo));
+        release_buffer(dev, take(&mut p.spill_bo));
         p.spill_size_per_thread = 0;
         destroy(dev, &mut p.cs);
     }

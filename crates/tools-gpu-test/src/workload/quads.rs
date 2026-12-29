@@ -1,7 +1,7 @@
 //! Clear, raster-to-UIF transfer, textured quad, isolation variants and AIR.
 
 use super::*;
-use crate::ffi::{Shader, lrintf};
+use crate::ffi::{Shader, lrintf, tile};
 use crate::texel;
 
 fn clear_word() -> u32 {
@@ -76,7 +76,7 @@ pub(super) fn transfer(gpu: &Device, linear: &mut Surface<'_>, tiled: &mut Surfa
         }
         Some(true) => {
             let mut back = vec![0; (w * h) as usize];
-            tiled.tile(&mut back, false);
+            tile(tiled, &mut back, false);
             let mut cmp = Comparison::default();
             for y in 0..h {
                 for x in 0..w {
@@ -105,7 +105,7 @@ pub(super) fn transfer(gpu: &Device, linear: &mut Surface<'_>, tiled: &mut Surfa
     };
     // The original diagnostic isolates QUAD from a failed TFU conversion.
     println!("         (job 3 uses a CPU-tiled texture instead)");
-    tiled.tile(linear.words_mut(), true);
+    tile(tiled, linear.words_mut(), true);
     u32::from(failed)
 }
 

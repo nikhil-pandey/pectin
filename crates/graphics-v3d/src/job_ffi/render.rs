@@ -1,7 +1,7 @@
 //! Native render-job storage, buffer ownership and borrowed rectangle lists.
 
 use crate::abi::{Buffer, Device, SubmitCl};
-use crate::device_ffi::{mf_bo_destroy, mf_perf_record_sync};
+use crate::device_ffi::{mf_perf_record_sync, release_buffer};
 use crate::job::Surface;
 use crate::job::render::{DepthTarget, Grid, Job, LOAD, Pool, Rect, Sync};
 use core::ptr::null_mut;
@@ -157,7 +157,7 @@ unsafe extern "C" fn mf_job_destroy(job: *mut Job) {
         ] {
             // SAFETY: Each allocation belongs to this device, or is null
             // after partial setup. No submitted work still references it.
-            unsafe { mf_bo_destroy(job.dev, bo) }
+            unsafe { release_buffer(job.dev, bo) }
         }
     }
     job.bcl_bo = null_mut();
@@ -177,7 +177,7 @@ unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
     let p = unsafe { &*pool };
     for bo in [p.bcl, p.rcl, p.indirect, p.tile_alloc, p.tile_state] {
         // SAFETY: These are retired allocations from dev, or null.
-        unsafe { mf_bo_destroy(dev, bo) }
+        unsafe { release_buffer(dev, bo) }
     }
     // SAFETY: All fields are pointer or integer words. Reset the complete
     // native allocation, including its tail padding, for pool reuse.

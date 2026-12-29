@@ -3,7 +3,7 @@
 use super::pack::encode;
 use super::render::{add_buffer, mf_job_set_zs};
 use crate::abi::{Buffer, Device};
-use crate::device_ffi::{mf_bo_create_ex, mf_bo_destroy};
+use crate::device_ffi::{allocate_buffer, release_buffer};
 use crate::job::render::{ControlList, Job, Pool, Target};
 use crate::job::setup::{Storage, Tiles};
 use crate::job::{Surface, blends};
@@ -33,12 +33,12 @@ unsafe fn allocate(dev: *mut Device, pool: &mut Pool, sizes: Storage) {
     let create = |size, name: &CStr, mapped| {
         // SAFETY: The allocator copies the name and borrows the device for
         // one call. It returns an owned allocation or null.
-        unsafe { mf_bo_create_ex(dev, size, name.as_ptr(), mapped) }
+        unsafe { allocate_buffer(dev, size, name.as_ptr(), mapped) }
     };
     // SAFETY: The pooled RCL is null or a retained allocation.
     if !pool.rcl.is_null() && unsafe { (*pool.rcl).size } < sizes.rcl {
         // SAFETY: All prior submissions using this pool have retired.
-        unsafe { mf_bo_destroy(dev, pool.rcl) }
+        unsafe { release_buffer(dev, pool.rcl) }
         pool.rcl = create(sizes.rcl, c"RCL", true);
     }
     if pool.bcl.is_null() {
@@ -50,8 +50,8 @@ unsafe fn allocate(dev: *mut Device, pool: &mut Pool, sizes: Storage) {
         // SAFETY: The two pool-owned buffers are distinct retired allocations
         // or null after a previous partial allocation.
         unsafe {
-            mf_bo_destroy(dev, pool.tile_alloc);
-            mf_bo_destroy(dev, pool.tile_state);
+            release_buffer(dev, pool.tile_alloc);
+            release_buffer(dev, pool.tile_state);
         }
         pool.tile_alloc = create(sizes.tile_alloc, c"tile_alloc", false);
         pool.tile_state = create(sizes.tile_state, c"TSDA", false);

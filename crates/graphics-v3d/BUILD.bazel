@@ -1,4 +1,5 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
@@ -103,6 +104,24 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
+# The diagnostic links the same backend and native entry points into its
+# hosted archive. Its final link provides std and performs LTO.
+rust_library(
+    name = "diagnostic",
+    srcs = V3D_SRCS + ["src/diagnostic.rs"],
+    crate_features = ["diagnostic"],
+    crate_name = "pectin_graphics_v3d",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": [
+            "-Cpanic=abort",
+            "-Cembed-bitcode=yes",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//crates/tools-gpu-test:__pkg__"],
+)
+
 # tests/graphics.sh links the real Mesa adapters and the cache workload.
 rust_static_library(
     name = "prepared_test",
@@ -139,12 +158,12 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend_test", ":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":backend_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 test_suite(

@@ -6,8 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
 
 [features]
+# The standalone GPU tool owns the hosted runtime and links this backend once.
+diagnostic = []
 # Only the host Mesa cache workload calls the private preparation passes.
 prepared-test = []

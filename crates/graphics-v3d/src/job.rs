@@ -13,13 +13,13 @@ use core::mem::{align_of, offset_of, size_of};
 // mfv3d.h accepts arithmetic on format identifiers (including the intermediate
 // ASTC sizes). Preserve the native default case for unrecognized values.
 pub(crate) mod format {
-    pub(crate) const BGRA8_UNORM: u32 = 0;
+    pub const BGRA8_UNORM: u32 = 0;
     pub(crate) const RGBA8_UNORM: u32 = 1;
     pub(crate) const R32_UINT: u32 = 2;
     pub(crate) const RGBA16F: u32 = 3;
     pub(crate) const R8_UINT: u32 = 4;
-    pub(crate) const D32F: u32 = 5;
-    pub(crate) const D24S8: u32 = 6;
+    pub const D32F: u32 = 5;
+    pub const D24S8: u32 = 6;
     pub(crate) const D16: u32 = 7;
     pub(crate) const RG16F: u32 = 8;
     pub(crate) const R16F: u32 = 9;
@@ -90,9 +90,9 @@ pub(crate) mod format {
 
 use format::*;
 
-pub(crate) const RASTER: u32 = 0;
+pub const RASTER: u32 = 0;
 const UIF_NO_XOR: u32 = 1;
-const UIF_XOR: u32 = 2;
+pub const UIF_XOR: u32 = 2;
 const LINEARTILE: u32 = 3;
 const UBLINEAR_1: u32 = 4;
 const UBLINEAR_2: u32 = 5;
@@ -107,8 +107,8 @@ pub(crate) struct Block {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
-pub(crate) struct Surface {
-    pub bo: *mut Buffer,
+pub struct Surface {
+    pub(crate) bo: *mut Buffer,
     pub offset: u32,
     pub width: u32,
     pub height: u32,
@@ -141,8 +141,12 @@ pub(crate) struct Miptree {
 const _: () = {
     assert!(size_of::<Block>() == 2 && align_of::<Block>() == 1);
     assert!(size_of::<Surface>() == 40 && align_of::<Surface>() == 8);
+    assert!(offset_of!(Surface, bo) == 0);
     assert!(offset_of!(Surface, offset) == 8);
+    assert!(offset_of!(Surface, width) == 12 && offset_of!(Surface, height) == 16);
+    assert!(offset_of!(Surface, stride) == 20 && offset_of!(Surface, padded_height_ub) == 24);
     assert!(offset_of!(Surface, tiling) == 28);
+    assert!(offset_of!(Surface, format) == 32);
     assert!(offset_of!(Surface, levels) == 36);
     assert!(size_of::<Level>() == 24 && offset_of!(Level, tiling) == 20);
     assert!(size_of::<Miptree>() == 368 && align_of::<Miptree>() == 4);
@@ -324,6 +328,26 @@ impl Level {
             format,
             levels,
         }
+    }
+}
+
+pub(crate) fn raster_surface(
+    bo: *mut Buffer,
+    offset: u32,
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: u32,
+) -> Surface {
+    Surface {
+        bo,
+        offset,
+        width,
+        height,
+        stride,
+        format,
+        tiling: RASTER,
+        ..Surface::default()
     }
 }
 

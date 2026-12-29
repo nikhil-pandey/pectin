@@ -10,7 +10,7 @@ use super::nir::Nir;
 use super::sys::{self, Bytes, Published};
 use super::{Key, Shader, Stage};
 use crate::abi::Device;
-use crate::device_ffi::{mf_bo_create, mf_perf_now_ns, mf_perf_record_compile};
+use crate::device_ffi::{allocate_buffer, mf_perf_now_ns, mf_perf_record_compile};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, size_of_val};
 use core::ptr::{NonNull, null_mut};
@@ -312,7 +312,7 @@ impl<'a> Compiler<'a> {
         }
         // SAFETY: A live device and static terminated name produce an owned
         // mapped BO. The caller destroys the shader on all failure paths.
-        let bo = unsafe { mf_bo_create(self.device, bytes, stage.name().as_ptr()) };
+        let bo = unsafe { allocate_buffer(self.device, bytes, stage.name().as_ptr(), true) };
         out.bo = bo;
         // SAFETY: Only this compiler has the fresh buffer until publication.
         // The backend's map spans size bytes and sync only reads the BO.

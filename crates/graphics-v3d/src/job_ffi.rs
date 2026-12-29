@@ -92,16 +92,7 @@ unsafe extern "C" fn mf_surface_init_raster(
     stride: u32,
     format: u32,
 ) {
-    let surface = Surface {
-        bo,
-        offset,
-        width,
-        height,
-        stride,
-        format,
-        tiling: job::RASTER,
-        ..Surface::default()
-    };
+    let surface = job::raster_surface(bo, offset, width, height, stride, format);
     // SAFETY: As in mf_surface_init_uif, out may be uninitialized.
     unsafe { out.write(surface) }
 }
@@ -167,10 +158,16 @@ unsafe extern "C" fn mf_tfu_raster_to_uif(
     };
     // SAFETY: The caller lends the entire output. Leave it untouched on rejection.
     unsafe { out.write(transfer.submit) }
-    if transfer.synced != 0 || transfer.skipped != 0 {
-        mf_perf_record_sync(0, transfer.synced, transfer.skipped, 0, 0);
-    }
+    transfer.record_sync();
     true
+}
+
+impl job::Transfer {
+    pub(crate) fn record_sync(&self) {
+        if self.synced != 0 || self.skipped != 0 {
+            mf_perf_record_sync(0, self.synced, self.skipped, 0, 0);
+        }
+    }
 }
 
 mod draw;
