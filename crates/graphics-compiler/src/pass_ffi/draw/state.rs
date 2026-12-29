@@ -155,7 +155,7 @@ impl Frame {
     pub(super) fn begin(native: &Native<'_>) -> Option<Self> {
         // SAFETY: The current variant, pipeline and pass remain stationary
         // until the matching Finish on this thread.
-        let inputs = unsafe { (native.ops.inputs)(native.context) };
+        let inputs = unsafe { (native.ops.inputs)(native.context, super::v3d::tracing()) };
         if !native.parameters(&inputs) {
             return None;
         }

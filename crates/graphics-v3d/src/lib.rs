@@ -36,7 +36,7 @@ pub mod compiler {
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;
     pub use crate::shader::Inputs as Prediction;
-    pub use crate::shader::ffi::{Fragment, LenderInputs, compatible};
+    pub use crate::shader::ffi::{Fragment, LenderInputs, compatible, inputs_equal};
 }
 #[cfg(not(test))]
 pub mod compositor;

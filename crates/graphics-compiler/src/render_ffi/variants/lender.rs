@@ -4,6 +4,7 @@
 
 use super::{Context, Entry, Lookup, Scratch, VariantKey};
 use crate::schedule::{VertexStep, compile};
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
@@ -73,6 +74,7 @@ impl Context<'_> {
         // SAFETY: The lock was released after claiming the variant. The
         // private job is reused only after every started worker has joined.
         let options = unsafe { (ops.begin)(job, self.pipeline, entry) };
+        let prediction = Cell::new(None);
         let mut lender = ptr::null_mut();
         let result = compile::run(
             options,
@@ -98,6 +100,7 @@ impl Context<'_> {
                                 ops.lenders,
                                 job,
                                 entry,
+                                &prediction,
                                 matches!(step, CompileLayerFragment),
                             );
                         }
@@ -107,6 +110,13 @@ impl Context<'_> {
                 true
             },
             |step| {
+                if matches!(step, VertexStep::InputsMatch) {
+                    return prediction.take().is_some_and(|inputs| {
+                        // SAFETY: Both workers joined successfully. Only
+                        // the compiled fragment of this private variant is read.
+                        unsafe { v3d::inputs_equal((ops.lenders.pipeline)(entry), &inputs) }
+                    });
+                }
                 if matches!(step, VertexStep::FindLender) {
                     lender = self.lender(ops.lenders, entry, None);
                     return !lender.is_null();
@@ -122,7 +132,14 @@ impl Context<'_> {
 
     // V3D invokes the prediction once, synchronously, unless the fragment
     // key requires clip distances. Layered programs never predict inputs.
-    fn fragment(&self, ops: &Lenders, job: Scratch, entry: Entry, layered: bool) -> bool {
+    fn fragment(
+        &self,
+        ops: &Lenders,
+        job: Scratch,
+        entry: Entry,
+        prediction: &Cell<Option<Prediction>>,
+        layered: bool,
+    ) -> bool {
         // SAFETY: The private job has prepared both stages. Its fragment
         // root transfers once, even when the compilation fails.
         let target = unsafe { (ops.target)(job, layered) };
@@ -138,6 +155,11 @@ impl Context<'_> {
                 compile::Prediction::FindLender => !self.lender(ops, entry, Some(inputs)).is_null(),
                 _ => step(action),
             });
+            if started {
+                // Keep an owned copy on the compiler thread for the final
+                // check. The worker uses its independent native input copy.
+                prediction.set(Some(*inputs));
+            }
             // SAFETY: The started flag is disjoint from the worker fields.
             // compile::run joins every started worker, including on failure.
             unsafe { target.started.write(started) };

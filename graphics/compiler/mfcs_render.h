@@ -962,7 +962,7 @@ struct pectin_draw_ops {
    void (*stencil)(void *, struct pectin_stencil_step);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
    struct pectin_draw_budget (*budget)(void *, struct pectin_job_view *copies, struct pectin_job_view *units);
-   struct pectin_draw_inputs (*inputs)(void *);
+   struct pectin_draw_inputs (*inputs)(void *, bool tracing);
    void (*trace_vertex)(void *, bool);
    void (*trace_bindings)(void *, const uint8_t modes[MFCS_MAX_TEXTURES]);
    bool (*tables)(void *);

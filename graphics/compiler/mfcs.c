@@ -3933,7 +3933,9 @@ rp_vertex_step(void *context, uint8_t step, const struct rp_variant *lender)
    struct rp_variant *v = job->v;
    struct mf_shader *cs = &job->coordinate.cs, *vs = &job->vertex.out;
    switch (step) {
+#if 0 /* The Rust compiler checks its own prediction after both joins. */
    case RP_VS_INPUTS_MATCH: return mf_pipeline_fs_inputs_equal(&v->rp, &job->vertex.in);
+#endif
    case RP_VS_DROP_VERTEX: mf_shader_destroy(&g_dev, vs); break;
    case RP_VS_REPORT_MISMATCH:
       logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
@@ -8139,7 +8141,7 @@ rp_draw_params(struct rp_draw_context *ctx)
 #endif
 
 static struct pectin_draw_inputs
-rp_draw_inputs(void *data)
+rp_draw_inputs(void *data, bool tracing)
 {
    const struct rp_draw_context *ctx = data;
    const struct mfrp_pipeline *p = ctx->st->pipeline;
@@ -8148,7 +8150,6 @@ rp_draw_inputs(void *data)
                   "Rust render parameter layout");
    _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96 &&
                   RP_ZERO_BYTES == (16u << 10), "Rust stage UBO layout");
-   const bool tracing = mf_perf_tracing();
    return (struct pectin_draw_inputs){
       .state = ctx->st, .draw = ctx->dr, .colors = p->color, .formats = p->rt_fmt,
       .stride = &ctx->draw.vb.stride, .ubos = &ctx->ubos, .zero = &ps->zero_bo,

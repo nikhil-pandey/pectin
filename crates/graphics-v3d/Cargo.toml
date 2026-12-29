@@ -17,7 +17,7 @@ hosted = []
 diagnostic = ["hosted"]
 # The retained compositor checks list space and encodes a blur transfer.
 compositor-test = []
-# The compiler's mip-cache fixture also reads the native mip layout.
-mip-test = []
+# The compiler fixtures compare mip layouts, fragment inputs and setup times.
+compiler-test = []
 # The standalone cache and command-list fixtures use private shader operations.
 prepared-test = []

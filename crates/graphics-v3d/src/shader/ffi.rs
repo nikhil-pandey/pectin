@@ -750,16 +750,28 @@ unsafe extern "C" fn mf_pipeline_compile_vs_with_cs(
 /// # Safety
 /// Lend initialized FS-only and prediction records with live program data.
 // SAFETY: Unique mfv3d.h input comparison.
+#[cfg(feature = "compiler-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_fs_inputs_equal(
     out: *const RenderPipeline,
     inputs: *const Inputs,
 ) -> bool {
-    // SAFETY: The inputs and FS are borrowed read-only through comparison.
+    // SAFETY: The fixture lends the predicted inputs and live fragment.
+    unsafe { inputs_equal(out.cast(), &*inputs) }
+}
+
+/// # Safety
+/// Lend an initialized fragment pipeline with live program data after
+/// compilation. The worker reading the prediction must already have joined.
+pub unsafe fn inputs_equal(out: *const c_void, inputs: &Inputs) -> bool {
+    // SAFETY: The compiled fragment remains immutable through comparison.
     unsafe {
-        (*inputs).valid
-            && slots((*out).fs.prog_data, Stage::Fragment)
-                .is_some_and(|actual| actual.as_slice() == (*inputs).as_slice())
+        inputs.valid
+            && slots(
+                (*out.cast::<RenderPipeline>()).fs.prog_data,
+                Stage::Fragment,
+            )
+            .is_some_and(|actual| actual.as_slice() == inputs.as_slice())
     }
 }
 

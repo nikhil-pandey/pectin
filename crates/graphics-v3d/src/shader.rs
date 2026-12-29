@@ -75,6 +75,7 @@ pub(crate) struct ComputePipeline {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Inputs {
     pub valid: bool,
     n: u32,

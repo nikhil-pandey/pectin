@@ -396,7 +396,8 @@ macro_rules! shared_recorder {
     };
 }
 
-shared_recorder!(mf_perf_record_setup(air: u64, variant: u64) => record_setup, setup);
+shared_recorder!(#[cfg(any(test, feature = "compiler-test"))] mf_perf_record_setup(air: u64, variant: u64)
+    => record_setup, setup);
 shared_recorder!(#[cfg(test)] mf_perf_record_shadow_hit() => record_shadow_hit, shadow_hit);
 shared_recorder!(#[cfg(test)] mf_perf_record_shadow_miss() => record_shadow_miss, shadow_miss);
 shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,

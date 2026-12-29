@@ -51,7 +51,7 @@ struct Ops {
     stencil: unsafe extern "C" fn(*mut c_void, StencilStep),
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
     budget: unsafe extern "C" fn(*mut c_void, &mut Views, &mut Views) -> Budget,
-    inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
+    inputs: unsafe extern "C" fn(*mut c_void, bool) -> Inputs,
     trace_vertex: unsafe extern "C" fn(*mut c_void, bool),
     trace_bindings: unsafe extern "C" fn(*mut c_void, &[u8; SLOTS]),
     tables: unsafe extern "C" fn(*mut c_void) -> bool,

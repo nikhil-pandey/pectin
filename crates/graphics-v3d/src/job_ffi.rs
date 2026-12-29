@@ -7,7 +7,7 @@
 
 use crate::abi::{Buffer, Device, SubmitTfu};
 use crate::job::{self, Block, Surface};
-#[cfg(any(test, feature = "mip-test"))]
+#[cfg(any(test, feature = "compiler-test"))]
 use pectin_graphics_layout::image::Miptree;
 
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
@@ -95,7 +95,7 @@ unsafe extern "C" fn mf_surface_init_raster(
 /// # Safety
 /// Lend an exclusive, aligned mf_miptree output for the duration of the call.
 // SAFETY: Unique mfv3d.h export with the native descriptor layout.
-#[cfg(any(test, feature = "mip-test"))]
+#[cfg(any(test, feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_miptree_layout(
     out: *mut Miptree,
