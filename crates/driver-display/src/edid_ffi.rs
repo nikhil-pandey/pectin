@@ -7,6 +7,7 @@
 use crate::ddc::{self, Bus};
 use crate::edid::{self, Axis, Descriptor, DetailedTiming, ExtensionTiming, Size, VendorBlock};
 use crate::hdr::{self, Sink};
+#[cfg(not(target_os = "none"))]
 use crate::scanout::Light;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -193,12 +194,14 @@ pub extern "C" fn pectin_display_hdr_infoframe(peak: u8, image: &mut [u32; 9]) {
 }
 
 // SAFETY: The host pointer workload lends a matching immutable tint::Light.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_hdr_pointer(pixel: u32, white: u32, tint: &Light) -> u32 {
     hdr::pointer(pixel, white, tint)
 }
 
 // SAFETY: The host pointer workload lends a matching immutable tint::Light.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_sdr_pointer(pixel: u32, tint: &Light) -> u32 {
     hdr::sdr_pointer(pixel, tint)

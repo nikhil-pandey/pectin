@@ -203,10 +203,8 @@ struct Displays {
     DisplayTint display[2];
     uint32_t issued = 0;
 
+#ifndef PECTIN_RUST_DISPLAY
     bool set(uint32_t which, const Colors &colors, uint64_t now) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        return pectin_scanout_set(this, which, &colors, now);
-#else
         auto &d = display[which];
         const auto &other = display[which ^ 1u];
         if (d.colors == colors) return false;
@@ -217,8 +215,8 @@ struct Displays {
         else if (colors == other.colors) d.id = other.id;
         else d.id = ++issued ? issued : ++issued;
         return true;
-#endif
     }
+#endif
 
     // One of the two sources has a new matrix. macOS filters first and then applies Night Shift.
     bool give(uint32_t which, Source source, const Matrix &matrix, uintptr_t client, uint64_t now) noexcept {

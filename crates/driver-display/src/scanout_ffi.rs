@@ -11,7 +11,6 @@ const _: () = {
     assert!(size_of::<Raster>() == 12 && align_of::<Raster>() == 4);
     assert!(size_of::<Samples>() == 20 && align_of::<Samples>() == 4);
     assert!(size_of::<Layer>() == 40 && align_of::<Layer>() == 4);
-    assert!(size_of::<Axis>() == 20 && size_of::<Span>() == 24 && align_of::<Span>() == 4);
     assert!(size_of::<Plane>() == 80 && align_of::<Plane>() == 4);
     assert!(size_of::<Output>() == 16 && align_of::<Output>() == 4);
     assert!(size_of::<Cursor>() == 36 && align_of::<Cursor>() == 4);
@@ -98,12 +97,6 @@ pub unsafe extern "C" fn pectin_scanout_draw_row(
     );
 }
 
-// SAFETY: Rect::fits passes a rectangle and bounds by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_fits(area: Rect, width: u32, height: u32) -> bool {
-    area.fits(width, height)
-}
-
 /// # Safety
 /// Supply an exclusive, aligned output until return.
 // SAFETY: SoftwareFrame::paint supplies a local rectangle.
@@ -187,20 +180,6 @@ pub unsafe extern "C" fn pectin_scanout_advance(samples: &mut Samples) {
     samples.advance();
 }
 
-// SAFETY: Only scalar pixel and alpha values cross the ABI.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_channel(src: u32, dst: u32, weight: u32) -> u32 {
-    scanout::channel(src, dst, weight)
-}
-
-// SAFETY: The wrapper supplies two BGRA pixels by value.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_over(src: u32, dst: u32) -> u32 {
-    scanout::over(src, dst)
-}
-
 // SAFETY: The caller retains the volatile framebuffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_bgra(rgba: u32) -> u32 {
@@ -272,31 +251,10 @@ pub unsafe extern "C" fn pectin_scanout_cursor_plane(
     plane.cursor(rect, source, output, address, control);
 }
 
-/// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: cursor::span supplies local storage for the axis and offset.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_span(
-    input: u32,
-    output: u32,
-    skip: u32,
-    visible: u32,
-    out: &mut MaybeUninit<Span>,
-) {
-    out.write(scanout::span(input, output, skip, visible));
-}
-
 // SAFETY: The cursor width is passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_row_bytes(width: u32) -> u32 {
     scanout::row_bytes(width)
-}
-
-// SAFETY: Straight-alpha BGRA is passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_premultiply(pixel: u32) -> u32 {
-    scanout::premultiply(pixel)
 }
 
 /// # Safety
@@ -529,6 +487,7 @@ pub unsafe extern "C" fn pectin_scanout_console(out: &mut MaybeUninit<ConsoleMov
 /// # Safety
 /// Supply initialized matrices with the exclusive output disjoint from both inputs.
 // SAFETY: Matrix::after uses two immutable inputs and a fresh zeroed matrix.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_after(matrix: &Matrix, first: &Matrix, out: &mut Matrix) {
     matrix.after(first, out);
@@ -581,6 +540,7 @@ pub unsafe extern "C" fn pectin_scanout_light(colors: &Colors, out: &mut Light) 
 /// # Safety
 /// Supply initialized immutable state for the call.
 // SAFETY: Light::tone lends its immutable coefficients.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_light_tone(light: &Light, code: u32) -> u32 {
     light.tone(code)
@@ -589,23 +549,10 @@ pub unsafe extern "C" fn pectin_scanout_light_tone(light: &Light, code: u32) -> 
 /// # Safety
 /// Supply immutable light coefficients and three exclusive disjoint channels.
 // SAFETY: Light::apply accepts exactly three initialized channel values.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_apply(light: &Light, rgb: &mut [u32; 3]) {
     light.apply(rgb);
-}
-
-/// # Safety
-/// Supply exclusive initialized displays and disjoint immutable colors.
-// SAFETY: Displays::set uses the swap lock and separate color input.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_set(
-    displays: &mut Displays,
-    which: u32,
-    colors: &Colors,
-    now: u64,
-) -> bool {
-    displays.set(which, colors, now)
 }
 
 /// # Safety

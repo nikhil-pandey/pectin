@@ -19,7 +19,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub fn fits(self, width: u32, height: u32) -> bool {
+    fn fits(self, width: u32, height: u32) -> bool {
         self.x >= 0
             && self.y >= 0
             && self.width > 0
@@ -158,13 +158,13 @@ impl Samples {
     }
 }
 
-pub fn channel(src: u32, dst: u32, weight: u32) -> u32 {
+fn channel(src: u32, dst: u32, weight: u32) -> u32 {
     let product = (dst & 255).wrapping_mul(weight).wrapping_add(128);
     let sum = (src & 255) + (product.wrapping_add(product >> 8) >> 8);
     sum.min(255)
 }
 
-pub fn over(src: u32, dst: u32) -> u32 {
+fn over(src: u32, dst: u32) -> u32 {
     match 255 - (src >> 24) {
         255 => dst,
         0 => src,
@@ -333,7 +333,7 @@ enum Filter {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Axis {
+struct Axis {
     input: u32,
     output: u32,
     filter: Filter,
@@ -380,7 +380,7 @@ impl Axis {
 }
 
 #[repr(C)]
-pub struct Span {
+struct Span {
     offset: u32,
     axis: Axis,
 }
@@ -388,7 +388,7 @@ pub struct Span {
 // Build the 24-byte result directly in the caller. A freestanding memcpy
 // may otherwise use XNU's reserved x18 to copy the temporary span.
 #[inline(always)]
-pub fn span(input: u32, output: u32, skip: u32, visible: u32) -> Span {
+fn span(input: u32, output: u32, skip: u32, visible: u32) -> Span {
     if input == output {
         return Span {
             offset: skip,
@@ -618,7 +618,7 @@ pub const fn row_bytes(width: u32) -> u32 {
     width.wrapping_mul(4).wrapping_add(63) & !63
 }
 
-pub const fn premultiply(pixel: u32) -> u32 {
+const fn premultiply(pixel: u32) -> u32 {
     let alpha = pixel >> 24;
     let mut result = alpha << 24;
     let mut shift = 0;
@@ -1261,7 +1261,7 @@ impl Displays {
         };
     }
 
-    pub fn set(&mut self, which: u32, colors: &Colors, now: u64) -> bool {
+    fn set(&mut self, which: u32, colors: &Colors, now: u64) -> bool {
         let Some(d) = self.display.get_mut(which as usize) else {
             return false;
         };

@@ -29,7 +29,7 @@ struct Samples;
 struct SoftwarePlane;
 }
 namespace hvs { struct Plane; }
-namespace cursor { struct Span; struct Update; }
+namespace cursor { struct Update; }
 namespace overscan { struct Sink; }
 namespace tint {
 struct Matrix;
@@ -52,7 +52,6 @@ static_assert(offsetof(RowAccess, write) == 8 && offsetof(RowAccess, copy_opaque
 extern "C" {
 void pectin_scanout_draw_row(const uint32_t *src, uint32_t *dst, uint32_t input, uint32_t width,
                              bool opaque, const RowAccess *access) noexcept;
-bool pectin_scanout_fits(scanout::Rect area, uint32_t width, uint32_t height) noexcept;
 void pectin_scanout_extent(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
 void pectin_scanout_inset(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
 void pectin_scanout_layout(uint32_t w, uint32_t h, Raster output, uint32_t capacity, bool direct, Raster *out) noexcept;
@@ -61,8 +60,6 @@ bool pectin_scanout_drawable(
     Raster image, uint64_t bytes, Raster target, scanout::Rect from, scanout::Rect to) noexcept;
 void pectin_scanout_samples(uint32_t input, uint32_t output, scanout::Samples *out) noexcept;
 void pectin_scanout_advance(scanout::Samples *samples) noexcept;
-uint32_t pectin_scanout_channel(uint32_t src, uint32_t dst, uint32_t weight) noexcept;
-uint32_t pectin_scanout_over(uint32_t src, uint32_t dst) noexcept;
 uint32_t pectin_scanout_bgra(uint32_t rgba) noexcept;
 void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
 uint32_t pectin_scanout_software(const uint32_t *words, scanout::SoftwarePlane *planes, uint32_t *background) noexcept;
@@ -73,9 +70,7 @@ void pectin_scanout_desktop(
 void pectin_scanout_cursor_plane(
     hvs::Plane *plane, scanout::Rect rect, scanout::Rect source, ScanoutOutput output,
     uint64_t address, uint32_t control) noexcept;
-void pectin_scanout_span(uint32_t input, uint32_t output, uint32_t skip, uint32_t visible, cursor::Span *out) noexcept;
 uint32_t pectin_scanout_row_bytes(uint32_t width) noexcept;
-uint32_t pectin_scanout_premultiply(uint32_t pixel) noexcept;
 uint32_t pectin_scanout_cursor_pixel(uint32_t pixel, uint32_t white, const tint::Light *tint) noexcept;
 void pectin_scanout_cursor_read(const uint32_t *words, cursor::Update *out) noexcept;
 bool pectin_scanout_accepts(const cursor::Update *cursor, Raster image, uint64_t bytes, uint32_t format) noexcept;
@@ -110,7 +105,6 @@ uint32_t pectin_scanout_tone(const tint::Colors *colors) noexcept;
 void pectin_scanout_light(const tint::Colors *colors, tint::Light *out) noexcept;
 uint32_t pectin_scanout_light_tone(const tint::Light *light, uint32_t code) noexcept;
 void pectin_scanout_apply(const tint::Light *light, uint32_t *rgb) noexcept;
-bool pectin_scanout_set(tint::Displays *displays, uint32_t which, const tint::Colors *colors, uint64_t now) noexcept;
 bool pectin_scanout_give_matrix(
     tint::Displays *displays, uint32_t which, uint32_t source, const tint::Matrix *matrix,
     uintptr_t client, uint64_t now) noexcept;

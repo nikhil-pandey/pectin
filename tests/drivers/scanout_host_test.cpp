@@ -151,6 +151,8 @@ static void cursor_scaling() {
     using namespace pectin::display::cursor;
     using namespace pectin::display::hvs;
     static_assert(banks * bank_bytes == 192 * 1024);
+#ifndef PECTIN_RUST_DISPLAY
+    // scanout::tests::cursor_scaling exercises the same clip positions directly in Rust.
     // Replay the 26B131 cursor rectangles, including the letterboxed mode.
     for (unsigned n : {64, 85, 128, 192, 230, 256, 512}) {
         for (unsigned skip = 0; skip < n; ++skip) {
@@ -170,6 +172,7 @@ static void cursor_scaling() {
             assert(start <= expected && expected - start < 1024);
         }
     }
+#endif
 
     Snapshot image{nullptr, {25, 30, 192, 192}, 128, 128};
     for (unsigned port : {0, 1}) for (unsigned control : {0x490cc007u, 0x4900c007u}) {
@@ -298,6 +301,8 @@ static void cursor_plane() {
 }
 
 static void compositing() {
+#ifndef PECTIN_RUST_DISPLAY
+    // scanout::tests::compositing checks the internal blend helpers directly in Rust.
     for (unsigned a = 0; a <= 255; ++a) {
         for (unsigned dst = 0; dst <= 255; ++dst) {
             for (unsigned src = 0; src <= 255; ++src) {
@@ -310,6 +315,7 @@ static void compositing() {
     assert(over(0x00010203, 0x40112233) == 0x40112233);
     assert(over(0x80010203, 0xff020406) == 0xff020406);
     assert(over(0x80f04021, 0xffffffff) == 0xffffbfa0);
+#endif
     for (unsigned input = 1; input <= 192; input++) {
         for (unsigned output = 1; output <= 192; output++) {
             Samples samples(input, output);
@@ -439,15 +445,23 @@ static void surface_displays() {
 static void display_tints() {
     using namespace pectin::display::tint;
     const auto shade = [](int64_t blue) { auto m = Matrix::identity(); m.m[8] = blue; return m; };
+    // These redraw cases start with an identity filter and no contrast or inversion.
+    const auto set_matrix = [](Displays &d, uint32_t which, const Matrix &matrix, uint64_t now) {
+#ifdef PECTIN_RUST_DISPLAY
+        return d.give(which, Displays::night_shift, matrix, 0, now);
+#else
+        return d.set(which, matrix, now);
+#endif
+    };
     constexpr uint32_t any[2] = {~0u, ~0u};
     const auto on = [](uint32_t) { return true; };
     const auto idle = [](uint32_t) { return false; };
     bool soon;
     {
         Displays d;
-        assert(!d.set(0, Matrix::identity(), 0) && d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
+        assert(!set_matrix(d, 0, Matrix::identity(), 0) && d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
         d.show(0, 7, 0, 0);
-        assert(d.set(0, shade(10), 1000) && !d.set(0, shade(10), 2000));
+        assert(set_matrix(d, 0, shade(10), 1000) && !set_matrix(d, 0, shade(10), 2000));
         // macOS gets a moment to draw by itself. Its picture then has the new matrix, and nothing is left to do.
         assert(d.next(any, 1000 + Displays::patience_us - 1, soon, on, idle) == Displays::none && soon);
         assert(d.next(any, 1000 + Displays::patience_us, soon, on, idle) == 0);
@@ -455,31 +469,31 @@ static void display_tints() {
         assert(d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
 
         // A slow driver gets only the newest matrix. If that one changed while it was drawing, it has to draw again.
-        for (int64_t step = 20; step < 30; ++step) assert(d.set(0, shade(step), 1000000));
+        for (int64_t step = 20; step < 30; ++step) assert(set_matrix(d, 0, shade(step), 1000000));
         assert(d.next(any, 2000000, soon, on, idle) == 0);
         const uint32_t drawn = d.display[0].id;
-        assert(d.set(0, shade(30), 2000000));
+        assert(set_matrix(d, 0, shade(30), 2000000));
         d.show(0, 8, drawn, 2000100);
         assert(d.next(any, 2100000, soon, on, idle) == 0);
         d.show(0, 8, d.display[0].id, 2100100);
         assert(d.next(any, 3000000, soon, on, idle) == Displays::none);
 
         // Off: exactly the identity again, which every picture without a conversion has.
-        assert(d.set(0, Matrix::identity(), 3000000) && d.display[0].id == 0);
+        assert(set_matrix(d, 0, Matrix::identity(), 3000000) && d.display[0].id == 0);
         assert(d.next(any, 4000000, soon, on, idle) == 0);
         // It could not be drawn. That holds for this time only: macOS draws the next matrix itself and Night Shift is
         // turned off again.
         const uint32_t gave_up[2] = {d.display[0].change, ~0u};
         assert(d.next(gave_up, 4000000, soon, on, idle) == Displays::none && !soon);
-        d.set(0, shade(2), 4000000);
+        set_matrix(d, 0, shade(2), 4000000);
         d.show(0, 8, d.display[0].id, 4000000);
-        d.set(0, Matrix::identity(), 4000000);
+        set_matrix(d, 0, Matrix::identity(), 4000000);
         assert(d.next(gave_up, 4100000, soon, on, idle) == 0);
         d.show(0, 8, 0, 4000000);
         assert(!d.stale(0));
 
         // Nothing is on the screen after a mode change, or once the surface has a newer picture.
-        d.set(0, shade(1), 5000000);
+        set_matrix(d, 0, shade(1), 5000000);
         d.show(0, 0, 0, 5000000);
         assert(!d.stale(0));
         d.show(0, 9, 0, 5000000);
@@ -491,10 +505,10 @@ static void display_tints() {
         Displays d;
         d.show(0, 1, 0, 0);
         d.show(1, 2, 0, 0);
-        d.set(0, shade(5), 0);
-        d.set(1, shade(5), 0);
+        set_matrix(d, 0, shade(5), 0);
+        set_matrix(d, 1, shade(5), 0);
         assert(d.display[0].id && d.display[0].id == d.display[1].id);
-        d.set(1, shade(6), 0);
+        set_matrix(d, 1, shade(6), 0);
         assert(d.display[0].id != d.display[1].id);
         assert(d.next(any, 100000, soon, on, [](uint32_t i) { return i == 0; }) == 1 && soon);
         assert(d.next(any, 100000, soon, [](uint32_t i) { return i == 1; }, idle) == 1 && !soon);
@@ -545,7 +559,7 @@ static void display_tints() {
         const auto busy = [&](uint32_t) { return drawing; };
         assert(wait(d, any, which, owned, on, busy, clock, [&](bool timer) {
             now += 4000;
-            if (!sleeps++) { assert(!timer); d.set(0, shade(1), now); drawing = true; }
+            if (!sleeps++) { assert(!timer); set_matrix(d, 0, shade(1), now); drawing = true; }
             else assert(timer);
             if (sleeps == 6) drawing = false;
             return true;
@@ -683,6 +697,7 @@ static void software_frame() {
     assert(out[0] == 0xff563412 && out[1] == 0xff334455 && out[2] == 0xff112233);
     assert(out[5] == out[0] && out[8] == out[0] && !out[4] && !out[9]);
     assert(frame.paint(target, frame.planes[1], image));
+    // Compare the painted pixel with the native reference in both builds.
     assert(out[1] == over(pixels[1], 0xff334455) && !out[4] && !out[9]);
     request[0xd8 / 4] = request[0xdc / 4] = 1;
     assert(!SoftwareFrame(request, sizeof request, 1).count);

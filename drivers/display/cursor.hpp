@@ -32,9 +32,6 @@ static_assert(hvs::desktop_lines + source_side * 4 * 4 / 128 <= hvs::port_lines)
 // QuartzCore stores the cursor with straight alpha. The HVS gets premultiplied
 // pixels, so that scaling does not mix in the color of transparent ones.
 constexpr uint32_t premultiply(uint32_t bgra) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_scanout_premultiply(bgra);
-#endif
     const uint32_t alpha = bgra >> 24;
     const auto scale = [=](unsigned shift) { return (((bgra >> shift & 255) * alpha + 127) / 255) << shift; };
     return alpha << 24 | scale(16) | scale(8) | scale(0);
@@ -139,6 +136,7 @@ struct Snapshot {
     }
 };
 
+#ifndef PECTIN_RUST_DISPLAY
 struct Span {
     unsigned offset;
     hvs::Axis axis;
@@ -148,13 +146,6 @@ struct Span {
 // the source coordinate between the DMA address and a signed 1/64 phase.
 // Never recompute the scale from rounded, clipped source dimensions.
 constexpr Span span(unsigned input, unsigned output, unsigned skip, unsigned visible) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) {
-        Span result{};
-        pectin_scanout_span(input, output, skip, visible, &result);
-        return result;
-    }
-#endif
     using hvs::Filter;
     if (input == output) return {skip, {visible, visible, Filter::Identity, 0, 0}};
     // The advertised 1/2 minimum is the only scale outside the 17-bit
@@ -169,6 +160,7 @@ constexpr Span span(unsigned input, unsigned output, unsigned skip, unsigned vis
     const unsigned phase = static_cast<unsigned>(center - first * 64) & 127u;
     return {first, {input - first, visible, Filter::Polyphase, grid.step_ticks, phase}};
 }
+#endif
 
 struct Plane : hvs::Plane {
     Plane(const Snapshot &image, uint32_t width, uint32_t height, uint64_t address,
@@ -218,7 +210,6 @@ struct Storage {
 
 #ifdef PECTIN_RUST_DISPLAY
 static_assert(sizeof(Update) == 36 && alignof(Update) == 4 && offsetof(Update, destination) == 20);
-static_assert(sizeof(Span) == 24 && alignof(Span) == 4 && offsetof(Span, axis) == 4);
 #endif
 
 } // namespace pectin::display::cursor

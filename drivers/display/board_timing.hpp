@@ -36,9 +36,6 @@ static_assert((progressive_timing::polarities(true, true) & 0xffff3fffu) == 0);
 
 // Both the PixelValve and HDMI encoder must fit the vertical blanking counts.
 [[nodiscard, gnu::always_inline]] constexpr bool fits_vertical(raster_request::Axis v) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_display_fits_vertical(v);
-#endif
     const auto back = raster_request::remaining(v);
     return v.sync > 0 && v.sync <= 31 && back > 0 && back <= 511;
 }

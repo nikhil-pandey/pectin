@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 namespace pectin {
-namespace raster_request { struct Axis; }
 namespace timing_program { struct Request; struct Image; }
 namespace link_synthesis { struct Plan; }
 namespace avi_image { struct Image; }
@@ -43,7 +42,6 @@ extern "C" {
 uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
-bool pectin_display_fits_vertical(raster_request::Axis) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 uint32_t pectin_display_startup(uint32_t old, bool hpositive, bool vpositive) noexcept;

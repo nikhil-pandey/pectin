@@ -72,12 +72,6 @@ pub unsafe extern "C" fn pectin_display_make_plan(hz: u32, out: &mut MaybeUninit
     out.write(link::make_plan(hz).unwrap_or_default());
 }
 
-// SAFETY: board_timing.hpp passes one vertical axis by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_fits_vertical(v: Axis) -> bool {
-    link::fits_vertical(v.active, v.blanking, v.front, v.sync)
-}
-
 /// # Safety
 /// Supply an initialized immutable request and disjoint exclusive writable
 /// storage for the image. Both must stay live until return.

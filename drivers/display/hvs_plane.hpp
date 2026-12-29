@@ -186,7 +186,6 @@ struct Desktop : Plane {
 };
 
 #ifdef PECTIN_RUST_DISPLAY
-static_assert(sizeof(Axis) == 20 && offsetof(Axis, increment) == 12);
 static_assert(sizeof(Plane) == 80 && alignof(Plane) == 4 && offsetof(Plane, size) == 76);
 #endif
 

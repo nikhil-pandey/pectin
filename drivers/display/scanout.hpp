@@ -10,14 +10,12 @@ namespace pectin::display::scanout {
 struct Rect {
     int32_t x, y, width, height;
 
+#ifndef PECTIN_RUST_DISPLAY
     bool fits(uint32_t columns, uint32_t rows) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        return pectin_scanout_fits(*this, columns, rows);
-#else
         return x >= 0 && y >= 0 && width > 0 && height > 0 &&
                uint64_t(x) + width <= columns && uint64_t(y) + height <= rows;
-#endif
     }
+#endif
 };
 static_assert(sizeof(Rect) == 16);
 
@@ -68,9 +66,6 @@ struct Samples {
 };
 
 constexpr uint32_t channel(uint32_t src, uint32_t dst, uint32_t weight) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_scanout_channel(src, dst, weight);
-#endif
     const uint32_t product = (dst & 255) * weight + 128;
     const uint32_t sum = (src & 255) + ((product + (product >> 8)) >> 8);
     return sum > 255 ? 255 : sum;
@@ -79,9 +74,6 @@ constexpr uint32_t channel(uint32_t src, uint32_t dst, uint32_t weight) noexcept
 // Premultiplied BGRA source over an opaque display. Preserve the contents
 // of the destination, including alpha, where the source is transparent.
 constexpr uint32_t over(uint32_t src, uint32_t dst) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_scanout_over(src, dst);
-#endif
     const uint32_t weight = 255 - (src >> 24);
     if (weight == 255) return dst;
     if (!weight) return src;
