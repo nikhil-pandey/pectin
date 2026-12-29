@@ -4,6 +4,8 @@
 use super::storage::{self, Cache};
 use super::transfer;
 use crate::pass::Texture;
+use crate::pass_ffi::wrappers::Wrappers;
+use crate::resources::Client;
 use crate::shadow::cache::Entry;
 use crate::shadow::{
     AcquireStatus, Acquisition, Allocation, CAPACITY, JobView, Key, Removals, Slot, Storage,
@@ -25,7 +27,7 @@ pub(crate) struct Job<'a> {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    wrap: unsafe extern "C" fn(*mut c_void, u32) -> *mut Buffer,
+    wrappers: unsafe extern "C" fn(*mut c_void) -> Wrappers,
     cache: &'static storage::Ops,
     allocate: unsafe extern "C" fn(
         *mut c_void,
@@ -66,7 +68,7 @@ struct Reservation {
 
 const _: () = {
     assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, wrap) == 0 && offset_of!(Ops, cache) == 8);
+    assert!(offset_of!(Ops, wrappers) == 0 && offset_of!(Ops, cache) == 8);
     assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, copy) == 24);
     assert!(offset_of!(Ops, tfu) == 32 && offset_of!(Ops, create_entry) == 40);
     assert!(offset_of!(Ops, clock) == 48 && offset_of!(Ops, begin) == 56);
@@ -102,8 +104,18 @@ impl Native<'_> {
 
 impl Storage for Native<'_> {
     fn wrap(&mut self) -> bool {
-        // SAFETY: Deferred requests retain the pass and source binding.
-        let bo = unsafe { (self.ops.wrap)(self.context, self.texture.source_span()) };
+        let t = self.texture;
+        // SAFETY: Only render jobs call wrap. The compiler lock protects
+        // the current pass and its shared client buffer list.
+        let bo = unsafe {
+            (self.ops.wrappers)(self.context).texture(
+                t,
+                t.source_span(),
+                t.gpu_clean != 0,
+                t.owned_bo != 0,
+                false,
+            )
+        };
         if bo.is_null() {
             return false;
         }
@@ -139,16 +151,16 @@ impl Storage for Native<'_> {
     fn fill(&mut self, mask: u32) -> bool {
         // Compute uses a synchronous, stack-local raster wrapper matching
         // wrap_bo_ex. The source is never written by this submission.
-        let span = self.texture.source_span();
-        let mut bo = Buffer {
-            handle: self.texture.handle,
-            offset: self.texture.va,
-            size: if span == 0 { u32::MAX } else { span },
-            no_sync: self.texture.gpu_clean != 0,
-            no_post_sync: true,
-            client_mapped: self.texture.handle != 0,
-            ..Buffer::default()
-        };
+        let t = self.texture;
+        let mut bo = Client::new(
+            t.handle,
+            t.va,
+            t.source_span(),
+            t.gpu_clean != 0,
+            true,
+            false,
+        )
+        .buffer();
         let source = self.raster(&raw mut bo);
         // SAFETY: Either the selected entry or our new allocation retains
         // the destination through this copy. No cache metadata borrow
@@ -178,6 +190,14 @@ impl Storage for Native<'_> {
 }
 
 impl Job<'_> {
+    /// # Safety
+    /// Borrow only from a render request under the compiler lock. The
+    /// wrapper list and allocation callback are live through this subdraw.
+    pub(crate) unsafe fn wrappers(&self) -> Wrappers {
+        // SAFETY: Render retains the pass through the matching Finish.
+        unsafe { (self.ops.wrappers)(self.context) }
+    }
+
     /// # Safety
     /// Hold the compiler lock. Lend a current pass with up to 32 live views
     /// and the exclusive scratch required by acquire. The surface remains

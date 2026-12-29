@@ -438,7 +438,7 @@ pub struct Texture {
     pub(crate) gpu_clean: u8,
     no_post_sync: u8,
     pub(crate) owned_bo: u8,
-    surface_id: u32,
+    pub(crate) surface_id: u32,
 }
 
 impl Texture {

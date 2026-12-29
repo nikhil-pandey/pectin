@@ -221,6 +221,52 @@ const _: () = {
     assert!(offset_of!(Access, surface_id) == 8 && offset_of!(Access, shared_read) == 12);
 };
 
+/// A render job retains one wrapper for each (handle, GPU address) pair.
+/// A zero byte span means that the allocation's size is unknown.
+pub(crate) struct Client {
+    pub(crate) access: Access,
+    pub(crate) size: u32,
+    pub(crate) no_sync: bool,
+    pub(crate) no_post_sync: bool,
+}
+
+impl Client {
+    pub(crate) fn new(
+        handle: u32,
+        offset: u32,
+        size: u32,
+        no_sync: bool,
+        no_post_sync: bool,
+        shared_read: bool,
+    ) -> Self {
+        Self {
+            access: Access {
+                handle,
+                offset,
+                surface_id: 0,
+                shared_read,
+            },
+            size,
+            no_sync,
+            no_post_sync,
+        }
+    }
+
+    pub(crate) fn buffer(&self) -> pectin_graphics_layout::transfer::Buffer {
+        use pectin_graphics_layout::transfer::Buffer;
+        Buffer {
+            handle: self.access.handle,
+            offset: self.access.offset,
+            size: if self.size == 0 { u32::MAX } else { self.size },
+            no_sync: self.no_sync,
+            no_post_sync: self.no_post_sync,
+            client_mapped: self.access.handle != 0,
+            shared_read: self.access.shared_read,
+            ..Buffer::default()
+        }
+    }
+}
+
 // Shadow copies and renders both need a completion ticket and a backend
 // that supports queued work. A render also checks the job shape below.
 pub(crate) fn pass_queues(ticket: bool, queued_compute: bool) -> bool {
@@ -244,10 +290,10 @@ impl Binding {
 #[repr(C)]
 pub(crate) struct Job {
     pub(crate) targets: u32,
-    samples: u32,
-    layers: u32,
+    pub(crate) samples: u32,
+    pub(crate) layers: u32,
     pub(crate) jobs: u32,
-    depth_stencil: bool,
+    pub(crate) depth_stencil: bool,
 }
 
 impl Job {

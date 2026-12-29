@@ -1,11 +1,12 @@
 //! Synthetic geometry and single-operation queries for the host comparisons.
 
-use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, render_params};
+use super::{Textures, compute_params, params, render_params};
 use super::{binding_plan, finish};
+use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, Job, Step, retirement};
-use crate::resources::{Access, Binding, Store};
+use crate::resources::{Access, Binding, Pools, Store};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -261,15 +262,13 @@ unsafe extern "C" fn pectin_test_begin_pass(
 ) -> Diagnostic {
     // SAFETY: The fixture supplies the matching format queries and pass callbacks.
     unsafe {
-        begin_pass(
+        descriptor.begin(
             formats,
-            descriptor,
-            context,
-            |plan| allocate(context, plan),
-            bind,
-            pool,
+            |plan| allocate(context, plan).then_some(context),
+            |ctx, kind, index, attachment, target| bind(*ctx, kind, index, attachment, target),
+            |ctx, count| pool(*ctx, count),
             || retire(context),
-            start,
+            |ctx, bounds| start(*ctx, bounds),
         )
     }
 }
@@ -611,4 +610,72 @@ unsafe extern "C" fn pectin_resource_idle(handle: u32, pending: u32, conflicts: 
     Access::idle(handle, pending, |index, access| unsafe {
         conflicts(index, access)
     })
+}
+
+// SAFETY: Unique value-only export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pick_pool(pools: Pools, compact: bool, limit: u32) -> u32 {
+    pools.pick(compact, limit).unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// Supply a live, aligned chunk with count initialized client wrappers,
+/// exclusively borrowed for this call, including a valid pointer for count zero.
+// SAFETY: Unique export in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_merge_binding(
+    access: Access,
+    wrappers: *mut Binding,
+    count: u32,
+    size: u32,
+    no_sync: bool,
+    no_post_sync: bool,
+) -> u32 {
+    // SAFETY: The pass owner holds the compiler lock. No job is consuming
+    // these wrappers while the pass records new bindings.
+    let bindings = unsafe { core::slice::from_raw_parts_mut(wrappers, count as usize) };
+    access
+        .merge(bindings, size, no_sync, no_post_sync)
+        .unwrap_or(u32::MAX)
+}
+
+// SAFETY: Unique implementation with a by-value job and flags.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {
+    job.compact(window_server, disabled)
+}
+
+/// # Safety
+/// Lend the locked wrapper list and allocator from the offline pass fixture.
+// SAFETY: Sole implementation of pectin_test_wrap in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_wrap(
+    wrappers: super::wrappers::Wrappers,
+    access: Access,
+    size: u32,
+    no_sync: bool,
+    no_post_sync: bool,
+) -> *mut pectin_graphics_layout::transfer::Buffer {
+    // SAFETY: The fixture retains the same list and lock as the pass starter.
+    unsafe {
+        wrappers.wrap(resources::Client {
+            access,
+            size,
+            no_sync,
+            no_post_sync,
+        })
+    }
+}
+
+/// # Safety
+/// Supply a locked pass and one initialized client buffer descriptor.
+// SAFETY: Sole implementation of pectin_test_wrap_buffer in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_wrap_buffer(
+    wrappers: super::wrappers::Wrappers,
+    buffer: *const super::Buffer,
+    read_only: bool,
+) -> *mut pectin_graphics_layout::transfer::Buffer {
+    // SAFETY: The offline draw fixture satisfies the binding contract.
+    unsafe { wrappers.buffer(buffer, read_only) }
 }

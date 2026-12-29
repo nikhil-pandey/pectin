@@ -4,13 +4,16 @@
     reason = "Native Metal pass descriptors and texture bindings"
 )]
 
+mod bounds;
 #[cfg(feature = "comparison")]
 mod comparison;
 mod draw;
 mod finish;
 pub(crate) mod pending;
+mod start;
+pub(crate) mod wrappers;
 
-use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture, V3d};
+use crate::pass::{Diagnostic, Formats, Pass, Target, Texture, V3d};
 use core::ffi::c_int;
 
 /// # Safety
@@ -33,103 +36,17 @@ unsafe extern "C" fn pectin_binding_diagnostic(
     })
 }
 
-use crate::pass::creation::{Descriptor, Surface};
-
-/// # Safety
-/// Supply a fully initialized, immutable descriptor. The synchronous,
-/// non-unwinding callbacks own a live
-/// native context. They must not retain references to plans or targets.
-/// Successful allocation takes the compiler lock for all remaining steps.
-/// The caller frees a partial pass on failure and releases the lock on return.
-// SAFETY: Sole implementation of pectin_begin_pass in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_begin_pass(
-    descriptor: &Descriptor,
-    context: *mut c_void,
-    allocate: unsafe extern "C" fn(*mut c_void, &Pass) -> bool,
-    bind: unsafe extern "C" fn(*mut c_void, Surface, u32, &Attachment, &Target) -> bool,
-    pool: unsafe extern "C" fn(*mut c_void, u32) -> bool,
-    queue: &pending::Ops,
-    start: unsafe extern "C" fn(*mut c_void, bool) -> bool,
-) -> Diagnostic {
-    // SAFETY: The compiler supplies the live descriptor and callbacks above.
-    unsafe {
-        begin_pass(
-            &V3d,
-            descriptor,
-            context,
-            |plan| {
-                if !allocate(context, plan) {
-                    return false;
-                }
-                // Successful allocation takes the lock until the caller
-                // commits or releases the pass.
-                pending::Pending::locked(queue).make_room();
-                true
-            },
-            bind,
-            pool,
-            || pending::Pending::locked(queue).retire_if_pending(),
-            start,
-        )
-    }
-}
-
-/// # Safety
-/// Uphold the descriptor and callback lifetimes of pectin_begin_pass.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirror the pass and fixture callbacks"
-)]
-unsafe fn begin_pass(
-    formats: &impl Formats,
-    descriptor: &Descriptor,
-    context: *mut c_void,
-    allocate: impl FnMut(&Pass) -> bool,
-    bind: unsafe extern "C" fn(*mut c_void, Surface, u32, &Attachment, &Target) -> bool,
-    pool: unsafe extern "C" fn(*mut c_void, u32) -> bool,
-    retire: impl FnMut() -> bool,
-    start: unsafe extern "C" fn(*mut c_void, bool) -> bool,
-) -> Diagnostic {
-    descriptor.begin(
-        formats,
-        allocate,
-        // SAFETY: The surface, index and initialized layout come from the
-        // same validated attachment. Native writes go to the separate pass.
-        |kind, index, attachment, target| unsafe { bind(context, kind, index, attachment, target) },
-        // SAFETY: A live locked pass receives at most eight color slots.
-        |count| unsafe { pool(context, count) },
-        retire,
-        // SAFETY: The pass retains its pool and all successfully bound surfaces.
-        |bounds| unsafe { start(context, bounds) },
-    )
-}
-
 // SAFETY: Unique value-only implementation of pectin_pass_pitch in mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pass_pitch(width: u32, height: u32, combined: bool) -> u32 {
     V3d.stencil_pitch(width, height, combined)
 }
 
-use crate::pass::targets;
-
-/// # Safety
-/// Lend the exclusive, initialized eight-slot copy of the pass's color
-/// targets for this call. No referenced buffer is accessed.
-// SAFETY: Sole implementation of pectin_job_load_colors in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_job_load_colors(
-    colors: &mut [targets::Color; 8],
-    count: u32,
-    jobs: u32,
-) {
-    targets::load_colors(colors, count, jobs);
-}
-
 /// # Safety
 /// The texture descriptor must be live, initialized, aligned and immutable
 /// for the call. None of the described GPU memory is accessed.
 // SAFETY: Unique implementation of pectin_pass_texture_span in mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pass_texture_span(texture: &Texture) -> u32 {
     texture.source_span()
@@ -188,48 +105,12 @@ unsafe fn read_visibility(
     });
 }
 
-use crate::resources::{Access, Binding, Pools};
-
-// SAFETY: Unique value-only export in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pick_pool(pools: Pools, compact: bool, limit: u32) -> u32 {
-    pools.pick(compact, limit).unwrap_or(u32::MAX)
-}
-
-// SAFETY: Unique value-only export in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pool_plan(
-    pools: Pools,
-    compact: bool,
-    window_server: bool,
-) -> resources::PoolPlan {
-    pools.plan(compact, window_server)
-}
-
-/// # Safety
-/// Supply a live, aligned chunk with count initialized client wrappers,
-/// exclusively borrowed for this call, including a valid pointer for count zero.
-// SAFETY: Unique export in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_merge_binding(
-    access: Access,
-    wrappers: *mut Binding,
-    count: u32,
-    size: u32,
-    no_sync: bool,
-    no_post_sync: bool,
-) -> u32 {
-    // SAFETY: The pass owner holds the compiler lock. No job is consuming
-    // these wrappers while the pass records new bindings.
-    let bindings = unsafe { core::slice::from_raw_parts_mut(wrappers, count as usize) };
-    access
-        .merge(bindings, size, no_sync, no_post_sync)
-        .unwrap_or(u32::MAX)
-}
+use crate::resources::Binding;
 
 /// # Safety
 /// Supply an aligned, initialized bound texture immutable for this call.
 // SAFETY: Unique implementation of the texture key query in mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_texture_key(
     texture: &Texture,
@@ -241,7 +122,7 @@ unsafe extern "C" fn pectin_metal_texture_key(
     texture.key(dimension, render, read, write)
 }
 
-use crate::resources::{self, Job};
+use crate::resources;
 use core::ffi::c_void;
 
 /// # Safety
@@ -267,6 +148,7 @@ unsafe fn binding_plan<T>(
 }
 
 // SAFETY: Unique by-value exports matching mfcs_pass.h. No borrowed storage.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pass_draw_room(
     capacity: resources::Capacity,
@@ -276,9 +158,10 @@ extern "C" fn pectin_pass_draw_room(
 }
 
 // SAFETY: Unique by-value implementation declared in mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_can_bound(
-    job: Job,
+    job: resources::Job,
     draws: u32,
     width: u32,
     height: u32,
@@ -288,21 +171,10 @@ extern "C" fn pectin_can_bound(
 }
 
 // SAFETY: Sole implementation taking an initialized by-value draw projection.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_fixed_draw(draw: resources::BoundDraw) -> bool {
     draw.fixed()
-}
-
-// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_position_offset(index: u32, index_bytes: u32, vertex_bytes: u32) -> u32 {
-    resources::position_offset(index, index_bytes, vertex_bytes).unwrap_or(u32::MAX)
-}
-
-// SAFETY: Unique implementation with a by-value job and flags.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {
-    job.compact(window_server, disabled)
 }
 
 use crate::pass::params;
@@ -464,18 +336,22 @@ extern "C" fn pectin_fragment_ubo(index: u32) -> u32 {
 #[repr(C)]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
-    address: [MaybeUninit<u8>; 8],
+    va: u32,
+    offset: u32,
     size: u32,
     bytes: *const c_void,
     bytes_len: u32,
     attr_stride: u32,
-    metadata: [MaybeUninit<u8>; 8],
+    surface_id: u32,
+    owned_bo: u8,
     contents: *const c_void,
 }
 
 const _: () = {
     assert!(size_of::<Buffer>() == 48 && align_of::<Buffer>() == 8);
-    assert!(offset_of!(Buffer, handle) == 0 && offset_of!(Buffer, size) == 12);
+    assert!(offset_of!(Buffer, handle) == 0 && offset_of!(Buffer, va) == 4);
+    assert!(offset_of!(Buffer, offset) == 8 && offset_of!(Buffer, size) == 12);
+    assert!(offset_of!(Buffer, surface_id) == 32 && offset_of!(Buffer, owned_bo) == 36);
     assert!(offset_of!(Buffer, bytes) == 16 && offset_of!(Buffer, bytes_len) == 24);
     assert!(offset_of!(Buffer, attr_stride) == 28 && offset_of!(Buffer, contents) == 40);
 };

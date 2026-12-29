@@ -2,21 +2,11 @@
 
 use super::{Formats, Native, Pass, Target, V3d};
 use crate::resources::split_aspects;
-use core::ffi::c_void;
 use core::mem::offset_of;
-use core::ptr::NonNull;
+pub(crate) use pectin_graphics_layout::transfer::Surface;
 
-// Only the presence of a buffer matters here. Copy the remaining eight
-// mf_surface words unchanged and leave every buffer with its native owner.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Surface {
-    buffer: Option<NonNull<c_void>>,
-    layout: [u32; 8],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub(crate) struct Color {
     surface: Surface,
     load: u32,
@@ -37,7 +27,7 @@ pub(crate) struct Aspect {
 
 const _: () = {
     assert!(size_of::<Surface>() == 40 && align_of::<Surface>() == 8);
-    assert!(offset_of!(Surface, buffer) == 0 && offset_of!(Surface, layout) == 8);
+    assert!(offset_of!(Surface, bo) == 0 && offset_of!(Surface, offset) == 8);
     assert!(size_of::<Color>() == 128 && align_of::<Color>() == 8);
     assert!(offset_of!(Color, surface) == 0 && offset_of!(Color, load) == 40);
     assert!(offset_of!(Color, store) == 44 && offset_of!(Color, clear) == 48);
@@ -49,10 +39,10 @@ const _: () = {
 
 impl Color {
     pub(crate) fn stored(&self) -> bool {
-        self.surface.buffer.is_some() && self.store
+        !self.surface.bo.is_null() && self.store
     }
     pub(crate) fn resolves(&self) -> bool {
-        self.resolve.buffer.is_some()
+        !self.resolve.bo.is_null()
     }
 }
 
@@ -61,7 +51,7 @@ impl Color {
 pub(crate) fn load_colors(colors: &mut [Color; 8], count: u32, jobs: u32) {
     if jobs != 0 {
         for color in colors.iter_mut().take(count as usize) {
-            if color.surface.buffer.is_some() {
+            if !color.surface.bo.is_null() {
                 color.load = 1; // MF_LOAD_LOAD
             }
         }
@@ -71,7 +61,7 @@ pub(crate) fn load_colors(colors: &mut [Color; 8], count: u32, jobs: u32) {
 // Intermediate jobs store the samples. Only the last job resolves them.
 pub(crate) fn preserve_colors(colors: &mut [Color; 8], count: u32) {
     for color in colors.iter_mut().take(count as usize) {
-        if color.surface.buffer.is_some() {
+        if !color.surface.bo.is_null() {
             color.store = true;
         }
         color.resolve = Surface::default();
@@ -94,7 +84,7 @@ impl Pass {
             if aspects & (1 << index) == 0 {
                 continue;
             }
-            if aspect.surface.buffer.is_none() {
+            if aspect.surface.bo.is_null() {
                 let format = if index == 0 {
                     self.zs_format
                 } else {
@@ -114,5 +104,47 @@ impl Pass {
             aspect.load = true;
         }
         true
+    }
+}
+
+impl Target {
+    pub(crate) fn surface(
+        &self,
+        bo: *mut pectin_graphics_layout::transfer::Buffer,
+        stencil: bool,
+    ) -> Surface {
+        use pectin_graphics_layout::transfer::{raster_surface, uif_surface};
+        let format = u32::from(self.format);
+        if stencil {
+            uif_surface(bo, self.offset, self.width, self.height, format)
+        } else {
+            raster_surface(bo, self.offset, self.width, self.height, self.pitch, format)
+        }
+    }
+
+    pub(crate) fn color_target(&self, surface: Surface, attachment: &super::Attachment) -> Color {
+        Color {
+            surface,
+            load: self.load.into(),
+            store: self.store,
+            clear: attachment.clear,
+            layer_stride: self.layer_stride,
+            resolve: Surface::default(),
+        }
+    }
+
+    pub(crate) fn resolve_target(&self, color: &mut Color, surface: Surface) {
+        if self.store {
+            color.resolve = surface;
+        }
+    }
+
+    pub(crate) fn aspect(&self, surface: Surface) -> Aspect {
+        Aspect {
+            surface,
+            layer_stride: self.layer_stride,
+            load: self.load != 0,
+            store: self.store,
+        }
     }
 }

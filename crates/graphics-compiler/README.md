@@ -61,6 +61,16 @@ returns depth and stencil scratch first, then releases the shadows, job pool and
 A backend change drains the pending queue and clears the cache and buffer pool while the old device is still
 available. Native code retains the tables, GPU allocations and device operations under the compiler lock.
 
+[Pass creation](src/pass_ffi/start.rs) binds each color and its resolve before reserving a job pool.
+When the pool is full, Rust retires one pending pass and takes a fresh snapshot before trying again.
+Depth and stencil follow reservation. Only stencil uses a tiled surface. The first job keeps the requested
+load actions. Later jobs reload stored samples from the [retained targets](src/pass/targets.rs).
+
+Attachments, deferred texture copies and draws share the pass's [buffer wrappers](src/pass_ffi/wrappers.rs).
+The pass owns stable chunks of 128 wrappers. A full head requires a fresh chunk even when a later lookup
+finds the same handle and GPU address. Merging preserves the largest known extent, and any writer or
+required synchronization takes precedence over earlier read-only or unsynchronized uses.
+
 [Draw encoding](src/pass_ffi/draw.rs) reads the current variant after acquiring the compiler lock for each stencil
 subdraw. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
 [upload arena](src/resources.rs). Rust selects a mapped buffer from the pool only when the arena needs another one.
@@ -73,6 +83,11 @@ publishes the viewport and ends encoding before depth, stencil, visibility and v
 and draws use the same [counter layout](src/pass.rs). Fixed-position bounds read the published UBO table and
 vertex stride after encoding. Other read-only draws can record a partial scissor. The offline mip cache fixture
 uses the comparison archive to supply that clip to its existing coverage cases.
+
+[WindowServer draw bounds](src/pass_ffi/bounds.rs) resolve uploaded positions, matrices and indices at submission.
+Rust reads only the four position floats in each referenced vertex. A partial scissor needs no vertex lookup.
+Each completed draw updates V3D tile coverage in order. A missing mapping or an invalid position disables
+coverage for the job, preserving the previous draws' updates and the original conservative render bounds.
 
 [Pass completion](src/pass_ffi/finish.rs) runs final jobs, barriers and draw-triggered splits through the same
 submission and shadow-copy code. A split preserves targets before mirror preparation and reloads the retained
@@ -92,7 +107,8 @@ Accepted asynchronous jobs publish writes to the backend's existing writer table
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
 individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
 fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
-The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
+The pass and render comparisons retain the individual capacity, binding, sampler, blend, scheduling and coverage
+queries. The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures acquire a variant by key. The configuration fixture also probes prediction,
 configuration bytes and fragment specialization. These three use the comparison archive for those private calls.
 The other synthetic AIR modules link the production compiler.

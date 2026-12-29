@@ -1,7 +1,7 @@
 //! A single locked subdraw. Read client fields individually through raw
 //! pointers, including after native stencil output changes the draw state.
 
-use super::{Buffers, Native, Step, Textures, VertexLayout};
+use super::{Buffers, Native, Step, Textures, VertexLayout, Wrappers};
 use crate::compiler::BUFFERS;
 use crate::render::{Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, BoundDraw};
@@ -38,7 +38,9 @@ pub(super) struct State {
     depth_slope: f32,
     clamp: [MaybeUninit<u8>; 8],
     depth_bounds: u8,
-    config: [MaybeUninit<u8>; 95],
+    config: [MaybeUninit<u8>; 83],
+    pub(super) used: *const super::Buffer,
+    pub(super) used_count: u32,
     visibility: u32,
     fill_mode: u8,
     provoking_last: u8,
@@ -52,9 +54,9 @@ pub(super) struct Draw {
     vertex_count: u32,
     instance_count: u32,
     base_instance: u32,
-    indexed: u8,
+    pub(super) indexed: u8,
     index_type: u8,
-    index: MaybeUninit<super::Buffer>,
+    pub(super) index: MaybeUninit<super::Buffer>,
     pub(super) base_vertex: i32,
 }
 
@@ -106,6 +108,7 @@ const _: () = {
         offset_of!(State, stencil_ref_front) == 9600 && offset_of!(State, stencil_ref_back) == 9604
     );
     assert!(offset_of!(State, depth_bias) == 9628 && offset_of!(State, depth_slope) == 9632);
+    assert!(offset_of!(State, used) == 9728 && offset_of!(State, used_count) == 9736);
     assert!(offset_of!(State, depth_bounds) == 9644 && offset_of!(State, visibility) == 9740);
     assert!(offset_of!(State, fill_mode) == 9744 && offset_of!(State, provoking_last) == 9745);
     assert!(size_of::<Draw>() == 80 && align_of::<Draw>() == 8);
@@ -113,6 +116,7 @@ const _: () = {
     assert!(offset_of!(Draw, vertex_count) == 8 && offset_of!(Draw, instance_count) == 12);
     assert!(offset_of!(Draw, base_instance) == 16 && offset_of!(Draw, indexed) == 20);
     assert!(offset_of!(Draw, index_type) == 21 && offset_of!(Draw, base_vertex) == 72);
+    assert!(offset_of!(Draw, index) == 24);
     assert!(size_of::<Inputs>() == 144 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, state) == 0 && offset_of!(Inputs, draw) == 8);
     assert!(offset_of!(Inputs, colors) == 16 && offset_of!(Inputs, formats) == 24);
@@ -142,6 +146,7 @@ const _: () = {
 // is bound. Drop the entire view before Finish releases the draw tables.
 pub(super) struct Frame {
     inputs: Inputs,
+    wrappers: Wrappers,
     viewport: raster::Viewport,
 }
 
@@ -150,8 +155,14 @@ impl Frame {
         // SAFETY: The current variant, pipeline and pass remain stationary
         // until the matching Finish on this thread.
         let inputs = unsafe { (native.ops.inputs)(native.context) };
-        native.parameters(&inputs).then_some(Self {
+        if !native.parameters(&inputs) {
+            return None;
+        }
+        // SAFETY: The draw and its shadow request share the locked pass.
+        let wrappers = unsafe { native.copies.wrappers() };
+        Some(Self {
             inputs,
+            wrappers,
             viewport: raster::Viewport::default(),
         })
     }
@@ -159,8 +170,9 @@ impl Frame {
     pub(super) fn step(&mut self, native: &Native<'_>, step: Step, arg: u32) -> u32 {
         let inputs = &self.inputs;
         match step {
-            Step::BindVertex => native.stage(inputs, true).into(),
-            Step::BindFragment => native.stage(inputs, false).into(),
+            Step::BindVertex => native.stage(inputs, &self.wrappers, true).into(),
+            Step::BindFragment => native.stage(inputs, &self.wrappers, false).into(),
+            Step::BindUsed => native.used(inputs, &self.wrappers, arg != 0).into(),
             Step::BindTexture => native.texture(inputs, arg).into(),
             Step::Targets => inputs.targets(native),
             Step::Viewport => {
@@ -176,7 +188,7 @@ impl Frame {
             }
             Step::Vertices => {
                 // Wrapping the optional index precedes raster and attribute setup.
-                (native.perform(step, arg) != 0 && native.vertices(inputs)).into()
+                (native.perform(step, arg) != 0 && native.vertices(inputs, &self.wrappers)).into()
             }
             Step::Fixed => self.fixed(native, arg).into(),
             Step::Clip => {
@@ -300,8 +312,8 @@ impl Inputs {
     pub(super) fn raster(&self) -> raster::Raster {
         let s = self.state;
         let d = self.draw;
-        // SAFETY: Wrapping the index buffer succeeded, or this draw has no
-        // index and does not need an initialized index type.
+        // SAFETY: Only indexed draws supply an initialized index type.
+        // The native vertex step has already checked their index handle.
         unsafe {
             raster::raster(
                 (*s).cull_mode,

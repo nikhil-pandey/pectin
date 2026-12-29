@@ -248,8 +248,10 @@ struct pectin_shadow_result {
    struct shadow_cache_ent *entry;
    uint8_t status;
 };
+struct pectin_wrappers;
 struct pectin_shadow_ops {
-   struct mf_bo *(*wrap)(void *context, uint32_t span);
+   /* Only render requests lend the locked pass wrapper list. */
+   struct pectin_wrappers (*wrappers)(void *context);
    const struct pectin_cache_ops *cache;
    struct mf_bo *(*allocate)(void *, uint32_t need, uint32_t best, const struct mf_miptree *,
                              struct pectin_shadow_allocation *);
@@ -268,7 +270,7 @@ _Static_assert(sizeof(struct pectin_shadow_allocation) == 16 && _Alignof(struct 
                offsetof(struct pectin_shadow_allocation, used) == 0 && offsetof(struct pectin_shadow_allocation, count) == 8 &&
                offsetof(struct pectin_shadow_allocation, bytes) == 12, "pectin_shadow_allocation");
 _Static_assert(sizeof(struct pectin_shadow_ops) == 88 && _Alignof(struct pectin_shadow_ops) == 8 &&
-               offsetof(struct pectin_shadow_ops, wrap) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
+               offsetof(struct pectin_shadow_ops, wrappers) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
                offsetof(struct pectin_shadow_ops, allocate) == 16 && offsetof(struct pectin_shadow_ops, copy) == 24 &&
                offsetof(struct pectin_shadow_ops, tfu) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40 &&
                offsetof(struct pectin_shadow_ops, clock) == 48 && offsetof(struct pectin_shadow_ops, begin) == 56 &&

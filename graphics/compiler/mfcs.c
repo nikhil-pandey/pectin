@@ -1415,11 +1415,13 @@ tex_byte_span(const struct mfcs_texture *bt)
 }
 #endif
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static uint32_t
 tex_byte_span(const struct mfcs_texture *bt)
 {
    return pectin_pass_texture_span(bt);
 }
+#endif
 
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
@@ -4317,6 +4319,10 @@ struct rp_chunk {
    uint32_t used, cap;
    struct mf_bo bo[];
 };
+_Static_assert(sizeof(struct rp_chunk) == 16 && _Alignof(struct rp_chunk) == 8 &&
+               offsetof(struct rp_chunk, next) == 0 && offsetof(struct rp_chunk, used) == 8 &&
+               offsetof(struct rp_chunk, cap) == 12 && offsetof(struct rp_chunk, bo) == 16,
+               "Rust client buffer chunk");
 
 /* A desktop pass with more draws than this renders the whole bounding box of its draws. */
 #define RP_BOUND_DRAWS 64
@@ -4386,6 +4392,13 @@ struct mfrp_pass {
    } qc[RP_BOUND_DRAWS];
    uint64_t gpu_us;
 };
+_Static_assert(sizeof(struct rp_qc_bounds) == 72 && _Alignof(struct rp_qc_bounds) == 8 &&
+               offsetof(struct rp_qc_bounds, vertex) == 0 && offsetof(struct rp_qc_bounds, matrix) == 8 &&
+               offsetof(struct rp_qc_bounds, index) == 16 && offsetof(struct rp_qc_bounds, voff) == 24 &&
+               offsetof(struct rp_qc_bounds, moff) == 28 && offsetof(struct rp_qc_bounds, ioff) == 32 &&
+               offsetof(struct rp_qc_bounds, n) == 36 && offsetof(struct rp_qc_bounds, index_bytes) == 40 &&
+               offsetof(struct rp_qc_bounds, vertex_bytes) == 44 && offsetof(struct rp_qc_bounds, clip) == 48 &&
+               offsetof(struct rp_qc_bounds, strip) == 64, "Rust WindowServer draw records");
 
 /* job pools (control lists, tile state) reused across passes */
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
@@ -4417,21 +4430,69 @@ rp_in_flight_limit(void)
 }
 #endif
 
+#if 0 /* Retain the original pool selection from 6396074 for upstream comparison. */
 /* A capacity break stores the current attachment and reloads it. Keep
  * layered, MSAA, depth/stencil and multiple-target apps on the large
  * lists to minimize intermediate stores. */
 static bool
 rp_compact(const struct mfrp_pass_desc *d, uint32_t nrt)
 {
-   const bool server = rp_window_server();
-   const char *test = server ? NULL : getenv("MFRP_COMPACT_TEST");
-   const struct pectin_pass_job job = {nrt, d->samples, d->layers, 0, d->depth.pixel_format || d->stencil.pixel_format};
-   return pectin_compact_job(job, server, test && !strcmp(test, "0"));
+   if (rp_window_server())
+      return true;
+   const char *test = getenv("MFRP_COMPACT_TEST");
+   if (test && !strcmp(test, "0"))
+      return false;
+   return nrt == 1 && d->samples <= 1 && d->layers <= 1 &&
+          !d->depth.pixel_format && !d->stencil.pixel_format;
 }
 
 static struct mf_job_pool *
 rp_pool_get(bool compact)
 {
+   /* Reuse a matching idle pool first. Resize an idle one rather than
+    * have more pools than passes in flight need. */
+   unsigned empty = RP_MAX_POOLS, idle = RP_MAX_POOLS, pick = RP_MAX_POOLS, pools = 0;
+   for (unsigned i = 0; i < RP_MAX_POOLS; i++) {
+      pools += g_rp_pools[i] != NULL;
+      if (g_rp_pool_busy[i])
+         continue;
+      if (!g_rp_pools[i]) {
+         if (empty == RP_MAX_POOLS)
+            empty = i;
+      } else if ((g_rp_pools[i]->bcl_size == 0) == compact) {
+         pick = i;
+         break;
+      } else {
+         idle = i;
+      }
+   }
+   if (pick == RP_MAX_POOLS) {
+      pick = empty != RP_MAX_POOLS && (idle == RP_MAX_POOLS || pools <= rp_in_flight_limit()) ? empty : idle;
+      if (pick == RP_MAX_POOLS)
+         return NULL;
+      if (g_rp_pools[pick]) {
+         mf_job_pool_finish(&g_dev, g_rp_pools[pick]);
+      } else {
+         g_rp_pools[pick] = calloc(1, sizeof(struct mf_job_pool));
+         if (!g_rp_pools[pick])
+            return NULL;
+      }
+      if (!compact) {
+         g_rp_pools[pick]->bcl_size = 1u << 20;
+         g_rp_pools[pick]->indirect_size = 8u << 20;
+      }
+   }
+   g_rp_pool_busy[pick] = true;
+   return g_rp_pools[pick];
+}
+#endif
+
+static struct pectin_pool_snapshot
+rp_pool_snapshot(void)
+{
+   const bool server = rp_window_server();
+   const char *test = server ? NULL : getenv("MFRP_COMPACT_TEST");
+   const bool disabled = test && !strcmp(test, "0");
    struct pectin_pools pools = {0};
    for (unsigned i = 0; i < RP_MAX_POOLS; i++) {
       if (g_rp_pools[i])
@@ -4441,7 +4502,12 @@ rp_pool_get(bool compact)
       else if (g_rp_pools[i] && !g_rp_pools[i]->bcl_size)
          pools.compact |= 1u << i;
    }
-   const struct pectin_pool_plan plan = pectin_pool_plan(pools, compact, rp_window_server());
+   return (struct pectin_pool_snapshot){pools, server, disabled};
+}
+
+static struct mf_job_pool *
+rp_pool_reserve(struct pectin_pool_plan plan)
+{
    const unsigned pick = plan.index;
    if (pick == UINT32_MAX)
       return NULL;
@@ -5049,12 +5115,13 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
       pectin_perf_snapshot(&c, out);
 }
 
+#if 0 /* Retain the original client buffer wrappers from 6396074 for upstream comparison. */
 static struct mf_bo *
 rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bool no_sync,
            bool no_post_sync, bool shared_read)
 {
    if (!ps->wraps || ps->wraps->used == ps->wraps->cap) {
-      const uint32_t cap = RP_CHUNK_CAPACITY;
+      const uint32_t cap = 128;
       struct rp_chunk *c = calloc(1, sizeof(*c) + cap * sizeof(struct mf_bo));
       if (!c)
          return NULL;
@@ -5062,12 +5129,20 @@ rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bo
       c->next = ps->wraps;
       ps->wraps = c;
    }
-   const struct pectin_access access = {handle, va, 0, shared_read};
-   for (struct rp_chunk *c = ps->wraps; c; c = c->next) {
-      const uint32_t index = pectin_merge_binding(access, c->bo, c->used, size, no_sync, no_post_sync);
-      if (index != UINT32_MAX)
-         return &c->bo[index];
-   }
+   /* one wrapper per client BO: the job's BO list stays short */
+   for (struct rp_chunk *c = ps->wraps; c; c = c->next)
+      for (uint32_t i = 0; i < c->used; i++)
+         if (c->bo[i].handle == handle && c->bo[i].offset == va) {   /* (buffers of a heap share its handle) */
+            // A target or any unclassified binding wins in either order.
+            c->bo[i].shared_read &= shared_read;
+            if (!no_sync)
+               c->bo[i].no_sync = false;
+            if (!no_post_sync)
+               c->bo[i].no_post_sync = false;
+            if (size && size != ~0u && (c->bo[i].size == ~0u || size > c->bo[i].size))
+               c->bo[i].size = size;
+            return &c->bo[i];
+         }
    struct mf_bo *bo = wrap_bo_ex(&ps->wraps->bo[ps->wraps->used++], handle, va, size, no_sync, no_post_sync);
    bo->shared_read = shared_read;
    return bo;
@@ -5081,6 +5156,38 @@ rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only
    if (bo && b->surface_id) bo->surface_id = b->surface_id;
    return bo;
 }
+#endif
+
+static struct rp_chunk *
+rp_alloc_chunk(void)
+{
+   struct rp_chunk *chunk = calloc(1, sizeof(*chunk) + RP_CHUNK_CAPACITY * sizeof(struct mf_bo));
+   if (chunk)
+      chunk->cap = RP_CHUNK_CAPACITY;
+   return chunk;
+}
+
+static struct pectin_wrappers
+rp_wrappers(struct mfrp_pass *ps)
+{
+   return (struct pectin_wrappers){&ps->wraps, rp_alloc_chunk};
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static struct mf_bo *
+rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bool no_sync,
+           bool no_post_sync, bool shared_read)
+{
+   const struct pectin_access access = {handle, va, 0, shared_read};
+   return pectin_test_wrap(rp_wrappers(ps), access, size, no_sync, no_post_sync);
+}
+
+static struct mf_bo *
+rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only)
+{
+   return pectin_test_wrap_buffer(rp_wrappers(ps), b, read_only);
+}
+#endif
 
 #if 0 /* Retain the previous upload planner for upstream comparison. */
 /* 'size' bytes of upload memory: BO + offset + CPU pointer */
@@ -5602,14 +5709,26 @@ rp_job_begin_targets(struct mfrp_pass *ps, bool all_load, const struct mf_rt_tar
    return !ps->job.failed;
 }
 
+#if 0 /* Retain the original job starter from 08b9dd6 for upstream comparison. */
 static bool
 rp_job_begin(struct mfrp_pass *ps, bool all_load)
 {
    struct mf_rt_target rts[MFRP_MAX_RTS];
    memcpy(rts, ps->rts, sizeof(rts));
-   pectin_job_load_colors(rts, ps->nrt, ps->njobs);
-   return rp_job_begin_targets(ps, all_load, rts);
+   if (ps->njobs)
+      for (uint32_t i = 0; i < ps->nrt; i++)
+         if (rts[i].surf.bo)
+            rts[i].load = MF_LOAD_LOAD;
+   if (!mf_job_begin_targets_layers(&g_dev, &ps->job, ps->pool, rts, ps->nrt, ps->width, ps->height, ps->samples,
+                                    ps->layers))
+      return false;
+   ps->job.render_bbox_only = all_load;
+   if (ps->zs_on)
+      mf_job_set_zs_targets(&ps->job, ps->zs, ps->zs_fmt, ps->zs_clear_depth, ps->zs_clear_stencil);
+   ps->njobs++;
+   return !ps->job.failed;
 }
+#endif
 
 struct rp_completion {
    struct mfrp_pass *pass;
@@ -6122,7 +6241,7 @@ struct rp_begin {
 /* A non-null pass means that mfrp_pass_begin owns g_lock until it
  * commits the job or frees every allocation made by the callbacks. */
 static bool
-rp_begin_allocate(void *data, const struct pectin_pass *plan)
+rp_begin_allocate(void *data, const struct pectin_pass *plan, struct pectin_begin_view *view)
 {
    struct rp_begin *begin = data;
    struct mfrp_pass *ps = calloc(1, sizeof(*ps));
@@ -6137,9 +6256,11 @@ rp_begin_allocate(void *data, const struct pectin_pass *plan)
    if (ps->zs_on)
       ps->zs_fmt = plan->zs_format;
    pthread_mutex_lock(&g_lock);
+   *view = (struct pectin_begin_view){rp_wrappers(ps), begin->targets, ps->resolve_surf, ps->zs};
    return true;
 }
 
+#if 0 /* Retain the earlier native attachment binding for comparison. */
 static bool
 rp_begin_bind(void *data, uint8_t kind, uint32_t index, const struct mfrp_attachment *a,
               const struct pectin_pass_target *target)
@@ -6182,16 +6303,24 @@ rp_begin_bind(void *data, uint8_t kind, uint32_t index, const struct mfrp_attach
    }
    return true;
 }
+#endif
+
+static struct pectin_pool_snapshot
+rp_begin_snapshot(void *data)
+{
+   const struct rp_begin *begin = data;
+   begin->pass->width = begin->desc->width;
+   begin->pass->height = begin->desc->height;
+   return rp_pool_snapshot();
+}
 
 static bool
-rp_begin_pool(void *data, uint32_t nrt)
+rp_begin_pool(void *data, uint32_t nrt, struct pectin_pool_plan plan)
 {
    struct rp_begin *begin = data;
    const struct mfrp_pass_desc *d = begin->desc;
    struct mfrp_pass *ps = begin->pass;
-   ps->width = d->width;
-   ps->height = d->height;
-   ps->pool = rp_pool_get(rp_compact(d, nrt));
+   ps->pool = rp_pool_reserve(plan);
    if (!ps->pool)
       return false;
    memcpy(ps->rts, begin->targets, sizeof(ps->rts));
@@ -6215,10 +6344,10 @@ rp_begin_retire(void *data)
 #endif
 
 static bool
-rp_begin_job(void *data, bool all_load)
+rp_begin_job(void *data, bool all_load, const struct mf_rt_target *targets)
 {
    const struct rp_begin *begin = data;
-   return rp_job_begin(begin->pass, all_load);
+   return rp_job_begin_targets(begin->pass, all_load, targets);
 }
 
 struct mfrp_pass *
@@ -6230,8 +6359,11 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
       return NULL;
    }
    struct rp_begin begin = {.desc = d};
-   const struct pectin_pass_diagnostic error = pectin_begin_pass(
-      d, &begin, rp_begin_allocate, rp_begin_bind, rp_begin_pool, &rp_pending_ops, rp_begin_job);
+   static const struct pectin_begin_ops ops = {
+      .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
+      .reserve = rp_begin_pool, .start = rp_begin_job,
+   };
+   const struct pectin_pass_diagnostic error = pectin_begin_pass(d, &begin, &ops);
    if (error.text[0])
       snprintf(err, err_size, "%s", error.text);
    if (!begin.pass)
@@ -6481,15 +6613,11 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
 }
 #endif
 
-static struct mf_bo *
-shadow_wrap_source(void *data, uint32_t span)
+static struct pectin_wrappers
+shadow_wrappers(void *data)
 {
    const struct shadow_request *job = data;
-   const struct mfcs_texture *bt = job->texture;
-   struct mf_bo *src = rp_wrap_ex(job->pass, bt->handle, bt->va, span, bt->gpu_clean != 0, true, bt->owned_bo);
-   if (src && bt->surface_id)
-      src->surface_id = bt->surface_id;
-   return src;
+   return rp_wrappers(job->pass);
 }
 
 static struct mf_bo *
@@ -6637,7 +6765,7 @@ shadow_existing(void *data, uint32_t slot)
 }
 
 static const struct pectin_shadow_ops shadow_ops = {
-   .wrap = shadow_wrap_source, .cache = &rp_cache_ops,
+   .wrappers = shadow_wrappers, .cache = &rp_cache_ops,
    .allocate = shadow_allocate, .copy = shadow_copy_inputs, .tfu = &shadow_tfu_ops,
    .create_entry = shadow_create_entry, .clock = &g_shadow_lru, .begin = shadow_begin, .finish = shadow_finish,
    .views = shadow_views, .existing = shadow_existing,
@@ -7090,7 +7218,7 @@ rp_draw_attach(void *data)
 }
 
 static bool
-rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t span)
+rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, struct mf_bo *wrapped)
 {
    struct rp_draw_context *ctx = data;
    struct mfrp_pass *ps = ctx->ps;
@@ -7107,7 +7235,7 @@ rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t s
    }
    case RP_UBO_BUFFER: {
       const struct mfcs_buffer *b = &stage->buffers[op.slot];
-      *bo = rp_wrap_buffer(ps, b, op.shared_read);
+      *bo = wrapped;
       *off = b->offset;
       return *bo != NULL;
    }
@@ -7122,9 +7250,7 @@ rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t s
       return true;
    case RP_UBO_TEXTURE: {
       const struct mfcs_texture *t = &stage->textures[op.slot];
-      *bo = rp_wrap_ex(ps, t->handle, t->va, span, op.no_sync, true, op.shared_read);
-      if (*bo && op.binning) (*bo)->binning = true;
-      if (*bo && t->surface_id) (*bo)->surface_id = t->surface_id;
+      *bo = wrapped;
       *off = t->offset;
       return *bo != NULL;
    }
@@ -7133,10 +7259,17 @@ rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t s
 }
 
 static void
-rp_draw_raster(void *data, struct pectin_metal_raster r)
+rp_draw_raster(void *data, struct pectin_metal_raster r, struct mf_bo *index)
 {
    struct rp_draw_context *ctx = data;
    struct mf_draw *d = &ctx->draw;
+   const struct mfrp_draw *dr = ctx->dr;
+   if (dr->indexed) {
+      d->index_bo = index;
+      d->index_offset = dr->index.offset;
+      d->index_buffer_size = dr->index.size;
+      d->primitive_restart = ctx->prim.restart;
+   }
    d->cull_mode = r.cull_mode;
    d->front_ccw = r.front_ccw;
    d->provoking_first = r.provoking_first;
@@ -7146,7 +7279,7 @@ rp_draw_raster(void *data, struct pectin_metal_raster r)
 }
 
 static void
-rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *dst)
+rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *dst, struct mf_bo *wrapped)
 {
    struct rp_draw_context *ctx = data;
    const struct mfcs_buffer *b = &ctx->st->vs.buffers[buffer];
@@ -7157,7 +7290,7 @@ rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *
       memcpy(dst, b->bytes, b->bytes_len);
    } else {
       /* A null wrapper is left for draw encoding. */
-      vb->bo = rp_wrap_buffer(ctx->ps, b, true);
+      vb->bo = wrapped;
       vb->offset = b->offset;
    }
    vb->stride = stride;
@@ -7189,6 +7322,7 @@ rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
    return false;
 }
 
+#if 0 /* Retain the previous used-buffer loop for upstream comparison. */
 static bool
 rp_draw_used(struct rp_draw_context *ctx, bool read_only)
 {
@@ -7206,6 +7340,15 @@ rp_draw_used(struct rp_draw_context *ctx, bool read_only)
    ctx->draw.used = ctx->used;
    ctx->draw.used_count = st->used_count;
    return true;
+}
+#endif
+
+static struct mf_bo **
+rp_draw_used_storage(void *data, uint32_t count)
+{
+   struct rp_draw_context *ctx = data;
+   ctx->used = calloc(count, sizeof(*ctx->used));
+   return ctx->used;
 }
 
 #if 0 /* Retain the previous draw path for upstream comparison. */
@@ -7293,7 +7436,6 @@ rp_draw_counter(void *data, uint32_t offset, struct pectin_counter counter)
 static bool
 rp_draw_vertices(struct rp_draw_context *ctx)
 {
-   struct mfrp_pass *ps = ctx->ps;
    const struct mfrp_draw_state *st = ctx->st;
    const struct mfrp_draw *dr = ctx->dr;
    struct mfrp_pipeline *p = st->pipeline;
@@ -7315,12 +7457,15 @@ rp_draw_vertices(struct rp_draw_context *ctx)
          snprintf(ctx->err, ctx->err_size, "%s: index buffer has no GPU memory", p->name);
          return false;
       }
+   }
+#if 0 /* Rust now binds the index, raster state and attributes after this step. */
+   struct mfrp_pass *ps = ctx->ps;
+   if (dr->indexed) {
       d->index_bo = rp_wrap_buffer(ps, &dr->index, true);
       d->index_offset = dr->index.offset;
       d->index_buffer_size = dr->index.size;
       d->primitive_restart = ctx->prim.restart;
    }
-#if 0 /* The Rust draw now binds raster state and attributes after this step. */
    rp_set_raster(d, st, dr);
    return rp_bind_vertices(ps, p, st->vs.buffers, d, ctx->err, ctx->err_size);
 #endif
@@ -7503,7 +7648,9 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    }
 #endif
    case RP_DRAW_BIND_USED:
-      return rp_draw_used(ctx, arg);
+      d->used = ctx->used;
+      d->used_count = arg;
+      return true;
 #if 0 /* Retain the previous draw path for upstream comparison. */
    case RP_DRAW_TARGETS:
       return rp_draw_targets(ctx);
@@ -7622,12 +7769,13 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
-      .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture,
+      .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
    return pectin_render_encode(batch, &ctx, &ops, &request, &shadow_ops);
 }
 
+#if 0 /* Retain the previous WindowServer draw bounds for upstream comparison. */
 /* Consult exactly the bytes the GPU reads: arena uploads for setBytes,
  * otherwise a retained, uploaded WS mirror. Never inspect a live host binding. */
 static const uint8_t *
@@ -7706,6 +7854,24 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
       }
    }
    if (mf_perf_tracing())
+      mf_perf_trace("Q%u/b%u,%u,%u,%u", job->draw_count, job->bb_x0, job->bb_y0, job->bb_x1, job->bb_y1);
+}
+
+#endif
+
+void
+mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
+{
+   _Static_assert(RP_BOUND_DRAWS == 64, "Rust WindowServer draw limit");
+   if (!ps || !lookup || ps->failed)
+      return;
+   struct mf_job *job = &ps->job;
+   const struct pectin_pass_bounds bounds = {
+      .shape = rp_job_shape(ps), .width = ps->width, .height = ps->height,
+      .count = job->draw_count, .bbox_only = job->render_bbox_only, .draws = ps->qc,
+      .job = job, .tile_cover = &job->tile_cover, .cover = mf_job_cover, .lookup = lookup, .context = ctx,
+   };
+   if (pectin_bound_draws(&bounds) && mf_perf_tracing())
       mf_perf_trace("Q%u/b%u,%u,%u,%u", job->draw_count, job->bb_x0, job->bb_y0, job->bb_x1, job->bb_y1);
 }
 

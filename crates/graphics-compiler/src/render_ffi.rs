@@ -4,18 +4,22 @@
 mod lifetime;
 pub(crate) mod variants;
 
-use crate::render::{self, Blend, BlendMode, Color, VertexBinding, VertexFormat, VertexLayout};
+use crate::render;
 
 #[cfg(feature = "comparison")]
-use crate::render::{Primitive, ShaderIo};
+use crate::render::{
+    Blend, BlendMode, Color, Primitive, ShaderIo, VertexBinding, VertexFormat, VertexLayout,
+};
 
 // SAFETY: Unique value-only implementation of pectin_render_vertex_format.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_vertex_format(metal: u8) -> VertexFormat {
     render::vertex_format(metal)
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_binding.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_binding(
     previous: VertexBinding,
@@ -52,6 +56,7 @@ unsafe extern "C" fn pectin_test_render_colors(
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_blend_mode.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_blend_mode(
     color: Color,
@@ -65,6 +70,7 @@ extern "C" fn pectin_render_blend_mode(
 }
 
 // SAFETY: Unique value-only implementation of pectin_render_shader_blend.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_shader_blend(color: Color) -> Blend {
     color.shader()
@@ -113,6 +119,7 @@ extern "C" fn pectin_render_stencil_draws(
 /// The callback must accept indices below n and return initialized coordinates
 /// (w = 0 on failure) without unwinding or retaining the context.
 // SAFETY: Unique export matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_coverage(
     matrix: render::Transform,
@@ -156,6 +163,7 @@ unsafe extern "C" fn pectin_render_record(
 /// # Safety
 /// Keep all 128 fields and the 32-byte key initialized, live and immutable until return.
 // SAFETY: Published fields and the compile key remain immutable during the call.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_known(
     fields: &Fields,
@@ -743,6 +751,7 @@ unsafe extern "C" fn pectin_restore_templates(
 /// Supply the live pair of translated shaders exclusively through the
 /// synchronous callback. It must not unwind or retain the stack context.
 // SAFETY: Sole implementation of pectin_finish_templates in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_finish_templates(
     hit: bool,

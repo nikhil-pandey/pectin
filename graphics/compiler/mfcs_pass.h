@@ -18,7 +18,7 @@ _Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct p
                offsetof(struct pectin_metal_texture_key, status) == 0 && offsetof(struct pectin_metal_texture_key, level) == 1 &&
                offsetof(struct pectin_metal_texture_key, expected) == 2 && offsetof(struct pectin_metal_texture_key, format) == 3 &&
                offsetof(struct pectin_metal_texture_key, swizzle) == 4, "pectin_metal_texture_key");
-/* Supply one initialized bound texture. An unbound render slot reads as zero before this query. */
+/* The texture comparison supplies one initialized bound texture. */
 struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
                                              bool render, bool read, bool write);
 
@@ -30,8 +30,8 @@ uint32_t pectin_fragment_ubo(uint32_t index);
 
 /* Synchronous under the compiler lock. Keep the pass, client data and
  * 96-entry UBO table live. Only masked slots are visited. For client
- * buffers rp_wrap_buffer checks ownership before permitting shared reads.
- * Bound textures must be fully initialized for tex_byte_span in the callback. */
+ * buffers the wrapper checks ownership before permitting shared reads.
+ * Bound textures supply their complete descriptors for span calculation. */
 enum { RP_UBO_UPLOAD, RP_UBO_BUFFER, RP_UBO_ALLOCATE_ZERO, RP_UBO_ZERO, RP_UBO_TEXTURE };
 enum { RP_UBO_READY, RP_UBO_UPLOAD_FAILED, RP_UBO_WRAP_FAILED };
 struct pectin_ubo {
@@ -44,7 +44,9 @@ _Static_assert(sizeof(struct pectin_ubo) == 6 && _Alignof(struct pectin_ubo) == 
                offsetof(struct pectin_ubo, no_sync) == 4 && offsetof(struct pectin_ubo, shared_read) == 5,
                "pectin_ubo");
 _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) == 8 &&
-               offsetof(struct mfcs_buffer, handle) == 0 && offsetof(struct mfcs_buffer, size) == 12 &&
+               offsetof(struct mfcs_buffer, handle) == 0 && offsetof(struct mfcs_buffer, va) == 4 &&
+               offsetof(struct mfcs_buffer, offset) == 8 && offsetof(struct mfcs_buffer, size) == 12 &&
+               offsetof(struct mfcs_buffer, surface_id) == 32 && offsetof(struct mfcs_buffer, owned_bo) == 36 &&
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, contents) == 40,
                "render stage buffer");
@@ -67,8 +69,8 @@ _Static_assert(sizeof(struct pectin_capacity) == 12 && _Alignof(struct pectin_ca
 _Static_assert(sizeof(struct pectin_pass_room) == 8 && _Alignof(struct pectin_pass_room) == 4 &&
                offsetof(struct pectin_pass_room, indirect) == 0 && offsetof(struct pectin_pass_room, resources_full) == 4,
                "pectin_pass_room");
+/* Individual draw limits for the pass comparison. */
 struct pectin_pass_room pectin_pass_draw_room(struct pectin_capacity, uint32_t layers);
-bool pectin_compact_job(struct pectin_pass_job, bool window_server, bool disabled);
 bool pectin_can_bound(struct pectin_pass_job, uint32_t draws, uint32_t width, uint32_t height, bool bbox_only);
 /* Used by the pass and source-inclusion coverage fixtures. */
 bool pectin_partial_clip(uint32_t width, uint32_t height, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
@@ -94,8 +96,29 @@ _Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin
                offsetof(struct pectin_fixed_layout, vertex_bytes) == 0 && offsetof(struct pectin_fixed_layout, index_bytes) == 4 &&
                offsetof(struct pectin_fixed_layout, strip) == 5 && offsetof(struct pectin_fixed_layout, valid) == 6,
                "pectin_fixed_layout");
-/* UINT32_MAX rejects a restart index or a position outside the supplied span. */
-uint32_t pectin_position_offset(uint32_t index, uint32_t index_bytes, uint32_t vertex_bytes);
+/* Lend the pass's exclusive job and retained draw records for synchronous
+ * coverage. BO mappings and successful mirror lookups remain live throughout.
+ * Only referenced positions, indices and transforms need initialized bytes. */
+struct rp_qc_bounds;
+struct pectin_pass_bounds {
+   struct pectin_pass_job shape;
+   uint32_t width, height, count;
+   bool bbox_only;
+   const struct rp_qc_bounds *draws;
+   struct mf_job *job;
+   bool *tile_cover;
+   void (*cover)(struct mf_job *, const struct mf_rect *, uint32_t, const struct mf_rect *, uint32_t);
+   mfrp_ws_lookup lookup;
+   void *context;
+};
+_Static_assert(sizeof(struct pectin_pass_bounds) == 88 && _Alignof(struct pectin_pass_bounds) == 8 &&
+               offsetof(struct pectin_pass_bounds, shape) == 0 && offsetof(struct pectin_pass_bounds, width) == 20 &&
+               offsetof(struct pectin_pass_bounds, height) == 24 && offsetof(struct pectin_pass_bounds, count) == 28 &&
+               offsetof(struct pectin_pass_bounds, bbox_only) == 32 && offsetof(struct pectin_pass_bounds, draws) == 40 &&
+               offsetof(struct pectin_pass_bounds, job) == 48 && offsetof(struct pectin_pass_bounds, tile_cover) == 56 &&
+               offsetof(struct pectin_pass_bounds, cover) == 64 && offsetof(struct pectin_pass_bounds, lookup) == 72 &&
+               offsetof(struct pectin_pass_bounds, context) == 80, "WindowServer draw bounds");
+bool pectin_bound_draws(const struct pectin_pass_bounds *);
 struct pectin_pass_store {
    struct pectin_pass_job job;
    uint32_t handle, offset, stride, width, height, pass_width, pass_height;
@@ -158,7 +181,6 @@ _Static_assert(sizeof(struct pectin_pool_plan) == 16 && _Alignof(struct pectin_p
                offsetof(struct pectin_pool_plan, index) == 0 && offsetof(struct pectin_pool_plan, binning) == 4 &&
                offsetof(struct pectin_pool_plan, indirect) == 8 && offsetof(struct pectin_pool_plan, initialize) == 12,
                "render pool plan");
-struct pectin_pool_plan pectin_pool_plan(struct pectin_pools pools, bool compact, bool window_server);
 struct pectin_access {
    uint32_t handle, offset, surface_id;
    bool shared_read;
@@ -172,14 +194,21 @@ _Static_assert(sizeof(struct pectin_access) == 16 && _Alignof(struct pectin_acce
                "pectin_access");
 _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&
-               offsetof(struct mf_bo, size) == 8 && offsetof(struct mf_bo, no_sync) == 24 &&
+               offsetof(struct mf_bo, size) == 8 && offsetof(struct mf_bo, map) == 16 && offsetof(struct mf_bo, no_sync) == 24 &&
                offsetof(struct mf_bo, no_post_sync) == 25 && offsetof(struct mf_bo, shared_read) == 27 &&
                offsetof(struct mf_bo, binning) == 28 && offsetof(struct mf_bo, surface_id) == 68,
                "render buffer wrapper");
-/* A missing pool or binding returns UINT32_MAX. Borrow one chunk at a time. */
-uint32_t pectin_pick_pool(struct pectin_pools pools, bool compact, uint32_t limit);
-uint32_t pectin_merge_binding(struct pectin_access access, struct mf_bo *wrappers, uint32_t count,
-                              uint32_t size, bool no_sync, bool no_post_sync);
+/* A pass lends a stationary head slot to Rust. Only the locked pass
+ * mutates the linked list. The native allocator returns an empty chunk
+ * with storage for cap BOs, or NULL, without touching the list. */
+struct rp_chunk;
+struct pectin_wrappers {
+   struct rp_chunk **head;
+   struct rp_chunk *(*allocate)(void);
+};
+_Static_assert(sizeof(struct pectin_wrappers) == 16 && _Alignof(struct pectin_wrappers) == 8 &&
+               offsetof(struct pectin_wrappers, head) == 0 && offsetof(struct pectin_wrappers, allocate) == 8,
+               "pectin_wrappers");
 
 /* Under the compiler lock, retire the oldest pass before freeing it.
  * Reads return the queue receipt or fault. Copy and render completion
@@ -314,16 +343,43 @@ struct pectin_pass_diagnostic pectin_binding_diagnostic(uint8_t status, uint8_t 
                                                         uint8_t level, bool render,
                                                         const struct mfcs_texture *texture);
 
-/* The descriptor is initialized and immutable. All callbacks are synchronous.
- * Borrow the plan and target only during each callback. Successful allocation
- * locks the compiler until the caller releases or commits the partial pass.
- * An empty diagnostic means the first job is ready. */
-enum { RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL };
+/* The immutable descriptor and all callbacks remain live until return.
+ * Successful allocation takes the compiler lock and supplies the wrapper
+ * list, eight zeroed color slots, eight resolves and two depth/stencil
+ * slots. Only the current pass accesses these outputs. Retire older passes
+ * before retrying a pool. Copy all borrowed targets during the call and
+ * release or commit the partial pass before unlocking. */
+struct pectin_begin_view {
+   struct pectin_wrappers wrappers;
+   struct mf_rt_target *colors;
+   struct mf_surface *resolves;
+   struct mf_zs_target *aspects;
+};
+struct pectin_pool_snapshot {
+   struct pectin_pools pools;
+   bool window_server, disabled;
+};
+struct pectin_begin_ops {
+   bool (*allocate)(void *, const struct pectin_pass *, struct pectin_begin_view *);
+   const struct pectin_pending_ops *pending;
+   struct pectin_pool_snapshot (*snapshot)(void *);
+   bool (*reserve)(void *, uint32_t, struct pectin_pool_plan);
+   bool (*start)(void *, bool, const struct mf_rt_target *);
+};
+_Static_assert(sizeof(struct pectin_begin_view) == 40 && _Alignof(struct pectin_begin_view) == 8 &&
+               offsetof(struct pectin_begin_view, wrappers) == 0 && offsetof(struct pectin_begin_view, colors) == 16 &&
+               offsetof(struct pectin_begin_view, resolves) == 24 && offsetof(struct pectin_begin_view, aspects) == 32,
+               "pectin_begin_view");
+_Static_assert(sizeof(struct pectin_pool_snapshot) == 8 && _Alignof(struct pectin_pool_snapshot) == 2 &&
+               offsetof(struct pectin_pool_snapshot, pools) == 0 &&
+               offsetof(struct pectin_pool_snapshot, window_server) == 6 &&
+               offsetof(struct pectin_pool_snapshot, disabled) == 7, "pectin_pool_snapshot");
+_Static_assert(sizeof(struct pectin_begin_ops) == 40 && _Alignof(struct pectin_begin_ops) == 8 &&
+               offsetof(struct pectin_begin_ops, allocate) == 0 && offsetof(struct pectin_begin_ops, pending) == 8 &&
+               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, reserve) == 24 &&
+               offsetof(struct pectin_begin_ops, start) == 32, "pectin_begin_ops");
 struct pectin_pass_diagnostic pectin_begin_pass(
-   const struct mfrp_pass_desc *descriptor, void *context,
-   bool (*allocate)(void *, const struct pectin_pass *),
-   bool (*bind)(void *, uint8_t, uint32_t, const struct mfrp_attachment *, const struct pectin_pass_target *),
-   bool (*pool)(void *, uint32_t), const struct pectin_pending_ops *pending, bool (*start)(void *, bool));
+   const struct mfrp_pass_desc *descriptor, void *context, const struct pectin_begin_ops *ops);
 
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
@@ -333,10 +389,6 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
 
 uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture);
 uint32_t pectin_pass_pitch(uint32_t width, uint32_t height, bool combined);
-
-/* Under the compiler lock lend all eight initialized slots of the
- * initial pass target copy. */
-void pectin_job_load_colors(struct mf_rt_target colors[8], uint32_t count, uint32_t jobs);
 
 /* The completion context owns the command list and error buffer. The
  * current pass and all its targets survive every synchronous callback.
@@ -446,12 +498,21 @@ uint8_t pectin_complete_barrier(bool failed, uint32_t draws, bool prepare, void 
                                 const struct pectin_completion_ops *ops);
 
 #ifdef PECTIN_COMPILER_COMPARISON
+struct mf_bo *pectin_test_wrap(struct pectin_wrappers, struct pectin_access, uint32_t size, bool no_sync,
+                               bool no_post_sync);
+struct mf_bo *pectin_test_wrap_buffer(struct pectin_wrappers, const struct mfcs_buffer *, bool read_only);
 bool pectin_test_copy_shadows(void *context, const struct pectin_completion_ops *ops);
 bool pectin_test_submit_render(void *context, const struct pectin_completion_ops *ops);
 bool pectin_test_split(bool prepare, void *context, const struct pectin_completion_ops *ops);
 #endif
 
 /* Individual decisions and callback scripts in the pass comparison. */
+enum { RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL };
+bool pectin_compact_job(struct pectin_pass_job, bool window_server, bool disabled);
+uint32_t pectin_pick_pool(struct pectin_pools pools, bool compact, uint32_t limit);
+uint32_t pectin_merge_binding(struct pectin_access access, struct mf_bo *wrappers, uint32_t count,
+                              uint32_t size, bool no_sync, bool no_post_sync);
+
 /* Returns the resolved render receipt, or MF_PART_FAILED if none was published. */
 uint64_t pectin_retire_pass(void *pass, pectin_retire_step perform);
 bool pectin_complete_copies(uint64_t receipts[MFCS_MAX_LEVELS], uint32_t levels, uint32_t handle,

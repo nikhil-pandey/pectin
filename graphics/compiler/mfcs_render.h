@@ -362,6 +362,7 @@ struct pectin_coverage {
    uint32_t count; /* zero if the draw cannot be bounded */
 };
 
+/* Synthetic geometry source for the render comparison. */
 struct pectin_coverage pectin_render_coverage(struct pectin_transform matrix, uint32_t width, uint32_t height,
                                              uint32_t n, bool strip, const void *context,
                                              struct pectin_position (*read)(const void *, uint32_t));
@@ -711,13 +712,13 @@ bool pectin_render_values_key(struct rp_key *key, const struct rp_field fields[R
                               uint32_t count, const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS]);
 #endif
 
+/* Individual vertex and blend queries for the render comparison. */
 struct pectin_vertex_format pectin_render_vertex_format(uint8_t metal);
 struct pectin_vertex_binding pectin_render_binding(struct pectin_vertex_binding previous, uint8_t buffer,
                                                      struct mfrp_vertex_layout layout, uint32_t dynamic_stride);
 uint8_t pectin_render_blend_mode(struct mfrp_color_desc color, uint32_t format, uint8_t index, bool msaa,
                                   bool alpha_to_one, bool blendable);
 struct pectin_shader_blend pectin_render_shader_blend(struct mfrp_color_desc color);
-/* Comparison archive only. */
 struct mf_draw_rt pectin_render_target(struct mfrp_color_desc color, uint32_t format, bool software);
 uint8_t rp_target_blend_factor(uint32_t format, uint8_t factor);
 /* Comparison probes for the two primitive selectors. */
@@ -836,6 +837,7 @@ _Static_assert(sizeof(struct mfrp_draw_state) == 9760 && _Alignof(struct mfrp_dr
                offsetof(struct mfrp_draw_state, depth_bias) == 9628 &&
                offsetof(struct mfrp_draw_state, depth_slope) == 9632 &&
                offsetof(struct mfrp_draw_state, depth_bounds) == 9644 &&
+               offsetof(struct mfrp_draw_state, used) == 9728 && offsetof(struct mfrp_draw_state, used_count) == 9736 &&
                offsetof(struct mfrp_draw_state, visibility) == 9740 &&
                offsetof(struct mfrp_draw_state, fill_mode) == 9744 &&
                offsetof(struct mfrp_draw_state, provoking_last) == 9745,
@@ -844,7 +846,8 @@ _Static_assert(sizeof(struct mfrp_draw) == 80 && _Alignof(struct mfrp_draw) == 8
                offsetof(struct mfrp_draw, primitive) == 0 && offsetof(struct mfrp_draw, vertex_start) == 4 &&
                offsetof(struct mfrp_draw, vertex_count) == 8 && offsetof(struct mfrp_draw, instance_count) == 12 &&
                offsetof(struct mfrp_draw, base_instance) == 16 && offsetof(struct mfrp_draw, indexed) == 20 &&
-               offsetof(struct mfrp_draw, index_type) == 21 && offsetof(struct mfrp_draw, base_vertex) == 72,
+               offsetof(struct mfrp_draw, index_type) == 21 && offsetof(struct mfrp_draw, index) == 24 &&
+               offsetof(struct mfrp_draw, base_vertex) == 72,
                "mfrp_draw");
 _Static_assert(sizeof(struct pectin_draw_inputs) == 144 && _Alignof(struct pectin_draw_inputs) == 8 &&
                offsetof(struct pectin_draw_inputs, state) == 0 && offsetof(struct pectin_draw_inputs, draw) == 8 &&
@@ -897,7 +900,10 @@ struct mf_surface;
  * prefixes (at most 32 each). Bind only active units, using complete
  * nonzero texture bindings and initialized argument and inline keys.
  * Trace accepts null for a format error. Bind borrows its sampler and
- * retains a surface owned by this pass, or records null on failure. */
+ * retains a surface owned by this pass, or records null on failure.
+ * Selected client buffers supply their handle, VA, ownership flag and
+ * surface ID. A nonempty used list covers used_count such descriptors.
+ * Only indexed draws supply an index buffer and index type. */
 struct pectin_draw_ops {
    void (*stencil)(void *, struct pectin_stencil_step);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
@@ -910,13 +916,13 @@ struct pectin_draw_ops {
    struct pectin_bo_pool (*pool)(void);
    void *(*map)(void *, struct pectin_upload, uint32_t);
    void (*attach)(void *);
-   bool (*ubo)(void *, bool, struct pectin_ubo, void *, uint32_t);
+   bool (*ubo)(void *, bool, struct pectin_ubo, void *, struct mf_bo *);
    uint32_t (*targets)(void *, const struct mf_draw_rt targets[MF_MAX_RTS], const char *log);
    void (*viewport)(void *, const struct pectin_viewport *, const struct pectin_depth_stencil *,
                     const struct pectin_stencil_faces *);
    bool (*counter)(void *, uint32_t offset, struct pectin_counter);
-   void (*raster)(void *, struct pectin_metal_raster);
-   void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *);
+   void (*raster)(void *, struct pectin_metal_raster, struct mf_bo *index);
+   void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *, struct mf_bo *);
    bool (*slots)(void *, const struct pectin_vertex_slots *);
    void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
    /* Each draw split lends a fresh locked job until the split returns. */
@@ -926,8 +932,11 @@ struct pectin_draw_ops {
    struct pectin_variant_draw (*selection)(void *);
    void (*trace_texture)(void *, uint32_t unit, const struct pectin_tmu_binding *);
    void (*bind_texture)(void *, uint32_t unit, const struct pectin_tmu_binding *, const struct mf_surface *);
+   /* Lend count pointer slots, separate from the descriptor list. A failed
+    * prefix still belongs to the caller through Finish. */
+   struct mf_bo **(*used)(void *, uint32_t count);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 200 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 208 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
@@ -941,7 +950,7 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 200 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, split) == 152 && offsetof(struct pectin_draw_ops, completion) == 160 &&
                offsetof(struct pectin_draw_ops, variants) == 168 && offsetof(struct pectin_draw_ops, selection) == 176 &&
                offsetof(struct pectin_draw_ops, trace_texture) == 184 &&
-               offsetof(struct pectin_draw_ops, bind_texture) == 192,
+               offsetof(struct pectin_draw_ops, bind_texture) == 192 && offsetof(struct pectin_draw_ops, used) == 200,
                "pectin_draw_ops");
 bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops,
                           void *request, const struct pectin_shadow_ops *);

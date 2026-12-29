@@ -4,11 +4,11 @@
 
 mod state;
 
-use super::finish;
 use super::{
     BUFFERS, Buffer, Textures, VertexLayout, VertexSlots, bind_vertices, bindings,
     render_param_bytes, upload_len, write_render_params,
 };
+use super::{finish, wrappers::Wrappers};
 use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
 use crate::render::{DrawTarget, raster};
@@ -22,6 +22,7 @@ use crate::texture::tmu::{Binding, Stage};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
+use pectin_graphics_layout::transfer::Buffer as Bo;
 use state::{Frame, Inputs};
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
@@ -39,7 +40,7 @@ struct Ops {
     pool: unsafe extern "C" fn() -> BufferPool,
     map: unsafe extern "C" fn(*mut c_void, Upload, u32) -> *mut c_void,
     attach: unsafe extern "C" fn(*mut c_void),
-    ubo: unsafe extern "C" fn(*mut c_void, bool, bindings::Binding, *mut c_void, u32) -> bool,
+    ubo: unsafe extern "C" fn(*mut c_void, bool, bindings::Binding, *mut c_void, *mut Bo) -> bool,
     targets: unsafe extern "C" fn(*mut c_void, &[DrawTarget; 8], Option<&[u8; 256]>) -> u32,
     viewport: unsafe extern "C" fn(
         *mut c_void,
@@ -48,8 +49,8 @@ struct Ops {
         Option<&raster::StencilFaces>,
     ),
     counter: unsafe extern "C" fn(*mut c_void, u32, crate::pass::Counter) -> bool,
-    raster: unsafe extern "C" fn(*mut c_void, raster::Raster),
-    vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void),
+    raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
+    vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
     split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
@@ -58,10 +59,11 @@ struct Ops {
     selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
     trace_texture: unsafe extern "C" fn(*mut c_void, u32, Option<&Binding>),
     bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
+    used: unsafe extern "C" fn(*mut c_void, u32) -> *mut *mut Bo,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 200 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 208 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
@@ -74,7 +76,7 @@ const _: () = {
     assert!(offset_of!(Ops, fixed) == 144 && offset_of!(Ops, split) == 152);
     assert!(offset_of!(Ops, completion) == 160 && offset_of!(Ops, variants) == 168);
     assert!(offset_of!(Ops, selection) == 176 && offset_of!(Ops, trace_texture) == 184);
-    assert!(offset_of!(Ops, bind_texture) == 192);
+    assert!(offset_of!(Ops, bind_texture) == 192 && offset_of!(Ops, used) == 200);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -213,7 +215,7 @@ impl Native<'_> {
         true
     }
 
-    fn stage(&self, p: &Inputs, vertex: bool) -> bool {
+    fn stage(&self, p: &Inputs, wrappers: &Wrappers, vertex: bool) -> bool {
         // SAFETY: Lend only the descriptors of this stage. Read the shared
         // zero binding again after vertex uploads may have created it.
         let (buffers, textures, has_zero) = unsafe {
@@ -264,9 +266,27 @@ impl Native<'_> {
             },
             |binding, bytes, span| {
                 self.bind(bytes, |dst| {
-                    // SAFETY: The selected binding names a valid UBO and slot.
-                    // Only upload and allocate-zero consume the fresh mapping.
-                    unsafe { (self.ops.ubo)(self.context, vertex, binding, dst, span) }
+                    let slot = binding.slot as usize;
+                    // SAFETY: Only bound slots supply BO metadata. The
+                    // selected texture already passed the span query above.
+                    let bo = unsafe {
+                        match binding.source {
+                            bindings::Source::Buffer => {
+                                wrappers.buffer(buffers[slot].as_ptr(), binding.shared_read)
+                            }
+                            bindings::Source::Texture => wrappers.texture(
+                                textures[slot].assume_init_ref(),
+                                span,
+                                binding.no_sync,
+                                binding.shared_read,
+                                binding.binning,
+                            ),
+                            _ => ptr::null_mut(),
+                        }
+                    };
+                    // SAFETY: Publish even a null wrapper on allocation
+                    // failure. Only upload and allocate-zero consume dst.
+                    unsafe { (self.ops.ubo)(self.context, vertex, binding, dst, bo) }
                 })
             },
         );
@@ -277,15 +297,59 @@ impl Native<'_> {
         }
     }
 
-    fn vertices(&self, p: &Inputs) -> bool {
-        // SAFETY: The native vertex step prepared the index. Publish raster
-        // state before the first binding, including on a later upload failure.
-        unsafe { (self.ops.raster)(self.context, p.raster()) };
+    fn used(&self, p: &Inputs, wrappers: &Wrappers, read_only: bool) -> bool {
+        // SAFETY: Only stages that read GPU addresses require this count.
+        let count = unsafe { (*p.state).used_count };
+        if count == 0 {
+            return true;
+        }
+        // SAFETY: The native draw retains the allocation until Finish even
+        // if only a prefix can be filled. The descriptor list is disjoint.
+        let slots = unsafe { (self.ops.used)(self.context, count) };
+        if slots.is_null() {
+            return self.report(Error::Wrap);
+        }
+        for index in 0..count as usize {
+            // SAFETY: The active list and the new table each cover count
+            // entries. Wrapping only touches this pass's separate BO list.
+            let bo = unsafe {
+                let bo = wrappers.buffer((*p.state).used.add(index), read_only);
+                slots.add(index).write(bo);
+                bo
+            };
+            if bo.is_null() {
+                return self.report(Error::Wrap);
+            }
+        }
+        self.perform(Step::BindUsed, count) != 0
+    }
+
+    fn vertices(&self, p: &Inputs, wrappers: &Wrappers) -> bool {
+        // SAFETY: Native setup rejected missing index handles. An index
+        // allocation failure leaves a null BO for encoding as before.
+        let index = unsafe {
+            if (*p.draw).indexed != 0 {
+                wrappers.buffer((*p.draw).index.as_ptr(), true)
+            } else {
+                ptr::null_mut()
+            }
+        };
+        // SAFETY: Publish the index and raster state in order before the
+        // first attribute binding, including on a later upload failure.
+        unsafe { (self.ops.raster)(self.context, p.raster(), index) };
         let bind = |buffer, slot, stride, bytes: u32| {
             self.bind((bytes != 0).then_some(bytes), |dst| {
                 // SAFETY: Only validated slots reach this callback. A non-null
                 // mapping has room for the selected buffer's entire upload.
-                unsafe { (self.ops.vertex)(self.context, buffer, slot, stride, dst) };
+                // Otherwise publish the client wrapper, including null on failure.
+                unsafe {
+                    let bo = if dst.is_null() {
+                        wrappers.buffer((*p.state).vs.buffers[buffer as usize].as_ptr(), true)
+                    } else {
+                        ptr::null_mut()
+                    };
+                    (self.ops.vertex)(self.context, buffer, slot, stride, dst, bo);
+                }
                 true
             })
         };

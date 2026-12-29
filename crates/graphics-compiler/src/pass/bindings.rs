@@ -30,12 +30,12 @@ pub(crate) enum Source {
 
 #[repr(C)]
 pub(crate) struct Binding {
-    source: Source,
-    slot: u8,
+    pub(crate) source: Source,
+    pub(crate) slot: u8,
     index: u8,
-    binning: bool,
-    no_sync: bool,
-    shared_read: bool,
+    pub(crate) binning: bool,
+    pub(crate) no_sync: bool,
+    pub(crate) shared_read: bool,
 }
 
 const _: () = {

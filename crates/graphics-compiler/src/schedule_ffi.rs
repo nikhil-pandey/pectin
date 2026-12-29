@@ -252,6 +252,7 @@ unsafe extern "C" fn pectin_compile_drain(queue: &mut Queue) -> *mut Job {
 /// live through the call. Each synchronous operation must consume only the
 /// indicated resources, without unwinding or retaining the stack context.
 // SAFETY: Unique export matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_finish_vertex(
     started: bool,

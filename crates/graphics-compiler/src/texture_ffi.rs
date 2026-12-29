@@ -6,7 +6,9 @@
 
 use crate::pass::Texture;
 use crate::texture::format::{self, Format};
-use crate::texture::{self, Key, SLOTS, Sampler, State};
+use crate::texture::{self, Key, Sampler};
+#[cfg(feature = "comparison")]
+use crate::texture::{SLOTS, State};
 use core::mem::MaybeUninit;
 use core::ptr;
 
@@ -31,12 +33,14 @@ extern "C" fn pectin_texture_target(metal: u32) -> u8 {
 }
 
 // SAFETY: Unique value-only implementation of pectin_texture_swizzle.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_texture_swizzle(swizzle: u32) -> u32 {
     texture::normalize(swizzle)
 }
 
 // SAFETY: Unique value-only implementation of pectin_sampler_key.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_sampler_key(sampler: Sampler) -> Key {
     Key::bound(sampler)
@@ -58,6 +62,7 @@ extern "C" fn pectin_sampler_inline(bits: u64, half_to_float: extern "C" fn(u16)
 }
 
 // SAFETY: Unique value-only implementation of pectin_sampler_state.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_sampler_state(key: Key, present: bool, channels: u32, swizzle: u32) -> State {
     key.state(present, channels.to_ne_bytes(), swizzle)
@@ -68,6 +73,7 @@ extern "C" fn pectin_sampler_state(key: Key, present: bool, channels: u32, swizz
 /// contain at least 16 entries. The caller grants exclusive access to each
 /// variant array and immutable access to the stage mask array for this call.
 // SAFETY: Unique implementation of pectin_texture_canonicalize in mfcs_texture.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texture_canonicalize(
     textures: &mut [u8; SLOTS],

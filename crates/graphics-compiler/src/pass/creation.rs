@@ -24,6 +24,7 @@ const _: () = {
 };
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 pub(crate) enum Surface {
     Color,
     Resolve,
@@ -32,14 +33,14 @@ pub(crate) enum Surface {
 }
 
 impl Descriptor {
-    pub(crate) fn begin(
+    pub(crate) fn begin<T>(
         &self,
         formats: &impl Formats,
-        mut allocate: impl FnMut(&Pass) -> bool,
-        mut bind: impl FnMut(Surface, u32, &Attachment, &Target) -> bool,
-        mut pool: impl FnMut(u32) -> bool,
+        allocate: impl FnOnce(&Pass) -> Option<T>,
+        mut bind: impl FnMut(&mut T, Surface, u32, &Attachment, &Target) -> bool,
+        mut pool: impl FnMut(&mut T, u32) -> bool,
         mut retire: impl FnMut() -> bool,
-        mut start: impl FnMut(bool) -> bool,
+        start: impl FnOnce(&mut T, bool) -> bool,
     ) -> Diagnostic {
         let plan = Pass::new(
             self.width,
@@ -70,9 +71,9 @@ impl Descriptor {
             }
             _ => {}
         }
-        if !allocate(&plan) {
+        let Some(mut pass) = allocate(&plan) else {
             return error(format_args!("out of memory"));
-        }
+        };
 
         // Empty slots still count up to the last bound color. Only a pass
         // that loads all active targets can restrict rendering to draw bounds.
@@ -86,7 +87,7 @@ impl Descriptor {
                 Status::Ready => {}
                 _ => return color.diagnostic(attachment, index),
             }
-            if !bind(Surface::Color, index, attachment, &color) {
+            if !bind(&mut pass, Surface::Color, index, attachment, &color) {
                 return error(format_args!("out of memory"));
             }
             // Validate the resolve only after the primary surface has been
@@ -94,7 +95,7 @@ impl Descriptor {
             let resolve = attachment.resolve(&plan, color.format, formats);
             match resolve.status {
                 Status::Ready => {
-                    if !bind(Surface::Resolve, index, attachment, &resolve) {
+                    if !bind(&mut pass, Surface::Resolve, index, attachment, &resolve) {
                         return error(format_args!("out of memory"));
                     }
                 }
@@ -104,7 +105,7 @@ impl Descriptor {
             count = index + 1;
             all_load &= color.load == 1;
         }
-        while !pool(count) {
+        while !pool(&mut pass, count) {
             if !retire() {
                 return error(format_args!("too many render passes in flight"));
             }
@@ -121,17 +122,45 @@ impl Descriptor {
                     Status::Ready => {}
                     _ => return target.diagnostic(attachment, index),
                 }
-                if !bind(surface, index, attachment, &target) {
+                if !bind(&mut pass, surface, index, attachment, &target) {
                     return error(format_args!("out of memory"));
                 }
             }
         }
-        if !start(all_load) {
+        if !start(&mut pass, all_load) {
             return error(format_args!(
                 "render job set-up failed ({}x{}, {count} targets)",
                 self.width, self.height
             ));
         }
         Diagnostic { text: [0; 192] }
+    }
+}
+
+impl Descriptor {
+    pub(crate) fn job(&self, targets: u32) -> crate::resources::Job {
+        crate::resources::Job {
+            targets,
+            samples: self.samples,
+            layers: self.layers,
+            jobs: 0,
+            depth_stencil: self.depth.pixel_format != 0 || self.stencil.pixel_format != 0,
+        }
+    }
+}
+
+impl Surface {
+    pub(crate) fn client(self, a: &Attachment, bytes: u32) -> crate::resources::Client {
+        let (handle, va, clean, discard) = if matches!(self, Self::Resolve) {
+            (
+                a.resolve_handle,
+                a.resolve_va,
+                a.resolve_gpu_clean,
+                a.resolve_no_post_sync,
+            )
+        } else {
+            (a.handle, a.va, a.gpu_clean, a.no_post_sync)
+        };
+        crate::resources::Client::new(handle, va, bytes, clean != 0, discard != 0, false)
     }
 }
