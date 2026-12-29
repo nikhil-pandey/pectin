@@ -2,6 +2,7 @@
 //! borrowed BO. Failure recovery runs only after the queue borrow ends.
 #![allow(unsafe_code, reason = "Export the compositor flight.h ABI")]
 
+use crate::draw_plan_ffi::MappedMixer;
 use crate::flight::{self, Completions, Device, Queue};
 #[cfg(feature = "comparison")]
 use crate::flight::{Publication, Timing, Wait};
@@ -9,7 +10,7 @@ use crate::order::Jobs;
 use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::Recording;
-use crate::recording_ffi::{self, Mixer};
+use crate::recording_ffi;
 #[cfg(feature = "comparison")]
 use crate::storage::StreamBuffers;
 use crate::storage::{Buffer, Foreign, UploadPool};
@@ -241,7 +242,7 @@ pub(crate) struct Finish<'a> {
     synced: *mut crate::batch::SyncHistory,
     target: *const Buffer,
     twin: *const u32,
-    pub(crate) mix: Mixer,
+    pub(crate) mix: MappedMixer,
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
     #[cfg(feature = "comparison")]
@@ -273,16 +274,9 @@ impl flight::Commands for Batch<'_> {
 
     fn remember(&self, recording: &Recording) -> bool {
         // SAFETY: Only an eligible closed clear reaches this point. Its color
-        // remains initialized until destruction. The history is disjoint and
-        // the native mixer only reads the supplied words under g_lock.
-        unsafe {
-            recording_ffi::remember_picture(
-                recording,
-                &mut *self.ops.waits.drawn,
-                &*self.order.color,
-                self.ops.mix,
-            )
-        }
+        // remains initialized until destruction. The disjoint picture history
+        // is exclusively held under g_lock.
+        unsafe { recording.remember(&mut *self.ops.waits.drawn, &*self.order.color) }
     }
 
     fn trace_picture(&self, same: bool) {

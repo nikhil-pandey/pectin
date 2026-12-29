@@ -5,6 +5,7 @@
 use crate::compositor::{self, RGBA16F, XR10, XR10_1P, XR10_2P};
 use crate::geometry::Rect;
 use crate::params::STRIDE;
+use crate::picture;
 use crate::pipeline::Pipeline;
 use crate::rings::{Reservation, Usage};
 use crate::schedule::Pending;
@@ -374,12 +375,6 @@ pub struct Pixels<'a> {
     pub sources: &'a [Sample; 2],
 }
 
-pub enum Part<'a> {
-    Words(&'a [u64]),
-    Factors(&'a [i32; 6]),
-    Raw(Bytes<'a>),
-}
-
 impl Plan {
     pub fn param_bytes(&self) -> usize {
         self.param_bytes as usize
@@ -393,7 +388,7 @@ impl Plan {
         record: &Record,
         raster: &Raster,
         data: Pixels<'_>,
-        mut mix: impl FnMut(u64, Part<'_>) -> u64,
+        mut mix_mapped: impl FnMut(u64, Bytes<'_>) -> u64,
     ) -> u64 {
         if self.tiled || initial == 0 {
             return 0;
@@ -407,9 +402,9 @@ impl Plan {
             u64::from(record.count),
             raster.custom as u64,
         ];
-        let mut hash = mix(initial, Part::Words(&header));
+        let mut hash = picture::mix_words(initial, header);
         if record.custom {
-            hash = mix(hash, Part::Factors(&raster.factors));
+            hash = picture::mix_fields(hash, &raster.factors.map(|factor| factor as u32));
         }
         for (s, packed) in data.sources.iter().zip(data.packed) {
             let staged = s.handle == 0;
@@ -417,13 +412,13 @@ impl Plan {
                 continue;
             }
             let two_planes = matches!(s.format, XR10_2P | compositor::YCC_2P | compositor::X420);
-            if !crate::picture::source(s.cached, staged, two_planes, s.generation != 0 && s.clean) {
+            if !picture::source(s.cached, staged, two_planes, s.generation != 0 && s.clean) {
                 return 0;
             }
             if staged {
                 let width = s.width as usize * compositor::bytes_per_pixel(s.format) as usize;
                 for row in packed.chunks_exact(s.pitch as usize) {
-                    hash = mix(hash, Part::Raw(&row[..width]));
+                    hash = mix_mapped(hash, &row[..width]);
                 }
             } else {
                 let source = [
@@ -432,11 +427,11 @@ impl Plan {
                     u64::from(s.offset),
                     s.generation,
                 ];
-                hash = mix(hash, Part::Words(&source));
+                hash = picture::mix_words(hash, source);
             }
         }
-        hash = mix(hash, Part::Raw(data.vertices));
-        mix(hash, Part::Raw(data.params))
+        hash = mix_mapped(hash, data.vertices);
+        mix_mapped(hash, data.params)
     }
 }
 

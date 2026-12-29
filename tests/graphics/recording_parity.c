@@ -34,7 +34,7 @@ check_picture(void)
       float color[4];
       memcpy(color, bits, sizeof(bits));
       const bool same = reference_picture(expected, &job, color);
-      assert(pectin_remember_picture(&job, got, color, hash_bytes) == same);
+      assert(pectin_remember_picture(&job, got, color) == same);
       assert(got[3].hash == expected[3].hash && got[3].handle == dst.handle && got[3].gen == i + 1);
    }
 }

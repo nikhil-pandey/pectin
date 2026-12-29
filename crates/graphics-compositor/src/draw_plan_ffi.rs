@@ -5,7 +5,7 @@
     reason = "Native draw records and opaque mapped byte ranges"
 )]
 
-use crate::draw_plan::{self, Bindings, Part, Pixels, Plan, Record, Room, Sample};
+use crate::draw_plan::{self, Bindings, Pixels, Plan, Record, Room, Sample};
 use crate::stage::Raster;
 use crate::storage::{Handle, StreamBuffers};
 #[cfg(feature = "comparison")]
@@ -256,6 +256,10 @@ unsafe extern "C" fn pectin_blur_reach(
     draw_plan::blur_reach(offsets, width, height)
 }
 
+// Uploaded texels, unused vertex attributes and program tails can be
+// unwritten. Keep their native byte reads behind this single callback.
+pub(crate) type MappedMixer = unsafe extern "C" fn(u64, *const c_void, usize) -> u64;
+
 #[repr(C)]
 pub(crate) struct NativePixels {
     vertices: *const MaybeUninit<u8>,
@@ -314,7 +318,7 @@ unsafe extern "C" fn pectin_hash_draw(
     record: &Record,
     raster: &Raster,
     source: &NativePixels,
-    mix: crate::recording_ffi::Mixer,
+    mix: MappedMixer,
 ) -> u64 {
     // SAFETY: The comparison lends the completed draw and mapped rows.
     unsafe { hash_draw(initial, plan, record, raster, source, mix) }
@@ -333,7 +337,7 @@ pub(crate) unsafe fn hash_draw(
     record: &Record,
     raster: &Raster,
     source: &NativePixels,
-    mix: crate::recording_ffi::Mixer,
+    mix: MappedMixer,
 ) -> u64 {
     let packed = core::array::from_fn(|slot| {
         let start = source.packed[slot];
@@ -354,13 +358,8 @@ pub(crate) unsafe fn hash_draw(
         packed,
         sources: &source.sources,
     };
-    plan.picture(initial, record, raster, pixels, |hash, part| {
-        let (data, len) = match part {
-            Part::Words(words) => (words.as_ptr().cast(), size_of_val(words)),
-            Part::Factors(factors) => (factors.as_ptr().cast(), size_of_val(factors)),
-            Part::Raw(bytes) => (bytes.as_ptr().cast(), bytes.len()),
-        };
+    plan.picture(initial, record, raster, pixels, |hash, bytes| {
         // SAFETY: Each range is live for this synchronous call to hash_bytes.
-        unsafe { mix(hash, data, len) }
+        unsafe { mix(hash, bytes.as_ptr().cast(), bytes.len()) }
     })
 }

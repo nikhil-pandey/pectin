@@ -119,9 +119,15 @@ Scanout conversions use the same mapped buffer access to copy a six-vertex quad.
 
 For ordinary draws and scanout conversions, [V3D](../graphics-v3d/src/compositor.rs) clears the entire
 `mf_draw` and lends its 1,008-byte 2D prefix to the [record writer](src/draw_plan_ffi.rs). Ordinary draws
-update the picture hash before encoding. The native byte mixer can read mapped rows that include unwritten
-padding. After a successful encode, Rust records [tile coverage](src/geometry_ffi.rs) or stores the converted
-scanout. If encoding fails, Rust returns pending AIR receipts before destroying the recording.
+update the picture hash before encoding. After a successful encode, Rust records
+[tile coverage](src/geometry_ffi.rs) or stores the converted scanout. If encoding fails, Rust returns
+pending AIR receipts before destroying the recording.
+
+The [picture hash](src/picture.rs) mixes the draw header, custom blend factors and GPU source identities
+in Rust. Closing an eligible recording mixes the target shape and clear color separately, preserving the
+four-byte tail of the shape and all float bits. Each range retains its own zero check. The native
+[`hash_bytes`](../../graphics/compositor/mfws.c) still reads each active upload row, the vertices and the
+parameter reservation because texels, unused attributes and program tails can be unwritten.
 
 The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
 checks matching BOs for CPU sync and waits for their sequences as needed. A failed wait can return shared passes

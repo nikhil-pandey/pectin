@@ -121,16 +121,11 @@ impl Recording {
         )
     }
 
-    // These are two distinct calls to the same native byte mixer used for
-    // the draw inputs. Preserve all clear-color bits, including signed zero.
-    pub fn remember(
-        &self,
-        history: &mut [Drawn; 256],
-        color: &[f32; 4],
-        mut mix: impl FnMut(u64, &[u32]) -> u64,
-    ) -> bool {
-        let hash = mix(self.hash, &self.target.picture_shape(self.progress.draws));
-        let hash = mix(hash, &color.map(f32::to_bits));
+    // Keep the shape and color separate. Preserve all clear-color bits,
+    // including signed zero and NaN payloads.
+    pub fn remember(&self, history: &mut [Drawn; 256], color: &[f32; 4]) -> bool {
+        let hash = picture::mix_fields(self.hash, &self.target.picture_shape(self.progress.draws));
+        let hash = picture::mix_fields(hash, &color.map(f32::to_bits));
         picture::record(history, self.target.handle, hash, self.before, self.after)
     }
 }

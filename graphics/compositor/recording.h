@@ -32,8 +32,7 @@ void pectin_lose_recordings(struct pectin_recording *, struct pectin_recording *
 void pectin_transfer_recording(struct pectin_recording *source, struct pectin_slots *, bool restoring);
 bool pectin_close_recording(struct pectin_recording *, bool *cache_used);
 bool pectin_repeat_candidate(const struct pectin_recording *, bool clear, bool failed);
-bool pectin_remember_picture(const struct pectin_recording *, struct drawn[256], const float color[4],
-                             uint64_t (*mix)(uint64_t, const void *, size_t));
+bool pectin_remember_picture(const struct pectin_recording *, struct drawn[256], const float color[4]);
 #endif
 
 _Static_assert(PECTIN_UPLOAD_SNAPSHOTS == 32, "recording.rs upload capacity");

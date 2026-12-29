@@ -682,8 +682,9 @@ switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uin
 }
 #endif
 
-/* Uploaded client storage may include unwritten texels. Keep the native
- * byte operation here so Rust never borrows those rows as initialized slices. */
+/* Rust mixes initialized picture fields directly. Uploaded texels, unused
+ * vertex attributes and reserved program tails may be unwritten. Keep the
+ * native byte operation here for those mappings. */
 static uint64_t
 hash_bytes(uint64_t h, const void *data, size_t n)
 {
