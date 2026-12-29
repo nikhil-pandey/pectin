@@ -17,6 +17,10 @@ impl Local<'_> {
     pub(super) fn optional(self) -> Option<Self> {
         (!self.0.is_null()).then_some(self)
     }
+
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.0
+    }
 }
 
 #[repr(u32)]
@@ -24,6 +28,7 @@ pub(crate) enum LocalType {
     Float,
     Int,
     Uint,
+    Bool,
 }
 
 pub(super) fn int_width(bits: u32) -> bool {

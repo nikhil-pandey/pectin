@@ -7,3 +7,7 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[features]
+# Only the standalone LLVM reflection workload queries individual walks.
+pointer-test = []

@@ -989,6 +989,33 @@ pointer_seen(void *data, LLVMValueRef v, bool record)
    return false;
 }
 
+/* Rust borrows one cache throughout emission, but each pointer query
+ * needs its own visited set even when a previous query failed. */
+struct pointer_cache {
+   void *data;
+   mf_air_pointer_lookup lookup;
+   mf_air_pointer_seen seen;
+   void (*table)(void *data, bool begin);
+};
+
+_Static_assert(sizeof(struct pointer_cache) == 32 && _Alignof(struct pointer_cache) == 8 &&
+               offsetof(struct pointer_cache, data) == 0 && offsetof(struct pointer_cache, lookup) == 8 &&
+               offsetof(struct pointer_cache, seen) == 16 && offsetof(struct pointer_cache, table) == 24,
+               "Rust pointer cache callbacks");
+
+static void
+pointer_table(void *data, bool begin)
+{
+   struct pointer_walk *walk = data;
+   if (begin) {
+      walk->seen = _mesa_pointer_hash_table_create(NULL);
+   } else {
+      _mesa_hash_table_destroy(walk->seen, NULL);
+      walk->seen = NULL;
+   }
+}
+
+#if 0 /* Retain the original dispatch with the pointer-phi branch below for upstream comparisons. */
 static bool
 pointer_query(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_query query, struct mf_air_pointer *out)
 {
@@ -997,6 +1024,7 @@ pointer_query(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_query query, st
    _mesa_hash_table_destroy(walk.seen, NULL);
    return found;
 }
+#endif
 
 /* ---- instructions ---------------------------------------------------------- */
 
@@ -1686,7 +1714,7 @@ ablock(struct ctx *c, LLVMBasicBlockRef bb)
 }
 
 void mf_air_emit_blocks(struct ctx *c, struct outputs *outs, LLVMBasicBlockRef const *order,
-                        unsigned count, bool multi);
+                        unsigned count, bool multi, nir_builder *b, struct pointer_cache cache);
 
 static void
 emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
@@ -1723,7 +1751,9 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    if (multi)
       c->info->blocks = norder;
 
-   mf_air_emit_blocks(c, outs, order, norder, multi);
+   struct pointer_walk walk = { .c = c };
+   struct pointer_cache cache = { &walk, pointer_lookup, pointer_seen, pointer_table };
+   mf_air_emit_blocks(c, outs, order, norder, multi, b, cache);
    if (multi && !c->failed) {
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
@@ -1738,11 +1768,32 @@ pectin_air_begin_block(struct ctx *c, LLVMBasicBlockRef bb)
    c->b.cursor = nir_after_block(ablock(c, bb)->block);
 }
 
+void
+pectin_air_record_pointer_phi(struct ctx *c, LLVMValueRef inst, struct mf_air_pointer root,
+                              nir_variable *offset, nir_variable *which, nir_variable *nn)
+{
+   if (offset)
+      util_dynarray_append(&c->phis, ((struct phi_var){ inst, offset, which, nn }));
+   struct aval *a = new_val(c, inst, root.kind);
+   a->res = root.res;
+   a->priv = root.priv;
+   if (!offset)
+      return; /* All incoming values were null. */
+   a->offset = nir_load_var(&c->b, offset);
+   a->cand = root.cand;
+   if (which)
+      a->which = nir_load_var(&c->b, which);
+   if (nn)
+      a->nn = nir_load_var(&c->b, nn);
+   c->info->phis++;
+}
+
 bool
 pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
 {
    nir_builder *b = &c->b;
    nir_function_impl *impl = b->impl;
+#if 0 /* Retained for upstream changes. Rust handles pointer phis in air2nir/pointer.rs. */
    if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
        LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
       /* pointer phi: all incoming pointers derive from the same buffer
@@ -1777,6 +1828,7 @@ pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *ou
       c->info->phis++;
       return true;
    }
+#endif
    if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
        LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMStructTypeKind) {
       /* struct phi (e.g. a texture sample's { value, status }): one

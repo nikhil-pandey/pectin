@@ -1,6 +1,7 @@
 //! Synchronous access to the AIR translator's value cache and visited set.
 
 use super::{Handle, Value};
+#[cfg(feature = "pointer-test")]
 use crate::air2nir::pointer;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -28,6 +29,44 @@ const _: () = {
 
 type Lookup<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool, *mut Pointer) -> bool;
 type Seen<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool) -> bool;
+
+// The native translation owns both the long-lived value cache and each
+// short-lived Mesa table. A query may resolve symbols in the former.
+#[repr(C)]
+pub(crate) struct Cache<'m> {
+    data: Handle,
+    lookup: Lookup<'m>,
+    seen: Seen<'m>,
+    table: unsafe extern "C" fn(Handle, bool),
+}
+
+const _: () = {
+    type Raw = Cache<'static>;
+    assert!(size_of::<Raw>() == 32 && align_of::<Raw>() == 8);
+    assert!(offset_of!(Raw, data) == 0 && offset_of!(Raw, lookup) == 8);
+    assert!(offset_of!(Raw, seen) == 16 && offset_of!(Raw, table) == 24);
+};
+
+impl<'m> Cache<'m> {
+    pub(crate) fn query<T>(
+        &mut self,
+        value: Value<'m>,
+        inspect: fn(&mut Walk<'m>, Value<'m>) -> T,
+    ) -> T {
+        let mut walk = Walk {
+            data: self.data,
+            lookup: self.lookup,
+            seen: self.seen,
+        };
+        // SAFETY: mf_air_emit_blocks lends the cache exclusively. The
+        // callbacks access a fresh table only inside this synchronous walk.
+        unsafe { (self.table)(self.data, true) };
+        let result = inspect(&mut walk, value);
+        // SAFETY: No walk borrow escapes inspect, including on rejection.
+        unsafe { (self.table)(self.data, false) };
+        result
+    }
+}
 
 pub(crate) struct Walk<'m> {
     data: Handle,
@@ -60,6 +99,7 @@ impl<'m> Walk<'m> {
 /// addresses. A resolving lookup may update the native translator. For a root
 /// or candidate query, out must be a separate writable mf_air_pointer slot.
 // SAFETY: Sole definition of mf_air_query_pointer declared in air_analysis.h.
+#[cfg(feature = "pointer-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_query_pointer<'m>(
     value: Value<'m>,

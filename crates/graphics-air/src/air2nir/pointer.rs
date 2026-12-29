@@ -5,8 +5,10 @@
 use crate::llvm::{
     Value,
     ir::{Instruction, PointerSource, opcode},
-    pointer::{Pointer, Walk},
+    pointer::{Cache, Pointer, Walk},
 };
+use crate::nir::{Builder, Local, LocalType};
+use core::ffi::CStr;
 
 pub(crate) mod atomic;
 pub(crate) mod builtins;
@@ -27,6 +29,49 @@ const MAX_DEPTH: u32 = 256;
 
 pub(super) fn memory_kind(kind: u32) -> bool {
     matches!(kind, UBO | SSBO | SHARED | PRIVATE | GLOBAL)
+}
+
+pub(crate) struct Phi<'a> {
+    pub root: Pointer,
+    pub offset: Option<Local<'a>>,
+    pub which: Option<Local<'a>>,
+    pub nonnull: Option<Local<'a>>,
+}
+
+// Keep query and allocation order from air2nir.c. A resolving lookup may
+// itself create variables or emit instructions before the phi loads.
+pub(crate) fn phi<'a, 'm>(
+    cache: &mut Cache<'m>,
+    value: Value<'m>,
+    b: Builder<'a>,
+) -> Result<Phi<'a>, &'static CStr> {
+    if cache.query(value, all_null) {
+        return Ok(Phi {
+            root: Pointer {
+                kind: NULL,
+                resource: u32::MAX,
+                ..Pointer::default()
+            },
+            offset: None,
+            which: None,
+            nonnull: None,
+        });
+    }
+    let root = cache
+        .query(value, root)
+        .or_else(|| cache.query(value, candidates))
+        .ok_or(c"phi of pointers into different (or unknown) buffers")?;
+    let offset = b.local(LocalType::Uint, 1, c"pphi");
+    // A global pointer uses address zero for null.
+    let nonnull = (root.kind != GLOBAL && cache.query(value, may_be_null))
+        .then(|| b.local(LocalType::Bool, 1, c"pphi_nn"));
+    let which = (root.candidates != 0).then(|| b.local(LocalType::Uint, 1, c"pphi_which"));
+    Ok(Phi {
+        root,
+        offset: Some(offset),
+        which,
+        nonnull,
+    })
 }
 
 fn inputs<'m>(inst: Instruction<'m>) -> Option<impl Iterator<Item = Value<'m>>> {

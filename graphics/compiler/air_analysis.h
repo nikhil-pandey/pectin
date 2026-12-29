@@ -137,13 +137,6 @@ struct mf_air_pointer {
    bool nn;
 };
 
-enum mf_air_pointer_query {
-   MF_AIR_ALL_NULL,
-   MF_AIR_POINTER_ROOT,
-   MF_AIR_CANDIDATES,
-   MF_AIR_MAY_NULL,
-};
-
 _Static_assert(sizeof(enum aval_kind) == 4 && AV_VALUE == 0 && AV_AGG == 1 &&
                AV_PTR_UBO == 2 && AV_PTR_SSBO == 3 &&
                AV_PTR_SHARED == 4 && AV_PTR_PRIV == 5 && AV_PTR_GLOBAL == 6 && AV_NULL_PTR == 7 &&
@@ -153,15 +146,24 @@ _Static_assert(sizeof(struct mf_air_pointer) == 32 && _Alignof(struct mf_air_poi
                offsetof(struct mf_air_pointer, kind) == 0 && offsetof(struct mf_air_pointer, res) == 4 &&
                offsetof(struct mf_air_pointer, priv) == 8 && offsetof(struct mf_air_pointer, cand) == 16 &&
                offsetof(struct mf_air_pointer, nn) == 24, "AIR pointer layout");
-_Static_assert(sizeof(enum mf_air_pointer_query) == 4 && MF_AIR_ALL_NULL == 0 && MF_AIR_POINTER_ROOT == 1 &&
-               MF_AIR_CANDIDATES == 2 && MF_AIR_MAY_NULL == 3, "AIR pointer queries");
-
 /* Each synchronous walk has a fresh seen set. Both callbacks borrow the
- * translator and leave LLVM untouched. Only a resolving lookup can call get().
- * Root and candidate queries write out on success. Null queries ignore out. */
+ * translator and leave LLVM untouched. Only a resolving lookup can call get(). */
 typedef bool (*mf_air_pointer_lookup)(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *out);
 typedef bool (*mf_air_pointer_seen)(void *data, LLVMValueRef v, bool record);
+
+#ifdef PECTIN_AIR_POINTER_TEST
+/* The standalone LLVM comparison checks each walk independently. Root and
+ * candidate queries write out on success. Null queries ignore out. */
+enum mf_air_pointer_query {
+   MF_AIR_ALL_NULL,
+   MF_AIR_POINTER_ROOT,
+   MF_AIR_CANDIDATES,
+   MF_AIR_MAY_NULL,
+};
+_Static_assert(sizeof(enum mf_air_pointer_query) == 4 && MF_AIR_ALL_NULL == 0 && MF_AIR_POINTER_ROOT == 1 &&
+               MF_AIR_CANDIDATES == 2 && MF_AIR_MAY_NULL == 3, "AIR pointer queries");
 bool mf_air_query_pointer(LLVMValueRef v, enum mf_air_pointer_query query, void *data,
                           mf_air_pointer_lookup lookup, mf_air_pointer_seen seen, struct mf_air_pointer *out);
+#endif
 
 #endif

@@ -34,7 +34,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn pectin_air_set_module(ctx: Handle, module: Handle);
     fn pectin_air_missing_function(ctx: Handle, name: *const c_char);
-    fn pectin_air_error(ctx: Handle, message: *const c_char);
+    pub(super) fn pectin_air_error(ctx: Handle, message: *const c_char);
     fn LLVMGetFirstUse(value: Handle) -> Handle;
     fn pectin_air_link_depth(ctx: Handle, name: *const c_char);
     fn pectin_air_link(

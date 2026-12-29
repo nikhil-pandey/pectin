@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define PECTIN_AIR_POINTER_TEST
 #include "graphics/compiler/air_analysis.h"
 #include "analysis_reference.inc"
 #include "pointer_reference.inc"

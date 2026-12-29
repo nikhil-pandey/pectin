@@ -4,10 +4,16 @@ use super::{
     Handle, Instruction, LLVMGetFirstBasicBlock, LLVMIsAArgument, LLVMIsAFunction,
     LLVMIsAInstruction, Value, opcode,
 };
-use crate::air2nir::flow;
-use crate::llvm::Module;
+use crate::air2nir::{flow, pointer};
+use crate::llvm::{
+    Module,
+    pointer::{Cache, Pointer},
+    translate::pectin_air_error,
+};
+use crate::nir::{Builder, Local};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::ptr::null_mut;
 use core::slice;
 
 // SAFETY: The functions in llvm-c/Core.h borrow opaque values and blocks.
@@ -180,6 +186,14 @@ unsafe extern "C" {
     fn pectin_air_begin_block(ctx: Handle, block: Handle);
     fn pectin_air_end_block(ctx: Handle, block: Handle);
     fn pectin_air_emit_instruction(ctx: Handle, inst: Handle, outputs: Handle) -> bool;
+    fn pectin_air_record_pointer_phi(
+        ctx: Handle,
+        inst: Handle,
+        root: Pointer,
+        offset: Handle,
+        which: Handle,
+        nonnull: Handle,
+    );
     fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle) -> bool;
     fn pectin_air_bad_terminator(ctx: Handle, opcode: u32);
     fn pectin_air_phi(ctx: Handle, aggregate: bool, index: u32) -> Handle;
@@ -197,11 +211,42 @@ struct Emitter<'a> {
     outputs: Handle,
     blocks: &'a [Block<'a>],
     multi: bool,
+    builder: Builder<'a>,
+    cache: Cache<'a>,
 }
 
-impl Emitter<'_> {
-    fn blocks(&self) -> bool {
-        use core::ptr::null_mut;
+impl<'a> Emitter<'a> {
+    fn emit(&mut self, inst: Instruction<'a>) -> bool {
+        let value = inst.value();
+        if inst.opcode() != opcode::PHI || !value.is_pointer() {
+            // SAFETY: This instruction belongs to the current block and
+            // the native context owns its builder and output bindings.
+            return unsafe { pectin_air_emit_instruction(self.ctx, value.0, self.outputs) };
+        }
+        let phi = match pointer::phi(&mut self.cache, value, self.builder) {
+            Ok(phi) => phi,
+            Err(message) => {
+                // SAFETY: The diagnostic is static and the context is live.
+                unsafe { pectin_air_error(self.ctx, message.as_ptr()) };
+                return false;
+            }
+        };
+        // SAFETY: Each present local belongs to this function. The native
+        // adapter records the phi and loads its temporaries at this cursor.
+        unsafe {
+            pectin_air_record_pointer_phi(
+                self.ctx,
+                value.0,
+                phi.root,
+                phi.offset.map_or(null_mut(), Local::as_ptr),
+                phi.which.map_or(null_mut(), Local::as_ptr),
+                phi.nonnull.map_or(null_mut(), Local::as_ptr),
+            );
+        }
+        true
+    }
+
+    fn blocks(&mut self) -> bool {
         for &block in self.blocks {
             let term = block.terminator();
             // SAFETY: Each ordered block already has a Mesa block. Emission
@@ -211,7 +256,8 @@ impl Emitter<'_> {
                 let mut inst = super::LLVMGetFirstInstruction(block.0);
                 let stop = term.map_or(null_mut(), |t| t.0.value().0);
                 while !inst.is_null() && inst != stop {
-                    if !pectin_air_emit_instruction(self.ctx, inst, self.outputs) {
+                    let value = Value(inst, PhantomData);
+                    if !self.emit(Instruction { value }) {
                         return false;
                     }
                     inst = super::LLVMGetNextInstruction(inst);
@@ -281,23 +327,30 @@ impl Emitter<'_> {
 /// # Safety
 /// ctx and outputs belong to one exclusive translation. order contains
 /// count live, reachable blocks whose successors are all mapped in ctx.
-/// The array and LLVM module stay immutable throughout emission.
+/// The array and LLVM module stay immutable throughout emission. The
+/// builder belongs to ctx. The matching cache callbacks from air2nir.c
+/// must bracket each walk with table creation and destruction, accept
+/// live values synchronously, leave LLVM untouched and retain no outputs.
 // SAFETY: Sole definition of mf_air_emit_blocks in air2nir.c.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_emit_blocks(
+unsafe extern "C" fn mf_air_emit_blocks<'a>(
     ctx: Handle,
     outputs: Handle,
-    order: *const Block<'_>,
+    order: *const Block<'a>,
     count: u32,
     multi: bool,
+    builder: Builder<'a>,
+    cache: Cache<'a>,
 ) {
     // SAFETY: The caller lends the initialized prefix in reverse postorder.
     let blocks = unsafe { slice::from_raw_parts(order, count as usize) };
-    let emitter = Emitter {
+    let mut emitter = Emitter {
         ctx,
         outputs,
         blocks,
         multi,
+        builder,
+        cache,
     };
     // Emit stores in program order, with scalar and pointer phis before
     // aggregates. Each goes just after the predecessor's end marker.

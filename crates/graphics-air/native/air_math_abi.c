@@ -192,7 +192,7 @@ nir_variable *
 pectin_nir_local(nir_builder *b, uint32_t kind, uint32_t width, const char *name)
 {
    /* LocalType in nir/math.rs. */
-   static const enum glsl_base_type types[] = { GLSL_TYPE_FLOAT, GLSL_TYPE_INT, GLSL_TYPE_UINT };
+   static const enum glsl_base_type types[] = { GLSL_TYPE_FLOAT, GLSL_TYPE_INT, GLSL_TYPE_UINT, GLSL_TYPE_BOOL };
    return nir_local_variable_create(nir_shader_get_entrypoint(b->shader), glsl_vector_type(types[kind], width), name);
 }
 
