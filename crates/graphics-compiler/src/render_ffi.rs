@@ -2,6 +2,7 @@
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
 mod lifetime;
+mod translation;
 pub(crate) mod variants;
 
 use crate::render;
@@ -298,7 +299,8 @@ unsafe extern "C" fn pectin_pack_constants(
     let Some(table) = Constants::pack(*set, |index, row| {
         // SAFETY: pack visits only selected rows in 0..128. The caller
         // supplied the row bytes and the temporary output is disjoint.
-        let source = unsafe { core::slice::from_raw_parts(values.add(index * width), width) };
+        let source =
+            unsafe { core::slice::from_raw_parts(values.add(index * width).cast(), width) };
         row[..width].copy_from_slice(source);
     }) else {
         return false;
@@ -336,8 +338,25 @@ struct Descriptor {
 /// The queries inspect the live stage records and shader. The writer must
 /// append to the pipeline's initially empty 16-entry attribute arrays.
 // SAFETY: Sole implementation of pectin_render_inputs in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_inputs(
+    inputs: render::ShaderInputs,
+    d: *const Descriptor,
+    pipeline: *mut c_void,
+    indirect: unsafe extern "C" fn(*const c_void) -> bool,
+    float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
+    append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
+) -> render::InputStatus {
+    // SAFETY: The fixture supplies its own attribute sink and shader queries.
+    unsafe { render_inputs(inputs, d, pipeline, indirect, float_input, append) }
+}
+
+/// # Safety
+/// Retain the immutable descriptor and both live stages until return.
+/// Initialize selected attributes, layouts and color formats and append
+/// accepted attributes to the exclusive, empty 16-entry native arrays.
+unsafe fn render_inputs(
     inputs: render::ShaderInputs,
     d: *const Descriptor,
     pipeline: *mut c_void,
@@ -386,6 +405,7 @@ const _: () = {
 /// names live and immutable until return. Transfer the result back to
 /// pectin_release_key exactly once when all readers have finished.
 // SAFETY: The only implementation of pectin_render_share_key in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> OwnedKey {
     // SAFETY: The native disk cache or comparison fixture retains the descriptor.
@@ -506,6 +526,7 @@ unsafe fn share_deferred(
 /// Supply a zeroed record or the original, uniquely owned allocation from
 /// pectin_render_share_key. Its bytes, length and capacity must be unchanged.
 // SAFETY: Unique destructor for the private key record in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_release_key(key: OwnedKey) {
     // SAFETY: The native caller transfers its uniquely owned Rust allocation.
@@ -663,8 +684,11 @@ extern "C" fn pectin_render_unsampled(
     render::draw::unsampled(fragment, vertex, textures, sampled)
 }
 
-use crate::render::templates::{self, Header};
+use crate::render::templates;
+#[cfg(feature = "comparison")]
+use crate::render::templates::Header;
 
+#[cfg(feature = "comparison")]
 type TemplateOp = unsafe extern "C" fn(*mut c_void, templates::Step) -> bool;
 
 impl Descriptor {
@@ -679,28 +703,10 @@ impl Descriptor {
 }
 
 /// # Safety
-/// Lend the initialized immutable descriptor and a private translation
-/// context. The callback must run synchronously, keep the shader pair live
-/// through inspection and release the frontend lock on the unlock step.
-// SAFETY: Sole implementation of pectin_render_translate in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_translate(
-    d: &Descriptor,
-    context: *mut c_void,
-    apply: TemplateOp,
-) -> bool {
-    // SAFETY: rp_translate keeps the context and its two stage records live until return.
-    d.stages()
-        .translate(&d.state, |step| unsafe { apply(context, step) })
-}
-
-/// # Safety
 /// Keep the descriptor, optional terminated vertex name and vertex bitcode
 /// live and immutable. Lend an exclusive, disjoint flag. The callback must
 /// synchronously hash the vertex bitcode without retaining the digest buffer.
-// SAFETY: Sole implementation of pectin_fixed_position in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fixed_position(
+unsafe fn fixed_position(
     d: &Descriptor,
     first: u8,
     buffers: u32,
@@ -732,6 +738,7 @@ unsafe extern "C" fn pectin_fixed_position(
 /// Keep the validated header, payload and empty pipeline live through each
 /// synchronous Mesa operation. Reset can run after either partial operation.
 // SAFETY: Sole implementation of pectin_restore_templates in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_restore_templates(
     header: Header,
@@ -766,6 +773,7 @@ unsafe extern "C" fn pectin_finish_templates(
 /// # Safety
 /// Lend aligned, writable storage for one cache header.
 // SAFETY: Sole implementation of pectin_template_header in mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_template_header(
     vertex: usize,

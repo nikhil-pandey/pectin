@@ -18,7 +18,7 @@ use core::ffi::c_void;
 use core::mem::MaybeUninit;
 
 type Visit = unsafe extern "C" fn(*mut c_void, Instruction);
-type Walk = unsafe extern "C" fn(*mut c_void, *mut c_void, Visit);
+pub(crate) type Walk = unsafe extern "C" fn(*mut c_void, *mut c_void, Visit);
 
 /// # Safety
 /// The context must be the exclusive callback slot passed to walk_textures,
@@ -42,7 +42,15 @@ unsafe extern "C" fn pectin_texture_scan(
     tmu: bool,
     capacity: u32,
 ) -> Usage {
-    tmu::scan(tmu.then_some(capacity), |mut callback| {
+    // SAFETY: The supplied shader and walker remain live through every visit.
+    unsafe { scan(shader, walk, tmu.then_some(capacity)) }
+}
+
+/// # Safety
+/// Supply a live NIR shader and a synchronous non-unwinding walker that
+/// passes the context unchanged to each visit and retains no pointers.
+pub(crate) unsafe fn scan(shader: *mut c_void, walk: Walk, capacity: Option<u32>) -> Usage {
+    tmu::scan(capacity, |mut callback| {
         let context = core::ptr::from_mut(&mut callback).cast();
         // SAFETY: This stack slot outlives every visit during the call.
         unsafe { walk(shader, context, visit) };

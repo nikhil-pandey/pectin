@@ -2055,7 +2055,8 @@ struct mfrp_pipeline {
    struct mfrp_pipeline *share_next;
 };
 
-static void
+/* The standalone TMU fixture compares each scan on its own shader. */
+static inline void
 rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
 {
    const struct pectin_texture_usage usage = pectin_texture_scan(s, walk_textures, false, 0);
@@ -2063,7 +2064,7 @@ rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
    *smp_mask |= usage.samplers;
 }
 
-static void
+static inline void
 rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, uint32_t tex_smp[MFCS_MAX_TEXTURES])
 {
    const struct pectin_texture_usage usage = pectin_texture_scan(s, walk_textures, true, units);
@@ -2218,11 +2219,13 @@ _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linke
                   offsetof(struct mfrp_linked_function, size) == offsetof(struct mf_air_linked_function, size),
                "mfrp_linked_function mirrors mf_air_linked_function");
 
+#if 0 /* The translator packs the selected rows directly. */
 static const struct mf_air_constants *
 rp_constants(const struct mfcs_constants *in, struct mf_air_constants *out)
 {
    return in && pectin_pack_constants(in->set, in->bytes, true, out) ? out : NULL;
 }
+#endif
 
 /* deferred pipelines with the same description (mfrp_pipeline_desc.defer_translation) */
 static pthread_mutex_t g_rp_share_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2239,9 +2242,6 @@ struct rp_disk_pair {
 _Static_assert(sizeof(struct rp_disk_pair) == 1424 && offsetof(struct rp_disk_pair, vs) == 16 &&
                offsetof(struct rp_disk_pair, fs) == 720, "AIR cache header");
 
-static bool
-rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32]);
-
 _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
                "template stage identifiers and varying limit");
 
@@ -2250,6 +2250,38 @@ struct rp_templates {
    struct mf_air_varyings *vary;
    const struct rp_disk_pair *pair;
 };
+
+struct rp_translate_context {
+   struct mfrp_pipeline *pipeline;
+   const struct mfrp_pipeline_desc *desc;
+   struct mf_air_varyings vary;
+   const struct mf_air_constants *vs_fc, *fs_fc;
+   char *err;
+   size_t err_size;
+   uint64_t start, elapsed;
+};
+_Static_assert(sizeof(struct mf_air_varyings) == 4100 && _Alignof(struct mf_air_varyings) == 4 &&
+               offsetof(struct mf_air_varyings, count) == 0 && offsetof(struct mf_air_varyings, names) == 4 &&
+               sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
+               offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
+               "AIR translation inputs");
+_Static_assert(sizeof(struct rp_translate_context) == 4168 && _Alignof(struct rp_translate_context) == 8 &&
+               offsetof(struct rp_translate_context, pipeline) == 0 && offsetof(struct rp_translate_context, desc) == 8 &&
+               offsetof(struct rp_translate_context, vary) == 16 && offsetof(struct rp_translate_context, vs_fc) == 4120 &&
+               offsetof(struct rp_translate_context, fs_fc) == 4128 && offsetof(struct rp_translate_context, err) == 4136 &&
+               offsetof(struct rp_translate_context, err_size) == 4144 && offsetof(struct rp_translate_context, start) == 4152 &&
+               offsetof(struct rp_translate_context, elapsed) == 4160, "AIR translation context");
+
+struct rp_cached_templates {
+   struct rp_disk_pair *pair;
+   struct pectin_template_header header;
+   size_t payload;
+   int vertex, fragment;
+};
+_Static_assert(sizeof(struct rp_cached_templates) == 40 && _Alignof(struct rp_cached_templates) == 8 &&
+               offsetof(struct rp_cached_templates, pair) == 0 && offsetof(struct rp_cached_templates, header) == 8 &&
+               offsetof(struct rp_cached_templates, payload) == 24 && offsetof(struct rp_cached_templates, vertex) == 32 &&
+               offsetof(struct rp_cached_templates, fragment) == 36, "cached templates");
 
 static bool
 rp_restore_template(void *data, uint8_t step)
@@ -2290,6 +2322,7 @@ rp_restore_template(void *data, uint8_t step)
    }
 }
 
+#if 0 /* Rust retains the cache allocation through copy, clone and any reset. */
 static bool
 rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_varyings *vary)
 {
@@ -2304,13 +2337,45 @@ rp_disk_read(struct mfrp_pipeline *p, const uint8_t digest[32], struct mf_air_va
    free(pair);
    return ok;
 }
+#endif
+
+static struct rp_cached_templates
+rp_read_templates(struct mfrp_pipeline *p)
+{
+   size_t n = 0;
+   struct rp_disk_pair *pair = mf_air_cache_read(&g_dev, p->digest, &n);
+   if (!pair)
+      return (struct rp_cached_templates){0};
+   if (n <= sizeof(*pair)) {
+      free(pair);
+      return (struct rp_cached_templates){0};
+   }
+   return (struct rp_cached_templates){pair, pair->header, n - sizeof(*pair), pair->vs.stage, pair->fs.stage};
+}
+
+static bool
+rp_restore_pair(struct rp_translate_context *ctx, const struct rp_disk_pair *pair, uint8_t step)
+{
+   struct rp_templates templates = {ctx->pipeline, &ctx->vary, pair};
+   return rp_restore_template(&templates, step);
+}
 
 static void
-rp_disk_write(const struct mfrp_pipeline *p, const uint8_t digest[32], uint32_t count)
+rp_packed_sizes(struct mfrp_pipeline *p, size_t sizes[2])
+{
+   sizes[0] = p->vs.packed.size;
+   sizes[1] = p->fs.packed.size;
+}
+
+static void
+rp_disk_write(struct mfrp_pipeline *p, struct pectin_template_header header)
 {
    struct rp_disk_pair pair;
+#if 0 /* Rust has checked the serialized lengths and supplied the header. */
    if (!pectin_template_header(p->vs.packed.size, p->fs.packed.size, count, &pair.header))
       return;
+#endif
+   pair.header = header;
    /* Preserve the initialized object representations, including internal padding. */
    memcpy(&pair.vs, &p->vs.info, sizeof(pair.vs));
    memcpy(&pair.fs, &p->fs.info, sizeof(pair.fs));
@@ -2320,7 +2385,7 @@ rp_disk_write(const struct mfrp_pipeline *p, const uint8_t digest[32], uint32_t 
    blob_write_bytes(&data, p->vs.packed.data, pair.header.vs_size);
    blob_write_bytes(&data, p->fs.packed.data, pair.header.fs_size);
    if (!data.out_of_memory)
-      mf_air_cache_write(&g_dev, digest, data.data, data.size);
+      mf_air_cache_write(&g_dev, p->digest, data.data, data.size);
    blob_finish(&data);
 }
 
@@ -2379,22 +2444,30 @@ rp_append_attribute(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d,
    p->attr_off[n] = d->attr[loc].offset;
 }
 
-static bool
-rp_validate_inputs(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
+static struct pectin_shader_inputs
+rp_shader_inputs(const struct rp_translate_context *ctx)
 {
-   const struct pectin_shader_inputs inputs = {
+   const struct mfrp_pipeline *p = ctx->pipeline;
+   return (struct pectin_shader_inputs){
       .vertex_inputs = p->vs.info.vertex_input_mask,
       .fetch = p->fs.info.fb_fetch_mask,
       .outputs = p->fs.info.render_target_mask,
       .vertex = p->vs.info.stage == MESA_SHADER_VERTEX,
       .fragment = p->fs.info.stage == MESA_SHADER_FRAGMENT,
-      .deferred = d->defer_translation,
+      .deferred = ctx->desc->defer_translation,
       .alpha_to_coverage = p->ms.alpha_to_coverage,
       .alpha_to_one = p->ms.alpha_to_one,
       .msaa = p->samples == 4,
    };
-   const struct pectin_input_status status = pectin_render_inputs(
-      inputs, d, p, rp_indirect_resources, rp_float_input, rp_append_attribute);
+}
+
+static bool
+rp_report_inputs(const struct rp_translate_context *ctx, struct pectin_input_status status)
+{
+   const struct mfrp_pipeline *p = ctx->pipeline;
+   const struct mfrp_pipeline_desc *d = ctx->desc;
+   char *err = ctx->err;
+   size_t err_size = ctx->err_size;
    const unsigned i = status.index;
    switch (status.error) {
    case PECTIN_INPUT_READY:
@@ -2438,47 +2511,57 @@ rp_vertex_digest(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
    _mesa_blake3_final(&hash, digest);
 }
 
-static void
-rp_inspect_templates(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, uint32_t varyings, uint64_t us)
+struct rp_inspection {
+   nir_shader *vertex, *fragment;
+   bool *fixed;
+   uint32_t buffers;
+   uint8_t first;
+};
+_Static_assert(sizeof(struct rp_inspection) == 32 && _Alignof(struct rp_inspection) == 8 &&
+               offsetof(struct rp_inspection, vertex) == 0 && offsetof(struct rp_inspection, fragment) == 8 &&
+               offsetof(struct rp_inspection, fixed) == 16 && offsetof(struct rp_inspection, buffers) == 24 &&
+               offsetof(struct rp_inspection, first) == 28, "template inspection");
+
+static struct rp_inspection
+rp_inspect_templates(struct mfrp_pipeline *p)
 {
-   pectin_fixed_position(d, p->nattrs ? p->attr_loc[0] : UINT8_MAX, p->vs.info.buffer_mask,
-                         &p->qc_fixed_position, rp_vertex_digest);
-   /* WindowServer can query these two flags before translation is published.
-    * Each is written once. Neither grants access to the rest of the stage. */
-   __atomic_store_n(&p->vs.read_only, !p->vs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
-   __atomic_store_n(&p->fs.read_only, !p->fs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
-   rp_scan_textures(p->vs.tmpl, &p->vs.tex_mask, &p->vs.smp_mask);
-   rp_scan_textures(p->fs.tmpl, &p->fs.tex_mask, &p->fs.smp_mask);
-   rp_scan_tmu(p->fs.tmpl, MF_MAX_DRAW_TEXTURES, &p->fs.tmu_tex_mask, &p->fs.tmu_smp_mask, p->fs.tmu_tex_smp);
-   logf_("mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, "
-         "textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)", p->name,
-         p->vs.info.instructions, p->fs.info.instructions, varyings, p->nrt, p->vs.info.buffer_mask,
-         p->fs.info.buffer_mask, p->vs.tex_mask, p->fs.tex_mask, p->fs.info.fb_fetch_mask, p->nattrs,
-         (unsigned long long)(us / 1000));
+   return (struct rp_inspection){
+      p->vs.tmpl, p->fs.tmpl, &p->qc_fixed_position, p->vs.info.buffer_mask, p->nattrs ? p->attr_loc[0] : UINT8_MAX,
+   };
 }
 
-struct rp_translate_context {
-   struct mfrp_pipeline *pipeline;
-   const struct mfrp_pipeline_desc *desc;
-   struct mf_air_varyings vary;
-   const struct mf_air_constants *vs_fc, *fs_fc;
-   char *err;
-   size_t err_size;
-   uint64_t start, elapsed;
-};
+static void
+rp_publish_masks(const struct rp_translate_context *ctx, const struct pectin_texture_usage *vs,
+                 const struct pectin_texture_usage *fs, const struct pectin_texture_usage *tmu)
+{
+   struct mfrp_pipeline *p = ctx->pipeline;
+   p->vs.tex_mask |= vs->textures;
+   p->vs.smp_mask |= vs->samplers;
+   p->fs.tex_mask |= fs->textures;
+   p->fs.smp_mask |= fs->samplers;
+   p->fs.tmu_tex_mask = tmu->tmu_textures;
+   p->fs.tmu_smp_mask = tmu->tmu_samplers;
+   memcpy(p->fs.tmu_tex_smp, tmu->pairs, sizeof(tmu->pairs));
+   logf_("mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, "
+         "textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)", p->name,
+         p->vs.info.instructions, p->fs.info.instructions, ctx->vary.count, p->nrt, p->vs.info.buffer_mask,
+         p->fs.info.buffer_mask, p->vs.tex_mask, p->fs.tex_mask, p->fs.info.fb_fetch_mask, p->nattrs,
+         (unsigned long long)(ctx->elapsed / 1000));
+}
 
 static bool
-rp_translate_step(void *data, uint8_t step)
+rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
 {
-   struct rp_translate_context *ctx = data;
    struct mfrp_pipeline *p = ctx->pipeline;
    const struct mfrp_pipeline_desc *d = ctx->desc;
    switch (step) {
+#if 0 /* The Rust translator computes the key and validates cached records. */
    case RP_TEMPLATE_DISK_KEY:
       p->cacheable = rp_disk_key(d, p->digest);
       return p->cacheable;
    case RP_TEMPLATE_READ:
       return rp_disk_read(p, p->digest, &ctx->vary);
+#endif
    case RP_TEMPLATE_HIT:
       logf_("mfrp: AIR disk hit %s", p->name);
       return true;
@@ -2509,9 +2592,12 @@ rp_translate_step(void *data, uint8_t step)
       p->vertex_only = step == RP_TEMPLATE_VALIDATE_VERTEX_ONLY;
       if (p->vertex_only)
          rp_outside_view(p->vs.tmpl);
-      return rp_validate_inputs(p, d, ctx->err, ctx->err_size);
+      return true;
    case RP_TEMPLATE_INSPECT:
-      rp_inspect_templates(p, d, ctx->vary.count, ctx->elapsed);
+      /* WindowServer can query these two flags before translation is published.
+       * Each is written once. Neither grants access to the rest of the stage. */
+      __atomic_store_n(&p->vs.read_only, !p->vs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
+      __atomic_store_n(&p->fs.read_only, !p->fs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
       return true;
    case RP_TEMPLATE_RELEASE:
       ralloc_free(p->vs.tmpl);
@@ -2520,9 +2606,11 @@ rp_translate_step(void *data, uint8_t step)
       return true;
    case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
    case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
+#if 0 /* Rust supplies the validated cache header to rp_disk_write. */
    case RP_TEMPLATE_STORE:
       rp_disk_write(p, p->digest, ctx->vary.count);
       return true;
+#endif
    case RP_TEMPLATE_PACK_FAILED:
       snprintf(ctx->err, ctx->err_size, "out of memory storing translated shader");
       return true;
@@ -2530,6 +2618,7 @@ rp_translate_step(void *data, uint8_t step)
    }
 }
 
+#if 0 /* Both creation and the worker call the Rust translator directly. */
 static bool
 rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
@@ -2542,6 +2631,15 @@ rp_translate(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, char *
    p->cacheable = false;
    return pectin_render_translate(d, &ctx, rp_translate_step);
 }
+#endif
+
+static uint64_t
+rp_translation_start(struct mfrp_pipeline *p)
+{
+   const uint64_t start = rp_now_us();
+   p->cacheable = false;
+   return start;
+}
 
 static const struct pectin_creation_ops rp_creation_ops;
 
@@ -2552,6 +2650,14 @@ struct rp_create_context {
    char *err;
    size_t err_size;
 };
+
+static struct pectin_template_source
+rp_create_source(void *data)
+{
+   const struct rp_create_context *ctx = data;
+   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
+   return (struct pectin_template_source){ctx->pipeline, ctx->desc, ctx->err, ctx->err_size};
+}
 
 static bool
 rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
@@ -2625,9 +2731,9 @@ rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
    case RP_CREATE_DEFER:
       ctx->pipeline = rp_deferred_create(p, d, err, err_size);
       return ctx->pipeline != NULL;
-#endif
    case RP_CREATE_TRANSLATE:
       return rp_translate(p, d, err, err_size);
+#endif
    case RP_CREATE_DESTROY:
       logf_("mfrp: pipeline %s refused: %s", p->name, err);
 #if 0 /* Rust destroys the unpublished pipeline after this diagnostic. */
@@ -3733,8 +3839,10 @@ rp_translation_step(void *data, uint8_t step)
    struct rp_translation *job = data;
    struct mfrp_pipeline *p = job->p;
    switch (step) {
+#if 0 /* The worker now translates the retained descriptor directly. */
    case RP_TRANSLATE:
       return rp_translate(p, p->ddesc, job->err, sizeof(job->err));
+#endif
    case RP_DISCARD_TEMPLATES:
       logf_("mfrp: pipeline %s refused: %s", p->name, job->err);
       ralloc_free(p->vs.tmpl);
@@ -3821,6 +3929,7 @@ mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
    return pectin_render_unsampled(stage != 0, p->vs.tex_mask, p->fs.tex_mask, p->fs.tmu_tex_mask);
 }
 
+#if 0 /* Rust retains the disk key only for the synchronous Mesa digest. */
 static bool
 rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
 {
@@ -3837,6 +3946,20 @@ rp_disk_key(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
    _mesa_blake3_final(&b, digest);
    pectin_release_key(k);
    return true;
+}
+#endif
+
+static void
+rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipeline_key *key)
+{
+   const struct mfrp_pipeline_desc *d = ctx->desc;
+   struct mesa_blake3 b;
+   _mesa_blake3_init(&b);
+   _mesa_blake3_update(&b, key->b, key->n);
+   _mesa_blake3_update(&b, d->vs_bitcode, d->vs_size);
+   _mesa_blake3_update(&b, d->fs_bitcode, d->fs_size);
+   _mesa_blake3_final(&b, ctx->pipeline->digest);
+   ctx->pipeline->cacheable = true;
 }
 
 static const struct pectin_pipeline_key *
@@ -3912,9 +4035,52 @@ rp_insert_pipeline(struct mfrp_pipeline *p, struct pectin_pipeline_key key)
    g_rp_share = p;
 }
 
+/* The translation context, shaders and key stay live only for the duration
+ * of the corresponding synchronous operations. No graph is published here. */
+struct pectin_template_ops {
+   uint64_t (*begin)(struct mfrp_pipeline *);
+   bool (*apply)(struct rp_translate_context *, uint8_t);
+   void (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
+   struct rp_cached_templates (*read)(struct mfrp_pipeline *);
+   bool (*restore)(struct rp_translate_context *, const struct rp_disk_pair *, uint8_t);
+   void (*release)(void *);
+   void (*sizes)(struct mfrp_pipeline *, size_t [2]);
+   void (*store)(struct mfrp_pipeline *, struct pectin_template_header);
+   struct pectin_shader_inputs (*inputs)(const struct rp_translate_context *);
+   bool (*indirect)(const struct mfrp_pipeline *);
+   bool (*float_input)(const struct mfrp_pipeline *, uint8_t);
+   void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t);
+   bool (*report)(const struct rp_translate_context *, struct pectin_input_status);
+   struct rp_inspection (*inspect)(struct mfrp_pipeline *);
+   void (*hash)(const struct mfrp_pipeline_desc *, uint8_t [32]);
+   pectin_texture_walk walk;
+   void (*publish)(const struct rp_translate_context *, const struct pectin_texture_usage *,
+                   const struct pectin_texture_usage *, const struct pectin_texture_usage *);
+};
+_Static_assert(sizeof(struct pectin_template_ops) == 136 && _Alignof(struct pectin_template_ops) == 8 &&
+               offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
+               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, read) == 24 &&
+               offsetof(struct pectin_template_ops, restore) == 32 && offsetof(struct pectin_template_ops, release) == 40 &&
+               offsetof(struct pectin_template_ops, sizes) == 48 && offsetof(struct pectin_template_ops, store) == 56 &&
+               offsetof(struct pectin_template_ops, inputs) == 64 && offsetof(struct pectin_template_ops, indirect) == 72 &&
+               offsetof(struct pectin_template_ops, float_input) == 80 && offsetof(struct pectin_template_ops, append) == 88 &&
+               offsetof(struct pectin_template_ops, report) == 96 && offsetof(struct pectin_template_ops, inspect) == 104 &&
+               offsetof(struct pectin_template_ops, hash) == 112 && offsetof(struct pectin_template_ops, walk) == 120 &&
+               offsetof(struct pectin_template_ops, publish) == 128, "template operations");
+
+static const struct pectin_template_ops rp_template_ops = {
+   .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
+   .read = rp_read_templates, .restore = rp_restore_pair, .release = free,
+   .sizes = rp_packed_sizes, .store = rp_disk_write, .inputs = rp_shader_inputs,
+   .indirect = rp_indirect_resources, .float_input = rp_float_input, .append = rp_append_attribute,
+   .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
+   .walk = walk_textures, .publish = rp_publish_masks,
+};
+
 static const struct pectin_creation_ops rp_creation_ops = {
    .lifetime = &rp_lifetime_ops, .apply = rp_create_step, .fresh = rp_fresh_pipeline,
    .reserve = rp_reserve_descriptor, .next = rp_next_share_key, .insert = rp_insert_pipeline,
+   .source = rp_create_source, .templates = &rp_template_ops,
 };
 
 void
@@ -4147,10 +4313,12 @@ rp_variant_status(struct rp_variant *v, bool *ok)
    return v ? v->state : RP_V_MISSING;
 }
 
-static bool
-rp_translation_configured(const struct mfrp_pipeline *p)
+static struct pectin_template_source
+rp_worker_source(void *data)
 {
-   return p->ddesc->fs_config;
+   struct rp_translation *job = data;
+   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
+   return (struct pectin_template_source){job->p, job->p->ddesc, job->err, sizeof(job->err)};
 }
 
 static void
@@ -4175,8 +4343,8 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
    .values = rp_variant_values, .request = rp_variant_step,
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_step, .publish = rp_publish_compile,
-   .advance = rp_advance_translation, .configured = rp_translation_configured,
-   .translate = rp_translation_step, .failure = rp_translation_error,
+   .advance = rp_advance_translation, .source = rp_worker_source,
+   .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON

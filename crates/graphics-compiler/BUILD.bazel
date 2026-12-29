@@ -36,6 +36,7 @@ COMPILER_SRCS = [
     "src/render/xr.rs",
     "src/render_ffi.rs",
     "src/render_ffi/lifetime.rs",
+    "src/render_ffi/translation.rs",
     "src/render_ffi/variants.rs",
     "src/render_ffi/variants/lender.rs",
     "src/resources.rs",

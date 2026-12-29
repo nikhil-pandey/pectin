@@ -5,7 +5,7 @@
 
 mod lender;
 
-use super::lifetime;
+use super::{lifetime, translation};
 use crate::pass::Texture;
 use crate::pass::{BindingStatus, Diagnostic};
 use crate::pass_ffi::{Buffer, copy_fragment_value};
@@ -295,13 +295,14 @@ pub(crate) struct Ops {
     vertex: unsafe extern "C" fn(Scratch, schedule::VertexStep, Entry) -> bool,
     publish: unsafe extern "C" fn(Scratch, compile::Outcome),
     advance: unsafe extern "C" fn(Pipeline, Action) -> Translation,
-    configured: unsafe extern "C" fn(Pipeline) -> bool,
+    source: unsafe extern "C" fn(*mut TranslationJob) -> translation::Source,
     translate: unsafe extern "C" fn(*mut TranslationJob, schedule::TranslationStep) -> bool,
     failure: unsafe extern "C" fn(Pipeline, *mut c_char, usize),
+    templates: &'static translation::Ops,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
@@ -312,9 +313,10 @@ const _: () = {
     assert!(offset_of!(Ops, vertex) == 56);
     assert!(offset_of!(Ops, publish) == 64);
     assert!(offset_of!(Ops, advance) == 72);
-    assert!(offset_of!(Ops, configured) == 80);
+    assert!(offset_of!(Ops, source) == 80);
     assert!(offset_of!(Ops, translate) == 88);
     assert!(offset_of!(Ops, failure) == 96);
+    assert!(offset_of!(Ops, templates) == 104);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -578,8 +580,13 @@ impl Context<'_> {
         let mut prediction = MaybeUninit::uninit();
         // SAFETY: Only the thread that marked the deferred pipeline running
         // may read the descriptor and write templates before publication.
-        let configured = unsafe { (ops.configured)(self.pipeline) };
+        let source = unsafe { (ops.source)(&raw mut translation) };
+        // SAFETY: The worker retains this descriptor through publication.
+        let configured = unsafe { source.configured() };
         schedule::run_translation(configured, |step| match step {
+            // SAFETY: This worker has exclusive stage access and its private
+            // diagnostic array stays live until publication copies the error.
+            Translate => unsafe { source.translate(ops.templates) },
             Predict => self.predict(ops, &mut prediction),
             CompilePrediction => {
                 // A draw may already have claimed this key since publication.

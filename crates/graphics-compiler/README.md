@@ -24,6 +24,12 @@ Each detached job still drops its reference. The last creator unlinks the pipeli
 reference. When the final reference goes away, the compiler drains pending GPU work if the pipeline has variants,
 then releases those variants, the shader templates and the registry key.
 
+[Shader translation](src/render_ffi/translation.rs) uses the same stage sequence for immediate creation and
+deferred work. It packs the selected constant rows before starting the timer. Disk keys omit module addresses.
+Mesa hashes the key and both bitcode modules and owns the cached payload through restoration. A failed copy or
+clone resets both stages before the frontend lock is taken for translation. Fresh and restored shaders pass
+the same input checks and texture scans before release or packing. Only the worker publishes a deferred result.
+
 [Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
 A poll can inspect an existing key and enqueue a copy of a missing one. It has no wait or compile callbacks.
 A draw checks for an already compiled fragment specialization before requesting the general key. A draw or

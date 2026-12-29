@@ -236,8 +236,8 @@ bool pectin_template_header(size_t vertex, size_t fragment, uint32_t varyings, s
  * selected word or raw row. An empty mask leaves the output untouched. */
 bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);
 
-/* Read-only Rust allocation. A null pointer signals allocation failure.
- * Pass the unchanged record to pectin_release_key once after its final use. */
+/* The registry owns a read-only Rust allocation. Only the comparison
+ * fixture requests and releases individual keys directly. */
 struct pectin_pipeline_key {
    const uint8_t *b;
    size_t n, cap;
@@ -482,6 +482,20 @@ struct pectin_fresh_pipeline {
    char (*names)[2][128];
    struct mfcs_constants (*tables)[2];
 };
+/* Both creation and the worker retain this source and lend exclusive
+ * diagnostic storage until translation finishes. Only the translator can
+ * access the unpublished stages. The Mesa operations live in mfcs.c. */
+struct pectin_template_ops;
+struct pectin_template_source {
+   struct mfrp_pipeline *pipeline;
+   const struct mfrp_pipeline_desc *desc;
+   char *err;
+   size_t err_size;
+};
+_Static_assert(sizeof(struct pectin_template_source) == 32 && _Alignof(struct pectin_template_source) == 8 &&
+               offsetof(struct pectin_template_source, pipeline) == 0 && offsetof(struct pectin_template_source, desc) == 8 &&
+               offsetof(struct pectin_template_source, err) == 16 && offsetof(struct pectin_template_source, err_size) == 24,
+               "template source");
 struct pectin_creation_ops {
    const struct pectin_lifetime_ops *lifetime;
    bool (*apply)(void *, uint8_t, const struct pectin_samples *, const struct pectin_color_plan *);
@@ -489,22 +503,22 @@ struct pectin_creation_ops {
    struct mfrp_pipeline_desc *(*reserve)(void *, bool valid);
    const struct pectin_pipeline_key *(*next)(struct mfrp_pipeline **);
    void (*insert)(struct mfrp_pipeline *, struct pectin_pipeline_key);
+   struct pectin_template_source (*source)(void *);
+   const struct pectin_template_ops *templates;
 };
 _Static_assert(sizeof(struct pectin_fresh_pipeline) == 32 && _Alignof(struct pectin_fresh_pipeline) == 8 &&
                offsetof(struct pectin_fresh_pipeline, pipeline) == 0 && offsetof(struct pectin_fresh_pipeline, refs) == 8 &&
                offsetof(struct pectin_fresh_pipeline, names) == 16 && offsetof(struct pectin_fresh_pipeline, tables) == 24,
                "pectin_fresh_pipeline");
-_Static_assert(sizeof(struct pectin_creation_ops) == 48 && _Alignof(struct pectin_creation_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_creation_ops) == 64 && _Alignof(struct pectin_creation_ops) == 8 &&
                offsetof(struct pectin_creation_ops, lifetime) == 0 && offsetof(struct pectin_creation_ops, apply) == 8 &&
                offsetof(struct pectin_creation_ops, fresh) == 16 && offsetof(struct pectin_creation_ops, reserve) == 24 &&
                offsetof(struct pectin_creation_ops, next) == 32 && offsetof(struct pectin_creation_ops, insert) == 40,
                "pectin_creation_ops");
+_Static_assert(offsetof(struct pectin_creation_ops, source) == 48 && offsetof(struct pectin_creation_ops, templates) == 56,
+               "creation translation operations");
 struct mfrp_pipeline *pectin_render_create(const struct mfrp_pipeline_desc *, void *context,
                                             const struct pectin_creation_ops *ops);
-bool pectin_render_translate(const struct mfrp_pipeline_desc *, void *context, bool (*apply)(void *, uint8_t));
-/* first is UINT8_MAX if the vertex shader has no attributes. */
-void pectin_fixed_position(const struct mfrp_pipeline_desc *, uint8_t first, uint32_t buffers, bool *fixed,
-                           void (*hash)(const struct mfrp_pipeline_desc *, uint8_t digest[32]));
 
 enum { PECTIN_COLOR_OK, PECTIN_COLOR_FORMAT, PECTIN_COLOR_XR, PECTIN_COLOR_BLEND };
 struct pectin_color_plan {
@@ -678,11 +692,12 @@ struct pectin_variant_ops {
    bool (*vertex)(void *, uint8_t, const struct rp_variant *);
    void (*publish)(void *, uint8_t);
    uint8_t (*advance)(void *, uint8_t);
-   bool (*configured)(const struct mfrp_pipeline *);
+   struct pectin_template_source (*source)(void *);
    bool (*translate)(void *, uint8_t);
    void (*failure)(const struct mfrp_pipeline *, char *, size_t);
+   const struct pectin_template_ops *templates;
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 104 && _Alignof(struct pectin_variant_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_variant_ops) == 112 && _Alignof(struct pectin_variant_ops) == 8 &&
                offsetof(struct pectin_variant_ops, lenders) == 0 &&
                offsetof(struct pectin_variant_ops, prediction) == 8 &&
                offsetof(struct pectin_variant_ops, free_prediction) == 16 &&
@@ -693,9 +708,10 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 104 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, vertex) == 56 &&
                offsetof(struct pectin_variant_ops, publish) == 64 &&
                offsetof(struct pectin_variant_ops, advance) == 72 &&
-               offsetof(struct pectin_variant_ops, configured) == 80 &&
+               offsetof(struct pectin_variant_ops, source) == 80 &&
                offsetof(struct pectin_variant_ops, translate) == 88 &&
-               offsetof(struct pectin_variant_ops, failure) == 96, "pectin_variant_ops");
+               offsetof(struct pectin_variant_ops, failure) == 96 &&
+               offsetof(struct pectin_variant_ops, templates) == 104, "pectin_variant_ops");
 
 bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);
 void pectin_pipeline_work(const struct pectin_variant_ops *, const struct pectin_lifetime_ops *,

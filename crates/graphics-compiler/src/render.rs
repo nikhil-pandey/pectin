@@ -931,18 +931,25 @@ pub(crate) struct Constants {
 impl Constants {
     // Both compute and render use the same AIR table. Only selected input
     // rows are live. Clear all other rows and the tails of scalar values.
-    pub(crate) fn pack(set: [u64; 2], mut fill: impl FnMut(usize, &mut [u8; 16])) -> Option<Self> {
+    pub(crate) fn pack(
+        set: [u64; 2],
+        mut fill: impl FnMut(usize, &mut [core::mem::MaybeUninit<u8>; 16]),
+    ) -> Option<Self> {
         if set == [0, 0] {
             return None;
         }
         let values = core::array::from_fn(|index| {
-            let mut row = [0; 16];
+            let mut row = [core::mem::MaybeUninit::new(0); 16];
             if set[index / 64] & (1 << (index % 64)) != 0 {
                 fill(index, &mut row);
             }
-            row.map(core::mem::MaybeUninit::new)
+            row
         });
         Some(Self { set, values })
+    }
+
+    pub(crate) fn packed_rows(&self) -> Option<Self> {
+        Self::pack(self.set, |index, row| *row = self.values[index])
     }
 }
 

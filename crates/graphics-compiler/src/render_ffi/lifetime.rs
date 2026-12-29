@@ -4,6 +4,7 @@
 
 use super::{
     Constants, Descriptor, OwnedKey, deferred_names, release_key, share_deferred, share_key,
+    translation,
 };
 use crate::pass_ffi::pending::{self, Pending};
 use crate::render::{
@@ -73,6 +74,8 @@ struct Creation {
     reserve: unsafe extern "C" fn(*mut c_void, bool) -> *mut Descriptor,
     next: unsafe extern "C" fn(*mut Pipeline) -> *const OwnedKey,
     insert: unsafe extern "C" fn(Pipeline, OwnedKey),
+    source: unsafe extern "C" fn(*mut c_void) -> translation::Source,
+    templates: &'static translation::Ops,
 }
 
 const _: () = {
@@ -95,10 +98,11 @@ const _: () = {
     assert!(size_of::<Fresh>() == 32 && align_of::<Fresh>() == 8);
     assert!(offset_of!(Fresh, pipeline) == 0 && offset_of!(Fresh, refs) == 8);
     assert!(offset_of!(Fresh, names) == 16 && offset_of!(Fresh, tables) == 24);
-    assert!(size_of::<Creation>() == 48 && align_of::<Creation>() == 8);
+    assert!(size_of::<Creation>() == 64 && align_of::<Creation>() == 8);
     assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, apply) == 8);
     assert!(offset_of!(Creation, fresh) == 16 && offset_of!(Creation, reserve) == 24);
     assert!(offset_of!(Creation, next) == 32 && offset_of!(Creation, insert) == 40);
+    assert!(offset_of!(Creation, source) == 48 && offset_of!(Creation, templates) == 56);
 };
 
 impl Ops {
@@ -300,6 +304,11 @@ unsafe extern "C" fn pectin_render_create(
         &d.state,
         d.defer_translation != 0,
         |step, samples, colors| {
+            if matches!(step, Create::Translate) {
+                // SAFETY: The fresh pipeline and any vertex-only descriptor
+                // copy remain private until synchronous translation finishes.
+                return unsafe { (ops.source)(context).translate(ops.templates) };
+            }
             if matches!(step, Create::Defer) {
                 // SAFETY: Only a successful allocation and validation reach
                 // deferred creation. This consumes even a rejected pipeline.
