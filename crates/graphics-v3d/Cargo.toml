@@ -15,9 +15,9 @@ crate-type = ["rlib", "staticlib"]
 # The Metal compiler and the GPU tool each supply their own hosted runtime.
 hosted = []
 diagnostic = ["hosted"]
-# Host blur and command-list fixtures encode a TFU transfer separately.
-tfu-test = []
+# The retained compositor checks list space and encodes a blur transfer.
+compositor-test = []
 # The compiler's mip-cache fixture also reads the native mip layout.
 mip-test = []
 # The standalone cache and command-list fixtures use private shader operations.
-prepared-test = ["tfu-test"]
+prepared-test = []

@@ -142,7 +142,7 @@ unsafe extern "C" fn mf_surface_init_miptree_level(
 /// buffer metadata. They may share a buffer. Supply a disjoint, exclusive
 /// mf_submit_tfu output. No mappings are read and no work is submitted.
 // SAFETY: Unique mfv3d.h export with the native descriptor layouts.
-#[cfg(any(test, feature = "tfu-test"))]
+#[cfg(any(test, feature = "compositor-test", feature = "prepared-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_tfu_raster_to_uif(
     _dev: *mut Device,

@@ -13,4 +13,4 @@ pectin-graphics-v3d = { path = "../graphics-v3d" }
 
 [features]
 # Standalone C workloads compare individual operations with their retained implementations.
-comparison = ["pectin-graphics-v3d/tfu-test"]
+comparison = ["pectin-graphics-v3d/compositor-test"]

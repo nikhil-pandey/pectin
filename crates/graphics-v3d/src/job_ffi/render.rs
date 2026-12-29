@@ -74,7 +74,7 @@ unsafe extern "C" fn mf_job_add_bo(job: *mut Job, bo: *mut Buffer) {
 /// # Safety
 /// Lend an initialized job and its two control lists for the call.
 // SAFETY: Unique mfv3d.h entry point, reading only control-list metadata.
-#[cfg(test)]
+#[cfg(any(test, feature = "compositor-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_has_room(job: *const Job, bcl: u32, indirect: u32) -> bool {
     // SAFETY: The job is shared and stable for this query.

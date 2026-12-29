@@ -125,12 +125,12 @@ rust_library(
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
-# The retained compositor blur fixture encodes a transfer before submission.
+# The retained compositor checks list space and encodes a blur transfer.
 rust_library(
     name = "comparison_backend",
     testonly = True,
     srcs = V3D_SRCS,
-    crate_features = ["tfu-test"],
+    crate_features = ["compositor-test"],
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -179,7 +179,7 @@ rust_static_library(
     name = "prepared_test",
     testonly = True,
     srcs = V3D_SRCS + ["src/shader/nir/prepared_test.rs"],
-    crate_features = ["prepared-test", "tfu-test"],
+    crate_features = ["prepared-test"],
     crate_name = "pectin_graphics_prepared_test",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
