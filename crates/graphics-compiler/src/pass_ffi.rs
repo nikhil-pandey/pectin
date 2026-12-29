@@ -511,9 +511,7 @@ unsafe fn layout_pitch(texture: *const Texture, uif: &impl Fn(*const Texture) ->
 /// # Safety
 /// Supply a zeroed, exclusive parameter block and an immutable grid and
 /// binding table. Each selected slot must be initialized.
-// SAFETY: Unique implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compute_params(
+pub(crate) unsafe fn write_compute_params(
     words: &mut [u32; params::COMPUTE_WORDS],
     grid: &[u32; 3],
     width: u32,
@@ -530,7 +528,7 @@ unsafe extern "C" fn pectin_compute_params(
 }
 
 /// # Safety
-/// Uphold the slot and output contracts of pectin_compute_params.
+/// Uphold the slot and output contracts of write_compute_params.
 /// Only stencil slots reach pitch, which must read only their layout inputs.
 unsafe fn compute_params(
     words: &mut [u32; params::COMPUTE_WORDS],

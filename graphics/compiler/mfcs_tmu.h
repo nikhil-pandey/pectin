@@ -36,13 +36,7 @@ _Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin
                "pectin_tmu_binding");
 
 /* Lend the original argument and inline sampler keys and selected binding.
- * A fetch also reads active texture and written buffer handles. A format
- * of UINT8_MAX rejects the binding before any shadow is acquired. */
-struct pectin_tmu_binding pectin_cs_texture(
-   struct rp_unit unit, const struct mfcs_texture textures[MFCS_MAX_TEXTURES],
-   const struct sampler_key samplers[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS],
-   const uint32_t swizzles[MFCS_MAX_TEXTURES], struct compute_fetches fetches, uint32_t active,
-   const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS], uint32_t written);
+ * A format of UINT8_MAX rejects the binding before any shadow is acquired. */
 struct pectin_tmu_binding pectin_draw_texture(
    struct rp_unit unit, const struct mfcs_texture *texture,
    const struct sampler_key samplers[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS], bool read_only);

@@ -91,54 +91,102 @@ unsafe extern "C" fn pectin_texture_plan(
     })
 }
 
-/// # Safety
-/// Lend the immutable compute descriptors and initialized variant keys and swizzles.
-/// The unit selects an initialized handle and a complete descriptor if bound.
-/// For a fetch, each active texture and written buffer also supplies a handle.
-// SAFETY: Sole implementation of pectin_cs_texture in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_texture(
-    unit: Unit,
-    textures: &[MaybeUninit<Texture>; SLOTS],
-    samplers: &[Key; SLOTS + INLINE],
-    swizzles: &[u32; SLOTS],
-    fetches: tmu::Fetches,
-    active: u32,
-    buffers: &[MaybeUninit<Buffer>; BUFFERS],
+// The first compiled variant supplies one unit table for the whole dispatch.
+// Hold raw pointers while native callbacks bind scratch and the client buffers.
+#[repr(C)]
+pub(crate) struct ComputeResources {
+    words: *mut [u32; crate::pass::params::COMPUTE_WORDS],
+    grid: *const [u32; 3],
+    textures: *const [MaybeUninit<Texture>; SLOTS],
+    buffers: *const [MaybeUninit<Buffer>; BUFFERS],
+    samplers: *const [Key; SLOTS + INLINE],
+    swizzles: *const [u32; SLOTS],
+    units: *const Unit,
+    fetches: *const tmu::Fetches,
+    pub(crate) count: u32,
     written: u32,
-) -> Binding {
-    let slot = usize::from(unit.texture);
-    let Some(texture) = textures.get(slot).and_then(|t| {
-        // SAFETY: Only the texture selected by this unit is borrowed.
-        unsafe { selected_texture(t) }
-    }) else {
-        return Binding::invalid();
-    };
-    let base_only = || {
-        let textures = core::array::from_fn(|i| {
-            if active & (1 << i) == 0 {
-                return 0;
-            }
-            // SAFETY: Only active texture handles are initialized.
-            unsafe { (*textures[i].as_ptr()).handle }
-        });
-        let buffers = core::array::from_fn(|i| {
-            if written & (1 << i) == 0 {
-                return 0;
-            }
-            // SAFETY: Only the handle of a written buffer is needed.
-            unsafe { (*buffers[i].as_ptr()).handle }
-        });
-        fetches.base_copy(slot as u32, texture.into(), &textures, &buffers)
-    };
-    unit.bind(
-        texture,
-        samplers,
-        Stage::Compute {
-            swizzle: swizzles[slot],
-            base_only: &base_only,
-        },
-    )
+    width: u16,
+    height: u16,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    type R = ComputeResources;
+    assert!(size_of::<R>() == 80 && align_of::<R>() == 8);
+    assert!(offset_of!(R, words) == 0 && offset_of!(R, grid) == 8);
+    assert!(offset_of!(R, textures) == 16 && offset_of!(R, buffers) == 24);
+    assert!(offset_of!(R, samplers) == 32 && offset_of!(R, swizzles) == 40);
+    assert!(offset_of!(R, units) == 48 && offset_of!(R, fetches) == 56);
+    assert!(offset_of!(R, count) == 64 && offset_of!(R, written) == 68);
+    assert!(offset_of!(R, width) == 72 && offset_of!(R, height) == 74);
+};
+
+impl ComputeResources {
+    /// # Safety
+    /// Supply the zeroed, exclusive mapped parameter block and immutable
+    /// grid and texture table. Every selected descriptor is initialized.
+    pub(crate) unsafe fn upload(&mut self, used: u32) {
+        // SAFETY: The caller lends only the reserved parameter words. The
+        // mutable borrow ends before the driver writes any adjacent scratch.
+        unsafe {
+            crate::pass_ffi::write_compute_params(
+                &mut *self.words,
+                &*self.grid,
+                self.width.into(),
+                self.height.into(),
+                used,
+                &*self.textures,
+            );
+        }
+    }
+
+    /// # Safety
+    /// Keep the compiled unit prefix, keys and descriptor arrays live and
+    /// immutable. Select an initialized unit below count. For fetches each
+    /// active texture and written buffer supplies a handle.
+    pub(crate) unsafe fn binding(&self, index: u32, active: u32) -> Binding {
+        // SAFETY: The dispatcher visits only the first variant's active units.
+        let unit = unsafe { *self.units.add(index as usize) };
+        let slot = usize::from(unit.texture);
+        // SAFETY: Inactive texture slots may be uninitialized.
+        let textures = unsafe { &*self.textures };
+        let Some(texture) = textures.get(slot).and_then(|t| {
+            // SAFETY: The selected handle and any bound descriptor are initialized.
+            unsafe { selected_texture(t) }
+        }) else {
+            return Binding::invalid();
+        };
+        let base_only = || {
+            let textures = core::array::from_fn(|i| {
+                if active & (1 << i) == 0 {
+                    return 0;
+                }
+                // SAFETY: Only active texture handles are initialized.
+                unsafe { (*textures[i].as_ptr()).handle }
+            });
+            let buffers = core::array::from_fn(|i| {
+                if self.written & (1 << i) == 0 {
+                    return 0;
+                }
+                // SAFETY: Only the handle of a written buffer is needed.
+                unsafe { (*(*self.buffers)[i].as_ptr()).handle }
+            });
+            // SAFETY: The compiled variant supplies the immutable fetch masks.
+            let fetches = unsafe { &*self.fetches };
+            fetches.base_copy(slot as u32, texture.into(), &textures, &buffers)
+        };
+        // SAFETY: The variant key is fully initialized. The texture lookup
+        // above bounded the index into the parallel swizzle array.
+        let (samplers, swizzle) = unsafe { (&*self.samplers, (*self.swizzles)[slot]) };
+        unit.bind(
+            texture,
+            samplers,
+            Stage::Compute {
+                swizzle,
+                base_only: &base_only,
+            },
+        )
+    }
 }
 
 /// # Safety

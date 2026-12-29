@@ -1,6 +1,6 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
-use super::{Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
+use super::{JobView, Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
 use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
@@ -48,6 +48,8 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
+    params: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    view: unsafe extern "C" fn(*mut c_void, u32, u32, &mut JobView) -> bool,
 ) -> Outcome {
     let locked = Locked {
         usage,
@@ -56,8 +58,22 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
         pending,
         queued,
     };
-    // SAFETY: The comparison provides exclusive bindings and synchronous operations.
-    unsafe { super::dispatch_locked(locked, boxes, context, ops) }
+    // SAFETY: Both callbacks use the live comparison context. The view slot
+    // is initialized, exclusive and borrowed only during the callback.
+    unsafe {
+        super::dispatch_locked(
+            locked,
+            boxes,
+            context,
+            ops,
+            |used| (params(context, used), ()),
+            |(), unit, used| {
+                let mut output = JobView::default();
+                let mips = view(context, unit, used, &mut output);
+                (output, mips)
+            },
+        )
+    }
 }
 
 /// # Safety

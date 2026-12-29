@@ -36,14 +36,14 @@ pub(crate) enum Outcome {
     NoVariant,
 }
 
-pub(crate) struct Driver<'a> {
+pub(crate) struct Driver<'a, Resources> {
     pub prepare: &'a dyn Fn(Preparation, u32, bool) -> bool,
-    pub params: &'a dyn Fn(u32) -> u32,
+    pub params: &'a dyn Fn(u32) -> (u32, Resources),
     pub buffer: &'a dyn Fn(u32) -> Buffer,
     pub bind_buffer: &'a dyn Fn(u32, BufferBinding),
     pub bind_storage: &'a dyn Fn(u32),
     pub bind_used: &'a dyn Fn() -> bool,
-    pub view: &'a dyn Fn(u32, u32) -> (JobView, bool),
+    pub view: &'a dyn Fn(&Resources, u32, u32) -> (JobView, bool),
     pub bind_unit: &'a dyn Fn(u32, u32, bool, u32) -> bool,
     pub publish: &'a dyn Fn(u64, u32) -> bool,
     pub run_box: &'a dyn Fn(u32) -> RunResult,
@@ -58,7 +58,7 @@ pub(crate) struct Dispatch {
 }
 
 impl Dispatch {
-    pub(crate) fn run(self, pending: bool, queued: bool, driver: Driver<'_>) -> Outcome {
+    pub(crate) fn run<R>(self, pending: bool, queued: bool, driver: Driver<'_, R>) -> Outcome {
         if !self
             .usage
             .prepare(pending, queued, self.boxes, driver.prepare)
@@ -72,12 +72,12 @@ impl Dispatch {
         let storage = self.usage.tex_read_mask | self.usage.tex_write_mask;
         let used = storage | self.usage.tex_query_mask;
         // All variants for this dispatch have the same texture units.
-        let units = (driver.params)(used);
+        let (units, resources) = (driver.params)(used);
         let mut read_only = 0;
         let mut shadows = 0;
         let ready = self.bind_storage(&driver, storage, &mut read_only)
             && (!self.reads_addresses || (driver.bind_used)())
-            && bind_units(&driver, units, used, &mut shadows);
+            && bind_units(&driver, &resources, units, used, &mut shadows);
         let logging = (driver.publish)(read_only, if ready { units } else { 0 });
 
         // A failed binding can own a prefix of the texture copies or just
@@ -96,7 +96,7 @@ impl Dispatch {
         }
     }
 
-    fn bind_storage(&self, driver: &Driver<'_>, storage: u32, read_only: &mut u64) -> bool {
+    fn bind_storage<R>(&self, driver: &Driver<'_, R>, storage: u32, read_only: &mut u64) -> bool {
         let mut scratch = Scratch {
             next: (COMPUTE_WORDS * size_of::<u32>()) as u32,
             zero: 0,
@@ -142,13 +142,19 @@ impl Dispatch {
     }
 }
 
-fn bind_units(driver: &Driver<'_>, units: u32, used: u32, shadows: &mut u32) -> bool {
+fn bind_units<R>(
+    driver: &Driver<'_, R>,
+    resources: &R,
+    units: u32,
+    used: u32,
+    shadows: &mut u32,
+) -> bool {
     let mut copies = [JobView::default(); MAX_UNITS];
     if units > MAX_UNITS as u32 {
         return false;
     }
     for unit in 0..units {
-        let (mut view, needs_mips) = (driver.view)(unit, used);
+        let (mut view, needs_mips) = (driver.view)(resources, unit, used);
         if view.handle == 0 {
             return false;
         }

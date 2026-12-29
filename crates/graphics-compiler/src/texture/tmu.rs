@@ -52,6 +52,7 @@ pub(crate) struct Instruction {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Unit {
     pub(crate) texture: u8,
     sampler: u8,

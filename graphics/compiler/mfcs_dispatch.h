@@ -308,12 +308,41 @@ _Static_assert(sizeof(struct pectin_cs_locked) == 40 && _Alignof(struct pectin_c
                offsetof(struct pectin_cs_locked, reads_addresses) == 36 && offsetof(struct pectin_cs_locked, pending) == 37 &&
                offsetof(struct pectin_cs_locked, queued) == 38, "pectin_cs_locked");
 
+/* After preparation, lend the zeroed 1128-word upload, the original
+ * descriptor tables and the first variant's initialized unit prefix.
+ * The grid and key fields, fetch masks and bindings stay live under the
+ * compiler lock. Only active textures and written buffers need handles. */
+struct pectin_cs_resources {
+   uint32_t *words;
+   const uint32_t *grid;
+   const struct mfcs_texture *textures;
+   const struct mfcs_buffer *buffers;
+   const struct sampler_key *samplers;
+   const uint32_t *swizzles;
+   const struct rp_unit *units;
+   const struct compute_fetches *fetches;
+   uint32_t count, written;
+   uint16_t width, height;
+};
+_Static_assert(sizeof(struct pectin_cs_resources) == 80 && _Alignof(struct pectin_cs_resources) == 8 &&
+               offsetof(struct pectin_cs_resources, words) == 0 && offsetof(struct pectin_cs_resources, grid) == 8 &&
+               offsetof(struct pectin_cs_resources, textures) == 16 && offsetof(struct pectin_cs_resources, buffers) == 24 &&
+               offsetof(struct pectin_cs_resources, samplers) == 32 && offsetof(struct pectin_cs_resources, swizzles) == 40 &&
+               offsetof(struct pectin_cs_resources, units) == 48 && offsetof(struct pectin_cs_resources, fetches) == 56 &&
+               offsetof(struct pectin_cs_resources, count) == 64 && offsetof(struct pectin_cs_resources, written) == 68 &&
+               offsetof(struct pectin_cs_resources, width) == 72 && offsetof(struct pectin_cs_resources, height) == 74,
+               "pectin_cs_resources");
+
 struct pectin_cs_operations;
+struct pectin_job_view;
+struct pectin_tmu_binding;
 bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *groups, const uint32_t *local,
                         const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
                         float (*half_to_float)(uint16_t),
                         struct pectin_cs_locked (*lock)(void *, const struct pectin_cs_plan *, struct variant_key *),
                         bool (*unlock)(void *), const struct pectin_cs_operations *,
+                        struct pectin_cs_resources (*resources)(void *),
+                        bool (*view)(void *, uint32_t, const struct pectin_tmu_binding *, struct pectin_job_view *),
                         struct pectin_pass_diagnostic *diagnostic);
 
 /* Execute under the compiler lock. The immutable operation table and the
@@ -332,15 +361,12 @@ struct pectin_cs_buffer_input {
    uint32_t bytes, offset, size;
    bool client;
 };
-struct pectin_job_view;
 struct pectin_cs_operations {
    bool (*prepare)(void *, uint8_t step, uint32_t index, bool read_only);
-   uint32_t (*params)(void *, uint32_t used);
    struct pectin_cs_buffer_input (*buffer)(void *, uint32_t index);
    void (*bind_buffer)(void *, uint32_t index, struct pectin_cs_binding);
    void (*bind_storage)(void *, uint32_t index);
    bool (*bind_used)(void *);
-   bool (*view)(void *, uint32_t unit, uint32_t used, struct pectin_job_view *);
    bool (*bind_unit)(void *, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels);
    bool (*publish)(void *, uint64_t read_only, uint32_t units);
    struct pectin_cs_launch (*select_box)(void *, uint32_t index);
@@ -351,18 +377,19 @@ _Static_assert(sizeof(struct pectin_cs_buffer_input) == 16 && _Alignof(struct pe
                offsetof(struct pectin_cs_buffer_input, bytes) == 0 && offsetof(struct pectin_cs_buffer_input, offset) == 4 &&
                offsetof(struct pectin_cs_buffer_input, size) == 8 && offsetof(struct pectin_cs_buffer_input, client) == 12,
                "pectin_cs_buffer_input");
-_Static_assert(sizeof(struct pectin_cs_operations) == 96 && _Alignof(struct pectin_cs_operations) == 8 &&
-               offsetof(struct pectin_cs_operations, prepare) == 0 && offsetof(struct pectin_cs_operations, params) == 8 &&
-               offsetof(struct pectin_cs_operations, buffer) == 16 && offsetof(struct pectin_cs_operations, bind_buffer) == 24 &&
-               offsetof(struct pectin_cs_operations, bind_storage) == 32 && offsetof(struct pectin_cs_operations, bind_used) == 40 &&
-               offsetof(struct pectin_cs_operations, view) == 48 && offsetof(struct pectin_cs_operations, bind_unit) == 56 &&
-               offsetof(struct pectin_cs_operations, publish) == 64 && offsetof(struct pectin_cs_operations, select_box) == 72 &&
-               offsetof(struct pectin_cs_operations, record_box) == 80 && offsetof(struct pectin_cs_operations, finish) == 88,
+_Static_assert(sizeof(struct pectin_cs_operations) == 80 && _Alignof(struct pectin_cs_operations) == 8 &&
+               offsetof(struct pectin_cs_operations, prepare) == 0 && offsetof(struct pectin_cs_operations, buffer) == 8 &&
+               offsetof(struct pectin_cs_operations, bind_buffer) == 16 && offsetof(struct pectin_cs_operations, bind_storage) == 24 &&
+               offsetof(struct pectin_cs_operations, bind_used) == 32 && offsetof(struct pectin_cs_operations, bind_unit) == 40 &&
+               offsetof(struct pectin_cs_operations, publish) == 48 && offsetof(struct pectin_cs_operations, select_box) == 56 &&
+               offsetof(struct pectin_cs_operations, record_box) == 64 && offsetof(struct pectin_cs_operations, finish) == 72,
                "pectin_cs_operations");
 
 enum { PECTIN_CS_FAILED, PECTIN_CS_COMPLETE, PECTIN_CS_NO_VARIANT };
 /* Comparison entry for dispatch with the simulated compiler lock held. */
 uint8_t pectin_cs_dispatch_locked(struct pectin_cs_usage, uint32_t buffers, bool reads_addresses, bool pending,
-                                  bool queued, uint32_t boxes, void *context, const struct pectin_cs_operations *);
+                                  bool queued, uint32_t boxes, void *context, const struct pectin_cs_operations *,
+                                  uint32_t (*params)(void *, uint32_t used),
+                                  bool (*view)(void *, uint32_t unit, uint32_t used, struct pectin_job_view *));
 
 #endif

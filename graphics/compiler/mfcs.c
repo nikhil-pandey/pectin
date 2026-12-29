@@ -1566,8 +1566,8 @@ cs_prepare_step(void *context, uint8_t step, uint32_t index, bool read_only)
    }
 }
 
-static uint32_t
-cs_params(void *context, uint32_t used)
+static struct pectin_cs_resources
+cs_resources(void *context)
 {
    struct cs_submission *job = context;
    struct mf_compute_dispatch *d = job->dispatch;
@@ -1577,12 +1577,21 @@ cs_params(void *context, uint32_t used)
                   SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
    _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
    memset(g_scratch->map, 0, CS_PARAM_BYTES);
+#if 0 /* The Rust dispatcher fills the upload after projecting the tables. */
    pectin_compute_params(g_scratch->map, job->plan->grid, job->key->ib_w, job->key->ib_h, used,
                          job->bindings->textures);
+#endif
    memset(d, 0, sizeof(*d));
    d->ubo_bo[MFCS_PARAM_UBO] = g_scratch;
    d->ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
-   return job->variants[0]->nunits;
+   const struct variant *v = job->variants[0];
+   return (struct pectin_cs_resources){
+      .words = g_scratch->map, .grid = job->plan->grid,
+      .textures = job->bindings->textures, .buffers = job->bindings->buffers,
+      .samplers = job->key->smp, .swizzles = job->key->tex_swz,
+      .units = v->units, .fetches = &v->fetches, .count = v->nunits,
+      .written = job->pipeline->usage.buf_write_mask, .width = job->key->ib_w, .height = job->key->ib_h,
+   };
 }
 
 /* A setBytes slot may have no initialized client handle, and an unbound
@@ -1666,13 +1675,16 @@ cs_bind_used(void *context)
 }
 
 static bool
-cs_view(void *context, uint32_t unit, uint32_t used, struct pectin_job_view *view)
+cs_view(void *context, uint32_t unit, const struct pectin_tmu_binding *binding, struct pectin_job_view *view)
 {
    struct cs_submission *job = context;
    const struct variant *v = job->variants[0];
    const struct rp_unit *un = &v->units[unit];
+#if 0 /* Rust now plans the binding directly from the selected unit. */
    job->binding = pectin_cs_texture(*un, job->bindings->textures, job->key->smp, job->key->tex_swz,
                                     v->fetches, used, job->bindings->buffers, job->pipeline->usage.buf_write_mask);
+#endif
+   job->binding = *binding;
    if (job->binding.format == UINT8_MAX) {
       snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
       return false;
@@ -1815,13 +1827,13 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .err = err, .err_size = err_size,
    };
    static const struct pectin_cs_operations ops = {
-      .prepare = cs_prepare_step, .params = cs_params, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
-      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .view = cs_view, .bind_unit = cs_bind_unit,
+      .prepare = cs_prepare_step, .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
+      .bind_storage = cs_bind_storage, .bind_used = cs_bind_used, .bind_unit = cs_bind_unit,
       .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
    };
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
-                                            cs_lock, cs_unlock, &ops, &reason);
+                                            cs_lock, cs_unlock, &ops, cs_resources, cs_view, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
    return complete;

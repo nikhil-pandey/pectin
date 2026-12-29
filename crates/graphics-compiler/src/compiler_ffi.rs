@@ -293,6 +293,8 @@ unsafe extern "C" fn pectin_cs_buffer(
 
 use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome};
 use crate::shadow::JobView;
+use crate::texture::tmu::Binding;
+use crate::tmu_ffi::ComputeResources;
 
 use crate::compiler::prepare::{self, VariantKey};
 use crate::pass::Diagnostic;
@@ -335,6 +337,9 @@ const _: () = {
 /// the resources required by dispatch_locked. Until unlock the context may
 /// read the plan and mutate the key's per-box fields. Unlock must drop both
 /// pointers, release the compiler lock and report any native diagnostic.
+/// After preparation, resources lends the first variant's complete unit
+/// prefix, descriptor tables, initialized keys and zeroed exclusive scratch.
+/// Only written buffers need handles. View may retain neither pointer.
 // SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch(
@@ -348,6 +353,8 @@ unsafe extern "C" fn pectin_cs_dispatch(
     lock: unsafe extern "C" fn(*mut c_void, *const Plan, *mut VariantKey) -> Locked,
     unlock: unsafe extern "C" fn(*mut c_void) -> bool,
     ops: &Operations,
+    resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
+    view: unsafe extern "C" fn(*mut c_void, u32, &Binding, &mut JobView) -> bool,
     diagnostic: &mut Diagnostic,
 ) -> bool {
     prepare::dispatch(
@@ -397,8 +404,27 @@ unsafe extern "C" fn pectin_cs_dispatch(
             // SAFETY: The immutable plan and exclusively borrowed key outlive
             // this entire sequence. The native job drops both at unlock.
             let locked = unsafe { lock(context, plan, key) };
+            let upload = |used| {
+                // SAFETY: Every box has compiled, so the first variant and
+                // the zeroed parameter block are available under the lock.
+                let mut inputs = unsafe { resources(context) };
+                // SAFETY: Only the validated texture slots contribute parameters.
+                unsafe { inputs.upload(used) };
+                (inputs.count, inputs)
+            };
+            let select = |inputs: &ComputeResources, unit, used| {
+                // SAFETY: Only compiled units below the validated count reach
+                // this call, while the first variant and its keys are live.
+                let binding = unsafe { inputs.binding(unit, used) };
+                let mut output = JobView::default();
+                // SAFETY: The driver copies the binding and writes only the
+                // temporary view. Failure leaves its handle zero.
+                let mips = unsafe { view(context, unit, &binding, &mut output) };
+                (output, mips)
+            };
             // SAFETY: The lock protects all compiled variants and bindings.
-            let result = unsafe { dispatch_locked(locked, plan.count, context, ops) };
+            let result =
+                unsafe { dispatch_locked(locked, plan.count, context, ops, upload, select) };
             // SAFETY: Every outcome releases the same lock exactly once.
             let diagnosed = unsafe { unlock(context) };
             if matches!(result, Outcome::NoVariant) && diagnosed {
@@ -423,12 +449,10 @@ struct Locked {
 #[repr(C)]
 struct Operations {
     prepare: unsafe extern "C" fn(*mut c_void, compiler::Preparation, u32, bool) -> bool,
-    params: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     buffer: unsafe extern "C" fn(*mut c_void, u32) -> Buffer,
     bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
     bind_storage: unsafe extern "C" fn(*mut c_void, u32),
     bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
-    view: unsafe extern "C" fn(*mut c_void, u32, u32, *mut JobView) -> bool,
     bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
     publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
     select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
@@ -442,13 +466,14 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<Operations>() == 96 && align_of::<Operations>() == 8);
-    assert!(offset_of!(Operations, prepare) == 0 && offset_of!(Operations, params) == 8);
-    assert!(offset_of!(Operations, buffer) == 16 && offset_of!(Operations, bind_buffer) == 24);
-    assert!(offset_of!(Operations, bind_storage) == 32 && offset_of!(Operations, bind_used) == 40);
-    assert!(offset_of!(Operations, view) == 48 && offset_of!(Operations, bind_unit) == 56);
-    assert!(offset_of!(Operations, publish) == 64 && offset_of!(Operations, select_box) == 72);
-    assert!(offset_of!(Operations, record_box) == 80 && offset_of!(Operations, finish) == 88);
+    assert!(size_of::<Operations>() == 80 && align_of::<Operations>() == 8);
+    assert!(offset_of!(Operations, prepare) == 0 && offset_of!(Operations, buffer) == 8);
+    assert!(
+        offset_of!(Operations, bind_buffer) == 16 && offset_of!(Operations, bind_storage) == 24
+    );
+    assert!(offset_of!(Operations, bind_used) == 32 && offset_of!(Operations, bind_unit) == 40);
+    assert!(offset_of!(Operations, publish) == 48 && offset_of!(Operations, select_box) == 56);
+    assert!(offset_of!(Operations, record_box) == 64 && offset_of!(Operations, finish) == 72);
 };
 
 /// # Safety
@@ -459,17 +484,18 @@ const _: () = {
 /// retains its slot until the finish callback releases it exactly once.
 /// The view callback must not retain its temporary output pointer. Each
 /// selected box supplies a valid launch for run_box through record_box.
-unsafe fn dispatch_locked(
+unsafe fn dispatch_locked<R>(
     locked: Locked,
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
+    params: impl Fn(u32) -> (u32, R),
+    view: impl Fn(&R, u32, u32) -> (JobView, bool),
 ) -> Outcome {
     let driver = Driver {
         // SAFETY: Preparation visits bounded resource and planned box indices.
         prepare: &|step, i, read| unsafe { (ops.prepare)(context, step, i, read) },
-        // SAFETY: All boxes compiled before the first variant or scratch is used.
-        params: &|used| unsafe { (ops.params)(context, used) },
+        params: &params,
         // SAFETY: Only declared buffer slots are projected by the native reader.
         buffer: &|i| unsafe { (ops.buffer)(context, i) },
         // SAFETY: The same slot is still live. Scratch reserves each copy or clear.
@@ -478,13 +504,7 @@ unsafe fn dispatch_locked(
         bind_storage: &|i| unsafe { (ops.bind_storage)(context, i) },
         // SAFETY: Called only for an address-reading pipeline with a live used list.
         bind_used: &|| unsafe { (ops.bind_used)(context) },
-        view: &|u, used| {
-            let mut view = JobView::default();
-            // SAFETY: The unit is in range. The callback has exclusive access
-            // to this temporary, initialized view until it returns.
-            let mips = unsafe { (ops.view)(context, u, used, &mut view) };
-            (view, mips)
-        },
+        view: &view,
         // SAFETY: The unit was just validated. Reuse an acquired slot or append one.
         bind_unit: &|u, slot, acquire, levels| unsafe {
             (ops.bind_unit)(context, u, slot, acquire, levels)
