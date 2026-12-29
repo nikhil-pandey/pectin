@@ -238,7 +238,12 @@ The table already counts these functions.
   retains pinning, cache maintenance, `run_pair` and interrupt completion.
   At `160a214`, [cache decisions](../crates/driver-gpu/src/submission.rs)
   and [counter deltas and clamping](../crates/driver-gpu/src/performance.rs) moved to Rust. Native code
-  deduplicates mappings and performs cache operations after releasing the lock.
+  continued to deduplicate mappings until `51e4144`. Rust now compacts the pinned spans in place.
+  Only a retained mapping suppresses an alias. Native code performs cache operations after unlocking.
+  At `3e0a65b`, the [queue](../crates/driver-gpu/src/queue.rs) took over overlap, paired retirement and
+  result snapshots. The worker frame grew from 2,576 to 2,624 bytes in both diagnostic modes. Keep
+  the release store and wakeup address intact. Review [shared fault ownership](issues/open/109-gpu-fault-ownership.md)
+  separately from the Rust completion record.
   [The service](../drivers/gpu/v3d_service.cpp) reads the clock and publishes the sampled percentages.
   Preserve the first sample, counter rollback and overlapping renderer and tiler time.
   [Rust cases](../crates/driver-gpu/src/tests.rs) cover wide addresses and lengths directly. The

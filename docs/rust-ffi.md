@@ -5,6 +5,24 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 at `3e0a65b`.** The 26 driver archives match on 470 names. Both links
+select 429 functions and one data symbol with 657 direct branches to those functions. Each includes
+22 GPU names. Cache plans, overlap, paired retirement and result snapshots replace the old cache sync,
+disjoint job, retire and result calls. Of 47 driver units scanned at two optimization levels, only
+[keystore metadata](#driver-callback-tables) yielded possible returns. The 35 linked address loads
+showed no driver policy re-entry.
+
+Neither Darwin architecture showed a project symbol imported from another Rust archive or defined in
+two archives. Both [direct scans](#checking-direct-calls-in-llvm-ir) found zero calls in 114 units across
+53 packages. Each slice has 71 compiler names and 71 Metal device names. [Deferred commands](../crates/graphics-metal/src/recording_ffi/commands.rs)
+retain native observers, object messages and locking.
+
+The compiler had 20 roots with 181 possible callback pairs at `7f620c4` and 19 with 179 pairs at
+`3e0a65b`. AIR and compositor entries had none in either scan. At `5ef1f12`, V3D received
+[`pectin_start_vertex`](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) directly.
+**The function pointer still uses the C ABI between Rust components.** A pointer passed by native code
+does not show up as a Rust archive import. Track it separately from same-crate helper calls.
+
 **December 29, 2026 · Linux ARM64 through `90ad1bd`.** All 26 driver archives matched between hosted and
 freestanding builds at `7362b7c`. The two synthetic links select 430 of 470 names. [NVMe](../crates/driver-nvme/README.md)
 now exports 20 names after combining polled requests, host memory offers, shutdown and admin operations.

@@ -48,6 +48,8 @@ Rust follows the one-second threshold at both limits.
 | P098 | [Wi-Fi image verification expects an older boot layout](098-wifi-image-layout.md) | Wi-Fi | `cc34ed2` | Confirmed | Host only |
 | P103 | [SD recovery can overwrite a pending write](103-sd-recovery-buffer.md) | Storage | `d62631b` | Confirmed | Pending |
 | P104 | [NVMe timeout and DMA mapping lifetime](104-nvme-timeout-mapping.md) | Storage | `077932b` | Inspected | Pending |
+| P108 | [Unchecked growth of the imageblock store list](108-imageblock-snapshot.md) | Compiler | `7f620c4` | Inspected | Host only |
+| P109 | [Shared GPU fault can change before retirement](109-gpu-fault-ownership.md) | GPU | `3e0a65b` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

@@ -168,6 +168,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Polled NVMe and admin](../crates/driver-nvme/README.md) | `2b9845a`, `ce4d164` and `7362b7c` reduced 36 exports to 20. | Verify power transitions, memory ownership, flushes and completion on hardware. |
 | [Pipeline variants](../crates/graphics-compiler/src/render_ffi/variants.rs) | Through `8c618a4`, both compiler slices use 81 production names. | Compare complete shader output, prediction and failure publication. |
 | [AIR and compositor](rust-migration.md#air-and-compositor-production-switches) | Two original files left production. Neither participates in installer source keys. | Verify the signed slices and live shader and display workloads. |
+| [Workgroup passes](../crates/graphics-compiler/src/coarsen_ffi/passes.rs) | At `7f620c4`, both compiler archives define 71 production names, down from 81. | Check imageblock ordering and the [prediction callback](rust-ffi.md#current-interfaces). |
+| [Deferred Metal commands](../crates/graphics-metal/src/recording_ffi/commands.rs) | At `eb095d3`, Rust controls command ownership through completion. | Verify wait retries, release order and parallel replay on both signed slices. |
+| [Queued GPU work](../crates/driver-gpu/README.md) | At `3e0a65b`, four aggregate operations replaced four earlier GPU calls. | Verify cache visibility, overlap, failures and the lifetime of paired jobs. |
 
 ### Changes after d970067
 

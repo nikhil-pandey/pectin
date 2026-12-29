@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `bb10e90` and `7f620c4`, the [compute cache](../crates/graphics-compiler/src/compiler_ffi/cache.rs)
+began driving resource and divergence scans, hoisting, workgroup preparation and imageblock stores.
+Check [allocation of the store list](issues/open/108-imageblock-snapshot.md) before releasing the Mesa
+instructions. At `5ef1f12`, V3D began invoking the [vertex prediction callback](rust-ffi.md#current-interfaces)
+without a native forwarding function. Its C ABI still spans two Rust crates.
+
 At `99eef0a`, [Rust](../crates/graphics-air/src/llvm/translate.rs) took both public entries and the
 [shader lifetime](../crates/graphics-air/src/llvm/ir/entry.rs). Mesa graph and arena access stay in the
 [entry adapter](../crates/graphics-air/native/air_entry_abi.c). The original `air2nir.c` is dormant.
@@ -460,6 +466,11 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
 
 ## Metal headers
+
+At `fb0dcd2` and `eb095d3`, [recording](../crates/graphics-metal/src/recording_ffi.rs) took over
+argument copies, parallel replay, wait and signal sequencing and distinct IOSurface holds.
+[Objective-C](../graphics/metal/device.m) registers observers and owns the autorelease pool, dispatch,
+render tickets and encoder messages. Recheck synchronous wakeups and command abandonment.
 
 The [Metal device](../crates/graphics-metal/README.md#vertex-pulls-and-deferred-commands) defaults to Rust
 render and texture planning. Native code still reads invocation arguments, owns resources and locates the

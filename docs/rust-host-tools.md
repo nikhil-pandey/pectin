@@ -307,6 +307,9 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `3e0a65b`, both 26B131 source keys read 1,264 files. The GPU queue, workgroup passes and deferred
+Metal commands participate. The standalone compiler comparison module stays out of both keys.
+
 At `d0e4610`, both Intel settings of the 26B131 key read 1,258 distinct files. Both keys include
 `air_entry_abi.c`, `compositor_abi.c`, `mfcs.c` and the polled NVMe implementation. Neither reads
 `air2nir.c`, `mfws.c` or `block_io.hpp`. The Metal freshness check follows the new compositor adapter.
