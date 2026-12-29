@@ -33,9 +33,14 @@ directly from [V3D](../graphics-v3d/src/compositor.rs).
 The [draw fields](src/drawing_ffi/inputs.rs) also supply the active shader settings. Rust reads only the
 parameters required by the selected stages, including the copy rectangle and two-plane video matrix.
 The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. Both draws and scanout use
-the same locked cache, including cached compilation failures. The native compiler owns the stable pipeline
-addresses and borrows the program table only after ID assignment finishes. The Objective-C adapter still
-uses `mfws_cprog_ok` when accepting a color program.
+the same locked cache, including cached compilation failures. The Objective-C adapter still uses
+`mfws_cprog_ok` when accepting a color program.
+
+On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
+slot of the stationary native pipeline array. Each Mesa builder stays on the C stack for one synchronous
+[emitter](src/color_nir.rs) call. The fragment emitter borrows the program table after ID assignment.
+[V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure. Only the comparison
+archive exports the two emitters by name.
 
 Draws, hardware clears, deferred clear replay and standalone scanout share the
 [Rust pool](src/pool.rs) under the compositor lock. Replay can rotate the queue, so the pool waits for the

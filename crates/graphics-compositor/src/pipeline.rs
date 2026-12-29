@@ -208,19 +208,12 @@ pub(crate) struct CacheSlot {
     key: u64,
 }
 
-#[repr(u8)]
-enum Target {
-    Color = 0,
-    Blend = 1,
-    Xr10 = 2,
-    Xr10TwoPlane = 3,
-    OnePass = 4,
-}
+use crate::v3d::PipelineTarget as Target;
 
 #[repr(C)]
 pub(crate) struct CompilePlan {
-    components: [u8; 3],
-    target: Target,
+    pub(crate) components: [u8; 3],
+    pub(crate) target: Target,
 }
 
 const _: () = {

@@ -18,6 +18,30 @@ pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tr
 pub use crate::iokit::ffi::note_write;
 pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
+pub use crate::shader::ffi::compile_compositor as compile_pipeline;
+
+/// The three vertex attributes use the same encoding for every target.
+/// The discriminants match the compositor comparison in pipeline.h.
+#[repr(u8)]
+pub enum PipelineTarget {
+    Color = 0,
+    Blend = 1,
+    Xr10 = 2,
+    Xr10TwoPlane = 3,
+    OnePass = 4,
+}
+
+/// # Safety
+/// Supply a stationary native mf_render_pipeline array containing slot.
+pub unsafe fn pipeline_at(table: *mut c_void, slot: u32) -> *mut c_void {
+    // SAFETY: The caller has bounded the slot against this layout-checked array.
+    unsafe {
+        table
+            .cast::<crate::shader::RenderPipeline>()
+            .add(slot as usize)
+            .cast()
+    }
+}
 
 /// Build a description without accessing the borrowed mf_bo.
 pub fn raster(

@@ -224,6 +224,7 @@ bool mf_pipeline_compile(struct mf_device *dev, struct nir_shader *vs, struct ni
                          uint32_t num_vattrs, const uint8_t *vattr_components,
                          bool swap_rb, bool blend, struct mf_render_pipeline *out,
                          FILE *log);
+#if 0 /* Retained with mfv3d_shader.c. The compositor selects these targets in Rust. */
 /* Same, for an R32_UINT render target (FS output: one uint; framebuffer
  * fetch with load_tlb_color_brcm returns the raw 32 bits). */
 bool mf_pipeline_compile_uint(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
@@ -233,6 +234,7 @@ bool mf_pipeline_compile_uint(struct mf_device *dev, struct nir_shader *vs, stru
 bool mf_pipeline_compile_xr10_2p(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
                                  uint32_t num_vattrs, const uint8_t *vattr_components,
                                  struct mf_render_pipeline *out, FILE *log);
+#endif
 /* General 3D pipeline compilation: supports depth-only passes (no color write),
  * 32-bit TMU returns (required for D32F/D24S8/D16/R32F/R32UI sampling via bitmask),
  * and RGBA16F/RGBA8/BGRA8 targets. */
@@ -773,10 +775,12 @@ struct mf_draw {
 /* General pipeline for mf_job_begin_targets passes: 'nrt' colour targets of
  * the given formats (FS output n -> target n; framebuffer fetch reads them).
  * Blending and write masks are per-draw state (struct mf_draw_rt). */
+#if 0 /* Retained with mfv3d_shader.c. The compositor compiles both targets in Rust. */
 bool mf_pipeline_compile_targets(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
                                  uint32_t num_vattrs, const uint8_t *vattr_components,
                                  const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
                                  struct mf_render_pipeline *out, FILE *log);
+#endif
 /* The same in steps, for variants that differ only in their fragment stage:
  * compile the FS (consumes fs), then either compile the vertex stage against
  * it (consumes vs) or borrow the coordinate/vertex shaders of an earlier

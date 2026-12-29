@@ -24,25 +24,40 @@ _Static_assert(sizeof(struct pectin_compile_plan) == 4 && _Alignof(struct pectin
                offsetof(struct pectin_compile_plan, components) == 0 && offsetof(struct pectin_compile_plan, target) == 3,
                "compile plan");
 
-typedef bool (*pectin_compile_fn)(uint32_t slot, uint64_t key, struct pectin_compile_plan plan);
+struct pectin_pipelines;
+struct mf_render_pipeline;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+typedef bool (*pectin_compile_fn)(uint32_t slot, uint64_t key, struct pectin_compile_plan plan);
 uint32_t pectin_cached_pipeline(struct pectin_pipeline_slot slots[PECTIN_PIPELINE_SLOTS], uint64_t key,
                                 pectin_compile_fn compile);
-#else
-/* Both tables are initialized and exclusively available under g_lock.
- * Compilation may inspect the program table, never the cache metadata.
- * The returned native pipeline stays at its slot through all GPU uses. */
+const struct mf_render_pipeline *pectin_pipeline_lookup(const struct pectin_pipelines *, uint64_t key);
+#endif
+
+/* The cache owns one native output per metadata slot under g_lock.
+ * A stage lends its stack builder to the emitter synchronously and
+ * transfers its shader root to V3D, including on compilation failure.
+ * Only the fragment can inspect the program table. No callback reenters
+ * the cache or accesses its metadata. Outputs stay live through GPU use. */
+struct pectin_color_builder;
+struct nir_shader;
+typedef void (*pectin_vertex_emitter)(struct pectin_color_builder);
+typedef void (*pectin_fragment_emitter)(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
 struct pectin_pipelines {
    uint32_t (*programs)[31];
    struct pectin_pipeline_slot (*slots)[PECTIN_PIPELINE_SLOTS];
-   pectin_compile_fn compile;
-   const struct mf_render_pipeline *(*at)(uint32_t slot);
+   struct mf_device *device;
+   struct mf_render_pipeline *pipelines;
+   struct nir_shader *(*vertex)(pectin_vertex_emitter);
+   struct nir_shader *(*fragment)(uint64_t key, pectin_fragment_emitter);
+   uint64_t (*now_us)(void);
+   void (*report)(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions);
 };
-_Static_assert(sizeof(struct pectin_pipelines) == 32 && _Alignof(struct pectin_pipelines) == 8 &&
+_Static_assert(sizeof(struct pectin_pipelines) == 64 && _Alignof(struct pectin_pipelines) == 8 &&
                offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
-               offsetof(struct pectin_pipelines, compile) == 16 && offsetof(struct pectin_pipelines, at) == 24,
+               offsetof(struct pectin_pipelines, device) == 16 && offsetof(struct pectin_pipelines, pipelines) == 24 &&
+               offsetof(struct pectin_pipelines, vertex) == 32 && offsetof(struct pectin_pipelines, fragment) == 40 &&
+               offsetof(struct pectin_pipelines, now_us) == 48 && offsetof(struct pectin_pipelines, report) == 56,
                "pipeline operations");
-#endif
 
 struct pectin_pipeline {
    int op;

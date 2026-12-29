@@ -4,9 +4,12 @@
     reason = "C entry points, locked cache tables and native shader compilation"
 )]
 
+use crate::color_nir::{Builder, pectin_build_fragment, pectin_build_vertex};
 #[cfg(feature = "comparison")]
 use crate::pipeline::Pipeline;
 use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan};
+use core::ffi::c_void;
+use core::ptr::NonNull;
 
 #[cfg(feature = "comparison")]
 // SAFETY: Unique by-value entry point matching pipeline.h.
@@ -87,27 +90,32 @@ unsafe extern "C" fn pectin_video_texels(
     )
 }
 
-type Compile = unsafe extern "C" fn(u32, u64, CompilePlan) -> bool;
+type Vertex = unsafe extern "C" fn(Builder<'_>);
+type Fragment = unsafe extern "C" fn(Builder<'_>, u64, &[u32; 31]);
 
-#[cfg(not(feature = "comparison"))]
 #[repr(C)]
 pub(crate) struct Pipelines {
     programs: *mut [u32; 31],
     slots: *mut [CacheSlot; CACHE_SIZE],
-    compile: Compile,
-    at: unsafe extern "C" fn(u32) -> crate::storage::Handle,
+    device: *mut c_void,
+    pipelines: *mut c_void,
+    vertex: unsafe extern "C" fn(Vertex) -> *mut c_void,
+    fragment: unsafe extern "C" fn(u64, Fragment) -> *mut c_void,
+    now_us: unsafe extern "C" fn() -> u64,
+    report: unsafe extern "C" fn(u64, bool, u64, u32),
 }
 
-#[cfg(not(feature = "comparison"))]
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Pipelines>() == 32 && align_of::<Pipelines>() == 8);
+    assert!(size_of::<Pipelines>() == 64 && align_of::<Pipelines>() == 8);
     assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
-    assert!(offset_of!(Pipelines, compile) == 16 && offset_of!(Pipelines, at) == 24);
+    assert!(offset_of!(Pipelines, device) == 16 && offset_of!(Pipelines, pipelines) == 24);
+    assert!(offset_of!(Pipelines, vertex) == 32 && offset_of!(Pipelines, fragment) == 40);
+    assert!(offset_of!(Pipelines, now_us) == 48 && offset_of!(Pipelines, report) == 56);
 };
 
-#[cfg(not(feature = "comparison"))]
 impl Pipelines {
+    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock with the color programs exclusively available. Each
     /// texture projection may inspect the draw and diagnostic switches only.
@@ -122,19 +130,58 @@ impl Pipelines {
     }
 
     /// # Safety
+    /// Hold g_lock and supply a fresh cache slot. Each native builder must
+    /// synchronously lend one fresh NIR builder to its emitter and transfer
+    /// the resulting root. Neither emitter can retain the builder.
+    unsafe fn compile(&self, index: u32, key: u64, plan: CompilePlan) -> bool {
+        // SAFETY: This unused output is in the disjoint native pipeline array.
+        let out = unsafe { crate::v3d::pipeline_at(self.pipelines, index) };
+        // SAFETY: Clock and log callbacks are synchronous and do not reenter.
+        let start = unsafe { (self.now_us)() };
+        // SAFETY: Mesa retains each builder on its native stack while Rust
+        // emits the shader. Fragment emission reads the completed ID table.
+        let vs = unsafe { (self.vertex)(pectin_build_vertex) };
+        // SAFETY: The two roots are independent, each transferred exactly once.
+        let fs = unsafe { (self.fragment)(key, pectin_build_fragment) };
+        // SAFETY: The device owns the output through retirement. V3D consumes
+        // both shader roots even when a stage fails to compile.
+        let count = unsafe {
+            crate::v3d::compile_pipeline(self.device, [vs, fs], &plan.components, plan.target, out)
+        };
+        // SAFETY: Read the clock after both stages and report only copied values.
+        unsafe {
+            let elapsed = (self.now_us)().wrapping_sub(start);
+            (self.report)(key, count.is_some(), elapsed, count.unwrap_or(0));
+        }
+        count.is_some()
+    }
+
+    /// # Safety
     /// Hold g_lock with the cache metadata exclusively available and no
     /// outstanding program borrow. Compilation cannot reenter this lookup.
     pub(crate) unsafe fn lookup(&self, key: u64) -> crate::storage::Handle {
         // SAFETY: pipeline.h grants exclusive access to all initialized slots.
         let slots = unsafe { &mut *self.slots };
         let index = pipeline::cached_pipeline(slots, key, |index, plan| {
-            // SAFETY: The disjoint native array has a pipeline for each slot.
-            // The compiler may read the program table while populating it.
-            unsafe { (self.compile)(index, key, plan) }
+            // SAFETY: The disjoint native array has an unused output at index.
+            unsafe { self.compile(index, key, plan) }
         })?;
         // SAFETY: Only a successfully compiled, bounded slot can be returned.
-        unsafe { (self.at)(index) }
+        NonNull::new(unsafe { crate::v3d::pipeline_at(self.pipelines, index) })
     }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the same locked cache and builder callbacks required by lookup.
+// SAFETY: Sole comparison entry for the retained get_pipe adapter.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pipeline_lookup(
+    pipelines: &Pipelines,
+    key: u64,
+) -> crate::storage::Handle {
+    // SAFETY: The caller holds g_lock throughout this cache request.
+    unsafe { pipelines.lookup(key) }
 }
 
 #[cfg(feature = "comparison")]
@@ -147,7 +194,7 @@ impl Pipelines {
 unsafe extern "C" fn pectin_cached_pipeline(
     slots: *mut [CacheSlot; CACHE_SIZE],
     key: u64,
-    compile: Compile,
+    compile: unsafe extern "C" fn(u32, u64, CompilePlan) -> bool,
 ) -> u32 {
     // SAFETY: The caller exclusively lends all initialized slots under g_lock.
     let slots = unsafe { &mut *slots };

@@ -351,7 +351,8 @@ static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 
 #include "color_nir.h"
 
-static nir_shader *
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+static inline nir_shader *
 build_vs(void)
 {
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
@@ -359,18 +360,38 @@ build_vs(void)
    return b.shader;
 }
 
-static nir_shader *
+static inline nir_shader *
 build_fs(uint64_t key)
 {
    nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_fs");
    pectin_build_fragment(color_builder(&b), key, g_cprogs);
    return b.shader;
 }
+#endif
+
+static nir_shader *
+vertex_shader(pectin_vertex_emitter emit)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
+   emit(color_builder(&b));
+   return b.shader;
+}
+
+static nir_shader *
+fragment_shader(uint64_t key, pectin_fragment_emitter emit)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_fs");
+   emit(color_builder(&b), key, g_cprogs);
+   return b.shader;
+}
 
 /* The locked cache owns the same slot in both arrays for the life of the device. */
 static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
 static struct mf_render_pipeline g_pipes[PECTIN_PIPELINE_SLOTS];
+_Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_render_pipeline) == 8,
+               "native pipeline array stride");
 
+#if 0 /* Retain the previous compiler and cache calls for upstream changes. */
 static bool
 compile_pipe(uint32_t slot, uint64_t key, struct pectin_compile_plan plan)
 {
@@ -421,6 +442,27 @@ pipeline_at(uint32_t slot)
 static const struct pectin_pipelines g_pipelines = {
    .programs = &g_cprogs, .slots = &g_pipe_slots, .compile = compile_pipe, .at = pipeline_at,
 };
+#endif
+#endif
+
+static void
+log_pipeline(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions)
+{
+   logf_("mfws: pipeline 0x%010llx %s (%llu us, fs %u QPU instructions)", (unsigned long long)key,
+         ok ? "compiled" : "FAILED", (unsigned long long)elapsed_us, instructions);
+}
+
+static const struct pectin_pipelines g_pipelines = {
+   .programs = &g_cprogs, .slots = &g_pipe_slots, .device = &g_dev, .pipelines = g_pipes,
+   .vertex = vertex_shader, .fragment = fragment_shader, .now_us = now_us, .report = log_pipeline,
+};
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+static const struct mf_render_pipeline *
+get_pipe(uint64_t key)
+{
+   return pectin_pipeline_lookup(&g_pipelines, key);
+}
 #endif
 
 /* ---- batches ---------------------------------------------------------------- */

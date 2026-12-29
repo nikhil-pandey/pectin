@@ -444,6 +444,50 @@ pub(crate) unsafe fn compile_diagnostic(
     }
 }
 
+/// # Safety
+/// Transfer both live NIR roots and supply a live mf_device and exclusive
+/// output slot. Both roots are consumed, including on compilation failure.
+/// Retain a successful pipeline until its final use by the device.
+pub unsafe fn compile_compositor(
+    dev: *mut c_void,
+    [vs, fs]: [*mut c_void; 2],
+    components: &[u8; 3],
+    target: crate::compositor::PipelineTarget,
+    out: *mut c_void,
+) -> Option<u32> {
+    use crate::compositor::PipelineTarget;
+    let mut targets = Targets::default();
+    match target {
+        PipelineTarget::Color => {}
+        PipelineTarget::Blend => targets.blend = true,
+        PipelineTarget::Xr10 => targets.mode = Target::Unsigned,
+        PipelineTarget::Xr10TwoPlane => targets.mode = Target::Xr10,
+        // The copy shader writes the same 16-bit floats to both targets.
+        // The tile buffer converts the second store to eight bits.
+        PipelineTarget::OnePass => targets.formats = &[crate::job::format::RGBA16F; 2],
+    }
+    let out = out.cast::<RenderPipeline>();
+    // SAFETY: The compositor lends three attributes and an exclusive slot.
+    // These pipelines need no sample state, prediction callback or compiler log.
+    let ok = unsafe {
+        compile(
+            dev.cast(),
+            vs,
+            fs,
+            3,
+            components.as_ptr(),
+            targets,
+            null_mut(),
+            None,
+            null_mut(),
+            out,
+            null_mut(),
+        )
+    };
+    // SAFETY: Only a successful compile provides the fragment instruction count.
+    ok.then(|| unsafe { (*out).fs.qpu_count })
+}
+
 macro_rules! render_export {
     ($name:ident, $($param:ident : $ty:ty),* => $targets:expr) => {
         /// # Safety
@@ -462,11 +506,8 @@ macro_rules! render_export {
 
 render_export!(mf_pipeline_compile, swap: bool, blend: bool =>
     Targets { swap, blend, ..Targets::default() });
-render_export!(mf_pipeline_compile_uint, => Targets { mode: Target::Unsigned, ..Targets::default() });
-render_export!(mf_pipeline_compile_xr10_2p, => Targets { mode: Target::Xr10, ..Targets::default() });
 render_export!(mf_pipeline_compile_3d, swap: bool, blend: bool, depth_only: bool, mask: u32 =>
     Targets { swap, blend, depth_only, mask, ..Targets::default() });
-render_export!(mf_pipeline_compile_targets, formats: *const u32, n: u32, mask: u32 => targets(formats, n, mask));
 
 /// # Safety
 /// Follow compile's contract for the transferred fragment shader, callback
