@@ -2,6 +2,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../../crates/graphics-metal/native/encoder.h"
+#endif
 
 // The encoder owns the copy. Reuse a large allocation across draws while
 // keeping small constants in the slot itself. Only length marks a live copy.
@@ -18,10 +21,19 @@ static inline const uint8_t *pectin_inline_bytes(const PectinInlineData *slot) {
 
 static inline void pectin_inline_copy(PectinInlineData *slot, const void *bytes, size_t length) {
     slot->length = 0;
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (!bytes) return;
+    const PectinMetalInlineCopy copy = pectin_metal_inline_copy(length, slot->capacity, sizeof(slot->local));
+    if (copy == PectinInlineEmpty) return;
+    uint8_t *dst = slot->local;
+    if (copy != PectinInlineLocal) {
+        if (copy == PectinInlineGrow) {
+#else
     if (!bytes || !length || length > UINT32_MAX) return;
     uint8_t *dst = slot->local;
     if (length > sizeof(slot->local)) {
         if (length > slot->capacity) {
+#endif
             uint8_t *p = realloc(slot->large, length);
             if (!p) return;
             slot->large = p;

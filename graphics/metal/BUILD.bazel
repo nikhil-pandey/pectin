@@ -5,6 +5,8 @@ exports_files(
 
 exports_files(
     [
+        "arguments.h",
+        "encoder/geometry.h",
         "pixels.h",
         "transfer.h",
     ],

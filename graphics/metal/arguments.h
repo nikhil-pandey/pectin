@@ -2,25 +2,44 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../crates/graphics-metal/native/encoder.h"
+#endif
 
 // The fixed Metal argument record stores addresses, opaque resource IDs
 // and sampler presence in eight-byte fields. Client offsets may be unaligned.
 enum { PECTIN_ARGUMENT_BYTES = 512, PECTIN_ARGUMENT_ALIGN = 8 };
 
 static inline size_t pectin_argument_offset(size_t offset, size_t element) {
+#ifdef PECTIN_RUST_METAL_RENDER
+    return pectin_metal_argument_offset(offset, element, PECTIN_ARGUMENT_BYTES, false);
+#else
     if (element > (SIZE_MAX - offset) / PECTIN_ARGUMENT_BYTES) return SIZE_MAX;
     return offset + element * PECTIN_ARGUMENT_BYTES;
+#endif
 }
 
 static inline uint8_t *pectin_argument_slot(void *bytes, size_t length, size_t offset, size_t index) {
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (!bytes) return NULL;
+    const PectinMetalRecord record = pectin_metal_record(length, offset, index, sizeof(uint64_t), sizeof(uint64_t));
+    return record.valid ? (uint8_t *)bytes + record.offset : NULL;
+#else
     if (!bytes || length < offset || index >= (length - offset) / sizeof(uint64_t)) return NULL;
     return (uint8_t *)bytes + offset + index * sizeof(uint64_t);
+#endif
 }
 
 // A field of a record that a shader's struct describes
 static inline uint8_t *pectin_argument_at(void *bytes, size_t length, size_t offset, size_t field, size_t size) {
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (!bytes) return NULL;
+    const PectinMetalRecord record = pectin_metal_record(length, offset, field, 1, size);
+    return record.valid ? (uint8_t *)bytes + record.offset : NULL;
+#else
     if (!bytes || length < offset || length - offset < field || length - offset - field < size) return NULL;
     return (uint8_t *)bytes + offset + field;
+#endif
 }
 
 static inline void pectin_encode(uint8_t *field, uint64_t value) {
@@ -35,6 +54,20 @@ typedef struct {
 
 enum { PECTIN_SAMPLER_TAG = 0x534d };
 
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../crates/graphics-metal/native/sampler.h"
+
+static inline uint64_t pectin_sampler_id(const PectinSampler *s) {
+    return pectin_metal_sampler_id(*s);
+}
+
+static inline int pectin_find_sampler(uint64_t id, PectinSampler *s) {
+    const PectinMetalDecodedSampler result = pectin_metal_decode_sampler(id);
+    if (!result.valid) return 0;
+    *s = result.sampler;
+    return 1;
+}
+#else
 static inline uint64_t pectin_sampler_lod(float lod) {
     return lod >= 4095 / 256.0f ? 4095 : lod > 0 ? (uint64_t)(lod * 256 + 0.5f) : 0;
 }
@@ -57,6 +90,7 @@ static inline int pectin_find_sampler(uint64_t id, PectinSampler *s) {
     };
     return 1;
 }
+#endif
 
 // IDs cross the boundary between the argument encoder and compositor.
 // The low word contains 20 generation bits and 12 slot bits. The tag and
@@ -81,11 +115,17 @@ static inline unsigned pectin_texture_slot(uint64_t id) {
 // The device holds its lock until lookup has also retained the result.
 // Entries themselves do not own a retain on textures.
 static inline uint64_t pectin_publish_texture(PectinTextureTable *table, void *object) {
+#ifdef PECTIN_RUST_METAL_RENDER
+    _Static_assert(PECTIN_TEXTURE_SLOTS == 4096, "Metal texture identifier slot width");
+    const uint64_t id = pectin_metal_texture_id(++table->issued);
+    const unsigned index = pectin_texture_slot(id);
+#else
     const uint32_t number = 1u + ++table->issued; // first token is 2
     const unsigned slot = pectin_texture_slot(number);
     const uint32_t generation = number / PECTIN_TEXTURE_SLOTS;
     const unsigned index = slot ? slot : 1;
     const uint64_t id = pectin_texture_tag | (generation ? generation : 1) * PECTIN_TEXTURE_SLOTS | index;
+#endif
     table->slots[index] = (PectinTextureEntry){id, object};
     return id;
 }

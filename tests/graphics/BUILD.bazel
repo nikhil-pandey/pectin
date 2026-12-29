@@ -7,16 +7,32 @@ config_setting(
     values = {"copt": "-fsanitize=address,undefined"},
 )
 
+METAL_HEADERS = {
+    "arguments": ["//graphics/metal:arguments.h"],
+    "geometry": ["//graphics/metal:encoder/geometry.h"],
+    "transfer": [
+        "//crates/graphics-metal:native/transfer.h",
+        "//graphics/metal:pixels.h",
+        "//graphics/metal:transfer.h",
+    ],
+}
+
+METAL_RUST_HEADERS = {
+    "arguments": [
+        "//crates/graphics-metal:native/encoder.h",
+        "//crates/graphics-metal:native/sampler.h",
+    ],
+    "geometry": ["//crates/graphics-metal:native/encoder.h"],
+    "transfer": [],
+}
+
 [
     cc_test(
-        name = "transfer_" + implementation,
+        name = component + "_" + implementation,
         size = "small",
-        srcs = [
-            "test_transfer.c",
-            "//crates/graphics-metal:native/transfer.h",
-            "//graphics/metal:pixels.h",
-            "//graphics/metal:transfer.h",
-        ],
+        srcs = ["test_" + component + ".c"] + METAL_HEADERS[component] + (
+            METAL_RUST_HEADERS[component] if implementation == "rust" else []
+        ),
         copts = [
             "-Igraphics/metal",
             "-UNDEBUG",
@@ -27,10 +43,13 @@ config_setting(
             ":sanitize": ["asan"],
             "//conditions:default": [],
         }),
-        local_defines = ["PECTIN_RUST_METAL_TEXTURE"] if implementation == "rust" else [],
+        local_defines = [
+            "PECTIN_RUST_METAL_TEXTURE" if component == "transfer" else "PECTIN_RUST_METAL_RENDER",
+        ] if implementation == "rust" else [],
         visibility = ["//crates/graphics-metal:__pkg__"],
         deps = ["//crates/graphics-metal:device"] if implementation == "rust" else [],
     )
+    for component in METAL_HEADERS
     for implementation in [
         "c",
         "rust",

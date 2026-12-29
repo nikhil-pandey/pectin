@@ -3,7 +3,11 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    ["native/transfer.h"],
+    [
+        "native/encoder.h",
+        "native/sampler.h",
+        "native/transfer.h",
+    ],
     visibility = ["//tests/graphics:__pkg__"],
 )
 
@@ -23,6 +27,8 @@ rust_static_library(
         "src/device.rs",
         "src/draw.rs",
         "src/draw_ffi.rs",
+        "src/encoder.rs",
+        "src/encoder_ffi.rs",
         "src/texture.rs",
         "src/texture_ffi.rs",
         "src/transfer.rs",
@@ -101,6 +107,10 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//tests/graphics:arguments_c",
+        "//tests/graphics:arguments_rust",
+        "//tests/graphics:geometry_c",
+        "//tests/graphics:geometry_rust",
         "//tests/graphics:transfer_c",
         "//tests/graphics:transfer_rust",
         "//tests/metal:slice_cpp",

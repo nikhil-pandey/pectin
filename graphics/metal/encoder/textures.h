@@ -1,4 +1,7 @@
 #pragma once
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../../crates/graphics-metal/native/encoder.h"
+#endif
 
 // Private state of the manually reference-counted Metal render encoder.
 // Each bound slot owns one reference. Indirect resources are a separate
@@ -28,8 +31,13 @@ static void pectin_set_textures(PectinEncoderTextures *set, PectinTextureStage s
                                 NSUInteger first, NSUInteger count, const id *textures) {
     const bool fragment = stage == PECTIN_BIND_FRAGMENT;
     const unsigned limit = fragment ? PECTIN_FRAGMENT_TEXTURES : PECTIN_VERTEX_TEXTURES;
+#ifdef PECTIN_RUST_METAL_RENDER
+    count = pectin_metal_texture_count(first, count, limit);
+    if (!count) return;
+#else
     if (first >= limit) return;
     if (count > limit - first) count = limit - first;
+#endif
     PectinV3DTexture **slots = fragment ? set->fragment : set->vertex;
     for (unsigned i = 0; i < count; ++i) {
         const unsigned slot = (unsigned)first + i;

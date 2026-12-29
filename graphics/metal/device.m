@@ -4423,7 +4423,14 @@ static uint64_t rv_arg_word(const struct mfcs_arg_resource *r, PectinV3DBuffer *
         off = r->offset;
     }
     uint64_t word = 0;
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (bytes) {
+        const PectinMetalRecord record = pectin_metal_record(len, off, 0, 1, sizeof(word));
+        if (record.valid) memcpy(&word, bytes + record.offset, sizeof(word));
+    }
+#else
     if (bytes && len >= sizeof(word) && off <= len - sizeof(word)) memcpy(&word, bytes + off, sizeof(word));
+#endif
     return word;
 }
 static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
@@ -5147,10 +5154,19 @@ static NSUInteger argument_type_offset(id type, NSUInteger index) {
         offset += [member offset];
         type = [member structType];
         for (id array = [member arrayType]; array; array = [array elementArrayType]) {
+#ifdef PECTIN_RUST_METAL_RENDER
+            const NSUInteger ids = argument_element_ids(array);
+            const PectinMetalArrayElement next = pectin_metal_array_element(index, ids, [array arrayLength]);
+            if (next.element == SIZE_MAX) return SIZE_MAX;
+            index = next.index;
+            const NSUInteger stride = [array stride] ? [array stride] : sizeof(uint64_t);
+            offset = pectin_metal_argument_offset(offset, next.element, stride, true);
+#else
             const NSUInteger ids = argument_element_ids(array), element = ids ? index / ids : SIZE_MAX;
             if (element >= [array arrayLength]) return SIZE_MAX;
             index %= ids;
             offset += element * ([array stride] ? [array stride] : sizeof(uint64_t));   /* Metal gives resources no stride */
+#endif
             type = [array elementStructType];
         }
         if (!type) return index ? SIZE_MAX : offset;
@@ -5183,7 +5199,12 @@ PECTIN_RESOLVE_FALLBACK
     _argOff = off;
 }
 - (void)setArgumentBuffer:(id)buf startOffset:(NSUInteger)off arrayElement:(NSUInteger)el {
+#ifdef PECTIN_RUST_METAL_RENDER
+    const NSUInteger stride = _type ? _size : PECTIN_ARGUMENT_BYTES;
+    [self setArgumentBuffer:buf offset:pectin_metal_argument_offset(off, el, stride, _type != nil)];
+#else
     [self setArgumentBuffer:buf offset:_type ? off + el * _size : pectin_argument_offset(off, el)];
+#endif
 }
 - (void)setBuffer:(id)buf offset:(NSUInteger)off atIndex:(NSUInteger)idx {
     uint8_t *field = argument_field(self, idx, sizeof(uint64_t));

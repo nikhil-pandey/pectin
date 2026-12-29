@@ -8,26 +8,45 @@
 // Configuration byte 2 selects the layout. Vertex constant fc_base_color
 // (index 1) selects normalized bytes instead of half precision.
 typedef enum { PECTIN_SURFACE_VERTEX, PECTIN_LINE_VERTEX, PECTIN_POINT_VERTEX } PectinVertexKind;
-typedef struct {
+typedef struct PectinGeometry {
     PectinVertexKind kind;
     unsigned stride, colorOffset;
     bool packed;
 } PectinGeometry;
 
+#ifdef PECTIN_RUST_METAL_RENDER
+#include "../../../crates/graphics-metal/native/encoder.h"
+_Static_assert(sizeof(PectinGeometry) == 16 && _Alignof(PectinGeometry) == 4 &&
+               offsetof(PectinGeometry, kind) == 0 && offsetof(PectinGeometry, stride) == 4 &&
+               offsetof(PectinGeometry, colorOffset) == 8 && offsetof(PectinGeometry, packed) == 12 &&
+               PECTIN_SURFACE_VERTEX == 0 && PECTIN_LINE_VERTEX == 1 && PECTIN_POINT_VERTEX == 2,
+               "Metal vertex layout");
+#endif
+
 static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t length, bool packed) {
     if (!config || length < 3) return (PectinGeometry){0};
+#ifdef PECTIN_RUST_METAL_RENDER
+    return pectin_metal_geometry(config[2], packed);
+#else
     switch (config[2]) {
         case PECTIN_SURFACE_VERTEX: return (PectinGeometry){PECTIN_SURFACE_VERTEX, 48, 32, packed};
         case PECTIN_LINE_VERTEX: return (PectinGeometry){PECTIN_LINE_VERTEX, packed ? 12u : 16u, 8, packed};
         case PECTIN_POINT_VERTEX: return (PectinGeometry){PECTIN_POINT_VERTEX, 16, 12, true};
         default: return (PectinGeometry){0};
     }
+#endif
 }
 
 static inline const uint8_t *pectin_record_at(PectinGeometry layout, const uint8_t *base,
                                                size_t bytes, size_t index) {
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (!base) return NULL;
+    const PectinMetalRecord record = pectin_metal_record(bytes, 0, index, layout.stride, layout.stride);
+    return record.valid ? base + record.offset : NULL;
+#else
     if (!base || !layout.stride || index >= bytes / layout.stride) return NULL;
     return base + index * layout.stride;
+#endif
 }
 
 static inline bool pectin_vertex(PectinGeometry layout, const uint8_t *base, size_t bytes,
