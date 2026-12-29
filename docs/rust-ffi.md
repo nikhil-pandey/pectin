@@ -5,6 +5,12 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `d62631b`.** The 26 driver archives agree on 487 project names.
+At `460c128`, [SD request submission](../crates/driver-sdhci/src/ffi/io.rs) replaced `pectin_sdhci_adma`
+with `pectin_sdhci_issue`. At `d62631b`, [inspection](../crates/driver-sdhci/src/ffi/inspect.rs) replaced
+`pectin_storage_inspect` and `pectin_sdhci_retry` with `pectin_sdhci_inspect`. The repair assertions
+[now call Rust](../crates/driver-block/src/gpt/tests.rs). SDHCI supplies nine names and storage eight.
+
 **December 29, 2026 · Linux ARM64 · `cf2a955`.** The 26 hosted and freestanding driver archives
 agree on 488 names. SDHCI supplies nine. At `cf1ce10`, `pectin_sdhci_identify` replaced the capacity,
 version, command and two power operations. At `cf2a955`, `pectin_sdhci_initialize` replaced identify,
@@ -34,13 +40,13 @@ Neither name appears in the hosted or freestanding sets. See [driver callback ta
 
 **December 29, 2026 · Linux ARM64 · `a10e5d7`.** All 26 driver archives have the same 501 project names
 in hosted Bazel, bare-metal Bazel and bare-metal Cargo builds.
-At `1fe7d57`, [storage requests](../crates/driver-storage/src/block.rs)
+At `1fe7d57`, [storage requests](../crates/driver-block/src/block.rs)
 retired `pectin_storage_buffered`. NVMe still checks top-level mapping eligibility with `pectin_storage_direct`.
 At `a10e5d7`, [NVMe trim](../crates/driver-nvme/src/trim.rs) retired `pectin_nvme_deallocate`.
 Queue startup and trim use [PCIe DMA conversion](../crates/platform-pcie/src/lib.rs) directly.
 
 **December 29, 2026 · Linux ARM64 · `a49035a`.** The 26 hosted driver archives and 26 freestanding
-archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
+archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-sdhci/src/ffi/inspect.rs)
 replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
 and `pectin_storage_root_entry` with `pectin_storage_inspect`. Neither former partition helper remains
 as a hosted-only export.
@@ -96,7 +102,9 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After verification reads at `687344d`, checked at `5e98037` | 455 | 454 | 1 | 710 |
 | After SD transfer engines at `274b010` | 454 | 453 | 1 | 708 |
 | After SD identification at `cf1ce10` and texture binding at `28024b1` | 450 | 449 | 1 | 697 |
-| After SD initialization at `cf2a955` | 448 | 447 | 1 | 696 |
+| After SD initialization at `cf2a955` and shared block requests at `3c38ea7` | 448 | 447 | 1 | 696 |
+| After SD submission at `460c128` | 448 | 447 | 1 | 693 |
+| After SD inspection at `d62631b` | 447 | 446 | 1 | 692 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -158,6 +166,14 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `b3f657a`, [texture transfers](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) left
+118 compiler exports in production and 214 in comparisons. Native imports fell to 93 with
+diagnostics off and 96 with them on. The same 24 roots reached 233 candidate pairs, including 58
+ending in a `pectin_*` name through 34 distinct final calls. The production compositor and V3D
+backend no longer export `mf_surface_init_miptree_level`, `mf_tfu_raster_to_uif` or `mf_miptree_layout`.
+The compositor comparison includes the TFU operation for blur. The prepared archive also includes
+mip layout. Only job parity needs all three.
 
 At `28024b1`, render and compute began calling [acquisition](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs)
 directly. Job lookup and budget moved to [comparisons](../crates/graphics-compiler/src/shadow_ffi/comparison.rs).
@@ -370,6 +386,13 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `4d2a62c`, the Metal device imported 66 operations including [blur](../crates/graphics-metal/native/blur.h).
+The [integral fixture](../tests/graphics/test_integral.c) uses the production table builder. The half
+check runs [in Rust](../crates/graphics-metal/src/integral/tests.rs) without a comparison export.
+At `9f76064`, [raster setup](../crates/graphics-metal/native/window.h) brought the count to 67.
+At `d543941`, [vertex inputs](../crates/graphics-metal/native/projection.h) replaced source lookup and
+geometry selection with one call. Geometry is available separately only to the comparison fixture.
 
 At `a5020c2`, [fragment slot 1](../crates/graphics-metal/native/uniform.h) added field selection,
 stage reads and color setup. Both Metal architectures use 58 imports with either diagnostic setting.
@@ -645,7 +668,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 | Caller | Native step | Destination or next check |
 | --- | --- | --- |
 | Fan, LED, two HEVC calls and four RP1 calls | [Tree view](../crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
-| [Card inspection](../crates/driver-storage/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | The controller calls Rust for attempt and recovery policy. Preserve the lock, DMA completion and read-back. No callback is needed to classify a GPT entry. |
+| [Card inspection](../crates/driver-block/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | At `d62631b`, the SD driver began calling retry directly. The one-sector header copy stays native for x18. Preserve the lock, DMA completion and read-back. |
 | [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
 | [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](../platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
 | [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](../graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
@@ -795,6 +818,15 @@ At `cf1ce10` and `28024b1`, both modes had 27 possible pairs after excluding the
 At `cf2a955`, all ten pairs from SD negotiation and retry disappeared. Of the remaining 17,
 one starts at `pectin_storage_inspect` and 16 at `pectin_storage_issue`. Following only the 35 address
 loads in the linked object found the inspection route alone. Keep checking the callback tables too.
+
+At `460c128`, the same table scan found 16 pairs. At `d62631b`, the inspection route was gone and
+only 15 remained after excluding the keystore metadata. All 15 start at `pectin_storage_issue` and
+end in NVMe. The 35 address loads alone yielded no candidates. Manually follow the trim submission
+path as well. A scan that misses a registered callback cannot establish its absence.
+
+The two direct scans at `d62631b` included 112 Cargo units from 53 packages plus the Metal device
+and its test binary, which have a separate Bazel crate root. Neither scan found a Rust call through
+a C symbol defined by Rust.
 
 ### Boundaries that still have native consumers
 

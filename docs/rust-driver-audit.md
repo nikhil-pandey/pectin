@@ -268,6 +268,13 @@ The table already counts these functions.
   took over CMD12, retuning, health and speed reduction. Count a command only once across recovery.
   Check both card identity and capacity after initialization and restore the original read-only state.
   The native driver still owns each DMA or programmed transfer and the initialization callback.
+- **SD requests and inspection.** At `3c38ea7`, two separate kernel archives began using
+  [driver-block](../crates/driver-block/). At `460c128`, [submission](../crates/driver-sdhci/src/ffi/io.rs)
+  began checking liveness per chunk. Direct DMA borrows its physical runs only through the attempt.
+  Raw requests always use the controller buffer. At `d62631b`, [inspection](../crates/driver-sdhci/src/ffi/inspect.rs)
+  began using retry directly. End every sector borrow before starting another transfer. Native code copies
+  the verified 512-byte header because the freestanding slice copy and the byte loop both used x18.
+  Track [write data during a speed reduction](issues/open/103-sd-recovery-buffer.md) separately.
 - **SD initialization.** At `cf1ce10`, [identification](../crates/driver-sdhci/src/start.rs) took over
   card activation and the CMD11 voltage change decision. Publish CID, RCA and capacity as each succeeds.
   Read SCR and SD Status independently. At `cf2a955`, [recovery](../crates/driver-sdhci/src/ffi/retry.rs)
@@ -282,7 +289,7 @@ The table already counts these functions.
   Finish writing the descriptor table before cache maintenance. A programmed block error
   acknowledges status without reading command diagnostics. The controller retains mapped memory,
   volatile block transfers, barriers, timers and kernel logging.
-- **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
+- **Block transfers.** At `1fe7d57`, [one request](../crates/driver-block/src/block.rs) started
   handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
   every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations
   succeed. The [controller](../crates/driver-storage/README.md) retains live locks, DMA and copies.
@@ -302,12 +309,12 @@ The table already counts these functions.
   [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
   Test media and repaired headers still use the
   [original checksum](../drivers/storage/sdhci/card_layout.hpp) for comparison.
-  At `647777a`, [driver-storage](../crates/driver-storage/src/gpt/card.rs) took over the complete inspection,
+  At `647777a`, [the partition code](../crates/driver-block/src/gpt/card.rs) took over the complete inspection,
   including backup eligibility, reconstruction, comparison with the recorded GPT-order UUID and read-back.
   The [controller adapter](../crates/driver-sdhci/native/card_layout.hpp) still copies the verified header
   and completes each transfer before Rust borrows the buffer. The native copy avoids the
   [reserved-register constraint](issues/open/082-reserved-register.md).
-  The checksum case moved into the [storage cases](../crates/driver-storage/src/gpt/tests.rs).
+  The checksum case moved into the [storage cases](../crates/driver-block/src/gpt/tests.rs).
   Rust now interprets [card presence and voltage replies](../crates/driver-sdhci/src/card.rs), checks card
   identity during recovery, applies the [reduced speed limit](../crates/driver-sdhci/src/bus.rs) and plans
   [ADMA and PIO attempts](../crates/driver-sdhci/src/transfer.rs), including stop commands and retuning.

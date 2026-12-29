@@ -77,6 +77,13 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `b3f657a`, [shared V3D transfer encoding](../crates/graphics-layout/src/transfer.rs) replaced
+calls through the surface and texture format unit (TFU) interfaces. The
+[compiler loop](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) synchronizes the source once
+for a mip chain. It records the original byte counts before suppressing redundant synchronization.
+Failed submissions write a zero receipt. Rejected encodings leave the receipt alone. The V3D backend
+owns the shared counters, the mapping and the actual submission.
+
 At `28024b1`, compute and render began using the same [texture binding](../crates/graphics-compiler/src/texture/tmu.rs)
 and [acquisition](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs) code. Estimate missing render
 units before splitting a job. Enforce the format match when binding. Compute needs each copy before use.
@@ -258,6 +265,14 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `4d2a62c`, [blur and glass](../crates/graphics-metal/src/blur.rs) began using a
+[Rust integral image](../crates/graphics-metal/src/integral.rs) after native synchronization.
+[P102](issues/fixed/102-blur-exposure.md) covers the bound exposure offset. At `9f76064`, the
+[raster plan](../crates/graphics-metal/src/window.rs) began limiting the destination to complete
+rows and pixels before clipping. At `d543941`, [vertex preparation](../crates/graphics-metal/src/vertex.rs)
+took over index width and count, source selection, matrix flags and generic geometry. Keep the slot 1
+lookup after the matrix checks. Log shape layout before rejecting a missing record.
 
 At `a5020c2`, the [uniform decoder](../crates/graphics-metal/src/uniform.rs) took over fragment slot 1.
 Use the all-float layout only for inline data of at least 384 bytes. A bound buffer of the same size
@@ -486,7 +501,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 | Starting points | Remaining decision or constraint |
 | --- | --- |
 | [Camera](../crates/driver-camera/native/rp1.hpp), [audio](../crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
-| [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-storage/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
+| [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-block/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
 | [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and

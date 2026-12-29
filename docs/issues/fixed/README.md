@@ -117,6 +117,7 @@ reference when evaluating the effect of the rewrite.
 | P096 | [Match the HEVC provider’s scripted software callbacks to the engine table](096-hevc-provider-callbacks.md) | Test | `54d7555` | Confirmed | Host only |
 | P100 | [Tag NVMe submissions without a copy that uses x18](100-nvme-command-copy.md) | Build | `7891679` | Confirmed | Host only |
 | P101 | [Check vertex count and validity before logging](101-vertex-diagnostics.md) | Metal | `5e98037` | Confirmed | Pending |
+| P102 | [Check the offset before reading blur exposure](102-blur-exposure.md) | Metal | `4d2a62c` | Confirmed | Pending |
 
 ## macOS host verification
 

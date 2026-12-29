@@ -307,6 +307,12 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `3c38ea7`, the installer began tracking [driver-block](../crates/driver-block/) in both modes.
+The GPT tests moved with their owner. SD command tests, the new half conversion tests and the
+retained native integral header stay outside the key. At `d62631b`, both modes counted 1,245 inputs,
+including 759 crate files. All 37 changed runtime Rust files and 15 native inputs since `bb3a295`
+changed both keys. All 142 exclusions stayed inert, including the host-only V3D diagnostic.
+
 At `28024b1` and `cf2a955`, both settings covered 1,234 inputs, including 747 crate files.
 All 139 exclusions stayed inert. Relative to `ec2f421`, changing each of 27 Rust and 13 native files
 at the first revision and 28 Rust and 15 native files at the second changed both runtime keys.

@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 28 | 17 |
-| [Fixed and improved](fixed/README.md) | 73 | 28 |
+| [Open](open/README.md) | 29 | 18 |
+| [Fixed and improved](fixed/README.md) | 74 | 29 |
 
 ## Apple silicon findings
 
@@ -105,6 +105,7 @@ Record each result separately, including passes that leave a suspected failure u
 | USB input on the 4 GB Pi 5 and SD boot, controllers and input on the 8 GB Pi 5 | [P059](fixed/059-usb-capability-read.md) |
 | Verify both RP1 USB handoffs, input and storage after cold boot and restart on the 8 GB Pi 5 | [P072](fixed/072-usb-register-alignment.md) |
 | Compare polled and interrupt-driven NVMe completion ownership | [P073](open/073-nvme-polled-completions.md) |
+| Check SD write contents after a speed change on disposable test media | [P103](open/103-sd-recovery-buffer.md) |
 | Camera control requests and streaming after format changes | [P074](fixed/074-camera-control-buffer.md) |
 | Query color inversion during display updates from multiple clients | [P075](fixed/075-display-tint-reader.md) |
 | Trace CAM0 capture slot reuse during full and half resolution conversion | [P076](open/076-camera-frame-ownership.md) |
@@ -113,6 +114,7 @@ Record each result separately, including passes that leave a suspected failure u
 | [Recovery](../../crates/tools-lab/README.md#optional-recovery-wi-fi) DHCP after a brief Ethernet or Wi-Fi interruption | [P064](fixed/064-recovery-carrier.md) |
 | NVRAM sync status and retries after an EAN write failure | [P065](open/065-nvram-sync-status.md) |
 | Check nested Metal views, array slices, buffer blits and rejected ranges | [P079](fixed/079-metal-view-ranges.md), [P081](fixed/081-metal-blit-ranges.md), [P083](open/083-metal-attachment-layers.md) |
+| Compare inline and bound blur exposure in WindowServer | [P102](fixed/102-blur-exposure.md) |
 | Shader compilation, uploads and texture setup | [P001](fixed/001-air-input-buffer.md), [P011](fixed/011-v3d-shader-upload.md), [P013](fixed/013-texture-pitch.md), [P044](fixed/044-geometry-configuration.md) |
 | WindowServer startup, concurrent draws and recovery | [P009](fixed/009-compositor-atomic-state.md), [P018](fixed/018-pipeline-memory-flags.md), [P020](open/020-compositor-initialization.md), [P022](open/022-duplicate-variants.md), [P029](fixed/029-shared-receipt.md), [P030](fixed/030-shared-callback.md), [P038](fixed/038-rejected-vertex-uv.md), [P043](fixed/043-overlapping-gpu-waits.md), [P047](fixed/047-device-probes.md) |
 | GPU diagnostic and allocation failures | [P007](fixed/007-gpu-depth-pipeline.md), [P041](fixed/041-gpu-buffer-checks.md), [P042](open/042-job-pool-retry.md) |
