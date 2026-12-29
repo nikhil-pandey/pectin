@@ -26,11 +26,6 @@ for name in arguments geometry; do
         "$out/lib/libpectin_graphics_metal_device.a" -o "${name}_rust"
     "./${name}_rust"
 done
-# Repeat the same compressed blocks and strided texture boxes with the plug-in's planner.
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_METAL_TEXTURE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
-    "$out/lib/libpectin_graphics_metal_device.a" -o transfer_rust
-./transfer_rust
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
@@ -85,16 +80,23 @@ done
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
 
-# Link private AIR operations, compositor expressions and shader preparation passes only into
-# the host workloads that compare them against the native implementations.
+# Build private operations only for the host workloads that compare them with native implementations.
 (
     cd "$root"
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:comparison //crates/graphics-compositor:comparison //crates/graphics-v3d:prepared_test
+        //crates/graphics-air:comparison //crates/graphics-compositor:comparison \
+        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
+
+# Repeat the same compressed blocks and strided boxes, including direct block bounds checks.
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+    -DPECTIN_RUST_METAL_TEXTURE -DPECTIN_METAL_TRANSFER_COMPARISON \
+    "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
+    bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o transfer_rust
+./transfer_rust
 
 # Both fixtures include mfws.c. Keep the recovery clock and shader expression
 # checks private, with one V3D backend and the same native adapters.

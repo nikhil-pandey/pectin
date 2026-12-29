@@ -17,38 +17,56 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+DEVICE_SRCS = [
+    "src/attachment.rs",
+    "src/attachment_ffi.rs",
+    "src/descriptor.rs",
+    "src/device.rs",
+    "src/draw.rs",
+    "src/draw_ffi.rs",
+    "src/encoder.rs",
+    "src/encoder_ffi.rs",
+    "src/recording.rs",
+    "src/texture.rs",
+    "src/texture_ffi.rs",
+    "src/transfer.rs",
+    "src/transfer_ffi.rs",
+    "src/vertex.rs",
+    "src/vertex_ffi.rs",
+    "src/view.rs",
+]
+
+DEVICE_FLAGS = select({
+    ":metal": [
+        "-Cpanic=abort",
+        "-Cembed-bitcode=yes",
+        "-Clto=fat",
+    ],
+    "//conditions:default": [],
+})
+
 # The plug-in must not bring the hosted fixed shader compiler into either slice.
 rust_static_library(
     name = "device",
-    srcs = [
-        "src/attachment.rs",
-        "src/attachment_ffi.rs",
-        "src/descriptor.rs",
-        "src/device.rs",
-        "src/draw.rs",
-        "src/draw_ffi.rs",
-        "src/encoder.rs",
-        "src/encoder_ffi.rs",
-        "src/recording.rs",
-        "src/texture.rs",
-        "src/texture_ffi.rs",
-        "src/transfer.rs",
-        "src/transfer_ffi.rs",
-        "src/vertex.rs",
-        "src/vertex_ffi.rs",
-        "src/view.rs",
-    ],
+    srcs = DEVICE_SRCS,
     crate_name = "pectin_graphics_metal_device",
     crate_root = "src/device.rs",
     edition = "2024",
-    rustc_flags = select({
-        ":metal": [
-            "-Cpanic=abort",
-            "-Cembed-bitcode=yes",
-            "-Clto=fat",
-        ],
-        "//conditions:default": [],
-    }),
+    rustc_flags = DEVICE_FLAGS,
+    deps = ["//crates/graphics-layout"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
+# The transfer fixture also checks one dimension of a compressed block directly.
+rust_static_library(
+    name = "comparison",
+    testonly = True,
+    srcs = DEVICE_SRCS + ["src/transfer_ffi/comparison.rs"],
+    crate_features = ["comparison"],
+    crate_name = "pectin_graphics_metal_comparison",
+    crate_root = "src/device.rs",
+    edition = "2024",
+    rustc_flags = DEVICE_FLAGS,
     deps = ["//crates/graphics-layout"],
     visibility = ["//tests/graphics:__pkg__"],
 )
@@ -88,6 +106,7 @@ rust_test(
 rust_clippy_test(
     name = "clippy",
     targets = [
+        ":comparison",
         ":device",
         ":graphics-metal",
         ":prepare-slice",
@@ -98,6 +117,7 @@ rust_clippy_test(
 rustfmt_test(
     name = "rustfmt",
     targets = [
+        ":comparison",
         ":device",
         ":graphics-metal",
         ":prepare-slice",

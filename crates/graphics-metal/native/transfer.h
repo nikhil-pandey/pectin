@@ -93,7 +93,6 @@ _Static_assert(sizeof(PectinMetalSpan) == 16 && _Alignof(PectinMetalSpan) == 8 &
                offsetof(PectinMetalSpan, offset) == 0 && offsetof(PectinMetalSpan, length) == 8,
                "Metal Span layout");
 
-bool pectin_metal_block_range(size_t origin, size_t extent, size_t limit, size_t side);
 PectinMetalBlocks pectin_metal_blocks(PectinLevel level, PectinBox box, PectinBlock block);
 PectinTransfer pectin_metal_transfer(PectinLevel level, PectinBox box, PectinStrides host);
 PectinMetalBlit pectin_metal_blit(PectinMetalTexture texture, size_t slice, size_t level, PectinBox box,
@@ -105,9 +104,13 @@ PectinMetalBufferPlan pectin_metal_buffer_plan(PectinStrides host, size_t offset
                                               size_t bytes, size_t rows, size_t depth);
 PectinMetalSpan pectin_metal_blit_span(PectinLevel level, size_t x, size_t y, size_t bytes, size_t rows, PectinBlock block);
 
+#ifdef PECTIN_METAL_TRANSFER_COMPARISON
+bool pectin_metal_block_range(size_t origin, size_t extent, size_t limit, size_t side);
+
 static inline int pectin_block_range(size_t origin, size_t extent, size_t limit, size_t side) {
     return pectin_metal_block_range(origin, extent, limit, side);
 }
+#endif
 
 static inline int pectin_block_region(PectinLevel *level, PectinBox *box, PectinBlock block) {
     PectinMetalBlocks result = pectin_metal_blocks(*level, *box, block);

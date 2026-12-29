@@ -76,6 +76,11 @@ the caller's address span and the texture's allocation bounds. Buffer blits requ
 for multiple planes. Whole-texture copies advance the wider texture to a matching width, then compare heights.
 Objective-C keeps the Metal messages, memory mappings, synchronization, byte copies and GPU submission.
 
+Only the [transfer fixture](../../tests/graphics/test_transfer.c) calls a single-axis block check directly.
+Its [comparison target](BUILD.bazel) adds the [standalone export](src/transfer_ffi/comparison.rs) to the
+same Rust device sources. The production archive uses the check inside the transfer planner.
+The [offline suite](../../tests/graphics.sh) links the comparison archive only for that fixture.
+
 Both planners passed the [3,360 texture boxes and stride checks](../../tests/graphics/test_transfer.c) and all
 34 [Metal host checks](../../tests/metal.sh). Across seven workloads, 259 ordered trace records matched, including
 190 CPU plans, six CPU refusals, 28 blit regions, 22 memory spans, five buffer layouts, six range checks and two

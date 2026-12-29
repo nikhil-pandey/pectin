@@ -4,8 +4,11 @@
     reason = "native/transfer.h declares the Metal plug-in symbols"
 )]
 
+#[cfg(feature = "comparison")]
+mod comparison;
+
 use crate::transfer::{
-    self, Blit, BlitError, BlockSize, BufferError, BufferPlan, Level, Region, Run, RunError, Span,
+    Blit, BlitError, BlockSize, BufferError, BufferPlan, Level, Region, Run, RunError, Span,
     Strides, Texture, Transfer,
 };
 use core::mem::{align_of, offset_of, size_of};
@@ -57,17 +60,6 @@ const _: () = {
     assert!(size_of::<Span>() == 16 && align_of::<Span>() == 8);
     assert!(offset_of!(Span, offset) == 0 && offset_of!(Span, length) == 8);
 };
-
-// SAFETY: Unique native/transfer.h symbol. Arguments are scalar values.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_block_range(
-    origin: usize,
-    extent: usize,
-    limit: usize,
-    side: usize,
-) -> bool {
-    transfer::block_range(origin, extent, limit, side)
-}
 
 // SAFETY: Unique native/transfer.h symbol. The caller copies back only a nonzero-width result.
 #[unsafe(no_mangle)]

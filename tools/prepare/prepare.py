@@ -52,6 +52,7 @@ NON_RUNTIME_SOURCES = {
         "batch_ffi.rs", "mod.rs", "picture_ffi.rs", "rings_ffi.rs", "schedule_ffi.rs", "submission_ffi.rs",
     },
     "crates/graphics-metal/src/slice": {"tests.rs"},
+    "crates/graphics-metal/src/transfer_ffi": {"comparison.rs"},
     "crates/graphics-v3d/src": {"diagnostic.rs", "iokit_test.rs"},
     "crates/graphics-v3d/src/diagnostic": {"pipeline.rs", "render.rs"},
     "crates/graphics-v3d/src/shader/nir": {"prepared_test.rs"},
