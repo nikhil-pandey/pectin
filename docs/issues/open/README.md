@@ -30,7 +30,6 @@ Rust follows the one-second threshold at both limits.
 | P050 | [Reentering the HEVC parser during a format switch deadlocks](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Confirmed | Pending |
 | P052 | [The C HEVC pacing comparison overflows at timestamp limits](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Confirmed | Host only |
 | P097 | [A large vertex start can select the first attribute](097-vertex-attribute-offset.md) | Metal | `3f22b00` | Confirmed | Host only |
-| P101 | [Draw diagnostics read unwritten vertex fields](101-vertex-diagnostics.md) | Metal | `288b9aa` | Inspected | Pending |
 
 ## Upstream integration
 

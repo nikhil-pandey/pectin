@@ -251,8 +251,8 @@ At `288b9aa`, Rust began selecting [texture levels](../crates/graphics-metal/src
 for transfers, views, WindowServer surfaces and both AIR encoders. Level zero can exist without
 a mip table. AIR can bind an allocation without a CPU mapping. Alpha planes exclude mip filtering.
 The density calculation uses both UV sets and the first triangle with greatest absolute area.
-Preserve inactive AIR entries and skip invalid vertices. Track [diagnostic reads](issues/open/101-vertex-diagnostics.md)
-separately from sampling.
+Preserve inactive AIR entries and skip invalid vertices. The [diagnostic fix](issues/fixed/101-vertex-diagnostics.md)
+checks both count and validity before logging.
 
 At `326e738`, [WindowServer kernels](../crates/graphics-metal/src/kernel.rs) began planning capture,
 downsampling, HDR backdrop and blur. Preserve the second availability check for ordinary capture and
