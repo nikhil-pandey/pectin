@@ -560,9 +560,10 @@ measure_batch(void *context)
 {
    struct batch_dispatch *job = context;
    const struct mf_job *jb = &g_batch.job;
+   const uint64_t target_px = (uint64_t)jb->width * jb->height;
    job->render_px = mf_job_render_px(jb);
    job->load = (int)jb->load;
-   mf_perf_record_job((uint64_t)jb->width * jb->height, job->render_px, job->load);
+   mf_perf_record_job(target_px, job->render_px, job->load);
    return stream_buffers();
 }
 

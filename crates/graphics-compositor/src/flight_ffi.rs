@@ -361,6 +361,9 @@ impl flight::Commands for Batch<'_> {
 
 /// # Safety
 /// Supply flight.h's operations under g_lock for the closed recording.
+/// Lend separate picture history and the initialized color of any clear.
+/// Each present stream and upload BO in the current slot permits an
+/// exclusive upload_bytes write until mf_job_end consumes those lengths.
 /// The native context contains the writable command list. Keep the backend,
 /// wrappers and slot-owned BOs live for their jobs and each shared receipt
 /// until its release store. Callbacks must return synchronously and never unwind.
