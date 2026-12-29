@@ -171,6 +171,10 @@ unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_
 // SAFETY: Unique value-only export matching mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pass_counter(offset: u32, size: usize) -> crate::pass::Counter {
+    counter(offset, size)
+}
+
+fn counter(offset: u32, size: usize) -> crate::pass::Counter {
     crate::pass::counter(offset, size).unwrap_or(crate::pass::Counter {
         buffer: u32::MAX,
         offset: 0,
@@ -395,19 +399,6 @@ extern "C" fn pectin_fixed_draw(draw: resources::BoundDraw) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_position_offset(index: u32, index_bytes: u32, vertex_bytes: u32) -> u32 {
     resources::position_offset(index, index_bytes, vertex_bytes).unwrap_or(u32::MAX)
-}
-
-// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_partial_clip(
-    width: u32,
-    height: u32,
-    x0: u32,
-    y0: u32,
-    x1: u32,
-    y1: u32,
-) -> bool {
-    resources::partial_clip(width, height, x0, y0, x1, y1)
 }
 
 // SAFETY: Unique implementation with a by-value job and flags.
@@ -691,9 +682,7 @@ unsafe fn upload_len(buffer: &MaybeUninit<Buffer>) -> Option<u32> {
 /// with a bound, nonzero matrix, slot 2 must supply its bytes pointer and
 /// length if non-null. If that check succeeds, slot 1 must supply its bytes
 /// pointer and the associated upload length or native buffer size.
-// SAFETY: Sole implementation matching pectin_fixed_layout in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fixed_layout(
+unsafe fn fixed_layout(
     draw: resources::BoundDraw,
     indexed: bool,
     has_matrix: bool,

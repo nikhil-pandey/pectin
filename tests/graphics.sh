@@ -62,12 +62,27 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     diff -rq "$capture/native" "$capture/rust"
 )
 
+# Build private operations only for the host workloads that compare them with native implementations.
+(
+    cd "$root"
+    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
+        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
+        --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
+        //crates/graphics-air:comparison //crates/graphics-compiler:comparison //crates/graphics-compositor:comparison \
+        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
+)
+air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
+
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
+    compiler="$out/lib/libpectin_graphics_compiler.a"
+    if [[ $name == mip_cache ]]; then
+        compiler=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
+    fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$out/lib/libpectin_graphics_compiler.a" "$out/lib/libmfv3d.a" libdiagnostics.a \
+        "$compiler" "$out/lib/libmfv3d.a" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -79,17 +94,6 @@ done
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
-
-# Build private operations only for the host workloads that compare them with native implementations.
-(
-    cd "$root"
-    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
-        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
-        --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:comparison //crates/graphics-compositor:comparison \
-        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
-)
-air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
 # Check compressed blocks and strided boxes with both planners, including direct block bounds checks.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \

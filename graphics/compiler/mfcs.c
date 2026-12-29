@@ -5915,7 +5915,9 @@ rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state stat
    memcpy(tb->swizzle, state.swizzle, 4);
 }
 
-/* The hardware clip window intersects this scissor with the viewport.
+#ifdef PECTIN_COMPILER_COMPARISON
+/* test_mip_cache.c includes this helper to set up mixed coverage.
+ * The hardware clip window intersects this scissor with the viewport.
  * A draw whose vertex transform we don't know can cover at most this area. */
 static void
 rp_record_clip(const struct mfrp_pass *ps, struct rp_qc_bounds *q, const struct mf_draw *d)
@@ -5923,6 +5925,7 @@ rp_record_clip(const struct mfrp_pass *ps, struct rp_qc_bounds *q, const struct 
    if (d->has_scissor && pectin_partial_clip(ps->width, ps->height, d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1))
       q->clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
 }
+#endif
 
 void
 mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int add)
@@ -5934,9 +5937,9 @@ mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int a
 
 /* The counter for the result at an offset, or NULL with a reason. */
 static struct mf_bo *
-rp_counter_locked(struct mfrp_pass *ps, uint32_t offset, uint32_t *at, char *err, size_t err_size)
+rp_counter_storage_locked(struct mfrp_pass *ps, uint32_t offset, struct pectin_counter counter, uint32_t *at,
+                          char *err, size_t err_size)
 {
-   const struct pectin_counter counter = pectin_pass_counter(offset, ps->vis_size);
    if (!ps->vis_results || counter.buffer == UINT32_MAX) {
       snprintf(err, err_size, "visibility result at offset %u: no 8 bytes for it in the pass's result buffer", offset);
       return NULL;
@@ -5963,7 +5966,8 @@ mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err
 {
    uint32_t at;
    pthread_mutex_lock(&g_lock);
-   const bool ok = rp_counter_locked(ps, offset, &at, err, err_size) != NULL;
+   const struct pectin_counter counter = pectin_pass_counter(offset, ps->vis_size);
+   const bool ok = rp_counter_storage_locked(ps, offset, counter, &at, err, err_size) != NULL;
    if (ok)
       ps->vis_mode[offset / 8] = boolean ? 1 : 2;
    pthread_mutex_unlock(&g_lock);
@@ -6099,23 +6103,30 @@ rp_draw_params(struct rp_draw_context *ctx)
 }
 #endif
 
-static struct pectin_draw_parameters
-rp_draw_parameters(void *data)
+static struct pectin_draw_inputs
+rp_draw_inputs(void *data)
 {
    const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   const struct mfrp_pass *ps = ctx->ps;
    _Static_assert(MFCS_MAX_TEXTURES == 16 && RP_PARAM_BYTES == 528 && RP_MIP_TABLE == 768 && RP_MIP_SLOT_BYTES == 256,
                   "Rust render parameter layout");
-   struct pectin_draw_parameters inputs = {
-      .vertex = ctx->st->vs.textures, .fragment = ctx->st->fs.textures, .base_vertex = &ctx->dr->base_vertex,
-      .mip_used = ctx->v->mip_used, .tracing = mf_perf_tracing(),
+   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96 &&
+                  RP_ZERO_BYTES == (16u << 10), "Rust stage UBO layout");
+   const bool tracing = mf_perf_tracing();
+   return (struct pectin_draw_inputs){
+      .state = ctx->st, .draw = ctx->dr, .colors = p->color, .formats = p->rt_fmt,
+      .stride = &ctx->draw.vb.stride, .ubos = &ctx->ubos, .zero = &ps->zero_bo,
+      .indices = p->attr_buf, .layouts = p->layout, .visibility_size = ps->vis_size,
+      .width = ps->width, .height = ps->height, .mip_used = ctx->v->mip_used,
+      .raster = tracing ? ctx->key.raster_fragment_mask : 0, .targets = p->nrt, .attributes = p->nattrs,
+      .vertex_buffers = p->vs.info.buffer_mask, .fragment_buffers = p->fs.info.buffer_mask,
+      .vertex_textures = p->vs.tex_mask, .fragment_textures = p->fs.tex_mask,
+      .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
+      .tracing = tracing, .logging = g_log != NULL, .software = p->nrt && p->ms.software_blend,
+      .has_zs = ps->job.has_zs, .has_depth = ps->job.has_zs && ps->has_depth,
+      .has_stencil = ps->job.has_zs && ps->has_stencil,
    };
-   if (inputs.tracing) {
-      inputs.width = ctx->ps->width;
-      inputs.height = ctx->ps->height;
-      inputs.mask = ctx->st->pipeline->fs.tex_mask;
-      inputs.raster = ctx->key.raster_fragment_mask;
-   }
-   return inputs;
 }
 
 static void
@@ -6203,20 +6214,6 @@ rp_draw_attach(void *data)
    ctx->draw.ubo_count = RP_NUM_UBOS;
 }
 
-static struct pectin_draw_stage
-rp_draw_stage(void *data, bool vertex)
-{
-   const struct rp_draw_context *ctx = data;
-   const struct mfrp_pipeline *p = ctx->st->pipeline;
-   const struct rp_stage *st = vertex ? &p->vs : &p->fs;
-   const struct mfrp_stage_bindings *b = vertex ? &ctx->st->vs : &ctx->st->fs;
-   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96 &&
-                  RP_ZERO_BYTES == (16u << 10), "Rust stage UBO layout");
-   return (struct pectin_draw_stage){
-      b->buffers, b->textures, st->info.buffer_mask, st->tex_mask, st->read_only, ctx->ps->zero_bo != NULL,
-   };
-}
-
 static bool
 rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t span)
 {
@@ -6260,12 +6257,17 @@ rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t s
    return false;
 }
 
-static struct pectin_draw_attributes
-rp_draw_attributes(void *data)
+static void
+rp_draw_raster(void *data, struct pectin_metal_raster r)
 {
-   const struct rp_draw_context *ctx = data;
-   const struct mfrp_pipeline *p = ctx->st->pipeline;
-   return (struct pectin_draw_attributes){p->attr_buf, p->layout, ctx->st->vs.buffers, p->nattrs};
+   struct rp_draw_context *ctx = data;
+   struct mf_draw *d = &ctx->draw;
+   d->cull_mode = r.cull_mode;
+   d->front_ccw = r.front_ccw;
+   d->provoking_first = r.provoking_first;
+   d->wireframe = r.wireframe;
+   d->wirepoints = r.wirepoints;
+   d->index_type = r.index_type;
 }
 
 static void
@@ -6331,6 +6333,7 @@ rp_draw_used(struct rp_draw_context *ctx, bool read_only)
    return true;
 }
 
+#if 0 /* Retain the previous draw path for upstream comparison. */
 static uint32_t
 rp_draw_targets(struct rp_draw_context *ctx)
 {
@@ -6347,6 +6350,69 @@ rp_draw_targets(struct rp_draw_context *ctx)
       ctx->rts[i] = pectin_render_target(p->color[i], p->rt_fmt[i], p->ms.software_blend);
    ctx->draw.rt = ctx->rts;
    return ctx->ps->job.nrt;
+}
+#endif
+
+static uint32_t
+rp_draw_targets(void *data, const struct mf_draw_rt targets[MF_MAX_RTS], const char *text)
+{
+   struct rp_draw_context *ctx = data;
+   if (text)
+      logf_("mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s", ctx->st->pipeline->name,
+            ctx->v->serial, ctx->dr->vertex_count, ctx->dr->instance_count, text);
+   memcpy(ctx->rts, targets, sizeof(ctx->rts));
+   ctx->draw.rt = ctx->rts;
+   return ctx->ps->job.nrt;
+}
+
+static void
+rp_draw_viewport(void *data, const struct pectin_viewport *v, const struct pectin_depth_stencil *zs,
+                 const struct pectin_stencil_faces *faces)
+{
+   struct rp_draw_context *ctx = data;
+   const struct mfrp_draw_state *st = ctx->st;
+   struct mf_draw *d = &ctx->draw;
+   d->has_blend_color = st->has_blend_color;
+   memcpy(d->blend_color, st->blend_color, sizeof(d->blend_color));
+   d->vp_x = v->viewport[0];
+   d->vp_y = v->viewport[1];
+   d->vp_w = v->viewport[2];
+   d->vp_h = v->viewport[3];
+   d->vp_zmin = v->viewport[4];
+   d->vp_zmax = v->viewport[5];
+   d->has_scissor = v->has_scissor;
+   d->sc_x0 = v->scissor[0];
+   d->sc_y0 = v->scissor[1];
+   d->sc_x1 = v->scissor[2];
+   d->sc_y1 = v->scissor[3];
+   if (!zs)
+      return;
+   d->depth_enable = zs->depth_enable;
+   d->depth_write = zs->depth_write;
+   d->depth_func = st->depth_compare;
+   d->depth_clamp = st->depth_clamp;
+   d->depth_bias_enable = zs->depth_bias_enable;
+   d->depth_bias_units = st->depth_bias;
+   d->depth_bias_factor = st->depth_slope;
+   d->depth_bias_limit = st->depth_bias_clamp;
+   d->depth_bounds_enable = zs->depth_bounds_enable;
+   d->depth_bounds_min = st->depth_bounds_min;
+   d->depth_bounds_max = st->depth_bounds_max;
+   d->stencil_enable = zs->stencil_enable;
+   if (faces) {
+      d->stencil_front = faces->front;
+      d->stencil_back = faces->back;
+      d->stencil_two_sided = faces->two_sided;
+   }
+}
+
+static bool
+rp_draw_counter(void *data, uint32_t offset, struct pectin_counter counter)
+{
+   struct rp_draw_context *ctx = data;
+   struct mf_draw *d = &ctx->draw;
+   d->counter_bo = rp_counter_storage_locked(ctx->ps, offset, counter, &d->counter_offset, ctx->err, ctx->err_size);
+   return d->counter_bo != NULL;
 }
 
 static bool
@@ -6379,8 +6445,8 @@ rp_draw_vertices(struct rp_draw_context *ctx)
       d->index_buffer_size = dr->index.size;
       d->primitive_restart = ctx->prim.restart;
    }
+#if 0 /* The Rust draw now binds raster state and attributes after this step. */
    rp_set_raster(d, st, dr);
-#if 0 /* The Rust draw now binds attributes after this step. */
    return rp_bind_vertices(ps, p, st->vs.buffers, d, ctx->err, ctx->err_size);
 #endif
    return true;
@@ -6435,6 +6501,7 @@ rp_draw_texture(struct rp_draw_context *ctx, uint32_t u)
    return true;
 }
 
+#if 0 /* Retain the previous draw path for upstream comparison. */
 static bool
 rp_draw_fixed(struct rp_draw_context *ctx, uint32_t slot)
 {
@@ -6459,6 +6526,20 @@ rp_draw_fixed(struct rp_draw_context *ctx, uint32_t slot)
       .index_bytes = layout.index_bytes, .vertex_bytes = layout.vertex_bytes
    };
    return true;
+}
+#endif
+
+static void
+rp_draw_fixed(void *data, uint32_t slot, struct pectin_fixed_layout layout)
+{
+   struct rp_draw_context *ctx = data;
+   const struct mf_draw *d = &ctx->draw;
+   ctx->ps->qc[slot] = (struct rp_qc_bounds){
+      .strip = layout.strip,
+      .vertex = d->vb.bo, .matrix = ctx->ubos[2], .index = d->index_bo,
+      .voff = d->vb.offset, .moff = ctx->offs[2], .ioff = d->index_offset, .n = ctx->dr->vertex_count,
+      .index_bytes = layout.index_bytes, .vertex_bytes = layout.vertex_bytes
+   };
 }
 
 static void
@@ -6537,6 +6618,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 #endif
    case RP_DRAW_BIND_USED:
       return rp_draw_used(ctx, arg);
+#if 0 /* Retain the previous draw path for upstream comparison. */
    case RP_DRAW_TARGETS:
       return rp_draw_targets(ctx);
    case RP_DRAW_VIEWPORT:
@@ -6552,6 +6634,8 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_COUNTER:
       d->counter_bo = rp_counter_locked(ps, arg, &d->counter_offset, ctx->err, ctx->err_size);
       return d->counter_bo != NULL;
+#endif
+
    case RP_DRAW_VERTICES:
       return rp_draw_vertices(ctx);
    case RP_DRAW_HAS_ROOM:
@@ -6571,10 +6655,16 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
       return true;
    case RP_DRAW_BOUNDS_SLOT:
       return ps->njobs == 1 ? ps->job.draw_count : 0;
+#if 0 /* Retain the previous draw path for upstream comparison. */
    case RP_DRAW_FIXED:
       return rp_draw_fixed(ctx, arg);
    case RP_DRAW_CLIP:
       rp_record_clip(ps, &ps->qc[arg], d);
+      return true;
+#endif
+
+   case RP_DRAW_CLIP:
+      ps->qc[arg].clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
       return true;
    case RP_DRAW_REPORT:
       rp_draw_report(ctx, arg);
@@ -6638,10 +6728,11 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    ctx.err_size = err_size;
    static const struct pectin_draw_ops ops = {
       .stencil = rp_draw_stencil, .perform = rp_draw_step, .budget = rp_draw_budget,
-      .parameters = rp_draw_parameters, .trace_vertex = rp_draw_trace_vertex, .trace_bindings = rp_draw_trace_bindings,
+      .inputs = rp_draw_inputs, .trace_vertex = rp_draw_trace_vertex, .trace_bindings = rp_draw_trace_bindings,
       .tables = rp_draw_tables, .arena = rp_draw_arena, .pool = rp_bo_pool_locked, .map = rp_draw_map,
-      .attach = rp_draw_attach, .stage = rp_draw_stage, .ubo = rp_draw_ubo,
-      .attributes = rp_draw_attributes, .vertex = rp_draw_vertex, .slots = rp_draw_slots,
+      .attach = rp_draw_attach, .ubo = rp_draw_ubo, .targets = rp_draw_targets,
+      .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
+      .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
    };
    return pectin_render_encode(batch, &ctx, &ops);
 }

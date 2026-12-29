@@ -2,8 +2,7 @@
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
 use crate::render::{
-    self, Blend, BlendMode, Color, DrawTarget, MetalStencil, Primitive, ShaderIo, VertexBinding,
-    VertexFormat, VertexLayout,
+    self, Blend, BlendMode, Color, Primitive, ShaderIo, VertexBinding, VertexFormat, VertexLayout,
 };
 
 // SAFETY: Unique value-only implementation of pectin_render_vertex_format.
@@ -66,12 +65,6 @@ extern "C" fn pectin_render_shader_blend(color: Color) -> Blend {
     color.shader()
 }
 
-// SAFETY: Unique value-only implementation of pectin_render_target.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_target(color: Color, format: u32, software: bool) -> DrawTarget {
-    color.target(format, software)
-}
-
 // SAFETY: Unique value-only implementation of the existing native blend-factor helper.
 #[unsafe(no_mangle)]
 extern "C" fn rp_target_blend_factor(format: u32, factor: u8) -> u8 {
@@ -105,69 +98,6 @@ extern "C" fn pectin_render_stencil_draws(
     depth_write: bool,
 ) -> render::StencilDraws {
     render::stencil_draws(front, back, depth_write)
-}
-
-use render::raster;
-
-/// # Safety
-/// Lend the six aligned, initialized, immutable viewport doubles for this call.
-// SAFETY: Sole export matching pectin_render_viewport in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_viewport(
-    viewport: &[f64; 6],
-    enabled: bool,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-) -> raster::Viewport {
-    raster::viewport(*viewport, enabled, [x, y, width, height])
-}
-
-// SAFETY: Sole value-only implementation of pectin_render_depth_stencil.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_depth_stencil(
-    has_depth: bool,
-    has_stencil: bool,
-    compare: u8,
-    write: bool,
-    bounds: bool,
-    stencil: bool,
-    bias: f32,
-    slope: f32,
-) -> raster::DepthStencil {
-    raster::depth_stencil(
-        has_depth,
-        has_stencil,
-        compare,
-        write,
-        bounds,
-        stencil,
-        [bias, slope],
-    )
-}
-
-// SAFETY: Sole value-only implementation of pectin_render_stencil_faces.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_stencil_faces(
-    front: MetalStencil,
-    back: MetalStencil,
-    front_ref: u32,
-    back_ref: u32,
-) -> raster::StencilFaces {
-    raster::stencil_faces(front, back, front_ref, back_ref)
-}
-
-// SAFETY: Sole value-only implementation of pectin_render_raster.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_raster(
-    cull: u8,
-    winding: u8,
-    last: bool,
-    fill: u8,
-    index_type: u8,
-) -> raster::Raster {
-    raster::raster(cull, winding, last, fill, index_type)
 }
 
 /// # Safety
@@ -876,23 +806,6 @@ extern "C" fn pectin_render_unsampled(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_trace_size(width: u32, height: u32) -> bool {
     render::draw::trace_size(width, height)
-}
-
-/// # Safety
-/// Lend the immutable texture slots and exclusive, disjoint output storage.
-/// Initialize format and dimensions for every selected slot, even if unbound.
-// SAFETY: Sole implementation of pectin_render_texture_log in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_texture_log(
-    mask: u32,
-    textures: &[MaybeUninit<Texture>; SLOTS],
-    text: &mut MaybeUninit<[u8; 256]>,
-) {
-    text.write(render::draw::texture_log(mask, |slot| {
-        let t = textures[slot].as_ptr();
-        // SAFETY: The log reads just the three initialized fields of selected slots.
-        unsafe { ((*t).pixel_format, (*t).width, (*t).height) }
-    }));
 }
 
 use crate::render::templates::{self, Header};

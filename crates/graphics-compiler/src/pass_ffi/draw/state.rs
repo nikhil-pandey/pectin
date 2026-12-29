@@ -1,0 +1,315 @@
+//! A single locked subdraw. Read client fields individually through raw
+//! pointers, including after native stencil output changes the draw state.
+
+use super::{Buffers, Native, Step, Textures, VertexLayout};
+use crate::compiler::BUFFERS;
+use crate::render::{Color, DrawTarget, MetalStencil, raster};
+use crate::resources::{self, BoundDraw};
+use crate::texture::{SLOTS, Sampler};
+use core::ffi::c_void;
+use core::mem::{MaybeUninit, offset_of};
+
+#[repr(C)]
+pub(super) struct Stage {
+    pub(super) buffers: Buffers,
+    pub(super) textures: Textures,
+    samplers: [MaybeUninit<Sampler>; SLOTS],
+}
+
+#[repr(C)]
+pub(super) struct State {
+    pipeline: *const c_void,
+    pub(super) vs: Stage,
+    pub(super) fs: Stage,
+    viewport: [f64; 6],
+    has_scissor: u8,
+    scissor: [u32; 4],
+    cull_mode: u8,
+    winding: u8,
+    depth_compare: u8,
+    depth_write: u8,
+    stencil_enabled: u8,
+    stencil_front: MaybeUninit<MetalStencil>,
+    stencil_back: MaybeUninit<MetalStencil>,
+    stencil_ref_front: u32,
+    stencil_ref_back: u32,
+    blend: [MaybeUninit<u8>; 20],
+    depth_bias: f32,
+    depth_slope: f32,
+    clamp: [MaybeUninit<u8>; 8],
+    depth_bounds: u8,
+    config: [MaybeUninit<u8>; 95],
+    visibility: u32,
+    fill_mode: u8,
+    provoking_last: u8,
+    other: [MaybeUninit<u8>; 14],
+}
+
+#[repr(C)]
+pub(super) struct Draw {
+    primitive: u8,
+    vertex_start: u32,
+    vertex_count: u32,
+    instance_count: u32,
+    base_instance: u32,
+    indexed: u8,
+    index_type: u8,
+    index: MaybeUninit<super::Buffer>,
+    pub(super) base_vertex: i32,
+}
+
+#[repr(C)]
+pub(super) struct Inputs {
+    pub(super) state: *const State,
+    pub(super) draw: *const Draw,
+    colors: *const [MaybeUninit<Color>; 8],
+    formats: *const [MaybeUninit<u32>; 8],
+    stride: *const u32,
+    ubos: *const *const *const c_void,
+    pub(super) zero: *const *const c_void,
+    pub(super) indices: *const [u8; 16],
+    pub(super) layouts: *const [MaybeUninit<VertexLayout>; BUFFERS],
+    visibility_size: usize,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) mip_used: u32,
+    pub(super) raster: u32,
+    targets: u32,
+    pub(super) attributes: u32,
+    pub(super) vertex_buffers: u32,
+    pub(super) fragment_buffers: u32,
+    pub(super) vertex_textures: u32,
+    pub(super) fragment_textures: u32,
+    pub(super) vertex_read_only: bool,
+    pub(super) fragment_read_only: bool,
+    pub(super) tracing: bool,
+    logging: bool,
+    software: bool,
+    has_zs: bool,
+    has_depth: bool,
+    has_stencil: bool,
+}
+
+const _: () = {
+    assert!(size_of::<Stage>() == 4752 && align_of::<Stage>() == 8);
+    assert!(offset_of!(Stage, buffers) == 0 && offset_of!(Stage, textures) == 1488);
+    assert!(size_of::<State>() == 9760 && align_of::<State>() == 8);
+    assert!(offset_of!(State, vs) == 8 && offset_of!(State, fs) == 4760);
+    assert!(offset_of!(State, viewport) == 9512 && offset_of!(State, has_scissor) == 9560);
+    assert!(offset_of!(State, scissor) == 9564 && offset_of!(State, cull_mode) == 9580);
+    assert!(offset_of!(State, winding) == 9581 && offset_of!(State, depth_compare) == 9582);
+    assert!(offset_of!(State, depth_write) == 9583 && offset_of!(State, stencil_enabled) == 9584);
+    assert!(offset_of!(State, stencil_front) == 9585 && offset_of!(State, stencil_back) == 9591);
+    assert!(
+        offset_of!(State, stencil_ref_front) == 9600 && offset_of!(State, stencil_ref_back) == 9604
+    );
+    assert!(offset_of!(State, depth_bias) == 9628 && offset_of!(State, depth_slope) == 9632);
+    assert!(offset_of!(State, depth_bounds) == 9644 && offset_of!(State, visibility) == 9740);
+    assert!(offset_of!(State, fill_mode) == 9744 && offset_of!(State, provoking_last) == 9745);
+    assert!(size_of::<Draw>() == 80 && align_of::<Draw>() == 8);
+    assert!(offset_of!(Draw, primitive) == 0 && offset_of!(Draw, vertex_start) == 4);
+    assert!(offset_of!(Draw, vertex_count) == 8 && offset_of!(Draw, instance_count) == 12);
+    assert!(offset_of!(Draw, base_instance) == 16 && offset_of!(Draw, indexed) == 20);
+    assert!(offset_of!(Draw, index_type) == 21 && offset_of!(Draw, base_vertex) == 72);
+    assert!(size_of::<Inputs>() == 128 && align_of::<Inputs>() == 8);
+    assert!(offset_of!(Inputs, state) == 0 && offset_of!(Inputs, draw) == 8);
+    assert!(offset_of!(Inputs, colors) == 16 && offset_of!(Inputs, formats) == 24);
+    assert!(offset_of!(Inputs, stride) == 32 && offset_of!(Inputs, ubos) == 40);
+    assert!(offset_of!(Inputs, zero) == 48 && offset_of!(Inputs, indices) == 56);
+    assert!(offset_of!(Inputs, layouts) == 64 && offset_of!(Inputs, visibility_size) == 72);
+    assert!(offset_of!(Inputs, width) == 80 && offset_of!(Inputs, height) == 84);
+    assert!(offset_of!(Inputs, mip_used) == 88 && offset_of!(Inputs, raster) == 92);
+    assert!(offset_of!(Inputs, targets) == 96 && offset_of!(Inputs, attributes) == 100);
+    assert!(
+        offset_of!(Inputs, vertex_buffers) == 104 && offset_of!(Inputs, fragment_buffers) == 108
+    );
+    assert!(
+        offset_of!(Inputs, vertex_textures) == 112 && offset_of!(Inputs, fragment_textures) == 116
+    );
+    assert!(
+        offset_of!(Inputs, vertex_read_only) == 120
+            && offset_of!(Inputs, fragment_read_only) == 121
+    );
+    assert!(offset_of!(Inputs, tracing) == 122 && offset_of!(Inputs, logging) == 123);
+    assert!(offset_of!(Inputs, software) == 124 && offset_of!(Inputs, has_zs) == 125);
+    assert!(offset_of!(Inputs, has_depth) == 126 && offset_of!(Inputs, has_stencil) == 127);
+};
+
+// Only constructed from the locked inputs callback, after the variant
+// is bound. Drop the entire view before Finish releases the draw tables.
+pub(super) struct Frame {
+    inputs: Inputs,
+    viewport: raster::Viewport,
+}
+
+impl Frame {
+    pub(super) fn begin(native: &Native<'_>) -> Option<Self> {
+        // SAFETY: The current variant, pipeline and pass remain stationary
+        // until the matching Finish on this thread.
+        let inputs = unsafe { (native.ops.inputs)(native.context) };
+        native.parameters(&inputs).then_some(Self {
+            inputs,
+            viewport: raster::Viewport::default(),
+        })
+    }
+
+    pub(super) fn step(&mut self, native: &Native<'_>, step: Step, arg: u32) -> u32 {
+        let inputs = &self.inputs;
+        match step {
+            Step::BindVertex => native.stage(inputs, true).into(),
+            Step::BindFragment => native.stage(inputs, false).into(),
+            Step::Targets => inputs.targets(native),
+            Step::Viewport => {
+                self.viewport = inputs.viewport(native);
+                (!self.viewport.empty).into()
+            }
+            // SAFETY: Only a nonempty viewport needs a visibility offset.
+            Step::Visibility => unsafe { (*inputs.state).visibility },
+            Step::Counter => {
+                let counter = super::super::counter(arg, inputs.visibility_size);
+                // SAFETY: The mapping belongs to this still-locked pass.
+                unsafe { (native.ops.counter)(native.context, arg, counter) }.into()
+            }
+            Step::Vertices => {
+                // Wrapping the optional index precedes raster and attribute setup.
+                (native.perform(step, arg) != 0 && native.vertices(inputs)).into()
+            }
+            Step::Fixed => self.fixed(native, arg).into(),
+            Step::Clip => {
+                let [x0, y0, x1, y1] = self.viewport.scissor;
+                if self.viewport.has_scissor
+                    && resources::partial_clip(inputs.width, inputs.height, x0, y0, x1, y1)
+                {
+                    native.perform(step, arg);
+                }
+                1
+            }
+            _ => native.perform(step, arg),
+        }
+    }
+
+    fn fixed(&self, native: &Native<'_>, slot: u32) -> bool {
+        let p = &self.inputs;
+        let [x, y, w, h, ..] = self.viewport.viewport;
+        // SAFETY: The draw is encoded. The current stride and UBO table
+        // are initialized, and only an indexed draw needs an index type.
+        unsafe {
+            let d = p.draw;
+            let indexed = (*d).indexed != 0;
+            let draw = BoundDraw {
+                viewport: [x, y, w, h],
+                width: p.width,
+                height: p.height,
+                vertices: (*d).vertex_count,
+                stride: *p.stride,
+                instances: (*d).instance_count,
+                primitive: (*d).primitive,
+                index_type: if indexed { (*d).index_type } else { 0 },
+                offset: (*d).vertex_start != 0 || (*d).base_vertex != 0 || (*d).base_instance != 0,
+            };
+            let matrix = *(*p.ubos).add(2);
+            let layout = super::super::fixed_layout(
+                draw,
+                indexed,
+                !matrix.is_null(),
+                matrix == *p.zero,
+                &(*p.state).vs.buffers,
+            );
+            if layout.valid {
+                (native.ops.fixed)(native.context, slot, layout);
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+impl Inputs {
+    fn targets(&self, native: &Native<'_>) -> u32 {
+        let log = self.logging.then(|| {
+            crate::render::draw::texture_log(self.fragment_textures, |slot| {
+                // SAFETY: Logging includes these fields in selected slots
+                // even when no texture is bound.
+                unsafe {
+                    let t = (*self.state).fs.textures[slot].as_ptr();
+                    ((*t).pixel_format, (*t).width, (*t).height)
+                }
+            })
+        });
+        let mut targets: [DrawTarget; 8] = Default::default();
+        for (index, target) in targets.iter_mut().take(self.targets as usize).enumerate() {
+            // SAFETY: Only the active pipeline color prefix is initialized.
+            unsafe {
+                *target = (*self.colors)[index]
+                    .assume_init_ref()
+                    .target((*self.formats)[index].assume_init(), self.software);
+            }
+        }
+        // SAFETY: Native code copies the target table and consumes the
+        // optional NUL-terminated log during this callback.
+        unsafe { (native.ops.targets)(native.context, &targets, log.as_ref()) }
+    }
+
+    fn viewport(&self, native: &Native<'_>) -> raster::Viewport {
+        let s = self.state;
+        // SAFETY: Only active scissor fields are initialized. Width zero
+        // suppresses even the height read, and empty rectangles need no origin.
+        let viewport = unsafe {
+            let enabled = (*s).has_scissor != 0;
+            let width = if enabled { (*s).scissor[2] } else { 0 };
+            let height = if width != 0 { (*s).scissor[3] } else { 0 };
+            let scissor = if height != 0 { (*s).scissor } else { [0; 4] };
+            raster::viewport((*s).viewport, enabled, scissor)
+        };
+        let depth = (!viewport.empty && self.has_zs).then(|| {
+            // SAFETY: Only a nonempty depth/stencil job consumes these
+            // fields. Attachment-specific flags use short-circuit reads.
+            unsafe {
+                raster::depth_stencil(
+                    self.has_depth,
+                    self.has_stencil,
+                    (*s).depth_compare,
+                    self.has_depth && (*s).depth_write != 0,
+                    self.has_depth && (*s).depth_bounds != 0,
+                    self.has_stencil && (*s).stencil_enabled != 0,
+                    [(*s).depth_bias, (*s).depth_slope],
+                )
+            }
+        });
+        let faces = depth.as_ref().filter(|d| d.stencil_enable).map(|_| {
+            // SAFETY: Enabled stencil supplies both complete faces and references.
+            unsafe {
+                raster::stencil_faces(
+                    (*s).stencil_front.assume_init_read(),
+                    (*s).stencil_back.assume_init_read(),
+                    (*s).stencil_ref_front,
+                    (*s).stencil_ref_back,
+                )
+            }
+        });
+        // SAFETY: Publish only the active fields. No pointers escape the call.
+        unsafe { (native.ops.viewport)(native.context, &viewport, depth.as_ref(), faces.as_ref()) };
+        viewport
+    }
+
+    pub(super) fn raster(&self) -> raster::Raster {
+        let s = self.state;
+        let d = self.draw;
+        // SAFETY: Wrapping the index buffer succeeded, or this draw has no
+        // index and does not need an initialized index type.
+        unsafe {
+            raster::raster(
+                (*s).cull_mode,
+                (*s).winding,
+                (*s).provoking_last != 0,
+                (*s).fill_mode,
+                if (*d).indexed != 0 {
+                    (*d).index_type
+                } else {
+                    0
+                },
+            )
+        }
+    }
+}

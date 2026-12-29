@@ -490,6 +490,7 @@ struct pectin_vertex_binding pectin_render_binding(struct pectin_vertex_binding 
 uint8_t pectin_render_blend_mode(struct mfrp_color_desc color, uint32_t format, uint8_t index, bool msaa,
                                   bool alpha_to_one, bool blendable);
 struct pectin_shader_blend pectin_render_shader_blend(struct mfrp_color_desc color);
+/* Comparison archive only. */
 struct mf_draw_rt pectin_render_target(struct mfrp_color_desc color, uint32_t format, bool software);
 uint8_t rp_target_blend_factor(uint32_t format, uint8_t factor);
 struct pectin_primitive pectin_render_predict(struct pectin_shader_io io, uint8_t topology);
@@ -512,7 +513,6 @@ struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t b
  * selected handles and bound dimensions. Logging reads the format and
  * dimensions even for selected slots without a handle. */
 bool pectin_render_trace_size(uint32_t width, uint32_t height);
-void pectin_render_texture_log(uint32_t mask, const struct mfcs_texture textures[MFCS_MAX_TEXTURES], char text[256]);
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses
@@ -566,56 +566,85 @@ enum {
    RP_DRAW_TOO_LARGE, RP_DRAW_TOO_MANY_BUFFERS, RP_DRAW_ENCODING_FAILED,
    RP_DRAW_PARAMETERS_FAILED, RP_DRAW_UPLOAD_FAILED, RP_DRAW_WRAP_FAILED,
 };
-/* Project only the current variant after LOCK. Both texture arrays have 16
- * headers with dimensions, layers, format and pitch (kind for Stencil8).
- * Selected mip and stage texture slots need handles and, when bound,
- * complete descriptors. Stage and vertex inputs stay immutable during
- * binding. Only selected buffers need upload pointers, lengths or handles. */
-struct pectin_draw_parameters {
-   const struct mfcs_texture *vertex, *fragment;
-   const int32_t *base_vertex;
-   uint32_t width, height, mask, raster, mip_used;
-   bool tracing;
-};
-struct pectin_draw_stage {
-   const struct mfcs_buffer *buffers;
-   const struct mfcs_texture *textures;
-   uint32_t buffer_mask, texture_mask;
-   bool read_only, has_zero;
-};
-struct pectin_draw_attributes {
+/* These views last from successful variant binding to FINISH. Only the
+ * selected descriptors are read. Every texture header needs dimensions,
+ * layers, format and pitch (kind for Stencil8). Selected textures need
+ * handles and complete descriptors when bound. Read the UBO table and
+ * stride only after publication. Sample the zero BO afresh at each stage. */
+struct pectin_draw_inputs {
+   const struct mfrp_draw_state *state;
+   const struct mfrp_draw *draw;
+   const struct mfrp_color_desc *colors;
+   const enum mf_format *formats;
+   const uint32_t *stride;
+   struct mf_bo **const *ubos;
+   struct mf_bo *const *zero;
    const uint8_t *indices;
    const struct mfrp_vertex_layout *layouts;
-   const struct mfcs_buffer *buffers;
-   uint32_t count;
+   size_t visibility_size;
+   uint32_t width, height, mip_used, raster, targets, attributes;
+   uint32_t vertex_buffers, fragment_buffers, vertex_textures, fragment_textures;
+   bool vertex_read_only, fragment_read_only, tracing, logging, software, has_zs, has_depth, has_stencil;
 };
 struct pectin_upload_arena {
    uint32_t count, used, capacity;
 };
-_Static_assert(sizeof(struct pectin_draw_parameters) == 48 && _Alignof(struct pectin_draw_parameters) == 8 &&
-               offsetof(struct pectin_draw_parameters, vertex) == 0 &&
-               offsetof(struct pectin_draw_parameters, fragment) == 8 &&
-               offsetof(struct pectin_draw_parameters, base_vertex) == 16 &&
-               offsetof(struct pectin_draw_parameters, width) == 24 &&
-               offsetof(struct pectin_draw_parameters, height) == 28 &&
-               offsetof(struct pectin_draw_parameters, mask) == 32 &&
-               offsetof(struct pectin_draw_parameters, raster) == 36 &&
-               offsetof(struct pectin_draw_parameters, mip_used) == 40 &&
-               offsetof(struct pectin_draw_parameters, tracing) == 44,
-               "pectin_draw_parameters");
-_Static_assert(sizeof(struct pectin_draw_stage) == 32 && _Alignof(struct pectin_draw_stage) == 8 &&
-               offsetof(struct pectin_draw_stage, buffers) == 0 && offsetof(struct pectin_draw_stage, textures) == 8 &&
-               offsetof(struct pectin_draw_stage, buffer_mask) == 16 &&
-               offsetof(struct pectin_draw_stage, texture_mask) == 20 &&
-               offsetof(struct pectin_draw_stage, read_only) == 24 &&
-               offsetof(struct pectin_draw_stage, has_zero) == 25,
-               "pectin_draw_stage");
-_Static_assert(sizeof(struct pectin_draw_attributes) == 32 && _Alignof(struct pectin_draw_attributes) == 8 &&
-               offsetof(struct pectin_draw_attributes, indices) == 0 &&
-               offsetof(struct pectin_draw_attributes, layouts) == 8 &&
-               offsetof(struct pectin_draw_attributes, buffers) == 16 &&
-               offsetof(struct pectin_draw_attributes, count) == 24,
-               "pectin_draw_attributes");
+_Static_assert(MFRP_MAX_RTS == 8 && MF_MAX_RTS == 8 && MFRP_MAX_ATTRS == 16 && sizeof(enum mf_format) == 4,
+               "draw target and attribute arrays");
+_Static_assert(sizeof(struct mfrp_stage_bindings) == 4752 && _Alignof(struct mfrp_stage_bindings) == 8 &&
+               offsetof(struct mfrp_stage_bindings, buffers) == 0 &&
+               offsetof(struct mfrp_stage_bindings, textures) == 1488,
+               "mfrp_stage_bindings");
+_Static_assert(sizeof(struct mfrp_draw_state) == 9760 && _Alignof(struct mfrp_draw_state) == 8 &&
+               offsetof(struct mfrp_draw_state, vs) == 8 && offsetof(struct mfrp_draw_state, fs) == 4760 &&
+               offsetof(struct mfrp_draw_state, viewport) == 9512 &&
+               offsetof(struct mfrp_draw_state, has_scissor) == 9560 &&
+               offsetof(struct mfrp_draw_state, scissor) == 9564 && offsetof(struct mfrp_draw_state, cull_mode) == 9580 &&
+               offsetof(struct mfrp_draw_state, winding) == 9581 &&
+               offsetof(struct mfrp_draw_state, depth_compare) == 9582 &&
+               offsetof(struct mfrp_draw_state, depth_write) == 9583 &&
+               offsetof(struct mfrp_draw_state, stencil_enabled) == 9584 &&
+               offsetof(struct mfrp_draw_state, stencil_front) == 9585 &&
+               offsetof(struct mfrp_draw_state, stencil_back) == 9591 &&
+               offsetof(struct mfrp_draw_state, stencil_ref_front) == 9600 &&
+               offsetof(struct mfrp_draw_state, stencil_ref_back) == 9604 &&
+               offsetof(struct mfrp_draw_state, depth_bias) == 9628 &&
+               offsetof(struct mfrp_draw_state, depth_slope) == 9632 &&
+               offsetof(struct mfrp_draw_state, depth_bounds) == 9644 &&
+               offsetof(struct mfrp_draw_state, visibility) == 9740 &&
+               offsetof(struct mfrp_draw_state, fill_mode) == 9744 &&
+               offsetof(struct mfrp_draw_state, provoking_last) == 9745,
+               "mfrp_draw_state");
+_Static_assert(sizeof(struct mfrp_draw) == 80 && _Alignof(struct mfrp_draw) == 8 &&
+               offsetof(struct mfrp_draw, primitive) == 0 && offsetof(struct mfrp_draw, vertex_start) == 4 &&
+               offsetof(struct mfrp_draw, vertex_count) == 8 && offsetof(struct mfrp_draw, instance_count) == 12 &&
+               offsetof(struct mfrp_draw, base_instance) == 16 && offsetof(struct mfrp_draw, indexed) == 20 &&
+               offsetof(struct mfrp_draw, index_type) == 21 && offsetof(struct mfrp_draw, base_vertex) == 72,
+               "mfrp_draw");
+_Static_assert(sizeof(struct pectin_draw_inputs) == 128 && _Alignof(struct pectin_draw_inputs) == 8 &&
+               offsetof(struct pectin_draw_inputs, state) == 0 && offsetof(struct pectin_draw_inputs, draw) == 8 &&
+               offsetof(struct pectin_draw_inputs, colors) == 16 && offsetof(struct pectin_draw_inputs, formats) == 24 &&
+               offsetof(struct pectin_draw_inputs, stride) == 32 && offsetof(struct pectin_draw_inputs, ubos) == 40 &&
+               offsetof(struct pectin_draw_inputs, zero) == 48 && offsetof(struct pectin_draw_inputs, indices) == 56 &&
+               offsetof(struct pectin_draw_inputs, layouts) == 64 &&
+               offsetof(struct pectin_draw_inputs, visibility_size) == 72 &&
+               offsetof(struct pectin_draw_inputs, width) == 80 && offsetof(struct pectin_draw_inputs, height) == 84 &&
+               offsetof(struct pectin_draw_inputs, mip_used) == 88 && offsetof(struct pectin_draw_inputs, raster) == 92 &&
+               offsetof(struct pectin_draw_inputs, targets) == 96 &&
+               offsetof(struct pectin_draw_inputs, attributes) == 100 &&
+               offsetof(struct pectin_draw_inputs, vertex_buffers) == 104 &&
+               offsetof(struct pectin_draw_inputs, fragment_buffers) == 108 &&
+               offsetof(struct pectin_draw_inputs, vertex_textures) == 112 &&
+               offsetof(struct pectin_draw_inputs, fragment_textures) == 116 &&
+               offsetof(struct pectin_draw_inputs, vertex_read_only) == 120 &&
+               offsetof(struct pectin_draw_inputs, fragment_read_only) == 121 &&
+               offsetof(struct pectin_draw_inputs, tracing) == 122 &&
+               offsetof(struct pectin_draw_inputs, logging) == 123 &&
+               offsetof(struct pectin_draw_inputs, software) == 124 &&
+               offsetof(struct pectin_draw_inputs, has_zs) == 125 &&
+               offsetof(struct pectin_draw_inputs, has_depth) == 126 &&
+               offsetof(struct pectin_draw_inputs, has_stencil) == 127,
+               "pectin_draw_inputs");
 _Static_assert(sizeof(struct pectin_upload_arena) == 12 && _Alignof(struct pectin_upload_arena) == 4 &&
                offsetof(struct pectin_upload_arena, count) == 0 && offsetof(struct pectin_upload_arena, used) == 4 &&
                offsetof(struct pectin_upload_arena, capacity) == 8,
@@ -628,11 +657,17 @@ _Static_assert(sizeof(struct pectin_upload_arena) == 12 && _Alignof(struct pecti
 struct pectin_bo_pool;
 struct pectin_upload;
 struct pectin_ubo;
+struct pectin_viewport;
+struct pectin_depth_stencil;
+struct pectin_stencil_faces;
+struct pectin_metal_raster;
+struct pectin_counter;
+struct pectin_fixed_layout;
 struct pectin_draw_ops {
    void (*stencil)(void *, struct pectin_stencil_step);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
    struct pectin_draw_budget (*budget)(void *);
-   struct pectin_draw_parameters (*parameters)(void *);
+   struct pectin_draw_inputs (*inputs)(void *);
    void (*trace_vertex)(void *, bool);
    void (*trace_bindings)(void *, const uint8_t modes[MFCS_MAX_TEXTURES]);
    bool (*tables)(void *);
@@ -640,22 +675,27 @@ struct pectin_draw_ops {
    struct pectin_bo_pool (*pool)(void);
    void *(*map)(void *, struct pectin_upload, uint32_t);
    void (*attach)(void *);
-   struct pectin_draw_stage (*stage)(void *, bool);
    bool (*ubo)(void *, bool, struct pectin_ubo, void *, uint32_t);
-   struct pectin_draw_attributes (*attributes)(void *);
+   uint32_t (*targets)(void *, const struct mf_draw_rt targets[MF_MAX_RTS], const char *log);
+   void (*viewport)(void *, const struct pectin_viewport *, const struct pectin_depth_stencil *,
+                    const struct pectin_stencil_faces *);
+   bool (*counter)(void *, uint32_t offset, struct pectin_counter);
+   void (*raster)(void *, struct pectin_metal_raster);
    void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *);
    bool (*slots)(void *, const struct pectin_vertex_slots *);
+   void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 128 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 152 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
-               offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, parameters) == 24 &&
+               offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
-               offsetof(struct pectin_draw_ops, trace_bindings) == 40 &&
-               offsetof(struct pectin_draw_ops, tables) == 48 && offsetof(struct pectin_draw_ops, arena) == 56 &&
-               offsetof(struct pectin_draw_ops, pool) == 64 && offsetof(struct pectin_draw_ops, map) == 72 &&
-               offsetof(struct pectin_draw_ops, attach) == 80 && offsetof(struct pectin_draw_ops, stage) == 88 &&
-               offsetof(struct pectin_draw_ops, ubo) == 96 && offsetof(struct pectin_draw_ops, attributes) == 104 &&
-               offsetof(struct pectin_draw_ops, vertex) == 112 && offsetof(struct pectin_draw_ops, slots) == 120,
+               offsetof(struct pectin_draw_ops, trace_bindings) == 40 && offsetof(struct pectin_draw_ops, tables) == 48 &&
+               offsetof(struct pectin_draw_ops, arena) == 56 && offsetof(struct pectin_draw_ops, pool) == 64 &&
+               offsetof(struct pectin_draw_ops, map) == 72 && offsetof(struct pectin_draw_ops, attach) == 80 &&
+               offsetof(struct pectin_draw_ops, ubo) == 88 && offsetof(struct pectin_draw_ops, targets) == 96 &&
+               offsetof(struct pectin_draw_ops, viewport) == 104 && offsetof(struct pectin_draw_ops, counter) == 112 &&
+               offsetof(struct pectin_draw_ops, raster) == 120 && offsetof(struct pectin_draw_ops, vertex) == 128 &&
+               offsetof(struct pectin_draw_ops, slots) == 136 && offsetof(struct pectin_draw_ops, fixed) == 144,
                "pectin_draw_ops");
 bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops);
 
@@ -766,6 +806,7 @@ _Static_assert(sizeof(struct pectin_metal_raster) == 6 && _Alignof(struct pectin
 _Static_assert(MF_CULL_NONE == 0 && MF_CULL_FRONT == 1 && MF_CULL_BACK == 2 &&
                MF_INDEX_U16 == 0 && MF_INDEX_U32 == 1, "raster encodings");
 
+/* Raster comparisons use the individual calls and native setters below. */
 struct pectin_viewport pectin_render_viewport(const double viewport[6], bool enabled,
                                                uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 struct pectin_depth_stencil pectin_render_depth_stencil(bool has_depth, bool has_stencil, uint8_t compare,

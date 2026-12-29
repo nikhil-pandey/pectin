@@ -17,6 +17,12 @@ Native code allocates both UBO tables and attempts the parameter upload even if 
 the parameter binding after packing, records the completed prefix of vertex attributes on failure and frees the tables
 before unlocking. Client wrappers and GPU mappings stay with the pass.
 
+[Draw state](src/pass_ffi/draw/state.rs) reads only the active fields of the locked subdraw. An empty scissor
+publishes the viewport and ends encoding before depth, stencil, visibility and vertex setup. Visibility queries
+and draws use the same [counter layout](src/pass.rs). Fixed-position bounds read the published UBO table and
+vertex stride after encoding. Other read-only draws can record a partial scissor. The offline mip cache fixture
+uses the comparison archive to supply that clip to its existing coverage cases.
+
 [Pass dependencies](src/resources/retirement.rs) keep wrapper order, including duplicate handles. The recording
 pass's wrappers stay immutable while the native caller waits on earlier passes. Each required storage wait precedes
 the corresponding writer wait. A failed writer wait stops submission. Accepted asynchronous jobs publish writes

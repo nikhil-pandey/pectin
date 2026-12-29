@@ -2,9 +2,90 @@
 
 use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, render_params};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
-use crate::render;
+use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
+use crate::resources;
 use core::ffi::c_void;
 use core::mem::offset_of;
+
+// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_partial_clip(
+    width: u32,
+    height: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> bool {
+    resources::partial_clip(width, height, x0, y0, x1, y1)
+}
+
+// SAFETY: Unique value-only implementation of pectin_render_target.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_target(color: Color, format: u32, software: bool) -> DrawTarget {
+    color.target(format, software)
+}
+
+/// # Safety
+/// Lend the six aligned, initialized, immutable viewport doubles for this call.
+// SAFETY: Sole export matching pectin_render_viewport in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_viewport(
+    viewport: &[f64; 6],
+    enabled: bool,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> raster::Viewport {
+    raster::viewport(*viewport, enabled, [x, y, width, height])
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_depth_stencil.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_depth_stencil(
+    has_depth: bool,
+    has_stencil: bool,
+    compare: u8,
+    write: bool,
+    bounds: bool,
+    stencil: bool,
+    bias: f32,
+    slope: f32,
+) -> raster::DepthStencil {
+    raster::depth_stencil(
+        has_depth,
+        has_stencil,
+        compare,
+        write,
+        bounds,
+        stencil,
+        [bias, slope],
+    )
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_stencil_faces.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_stencil_faces(
+    front: MetalStencil,
+    back: MetalStencil,
+    front_ref: u32,
+    back_ref: u32,
+) -> raster::StencilFaces {
+    raster::stencil_faces(front, back, front_ref, back_ref)
+}
+
+// SAFETY: Sole value-only implementation of pectin_render_raster.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_raster(
+    cull: u8,
+    winding: u8,
+    last: bool,
+    fill: u8,
+    index_type: u8,
+) -> raster::Raster {
+    raster::raster(cull, winding, last, fill, index_type)
+}
 
 // SAFETY: Value-only byte-count query for the parameter fixture.
 #[unsafe(no_mangle)]

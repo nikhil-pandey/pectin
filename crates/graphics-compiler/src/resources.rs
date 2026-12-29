@@ -457,15 +457,15 @@ const FIXED_STRIDE: u32 = 48;
 
 #[repr(C)]
 pub(crate) struct BoundDraw {
-    viewport: [f32; 4],
-    width: u32,
-    height: u32,
-    vertices: u32,
-    stride: u32,
-    instances: u32,
-    primitive: u8,
-    index_type: u8,
-    offset: bool,
+    pub(crate) viewport: [f32; 4],
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) vertices: u32,
+    pub(crate) stride: u32,
+    pub(crate) instances: u32,
+    pub(crate) primitive: u8,
+    pub(crate) index_type: u8,
+    pub(crate) offset: bool,
 }
 
 #[repr(C)]
@@ -474,7 +474,7 @@ pub(crate) struct FixedLayout {
     vertex_bytes: u32,
     index_bytes: u8,
     strip: bool,
-    valid: bool,
+    pub(crate) valid: bool,
 }
 
 impl BoundDraw {

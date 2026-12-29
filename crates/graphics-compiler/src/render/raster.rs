@@ -4,11 +4,12 @@ use super::{MetalStencil, Stencil};
 use core::mem::offset_of;
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Viewport {
-    viewport: [f32; 6],
-    scissor: [u32; 4],
-    has_scissor: bool,
-    empty: bool,
+    pub(crate) viewport: [f32; 6],
+    pub(crate) scissor: [u32; 4],
+    pub(crate) has_scissor: bool,
+    pub(crate) empty: bool,
 }
 
 pub(crate) fn viewport(viewport: [f64; 6], enabled: bool, scissor: [u32; 4]) -> Viewport {
@@ -33,7 +34,7 @@ pub(crate) struct DepthStencil {
     depth_write: bool,
     depth_bias_enable: bool,
     depth_bounds_enable: bool,
-    stencil_enable: bool,
+    pub(crate) stencil_enable: bool,
 }
 
 pub(crate) fn depth_stencil(

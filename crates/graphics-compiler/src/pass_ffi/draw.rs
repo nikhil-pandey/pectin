@@ -2,58 +2,32 @@
 //! Native code retains each table and publishes the BO and offset of a newly
 //! mapped upload before the next binding can reuse the arena.
 
+mod state;
+
 use super::{
     BUFFERS, Buffer, Textures, VertexLayout, VertexSlots, bind_vertices, bindings,
     render_param_bytes, upload_len, write_render_params,
 };
 use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
+use crate::render::{DrawTarget, raster};
+use crate::resources::FixedLayout;
 use crate::resources::{Arena, Upload};
 use crate::shadow::BufferPool;
 use crate::texture::SLOTS;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
+use state::{Frame, Inputs};
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
-
-#[repr(C)]
-struct Parameters {
-    vertex: *const Textures,
-    fragment: *const Textures,
-    base_vertex: *const i32,
-    width: u32,
-    height: u32,
-    mask: u32,
-    raster: u32,
-    mip_used: u32,
-    tracing: bool,
-}
-
-#[repr(C)]
-struct Stage {
-    buffers: *const Buffers,
-    textures: *const Textures,
-    buffer_mask: u32,
-    texture_mask: u32,
-    read_only: bool,
-    has_zero: bool,
-}
-
-#[repr(C)]
-struct Attributes {
-    indices: *const [u8; 16],
-    layouts: *const [MaybeUninit<VertexLayout>; BUFFERS],
-    buffers: *const Buffers,
-    count: u32,
-}
 
 #[repr(C)]
 struct Ops {
     stencil: unsafe extern "C" fn(*mut c_void, StencilStep),
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
     budget: unsafe extern "C" fn(*mut c_void) -> Budget,
-    parameters: unsafe extern "C" fn(*mut c_void) -> Parameters,
+    inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
     trace_vertex: unsafe extern "C" fn(*mut c_void, bool),
     trace_bindings: unsafe extern "C" fn(*mut c_void, &[u8; SLOTS]),
     tables: unsafe extern "C" fn(*mut c_void) -> bool,
@@ -61,36 +35,33 @@ struct Ops {
     pool: unsafe extern "C" fn() -> BufferPool,
     map: unsafe extern "C" fn(*mut c_void, Upload, u32) -> *mut c_void,
     attach: unsafe extern "C" fn(*mut c_void),
-    stage: unsafe extern "C" fn(*mut c_void, bool) -> Stage,
     ubo: unsafe extern "C" fn(*mut c_void, bool, bindings::Binding, *mut c_void, u32) -> bool,
-    attributes: unsafe extern "C" fn(*mut c_void) -> Attributes,
+    targets: unsafe extern "C" fn(*mut c_void, &[DrawTarget; 8], Option<&[u8; 256]>) -> u32,
+    viewport: unsafe extern "C" fn(
+        *mut c_void,
+        &raster::Viewport,
+        Option<&raster::DepthStencil>,
+        Option<&raster::StencilFaces>,
+    ),
+    counter: unsafe extern "C" fn(*mut c_void, u32, crate::pass::Counter) -> bool,
+    raster: unsafe extern "C" fn(*mut c_void, raster::Raster),
     vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,
+    fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
 }
 
 const _: () = {
-    assert!(size_of::<Parameters>() == 48 && align_of::<Parameters>() == 8);
-    assert!(offset_of!(Parameters, vertex) == 0 && offset_of!(Parameters, fragment) == 8);
-    assert!(offset_of!(Parameters, base_vertex) == 16 && offset_of!(Parameters, width) == 24);
-    assert!(offset_of!(Parameters, height) == 28 && offset_of!(Parameters, mask) == 32);
-    assert!(offset_of!(Parameters, raster) == 36 && offset_of!(Parameters, mip_used) == 40);
-    assert!(offset_of!(Parameters, tracing) == 44);
-    assert!(size_of::<Stage>() == 32 && align_of::<Stage>() == 8);
-    assert!(offset_of!(Stage, buffers) == 0 && offset_of!(Stage, textures) == 8);
-    assert!(offset_of!(Stage, buffer_mask) == 16 && offset_of!(Stage, texture_mask) == 20);
-    assert!(offset_of!(Stage, read_only) == 24 && offset_of!(Stage, has_zero) == 25);
-    assert!(size_of::<Attributes>() == 32 && align_of::<Attributes>() == 8);
-    assert!(offset_of!(Attributes, indices) == 0 && offset_of!(Attributes, layouts) == 8);
-    assert!(offset_of!(Attributes, buffers) == 16 && offset_of!(Attributes, count) == 24);
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
-    assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, parameters) == 24);
+    assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
     assert!(offset_of!(Ops, tables) == 48 && offset_of!(Ops, arena) == 56);
     assert!(offset_of!(Ops, pool) == 64 && offset_of!(Ops, map) == 72);
-    assert!(offset_of!(Ops, attach) == 80 && offset_of!(Ops, stage) == 88);
-    assert!(offset_of!(Ops, ubo) == 96 && offset_of!(Ops, attributes) == 104);
-    assert!(offset_of!(Ops, vertex) == 112 && offset_of!(Ops, slots) == 120);
+    assert!(offset_of!(Ops, attach) == 80 && offset_of!(Ops, ubo) == 88);
+    assert!(offset_of!(Ops, targets) == 96 && offset_of!(Ops, viewport) == 104);
+    assert!(offset_of!(Ops, counter) == 112 && offset_of!(Ops, raster) == 120);
+    assert!(offset_of!(Ops, vertex) == 128 && offset_of!(Ops, slots) == 136);
+    assert!(offset_of!(Ops, fixed) == 144);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -101,9 +72,13 @@ struct Native<'a> {
 }
 
 impl Native<'_> {
+    fn perform(&self, step: Step, arg: u32) -> u32 {
+        // SAFETY: Native steps run serially with no outstanding borrows.
+        unsafe { (self.ops.perform)(self.context, step, arg) }
+    }
+
     fn report(&self, error: Error) -> bool {
-        // SAFETY: The context owns the writable error buffer for this draw.
-        unsafe { (self.ops.perform)(self.context, Step::Report, error as u32) };
+        self.perform(Step::Report, error as u32);
         false
     }
 
@@ -124,16 +99,14 @@ impl Native<'_> {
         self.upload(bytes).is_some_and(|dst| publish(dst.as_ptr()))
     }
 
-    fn parameters(&self) -> bool {
-        // SAFETY: A variant is bound and the locked pass supplies live views.
-        let p = unsafe { (self.ops.parameters)(self.context) };
+    fn parameters(&self, p: &Inputs) -> bool {
         if p.tracing {
             // SAFETY: Trace only the current subdraw, before table allocation.
             unsafe { (self.ops.trace_vertex)(self.context, draw::trace_size(p.width, p.height)) };
-            let modes = draw::trace_bindings(p.mask, p.raster, |slot| {
+            let modes = draw::trace_bindings(p.fragment_textures, p.raster, |slot| {
                 // SAFETY: Only selected handles and bound dimensions are read.
                 unsafe {
-                    let t = (&*p.fragment)[slot].as_ptr();
+                    let t = (*p.state).fs.textures[slot].as_ptr();
                     ((*t).handle != 0).then(|| ((*t).width, (*t).height))
                 }
             });
@@ -154,31 +127,45 @@ impl Native<'_> {
         unsafe {
             write_render_params(
                 block.as_ptr().cast(),
-                *p.base_vertex,
+                (*p.draw).base_vertex,
                 p.mip_used,
-                &*p.vertex,
-                &*p.fragment,
+                &(*p.state).vs.textures,
+                &(*p.state).fs.textures,
             );
             (self.ops.attach)(self.context);
         }
         true
     }
 
-    fn stage(&self, vertex: bool) -> bool {
-        // SAFETY: Sample the shared zero binding anew after each stage.
-        // Only the live descriptor arrays are borrowed. The pass, mappings
-        // and writable UBO table are disjoint from both.
-        let (s, buffers, textures) = unsafe {
-            let s = (self.ops.stage)(self.context, vertex);
-            let (buffers, textures) = (&*s.buffers, &*s.textures);
-            (s, buffers, textures)
+    fn stage(&self, p: &Inputs, vertex: bool) -> bool {
+        // SAFETY: Lend only the descriptors of this stage. Read the shared
+        // zero binding again after vertex uploads may have created it.
+        let (buffers, textures, has_zero) = unsafe {
+            let stage = if vertex {
+                &(*p.state).vs
+            } else {
+                &(*p.state).fs
+            };
+            (&stage.buffers, &stage.textures, !(*p.zero).is_null())
         };
         let stage = bindings::Stage {
-            buffers: s.buffer_mask,
-            textures: s.texture_mask,
+            buffers: if vertex {
+                p.vertex_buffers
+            } else {
+                p.fragment_buffers
+            },
+            textures: if vertex {
+                p.vertex_textures
+            } else {
+                p.fragment_textures
+            },
             vertex,
-            read_only: s.read_only,
-            has_zero: s.has_zero,
+            read_only: if vertex {
+                p.vertex_read_only
+            } else {
+                p.fragment_read_only
+            },
+            has_zero,
         };
         let status = stage.bind(
             // SAFETY: Only selected buffers need the pointer and active length.
@@ -214,13 +201,10 @@ impl Native<'_> {
         }
     }
 
-    fn vertices(&self) -> bool {
-        // SAFETY: The native vertex step prepared the index and raster state.
-        // Pipeline attributes and selected source descriptors are immutable.
-        let (count, indices, layouts, buffers) = unsafe {
-            let a = (self.ops.attributes)(self.context);
-            (a.count, &*a.indices, &*a.layouts, &*a.buffers)
-        };
+    fn vertices(&self, p: &Inputs) -> bool {
+        // SAFETY: The native vertex step prepared the index. Publish raster
+        // state before the first binding, including on a later upload failure.
+        unsafe { (self.ops.raster)(self.context, p.raster()) };
         let bind = |buffer, slot, stride, bytes: u32| {
             self.bind((bytes != 0).then_some(bytes), |dst| {
                 // SAFETY: Only validated slots reach this callback. A non-null
@@ -232,7 +216,13 @@ impl Native<'_> {
         // SAFETY: Selected layouts and buffers supply the fields read by
         // bind_vertices. Even on failure publish the completed prefix.
         unsafe {
-            let slots = bind_vertices(count, indices, layouts, buffers, bind);
+            let slots = bind_vertices(
+                p.attributes,
+                &*p.indices,
+                &*p.layouts,
+                &(*p.state).vs.buffers,
+                bind,
+            );
             (self.ops.slots)(self.context, &slots)
         }
     }
@@ -248,20 +238,24 @@ impl Native<'_> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_encode(batch: Batch, context: *mut c_void, ops: &Ops) -> bool {
     let native = Native { context, ops };
+    let mut frame = None;
     batch.run(
         // SAFETY: Called only for active stencil output, before a subdraw.
         |step| unsafe { (ops.stencil)(context, step) },
-        |step, arg| match step {
-            Step::Params => native.parameters().into(),
-            Step::BindVertex => native.stage(true).into(),
-            Step::BindFragment => native.stage(false).into(),
-            Step::Vertices => {
-                // SAFETY: Prepare indexed drawing before visiting any attributes.
-                let ready = unsafe { (ops.perform)(context, Step::Vertices, arg) };
-                (ready != 0 && native.vertices()).into()
+        |step, arg| {
+            match step {
+                Step::Params => {
+                    frame = Frame::begin(&native);
+                    return frame.is_some().into();
+                }
+                Step::Finish => frame = None,
+                _ => {}
             }
-            // SAFETY: Native steps run serially with no outstanding borrows.
-            _ => unsafe { (ops.perform)(context, step, arg) },
+            if let Some(active) = &mut frame {
+                active.step(&native, step, arg)
+            } else {
+                native.perform(step, arg)
+            }
         },
         // SAFETY: Sample a bound draw and valid variant under the lock.
         || unsafe { (ops.budget)(context) },

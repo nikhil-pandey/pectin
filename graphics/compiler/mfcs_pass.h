@@ -70,6 +70,7 @@ _Static_assert(sizeof(struct pectin_pass_room) == 8 && _Alignof(struct pectin_pa
 struct pectin_pass_room pectin_pass_draw_room(struct pectin_capacity, uint32_t layers);
 bool pectin_compact_job(struct pectin_pass_job, bool window_server, bool disabled);
 bool pectin_can_bound(struct pectin_pass_job, uint32_t draws, uint32_t width, uint32_t height, bool bbox_only);
+/* Used by the pass and source-inclusion coverage fixtures. */
 bool pectin_partial_clip(uint32_t width, uint32_t height, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
 struct pectin_bound_draw {
    float viewport[4];
@@ -93,10 +94,6 @@ _Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin
                offsetof(struct pectin_fixed_layout, vertex_bytes) == 0 && offsetof(struct pectin_fixed_layout, index_bytes) == 4 &&
                offsetof(struct pectin_fixed_layout, strip) == 5 && offsetof(struct pectin_fixed_layout, valid) == 6,
                "pectin_fixed_layout");
-/* Lend the vertex bindings for this call. Only selected slots need their
- * upload pointer and length, or the retained vertex buffer's size. */
-struct pectin_fixed_layout pectin_fixed_layout(struct pectin_bound_draw, bool indexed, bool has_matrix, bool zero_matrix,
-                                              const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS]);
 /* UINT32_MAX rejects a restart index or a position outside the supplied span. */
 uint32_t pectin_position_offset(uint32_t index, uint32_t index_bytes, uint32_t vertex_bytes);
 bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
