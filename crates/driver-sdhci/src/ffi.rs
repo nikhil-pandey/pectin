@@ -5,6 +5,7 @@
 )]
 
 mod bus;
+mod card;
 mod command;
 
 use core::ffi::c_char;

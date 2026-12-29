@@ -13,10 +13,12 @@ exports_files(
 
 SDHCI_SRCS = [
     "src/bus.rs",
+    "src/card.rs",
     "src/card_layout.rs",
     "src/command.rs",
     "src/ffi.rs",
     "src/ffi/bus.rs",
+    "src/ffi/card.rs",
     "src/ffi/command.rs",
     "src/identity.rs",
     "src/lib.rs",

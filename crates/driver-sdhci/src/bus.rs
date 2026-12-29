@@ -74,7 +74,14 @@ pub fn negotiate(
     card: &impl Port,
     low_voltage: bool,
     requested: i32,
+    speed_limit: u32,
 ) -> (Option<&'static CStr>, u32) {
+    // Step-down caps the boot argument before applying the usual default.
+    let requested = if speed_limit != 0 && (requested <= 0 || requested as u32 > speed_limit) {
+        speed_limit as i32
+    } else {
+        requested
+    };
     let max = match requested {
         1..=200 => requested as u32,
         _ => 200,

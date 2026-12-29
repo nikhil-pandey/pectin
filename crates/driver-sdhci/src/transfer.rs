@@ -6,6 +6,37 @@ use core::mem::MaybeUninit;
 #[cfg(test)]
 mod tests;
 
+// Buffered retries from sdhci_bcm2712.cpp at fb64a6e. The controller lock
+// holds the negotiated mode stable throughout these attempts.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Attempt {
+    pub adma: bool,
+    pub retune: bool,
+}
+
+#[repr(C)]
+pub struct TransferPlan {
+    pub attempts: [Attempt; 3],
+    pub stop: bool,
+}
+
+pub fn attempts(can_adma: bool, blocks: u32, low_voltage: bool, mhz: u32) -> TransferPlan {
+    let first = Attempt {
+        adma: can_adma,
+        retune: low_voltage && mhz >= 100,
+    };
+    let last = Attempt {
+        adma: false,
+        retune: false,
+    };
+    TransferPlan {
+        attempts: [first, first, last],
+        // Even the last failed attempt needs CMD12 for multiple blocks.
+        stop: blocks > 1,
+    }
+}
+
 #[repr(C)]
 pub struct Descriptor {
     pub control: u32,

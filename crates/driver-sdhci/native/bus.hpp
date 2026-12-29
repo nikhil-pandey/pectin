@@ -58,11 +58,11 @@ static_assert(offsetof(Card, control) == 32 && offsetof(Card, high_speed) == 40)
 static_assert(offsetof(Card, clock) == 48 && offsetof(Card, verify) == 56);
 static_assert(offsetof(Card, tune_and_verify) == 64);
 
-extern "C" Selection pectin_sdhci_negotiate(const Card *, bool, int) noexcept;
+extern "C" Selection pectin_sdhci_negotiate(const Card *, bool, int, unsigned) noexcept;
 
 // CardBus and its register mapping stay live throughout the synchronous negotiation.
 template<class Port>
-Selection negotiate(Port &card, bool low_voltage, int requested) {
+Selection negotiate(Port &card, bool low_voltage, int requested, unsigned speed_limit = 0) {
     const Card callbacks{
         &card,
         [](void *p) noexcept { return static_cast<Port *>(p)->capabilities(); },
@@ -76,7 +76,7 @@ Selection negotiate(Port &card, bool low_voltage, int requested) {
             return static_cast<Port *>(p)->tune_and_verify(mode, limit);
         },
     };
-    return pectin_sdhci_negotiate(&callbacks, low_voltage, requested);
+    return pectin_sdhci_negotiate(&callbacks, low_voltage, requested, speed_limit);
 }
 
 } // namespace pectin::sdhci::bus

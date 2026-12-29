@@ -113,8 +113,9 @@ pub unsafe extern "C" fn pectin_sdhci_negotiate(
     card: &Card,
     low_voltage: bool,
     requested: i32,
+    speed_limit: u32,
 ) -> Selection {
-    let (name, mhz) = bus::negotiate(card, low_voltage, requested);
+    let (name, mhz) = bus::negotiate(card, low_voltage, requested, speed_limit);
     Selection {
         name: name.map_or(core::ptr::null(), CStr::as_ptr),
         mhz,

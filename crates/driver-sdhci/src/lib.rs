@@ -8,6 +8,7 @@
 extern crate std;
 
 mod bus;
+mod card;
 mod card_layout;
 mod command;
 mod ffi;
