@@ -81,11 +81,6 @@ struct pectin_bo_pool {
    uint32_t count, mapped;
 };
 
-/* UINT32_MAX means allocate a new BO on take, or destroy the returned BO
- * on give. Otherwise give removes this many buffers from the front. */
-uint32_t pectin_bo_take(const struct pectin_bo_pool *pool, uint32_t bytes, bool mapped);
-uint32_t pectin_bo_give(const struct pectin_bo_pool *pool, uint32_t bytes);
-
 struct pectin_shadow_key {
    uint64_t gen;
    uint32_t handle, width, height, format, levels;
@@ -128,10 +123,88 @@ struct pectin_shadow_selection {
    struct pectin_shadow_acquisition plan;
 };
 
+/* Hold g_lock throughout each operation. The disjoint tables and counters
+ * stay live and exclusive. Each active entry owns a native surface and
+ * initialized metadata. Each pooled BO has a single owner. The callbacks
+ * project native state, compact the BO pool or free transferred allocations.
+ * No callback retains a borrow or changes either table independently. */
+struct mf_bo;
+struct pectin_cache_ops {
+   struct shadow_cache_ent *(*entries)[RP_SHADOW_CACHE_MAX];
+   uint32_t *count;
+   uint64_t *bytes;
+   struct mf_bo *(*pool)[RP_BO_POOL_MAX];
+   uint32_t *pooled;
+   const bool *ready;
+   struct pectin_bo_pool (*snapshot)(void);
+   struct mf_bo *(*remove_buffer)(uint32_t index);
+   uint32_t (*size)(struct mf_bo *);
+   void (*destroy)(struct mf_bo *);
+   struct mf_bo *(*buffer)(struct shadow_cache_ent *);
+   void (*free_entry)(struct shadow_cache_ent *);
+   void (*slots)(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX]);
+};
+struct pectin_cache_mip {
+   struct pectin_mip_store store;
+   const struct mfcs_texture *root;
+   uint32_t format, handle;
+};
+struct pectin_invalidation {
+   uint32_t handle, sid;
+};
+struct pectin_shadow_hold {
+   struct shadow_cache_ent **entry;
+   struct mf_bo **buffer;
+};
+_Static_assert(sizeof(struct pectin_cache_ops) == 104 && _Alignof(struct pectin_cache_ops) == 8 &&
+               offsetof(struct pectin_cache_ops, entries) == 0 && offsetof(struct pectin_cache_ops, count) == 8 &&
+               offsetof(struct pectin_cache_ops, bytes) == 16 && offsetof(struct pectin_cache_ops, pool) == 24 &&
+               offsetof(struct pectin_cache_ops, pooled) == 32 && offsetof(struct pectin_cache_ops, ready) == 40 &&
+               offsetof(struct pectin_cache_ops, snapshot) == 48 && offsetof(struct pectin_cache_ops, remove_buffer) == 56 &&
+               offsetof(struct pectin_cache_ops, size) == 64 && offsetof(struct pectin_cache_ops, destroy) == 72 &&
+               offsetof(struct pectin_cache_ops, buffer) == 80 && offsetof(struct pectin_cache_ops, free_entry) == 88 &&
+               offsetof(struct pectin_cache_ops, slots) == 96, "pectin_cache_ops");
+_Static_assert(sizeof(struct pectin_cache_mip) == 176 && _Alignof(struct pectin_cache_mip) == 8 &&
+               offsetof(struct pectin_cache_mip, store) == 0 && offsetof(struct pectin_cache_mip, root) == 160 &&
+               offsetof(struct pectin_cache_mip, format) == 168 && offsetof(struct pectin_cache_mip, handle) == 172,
+               "pectin_cache_mip");
+_Static_assert(sizeof(struct pectin_invalidation) == 8 && offsetof(struct pectin_invalidation, sid) == 4,
+               "pectin_invalidation");
+_Static_assert(sizeof(struct pectin_shadow_hold) == 16 && offsetof(struct pectin_shadow_hold, buffer) == 8,
+               "pectin_shadow_hold");
+void pectin_cache_invalidate(const struct pectin_cache_ops *ops, uint32_t handle, uint32_t sid);
+
+/* Pass release consumes an unqueued job under the same lock. Start destroys
+ * command and visibility storage. Keep all remaining pass fields alive until
+ * finish. Each shadow owns one pin or uncached BO through reset. */
+struct pectin_pass_buffers {
+   struct mf_bo *scratch[2];
+   struct mf_bo *const *arena;
+   uint32_t count;
+};
+struct pectin_pass_storage {
+   const struct pectin_cache_ops *cache;
+   struct pectin_pass_buffers (*start)(void *);
+   uint32_t (*count)(void *);
+   struct pectin_shadow_hold (*shadow)(void *, uint32_t);
+   void (*reset)(void *);
+   void (*put_pool)(void *);
+   void (*finish)(void *);
+};
+_Static_assert(sizeof(struct pectin_pass_buffers) == 32 && _Alignof(struct pectin_pass_buffers) == 8 &&
+               offsetof(struct pectin_pass_buffers, arena) == 16 && offsetof(struct pectin_pass_buffers, count) == 24,
+               "pectin_pass_buffers");
+_Static_assert(sizeof(struct pectin_pass_storage) == 56 && _Alignof(struct pectin_pass_storage) == 8 &&
+               offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, start) == 8 &&
+               offsetof(struct pectin_pass_storage, count) == 16 && offsetof(struct pectin_pass_storage, shadow) == 24 &&
+               offsetof(struct pectin_pass_storage, reset) == 32 && offsetof(struct pectin_pass_storage, put_pool) == 40 &&
+               offsetof(struct pectin_pass_storage, finish) == 48, "pectin_pass_storage");
+void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
+
 /* Hold g_lock throughout acquisition. The active table prefix contains
  * live, distinct entries. Pass the unchanged selection to reserve.
- * Only remove can change the table. It runs on a
- * miss before allocation and consumes indices in compaction order.
+ * A miss may compact the table before allocation. Acquire the selected
+ * pooled buffer before changing the pool again.
  * Allocation reports the actual pooled BO size and current cache totals.
  * Fill uses a selected surface or the allocation if entry is null.
  * create_entry returns an unpublished, initialized entry or null. Publish
@@ -143,12 +216,11 @@ struct pectin_shadow_allocation {
 };
 struct pectin_shadow_ops {
    bool (*wrap)(void *context, uint32_t span);
-   void (*slots)(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX]);
-   void (*remove)(struct pectin_shadow_removals removals);
-   bool (*allocate)(void *context, uint32_t need, const struct mf_miptree *tree,
+   const struct pectin_cache_ops *cache;
+   bool (*allocate)(void *context, uint32_t need, uint32_t best, const struct mf_miptree *tree,
                     struct pectin_shadow_allocation *allocation);
    bool (*fill)(void *context, const struct shadow_cache_ent *entry, uint32_t mask, uint32_t span);
-   void (*recycle)(void *context);
+   struct mf_bo *(*destination)(void *context);
    struct shadow_cache_ent *(*create_entry)(void *context);
 };
 enum {
@@ -161,11 +233,11 @@ struct pectin_shadow_result {
 _Static_assert(sizeof(struct pectin_shadow_allocation) == 16 && _Alignof(struct pectin_shadow_allocation) == 8 &&
                offsetof(struct pectin_shadow_allocation, used) == 0 && offsetof(struct pectin_shadow_allocation, count) == 8 &&
                offsetof(struct pectin_shadow_allocation, bytes) == 12, "pectin_shadow_allocation");
-_Static_assert(sizeof(struct pectin_shadow_ops) == 56 && _Alignof(struct pectin_shadow_ops) == 8 &&
-               offsetof(struct pectin_shadow_ops, wrap) == 0 && offsetof(struct pectin_shadow_ops, slots) == 8 &&
-               offsetof(struct pectin_shadow_ops, remove) == 16 && offsetof(struct pectin_shadow_ops, allocate) == 24 &&
-               offsetof(struct pectin_shadow_ops, fill) == 32 && offsetof(struct pectin_shadow_ops, recycle) == 40 &&
-               offsetof(struct pectin_shadow_ops, create_entry) == 48, "pectin_shadow_ops");
+_Static_assert(sizeof(struct pectin_shadow_ops) == 48 && _Alignof(struct pectin_shadow_ops) == 8 &&
+               offsetof(struct pectin_shadow_ops, wrap) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
+               offsetof(struct pectin_shadow_ops, allocate) == 16 && offsetof(struct pectin_shadow_ops, fill) == 24 &&
+               offsetof(struct pectin_shadow_ops, destination) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40,
+               "pectin_shadow_ops");
 _Static_assert(sizeof(struct pectin_shadow_selection) == 168 && _Alignof(struct pectin_shadow_selection) == 8 &&
                offsetof(struct pectin_shadow_selection, key) == 0 && offsetof(struct pectin_shadow_selection, entry) == 152 &&
                offsetof(struct pectin_shadow_selection, plan) == 160, "pectin_shadow_selection");
@@ -178,24 +250,6 @@ struct pectin_shadow_selection pectin_shadow_select(struct shadow_cache_ent *con
 struct pectin_shadow_result pectin_shadow_reserve(const struct pectin_shadow_selection *selection,
                                                  const struct mfcs_texture *texture, uint32_t count,
                                                  uint64_t *clock, void *context, const struct pectin_shadow_ops *ops);
-
-/* Mip stores borrow the table exclusively and use the store dimensions
- * as scratch until the removal plan returns. */
-struct pectin_shadow_removals pectin_shadow_store_mip(struct shadow_cache_ent *entries[RP_SHADOW_CACHE_MAX],
-                                                     uint32_t count, uint32_t handle,
-                                                     const struct mfcs_texture *root, uint32_t format,
-                                                     struct pectin_mip_store *store);
-/* Detach returns true when no pins remain and native storage may be freed.
- * On final unpin, remove an abandoned entry from the table or recycle an
- * already detached allocation directly. */
-bool pectin_shadow_detach(struct shadow_cache_ent *entry);
-enum { PECTIN_SHADOW_KEEP, PECTIN_SHADOW_REMOVE, PECTIN_SHADOW_RECYCLE };
-uint8_t pectin_shadow_unpin(struct shadow_cache_ent *entry);
-
-/* The scratch array describes the cache in order. The planner can compact
- * the scratch slots while selecting the next entry. */
-struct pectin_shadow_removals pectin_shadow_invalidate(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
-                                                      uint32_t count, uint32_t handle, uint32_t surface_id);
 
 _Static_assert(sizeof(struct pectin_bo_pool) == 104 && _Alignof(struct pectin_bo_pool) == 4 &&
                offsetof(struct pectin_bo_pool, size) == 0 && offsetof(struct pectin_bo_pool, count) == 96 &&
@@ -223,6 +277,22 @@ _Static_assert(sizeof(struct pectin_shadow_removals) == 68 && _Alignof(struct pe
                offsetof(struct pectin_shadow_removals, index) == 4, "pectin_shadow_removals");
 
 /* Only the standalone shadow comparison archive exports these operations. */
+/* UINT32_MAX means allocate a new BO on take, or destroy the returned BO
+ * on give. Otherwise give removes this many buffers from the front. */
+uint32_t pectin_bo_take(const struct pectin_bo_pool *pool, uint32_t bytes, bool mapped);
+uint32_t pectin_bo_give(const struct pectin_bo_pool *pool, uint32_t bytes);
+
+/* The scratch array describes the cache in order. The planner can compact
+ * the scratch slots while selecting the next entry. */
+struct pectin_shadow_removals pectin_shadow_invalidate(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
+                                                      uint32_t count, uint32_t handle, uint32_t surface_id);
+
+#ifdef PECTIN_COMPILER_COMPARISON
+void pectin_test_cache_clear(const struct pectin_cache_ops *ops);
+void pectin_test_cache_release(const struct pectin_cache_ops *ops, struct pectin_shadow_hold hold);
+void pectin_test_cache_store(const struct pectin_cache_ops *ops, struct pectin_cache_mip mip);
+#endif
+
 struct pectin_shadow_key pectin_shadow_key(const struct mfcs_texture *texture, uint32_t format);
 struct pectin_copy_mode {
    bool queued, wait;

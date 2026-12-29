@@ -135,7 +135,7 @@ pub struct Attachment {
 #[repr(C)]
 #[derive(Default)]
 pub struct Target {
-    bytes: u32,
+    pub(crate) bytes: u32,
     offset: u32,
     width: u32,
     height: u32,

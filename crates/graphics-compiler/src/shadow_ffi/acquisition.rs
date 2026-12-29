@@ -1,6 +1,7 @@
 //! Locked texture acquisition. Native code owns the GPU buffers and publishes
 //! a new entry into its table only after Rust pins it.
 
+use super::storage::{self, Cache};
 use crate::pass::Texture;
 use crate::shadow::cache::{self, Entry};
 use crate::shadow::{
@@ -14,11 +15,11 @@ use pectin_graphics_layout::image::Miptree;
 #[repr(C)]
 struct Ops {
     wrap: unsafe extern "C" fn(*mut c_void, u32) -> bool,
-    slots: unsafe extern "C" fn(*mut Slot),
-    remove: unsafe extern "C" fn(Removals),
-    allocate: unsafe extern "C" fn(*mut c_void, u32, Option<&Miptree>, *mut Allocation) -> bool,
+    cache: &'static storage::Ops,
+    allocate:
+        unsafe extern "C" fn(*mut c_void, u32, u32, Option<&Miptree>, *mut Allocation) -> bool,
     fill: unsafe extern "C" fn(*mut c_void, *const Entry, u32, u32) -> bool,
-    recycle: unsafe extern "C" fn(*mut c_void),
+    destination: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     create_entry: unsafe extern "C" fn(*mut c_void) -> *mut Entry,
 }
 
@@ -36,11 +37,10 @@ struct Reservation {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, wrap) == 0 && offset_of!(Ops, slots) == 8);
-    assert!(offset_of!(Ops, remove) == 16 && offset_of!(Ops, allocate) == 24);
-    assert!(offset_of!(Ops, fill) == 32 && offset_of!(Ops, recycle) == 40);
-    assert!(offset_of!(Ops, create_entry) == 48);
+    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, wrap) == 0 && offset_of!(Ops, cache) == 8);
+    assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, fill) == 24);
+    assert!(offset_of!(Ops, destination) == 32 && offset_of!(Ops, create_entry) == 40);
     assert!(size_of::<Selection>() == 168 && align_of::<Selection>() == 8);
     assert!(offset_of!(Selection, key) == 0 && offset_of!(Selection, entry) == 152);
     assert!(offset_of!(Selection, plan) == 160);
@@ -53,6 +53,7 @@ const _: () = {
 struct Native<'a> {
     context: *mut c_void,
     ops: &'a Ops,
+    cache: Cache<'a>,
     texture: &'a Texture,
     entry: *mut Entry,
 }
@@ -64,21 +65,19 @@ impl Storage for Native<'_> {
     }
 
     fn slots(&self, slots: &mut [Slot; CAPACITY]) {
-        // SAFETY: The locked table fits the exclusive scratch array.
-        unsafe { (self.ops.slots)(slots.as_mut_ptr()) }
+        self.cache.slots(slots);
     }
 
     fn remove(&mut self, removals: Removals) {
-        // SAFETY: Indices describe the same locked table in removal order.
-        // No borrow from selection or slot collection is still live.
-        unsafe { (self.ops.remove)(removals) }
+        self.cache.remove(removals);
     }
 
     fn allocate(&mut self, need: u32, tree: Option<&Miptree>) -> Option<Allocation> {
         let mut allocation = Allocation::default();
+        let best = self.cache.best(need);
         // SAFETY: The job owns the destination and copies the borrowed layout.
         // The callback fills the disjoint output on success.
-        unsafe { (self.ops.allocate)(self.context, need, tree, &mut allocation) }
+        unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) }
             .then_some(allocation)
     }
 
@@ -90,7 +89,7 @@ impl Storage for Native<'_> {
 
     fn recycle(&mut self) {
         // SAFETY: A failed new fill leaves the destination owned by this job.
-        unsafe { (self.ops.recycle)(self.context) }
+        unsafe { self.cache.give((self.ops.destination)(self.context)) }
     }
 
     fn create_entry(&mut self) {
@@ -155,6 +154,8 @@ unsafe extern "C" fn pectin_shadow_reserve(
         ops,
         texture,
         entry: selection.entry,
+        // SAFETY: The caller holds the compiler lock through reservation.
+        cache: unsafe { Cache::locked(ops.cache) },
     };
     let status = selection.plan.execute(
         &selection.key,

@@ -339,6 +339,8 @@ _Static_assert(sizeof(struct pectin_cs_resources) == 80 && _Alignof(struct pecti
 struct pectin_cs_operations;
 struct pectin_job_view;
 struct pectin_tmu_binding;
+struct pectin_shadow_hold;
+struct pectin_invalidation;
 bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *groups, const uint32_t *local,
                         const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
                         float (*half_to_float)(uint16_t),
@@ -346,6 +348,8 @@ bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *gro
                         bool (*unlock)(void *), const struct pectin_cs_operations *,
                         const struct pectin_pending_ops *pending,
                         struct pectin_access (*access)(void *, uint8_t, uint32_t, bool),
+                        struct pectin_shadow_hold (*shadow)(void *, uint32_t),
+                        struct pectin_invalidation (*written)(void *, uint32_t),
                         struct pectin_cs_resources (*resources)(void *),
                         bool (*view)(void *, uint32_t, const struct pectin_tmu_binding *, struct pectin_job_view *),
                         struct pectin_pass_diagnostic *diagnostic);

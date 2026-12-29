@@ -206,6 +206,13 @@ struct pectin_pending_copy {
    uint64_t *receipts;
    uint32_t levels, handle;
 };
+struct pectin_cache_targets {
+   uint32_t handles[8], bound, sid;
+};
+_Static_assert(sizeof(struct pectin_cache_targets) == 40 && _Alignof(struct pectin_cache_targets) == 4 &&
+               offsetof(struct pectin_cache_targets, bound) == 32 && offsetof(struct pectin_cache_targets, sid) == 36,
+               "pectin_cache_targets");
+struct pectin_pass_storage;
 struct pectin_pending_ops {
    uint32_t (*count)(void);
    bool (*server)(void);
@@ -213,11 +220,11 @@ struct pectin_pending_ops {
    uint32_t (*output)(uint32_t index);
    struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
    pectin_retire_step perform;
-   void (*release)(void *);
+   const struct pectin_pass_storage *storage;
    uint32_t (*copied)(void *);
    struct pectin_pending_copy (*transfer)(void *, uint32_t index);
    bool (*wait)(uint64_t);
-   void (*invalidate)(uint32_t, uint32_t);
+   struct pectin_cache_targets (*targets)(void *);
    bool (*store)(void *, struct pectin_pass_store *);
    void (*mark)(void *, bool partial);
    bool (*outstanding)(const void *ticket);
@@ -230,9 +237,9 @@ _Static_assert(sizeof(struct pectin_pending_ops) == 112 && _Alignof(struct pecti
                offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
                offsetof(struct pectin_pending_ops, at) == 16 && offsetof(struct pectin_pending_ops, output) == 24 &&
                offsetof(struct pectin_pending_ops, chunk) == 32 && offsetof(struct pectin_pending_ops, perform) == 40 &&
-               offsetof(struct pectin_pending_ops, release) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
+               offsetof(struct pectin_pending_ops, storage) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
                offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, wait) == 72 &&
-               offsetof(struct pectin_pending_ops, invalidate) == 80 && offsetof(struct pectin_pending_ops, store) == 88 &&
+               offsetof(struct pectin_pending_ops, targets) == 80 && offsetof(struct pectin_pending_ops, store) == 88 &&
                offsetof(struct pectin_pending_ops, mark) == 96 && offsetof(struct pectin_pending_ops, outstanding) == 104,
                "pectin_pending_ops");
 void pectin_pending_drain(const struct pectin_pending_ops *ops, const void *ticket);
@@ -379,6 +386,8 @@ struct pectin_submit_trace {
 };
 _Static_assert(sizeof(struct pectin_submit_trace) == 24 && offsetof(struct pectin_submit_trace, start) == 8 &&
                offsetof(struct pectin_submit_trace, end) == 16, "pectin_submit_trace");
+struct pectin_cache_mip;
+struct pectin_invalidation;
 struct pectin_completion_ops {
    bool (*perform)(void *, uint8_t);
    bool (*submit)(void *, uint8_t);
@@ -392,13 +401,13 @@ struct pectin_completion_ops {
    void (*note)(void *, uint32_t handle);
    void (*publish)(void *);
    struct pectin_preserve (*preserve)(void *);
-   bool (*allocate)(void *, uint32_t, const struct pectin_pass_target *, struct mf_surface *);
+   bool (*allocate)(void *, uint32_t, uint32_t best, const struct pectin_pass_target *, struct mf_surface *);
    void (*install)(void *, const struct mf_zs_target *intermediate);
    struct pectin_colors (*colors)(void *);
-   void (*cache)(void *, uint32_t, bool keep);
+   struct pectin_cache_mip (*mip)(void *, uint32_t);
    bool (*restart)(void *, const struct mf_rt_target *colors);
    struct pectin_depth (*depth)(void *);
-   void (*invalidate)(void *, uint8_t);
+   struct pectin_invalidation (*target)(void *, uint32_t, bool depth_stencil);
    struct pectin_visibility (*visibility)(void *, uint32_t index);
    const struct pectin_submit_trace *trace;
 };
@@ -426,9 +435,9 @@ _Static_assert(sizeof(struct pectin_completion_ops) == 168 && _Alignof(struct pe
                offsetof(struct pectin_completion_ops, wait) == 64 && offsetof(struct pectin_completion_ops, note) == 72 &&
                offsetof(struct pectin_completion_ops, publish) == 80 && offsetof(struct pectin_completion_ops, preserve) == 88 &&
                offsetof(struct pectin_completion_ops, allocate) == 96 && offsetof(struct pectin_completion_ops, install) == 104 &&
-               offsetof(struct pectin_completion_ops, colors) == 112 && offsetof(struct pectin_completion_ops, cache) == 120 &&
+               offsetof(struct pectin_completion_ops, colors) == 112 && offsetof(struct pectin_completion_ops, mip) == 120 &&
                offsetof(struct pectin_completion_ops, restart) == 128 && offsetof(struct pectin_completion_ops, depth) == 136 &&
-               offsetof(struct pectin_completion_ops, invalidate) == 144 &&
+               offsetof(struct pectin_completion_ops, target) == 144 &&
                offsetof(struct pectin_completion_ops, visibility) == 152 &&
                offsetof(struct pectin_completion_ops, trace) == 160, "pectin_completion_ops");
 

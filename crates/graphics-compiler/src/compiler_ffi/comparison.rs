@@ -66,7 +66,10 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
             boxes,
             context,
             ops,
-            |step, index, read| (ops.prepare)(context, step, index, read),
+            (
+                |step, index, read| (ops.prepare)(context, step, index, read),
+                |step, index, result| (ops.finish)(context, step, index, result),
+            ),
             |used| (params(context, used), ()),
             |(), unit, used| {
                 let mut output = JobView::default();

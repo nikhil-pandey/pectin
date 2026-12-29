@@ -9,6 +9,7 @@ mod comparison;
 
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};
+use crate::shadow_ffi::storage::{Hold, Invalidation};
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -361,6 +362,8 @@ unsafe extern "C" fn pectin_cs_dispatch(
         u32,
         bool,
     ) -> crate::resources::Access,
+    shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
+    written: unsafe extern "C" fn(*mut c_void, u32) -> Invalidation,
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
     view: unsafe extern "C" fn(*mut c_void, u32, &Binding, &mut JobView) -> bool,
     diagnostic: &mut Diagnostic,
@@ -446,9 +449,36 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 }
                 true
             };
+            let finish = |step, index, result| {
+                use compiler::SubmitStep::*;
+                match step {
+                    // SAFETY: Each acquired slot transfers its pin or buffer once.
+                    ReleaseShadow => unsafe {
+                        pending.cache().release(shadow(context, index), true)
+                    },
+                    Invalidate => {
+                        // SAFETY: Successful dispatch retains the writable textures.
+                        let target = unsafe { written(context, index) };
+                        if target.handle != 0 {
+                            pending.cache().invalidate(target.handle, target.sid);
+                        }
+                    }
+                    // SAFETY: Device timing, scratch arrays and diagnostics
+                    // remain available through their final native use.
+                    _ => unsafe { (ops.finish)(context, step, index, result) },
+                }
+            };
             // SAFETY: The lock protects all compiled variants and bindings.
             let result = unsafe {
-                dispatch_locked(locked, plan.count, context, ops, prepare, upload, select)
+                dispatch_locked(
+                    locked,
+                    plan.count,
+                    context,
+                    ops,
+                    (prepare, finish),
+                    upload,
+                    select,
+                )
             };
             // SAFETY: Every outcome releases the same lock exactly once.
             let diagnosed = unsafe { unlock(context) };
@@ -514,7 +544,10 @@ unsafe fn dispatch_locked<R>(
     boxes: u32,
     context: *mut c_void,
     ops: &Operations,
-    prepare: impl Fn(compiler::Preparation, u32, bool) -> bool,
+    (prepare, finish): (
+        impl Fn(compiler::Preparation, u32, bool) -> bool,
+        impl Fn(compiler::SubmitStep, u32, RunResult),
+    ),
     params: impl Fn(u32) -> (u32, R),
     view: impl Fn(&R, u32, u32) -> (JobView, bool),
 ) -> Outcome {
@@ -544,9 +577,7 @@ unsafe fn dispatch_locked<R>(
             unsafe { (ops.record_box)(context, index, result) };
             result
         },
-        // SAFETY: Release exactly the acquired prefix and both optional arrays.
-        // Later steps use only the still-live textures and diagnostic storage.
-        finish: &|step, i, result| unsafe { (ops.finish)(context, step, i, result) },
+        finish: &finish,
     };
     Dispatch {
         usage: locked.usage,
@@ -656,12 +687,15 @@ unsafe extern "C" fn pectin_cs_initialize(
     queue: &pending::Ops,
 ) -> bool {
     compiler::initialize(supplied, initialized, ready, |step| {
-        if matches!(step, compiler::Setup::Drain) {
-            // SAFETY: Replacing a backend retains the old device until drain.
-            unsafe { Pending::locked(queue) }.drain();
-            return true;
+        // SAFETY: The wrapper holds the compiler lock throughout setup and
+        // retains the old device until the queue and cache have been cleared.
+        let pending = unsafe { Pending::locked(queue) };
+        match step {
+            compiler::Setup::Drain => pending.drain(),
+            compiler::Setup::ClearShadows => pending.cache().clear(),
+            // SAFETY: Setup owns the context until the final status update.
+            _ => return unsafe { perform(context, step) },
         }
-        // SAFETY: The native wrapper holds the lock until this call returns.
-        unsafe { perform(context, step) }
+        true
     })
 }

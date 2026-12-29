@@ -10,6 +10,13 @@ Render passes can defer copies. Compute requests finish them before the texture 
 The compiler and V3D use the same [Rust layout functions](../graphics-layout/src/image.rs) for blocks, stencil
 storage, mip chains and tiled surfaces.
 
+[Buffer and shadow lifetime](src/shadow_ffi/storage.rs) is shared by compute, render and pending jobs.
+An eviction immediately removes the entry from lookup. The last reader returns its buffer to the pool.
+Abandoning a deferred copy also removes an invalid entry when its last pin goes away. Pass destruction
+returns depth and stencil scratch first, then releases the shadows, job pool and upload arenas in order.
+A backend change drains the pending queue and clears the cache and buffer pool while the old device is still
+available. Native code retains the tables, GPU allocations and device operations under the compiler lock.
+
 [Draw encoding](src/pass_ffi/draw.rs) reads the current variant after acquiring the compiler lock for each stencil
 subdraw. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
 [upload arena](src/resources.rs). Rust selects a mapped buffer from the pool only when the arena needs another one.
@@ -40,4 +47,4 @@ Accepted asynchronous jobs publish writes to the backend's existing writer table
 
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
 individual decisions and synthetic geometry used by the existing C comparisons. The offline fixtures use that
-archive for isolated copies, submissions, splits and the open-pass limit check.
+archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.

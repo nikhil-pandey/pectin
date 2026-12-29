@@ -4,12 +4,11 @@
 mod acquisition;
 #[cfg(feature = "comparison")]
 mod comparison;
+pub(crate) mod storage;
 
 use crate::resources::retirement;
-use crate::shadow::cache::{self, Entry};
-use crate::shadow::{
-    self, BufferPool, CAPACITY, CopyState, JobView, Key, MipStore, Removals, Slot,
-};
+use crate::shadow::cache::Entry;
+use crate::shadow::{self, CopyState, JobView};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -44,40 +43,6 @@ unsafe extern "C" fn pectin_job_budget(
 ) -> u32 {
     // SAFETY: Both initialized prefixes stay live throughout the lookup.
     unsafe { JobView::budget(active(copies, count), active(units, used)) }
-}
-
-/// # Safety
-/// The caller supplies a live, aligned, initialized pool, immutable for the call.
-// SAFETY: Unique implementation of pectin_bo_take in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bo_take(pool: &BufferPool, bytes: u32, mapped: bool) -> u32 {
-    pool.take(bytes, mapped).unwrap_or(u32::MAX)
-}
-
-/// # Safety
-/// The caller supplies a live, aligned, initialized pool, immutable for the call.
-// SAFETY: Unique implementation of pectin_bo_give in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bo_give(pool: &BufferPool, bytes: u32) -> u32 {
-    pool.give(bytes).unwrap_or(u32::MAX)
-}
-
-/// # Safety
-/// The caller supplies an exclusive, aligned array of 64 initialized scratch
-/// slots for the duration of the call, disjoint from the returned plan.
-// SAFETY: Unique implementation of pectin_shadow_invalidate in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_invalidate(
-    slots: &mut [Slot; CAPACITY],
-    count: u32,
-    handle: u32,
-    surface_id: u32,
-) -> Removals {
-    shadow::invalidate(
-        &mut slots[..(count as usize).min(CAPACITY)],
-        handle,
-        surface_id,
-    )
 }
 
 // SAFETY: Unique by-value implementation in mfcs_shadow.h. The caller
@@ -165,49 +130,4 @@ pub(crate) unsafe fn copy_shadows(
         *copied += 1;
     }
     true
-}
-
-/// # Safety
-/// Hold the compiler lock and exclusively lend the initialized 64-slot table.
-/// Each non-null pointer must identify a distinct, live, aligned, initialized
-/// entry prefix. Lend an immutable, initialized texture or null and
-/// exclusive store scratch, disjoint from the cache.
-/// Do not access entries through pinned references until the call returns.
-// SAFETY: Sole implementation of pectin_shadow_store_mip in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_store_mip(
-    entries: &mut [Option<&mut Entry>; CAPACITY],
-    count: u32,
-    handle: u32,
-    root: Option<&crate::pass::Texture>,
-    format: u32,
-    store: &mut MipStore,
-) -> Removals {
-    let key = root
-        .map(|texture| Key::new(texture, format))
-        .unwrap_or_default();
-    cache::store_mip(
-        &mut entries[..(count as usize).min(CAPACITY)],
-        handle,
-        &key,
-        store,
-    )
-}
-
-/// # Safety
-/// Exclusively lend a live, initialized entry prefix under the compiler lock.
-/// Keep the allocation alive for any outstanding pins.
-// SAFETY: Sole implementation of pectin_shadow_detach in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_detach(entry: &mut Entry) -> bool {
-    entry.detach()
-}
-
-/// # Safety
-/// Exclusively lend a live, initialized entry prefix under the compiler lock.
-/// Release one pin and complete the returned action before unlocking.
-// SAFETY: Sole implementation of pectin_shadow_unpin in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_unpin(entry: &mut Entry) -> cache::Release {
-    entry.unpin()
 }

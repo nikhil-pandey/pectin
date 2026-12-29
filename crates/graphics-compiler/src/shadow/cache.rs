@@ -46,14 +46,14 @@ pub(crate) fn select<'a, Handle>(
     (None, Acquisition::plan(view.levels, u32::MAX, render))
 }
 
-pub(crate) fn store_mip(
-    entries: &mut [Option<&mut Entry>],
+pub(crate) fn store_mip<'a>(
+    entries: impl Iterator<Item = Option<&'a mut Entry>>,
     handle: u32,
     root: &Key,
     store: &mut MipStore,
 ) -> Removals {
     let mut plan = Removals::default();
-    for (index, entry) in entries.iter_mut().enumerate() {
+    for (index, entry) in entries.enumerate() {
         let Some(entry) = entry else { continue };
         if entry.key.handle != handle {
             continue;
@@ -73,7 +73,7 @@ pub(crate) fn store_mip(
             changed = entry.key.changed_levels(root, store);
         }
         if changed == 0 {
-            // Native removals compact the list after each eviction.
+            // Removals compact the list after each eviction.
             plan.push(index - plan.count as usize);
         } else {
             entry.dirty_levels |= changed;

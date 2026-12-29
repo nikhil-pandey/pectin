@@ -4,6 +4,7 @@
 
 use super::binding_plan;
 use crate::resources::{self, Access, Binding, Store, retirement};
+use crate::shadow_ffi::storage::{Cache, PassOps};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -23,6 +24,13 @@ struct Transfer {
 }
 
 #[repr(C)]
+struct Targets {
+    handles: [u32; 8],
+    bound: u32,
+    sid: u32,
+}
+
+#[repr(C)]
 pub(crate) struct Ops {
     count: unsafe extern "C" fn() -> u32,
     server: unsafe extern "C" fn() -> bool,
@@ -30,11 +38,11 @@ pub(crate) struct Ops {
     output: unsafe extern "C" fn(u32) -> u32,
     chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
     perform: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
-    release: unsafe extern "C" fn(*mut c_void),
+    storage: &'static PassOps,
     copied: unsafe extern "C" fn(*mut c_void) -> u32,
     transfer: unsafe extern "C" fn(*mut c_void, u32) -> Transfer,
     wait: unsafe extern "C" fn(u64) -> bool,
-    invalidate: unsafe extern "C" fn(u32, u32),
+    targets: unsafe extern "C" fn(*mut c_void) -> Targets,
     store: unsafe extern "C" fn(*mut c_void, &mut MaybeUninit<Store>) -> bool,
     mark: unsafe extern "C" fn(*mut c_void, bool),
     outstanding: unsafe extern "C" fn(*const c_void) -> bool,
@@ -51,13 +59,15 @@ const _: () = {
             && offset_of!(Transfer, levels) == 8
             && offset_of!(Transfer, handle) == 12
     );
+    assert!(size_of::<Targets>() == 40 && align_of::<Targets>() == 4);
+    assert!(offset_of!(Targets, bound) == 32 && offset_of!(Targets, sid) == 36);
     assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
     assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
     assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
-    assert!(offset_of!(Ops, release) == 48 && offset_of!(Ops, copied) == 56);
+    assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, copied) == 56);
     assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, wait) == 72);
-    assert!(offset_of!(Ops, invalidate) == 80 && offset_of!(Ops, store) == 88);
+    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, store) == 88);
     assert!(offset_of!(Ops, mark) == 96 && offset_of!(Ops, outstanding) == 104);
 };
 
@@ -86,6 +96,11 @@ impl<'a> Pending<'a> {
             pending: self,
             context,
         }
+    }
+
+    pub(crate) fn cache(self) -> Cache<'a> {
+        // SAFETY: The compiler lock also covers the cache and BO pool.
+        unsafe { self.0.storage.cache() }
     }
 
     fn count(self) -> u32 {
@@ -154,6 +169,10 @@ impl<'a> Pending<'a> {
         };
         retirement::retire(|step, value| match step {
             retirement::Step::FinishCopies => u64::from(pass.copies()),
+            retirement::Step::InvalidateTargets => {
+                pass.invalidate_colors();
+                0
+            }
             retirement::Step::MarkStore => {
                 pass.mark(value != 0);
                 0
@@ -162,11 +181,26 @@ impl<'a> Pending<'a> {
             _ => unsafe { (self.0.perform)(context, step, value) },
         });
         // SAFETY: No pass storage is borrowed after the final dequeue.
-        unsafe { (self.0.release)(context) };
+        unsafe { self.0.storage.release(context) };
     }
 }
 
 impl Pass<'_> {
+    pub(super) fn release_shadows(&self) {
+        // SAFETY: No pending copy or reader can consume this prefix again.
+        unsafe { self.pending.0.storage.release_shadows(self.context) };
+    }
+
+    pub(super) fn invalidate_colors(&self) {
+        // SAFETY: The locked pass owns all bound attachments through release.
+        let targets = unsafe { (self.pending.0.targets)(self.context) };
+        for (index, handle) in targets.handles.into_iter().enumerate() {
+            if targets.bound & (1 << index) != 0 {
+                self.pending.cache().invalidate(handle, targets.sid);
+            }
+        }
+    }
+
     pub(super) fn copies(&self) -> bool {
         let ops = self.pending.0;
         // SAFETY: The pass retains the entire initialized shadow prefix.
@@ -182,8 +216,7 @@ impl Pass<'_> {
                 transfer.levels,
                 // SAFETY: Wait only on a published copy receipt.
                 |sequence| unsafe { (ops.wait)(sequence) },
-                // SAFETY: Invalidation affects the disjoint cache, not the receipts.
-                || unsafe { (ops.invalidate)(transfer.handle, 0) },
+                || self.pending.cache().invalidate(transfer.handle, 0),
             );
         }
         ok

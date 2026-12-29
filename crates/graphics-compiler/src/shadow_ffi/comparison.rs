@@ -1,6 +1,6 @@
-//! Individual policy calls exercised only by tests/graphics/shadow/parity.c.
+//! Standalone shadow policy and hosted cache fixtures.
 
-use crate::shadow::{self, CAPACITY, Key, MipStore, Removals, Slot};
+use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, Removals, Slot};
 
 /// # Safety
 /// Lend one aligned, initialized, immutable bound texture for the call.
@@ -79,4 +79,67 @@ extern "C" fn pectin_shadow_mode(
     source_clean: bool,
 ) -> shadow::CopyMode {
     shadow::CopyMode::new(queue, destination_clean, source_clean)
+}
+
+/// # Safety
+/// The caller supplies a live, aligned, initialized pool, immutable for the call.
+// SAFETY: Unique implementation of pectin_bo_take in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bo_take(pool: &BufferPool, bytes: u32, mapped: bool) -> u32 {
+    pool.take(bytes, mapped).unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// The caller supplies a live, aligned, initialized pool, immutable for the call.
+// SAFETY: Unique implementation of pectin_bo_give in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bo_give(pool: &BufferPool, bytes: u32) -> u32 {
+    pool.give(bytes).unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// The caller supplies an exclusive, aligned array of 64 initialized scratch
+/// slots for the duration of the call, disjoint from the returned plan.
+// SAFETY: Unique implementation of pectin_shadow_invalidate in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_shadow_invalidate(
+    slots: &mut [Slot; CAPACITY],
+    count: u32,
+    handle: u32,
+    surface_id: u32,
+) -> Removals {
+    shadow::invalidate(
+        &mut slots[..(count as usize).min(CAPACITY)],
+        handle,
+        surface_id,
+    )
+}
+
+use super::storage::{Cache, Hold, Mip, Ops};
+
+/// # Safety
+/// Hold the compiler lock and retain the old backend through clear.
+// SAFETY: Sole implementation of the hosted backend reset in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_cache_clear(ops: &Ops) {
+    // SAFETY: The fixture supplies the same compiler tables as production.
+    unsafe { Cache::locked(ops) }.clear();
+}
+
+/// # Safety
+/// Hold the compiler lock and transfer one compute reference.
+// SAFETY: Sole hosted compute release entry in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_cache_release(ops: &Ops, hold: Hold) {
+    // SAFETY: The fixture holds a live slot through release.
+    unsafe { Cache::locked(ops).release(hold, true) };
+}
+
+/// # Safety
+/// Hold the compiler lock and lend the live mip root, if present.
+// SAFETY: Sole hosted mip store entry in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_cache_store(ops: &Ops, mip: Mip) {
+    // SAFETY: The fixture retains its root and exclusive cache table.
+    unsafe { Cache::locked(ops).store_mip(mip) };
 }

@@ -8,7 +8,10 @@ use crate::pass::{
     targets::{self, Aspect, Color, Surface},
 };
 use crate::resources::{self, Binding, FinishStep, Job, Step, retirement::InputWait};
-use crate::shadow_ffi::{self, CopyOps};
+use crate::shadow_ffi::{
+    self, CopyOps,
+    storage::{Invalidation, Mip},
+};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -91,13 +94,13 @@ pub(super) struct Ops {
     note: unsafe extern "C" fn(*mut c_void, u32),
     publish: unsafe extern "C" fn(*mut c_void),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
-    allocate: unsafe extern "C" fn(*mut c_void, u32, &Target, &mut Surface) -> bool,
+    allocate: unsafe extern "C" fn(*mut c_void, u32, u32, &Target, &mut Surface) -> bool,
     install: unsafe extern "C" fn(*mut c_void, Option<&[Aspect; 2]>),
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
-    cache: unsafe extern "C" fn(*mut c_void, u32, bool),
+    mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
     restart: unsafe extern "C" fn(*mut c_void, &[Color; 8]) -> bool,
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
-    invalidate: unsafe extern "C" fn(*mut c_void, u8),
+    target: unsafe extern "C" fn(*mut c_void, u32, bool) -> Invalidation,
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
     trace: Option<&'static Trace>,
 }
@@ -128,9 +131,9 @@ const _: () = {
     assert!(offset_of!(Ops, wait) == 64 && offset_of!(Ops, note) == 72);
     assert!(offset_of!(Ops, publish) == 80 && offset_of!(Ops, preserve) == 88);
     assert!(offset_of!(Ops, allocate) == 96 && offset_of!(Ops, install) == 104);
-    assert!(offset_of!(Ops, colors) == 112 && offset_of!(Ops, cache) == 120);
+    assert!(offset_of!(Ops, colors) == 112 && offset_of!(Ops, mip) == 120);
     assert!(offset_of!(Ops, restart) == 128 && offset_of!(Ops, depth) == 136);
-    assert!(offset_of!(Ops, invalidate) == 144 && offset_of!(Ops, visibility) == 152);
+    assert!(offset_of!(Ops, target) == 144 && offset_of!(Ops, visibility) == 152);
     assert!(offset_of!(Ops, trace) == 160);
 };
 
@@ -194,9 +197,10 @@ impl<'a> Native<'a> {
                 state
                     .plan
                     .preserve_aspects(next, &mut intermediate, |index, layout, surface| {
+                        let best = self.pending.cache().best(layout.bytes);
                         // SAFETY: The allocator owns separate scratch slots. The
                         // output is a reborrow of just this selected aspect.
-                        unsafe { (self.ops.allocate)(self.context, index, layout, surface) }
+                        unsafe { (self.ops.allocate)(self.context, index, best, layout, surface) }
                     });
             // SAFETY: The encoder copies the pair before returning. A null
             // pair only reports the failure, retaining any allocated BOs.
@@ -245,12 +249,25 @@ impl<'a> Native<'a> {
             // These two native actions format their respective errors.
             Submit => self.submit(false) || self.perform(step),
             Visibility => self.visibility() || self.perform(step),
+            InvalidateColors => {
+                self.pass.invalidate_colors();
+                true
+            }
+            ReleaseShadows => {
+                self.pass.release_shadows();
+                true
+            }
             InvalidateDepthStencil => {
                 // SAFETY: The completed job retains each stored target.
                 let d = unsafe { (self.ops.depth)(self.context) };
                 let mask = resources::invalidate_aspects(d.store, d.scratch, d.same);
-                // SAFETY: Only stored, non-scratch surfaces are selected.
-                unsafe { (self.ops.invalidate)(self.context, mask) };
+                for index in 0..2 {
+                    if mask & (1 << index) != 0 {
+                        // SAFETY: Only stored, non-scratch surfaces are selected.
+                        let target = unsafe { (self.ops.target)(self.context, index, true) };
+                        self.pending.cache().invalidate(target.handle, target.sid);
+                    }
+                }
                 true
             }
             CacheColors => {
@@ -263,9 +280,15 @@ impl<'a> Native<'a> {
                         let keep = state
                             .job
                             .keep_mip(state.root, state.failed, target.resolves());
-                        // SAFETY: The selected target has a live BO. Storing
-                        // a mip requires a live root and a single target.
-                        unsafe { (self.ops.cache)(self.context, index, keep) };
+                        let cache = self.pending.cache();
+                        if keep {
+                            // SAFETY: A retained mip has a live root and a single stored BO.
+                            unsafe { cache.store_mip((self.ops.mip)(self.context, index)) };
+                        } else {
+                            // SAFETY: This selected color target has a live BO.
+                            let target = unsafe { (self.ops.target)(self.context, index, false) };
+                            cache.invalidate(target.handle, target.sid);
+                        }
                     }
                 }
                 true

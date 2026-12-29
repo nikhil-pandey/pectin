@@ -129,8 +129,6 @@ mfcs_write_cache_behind(void)
    mf_shader_cache_write_behind();
 }
 
-static void shadow_cache_clear_locked(void);
-
 struct cs_backend {
    const struct mf_backend_ops *ops;
    void *backend;
@@ -143,7 +141,9 @@ cs_setup_step(void *data, uint8_t step)
 {
    const struct cs_backend *setup = data;
    switch (step) {
+#if 0 /* Rust clears the old cache after draining the queue. */
    case CS_SETUP_CLEAR_SHADOWS: shadow_cache_clear_locked(); break;
+#endif
    case CS_SETUP_BEGIN:
       g_inited = true;
       if (!g_log && getenv("MFCS_LOG"))
@@ -1386,8 +1386,6 @@ tex_byte_span(const struct mfcs_texture *bt)
 
 static int shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
                                           struct cs_shadow_ref *out, char *err, size_t err_size);
-static void shadow_ref_release_locked(struct cs_shadow_ref *ref);
-static void shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid);
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
 static struct mf_bo *
@@ -1482,6 +1480,22 @@ cs_record_box(void *context, uint32_t index, struct pectin_cs_result result)
    v->peak_us = result.peak_us;
 }
 
+static struct pectin_shadow_hold
+cs_shadow_hold(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   struct cs_shadow_ref *ref = &job->shadows[index];
+   return (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo};
+}
+
+static struct pectin_invalidation
+cs_written(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   const struct mfcs_texture *t = &job->bindings->textures[index];
+   return (struct pectin_invalidation){t->handle, t->handle ? t->surface_id : 0};
+}
+
 static void
 cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_result total)
 {
@@ -1500,19 +1514,23 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
                   whole[0], whole[1], whole[2], total.us_per_wg);
       mf_perf_record_csd(mf_perf_now_ns() - job->start, job->pipeline->name);
       break;
+#if 0 /* Compute and render now release pins through the same Rust controller. */
    case CS_RELEASE_SHADOW:
       shadow_ref_release_locked(&job->shadows[index]);
       break;
+#endif
    case CS_FREE_BUFFERS:
       free(job->used_wraps);
       free(job->used);
       break;
+#if 0 /* Rust invalidates each selected writable texture. */
    case CS_INVALIDATE: {
       const struct mfcs_texture *t = &job->bindings->textures[index];
       if (t->handle)
          shadow_cache_invalidate_locked(t->handle, t->surface_id);
       break;
    }
+#endif
    case CS_LOG_DISPATCH:
       logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
             whole[0], whole[1], whole[2], (unsigned long long)total.us, total.slices > job->plan->count ? " sliced" : "");
@@ -1849,7 +1867,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
                                             cs_lock, cs_unlock, &ops, &rp_pending_ops, cs_pending_access,
-                                            cs_resources, cs_view, &reason);
+                                            cs_shadow_hold, cs_written, cs_resources, cs_view, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
    return complete;
@@ -4152,6 +4170,7 @@ rp_bo_acquire_locked(uint32_t size, bool need_map, const char *tag, uint32_t bes
    return bo;
 }
 
+#if 0 /* Rust chooses the buffer and handles returns under g_lock. */
 static struct mf_bo *
 rp_bo_take_locked(uint32_t size, bool need_map, const char *tag)
 {
@@ -4175,6 +4194,7 @@ rp_bo_give_locked(struct mf_bo *bo)
       mf_bo_destroy(&g_dev, rp_bo_remove_locked(0));
    g_rp_bo_pool[g_rp_bo_pool_n++] = bo;
 }
+#endif
 
 /* ------------------------------------------------------------------------ *
  * Persistent LRU UIF shadow cache (shared by mfrp and CSD TMU).
@@ -4215,6 +4235,7 @@ static uint32_t g_shadow_cache_n = 0;
 static uint64_t g_shadow_cache_bytes = 0;
 static uint64_t g_shadow_lru = 0;
 
+#if 0 /* Rust detaches entries before freeing their final unpinned allocation. */
 static void
 shadow_cache_remove_at_locked(uint32_t idx)
 {
@@ -4251,6 +4272,7 @@ shadow_cache_clear_locked(void)
    }
    g_rp_bo_pool_n = 0;
 }
+#endif
 
 static void
 shadow_cache_slots_locked(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX])
@@ -4264,6 +4286,7 @@ shadow_cache_slots_locked(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX])
    }
 }
 
+#if 0 /* Rust applies the removal plan directly to the locked table. */
 static void
 shadow_cache_remove_locked(struct pectin_shadow_removals plan)
 {
@@ -4290,6 +4313,72 @@ shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_tex
    shadow_cache_remove_locked(pectin_shadow_store_mip(g_shadow_cache, g_shadow_cache_n, rt->bo->handle,
                                                       root, rt->format, &store));
 }
+#endif
+
+static uint32_t
+rp_buffer_size(struct mf_bo *bo)
+{
+   return bo->size;
+}
+
+static void
+rp_buffer_destroy(struct mf_bo *bo)
+{
+   mf_bo_destroy(&g_dev, bo);
+}
+
+static struct mf_bo *
+shadow_buffer(struct shadow_cache_ent *entry)
+{
+   return entry->dst.bo;
+}
+
+static void
+shadow_free_entry(struct shadow_cache_ent *entry)
+{
+   free(entry);
+}
+
+static const struct pectin_cache_ops rp_cache_ops = {
+   .entries = &g_shadow_cache, .count = &g_shadow_cache_n, .bytes = &g_shadow_cache_bytes,
+   .pool = &g_rp_bo_pool, .pooled = &g_rp_bo_pool_n, .ready = &g_ok,
+   .snapshot = rp_bo_pool_locked, .remove_buffer = rp_bo_remove_locked,
+   .size = rp_buffer_size, .destroy = rp_buffer_destroy, .buffer = shadow_buffer,
+   .free_entry = shadow_free_entry, .slots = shadow_cache_slots_locked,
+};
+
+static void
+shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid)
+{
+   pectin_cache_invalidate(&rp_cache_ops, handle, sid);
+}
+
+static struct pectin_cache_mip
+shadow_cache_mip(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
+{
+   return (struct pectin_cache_mip){
+      .store = {
+         .next_gen = next_gen, .offset = rt->offset, .stride = rt->stride,
+         .width = rt->width, .height = rt->height, .layers = root ? root->layers : 0,
+         .is_2d = root && root->kind == MFCS_TEX_2D, .raster = rt->tiling == MF_TILING_RASTER,
+      },
+      .root = root, .format = rt->format, .handle = rt->bo->handle,
+   };
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static void
+shadow_cache_clear_locked(void)
+{
+   pectin_test_cache_clear(&rp_cache_ops);
+}
+
+static void
+shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
+{
+   pectin_test_cache_store(&rp_cache_ops, shadow_cache_mip(rt, root, next_gen));
+}
+#endif
 
 #if 0 /* Retain the previous mip store, preparation and insertion for upstream comparison. */
 static void
@@ -4337,6 +4426,7 @@ shadow_cache_insert_locked(const struct pectin_shadow_key *key, uint32_t sid, co
 }
 #endif
 
+#if 0 /* Rust owns the transition from the last pin to storage release. */
 static void
 shadow_cache_unpin_locked(struct shadow_cache_ent *ent)
 {
@@ -4356,6 +4446,7 @@ shadow_cache_unpin_locked(struct shadow_cache_ent *ent)
    rp_bo_give_locked(ent->dst.bo);
    free(ent);
 }
+#endif
 
 static int
 tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface *dst_l0,
@@ -4406,6 +4497,7 @@ tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface 
    return ok;
 }
 
+#if 0 /* The compute controller releases acquired slots in Rust. */
 static void
 shadow_ref_release_locked(struct cs_shadow_ref *ref)
 {
@@ -4417,6 +4509,15 @@ shadow_ref_release_locked(struct cs_shadow_ref *ref)
       ref->uncached_bo = NULL;
    }
 }
+#endif
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static void
+shadow_ref_release_locked(struct cs_shadow_ref *ref)
+{
+   pectin_test_cache_release(&rp_cache_ops, (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo});
+}
+#endif
 
 void
 mfcs_invalidate_bo(uint32_t handle)
@@ -4605,6 +4706,7 @@ rp_alloc(struct mfrp_pass *ps, uint32_t size, struct mf_bo **bo, uint32_t *off)
 }
 #endif
 
+#if 0 /* The Rust controller returns scratch, shadow and upload buffers in order. */
 static void
 rp_release_shadows_locked(struct mfrp_pass *ps)
 {
@@ -4640,6 +4742,71 @@ rp_pass_free_locked(struct mfrp_pass *ps)
       free(c);
    }
    free(ps);
+}
+#endif
+
+static struct pectin_pass_buffers
+rp_release_start(void *data)
+{
+   struct mfrp_pass *ps = data;
+   mf_job_destroy(&ps->job);
+   for (unsigned i = 0; i < ARRAY_SIZE(ps->vis_bo); ++i)
+      if (ps->vis_bo[i])
+         mf_bo_destroy(&g_dev, ps->vis_bo[i]);
+   free(ps->vis_mode);
+   return (struct pectin_pass_buffers){{ps->zs_scratch[0], ps->zs_scratch[1]}, ps->arena, ps->narena};
+}
+
+static uint32_t
+rp_shadow_count(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   return ps->nshadow;
+}
+
+static struct pectin_shadow_hold
+rp_shadow_hold(void *data, uint32_t index)
+{
+   struct mfrp_pass *ps = data;
+   struct rp_shadow *shadow = &ps->shadow[index];
+   return (struct pectin_shadow_hold){&shadow->cache_ent, &shadow->dst.bo};
+}
+
+static void
+rp_reset_shadows(void *data)
+{
+   struct mfrp_pass *ps = data;
+   ps->nshadow = ps->nshadow_copied = 0;
+}
+
+static void
+rp_release_pool(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   if (ps->pool)
+      rp_pool_put(ps->pool);
+}
+
+static void
+rp_release_finish(void *data)
+{
+   struct mfrp_pass *ps = data;
+   for (struct rp_chunk *c = ps->wraps, *n; c; c = n) {
+      n = c->next;
+      free(c);
+   }
+   free(ps);
+}
+
+static const struct pectin_pass_storage rp_storage_ops = {
+   .cache = &rp_cache_ops, .start = rp_release_start, .count = rp_shadow_count, .shadow = rp_shadow_hold,
+   .reset = rp_reset_shadows, .put_pool = rp_release_pool, .finish = rp_release_finish,
+};
+
+static void
+rp_pass_free_locked(struct mfrp_pass *ps)
+{
+   pectin_release_pass(&rp_storage_ops, ps);
 }
 
 static struct pectin_pass_job
@@ -4774,10 +4941,12 @@ rp_retire_step(void *context, uint8_t step, uint64_t value)
       g_submit_jobs();
       break;
    case RP_RETIRE_RENDER: return mf_iokit_finish_cl(g_kio_used, &ps->submitted, value, ps->post_sync);
+#if 0 /* Rust invalidates failed renders before reporting the ticket fault. */
    case RP_RETIRE_INVALIDATE:
       for (uint32_t i = 0; i < ps->nrt; i++)
          if (ps->rts[i].surf.bo) shadow_cache_invalidate_locked(ps->rts[i].surf.bo->handle, ps->output.sid);
       break;
+#endif
    case RP_RETIRE_READ_FAULT: return __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
    case RP_RETIRE_FAIL: {
       uint32_t none = PECTIN_FAULT_NONE;
@@ -4863,10 +5032,19 @@ rp_pending_at(uint32_t index)
    return in_flight[index];
 }
 
-static void
-rp_pending_release(void *pass)
+static struct pectin_cache_targets
+rp_cache_targets(void *pass)
 {
-   rp_pass_free_locked(pass);
+   const struct mfrp_pass *ps = pass;
+   struct pectin_cache_targets targets = {.sid = ps->output.sid};
+   _Static_assert(ARRAY_SIZE(ps->rts) == ARRAY_SIZE(targets.handles), "render color slots");
+   for (uint32_t i = 0; i < ps->nrt; i++) {
+      if (ps->rts[i].surf.bo) {
+         targets.handles[i] = ps->rts[i].surf.bo->handle;
+         targets.bound |= 1u << i;
+      }
+   }
+   return targets;
 }
 
 static bool
@@ -4878,8 +5056,8 @@ rp_outstanding(const void *data)
 
 static const struct pectin_pending_ops rp_pending_ops = {
    .count = rp_pending_count, .server = rp_window_server, .at = rp_pending_at, .output = rp_pending_output,
-   .chunk = rp_next_chunk, .perform = rp_retire_step, .release = rp_pending_release,
-   .copied = rp_copied, .transfer = rp_pending_copy, .wait = rp_wait_copy, .invalidate = shadow_cache_invalidate_locked,
+   .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
+   .copied = rp_copied, .transfer = rp_pending_copy, .wait = rp_wait_copy, .targets = rp_cache_targets,
    .store = rp_store_state, .mark = rp_mark_output, .outstanding = rp_outstanding,
 };
 
@@ -5455,11 +5633,12 @@ mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void 
 }
 
 static bool
-rp_allocate_aspect(void *data, uint32_t index, const struct pectin_pass_target *layout, struct mf_surface *surface)
+rp_allocate_aspect(void *data, uint32_t index, uint32_t best, const struct pectin_pass_target *layout,
+                   struct mf_surface *surface)
 {
    const struct rp_completion *job = data;
    struct mf_bo **scratch = job->pass->zs_scratch;
-   scratch[index] = rp_bo_take_locked(layout->bytes, false, "mfrp_zs");
+   scratch[index] = rp_bo_acquire_locked(layout->bytes, false, "mfrp_zs", best);
    if (!scratch[index])
       return false;
    mf_surface_init_uif(surface, scratch[index], 0, layout->width, layout->height, layout->format);
@@ -5916,11 +6095,12 @@ shadow_wrap_source(void *data, uint32_t span)
 }
 
 static bool
-shadow_allocate(void *data, uint32_t need, const struct mf_miptree *tree, struct pectin_shadow_allocation *allocation)
+shadow_allocate(void *data, uint32_t need, uint32_t best, const struct mf_miptree *tree,
+                struct pectin_shadow_allocation *allocation)
 {
    struct shadow_request *job = data;
    const struct pectin_shadow_key *key = job->key;
-   struct mf_bo *bo = rp_bo_take_locked(need, false, "mfrp_tex");
+   struct mf_bo *bo = rp_bo_acquire_locked(need, false, "mfrp_tex", best);
    if (!bo)
       return false;
    if (tree) {
@@ -5950,11 +6130,11 @@ shadow_fill(void *data, const struct shadow_cache_ent *entry, uint32_t mask, uin
                                  NULL, job->err, job->err_size);
 }
 
-static void
-shadow_recycle(void *data)
+static struct mf_bo *
+shadow_destination(void *data)
 {
-   struct shadow_request *job = data;
-   rp_bo_give_locked(job->dst.bo);
+   const struct shadow_request *job = data;
+   return job->dst.bo;
 }
 
 static struct shadow_cache_ent *
@@ -5978,8 +6158,9 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
                       struct cs_shadow_ref *compute, char *err, size_t err_size)
 {
    static const struct pectin_shadow_ops ops = {
-      .wrap = shadow_wrap_source, .slots = shadow_cache_slots_locked, .remove = shadow_cache_remove_locked,
-      .allocate = shadow_allocate, .fill = shadow_fill, .recycle = shadow_recycle, .create_entry = shadow_create_entry,
+      .wrap = shadow_wrap_source, .cache = &rp_cache_ops,
+      .allocate = shadow_allocate, .fill = shadow_fill, .destination = shadow_destination,
+      .create_entry = shadow_create_entry,
    };
    const struct pectin_shadow_selection selection = pectin_shadow_select(g_shadow_cache, g_shadow_cache_n, bt, mf,
                                                                         ps != NULL);
@@ -7190,16 +7371,11 @@ rp_color_state(void *data)
    return (struct pectin_colors){rp_job_shape(ps), job->root != NULL, ps->failed, ps->rts};
 }
 
-static void
-rp_cache_color(void *data, uint32_t index, bool keep)
+static struct pectin_cache_mip
+rp_cache_mip(void *data, uint32_t index)
 {
    const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
-   const struct mf_rt_target *rt = &ps->rts[index];
-   if (keep)
-      shadow_cache_store_mip_locked(&rt->surf, job->root, job->next_gen);
-   else
-      shadow_cache_invalidate_locked(rt->surf.bo->handle, ps->output.sid);
+   return shadow_cache_mip(&job->pass->rts[index].surf, job->root, job->next_gen);
 }
 
 static bool
@@ -7227,14 +7403,14 @@ rp_depth_state(void *data)
    };
 }
 
-static void
-rp_invalidate_depth(void *data, uint8_t mask)
+static struct pectin_invalidation
+rp_cache_target(void *data, uint32_t index, bool depth_stencil)
 {
    const struct rp_completion *job = data;
-   const struct mf_zs_target *zs = job->pass->job.zs;
-   for (unsigned i = 0; i < 2; ++i)
-      if (mask & (1u << i))
-         shadow_cache_invalidate_locked(zs[i].surf.bo->handle, 0);
+   const struct mfrp_pass *ps = job->pass;
+   if (depth_stencil)
+      return (struct pectin_invalidation){ps->job.zs[index].surf.bo->handle, 0};
+   return (struct pectin_invalidation){ps->rts[index].surf.bo->handle, ps->output.sid};
 }
 
 static bool
@@ -7273,6 +7449,7 @@ rp_finish_step(void *data, uint8_t step)
       ps->gpu_us += rp_last_job_us();
       ps->draws_done += job->draws;
       return true;
+#if 0 /* Rust handles cache invalidation and pin release before restarting. */
    case RP_INVALIDATE_COLORS:
       for (uint32_t i = 0; i < ps->nrt; i++)
          if (ps->rts[i].surf.bo)
@@ -7281,6 +7458,7 @@ rp_finish_step(void *data, uint8_t step)
    case RP_RELEASE_SHADOWS:
       rp_release_shadows_locked(ps);
       return true;
+#endif
    case RP_RESTART:
       logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs,
             job->draws, job->bos);
@@ -7318,8 +7496,8 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .wait = rp_wait_input, .note = rp_note_write, .publish = rp_publish_submission,
    .preserve = rp_preserve, .allocate = rp_allocate_aspect, .install = rp_install_aspects,
-   .colors = rp_color_state, .cache = rp_cache_color, .restart = rp_restart,
-   .depth = rp_depth_state, .invalidate = rp_invalidate_depth, .visibility = rp_visibility,
+   .colors = rp_color_state, .mip = rp_cache_mip, .restart = rp_restart,
+   .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .trace = &rp_submit_trace,
 #endif

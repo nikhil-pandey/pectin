@@ -9,7 +9,7 @@ use crate::resources::{pass_queues, retirement};
 use core::mem::offset_of;
 use pectin_graphics_layout::image::{self, Miptree};
 
-const POOL_CAPACITY: usize = 24;
+pub(crate) const POOL_CAPACITY: usize = 24;
 const POOL_BYTES: u64 = 64 << 20;
 const LEVELS: usize = image::MAX_LEVELS;
 pub const CAPACITY: usize = 64;
@@ -414,6 +414,10 @@ impl Default for Removals {
 }
 
 impl Removals {
+    pub(crate) fn indices(&self) -> &[u8] {
+        &self.index[..self.count as usize]
+    }
+
     fn push(&mut self, index: usize) {
         self.index[self.count as usize] = index as u8;
         self.count += 1;
