@@ -21,7 +21,7 @@ following order inside the larger driver, graphics and host-tool maps.
 | --- | --- | --- |
 | 1 | Driver fixture exports, graphics comparison archives and their installer inputs | Run the original workloads against Rust. Check production and comparison symbol sets separately and test the runtime key with Intel apps on and off. |
 | 2 | Rust calls to Rust through an exported C function, a native callback or a second archive | Trace the registered target. Move shared decisions behind ordinary Rust functions or a library dependency. Retain the C entry point only for a named native consumer. |
-| 3 | Remaining translation, compilation and composition in [the three mixed C files](rust-native-audit.md) and [Metal command encoding](../crates/graphics-metal/README.md#device-source-map) | Compare complete records, first failures and callback order. Recheck the signed slices before counting a file out of production. |
+| 3 | Remaining [compiler operations](rust-native-audit.md#shader-translation-and-compilation) in `mfcs.c` and [Metal command encoding](../crates/graphics-metal/README.md#device-source-map) | Compare complete records, first failures and callback order. Recheck the signed slices before counting a file out of production. |
 | 4 | [Driver cores](rust-driver-audit.md) through their platform adapters, then [packaging and installer operations](rust-host-tools.md) | Inspect both driver links, the boot images and the verified prebuilt path. Keep device access and platform ownership with the verified caller. |
 | 5 | [Reference board verification](rust-migration.md#final-pi-verification) | Start after all ports and host builds pass. Record each hardware result against the exact image used. |
 
@@ -165,6 +165,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Render passes](../crates/graphics-compiler/src/pass_ffi/start.rs) | At `50ca185`, shared wrapper allocation and WindowServer bounds reduced production exports by 22. | Keep the existing pass, mip, depth and shared-job comparisons. Check live submission and teardown. |
 | [Metal inputs](../crates/graphics-metal/src/window.rs) | At `c5806f2`, three combined operations took over uniform, fragment and texture queries. | Check the signed slices, incomplete inputs, dirty textures and WindowServer rendering. |
 | [NVMe](../crates/driver-nvme/README.md) | At `077932b`, ordinary and raw I/O began calling the block and queue libraries directly. The storage submission export left both builds. | Check retry, discard and polled completion. Verify boot and sustained I/O in the final Pi pass. |
+| [Polled NVMe and admin](../crates/driver-nvme/README.md) | `2b9845a`, `ce4d164` and `7362b7c` reduced 36 exports to 20. | Verify power transitions, memory ownership, flushes and completion on hardware. |
+| [Pipeline variants](../crates/graphics-compiler/src/render_ffi/variants.rs) | Through `8c618a4`, both compiler slices use 81 production names. | Compare complete shader output, prediction and failure publication. |
+| [AIR and compositor](rust-migration.md#air-and-compositor-production-switches) | Two original files left production. Neither participates in installer source keys. | Verify the signed slices and live shader and display workloads. |
 
 ### Changes after d970067
 
@@ -350,15 +353,16 @@ in the Rust workloads. Each Pi check below needs the signed bundle and matching 
 
 ## Graphics and diagnostics
 
-The [graphics build](../graphics/build.sh) selects three **active** originals and crate-owned adapters.
-The other 12 files are **comparisons**. Check [Bazel](../tests/graphics/BUILD.bazel), the
+The [graphics build](../graphics/build.sh) selects one **active** original, `mfcs.c`, and crate-owned adapters.
+At `90ad1bd` the other 14 paths comprise 12 **comparisons** and two **dormant** originals. The full C map
+has 32 comparisons, five dormant files and one active file. Check [Bazel](../tests/graphics/BUILD.bazel), the
 [offline suite](../tests/graphics.sh) and the [signed plug-in](../tests/metal.sh). The shell suite compiles
 some private implementations directly. A copied fragment in `tests/graphics/*reference.inc` is an independent
 test input. Changing the original file alone cannot update it.
 
 | Original source | Role and Rust owner | Remaining dependencies and comparison | Pi check |
 | --- | --- | --- | --- |
-| `graphics/v3d/mfv3d_offline.c` | Comparison · `graphics-v3d` | `offline_parity` linked both backends at the baseline. See [the simulator’s retirement](#dependency-changes) for the final consumer and command dumps. | Host simulation only. Keep the live tool’s hardware checks separate. |
+| `graphics/v3d/mfv3d_offline.c` | Dormant · `graphics-v3d` | `offline_parity` linked both backends at the baseline. See [the simulator’s retirement](#dependency-changes) for the final consumer and command dumps. | Host simulation only. Keep the live tool’s hardware checks separate. |
 | `graphics/v3d/mfv3d_device.c` | Comparison · `graphics-v3d` | `device_reference.c` includes it. Keep Mesa device records, counters and allocation checks in the native ABI. | Open the device and exercise allocation and recovery. |
 | `graphics/v3d/mfv3d_job.c` | Comparison · `graphics-v3d` | `draw_parity.c` includes it. Check job and compute fragments, `mfv3d_cl.h`, Mesa packers, per-architecture rounding and both grid budgets. | Compare rendering, compute and GPU readback. |
 | `graphics/v3d/mfv3d_shader.c` | Comparison · `graphics-v3d` | [Bazel extracts](../graphics/v3d/BUILD.bazel) formats and key fragments from the original and its ABI file. Keep private Mesa records and compare cache entries. | Compare cold and warm shader runs. |
@@ -367,11 +371,11 @@ test input. Changing the original file alone cannot update it.
 | `graphics/compiler/air_math.c` | Comparison · `graphics-air` | `test_math_nir.c` includes it. Match instruction order and precision through `air_math_abi.c`. | Compare shader arithmetic results. |
 | `graphics/compiler/air_reflect.c` | Comparison · `graphics-air` | Reflection parity includes the source with `air_metadata.h`. Compare assembled LLVM modules through the plug-in’s LLVM version. | Verify application argument bindings. |
 | `graphics/compiler/air_stitch.c` | Comparison · `graphics-air` | Stitch parity shares the metadata header. Keep function constants and visible-function fixtures. | Run linked and specialized functions. |
-| `graphics/compiler/air2nir.c` | Active · `graphics-air` | Rust owns binding, instruction dispatch and control flow through `e0c0164`. Retain LLVM and Mesa graph callbacks, `air_nir_abi.c` and the C++ cleanup passes. Compare serialized NIR before optimization. | Compile real pipelines and compare scene output. |
+| `graphics/compiler/air2nir.c` | Dormant · `graphics-air` | At `99eef0a`, Rust took both public entries. The [adapter](../crates/graphics-air/native/air_entry_abi.c) supplies Mesa graph access. Retain the LLVM cleanup pass and compare serialized NIR. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Comparison · `graphics-compiler` | `zstd_parity.c` includes it. Check library imports and compatibility results before changing exports. | Check shader compilation and cache reload. |
 | `graphics/compiler/mfcs.c` | Active · `graphics-compiler` | Trace dispatch, render, pass, shadow and texture decisions through private source includes and separate parity fragments. Preserve locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
 | `graphics/compositor/stream.c` | Comparison · `graphics-compositor` | Keep both stream targets and C ThreadSanitizer coverage. `stream_abi.c` owns native thread, lock and Mach storage. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |
-| `graphics/compositor/mfws.c` | Active · `graphics-compositor` | Trace draw admission, uploads and flushes through `test_color_nir.c`, failure and shared-job tests, `mfws_glue.inc` and the Metal build’s stale-input check. | Exercise scaling, damage, multiple displays and recovery. |
+| `graphics/compositor/mfws.c` | Comparison · `graphics-compositor` | At `e2368fe` production and shared jobs switched to the [crate adapter](../crates/graphics-compositor/native/compositor_abi.c). Color and failure comparisons still include the original. | Exercise scaling, damage, multiple displays and recovery. |
 | `tools/graphics/gpu_test/gpu_test.c` | Comparison · `tools-gpu-test` | Compare both launchers’ offline logs and fresh CLIF dumps. The [tool build](../crates/tools-gpu-test/native/build.sh) needs [command_decoder.c](../tests/graphics/command_decoder.c), native signal recovery and Mesa records. | Run without `--offline` and check readback, counters and watchdog. |
 
 See the [native compiler map](rust-native-audit.md#shader-translation-and-compilation) for individual decisions

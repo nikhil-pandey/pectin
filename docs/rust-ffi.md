@@ -5,6 +5,24 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `90ad1bd`.** All 26 driver archives matched between hosted and
+freestanding builds at `7362b7c`. The two synthetic links select 430 of 470 names. [NVMe](../crates/driver-nvme/README.md)
+now exports 20 names after combining polled requests, host memory offers, shutdown and admin operations.
+The 47-unit callback scans and 35 linked address loads found no driver policy re-entry after excluding
+the [keystore metadata](#driver-callback-tables).
+
+At `99eef0a`, `mf_air_to_nir` called the exported `mf_air_to_nir_linked` within Rust. At `62f2b36`, both
+[entry points](../crates/graphics-air/src/llvm/translate.rs) began using the private Rust translator.
+Default and all-feature scans at `62f2b36`, `8c618a4` and `90ad1bd` each found zero direct matches in
+114 units across 53 packages. The compositor kept all 24 public `mfws_*` names. Rust supplies 19, the
+[adapter](../crates/graphics-compositor/native/compositor_abi.c) supplies five and imports four `pectin_*` names.
+
+With the [graphics scan](#tracing-indirect-calls-in-local-builds), the two new adapters had no candidate
+returns to Rust. In `mfcs.c` the counts fell from 22 roots and 220 pairs at `62f2b36` to 20 and 204 at
+`d0e4610`, then 20 and 192 at `8c618a4` and `90ad1bd`. These are potential paths through callbacks and
+tables, including required backend calls. The ARM64 and Intel production compiler archives each define
+81 project names at `90ad1bd`.
+
 **December 29, 2026 · Linux ARM64 through `077932b`.** The 26 hosted and freestanding driver archives
 define the same 486 project names. Both synthetic links select 445 functions and one data symbol, with
 682 direct branches to those functions. [NVMe](../crates/driver-nvme/README.md) has 36 names, storage seven
@@ -120,6 +138,7 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After SD submission at `460c128` | 448 | 447 | 1 | 693 |
 | After SD inspection at `d62631b` | 447 | 446 | 1 | 692 |
 | After NVMe requests at `077932b` | 446 | 445 | 1 | 682 |
+| After polled, host memory and admin work at `7362b7c` | 430 | 429 | 1 | 658 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -691,7 +710,9 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 
 For the driver, disassemble the synthetic ELF and follow function addresses loaded into argument registers
 before direct calls to selected Rust symbols. Check each branch from those callbacks against the Rust objects.
-For graphics, emit LLVM IR for the three mixed C files with diagnostics off, inlining disabled and `-O0`.
+For graphics, emit LLVM IR for the three production units with diagnostics off, inlining disabled and `-O0`.
+Through `8c618a4` these are `air_entry_abi.c`, `mfcs.c` and `compositor_abi.c`. Before the adapter changes,
+the first and last were `air2nir.c` and `mfws.c`.
 Follow callback arguments and operation tables back to symbols in the Rust archives. These checks can miss
 runtime-selected pointers and can include unused table entries. Confirm each route against its callers.
 

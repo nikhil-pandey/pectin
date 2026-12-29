@@ -120,6 +120,7 @@ reference when evaluating the effect of the rewrite.
 | P102 | [Check the offset before reading blur exposure](102-blur-exposure.md) | Metal | `4d2a62c` | Confirmed | Pending |
 | P105 | [Initialize NVMe polled state in place](105-nvme-polled-copy.md) | Build | `ce4d164` | Confirmed | Host only |
 | P106 | [Use one pointer for a deferred translation job](106-translation-borrow.md) | Compiler | `239ca26` | Inspected | Host only |
+| P107 | [Check AIR arena storage before borrowing it](107-air-entry-allocation.md) | Compiler | `90ad1bd` | Inspected | Host only |
 
 ## macOS host verification
 

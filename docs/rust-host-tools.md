@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `d0e4610`, both Intel settings of the 26B131 key read 1,258 distinct files. Both keys include
+`air_entry_abi.c`, `compositor_abi.c`, `mfcs.c` and the polled NVMe implementation. Neither reads
+`air2nir.c`, `mfws.c` or `block_io.hpp`. The Metal freshness check follows the new compositor adapter.
+
 At `077932b`, the last production caller of [the block comparison header](../drivers/storage/block_io.hpp)
 moved to Rust. The installer excludes that header and [the direct block cases](../crates/driver-block/src/block/tests.rs).
 Keep [the NVMe request adapter](../crates/driver-nvme/src/ffi/request.rs) and the shared block implementation

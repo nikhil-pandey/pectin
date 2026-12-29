@@ -256,6 +256,12 @@ The table already counts these functions.
   the source. At `48fbc1f`, [NVMe startup](../crates/driver-nvme/src/controller.rs) took over status
   polling and cursor initialization. A ready status at the deadline succeeds. Keep the existing
   100 µs delay, wrapping elapsed time, DMA clearing and barrier before queue publication.
+- **NVMe polling and host memory.** At `2b9845a`, [polling](../crates/driver-nvme/src/polled.rs) began
+  using the same Rust page lists and command tags as ordinary I/O. Acknowledge each polled completion.
+  At `ce4d164`, [host memory](../crates/driver-nvme/src/host_memory.rs) took over allocation attempts and
+  publication order. At `7362b7c` the [admin queue](../crates/driver-nvme/src/ffi/admin.rs) began preparing
+  Identify, SMART and cache commands directly. Native code still serializes the queue and owns DMA.
+  Check [late completion after timeout](issues/open/104-nvme-timeout-mapping.md) separately.
 - **NVMe I/O.** At `077932b`, [requests](../crates/driver-nvme/src/request.rs) began calling
   [block planning](../crates/driver-block/src/block.rs) directly. Preserve one deadline per batch, release
   slots before a single-command read retry and stop at the first unrecovered failure. The

@@ -77,6 +77,19 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `99eef0a`, [Rust](../crates/graphics-air/src/llvm/translate.rs) took both public entries and the
+[shader lifetime](../crates/graphics-air/src/llvm/ir/entry.rs). Mesa graph and arena access stay in the
+[entry adapter](../crates/graphics-air/native/air_entry_abi.c). The original `air2nir.c` is dormant.
+At `62f2b36`, both entries began using the same private Rust function. At `90ad1bd`, the adapter began
+checking nonempty allocations before [lending them to Rust](issues/fixed/107-air-entry-allocation.md).
+
+At `0af9b88`, [pipeline translation](../crates/graphics-compiler/src/render_ffi/translation.rs) brought
+constant packing, template checks, cache records and texture scans together. The worker keeps one
+[pointer to its diagnostic storage](issues/fixed/106-translation-borrow.md). At `d0e4610` and `8c618a4`,
+[fragment specialization](../crates/graphics-compiler/src/render_ffi/variants/fragment.rs) and
+[output lowering](../crates/graphics-compiler/src/render_ffi/variants/attributes.rs) took over field
+collection, remapping, point size and stencil. The native compiler still builds and owns Mesa objects.
+
 At `50ca185`, [pass creation](../crates/graphics-compiler/src/pass_ffi/start.rs) began reserving a job and
 building its [buffer wrappers](../crates/graphics-compiler/src/pass_ffi/wrappers.rs) under the compiler lock.
 [WindowServer coverage](../crates/graphics-compiler/src/pass_ffi/bounds.rs) reads positions from uploads or
@@ -265,12 +278,19 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 
 ## V3D and the compositor
 
+At `b2f5a42`, [picture hashing](../crates/graphics-compositor/src/picture.rs) began reading initialized
+fields directly. Mapped texture rows, vertices and parameter tails can contain unwritten bytes. Keep
+those reads native. At `e2368fe`, [the compositor](../crates/graphics-compositor/src/entry_ffi.rs)
+took 17 more public entries. The [native adapter](../crates/graphics-compositor/native/compositor_abi.c)
+supplies platform storage, mutexes, clock reads, caller addresses and NIR builders. Only color and failure
+fixtures include the original `mfws.c`.
+
 At `f264b6e`, [the entry adapter](../crates/graphics-compositor/src/entry_ffi.rs) began checking
 startup before locking for submission and after locking for scanout. Selective flush still releases
 the diagnostic lock before the native caller captures the return address for a full flush. Keep
-`mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
+`mfws_init_backend` for the offline jobs that exercise the production ABI. At that revision the original C file supplied
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
-formatting, byte hashing and scoped Mesa builders. It remains a production input.
+formatting, byte hashing and scoped Mesa builders.
 
 At `c5806f2`, [fragment selection](../crates/graphics-metal/src/window.rs) and
 [sampling](../crates/graphics-metal/src/sampling.rs) began resolving texture slots and filters for a
