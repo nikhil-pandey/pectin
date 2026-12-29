@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`fb6ade3`](#shared-renderer-and-fixed-programs) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`dc9c740`](#air-cache-and-metal-libraries) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 53 packages and 644 Rust files, including tests |
-| Local builds | [Linux ARM64](#shared-renderer-and-fixed-programs) built 374 targets in each of three profiles with the shared renderer, plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 53 packages and 648 Rust files, including tests |
+| Local builds | [Linux ARM64](#air-cache-and-metal-libraries) built 375 targets in each of three profiles plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [470 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 430. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -250,6 +250,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Link the 11 shader and pass fixtures against the comparison compiler.
 - [x] Share the [Rust renderer and fixed program build](#shared-renderer-and-fixed-programs).
       Verify prediction, draw and timing exports and the retained standalone comparison links.
+- [x] Integrate [AIR and shader caching](#air-cache-and-metal-libraries) into the Rust renderer. Check the
+      standalone compositor query, Metal heap placement and shader library imports on both architectures.
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -361,7 +363,7 @@ flowchart TD
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
     PhiStore --> StageBindings["6 · AIR translation, graph lifetime, bindings and control flow"]
-    StageBindings --> PipelinePlans["6 · Translation, workgroups, imageblocks and render variants"]
+    StageBindings --> PipelinePlans["6 · Direct AIR translation and cache access, workgroups and variants"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
     ShadowCopy --> Code
@@ -439,7 +441,7 @@ flowchart TD
     Radio --> StationReports["19 · Network selection and station reports"]
     StationReports --> Code
     Radio --> MetalTools["20 · Fixed shader layout, pin verification and arm64e preparation"]
-    MetalTools --> MetalTexture["20 · Texture layout and allocation decisions"]
+    MetalTools --> MetalTexture["20 · Heap placement, texture reuse and shader library selection"]
     MetalTexture --> SharedPitch["5, 6 and 20 · Shared stencil pitch and UIF geometry"]
     SharedPitch --> Views["20 · Descriptor checks and texture views"]
     Views --> Blits["20 · Transfer plans and mip selection"]
@@ -469,7 +471,7 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · 487 hosted and freestanding driver names"]
+    Fixtures --> DriverExports["22 · 470 hosted and freestanding driver names"]
     DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
     DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>No extra hosted driver exports"]
     HostCases --> Comparisons["22 · Isolate 110 compositor comparison exports"]
@@ -1063,6 +1065,9 @@ flowchart TD
     Metal --> Slice[Arm64e slice preparation]
     SliceTest[Rust slice fixture and SDK bitfields] --> Slice
     Metal --> MipChain[Texture pitches, mip layout and allocation policy]
+    MipChain --> Heap[Buffer placement, texture reuse and eviction]
+    Metal --> Library[Library selection, MTLB parsing and shader names]
+    Library --> AIR
     MipChain --> SharedPitch[Shared stencil pitch and UIF geometry]
     SharedPitch --> Layout
     Attachments --> SharedPitch
@@ -1220,7 +1225,10 @@ flowchart TD
     Rounds --> Flush[Compute imageblock copies]
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
     SharedMemory --> Compute
-    Compiler --> Zstd[LLVM zstd stubs]
+    Compiler -->|Direct stage and block calls| AIR
+    AIR --> Zstd[LLVM zstd stubs]
+    Compiler -->|Direct Rust calls| AirCache[Template pairs and fragment cache]
+    AirCache --> Shader
     Compiler --> Shader[Shared V3D backend, draw encoding and shader cache]
     PreparedTest[Prepared shader test archive] --> Shader
     Shader --> HalfUses[Follow widened half values to comparisons]
@@ -1367,7 +1375,7 @@ flowchart TD
     class JournalPlan,BoardKeys,NativeTask,ConfigBytes,RingsGem,BlueTool integrated
     class BootProps,BootRecord,MipChain,TxRings integrated
     class DriveSettings,InitialBank,CpuMath,IrqOwner,LoadSample,RailSnapshot,FirmwareReply,BlitPlan integrated
-    class Damage,Views,Targets,JournalEdits,ImageLayout,AppleTree integrated
+    class Damage,Views,Targets,JournalEdits,ImageLayout,AppleTree,Heap,Library,AirCache integrated
     class CameraPolicy,HdmiAudio,CodecPolicy,BootDisk,BlockIo,NvmePolicy,SdPolicy,DmaAddress integrated
     class MonitorPolicy,HdmiLink,FramePolicy,GpuPolicy,Sdio,StationPolicy,AppleWifi,FixedShaders,Slice integrated
     class Pace,Commands,Client,Check,Decoder,Kept,Sand,Software integrated
@@ -1431,7 +1439,7 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
@@ -5096,6 +5104,26 @@ the combined comparison archive and host shims. The compiler, compositor and V3D
 the ARM64 and Intel [archive checks](rust-ffi.md#current-interfaces). Synthetic Mach-O links with unresolved
 platform imports allowed retained chained fixups. They cannot establish SDK linkage, signature validity or
 device execution. Neither the host test suite nor hardware workloads ran.
+
+### AIR cache and Metal libraries
+
+**December 29, 2026 · Linux ARM64 through `dc9c740` · local builds and review only.**
+
+| Phase and change | Source operation | Rust owner | Remaining native responsibility |
+| --- | --- | --- | --- |
+| 20 · `63f7599` | [Buffer placement and cache lookup](../graphics/metal/heap_cache.h) | [Heap](../crates/graphics-metal/src/heap.rs) selects ranges, accounts for allocations and evicts unused textures. | Lock the heap and release objects after unlocking. |
+| 5–6 · `225c8b7` | [Stage translation](../graphics/compiler/mfcs.c) and [block samples](../graphics/compiler/mfcs_sample.h) | The [compiler](../crates/graphics-compiler/src/render_ffi/translation.rs) calls [AIR](../crates/graphics-air/src/llvm/translate.rs) directly with shared varying slots. | Lend stage descriptors, Mesa objects and output slots under the frontend lock. |
+| 5–6 · `dab3861`, `d3cae50`, `62d703a` | [Render passes](../graphics/compiler/mfcs_pass.h), compute timing and fragment prediction | [Pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs), [variant timing](../crates/graphics-compiler/src/compiler_ffi/cache.rs) and [prediction](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) use V3D directly. | Handle native tickets, diagnostics and worker joins. |
+| 20 · `9d969cd`, `8cd2e6c` | [Metal device](../graphics/metal/device.m) library origin, function and bitcode lookup | [Library reader](../crates/graphics-metal/src/metallib.rs) and [cache publication](issues/fixed/114-library-publication.md) | Map each file and read Objective-C names and resolved function constants. |
+| 5–6 · `dc9c740` | [AIR cache](../graphics/compiler/mfcs.c) reads and writes | [Template validation](../crates/graphics-compiler/src/render/templates.rs) and [fragment specialization](../crates/graphics-compiler/src/render_ffi/variants/fragment.rs) use the [V3D cache](../crates/graphics-v3d/src/shader/ffi.rs). | Serialize and restore Mesa objects, retaining the original disk layout. |
+
+At `9d969cd`, all 37 freestanding targets built. The host linked 11 pass and shader fixtures, eight
+standalone AIR and compositor fixtures and 11 shared-job and compiler fixtures. These links used local
+Mesa and LLVM objects and host substitutes for missing platform calls, including Mach thread inspection.
+[P113](issues/fixed/113-compositor-capacity.md) records the comparison-only capacity query. At `dc9c740`,
+all 375 Bazel targets built with lint in the default, release and native sanitizer profiles.
+See [the interface checks](rust-ffi.md#current-interfaces) for the separate direct and indirect results.
+The local builds did not run fixture assertions, sign a bundle, build the 26B131 images or exercise a Pi.
 
 ### Remaining native work and hardware gates
 

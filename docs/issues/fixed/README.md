@@ -124,6 +124,8 @@ reference when evaluating the effect of the rewrite.
 | P108 | [Collect imageblock stores in Rust before editing](108-imageblock-snapshot.md) | Compiler | `549d74b` | Inspected | Host only |
 | P111 | [Link the renderer fixtures against the required operations](111-renderer-fixture-links.md) | Build | `7352d68` | Confirmed | Host only |
 | P112 | [Read the Metal heap count under the cache lock](112-heap-trace-count.md) | Metal | `fb6ade3` | Inspected | Host only |
+| P113 | [Restore the compositor fixture’s job capacity query](113-compositor-capacity.md) | Build | `929545a` | Confirmed | Host only |
+| P114 | [Publish the Metal library mapping and length together](114-library-publication.md) | Metal | `9d969cd` | Inspected | Pending |
 
 ## macOS host verification
 

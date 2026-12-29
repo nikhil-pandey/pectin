@@ -77,6 +77,11 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `dc9c740` the [shared renderer](rust-migration.md#air-cache-and-metal-libraries) calls AIR and V3D
+directly for translation, block samples, predicted fragment inputs, timing and cache access. The native
+compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
+through object ownership and backend dispatch before moving the production entry points.
+
 At `bb10e90` and `7f620c4`, the [compute cache](../crates/graphics-compiler/src/compiler_ffi/cache.rs)
 began driving resource and divergence scans, hoisting, workgroup preparation and imageblock stores.
 At `549d74b` [snapshot ownership](issues/fixed/108-imageblock-snapshot.md) moved to Rust. Mesa owns the
@@ -474,6 +479,11 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
 
 ## Metal headers
+
+At `63f7599`, [buffer placement and texture reuse](../crates/graphics-metal/src/heap.rs) moved to Rust.
+The [heap header](../graphics/metal/heap_cache.h) remains for comparison. At `8cd2e6c` the
+[library reader](../crates/graphics-metal/src/metallib.rs) owned archive parsing, shader name and origin
+checks. The native device still maps system libraries, calls selectors and keeps texture lifetimes.
 
 At `fb0dcd2` and `eb095d3`, [recording](../crates/graphics-metal/src/recording_ffi.rs) took over
 argument copies, parallel replay, wait and signal sequencing and distinct IOSurface holds.

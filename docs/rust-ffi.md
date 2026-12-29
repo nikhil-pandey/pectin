@@ -5,6 +5,29 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `dc9c740`.** The [renderer](../graphics/build.sh) now links
+the Rust compiler, AIR, compositor and V3D once. The separate `libair2nir.a` contains the native pipeline,
+LLVM and Mesa objects. Both Darwin architectures had the same renderer name counts. The callback scan
+follows candidate edges in the host compiler translation unit with inlining disabled.
+
+| Change | Renderer names | Callback roots | Possible pairs |
+| --- | ---: | ---: | ---: |
+| `225c8b7` · Direct AIR stage and block calls, including the former standalone AIR archive | 191 | 17 | 145 |
+| `d3cae50` · Render job completion and compute counters | 189 | 17 | 131 |
+| `62d703a` · Predicted fragment inputs and draw tracing | 187 | 17 | 127 |
+| `dc9c740` · Stage pair and fragment cache access | 185 | 17 | 119 |
+
+At the last revision the native compiler imported 56 `pectin_*` names in either diagnostic mode.
+The [Metal device](../graphics/metal/device.m) imported 92 `pectin_*` symbols in each mode, including
+83 Metal functions. [Heap placement](../crates/graphics-metal/native/heap.h) added eight and
+[shader library selection](../crates/graphics-metal/native/metallib.h) added four. Production and the
+[compositor comparison](issues/fixed/113-compositor-capacity.md) have distinct V3D entry points.
+
+Neither Darwin slice had a project import supplied by another Rust archive. The default and all-feature
+direct scans each found zero matches in 114 units from 53 packages. They cannot resolve dispatch tables
+or calls from a Rust closure through an external library. Review job, buffer and pipeline ownership,
+IOKit and the Mesa unroll callback independently of the aggregate counts.
+
 **December 29, 2026 · Linux ARM64 through `7352d68`.** At `d265c71` production compiler names fell from
 71 to 62. At `b801a3c` the visibility target replaced the standalone counter lookup. With the compositor
 and V3D backend the two archives defined 189 project names per slice. At `cb2c523`

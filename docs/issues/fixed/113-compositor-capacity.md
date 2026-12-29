@@ -1,0 +1,20 @@
+# P113 · Restore the compositor fixture’s job capacity query
+
+[Tracker](../README.md) / [Fixed](README.md) · Build · Seen after `8452438` · Fixed in `929545a`
+
+| Host evidence | Raspberry Pi 5 |
+| --- | --- |
+| Confirmed | Host only |
+
+The production renderer checks job capacity through a direct Rust call. Restricting the old entry to
+Rust unit builds left the [retained compositor](../../../graphics/compositor/mfws.c) with no
+`mf_job_has_room` for its draw table. The [standalone comparison](../../../tests/graphics.sh)
+includes this source directly. The production renderer link cannot catch that dependency.
+
+The [comparison backend](../../../crates/graphics-v3d/BUILD.bazel) now supplies the query and the
+transfer encoder together. The separate prepared shader fixture needs only the transfer encoder.
+
+On December 29, 2026, the Linux ARM64 link failed before the change and succeeded for
+[`compositor_failures`](../../../tests/graphics/test_compositor_failures.c) and
+[`color_nir`](../../../tests/graphics/test_color_nir.c) with the corrected archive. Symbol inspection
+confirmed the query stays out of production. The fixtures were linked without running their assertions.
