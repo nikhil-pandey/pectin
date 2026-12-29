@@ -1,4 +1,5 @@
-//! In-memory GPT recovery from drivers/storage/sdhci/card_layout.hpp at fa7c578.
+//! GPT recovery from drivers/storage/sdhci/card_layout.hpp at fa7c578 and
+//! the synchronous requests in driver-storage/src/ffi/card.rs at 460c128.
 #![forbid(unsafe_code)]
 
 use super::{Partitions, SECTOR, Table, prefix, table};
@@ -16,10 +17,43 @@ pub enum Repair {
     Written,
 }
 
-pub enum Transfer {
-    ReadPrefix,
-    ReadBackup(u64),
-    WritePrimary,
+pub struct Transfer {
+    pub lba: u64,
+    pub offset: usize,
+    pub count: usize,
+    pub read: bool,
+}
+
+impl Transfer {
+    const READ_PREFIX: Self = Self {
+        lba: 0,
+        offset: 0,
+        count: PREFIX,
+        read: true,
+    };
+    const WRITE_PRIMARY: Self = Self {
+        lba: 0,
+        offset: 0,
+        count: 2,
+        read: false,
+    };
+
+    fn read_backup(blocks: u64) -> Self {
+        Self {
+            lba: blocks - BACKUP as u64,
+            offset: PREFIX,
+            count: BACKUP,
+            read: true,
+        }
+    }
+
+    /// Never expose a gap in the initialized prefix or submit a write
+    /// before the full backup and primary entry arrays are available.
+    pub fn fits(&self, capacity: usize, initialized: usize) -> bool {
+        self.offset <= initialized
+            && self.count <= capacity.saturating_sub(self.offset)
+            && (self.read || initialized >= PREFIX + BACKUP)
+    }
 }
 
 /// The controller lends only initialized sectors between completed transfers.
@@ -42,23 +76,23 @@ pub fn inspect(
     } else {
         Repair::None
     };
-    if blocks < PREFIX as u64 || !card.transfer(Transfer::ReadPrefix) {
+    if blocks < PREFIX as u64 || !card.transfer(Transfer::READ_PREFIX) {
         return Partitions::default();
     }
     if requested
         && let Some(front) = card.bytes().first_chunk()
         && backup(front, blocks)
-        && card.transfer(Transfer::ReadBackup(blocks - BACKUP as u64))
+        && card.transfer(Transfer::read_backup(blocks))
         && let Some(snapshot) = card.bytes().first_chunk_mut()
         && reconstruct(snapshot, blocks)
     {
-        *outcome = if card.transfer(Transfer::WritePrimary) {
+        *outcome = if card.transfer(Transfer::WRITE_PRIMARY) {
             Repair::Written
         } else {
             Repair::Failed
         };
         // Classify only the bytes read back, even when the write failed.
-        if !card.transfer(Transfer::ReadPrefix) {
+        if !card.transfer(Transfer::READ_PREFIX) {
             return Partitions::default();
         }
     }
@@ -142,6 +176,6 @@ fn reconstruct(data: &mut Snapshot, blocks: u64) -> bool {
     header[72..80].copy_from_slice(&2u64.to_le_bytes());
     let crc = checksum(&header[..size]);
     header[16..20].copy_from_slice(&crc.to_le_bytes());
-    // The native adapter copies this complete sector to the primary slot.
+    // The controller copies the verified header into LBA 1 just before submission.
     true
 }

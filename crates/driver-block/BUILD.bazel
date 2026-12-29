@@ -44,5 +44,8 @@ test_suite(
         ":rustfmt",
         ":unit",
     ],
-    visibility = ["//crates/driver-storage:__pkg__"],
+    visibility = [
+        "//crates/driver-sdhci:__pkg__",
+        "//crates/driver-storage:__pkg__",
+    ],
 )

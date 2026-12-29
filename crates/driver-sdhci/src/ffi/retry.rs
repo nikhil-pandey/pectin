@@ -179,22 +179,3 @@ impl Port for Transfer<'_> {
         unsafe { (self.card.retry.offline)(next) }
     }
 }
-
-/// # Safety
-/// Hold the slot lock and satisfy pectin_sdhci_initialize's controller and
-/// callback requirements throughout, including any nested verification.
-/// Supply an aligned buffer covering every block admitted by the slot.
-/// For ADMA, lend initialized segments and a separate, aligned descriptor
-/// table with exclusive CPU access between the inhibit wait and cache clean.
-/// Keep the data buffer mapped throughout DMA. PIO accesses one block at a time.
-// SAFETY: The serialized native transfer retains its buffers through return.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_retry(
-    card: &Card<'_>,
-    lba: u64,
-    blocks: u32,
-    read: bool,
-    buffer: *mut u8,
-) -> bool {
-    Transfer::new(card, lba, blocks, read, buffer).run()
-}

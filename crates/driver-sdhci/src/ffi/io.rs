@@ -72,10 +72,15 @@ impl block::Scatter for Controller<'_> {
 }
 
 /// # Safety
-/// Hold the slot lock and satisfy pectin_sdhci_retry's buffer and callback
-/// requirements throughout. Keep the request and its mapping live for all
-/// chunks. A non-null cache base covers count sectors and requires a segment
-/// callback. Copy only within the current chunk and retain no borrowed data.
+/// Hold the slot lock. Retain the paired, immutable controller tables,
+/// their contexts and the aligned bounce buffer throughout all calls.
+/// Keep every callback synchronous and non-throwing. For ADMA the slot
+/// lends initialized segments and an aligned descriptor table with exclusive
+/// CPU access between the inhibit wait and cache clean. Keep the data
+/// mapped through DMA. PIO borrows one block at a time. Retain the I/O
+/// request and its mapping through all chunks and any recovery. A non-null
+/// cache base covers count sectors and requires a segment callback.
+/// Copy only within the current chunk and retain no borrowed data.
 /// The raw path instead supplies one disjoint source or destination.
 // SAFETY: sdhci_bcm2712.cpp releases its mapping and lock after the final chunk.
 #[unsafe(no_mangle)]

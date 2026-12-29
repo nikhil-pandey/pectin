@@ -8,16 +8,15 @@ includes only chunks that finish both operations.
 ## Inspecting SD startup media
 
 [Card inspection](../driver-block/src/gpt/card.rs) owns partition classification and the optional GPT header repair.
-The [controller adapter](../driver-sdhci/native/card_layout.hpp) runs each requested transfer under the same
-[SD controller lock](../../drivers/storage/sdhci/sdhci_bcm2712.cpp). Only the initialized bytes between
-completed transfers are available to Rust. After an attempted header write, classification uses the prefix
-read back from the card, even if the write reported failure.
+The [SD controller](../driver-sdhci/src/ffi/inspect.rs) submits reads and writes directly under the same
+[slot lock](../../drivers/storage/sdhci/sdhci_bcm2712.cpp). It borrows only initialized sectors and releases
+each borrow before the next transfer. The prefix can use DMA. The backup read into the middle of the buffer
+uses programmed I/O. After an attempted header write, classification uses the prefix read back from the
+card, even if the write reported failure.
 
-The callback enters the controller's regular transfer path. DMA eligibility depends on the actual buffer
-address. A failed attempt may require a line reset, a card-detect read, a stop command or clock tuning.
-Recovery can reinitialize the card at a lower speed and compare its identity and capacity with the original.
-These steps depend on live device results. The controller uses its own [Rust policy](../driver-sdhci/src/card.rs)
-while it owns those operations. The partition parser needs no callback to classify individual entries.
+The [native adapter](../driver-sdhci/native/card_layout.hpp) copies the validated 512-byte header from the last
+scratch sector into the primary position just before submission. Both a Rust slice copy and a byte loop linked
+a freestanding `memcpy` that uses the kernel's reserved `x18` register.
 
 Run `bazelisk test //crates/driver-storage:tests //crates/driver-sdhci:tests` for the existing host workloads.
 Physical DMA, card removal and recovery remain in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

@@ -915,12 +915,6 @@ constexpr RetryOps kRetryOps{
     },
     led::sd_request,
 };
-
-extern const bus::Card kCard;
-
-bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    return pectin_sdhci_retry(&kCard, lba, count, is_read, buf);
-}
 #endif
 
 /* =========================================================================
@@ -2243,16 +2237,18 @@ bool register_service() noexcept {
     int repair_arg = 0;
     const bool requested = kpi_PE_parse_boot_argn("pectin_gpt_repair", &repair_arg, sizeof repair_arg) &&
                            repair_arg == 1;
+    card::Repair result;
 #ifdef PECTIN_CPP_REFERENCE
     const auto root = bootdev::entry_is_recorded_root;
-#else
-    const auto root = bootdev::recorded_gpt_uuid();
-#endif
-    card::Repair result;
     const auto disk = card::inspect(g_ctl.bounce, g_ctl.capacity, g_ctl.block_count, requested, result,
         [](uint64_t lba, unsigned count, bool read, uint8_t *data) {
             return transfer(lba, count, read, data);
         }, root);
+#else
+    const auto root = bootdev::recorded_gpt_uuid();
+    const auto disk = card::pectin_sdhci_inspect(&kCard, g_ctl.capacity.blocks(), g_ctl.block_count,
+                                                 requested, &result, root, card::copy_header);
+#endif
     if (requested) klog("[pectin:sd] partition header repair %s\n",
                         result == card::Repair::Written ? "written" :
                         result == card::Repair::Failed ? "write failed" : "refused");

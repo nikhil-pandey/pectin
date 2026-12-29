@@ -4,8 +4,6 @@
     reason = "Native callbacks, borrowed disk and firmware bytes, C linkage and kernel trap"
 )]
 
-mod card;
-
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
@@ -14,7 +12,6 @@ use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
 use pectin_driver_block::block::{self, Chunk, Measurement, Progress, Query};
-use pectin_driver_block::gpt::{Partitions, card::Repair};
 
 const _: () = {
     assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);
@@ -25,11 +22,6 @@ const _: () = {
     assert!(offset_of!(Progress, bytes) == 0 && offset_of!(Progress, complete) == 8);
     assert!(size_of::<Measurement>() == 16 && align_of::<Measurement>() == 8);
     assert!(offset_of!(Measurement, value) == 0 && offset_of!(Measurement, valid) == 8);
-    assert!(size_of::<Repair>() == 4 && align_of::<Repair>() == 4);
-    assert!(Repair::None as u32 == 0 && Repair::Refused as u32 == 1);
-    assert!(Repair::Failed as u32 == 2 && Repair::Written as u32 == 3);
-    assert!(size_of::<Partitions>() == 2 && align_of::<Partitions>() == 1);
-    assert!(offset_of!(Partitions, has_apfs) == 0 && offset_of!(Partitions, has_root) == 1);
     assert!(size_of::<HdmiAudioNode>() == 28 && align_of::<HdmiAudioNode>() == 4);
     assert!(
         offset_of!(HdmiAudioNode, compatible) == 0 && offset_of!(HdmiAudioNode, dma_parent) == 20

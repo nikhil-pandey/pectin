@@ -44,6 +44,4 @@ static_assert(offsetof(RetryOps, identity) == 80 && offsetof(RetryOps, begin) ==
 static_assert(offsetof(RetryOps, finish) == 96 && offsetof(RetryOps, offline) == 104);
 static_assert(offsetof(RetryOps, admit) == 112 && offsetof(RetryOps, activity) == 120);
 
-extern "C" bool pectin_sdhci_retry(const bus::Card *, uint64_t, uint32_t, bool, uint8_t *) noexcept;
-
 } // namespace pectin::sdhci

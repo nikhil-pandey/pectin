@@ -8,6 +8,7 @@ mod bus;
 mod card;
 mod command;
 mod engine;
+mod inspect;
 mod io;
 mod retry;
 mod start;

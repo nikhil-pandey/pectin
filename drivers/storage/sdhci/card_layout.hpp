@@ -17,7 +17,7 @@ struct Capacity {
 template<class T>
 inline void put(uint8_t *p, T value) noexcept { __builtin_memcpy(p, &value, sizeof value); }
 
-#if defined(PECTIN_CPP_REFERENCE) || __STDC_HOSTED__
+#ifdef PECTIN_CPP_REFERENCE
 // The host fixture uses the original CRC for both test media and repaired headers.
 inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
     // Reflected CRC-32, one nibble per lookup.

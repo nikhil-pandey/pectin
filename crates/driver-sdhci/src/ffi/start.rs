@@ -166,7 +166,7 @@ impl Port for Card<'_> {
 /// Hold the slot lock and retain the immutable callback tables, their paired
 /// context, register mapping and controller buffers through all passes.
 /// Keep callbacks synchronous and non-throwing. Never retain command or
-/// transfer inputs. Each verification read must satisfy pectin_sdhci_retry's
+/// transfer inputs. Each verification read must satisfy pectin_sdhci_issue's
 /// mapping requirements, with room for a 2 KiB snapshot at byte 4096.
 // SAFETY: The native slot owns the mapping and the controller through return.
 #[unsafe(no_mangle)]
