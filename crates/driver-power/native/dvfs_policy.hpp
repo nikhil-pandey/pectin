@@ -46,7 +46,6 @@ void pectin_dvfs_build(uint32_t min_hz, uint32_t max_hz, Table *) noexcept;
 uint32_t pectin_dvfs_nearest(const Table *, uint64_t hz) noexcept;
 bool pectin_dvfs_accepted(uint32_t request, uint32_t actual) noexcept;
 bool pectin_dvfs_exact(uint32_t request, uint32_t actual) noexcept;
-uint32_t pectin_dvfs_load(uint32_t previous, uint32_t now, uint64_t tick_ns, uint64_t elapsed_ns) noexcept;
 uint32_t pectin_dvfs_sample(Load *, uint64_t now_ns, uint64_t tick_ns, const uint32_t idle[kMaxCpus],
                             uint32_t valid, uint32_t cpu_count) noexcept;
 void pectin_dvfs_account(uint64_t times[kMaxLevels], uint64_t *previous_ns, uint32_t level,
@@ -65,8 +64,12 @@ inline uint32_t nearest_index(const Table &table, uint64_t hz) noexcept {
 inline uint32_t index_of_rate(const Table &table, uint32_t hz) noexcept { return nearest_index(table, hz); }
 inline bool ack_accepted(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_accepted(req, ack); }
 inline bool ack_exact(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_exact(req, ack); }
+// The mailbox comparison and the host fixture submit one valid CPU per window.
 inline uint32_t load_permille(uint32_t prev, uint32_t now, uint64_t tick_ns, uint64_t elapsed_ns) noexcept {
-    return pectin_dvfs_load(prev, now, tick_ns, elapsed_ns);
+    Load load{};
+    load.prev_idle[0] = prev;
+    const uint32_t idle[kMaxCpus] = {now};
+    return pectin_dvfs_sample(&load, elapsed_ns, tick_ns, idle, 1, 1);
 }
 inline uint32_t evaluate(const Table &table, Params params, State &state, uint32_t busiest, uint32_t cap) noexcept {
     return pectin_dvfs_evaluate(&table, params, &state, busiest, cap);
@@ -75,21 +78,6 @@ inline uint32_t format_time_in_state(const Table &table, const uint64_t times[kM
                                      char *buf, uint32_t cap) noexcept {
     return pectin_dvfs_format(&table, times, buf, cap);
 }
-
-#ifdef PECTIN_RUST_POWER
-// Standalone operations used only by the governor workload.
-extern "C" {
-uint32_t pectin_dvfs_cap(const Table *, uint32_t cap) noexcept;
-void pectin_dvfs_collapse(Table *) noexcept;
-uint32_t pectin_dvfs_append(char *buf, uint32_t cap, uint32_t pos, uint64_t value) noexcept;
-}
-inline Params default_params() noexcept { return make_params(kDefaultUpPermille, kDefaultDownFactor); }
-inline uint32_t cap_index(const Table &table, uint32_t cap) noexcept { return pectin_dvfs_cap(&table, cap); }
-inline void collapse_to_endpoints(Table &table) noexcept { pectin_dvfs_collapse(&table); }
-inline uint32_t append_dec(char *buf, uint32_t cap, uint32_t pos, uint64_t value) noexcept {
-    return pectin_dvfs_append(buf, cap, pos, value);
-}
-#endif
 
 } // namespace pectin::dvfs
 

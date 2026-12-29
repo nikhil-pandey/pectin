@@ -3,7 +3,16 @@
 #![forbid(unsafe_code)]
 
 use crate::dvfs::{MAX_LEVELS, Params, State, Table, ack_accepted, ack_exact, load_permille};
-use crate::pmic::read;
+use crate::pmic::{Reading, read};
+use core::mem::{align_of, offset_of, size_of};
+
+// Match the original per-channel record even though the mailbox now
+// transfers a whole array of rails through the native boundary.
+const _: () = {
+    assert!(size_of::<Reading>() == 12 && align_of::<Reading>() == 4);
+    assert!(offset_of!(Reading, uv) == 0 && offset_of!(Reading, ua) == 4);
+    assert!(offset_of!(Reading, voltage) == 8 && offset_of!(Reading, current) == 9);
+};
 
 fn mhz(value: u32) -> u32 {
     value * 1_000_000

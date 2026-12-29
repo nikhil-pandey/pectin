@@ -5,7 +5,7 @@
 
 pub const TIME: u32 = 0;
 pub const ALARM: u32 = 1;
-#[cfg(not(target_os = "none"))]
+#[cfg(test)]
 pub const ALARM_PENDING: u32 = 2;
 pub const ALARM_ENABLE: u32 = 3;
 pub const CHARGE: u32 = 4;

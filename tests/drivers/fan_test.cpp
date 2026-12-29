@@ -1,4 +1,4 @@
-#ifdef PECTIN_RUST_FAN
+#ifdef PECTIN_RUST_BOARD
 #include "../../crates/driver-sensors/native/fan_policy.hpp"
 #else
 #include "fan_control.hpp"
@@ -12,22 +12,51 @@
 using namespace pectin::fan;
 using namespace pectin::smc;
 
+#ifdef PECTIN_RUST_BOARD
+// These traces supply already-filtered temperatures. Keep the controller's
+// history but start a fresh filter so each sample reaches it unchanged.
+struct ControllerFixture : Controller {
+    void sample(const Config &config, uint32_t temp, uint32_t rpm) {
+        PollState poll{};
+        pectin_fan_poll(&poll, this, &config, {temp, rpm, true, true, false});
+    }
+
+    uint32_t update(const Config &config, uint32_t temp) {
+        sample(config, temp, UINT32_MAX);
+        return floor;
+    }
+};
+using TripFixture = ControllerFixture;
+#else
+using ControllerFixture = Controller;
+using TripFixture = Trips;
+#endif
+
 static void directory() {
     Telemetry ft{};
     const auto count = active_key_count(false,ft);
+#ifndef PECTIN_RUST_BOARD
+    // The service exports the count. Rust checks private lookups, key
+    // identity, attributes and RPM conversion directly in smc_fan_directory.
     assert(find_key_by_code(fourcc('F','N','u','m'),false,ft)->data_size == 1);
     assert(!find_key_by_code(fourcc('F','0','A','c'),false,ft));
     assert(!find_key_by_code(fourcc('F','0','m','d'),false,ft));
     assert(!find_key_by_index(count,false,ft));
+#endif
     ft.active = ft.automatic = true;
     assert(active_key_count(false,ft) == count+1);
+#ifndef PECTIN_RUST_BOARD
     assert(attributes(KeyKind::FanMode,ft) == 0x80);
+#endif
     ft.measured = true;
     assert(active_key_count(false,ft) == count+2);
+#ifndef PECTIN_RUST_BOARD
     const auto *ac = find_key_by_code(fourcc('F','0','A','c'),false,ft);
     assert(ac && ac->data_type == kTypeFlt && attributes(ac->kind,ft) == 0x84);
+#endif
     ft.controllable = true;
     assert(active_key_count(false,ft) == count+3);
+#ifndef PECTIN_RUST_BOARD
     const auto *mode = find_key_by_code(fourcc('F','0','m','d'),false,ft);
     assert(mode && mode->data_size == 1 && attributes(mode->kind,ft) == 0xd0);
     const auto *target = find_key_by_code(fourcc('F','0','T','g'),false,ft);
@@ -40,10 +69,11 @@ static void directory() {
     }
     const uint8_t rpm[] = {0,0xd0,0x10,0x45}, nan[] = {0,0,0xc0,0x7f}, neg[] = {0,0,0x80,0xbf};
     assert(target_rpm(rpm) == 2317 && !target_rpm(nan) && !target_rpm(neg));
+#endif
 }
 
 static void controller(const Config &c) {
-    Trips t{};
+    TripFixture t{};
     unsigned previous = 0;
     for (auto step : c.steps) {
         assert(t.update(c,step.enter-1) == previous);
@@ -55,7 +85,7 @@ static void controller(const Config &c) {
     assert(t.update(c,80000) == 250 && t.update(c,40000) == 0);
     assert(pwm_ticks(c.period_ns,0) == 0 && pwm_ticks(c.period_ns,255) == 2078);
     assert(pwm_ticks(c.period_ns,75) == 611 && pwm_ticks(c.period_ns,125) == 1019);
-    Controller ctrl{};
+    ControllerFixture ctrl{};
     int a, b;
     auto mode = [&](void *client, unsigned m){ return ctrl.request(client,true,m,true); };
     auto target = [&](unsigned rpm){ return ctrl.request(&a,false,rpm,true); };
@@ -109,7 +139,7 @@ static void controller(const Config &c) {
     ctrl.sample(c,50000,5000);
     assert(ctrl.state.duty == 75);
 
-    Controller cold{};
+    ControllerFixture cold{};
     cold.sample(c,0,UINT32_MAX);
     assert(cold.state.duty == 255 && !cold.state.controllable);
     cold.sample(c,40000,0);
@@ -121,7 +151,7 @@ static void controller(const Config &c) {
     cold.sample(c,c.critical,3500);
     assert(cold.state.duty == 255 && cold.condition == Condition::Emergency);
 
-    Controller thermal{};
+    ControllerFixture thermal{};
     for (unsigned i=0; i<5; ++i) thermal.sample(c,50000,3000);
     for (unsigned i=0; i<5; ++i) thermal.sample(c,68000,7500);
     assert(thermal.request(&a,true,1,true) == Result::Success);
@@ -132,6 +162,8 @@ static void controller(const Config &c) {
     assert(thermal.state.duty == 255 && !thermal.state.manual && !thermal.owner);
     assert(thermal.request(&b,true,1,true) == Result::Unavailable);
 
+#ifndef PECTIN_RUST_BOARD
+    // Rust runs the standalone filter and slew cases in driver-sensors:unit.
     // EMA temperature smoothing: single 1-tick spike doesn't trip 60 C immediately,
     // sustained heat does, and critical/vhot bypasses smoothing immediately.
     TempFilter tf{};
@@ -156,6 +188,7 @@ static void controller(const Config &c) {
     assert(sl.current == 0);
     assert(sl.step(255) == 255);
     assert(sl.step(75, true) == 75);
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -182,7 +215,7 @@ int main(int argc, char **argv) {
         assert(c.route == Route::Connector);
         if (test("invalid")) {
             assert(!c.valid);
-            Controller control{};
+            ControllerFixture control{};
             control.sample(c,45000,0);
             assert(control.state.duty == 255 && !control.state.controllable);
             return 0;
@@ -196,12 +229,12 @@ int main(int argc, char **argv) {
             controller(c);
             directory();
         } else if (test("custom")) {
-            Trips t{};
+            TripFixture t{};
             assert(t.update(c,53000)==0 && t.update(c,54000)==90);
             assert(t.update(c,51000)==90 && t.update(c,50999)==0 && t.update(c,75000)==255);
         } else {
             assert(test("no-tach") && !c.tach);
-            Controller control{};
+            ControllerFixture control{};
             for (unsigned i=0; i<10; ++i) control.sample(c,62000,6000);
             assert(!control.state.measured && !control.state.controllable && control.state.duty==125);
         }

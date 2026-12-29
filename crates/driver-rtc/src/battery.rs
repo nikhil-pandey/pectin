@@ -77,6 +77,7 @@ impl<'a> LogBuffer<'a> {
     }
 }
 
+#[cfg(test)]
 pub fn format_voltage(readable: bool, uv: u32, output: &mut [MaybeUninit<u8>]) -> usize {
     let mut buffer = LogBuffer::new(output);
     buffer.voltage(readable, uv);

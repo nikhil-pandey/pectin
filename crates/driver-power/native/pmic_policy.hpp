@@ -30,32 +30,4 @@ inline void sample(const char *text, Rail (&out)[kRailCount]) noexcept {
     pectin_pmic_sample(text, byte_count(text), out);
 }
 
-#ifdef PECTIN_RUST_POWER
-// The existing host workload also exercises individual channels by name.
-struct Reading {
-    uint32_t uv, ua;
-    bool voltage, current;
-
-    bool paired() const noexcept;
-    uint64_t microwatts() const noexcept;
-};
-
-static_assert(sizeof(Reading) == 12 && alignof(Reading) == 4);
-static_assert(offsetof(Reading, uv) == 0 && offsetof(Reading, ua) == 4);
-static_assert(offsetof(Reading, voltage) == 8 && offsetof(Reading, current) == 9);
-
-extern "C" {
-Reading pectin_pmic_read(const char *text, size_t text_len, const char *rail, size_t rail_len) noexcept;
-bool pectin_pmic_paired(Reading) noexcept;
-uint64_t pectin_pmic_microwatts(Reading) noexcept;
-}
-
-inline bool Reading::paired() const noexcept { return pectin_pmic_paired(*this); }
-inline uint64_t Reading::microwatts() const noexcept { return pectin_pmic_microwatts(*this); }
-
-inline Reading read(const char *text, const char *rail) noexcept {
-    return pectin_pmic_read(text, byte_count(text), rail, byte_count(rail));
-}
-#endif
-
 }  // namespace pectin::pmic

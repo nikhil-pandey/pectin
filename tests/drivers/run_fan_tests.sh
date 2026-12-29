@@ -7,6 +7,9 @@ trap 'rm -rf "$work"' EXIT
 (
     cd "$root"
     mkdir -p build/tests
+    bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+        --symlink_prefix=build/tests/fan-bazel- //crates/driver-sensors:unit
+    # The local tree checks need both executables even on a test cache hit.
     bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
         --symlink_prefix=build/tests/fan-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
         --cxxopt=-O1 --cxxopt=-g --features=asan --features=ubsan \

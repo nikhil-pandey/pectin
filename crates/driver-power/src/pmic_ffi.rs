@@ -5,7 +5,7 @@ use core::ffi::{CStr, c_char};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr;
 
-use crate::pmic::{self, Reading};
+use crate::pmic;
 
 #[repr(C)]
 pub struct Rail {
@@ -19,9 +19,6 @@ pub struct Rail {
 }
 
 const _: () = {
-    assert!(size_of::<Reading>() == 12 && align_of::<Reading>() == 4);
-    assert!(offset_of!(Reading, uv) == 0 && offset_of!(Reading, ua) == 4);
-    assert!(offset_of!(Reading, voltage) == 8 && offset_of!(Reading, current) == 9);
     assert!(size_of::<Rail>() == 32 && align_of::<Rail>() == 8);
     assert!(offset_of!(Rail, name) == 0 && offset_of!(Rail, power) == 8);
     assert!(offset_of!(Rail, uv) == 16 && offset_of!(Rail, ua) == 20);
@@ -64,36 +61,4 @@ pub unsafe extern "C" fn pectin_pmic_sample(
             paired: reading.paired(),
         });
     }
-}
-
-/// # Safety
-/// Both input buffers must satisfy bytes() for this call.
-#[cfg(not(target_os = "none"))]
-// SAFETY: The unique pmic_policy.hpp symbol returns a layout-checked reading by value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_pmic_read(
-    text: *const u8,
-    text_len: usize,
-    rail: *const u8,
-    rail_len: usize,
-) -> Reading {
-    // SAFETY: The native wrapper measured the response, or passed null for no sample.
-    let text = unsafe { bytes(text, text_len) };
-    // SAFETY: The measured rail name stays readable through this call. Neither slice escapes.
-    let rail = unsafe { bytes(rail, rail_len) };
-    pmic::read(text, rail)
-}
-
-#[cfg(not(target_os = "none"))]
-// SAFETY: Unique pmic_policy.hpp symbol taking a layout-checked Reading by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_pmic_paired(reading: Reading) -> bool {
-    reading.paired()
-}
-
-#[cfg(not(target_os = "none"))]
-// SAFETY: Unique pmic_policy.hpp symbol taking a layout-checked Reading by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_pmic_microwatts(reading: Reading) -> u64 {
-    reading.microwatts()
 }

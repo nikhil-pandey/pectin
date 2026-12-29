@@ -3,11 +3,12 @@
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
 
 namespace pectin::rtc {
-extern "C" const uint32_t pectin_rtc_protocol[12];
-const auto &[kMboxTagGetRtcReg, kMboxTagSetRtcReg,
-             kRegTime, kRegAlarm, kRegAlarmPending, kRegAlarmEnable,
-             kRegBbatChgVolts, kRegBbatChgVoltsMin, kRegBbatChgVoltsMax, kRegBbatVolts,
-             kMinValidEpoch, kWriteDebounceUs] = pectin_rtc_protocol;
+// The simulated bank and timeline use the same inputs as rtc_bcm2712.hpp.
+// The Rust framing test checks all register IDs and tags independently.
+inline constexpr uint32_t kRegTime = 0, kRegAlarm = 1, kRegAlarmEnable = 3;
+inline constexpr uint32_t kRegBbatChgVolts = 4, kRegBbatChgVoltsMax = 6, kRegBbatVolts = 7;
+inline constexpr uint32_t kMinValidEpoch = 1704067200;
+inline constexpr uint64_t kWriteDebounceUs = 5'000'000;
 
 inline bool sanitize_utc_epoch(uint64_t seconds, uint32_t ns, uint32_t &out) noexcept {
     const auto epoch = pectin_rtc_epoch(seconds, ns);
@@ -17,8 +18,5 @@ inline bool sanitize_utc_epoch(uint64_t seconds, uint32_t ns, uint32_t &out) noe
 }
 inline bool sanitize_signed_epoch(int64_t seconds, uint32_t &out) noexcept {
     return sanitize_utc_epoch(static_cast<uint64_t>(seconds), 0, out);
-}
-inline size_t format_voltage_mv(bool readable, uint32_t uv, char *buf, size_t cap) noexcept {
-    return pectin_rtc_voltage(readable, uv, buf, cap);
 }
 } // namespace pectin::rtc

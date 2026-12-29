@@ -19,6 +19,8 @@ using namespace pectin::rtc;
 namespace {
 
 void test_mailbox_framing() {
+#ifndef PECTIN_RUST_RTC
+    // Rust checks these private constants directly in mailbox_framing.
     /* Verify register indices match raspberrypi/linux drivers/rtc/rtc-rpi.c */
     assert(kMboxTagGetRtcReg == 0x00030087u);
     assert(kMboxTagSetRtcReg == 0x00038087u);
@@ -30,6 +32,7 @@ void test_mailbox_framing() {
     assert(kRegBbatChgVoltsMin == 5u);
     assert(kRegBbatChgVoltsMax == 6u);
     assert(kRegBbatVolts == 7u);
+#endif
 
     for (uint32_t r = 0u; r <= 7u; ++r) {
         assert(is_valid_reg_id(r));
@@ -191,12 +194,15 @@ void test_battery_telemetry_formatting() {
     assert(uv_to_mv(0xFFFFFFFFu) == 4294967u);
 
     char buf[64];
+#ifndef PECTIN_RUST_RTC
+    // The standalone voltage checks run in Rust's battery_telemetry_formatting.
     format_voltage_mv(false, 3000000u, buf, sizeof(buf));
     assert(strcmp(buf, "n/a") == 0);
     format_voltage_mv(true, 0u, buf, sizeof(buf));
     assert(strcmp(buf, "0mV") == 0);
     format_voltage_mv(true, 3012400u, buf, sizeof(buf));
     assert(strcmp(buf, "3012mV") == 0);
+#endif
 
     /* Backup battery present (e.g. ML2020 coin cell at 3.012V, trickle charge 3.000V) */
     BatteryTelemetry present{};
@@ -241,8 +247,10 @@ void test_battery_telemetry_formatting() {
     assert(strcmp(tiny, "bbat=30") == 0);
 
     char one[1] = {'Z'};
+#ifndef PECTIN_RUST_RTC
     assert(format_voltage_mv(true, 3000000u, one, 1u) == 0u);
     assert(one[0] == '\0');
+#endif
     assert(format_battery_summary(present, nullptr, 10u) == 0u);
     assert(format_battery_summary(present, one, 0u) == 0u);
 }

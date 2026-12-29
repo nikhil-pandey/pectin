@@ -147,7 +147,7 @@ impl Table {
         best
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(test)]
     pub fn collapse_to_endpoints(&mut self) {
         if self.count > 2 {
             if let Some(&top) = self.levels().last() {
@@ -294,7 +294,7 @@ impl<'a> Text<'a> {
     }
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(test)]
 pub fn append_dec(output: &mut [MaybeUninit<u8>], pos: u32, value: u64) -> u32 {
     let start = (pos as usize).min(output.len().saturating_sub(1));
     let mut text = Text::new(output.get_mut(start..).unwrap_or_default());

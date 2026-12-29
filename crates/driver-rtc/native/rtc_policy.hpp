@@ -46,7 +46,6 @@ int64_t pectin_rtc_from_calendar(uint64_t seconds, uint32_t ns, uint64_t monoton
 bool pectin_rtc_to_calendar(int64_t offset, uint64_t monotonic, uint64_t *seconds, uint32_t *ns) noexcept;
 uint32_t pectin_rtc_uv_to_mv(uint32_t uv) noexcept;
 bool pectin_rtc_present(BatteryTelemetry) noexcept;
-size_t pectin_rtc_voltage(bool readable, uint32_t uv, char *buf, size_t cap) noexcept;
 size_t pectin_rtc_summary(BatteryTelemetry, char *buf, size_t cap) noexcept;
 Sample pectin_rtc_sample(Registers) noexcept;
 void pectin_rtc_inspect(Registers, Snapshot *) noexcept;

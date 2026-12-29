@@ -28,32 +28,12 @@ static_assert(offsetof(fan::Telemetry, active) == 16 && offsetof(fan::Telemetry,
 
 extern "C" {
 uint32_t pectin_smc_key_count(const KeyDef *, bool, const fan::Telemetry *) noexcept;
-const KeyDef *pectin_smc_find_key(const KeyDef *, bool, const fan::Telemetry *, bool by_index, uint32_t) noexcept;
-uint8_t pectin_smc_attributes(KeyKind, const fan::Telemetry *) noexcept;
-uint32_t pectin_smc_target_rpm(const uint8_t *) noexcept;
 bool pectin_smc_temperature_valid(uint32_t millic) noexcept;
 int32_t pectin_smc_hid_temperature(uint32_t millic) noexcept;
 }
 
 inline uint32_t active_key_count(bool nvme, const fan::Telemetry &fan) noexcept {
     return pectin_smc_key_count(kAllKeys, nvme, &fan);
-}
-
-// The host workload compares the identity of keys returned through both queries.
-inline const KeyDef *find_key_by_index(uint32_t index, bool nvme, const fan::Telemetry &fan) noexcept {
-    return pectin_smc_find_key(kAllKeys, nvme, &fan, true, index);
-}
-
-inline const KeyDef *find_key_by_code(uint32_t code, bool nvme, const fan::Telemetry &fan) noexcept {
-    return pectin_smc_find_key(kAllKeys, nvme, &fan, false, code);
-}
-
-inline uint8_t attributes(KeyKind kind, const fan::Telemetry &fan) noexcept {
-    return pectin_smc_attributes(kind, &fan);
-}
-
-inline uint32_t target_rpm(const uint8_t *bytes) noexcept {
-    return pectin_smc_target_rpm(bytes);
 }
 
 } // namespace pectin::smc

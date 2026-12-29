@@ -6,18 +6,19 @@
  */
 
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "pmic.hpp"
 #ifdef PECTIN_RUST_POWER
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "../../crates/driver-power/native/pmic_policy.hpp"
 #else
 #include "cpu_dvfs_governor.hpp"
 #include "cpu_report.hpp"
-#include "pmic.hpp"
 #endif
 
 using namespace pectin::dvfs;
@@ -25,6 +26,10 @@ using namespace pectin::dvfs;
 namespace {
 
 constexpr uint32_t MHz(uint32_t m) { return m * 1000000u; }
+
+#ifdef PECTIN_RUST_POWER
+Params default_params() { return make_params(kDefaultUpPermille, kDefaultDownFactor); }
+#endif
 
 Table pi5_table() {
     Table t{};
@@ -52,10 +57,13 @@ void test_table() {
     assert(u.count == kMaxLevels && u.hz[kMaxLevels - 1u] == 0xffffffffu);
     for (uint32_t i = 1; i < u.count; ++i) assert(u.hz[i] > u.hz[i - 1u]);
 
+#ifndef PECTIN_RUST_POWER
+    // The Rust unit checks the internal cap index directly, including the seeded sweep below.
     assert(cap_index(t, 0u) == 9u);
     assert(cap_index(t, MHz(2400)) == 9u);
     assert(cap_index(t, MHz(2399)) == 8u);
     assert(cap_index(t, MHz(1000)) == 0u);     /* never below the lowest level */
+#endif
     assert(nearest_index(t, MHz(1549)) == 0u);
     assert(nearest_index(t, MHz(1550)) == 1u); /* tie -> faster */
     assert(nearest_index(t, 9999000000ull) == 9u);
@@ -75,8 +83,13 @@ void test_report_table() {
     // The highest clock is unsigned and the registry bytes are little-endian.
     const unsigned char expected[] = {0, 0x18, 0x0d, 0x8f, 0, 0, 0, 0};
     assert(memcmp(&points[9], expected, sizeof(expected)) == 0);
+#ifdef PECTIN_RUST_POWER
+    // The endpoint reduction itself is covered by acknowledgements_and_endpoints.
+    Table reduced{2, {MHz(1500), MHz(2400)}};
+#else
     auto reduced = levels;
     collapse_to_endpoints(reduced);
+#endif
     assert(index_of_rate(levels, reduced.hz[1]) == 9);
     assert(encode(reduced, points) && points[1].hz == MHz(2400));
     levels.hz[2] = levels.hz[1];
@@ -177,6 +190,7 @@ void test_caps() {
     printf("  caps ok\n");
 }
 
+#ifndef PECTIN_RUST_POWER
 /* Random loads / caps: result is always a valid level <= cap level; a boost always returns the
  * cap level; rate_mult is always >= 1. */
 void test_random_invariants() {
@@ -197,6 +211,7 @@ void test_random_invariants() {
     }
     printf("  random invariants ok\n");
 }
+#endif
 
 /* Closed loop: a constant amount of work W (cycles/s of the busiest CPU). Its load at clock f
  * is W / f. The governor must settle (no limit cycle) and never leave the CPU above 100 %
@@ -251,6 +266,9 @@ void test_ack_rules() {
     assert(!ack_accepted(MHz(1500), 0u) && !ack_exact(MHz(1500), 0u));
     assert(ack_accepted(0xffffffffu, 0xffffffffu));   /* no 32-bit overflow */
 
+#ifdef PECTIN_RUST_POWER
+    Table t{2, {MHz(1500), MHz(2400)}};
+#else
     Table t = pi5_table();
     collapse_to_endpoints(t);
     assert(t.count == 2u && t.hz[0] == MHz(1500) && t.hz[1] == MHz(2400));
@@ -261,6 +279,7 @@ void test_ack_rules() {
     build_table(0u, MHz(2400), one);
     collapse_to_endpoints(one);
     assert(one.count == 1u && one.hz[0] == MHz(2400));
+#endif
     /* the state machine on a two-level table: idle -> 1500, busy -> 2400, mid load stays */
     Params p = default_params();
     State s{1u, 1u};
@@ -275,7 +294,30 @@ void test_ack_rules() {
 }
 
 void test_parsers() {
+    using pectin::pmic::Reading;
+    static_assert(sizeof(Reading) == 12 && alignof(Reading) == 4);
+    static_assert(offsetof(Reading, uv) == 0 && offsetof(Reading, ua) == 4);
+    static_assert(offsetof(Reading, voltage) == 8 && offsetof(Reading, current) == 9);
+#ifdef PECTIN_RUST_POWER
+    // Only the reference catalogue supplies the expected slot. The mailbox
+    // returns all readings in that order, with a null name for missing rails.
+    struct SampledRail : pectin::pmic::Rail {
+        bool paired() const { return Rail::paired; }
+        uint64_t microwatts() const { return power; }
+    };
+    const auto read = [](const char *text, const char *label) {
+        using namespace pectin::pmic;
+        static_assert(sizeof(rails) / sizeof(rails[0]) == kRailCount);
+        Rail samples[kRailCount];
+        sample(text, samples);
+        for (size_t i = 0; i < kRailCount; ++i) {
+            if (!strcmp(rails[i], label)) return SampledRail{samples[i]};
+        }
+        abort();
+    };
+#else
     using pectin::pmic::read;
+#endif
     /* layout of "vcgencmd pmic_read_adc" on a Pi 5 (Raspberry Pi forum / docs examples) */
     const char *resp =
         "     3V7_WL_SW_A current(0)=0.00000000A\n"
@@ -322,10 +364,13 @@ void test_format() {
         assert(n < cap && small[n] == '\0' && strlen(small) == n);
         for (uint32_t k = cap; k < sizeof(small); ++k) assert(small[k] == 'x');
     }
+#ifndef PECTIN_RUST_POWER
+    // The standalone decimal writer runs in the Rust unit alongside the governor cases.
     char b2[8];
     assert(append_dec(b2, sizeof(b2), 0u, 0u) == 1u && strcmp(b2, "0") == 0);
     assert(append_dec(b2, sizeof(b2), 0u, 18446744073709551615ull) == 7u);
     assert(strcmp(b2, "1844674") == 0);
+#endif
     printf("  format ok\n");
 }
 
@@ -339,7 +384,9 @@ int main() {
     test_boost_and_hold();
     test_proportional_and_hysteresis();
     test_caps();
+#ifndef PECTIN_RUST_POWER
     test_random_invariants();
+#endif
     test_closed_loop();
     test_noise();
     test_ack_rules();

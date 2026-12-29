@@ -43,47 +43,6 @@ pub unsafe extern "C" fn pectin_smc_key_count(keys: &Keys, has_nvme: bool, fan: 
 }
 
 /// # Safety
-/// Inputs must satisfy pectin_smc_key_count. The returned pointer, if any,
-/// borrows only the caller's key table and remains valid for its lifetime.
-// SAFETY: The host workload passes the same static table as the native service.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_smc_find_key(
-    keys: &Keys,
-    has_nvme: bool,
-    fan: &Telemetry,
-    by_index: bool,
-    query: u32,
-) -> *const Key {
-    let directory = Directory {
-        keys,
-        has_nvme,
-        fan,
-    };
-    let found = if by_index {
-        directory.by_index(query)
-    } else {
-        directory.by_code(query)
-    };
-    found.map_or(core::ptr::null(), core::ptr::from_ref)
-}
-
-/// # Safety
-/// Supply a valid key kind and an immutable, initialized telemetry snapshot.
-// SAFETY: smc_policy.hpp uses the checked KeyKind enum and fan_rp1.hpp layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_smc_attributes(kind: Kind, fan: &Telemetry) -> u8 {
-    smc::attributes(kind, fan)
-}
-
-/// # Safety
-/// Lend four contiguous initialized bytes, immutable for the duration of the call.
-// SAFETY: The host adapter borrows the four-byte little-endian RPM sample.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_smc_target_rpm(bytes: &[u8; 4]) -> u32 {
-    smc::target_rpm(u32::from_le_bytes(*bytes))
-}
-
-/// # Safety
 /// Inputs must satisfy pectin_smc_key_count. Lend an immutable input snapshot
 /// and a disjoint zeroed output record, exclusive for the duration of this call.
 // SAFETY: uc_externalMethod uses separate stack records with the checked AppleSMC layout.

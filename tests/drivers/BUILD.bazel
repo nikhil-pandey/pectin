@@ -14,7 +14,6 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "//:drivers/sensors/fan_rp1.hpp",
             "//:drivers/sensors/smc_keys.hpp",
             "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/clock_policy.hpp",
             "//:platform/bcm2712/cooling.hpp",
             "//:platform/bcm2712/firmware_tree.hpp",
         ] + headers,
@@ -25,18 +24,20 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "-Idrivers/wifi",
             "-Iplatform/bcm2712",
         ],
-        local_defines = ["PECTIN_RUST_FAN", "PECTIN_RUST_BOARD"] if implementation == "rust" else [],
+        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
         visibility = ["//crates/driver-sensors:__pkg__"],
-        deps = ["//crates/driver-sensors", "//crates/platform-mailbox"] if implementation == "rust" else [],
+        deps = ["//crates/driver-sensors"] if implementation == "rust" else [],
     )
     for implementation, headers in [
-        ("cpp", ["//:drivers/sensors/fan_control.hpp"]),
+        ("cpp", [
+            "//:drivers/sensors/fan_control.hpp",
+            "//:platform/bcm2712/clock_policy.hpp",
+        ]),
         ("rust", [
             "//crates/driver-sensors:native/cooling_policy.hpp",
             "//crates/driver-sensors:native/fan_policy.hpp",
             "//crates/driver-sensors:native/smc_policy.hpp",
             "//crates/platform-firmware:native/tree.hpp",
-            "//crates/platform-mailbox:native/clock_policy.hpp",
         ]),
     ]
 ]
@@ -82,6 +83,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "//:drivers/power/pmic.hpp",
         ]),
         ("cpu_dvfs", "rust", [
+            "//:drivers/power/pmic.hpp",
             "//crates/driver-power:native/dvfs_policy.hpp",
             "//crates/driver-power:native/pmic_policy.hpp",
         ]),

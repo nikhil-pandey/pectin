@@ -35,25 +35,6 @@ const _: () = {
     assert!(size_of::<WriteDecision>() == 1);
 };
 
-// Keep the host workload's protocol assertions tied to the Rust implementation.
-#[cfg(not(target_os = "none"))]
-// SAFETY: rtc_rust.hpp reads exactly these twelve immutable u32 values.
-#[unsafe(no_mangle)]
-pub static pectin_rtc_protocol: [u32; 12] = [
-    mailbox::tag(false),
-    mailbox::tag(true),
-    mailbox::TIME,
-    mailbox::ALARM,
-    mailbox::ALARM_PENDING,
-    mailbox::ALARM_ENABLE,
-    mailbox::CHARGE,
-    mailbox::CHARGE_MIN,
-    mailbox::CHARGE_MAX,
-    mailbox::BATTERY,
-    clock::MIN_EPOCH,
-    clock::DEBOUNCE_US as u32,
-];
-
 // SAFETY: Unique RTC symbol taking a register number by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_rtc_valid_reg(reg: u32) -> bool {
@@ -161,20 +142,6 @@ unsafe fn output<'a>(buf: *mut MaybeUninit<u8>, cap: usize) -> &'a mut [MaybeUni
     }
     // SAFETY: The caller provides the range above. Its contents need no initialization.
     unsafe { core::slice::from_raw_parts_mut(buf, cap) }
-}
-
-/// # Safety
-/// Supply a null buffer or exclusive storage for cap bytes as required by output.
-// SAFETY: Native callers pass the capacity of the log buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_voltage(
-    readable: bool,
-    uv: u32,
-    buf: *mut MaybeUninit<u8>,
-    cap: usize,
-) -> usize {
-    // SAFETY: Borrow only for this formatting call.
-    battery::format_voltage(readable, uv, unsafe { output(buf, cap) })
 }
 
 /// # Safety

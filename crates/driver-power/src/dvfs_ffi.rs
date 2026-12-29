@@ -45,24 +45,6 @@ pub unsafe extern "C" fn pectin_dvfs_nearest(table: &Table, hz: u64) -> u32 {
     table.nearest_index(hz)
 }
 
-/// # Safety
-/// Lend a fully initialized, immutable table for this call.
-#[cfg(not(target_os = "none"))]
-// SAFETY: The fixture passes its local table and ceiling.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_cap(table: &Table, cap: u32) -> u32 {
-    table.cap_index(cap)
-}
-
-/// # Safety
-/// Exclusively lend an initialized table for this call.
-#[cfg(not(target_os = "none"))]
-// SAFETY: The fixture passes its local copy for reduction.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_collapse(table: &mut Table) {
-    table.collapse_to_endpoints();
-}
-
 // SAFETY: The requested and acknowledged frequencies are passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_dvfs_accepted(request: u32, actual: u32) -> bool {
@@ -73,12 +55,6 @@ pub extern "C" fn pectin_dvfs_accepted(request: u32, actual: u32) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_dvfs_exact(request: u32, actual: u32) -> bool {
     dvfs::ack_exact(request, actual)
-}
-
-// SAFETY: Counter samples and durations are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_dvfs_load(previous: u32, now: u32, tick_ns: u64, elapsed_ns: u64) -> u32 {
-    dvfs::load_permille(previous, now, tick_ns, elapsed_ns)
 }
 
 /// # Safety
@@ -164,17 +140,16 @@ pub unsafe extern "C" fn pectin_dvfs_format(
     table.format_time(times.map_or(&[][..], |values| values.as_slice()), out)
 }
 
-/// # Safety
-/// Provide exclusive storage satisfying output() for this call.
-#[cfg(not(target_os = "none"))]
-// SAFETY: The fixture passes a local byte buffer and its capacity.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_append(
-    buf: *mut MaybeUninit<u8>,
-    cap: u32,
-    pos: u32,
-    value: u64,
-) -> u32 {
-    // SAFETY: Only the supplied bytes are used during this call.
-    dvfs::append_dec(unsafe { output(buf, cap) }, pos, value)
+// The standalone decimal cases in cpu_dvfs_host_test.cpp exercise the same
+// writer as format_time. Only the test needs to read back its byte slots.
+#[test]
+fn append_decimal() {
+    let mut output = [MaybeUninit::new(b'x'); 8];
+    for (value, expected) in [(0, c"0"), (u64::MAX, c"1844674")] {
+        let len = dvfs::append_dec(&mut output, 0, value) as usize;
+        assert_eq!(len, expected.to_bytes().len());
+        // SAFETY: Every byte starts initialized and the writer only stores bytes.
+        let bytes = output.map(|slot| unsafe { slot.assume_init() });
+        assert_eq!(&bytes[..=len], expected.to_bytes_with_nul());
+    }
 }
