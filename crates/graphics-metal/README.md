@@ -26,7 +26,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
-| Command buffers and queues | Scheduling and presentation decisions | Own callbacks, locks, events and IOSurfaces |
+| Deferred command buffers and queues | [Operation order and barriers](src/recording.rs), [recorder, event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
 ### Texture allocation
@@ -412,6 +412,17 @@ Parallel passes retain each sub-encoder before keeping its calls so that the cop
 Each nonzero segment start resets draw state, including repeated boundaries from empty sub-encoders. Store actions
 come last. Destruction releases invocations before the objects and arrays they use. Keep the deferred and
 [parallel encoder workloads](../../tests/metal/par_host_test.m) for the signed plug-in.
+
+The [command list](src/recording_ffi/commands.rs) retains each encoder and event until its operation completes.
+Rust returns to the native runner for a render barrier before a blit, wait or signal. An unsatisfied wait keeps
+both its event and cursor position. A wake-up requests another pass through the queue. The native runner retains
+the queue across a parked wait and bounds autoreleased objects to one execution attempt. Rust invokes the same
+replay implementation for deferred and immediate parallel passes.
+
+WindowServer uses a separate list of distinct IOSurfaces per command buffer. Each surface gains one reference and
+one use count, in that order. Completion and abandonment release the use count first. The existing
+[ahead](../../tests/metal/ahead_host_test.m) and [deferred](../../tests/metal/deferred_test.m) workloads cover
+timing and resource lifetimes on a signed bundle.
 
 The [native fixtures](../../tests/graphics/BUILD.bazel) select `PECTIN_METAL_RENDER_REFERENCE` to exercise
 the retained C versions. On ARM64 Linux the default, release and native sanitizer profiles each passed

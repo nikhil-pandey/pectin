@@ -1054,11 +1054,13 @@ static inline uint64_t rv_event_value(PectinV3DEvent *e) {
 /* =========================================================================
  * Encoders, CommandBuffer, CommandQueue
  * ========================================================================= */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 struct rv_cb_op {
     int kind;       /* RV_OP_ENCODER (obj: PectinV3DRecEncoder), RV_OP_WAIT, RV_OP_SIGNAL (obj: event) */
     id obj;         /* retained */
     uint64_t value;
 };
+#endif
 enum { RV_OP_ENCODER = 1, RV_OP_WAIT = 2, RV_OP_SIGNAL = 3 };
 /* Handlers of a command buffer, in the order they were added. None may be lost: QuartzCore releases
  * the surfaces of a frame in completed handlers, one for each. */
@@ -1122,10 +1124,15 @@ static void rv_handlers_run(struct rv_handlers h, id cb) {
     BOOL _aheadUsed, _aheadLeft;   /* it has such encoders; and work that ran at once */
     uint32_t _aheadSurface;        /* the display surface they draw to */
     BOOL _aheadGoesOn;             /* its picture is not shown: WindowServer draws on before it swaps */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     void **_rvHeld;                /* IOSurfaces its recorded work uses, in use until it completes */
     int _rvHeldCount, _rvHeldCap;
     struct rv_cb_op *_rvOps;
     int _rvNops, _rvCapOps, _rvPc;
+#else
+    PectinMetalList _rvHeld;
+    PectinMetalCommands _rvCommands;
+#endif
     PectinV3DCommandBuffer *_rvNext;
     NSUInteger _rvProtection, _rvErrorOptions;   /* what the application set */
 }
@@ -11085,10 +11092,20 @@ static const PectinMetalRecordingOps rv_rec_ops = {
 @end
 
 /* the recorded encoder runs on a real one, as it would have at -endEncoding */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
+#else
+static id rv_rec_create(id recorder, id buffer) {
+    PectinV3DRecEncoder *r = recorder;
+    PectinV3DCommandBuffer *cb = buffer;
+#endif
     if (r->_err[0]) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "%s", r->_err);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         return;
+#else
+        return nil;
+#endif
     }
     id real = nil;
     if (r->_kind == 0) {
@@ -11105,7 +11122,11 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
     }
     if (!real) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: no encoder to run on");
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         return;
+#else
+        return nil;
+#endif
     }
 #ifdef PECTIN_METAL_RENDER_REFERENCE
     NSUInteger seg = 0;
@@ -11117,6 +11138,11 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
         [r->_inv[i] invokeWithTarget:real];
     }
 #else
+    return real;
+}
+static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
+    id real = rv_rec_create(r, cb);
+    if (!real) return;
     pectin_metal_replay(&r->_recording, &rv_rec_ops, real, r->_kind == 2);
 #endif
     [real endEncoding];
@@ -11165,6 +11191,7 @@ static BOOL rv_cb_defers(PectinV3DCommandBuffer *cb) {
     return cb->_rvDefer;
 }
 static BOOL rv_cb_add_op(PectinV3DCommandBuffer *cb, int kind, id obj, uint64_t value) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (cb->_rvNops == cb->_rvCapOps) {
         const int c = cb->_rvCapOps ? cb->_rvCapOps * 2 : 16;
         struct rv_cb_op *o = (struct rv_cb_op *)realloc(cb->_rvOps, (size_t)c * sizeof(*o));
@@ -11180,6 +11207,13 @@ static BOOL rv_cb_add_op(PectinV3DCommandBuffer *cb, int kind, id obj, uint64_t 
     op->obj = obj ? [obj retain] : nil;
     op->value = value;
     return YES;
+#else
+    _Static_assert(RV_OP_ENCODER == 1 && RV_OP_WAIT == 2 && RV_OP_SIGNAL == 3, "Metal operation kinds");
+    const int encoder = kind == RV_OP_ENCODER ? ((PectinV3DRecEncoder *)obj)->_kind : 0;
+    if (pectin_metal_enqueue(&cb->_rvCommands, &rv_rec_ops, kind, obj, value, encoder)) return YES;
+    if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: out of memory");
+    return NO;
+#endif
 }
 static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
     PectinV3DRecEncoder *r = [[PectinV3DRecEncoder alloc] init];
@@ -11372,6 +11406,7 @@ static void rv_render_barrier(PectinV3DCommandBuffer *cb) {
     }
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
     while (cb->_rvPc < cb->_rvNops) {
         struct rv_cb_op *op = &cb->_rvOps[cb->_rvPc];
@@ -11396,6 +11431,28 @@ static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
     }
     return YES;
 }
+#else
+static uint64_t rv_cb_value(id event) { return rv_event_value(event); }
+static void rv_cb_park(id event, uint64_t value, id queue) {
+    rv_event_when(event, value, rv_q_wake, [queue retain]);
+}
+static void rv_cb_signal(id event, uint64_t value) { rv_event_signal(event, value, YES); }
+static void rv_cb_end(id encoder) { [encoder endEncoding]; }
+static const PectinMetalCommandOps rv_cb_ops = {
+    .recording = &rv_rec_ops, .value = rv_cb_value, .park = rv_cb_park, .signal = rv_cb_signal,
+    .now = rv_host_seconds, .create = rv_rec_create, .end = rv_cb_end,
+};
+
+static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
+    bool finished = false;
+    for (;;) {
+        const PectinMetalProgress result = pectin_metal_run(&cb->_rvCommands, &rv_cb_ops, cb, q, &cb->_gpuStart, finished);
+        if (result != PectinMetalBarrier) return result == PectinMetalComplete;
+        rv_render_barrier(cb);
+        finished = true;
+    }
+}
+#endif
 @interface PectinV3DCommandBuffer (PectinDefer)
 - (void)rvFinishDeferred;
 @end
@@ -11620,6 +11677,7 @@ static void *rv_object_surface(id o) {
 static void rv_cb_hold(PectinV3DCommandBuffer *cb, id o) {
     void *surface = rv_object_surface(o);
     if (!surface) return;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (int i = 0; i < cb->_rvHeldCount; ++i) if (cb->_rvHeld[i] == surface) return;
     if (cb->_rvHeldCount == cb->_rvHeldCap) {
         const int cap = cb->_rvHeldCap ? 2 * cb->_rvHeldCap : 8;
@@ -11631,8 +11689,12 @@ static void rv_cb_hold(PectinV3DCommandBuffer *cb, id o) {
     CFRetain(surface);
     IOSurfaceIncrementUseCount(surface);
     cb->_rvHeld[cb->_rvHeldCount++] = surface;
+#else
+    if (!pectin_metal_hold(&cb->_rvHeld, surface, CFRetain, IOSurfaceIncrementUseCount)) __builtin_trap();
+#endif
 }
 static void rv_cb_release_held(PectinV3DCommandBuffer *cb) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (int i = 0; i < cb->_rvHeldCount; ++i) {
         IOSurfaceDecrementUseCount(cb->_rvHeld[i]);
         CFRelease(cb->_rvHeld[i]);
@@ -11640,6 +11702,9 @@ static void rv_cb_release_held(PectinV3DCommandBuffer *cb) {
     free(cb->_rvHeld);
     cb->_rvHeld = NULL;
     cb->_rvHeldCount = cb->_rvHeldCap = 0;
+#else
+    pectin_metal_release_held(&cb->_rvHeld, IOSurfaceDecrementUseCount, CFRelease);
+#endif
 }
 
 @interface PectinV3DAheadEncoder : NSObject {
@@ -11879,8 +11944,12 @@ PECTIN_APP_FALLBACK("command buffer")
     if (_userDict) { [_userDict release]; _userDict = nil; }
     for (int i = 0; i < _rvDrawableCount; ++i) [_rvDrawables[i].drawable release];
     free(_rvDrawables);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (int i = 0; i < _rvNops; ++i) if (_rvOps[i].obj) [_rvOps[i].obj release];
     free(_rvOps);
+#else
+    pectin_metal_discard(&_rvCommands, &rv_rec_ops);
+#endif
     rv_cb_undefer_count(self); /* recorded but never committed */
     rv_cb_release_held(self);
     if (_rvCompletedGroup) {

@@ -5,6 +5,8 @@
     reason = "NSInvocation messages and fallible libSystem storage"
 )]
 
+mod commands;
+
 use crate::recording;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::offset_of;
@@ -15,8 +17,8 @@ type Message = *const c_char;
 
 #[repr(C)]
 #[derive(Default)]
-struct List {
-    items: *mut Object,
+struct List<T = Object> {
+    items: *mut T,
     count: usize,
     capacity: usize,
 }
@@ -78,8 +80,8 @@ unsafe extern "C" {
     fn free(memory: Object);
 }
 
-impl List {
-    fn items(&self) -> &[Object] {
+impl<T: Copy> List<T> {
+    fn items(&self) -> &[T] {
         if self.count == 0 {
             return &[];
         }
@@ -88,20 +90,24 @@ impl List {
         unsafe { slice::from_raw_parts(self.items, self.count) }
     }
 
-    fn append(&mut self, value: impl FnOnce() -> Object) -> bool {
+    fn append(&mut self, initial: usize, value: impl FnOnce() -> T) -> bool {
+        const {
+            assert!(size_of::<T>() >= size_of::<Object>());
+            assert!(align_of::<T>() <= align_of::<Object>());
+        }
         if self.count == self.capacity {
-            // Each existing capacity fits an allocation of pointer-sized slots,
-            // so doubling the count cannot overflow before the byte check.
+            // Existing allocations fit in isize::MAX bytes, so doubling
+            // the slot count cannot overflow before checking the new size.
             let capacity = match self.capacity {
-                0 => 32,
+                0 => initial,
                 previous => previous * 2,
             };
-            if capacity > isize::MAX as usize / size_of::<Object>() {
+            if capacity == 0 || capacity > isize::MAX as usize / size_of::<T>() {
                 return false;
             }
             // SAFETY: Each list starts null and only this method reallocates
             // it. Failure leaves the previous allocation intact.
-            let items = unsafe { realloc(self.items.cast(), capacity * size_of::<Object>()) };
+            let items = unsafe { realloc(self.items.cast(), capacity * size_of::<T>()) };
             if items.is_null() {
                 return false;
             }
@@ -115,13 +121,15 @@ impl List {
         self.count += 1;
         true
     }
+}
 
+impl List {
     /// # Safety
     /// Lend a live object and synchronous retain message. Its result must
     /// be suitable for a single release by this recorder.
     unsafe fn keep(&mut self, ops: &Ops, object: Object) -> bool {
         // SAFETY: The owner holds the input through this retain.
-        self.append(|| unsafe { (ops.retain)(object) })
+        self.append(32, || unsafe { (ops.retain)(object) })
     }
 }
 
@@ -170,7 +178,7 @@ unsafe extern "C" fn pectin_metal_capture(
         }
         // SAFETY: Non-null, zero-length arguments receive a distinct byte.
         let copy = unsafe { malloc(plan.bytes.max(1)) };
-        if copy.is_null() || !recording.memory.append(|| copy) {
+        if copy.is_null() || !recording.memory.append(32, || copy) {
             // SAFETY: NULL or a new allocation that never entered the list.
             unsafe { free(copy) };
             return MEMORY.as_ptr();
@@ -287,6 +295,13 @@ unsafe extern "C" fn pectin_metal_replay(
     encoder: Object,
     render: bool,
 ) {
+    // SAFETY: The native caller retains both objects through replay.
+    unsafe { replay(recording, ops, encoder, render) };
+}
+
+/// # Safety
+/// Lend the immutable recording and compatible real encoder as above.
+unsafe fn replay(recording: &Recording, ops: &Ops, encoder: Object, render: bool) {
     let segments = if recording.segment_count == 0 {
         &[]
     } else {

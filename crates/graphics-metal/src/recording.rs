@@ -117,3 +117,51 @@ pub(crate) fn replay<T: Copy>(
         invoke(call);
     }
 }
+
+// One runner owns the committed operations. A pending wait keeps its event
+// and position until the wake-up requests another scan of the queue.
+#[derive(Clone, Copy)]
+pub(crate) enum Command {
+    Wait(u64),
+    Signal(u64),
+    Encoder { blit: bool },
+}
+
+pub(crate) trait Runner {
+    fn current(&self) -> Option<Command>;
+    fn event_value(&self) -> u64;
+    fn park(&self, value: u64);
+    fn signal(&self, value: u64);
+    fn replay(&self);
+    fn advance(&mut self);
+}
+
+#[repr(u32)]
+pub(crate) enum Progress {
+    Complete,
+    Barrier,
+    Parked,
+}
+
+// The outer runner owns the render ticket and the compiler lock. Consume
+// its barrier once at the current position, including on a retried wait.
+pub(crate) fn run(runner: &mut impl Runner, mut finished_pass: bool) -> Progress {
+    while let Some(command) = runner.current() {
+        if !finished_pass && !matches!(command, Command::Encoder { blit: false }) {
+            return Progress::Barrier;
+        }
+        finished_pass = false;
+        match command {
+            Command::Wait(value) => {
+                if runner.event_value() < value {
+                    runner.park(value);
+                    return Progress::Parked;
+                }
+            }
+            Command::Signal(value) => runner.signal(value),
+            Command::Encoder { .. } => runner.replay(),
+        }
+        runner.advance();
+    }
+    Progress::Complete
+}

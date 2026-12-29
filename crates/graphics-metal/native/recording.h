@@ -3,9 +3,10 @@
  * changes a recording's lists and every recorder disposes its own lists. */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
-    void **items;
+    void *items;
     size_t count, capacity;
 } PectinMetalList;
 
@@ -59,3 +60,45 @@ const char *pectin_metal_merge(PectinMetalRecording *, const PectinMetalRecordin
                                const id *children, size_t count, id tail, bool failed, size_t *index);
 void pectin_metal_replay(const PectinMetalRecording *, const PectinMetalRecordingOps *, id encoder, bool render);
 void pectin_metal_dispose(PectinMetalRecording *, const PectinMetalRecordingOps *);
+
+// Storage for the private operation list. Initialized to zero with its
+// command buffer. The single runner owns the cursor through completion.
+typedef struct {
+    PectinMetalList commands;
+    size_t current;
+} PectinMetalCommands;
+
+typedef struct {
+    const PectinMetalRecordingOps *recording;
+    uint64_t (*value)(id event);
+    void (*park)(id event, uint64_t value, id queue);
+    void (*signal)(id event, uint64_t value);
+    double (*now)(void);
+    id (*create)(id recorder, id buffer);
+    void (*end)(id encoder);
+} PectinMetalCommandOps;
+
+typedef enum : uint32_t {
+    PectinMetalComplete, PectinMetalBarrier, PectinMetalParked,
+} PectinMetalProgress;
+
+_Static_assert(sizeof(PectinMetalCommands) == 32 && _Alignof(PectinMetalCommands) == 8 &&
+               offsetof(PectinMetalCommands, commands) == 0 && offsetof(PectinMetalCommands, current) == 24,
+               "Metal command list");
+_Static_assert(sizeof(PectinMetalCommandOps) == 56 && _Alignof(PectinMetalCommandOps) == 8 &&
+               offsetof(PectinMetalCommandOps, recording) == 0 && offsetof(PectinMetalCommandOps, value) == 8 &&
+               offsetof(PectinMetalCommandOps, park) == 16 && offsetof(PectinMetalCommandOps, signal) == 24 &&
+               offsetof(PectinMetalCommandOps, now) == 32 && offsetof(PectinMetalCommandOps, create) == 40 &&
+               offsetof(PectinMetalCommandOps, end) == 48, "Metal deferred operations");
+_Static_assert(sizeof(PectinMetalProgress) == 4 && PectinMetalComplete == 0 && PectinMetalBarrier == 1 &&
+               PectinMetalParked == 2, "Metal command progress");
+
+bool pectin_metal_enqueue(PectinMetalCommands *, const PectinMetalRecordingOps *, int kind,
+                          id object, uint64_t value, int encoder_kind);
+PectinMetalProgress pectin_metal_run(PectinMetalCommands *, const PectinMetalCommandOps *,
+                                    id buffer, id queue, double *start, bool finished_pass);
+void pectin_metal_discard(PectinMetalCommands *, const PectinMetalRecordingOps *);
+
+// Only the WindowServer recording path holds IOSurfaces through GPU completion.
+bool pectin_metal_hold(PectinMetalList *, void *surface, void *(*retain)(void *), void (*increment)(void *));
+void pectin_metal_release_held(PectinMetalList *, void (*decrement)(void *), void (*release)(void *));
