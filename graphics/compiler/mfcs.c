@@ -5727,6 +5727,7 @@ tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface 
 }
 #endif
 
+#if 0 /* Rust traces the source before starting the transfer timer. */
 static uint64_t
 shadow_tfu_begin(const struct pectin_shadow_copy *copy, const struct mf_surface *source, bool detailed)
 {
@@ -5735,6 +5736,7 @@ shadow_tfu_begin(const struct pectin_shadow_copy *copy, const struct mf_surface 
                     copy->width, copy->height, copy->levels, (unsigned)source->bo->no_sync);
    return mf_perf_now_ns();
 }
+#endif
 
 static bool
 shadow_tfu_sync(const struct mf_bo *source)
@@ -5768,6 +5770,7 @@ shadow_tfu_report(const struct pectin_shadow_copy *copy, uint8_t failure, uint32
    }
 }
 
+#if 0 /* Rust publishes TFU synchronization and elapsed counters directly. */
 static void
 shadow_tfu_finish(uint64_t start)
 {
@@ -5778,6 +5781,11 @@ static const struct pectin_tfu_ops shadow_tfu_ops = {
    .begin = shadow_tfu_begin, .sync = shadow_tfu_sync, .record = mfcs_perf_add_sync,
    .submit = shadow_tfu_submit, .report = shadow_tfu_report, .finish = shadow_tfu_finish,
 };
+#else
+static const struct pectin_tfu_ops shadow_tfu_ops = {
+   .sync = shadow_tfu_sync, .submit = shadow_tfu_submit, .report = shadow_tfu_report,
+};
+#endif
 
 #if 0 /* The compute controller releases acquired slots in Rust. */
 static void
@@ -7563,8 +7571,10 @@ shadow_begin(void *data, const struct mfcs_texture *bt, const struct pectin_shad
    struct shadow_request *job = data;
    if (job->compute)
       memset(&job->compute[slot], 0, sizeof(job->compute[slot]));
+#if 0 /* Rust records the acquisition before allocation or after pinning. */
    if (!selection->entry)
       mf_perf_record_shadow_miss();
+#endif
    job->texture = bt;
    job->key = &selection->key;
    job->mt = (struct mf_miptree){0};
@@ -7590,10 +7600,12 @@ shadow_finish(void *data, const struct pectin_shadow_selection *selection, struc
    case SHADOW_REUSED:
       dst = entry->dst;
       dst.levels = selection->key.levels;
+#if 0 /* Rust records the acquisition before allocation or after pinning. */
       if (selection->plan.hit)
          mf_perf_record_shadow_hit();
       else
          mf_perf_record_shadow_miss();
+#endif
       break;
    case SHADOW_LAYOUT_ERROR:
       snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, selection->key.levels);

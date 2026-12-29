@@ -13,6 +13,7 @@ use crate::shadow::{
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use pectin_graphics_layout::image::Miptree;
+use pectin_graphics_v3d::compiler as v3d;
 
 use pectin_graphics_layout::transfer::{
     Buffer, Surface, miptree_base, raster_surface, uif_surface,
@@ -240,6 +241,9 @@ impl Job<'_> {
         // SAFETY: Both inputs outlive this request. Count a miss before
         // layout or allocation, even if the reservation will fail.
         unsafe { (self.ops.begin)(self.context, texture, &selection, slot) };
+        if entry.is_null() {
+            v3d::record_shadow_miss();
+        }
         let mut storage = Native {
             context: self.context,
             ops: self.ops,
@@ -262,6 +266,13 @@ impl Job<'_> {
             // SAFETY: The new entry is pinned and fits the table at the
             // actual pooled buffer size returned by allocation.
             unsafe { cache.publish(entry, storage.bytes) };
+        }
+        if matches!(status, AcquireStatus::Reused) {
+            if selection.plan.hit {
+                v3d::record_shadow_hit();
+            } else {
+                v3d::record_shadow_miss();
+            }
         }
         let result = Reservation { entry, status };
         // SAFETY: Finish consumes the result and drops both input pointers,

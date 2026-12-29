@@ -9,6 +9,8 @@ use pectin_graphics_layout::image::Miptree;
 use pectin_graphics_layout::transfer::{
     Buffer, SubmitTfu, Surface, miptree_surface, raster_surface, transfer,
 };
+use pectin_graphics_v3d::compiler as v3d;
+use std::io::Write;
 
 #[repr(C)]
 pub(super) struct Projection {
@@ -34,12 +36,9 @@ enum Failure {
 
 #[repr(C)]
 pub(super) struct Ops {
-    begin: unsafe extern "C" fn(&Projection, &Surface, bool) -> u64,
     sync: unsafe extern "C" fn(*const Buffer) -> bool,
-    record: extern "C" fn(u64, u64, u64, u32, u32),
     submit: unsafe extern "C" fn(&SubmitTfu, bool) -> u64,
     report: unsafe extern "C" fn(&Projection, Failure, u32, u32, u32),
-    finish: extern "C" fn(u64),
 }
 
 const _: () = {
@@ -50,13 +49,31 @@ const _: () = {
     assert!(offset_of!(Projection, capacity) == 48 && offset_of!(Projection, width) == 56);
     assert!(offset_of!(Projection, height) == 60 && offset_of!(Projection, format) == 64);
     assert!(offset_of!(Projection, levels) == 68);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, sync) == 8);
-    assert!(offset_of!(Ops, record) == 16 && offset_of!(Ops, submit) == 24);
-    assert!(offset_of!(Ops, report) == 32 && offset_of!(Ops, finish) == 40);
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, sync) == 0 && offset_of!(Ops, submit) == 8);
+    assert!(offset_of!(Ops, report) == 16);
 };
 
 impl Projection {
+    fn trace(&self, offset: u32, handle: u32, clean: bool) {
+        // Match mf_perf_trace's second flag check before formatting.
+        if v3d::tracing() {
+            let mut event = [0; 159];
+            let mut dst = &mut event[..];
+            let _ = write!(
+                dst,
+                "S{handle}.{offset}/f{}/{}x{}/l{}/c{}",
+                self.format,
+                self.width,
+                self.height,
+                self.levels,
+                u8::from(clean)
+            );
+            let len = 159 - dst.len();
+            v3d::append_trace(&event[..len]);
+        }
+    }
+
     /// # Safety
     /// Hold the compiler lock with both surfaces and BOs live. Supply a
     /// validated chain (at most 15 levels) and initialized offsets and
@@ -64,10 +81,11 @@ impl Projection {
     /// receipt slots indexed by level. The diagnostic output is separate.
     /// Synchronous callbacks may not retain the submission or metadata.
     pub(super) unsafe fn run(&self, ops: &Ops, source: &Surface, mask: u32) -> bool {
-        let detailed = trace_size(self.width, self.height);
-        // SAFETY: Both descriptors are initialized. Native tracing reads
-        // only their scalar metadata and the live source buffer.
-        let start = unsafe { (ops.begin)(self, source, detailed) };
+        if v3d::tracing() && trace_size(self.width, self.height) {
+            // SAFETY: The locked copy retains its source BO during tracing.
+            unsafe { self.trace(source.offset, (*source.bo).handle, (*source.bo).no_sync) };
+        }
+        let start = v3d::now_ns();
         // SAFETY: Read the current source flag after any pending waits.
         let clean = unsafe { (*source.bo).no_sync };
         let plan = Transfers::plan(self.levels, mask, clean);
@@ -85,7 +103,7 @@ impl Projection {
             // pinned copy. Each submit returns before the next callback.
             |level, chain| unsafe { self.submit(ops, source, level, chain) },
         );
-        (ops.finish)(start);
+        v3d::record_shadow_tfu(v3d::now_ns().wrapping_sub(start));
         ok
     }
 
@@ -125,9 +143,7 @@ impl Projection {
         let buffers = unsafe { src.bo.as_ref().zip(dst.bo.as_ref()) };
         let encoded = buffers.and_then(|(input, output)| transfer(&src, &dst, input, output));
         if let Some(mut tfu) = encoded {
-            tfu.record_sync(|ns, bytes, skipped, calls, skips| {
-                (ops.record)(ns, bytes, skipped, calls, skips)
-            });
+            tfu.record_sync(v3d::record_sync);
             // A mip chain has already synchronized the source once.
             if chain && tfu.submit.bo_handles[1] != 0 {
                 tfu.submit.bo_pre_nosync_mask |= 1 << 1;

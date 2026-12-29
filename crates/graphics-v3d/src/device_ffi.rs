@@ -379,22 +379,6 @@ fn with_frame<R>(f: impl FnOnce(&mut Frame) -> R) -> R {
     })
 }
 
-// The value-only recorders have matching argument order in mfv3d.h and
-// device.rs. Borrow the counters only for the duration of each update.
-macro_rules! recorder {
-    ($name:ident($($arg:ident : $ty:ty),*) => $record:ident) => {
-        // SAFETY: Each export is defined once with its mfv3d.h signature.
-        #[unsafe(no_mangle)]
-        extern "C" fn $name($($arg: $ty),*) {
-            with_frame(|frame| frame.counters.$record($($arg),*));
-        }
-    };
-}
-
-recorder!(mf_perf_record_setup(air: u64, variant: u64) => setup);
-recorder!(mf_perf_record_shadow_hit() => shadow_hit);
-recorder!(mf_perf_record_shadow_miss() => shadow_miss);
-
 // Rust renderers and the native entry points share a single set of counters.
 // Only the native comparisons still call the original compiler and queue hooks.
 macro_rules! shared_recorder {
@@ -412,6 +396,9 @@ macro_rules! shared_recorder {
     };
 }
 
+shared_recorder!(mf_perf_record_setup(air: u64, variant: u64) => record_setup, setup);
+shared_recorder!(#[cfg(test)] mf_perf_record_shadow_hit() => record_shadow_hit, shadow_hit);
+shared_recorder!(#[cfg(test)] mf_perf_record_shadow_miss() => record_shadow_miss, shadow_miss);
 shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,
     disk_hit: bool, disk_attempt: bool, stored: bool) => record_compile, compile);
 shared_recorder!(#[cfg(test)] mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => record_kcall, kcall);
@@ -476,9 +463,14 @@ unsafe extern "C" fn mf_perf_record_csd(ns: u64, name: *const c_char) {
     with_frame(|frame| frame.counters.csd(ns, name));
 }
 
-// SAFETY: Export mfv3d.h's shadow conversion timer.
+// SAFETY: Export mfv3d.h's shadow conversion timer to the backend fixture.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_record_shadow_tfu(ns: u64) {
+    record_shadow_tfu(ns);
+}
+
+pub fn record_shadow_tfu(ns: u64) {
     trace_timing(TimedEvent::ShadowTfu, ns);
     with_frame(|frame| frame.counters.shadow_tfu(ns));
 }
@@ -559,7 +551,15 @@ fn set_tracing(on: bool) {
 unsafe extern "C" fn pectin_v3d_trace_append(event: *const u8, length: usize) {
     // SAFETY: vsnprintf initialized these bytes, including any embedded NUL.
     let event = unsafe { core::slice::from_raw_parts(event, length) };
-    with_frame(|frame| frame.trace.append(event));
+    append_trace(event);
+}
+
+/// Accept the bytes that fit in the native 160-byte event including its NUL.
+pub fn append_trace(event: &[u8]) {
+    let event = &event[..event.len().min(159)];
+    if !event.is_empty() {
+        with_frame(|frame| frame.trace.append(event));
+    }
 }
 
 /// # Safety

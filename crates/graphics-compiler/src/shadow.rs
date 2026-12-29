@@ -246,7 +246,7 @@ pub(crate) struct Acquisition {
     copy_now: u32,
     layout: Layout,
     deferred: bool,
-    hit: bool,
+    pub(crate) hit: bool,
 }
 
 #[repr(u8)]
