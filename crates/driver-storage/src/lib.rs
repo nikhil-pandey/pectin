@@ -7,9 +7,7 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-mod block;
 mod boot;
 mod fdt;
 mod ffi;
 mod firmware;
-mod gpt;

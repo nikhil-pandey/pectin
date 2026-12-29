@@ -1,13 +1,13 @@
 # Pectin block storage
 
-[Shared requests](src/block.rs) split SD and NVMe transfers into chunks. SD tries aligned physical segments
+[Shared requests](../driver-block/src/block.rs) split SD and NVMe transfers into chunks. SD tries aligned physical segments
 when the live controller supports ADMA2. A failed direct transfer still gets its buffered attempt. Writes copy
 into the bounce buffer before transfer. Reads copy out after a successful transfer. The completion byte count
 includes only chunks that finish both operations.
 
 ## Inspecting SD startup media
 
-[Card inspection](src/gpt/card.rs) owns partition classification and the optional GPT header repair.
+[Card inspection](../driver-block/src/gpt/card.rs) owns partition classification and the optional GPT header repair.
 The [controller adapter](../driver-sdhci/native/card_layout.hpp) runs each requested transfer under the same
 [SD controller lock](../../drivers/storage/sdhci/sdhci_bcm2712.cpp). Only the initialized bytes between
 completed transfers are available to Rust. After an attempted header write, classification uses the prefix

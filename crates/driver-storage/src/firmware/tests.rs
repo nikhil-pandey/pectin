@@ -1,9 +1,10 @@
 //! Startup disk cases from tests/drivers/run_bootdev_tests.sh and bootdev_host_test.cpp.
 //! Feed the firmware properties directly. The native suite supplies the real device trees.
 use super::{Firmware, Node};
-use crate::{boot, gpt};
+use crate::boot;
 use core::ffi::CStr;
 use core::mem::MaybeUninit;
+use pectin_driver_block::gpt;
 use std::{format, vec, vec::Vec};
 
 const FWARGS: &str = "reboot=w coherent_pool=1M 8250.nr_uarts=1 pci=pcie_bus_safe \

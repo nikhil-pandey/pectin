@@ -26,6 +26,7 @@ from rosetta import adapt
 # Match exact paths so new files are included. Remove an entry in the same change
 # that restores a production caller, including a header or generator dependency.
 NON_RUNTIME_SOURCES = {
+    "crates/driver-block/src/gpt": {"tests.rs"},
     "crates/driver-bluetooth/src/hcd": {"tests.rs"},
     "crates/driver-camera/src": {"tests.rs"},
     "crates/driver-display/src": {"tests.rs"},
@@ -37,11 +38,11 @@ NON_RUNTIME_SOURCES = {
     "crates/driver-rtc/src": {"tests.rs"},
     "crates/driver-rtc/src/tests": {"firmware.rs"},
     "crates/driver-sdhci/src": {"tests.rs"},
+    "crates/driver-sdhci/src/command": {"tests.rs"},
     "crates/driver-sdhci/src/transfer": {"tests.rs"},
     "crates/driver-sensors/src/fan": {"tests.rs"},
     "crates/driver-serial/src/queue": {"tests.rs"},
     "crates/driver-storage/src/firmware": {"tests.rs"},
-    "crates/driver-storage/src/gpt": {"tests.rs"},
     "crates/driver-usb/src/bridge": {"tests.rs"},
     "crates/driver-wifi/src": {"tests.rs"},
     "crates/graphics-air/src": {"reflect_test.rs"},
@@ -174,7 +175,8 @@ def source_key(build, intel):
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/freestanding.py"]:
         h.update((ROOT / name).read_bytes())
     for directory in ["third_party", "graphics", "media", "drivers", "platform", "kernel", "tools/rosetta",
-                      "crates/driver-audio", "crates/driver-bluetooth", "crates/driver-camera", "crates/driver-display",
+                      "crates/driver-audio", "crates/driver-block", "crates/driver-bluetooth",
+                      "crates/driver-camera", "crates/driver-display",
                       "crates/driver-ethernet", "crates/driver-gpio", "crates/driver-gpu", "crates/driver-hevc",
                       "crates/driver-i2c", "crates/driver-i2c-timing",
                       "crates/driver-nvme", "crates/driver-nvram", "crates/driver-power",

@@ -1,6 +1,8 @@
 //! ADMA2, block commands and card geometry from drivers/storage/sdhci/transfer.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
+pub use pectin_driver_block::block::Segment;
+
 #[cfg(test)]
 mod tests;
 
@@ -39,12 +41,6 @@ pub struct Descriptor {
     pub control: u32,
     pub low: u32,
     pub high: u32,
-}
-
-#[repr(C)]
-pub struct Segment {
-    pub address: u64,
-    pub bytes: u32,
 }
 
 // One 96-bit descriptor per 64 KiB or shorter run. A full run encodes as length zero.

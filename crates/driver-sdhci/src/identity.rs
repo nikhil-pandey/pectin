@@ -93,7 +93,9 @@ pub fn cid(out: &mut Cid, w0: u32, w1: u32, w2: u32, w3: u32) {
 
 pub fn serial(out: &mut [u8; 11], number: u32) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    out[..2].copy_from_slice(b"0x");
+    // The freestanding link must not pull in the slice length panic path.
+    out[0] = b'0';
+    out[1] = b'x';
     for (index, digit) in out[2..10].iter_mut().enumerate() {
         *digit = HEX[((number >> (28 - 4 * index)) & 15) as usize];
     }

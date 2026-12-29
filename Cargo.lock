@@ -172,6 +172,10 @@ name = "pectin-driver-audio"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-driver-block"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-driver-bluetooth"
 version = "0.1.0"
 
@@ -243,6 +247,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-sdhci"
 version = "0.1.0"
+dependencies = [
+ "pectin-driver-block",
+]
 
 [[package]]
 name = "pectin-driver-sensors"
@@ -262,6 +269,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-storage"
 version = "0.1.0"
+dependencies = [
+ "pectin-driver-block",
+]
 
 [[package]]
 name = "pectin-driver-usb"

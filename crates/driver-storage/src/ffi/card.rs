@@ -1,10 +1,10 @@
 //! Borrow the controller's bounce buffer only between synchronous transfers.
 
-use crate::gpt::card::{self, BACKUP, Card, PREFIX, Repair, Transfer};
-use crate::gpt::{Partitions, SECTOR};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::slice;
+use pectin_driver_block::gpt::card::{self, BACKUP, Card, PREFIX, Repair, Transfer};
+use pectin_driver_block::gpt::{Partitions, SECTOR};
 
 type TransferFn = unsafe extern "C" fn(*mut c_void, u64, u32, bool, *mut u8) -> bool;
 

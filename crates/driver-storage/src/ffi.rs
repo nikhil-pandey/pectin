@@ -10,11 +10,11 @@ use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
 
-use crate::block::{self, Chunk, Measurement, Path, Progress, Query, Segment};
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
-use crate::gpt::{Partitions, card::Repair};
+use pectin_driver_block::block::{self, Chunk, Measurement, Path, Progress, Query, Segment};
+use pectin_driver_block::gpt::{Partitions, card::Repair};
 
 const _: () = {
     assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);

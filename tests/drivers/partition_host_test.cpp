@@ -39,7 +39,7 @@ static void header(uint8_t *p, uint64_t location, uint64_t other, uint64_t table
 }
 
 #ifdef PECTIN_CPP_REFERENCE
-// The Rust snapshot cases run directly in driver-storage/src/gpt/tests.rs.
+// The Rust snapshot cases run directly in driver-block/src/gpt/tests.rs.
 static void snapshot() {
     uint8_t storage[34 * 512 + 1]{};
     auto *disk = storage + 1;

@@ -10,15 +10,12 @@ exports_files(
 )
 
 STORAGE_SRCS = [
-    "src/block.rs",
     "src/boot.rs",
     "src/fdt.rs",
     "src/ffi.rs",
     "src/ffi/card.rs",
     "src/firmware.rs",
     "src/firmware/target.rs",
-    "src/gpt.rs",
-    "src/gpt/card.rs",
     "src/lib.rs",
 ]
 
@@ -28,17 +25,16 @@ rust_static_library(
     crate_name = "pectin_driver_storage",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/driver-block"],
 )
 
 rust_test(
     name = "unit",
     size = "small",
-    srcs = STORAGE_SRCS + [
-        "src/firmware/tests.rs",
-        "src/gpt/tests.rs",
-    ],
+    srcs = STORAGE_SRCS + ["src/firmware/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/driver-block"],
 )
 
 rust_clippy_test(
@@ -57,6 +53,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/driver-block:tests",
         "//tests/drivers:block_cpp",
         "//tests/drivers:block_rust",
         "//tests/drivers:media_cpp",

@@ -1,0 +1,48 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+BLOCK_SRCS = [
+    "src/block.rs",
+    "src/gpt.rs",
+    "src/gpt/card.rs",
+    "src/lib.rs",
+]
+
+rust_library(
+    name = "driver-block",
+    srcs = BLOCK_SRCS,
+    crate_name = "pectin_driver_block",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-sdhci:__pkg__",
+        "//crates/driver-storage:__pkg__",
+    ],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = BLOCK_SRCS + ["src/gpt/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-block", ":unit"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-block", ":unit"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        ":unit",
+    ],
+    visibility = ["//crates/driver-storage:__pkg__"],
+)
