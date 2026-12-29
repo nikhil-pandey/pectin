@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "platform.hpp"
 #include "stereo_reader.hpp"
+#include <charconv>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -327,20 +330,46 @@ void check_surround() {
     set_sink_callback(nullptr, nullptr);
     std::puts("PASS stereo, 5.1 and 7.1 at 16, 20 and 24 bits, and modes without room for them");
 }
+
+// A direct run has no shard environment and covers the whole workload.
+bool read_shard(unsigned &shard, unsigned &shards) {
+    const char *index = std::getenv("TEST_SHARD_INDEX");
+    const char *total = std::getenv("TEST_TOTAL_SHARDS");
+    const char *path = std::getenv("TEST_SHARD_STATUS_FILE");
+    if (!index && !total && !path) return true;
+
+    const auto parse = [](const char *text, unsigned &value) {
+        if (!text) return false;
+        const char *end = text + std::strlen(text);
+        const auto [next, error] = std::from_chars(text, end, value);
+        return error == std::errc{} && next == end;
+    };
+    if (!path || !parse(index, shard) || !parse(total, shards) || shard >= shards) return false;
+    auto *status = std::fopen(path, "w");
+    return status && std::fclose(status) == 0;
+}
 }
 
 int main() {
-    lock_available = false;
-    prepare_case(0, 0x53, true);
-    const auto untouched = regs;
-    assert(!start(48000) && !stop() && !stop_transport());
-    assert(regs == untouched && !mock_lock.held);
-    lock_available = true;
-    check_pcm_ring();
-    check_surround();
-    unsigned cases = 0;
+    unsigned shard = 0, shards = 1;
+    if (!read_shard(shard, shards)) {
+        std::fputs("Invalid Bazel shard parameters or unwritable shard status file\n", stderr);
+        return 1;
+    }
+    if (shard == 0) {
+        lock_available = false;
+        prepare_case(0, 0x53, true);
+        const auto untouched = regs;
+        assert(!start(48000) && !stop() && !stop_transport());
+        assert(regs == untouched && !mock_lock.held);
+        lock_available = true;
+        check_pcm_ring();
+        check_surround();
+    }
+    unsigned scenario = 0, cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})
     for (bool armed : {false, true}) for (auto rate : kPcmRates) {
+        if (scenario++ % shards != shard) continue;
         const auto init = [&] { prepare_case(port, chip, armed); };
         for (bool reconnect : {false, true}) {
             auto change = [&](bool restoring, Event event, unsigned occurrence, unsigned busy = 0) {

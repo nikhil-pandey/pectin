@@ -883,6 +883,9 @@ _AUDIO_SLOT_HEADERS = [
             "-Iplatform/bcm2712",
         ] if suite in ["slot", "formats"] else []),
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
+        # GCC's instrumented C++ ring fill exceeds 900 s for all 56 combinations.
+        # Keep four complete packet and timeout workloads on each shard.
+        shard_count = 14 if suite == "slot" and implementation == "cpp" else None,
         visibility = ["//crates/driver-audio:__pkg__"],
         deps = ([":audio_slot_source"] if suite == "slot" else []) +
                (["//crates/driver-audio"] if implementation == "rust" else []),

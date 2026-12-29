@@ -16,8 +16,13 @@ constant evaluation at the dereference. All seven lookup inputs, expected divide
 
 The [two exhaustive slot workloads](../../../tests/drivers/BUILD.bazel) also need more time than the other audio
 tests. The unoptimized C++ and Rust runs took 63.2 and 56.1 seconds at `2aa1434`. With native sanitizers the Rust
-test finished in 131.1 seconds and the C++ reference reached a 300-second timeout. The slot tests now use Bazel's
-long timeout for C++ and moderate timeout for Rust.
+test finished in 131.1 seconds and the C++ reference reached a 300-second timeout. At `41fabb1`, the C++ run
+also exceeded 900 seconds. With GCC 13.2, both `-O1` and `-O2` took about 73 seconds for the PCM and surround
+checks and another 67 seconds for just the first of 56 packet scenarios.
+
+Bazel now divides the C++ reference across 14 shards in every profile. Each shard runs four complete
+combinations of port, chip, initial packet state and sample rate. The first shard also runs the lock, PCM
+and surround checks. A direct launch and the Rust target still run the whole workload in one process.
 
 ## Verification
 
@@ -26,7 +31,12 @@ AddressSanitizer alone accepted the original assertion. Both targets compiled wi
 Two temporary changes independently caused the corrected assertion to fail. A zero rate mask triggered a null
 dereference during constant evaluation, and changing the expected 32,000 Hz divider by one bit failed the comparison.
 
-Both release targets passed at `9a49003`. This host fixture simulates register access. Live HDMI audio checks
+Both release targets passed at `9a49003`. After sharding, all ten audio checks passed with GCC ASan and UBSan.
+The longest C++ shard took 345.6 seconds and Rust took 131.5 seconds. GCC default, release and sanitizer runs
+and Clang 18.1.8 sanitizer runs each covered all 33,376 packet and timeout cases per implementation. A direct
+release run matched that count. All 198 assertion lines and the packet scenario body are unchanged.
+
+This host fixture simulates register access. Live HDMI audio checks
 remain in the [final Pi pass](../../rust-migration.md#final-pi-verification).
 
 ```sh
