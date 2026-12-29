@@ -66,23 +66,7 @@ pub(crate) fn row_offset(base: f64, coefficient: f64, offset: f64) -> f64 {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-pub(crate) fn tone_offset(scale: f32) -> f32 {
-    use core::arch::aarch64::{vdup_n_f32, vfma_f32, vget_lane_f32};
-    // SAFETY: The build target guarantees NEON. Both lanes hold the same
-    // inputs and only lane zero is returned.
-    unsafe {
-        let value = vfma_f32(vdup_n_f32(0.5), vdup_n_f32(scale), vdup_n_f32(-0.5));
-        vget_lane_f32::<0>(value)
-    }
-}
-
 #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 pub(crate) fn row_offset(base: f64, coefficient: f64, offset: f64) -> f64 {
     base + coefficient * offset
-}
-
-#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
-pub(crate) fn tone_offset(scale: f32) -> f32 {
-    0.5 - 0.5 * scale
 }

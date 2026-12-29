@@ -34,6 +34,8 @@ mod draw_ffi;
 mod encoder;
 mod encoder_ffi;
 mod fragment;
+mod kernel;
+mod kernel_ffi;
 mod recording;
 mod surface;
 mod surface_ffi;

@@ -908,11 +908,11 @@ _Static_assert(sizeof(struct mfws_vertex) == 40 && _Alignof(struct mfws_vertex) 
                offsetof(struct mfws_vertex, b) == 32 && offsetof(struct mfws_vertex, a) == 36,
                "WindowServer copy vertices");
 
-static void rv_gpu_copy_apply(struct mfws_draw *d, PectinV3DTexture *dst, PectinCopyPlan plan,
+static void rv_gpu_copy_apply(struct mfws_draw *d, PectinV3DTexture *dst, int operation, PectinCopyPlan plan,
                               const struct mfws_vertex *vertices, float colors[MFWS_CPROG_FLOATS]) {
     d->tex[0].fmt = plan.format;
     if (plan.colors) mfws_display_colors(&d->tex[0], dst->_hdrWhite, dst->_tint, colors);
-    d->op = MFWS_OP_COPY_CLAMP;
+    d->op = operation;
     d->in[0] = MFWS_IN_TEX;
     d->blend = plan.blend;
     d->write_mask = 15;
@@ -944,7 +944,7 @@ static int rv_gpu_copy_quad_ex(PectinV3DTexture *src, PectinV3DTexture *dst,
     struct mfws_vertex verts[6];
     float colors[MFWS_CPROG_FLOATS];
     const PectinCopyPlan plan = pectin_metal_copy_quad(surfaces, quad, verts);
-    rv_gpu_copy_apply(&d, dst, plan, verts, colors);
+    rv_gpu_copy_apply(&d, dst, MFWS_OP_COPY_CLAMP, plan, verts, colors);
 #else
     if (d.tex[0].fmt == MFWS_FMT_RGBA16F) d.tex[0].fmt = MFWS_FMT_RGBA16F_RAW;
     float colors[MFWS_CPROG_FLOATS];
@@ -990,7 +990,7 @@ static int rv_gpu_copy_same_place(PectinV3DTexture *src, PectinV3DTexture *dst, 
     struct mfws_vertex v[6 * RV_SD_MAX_RECTS];
     float colors[MFWS_CPROG_FLOATS];
     const PectinCopyPlan plan = pectin_metal_copy_rects(surfaces, src->_width, src->_height, rects, n, v);
-    rv_gpu_copy_apply(&d, dst, plan, v, colors);
+    rv_gpu_copy_apply(&d, dst, MFWS_OP_COPY_CLAMP, plan, v, colors);
 #else
     if (d.tex[0].fmt == MFWS_FMT_RGBA16F) d.tex[0].fmt = MFWS_FMT_RGBA16F_RAW;
     float colors[MFWS_CPROG_FLOATS];
@@ -1100,6 +1100,56 @@ static BOOL rv_gpu_blit_tex(PectinV3DTexture *src, NSUInteger sx, NSUInteger sy,
 #endif
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(MFWS_OP_COPY_CLAMP == 19 && MFWS_OP_CS_CAP_DS == 21 && MFWS_OP_CS_BLUR == 22 &&
+               MFWS_OP_HDR_BACKDROP_QUARTER == 23 && MFWS_BLEND_SOVER == 1,
+               "WindowServer compute operations");
+_Static_assert(sizeof(((struct mfws_draw *)0)->blur_off) == 64 && sizeof(((struct mfws_draw *)0)->blur_w) == 32,
+               "WindowServer blur tap storage");
+
+static int rv_gpu_kernel(PectinKernel kernel, PectinV3DTexture *src, PectinV3DTexture *dst,
+                         const uint8_t *u, NSUInteger ul, const uint8_t *u9, NSUInteger ul9,
+                         MTLSize grid, MTLSize group) {
+    if (!mfws_enabled() || !gDev.conn || !src || !dst || !src->_contents || !dst->_contents ||
+        src->_contents == dst->_contents) return 0;
+    const PectinKernelTextures textures = {
+        .source_size = { src->_width, src->_height }, .target_size = { dst->_width, dst->_height },
+        .source_pixel = src->_pixelFormat, .target_pixel = dst->_pixelFormat,
+        .grid = { grid.width, grid.height, grid.depth }, .group = { group.width, group.height, group.depth },
+        .locked = kernel.kind != PectinKernelCapture && dst->_ioLockOpts == 1u,
+        .tint = kernel.kind == PectinKernelCapture && dst->_tint != NULL,
+    };
+    struct mfws_vertex vertices[6];
+    const PectinKernelPlan plan = pectin_metal_kernel_plan(kernel, textures, u, ul, u9, ul9, vertices);
+    if (!plan.operation) return 0;
+    /* Ordinary capture also enters the quad copy's availability check, even for empty copies. */
+    if (plan.operation == MFWS_OP_COPY_CLAMP && (!mfws_enabled() || !gDev.conn || src == dst ||
+        src->_contents == dst->_contents || dst->_ioLockOpts == 1u)) return 0;
+    if (plan.empty) return 1;
+    if (plan.operation == MFWS_OP_HDR_BACKDROP_QUARTER && rv_cs_dirty(dst->_contents) && plan.needs_clean)
+        return 0;
+
+    struct mfws_draw d;
+    memset(&d, 0, sizeof(d));
+    if (plan.operation == MFWS_OP_CS_BLUR) {
+        /* Preserve the complete tap arrays including inactive lanes before binding can wait. */
+        memcpy(d.blur_off, u, sizeof(d.blur_off));
+        memcpy(d.blur_w, u + 64, sizeof(d.blur_w));
+        d.blur_taps = plan.mode;
+        d.blur_div_a = plan.divide_alpha;
+        d.blur_edr = plan.exposure;
+    } else if (plan.operation == MFWS_OP_CS_CAP_DS) {
+        memcpy(d.blur_off, plan.offsets, sizeof(plan.offsets));
+        memcpy(d.blur_w, plan.weights, sizeof(plan.weights));
+    }
+    if (!rv_gpu_surface(&d.dst, dst, 1, NULL) || !rv_gpu_surface(&d.tex[0], src, 0, NULL)) return 0;
+    float colors[MFWS_CPROG_FLOATS];
+    rv_gpu_copy_apply(&d, dst, plan.operation, plan.draw, vertices, colors);
+    if (!mfws_draw((uint32_t)gDev.conn, &d)) return 0;
+    rv_tex_mark_gpu_wrote(dst, gIsWindowServer ? 1 : 0);
+    return 1;
+}
+#else
 __attribute__((unused))
 static int rv_gpu_cs_copy_base_mip(PectinV3DTexture *src, PectinV3DTexture *dst,
                                    const uint8_t *u, NSUInteger ul) {
@@ -1370,3 +1420,4 @@ static int rv_gpu_cs_run_blur(const char *fn, PectinV3DTexture *src, PectinV3DTe
     }
     return 0;
 }
+#endif

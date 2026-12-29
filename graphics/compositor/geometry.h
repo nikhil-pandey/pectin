@@ -39,16 +39,14 @@ read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
                         s->width, s->height, s->normalized, NULL, &a->rect))
       a->of = s;
 }
-#endif
 
-/* Preserve native contraction for both the blur halo and the vertex transform. */
+/* Match the fixture compiler, including unoptimized builds with two rounding steps. */
 static float
 scale_and_add(float coordinate, float scale, float halo)
 {
    return coordinate * scale + halo;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 uint32_t pectin_vertices(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count, bool strip,
                          uint32_t width, uint32_t height, float (*transform)(float, float, float),
                          float *output, struct mf_rect *clip);

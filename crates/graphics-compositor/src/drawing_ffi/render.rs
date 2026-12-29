@@ -114,8 +114,6 @@ pub(super) struct Commands<'a> {
     pub(super) textures: &'a Operations<'a>,
     #[cfg(feature = "comparison")]
     switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
-    #[cfg(not(feature = "comparison"))]
-    scale: extern "C" fn(f32, f32, f32) -> f32,
     #[cfg(feature = "comparison")]
     raster: unsafe extern "C" fn(Draw, u32) -> Raster,
     #[cfg(feature = "comparison")]
@@ -538,7 +536,7 @@ pub(super) unsafe fn record(
         #[cfg(not(feature = "comparison"))]
         // SAFETY: The draw lends addresses without accessing inactive
         // texture or vertex data. The frame retains them through recording.
-        fields: unsafe { super::inputs::Inputs::project(draw, ops.scale) },
+        fields: unsafe { super::inputs::Inputs::project(draw) },
         #[cfg(not(feature = "comparison"))]
         emitted: None,
         #[cfg(not(feature = "comparison"))]
@@ -695,10 +693,10 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, scale) == 8 && offset_of!(Ops, pipelines) == 16);
-        assert!(offset_of!(Ops, job) == 24 && offset_of!(Ops, blur) == 32);
-        assert!(offset_of!(Ops, touch) == 40 && offset_of!(Ops, full) == 48);
-        assert!(offset_of!(Ops, trace) == 56 && size_of::<Ops>() == 64);
+        assert!(offset_of!(Ops, pipelines) == 8 && offset_of!(Ops, job) == 16);
+        assert!(offset_of!(Ops, blur) == 24 && offset_of!(Ops, touch) == 32);
+        assert!(offset_of!(Ops, full) == 40 && offset_of!(Ops, trace) == 48);
+        assert!(size_of::<Ops>() == 56);
         assert!(size_of::<Blur>() == 16);
     }
 };

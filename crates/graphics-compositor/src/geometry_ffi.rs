@@ -1,5 +1,8 @@
 //! Private geometry.h boundary for borrowed vertex and output storage.
-#![allow(unsafe_code, reason = "C vertex arrays and libSystem math functions")]
+#![allow(
+    unsafe_code,
+    reason = "C vertex arrays, libSystem math and ARM64 FP contraction"
+)]
 
 use crate::geometry::{self, MAX_TRIANGLES, Point, Rect};
 #[cfg(not(feature = "comparison"))]
@@ -11,6 +14,49 @@ use core::mem::MaybeUninit;
 unsafe extern "C" {
     pub(super) safe fn floorf(x: f32) -> f32;
     pub(super) safe fn ceilf(x: f32) -> f32;
+}
+
+// Preserve the single rounding of the ARM64 vertex, blur and contrast
+// expressions. The Intel Metal build rounds the product separately.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+pub(crate) fn scale_and_add(coordinate: f32, scale: f32, offset: f32) -> f32 {
+    use core::arch::aarch64::{vdup_n_f32, vfma_f32, vget_lane_f32};
+    // SAFETY: The target guarantees NEON. The inputs are duplicated in
+    // both lanes and only the result in lane zero is returned.
+    unsafe {
+        let value = vfma_f32(
+            vdup_n_f32(offset),
+            vdup_n_f32(coordinate),
+            vdup_n_f32(scale),
+        );
+        vget_lane_f32::<0>(value)
+    }
+}
+
+#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+pub(crate) fn scale_and_add(coordinate: f32, scale: f32, offset: f32) -> f32 {
+    coordinate * scale + offset
+}
+
+// Unoptimized C fixtures can round differently from the Metal build.
+// Production has only one variant and carries no callback.
+#[derive(Clone, Copy)]
+pub(crate) enum Transform {
+    #[cfg(not(feature = "comparison"))]
+    Metal,
+    #[cfg(feature = "comparison")]
+    Reference(extern "C" fn(f32, f32, f32) -> f32),
+}
+
+impl Transform {
+    pub(crate) fn apply(self, point: f32, scale: f32, offset: f32) -> f32 {
+        match self {
+            #[cfg(not(feature = "comparison"))]
+            Self::Metal => scale_and_add(point, scale, offset),
+            #[cfg(feature = "comparison")]
+            Self::Reference(callback) => callback(point, scale, offset),
+        }
+    }
 }
 
 // Access only the fields used by this operation. Inactive attributes and
@@ -116,15 +162,14 @@ impl Inputs {
     }
 
     /// # Safety
-    /// Supply an eligible blur and a live validity array or null. The
-    /// native scale function is pure and uses the draw's contraction flags.
+    /// Supply an eligible blur and a live validity array or null.
     pub(crate) unsafe fn crop(&self, crop: &mut geometry::Crop) -> bool {
         // SAFETY: Only an admitted blur has initialized taps and validity.
         let mut input = unsafe { self.footprint(true) };
         // SAFETY: The optional validity array covers all vertex slots.
         input.valid = unsafe { *self.valid };
         // SAFETY: Every selected UV and tap pair is initialized.
-        let bounds = unsafe { input.measure(Some(self.scale)) };
+        let bounds = unsafe { input.measure(Some(Transform::Metal)) };
         bounds.is_some_and(|bounds| crop.measure(bounds, crate::v3d::blur_uif_bytes))
     }
 }
@@ -156,7 +201,7 @@ unsafe extern "C" fn pectin_footprint(
     width: u32,
     height: u32,
     normalized: bool,
-    blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
+    pad: Option<extern "C" fn(f32, f32, f32) -> f32>,
     output: *mut Rect,
 ) -> bool {
     let input = Footprint {
@@ -170,7 +215,7 @@ unsafe extern "C" fn pectin_footprint(
         normalized,
     };
     // SAFETY: The caller supplies stable geometry through this operation.
-    let Some(rect) = (unsafe { input.measure(blur_scale) }) else {
+    let Some(rect) = (unsafe { input.measure(pad.map(Transform::Reference)) }) else {
         return false;
     };
     // SAFETY: The caller provides one independent output rectangle.
@@ -181,11 +226,8 @@ unsafe extern "C" fn pectin_footprint(
 impl Footprint {
     /// # Safety
     /// Supply count stable vertices, optional validity bytes, initialized
-    /// UVs at selected slots, taps offset pairs and a pure scale operation.
-    unsafe fn measure(
-        &self,
-        blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
-    ) -> Option<Rect> {
+    /// UVs at selected slots and taps initialized offset pairs.
+    unsafe fn measure(&self, crop: Option<Transform>) -> Option<Rect> {
         let coordinates = (0..self.count as usize).filter_map(|i| {
             // SAFETY: The caller supplies count entries. Ignore invalid UVs only on the blur crop path.
             if !self.valid.is_null() && unsafe { self.valid.add(i).read() } == 0 {
@@ -205,7 +247,7 @@ impl Footprint {
             offsets,
             [self.width, self.height],
             self.normalized,
-            blur_scale,
+            crop,
         )
     }
 }
@@ -291,13 +333,12 @@ impl CoverageInputs {
             count: unsafe { *fields.count },
             strip: self.strip,
         };
-        // SAFETY: The admitted streams cover this draw. scale is the
-        // native transform with the original floating-point contraction.
+        // SAFETY: The admitted streams cover this draw.
         unsafe {
             emit(
                 input,
                 [target.width, target.height],
-                fields.scale,
+                Transform::Metal,
                 output,
                 clip,
             )
@@ -382,7 +423,7 @@ struct VertexList {
 /// The draw owns count vertices and optional validity bytes. Only valid
 /// vertices need initialized positions. The output is separate, writable
 /// storage for three vertices per source triangle. The clip is exclusive.
-/// The native transform computes one coordinate with the original FP flags.
+/// The native comparison transform is pure.
 // SAFETY: Unique geometry.h export. Called after the vertex ring capacity check.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_vertices(
@@ -403,17 +444,25 @@ unsafe extern "C" fn pectin_vertices(
         strip,
     };
     // SAFETY: The comparison lends the same disjoint input and output ranges.
-    unsafe { emit(input, [width, height], transform, output, clip) }
+    unsafe {
+        emit(
+            input,
+            [width, height],
+            Transform::Reference(transform),
+            output,
+            clip,
+        )
+    }
 }
 
 /// # Safety
 /// Supply count live vertices and optional validity bytes. Only valid
 /// positions are read. The output has three slots per triangle, disjoint
-/// from the input and the exclusive clip. The transform must be pure.
+/// from the input and the exclusive clip.
 unsafe fn emit(
     input: VertexList,
     [width, height]: [u32; 2],
-    transform: extern "C" fn(f32, f32, f32) -> f32,
+    transform: Transform,
     output: *mut Vertex,
     clip: *mut Rect,
 ) -> u32 {
@@ -442,7 +491,8 @@ unsafe fn emit(
                 let dst = output.add(written);
                 vertices.add(i).copy_to_nonoverlapping(dst, 1);
                 let [x, y] = (&raw const (*dst).xy).read();
-                (&raw mut (*dst).xy).write([transform(x, sx, -1.0), transform(-y, sy, 1.0)]);
+                (&raw mut (*dst).xy)
+                    .write([transform.apply(x, sx, -1.0), transform.apply(-y, sy, 1.0)]);
             }
             written += 1;
         }

@@ -106,6 +106,7 @@ pub(crate) struct Surfaces {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Draw {
     pub clip: [i32; 4],
     pub clamp: [f32; 4],
@@ -116,14 +117,24 @@ pub(crate) struct Draw {
     pub colors: bool,
 }
 
-// Two triangles with white, premultiplied modulation and no second input.
-fn vertices(xy: [f32; 4], uv: [f32; 4]) -> Vertices {
-    [(0, 1), (2, 1), (0, 3), (2, 1), (2, 3), (0, 3)]
-        .map(|(x, y)| [xy[x], xy[y], uv[x], uv[y], 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+// Two triangles with white, premultiplied modulation.
+pub(crate) fn vertices(xy: [f32; 4], uv: [f32; 4], second: [f32; 4]) -> Vertices {
+    [(0, 1), (2, 1), (0, 3), (2, 1), (2, 3), (0, 3)].map(|(x, y)| {
+        [
+            xy[x], xy[y], uv[x], uv[y], second[x], second[y], 1.0, 1.0, 1.0, 1.0,
+        ]
+    })
 }
 
 impl Surfaces {
-    fn draw(self, clip: [i32; 4], clamp: [f32; 4], edge: i32, blend: i32, count: u32) -> Draw {
+    pub(crate) fn draw(
+        self,
+        clip: [i32; 4],
+        clamp: [f32; 4],
+        edge: i32,
+        blend: i32,
+        count: u32,
+    ) -> Draw {
         // MFWS_FMT_RGBA16F_RAW preserves linear samples during the copy.
         let format = if self.source == Format::Rgba16Float as i32 {
             6
@@ -145,7 +156,7 @@ impl Surfaces {
         let [x, y, w, h] = quad.area;
         let clip = [x, y, x.wrapping_add(w), y.wrapping_add(h)];
         let draw = self.draw(clip, quad.clamp, quad.edge, quad.blend, 6);
-        (draw, vertices(clip.map(|n| n as f32), quad.uv))
+        (draw, vertices(clip.map(|n| n as f32), quad.uv, [0.0; 4]))
     }
 
     pub(crate) fn damage(
@@ -156,7 +167,7 @@ impl Surfaces {
     ) -> Draw {
         for (index, rect) in rects.iter().enumerate() {
             let xy = rect.map(|n| n as f32);
-            emit(index, vertices(xy, xy));
+            emit(index, vertices(xy, xy, [0.0; 4]));
         }
         let clip = [0, 0, size[0] as i32, size[1] as i32];
         self.draw(clip, full_clamp(size), 1, 0, 6 * rects.len() as u32)

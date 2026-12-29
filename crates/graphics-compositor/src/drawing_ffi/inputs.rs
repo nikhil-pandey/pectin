@@ -21,7 +21,6 @@ pub(crate) struct Inputs {
     pub(crate) offsets: *const Point,
     pub(crate) taps: *const i32,
     pub(crate) valid: *const *const u8,
-    pub(crate) scale: extern "C" fn(f32, f32, f32) -> f32,
     format: i32,
     texture_fn: i32,
     divide_alpha: *const i32,
@@ -38,10 +37,7 @@ impl Inputs {
     /// # Safety
     /// Keep the validated draw alive through recording. Stage selection
     /// initialized texfn and target validation inspected the destination.
-    pub(super) unsafe fn project(
-        draw: super::Draw,
-        scale: extern "C" fn(f32, f32, f32) -> f32,
-    ) -> Self {
+    pub(super) unsafe fn project(draw: super::Draw) -> Self {
         let draw = draw.cast::<ClientDraw>();
         // SAFETY: Lend addresses for every other field, including the
         // vertices and both textures. Their consumers check which are active.
@@ -57,7 +53,6 @@ impl Inputs {
                 offsets: (&raw const (*draw).blur_off).cast(),
                 taps: &raw const (*draw).blur_taps,
                 valid: &raw const (*draw).vok,
-                scale,
                 format: (*draw).dst.fmt,
                 texture_fn: (*draw).texfn,
                 divide_alpha: &raw const (*draw).blur_div_a,

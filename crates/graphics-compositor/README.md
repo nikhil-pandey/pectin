@@ -56,6 +56,13 @@ reads. Tracking uses every vertex's UVs, including vertices outside the valid se
 valid vertices, retains the native floating-point contraction for the halo and gets the tiled RGBA16F size
 directly from [V3D](../graphics-v3d/src/compositor.rs).
 
+Vertex positions, blur halos and the display contrast offset use the same [Rust multiply-add](src/geometry_ffi.rs).
+The original ARM64 Clang build uses one rounding step at both `-O0` and `-O2`. The Intel build rounds the
+product separately. The production render table no longer contains a scale callback. The
+[geometry comparison](../../tests/graphics/geometry_parity.c) keeps its C callback because the host GCC
+reference rounds twice at `-O0` and once at `-O2` on ARM64. Both sides of that comparison use the same
+host compiler settings. Production vertices and blur crops also run in the offline compositor workload.
+
 The [draw fields](src/drawing_ffi/inputs.rs) also supply the active shader settings. Rust reads only the
 parameters required by the selected stages, including the copy rectangle and two-plane video matrix.
 The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. Both draws and scanout use
@@ -73,7 +80,7 @@ through submission. [The compositor header](../../graphics/compositor/mfws.h) at
 parameter array to the source surface. The native reference device retains the original calculations.
 
 The ARM64 compiler combines the multiply and add in each video row offset and the contrast offset.
-The [Rust boundary](src/color_ffi.rs) uses the ARM64 intrinsics for this single rounding because scalar
+The [matrix boundary](src/color_ffi.rs) uses the ARM64 intrinsics for this single rounding because scalar
 `mul_add` is unavailable in `no_std`. The Intel build keeps two rounding steps. Target assembly confirmed
 three double-precision and one single-precision fused operation on ARM64 and separate operations on Intel.
 A temporary replay matched 1,048,576 tint decodes, display programs and video matrices per profile.

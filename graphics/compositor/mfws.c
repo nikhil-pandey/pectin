@@ -1273,7 +1273,7 @@ static const struct pectin_render_ops g_render = {
    .select_target = select_target, .raster = raster_plan, .crop = blur_region,
    .emit = emit_draw, .encode = encode_draw, .destroy = destroy_recording,
 #else
-   .scale = scale_and_add, .pipelines = &g_pipelines, .touch = &g_touch, .full = &g_full,
+   .pipelines = &g_pipelines, .touch = &g_touch, .full = &g_full,
 #endif
    .trace = trace_blur,
 };

@@ -16,6 +16,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
+| `dispatchThreadgroups:threadsPerThreadgroup:` and [`rv_gpu_kernel`](../../graphics/compositor/mfws_glue.inc) | [WindowServer capture, downsampling, HDR and blur commands](src/kernel.rs) | Hold the uniform bindings, check dirty textures, copy opaque tap bytes and submit draws |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, transform vertices, allocate storage, copy bytes and retain and release each bound object |
@@ -218,6 +219,27 @@ vertices under AddressSanitizer and UndefinedBehaviorSanitizer. It checked doubl
 empty copies, the 96-rectangle limit, sequence returns, generation changes and damage calls. ARM64 and
 Intel reference objects stayed byte-identical with diagnostics on and off. Live blits, display colors
 and damage tracking on the 8 GB Pi 5 remain open.
+
+### WindowServer compute kernels
+
+The [kernel planner](src/kernel.rs) recognizes the hand-encoded QuartzCore compute names. The
+variable-blur pyramid still requires its AIR pipeline. A rejected kernel leaves the command encoder's
+existing dirty-output handling in place. Ordinary capture repeats the availability and target-lock
+check before accepting an empty copy. A [quarter-weight HDR capture](src/kernel/backdrop.rs) can replace
+a dirty destination only when it zeroes the full surface. The measured match checks the dispatch,
+quarter taps, interior bounds and sampling error at both ends of each axis.
+
+The [uniform adapter](src/kernel_ffi.rs) reads just the [active unaligned fields](native/kernel.h).
+The encoder copies the 96 opaque blur tap bytes before a surface bind can wait. A downsample with
+invalid optional weights still copies those values and disables filtering. The blur transform uses
+the original multiply-add rounding for each target. The order of the second multiply also matters on
+ARM64 when both multipliers carry different NaN payloads.
+
+A temporary replay under AddressSanitizer and UndefinedBehaviorSanitizer matched 524,288 dispatches
+per profile, including 104,537 GPU submissions at a simulated boundary. Another 65,536 blur commands
+matched the reference vertex bytes with competing quiet and signaling NaNs, infinities and zeros.
+The retained HDR matcher appears only in the native comparison build's dependency lists on ARM64
+and Intel. Live captures, blur rendering and dirty-output recovery on the 8 GB Pi 5 remain open.
 
 ### Argument buffers and vertex records
 

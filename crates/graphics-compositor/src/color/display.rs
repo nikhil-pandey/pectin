@@ -2,7 +2,8 @@
 //! from graphics/compositor/mfws.h and graphics/metal/device.m at 00a5ce1.
 
 use super::{PROGRAM_OPS, TONE};
-use crate::color_ffi::{row_offset, tone_offset};
+use crate::color_ffi::row_offset;
+use crate::geometry_ffi::scale_and_add;
 
 const STEP: usize = 7 * 4;
 pub(crate) const PARAMS: usize = PROGRAM_OPS as usize * STEP;
@@ -46,7 +47,7 @@ pub(crate) fn colors(white: f32, tint: Option<&Tint>, params: &mut [f32; PARAMS]
         let rest = 1.0 - tint.contrast;
         let scale = 1.0 / rest.max(1.0 / 256.0);
         params[0] = if tint.inverted != 0 { -scale } else { scale };
-        params[1] = tone_offset(params[0]);
+        params[1] = scale_and_add(params[0], -0.5, 0.5);
         program = TONE;
         step = 1;
         if matrix.is_none() && white <= 0.0 {

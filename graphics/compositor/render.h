@@ -33,8 +33,6 @@ struct pectin_render_ops {
    uint64_t (*keys)(void *, uint32_t *blocks, bool *unbounded);
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
 #else
-   /* Native contraction matches the vertex and crop expressions in geometry.h. */
-   float (*scale)(float coordinate, float factor, float halo);
    const struct pectin_pipelines *pipelines;
 #endif
    const struct pectin_draw_job *job;
@@ -112,14 +110,13 @@ CHECK_OP(trace, 96);
 CHECK_OP(encode, 80);
 CHECK_OP(destroy, 88);
 #else
-CHECK_OP(scale, 8);
-CHECK_OP(pipelines, 16);
-CHECK_OP(job, 24);
-CHECK_OP(blur, 32);
-CHECK_OP(touch, 40);
-CHECK_OP(full, 48);
-CHECK_OP(trace, 56);
-_Static_assert(sizeof(struct pectin_render_ops) == 64, "render operations");
+CHECK_OP(pipelines, 8);
+CHECK_OP(job, 16);
+CHECK_OP(blur, 24);
+CHECK_OP(touch, 32);
+CHECK_OP(full, 40);
+CHECK_OP(trace, 48);
+_Static_assert(sizeof(struct pectin_render_ops) == 56, "render operations");
 #endif
 #undef CHECK_OP
 #endif

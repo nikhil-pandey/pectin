@@ -520,6 +520,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/attachment.h"
 #include "../../crates/graphics-metal/native/draw.h"
+#include "../../crates/graphics-metal/native/kernel.h"
 #endif
 #ifndef PECTIN_METAL_TEXTURE_REFERENCE
 #include "../../crates/graphics-metal/native/texture.h"
@@ -4264,6 +4265,11 @@ static BOOL rv_gpu_clear(PectinV3DTexture *dstTex, float r, float g, float b, fl
 static BOOL rv_gpu_take_clear(PectinV3DTexture *t);
 static BOOL rv_gpu_blit_tex(PectinV3DTexture *src, NSUInteger sx, NSUInteger sy, NSUInteger w, NSUInteger h,
                             PectinV3DTexture *dst, NSUInteger dx, NSUInteger dy);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static int rv_gpu_kernel(PectinKernel kernel, PectinV3DTexture *src, PectinV3DTexture *dst,
+                         const uint8_t *u, NSUInteger ul, const uint8_t *u9, NSUInteger ul9,
+                         MTLSize grid, MTLSize group);
+#else
 static int rv_gpu_cs_copy_base_mip(PectinV3DTexture *src, PectinV3DTexture *dst, const uint8_t *u, NSUInteger ul);
 static int rv_gpu_cs_capture_ex(PectinV3DTexture *src, PectinV3DTexture *dst, const uint8_t *u, NSUInteger ul, int blendOver);
 static int rv_gpu_cs_capture_ds(PectinV3DTexture *src, PectinV3DTexture *dst,
@@ -4273,6 +4279,7 @@ static int rv_gpu_hdr_backdrop_quarter(PectinV3DTexture *src, PectinV3DTexture *
                                       MTLSize grid, MTLSize group);
 static int rv_gpu_cs_run_blur(const char *fn, PectinV3DTexture *src, PectinV3DTexture *dst,
                               const uint8_t *u, NSUInteger ul);
+#endif
 
 /* GPU memory of a buffer. A buffer normally is a BO. One without (newBufferWithBytesNoCopy:
  * wraps memory the application owns, e.g. a constant table in a framework's binary; or a
@@ -6703,7 +6710,12 @@ fail:
             }
             PectinV3DTexture *t0 = _boundTexs[0], *t1 = _boundTexs[1];
             int done = 0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            const PectinKernel kernel = pectin_metal_kernel(cfn);
+            if (kernel.kind == PectinKernelClear && t0 && t0->_contents) {
+#else
             if (!strcmp(cfn, "compute_clear") && t0 && t0->_contents) {
+#endif
                 /* no GPU clear: t0 holds stale data, marked like the output of any kernel not run */
                 rv_cs_mark(t0->_contents, rv_gpu_clear(t0, 0.0f, 0.0f, 0.0f, 0.0f) ? 0 : 1);
                 return;
@@ -6715,6 +6727,21 @@ fail:
                 if (sSwzCs++ < 4) pectin_public_log("WindowServer compute kernel on a swizzled or not 2D texture without its "
                                                    "AIR pipeline: not run (the hand kernels read 2D stored channels)");
             } else if (t0 && !rv_cs_dirty(t0->_contents)) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+                /* The variable-blur pyramid still requires AIR. Unsupported names reach the same
+                 * availability check and dirty-output path as an unrecognized blur kernel. */
+                if (kernel.kind != PectinKernelNativeOnly) {
+                    const uint8_t *u9 = NULL; NSUInteger ul9 = 0;
+                    if (kernel.kind == PectinKernelHDR || kernel.kind == PectinKernelDownsample) {
+                        if (_inlineLens[9]) { u9 = _inlineBytes[9]; ul9 = _inlineLens[9]; }
+                        else if (_boundBufs[9] && _boundBufs[9]->_contents && _boundOffs[9] < _boundBufs[9]->_length) {
+                            u9 = (const uint8_t *)_boundBufs[9]->_contents + _boundOffs[9];
+                            ul9 = _boundBufs[9]->_length - _boundOffs[9];
+                        }
+                    }
+                    done = rv_gpu_kernel(kernel, t0, t1, u, ul, u9, ul9, grid, tg);
+                }
+#else
                 if (pectin_has_prefix(cfn, "variable_blur_downsample_compute") ||
                     !strcmp(cfn, "variable_blur_copy_base_mip_compute")) {
                     /* Variable-blur pyramid kernels run natively on V3D via _pso->_mfcs above;
@@ -6738,6 +6765,7 @@ fail:
                 } else {
                     done = rv_gpu_cs_run_blur(cfn, t0, t1, u, ul);
                 }
+#endif
             }
             if (done) { rv_cs_mark(t1->_contents, 0); return; }
         }

@@ -1,7 +1,7 @@
 //! Texture footprints and tile coverage for WindowServer draws.
 #![forbid(unsafe_code)]
 
-use crate::geometry_ffi::{ceilf, floorf};
+use crate::geometry_ffi::{Transform, ceilf, floorf};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -148,8 +148,7 @@ pub fn footprint(
     offsets: &[Point],
     size: [u32; 2],
     normalized: bool,
-    // The blur path uses the same contraction settings as the native draw code.
-    blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
+    crop: Option<Transform>,
 ) -> Option<Rect> {
     let mut bounds = Bounds {
         low: [f32::INFINITY; 2],
@@ -172,9 +171,13 @@ pub fn footprint(
         let scale = if normalized { extent } else { 1.0 };
         let low = bounds.low[i] - radius[i];
         let high = bounds.high[i] + radius[i];
-        let (start, end) = match blur_scale {
-            Some(pad) => (pad(low, scale, -1.0), ceilf(pad(high, scale, 1.0))),
-            None => (floorf(low * scale) - 1.0, ceilf(high * scale) + 1.0),
+        let (start, end) = if let Some(transform) = crop {
+            (
+                transform.apply(low, scale, -1.0),
+                ceilf(transform.apply(high, scale, 1.0)),
+            )
+        } else {
+            (floorf(low * scale) - 1.0, ceilf(high * scale) + 1.0)
         };
         (
             start.max(0.0).min(extent - 1.0) as i32,
@@ -183,7 +186,7 @@ pub fn footprint(
     };
     let (mut x0, x1) = axis(0);
     let (y0, y1) = axis(1);
-    if blur_scale.is_some() {
+    if crop.is_some() {
         x0 &= !7; // 64-byte alignment for the RGBA16F TFU source
         if x1 <= x0 || y1 <= y0 {
             return None;
