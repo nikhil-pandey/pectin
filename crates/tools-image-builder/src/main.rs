@@ -5,6 +5,7 @@
 mod boot_args;
 mod layout;
 mod memory;
+mod stage1;
 #[cfg(test)]
 mod tests;
 
@@ -52,13 +53,15 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     let [command, fields @ ..] = args.as_slice() else {
         return boot_arguments();
     };
-    if matches!(command.as_str(), "memory" | "kernel") {
+    if matches!(command.as_str(), "memory" | "kernel" | "patches") {
         let values = fields
             .iter()
             .map(|field| field.parse())
             .collect::<Result<Vec<_>, _>>()?;
         let mut output = io::stdout().lock();
-        if command == "memory" {
+        if command == "patches" {
+            output.write_all(stage1::patches(&values)?.join("\0").as_bytes())?;
+        } else if command == "memory" {
             let plan = memory::reservations(&values)?;
             output.write_all(plan.map(u64::to_le_bytes).as_flattened())?;
         } else {

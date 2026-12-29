@@ -6,11 +6,23 @@ IMAGE_SRCS = [
     "src/layout.rs",
     "src/main.rs",
     "src/memory.rs",
+    "src/stage1.rs",
+]
+
+STAGE1_TEMPLATES = [
+    "native/dynamic_ram.S.in",
+    "native/firmware_fdt.S.in",
+    "native/identity.S.in",
+    "native/patch_identity.S.in",
+    "native/query_identity.S.in",
+    "native/static_ram.S.in",
+    "native/timebase.S.in",
 ]
 
 rust_binary(
     name = "tools-image-builder",
     srcs = IMAGE_SRCS,
+    compile_data = STAGE1_TEMPLATES,
     crate_name = "pectin_tools_image_builder",
     edition = "2024",
 )
@@ -19,6 +31,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = IMAGE_SRCS + ["src/tests.rs"],
+    compile_data = STAGE1_TEMPLATES,
     crate_root = "src/main.rs",
     edition = "2024",
 )

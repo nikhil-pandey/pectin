@@ -20,6 +20,22 @@ payloads. Both commands take decimal integers and return little-endian 64-bit wo
   the physical frame address and its offset in the kernel. The packer checks the frame bytes in the loaded image.
   Stage 1 uses the guard when checking RAM detected from the board revision.
 
+## Stage 1 device tree patches
+
+The `patches` command renders the [ARM64 templates](native/) from `kernel/pack.py` at `cc34ed2`. The
+[generator](src/stage1.rs) takes decimal integers in the following order.
+
+1. Tree address, firmware FDT offset, EL2 address and packed timer frequency in Hz.
+2. The root clock offset, then the timebase and fixed frequency offsets for each of four CPUs. The root
+   takes a single word. The CPU fields each take two aligned word stores while the MMU is off.
+3. When OTP identity is enabled, the dynamic RAM flag, physical base, framebuffer and panic sizes, guard,
+   boot argument address, mailbox buffer and register addresses. Eleven tree offsets follow for the serial,
+   MLB serial, unique chip ID, die ID, chip ID, board ID, DRAM size, memory, panic region, framebuffer and seed.
+
+The six NUL-separated fragments are the identity query, identity patch, firmware FDT patch, timer patch,
+RAM patch and identity helpers. Disabled fragments stay empty. The packer checks the property widths and
+offsets before calling the tool and interleaves the fragments with payload transfers before assembly.
+
 ## ARM boot arguments
 
 The packer sends eleven little-endian 64-bit integers in the field order of [BootArguments](src/boot_args.rs),

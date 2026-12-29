@@ -1,0 +1,204 @@
+
+/* Query VideoCore Property Mailbox tags 0x00010002 (board rev) and 0x00010004 (64-bit serial).
+ * Output: x28 = 64-bit OTP serial (0 on failure), w19 = 32-bit board rev.
+ * Preserves x20..x27. */
+id_mbox_query:
+    mov     x28, #0
+    mov     w19, #0
+    ldr     x4, ={buffer:#x}
+    ldr     x5, ={mailbox:#x}
+    adr     x6, mbox_id_req
+    mov     x7, #0
+1:  ldr     w0, [x6, x7]
+    str     w0, [x4, x7]
+    add     x7, x7, #4
+    cmp     x7, #48
+    b.lo    1b
+    dc      civac, x4
+    dsb     sy
+
+    /* Drain any stale RX words before sending */
+    mov     w7, #64
+2:  ldr     w0, [x5, #0x18]
+    tbnz    w0, #30, 3f
+    ldr     w1, [x5, #0x00]
+    subs    w7, w7, #1
+    b.ne    2b
+
+3:  mov     w7, #0x40000
+4:  ldr     w0, [x5, #0x18]
+    tbz     w0, #31, 5f
+    subs    w7, w7, #1
+    b.ne    4b
+    ret
+5:  orr     w0, w4, #0xc0000000       /* uncached VC bus alias */
+    orr     w0, w0, #8                /* Property Channel 8 */
+    str     w0, [x5, #0x20]
+    dsb     sy
+
+    mov     w7, #0x100000
+6:  ldr     w0, [x5, #0x18]
+    tbnz    w0, #30, 7f
+    ldr     w1, [x5, #0x00]
+    and     w2, w1, #0xf
+    cmp     w2, #8
+    b.eq    8f
+7:  subs    w7, w7, #1
+    b.ne    6b
+    ret
+8:  dc      ivac, x4
+    dsb     sy
+    ldr     w0, [x4, #4]
+    ldr     w1, =0x80000000
+    cmp     w0, w1
+    b.ne    9f
+    ldr     w19, [x4, #20]            /* tag 0x00010002 board_rev */
+    ldr     w0, [x4, #36]             /* tag 0x00010004 serial lo */
+    ldr     w1, [x4, #40]             /* tag 0x00010004 serial hi */
+    orr     x28, x0, x1, lsl #32
+9:  ret
+
+/* SplitMix64(x0) -> x0; clobbers x1 */
+id_mix64:
+    ldr     x1, =0x9e3779b97f4a7c15
+    add     x0, x0, x1
+    eor     x0, x0, x0, lsr #30
+    ldr     x1, =0xbf58476d1ce4e5b9
+    mul     x0, x0, x1
+    eor     x0, x0, x0, lsr #27
+    ldr     x1, =0x94d049bb133111eb
+    mul     x0, x0, x1
+    eor     x0, x0, x0, lsr #31
+    ret
+
+/* Patch Pi 5 OTP identity (x28=serial64, w19=board_rev) into DeviceTree @ DT_PA.
+ * All multi-byte stores use 32-bit accesses (Apple DT properties are 4-byte aligned).
+ * Preserves x20..x27. */
+id_patch_dt:
+    cbz     x28, id_patch_ret
+    mov     x12, x30                  /* save return address (no stack needed) */
+    ldr     x9, ={tree:#x}
+
+    /* /chosen/unique-chip-id (8B) and /chosen/die-id (8B) -> XNU computes UUIDv5 + UDID */
+    lsr     x3, x28, #32
+    ldr     x1, ={unique_id:#x}
+    add     x0, x9, x1
+    str     w28, [x0, #0]
+    str     w3,  [x0, #4]
+    ldr     x1, ={die:#x}
+    add     x0, x9, x1
+    str     w28, [x0, #0]
+    str     w3,  [x0, #4]
+
+    /* /chosen/chip-id = 0x00002712 (BCM2712) and /chosen/board-id = board_rev */
+    ldr     x1, ={chip:#x}
+    ldr     w2, =0x00002712
+    str     w2, [x9, x1]
+    cbz     w19, 1f
+    ldr     x1, ={board:#x}
+    str     w19, [x9, x1]
+1:
+    /* Publish the full OTP serial as 16 lowercase hex digits. */
+    adr     x14, id_hex
+    ldr     x1, ={serial:#x}
+    add     x4, x9, x1
+    mov     x5, #16
+    mov     x6, x28
+2:  and     x7, x6, #0xf
+    ldrb    w2, [x14, x7]
+    sub     x5, x5, #1
+    strb    w2, [x4, x5]
+    lsr     x6, x6, #4
+    cbnz    x5, 2b
+    strb    wzr, [x4, #16]
+
+    /* 17-char MLB serial: "P5" + 8 chars from m1 + 7 chars from splitmix64(serial64 ^ (rev<<17)) */
+    mov     x0, x28
+    bl      id_mix64
+    mov     x13, x0
+    uxtw    x0, w19
+    eor     x0, x28, x0, lsl #17
+    bl      id_mix64
+    mov     x15, x0                   /* m2 */
+    adr     x14, id_alph
+    ldr     x1, ={mlb:#x}
+    add     x4, x9, x1
+    mov     w2, #0x50                 /* P */
+    strb    w2, [x4, #0]
+    mov     w2, #0x35                 /* 5 */
+    strb    w2, [x4, #1]
+    mov     x5, #2
+    mov     x6, x13
+3:  and     x7, x6, #31
+    ldrb    w2, [x14, x7]
+    strb    w2, [x4, x5]
+    lsr     x6, x6, #5
+    add     x5, x5, #1
+    cmp     x5, #10
+    b.lo    3b
+    mov     x6, x15
+4:  and     x7, x6, #31
+    ldrb    w2, [x14, x7]
+    strb    w2, [x4, x5]
+    lsr     x6, x6, #5
+    add     x5, x5, #1
+    cmp     x5, #17
+    b.lo    4b
+    strb    wzr, [x4, #17]
+
+    adr     x0, msg_id_active
+    bl      puts
+    mov     x30, x12
+id_patch_ret:
+    ret
+
+/* Seed /device-tree/chosen/random-seed (256B) from BCM2712 iproc-rng200 @ 0x107d208000.
+ * XORs 64 hardware-generated 32-bit words into the DT random-seed so each boot receives
+ * fresh hardware entropy while preserving the pack-time seed on timeout.
+ * Preserves x20..x28. */
+trng_seed_dt:
+    mov     x12, x30
+    ldr     x9, =0x107d208000
+    ldr     w0, [x9, #0x00]           /* RNG_CTRL */
+    orr     w0, w0, #1                /* RNG_RBGEN enable */
+    str     w0, [x9, #0x00]
+    dsb     sy
+    ldr     x4, ={tree:#x}
+    ldr     x1, ={seed:#x}
+    add     x4, x4, x1                /* dst = DT_PA + off_rnd */
+    mov     w5, #64                   /* 64 * 4 = 256 bytes */
+    mov     w6, #0                    /* words mixed */
+1:  mov     w7, #0x10000              /* bounded poll per word */
+2:  ldr     w0, [x9, #0x24]           /* RNG_FIFO_COUNT */
+    ands    w0, w0, #0xff
+    b.ne    3f
+    subs    w7, w7, #1
+    b.ne    2b
+    b       4f
+3:  ldr     w1, [x9, #0x20]           /* RNG_FIFO_DATA */
+    ldr     w2, [x4]
+    eor     w2, w2, w1
+    str     w2, [x4], #4
+    add     w6, w6, #1
+    subs    w5, w5, #1
+    b.ne    1b
+4:  cbz     w6, 5f
+    adr     x0, msg_trng_ok
+    bl      puts
+5:  mov     x30, x12
+    ret
+
+.balign 16
+mbox_id_req:
+    .word 48, 0
+    .word 0x00010002, 4, 0, 0
+    .word 0x00010004, 8, 0, 0, 0
+    .word 0
+
+id_hex:      .ascii "0123456789abcdef"
+id_alph:     .ascii "0123456789ABCDEFGHJKLMNPQRSTVWXY"
+msg_id_active: .ascii "[pectin:boot] factory serial published"
+    .byte 13, 10, 0
+msg_trng_ok: .ascii "[pectin:boot] iproc-rng200 seeded /chosen/random-seed (256B)"
+    .byte 13, 10, 0
+.balign 4

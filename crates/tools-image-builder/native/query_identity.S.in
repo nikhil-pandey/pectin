@@ -1,0 +1,5 @@
+
+    /* Query Pi 5 OTP board revision (0x00010002) & 64-bit unique serial (0x00010004)
+     * via independent VideoCore Property Mailbox call (works even headless).
+     * Results saved in x28 (64-bit serial) and w19 (32-bit board rev). */
+    bl      id_mbox_query

@@ -1,0 +1,4 @@
+
+    /* Patch live Pi 5 OTP identity and hardware TRNG seed into DeviceTree in RAM at {tree:#x} */
+    bl      id_patch_dt
+    bl      trng_seed_dt

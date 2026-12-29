@@ -1,0 +1,20 @@
+
+    /* Static-RAM mode (--no-dynamic-ram): only raise memSizeActual + dram-size to installed RAM. */
+    tbz     w19, #23, memsize_skip
+    ubfx    w0, w19, #20, #3
+    cmp     w0, #7
+    b.eq    memsize_skip
+    mov     x1, #0x10000000
+    lsl     x1, x1, x0
+    ldr     x2, ={arguments:#x}
+    ldr     x3, [x2, #0x478]
+    cmp     x1, x3
+    b.ls    memsize_skip
+    str     x1, [x2, #0x478]
+    ldr     x4, ={tree:#x}
+    ldr     x5, ={dram:#x}
+    add     x4, x4, x5
+    lsr     x5, x1, #32
+    str     w1, [x4, #0]
+    str     w5, [x4, #4]
+memsize_skip:

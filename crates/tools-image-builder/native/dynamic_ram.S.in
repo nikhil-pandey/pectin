@@ -1,0 +1,86 @@
+
+    /* Dynamic 2/4/8/16 GB RAM auto-detection from OTP board revision (w19):
+     *   new-style (bit 23 = 1), MEMSIZE[22:20] in 3..6 -> 256 MiB << n (2 / 4 / 8 / 16 GiB).
+     * Computes exact board-matched layout identical to static pack-time builds:
+     *   mem_size       = installed_ram - 0x44000000
+     *   fb_fallback_pa = PHYS_BASE + mem_size - 0x800000
+     *   panic_pa       = fb_fallback_pa - PANIC_SIZE
+     *   managed_mem    = panic_pa - PHYS_BASE  (== mem_size - 0x900000)
+     * Patches boot_args (memSize, fallback video.v_baseAddr, memSizeActual) and DeviceTree
+     * (/memory reg size, /pram reg base, /chosen/memory-map/Framebuffer base, /chosen dram-size)
+     * consistently so one kernel_2712.img boots every Pi 5 / CM5 RAM configuration.
+     * DT stores use aligned 32-bit writes (MMU is off). Falls back to pack-time layout if w19 invalid. */
+    tbz     w19, #23, memsize_skip
+    ubfx    w0, w19, #20, #3
+    cmp     w0, #3
+    b.lo    memsize_skip
+    cmp     w0, #6
+    b.hi    memsize_skip
+    mov     x1, #0x10000000           /* 256 MiB */
+    lsl     x1, x1, x0                /* x1 = installed_ram (2/4/8/16 GiB) */
+    ldr     x3, =0x44000000
+    sub     x6, x1, x3                /* x6 = mem_size = installed_ram - 0x44000000 */
+    ldr     x3, ={physical:#x}
+    add     x9, x3, x6
+    ldr     x5, ={framebuffer_size:#x}
+    sub     x9, x9, x5                /* x9 = fb_fallback_pa = PHYS_BASE + mem_size - 8 MiB */
+    ldr     x5, ={panic_size:#x}
+    sub     x8, x9, x5                /* x8 = panic_pa = fb_fallback_pa - PANIC_SIZE */
+    sub     x7, x8, x3                /* x7 = managed_mem = panic_pa - PHYS_BASE */
+    /* Guard: panic_pa must stay strictly above top_kd + 16 MiB */
+    ldr     x5, ={guard:#x}
+    cmp     x8, x5
+    b.ls    memsize_skip
+
+    /* Patch boot_args @ {arguments:#x} (8-byte aligned fields) */
+    ldr     x2, ={arguments:#x}
+    str     x7, [x2, #24]             /* boot_args.memSize = managed_mem */
+    str     x9, [x2, #40]             /* boot_args.Video.v_baseAddr = fb_fallback_pa (overridden later if HDMI active) */
+    str     x1, [x2, #0x478]          /* boot_args.memSizeActual = installed_ram */
+
+    /* Patch DeviceTree @ {tree:#x} (4-byte aligned 32-bit writes, MMU off) */
+    ldr     x4, ={tree:#x}
+    ldr     x5, ={dram:#x}
+    add     x10, x4, x5
+    lsr     x5, x1, #32
+    str     w1, [x10, #0]             /* /chosen dram-size lo */
+    str     w5, [x10, #4]             /* /chosen dram-size hi */
+
+    ldr     x5, ={memory_size:#x}
+    add     x10, x4, x5
+    lsr     x5, x7, #32
+    str     w7, [x10, #0]             /* /memory reg size lo */
+    str     w5, [x10, #4]             /* /memory reg size hi */
+
+    ldr     x5, ={panic:#x}
+    add     x10, x4, x5
+    lsr     x5, x8, #32
+    str     w8, [x10, #0]             /* /pram reg base lo */
+    str     w5, [x10, #4]             /* /pram reg base hi */
+
+    ldr     x5, ={framebuffer:#x}
+    add     x10, x4, x5
+    lsr     x5, x9, #32
+    str     w9, [x10, #0]             /* /chosen/memory-map/Framebuffer base lo */
+    str     w5, [x10, #4]             /* /chosen/memory-map/Framebuffer base hi */
+
+    /* Print detected DRAM size on UART (w0 still holds MEMSIZE 3..6) */
+    cmp     w0, #3
+    b.eq    memsize_msg_2g
+    cmp     w0, #4
+    b.eq    memsize_msg_4g
+    cmp     w0, #5
+    b.eq    memsize_msg_8g
+    adr     x0, msg_dram_16g
+    b       memsize_print
+memsize_msg_2g:
+    adr     x0, msg_dram_2g
+    b       memsize_print
+memsize_msg_4g:
+    adr     x0, msg_dram_4g
+    b       memsize_print
+memsize_msg_8g:
+    adr     x0, msg_dram_8g
+memsize_print:
+    bl      puts
+memsize_skip:

@@ -1,0 +1,40 @@
+
+    /* The Pi firmware enters kernel_2712.img with x0 = its flattened device tree (Linux arm64
+     * boot protocol), saved in x17 at real_start. Record <pa, totalsize> in /chosen/firmware-fdt
+     * if it is a valid FDT lying entirely below the EL2 stub (DRAM XNU never manages, which
+     * Stage-1 does not overwrite). MMU off: aligned 32-bit accesses only. */
+    ldr     x9, ={tree:#x}
+    ldr     x1, ={offset:#x}
+    add     x9, x9, x1
+    cbz     x17, fdt_none
+    tst     x17, #7
+    b.ne    fdt_none
+    ldr     x2, ={el2:#x}
+    cmp     x17, x2
+    b.hs    fdt_none
+    ldr     w3, [x17, #0]
+    ldr     w4, =0xedfe0dd0           /* 0xd00dfeed big-endian */
+    cmp     w3, w4
+    b.ne    fdt_none
+    ldr     w5, [x17, #4]
+    rev     w5, w5                    /* totalsize */
+    cmp     w5, #0x28
+    b.lo    fdt_none
+    mov     w6, #0x100000
+    cmp     w5, w6
+    b.hi    fdt_none
+    add     x6, x17, w5, uxtw
+    cmp     x6, x2
+    b.hi    fdt_none
+    str     w17, [x9, #0]
+    lsr     x7, x17, #32
+    str     w7, [x9, #4]
+    str     w5, [x9, #8]
+    str     wzr, [x9, #12]
+    adr     x0, msg_fdt_ok
+    bl      puts
+    b       fdt_done
+fdt_none:
+    adr     x0, msg_fdt_none
+    bl      puts
+fdt_done:
