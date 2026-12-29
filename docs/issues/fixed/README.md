@@ -119,3 +119,5 @@ reference when evaluating the effect of the rewrite.
 | P085 | [Keep the HDMI AVI packet builder from using x18](085-display-copy.md) | Build | `2d23b15` | Confirmed | Host only |
 | P087 | [Keep camera UVC copies from using x18](087-camera-copy.md) | Build | `746b260` | Confirmed | Host only |
 | P088 | [Keep panic calls and x18 out of the display hotplug driver](088-display-client.md) | Build | `6201eaf` | Confirmed | Host only |
+| P089 | [Keep the division panic handler out of the NVMe revision formatter](089-nvme-revision.md) | Build | `5450b71` | Confirmed | Host only |
+| P090 | [Keep Wi-Fi station copies from using x18](090-wifi-copy.md) | Build | `09bc6e2` | Confirmed | Host only |
