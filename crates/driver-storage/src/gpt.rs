@@ -1,18 +1,17 @@
 //! SD snapshot scan and recorded partition match from partition_map.hpp and boot_device.cpp.
 #![forbid(unsafe_code)]
 
+pub mod card;
 #[cfg(test)]
 mod tests;
 
-const SECTOR: usize = 512;
+pub const SECTOR: usize = 512;
 // APFS type 7C3457EF-0000-11AA-AA11-00306543ECAC, in GPT byte order.
 const APFS: [u8; 16] = [
     0xef, 0x57, 0x34, 0x7c, 0x00, 0x00, 0xaa, 0x11, 0xaa, 0x11, 0x00, 0x30, 0x65, 0x43, 0xec, 0xac,
 ];
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Table {
+struct Table {
     pub start: u64,
     pub count: u32,
     pub width: u32,
@@ -33,7 +32,7 @@ fn read64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(*bytes.get(offset..)?.first_chunk()?))
 }
 
-pub fn table(header: &[u8]) -> Option<Table> {
+fn table(header: &[u8]) -> Option<Table> {
     if header.first_chunk()? != b"EFI PART" {
         return None;
     }
@@ -55,7 +54,7 @@ pub fn root_entry(entry: &[u8; 32], uuid: &[u8; 16]) -> bool {
 
 /// Scan only complete, potentially unaligned entries in the supplied sectors.
 /// The on-disk table can extend past the snapshot or straddle sector boundaries.
-pub fn prefix(disk: &[u8], mut root: impl FnMut(&[u8]) -> bool) -> Partitions {
+pub fn prefix(disk: &[u8], recorded: Option<&[u8; 16]>) -> Partitions {
     let mut result = Partitions::default();
     let Some(header) = disk.get(SECTOR..2 * SECTOR) else {
         return result;
@@ -81,7 +80,10 @@ pub fn prefix(disk: &[u8], mut root: impl FnMut(&[u8]) -> bool) -> Partitions {
             continue;
         }
         result.has_apfs = true;
-        if root(entry) {
+        if let Some(uuid) = recorded
+            && let Some(fields) = entry.first_chunk()
+            && root_entry(fields, uuid)
+        {
             result.has_root = true;
             break;
         }

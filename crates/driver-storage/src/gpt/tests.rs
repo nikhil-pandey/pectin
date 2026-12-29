@@ -24,11 +24,18 @@ fn snapshot() {
     entry[32..40].copy_from_slice(&40u64.to_le_bytes());
     entry[40..48].copy_from_slice(&54u64.to_le_bytes());
 
-    let recorded = |entry: &[u8]| entry[16] == 7;
+    let mut uuid = [0; 16];
+    uuid[0] = 7;
+    let recorded = Some(&uuid);
     assert!(!prefix(&disk[..3 * 512], recorded).has_apfs);
     assert!(prefix(&disk[..4 * 512], recorded).has_root);
     disk[offset + 40..offset + 48].copy_from_slice(&39u64.to_le_bytes());
     assert!(!prefix(&disk[..4 * 512], recorded).has_root);
     disk[512 + 72..512 + 80].copy_from_slice(&u64::MAX.to_le_bytes());
     assert!(!prefix(disk, recorded).has_apfs);
+}
+
+#[test]
+fn partition_checksum() {
+    assert_eq!(super::card::checksum(b"123456789"), 0xcbf4_3926);
 }

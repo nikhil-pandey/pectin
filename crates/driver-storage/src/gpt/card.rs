@@ -1,11 +1,70 @@
 //! In-memory GPT recovery from drivers/storage/sdhci/card_layout.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
-const SECTOR: usize = 512;
-const PREFIX: usize = 34;
-const BACKUP: usize = 33;
+use super::{Partitions, SECTOR, Table, prefix, table};
+
+pub const PREFIX: usize = 34;
+pub const BACKUP: usize = 33;
 const ENTRIES: usize = (BACKUP - 1) * SECTOR;
 pub type Snapshot = [u8; (PREFIX + BACKUP) * SECTOR];
+
+#[repr(u32)]
+pub enum Repair {
+    None,
+    Refused,
+    Failed,
+    Written,
+}
+
+pub enum Transfer {
+    ReadPrefix,
+    ReadBackup(u64),
+    WritePrimary,
+}
+
+/// The controller lends only initialized sectors between completed transfers.
+pub trait Card {
+    fn transfer(&mut self, request: Transfer) -> bool;
+    fn bytes(&mut self) -> &mut [u8];
+}
+
+/// Inspect the first 34 sectors under the SD controller lock. Repair is opt-in
+/// and requires room for the separate 33-sector backup in the same buffer.
+pub fn inspect(
+    card: &mut impl Card,
+    blocks: u64,
+    requested: bool,
+    outcome: &mut Repair,
+    recorded: Option<&[u8; 16]>,
+) -> Partitions {
+    *outcome = if requested {
+        Repair::Refused
+    } else {
+        Repair::None
+    };
+    if blocks < PREFIX as u64 || !card.transfer(Transfer::ReadPrefix) {
+        return Partitions::default();
+    }
+    if requested
+        && let Some(front) = card.bytes().first_chunk()
+        && backup(front, blocks)
+        && card.transfer(Transfer::ReadBackup(blocks - BACKUP as u64))
+        && let Some(snapshot) = card.bytes().first_chunk_mut()
+        && reconstruct(snapshot, blocks)
+    {
+        *outcome = if card.transfer(Transfer::WritePrimary) {
+            Repair::Written
+        } else {
+            Repair::Failed
+        };
+        // Classify only the bytes read back, even when the write failed.
+        if !card.transfer(Transfer::ReadPrefix) {
+            return Partitions::default();
+        }
+    }
+    let front = card.bytes().get(..PREFIX * SECTOR).unwrap_or_default();
+    prefix(front, recorded)
+}
 
 pub fn checksum(data: &[u8]) -> u32 {
     // Reflected CRC-32, one nibble per lookup.
@@ -23,15 +82,22 @@ pub fn checksum(data: &[u8]) -> u32 {
     !value
 }
 
-pub fn backup(front: &[u8; 2 * SECTOR], blocks: u64) -> bool {
+fn backup(front: &[u8; 2 * SECTOR], blocks: u64) -> bool {
     blocks > (PREFIX + BACKUP) as u64 && front.iter().all(|&byte| byte == 0)
 }
 
-// The native caller passes the backup table geometry from storage::gpt::Table::parse.
 // Keep scratch mutations on failure, but never synthesize or change a partition entry.
-pub fn reconstruct(data: &mut Snapshot, blocks: u64, start: u64, count: u32, width: u32) -> bool {
+fn reconstruct(data: &mut Snapshot, blocks: u64) -> bool {
     let (front, tail) = data.split_at_mut(PREFIX * SECTOR);
     let (entries, header) = tail.split_at_mut(ENTRIES);
+    let Some(Table {
+        start,
+        count,
+        width,
+    }) = table(header)
+    else {
+        return false;
+    };
     // GPT fields are naturally spaced within the header even on an unaligned medium.
     let (words, _) = header.as_chunks::<4>();
     let (longs, _) = header.as_chunks::<8>();

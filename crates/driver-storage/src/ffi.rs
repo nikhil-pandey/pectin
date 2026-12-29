@@ -4,6 +4,8 @@
     reason = "Native callbacks, borrowed disk and firmware bytes, C linkage and kernel trap"
 )]
 
+mod card;
+
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::{ptr, slice};
@@ -12,7 +14,7 @@ use crate::block::{self, Chunk, Measurement, Progress, Query};
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{Firmware, HdmiAudioNode};
-use crate::gpt::{self, Partitions, Table};
+use crate::gpt::{Partitions, card::Repair};
 
 const _: () = {
     assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);
@@ -23,12 +25,9 @@ const _: () = {
     assert!(offset_of!(Progress, bytes) == 0 && offset_of!(Progress, complete) == 8);
     assert!(size_of::<Measurement>() == 16 && align_of::<Measurement>() == 8);
     assert!(offset_of!(Measurement, value) == 0 && offset_of!(Measurement, valid) == 8);
-    assert!(size_of::<Table>() == 16 && align_of::<Table>() == 8);
-    assert!(
-        offset_of!(Table, start) == 0
-            && offset_of!(Table, count) == 8
-            && offset_of!(Table, width) == 12
-    );
+    assert!(size_of::<Repair>() == 4 && align_of::<Repair>() == 4);
+    assert!(Repair::None as u32 == 0 && Repair::Refused as u32 == 1);
+    assert!(Repair::Failed as u32 == 2 && Repair::Written as u32 == 3);
     assert!(size_of::<Partitions>() == 2 && align_of::<Partitions>() == 1);
     assert!(offset_of!(Partitions, has_apfs) == 0 && offset_of!(Partitions, has_root) == 1);
     assert!(size_of::<HdmiAudioNode>() == 28 && align_of::<HdmiAudioNode>() == 4);
@@ -130,45 +129,6 @@ pub extern "C" fn pectin_storage_raw_blocks(size: u64, block_size: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_storage_raw_range(lba: u64, count: u32, total: u64) -> bool {
     block::raw_range(lba, count, total)
-}
-
-/// # Safety
-/// Lend at least the first 88 initialized bytes of a GPT header immutably.
-// SAFETY: Table::parse receives a completed sector read, without alignment requirements.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_table(header: &[u8; 88]) -> Table {
-    gpt::table(header).unwrap_or_default()
-}
-
-/// # Safety
-/// For three or more sectors, lend all sectors in one immutable allocation.
-/// Supply a live, non-throwing matcher reading only the current entry until return.
-// SAFETY: storage.hpp lends a completed disk snapshot and stack-local matcher.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_prefix(
-    data: *const u8,
-    sectors: u32,
-    context: *mut c_void,
-    root: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
-) -> Partitions {
-    if sectors < 3 {
-        return Partitions::default();
-    }
-    // SAFETY: Each supplied sector contains 512 initialized bytes. The u32
-    // count times 512 fits isize on the 64-bit driver and host.
-    let disk = unsafe { slice::from_raw_parts(data, sectors as usize * 512) };
-    gpt::prefix(disk, |entry| {
-        // SAFETY: The callback receives a complete entry of at least 128 bytes.
-        unsafe { root(context, entry.as_ptr()) }
-    })
-}
-
-/// # Safety
-/// Lend the type and partition GUID bytes and recorded GPT UUID immutably.
-// SAFETY: boot_device.cpp supplies a complete GPT entry and the 16-byte record.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_root_entry(entry: &[u8; 32], uuid: &[u8; 16]) -> bool {
-    gpt::root_entry(entry, uuid)
 }
 
 /// # Safety

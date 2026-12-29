@@ -74,34 +74,12 @@ inline bool direct(uint64_t address, bool write) noexcept {
 
 namespace gpt {
 
-struct Table {
-    uint64_t start;
-    uint32_t count, width;
-    static Table parse(const uint8_t *header) noexcept;
-};
-
 struct Partitions {
     bool hasApfs, hasRoot;
 };
 
-static_assert(sizeof(Table) == 16 && alignof(Table) == 8);
-static_assert(offsetof(Table, start) == 0 && offsetof(Table, count) == 8 && offsetof(Table, width) == 12);
 static_assert(sizeof(Partitions) == 2 && alignof(Partitions) == 1);
 static_assert(offsetof(Partitions, hasApfs) == 0 && offsetof(Partitions, hasRoot) == 1);
-
-extern "C" Table pectin_storage_table(const uint8_t *header) noexcept;
-extern "C" Partitions pectin_storage_prefix(const uint8_t *data, uint32_t sectors, void *context,
-                                            bool (*root)(void *, const uint8_t *) noexcept) noexcept;
-
-inline Table Table::parse(const uint8_t *header) noexcept { return pectin_storage_table(header); }
-
-// The native matcher reads one complete GPT entry from the immutable snapshot.
-template<class Match>
-Partitions prefix(const uint8_t *data, unsigned sectors, Match root) noexcept {
-    return pectin_storage_prefix(data, sectors, &root, [](void *ctx, const uint8_t *entry) noexcept {
-        return (*static_cast<Match *>(ctx))(entry);
-    });
-}
 
 } // namespace gpt
 } // namespace pectin::storage

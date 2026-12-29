@@ -12,7 +12,6 @@ use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
-use crate::card_layout::{self, Snapshot};
 use crate::identity::{self, Cid};
 use crate::transfer::{self, Descriptor, Segment, Transfer};
 
@@ -85,30 +84,6 @@ pub extern "C" fn pectin_sdhci_capacity(word1: u32, word2: u32, word3: u32) -> u
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_sdhci_internal_clock(source: u32, target: u32) -> u32 {
     transfer::internal_clock(source, target)
-}
-
-/// # Safety
-/// Lend the first two initialized sectors immutably after the prefix read.
-// SAFETY: native/card_layout.hpp calls this only after a complete read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_backup(front: &[u8; 1024], blocks: u64) -> bool {
-    card_layout::backup(front, blocks)
-}
-
-/// # Safety
-/// Lend the 34-sector prefix and 33-sector backup in one initialized, exclusively
-/// owned buffer. Both reads and cache maintenance must be complete, and no DMA
-/// or other access may overlap this call.
-// SAFETY: native/card_layout.hpp waits for both transfers before lending the buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_reconstruct(
-    snapshot: &mut Snapshot,
-    blocks: u64,
-    start: u64,
-    count: u32,
-    width: u32,
-) -> bool {
-    card_layout::reconstruct(snapshot, blocks, start, count, width)
 }
 
 // SAFETY: The native identity adapter receives only pointers to static C strings.

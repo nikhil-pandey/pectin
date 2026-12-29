@@ -49,7 +49,6 @@ const char *pectin_storage_firmware(const uint8_t *bytes, uint32_t size, Firmwar
                                     int (*parse)(const char *, uint8_t *), header::Target **targets,
                                     AllocateTarget allocate) noexcept;
 void pectin_storage_format_uuid(const uint8_t uuid[16], char text[37]) noexcept;
-bool pectin_storage_root_entry(const uint8_t *entry, const uint8_t gpt[16]) noexcept;
 bool pectin_storage_publish_sd(uint32_t mode, bool recorded, bool has_apfs, bool holds_root) noexcept;
 }
 

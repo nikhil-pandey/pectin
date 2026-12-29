@@ -7,6 +7,8 @@ constexpr unsigned sector = 512, prefixBlocks = 34, backupBlocks = 33;
 constexpr unsigned programmedBytes = 64 * 1024, dmaBytes = 512 * 1024;
 static_assert((prefixBlocks + backupBlocks) * sector <= programmedBytes);
 
+enum class Repair : uint32_t { None, Refused, Failed, Written };
+
 struct Capacity {
     unsigned bytes;
     unsigned blocks() const noexcept { return bytes / sector; }
@@ -87,13 +89,6 @@ bool reconstruct(uint8_t *front, uint64_t blocks, ReadBackup readBackup) noexcep
     return true;
 }
 
-} // namespace pectin::sdhci::card
-#endif
-
-namespace pectin::sdhci::card {
-
-enum class Repair { None, Refused, Failed, Written };
-
 template<class Transfer, class Match>
 storage::gpt::Partitions inspect(uint8_t *front, Capacity capacity, uint64_t blocks, bool requested,
                                  Repair &outcome, Transfer transfer, Match root) noexcept {
@@ -112,3 +107,4 @@ storage::gpt::Partitions inspect(uint8_t *front, Capacity capacity, uint64_t blo
 }
 
 } // namespace pectin::sdhci::card
+#endif

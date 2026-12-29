@@ -14,9 +14,11 @@ STORAGE_SRCS = [
     "src/boot.rs",
     "src/fdt.rs",
     "src/ffi.rs",
+    "src/ffi/card.rs",
     "src/firmware.rs",
     "src/firmware/target.rs",
     "src/gpt.rs",
+    "src/gpt/card.rs",
     "src/lib.rs",
 ]
 

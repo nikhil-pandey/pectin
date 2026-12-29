@@ -1,7 +1,7 @@
-//! Cases from tests/drivers/sdhci_host_test.cpp and partition_host_test.cpp.
+//! Cases from tests/drivers/sdhci_host_test.cpp.
 #![forbid(unsafe_code)]
 
-use crate::{bus, card_layout};
+use crate::bus;
 
 #[test]
 fn current_limits() {
@@ -17,9 +17,4 @@ fn current_limits() {
         };
         assert_eq!(bus::limit(current), expected, "CMD6 group 4 {current:#04x}");
     }
-}
-
-#[test]
-fn partition_checksum() {
-    assert_eq!(card_layout::checksum(b"123456789"), 0xcbf4_3926);
 }

@@ -69,9 +69,14 @@ bool has_recorded_root() noexcept;
 bool booted_from_sd() noexcept;
 bool booted_from_usb() noexcept;
 
+#ifndef PECTIN_CPP_REFERENCE
+// The optional 16-byte GPT-order UUID remains immutable after bootdev::init.
+const uint8_t *recorded_gpt_uuid() noexcept;
+#else
 /* True if this 128-byte-or-larger GPT partition entry is the recorded startup partition
  * (same unique partition GUID, Apple APFS partition type). */
 bool entry_is_recorded_root(const uint8_t *gpt_entry) noexcept;
+#endif
 
 // Only the built-in SD slot defers publication until XNU has selected root.
 bool publish_sd_before_root(bool has_apfs, bool holds_recorded_root) noexcept;

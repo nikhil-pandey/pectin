@@ -9,6 +9,9 @@
 #include "boot_device.hpp"
 #include "header_config.hpp"
 #include "vma2_kpi.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "sdhci/card_layout.hpp"
+#endif
 
 using namespace pectin;
 
@@ -159,8 +162,31 @@ int main(int argc, char **argv) {
         if (strcmp(guid, "-")) uuid_parse(guid, uniq); else uuid_generate(uniq);
         static const int order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
         for (int k = 0; k < 16; ++k) { entry[k] = type[order[k]]; entry[16 + k] = uniq[order[k]]; }
+#ifdef PECTIN_CPP_REFERENCE
         const bool holds = bootdev::entry_is_recorded_root(entry);
         const bool early = bootdev::publish_sd_before_root(apfs != 0, holds);
+#else
+        // Feed the same entry to the production SD inspection without requesting repair.
+        using namespace sdhci::card;
+        uint8_t work[prefixBlocks * sector];
+        Repair outcome;
+        auto snapshot = [&](uint64_t lba, unsigned count, bool read, uint8_t *buffer) {
+            if (lba || count != prefixBlocks || !read || buffer != work) abort();
+            memset(buffer, 0, sizeof work);
+            auto *header = buffer + sector;
+            memcpy(header, "EFI PART", 8);
+            put(header + 72, uint64_t{2});
+            put(header + 80, 1u);
+            put(header + 84, 128u);
+            auto *partition = header + sector;
+            memcpy(partition, entry, sizeof entry);
+            put(partition + 32, uint64_t{40});
+            put(partition + 40, uint64_t{54});
+            return true;
+        };
+        const auto disk = inspect(work, {sizeof work}, 128, false, outcome, snapshot, bootdev::recorded_gpt_uuid());
+        const bool early = bootdev::publish_sd_before_root(disk.hasApfs, disk.hasRoot);
+#endif
         printf("[harness] %s -> %s\n", argv[i], early ? "EARLY" : "DEFERRED");
     }
     free(fdt);

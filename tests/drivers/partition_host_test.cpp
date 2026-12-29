@@ -19,7 +19,11 @@ static void partition(uint8_t *p, bool recorded) {
     put(p + 32, uint64_t{40});
     put(p + 40, uint64_t{54});
 }
+#ifdef PECTIN_CPP_REFERENCE
 static bool recorded(const uint8_t *entry) { return entry[16] == 7; }
+#else
+static constexpr uint8_t recorded[16] = {7};
+#endif
 
 static void header(uint8_t *p, uint64_t location, uint64_t other, uint64_t table) {
     memcpy(p, "EFI PART", 8);
@@ -34,6 +38,8 @@ static void header(uint8_t *p, uint64_t location, uint64_t other, uint64_t table
     put(p + 84, 128u);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
+// The Rust snapshot cases run directly in driver-storage/src/gpt/tests.rs.
 static void snapshot() {
     uint8_t storage[34 * 512 + 1]{};
     auto *disk = storage + 1;
@@ -49,6 +55,8 @@ static void snapshot() {
     put(h + 72, UINT64_MAX);
     assert(!gpt::prefix(disk, 34, recorded).hasApfs);
 }
+
+#endif
 
 enum class Fault { None, Primary, Entries, Backup, Header, Geometry, Read, Write, Readback };
 static void repair(Fault fault, bool request) {
@@ -110,7 +118,9 @@ static void repair(Fault fault, bool request) {
 int main() {
     auto *sample = reinterpret_cast<const uint8_t *>("123456789");
     assert(card::checksum(sample, 9) == 0xcbf43926);
+#ifdef PECTIN_CPP_REFERENCE
     snapshot();
+#endif
     repair(Fault::None, false);
     for (unsigned i = 0; i <= unsigned(Fault::Readback); ++i) repair(Fault(i), true);
     const card::Capacity capacities[] = {{card::dmaBytes}, {card::programmedBytes}};

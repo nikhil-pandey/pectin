@@ -630,13 +630,13 @@ bool has_recorded_root() noexcept { return g.recorded; }
 bool booted_from_sd() noexcept { return g.have_boot_mode && g.boot_mode == kBootModeSd; }
 bool booted_from_usb() noexcept { return g.have_boot_mode && g.boot_mode == kBootModeUsbMsd; }
 
-bool entry_is_recorded_root(const uint8_t *e) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    return g.recorded && storage::gpt::apfs(e) && bytes_eq(e + 16, g.gpt, 16u);
+#ifndef PECTIN_CPP_REFERENCE
+const uint8_t *recorded_gpt_uuid() noexcept { return g.recorded ? g.gpt : nullptr; }
 #else
-    return g.recorded && pectin_storage_root_entry(e, g.gpt);
-#endif
+bool entry_is_recorded_root(const uint8_t *e) noexcept {
+    return g.recorded && storage::gpt::apfs(e) && bytes_eq(e + 16, g.gpt, 16u);
 }
+#endif
 
 bool publish_sd_before_root(bool has_apfs, bool holds_recorded_root) noexcept {
 #ifdef PECTIN_CPP_REFERENCE
