@@ -188,8 +188,54 @@ new_val(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
 
 static nir_def *getd(struct ctx *c, LLVMValueRef v);
 static bool starts(const char *s, const char *p);
-static struct aval *const_table(struct ctx *c, LLVMValueRef g, const char *gname);
 static nir_def *gep_offset(struct ctx *c, LLVMValueRef inst);
+
+struct mf_air_global {
+   enum aval_kind kind;
+   uint32_t slot;
+   nir_def *offset;
+   nir_variable *table;
+   uint64_t size;
+   const char *error;
+};
+
+_Static_assert(sizeof(struct mf_air_global) == 40 && _Alignof(struct mf_air_global) == 8 &&
+               offsetof(struct mf_air_global, slot) == 4 && offsetof(struct mf_air_global, offset) == 8 &&
+               offsetof(struct mf_air_global, table) == 16 && offsetof(struct mf_air_global, size) == 24 &&
+               offsetof(struct mf_air_global, error) == 32 &&
+               MF_AIR_INLINE_SAMPLER_BASE == 16 && MF_AIR_MAX_INLINE_SAMPLERS == 8,
+               "Rust AIR global binding");
+struct mf_air_global mf_air_global(nir_builder *b, LLVMTargetDataRef layout, LLVMValueRef global,
+                                   uint32_t shared_size, uint64_t (*slots)[8], uint32_t *count);
+
+static struct aval *
+bind_global(struct ctx *c, LLVMValueRef v)
+{
+   nir_builder *b = &c->b;
+   nir_cursor saved = b->cursor;
+   b->cursor = nir_before_impl(b->impl);
+   struct mf_air_global plan = mf_air_global(b, c->td, v, b->shader->info.shared_size,
+                                             &c->info->inline_sampler_bits, &c->info->inline_sampler_count);
+   b->cursor = saved;
+   if (plan.error) {
+      size_t len;
+      fail(c, plan.error, LLVMGetValueName2(v, &len), (unsigned long long)plan.size);
+      return NULL;
+   }
+   struct aval *a = new_val(c, v, plan.kind);
+   a->priv = plan.table;
+   a->offset = plan.offset;
+   a->res = plan.slot;
+   if (a->kind == AV_PTR_SHARED) {
+      b->shader->info.shared_memory_explicit_layout = true;
+      b->shader->info.shared_size = (uint32_t)plan.size;
+   } else if (a->kind == AV_SAMPLER) {
+      c->info->sampler_mask |= 1u << a->res;
+   } else {
+      c->has_priv = true;
+   }
+   return a;
+}
 
 static struct aval *
 get(struct ctx *c, LLVMValueRef v)
@@ -197,6 +243,9 @@ get(struct ctx *c, LLVMValueRef v)
    struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
    if (he)
       return he->data;
+   if (LLVMIsAGlobalVariable(v))
+      return bind_global(c, v);
+#if 0 /* Retained for upstream comparison. Rust plans globals in air2nir/constants.rs. */
    if (LLVMIsAGlobalVariable(v)) {
       size_t len;
       const char *gname = LLVMGetValueName2(v, &len);
@@ -239,6 +288,7 @@ get(struct ctx *c, LLVMValueRef v)
       c->info->sampler_mask |= 1u << a->res;
       return a;
    }
+#endif
    if (!LLVMIsAConstant(v)) {
       char *s = LLVMPrintValueToString(v);
       fail(c, "value used before definition: %.120s", s);
@@ -1168,15 +1218,13 @@ emit_mem_intrinsic(struct ctx *c, LLVMValueRef inst, const char *name)
  * the top of the function, so constant indices fold and run-time ones become
  * selects between the words). */
 
-unsigned mf_air_table_words(LLVMTargetDataRef layout, LLVMValueRef init, uint64_t *size);
-bool mf_air_table_bytes(LLVMTargetDataRef layout, LLVMValueRef init, uint8_t *bytes, unsigned words);
-
 uint16_t
 pectin_air_half_bits(float value)
 {
    return _mesa_float_to_half(value);
 }
 
+#if 0 /* Retain the original table allocation for upstream comparison. */
 static struct aval *
 const_table(struct ctx *c, LLVMValueRef g, const char *gname)
 {
@@ -1210,6 +1258,20 @@ const_table(struct ctx *c, LLVMValueRef g, const char *gname)
    free(bytes);
    c->has_priv = true;
    return a;
+}
+#endif
+
+/* Rust lends the initialized words only while Mesa emits the entry stores. */
+nir_variable *
+pectin_air_constant_table(nir_builder *b, const uint8_t *bytes, uint32_t words)
+{
+   nir_variable *var = nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), "ctab");
+   for (unsigned i = 0; i < words; i++) {
+      uint32_t w;
+      memcpy(&w, bytes + 4 * i, 4);
+      nir_store_deref(b, nir_build_deref_array_imm(b, nir_build_deref_var(b, var), i), nir_imm_int(b, (int)w), 1);
+   }
+   return var;
 }
 
 /* The LLVM graph is immutable, but resolving a global or a constant

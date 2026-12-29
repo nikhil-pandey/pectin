@@ -395,21 +395,28 @@ unsafe extern "C" fn mf_air_stores_device_memory(function: Value<'_>) -> bool {
     analysis::stores_device_memory(function)
 }
 
+impl Value<'_> {
+    fn fixed_table(self) -> Option<Self> {
+        let init = self.initializer()?;
+        // SAFETY: initializer verified a live, initialized global variable.
+        let fixed = unsafe {
+            analysis::global_is_fixed_table(
+                LLVMIsGlobalConstant(self.0) != 0,
+                LLVMIsExternallyInitialized(self.0) != 0,
+                LLVMGetLinkage(self.0),
+            )
+        };
+        fixed.then_some(init)
+    }
+}
+
 /// # Safety
 /// Supply a live LLVM global variable whose module stays immutable for the call.
-// SAFETY: Sole definition of mf_air_global_is_fixed_table in air_analysis.h.
+// SAFETY: Sole comparison definition of mf_air_global_is_fixed_table in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_global_is_fixed_table(global: Handle) -> bool {
-    // SAFETY: air2nir.c verifies LLVMIsAGlobalVariable before calling. All
-    // four queries take a borrowed global variable and leave it untouched.
-    unsafe {
-        analysis::global_is_fixed_table(
-            LLVMIsGlobalConstant(global) != 0,
-            !LLVMGetInitializer(global).is_null(),
-            LLVMIsExternallyInitialized(global) != 0,
-            LLVMGetLinkage(global),
-        )
-    }
+unsafe extern "C" fn mf_air_global_is_fixed_table(global: Value<'_>) -> bool {
+    global.fixed_table().is_some()
 }
 
 /// # Safety

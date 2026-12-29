@@ -70,10 +70,6 @@ const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 #endif
 
-/* Borrow the initialized inline sampler table and count exclusively.
- * Return the table index, or UINT32_MAX if no slot is available. */
-uint32_t mf_air_inline_sampler_slot(uint64_t bits, uint64_t (*slots)[8], uint32_t *count);
-
 /* Memory operands belong to this shader. A private address names a
  * function-local uint array. A non-NULL byte displacement selects OpenCL
  * vector accesses in pieces of at most four lanes. Ordinary accesses use

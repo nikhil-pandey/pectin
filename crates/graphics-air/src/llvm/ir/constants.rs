@@ -4,8 +4,6 @@ use super::{
     Handle, LLVMGetAggregateElement, LLVMGetElementType, LLVMGetIntTypeWidth, LLVMGetTypeKind,
     LLVMGetVectorSize, LLVMIsAConstantPointerNull, LLVMTypeOf, Value,
 };
-use crate::air2nir::constants;
-use core::slice;
 
 // SAFETY: llvm-c/Core.h and llvm-c/Target.h use opaque borrowed handles,
 // 64-bit sizes and unsigned field indices. The Mesa adapter is a pure
@@ -17,11 +15,61 @@ unsafe extern "C" {
     fn LLVMOffsetOfElement(layout: Handle, ty: Handle, index: u32) -> u64;
     fn LLVMGetArrayLength2(ty: Handle) -> u64;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
+    fn LLVMGlobalGetValueType(global: Handle) -> Handle;
+    fn LLVMGetAlignment(global: Handle) -> u32;
     safe fn pectin_air_half_bits(value: f32) -> u16;
 }
 
 pub(crate) fn half_bits(value: f32) -> u16 {
     pectin_air_half_bits(value)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Global<'m> {
+    value: Value<'m>,
+    layout: Handle,
+}
+
+impl<'m> Global<'m> {
+    /// # Safety
+    /// Supply a global variable and its module's target data. Both must stay
+    /// live and immutable for 'm, with fixed-size types for layout queries.
+    pub(crate) unsafe fn borrow(value: Value<'m>, layout: Handle) -> Self {
+        Self { value, layout }
+    }
+
+    pub(crate) fn name(self) -> &'m [u8] {
+        self.value.name().unwrap_or_default()
+    }
+
+    pub(crate) fn space(self) -> super::Scalar {
+        self.value.scalar()
+    }
+
+    pub(crate) fn allocation(self) -> (u32, u64) {
+        // SAFETY: The borrowed global's value type is sized by this layout.
+        unsafe {
+            (
+                LLVMGetAlignment(self.value.0),
+                LLVMABISizeOfType(self.layout, LLVMGlobalGetValueType(self.value.0)),
+            )
+        }
+    }
+
+    pub(crate) fn table(self) -> Option<Constant<'m>> {
+        Some(Constant {
+            value: self.value.fixed_table()?,
+            layout: self.layout,
+        })
+    }
+
+    pub(crate) fn first_word(self) -> Option<u64> {
+        let init = self.value.initializer()?;
+        // SAFETY: The initializer is a live LLVM constant. LLVM returns
+        // null if element zero is unavailable, which also encodes zero.
+        let word = Value(unsafe { LLVMGetAggregateElement(init.0, 0) }, init.1);
+        Some(word.constant_uint().unwrap_or(0))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -130,34 +178,4 @@ impl<'m> Elements<'m> {
             },
         ))
     }
-}
-
-/// # Safety
-/// Supply a live module's target data, its fixed-size global initializer
-/// and a distinct writable size slot. No LLVM edits may overlap this call.
-// SAFETY: Sole provider of mf_air_table_words in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_table_words(layout: Handle, value: Value<'_>, size: &mut u64) -> u32 {
-    *size = Constant { value, layout }.size();
-    constants::words(*size)
-}
-
-/// # Safety
-/// The module and initializer obey mf_air_table_words. The caller lends
-/// exclusive, zero-filled calloc storage of four bytes per word for this call.
-// SAFETY: Sole provider of mf_air_table_bytes in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_table_bytes(
-    layout: Handle,
-    value: Value<'_>,
-    bytes: *mut u8,
-    words: u32,
-) -> bool {
-    if bytes.is_null() || !(1..=4096).contains(&words) {
-        return false;
-    }
-    // SAFETY: The checked count is at most 16 KiB and calloc initialized
-    // every byte. The slice ends before C reads or frees the allocation.
-    let bytes = unsafe { slice::from_raw_parts_mut(bytes, words as usize * 4) };
-    constants::write(Constant { value, layout }, bytes).is_some()
 }

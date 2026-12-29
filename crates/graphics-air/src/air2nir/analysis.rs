@@ -81,15 +81,14 @@ pub(crate) fn stores_device_memory(function: Value<'_>) -> bool {
     })
 }
 
+// Only globals with an initializer reach this test.
 pub(crate) fn global_is_fixed_table(
     constant: bool,
-    initialized: bool,
     externally_initialized: bool,
     linkage: u32,
 ) -> bool {
     use linkage::*;
     constant
-        && initialized
         && !externally_initialized
         && matches!(
             linkage,

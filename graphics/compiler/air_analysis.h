@@ -40,6 +40,7 @@ bool mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *valu
 bool mf_air_static_init_evaluated(LLVMModuleRef module);
 bool mf_air_uses_int64(LLVMValueRef fn);
 bool mf_air_stores_device_memory(LLVMValueRef fn);
+bool mf_air_global_is_fixed_table(LLVMValueRef global);
 /* An active predicate removes two metadata entries from the writable array.
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
 int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
@@ -118,7 +119,6 @@ bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bit
 unsigned mf_air_raw_bits(LLVMTypeRef t);
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
-bool mf_air_global_is_fixed_table(LLVMValueRef global);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 /* A borrowed static string, or NULL for a plain address. */
 const char *mf_air_opaque_use(LLVMValueRef pointer);
