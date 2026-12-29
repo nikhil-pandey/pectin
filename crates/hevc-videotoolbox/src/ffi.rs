@@ -7,7 +7,7 @@
 #[path = "engine_samples.rs"]
 pub(crate) mod engine_samples;
 #[path = "software_ffi.rs"]
-mod software_ffi;
+pub(crate) mod software_ffi;
 
 use crate::kept::{self, Entry, MAX_SETS};
 use crate::sample_abi::{Kept, Sets};
@@ -72,7 +72,7 @@ fn allocate<T>(payload: usize) -> *mut T {
 
 /// # Safety
 /// Nonempty inputs must be readable, initialized and immutable for the borrow.
-unsafe fn input<'a>(data: *const u8, size: usize) -> Option<&'a [u8]> {
+pub(crate) unsafe fn input<'a>(data: *const u8, size: usize) -> Option<&'a [u8]> {
     if size == 0 {
         return Some(&[]);
     }

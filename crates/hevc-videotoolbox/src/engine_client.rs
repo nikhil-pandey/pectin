@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::{c_char, c_void};
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 type Object = *mut c_void;
 
@@ -47,6 +47,12 @@ pub(crate) struct Sand {
 }
 
 #[repr(C)]
+pub(crate) struct Planes {
+    pub plane: [*mut MaybeUninit<u8>; 2],
+    pub stride: [usize; 2],
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Client {
     pub context: Object,
@@ -68,7 +74,12 @@ const _: () = {
     assert!(offset_of!(Client, software_open) == 24 && offset_of!(Client, software_give) == 32);
     assert!(offset_of!(Client, software_take) == 40 && offset_of!(Client, software_close) == 48);
     assert!(offset_of!(Client, note) == 56);
-    assert!(
-        size_of::<Sand>() == 48 && offset_of!(Sand, pitch) == 16 && offset_of!(Sand, height) == 40
-    );
+    assert!(size_of::<Sand>() == 48 && align_of::<Sand>() == 8);
+    assert!(offset_of!(Sand, base) == 0 && offset_of!(Sand, bytes) == 8);
+    assert!(offset_of!(Sand, pitch) == 16 && offset_of!(Sand, chroma) == 20);
+    assert!(offset_of!(Sand, depth) == 24 && offset_of!(Sand, x) == 28);
+    assert!(offset_of!(Sand, y) == 32 && offset_of!(Sand, width) == 36);
+    assert!(offset_of!(Sand, height) == 40);
+    assert!(size_of::<Planes>() == 32 && align_of::<Planes>() == 8);
+    assert!(offset_of!(Planes, plane) == 0 && offset_of!(Planes, stride) == 16);
 };

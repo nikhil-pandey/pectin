@@ -19,3 +19,151 @@ mod sample_abi;
     reason = "only the CMTime layout and status are used by the provider"
 )]
 mod software;
+
+// Only this target binds the provider's session operations to the scripts in
+// provider_parity.c. Its callbacks use the same engine.h table as production.
+#[allow(
+    unsafe_code,
+    reason = "scripted engine.h symbols from provider_parity.c"
+)]
+mod engine {
+    use crate::engine_client::{Client, Info, Status};
+    use core::ffi::c_void;
+    use core::ptr::{NonNull, null_mut};
+
+    pub(crate) type Engine = c_void;
+
+    // SAFETY: The script copies Client, lends the engine until destroy and
+    // consumes only the borrowed bytes and result slots described by engine.h.
+    unsafe extern "C" {
+        fn mhe_probe(data: *const u8, size: usize, info: *mut Info) -> Status;
+        fn mhe_create(
+            data: *const u8,
+            size: usize,
+            client: &Client,
+            out: *mut *mut Engine,
+        ) -> Status;
+        fn mhe_create_software(
+            data: *const u8,
+            size: usize,
+            client: &Client,
+            out: *mut *mut Engine,
+        ) -> Status;
+        fn mhe_parameters(engine: NonNull<Engine>, data: *const u8, size: usize) -> Status;
+        fn mhe_decode(
+            engine: NonNull<Engine>,
+            data: *const u8,
+            size: usize,
+            token: *mut c_void,
+            shown: i64,
+            flags: u32,
+        ) -> Status;
+        #[link_name = "mhe_available"]
+        pub(crate) safe fn available() -> bool;
+        #[link_name = "mhe_in_software"]
+        pub(crate) fn in_software(engine: NonNull<Engine>) -> bool;
+        #[link_name = "mhe_finish"]
+        pub(crate) fn finish(engine: NonNull<Engine>);
+        #[link_name = "mhe_destroy"]
+        pub(crate) fn destroy(engine: NonNull<Engine>);
+    }
+
+    pub(crate) fn probe(data: &[u8]) -> Option<Info> {
+        let mut info = Info::default();
+        // SAFETY: The immutable header and disjoint result live through this call.
+        let status = unsafe { mhe_probe(data.as_ptr(), data.len(), &mut info) };
+        (status == Status::Ok).then_some(info)
+    }
+
+    /// # Safety
+    /// Keep the copied client and its context live until the script destroys the engine.
+    pub(crate) unsafe fn create(
+        data: &[u8],
+        client: &Client,
+        software: bool,
+    ) -> Option<NonNull<Engine>> {
+        let mut engine = null_mut();
+        let create = if software {
+            mhe_create_software
+        } else {
+            mhe_create
+        };
+        // SAFETY: The caller supplies the callbacks. The script writes the owner on success.
+        let status = unsafe { create(data.as_ptr(), data.len(), client, &mut engine) };
+        if status != Status::Ok {
+            return None;
+        }
+        NonNull::new(engine)
+    }
+
+    /// # Safety
+    /// Supply the script's live engine.
+    pub(crate) unsafe fn parameters(engine: NonNull<Engine>, data: &[u8]) -> Status {
+        // SAFETY: The script reads the borrowed header during this call.
+        unsafe { mhe_parameters(engine, data.as_ptr(), data.len()) }
+    }
+
+    /// # Safety
+    /// Supply the script's live engine and frame token.
+    pub(crate) unsafe fn decode(
+        engine: NonNull<Engine>,
+        data: Option<&[u8]>,
+        token: *mut c_void,
+        shown: i64,
+        flags: u32,
+    ) -> Status {
+        let (bytes, size) = data.map_or((core::ptr::null(), 0), |data| (data.as_ptr(), data.len()));
+        // SAFETY: The script borrows the sample and token during this call.
+        unsafe { mhe_decode(engine, bytes, size, token, shown, flags) }
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "scripted software.h symbols from provider_parity.c"
+)]
+mod software_session {
+    use crate::sample_abi::Kept;
+    use core::ffi::c_void;
+
+    type Context = *mut c_void;
+
+    // SAFETY: The script checks the attributes, borrows each Kept for one call
+    // and returns a retained image or null via the software.h interface.
+    unsafe extern "C" {
+        #[link_name = "mhs_resolve"]
+        pub(crate) safe fn resolve() -> bool;
+        #[link_name = "mhs_making"]
+        pub(crate) safe fn making() -> bool;
+        #[link_name = "mhs_open"]
+        pub(crate) fn open(first: *const Kept, attributes: *const c_void) -> Context;
+        #[link_name = "mhs_give"]
+        pub(crate) fn give(session: Context, sample: Context, hidden: bool, reset: bool);
+        fn mhs_take(session: Context, sample: *mut Kept, status: *mut i32) -> Context;
+        #[link_name = "mhs_close"]
+        pub(crate) fn software_close(session: Context);
+    }
+
+    /// # Safety
+    /// Supply a scripted session and a live sample.
+    pub(crate) unsafe fn take(session: Context, sample: *mut Kept) -> (Context, i32) {
+        let mut status = 0;
+        // SAFETY: The script writes this local result before returning the image.
+        let image = unsafe { mhs_take(session, sample, &mut status) };
+        (image, status)
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "scripted sand.h conversion from provider_parity.c"
+)]
+mod sand_ffi {
+    use crate::engine_client::{Planes, Sand};
+
+    // SAFETY: The script checks the locked planes while both descriptors are live.
+    unsafe extern "C" {
+        #[link_name = "sand_convert"]
+        pub(crate) fn convert(picture: &Sand, out: &Planes, from: u32, to: u32) -> bool;
+    }
+}

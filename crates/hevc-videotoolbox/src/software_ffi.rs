@@ -116,14 +116,12 @@ static API: AtomicPtr<Api> = AtomicPtr::new(null_mut());
 
 fn api() -> Option<&'static Api> {
     // SAFETY: Only a complete table can be published and it is immutable for
-    // the life of the process. The acquire pairs with publication in mhs_resolve.
+    // the life of the process. The acquire pairs with publication in resolve.
     unsafe { API.load(Ordering::Acquire).as_ref() }
 }
 
-// SAFETY: This is software.h's no-argument resolver, called after dyld adds
-// VideoToolbox. A missing symbol leaves resolution retryable.
-#[unsafe(no_mangle)]
-extern "C" fn mhs_resolve() -> bool {
+// Called after dyld adds VideoToolbox. A missing symbol leaves resolution retryable.
+pub(crate) fn resolve() -> bool {
     if api().is_some() {
         return true;
     }
@@ -157,16 +155,14 @@ extern "C" fn mhs_resolve() -> bool {
     api().is_some()
 }
 
-// SAFETY: This matches the recursion check used by both provider factories.
-#[unsafe(no_mangle)]
-extern "C" fn mhs_making() -> bool {
+pub(crate) fn making() -> bool {
     api().is_some_and(|vt| {
         // SAFETY: The published key remains live. Only its nullness is observed.
         !unsafe { pthread_getspecific(vt.making) }.is_null()
     })
 }
 
-struct Session {
+pub(crate) struct Session {
     vt: &'static Api,
     session: Object,
     format: Object,
@@ -224,9 +220,7 @@ unsafe extern "C" fn unkeep(context: Context, _: Context, _: usize) {
 /// # Safety
 /// The worker lends a live sample and its immutable parameter sets. Attributes
 /// may be null or a live dictionary. Close the returned session exactly once.
-// SAFETY: The opaque pointer and nullable dictionary follow software.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Session {
+pub(crate) unsafe fn open(first: *const Kept, attributes: Object) -> *mut Session {
     static NUMBERS: AtomicU64 = AtomicU64::new(0);
     let Some(vt) = api() else {
         return null_mut();
@@ -277,7 +271,7 @@ unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Se
             (&raw const kCFTypeDictionaryValueCallBacks).cast(),
         );
         if dictionary.is_null() {
-            mhs_close(s);
+            close(s);
             return null_mut();
         }
         // Apple supplies an hvc1 decoder that also accepts sets within samples.
@@ -297,7 +291,7 @@ unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Se
         context: s.cast(),
     };
     // SAFETY: Create copies the callback record. Its context remains stable
-    // until wait and invalidate have quiesced callbacks in mhs_close.
+    // until wait and invalidate have quiesced callbacks in close.
     unsafe {
         pthread_setspecific(vt.making, s.cast());
         if status == 0 {
@@ -327,7 +321,7 @@ unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Se
             CFRelease(hardware);
         }
         if status != 0 {
-            mhs_close(s);
+            close(s);
             return null_mut();
         }
     }
@@ -338,9 +332,14 @@ unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Se
 /// The worker owns the session and lends a live sample once per session, in
 /// decode order (software.h). Any previous session using it must already be
 /// closed. Its bytes remain immutable through block disposal.
-// SAFETY: This matches the submission entry point in software.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhs_give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bool) {
+// SAFETY: The engine copies this C callback. The comparison also calls it by name.
+#[cfg_attr(
+    any(test, not(target_arch = "aarch64")),
+    unsafe(export_name = "mhs_give")
+)]
+pub(crate) unsafe extern "C" fn give(session: Context, sample: Context, hidden: bool, reset: bool) {
+    let s = session.cast::<Session>();
+    let k = sample.cast::<Kept>();
     // SAFETY: The previous session is quiescent. Any untaken image still owns
     // a retain. The new callback is not registered until DecodeFrame.
     let (vt, time, size) = unsafe {
@@ -436,11 +435,9 @@ unsafe extern "C" fn mhs_give(s: *mut Session, k: *mut Kept, hidden: bool, reset
 }
 
 /// # Safety
-/// The worker holds the session and a sample submitted to it, and lends a
-/// disjoint writable status slot. It takes ownership of any returned image.
-// SAFETY: This is software.h's blocking image transfer.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhs_take(s: *mut Session, k: *mut Kept, status: *mut i32) -> Context {
+/// The worker holds the session and a sample submitted to it. It takes
+/// ownership of any returned image.
+pub(crate) unsafe fn take(s: *mut Session, k: *mut Kept) -> (Context, i32) {
     // SAFETY: The callback updates these sample fields under the same mutex.
     // Timed wait releases and reacquires the mutex, reusing the same deadline.
     unsafe {
@@ -457,25 +454,35 @@ unsafe extern "C" fn mhs_take(s: *mut Session, k: *mut Kept, status: *mut i32) -
             ((*s).vt.VTDecompressionSessionWaitForAsynchronousFrames)((*s).session);
             pthread_mutex_lock(lock);
         }
-        let mut image = null_mut();
-        if (*k).done {
-            status.write((*k).status);
-            image = (*k).image;
+        let result = if (*k).done {
+            let image = (*k).image;
             (*k).image = null_mut();
+            (image, (*k).status)
         } else {
-            status.write(MALFUNCTION);
-        }
+            (null_mut(), MALFUNCTION)
+        };
         pthread_mutex_unlock(lock);
-        image
+        result
     }
 }
 
 /// # Safety
 /// The sole worker transfers a session from open. No other worker call may
 /// overlap close. Only VideoToolbox callbacks may still be in flight.
-// SAFETY: The opaque handle follows the destruction contract in software.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhs_close(s: *mut Session) {
+// SAFETY: The engine copies this C callback. The comparison also calls it by name.
+#[cfg_attr(
+    any(test, not(target_arch = "aarch64")),
+    unsafe(export_name = "mhs_close")
+)]
+pub(crate) unsafe extern "C" fn software_close(session: Context) {
+    // SAFETY: The engine hands back the session from open after its last use.
+    unsafe { close(session.cast()) };
+}
+
+/// # Safety
+/// Take sole ownership of an initialized session, including a partially
+/// opened session whose mutex and condition variable have been initialized.
+unsafe fn close(s: *mut Session) {
     // SAFETY: Wait and invalidate before destroying the callback context.
     // Each non-null session and format is owned by its create call.
     unsafe {
@@ -500,5 +507,45 @@ unsafe extern "C" fn mhs_close(s: *mut Session) {
         pthread_cond_destroy(&raw mut (*s).change);
         pthread_mutex_destroy(&raw mut (*s).lock);
         free(s.cast());
+    }
+}
+
+#[cfg(any(test, not(target_arch = "aarch64")))]
+mod comparison {
+    use super::*;
+
+    // SAFETY: This is the no-argument software.h resolver.
+    #[unsafe(no_mangle)]
+    extern "C" fn mhs_resolve() -> bool {
+        resolve()
+    }
+
+    // SAFETY: This matches the recursion check used by both provider factories.
+    #[unsafe(no_mangle)]
+    extern "C" fn mhs_making() -> bool {
+        making()
+    }
+
+    /// # Safety
+    /// Lend a live first sample and optional dictionary as for open.
+    // SAFETY: The opaque pointer and nullable dictionary follow software.h.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Session {
+        // SAFETY: The caller lends both objects throughout creation.
+        unsafe { open(first, attributes) }
+    }
+
+    /// # Safety
+    /// Lend a worker-owned session, its submitted sample and a disjoint writable status.
+    // SAFETY: This is software.h's blocking image transfer.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mhs_take(s: *mut Session, k: *mut Kept, status: *mut i32) -> Context {
+        // SAFETY: Both inputs remain live until the worker takes any image.
+        // The caller exclusively owns the status slot through return.
+        unsafe {
+            let (image, result) = take(s, k);
+            status.write(result);
+            image
+        }
     }
 }

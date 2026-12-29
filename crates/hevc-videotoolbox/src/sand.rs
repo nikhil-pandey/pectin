@@ -1,23 +1,13 @@
 //! SAND column layout and conversion to 420v and x420 pixel buffers.
 #![forbid(unsafe_code)]
 
+use crate::engine_client::Sand;
 use crate::neon;
 use core::mem::MaybeUninit;
 use core::num::NonZeroUsize;
 
 const ROW: usize = 128;
 const PACKED_SAMPLES: usize = 96;
-
-#[repr(C)]
-pub(super) struct Geometry {
-    pub pitch: u32,
-    pub chroma: u32,
-    pub depth: u32,
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
 
 pub(super) struct Band {
     input_offset: usize,
@@ -26,9 +16,9 @@ pub(super) struct Band {
     stride: NonZeroUsize,
 }
 
-impl Geometry {
+impl Sand {
     /// Check the entire visible rectangle even when converting a smaller band.
-    pub fn bands(&self, bytes: usize, stride: [usize; 2], from: u32, to: u32) -> Option<[Band; 2]> {
+    pub fn bands(&self, stride: [usize; 2], from: u32, to: u32) -> Option<[Band; 2]> {
         let (samples, bytes_per_sample) = match self.depth {
             8 => (ROW, 1),
             10 => (PACKED_SAMPLES, 2),
@@ -51,7 +41,7 @@ impl Geometry {
         let chroma = self.chroma as usize;
         if rows * ROW > chroma
             || chroma + rows * (ROW / 2) > self.pitch as usize
-            || last + chroma + rows * (ROW / 2) > bytes
+            || last + chroma + rows * (ROW / 2) > self.bytes
         {
             return None;
         }

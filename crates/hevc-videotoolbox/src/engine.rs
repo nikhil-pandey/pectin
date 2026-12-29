@@ -9,11 +9,15 @@ mod kernel;
 #[path = "engine_worker.rs"]
 mod worker;
 
+#[cfg(all(not(test), target_arch = "aarch64"))]
+pub(crate) use ffi::{available, create, decode, destroy, finish, in_software, parameters, probe};
+
 use crate::engine_client::{ASYNCHRONOUS, HIDDEN, IN_TIME, Info, RESET, Status};
 use crate::ffi::engine_samples::{Held, Input, Queued, Snapshot};
 use crate::kept::{self, CRA, NONE, RADL, RASL, START};
 use crate::kern_v3d::Submission;
-use ffi::{Client, Engine, Image, Storage, Token, WorkerId};
+pub(crate) use ffi::Engine;
+use ffi::{Client, Image, Storage, Token, WorkerId};
 use kernel::{Command, Connection, FRAMES, STREAMS, Session};
 use pectin_hevc_decoder::{Decoder, Pace, Picture, Sps, Status as ParserStatus, starts_picture};
 use worker::Worker;

@@ -26,20 +26,24 @@ mod engine;
 mod engine_client;
 mod ffi;
 mod framework;
-#[cfg(not(test))]
+// Only ARM Metal slices include the provider and its NEON converter.
+// The portable session comparisons also run without a provider.
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod hook;
 mod kept;
 mod kern_ffi;
 mod kern_v3d;
-#[cfg(not(test))]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod provider;
-#[cfg(not(test))]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod provider_ffi;
 mod sample_abi;
 mod software;
 mod threads;
 
-// The Metal bundle includes the video provider only in its ARM slices.
+#[cfg(all(not(test), target_arch = "aarch64"))]
+use ffi::software_ffi as software_session;
+
 #[cfg(target_arch = "aarch64")]
 mod neon;
 #[cfg(target_arch = "aarch64")]

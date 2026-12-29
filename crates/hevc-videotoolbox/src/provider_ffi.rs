@@ -7,15 +7,16 @@
     reason = "dyld notification, CoreFoundation ownership and VideoToolbox SPI"
 )]
 
-use crate::engine_client::{ASYNCHRONOUS, Client, Info, Sand, Status};
+use crate::engine_client::{ASYNCHRONOUS, Client, Planes, Sand, Status};
 use crate::framework::{framework, symbol};
 use crate::hook;
 use crate::provider::*;
 use crate::sample_abi::Kept;
 use crate::software::Time;
+use crate::{engine, sand_ffi, software_session};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
-use core::ptr::{self, null, null_mut};
+use core::ptr::{self, NonNull, null, null_mut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 type Object = *const c_void;
@@ -26,25 +27,18 @@ type Factory = unsafe extern "C" fn(u32, Object, *mut Context) -> i32;
 #[repr(C)]
 struct Provider {
     session: Context,
-    engine: Context,
+    engine: Option<NonNull<engine::Engine>>,
     format: Object,
     software: bool,
     offered: Pixels,
 }
 
-#[repr(C)]
-struct Planes {
-    plane: [*mut u8; 2],
-    stride: [usize; 2],
-}
-
-// Match provider_spi.c and the native sand.h checks in video_layout.c.
+// Match the CoreMedia storage reserved by provider_spi.c.
 const _: () = {
     assert!(size_of::<Provider>() == 40 && align_of::<Provider>() == 8);
     assert!(offset_of!(Provider, session) == 0 && offset_of!(Provider, engine) == 8);
     assert!(offset_of!(Provider, format) == 16 && offset_of!(Provider, software) == 24);
     assert!(offset_of!(Provider, offered) == 28);
-    assert!(size_of::<Planes>() == 32 && offset_of!(Planes, stride) == 16);
 };
 
 // SAFETY: provider_spi.c supplies immutable literals, a VTVideoDecoderVTable
@@ -86,39 +80,6 @@ unsafe extern "C" {
     static kCFBooleanFalse: Object;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
-}
-
-// SAFETY: engine.h copies Client on creation. The callbacks lend Kept and
-// Sand records for the call. software.h and sand.h own their opaque handles.
-unsafe extern "C" {
-    fn mhe_probe(data: *const u8, size: usize, info: *mut Info) -> Status;
-    fn mhe_create(data: *const u8, size: usize, client: &Client, out: *mut Context) -> Status;
-    fn mhe_create_software(
-        data: *const u8,
-        size: usize,
-        client: &Client,
-        out: *mut Context,
-    ) -> Status;
-    fn mhe_parameters(engine: Context, data: *const u8, size: usize) -> Status;
-    fn mhe_decode(
-        engine: Context,
-        data: *const u8,
-        size: usize,
-        token: Context,
-        shown: i64,
-        flags: u32,
-    ) -> Status;
-    fn mhe_available() -> bool;
-    fn mhe_in_software(engine: Context) -> bool;
-    fn mhe_finish(engine: Context);
-    fn mhe_destroy(engine: Context);
-    fn mhs_resolve() -> bool;
-    fn mhs_making() -> bool;
-    fn mhs_open(first: Object, attributes: Object) -> Context;
-    fn mhs_give(session: Context, sample: Context, hidden: bool, reset: bool);
-    fn mhs_take(session: Context, sample: Context, status: *mut i32) -> Context;
-    fn mhs_close(session: Context);
-    fn sand_convert(picture: &Sand, out: &Planes, from: u32, to: u32) -> bool;
 }
 
 // VideoToolbox, CoreMedia and CoreVideo entry points used by provider.c.
@@ -177,8 +138,7 @@ fn resolve() -> bool {
         return true;
     }
     let Some(api) = Api::load() else { return false };
-    // SAFETY: The dyld callback verified the image name before resolution.
-    if !unsafe { mhs_resolve() } || INITIALIZING.swap(true, Ordering::AcqRel) {
+    if !software_session::resolve() || INITIALIZING.swap(true, Ordering::AcqRel) {
         return READY.load(Ordering::Acquire);
     }
     // SAFETY: Exactly one writer, no readers before publication. Resolution
@@ -281,6 +241,25 @@ unsafe fn copy_hvcc(format: Object) -> Option<Owned> {
 }
 
 /// # Safety
+/// The owner must retain a CFData returned by copy_hvcc. CoreMedia keeps the
+/// format's extension data immutable for this borrow.
+unsafe fn hvcc(header: &Owned) -> Option<&[u8]> {
+    // SAFETY: Both properties belong to the retained data object. An empty
+    // CFData may have no backing allocation.
+    unsafe {
+        let data = CFDataGetBytePtr(header.0);
+        let size = usize::try_from(CFDataGetLength(header.0)).ok()?;
+        if size == 0 {
+            Some(&[])
+        } else if data.is_null() {
+            None
+        } else {
+            Some(core::slice::from_raw_parts(data, size))
+        }
+    }
+}
+
+/// # Safety
 /// The API must have been resolved by the dyld callback.
 unsafe fn wish(pixels: Pixels) -> Option<Owned> {
     // SAFETY: All keys reference the published globals. The nonzero components
@@ -366,7 +345,7 @@ unsafe extern "C" fn take(
     let pixels = Pixels::new(picture.depth, full_range, picture.width, picture.height);
     // SAFETY: The freshly allocated buffer has the requested dimensions and
     // two planes. The lock grants exclusive access through conversion, and
-    // sand_convert validates both row strides before writing.
+    // the SAND converter validates both row strides before writing.
     unsafe {
         let Some(image) = fresh(context.cast(), pixels) else {
             return null_mut();
@@ -378,15 +357,15 @@ unsafe extern "C" fn take(
         }
         let out = Planes {
             plane: [
-                (vt.CVPixelBufferGetBaseAddressOfPlane)(b, 0),
-                (vt.CVPixelBufferGetBaseAddressOfPlane)(b, 1),
+                (vt.CVPixelBufferGetBaseAddressOfPlane)(b, 0).cast(),
+                (vt.CVPixelBufferGetBaseAddressOfPlane)(b, 1).cast(),
             ],
             stride: [
                 (vt.CVPixelBufferGetBytesPerRowOfPlane)(b, 0),
                 (vt.CVPixelBufferGetBytesPerRowOfPlane)(b, 1),
             ],
         };
-        let good = sand_convert(picture, &out, 0, picture.height);
+        let good = sand_ffi::convert(picture, &out, 0, picture.height);
         (vt.CVPixelBufferUnlockBaseAddress)(b, 0);
         if good { image.into_raw() } else { null_mut() }
     }
@@ -412,7 +391,7 @@ unsafe fn crop(sample: Object) -> Crop {
 /// returned software session belongs to the worker through software_close.
 unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
     let p = context.cast::<Provider>();
-    // SAFETY: mhs_open borrows the header and attributes during creation.
+    // SAFETY: The software decoder borrows the header and attributes during creation.
     // Use the client pool directly when no extra cropping is required.
     unsafe {
         let crop = crop(first);
@@ -424,7 +403,7 @@ unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
             let Some(attributes) = wish(whole) else {
                 return null_mut();
             };
-            return mhs_open(first, attributes.0);
+            return software_session::open(first.cast(), attributes.0).cast();
         }
         if offer(p, crop.pixels) != 0 {
             return null_mut();
@@ -434,7 +413,11 @@ unsafe extern "C" fn software_open(context: Context, first: Object) -> Context {
         if pool.is_null() {
             return null_mut();
         }
-        mhs_open(first, (vt.CVPixelBufferPoolGetPixelBufferAttributes)(pool))
+        software_session::open(
+            first.cast(),
+            (vt.CVPixelBufferPoolGetPixelBufferAttributes)(pool),
+        )
+        .cast()
     }
 }
 
@@ -509,9 +492,9 @@ unsafe extern "C" fn software_take(
     status: &mut Status,
 ) -> Context {
     let p = context.cast::<Provider>();
-    let mut result = 0;
-    // SAFETY: mhs_take waits for completion and transfers a retained buffer.
-    let b = unsafe { mhs_take(session, sample, &mut result) };
+    // SAFETY: The worker supplies the session from software_open and its
+    // retained sample. Completion transfers any retained buffer to us.
+    let (b, result) = unsafe { software_session::take(session.cast(), sample.cast()) };
     *status = software_status(result);
     if b.is_null() {
         return null_mut();
@@ -581,7 +564,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
     // SAFETY: Start is the sole writer of the session and format.
     let p = unsafe { (vt.CMBaseObjectGetDerivedStorage)(object) };
     // SAFETY: The factory initialized the non-null storage before returning it.
-    if p.is_null() || !unsafe { (*p).engine }.is_null() || session.is_null() || format.is_null() {
+    if p.is_null() || unsafe { (*p).engine }.is_some() || session.is_null() || format.is_null() {
         return PARAMETER;
     }
     // SAFETY: VideoToolbox lends this format through start.
@@ -598,46 +581,45 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
         take,
         emit,
         software_open,
-        software_give: mhs_give,
+        software_give: software_session::give,
         software_take,
-        software_close: mhs_close,
+        software_close: software_session::software_close,
         note,
     };
-    let mut info = Info::default();
     // SAFETY: Start owns the engine slot. The new engine copies the client
     // and can synchronously request software attributes during creation.
-    let (software, known, created) = unsafe {
+    // Publish the owner only when creation has returned.
+    let (software, info) = unsafe {
         (*p).session = session;
-        let data = CFDataGetBytePtr(header.0);
-        let size = CFDataGetLength(header.0) as usize;
-        let known = mhe_probe(data, size, &mut info) == Status::Ok;
+        let data = hvcc(&header);
+        let info = data.and_then(engine::probe);
         let software = (*p).software;
-        let created = if software {
-            mhe_create_software(data, size, &client, &raw mut (*p).engine) == Status::Ok
-        } else {
-            known && mhe_create(data, size, &client, &raw mut (*p).engine) == Status::Ok
-        };
-        (software, known, created)
+        if (software || info.is_some())
+            && let Some(data) = data
+        {
+            (*p).engine = engine::create(data, &client, software);
+        }
+        (software, info)
     };
     drop(header);
     // SAFETY: On success the provider owns one retained format, otherwise
     // destroy any created engine before returning the failure to the caller.
     unsafe {
-        let result = if !created {
+        let result = if (*p).engine.is_none() {
             UNSUPPORTED
-        } else if !known {
-            0
-        } else {
+        } else if let Some(info) = info {
             offer(
                 p,
                 Pixels::new(info.depth, info.full_range, info.width, info.height),
             )
+        } else {
+            0
         };
         if result == 0 {
             (*p).format = CFRetain(format);
-        } else if !(*p).engine.is_null() {
-            mhe_destroy((*p).engine);
-            (*p).engine = null_mut();
+        } else if let Some(engine) = (*p).engine {
+            engine::destroy(engine);
+            (*p).engine = None;
         }
         note(
             if software {
@@ -661,10 +643,8 @@ unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
     // handles calls from emit itself. Release the retained format only once.
     unsafe {
         let p = (vt().CMBaseObjectGetDerivedStorage)(object);
-        let engine = (*p).engine;
-        (*p).engine = null_mut();
-        if !engine.is_null() {
-            mhe_destroy(engine);
+        if let Some(engine) = (*p).engine.take() {
+            engine::destroy(engine);
         }
         if !(*p).format.is_null() {
             CFRelease((*p).format);
@@ -691,11 +671,9 @@ unsafe fn change_format(p: *mut Provider, format: Object) -> Result<(), i32> {
     // Retain the new format before releasing the old one on success.
     unsafe {
         let header = copy_hvcc(format).ok_or(UNSUPPORTED)?;
-        let status = mhe_parameters(
-            (*p).engine,
-            CFDataGetBytePtr(header.0),
-            CFDataGetLength(header.0) as usize,
-        );
+        let engine = (*p).engine.ok_or(INVALID_SESSION)?;
+        let status =
+            hvcc(&header).map_or(Status::Unsupported, |data| engine::parameters(engine, data));
         drop(header);
         if status != Status::Ok {
             return Err(status_of(status));
@@ -724,7 +702,7 @@ unsafe extern "C" fn mhp_decode(
     let (vt, engine, block) = unsafe {
         let vt = vt();
         let p = (vt.CMBaseObjectGetDerivedStorage)(object);
-        if (*p).engine.is_null() {
+        if (*p).engine.is_none() {
             return INVALID_SESSION;
         }
         let format = (vt.CMSampleBufferGetFormatDescription)(sample);
@@ -739,7 +717,11 @@ unsafe extern "C" fn mhp_decode(
         {
             return status;
         }
-        (vt, (*p).engine, block)
+        // Read the current owner after the parameter update has returned.
+        let Some(engine) = (*p).engine else {
+            return INVALID_SESSION;
+        };
+        (vt, engine, block)
     };
     // SAFETY: The block owns its immutable bytes. Borrow the direct pointer
     // only when it covers all of them. Otherwise copy into an owned allocation.
@@ -765,7 +747,7 @@ unsafe extern "C" fn mhp_decode(
         }
     }
     // SAFETY: The caller owns info and the engine borrows the bytes only
-    // through mhe_decode. Avoid accessing the provider after a nested emit.
+    // through decode. Avoid accessing the provider after a nested emit.
     let status = unsafe {
         let reset = (vt.CMGetAttachment)(sample, *vt.reset, null_mut()) == kCFBooleanTrue;
         let engine_flags = decode_flags(flags, reset);
@@ -773,7 +755,10 @@ unsafe extern "C" fn mhp_decode(
             *info |= ASYNC_INFO;
         }
         let time = (vt.CMSampleBufferGetPresentationTimeStamp)(sample);
-        let status = mhe_decode(engine, data, size, frame, shown(time), engine_flags);
+        // A missing pointer is a damaged sample. Keep the engine's normal
+        // token and emission handling even in that case.
+        let bytes = (!data.is_null()).then(|| core::slice::from_raw_parts(data, size));
+        let status = engine::decode(engine, bytes, frame, shown(time), engine_flags);
         free(copy);
         status
     };
@@ -791,9 +776,8 @@ unsafe extern "C" fn mhp_decode(
 unsafe extern "C" fn mhp_finish(object: Context) -> i32 {
     // SAFETY: The active engine drains all jobs before returning.
     unsafe {
-        let engine = (*(vt().CMBaseObjectGetDerivedStorage)(object)).engine;
-        if !engine.is_null() {
-            mhe_finish(engine);
+        if let Some(engine) = (*(vt().CMBaseObjectGetDerivedStorage)(object)).engine {
+            engine::finish(engine);
         }
     }
     0
@@ -805,11 +789,11 @@ unsafe extern "C" fn mhp_finish(object: Context) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mhp_accepts(object: Context, format: Object) -> u8 {
     // SAFETY: The active engine retains the old format. Both configuration
-    // objects stay retained through their probes, which write all four fields.
+    // objects stay retained through their probes. Compare all four fields.
     unsafe {
         let vt = vt();
         let p = (vt.CMBaseObjectGetDerivedStorage)(object);
-        if (*p).engine.is_null()
+        if (*p).engine.is_none()
             || format.is_null()
             || (vt.CMFormatDescriptionGetMediaSubType)(format)
                 != (vt.CMFormatDescriptionGetMediaSubType)((*p).format)
@@ -819,21 +803,10 @@ unsafe extern "C" fn mhp_accepts(object: Context, format: Object) -> u8 {
         let (Some(new), Some(old)) = (copy_hvcc(format), copy_hvcc((*p).format)) else {
             return 0;
         };
-        let mut a = Info::default();
-        let mut b = Info::default();
-        u8::from(
-            mhe_probe(
-                CFDataGetBytePtr(new.0),
-                CFDataGetLength(new.0) as usize,
-                &mut a,
-            ) == Status::Ok
-                && mhe_probe(
-                    CFDataGetBytePtr(old.0),
-                    CFDataGetLength(old.0) as usize,
-                    &mut b,
-                ) == Status::Ok
-                && a == b,
-        )
+        let Some(info) = hvcc(&new).and_then(engine::probe) else {
+            return 0;
+        };
+        u8::from(hvcc(&old).and_then(engine::probe) == Some(info))
     }
 }
 
@@ -855,7 +828,7 @@ unsafe extern "C" fn mhp_copy_property(
             return PROPERTY_NOT_SUPPORTED;
         }
         let engine = (*(vt.CMBaseObjectGetDerivedStorage)(object)).engine;
-        let software = !engine.is_null() && mhe_in_software(engine);
+        let software = engine.is_some_and(|engine| engine::in_software(engine));
         out.write(CFRetain(if software {
             kCFBooleanFalse
         } else {
@@ -894,7 +867,10 @@ unsafe fn make(codec: u32, allocator: Object, out: *mut Context, software: bool)
     // entry from Apple's software decoder as well as absent hardware.
     unsafe {
         out.write(null_mut());
-        if !supports(codec, software) || mhs_making() || (!software && !mhe_available()) {
+        if !supports(codec, software)
+            || software_session::making()
+            || (!software && !engine::available())
+        {
             if !software {
                 note(c"factory refused".as_ptr(), codec as i32);
             }
@@ -921,7 +897,7 @@ unsafe fn make(codec: u32, allocator: Object, out: *mut Context, software: bool)
         let p = (vt.CMBaseObjectGetDerivedStorage)(object);
         p.write(Provider {
             session: null_mut(),
-            engine: null_mut(),
+            engine: None,
             format: null(),
             software,
             offered: Pixels::default(),
@@ -990,7 +966,7 @@ fn enroll() {
     // The exchanges prevent duplicates if dyld delivers another matching image.
     unsafe {
         if !HARDWARE.load(Ordering::SeqCst)
-            && mhe_available()
+            && engine::available()
             && !HARDWARE.swap(true, Ordering::SeqCst)
         {
             enter(HVC1, mhp_names[0], true);
