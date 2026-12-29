@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `038f707`, [vertex reuse](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
+began searching the locked variant list directly. Only completed, successful variants can lend a
+vertex program. The first search checks the fragment inputs, the final search checks the compiled
+program. Native V3D reports the input event, clones shader objects and compares their layouts.
+The [native functions](../graphics/compiler/mfcs.c) from `ee579de` remain for upstream comparison.
+
 At `326ed9a`, Rust took over [variant lookup and compilation](../crates/graphics-compiler/src/render_ffi/variants.rs).
 Polls can enqueue a missing key. Only a worker, prediction or draw can claim compilation. Keep the
 native job alive outside the pipeline lock through both nested joins, including fragment failure.
@@ -240,6 +246,13 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `288b9aa`, Rust began selecting [texture levels](../crates/graphics-metal/src/sampling.rs)
+for transfers, views, WindowServer surfaces and both AIR encoders. Level zero can exist without
+a mip table. AIR can bind an allocation without a CPU mapping. Alpha planes exclude mip filtering.
+The density calculation uses both UV sets and the first triangle with greatest absolute area.
+Preserve inactive AIR entries and skip invalid vertices. Track [diagnostic reads](issues/open/101-vertex-diagnostics.md)
+separately from sampling.
 
 At `326e738`, [WindowServer kernels](../crates/graphics-metal/src/kernel.rs) began planning capture,
 downsampling, HDR backdrop and blur. Preserve the second availability check for ordinary capture and

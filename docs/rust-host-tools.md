@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `038f707`, 16 Rust and eight native edits changed both keys among 1,218 inputs. At `60e328f`,
+23 Rust and ten native edits changed both keys among 1,221 inputs, including 734 crate files.
+Neither key changed for edits to the 138 exclusions.
+
 At `326e738`, 24 Rust edits and 11 native edits changed both keys across 1,213 inputs, including
 726 crate files. The 138 exclusions had no effect. All four production Metal dependency lists
 omitted [the HDR matcher](../graphics/compositor/hdr_backdrop_match.h). Both reference architectures

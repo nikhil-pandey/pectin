@@ -5,6 +5,12 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `60e328f`.** All three builds of the 26 driver archives
+agree on 495 names. At `2a32b02`, SD tuning replaced `pectin_sdhci_start` with `pectin_sdhci_tune`.
+At `60e328f`, [recovery](../crates/driver-sdhci/src/ffi/retry.rs) replaced that intermediate entry
+and the `attempts`, `record`, `too_fast`, `slower` and `recover` operations with `pectin_sdhci_retry`.
+The [counter checks](../crates/driver-sdhci/src/tests.rs) call Rust directly.
+
 **December 29, 2026 · Linux ARM64 · `326e738`.** The 26 hosted Bazel, freestanding Bazel and
 freestanding Cargo driver archives agree on 500 project names. The new standalone entry
 [`pectin_nvme_admin`](../crates/driver-nvme/src/ffi/admin.rs) shares queue code with startup.
@@ -74,6 +80,8 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After SD bus control at `4c656cf`, checked at `82e4070` | 460 | 459 | 1 | 722 |
 | After NVMe startup at `48fbc1f` | 459 | 458 | 1 | 719 |
 | After NVMe admin at `7891679`, checked at `326e738` | 460 | 459 | 1 | 716 |
+| After SD tuning at `2a32b02`, checked at `038f707` | 460 | 459 | 1 | 714 |
+| After SD retries at `60e328f` | 455 | 454 | 1 | 708 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -135,6 +143,12 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `038f707`, [vertex selection](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
+retired `pectin_vs_lender`. Production and comparison expose 132 and 216 names. The native object
+imports 104 `pectin_*` functions with diagnostics off and 107 with them on. The mixed scan found
+26 roots, 272 possible pairs, 80 ending in `pectin_*` and 46 distinct final native calls to those
+functions. The native V3D fragment compiler still reports input slots to `pectin_start_vertex`.
 
 At `326ed9a`, [variant selection](../crates/graphics-compiler/src/render_ffi/variants.rs) brought
 production exports to 133 and comparison exports to 217. The compiler object imports 105 `pectin_*`
@@ -326,6 +340,10 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `288b9aa`, [mip selection](../crates/graphics-metal/native/sampling.h) added five calls.
+Both Metal targets consume 53 Rust functions in both diagnostic configurations. The platform
+`log2f` import moved from Objective-C to the Rust archive.
 
 At `326e738`, [kernel classification and planning](../crates/graphics-metal/native/kernel.h)
 added two device calls. Both architectures imported 48 Metal functions in both diagnostic modes.
@@ -722,6 +740,12 @@ At `326e738`, both modes found 66 candidates after the same metadata exclusion. 
 Negotiation and inspection still have 17 candidates each and block submission has 32. The
 linked image alone shows 35 address loads and only the inspection route. Check the tables too.
 The direct LLVM scans of default and all-feature builds found zero pairs across 110 units.
+
+At `038f707`, all 17 possible negotiation returns used a single card verification callback. At
+`60e328f`, both driver modes showed 29 pairs after the metadata exclusion. Negotiation and inspection
+each reach `pectin_sdhci_retry`. That entry has 11 candidates through transfers or reinitialization.
+Block submission still has 16 through SD and NVMe. These counts stop at the first Rust function.
+Consolidating operations can move an edge to a new caller even as the total falls.
 
 ### Boundaries that still have native consumers
 

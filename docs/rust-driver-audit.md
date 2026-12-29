@@ -262,6 +262,12 @@ The table already counts these functions.
   Native code serializes the queue, orders DMA, reads completion slots, rings doorbells and waits.
   Copy the reply before acknowledgement because the controller can immediately reuse its slot.
   [Interrupt and polled I/O](issues/open/073-nvme-polled-completions.md) remain a separate concern.
+- **SD tuning and retries.** At `2a32b02`, [the bus](../crates/driver-sdhci/src/bus.rs) began
+  issuing CMD6 and CMD19 directly through the command engine. Preserve the 150 ms tuning budget,
+  40 attempts and reported count of 41 on exhaustion. At `60e328f`, [retries](../crates/driver-sdhci/src/retry.rs)
+  took over CMD12, retuning, health and speed reduction. Count a command only once across recovery.
+  Check both card identity and capacity after initialization and restore the original read-only state.
+  The native driver still owns each DMA or programmed transfer and the initialization callback.
 - **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
   handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
   every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations

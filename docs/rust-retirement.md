@@ -150,6 +150,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [NVMe administration](../crates/driver-nvme/src/ffi/admin.rs) | At `7891679`, startup submits its own Rust commands and uses the same queue as standalone requests. [P100](issues/fixed/100-nvme-command-copy.md) fixed the freestanding copy. | Check timeouts, queue wrap and controller reset. |
 | [Variant scheduling](../crates/graphics-compiler/src/render_ffi/variants.rs) | At `326ed9a`, the production compiler dropped from 152 to 133 exports. Polls have no compile or wait hooks. | Check concurrent compilation, cancellation and error publication. |
 | [WindowServer kernels](../crates/graphics-metal/src/kernel.rs) | At `326e738`, the native HDR matcher left production and the render table dropped its scale callback. | Compare capture, downsampling, HDR and blur on the signed plug-in. |
+| [Tuning](../crates/driver-sdhci/src/bus.rs) and [retry](../crates/driver-sdhci/src/retry.rs) | At `2a32b02` and `60e328f`, Rust began driving CMD6, CMD19 and CMD12. Six calls gave way to one retry entry. | Compare card removal, retuning and speed changes under load. |
+| [Mip selection](../crates/graphics-metal/src/sampling.rs) | At `288b9aa`, both AIR encoders began sharing mip projection with Rust texture code. | Check fractional filtering, alpha planes and inaccessible mappings. |
+| [Vertex reuse](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) | At `038f707`, prediction and final selection stopped calling the native lender wrapper. | Compare simultaneous completion, failed workers and shader reuse. |
 
 ### Changes after d970067
 
