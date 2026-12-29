@@ -7975,16 +7975,24 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
 
     int sRvDbgAll = rv_trace_on();
     if (sRvDbgAll) {
-        PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
-        RV_LOG("D ff=%.24s pt=%lu b=%d(%u,%u|%u,%u)wm%u fc[tf%u bf%u df%u if%u/%u ci%u/%u pm%u] n=%lu dst=%lux%lu tex=%lux%lu M=(%g,%g,%g,%g) v0=(%.1f,%.1f|%.3f,%.3f|a%.2f ok%d) v2=(%.1f,%.1f|%.3f,%.3f)",
-               pso->_fragName ? [pso->_fragName UTF8String] : "-", (unsigned long)ptIn,
-               pso->_rvBlend, pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvWriteMask,
-               pso->_fc[28], pso->_fc[29], pso->_fc[31], pso->_fc[47], pso->_fc[48], pso->_fc[57], pso->_fc[58], pso->_fc[41],
-               (unsigned long)cnt,
-               (unsigned long)_colorTex->_width, (unsigned long)_colorTex->_height,
-               lt ? (unsigned long)lt->_width : 0ul, lt ? (unsigned long)lt->_height : 0ul, M[0], M[5], M[12], M[13],
-               verts[0].x, verts[0].y, verts[0].u0, verts[0].v0, verts[0].a, vok[0],
-               cnt > 2 ? verts[2].x : 0.0f, cnt > 2 ? verts[2].y : 0.0f, cnt > 2 ? verts[2].u0 : 0.0f, cnt > 2 ? verts[2].v0 : 0.0f);
+        /* Projection leaves rejected slots untouched except for the first UV pair. */
+        if (!cnt || !vok[0] || (cnt > 2 && !vok[2])) {
+            RV_LOG("D ff=%.24s pt=%lu n=%lu v0=%s v2=%s",
+                   pso->_fragName ? [pso->_fragName UTF8String] : "-", (unsigned long)ptIn, (unsigned long)cnt,
+                   !cnt ? "absent" : vok[0] ? "ok" : "rejected",
+                   cnt <= 2 ? "absent" : vok[2] ? "ok" : "rejected");
+        } else {
+            PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
+            RV_LOG("D ff=%.24s pt=%lu b=%d(%u,%u|%u,%u)wm%u fc[tf%u bf%u df%u if%u/%u ci%u/%u pm%u] n=%lu dst=%lux%lu tex=%lux%lu M=(%g,%g,%g,%g) v0=(%.1f,%.1f|%.3f,%.3f|a%.2f ok%d) v2=(%.1f,%.1f|%.3f,%.3f)",
+                   pso->_fragName ? [pso->_fragName UTF8String] : "-", (unsigned long)ptIn,
+                   pso->_rvBlend, pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvWriteMask,
+                   pso->_fc[28], pso->_fc[29], pso->_fc[31], pso->_fc[47], pso->_fc[48], pso->_fc[57], pso->_fc[58], pso->_fc[41],
+                   (unsigned long)cnt,
+                   (unsigned long)_colorTex->_width, (unsigned long)_colorTex->_height,
+                   lt ? (unsigned long)lt->_width : 0ul, lt ? (unsigned long)lt->_height : 0ul, M[0], M[5], M[12], M[13],
+                   verts[0].x, verts[0].y, verts[0].u0, verts[0].v0, verts[0].a, vok[0],
+                   cnt > 2 ? verts[2].x : 0.0f, cnt > 2 ? verts[2].y : 0.0f, cnt > 2 ? verts[2].u0 : 0.0f, cnt > 2 ? verts[2].v0 : 0.0f);
+        }
     }
     if (pso->_rvLogged == 1) {
         /* First draw that reached this path. AIR may have handled earlier draws. */
@@ -8006,6 +8014,10 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                _fragSamp[0] ? _fragSamp[0]->_rvNormalized : -1, _fragSamp[0] ? _fragSamp[0]->_rvLinear : -1,
                tm[0], tm[1], tm[2], tm[3], tm[4], tm[5], tm[6], tm[7]);
         for (NSUInteger k = 0; k < cnt && k < 6; ++k) {
+            if (!vok[k]) {
+                RV_LOG("   v%lu ok=0", (unsigned long)k);
+                continue;
+            }
             const RvVert *v = &verts[k];
             RV_LOG("   v%lu ok=%d xy=(%.1f,%.1f) t0=(%.4f,%.4f) t1=(%.4f,%.4f) c=(%.3f,%.3f,%.3f,%.3f)", (unsigned long)k, vok[k],
                    v->x, v->y, v->u0, v->v0, v->u1, v->v1, v->r, v->g, v->b, v->a);
