@@ -596,10 +596,54 @@ const _: () = {
     assert!(offset_of!(View, layers) == 16 && offset_of!(View, levels) == 20);
 };
 
+pub(crate) struct Sources<'a> {
+    pub builder: Builder<'a>,
+    pub coord: Option<Def<'a>>,
+    pub lod: Option<Def<'a>>,
+    pub ms_index: Option<Def<'a>>,
+    pub components: u8,
+}
+
 impl Instruction {
+    // Queries bypass sampling conversions. Only a completed memory read
+    // needs channel selection before Mesa resizes the destination vector.
+    pub(crate) fn lower<'a>(
+        self,
+        bindings: Bindings<'_>,
+        source: Sources<'a>,
+        sample: impl FnOnce(Def<'a>) -> Def<'a>,
+        shape: impl FnOnce(Def<'a>) -> (u8, u8),
+    ) -> (Plan, Option<Def<'a>>) {
+        let plan = self.plan(bindings);
+        let Sources {
+            builder,
+            coord,
+            lod,
+            ms_index,
+            components,
+        } = source;
+        let coordinate = || coord.expect("Mesa texture read without a coordinate");
+        let value = match plan.action {
+            Action::Size => builder.dimensions(lod, self.dimension, self.array, components),
+            Action::Levels => builder.levels(),
+            Action::Lod => sample(coordinate()),
+            Action::Fetch | Action::FetchMs | Action::Sample => {
+                let value = match plan.action {
+                    Action::Fetch => builder.read(coordinate(), lod, self.dimension, self.array),
+                    Action::FetchMs => builder.read_ms(coordinate(), ms_index),
+                    _ => sample(coordinate()),
+                };
+                let (components, bits) = shape(value);
+                self.memory_result(builder, value, components, bits)
+            }
+            _ => return (plan, None),
+        };
+        (plan, Some(value))
+    }
+
     // A shadow gather has a vector result. Only a scalar comparison
     // bypasses the texture's channel mapping.
-    pub(crate) fn memory_result<'a>(
+    fn memory_result<'a>(
         self,
         builder: Builder<'a>,
         value: Def<'a>,

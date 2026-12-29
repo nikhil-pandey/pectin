@@ -263,6 +263,10 @@ impl<'a> Alu<'a> {
 }
 
 impl<'a> Builder<'a> {
+    pub(crate) fn bound_format(self) -> Option<&'a Format> {
+        self.format
+    }
+
     pub(crate) fn format(self) -> &'a Format {
         self.format.expect("only texture queries can lack a format")
     }
@@ -324,6 +328,7 @@ impl<'a> Builder<'a> {
 /// Callbacks must not unwind. Each non-null result must be a live definition
 /// in this shader. An unexpected null result aborts the host process.
 // SAFETY: This is the unique export declared by mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn pectin_sample_lower<'a>(sample: &Sample<'a>) -> Def<'a> {
     sample.lower()
@@ -334,6 +339,7 @@ pub(crate) unsafe extern "C" fn pectin_sample_lower<'a>(sample: &Sample<'a>) -> 
 /// under the same conditions as `pectin_sample_lower`. Any LOD must be a
 /// scalar integer in the same shader.
 // SAFETY: Sole implementation of pectin_texel_mip in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_mip<'a>(b: Builder<'a>, lod: Option<Def<'a>>) -> Def<'a> {
     b.mip(lod)
@@ -343,6 +349,7 @@ unsafe extern "C" fn pectin_texel_mip<'a>(b: Builder<'a>, lod: Option<Def<'a>>) 
 /// Supply the exclusive builder and callbacks described by `pectin_sample_lower`.
 /// Level queries need no format.
 // SAFETY: Sole implementation of pectin_texel_levels in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_levels(b: Builder<'_>) -> Def<'_> {
     b.levels()
@@ -352,6 +359,7 @@ unsafe extern "C" fn pectin_texel_levels(b: Builder<'_>) -> Def<'_> {
 /// Supply the builder and optional level described by `pectin_texel_mip`.
 /// The component count and dimensions must describe a texture size query.
 // SAFETY: Sole implementation of pectin_texel_size in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_size<'a>(
     b: Builder<'a>,
@@ -367,6 +375,7 @@ unsafe extern "C" fn pectin_texel_size<'a>(
 /// Supply the builder and optional level described by `pectin_texel_mip`, a
 /// bound memory format and a live integer coordinate with the indicated axes.
 // SAFETY: Sole implementation of pectin_texel_read in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_read<'a>(
     b: Builder<'a>,
@@ -382,6 +391,7 @@ unsafe extern "C" fn pectin_texel_read<'a>(
 /// Supply the builder and format described by `pectin_texel_read`, two live
 /// integer coordinates and an optional scalar sample index in that shader.
 // SAFETY: Sole implementation of pectin_texel_read_ms in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_read_ms<'a>(
     b: Builder<'a>,
@@ -395,6 +405,7 @@ unsafe extern "C" fn pectin_texel_read_ms<'a>(
 /// Supply the builder and format described by `pectin_texel_read` and a live
 /// 32-bit value with the given component count in the same shader.
 // SAFETY: Sole implementation of pectin_texel_swizzle in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_swizzle<'a>(
     b: Builder<'a>,
@@ -427,6 +438,7 @@ unsafe extern "C" fn pectin_texel_write<'a>(
 /// with scalar SSBO index and byte address definitions in that shader.
 /// Native builder results may be null on allocation failure.
 // SAFETY: Sole implementation of pectin_texel_write_at in mfcs_sample.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_write_at<'a>(
     b: Builder<'a>,

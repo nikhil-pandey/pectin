@@ -889,6 +889,7 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
       struct sampler_key key = {0};
       if (lc->smp && op.sampler < MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
          key = lc->smp[op.sampler];
+#if 0 /* The Rust plan now emits memory reads and selects the result channels. */
       const struct pectin_texture_plan plan = pectin_texture_plan(
          op, f, key, lc->units, lc->units ? *lc->nunits : 0, lc->max_units, lc->tmu_forbidden_mask,
          lc->unbound_zero, b->shader->info.stage == MESA_SHADER_COMPUTE);
@@ -926,6 +927,37 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
             res = nir_resize_vector(b, res, t->def.num_components);
          break;
       }
+#else
+      b->cursor = nir_before_instr(instr);
+      const struct pectin_texture_load load = {
+         .op = op, .builder = builder, .key = key, .tex = t,
+         .coord = nir_get_tex_src(t, nir_tex_src_coord), .lod = nir_get_tex_src(t, nir_tex_src_lod),
+         .ms_index = nir_get_tex_src(t, nir_tex_src_ms_index), .units = lc->units,
+         .sample = sample_inputs, .shape = texture_shape,
+         .count = lc->units ? *lc->nunits : 0, .capacity = lc->max_units, .forbidden = lc->tmu_forbidden_mask,
+         .components = t->def.num_components, .unbound_zero = lc->unbound_zero,
+         .compute = b->shader->info.stage == MESA_SHADER_COMPUTE,
+      };
+      const struct pectin_texture_read read = pectin_lower_texture(&load);
+      nir_def *res = read.value;
+      switch (read.plan.action) {
+      case USE_TMU:
+         apply_tmu(builder, lc, t, key, read.plan);
+         return true;
+      case TEXTURE_SIZE_QUERY:
+      case TEXTURE_LEVELS_QUERY:
+      case TEXTURE_LOD_QUERY:
+         break;
+      case RETURN_ZERO:
+         res = nir_imm_zero(b, t->def.num_components, t->def.bit_size);
+         break;
+      case MEMORY_FETCH_MS:
+      case MEMORY_FETCH:
+      case SAMPLE_MEMORY:
+         if (res->num_components != t->def.num_components)
+            res = nir_resize_vector(b, res, t->def.num_components);
+         break;
+#endif
       case NO_SAMPLER:
          snprintf(lc->err, lc->err_size, "sampler %u: no sampler bound", op.sampler);
          break;

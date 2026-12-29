@@ -47,8 +47,6 @@ tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is
    return 1;
 }
 
-nir_def *pectin_texture_result(struct pectin_texture_op, struct pectin_sample_builder, nir_def *value,
-                               uint8_t components, uint8_t bits);
 enum {
    STORE_RENDER, STORE_DEFERRED, STORE_MISSING, STORE_MISMATCH, STORE_DIRECT, STORE_INTEGER, STORE_FLOAT,
 };
@@ -85,9 +83,55 @@ typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
 typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
 struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_texture_walk, bool tmu, uint32_t capacity);
 uint32_t pectin_texture_unsampled(uint32_t read_mask, uint32_t tmu_textures);
-struct pectin_texture_plan pectin_texture_plan(struct pectin_texture_op, const struct fmt_desc *,
-                                                struct sampler_key, const struct rp_unit *, uint32_t count,
-                                                uint32_t capacity, uint32_t forbidden, bool unbound_zero, bool compute);
+/* The original instruction and all its sources stay linked through this call.
+ * Only selected memory reads need the result shape or a sampling descriptor. */
+struct pectin_texture_shape {
+   uint8_t components, bits;
+};
+
+static struct pectin_texture_shape
+texture_shape(nir_def *value)
+{
+   return (struct pectin_texture_shape){ value->num_components, value->bit_size };
+}
+
+struct pectin_texture_load {
+   struct pectin_texture_op op;
+   struct pectin_sample_builder builder;
+   struct sampler_key key;
+   nir_tex_instr *tex;
+   nir_def *coord, *lod, *ms_index;
+   const struct rp_unit *units;
+   struct pectin_sample (*sample)(struct pectin_sample_builder, nir_tex_instr *, struct sampler_key, nir_def *);
+   struct pectin_texture_shape (*shape)(nir_def *);
+   uint32_t count, capacity, forbidden;
+   uint8_t components;
+   bool unbound_zero, compute;
+};
+
+struct pectin_texture_read {
+   struct pectin_texture_plan plan;
+   nir_def *value;
+};
+
+_Static_assert(sizeof(struct pectin_texture_shape) == 2 && _Alignof(struct pectin_texture_shape) == 1 &&
+               offsetof(struct pectin_texture_shape, components) == 0 && offsetof(struct pectin_texture_shape, bits) == 1,
+               "pectin_texture_shape");
+_Static_assert(sizeof(struct pectin_texture_load) == 168 && _Alignof(struct pectin_texture_load) == 8 &&
+               offsetof(struct pectin_texture_load, op) == 0 && offsetof(struct pectin_texture_load, builder) == 16 &&
+               offsetof(struct pectin_texture_load, key) == 80 && offsetof(struct pectin_texture_load, tex) == 96 &&
+               offsetof(struct pectin_texture_load, coord) == 104 && offsetof(struct pectin_texture_load, lod) == 112 &&
+               offsetof(struct pectin_texture_load, ms_index) == 120 && offsetof(struct pectin_texture_load, units) == 128 &&
+               offsetof(struct pectin_texture_load, sample) == 136 && offsetof(struct pectin_texture_load, shape) == 144 &&
+               offsetof(struct pectin_texture_load, count) == 152 && offsetof(struct pectin_texture_load, capacity) == 156 &&
+               offsetof(struct pectin_texture_load, forbidden) == 160 && offsetof(struct pectin_texture_load, components) == 164 &&
+               offsetof(struct pectin_texture_load, unbound_zero) == 165 && offsetof(struct pectin_texture_load, compute) == 166,
+               "pectin_texture_load");
+_Static_assert(sizeof(struct pectin_texture_read) == 16 && _Alignof(struct pectin_texture_read) == 8 &&
+               offsetof(struct pectin_texture_read, plan) == 0 && offsetof(struct pectin_texture_read, value) == 8,
+               "pectin_texture_read");
+
+struct pectin_texture_read pectin_lower_texture(const struct pectin_texture_load *);
 nir_def *pectin_tmu_lod(struct pectin_sample_builder, struct sampler_key, nir_def *lod);
 nir_def *pectin_tmu_coord(struct pectin_sample_builder, struct sampler_key, nir_def *coord,
                           uint8_t count, nir_def *size, nir_def *lod);

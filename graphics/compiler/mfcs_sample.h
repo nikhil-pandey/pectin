@@ -272,6 +272,7 @@ _Static_assert(offsetof(struct pectin_sample, implicit_lod) == 133, "implicit_lo
 _Static_assert(offsetof(struct pectin_sample, gather) == 134, "gather");
 _Static_assert(offsetof(struct pectin_sample, query) == 135, "query");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 nir_def *pectin_sample_lower(const struct pectin_sample *sample);
 
 nir_def *pectin_texel_mip(struct pectin_sample_builder, nir_def *lod);
@@ -280,9 +281,10 @@ nir_def *pectin_texel_size(struct pectin_sample_builder, nir_def *lod, uint8_t d
 nir_def *pectin_texel_read_ms(struct pectin_sample_builder, nir_def *coord, nir_def *sample);
 nir_def *pectin_texel_read(struct pectin_sample_builder, nir_def *coord, nir_def *lod, uint8_t dimension, bool array);
 nir_def *pectin_texel_swizzle(struct pectin_sample_builder, nir_def *value, uint8_t count);
+void pectin_texel_write_at(struct pectin_sample_builder, nir_def *idx, nir_def *addr, nir_def *value);
+#endif
 void pectin_texel_write(struct pectin_sample_builder, nir_def *coord, nir_def *lod, nir_def *value,
                         uint8_t dimension, bool array);
-void pectin_texel_write_at(struct pectin_sample_builder, nir_def *idx, nir_def *addr, nir_def *value);
 
 static struct pectin_sample_builder
 sample_builder(nir_builder *b, const struct lower_ctx *lc, const struct fmt_desc *f, unsigned slot)
@@ -304,8 +306,8 @@ sample_dimension(enum glsl_sampler_dim dim)
           dim == GLSL_SAMPLER_DIM_CUBE ? SAMPLE_CUBE : dim == GLSL_SAMPLER_DIM_2D ? SAMPLE_2D : 0;
 }
 
-static nir_def *
-lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const struct sampler_key *s, nir_def *coord)
+static struct pectin_sample
+sample_inputs(struct pectin_sample_builder builder, nir_tex_instr *tex, struct sampler_key key, nir_def *coord)
 {
    nir_def *off = nir_get_tex_src(tex, nir_tex_src_offset);
    const struct pectin_sample sample = {
@@ -316,7 +318,7 @@ lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const str
       .lod = tex->op == nir_texop_txl ? nir_get_tex_src(tex, nir_tex_src_lod) : NULL,
       .bias = tex->op == nir_texop_txb ? nir_get_tex_src(tex, nir_tex_src_bias) : NULL,
       .minimum = nir_get_tex_src(tex, nir_tex_src_min_lod),
-      .sampler = *s,
+      .sampler = key,
       .dimension = sample_dimension(tex->sampler_dim),
       .array_channel = tex->is_array ? tex->coord_components - 1 : 0,
       .component = tex->component,
@@ -327,7 +329,16 @@ lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const str
       .gather = tex->op == nir_texop_tg4,
       .query = tex->op == nir_texop_lod,
    };
+   return sample;
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static nir_def *
+lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const struct sampler_key *s, nir_def *coord)
+{
+   const struct pectin_sample sample = sample_inputs(builder, tex, *s, coord);
    return pectin_sample_lower(&sample);
 }
+#endif
 
 #endif
