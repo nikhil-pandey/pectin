@@ -12,6 +12,7 @@ mod card;
 mod command;
 mod ffi;
 mod identity;
+mod retry;
 mod transfer;
 
 #[cfg(test)]

@@ -19,8 +19,10 @@ SDHCI_SRCS = [
     "src/ffi/bus.rs",
     "src/ffi/card.rs",
     "src/ffi/command.rs",
+    "src/ffi/retry.rs",
     "src/identity.rs",
     "src/lib.rs",
+    "src/retry.rs",
     "src/transfer.rs",
 ]
 

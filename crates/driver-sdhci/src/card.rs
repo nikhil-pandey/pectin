@@ -98,14 +98,13 @@ pub struct CardKey {
     pub blocks: u64,
 }
 
-#[repr(u8)]
 pub enum Recovery {
     Retry,
     Recovered,
     Offline,
 }
 
-pub fn recover(attempt: u32, initialized: bool, original: CardKey, current: CardKey) -> Recovery {
+pub fn recover(attempt: u32, initialized: bool, original: &CardKey, current: CardKey) -> Recovery {
     if !initialized {
         return if attempt < 5 {
             Recovery::Retry

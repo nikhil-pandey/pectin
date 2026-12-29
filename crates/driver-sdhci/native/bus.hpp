@@ -7,25 +7,13 @@ namespace pectin::sdhci::bus {
 
 enum Mode : uint8_t { high_speed = 1, sdr50 = 2, sdr104 = 3, ddr50 = 4 };
 
-extern "C" unsigned pectin_sdhci_slower(unsigned) noexcept;
-
 struct Capabilities {
     uint8_t access, current;
 };
 
-inline unsigned slower(unsigned mhz) { return pectin_sdhci_slower(mhz); }
-
 struct Health {
     uint64_t commands, failures;
-    void record(bool ok);
-    bool too_fast() const;
 };
-
-extern "C" Health pectin_sdhci_record(Health, bool) noexcept;
-extern "C" bool pectin_sdhci_too_fast(Health) noexcept;
-
-inline void Health::record(bool ok) { *this = pectin_sdhci_record(*this, ok); }
-inline bool Health::too_fast() const { return pectin_sdhci_too_fast(*this); }
 
 struct Selection {
     const char *name;
@@ -80,7 +68,6 @@ static_assert(offsetof(Card, write_control1) == 48 && offsetof(Card, prepare_clo
 static_assert(offsetof(Card, start_clock) == 64 && offsetof(Card, verify) == 72);
 static_assert(offsetof(Card, log_tuning) == 80);
 
-extern "C" Tuning pectin_sdhci_tune(const Tuner *) noexcept;
 extern "C" Selection pectin_sdhci_negotiate(const Card *, bool, int, unsigned) noexcept;
 
 template<class Port>
@@ -92,14 +79,6 @@ Tuner make_tuner(Port &port, const command::Callbacks &commands) {
         [](void *p, uint64_t us) noexcept { return static_cast<Port *>(p)->deadline(us); },
         [](void *p, uint64_t end) noexcept { return static_cast<Port *>(p)->expired(end); },
     };
-}
-
-template<class Port>
-Tuning tune(Port &port) {
-    command::Exchange<Port, Port> state{port, port, nullptr, nullptr, 0};
-    const auto commands = command::callbacks(state);
-    const auto tuner = make_tuner(port, commands);
-    return pectin_sdhci_tune(&tuner);
 }
 
 // CardBus and its register mapping stay live throughout the synchronous negotiation.

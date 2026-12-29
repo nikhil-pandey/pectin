@@ -27,6 +27,7 @@ pub fn limit(current: u8) -> u32 {
     (1..=3).rev().find(|i| current & (1 << i) != 0).unwrap_or(0)
 }
 
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Health {
     pub commands: u64,

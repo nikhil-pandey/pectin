@@ -7,6 +7,7 @@
 mod bus;
 mod card;
 mod command;
+mod retry;
 
 use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};

@@ -128,6 +128,7 @@ static void speeds() {
 
 // AppleSDXC's failure budget and speed steps, and the modes each step lands on.
 static void step_down() {
+#ifdef PECTIN_CPP_REFERENCE
     bus::Health h{};
     for (int i = 0; i < 3; ++i) h.record(false);
     assert(!h.too_fast());
@@ -153,6 +154,16 @@ static void step_down() {
     assert(!strcmp(bus::negotiate(c, true, int(bus::slower(100))).name, "UHS-DDR50"));
     c = {};
     const auto slowest = bus::negotiate(c, true, int(bus::slower(50)));
+#else
+    // The Rust counter and speed-step assertions run in driver-sdhci/src/tests.rs.
+    // Exercise the resulting speed caps through the actual negotiation adapter.
+    Card c;
+    assert(!strcmp(bus::negotiate(c, true, 200, 100).name, "UHS-SDR50"));
+    c = {};
+    assert(!strcmp(bus::negotiate(c, true, 100, 50).name, "UHS-DDR50"));
+    c = {};
+    const auto slowest = bus::negotiate(c, true, 50, 25);
+#endif
     assert(slowest.mhz == 25 && !c.switched);
 }
 

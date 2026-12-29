@@ -137,33 +137,6 @@ impl Port for Card<'_> {
     }
 }
 
-// SAFETY: The checked health counters cross by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_record(health: Health, ok: bool) -> Health {
-    health.record(ok)
-}
-
-// SAFETY: The checked counters are a copy of the native card state.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_too_fast(health: Health) -> bool {
-    health.too_fast()
-}
-
-// SAFETY: The native caller passes and receives MHz by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_slower(mhz: u32) -> u32 {
-    bus::slower(mhz)
-}
-
-/// # Safety
-/// Lend immutable callback tables paired with a live, serialized controller.
-/// All callbacks must be synchronous and non-throwing.
-// SAFETY: native/bus.hpp retains the command context until tuning returns.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_tune(tuner: &Tuner<'_>) -> Tuning {
-    bus::tune(tuner)
-}
-
 /// # Safety
 /// Lend immutable callback tables paired with a live, serialized card for the
 /// entire call. All callbacks must be synchronous and non-throwing. Each CMD6

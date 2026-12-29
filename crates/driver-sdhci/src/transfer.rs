@@ -8,14 +8,12 @@ mod tests;
 
 // Buffered retries from sdhci_bcm2712.cpp at fb64a6e. The controller lock
 // holds the negotiated mode stable throughout these attempts.
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Attempt {
     pub adma: bool,
     pub retune: bool,
 }
 
-#[repr(C)]
 pub struct TransferPlan {
     pub attempts: [Attempt; 3],
     pub stop: bool,

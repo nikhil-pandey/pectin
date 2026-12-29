@@ -17,7 +17,7 @@
 #include "command.hpp"
 #include "card_layout.hpp"
 #ifndef PECTIN_CPP_REFERENCE
-#include "../../../crates/driver-sdhci/native/card.hpp"
+#include "../../../crates/driver-sdhci/native/retry.hpp"
 #include "../../../crates/driver-sdhci/native/identity.hpp"
 #endif
 #include "boot_device.hpp"
@@ -570,13 +570,6 @@ struct TuningPort : CardPort {
     uint64_t deadline(uint64_t us) const { return Deadline(us).end; }
     bool expired(uint64_t end) const { return Deadline::reached(end); }
 };
-
-bool execute_tuning(uint32_t *out_loops) noexcept {
-    TuningPort port;
-    const auto result = bus::tune(port);
-    if (result.loops && out_loops) *out_loops = result.loops;
-    return result.tuned;
-}
 #endif
 
 /* =========================================================================
@@ -740,16 +733,13 @@ bool transfer_pio_once(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf)
     return is_read || wait_inhibit(0x02u, 1000u);
 }
 
+bool init_card_locked(bool skip_cd_detect) noexcept;
+
+#ifdef PECTIN_CPP_REFERENCE
 bool transfer_attempts(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
     const bool can_adma = g_ctl.use_adma2 && (buf == g_ctl.bounce);
-#ifdef PECTIN_CPP_REFERENCE
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (can_adma && attempt < 2) {
-#else
-    const auto plan = pectin_sdhci_attempts(can_adma, count, g_ctl.uhs_1v8, g_ctl.active_mhz);
-    for (const auto &attempt : plan.attempts) {
-        if (attempt.adma) {
-#endif
             if (transfer_adma2_once(lba, count, is_read)) return true;
         } else {
             if (transfer_pio_once(lba, count, is_read, buf)) return true;
@@ -760,21 +750,13 @@ bool transfer_attempts(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf)
                  static_cast<unsigned long long>(lba), count, is_read ? 1 : 0);
             return false;
         }
-#ifdef PECTIN_CPP_REFERENCE
         if (count > 1u) {
-#else
-        if (plan.stop) {
-#endif
             uint32_t r[4];
             send_cmd(12u, 0u, kResp48Busy, r);
         }
         /* SDR50 and SDR104 sample with a tuned clock. Linux tunes again after a CRC error;
          * this retries any failed attempt with a fresh tuning. */
-#ifdef PECTIN_CPP_REFERENCE
         if (g_ctl.uhs_1v8 && g_ctl.active_mhz >= 100u && attempt < 2) {
-#else
-        if (attempt.retune) {
-#endif
             uint32_t loops = 0;
             if (!execute_tuning(&loops)) klog("[pectin:sd] retuning failed (loops=%u)\n", loops);
         }
@@ -785,30 +767,20 @@ bool transfer_attempts(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf)
     return false;
 }
 
-bool init_card_locked(bool skip_cd_detect) noexcept;
-
 /* AppleSDXC's StepDownClockSpeed: set the same card up again one speed lower, with up to five
  * tries. A different card answering is left to card detection. */
 bool step_down_locked() noexcept {
     const unsigned next = bus::slower(g_ctl.active_mhz);
     if (!next) return false;
-#ifdef PECTIN_CPP_REFERENCE
     uint32_t cid[4];
     for (uint32_t i = 0; i < 4u; ++i) cid[i] = g_ctl.cid[i];
     const uint64_t blocks = g_ctl.block_count;
-#else
-    const auto card_key = []() noexcept -> CardKey {
-        return {{g_ctl.cid[0], g_ctl.cid[1], g_ctl.cid[2], g_ctl.cid[3]}, g_ctl.block_count};
-    };
-    const auto original = card_key();
-#endif
     const bool read_only = g_ctl.read_only;
     klog("[pectin:sd] %llu of %llu commands failed at %u MHz -> stepping down to %u MHz\n",
          static_cast<unsigned long long>(g_ctl.health.failures),
          static_cast<unsigned long long>(g_ctl.health.commands), g_ctl.active_mhz, next);
     g_ctl.recovering = true;
     g_ctl.speed_limit = next;
-#ifdef PECTIN_CPP_REFERENCE
     bool ok = false;
     for (uint32_t attempt = 0; attempt < 5u && !ok; ++attempt) {
         if (g_ctl.cd_enabled && card_physically_absent_fast()) break;
@@ -817,16 +789,6 @@ bool step_down_locked() noexcept {
     g_ctl.recovering = false;
     for (uint32_t i = 0; ok && i < 4u; ++i) ok = cid[i] == g_ctl.cid[i];
     ok = ok && blocks == g_ctl.block_count;
-#else
-    auto result = Recovery::Retry;
-    for (uint32_t attempt = 1; result == Recovery::Retry; ++attempt) {
-        if (g_ctl.cd_enabled && card_physically_absent_fast()) break;
-        const bool initialized = init_card_locked(true);
-        result = pectin_sdhci_recover(attempt, initialized, original, card_key());
-    }
-    g_ctl.recovering = false;
-    const bool ok = result == Recovery::Recovered;
-#endif
     g_ctl.read_only = read_only;
     if (!ok) {
         __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
@@ -847,6 +809,81 @@ bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept
     led::sd_request(false);
     return ok;
 }
+#else
+// Each transfer retains its request and CMD12 response words across all
+// retries. Reinitialization can enter transfer again with a separate context.
+struct RetryRequest {
+    uint64_t lba;
+    uint32_t count;
+    bool read;
+    uint8_t *buffer;
+};
+
+constexpr RetryOps kRetryOps{
+    [](void *p) noexcept -> RetrySettings {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        return {g_ctl.active_mhz, g_ctl.use_adma2 && request.buffer == g_ctl.bounce, g_ctl.uhs_1v8, g_ctl.recovering};
+    },
+    [](void *p) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        return transfer_adma2_once(request.lba, request.count, request.read);
+    },
+    [](void *p) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        return transfer_pio_once(request.lba, request.count, request.read, request.buffer);
+    },
+    []() noexcept { return g_ctl.cd_enabled && card_physically_absent_fast(); },
+    [](void *p) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        klog("[pectin:sd] transfer aborted: card removed (lba=%llu cnt=%u rd=%d)\n",
+             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0);
+    },
+    [](uint32_t loops) noexcept { klog("[pectin:sd] retuning failed (loops=%u)\n", loops); },
+    [](uint32_t us) noexcept { udelay(us); },
+    [](void *p, bool adma) noexcept {
+        const auto &request = *static_cast<RetryRequest *>(p);
+        klog("[pectin:sd] transfer failed after 3 attempts (lba=%llu cnt=%u rd=%d adma=%d)\n",
+             static_cast<unsigned long long>(request.lba), request.count, request.read ? 1 : 0, adma ? 1 : 0);
+    },
+    []() noexcept { return g_ctl.health; },
+    [](bus::Health health) noexcept { g_ctl.health = health; },
+    []() noexcept -> CardKey {
+        return {{g_ctl.cid[0], g_ctl.cid[1], g_ctl.cid[2], g_ctl.cid[3]}, g_ctl.block_count};
+    },
+    [](unsigned next) noexcept {
+        const bool read_only = g_ctl.read_only;
+        klog("[pectin:sd] %llu of %llu commands failed at %u MHz -> stepping down to %u MHz\n",
+             static_cast<unsigned long long>(g_ctl.health.failures),
+             static_cast<unsigned long long>(g_ctl.health.commands), g_ctl.active_mhz, next);
+        g_ctl.recovering = true;
+        g_ctl.speed_limit = next;
+        return read_only;
+    },
+    []() noexcept { return init_card_locked(true); },
+    [](bool read_only) noexcept {
+        g_ctl.recovering = false;
+        g_ctl.read_only = read_only;
+    },
+    [](unsigned next) noexcept {
+        __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
+        klog("[pectin:sd] card did not come back at %u MHz -> offline\n", next);
+    },
+};
+
+bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
+    if (buf == g_ctl.bounce && count > g_ctl.capacity.blocks()) return false;
+    led::sd_request(true);
+    RetryRequest request{lba, count, is_read, buf};
+    uint32_t reply[4];
+    TuningPort port;
+    command::Exchange<TuningPort, TuningPort> state{port, port, reply, nullptr, 0};
+    const auto commands = command::callbacks(state);
+    const auto tuner = bus::make_tuner(port, commands);
+    const bool ok = pectin_sdhci_retry(&kRetryOps, &tuner, &request, count);
+    led::sd_request(false);
+    return ok;
+}
+#endif
 
 /* =========================================================================
  * Card Initialization: UHS-I SDR104 (200 MHz) + Tuning + Safe Fallback
