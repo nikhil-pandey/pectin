@@ -212,22 +212,3 @@ pub unsafe extern "C" fn hfe_active_sps(state: &Decoder) -> *const Sps {
         &state.sps[state.active_sps as usize]
     }
 }
-
-/// # Safety
-/// The test supplies an initialized immutable slice and a separate aligned,
-/// exclusively writable array of 40 commands for this call.
-#[cfg(test)]
-// SAFETY: Only tests/hevc/contexts.c links this private command writer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_test_contexts(
-    entries: &mut [MaybeUninit<u64>; 40],
-    slice: &crate::types::Slice,
-) -> u32 {
-    let mut count = 0;
-    Fifo {
-        entries,
-        count: &mut count,
-    }
-    .contexts(slice);
-    count
-}

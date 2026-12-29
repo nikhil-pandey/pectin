@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
@@ -42,6 +43,7 @@ rust_library(
 
 rust_static_library(
     name = "hevc-decoder",
+    testonly = True,
     srcs = DECODER_SRCS,
     compile_data = ["//media/hevc/lib:cabac.h"],
     crate_name = "pectin_hevc_decoder",
@@ -58,16 +60,19 @@ rust_static_library(
     visibility = ["//tests/hevc:__pkg__"],
 )
 
-# Expose the private CABAC writer only to the original C contexts workload.
-rust_static_library(
+# Emit the same binary stream for both the native comparison and the Makefile digest.
+rust_binary(
     name = "contexts",
     testonly = True,
-    srcs = DECODER_SRCS,
-    compile_data = ["//media/hevc/lib:cabac.h"],
-    crate_name = "pectin_hevc_contexts",
+    srcs = ["src/contexts.rs"],
+    crate_root = "src/contexts.rs",
     edition = "2024",
-    rustc_flags = ["--cfg=test"],
+    rustc_flags = select({
+        ":metal": ["-Cpanic=abort"],
+        "//conditions:default": [],
+    }),
     visibility = ["//tests/hevc:__pkg__"],
+    deps = [":decoder"],
 )
 
 rust_test(
@@ -92,7 +97,7 @@ rust_clippy_test(
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":hevc-decoder", ":unit"],
+    targets = [":contexts", ":hevc-decoder", ":unit"],
 )
 
 test_suite(

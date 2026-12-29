@@ -11,3 +11,8 @@ crate-type = ["rlib", "staticlib"]
 [features]
 # Embed the safe decoder in the VideoToolbox archive, without native exports.
 library = []
+
+[[bin]]
+name = "contexts"
+path = "src/contexts.rs"
+required-features = ["library"]

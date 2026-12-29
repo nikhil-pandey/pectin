@@ -4,7 +4,6 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-// The contexts archive sets cfg(test) for the native CABAC workload only.
 #[cfg(all(test, feature = "library"))]
 mod tests;
 

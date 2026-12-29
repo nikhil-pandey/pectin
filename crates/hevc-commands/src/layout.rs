@@ -4,6 +4,9 @@
 
 use crate::abi::{MAX_SIDE, Sizes, Status};
 
+#[cfg(test)]
+mod tests;
+
 const PAGE: u32 = 16384;
 const STRIPE_BYTES: u32 = 128;
 const MAX_LUMA: u32 = 8_912_896;
@@ -12,7 +15,7 @@ pub(crate) fn stripe_samples(depth: u32) -> u32 {
     if depth == 8 { 128 } else { 96 }
 }
 
-pub(crate) fn sizes(width: u32, height: u32, depth: u32) -> Result<Sizes, Status> {
+pub fn sizes(width: u32, height: u32, depth: u32) -> Result<Sizes, Status> {
     if !matches!(depth, 8 | 10) {
         return Err(Status::BitDepth);
     }

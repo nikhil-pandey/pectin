@@ -8,7 +8,8 @@
 use super::{Format, Status};
 use crate::kern_ffi::{self as api, Buffer, Caps, Client, Job, Open};
 use crate::kern_v3d::{Submission, VERSION};
-use core::mem::{MaybeUninit, offset_of, size_of};
+use core::mem::{MaybeUninit, offset_of};
+use pectin_hevc_commands::{Sizes, sizes};
 use pectin_hevc_decoder::{Decoder, Fifo, Picture, Status as ParserStatus};
 
 pub(super) const FRAMES: usize = 20;
@@ -21,23 +22,6 @@ pub(super) const ERROR: u32 = 2;
 pub(super) const TIMEOUT: u32 = 3;
 pub(super) const DEAD: u32 = 4;
 
-#[repr(C)]
-#[derive(Default)]
-struct Sizes {
-    columns: u32,
-    column_height: u32,
-    luma_pitch: u32,
-    chroma_offset: u32,
-    output: u32,
-    scratch: [u32; 5],
-    bitstream: u32,
-}
-
-// SAFETY: hevcfe.h and tests/hevc/commands_layout.c define these 11 words.
-unsafe extern "C" {
-    fn hfe_sizes(width: u32, height: u32, depth: u32, out: &mut Sizes) -> u32;
-}
-
 // Start the header four bytes into the allocation. The FIFO is then both
 // naturally aligned for the decoder and adjacent to byte 123 of mh_job.
 #[repr(C)]
@@ -47,10 +31,7 @@ pub(super) struct Command {
     entries: [MaybeUninit<u64>; FIFO],
 }
 
-const _: () = {
-    assert!(size_of::<Sizes>() == 44 && offset_of!(Sizes, bitstream) == 40);
-    assert!(offset_of!(Command, entries) - offset_of!(Command, job) == 124);
-};
+const _: () = assert!(offset_of!(Command, entries) - offset_of!(Command, job) == 124);
 
 impl Command {
     fn fifo<'a>(&'a mut self, count: &'a mut u32) -> Fifo<'a> {
@@ -218,13 +199,14 @@ impl Session {
     ) -> Result<(), Status> {
         let (width, height, depth) = (format.width, format.height, format.info.depth);
         let c = &conn.limits;
-        if width > c.max_width || height > c.max_height || width * height > c.max_luma || depth > c.max_depth
-            // SAFETY: The validated coded dimensions and the exclusive output
-            // match the hfe_sizes declaration in hevcfe.h.
-            || unsafe { hfe_sizes(width, height, depth, &mut self.sizes) } != 0
+        if width > c.max_width
+            || height > c.max_height
+            || width * height > c.max_luma
+            || depth > c.max_depth
         {
             return Err(Status::Unsupported);
         }
+        self.sizes = sizes(width, height, depth).map_err(|_| Status::Unsupported)?;
         // A slot in use can have a high index, even if the DPB has shrunk.
         let frames = (format.dpb + 3).max(*slots).min(FRAMES as u32);
         let open = Open {

@@ -2,16 +2,28 @@
 
 #![no_std]
 #![deny(unsafe_code)]
+#![cfg_attr(feature = "library", forbid(unsafe_code))]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-// A hosted commands archive uses std for its panic runtime. The kernel
-// has no runtime. None of the command paths should retain a panic call in release.
-#[cfg(not(target_os = "none"))]
+// Hosted tests use std. The kernel and the Metal plug-in provide their own panic handlers.
+#[cfg(all(
+    not(target_os = "none"),
+    any(not(feature = "library"), test, panic = "unwind")
+))]
 extern crate std;
 
 mod abi;
-mod check;
-mod ffi;
 mod layout;
+#[cfg(feature = "library")]
+pub use {
+    abi::{Sizes, Status},
+    layout::sizes,
+};
+
+#[cfg(not(feature = "library"))]
+mod check;
+#[cfg(not(feature = "library"))]
+mod ffi;
+#[cfg(not(feature = "library"))]
 mod regs;

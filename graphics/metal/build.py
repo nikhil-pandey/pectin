@@ -191,25 +191,23 @@ def build_slices(slices: list[Path], binary: Path, adapter: Path) -> None:
         raise ValueError(f"Unexpected Metal architectures: {arches.strip()}")
 
 
-def build_rust() -> tuple[list[Path], Path]:
-    """Build the ARM64 HEVC archives and host slice tool without remote cache or reporting."""
-    components = ("hevc-commands", "hevc-videotoolbox")
+def build_rust() -> tuple[Path, Path]:
+    """Build the ARM64 HEVC provider and host slice tool without remote cache or reporting."""
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--action_env=MACOSX_DEPLOYMENT_TARGET=15.0",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76",
         "--symlink_prefix=build/graphics/bazel-",
         "//crates/graphics-metal:prepare-slice",
-        *(f"//crates/{name}" for name in components),
+        "//crates/hevc-videotoolbox",
     ], cwd=PROJECT, check=True)
     # Keep host tests from redirecting the production link to a debug archive.
     crates = WORK.parent / "bazel-bin/crates"
-    archives = [(crates / name / f"libpectin_{name.replace('-', '_')}.a").resolve(strict=True)
-                for name in components]
-    return archives, (crates / "graphics-metal/prepare-slice").resolve(strict=True)
+    provider = crates / "hevc-videotoolbox/libpectin_hevc_videotoolbox.a"
+    return provider.resolve(strict=True), (crates / "graphics-metal/prepare-slice").resolve(strict=True)
 
 
-def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
+def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     """Build the plug-in for one architecture."""
     out = OUT if arch == "arm64" else OUT.with_name(arch)
     cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
@@ -250,9 +248,7 @@ def link(arch: str, webkit: Path, hevc_archives: list[Path]) -> Path:
             "-O2", "-I", str(webkit), "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden",
             "-fno-stack-protector", "-c", provider, "-o", adapter,
         ], check=True)
-        hevc_objs.append(str(adapter))
-        for archive in hevc_archives:
-            hevc_objs.extend(["-load_hidden", str(archive)])
+        hevc_objs.extend([str(adapter), "-load_hidden", str(hevc_archive)])
     # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
     link_libs = [str(TBD / name) for name in TBDS]
     lib_mtime = mfws_libs[0].stat().st_mtime
@@ -321,8 +317,8 @@ size_t strlen(const char *s);
     for name, body in TBDS.items():
         (TBD / name).write_text(body)
 
-    hevc_archives, adapter = build_rust()
-    binaries = [link(arch, webkit, hevc_archives) for arch in ["arm64"] + ["x86_64"] * INTEL]
+    hevc_archive, adapter = build_rust()
+    binaries = [link(arch, webkit, hevc_archive) for arch in ["arm64"] + ["x86_64"] * INTEL]
 
     # Seal the final universal bundle, including Info.plist. A thin linker
     # signature does not cover bundle metadata. Export only the signed bytes.

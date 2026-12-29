@@ -288,6 +288,7 @@ version = "0.1.0"
 name = "pectin-hevc-videotoolbox"
 version = "0.1.0"
 dependencies = [
+ "pectin-hevc-commands",
  "pectin-hevc-decoder",
 ]
 

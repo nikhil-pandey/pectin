@@ -6,4 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+# The VideoToolbox engine needs only the safe buffer layout calculation.
+library = []

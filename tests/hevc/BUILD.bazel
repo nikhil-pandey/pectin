@@ -1,5 +1,7 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 cc_test(
     name = "pace_c",
@@ -163,7 +165,6 @@ cc_test(
         ":kept_image_release",
         ":kern_iokit",
         "//crates/hevc-videotoolbox:sessions",
-        "//crates/hevc-commands",
         "//media/hevc/src:kern_header",
         "//media/hevc/src:kern_reference",
     ],
@@ -182,7 +183,6 @@ cc_test(
         ":kept_image_release",
         ":kern_iokit",
         "//crates/hevc-videotoolbox:sessions",
-        "//crates/hevc-commands",
         "//media/hevc/src:kept_header",
         "//media/hevc/src:kept_reference",
         "//media/hevc/src:sand_header",
@@ -219,32 +219,38 @@ cc_test(
         ":kept_image_release",
         ":kern_iokit",
         "//crates/hevc-videotoolbox:sessions",
-        "//crates/hevc-commands",
         "//media/hevc/src:sand_header",
         "//media/hevc/src:sand_reference",
     ],
 )
 
-cc_test(
+cc_binary(
+    name = "contexts_c",
+    testonly = True,
+    srcs = ["contexts.c"],
+    deps = ["//media/hevc/lib:contexts_reference"],
+)
+
+sh_test(
     name = "contexts_parity",
     size = "small",
-    srcs = [
-        "contexts.c",
-        "decoder_layout.c",
+    srcs = ["contexts_parity.sh"],
+    args = [
+        "$(rootpath :contexts_c)",
+        "$(rootpath //crates/hevc-decoder:contexts)",
     ],
-    local_defines = ["PECTIN_COMPARE_CONTEXTS"],
-    visibility = ["//crates/hevc-decoder:__pkg__"],
-    deps = [
+    data = [
+        ":contexts_c",
         "//crates/hevc-decoder:contexts",
-        "//media/hevc/lib:contexts_reference",
-        "//media/hevc/lib:frontend_header",
     ],
+    visibility = ["//crates/hevc-decoder:__pkg__"],
 )
 
 cc_test(
     name = "decoder_parity",
     size = "small",
     srcs = [
+        "decoder_layout.c",
         "decoder_parity.c",
         "decoder_samples.h",
     ],
@@ -294,7 +300,6 @@ cc_test(
         ":software_headers",
         ":software_layout",
         "//crates/hevc-videotoolbox:sessions",
-        "//crates/hevc-commands",
         "//media/hevc/src:kept_header",
         "//media/hevc/src:software_reference",
     ],
@@ -320,7 +325,7 @@ cc_test(
     deps = [
         ":kept_image_release",
         "//crates/hevc-videotoolbox:sessions",
-        "//crates/hevc-commands",
+        "//drivers/video:layout_reference",  # Only the C engine calls hfe_sizes.
         "//media/hevc/lib:decoder_reference",
         "//media/hevc/lib:frontend_header",
         "//media/hevc/src:engine_source",

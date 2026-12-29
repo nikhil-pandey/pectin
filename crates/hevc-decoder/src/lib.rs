@@ -43,5 +43,5 @@ pub use {
     decoder::starts_picture,
     emit::Fifo,
     pace::Pace,
-    types::{Decoder, Picture, Sps, Status},
+    types::{Decoder, Picture, Slice, Sps, Status},
 };
