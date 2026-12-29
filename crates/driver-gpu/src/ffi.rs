@@ -141,16 +141,6 @@ impl BufferTable<'_> {
 }
 
 /// # Safety
-/// Same obligations as BufferTable::resolve.
-// SAFETY: The host address-index workload lends its own table and array.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_resolve(table: &BufferTable, address: u64, bytes: u64) -> u16 {
-    // SAFETY: The fixture keeps the entire table live for the call.
-    unsafe { table.resolve(address, bytes) }.map_or(0, |slot| slot + 1)
-}
-
-/// # Safety
 /// Lend one initialized buffer-use record exclusively under the BO lock.
 // SAFETY: The native entry remains allocated throughout the pin.
 #[unsafe(no_mangle)]

@@ -1,5 +1,5 @@
 //! Memory, queue and recovery cases from tests/drivers/gpu_host_test.cpp.
-use crate::memory::{BufferUse, PageRange, PhysicalRun, populate};
+use crate::memory::{Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, populate, resolve};
 use crate::queue::{Exception, History, MAX_BUFFERS, Outcome, disjoint, room};
 use crate::recovery::{Overflow, Reserve, State, finish_writes, retry_due, transition};
 
@@ -72,6 +72,47 @@ fn page_table() {
         run(if offset == 0 { 0x1000 } else { 0x8000 }, 4096)
     }));
     assert_eq!(table, [99, 0x3000_0001, 0x3000_0008, 0, 77]);
+}
+
+#[test]
+fn addresses() {
+    // The first 19-page request occupies two 64 KiB groups. The next
+    // allocation uses the last slot, encoded as 8192 in the native index.
+    let a = 0x0100_0000u64;
+    let b = a + 2 * 65536;
+    let mut entries = [0; TOKENS];
+    let first = (a >> 16) as usize;
+    entries[first..first + 3].copy_from_slice(&[1, 1, 8192]);
+    let find = |address, bytes| {
+        resolve(&entries, 8192, address, bytes, |slot| {
+            let (base, size) = match slot {
+                0 => (a, 73729),
+                8191 => (b, 65536),
+                _ => unreachable!(),
+            };
+            Bounds {
+                size,
+                base: base as u32,
+                used: true,
+            }
+        })
+    };
+    assert_eq!(find(a, 73729), Some(0));
+    assert_eq!(find(a + 65535, 2), Some(0));
+    assert_eq!(find(a + 73728, 1), Some(0));
+    assert_eq!(find(a + 73728, 2), None);
+    assert_eq!(find(a + 73729, 1), None);
+    assert_eq!(find(b - 1, 1), None);
+    assert_eq!(find(b, 65536), Some(8191));
+    assert_eq!(find(b, 65537), None);
+
+    // Zero-length and 64-bit ranges cannot use a nonempty 32-bit command.
+    assert_eq!(find(0, 1), None);
+    assert_eq!(find(a, 0), None);
+    assert_eq!(find(a, u64::MAX), None);
+    assert_eq!(find(u64::from(u32::MAX), 2), None);
+    assert_eq!(find(u64::MAX, 2), None);
+    assert_eq!(find((1 << 32) + a, 1), None);
 }
 
 #[test]

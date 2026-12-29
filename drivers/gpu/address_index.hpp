@@ -35,15 +35,9 @@ struct AddressIndex {
             return {buffer.size_bytes, buffer.gpu_va, true};
         }, Slots};
     }
-#endif
-
+#else
     template<class Buffer>
     Buffer *resolve(Buffer *buffers, uint64_t address, uint64_t bytes) const noexcept {
-#ifndef PECTIN_CPP_REFERENCE
-        const auto view = table(buffers);
-        const auto token = pectin_gpu_resolve(&view, address, bytes);
-        return token ? &buffers[token - 1] : nullptr;
-#else
         if (address < PageTable::unit || address >= extent || !bytes || bytes > extent - address)
             return nullptr;
         const auto token = entries[address / stride];
@@ -54,8 +48,8 @@ struct AddressIndex {
             address - buffer.gpu_va > buffer.size_bytes - bytes)
             return nullptr;
         return &buffer;
-#endif
     }
+#endif
 
 private:
     void fill(PageRange range, uint16_t value) noexcept {

@@ -74,7 +74,6 @@ void pectin_gpu_give_pages(ArenaState *, PageRange *, PageRange, uint32_t capaci
 bool pectin_gpu_populate(PageRange, uint64_t length, void *context,
                          PhysicalRun (*next)(void *, uint64_t) noexcept,
                          void (*write)(void *, uint32_t, uint32_t, uint32_t) noexcept) noexcept;
-uint16_t pectin_gpu_resolve(const BufferTable *, uint64_t address, uint64_t bytes) noexcept;
 bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owner,
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;

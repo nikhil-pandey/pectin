@@ -130,7 +130,25 @@ static void addresses() {
     arena.reset(holes);
     const auto first = arena.take(19), last = arena.take(16);
     const uint32_t a = first.first << 12, b = last.first << 12;
+#ifdef PECTIN_CPP_REFERENCE
     auto find = [&](uint64_t va, uint64_t bytes) { return index.resolve(buffers, va, bytes); };
+#else
+    const auto table = index.table(buffers);
+    // Use a single bin span to observe the actual slot delivered to the
+    // production authorization callback as the native index changes.
+    auto find = [&](uint32_t va, uint32_t bytes) -> Allocation * {
+        static Allocation *selected;
+        selected = nullptr;
+        const PectinClJob span{va, va + bytes, 0, 0, 0, 0, 0};
+        const Endpoints endpoints(span);
+        const bool found = pectin_gpu_endpoints(&table, &endpoints, 1,
+            [](uintptr_t, uint16_t slot, bool, uint32_t *) noexcept {
+                selected = &buffers[slot];
+                return true;
+            }, nullptr, nullptr);
+        return found ? selected : nullptr;
+    };
+#endif
     assert(!find(a, 1));
     buffers[0] = {true, a, 73729, 1};
     buffers[8191] = {true, b, 65536, 2};
@@ -140,8 +158,12 @@ static void addresses() {
     assert(find(a + 73728, 1) == buffers && !find(a + 73728, 2));
     assert(!find(a + 73729, 1) && !find(b - 1, 1));
     assert(find(b, 65536) == buffers + 8191 && !find(b, 65537));
+#ifdef PECTIN_CPP_REFERENCE
+    // Empty and out-of-range requests run directly against the Rust resolver
+    // in driver-gpu/src/tests.rs, before narrowing to a command span.
     assert(!find(0, 1) && !find(a, 0) && !find(a, UINT64_MAX));
     assert(!find(UINT32_MAX, 2) && !find(UINT64_MAX, 2) && !find((1ULL << 32) + a, 1));
+#endif
     const auto owns = [&](uint32_t va, uint32_t bytes) {
         auto *entry = find(va, bytes);
         return entry && entry->owner == 1;
@@ -150,7 +172,6 @@ static void addresses() {
 #ifdef PECTIN_CPP_REFERENCE
         return command_spans(job, owns);
 #else
-        const auto table = index.table(buffers);
         const Endpoints endpoints(job);
         return pectin_gpu_endpoints(&table, &endpoints, 1,
             [](uintptr_t owner, uint16_t slot, bool, uint32_t *) noexcept {
