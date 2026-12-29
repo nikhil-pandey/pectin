@@ -4126,15 +4126,21 @@ rp_bo_remove_locked(uint32_t index)
 }
 
 static struct mf_bo *
-rp_bo_take_locked(uint32_t size, bool need_map, const char *tag)
+rp_bo_acquire_locked(uint32_t size, bool need_map, const char *tag, uint32_t best)
 {
-   const struct pectin_bo_pool pool = rp_bo_pool_locked();
-   const uint32_t best = pectin_bo_take(&pool, size, need_map);
-   if (best >= pool.count)
+   if (best >= g_rp_bo_pool_n)
       return mf_bo_create_ex(&g_dev, size, tag, need_map);
    struct mf_bo *bo = rp_bo_remove_locked(best);
    bo->upload_bytes = 0;
    return bo;
+}
+
+static struct mf_bo *
+rp_bo_take_locked(uint32_t size, bool need_map, const char *tag)
+{
+   const struct pectin_bo_pool pool = rp_bo_pool_locked();
+   const uint32_t best = pectin_bo_take(&pool, size, need_map);
+   return rp_bo_acquire_locked(size, need_map, tag, best);
 }
 
 static void
@@ -4556,6 +4562,7 @@ rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only
    return bo;
 }
 
+#if 0 /* Retain the previous upload planner for upstream comparison. */
 /* 'size' bytes of upload memory: BO + offset + CPU pointer */
 static void *
 rp_alloc(struct mfrp_pass *ps, uint32_t size, struct mf_bo **bo, uint32_t *off)
@@ -4579,6 +4586,7 @@ rp_alloc(struct mfrp_pass *ps, uint32_t size, struct mf_bo **bo, uint32_t *off)
    memset(p, 0, plan.end - plan.offset);
    return p;
 }
+#endif
 
 static void
 rp_release_shadows_locked(struct mfrp_pass *ps)
@@ -5436,6 +5444,7 @@ mfrp_pass_abort(struct mfrp_pass *ps)
    pthread_mutex_unlock(&g_lock);
 }
 
+#if 0 /* Retain the previous stage binding callbacks for upstream comparison. */
 struct rp_binding_target {
    struct mfrp_pass *pass;
    const struct mfrp_stage_bindings *bindings;
@@ -5507,6 +5516,7 @@ rp_bind_stage(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const struct 
       snprintf(err, err_size, "out of memory");
    return false;
 }
+#endif
 
 #if 0 /* Retain the previous acquisition callback and caller for upstream comparison. */
 struct shadow_request {
@@ -5832,6 +5842,7 @@ mfrp_debug_last_vb_stride(void)
    return g_last_vb_stride;
 }
 
+#if 0 /* Retain the previous vertex binding callbacks for upstream comparison. */
 struct rp_vertex_target {
    struct mfrp_pass *pass;
    const struct mfcs_buffer *buffers;
@@ -5884,6 +5895,7 @@ rp_bind_vertices(struct mfrp_pass *ps, const struct mfrp_pipeline *p, const stru
       snprintf(err, err_size, "%s: out of upload memory", p->name);
    return false;
 }
+#endif
 
 /* The binding retains the native surface and all unrelated state. */
 static void
@@ -5991,6 +6003,8 @@ struct rp_draw_context {
    struct rp_variant *v;
    struct mf_bo **ubos, **used;
    uint32_t *offs;
+   struct mf_bo *upload;
+   uint32_t upload_offset;
    struct mf_draw draw;
    struct mf_draw_rt rts[MF_MAX_RTS];
 };
@@ -6027,6 +6041,7 @@ rp_draw_prepare(struct rp_draw_context *ctx)
    return rp_build_key(p, st, &st->vs, &st->fs, prim, &ctx->key, ctx->samplers, err, err_size);
 }
 
+#if 0 /* Retain the previous parameter upload for upstream comparison. */
 static bool
 rp_draw_params(struct rp_draw_context *ctx)
 {
@@ -6081,6 +6096,220 @@ rp_draw_params(struct rp_draw_context *ctx)
    ctx->draw.ubo_offsets = ctx->offs;
    ctx->draw.ubo_count = RP_NUM_UBOS;
    return true;
+}
+#endif
+
+static struct pectin_draw_parameters
+rp_draw_parameters(void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   _Static_assert(MFCS_MAX_TEXTURES == 16 && RP_PARAM_BYTES == 528 && RP_MIP_TABLE == 768 && RP_MIP_SLOT_BYTES == 256,
+                  "Rust render parameter layout");
+   struct pectin_draw_parameters inputs = {
+      .vertex = ctx->st->vs.textures, .fragment = ctx->st->fs.textures, .base_vertex = &ctx->dr->base_vertex,
+      .mip_used = ctx->v->mip_used, .tracing = mf_perf_tracing(),
+   };
+   if (inputs.tracing) {
+      inputs.width = ctx->ps->width;
+      inputs.height = ctx->ps->height;
+      inputs.mask = ctx->st->pipeline->fs.tex_mask;
+      inputs.raster = ctx->key.raster_fragment_mask;
+   }
+   return inputs;
+}
+
+static void
+rp_draw_trace_vertex(void *data, bool detailed)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   const struct mfrp_draw *dr = ctx->dr;
+   const unsigned count = ctx->v->rp.fs.qpu_count;
+   if (detailed) {
+      const unsigned b = p->nattrs ? p->attr_buf[0] : 0;
+      mf_perf_trace("V%u/i%u/p%u/f%u/a%u,%u,%u,%u/%s/q%u", dr->vertex_count, dr->indexed, dr->primitive,
+                    (unsigned)p->qc_fixed_position, b, p->attr_off[0], p->layout[b].stride, p->attr_comps[0],
+                    p->name, count);
+   } else {
+      mf_perf_trace("N%s/i%u", p->name, count);
+   }
+}
+
+static void
+rp_draw_trace_bindings(void *data, const uint8_t modes[MFCS_MAX_TEXTURES])
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pass *ps = ctx->ps;
+   for (unsigned t = 0; t < MFCS_MAX_TEXTURES; ++t) {
+      if (!modes[t])
+         continue;
+      const struct mfcs_texture *bt = &ctx->st->fs.textures[t];
+      mf_perf_trace("B%u.%u/g%llu/f%u/%ux%u/s%u/%c/h%u/%s", bt->handle, bt->offset,
+                    (unsigned long long)bt->gen, bt->pixel_format, bt->width, bt->height, t, modes[t],
+                    ps->rts[0].surf.bo ? ps->rts[0].surf.bo->handle : 0u, ctx->st->pipeline->name);
+   }
+}
+
+static bool
+rp_draw_tables(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   ctx->used = NULL;
+   ctx->ubos = calloc(RP_NUM_UBOS, sizeof(*ctx->ubos));
+   ctx->offs = calloc(RP_NUM_UBOS, sizeof(*ctx->offs));
+   return ctx->ubos && ctx->offs;
+}
+
+static struct pectin_upload_arena
+rp_draw_arena(void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pass *ps = ctx->ps;
+   _Static_assert(ARRAY_SIZE(ps->arena) == 64, "Rust upload arena limit");
+   const uint32_t capacity = ps->narena ? ps->arena[ps->narena - 1]->size : 0;
+   return (struct pectin_upload_arena){ps->narena, ps->arena_used, capacity};
+}
+
+static void *
+rp_draw_map(void *data, struct pectin_upload plan, uint32_t best)
+{
+   struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
+   if (plan.allocate) {
+      struct mf_bo *b = rp_bo_acquire_locked(plan.allocate, true, "mfrp_upload", best);
+      if (!b || !b->map)
+         return NULL;
+      ps->arena[ps->narena++] = b;
+   }
+   ctx->upload = ps->arena[ps->narena - 1];
+   ctx->upload_offset = plan.offset;
+   ps->arena_used = plan.end;
+   mf_bo_wrote(ctx->upload, ps->arena_used);
+   void *p = (uint8_t *)ctx->upload->map + plan.offset;
+   memset(p, 0, plan.end - plan.offset);
+   return p;
+}
+
+static void
+rp_draw_attach(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   ctx->ubos[MFCS_PARAM_UBO] = ctx->upload;
+   ctx->offs[MFCS_PARAM_UBO] = ctx->upload_offset;
+   memset(&ctx->draw, 0, sizeof(ctx->draw));
+   ctx->draw.pipeline = &ctx->v->rp;
+   ctx->draw.ubos = ctx->ubos;
+   ctx->draw.ubo_offsets = ctx->offs;
+   ctx->draw.ubo_count = RP_NUM_UBOS;
+}
+
+static struct pectin_draw_stage
+rp_draw_stage(void *data, bool vertex)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   const struct rp_stage *st = vertex ? &p->vs : &p->fs;
+   const struct mfrp_stage_bindings *b = vertex ? &ctx->st->vs : &ctx->st->fs;
+   _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96 &&
+                  RP_ZERO_BYTES == (16u << 10), "Rust stage UBO layout");
+   return (struct pectin_draw_stage){
+      b->buffers, b->textures, st->info.buffer_mask, st->tex_mask, st->read_only, ctx->ps->zero_bo != NULL,
+   };
+}
+
+static bool
+rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, uint32_t span)
+{
+   struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
+   const struct mfrp_stage_bindings *stage = vertex ? &ctx->st->vs : &ctx->st->fs;
+   struct mf_bo **bo = &ctx->ubos[op.index];
+   uint32_t *off = &ctx->offs[op.index];
+   switch (op.source) {
+   case RP_UBO_UPLOAD: {
+      const struct mfcs_buffer *b = &stage->buffers[op.slot];
+      *bo = ctx->upload;
+      *off = ctx->upload_offset;
+      memcpy(dst, b->bytes, b->bytes_len);
+      return true;
+   }
+   case RP_UBO_BUFFER: {
+      const struct mfcs_buffer *b = &stage->buffers[op.slot];
+      *bo = rp_wrap_buffer(ps, b, op.shared_read);
+      *off = b->offset;
+      return *bo != NULL;
+   }
+   case RP_UBO_ALLOCATE_ZERO:
+      ps->zero_bo = ctx->upload;
+      ps->zero_off = ctx->upload_offset;
+      memset(dst, 0, RP_ZERO_BYTES);
+      __attribute__((fallthrough));
+   case RP_UBO_ZERO:
+      *bo = ps->zero_bo;
+      *off = ps->zero_off;
+      return true;
+   case RP_UBO_TEXTURE: {
+      const struct mfcs_texture *t = &stage->textures[op.slot];
+      *bo = rp_wrap_ex(ps, t->handle, t->va, span, op.no_sync, true, op.shared_read);
+      if (*bo && op.binning) (*bo)->binning = true;
+      if (*bo && t->surface_id) (*bo)->surface_id = t->surface_id;
+      *off = t->offset;
+      return *bo != NULL;
+   }
+   }
+   return false;
+}
+
+static struct pectin_draw_attributes
+rp_draw_attributes(void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   return (struct pectin_draw_attributes){p->attr_buf, p->layout, ctx->st->vs.buffers, p->nattrs};
+}
+
+static void
+rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *dst)
+{
+   struct rp_draw_context *ctx = data;
+   const struct mfcs_buffer *b = &ctx->st->vs.buffers[buffer];
+   struct mf_vertex_buffer *vb = slot == 0 ? &ctx->draw.vb : &ctx->draw.extra_vbs[slot - 1];
+   if (dst) {
+      vb->bo = ctx->upload;
+      vb->offset = ctx->upload_offset;
+      memcpy(dst, b->bytes, b->bytes_len);
+   } else {
+      /* A null wrapper is left for draw encoding. */
+      vb->bo = rp_wrap_buffer(ctx->ps, b, true);
+      vb->offset = b->offset;
+   }
+   vb->stride = stride;
+   if (slot == 0)
+      g_last_vb_stride = stride;
+}
+
+static bool
+rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
+{
+   struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   struct mf_draw *d = &ctx->draw;
+   _Static_assert(ARRAY_SIZE(d->extra_vbs) == 4 && ARRAY_SIZE(d->attr_vb) == MFRP_MAX_ATTRS &&
+                  ARRAY_SIZE(d->attr_divisor) == MFRP_MAX_ATTRS && ARRAY_SIZE(d->attr_offsets) == MFRP_MAX_ATTRS &&
+                  ARRAY_SIZE(d->attr_type) == MFRP_MAX_ATTRS, "Rust vertex slots");
+   memcpy(d->attr_vb, result->slots, result->count * sizeof(*d->attr_vb));
+   memcpy(d->attr_divisor, result->divisors, result->count * sizeof(*d->attr_divisor));
+   memcpy(d->attr_offsets, p->attr_off, result->count * sizeof(*d->attr_offsets));
+   memcpy(d->attr_type, p->attr_type, result->count * sizeof(*d->attr_type));
+   if (result->status == RP_VERTEX_READY)
+      return true;
+   if (result->status == RP_VERTEX_FULL)
+      snprintf(ctx->err, ctx->err_size, "%s: attributes from more than 5 vertex buffers", p->name);
+   else if (result->status == RP_VERTEX_UNBOUND)
+      snprintf(ctx->err, ctx->err_size, "%s: vertex buffer %u is not bound", p->name, result->buffer);
+   else
+      snprintf(ctx->err, ctx->err_size, "%s: out of upload memory", p->name);
+   return false;
 }
 
 static bool
@@ -6151,7 +6380,10 @@ rp_draw_vertices(struct rp_draw_context *ctx)
       d->primitive_restart = ctx->prim.restart;
    }
    rp_set_raster(d, st, dr);
+#if 0 /* The Rust draw now binds attributes after this step. */
    return rp_bind_vertices(ps, p, st->vs.buffers, d, ctx->err, ctx->err_size);
+#endif
+   return true;
 }
 
 static struct pectin_draw_budget
@@ -6257,6 +6489,15 @@ rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
       snprintf(err, err_size, "%s: one draw references %u buffers; a V3D job takes at most %u", p->name,
                ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &ctx->draw), MF_MAX_JOB_BOS);
       break;
+   case RP_DRAW_PARAMETERS_FAILED:
+      snprintf(err, err_size, "%s: out of memory", p->name);
+      break;
+   case RP_DRAW_UPLOAD_FAILED:
+      snprintf(err, err_size, "%s: out of upload memory", p->name);
+      break;
+   case RP_DRAW_WRAP_FAILED:
+      snprintf(err, err_size, "out of memory");
+      break;
    case RP_DRAW_ENCODING_FAILED:
       snprintf(err, err_size, "%s: draw encoding failed", p->name);
       break;
@@ -6285,6 +6526,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_LOCK:
       pthread_mutex_lock(&g_lock);
       return true;
+#if 0 /* The Rust draw now calls the parameter and binding code directly. */
    case RP_DRAW_PARAMS:
       return rp_draw_params(ctx);
    case RP_DRAW_BIND_VERTEX:
@@ -6292,6 +6534,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
       const bool vertex = step == RP_DRAW_BIND_VERTEX;
       return rp_bind_stage(ps, p, vertex ? &st->vs : &st->fs, vertex, ctx->ubos, ctx->offs, ctx->err, ctx->err_size);
    }
+#endif
    case RP_DRAW_BIND_USED:
       return rp_draw_used(ctx, arg);
    case RP_DRAW_TARGETS:
@@ -6393,7 +6636,14 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    ctx.dr = dr;
    ctx.err = err;
    ctx.err_size = err_size;
-   return pectin_render_draw_batch(batch, &ctx, rp_draw_stencil, rp_draw_step, rp_draw_budget);
+   static const struct pectin_draw_ops ops = {
+      .stencil = rp_draw_stencil, .perform = rp_draw_step, .budget = rp_draw_budget,
+      .parameters = rp_draw_parameters, .trace_vertex = rp_draw_trace_vertex, .trace_bindings = rp_draw_trace_bindings,
+      .tables = rp_draw_tables, .arena = rp_draw_arena, .pool = rp_bo_pool_locked, .map = rp_draw_map,
+      .attach = rp_draw_attach, .stage = rp_draw_stage, .ubo = rp_draw_ubo,
+      .attributes = rp_draw_attributes, .vertex = rp_draw_vertex, .slots = rp_draw_slots,
+   };
+   return pectin_render_encode(batch, &ctx, &ops);
 }
 
 /* Consult exactly the bytes the GPU reads: arena uploads for setBytes,

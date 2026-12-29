@@ -138,7 +138,7 @@ pub(crate) enum Step {
 }
 
 #[repr(u32)]
-enum Error {
+pub(crate) enum Error {
     Stencil,
     Format,
     Samples,
@@ -146,6 +146,9 @@ enum Error {
     DrawSize,
     Buffers,
     Encoding,
+    Parameters,
+    Upload,
+    Wrap,
 }
 
 type Perform<'a> = dyn FnMut(Step, u32) -> u32 + 'a;

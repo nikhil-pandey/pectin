@@ -415,7 +415,7 @@ _Static_assert(sizeof(struct pectin_vertex_slots) == 84 && _Alignof(struct pecti
                offsetof(struct pectin_vertex_slots, divisors) == 0 && offsetof(struct pectin_vertex_slots, slots) == 64 &&
                offsetof(struct pectin_vertex_slots, count) == 80 && offsetof(struct pectin_vertex_slots, status) == 81 &&
                offsetof(struct pectin_vertex_slots, buffer) == 82, "pectin_vertex_slots");
-/* Under the compiler lock, bind each new slot synchronously before visiting
+/* Comparison only. Bind each new slot synchronously before visiting
  * the next attribute. Only selected layouts and buffers need to be initialized. */
 struct pectin_vertex_slots pectin_bind_vertices(uint32_t count, const uint8_t indices[MFRP_MAX_ATTRS],
                                                 const struct mfrp_vertex_layout layouts[MFCS_MAX_BUFFERS],
@@ -512,8 +512,6 @@ struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t b
  * selected handles and bound dimensions. Logging reads the format and
  * dimensions even for selected slots without a handle. */
 bool pectin_render_trace_size(uint32_t width, uint32_t height);
-void pectin_render_trace_bindings(uint32_t mask, uint32_t raster, const struct mfcs_texture textures[MFCS_MAX_TEXTURES],
-                                  uint8_t modes[MFCS_MAX_TEXTURES]);
 void pectin_render_texture_log(uint32_t mask, const struct mfcs_texture textures[MFCS_MAX_TEXTURES], char text[256]);
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
@@ -566,7 +564,102 @@ enum {
 enum {
    RP_DRAW_BAD_STENCIL, RP_DRAW_BAD_FORMAT, RP_DRAW_BAD_SAMPLES, RP_DRAW_BAD_TARGETS,
    RP_DRAW_TOO_LARGE, RP_DRAW_TOO_MANY_BUFFERS, RP_DRAW_ENCODING_FAILED,
+   RP_DRAW_PARAMETERS_FAILED, RP_DRAW_UPLOAD_FAILED, RP_DRAW_WRAP_FAILED,
 };
+/* Project only the current variant after LOCK. Both texture arrays have 16
+ * headers with dimensions, layers, format and pitch (kind for Stencil8).
+ * Selected mip and stage texture slots need handles and, when bound,
+ * complete descriptors. Stage and vertex inputs stay immutable during
+ * binding. Only selected buffers need upload pointers, lengths or handles. */
+struct pectin_draw_parameters {
+   const struct mfcs_texture *vertex, *fragment;
+   const int32_t *base_vertex;
+   uint32_t width, height, mask, raster, mip_used;
+   bool tracing;
+};
+struct pectin_draw_stage {
+   const struct mfcs_buffer *buffers;
+   const struct mfcs_texture *textures;
+   uint32_t buffer_mask, texture_mask;
+   bool read_only, has_zero;
+};
+struct pectin_draw_attributes {
+   const uint8_t *indices;
+   const struct mfrp_vertex_layout *layouts;
+   const struct mfcs_buffer *buffers;
+   uint32_t count;
+};
+struct pectin_upload_arena {
+   uint32_t count, used, capacity;
+};
+_Static_assert(sizeof(struct pectin_draw_parameters) == 48 && _Alignof(struct pectin_draw_parameters) == 8 &&
+               offsetof(struct pectin_draw_parameters, vertex) == 0 &&
+               offsetof(struct pectin_draw_parameters, fragment) == 8 &&
+               offsetof(struct pectin_draw_parameters, base_vertex) == 16 &&
+               offsetof(struct pectin_draw_parameters, width) == 24 &&
+               offsetof(struct pectin_draw_parameters, height) == 28 &&
+               offsetof(struct pectin_draw_parameters, mask) == 32 &&
+               offsetof(struct pectin_draw_parameters, raster) == 36 &&
+               offsetof(struct pectin_draw_parameters, mip_used) == 40 &&
+               offsetof(struct pectin_draw_parameters, tracing) == 44,
+               "pectin_draw_parameters");
+_Static_assert(sizeof(struct pectin_draw_stage) == 32 && _Alignof(struct pectin_draw_stage) == 8 &&
+               offsetof(struct pectin_draw_stage, buffers) == 0 && offsetof(struct pectin_draw_stage, textures) == 8 &&
+               offsetof(struct pectin_draw_stage, buffer_mask) == 16 &&
+               offsetof(struct pectin_draw_stage, texture_mask) == 20 &&
+               offsetof(struct pectin_draw_stage, read_only) == 24 &&
+               offsetof(struct pectin_draw_stage, has_zero) == 25,
+               "pectin_draw_stage");
+_Static_assert(sizeof(struct pectin_draw_attributes) == 32 && _Alignof(struct pectin_draw_attributes) == 8 &&
+               offsetof(struct pectin_draw_attributes, indices) == 0 &&
+               offsetof(struct pectin_draw_attributes, layouts) == 8 &&
+               offsetof(struct pectin_draw_attributes, buffers) == 16 &&
+               offsetof(struct pectin_draw_attributes, count) == 24,
+               "pectin_draw_attributes");
+_Static_assert(sizeof(struct pectin_upload_arena) == 12 && _Alignof(struct pectin_upload_arena) == 4 &&
+               offsetof(struct pectin_upload_arena, count) == 0 && offsetof(struct pectin_upload_arena, used) == 4 &&
+               offsetof(struct pectin_upload_arena, capacity) == 8,
+               "pectin_upload_arena");
+
+/* The map callback consumes a plan for the current locked arena and pool.
+ * Return a word-aligned, exclusive mapping for the entire upload or NULL.
+ * Consume the new BO and offset before any further upload. Trace modes and
+ * vertex slot results are borrowed only for the synchronous callback. */
+struct pectin_bo_pool;
+struct pectin_upload;
+struct pectin_ubo;
+struct pectin_draw_ops {
+   void (*stencil)(void *, struct pectin_stencil_step);
+   uint32_t (*perform)(void *, uint8_t, uint32_t);
+   struct pectin_draw_budget (*budget)(void *);
+   struct pectin_draw_parameters (*parameters)(void *);
+   void (*trace_vertex)(void *, bool);
+   void (*trace_bindings)(void *, const uint8_t modes[MFCS_MAX_TEXTURES]);
+   bool (*tables)(void *);
+   struct pectin_upload_arena (*arena)(void *);
+   struct pectin_bo_pool (*pool)(void);
+   void *(*map)(void *, struct pectin_upload, uint32_t);
+   void (*attach)(void *);
+   struct pectin_draw_stage (*stage)(void *, bool);
+   bool (*ubo)(void *, bool, struct pectin_ubo, void *, uint32_t);
+   struct pectin_draw_attributes (*attributes)(void *);
+   void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *);
+   bool (*slots)(void *, const struct pectin_vertex_slots *);
+};
+_Static_assert(sizeof(struct pectin_draw_ops) == 128 && _Alignof(struct pectin_draw_ops) == 8 &&
+               offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
+               offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, parameters) == 24 &&
+               offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
+               offsetof(struct pectin_draw_ops, trace_bindings) == 40 &&
+               offsetof(struct pectin_draw_ops, tables) == 48 && offsetof(struct pectin_draw_ops, arena) == 56 &&
+               offsetof(struct pectin_draw_ops, pool) == 64 && offsetof(struct pectin_draw_ops, map) == 72 &&
+               offsetof(struct pectin_draw_ops, attach) == 80 && offsetof(struct pectin_draw_ops, stage) == 88 &&
+               offsetof(struct pectin_draw_ops, ubo) == 96 && offsetof(struct pectin_draw_ops, attributes) == 104 &&
+               offsetof(struct pectin_draw_ops, vertex) == 112 && offsetof(struct pectin_draw_ops, slots) == 120,
+               "pectin_draw_ops");
+bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops);
+
+/* Comparison archive only. The scripted fixture supplies every step. */
 bool pectin_render_draw_batch(struct pectin_draw_batch batch, void *context,
                               void (*stencil)(void *, struct pectin_stencil_step),
                               uint32_t (*perform)(void *, uint8_t, uint32_t),

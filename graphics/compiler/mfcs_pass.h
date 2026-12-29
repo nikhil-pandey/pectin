@@ -22,17 +22,10 @@ _Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct p
 struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
                                              bool render, bool read, bool write);
 
-/* Zero the exclusive, word-aligned output block before the call.
- * Render reads both sets of headers and the full descriptor of each
- * selected, bound mip slot.
- * Initialize width, height, layers and pixel format in each header, including
- * unbound slots. Stencil8 reads kind for the UIF query. Other formats read pitch. */
-_Static_assert(MFCS_MAX_TEXTURES == 16, "Rust parameter texture slots");
+/* Byte-count query for the parameter comparison archive. */
 uint32_t pectin_render_param_bytes(uint32_t mip_used);
-void pectin_render_params(uint32_t *words, int32_t base_vertex, uint32_t mip_used,
-                          const struct mfcs_texture vertex[16], const struct mfcs_texture fragment[16]);
 
-/* Map constant fragment buffer indices to the table populated by pectin_bind_stage. */
+/* Map constant fragment buffer indices to the draw's UBO table. */
 uint32_t pectin_fragment_ubo(uint32_t index);
 
 /* Synchronous under the compiler lock. Keep the pass, client data and
@@ -55,11 +48,6 @@ _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Al
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, contents) == 40,
                "render stage buffer");
-uint8_t pectin_bind_stage(uint32_t buffer_mask, uint32_t texture_mask, bool vertex, bool read_only, bool has_zero,
-                          const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS],
-                          const struct mfcs_texture textures[MFCS_MAX_TEXTURES], void *context,
-                          bool (*perform)(void *, struct pectin_ubo));
-
 struct pectin_pass_job {
    uint32_t targets, samples, layers, jobs;
    bool depth_stencil;
@@ -181,7 +169,6 @@ struct pectin_upload {
 _Static_assert(sizeof(struct pectin_upload) == 16 && _Alignof(struct pectin_upload) == 4 &&
                offsetof(struct pectin_upload, allocate) == 0 && offsetof(struct pectin_upload, offset) == 4 &&
                offsetof(struct pectin_upload, end) == 8 && offsetof(struct pectin_upload, accepted) == 12, "upload");
-struct pectin_upload pectin_pass_upload(uint32_t count, uint32_t used, uint32_t capacity, uint32_t bytes);
 
 struct pectin_pools {
    uint16_t allocated, compact, busy;

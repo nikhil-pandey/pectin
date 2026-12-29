@@ -2,8 +2,65 @@
 
 use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, render_params};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
+use crate::render;
 use core::ffi::c_void;
 use core::mem::offset_of;
+
+// SAFETY: Value-only byte-count query for the parameter fixture.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_render_param_bytes(mask: u32) -> u32 {
+    super::render_param_bytes(mask)
+}
+
+/// # Safety
+/// Supply the immutable descriptors required by bind_vertices and keep
+/// the synchronous recording callback and its context live throughout.
+// SAFETY: Comparison-only vertex binding entry in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bind_vertices(
+    count: u32,
+    indices: &[u8; 16],
+    layouts: &[core::mem::MaybeUninit<super::VertexLayout>; super::BUFFERS],
+    buffers: &[core::mem::MaybeUninit<super::Buffer>; super::BUFFERS],
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, u8, u8, u32, bool) -> bool,
+) -> super::VertexSlots {
+    // SAFETY: The descriptors stay immutable while the callback updates
+    // its separate trace. The fixture observes only the presence of bytes.
+    unsafe {
+        super::bind_vertices(
+            count,
+            indices,
+            layouts,
+            buffers,
+            |buffer, slot, stride, bytes| perform(context, buffer, slot, stride, bytes != 0),
+        )
+    }
+}
+
+/// # Safety
+/// mfcs_render.h requires synchronous callbacks on the calling thread.
+/// Keep the native draw context, pipeline, pass and active bindings live
+/// throughout, including compiler waits and job splits. The budget callback
+/// must return the current variant's valid unit count and initialized counts.
+// SAFETY: Comparison-only entry for the scripted callback sequence.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_render_draw_batch(
+    batch: render::draw::Batch,
+    context: *mut c_void,
+    stencil: unsafe extern "C" fn(*mut c_void, render::StencilStep),
+    perform: unsafe extern "C" fn(*mut c_void, render::draw::Step, u32) -> u32,
+    budget: unsafe extern "C" fn(*mut c_void) -> render::draw::Budget,
+) -> bool {
+    batch.run(
+        // SAFETY: Called only for active stencil output, before a subdraw.
+        |step| unsafe { stencil(context, step) },
+        // SAFETY: Steps are serial. Rust never borrows any native resources.
+        |step, arg| unsafe { perform(context, step, arg) },
+        // SAFETY: Only called with a bound draw and the compiler lock held.
+        || unsafe { budget(context) },
+    )
+}
 
 #[repr(C)]
 pub(super) struct FormatTable {

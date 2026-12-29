@@ -288,9 +288,9 @@ pub(crate) fn bind_vertices(
     count: u32,
     indices: &[u8; 16],
     layout: impl Fn(usize) -> (VertexLayout, u32),
-    upload: impl Fn(usize) -> bool,
+    upload: impl Fn(usize) -> u32,
     bound: impl Fn(usize) -> bool,
-    mut bind: impl FnMut(u8, u8, u32, bool) -> bool,
+    mut bind: impl FnMut(u8, u8, u32, u32) -> bool,
 ) -> VertexSlots {
     let mut result = VertexSlots::default();
     let mut binding = VertexBinding::default();
@@ -313,7 +313,7 @@ pub(crate) fn bind_vertices(
         }
         if binding.fresh {
             let upload = upload(index);
-            if !upload && !bound(index) {
+            if upload == 0 && !bound(index) {
                 result.status = VertexStatus::Unbound;
                 result.buffer = buffer;
                 break;

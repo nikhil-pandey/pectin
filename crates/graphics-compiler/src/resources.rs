@@ -22,7 +22,40 @@ const _: () = {
     assert!(offset_of!(Upload, end) == 8 && offset_of!(Upload, accepted) == 12);
 };
 
-pub(crate) fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Upload {
+#[repr(C)]
+pub(crate) struct Arena {
+    count: u32,
+    used: u32,
+    capacity: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Arena>() == 12 && align_of::<Arena>() == 4);
+    assert!(offset_of!(Arena, count) == 0 && offset_of!(Arena, used) == 4);
+    assert!(offset_of!(Arena, capacity) == 8);
+};
+
+impl Arena {
+    // Consult the locked pool only when the arena needs another mapped BO.
+    pub(crate) fn plan(
+        self,
+        bytes: u32,
+        pool: impl FnOnce() -> crate::shadow::BufferPool,
+    ) -> Option<(Upload, u32)> {
+        let plan = upload(self.count, self.used, self.capacity, bytes);
+        if !plan.accepted {
+            return None;
+        }
+        let best = if plan.allocate != 0 {
+            pool().take(plan.allocate, true).unwrap_or(u32::MAX)
+        } else {
+            u32::MAX
+        };
+        Some((plan, best))
+    }
+}
+
+fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Upload {
     if bytes.checked_next_multiple_of(4096).is_none() {
         return Upload::default();
     }

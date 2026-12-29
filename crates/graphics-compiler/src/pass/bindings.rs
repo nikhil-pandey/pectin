@@ -48,7 +48,6 @@ const _: () = {
     assert!(offset_of!(Binding, no_sync) == 4 && offset_of!(Binding, shared_read) == 5);
 };
 
-#[repr(u8)]
 pub(crate) enum Status {
     Ready,
     UploadFailed,
@@ -58,6 +57,7 @@ pub(crate) enum Status {
 pub(crate) struct TextureFlags {
     pub clean: bool,
     pub owned: bool,
+    pub span: u32,
 }
 
 pub(crate) struct Stage {
@@ -74,31 +74,36 @@ impl Stage {
         upload_length: impl Fn(usize) -> u32,
         has_buffer: impl Fn(usize) -> bool,
         texture: impl Fn(usize) -> Option<TextureFlags>,
-        mut perform: impl FnMut(Binding) -> bool,
+        mut perform: impl FnMut(Binding, Option<u32>, u32) -> bool,
     ) -> Status {
         let base = if self.vertex { 0 } else { FRAGMENT_BASE };
         for slot in 0..BUFFERS {
             if self.buffers & (1 << slot) == 0 {
                 continue;
             }
-            let source = if upload_length(slot) != 0 {
-                Source::Upload
+            let length = upload_length(slot);
+            let (source, upload) = if length != 0 {
+                (Source::Upload, Some(length))
             } else if has_buffer(slot) {
-                Source::Buffer
+                (Source::Buffer, None)
             } else if self.has_zero {
-                Source::Zero
+                (Source::Zero, None)
             } else {
                 self.has_zero = true;
-                Source::AllocateZero
+                (Source::AllocateZero, Some(16 << 10))
             };
-            if !perform(Binding {
-                source,
-                slot: slot as u8,
-                index: base + slot as u8,
-                binning: false,
-                no_sync: false,
-                shared_read: self.read_only,
-            }) {
+            if !perform(
+                Binding {
+                    source,
+                    slot: slot as u8,
+                    index: base + slot as u8,
+                    binning: false,
+                    no_sync: false,
+                    shared_read: self.read_only,
+                },
+                upload,
+                0,
+            ) {
                 return match source {
                     Source::Buffer => Status::WrapFailed,
                     _ => Status::UploadFailed,
@@ -114,14 +119,18 @@ impl Stage {
             };
             // Sampling preserves the known producer state for a later TFU source.
             // A CPU-dirty alias still clears no_sync when the wrappers merge.
-            if !perform(Binding {
-                source: Source::Texture,
-                slot: slot as u8,
-                index: base + TEXTURE_BASE + slot as u8,
-                binning: self.vertex,
-                no_sync: t.clean,
-                shared_read: t.owned && self.read_only,
-            }) {
+            if !perform(
+                Binding {
+                    source: Source::Texture,
+                    slot: slot as u8,
+                    index: base + TEXTURE_BASE + slot as u8,
+                    binning: self.vertex,
+                    no_sync: t.clean,
+                    shared_read: t.owned && self.read_only,
+                },
+                None,
+                t.span,
+            ) {
                 return Status::WrapFailed;
             }
         }

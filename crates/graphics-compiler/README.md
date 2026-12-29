@@ -10,6 +10,13 @@ Render passes can defer copies. Compute requests finish them before the texture 
 The compiler and V3D use the same [Rust layout functions](../graphics-layout/src/image.rs) for blocks, stencil
 storage, mip chains and tiled surfaces.
 
+[Draw encoding](src/pass_ffi/draw.rs) reads the current variant after acquiring the compiler lock for each stencil
+subdraw. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
+[upload arena](src/resources.rs). Rust selects a mapped buffer from the pool only when the arena needs another one.
+Native code allocates both UBO tables and attempts the parameter upload even if either allocation failed. It publishes
+the parameter binding after packing, records the completed prefix of vertex attributes on failure and frees the tables
+before unlocking. Client wrappers and GPU mappings stay with the pass.
+
 [Pass dependencies](src/resources/retirement.rs) keep wrapper order, including duplicate handles. The recording
 pass's wrappers stay immutable while the native caller waits on earlier passes. Each required storage wait precedes
 the corresponding writer wait. A failed writer wait stops submission. Accepted asynchronous jobs publish writes

@@ -6,6 +6,7 @@
 
 #[cfg(feature = "comparison")]
 mod comparison;
+mod draw;
 
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture, V3d};
 use core::ffi::c_int;
@@ -201,17 +202,6 @@ unsafe extern "C" fn pectin_pass_visibility(
 }
 
 use crate::resources::{Access, Binding, Pools};
-
-// SAFETY: Unique scalar implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pass_upload(
-    count: u32,
-    used: u32,
-    capacity: u32,
-    bytes: u32,
-) -> resources::Upload {
-    resources::upload(count, used, capacity, bytes)
-}
 
 // SAFETY: Unique value-only export in mfcs_pass.h.
 #[unsafe(no_mangle)]
@@ -550,28 +540,26 @@ unsafe fn compute_params(
     });
 }
 
-// SAFETY: Sole value-only implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_param_bytes(mask: u32) -> u32 {
+fn render_param_bytes(mask: u32) -> u32 {
     (params::render_words(mask) * size_of::<u32>()) as u32
 }
 
 /// # Safety
-/// Lend an exclusive, aligned block of pectin_render_param_bytes(mask)
-/// zeroed bytes. All immutable slots must provide width, height, layers,
-/// pixel format and either raster pitch or stencil layout inputs.
-/// Masked slots also supply a handle and, if bound, a complete descriptor.
-// SAFETY: Sole implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_params(
+/// Lend an exclusive, aligned block of render_param_bytes(mask) bytes.
+/// All immutable slots must provide width, height, layers, pixel format
+/// and either raster pitch or stencil layout inputs. Masked slots also
+/// supply a handle and, if bound, a complete descriptor.
+unsafe fn write_render_params(
     words: *mut u32,
     base_vertex: i32,
     mask: u32,
     vs: &Textures,
     fs: &Textures,
 ) {
-    // SAFETY: The validated slots supply the required stencil layout fields.
+    // SAFETY: The new upload covers the whole block. Preserve the parameter
+    // clear after the arena has already cleared the aligned allocation.
     unsafe {
+        words.write_bytes(0, params::render_words(mask));
         render_params(words, base_vertex, mask, vs, fs, |texture| {
             stencil_layout(texture)
         })
@@ -579,7 +567,7 @@ unsafe extern "C" fn pectin_render_params(
 }
 
 /// # Safety
-/// Uphold the slot and output contracts of pectin_render_params.
+/// Uphold the slot and output contracts of write_render_params and zero the block.
 /// Only stencil slots reach pitch, which must read only their layout inputs.
 unsafe fn render_params(
     words: *mut u32,
@@ -723,58 +711,6 @@ unsafe extern "C" fn pectin_fixed_layout(
     )
 }
 
-/// # Safety
-/// Lend aligned, immutable descriptor arrays. Each selected buffer supplies
-/// a bytes pointer, its length when non-null and a handle when no bytes are
-/// uploaded. Selected textures supply a handle and, if bound,
-/// the GPU cleanliness and ownership flags.
-/// Keep the locked pass, upload sources and writable UBO tables live in the
-/// context. The callback must run synchronously and must not unwind.
-// SAFETY: Sole implementation matching pectin_bind_stage in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bind_stage(
-    buffer_mask: u32,
-    texture_mask: u32,
-    vertex: bool,
-    read_only: bool,
-    has_zero: bool,
-    buffers: &[MaybeUninit<Buffer>; BUFFERS],
-    textures: &Textures,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, bindings::Binding) -> bool,
-) -> bindings::Status {
-    bindings::Stage {
-        buffers: buffer_mask,
-        textures: texture_mask,
-        vertex,
-        read_only,
-        has_zero,
-    }
-    .bind(
-        // SAFETY: Selected slots supply the pointer and any required length.
-        |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0),
-        // SAFETY: Only selected slots without an upload need a handle.
-        |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
-        |slot| {
-            let t = &textures[slot];
-            // SAFETY: The shader selects this handle. Unbound slots need no other fields.
-            if unsafe { (*t.as_ptr()).handle } == 0 {
-                return None;
-            }
-            // SAFETY: Only these flags are needed from the bound texture.
-            Some(unsafe {
-                bindings::TextureFlags {
-                    clean: (*t.as_ptr()).gpu_clean != 0,
-                    owned: (*t.as_ptr()).owned_bo != 0,
-                }
-            })
-        },
-        // SAFETY: Rust borrows only the descriptors. Native code owns all
-        // allocations and writes to the separate UBO tables.
-        |binding| unsafe { perform(context, binding) },
-    )
-}
-
 use crate::render::{self, VertexLayout, VertexSlots};
 
 /// # Safety
@@ -783,15 +719,12 @@ use crate::render::{self, VertexLayout, VertexSlots};
 /// for non-null bytes and handle when no bytes are uploaded. The synchronous
 /// callback owns the separate draw buffers and locked pass. Keep the context
 /// and upload sources live for this call and do not unwind.
-// SAFETY: Sole implementation matching pectin_bind_vertices in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bind_vertices(
+unsafe fn bind_vertices(
     count: u32,
     indices: &[u8; 16],
     layouts: &[MaybeUninit<VertexLayout>; BUFFERS],
     buffers: &[MaybeUninit<Buffer>; BUFFERS],
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, u8, u8, u32, bool) -> bool,
+    perform: impl FnMut(u8, u8, u32, u32) -> bool,
 ) -> VertexSlots {
     render::bind_vertices(
         count,
@@ -805,11 +738,10 @@ unsafe extern "C" fn pectin_bind_vertices(
             )
         },
         // SAFETY: Selected slots supply the pointer and any required length.
-        |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0) != 0,
+        |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0),
         // SAFETY: Only selected slots without an upload need a handle.
         |slot| unsafe { (*buffers[slot].as_ptr()).handle != 0 },
-        // SAFETY: The caller retains the pass and writable draw buffers.
-        |buffer, slot, stride, upload| unsafe { perform(context, buffer, slot, stride, upload) },
+        perform,
     )
 }
 
