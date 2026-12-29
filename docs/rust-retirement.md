@@ -140,6 +140,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Pending passes](../crates/graphics-compiler/src/pass_ffi/pending.rs) | At `01ea78f`, three controller entries replaced seven production exports. | Verify writer waits, pre-blit pins, partial stores and retirement under load. |
 | [Linked functions](../crates/graphics-air/src/llvm/translate/link.rs) | At `685e7ff`, Rust took over visible function linking and fixed [P099](issues/fixed/099-air-linked-declaration.md). | Verify the plug-in and linked application shaders. |
 | [Generic fragments](../crates/graphics-metal/src/fragment.rs) | At `e00e009`, production stopped using the native image and blend grammar for generic draws. | Preserve the three paired fixtures. Check late binding and blend output on the Pi. |
+| [Surface and copy planning](../crates/graphics-metal/README.md#windowserver-surface-bindings) | At `d11b3e3` and `00a5ce1`, Rust took over backing selection, clipping and vertex generation. | Check live imports, view aliases, damage and presentation. |
+| [Compiler storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs) | At `a723d2e`, two production exports replaced six. Three survive only in comparisons. | Check eviction, final unpin and backend changes with active queues. |
+| [AIR signatures and flow](../crates/graphics-air/src/air2nir/interface/bindings.rs) | At `bed5201` and `e0c0164`, Rust took over binding, diagnostics, fast math and phi publication. | Keep the native LLVM and Mesa adapters. Check application shader behavior. |
 
 ### Changes after d970067
 
@@ -342,7 +345,7 @@ test input. Changing the original file alone cannot update it.
 | `graphics/compiler/air_math.c` | Comparison · `graphics-air` | `test_math_nir.c` includes it. Match instruction order and precision through `air_math_abi.c`. | Compare shader arithmetic results. |
 | `graphics/compiler/air_reflect.c` | Comparison · `graphics-air` | Reflection parity includes the source with `air_metadata.h`. Compare assembled LLVM modules through the plug-in’s LLVM version. | Verify application argument bindings. |
 | `graphics/compiler/air_stitch.c` | Comparison · `graphics-air` | Stitch parity shares the metadata header. Keep function constants and visible-function fixtures. | Run linked and specialized functions. |
-| `graphics/compiler/air2nir.c` | Active · `graphics-air` | Move remaining input, output and opcode decisions. Retain LLVM and Mesa graph callbacks, `air_nir_abi.c` and the C++ cleanup passes. Compare serialized NIR before optimization. | Compile real pipelines and compare scene output. |
+| `graphics/compiler/air2nir.c` | Active · `graphics-air` | Rust owns binding, instruction dispatch and control flow through `e0c0164`. Retain LLVM and Mesa graph callbacks, `air_nir_abi.c` and the C++ cleanup passes. Compare serialized NIR before optimization. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Comparison · `graphics-compiler` | `zstd_parity.c` includes it. Check library imports and compatibility results before changing exports. | Check shader compilation and cache reload. |
 | `graphics/compiler/mfcs.c` | Active · `graphics-compiler` | Trace dispatch, render, pass, shadow and texture decisions through private source includes and separate parity fragments. Preserve locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
 | `graphics/compositor/stream.c` | Comparison · `graphics-compositor` | Keep both stream targets and C ThreadSanitizer coverage. `stream_abi.c` owns native thread, lock and Mach storage. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |

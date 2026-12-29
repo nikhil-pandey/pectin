@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `a723d2e`, both keys included 1,200 inputs. At `bed5201`, 28 Rust edits and eight native edits
+changed both keys. At `e0c0164`, 33 Rust edits and ten native edits changed both keys among 1,205 inputs,
+including 717 crate files. The 137 exclusions had no effect.
+
 At `01ea78f`, both keys changed for five edits among 1,194 inputs, including 706 crate files.
 At `e00e009`, both keys changed for 13 Rust edits and five native edits among 1,196 inputs, including
 708 crate files. The Metal [fragment fixtures](../crates/graphics-metal/src/draw_ffi/comparison.rs)

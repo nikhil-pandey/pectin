@@ -77,6 +77,17 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `bed5201`, Rust began publishing [shader bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs)
+in metadata order. Preserve holes, partially completed signatures and earlier resource masks on failure.
+At `e0c0164`, Rust took over pointer phi publication, instruction counts, fast math and terminator errors.
+Resolve conditions even when both successors coincide. Preserve both NaN and infinity controls according
+to LLVM's flags. Native code still owns Mesa graph mutations and the lifetime of the translation arena.
+
+At `a723d2e`, [cache ownership](../crates/graphics-compiler/src/shadow_ffi/storage.rs) moved under the
+same Rust controller for dispatch, cancellation, split, completion and retirement. Remove a cached entry
+before recycling it. A detached texture can still have readers. Release its buffer only after the
+last pin. Backend replacement discards eligible buffers in table order.
+
 At `ea2d29c`, [AIR call emission](../crates/graphics-air/src/air2nir/emit/calls.rs) began
 reading the current interface's integer width mode and applying effects after resolving operands.
 At `036b129`, [the entry owner](../crates/graphics-air/src/llvm/ir/entry.rs) took over signature
@@ -218,6 +229,12 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `d11b3e3`, [surface validation](../crates/graphics-metal/src/surface.rs) began checking extra
+planes, aliases, mapping alignment and view bounds. An import can change the texture handle. Read
+the backing after the address query. An invalid root view leaves the refusal code untouched.
+At `00a5ce1`, [copy planning](../crates/graphics-metal/src/copy.rs) preserved successful empty blits,
+the second availability probe and the separate receipt for whole-display jobs.
 
 At `3635872`, [WindowServer decisions](../crates/graphics-metal/README.md#windowserver-draw-planning)
 moved to Rust. Determine destination and texture reads before querying dirty state. Choose the operation

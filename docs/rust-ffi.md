@@ -123,6 +123,13 @@ entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includ
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
 
+At `a723d2e`, [buffer reuse and pass release](../crates/graphics-compiler/src/shadow_ffi/storage.rs)
+removed six production exports. Only the comparison archive exposes `pectin_bo_take`, `pectin_bo_give`
+and `pectin_shadow_invalidate`. Neither archive exports `pectin_shadow_detach`, `pectin_shadow_unpin`
+or `pectin_shadow_store_mip`. The new calls are `pectin_cache_invalidate` and `pectin_release_pass`.
+The production and comparison archives define 158 and 220 names. The native object imports 126
+`pectin_*` names with diagnostics off and 129 with them on.
+
 At `01ea78f`, [pending passes](../crates/graphics-compiler/src/pass_ffi/pending.rs) moved seven
 standalone operations behind `pectin_pending_drain`, `pectin_pending_idle` and `pectin_pending_wait`.
 The compiler defines 162 production names and 218 with comparisons. The native object imports 130
@@ -203,6 +210,12 @@ At `685e7ff`, [linking](../crates/graphics-air/src/llvm/translate/link.rs) moved
 translation entry. LLVM still consumes each source module. The nine production and 56 comparison
 definitions stayed unchanged.
 
+At `bed5201` and `e0c0164`, the Rust translator took over
+[binding publication](../crates/graphics-air/src/air2nir/interface/bindings.rs)
+and [instruction policy](../crates/graphics-air/src/air2nir/emit.rs). Rebuild the C adapter and Rust
+archive together. The private entry record shrank from 288 bytes to 80. The metadata record remains
+704 bytes. The native object still imports only `mf_air_translate` from Rust.
+
 ### Combined compositor and V3D
 
 At `aed206d`, the [Metal build](../graphics/build.sh) started packing a single Rust archive into
@@ -277,6 +290,11 @@ At `e00e009`, [generic fragments](../crates/graphics-metal/src/fragment.rs) adde
 `pectin_metal_window_generic` to the device. Each architecture now imports 41 `pectin_metal_*` symbols.
 Only [fixture builds](../crates/graphics-metal/src/draw_ffi/comparison.rs) expose the image, fragment
 and blend grammar separately.
+
+At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) replaced the format
+lookup with three operations, bringing the count to 43. At `00a5ce1`,
+the [copy interface](../crates/graphics-metal/native/copy.h)
+added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -626,6 +644,31 @@ At `e00e009`, both LLVM scans of 110 Rust units across 52 packages again found n
 Rust-defined C symbols. The mixed object scan found 29 possible roots with 295 pairs for `mfcs.c`
 and none in `air2nir.c` or `mfws.c`. The first figure includes callback table entries that need
 individual review. Queue ownership and pipeline lifetimes still cross the native boundary.
+
+At `e0c0164`, both direct call scans again found zero pairs across 110 units in 52 packages.
+The mixed compiler scan found 31 possible roots and 253 pairs after the buffer release change.
+The new cache and release entries reach V3D destructors. Neither of the other mixed units had a pair.
+
+#### Driver callback tables
+
+At `e00e009`, a second pass over the 47 C++ units in the synthetic build accounted for tables the
+address-load scan can miss. Emit LLVM IR with the [driver flags](../kernel/interfaces/build.py) and
+again at `-O0`. Follow function addresses from arguments, constant tables and stores to local records.
+Trace the native functions they name to the first Rust export on each path. Check the actual parameter
+types, field selection and control flow before treating a candidate as a call. This scan can miss
+indirect calls and can combine mutually exclusive paths.
+
+The ordinary optimization flags gave 767 call sites for 460 Rust functions. Of 39 candidate callback
+interfaces, five appeared to reach Rust again. Exclude `pectin_keystore_recovery`. It borrows metadata
+pages and generations, and the [caller](../kernel/runtime/nvstore_ean.cpp) passes a field of a larger
+record containing unrelated disk operations. Both builds identify these four other routes.
+
+| Entry | Candidate destinations | First operation to check |
+| --- | ---: | --- |
+| `pectin_nvme_start` | 7 | [Status polling and queue preparation](../drivers/storage/nvme/nvme_bcm2712.cpp) |
+| `pectin_sdhci_negotiate` | 18 | [Host control and clock selection](../drivers/storage/sdhci/sdhci_bcm2712.cpp) |
+| `pectin_storage_inspect` | 17 | [Synchronous card reads and recovery](../crates/driver-storage/README.md#inspecting-sd-startup-media) |
+| `pectin_storage_issue` | 32 | [SD and NVMe transfers](../crates/driver-storage/native/storage.hpp) |
 
 ### Boundaries that still have native consumers
 

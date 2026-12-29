@@ -248,6 +248,9 @@ The table already counts these functions.
 
 ### Storage and networking
 
+- **Callback review.** The [driver table scan](rust-ffi.md#driver-callback-tables) at `e00e009`
+  identified four storage routes, including the SD inspection route already visible in the synthetic
+  image. Separate status and register calculations from live transfers, recovery and queue publication.
 - **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
   handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
   every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations
