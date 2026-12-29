@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-hevc-libraries-and-compositor-submissions)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#hevc-driver-and-compositor-draw-calls)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`41fabb1`](#shared-hevc-libraries-and-compositor-submissions) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`2c8fd2e`](#hevc-driver-and-compositor-draw-calls) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,9 +57,9 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 49 packages and 551 Rust files, including tests |
-| Tests | [Linux ARM64 checks](#shared-hevc-libraries-and-compositor-submissions) include the provider, compiler, backend and compositor. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [504 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 464. No extra hosted driver exports remain. A new full link is pending. |
+| Rust workspace | 50 packages and 556 Rust files, including tests |
+| Tests | [Linux ARM64 checks](#hevc-driver-and-compositor-draw-calls) include the provider, compiler, backend and compositor. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
+| Driver interfaces | [505 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 465. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -68,17 +68,17 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | Phase | Host-verified scope | Next check or remaining work |
 | --- | --- | --- |
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and close the Rust instrumentation gap |
-| 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing, session, sample and kernel client calls | Live provider callbacks, playback, seek and teardown on the Pi |
-| 5–8 | V3D shader traversal, timing and cache teardown, AIR stage bindings and pointer lowering, deferred copies, compositor damage, drawing, uploads and batch closure, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
+| 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing, FIFO validation, register plans and session calls | Live provider callbacks, playback, seek and teardown on the Pi |
+| 5–8 | V3D shader traversal, timing and cache teardown, AIR stage bindings and pointer lowering, deferred copies, compositor damage, drawing, upload reuse, batch closure and failure recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
 | 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1 and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
-| 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI stream setup and clock recovery, hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
+| 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT, shared block I/O, NVMe deallocation, SD card detection, power negotiation and recovery | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | EDID blocks and mode lists, notification clients, scanout latching and redraws, GPU buffer lookup, job validation and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Fixed shaders, arm64e packaging, texture layout and transfers, shared stencil pitch, attachments, draw routing, argument records and sampler IDs | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
+| 20 | Fixed shaders, arm64e packaging, texture layout and transfers, shared stencil pitch, attachments, draw routing, deferred arguments, sampler IDs and vertex decoding | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
@@ -88,6 +88,7 @@ At `78de17a`, 41 packages contained 452 tracked Rust files. At `9c4c52b`, 44 pac
 The [shared A76 library](../crates/kernel-a76/) brought the workspace to 45 packages.
 [Graphics layout](../crates/graphics-layout/) brought it to 46. [Shared I²C timing](../crates/driver-i2c-timing/) brought it to 47.
 [HEVC layout](../crates/hevc-layout/) and [bitstream processing](../crates/hevc-bitstream/) brought it to 49.
+[HEVC register planning](../crates/hevc-registers/) brought it to 50.
 The two native audits cover **540 files**, including headers and fragments. They identified 2,346 selected
 definition sites in [drivers, platform and kernel](rust-driver-audit.md)
 and 1,653 in [graphics, media, tools and crate adapters](rust-native-audit.md). These include wrappers, inline
@@ -192,6 +193,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Use direct Rust calls for the [HEVC client, shadow acquisition and built-in V3D backends](#provider-compiler-and-v3d-calls).
 - [x] Give the [compositor and V3D](#shared-hevc-libraries-and-compositor-submissions) a single backend per slice.
       Verify the HEVC provider and both standalone archives with their own panic handling.
+- [x] Compare [HEVC mapping, HDMI streams and Metal defaults](#hevc-mapping-hdmi-streams-and-metal-defaults).
+- [x] Remove the [HEVC command archive from the driver](#hevc-driver-and-compositor-draw-calls).
+      Call the compositor stages, pool and V3D job attachment directly from Rust.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
@@ -288,7 +292,7 @@ flowchart TD
     HostReview --> Mixed["3 originals still active<br/>air2nir.c, mfcs.c and mfws.c"]
     Mixed --> Code
     Pectin --> Synthetic["0 · ARM64 link and full Wi-Fi object checked locally<br/>Hosted run pending"]
-    C --> Sizing["1–4 · Shared HEVC layout and bitstream libraries"]
+    C --> Sizing["1–4 · Shared HEVC layout, bitstream and registers"]
     Sizing --> Sessions["4 · Direct session, sample and kernel client calls"]
     Sessions --> Code
     C --> Grid["5 · V3D and Metal supertile selection"]
@@ -354,7 +358,7 @@ flowchart TD
     Media --> I2cTiming
     Media --> UvcPayload["16 · UVC control and bulk payload copies"]
     UvcPayload --> Code
-    Media --> AudioWords["16 · HDMI stream and clock recovery words"]
+    Media --> AudioWords["16 · HDMI rates, buffer bounds and clock recovery"]
     AudioWords --> Code
     Media --> Disks["17 · Boot selection, NVMe and SDHCI"]
     Disks --> Deallocate["17 · NVMe revision, discard and unmap"]
@@ -382,14 +386,14 @@ flowchart TD
     Views --> Blits["20 · Transfer plans and mip selection"]
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
     AttachmentPlan --> Draws["20 · Draw classification and late stores"]
-    Draws --> EncoderPlan["20 · Argument records, identifiers and geometry"]
+    Draws --> EncoderPlan["20 · Deferred arguments, identifiers and vertex reads"]
     EncoderPlan --> Metal["20 · Remaining command encoder work"]
     C --> Damage["7 · Compositor surface damage"]
     Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
     UploadWait --> DrawRoom["7 · Draw capacity, blur copies and crop updates"]
     DrawRoom --> CloseBatch["7 · Picture comparison and upload lengths"]
     CloseBatch --> PairClear["7 · Validate scanout pairs and plan clears in Rust"]
-    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust owns encoded submissions"]
+    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust owns draws, pools and recovery"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Image layout and payload transfers"]
@@ -406,7 +410,7 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · 504 hosted and freestanding driver names"]
+    Fixtures --> DriverExports["22 · 505 hosted and freestanding driver names"]
     DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
     DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>No extra hosted driver exports"]
     HostCases --> Comparisons["22 · Isolate 110 compositor comparison exports"]
@@ -701,9 +705,10 @@ Derive actual Bazel dependencies from callers as each module moves.
 | `graphics-layout` | Share UIF geometry and stencil pitch between V3D, the render compiler and the Metal device. Keep native exports and panic handlers out of this library. |
 | `graphics-v3d` | Encode GPU jobs and expose the IOKit and offline backends. The kernel GPU driver stays in `drivers/gpu/`. |
 | `hevc-bitstream` | Own safe frame pacing, bitstream parsing, decoder state and command generation. |
-| `hevc-commands` | Validate FIFO contents and expose the freestanding command and register interface. |
+| `hevc-commands` | Provide the host comparison ABI for layout, FIFO validation and register lists. |
 | `hevc-decoder` | Supply the native decoder and pacing comparisons and the standalone CABAC workload. |
 | `hevc-layout` | Share SAND geometry and scratch sizes across kernel and user space. |
+| `hevc-registers` | Validate commands and prepare both register lists for the driver and host comparisons. |
 | `hevc-videotoolbox` | Connect the engine, plug-in, video surfaces and decoder to macOS. Consume both shared libraries directly. |
 | `kernel-a76` | Select instruction replacements in safe, freestanding Rust. The host converter and EL1 select different address spaces. |
 | `kernel-el1` | Handle kernel-level CPU compatibility and the interrupt controller under EL1 linker constraints. |
@@ -926,9 +931,9 @@ flowchart TD
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
     CameraPolicy -->|Direct Rust call| BusTiming
     CameraPolicy --> UvcPayload[Bounded UVC control and bulk payload copies]
-    Drivers --> HdmiAudio[Audio formats, transport, volume and packet loans]
+    Drivers --> HdmiAudio[Stream formats, speaker masks, buffer bounds and transport]
     HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
-    Drivers --> CodecPolicy[Decoder identity, address and submission checks]
+    Drivers --> CodecPolicy[Identity, two-pass mapping and submission checks]
     CodecPolicy --> Check
     RootLookup --> BootDisk[Boot arguments, tree traversal and partition selection]
     BootDisk --> BootProps[Boot, reset, USB, HDMI, DMA and Ethernet properties]
@@ -1003,9 +1008,9 @@ flowchart TD
     Views --> RenderAttachments[Image, store, resolve, samples and pass extent]
     RenderAttachments --> LateStores[Late color, depth and stencil stores]
     Metal --> DrawClass[Shader name parsing and draw classification]
-    Metal --> EncoderPlan[Argument array offsets and record bounds]
+    Metal --> EncoderPlan[Deferred pointer classification and record bounds]
     EncoderPlan --> SamplerId[Sampler and texture identifiers]
-    EncoderPlan --> EncoderGeometry[Geometry and inline copy plan]
+    EncoderPlan --> EncoderGeometry[Vertex attributes, geometry and inline copy plan]
     EncoderGeometry --> BufferOwner[Native allocation, copies and retention]
     FixedShaders -.-> FixedNative[Mesa compiler and NIR builders]
     Installer --> Rosetta[Rosetta hook]
@@ -1209,7 +1214,7 @@ flowchart TD
     BatchFinish --> Submit[Rust command list ownership, submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Fragment pipeline keys]
-    Pipeline --> StageSelection[Stage formats, blend range and YCC filters]
+    Pipeline --> StageSelection[Stage normalization, destination checks and raster plans]
     StageSelection --> TextureKeys[Color programs, texture keys, read tracking and blur eligibility]
     Pipeline --> VertexShader[Vertex shader and pipeline cache]
     VertexShader --> Shader
@@ -1226,7 +1231,7 @@ flowchart TD
     Vertices --> Rings[Draw buffers and upload reservations]
     Rings --> Params[Draw parameters and blur crop]
     Params --> Upload[Surface layout and upload]
-    Upload --> UploadSync[Plane copies, upload pools and synchronization]
+    Upload --> UploadSync[Plane copies, reuse, synchronization and failure recovery]
     UploadSync --> Storage[Buffer selection and snapshot reuse]
     Drawing --> UploadOwner[Upload owner after admission and replay]
     UploadOwner --> Storage
@@ -1247,7 +1252,7 @@ flowchart TD
     Engine -->|Direct Rust calls| Client
     Engine --> Pace[Frame pacing in hevc-bitstream]
     Engine -->|Direct Rust call| Sizing[Buffer sizing in hevc-layout]
-    CodecPolicy -->|Kernel service ABI| Sizing
+    CodecPolicy -->|Direct Rust call| Sizing
     PaceParity["Phase 22 · HEVC parity test"] --> Pace
     PaceParity --> PaceReference["Comparison only · pace.c"]
     FinalPi --> PacePi["Signed bundle playback pending"] --> Engine
@@ -1255,11 +1260,10 @@ flowchart TD
     Time -->|No| Skip[Skip eligible picture]
     Time -->|Yes| Decoder[Parse parameters and slices, emit commands]
     ContextsTest[Compare C and Rust CABAC streams] --> Decoder
-    Decoder --> Commands[Register planning]
-    Sizing --> Commands
-    Commands --> Client[IOKit decoder client]
-    Client --> Check[Driver FIFO validation]
-    Check --> Hardware[HEVC hardware]
+    Decoder --> Client[IOKit decoder client]
+    Client -->|User to kernel| CodecPolicy
+    Check[Driver FIFO validation] --> Commands[Both register lists in hevc-registers]
+    Commands --> Hardware[HEVC hardware]
     Hardware -->|Decode duration| Pace
     Hardware --> Sand[SAND pixel conversion]
     Sand --> Display
@@ -1339,9 +1343,9 @@ Document any boundary change before implementing it.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `media/hevc/src/pace.c` | `hevc-bitstream/src/pace.rs` | ✓ | ✓ | ✓ | — | — |
 | 2 | `drivers/video/hevc_layout.c` | `hevc-layout/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
-| 2 | `drivers/video/hevc_regs.c` | `hevc-commands/src/regs.rs` | ✓ | ✓ | ✓ | — | — |
-| 2 | `drivers/video/hevc_check.c` | `hevc-commands/src/check.rs` | ✓ | ✓ | ✓ | — | — |
-| 2 | `media/hevc/lib/check.c` | `hevc-commands/src/check.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `drivers/video/hevc_regs.c` | `hevc-registers/src/regs.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `drivers/video/hevc_check.c` | `hevc-registers/src/check.rs` | ✓ | ✓ | ✓ | — | — |
+| 2 | `media/hevc/lib/check.c` | `hevc-registers/src/check.rs` | ✓ | ✓ | ✓ | — | — |
 | 3 | `media/hevc/lib/params.c` | `hevc-bitstream/src/params.rs` | ✓ | ✓ | ✓ | — | — |
 | 3 | `media/hevc/lib/slice.c` | `hevc-bitstream/src/slice.rs` | ✓ | ✓ | ✓ | — | — |
 | 3 | `media/hevc/lib/emit.c` | `hevc-bitstream/src/emit.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1389,12 +1393,12 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | --- | --- | --- |
 | 0. Foundation | In progress | Workspace and toolchain pins in place. CI, cache reuse and zero PR writes still need verification. |
 | 1. Pacing | Host verified (Linux and macOS ARM64) | At `390e70a`, C and Rust matched on 12,518 pictures in fastbuild, release and native sanitizer runs. Verify playback with the signed bundle on the Pi. |
-| 2. Commands | Host verified (Linux and macOS ARM64) | The driver linked against the 26B131 kernel. Verify hardware jobs on the Pi. |
+| 2. Commands | [Rust driver integration](#hevc-driver-and-compositor-draw-calls) verified on Linux ARM64 | Repeat the full 26B131 link after removing the command archive. Verify hardware jobs on the Pi. |
 | 3. Decoder | Host verified (Linux and macOS ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | Host verified (Linux and macOS ARM64) | Verify live framework ownership, IOKit and Pi playback. |
 | 5. V3D | Host verified, including [shader traversal](#shader-traversal-and-hosted-fixtures) and [timing records](#graphics-layout-and-display-inputs). [Original simulator retired](#host-comparisons-and-retired-dependencies). | Verify IOKit submission, buffer lifetimes and rendered output in the final Pi pass. |
 | 6. Compilers | Host verified on Linux and macOS ARM64, including [AIR stage bindings](#air-inputs-and-outputs) on macOS | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
-| 7. Compositor | Host verified on Linux and macOS ARM64, including [batch closure](#compositor-batch-closure) on macOS | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
+| 7. Compositor | Host verified on Linux and macOS ARM64, including [batch closure](#compositor-batch-closure) on macOS and [draw and pool calls](#hevc-driver-and-compositor-draw-calls) on Linux | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Offline output verified (Linux and macOS ARM64). [Supplemental Mesa UBSan failure](issues/open/086-mesa-packet-shift.md) open. | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64), [original host converter retired](#continuous-retirement-and-direct-rust-calls) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
@@ -1404,7 +1408,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth), [PHY transitions and Bluetooth startup](#storage-networking-and-graphics-after-fb64a6e) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
-| 20. Metal | [Build tools](#metal-build-tools), [texture and blit plans](#installer-firmware-cpu-and-metal-transfers), [draw and store decisions](#host-integration-after-3d268fa), [encoder records](#storage-networking-and-graphics-after-fb64a6e) and [stencil pitch](#metal-stencil-pitch) host verified | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
+| 20. Metal | [Build tools](#metal-build-tools), [texture and blit plans](#installer-firmware-cpu-and-metal-transfers), [draw and store decisions](#host-integration-after-3d268fa), [encoder records](#storage-networking-and-graphics-after-fb64a6e), [deferred commands and vertices](#hevc-mapping-hdmi-streams-and-metal-defaults) and [stencil pitch](#metal-stencil-pitch) host verified | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
 | 21. Host tools | [Source settings](#installer-firmware-cpu-and-metal-transfers), [partition layout](#partition-maps-render-attachments-and-driver-events), [write order](#host-integration-after-3d268fa), [publication](rust-host-tools.md#output-publication) and [prebuilt ARM inputs](rust-host-tools.md#prebuilt-runtime-verification) host verified | Verify an Intel-enabled package. Qualify installation and serial output in the final Pi pass. |
 | 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [hosted fixtures](#shader-traversal-and-hosted-fixtures) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
@@ -2987,8 +2991,8 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
 | 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image and UVC | ✓ | ✓ | ✓ | — | — |
-| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format, transport, stream words, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
-| 16 | [HEVC probe](../drivers/video/hevc_probe.hpp), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, address and submission | ✓ | ✓ | ✓ | — | — |
+| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
+| 16 | [HEVC probe](../drivers/video/hevc_probe.hpp), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, two-pass mapping, admission and [register lists](../crates/hevc-registers/src/regs.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, `block_io.hpp`, `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments, tree walk, GPT and block I/O | ✓ | ✓ | ✓ | — | — |
 | 17 | [NVMe](../drivers/storage/nvme/) · controller, queue, host memory, physical pages, identification, SMART, retry and deallocation policy | [driver-nvme](../crates/driver-nvme/src/) · corresponding modules including [revision](../crates/driver-nvme/src/identify.rs) and [trim](../crates/driver-nvme/src/trim.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [SDHCI](../drivers/storage/sdhci/) · detection, power and bus negotiation, command order, transfer layout and recovery, card layout and identity | [driver-sdhci](../crates/driver-sdhci/src/) · bus, command, transfer, card and identity | ✓ | ✓ | ✓ | — | — |
@@ -3003,7 +3007,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 20 | [Fixed program compiler](../graphics/metal/shaders/compile.cpp) and `recipes.hpp` | [graphics-metal](../crates/graphics-metal/src/) · pipeline list, recipes, NIR requests and record encoding | ✓ | ✓ | ✓ | — | — |
 | 20 | [Slice command](../graphics/metal/packaging/slice.cpp) and `slice.hpp` | [graphics-metal](../crates/graphics-metal/src/slice.rs) · Mach-O conversion and [command](../crates/graphics-metal/src/main.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Device](../graphics/metal/device.m) · draw classification, AIR eligibility and late store actions | [graphics-metal draw routing](../crates/graphics-metal/src/draw.rs) and [attachment plans](../crates/graphics-metal/src/attachment.rs) | ✓ | ✓ | ✓ | — | — |
-| 20 | [Arguments](../graphics/metal/arguments.h), [geometry](../graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Encoder calculations](../crates/graphics-metal/src/encoder.rs) and [value interface](../crates/graphics-metal/src/encoder_ffi.rs) | ✓ | ✓ | ✓ | — | — |
+| 20 | [Arguments](../graphics/metal/arguments.h), [geometry](../graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Encoder calculations](../crates/graphics-metal/src/encoder.rs), [deferred commands](../crates/graphics-metal/src/recording.rs) and [vertex reads](../crates/graphics-metal/src/vertex.rs) | ✓ | ✓ | ✓ | — | — |
 | 5, 6, 20 | [Device texture creation](../graphics/metal/device.m), [render pass pitch](../graphics/compiler/mfcs.c) and [V3D geometry](../graphics/v3d/mfv3d_job.c) | [Shared layout](../crates/graphics-layout/src/lib.rs), [texture](../crates/graphics-metal/src/texture.rs) and [pass](../crates/graphics-compiler/src/pass.rs) | ✓ | ✓ | ✓ | — | — |
 
 ### Driver and Metal verification
@@ -3474,7 +3478,7 @@ uses each interface. A retired test bridge does not sign off the driver or devic
 
 | Phase and change | Operation and original source | Current owner and remaining boundary | Reference Pi |
 | --- | --- | --- | --- |
-| 2, 4 · `861b610` | [HEVC output sizes](../drivers/video/hevc_layout.c) | [VideoToolbox](../crates/hevc-videotoolbox/src/engine_kernel.rs) calls [Rust layout](../crates/hevc-layout/src/lib.rs) directly. The [kernel service](../drivers/video/hevc_service.cpp) uses all three `hfe_*` exports. | Pending |
+| 2, 4 · `861b610` | [HEVC output sizes](../drivers/video/hevc_layout.c) | [VideoToolbox](../crates/hevc-videotoolbox/src/engine_kernel.rs) calls [Rust layout](../crates/hevc-layout/src/lib.rs) directly. The [kernel service](../drivers/video/hevc_service.cpp) still used all three `hfe_*` exports at that revision. | Pending |
 | 4 · `921ef33` | [Provider](../media/hevc/src/provider.c) session calls | [Rust provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) calls the engine, software session and SAND converter directly. [Native class records](../crates/hevc-videotoolbox/native/provider_spi.c) retain framework callbacks. | Pending |
 | 5 · `863479a` | [Offline V3D](../graphics/v3d/mfv3d_offline.c) | [Rust simulator](../crates/graphics-v3d/src/offline.rs) supplies the [callback ABI](../graphics/v3d/mfv3d_offline.h). The original simulator has no remaining build consumer. | N/A |
 | 5 · `39e83ec` | [Device teardown](../graphics/v3d/mfv3d_device.c) | [Rust device](../crates/graphics-v3d/src/device_ffi.rs) frees the [shader cache](../crates/graphics-v3d/src/shader/sys.rs) before compiler destruction. Only [device parity](../tests/graphics/device_mesa.c) needs the native stub. | Pending |
@@ -4252,6 +4256,62 @@ At `41fabb1`, the default and release profiles each passed 259 targets and skipp
 All six offline graphics workloads matched the earlier results after excluding elapsed times. The locked
 offline workspace check and both Cargo release library builds passed. The installer key covered both
 shared libraries with either Intel setting. The signing and reference Pi checks remain open.
+
+### HEVC mapping, HDMI streams and Metal defaults
+
+**December 29, 2026 · Linux ARM64 · `8d9fe78` through `54d7555`.** All changes preserve the original
+C and C++ sources. The following checks use local fixtures and cross-compiled objects.
+
+- At `8d9fe78`, the [HEVC mapping cursor](../crates/driver-hevc/src/address.rs) took over both passes,
+  including window order, padding, chroma offsets and table sizes. Across 1,592 layouts, the native and Rust
+  traces matched all 599,389 physical requests and 137,114,436 bytes of results, including the page tables,
+  allocation failures and address-space limits. The identity workload accepted five trees and rejected four mutations.
+- At `1157536`, [HDMI audio](../crates/driver-audio/README.md) moved format matching, rate changes, buffer
+  bounds and speaker counts to Rust. The comparison matched 419,328 format and rate cases, 1,306,368 buffer
+  checks and all 512 speaker masks. The C++ and Rust records matched across 5,505,224 bytes.
+- At `3f22b00` and `e006f9d`, the [compositor](../crates/graphics-compositor/README.md) took over upload
+  reuse and copying, held clears, queue selection and recovery after a failed wait or submission. All six
+  offline graphics logs matched the earlier results at `21171d7` after removing elapsed times.
+- At `f949cad` and `21171d7`, [Metal](../crates/graphics-metal/README.md#vertex-pulls-and-deferred-commands)
+  made Rust the default for rendering and textures. The comparisons matched 1,751 selector strings,
+  988,672 attribute reads, 397,232 records and 589,824 source selections. The texture switch preserved all
+  16 Mach-O objects across both architectures, diagnostic settings and render and texture choices.
+  [P097](issues/open/097-vertex-attribute-offset.md) tracks the existing unchecked vertex offset.
+- At `21171d7`, both fixed shader tools matched all 29 program hashes and produced identical 42,701-byte
+  headers. The ARM64 and Intel device objects each requested exactly the 36 Metal operations in the Rust
+  device archive with diagnostics on and off. The cross-build lacked Apple framework linkage. Check the
+  signed plug-in on macOS and run the Metal workloads before hardware verification.
+
+At `21171d7`, the locked Cargo check, release libraries with default and abort panic settings and all
+34 freestanding lint builds passed. The synthetic driver selected 468 names from 27 archives, with
+497,956 bytes of code, 73,192 bytes of read-only data and 24,929 bytes of writable storage.
+The [HEVC provider comparison](issues/fixed/096-hevc-provider-callbacks.md) gained correctly typed session
+callbacks at `54d7555` after Clang diagnosed an incompatible call through the scripted engine table.
+
+### HEVC driver and compositor draw calls
+
+**December 29, 2026 · Linux ARM64 · `95d3cf0` and `2c8fd2e`.**
+
+The [compositor](../crates/graphics-compositor/README.md) now calls stage selection, validation, raster
+planning, pooled surface setup and V3D job attachment directly. Native callbacks project only active fields
+and keep the client draw and destination alive for the call. All 37 focused targets passed in each profile.
+The offline runs matched the previous six workloads. The [production archive](rust-ffi.md#combined-compositor-and-v3d)
+exposes 158 names on Linux ARM64 and both Darwin targets. The comparison archive retains 280.
+
+[HEVC admission](../crates/driver-hevc/README.md) now uses [layout](../crates/hevc-layout/) and
+[register planning](../crates/hevc-registers/) directly. The driver no longer links the separate command archive.
+The native reference and Rust matched on 24,300 open requests and 51,514 submissions, including 184 successful
+opens and 35,975 accepted jobs across the four streams. All 371,948,166 bytes matched. The command workloads
+agreed on 60 register plans and on 35,059 accepted and 13,619 rejected FIFO streams.
+
+At `2c8fd2e`, the default, release and Clang ASan and UBSan profiles each passed all 261 compatible
+targets and skipped 28 macOS-only targets. The 34 freestanding targets passed lint and built.
+The synthetic driver linked 26 archives
+and selected 465 names, with 498,212 bytes of code, 73,192 bytes of read-only data and 24,929 bytes of
+writable storage. The CABAC digest and 38 notice and fileset checks passed. The locked Cargo workspace
+check and release libraries passed with the default panic strategy and forced abort. The native sanitizer
+profile covers the C and C++ callers. Full Rust instrumentation, Intel execution, signed 26B131 builds
+and the final Pi checks remain open.
 
 ### Remaining native work and hardware gates
 

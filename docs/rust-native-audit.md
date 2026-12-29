@@ -138,6 +138,12 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 The [combined archive](rust-ffi.md#combined-compositor-and-v3d) handles the job lifetime in Rust.
 At `41fabb1`, the [scheduler](../crates/graphics-compositor/src/flight.rs) measures the job before encoding,
 releases the recording on success or failure and passes the encoded descriptor to the correct backend.
+At `3f22b00`, [upload matching and copies](../crates/graphics-compositor/src/storage_ffi.rs) moved behind
+the same Rust operation. At `e006f9d`, [failed waits and submissions](../crates/graphics-compositor/src/flight_ffi.rs)
+began entering recovery directly. Native callbacks still supply diagnostics.
+At `95d3cf0`, [draw admission](../crates/graphics-compositor/src/drawing_ffi.rs) began calling stage and
+target checks, rendering and pool setup directly. [V3D](../crates/graphics-v3d/src/compositor.rs) attaches
+the job while the caller retains its storage. The C fixture still supplies scripted callbacks.
 The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 
@@ -176,7 +182,7 @@ The [Rust adapter](../crates/graphics-compositor/src/flight_ffi.rs) checks
 [five upload buffers](../crates/graphics-compositor/src/storage.rs) in order before `mf_job_end`. It skips
 missing buffers and marks zero bytes as one. [`mfws.c`](../graphics/compositor/mfws.c) keeps `same_picture_locked`,
 `ring_usage` and `encode_batch` under `#if 0`. It still holds the lock, reads client bytes in `hash_bytes`,
-measures the job and provides trace, submission and failure callbacks. Only the
+and provides trace and failure reporting callbacks. Only the
 [recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons
 call `pectin_remember_picture` and `pectin_compact_used`. A replay with a simulated device and encoder
 matched the original on 86,016 batches across all 24 slots. Each run destroyed the recording exactly once.
@@ -190,6 +196,11 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
 
 ## Metal headers
+
+The [Metal device](../crates/graphics-metal/README.md#vertex-pulls-and-deferred-commands) defaults to Rust
+render and texture planning. Native code still reads invocation arguments, owns resources and locates the
+vertex buffers. Rust chooses attributes, decodes the values and plans deferred copies. Check the existing
+[large vertex offset issue](issues/open/097-vertex-attribute-offset.md) separately.
 
 At the baseline, the [plug-in](../graphics/metal/device.m) saw 227 header and fragment definitions.
 The 168 below belong to `graphics-metal`. The other 59 are the grid, eight BC helpers and 50 compositor
@@ -331,10 +342,10 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   removed those four local symbols from both signed ARM slices. Each still exported only `PectinV3DDevice`.
   Signature and notice checks passed, as did the native workload with ASan and UBSan.
 - **HEVC layout.** The [VideoToolbox session](../crates/hevc-videotoolbox/src/engine_kernel.rs) now uses
-  [`hevc-commands:layout`](../crates/hevc-commands/BUILD.bazel) directly. The [Metal build](../graphics/metal/build.py)
+  [`hevc-layout`](../crates/hevc-layout/BUILD.bazel) directly. The [Metal build](../graphics/metal/build.py)
   links the provider without a separate command archive. The [kernel service](../drivers/video/hevc_service.cpp)
-  still calls all three command exports. The [engine comparison](../tests/hevc/BUILD.bazel) links the original
-  C layout for the C engine. [Direct Rust cases](../crates/hevc-layout/src/tests.rs) exercise stripe and
+  also calls the layout and register libraries through [driver-hevc](../crates/driver-hevc/).
+  The [engine comparison](../tests/hevc/BUILD.bazel) links the original C layout for the C engine. [Direct Rust cases](../crates/hevc-layout/src/tests.rs) exercise stripe and
   row boundaries alongside the existing C, Rust ABI and parity targets.
 - **HEVC contexts.** At `861b610`, [separate processes](../tests/hevc/contexts_parity.sh) replaced the
   `pectin_test_contexts` bridge. The [C fixture](../tests/hevc/contexts.c) and

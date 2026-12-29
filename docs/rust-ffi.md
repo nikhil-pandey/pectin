@@ -5,8 +5,26 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `2e7bbfa`.** The 27 hosted and freestanding driver archives now
-define the same **504** distinct `pectin_*` and `hfe_*` names. The [camera](../crates/driver-camera/README.md)
+**December 29, 2026 · Linux ARM64 · `2c8fd2e`.** The 26 hosted driver archives and 26 freestanding
+archives define the same 505 project names. [Rust HEVC admission](../crates/driver-hevc/src/submission.rs)
+takes the session layout and prepares both register lists. The driver uses `pectin_hevc_accept` in place of
+`pectin_hevc_prepare`. Only [host comparisons](../crates/hevc-commands/README.md) use `hfe_sizes`,
+`hfe_registers` and `hfe_check_fifo` from the separate Rust command archive.
+
+At `21171d7`, both sets defined 508 distinct project names.
+[HEVC mapping](../crates/driver-hevc/src/address.rs) replaced
+`pectin_hevc_window` with `pectin_hevc_next`. Four new [audio operations](../crates/driver-audio/src/ffi.rs)
+serve the native stream interface, covering format, changes, buffer bounds and speaker channels.
+
+The [Metal device](../crates/graphics-metal/README.md) imports all 36 production Metal symbols on both
+Darwin targets. Only the [transfer comparison](../crates/graphics-metal/src/transfer_ffi/comparison.rs)
+adds `pectin_metal_block_range`. The AIR, compiler, combined compositor, Metal and ARM64 provider
+archives showed no C imports satisfied by another Rust archive. This check cannot resolve indirect calls.
+
+### Camera and bus timing
+
+At `2e7bbfa`, the 27 hosted and freestanding driver archives each defined the same **504** distinct `pectin_*`
+and `hfe_*` names. The [camera](../crates/driver-camera/README.md)
 defines 22 and [header I²C](../crates/driver-i2c/src/ffi.rs) defines one. The
 [two fixture-only exports](rust-retirement.md#remaining-hosted-driver-helpers) and the production timing
 export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) call Rust directly.
@@ -15,9 +33,11 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | --- | ---: | ---: | ---: | ---: |
 | Before shared timing | 465 | 464 | 1 | 733 |
 | After shared timing | 464 | 463 | 1 | 731 |
+| After HEVC mapping and audio changes at `21171d7` | 468 | 467 | 1 | 737 |
+| After direct register planning at `2c8fd2e` | 465 | 464 | 1 | 734 |
 
-Only `pectin_i2c_timing` left the selection. Both former calls came from `cam_rp1_csi.o`. The full driver
-needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
+Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
+The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
 
 The [compositor](../crates/graphics-compositor/README.md) release archive went from 182 to 71 project symbols.
 Two internal C entry points, `pectin_wait_dependencies` and `pectin_publish_recording`, became ordinary
@@ -72,14 +92,20 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `2aa1434`, two archives | 176 | 93 |
 | `aed206d`, shared backend | 170 | 78 |
 | `41fabb1`, Rust submission | 167 | 75 |
+| `21171d7`, upload reuse and recovery | 165 | 72 |
+| `95d3cf0`, draw admission and pool selection | 158 | 65 |
 
-Both columns count `mf*` and `pectin_*` names. The final set contains 165 functions and the two backend
-tables. It matched across Linux ARM64 and both Darwin targets. Direct waits, cache maintenance and counters
-retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
+Both columns count `mf*` and `pectin_*` names. At `95d3cf0`, the set contains 156 functions
+and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
+Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
 and `pectin_finish_batch` from production. The comparison archive still defines 280 names.
 
+The last seven definitions to leave the production archive were `pectin_begin_pooled`, `pectin_raster_plan`,
+`pectin_render_draw`, `pectin_same_target`, `pectin_stages`, `pectin_validate_target` and `mf_job_call`.
+[Native fixtures](../tests/graphics/BUILD.bazel) still exercise these operations.
+
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
-libraries directly. The kernel's three `hfe_*` calls remain native. At `577ec4d`, the synthetic driver still
+libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
 selected 464 names and had 731 direct branches. The [reserved register check](issues/fixed/095-hevc-layout-copy.md)
 also passed for the linked HEVC code.
 
@@ -281,12 +307,12 @@ Metal imports in a relocatable link. It did not execute an application.
 
 ### Rust callers of Rust symbols
 
-These functions use C linkage even when both endpoints are Rust. A native comparison can provide a different
+These paths used C linkage even when both endpoints were Rust at the baseline. A native comparison can provide a different
 implementation of the same symbol. Check the **actual link** and each test configuration before changing it.
 
 | Retirement unit | Route at `9c4c52b` | Change to check and remaining consumer |
 | --- | --- | --- |
-| [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](../crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | Share the Rust layout and result directly, as the engine already does for the decoder. Preserve [layout checks](../tests/hevc/commands_layout.c) and all three `hfe_*` imports in [the driver](../drivers/video/hevc_service.cpp). |
+| [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](../crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | The engine and driver now use the [shared layout](../crates/hevc-layout/) directly. The [layout checks](../tests/hevc/commands_layout.c) and command parity tests keep the host ABI. |
 | [HEVC provider](rust-retirement.md#hevc) | [Provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) declares nine [`mhe_*`](../crates/hevc-videotoolbox/src/engine_ffi.rs), six [`mhs_*`](../crates/hevc-videotoolbox/src/software_ffi.rs) and [`sand_convert`](../crates/hevc-videotoolbox/src/sand_ffi.rs) in the same crate. | Use typed internal calls where possible. Keep the callback signatures for copied clients, nested frame delivery and teardown. [Provider parity](../tests/hevc/provider_parity.c) supplies scripted symbols in [a separate target](../crates/hevc-videotoolbox/BUILD.bazel). |
 | [V3D teardown](rust-retirement.md#graphics-and-diagnostics) | [Device finish](../crates/graphics-v3d/src/device_ffi.rs) redeclares [`mf_shader_cache_free`](../crates/graphics-v3d/src/shader/sys.rs). | Call the Rust cache owner directly in the full build. Preserve the drain before freeing the compiler and the [host stub](../tests/graphics/device_mesa.c) where the shader module is excluded. |
 | [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Device harness](../crates/tools-gpu-test/src/ffi/device.rs) imports `mf_bo_{create,destroy}`, `mf_surface_init_{raster,uif}`, `mf_surface_uif_size_fmt` and `mf_tfu_raster_to_uif` from Rust V3D. | Share the Rust operations behind the diagnostic. Keep the public V3D ABI for Metal, the compiler and native fixtures. Check offline command dumps and live device readback separately. |

@@ -2,8 +2,9 @@
 
 The [VideoToolbox engine](../hevc-videotoolbox/src/engine.rs) links the [bitstream and pacing library](../hevc-bitstream/)
 and [buffer layout library](../hevc-layout/) directly. The [kernel service](../../drivers/video/hevc_service.cpp) uses
-the separate `//crates/hevc-commands` archive for sizes, register writes and FIFO validation. The command, decoder
-and provider archives can each choose their own [panic handling](../../docs/issues/fixed/092-hevc-cargo-abort.md).
+the [Rust driver](../driver-hevc/) for sizing, register writes and FIFO validation. Only the native comparisons
+link the `//crates/hevc-commands` archive. The command, decoder and provider archives
+can each choose their own [panic handling](../../docs/issues/fixed/092-hevc-cargo-abort.md).
 
 ## Host checks
 

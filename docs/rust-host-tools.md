@@ -265,6 +265,17 @@ After the HEVC split, both settings hashed 1,150 files at `41fabb1`. All 132 exc
 both keys. Individual changes to the bitstream crate root and emitter, layout calculations, engine and kernel
 client, compositor order and V3D submission code each invalidated both keys.
 
+At `21171d7`, both settings hashed 1,153 files, including 664 crate inputs. Editing all 133 excluded
+sources, including the [Metal block-range fixture](../crates/graphics-metal/src/transfer_ffi/comparison.rs),
+preserved both keys. Seven individual edits covering vertex decoding, deferred commands, device code,
+transfers, HEVC mapping, HDMI audio and compositor recovery each changed both keys.
+
+At `2c8fd2e`, the key covered the [register library](../crates/hevc-registers/) in place of the
+comparison-only command crate. The kernel no longer includes [check.h](../drivers/video/check.h).
+Both Intel settings hashed 1,153 inputs at that revision, including 665 crate files. Editing all 134
+explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
+driver admission, mapping, V3D and compositor draws and pools changed both keys.
+
 In the earlier [26B131 check](rust-migration.md#prebuilt-arm-inputs), Clang traced 333 repository inputs across
 47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.
 In a temporary copy, changing all 118 excluded files left both keys unchanged. Editing 33 covered files

@@ -185,9 +185,10 @@ The table already counts these functions.
   rounds CTS and computes the MAI control, channel mask and map, packet and recovery words.
   [The native caller](../drivers/audio/hdmi_audio_bcm2712.cpp) retains register programming, the original
   [clock calculations](../drivers/display/hdmi_packets.hpp) for comparison and
-  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). Next, isolate field comparisons and ring
-  bounds in [`matches` and `valid_buffer`](../drivers/audio/hdmi_audio_iokit.cpp) only after checking stream
-  identity. Keep the device clock, register waits, DMA ownership and engine callbacks native. Run the
+  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). At `1157536`, the
+  [IOAudioFamily adapter](../drivers/audio/hdmi_audio_iokit.cpp) began checking stream identity before passing
+  format and rate decisions, speaker counts and buffer bounds to Rust. Keep the device clock, register waits,
+  DMA ownership and engine callbacks native. Run the
   [formats](../tests/drivers/hdmi_formats_test.cpp) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
   workloads, then check live rate changes and teardown. The formats fixture exercises speaker layouts through
   the production [rate parser](../crates/driver-audio/src/sink.rs) after retiring `pectin_audio_has_speakers`.
@@ -208,13 +209,14 @@ The table already counts these functions.
   from DMA reads, USB requests and completion. [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
   already uses Rust for frame decisions. Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
-- **HEVC.** The [kernel service](../drivers/video/hevc_service.cpp) still needs `hfe_sizes`, `hfe_registers` and
-  `hfe_check_fifo` from [the command archive](../crates/hevc-commands/src/ffi.rs). The
+- **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
+  [driver](../crates/driver-hevc/README.md) for sizing, FIFO validation and both register lists. Only host
+  comparisons need [the command archive](../crates/hevc-commands/src/ffi.rs). The
   [VideoToolbox session](../crates/hevc-videotoolbox/src/engine_kernel.rs) calls the Rust size planner directly.
-  The service’s `layout` function still orders stream, FIFO, prediction, coefficient,
-  output and motion windows. Move that ordering, chroma offsets and table counts into `driver-hevc`. Preserve
-  the measure-then-populate passes. `Plan::place`, `Plan::leaves` and `tables` already call Rust for window
-  and segment checks. Keep descriptor traversal and page-table publication native. [`phase`, `run` and
+  At `8d9fe78`, the [mapping cursor](../crates/driver-hevc/src/address.rs) took over
+  stream, FIFO, prediction, coefficient, output and motion window order, chroma offsets and table counts.
+  Both passes use the same cursor. The native driver still supplies physical segments.
+  Keep descriptor traversal and page-table publication native. [`phase`, `run` and
   `isolate`](../drivers/video/hevc_engine.cpp) synchronize hardware and interrupts. The
   [identity test](../tests/drivers/hevc_identity_test.cpp) cannot establish live mapping and decode parity.
   Check seek, failure and session teardown on the Pi.
