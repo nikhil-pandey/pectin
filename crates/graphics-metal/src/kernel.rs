@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::copy::{self, Draw, Surfaces, Vertices};
-use crate::kernel_ffi::affine;
+use crate::math_ffi::{affine, finite};
 use crate::surface::Format;
 use crate::vertex::half;
 
@@ -14,11 +14,6 @@ const COPY: i32 = 19;
 const DOWNSAMPLE: i32 = 21;
 const BLUR: i32 = 22;
 const HDR: i32 = 23;
-
-// The encoder uses stricter bounds than IEEE isFinite.
-fn finite(x: f32) -> bool {
-    x > -3.0e38 && x < 3.0e38
-}
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq)]

@@ -521,6 +521,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #include "../../crates/graphics-metal/native/attachment.h"
 #include "../../crates/graphics-metal/native/draw.h"
 #include "../../crates/graphics-metal/native/kernel.h"
+#include "../../crates/graphics-metal/native/sampling.h"
 #endif
 #ifndef PECTIN_METAL_TEXTURE_REFERENCE
 #include "../../crates/graphics-metal/native/texture.h"
@@ -1568,10 +1569,32 @@ static inline uint32_t pectin_tex_ensure_gpu_va(PectinV3DTexture *tex) {
     return 0u;
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(RV_MAX_LEVELS == 15 && MFCS_MAX_LEVELS == RV_MAX_LEVELS, "Metal mip arrays");
+static PectinMipStorage rv_mip_storage(PectinV3DTexture *t) {
+    return (PectinMipStorage){ t->_contents, t->_pitch, t->_width, t->_height, t->_rvLevels,
+                               &t->_rvLvlOff, &t->_rvLvlPitch };
+}
+
+static void rv_bind_mips(struct mfcs_texture *mt, PectinV3DTexture *t) {
+    pectin_metal_bind_mips(rv_mip_storage(t), mt->offset, mt->pitch, &mt->levels,
+                           &mt->level_offset, &mt->level_pitch);
+}
+#endif
+
 /* Raster storage of mip level 'level' of a texture (level 0: _contents/_pitch). NO for a
  * level the texture does not have. */
 static BOOL pectin_tex_level(PectinV3DTexture *t, NSUInteger level, uint8_t **p, NSUInteger *pitch,
                             NSUInteger *w, NSUInteger *h) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinMipLevel image;
+    if (!t || !pectin_metal_level(rv_mip_storage(t), level, &image)) return NO;
+    *p = (uint8_t *)t->_contents + image.offset;
+    *pitch = image.pitch;
+    *w = image.width;
+    *h = image.height;
+    return YES;
+#else
     if (!t || !t->_contents) return NO;
     if (level == 0) { *p = (uint8_t *)t->_contents; *pitch = t->_pitch; *w = t->_width; *h = t->_height; return YES; }
     if (level >= t->_rvLevels || level >= RV_MAX_LEVELS) return NO;
@@ -1580,6 +1603,7 @@ static BOOL pectin_tex_level(PectinV3DTexture *t, NSUInteger level, uint8_t **p,
     *w = t->_width >> level ? t->_width >> level : 1;
     *h = t->_height >> level ? t->_height >> level : 1;
     return YES;
+#endif
 }
 /* Keep texture type values in sync with MFCS_TEX_*. */
 enum { RV_TEX_2D = 0, RV_TEX_1D = 1, RV_TEX_1D_ARRAY = 2, RV_TEX_2D_ARRAY = 3, RV_TEX_3D = 4, RV_TEX_CUBE = 5,
@@ -2015,13 +2039,13 @@ enum { RV_TF_NONE = 0, RV_TF_LUMC = 1 /* luminance_curve ("crv", 57) */, RV_TF_C
  *   DSB4   w[0] S(uv) + sum_k w[k+1] (S(uv + off[k]) + S(uv - off[k])), k < 6 */
 enum { RV_BLUR_DS4 = 0, RV_BLUR_NARROW3, RV_BLUR_DS6, RV_BLUR_DS8, RV_BLUR_DSB2, RV_BLUR_DSB4 };
 
-typedef struct {
+typedef struct RvVert {
     float x, y;            /* window coordinates (pixels, y down) */
     float u0, v0, u1, v1;  /* texcoords after the texture matrix */
     float r, g, b, a;      /* premultiplied colour */
 } RvVert;
 
-typedef struct {
+typedef struct RvTex {
     const uint8_t *base;
     size_t pitch, len;
     int w, h;
@@ -2034,6 +2058,22 @@ typedef struct {
     float nextLevel;       /* how much of the level after it to take */
     int alphaOnly;         /* use only .a, broadcast */
 } RvTex;
+
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(sizeof(RvVert) == 40 && _Alignof(RvVert) == 4 &&
+               offsetof(RvVert, x) == 0 && offsetof(RvVert, y) == 4 &&
+               offsetof(RvVert, u0) == 8 && offsetof(RvVert, v0) == 12 &&
+               offsetof(RvVert, u1) == 16 && offsetof(RvVert, v1) == 20 && offsetof(RvVert, r) == 24,
+               "WindowServer sampling coordinates");
+_Static_assert(sizeof(RvTex) == 88 && _Alignof(RvTex) == 8 &&
+               offsetof(RvTex, base) == 0 && offsetof(RvTex, pitch) == 8 &&
+               offsetof(RvTex, len) == 16 && offsetof(RvTex, w) == 24 && offsetof(RvTex, h) == 28 &&
+               offsetof(RvTex, pf) == 32 && offsetof(RvTex, alpha) == 40 &&
+               offsetof(RvTex, alphaPitch) == 48 && offsetof(RvTex, alphaLen) == 56 &&
+               offsetof(RvTex, normalized) == 64 && offsetof(RvTex, linear) == 68 &&
+               offsetof(RvTex, level) == 72 && offsetof(RvTex, nextLevel) == 76 &&
+               offsetof(RvTex, alphaOnly) == 80, "WindowServer texture");
+#endif
 
 typedef struct {
     uint8_t *dst;
@@ -3941,6 +3981,26 @@ static int pectin_rv_async_pso(id dev, id desc, id handler, int kind) {
     return 1;
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static PectinTextureFilter rv_texture_filter(PectinV3DSamplerState *samp) {
+    if (!samp) return (PectinTextureFilter){ .linear = 1 };
+    return (PectinTextureFilter){ samp->_rvNormalized, samp->_rvLinear, samp->_rvMinLinear, samp->_rvMagLinear,
+                                  samp->_rvMip, samp->_rvValid != 0, samp->_rvLodMin, samp->_rvLodMax };
+}
+
+static int rv_tex_from(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
+    memset(t, 0, sizeof(*t));
+    if (!tex) return 0;
+    return pectin_metal_tex_from(t, rv_mip_storage(tex), tex->_bytesLen, tex->_pixelFormat, pectin_bpp(tex->_pixelFormat),
+                                 tex->_alphaContents, tex->_alphaPitch, tex->_alphaLen, rv_texture_filter(samp));
+}
+
+static void rv_tex_filter(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp, const RvVert *verts,
+                          const uint8_t *vok, NSUInteger cnt, NSUInteger pt, int second) {
+    pectin_metal_tex_filter(t, rv_mip_storage(tex), tex->_alphaContents != NULL, rv_texture_filter(samp),
+                             verts, vok, cnt, pt, second != 0);
+}
+#else
 static int rv_tex_from(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
     memset(t, 0, sizeof(*t));
     if (!tex || !tex->_contents || !tex->_width || !tex->_height || !tex->_pitch || !tex->_bytesLen) return 0;
@@ -4009,6 +4069,7 @@ static void rv_tex_filter(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState
     t->level = level;
     t->nextLevel = next;
 }
+#endif
 
 /* =========================================================================
  * Objective-C Implementations
@@ -6495,6 +6556,9 @@ PECTIN_APP_FALLBACK("compute command encoder")
             mt->gpu_clean = (uint8_t)rv_tex_is_gpu_clean(t);
             mt->no_post_sync = gIsWindowServer ? 1 : 0;
         }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (!(texMir & (1u << i))) rv_bind_mips(mt, t);
+#else
         if (t->_rvLevels > 1 && !(texMir & (1u << i))) {
             mt->levels = (uint32_t)t->_rvLevels;
             mt->level_offset[0] = mt->offset;
@@ -6504,6 +6568,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
                 mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
             }
         }
+#endif
         if (t->_pixelFormat == 543u) {
             if (!t->_alphaContents) {
                 snprintf(emsg, sizeof(emsg), "texture %d (pf 543) is not over an x420 surface", i);
@@ -9321,6 +9386,9 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
         mt->no_post_sync = gIsWindowServer ? 1 : 0;
     }
     /* a mipmapped texture's levels live in its own BO after level 0 */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    if (!t->_parentBuf && !t->_iosurface && t->_boHandle) rv_bind_mips(mt, t);
+#else
     if (t->_rvLevels > 1 && !t->_parentBuf && !t->_iosurface && t->_boHandle) {
         mt->levels = (uint32_t)t->_rvLevels;
         mt->level_offset[0] = mt->offset;
@@ -9330,6 +9398,7 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
             mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
         }
     }
+#endif
 }
 
 /* Attachment setup needs the full image pitch for locating stencil. */

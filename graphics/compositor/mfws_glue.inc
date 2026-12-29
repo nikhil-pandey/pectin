@@ -295,6 +295,22 @@ static int rv_gpu_surface(struct mfws_surface *s, PectinV3DTexture *t, int isDst
 
 /* Point a described texture at the mip levels that rv_tex_filter chose. */
 static void rv_gpu_levels(struct mfws_surface *s, PectinV3DTexture *t, const RvTex *rt) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    if (!t) return;
+    const PectinSurfaceLevels levels = pectin_metal_surface_levels(rv_mip_storage(t), s->bo_offset,
+                                                                   (NSUInteger)rt->level, rt->nextLevel);
+    if (!levels.valid) return;
+    s->bo_offset = levels.offset;
+    s->width = levels.width;
+    s->height = levels.height;
+    s->pitch = levels.pitch;
+    if (!(levels.mix > 0.0f)) return;
+    s->next_offset = levels.next_offset;
+    s->next_width = levels.next_width;
+    s->next_height = levels.next_height;
+    s->next_pitch = levels.next_pitch;
+    s->next_mix = levels.mix;
+#else
     uint8_t *p = NULL, *q = NULL;
     NSUInteger pitch = 0, w = 0, h = 0;
     if (!pectin_tex_level(t, (NSUInteger)rt->level, &p, &pitch, &w, &h)) return;
@@ -308,6 +324,7 @@ static void rv_gpu_levels(struct mfws_surface *s, PectinV3DTexture *t, const RvT
     s->next_height = (uint32_t)h;
     s->next_pitch = (uint32_t)pitch;
     s->next_mix = rt->nextLevel;
+#endif
 }
 
 #ifdef PECTIN_METAL_RENDER_REFERENCE

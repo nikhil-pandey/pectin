@@ -1,7 +1,7 @@
 //! The measured quarter-weight capture from graphics/compositor/hdr_backdrop_match.h.
 
 use super::{HDR, Plan, Surfaces, Textures, Vertices, copy, finite};
-use crate::kernel_ffi::phase_error;
+use crate::math_ffi::phase_error;
 
 pub(crate) fn eligible(textures: &Textures) -> bool {
     let [gx, gy, gz] = textures.grid;
