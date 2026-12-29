@@ -18,10 +18,19 @@ extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {
     settings.key()
 }
 
-// SAFETY: Unique mfws.h entry point shared with the Objective-C stand-in.
+// SAFETY: The native comparison device still links the production archive.
 #[unsafe(no_mangle)]
 extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
     i32::from(crate::color::program_supported(program))
+}
+
+/// # Safety
+/// Lend the six live opcode bytes without mutation until return.
+// SAFETY: Unique symbol declared in the Metal WindowServer adapter.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_color_program(steps: &[u8; 6]) -> u32 {
+    // The top two bits of a valid packed program are always clear.
+    crate::color::pack_program(steps).unwrap_or(u32::MAX)
 }
 
 #[cfg(feature = "comparison")]

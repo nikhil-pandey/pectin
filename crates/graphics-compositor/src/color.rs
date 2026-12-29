@@ -16,6 +16,18 @@ pub(crate) fn program_supported(program: u32) -> bool {
     (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20 | TONE))
 }
 
+// Reject a wide opcode before it can spill into the following instruction.
+pub(crate) fn pack_program(steps: &[u8; PROGRAM_OPS as usize]) -> Option<u32> {
+    let mut program = 0;
+    for (index, &step) in steps.iter().enumerate() {
+        if step > 31 {
+            return None;
+        }
+        program |= u32::from(step) << (5 * index);
+    }
+    program_supported(program).then_some(program)
+}
+
 impl<'a> Builder<'a> {
     fn max3(self, rgb: Def<'a>) -> Def<'a> {
         let b = self;

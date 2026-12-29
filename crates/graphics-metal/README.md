@@ -12,6 +12,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs) | Read names and active image records, compile AIR, check pass readiness and keep barriers in order |
+| `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection, formats and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, transform vertices, allocate storage, copy bytes and retain and release each bound object |
@@ -142,6 +143,26 @@ classifications matched across eight SkyLight vertex and 25 fragment names. The
 passed with name lookup routed through Rust. Simulated pass calls matched 10,240 color, 256 depth and 256 stencil
 changes, including errors and state before and after each call. A relocatable Intel link resolved all 23 Metal
 imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 5 remain open.
+
+### WindowServer draw planning
+
+The [raster planner](src/window.rs) checks destination reads before disabling the SDF union blend on a
+non-SDF target. Its first pass identifies the texture slots used by the compute dependency check. After
+the encoder binds textures, the second pass chooses the GPU operation, inputs, blend state and unclamped
+half-float reads. A missing textured input normally selects white. An omitted second input of a
+single-image mix selects transparent black.
+
+The [adapter](native/window.h) copies scalar state from a zero-initialized raster. The compositor
+[packs and validates](../graphics-compositor/src/color.rs) the six color opcodes. For the clipped pixel
+count, [Rust](src/window_ffi.rs) reads only the first two coordinates of each valid vertex. The
+[native glue](../../graphics/compositor/mfws_glue.inc) copies selected uniforms, binds surfaces in order,
+records damage around queueing and flushes before CPU access if the draw is declined.
+
+A temporary replay under AddressSanitizer and UndefinedBehaviorSanitizer matched the retained C decisions
+for 1,048,576 draws. It compared the first refusal and detail or all bytes of the 389,085 accepted
+descriptors with simulated surface bindings. It also matched 262,144 pixel format queries, 131,072 color
+programs and 65,536 clipped areas. The ARM64 and Intel reference objects stayed byte-identical with
+diagnostics on and off. The signed macOS workloads and live WindowServer rendering remain open.
 
 ### Argument buffers and vertex records
 

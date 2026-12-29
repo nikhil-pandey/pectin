@@ -17,12 +17,29 @@
  * Statistics: every few seconds of drawing, /private/tmp/mfws.log gets the
  * GPU/CPU split (draws and pixels) and the CPU fallback reasons by pixels. */
 #include "mfws.h"
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/window.h"
+
+static PectinWindowRaster rv_window_raster(const RvRaster *r) {
+    return (PectinWindowRaster) {
+        .fragment = r->fs, .operation = r->qcOp, .input = { r->qcIn0, r->qcIn1 },
+        .texture = r->texFn, .blend = r->blendFn,
+        .state = { r->sRGB, r->dRGB, r->opRGB, r->sA, r->dA, r->opA },
+        .blending = r->blendOn, .plus_darker = r->plusD, .unbounded = r->unbounded,
+    };
+}
+#endif
 
 /* Six colour opcodes as one word, 5 bits each; 0 if there are none or mfws cannot run one of them */
 static uint32_t rv_cprog_pack(const uint8_t op[6]) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const uint32_t program = pectin_ws_color_program(op);
+    if (program != UINT32_MAX) return program;
+#else
     uint32_t p = 0; int big = 0;
     for (int k = 0; k < 6; ++k) { p |= (uint32_t)(op[k] & 31u) << (5 * k); big |= op[k] > 31u; }
     if (!big && mfws_cprog_ok(p)) return p;
+#endif
     static int sLogs = 0;
     if (sLogs < 8) {
         ++sLogs;
@@ -38,6 +55,9 @@ void mfws_log(const char *fmt, ...);
 
 /* MTLPixelFormat -> MFWS_FMT_*, -1 = not handled */
 static int rv_gpu_fmt(NSUInteger pf, int isDst) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_metal_window_format(pf, isDst);
+#else
     switch (pf) {
         case 80u: case 81u: return MFWS_FMT_BGRA8;
         case 70u: case 71u: return MFWS_FMT_RGBA8;
@@ -57,6 +77,7 @@ static int rv_gpu_fmt(NSUInteger pf, int isDst) {
         case 500u: case 502u: case 503u: return isDst ? -1 : MFWS_FMT_YCC_2P;
         default: return -1;
     }
+#endif
 }
 
 /* Describe a stand-in texture for mfws; 0 if the GPU cannot use it as is.
@@ -216,6 +237,7 @@ static void rv_gpu_levels(struct mfws_surface *s, PectinV3DTexture *t, const RvT
     s->next_mix = rt->nextLevel;
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* QuartzCore stage input (RV_IN_*) -> MFWS_IN_*; -1 = CPU only */
 static int rv_gpu_input(int in, int hasT) {
     int m;
@@ -249,6 +271,8 @@ static int rv_gpu_input(int in, int hasT) {
     }
     return hasT ? m : MFWS_IN_WHT;   /* rv_qc_input: textured input without a texture is white */
 }
+
+#endif
 
 /* ---- statistics ---- */
 enum {
@@ -304,6 +328,11 @@ static void rv_gpu_note(int reason, uint32_t detail, uint64_t px) {
 
 /* Pixels a draw can touch: vertex bounding box within clip and target. */
 static uint64_t rv_gpu_area(const RvRaster *R, const RvVert *verts, const uint8_t *vok, NSUInteger cnt) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    _Static_assert(sizeof(RvVert) == 40 && _Alignof(RvVert) == 4 &&
+                   offsetof(RvVert, x) == 0 && offsetof(RvVert, y) == 4, "WindowServer coordinates");
+    return pectin_metal_window_area(verts, vok, cnt, R->clipX0, R->clipY0, R->clipX1, R->clipY1);
+#else
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
     for (NSUInteger i = 0; i < cnt; ++i) {
         if (vok && !vok[i]) continue;
@@ -318,7 +347,132 @@ static uint64_t rv_gpu_area(const RvRaster *R, const RvVert *verts, const uint8_
     if (y1 > (float)R->clipY1) y1 = (float)R->clipY1;
     if (!(x1 > x0) || !(y1 > y0)) return 0;
     return (uint64_t)((x1 - x0) * (y1 - y0));
+#endif
 }
+
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+/* The signed encoder codes and the corresponding mfws values in window.rs
+ * come from separate enums. Check both sides when either header changes. */
+_Static_assert(RV_FS_SKIP == 0 && RV_FS_COLOR == 1 && RV_FS_TEX == 2 && RV_FS_TEX_ALPHA == 3 &&
+               RV_FS_TEX_MASK == 4 && RV_FS_SHADOW_ALPHA == 5 && RV_FS_GENERIC == 6 && RV_FS_QC == 7 &&
+               RV_FS_GLASS == 8 && RV_FS_VBLUR == 9 && RV_FS_BLUR == 10 && RV_FS_GLASS_TEX == 11,
+               "WindowServer RV_FS codes");
+_Static_assert(RV_OP_IMG == 1 && RV_OP_MUA == 2 && RV_OP_M1A == 3 && RV_OP_VCM == 4 && RV_OP_PNC == 5 &&
+               RV_OP_BDS == 6 && RV_OP_BVC == 7 && RV_OP_LRP == 8 && RV_OP_ADD == 9,
+               "WindowServer RV_OP codes");
+_Static_assert(RV_TF_NONE == 0 && RV_TF_LUMC == 1 && RV_TF_CM3 == 2 && RV_TF_SDRN == 3 && RV_TF_MIX == 4 &&
+               RV_TF_DKF == 5 && RV_TF_GAIN == 6 && RV_TF_RIM == 7 && RV_TF_CMA == 8 && RV_TF_SPL == 9 &&
+               RV_TF_S1A == 10 && RV_TF_CM3NB == 11 && RV_TF_DFF == 12 && RV_TF_CM4 == 13,
+               "WindowServer RV_TF codes");
+_Static_assert(RV_BF_NONE == 0 && RV_BF_VCM == 1 && RV_BF_SDFU == 2 && RV_BF_CDG == 3 && RV_BF_DRK == 4 &&
+               RV_BF_ADC == 5 && RV_BF_PLUSD == 6,
+               "WindowServer RV_BF codes");
+_Static_assert(RV_IN_NONE == 0 && RV_IN_SRC == 1 && RV_IN_XRG == 2 && RV_IN_SAR == 3 && RV_IN_SXR == 4 &&
+               RV_IN_ARA == 5 && RV_IN_ARX == 6 && RV_IN_RED == 7 && RV_IN_GRN == 8 && RV_IN_BLU == 9 &&
+               RV_IN_ALP == 10 && RV_IN_INV == 11 && RV_IN_AAA1 == 12 && RV_IN_RRR1 == 13 && RV_IN_RRRG == 14 &&
+               RV_IN_DFR == 15 && RV_IN_DFA == 16 && RV_IN_BLK == 17 && RV_IN_WHT == 18 && RV_IN_ZERO == 19 &&
+               RV_IN_SQR == 20 && RV_IN_CIR == 21 && RV_IN_RRG == 22 && RV_IN_REF == 23 && RV_IN_RSD == 24 &&
+               RV_IN_DST == 25,
+               "WindowServer RV_IN codes");
+_Static_assert(MFWS_OP_COLOR == 0 && MFWS_OP_IMG == 1 && MFWS_OP_MUA == 2 && MFWS_OP_M1A == 3 &&
+               MFWS_OP_SHADOW == 4 && MFWS_OP_PNC == 5 && MFWS_OP_BDS == 6 && MFWS_OP_GLASS == 7 &&
+               MFWS_OP_BVC == 8 && MFWS_OP_VCM == 9 && MFWS_OP_LRP == 10 && MFWS_OP_ADD == 11 &&
+               MFWS_OP_SPL == 12 && MFWS_OP_S1A == 13 && MFWS_OP_BLUR == 14 && MFWS_OP_VBLUR == 15 &&
+               MFWS_OP_SDF_OUT == 16 && MFWS_OP_SDF_RIM == 17 && MFWS_OP_SDF_DKF == 18 &&
+               MFWS_OP_COPY_CLAMP == 19 && MFWS_OP_GLASS_TEX == 20,
+               "WindowServer MFWS_OP codes");
+_Static_assert(MFWS_IN_TEX == 0 && MFWS_IN_XRG == 1 && MFWS_IN_AAAA == 2 && MFWS_IN_RRRR == 3 &&
+               MFWS_IN_RRRG == 4 && MFWS_IN_BLK == 5 && MFWS_IN_WHT == 6 && MFWS_IN_ZERO == 7 && MFWS_IN_CIR == 8 &&
+               MFWS_IN_SQR == 9 && MFWS_IN_DST == 10 && MFWS_IN_RRG == 11 && MFWS_IN_RSD == 12 &&
+               MFWS_IN_GGGG == 13 && MFWS_IN_BBBB == 14 && MFWS_IN_INV == 15 && MFWS_IN_AAA1 == 16 &&
+               MFWS_IN_RRR1 == 17 && MFWS_IN_REF == 18 && MFWS_IN_DFR == 19 && MFWS_IN_DFA == 20 &&
+               MFWS_IN_SXR == 21 && MFWS_IN_SAR == 22 && MFWS_IN_ARA == 23 && MFWS_IN_ARX == 24,
+               "WindowServer MFWS_IN codes");
+_Static_assert(MFWS_TF_NONE == 0 && MFWS_TF_LUMC == 1 && MFWS_TF_CM3 == 2 && MFWS_TF_SDRN == 3 &&
+               MFWS_TF_MIX == 4 && MFWS_TF_GAIN == 5 && MFWS_TF_CMA == 6 && MFWS_TF_CM3NB == 7 &&
+               MFWS_TF_CM4 == 8,
+               "WindowServer MFWS_TF codes");
+_Static_assert(MFWS_BLEND_NONE == 0 && MFWS_BLEND_SOVER == 1 && MFWS_BLEND_STATE == 2 &&
+               MFWS_BLEND_PLUS_DARKER == 3 && MFWS_BLEND_VCM == 4 && MFWS_BLEND_CDG == 5 && MFWS_BLEND_SDFU == 6 &&
+               MFWS_BLEND_DRK == 7 && MFWS_BLEND_ADC == 8,
+               "WindowServer MFWS_BLEND codes");
+_Static_assert(MFWS_FMT_BGRA8 == 0 && MFWS_FMT_RGBA8 == 1 && MFWS_FMT_R8 == 2 && MFWS_FMT_RG8 == 3 &&
+               MFWS_FMT_XR10 == 4 && MFWS_FMT_RGBA16F == 5 && MFWS_FMT_RGBA16F_RAW == 6 && MFWS_FMT_RGBA32F == 7 &&
+               MFWS_FMT_XR10_2P == 8 && MFWS_FMT_XR10_1P == 9 && MFWS_FMT_RGBA16U == 10 && MFWS_FMT_BGR10A2 == 11 &&
+               MFWS_FMT_YCC422 == 12 && MFWS_FMT_YCC422_YF == 13 && MFWS_FMT_YCC_2P == 14 && MFWS_FMT_X420 == 15 &&
+               MFWS_FMT_RG16U == 16,
+               "WindowServer MFWS_FMT codes");
+_Static_assert(RVG_OK == 0 && RVG_OFF == 1 && RVG_CPUONLY_BLENDFN == 2 && RVG_CPUONLY_TEXFN == 3 &&
+               RVG_CPUONLY_DST == 4 && RVG_PLUSD == 5 && RVG_FS == 6 && RVG_QCOP == 7 && RVG_QCIN == 8 &&
+               RVG_WMASK0 == 9 && RVG_PRIM == 10 && RVG_BLEND == 11,
+               "WindowServer RVG codes");
+
+/* RvRaster starts zeroed. Only the selected uniform blocks are copied to
+ * mfws_draw. Texture and parameter storage stays with the encoder. */
+static PectinWindowPlan rv_gpu_plan(const RvRaster *r, NSUInteger primitive, struct mfws_draw *d) {
+    PectinWindowRaster raster = rv_window_raster(r);
+    PectinWindowBindings bindings = {
+        .size = { r->t0.w, r->t0.h }, .table_size = { r->satW, r->satH }, .taps = r->blurTaps,
+        .gain = r->tfArg[0], .has = { r->hasT0, r->hasT1 }, .program = { r->cprog[0], r->cprog[1] },
+        .alpha_only = r->t0.alphaOnly, .table = r->sat != NULL, .uniform_weight = r->blurUniformW,
+        .gain_valid = r->tfArgOk, .sdf = r->sdfPath, .float_out = r->floatOut, .hdr = r->hdr, .mask = r->wmask,
+    };
+    memcpy(bindings.weights, r->blurW, sizeof(bindings.weights));
+    const PectinWindowPlan p = pectin_metal_window_plan(raster, bindings, primitive);
+    if (p.reason) return p;
+
+    d->op = p.operation;
+    d->in[0] = p.input[0];
+    d->in[1] = p.input[1];
+    d->texfn = p.texture;
+    d->blend = p.blend;
+    d->unbounded = p.unbounded;
+    d->write_mask = p.mask;
+
+    if (p.operation == MFWS_OP_GLASS) {
+        d->glass[0] = r->glassHx; d->glass[1] = r->glassHy; d->glass[2] = r->glassR;
+        d->glass_ok = r->glassOk;
+    } else if (p.operation == MFWS_OP_GLASS_TEX) {
+        memcpy(d->glass_cm, r->glassCm, sizeof(d->glass_cm));
+        d->glass_op = r->glassOp;
+        d->glass_mlc = r->glassMlc;
+        d->glass_cm_ok = r->glassCmOk;
+    } else if (p.operation == MFWS_OP_VBLUR) {
+        memcpy(d->vb, r->vb, sizeof(d->vb));
+        d->vb_edr = r->vbEdr;
+    } else if (p.operation == MFWS_OP_BLUR) {
+        d->blur_taps = r->blurTaps;
+        d->blur_div_a = r->blurDivA;
+        d->blur_sym = r->blurSym;
+        d->blur_edr = r->blurEdr;
+        memcpy(d->blur_off, r->blurOff, sizeof(d->blur_off));
+        memcpy(d->blur_w, p.weights, sizeof(d->blur_w));
+    } else if (r->fs == RV_FS_QC && p.texture != MFWS_TF_CMA) {
+        memcpy(d->st, r->stArg, sizeof(d->st));
+        if (r->sdfPath) {
+            memcpy(d->hk, r->hk, sizeof(d->hk));
+            d->sdf_k = r->sdfK;
+        } else if (p.texture != MFWS_TF_NONE) {
+            memcpy(d->tf, r->tfArg, sizeof(d->tf));
+            if (p.texture == MFWS_TF_CM4) memcpy(d->hk, r->hk, 20 * sizeof(float));
+            if (p.texture == MFWS_TF_GAIN) d->tf[0] = p.gain;
+        }
+        if (p.operation == MFWS_OP_BVC || p.operation == MFWS_OP_VCM) {
+            memcpy(d->vcm, r->vcm, sizeof(d->vcm));
+            d->vcm_p[0] = r->vcmP0; d->vcm_p[1] = r->vcmP1;
+            d->vcm_ok = r->vcmValid;
+        }
+    }
+    if (p.blend == MFWS_BLEND_VCM) {
+        memcpy(d->bvcm, r->bvcm, sizeof(d->bvcm));
+        d->bvcm_p[0] = r->bvcmP0; d->bvcm_p[1] = r->bvcmP1;
+        d->bvcm_ok = r->bvcmValid;
+    } else if (p.blend == MFWS_BLEND_STATE) {
+        memcpy(d->blend_state, raster.state, sizeof(d->blend_state));
+    }
+    return p;
+}
+#endif
 
 static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert *verts, const uint8_t *vok,
                        NSUInteger cnt, NSUInteger pt, PectinV3DTexture *tex0, PectinV3DTexture *tex1) {
@@ -329,6 +483,12 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
     int texUse[2] = { 0, 0 };
 
     if (!mfws_enabled() || !gDev.conn) { reason = RVG_OFF; goto cpu; }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinWindowPlan plan = rv_gpu_plan(R, pt, &d);
+    if (plan.reason) { reason = plan.reason; detail = plan.detail; goto cpu; }
+    texUse[0] = plan.used[0];
+    texUse[1] = plan.used[1];
+#else
     if (R->blendFn != RV_BF_NONE && R->blendFn != RV_BF_VCM && R->blendFn != RV_BF_CDG && R->blendFn != RV_BF_DRK && R->blendFn != RV_BF_ADC &&
         !(R->sdfPath && R->floatOut && R->blendFn == RV_BF_SDFU)) {
         reason = RVG_CPUONLY_BLENDFN; detail = (uint32_t)R->blendFn; goto cpu;
@@ -523,6 +683,7 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
         goto cpu;
     }
     d.write_mask = (uint8_t)(R->wmask & 15u);
+#endif
 
     /* target */
     if (!dstTex) { reason = RVG_DST_OTHER; detail = 0x1000u; goto cpu; }
@@ -570,6 +731,10 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
         if (!rv_gpu_surface(&d.tex[s], t, 0, &why)) {
             reason = RVG_TEX_OTHER; detail = (why << 12) | (uint32_t)t->_pixelFormat; goto cpu;
         }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (plan.raw_half[s] && d.tex[s].fmt == MFWS_FMT_RGBA16F)
+            d.tex[s].fmt = MFWS_FMT_RGBA16F_RAW;
+#else
         if ((d.op == MFWS_OP_BLUR || R->sdfPath) && s == 0 && d.tex[0].fmt == MFWS_FMT_RGBA16F)
             d.tex[0].fmt = MFWS_FMT_RGBA16F_RAW;
         if (d.op == MFWS_OP_GLASS_TEX && s == 1 && d.tex[1].fmt == MFWS_FMT_RGBA16F)
@@ -577,12 +742,15 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
         if ((R->hdr || ((d.blend == MFWS_BLEND_ADC || d.texfn == MFWS_TF_CM4) && d.unbounded)) &&
             d.tex[s].fmt == MFWS_FMT_RGBA16F)
             d.tex[s].fmt = MFWS_FMT_RGBA16F_RAW;
+#endif
         d.tex[s].normalized = rt->normalized > 0;
         d.tex[s].linear = rt->linear != 0;
         if ((rt->level || rt->nextLevel > 0.0f) && d.tex[s].handle) rv_gpu_levels(&d.tex[s], t, rt);
         if (R->cprog[s]) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             /* a program's input is not limited to [0, 1] */
             if (d.tex[s].fmt == MFWS_FMT_RGBA16F) d.tex[s].fmt = MFWS_FMT_RGBA16F_RAW;
+#endif
             d.tex[s].cprog = R->cprog[s];
             d.tex[s].cparams = R->cparams[s];
             d.tex[s].cclamp = (uint8_t)R->cclamp;

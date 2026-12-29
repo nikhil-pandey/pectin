@@ -8171,6 +8171,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 R.cparams[k] = (const float *)(cp + 672 * k);
         }
     }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const bool halfSource = R.fs == RV_FS_QC && R.qcOp == RV_OP_IMG && R.qcIn0 == RV_IN_SRC &&
+                            tex0 && tex0->_pixelFormat == 115u;
+    const PectinWindowReads reads = pectin_metal_window_reads(rv_window_raster(&R), halfSource, R.dstPf == 115u,
+                                                             pso->_rvFloatOut, ignoreColor);
+    R.needDst = reads.destination;
+    R.sdfPath = reads.sdf;
+    R.floatOut = reads.float_out;
+    R.blendFn = reads.blend;
+#else
     R.needDst = (R.blendFn != RV_BF_NONE) ||
                 (R.fs == RV_FS_QC && (R.qcOp == RV_OP_VCM || R.qcOp == RV_OP_BDS || R.qcIn0 == RV_IN_DST ||
                                       ((R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && R.qcIn1 == RV_IN_DST)));
@@ -8191,6 +8201,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         }
     }
     if (R.blendFn == RV_BF_SDFU && !R.floatOut) R.blendFn = RV_BF_NONE; /* union only defined on SDF targets */
+#endif
     if (R.sdfPath && rv_trace_on())
         RV_LOG("  sdf in=%d tf=%d bf=%d fo=%d k=%g A=[%g %g %g %g|%g %g %g %g|%g %g %g %g] U=[%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g]",
                R.qcIn0, R.texFn, R.blendFn, R.floatOut, R.sdfK,
@@ -8201,11 +8212,15 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     {
         /* skip draws that sample storage last written by a compute kernel we did not run */
         int d0 = tex0 && rv_cs_dirty(tex0->_contents), d1 = tex1 && rv_cs_dirty(tex1->_contents);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        int uses0 = reads.texture[0], uses1 = reads.texture[1];
+#else
         int uses0 = (R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA ||
                      R.fs == RV_FS_VBLUR || R.fs == RV_FS_BLUR ||
                      (R.fs == RV_FS_QC && RV_IN_TEXTURED(R.qcIn0)));
         int uses1 = (R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_GLASS_TEX ||
                      (R.fs == RV_FS_QC && (R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && RV_IN_TEXTURED(R.qcIn1)));
+#endif
         /* a draw that reads the destination must not post-process storage we never filled (e.g. a
          * colour matrix over an un-run blur): it would mark the garbage as valid */
         int dd = R.needDst && rv_cs_dirty(_colorTex->_contents) && !rv_off("dd");
@@ -8227,8 +8242,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         }
     }
     if (R.fs == RV_FS_QC) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        int need0 = reads.texture[0], need1 = reads.texture[1];
+#else
         int need0 = RV_IN_TEXTURED(R.qcIn0);
         int need1 = (R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && RV_IN_TEXTURED(R.qcIn1);
+#endif
         if (need0) {
             R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
             if (R.hasT0 && R.t0.normalized < 0) R.t0.normalized = (tcMax <= 1.5f) ? 1 : 0;

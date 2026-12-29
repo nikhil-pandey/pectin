@@ -59,8 +59,11 @@ directly from [V3D](../graphics-v3d/src/compositor.rs).
 The [draw fields](src/drawing_ffi/inputs.rs) also supply the active shader settings. Rust reads only the
 parameters required by the selected stages, including the copy rectangle and two-plane video matrix.
 The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. Both draws and scanout use
-the same locked cache, including cached compilation failures. The Objective-C adapter still uses
-`mfws_cprog_ok` when accepting a color program.
+the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
+lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
+step returns `UINT32_MAX` so the adapter can still distinguish a valid empty program for logging.
+The native `PECTIN_METAL_RENDER_REFERENCE` device still calls `mfws_cprog_ok` from the production archive.
+Both entries use the same validator.
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
 slot of the stationary native pipeline array. Each Mesa builder stays on the C stack for one synchronous
