@@ -4,7 +4,9 @@
     reason = "Metal ABI and partially initialized vertex storage"
 )]
 
-use crate::sampling::{Filter, Level, Storage, SurfaceLevels, Texture, Vertex};
+use crate::sampling::{
+    Filter, Level, Samples, Sampling, Source, Storage, SurfaceLevels, Texture, Vertex,
+};
 use crate::texture::MAX_LEVELS;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -32,6 +34,17 @@ const _: () = {
     assert!(offset_of!(Filter, min_linear) == 8 && offset_of!(Filter, mag_linear) == 9);
     assert!(offset_of!(Filter, mip) == 10 && offset_of!(Filter, valid) == 11);
     assert!(offset_of!(Filter, min_lod) == 12 && offset_of!(Filter, max_lod) == 16);
+    assert!(size_of::<Source>() == 128 && align_of::<Source>() == 8);
+    assert!(offset_of!(Source, storage) == 0 && offset_of!(Source, bytes) == 56);
+    assert!(offset_of!(Source, pixel) == 64 && offset_of!(Source, bpp) == 72);
+    assert!(offset_of!(Source, alpha) == 80 && offset_of!(Source, alpha_pitch) == 88);
+    assert!(offset_of!(Source, alpha_len) == 96 && offset_of!(Source, filter) == 104);
+    assert!(size_of::<Sampling>() == 7 && align_of::<Sampling>() == 1);
+    assert!(offset_of!(Sampling, bind) == 0 && offset_of!(Sampling, required) == 2);
+    assert!(offset_of!(Sampling, filtered) == 4 && offset_of!(Sampling, alpha_only) == 5);
+    assert!(offset_of!(Sampling, linear) == 6);
+    assert!(size_of::<Samples>() == 3 && align_of::<Samples>() == 1);
+    assert!(offset_of!(Samples, has) == 0 && offset_of!(Samples, missing) == 2);
     assert!(size_of::<Texture>() == 88 && align_of::<Texture>() == 8);
     assert!(offset_of!(Texture, base) == 0 && offset_of!(Texture, pitch) == 8);
     assert!(offset_of!(Texture, len) == 16 && offset_of!(Texture, width) == 24);
@@ -85,47 +98,24 @@ extern "C" fn pectin_metal_surface_levels(
     storage.surface(base, index, mix)
 }
 
-// SAFETY: Unique native/sampling.h entry. The encoder lends a zeroed texture
-// record disjoint from both mip tables. Pixel pointers are never dereferenced.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_tex_from(
-    out: &mut Texture,
-    storage: Storage<'_>,
-    bytes: usize,
-    pixel: usize,
-    bpp: usize,
-    alpha: *const u8,
-    alpha_pitch: usize,
-    alpha_len: usize,
-    filter: Filter,
-) -> bool {
-    out.initialize(
-        storage,
-        bytes,
-        pixel,
-        bpp,
-        (alpha, alpha_pitch, alpha_len),
-        filter,
-    )
-}
-
 /// # Safety
-/// The draw lends count live vertex slots and validity bytes, disjoint
-/// from the exclusive texture record. Each accepted vertex has initialized
-/// screen and texture coordinates. The arrays stay immutable for the call.
+/// The draw lends count live vertex slots and validity bytes. Each accepted
+/// vertex has initialized screen and texture coordinates. Both zeroed texture
+/// records are exclusive and disjoint from immutable inputs and mip tables.
 // SAFETY: Sole definition of the corresponding native/sampling.h entry.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_tex_filter(
-    out: &mut Texture,
-    storage: Storage<'_>,
-    has_alpha: bool,
-    filter: Filter,
+unsafe extern "C" fn pectin_metal_window_sample(
+    sampling: Sampling,
+    first: Option<&Source<'_>>,
+    second: Option<&Source<'_>>,
+    out0: &mut Texture,
+    out1: &mut Texture,
+    maximum: f32,
     vertices: *const MaybeUninit<Vertex>,
     validity: *const u8,
     count: usize,
     primitive: usize,
-    second: bool,
-) {
+) -> Samples {
     // SAFETY: _rvDraw supplies aligned, nonnull stack or heap arrays of
     // count elements. Count is capped at 65536 before up to 6x expansion.
     let (vertices, validity) = unsafe {
@@ -147,5 +137,5 @@ unsafe extern "C" fn pectin_metal_tex_filter(
             // The unused color lanes may remain uninitialized.
             Some(triangle.each_ref().map(|v| unsafe { v.assume_init_ref() }))
         });
-    out.filter(storage, has_alpha, filter, triangles, second)
+    sampling.sample([first, second], [out0, out1], maximum, triangles)
 }

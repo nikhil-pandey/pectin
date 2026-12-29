@@ -8,8 +8,7 @@
 mod comparison;
 
 use crate::draw::{self, Air, Classification, Route, Shader};
-use crate::fragment::{self, Configuration, Generic};
-use crate::window::Raster;
+use crate::fragment;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
@@ -34,13 +33,6 @@ const _: () = {
     assert!(offset_of!(Route, try_air) == 0 && offset_of!(Route, legacy) == 1);
     assert!(offset_of!(Route, skip) == 2 && offset_of!(Route, dynamic) == 3);
     assert!(size_of::<Air>() == 1);
-    assert!(size_of::<Configuration>() == 7 && align_of::<Configuration>() == 1);
-    assert!(offset_of!(Configuration, texture) == 0 && offset_of!(Configuration, blend) == 1);
-    assert!(offset_of!(Configuration, count) == 2 && offset_of!(Configuration, images) == 3);
-    assert!(offset_of!(Configuration, pipeline_blend) == 5);
-    assert!(offset_of!(Configuration, ignore_color) == 6);
-    assert!(size_of::<Generic>() == 40 && align_of::<Generic>() == 4);
-    assert!(offset_of!(Generic, raster) == 0 && offset_of!(Generic, ignore_color) == 36);
 };
 
 /// # Safety
@@ -106,12 +98,6 @@ unsafe extern "C" fn pectin_metal_draw_route(
     // SAFETY: The encoder retains the inline storage or buffer during the query.
     let dynamic = unsafe { requires_air(config, length) };
     shader.route(primitive, forced, air, mask, dynamic)
-}
-
-// SAFETY: Unique native/window.h symbol. Both inputs are copied values.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_window_generic(raster: Raster, config: Configuration) -> Generic {
-    config.configure(raster)
 }
 
 // SAFETY: Unique native/draw.h symbol. The AIR choice is output only.

@@ -31,6 +31,22 @@ typedef struct {
     float min_lod, max_lod;
 } PectinTextureFilter;
 
+typedef struct {
+    PectinMipStorage storage;
+    size_t bytes, pixel, bpp;
+    const uint8_t *alpha;
+    size_t alpha_pitch, alpha_len;
+    PectinTextureFilter filter;
+} PectinTextureSource;
+
+typedef struct {
+    bool bind[2], required[2], filtered, alpha_only, linear;
+} PectinWindowSampling;
+
+typedef struct {
+    bool has[2], missing;
+} PectinWindowSamples;
+
 _Static_assert(sizeof(PectinMipStorage) == 56 && _Alignof(PectinMipStorage) == 8 &&
                offsetof(PectinMipStorage, base) == 0 && offsetof(PectinMipStorage, pitch) == 8 &&
                offsetof(PectinMipStorage, width) == 16 && offsetof(PectinMipStorage, height) == 24 &&
@@ -53,6 +69,19 @@ _Static_assert(sizeof(PectinTextureFilter) == 20 && _Alignof(PectinTextureFilter
                offsetof(PectinTextureFilter, mip) == 10 && offsetof(PectinTextureFilter, valid) == 11 &&
                offsetof(PectinTextureFilter, min_lod) == 12 && offsetof(PectinTextureFilter, max_lod) == 16,
                "Metal texture filter");
+_Static_assert(sizeof(PectinTextureSource) == 128 && _Alignof(PectinTextureSource) == 8 &&
+               offsetof(PectinTextureSource, storage) == 0 && offsetof(PectinTextureSource, bytes) == 56 &&
+               offsetof(PectinTextureSource, pixel) == 64 && offsetof(PectinTextureSource, bpp) == 72 &&
+               offsetof(PectinTextureSource, alpha) == 80 && offsetof(PectinTextureSource, alpha_pitch) == 88 &&
+               offsetof(PectinTextureSource, alpha_len) == 96 && offsetof(PectinTextureSource, filter) == 104,
+               "WindowServer texture source");
+_Static_assert(sizeof(PectinWindowSampling) == 7 && _Alignof(PectinWindowSampling) == 1 &&
+               offsetof(PectinWindowSampling, bind) == 0 && offsetof(PectinWindowSampling, required) == 2 &&
+               offsetof(PectinWindowSampling, filtered) == 4 && offsetof(PectinWindowSampling, alpha_only) == 5 &&
+               offsetof(PectinWindowSampling, linear) == 6, "WindowServer sampling plan");
+_Static_assert(sizeof(PectinWindowSamples) == 3 && _Alignof(PectinWindowSamples) == 1 &&
+               offsetof(PectinWindowSamples, has) == 0 && offsetof(PectinWindowSamples, missing) == 2,
+               "WindowServer sampled textures");
 
 // Lend disjoint exclusive output storage. Failed lookup leaves the level
 // unchanged. AIR writes the mip count and active prefix only for mip chains.
@@ -60,11 +89,12 @@ bool pectin_metal_level(PectinMipStorage, size_t, PectinMipLevel *);
 void pectin_metal_bind_mips(PectinMipStorage, uint32_t, uint32_t, uint32_t *, uint32_t (*)[15], uint32_t (*)[15]);
 PectinSurfaceLevels pectin_metal_surface_levels(PectinMipStorage, uint32_t, size_t, float);
 
-// Lend an exclusive zeroed record to tex_from, then an initialized record
-// to tex_filter. Both draw arrays contain count live slots. A nonzero mask
-// byte promises initialized XY and both UV pairs for that vertex. Arrays
-// are immutable and disjoint from the record. All borrows end on return.
-bool pectin_metal_tex_from(struct RvTex *, PectinMipStorage, size_t, size_t, size_t,
-                           const uint8_t *, size_t, size_t, PectinTextureFilter);
-void pectin_metal_tex_filter(struct RvTex *, PectinMipStorage, bool, PectinTextureFilter,
-                             const struct RvVert *, const uint8_t *, size_t, size_t, bool);
+// Pass the returned sampling plan unchanged. Lend each selected source or
+// NULL and two separate, exclusive zeroed outputs. Both draw arrays contain
+// count live slots. A nonzero validity byte promises initialized XY and both
+// UV pairs. Input storage stays immutable and disjoint from both outputs
+// for the call. The encoder holds the pixel mappings through the draw.
+PectinWindowSamples pectin_metal_window_sample(PectinWindowSampling,
+                                               const PectinTextureSource *, const PectinTextureSource *,
+                                               struct RvTex *, struct RvTex *, float maximum,
+                                               const struct RvVert *, const uint8_t *, size_t count, size_t primitive);

@@ -111,6 +111,7 @@ pub(crate) struct SurfaceLevels {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Filter {
     pub normalized: i32,
     pub linear: i32,
@@ -120,6 +121,76 @@ pub(crate) struct Filter {
     pub valid: bool,
     pub min_lod: f32,
     pub max_lod: f32,
+}
+
+#[repr(C)]
+pub(crate) struct Source<'a> {
+    pub storage: Storage<'a>,
+    pub bytes: usize,
+    pub pixel: usize,
+    pub bpp: usize,
+    pub alpha: *const u8,
+    pub alpha_pitch: usize,
+    pub alpha_len: usize,
+    pub filter: Filter,
+}
+
+// _rvDraw: in graphics/metal/device.m at d62631b. Dirty checks happen
+// before resolving bindings. Optional masks and glass need separate rules.
+#[repr(C)]
+pub(crate) struct Sampling {
+    pub bind: [bool; 2],
+    pub required: [bool; 2],
+    pub filtered: bool,
+    pub alpha_only: bool,
+    pub linear: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Samples {
+    pub has: [bool; 2],
+    pub missing: bool,
+}
+
+impl Sampling {
+    pub(crate) fn sample<'a>(
+        self,
+        inputs: [Option<&Source<'_>>; 2],
+        mut outputs: [&mut Texture; 2],
+        maximum: f32,
+        triangles: impl Iterator<Item = [&'a Vertex; 3]> + Clone,
+    ) -> Samples {
+        let mut has = [false; 2];
+        for (slot, output) in outputs.iter_mut().enumerate() {
+            let Some(source) = inputs[slot] else {
+                continue;
+            };
+            if !output.initialize(source) {
+                continue;
+            }
+            has[slot] = true;
+            if !self.filtered {
+                output.normalized = 1;
+            } else if output.normalized < 0 {
+                output.normalized = i32::from(slot == 1 || maximum <= 1.5);
+            }
+            if self.linear {
+                output.linear = 1;
+            }
+            output.alpha_only = i32::from(slot == 0 && self.alpha_only);
+        }
+        let missing = (self.required[0] && !has[0]) || (self.required[1] && !has[1]);
+        if self.filtered && !missing {
+            for (slot, output) in outputs.into_iter().enumerate() {
+                if has[slot]
+                    && let Some(source) = inputs[slot]
+                {
+                    output.filter(source, triangles.clone(), slot == 1);
+                }
+            }
+        }
+        Samples { has, missing }
+    }
 }
 
 #[repr(C)]
@@ -141,48 +212,45 @@ pub(crate) struct Texture {
 }
 
 impl Texture {
-    pub(crate) fn initialize(
-        &mut self,
-        storage: Storage<'_>,
-        bytes: usize,
-        pixel: usize,
-        bpp: usize,
-        alpha: (*const u8, usize, usize),
-        filter: Filter,
-    ) -> bool {
+    fn initialize(&mut self, source: &Source<'_>) -> bool {
+        let storage = &source.storage;
         if storage.base.is_null()
             || storage.width == 0
             || storage.height == 0
             || storage.pitch == 0
-            || bytes == 0
-            || !matches!(bpp, 1 | 2 | 4 | 8)
+            || source.bytes == 0
+            || !matches!(source.bpp, 1 | 2 | 4 | 8)
         {
             return false;
         }
         self.base = storage.base;
         self.pitch = storage.pitch;
-        self.len = bytes;
+        self.len = source.bytes;
         self.width = storage.width as i32;
         self.height = storage.height as i32;
-        self.pixel = pixel;
-        (self.alpha, self.alpha_pitch, self.alpha_len) = alpha;
+        self.pixel = source.pixel;
+        self.alpha = source.alpha;
+        self.alpha_pitch = source.alpha_pitch;
+        self.alpha_len = source.alpha_len;
+        let filter = source.filter;
         self.normalized = if filter.valid { filter.normalized } else { -1 };
         self.linear = filter.linear;
         true
     }
 
-    pub(crate) fn filter<'a>(
+    fn filter<'a>(
         &mut self,
-        storage: Storage<'_>,
-        has_alpha: bool,
-        filter: Filter,
+        source: &Source<'_>,
         triangles: impl Iterator<Item = [&'a Vertex; 3]>,
         second: bool,
     ) {
+        let storage = &source.storage;
+        let filter = source.filter;
         if !filter.valid {
             return;
         }
-        let mips = filter.mip != 0 && storage.levels > 1 && self.normalized != 0 && !has_alpha;
+        let mips =
+            filter.mip != 0 && storage.levels > 1 && self.normalized != 0 && self.alpha.is_null();
         if !mips && filter.min_linear == filter.mag_linear {
             return;
         }

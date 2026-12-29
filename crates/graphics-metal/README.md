@@ -8,12 +8,12 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
-| `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_mips` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, lend immutable level tables and publish surface fields |
+| `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_mips` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, paired texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
-| `_rvDraw:` raster setup | [Target bounds, viewport and scissor clipping, unbounded output and glass blending](src/window.rs) | Hold color and alpha storage, copy pipeline fields and apply the result before fragment setup |
+| `_rvDraw:` raster setup | [Target bounds, viewport and scissor clipping, unbounded output, glass blending, uniform fields and texture slots](src/window.rs) | Hold color and alpha storage, supply pipeline fields and look up the selected bindings |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
 | `_rvDraw:` blur and glass | [Blur kernels and glass face](src/blur.rs), [summed-area tables](src/integral.rs) | Locate active fields, synchronize the source, own the table allocation and issue the draw |
@@ -24,7 +24,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
-| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Sampling and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
+| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` | [Deferred argument sizes, count sources and object arrays](src/recording.rs) | Read NSInvocation arguments, copy storage, retain resources and replay calls |
 | Command buffers and queues | Scheduling and presentation decisions | Own callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
@@ -206,6 +206,23 @@ the encoder binds textures, the second pass chooses the GPU operation, inputs, b
 half-float reads. A missing textured input normally selects white. An omitted second input of a
 single-image mix selects transparent black.
 
+The [fragment stage](src/fragment.rs) translates the remaining generic selection in
+[`_rvDraw:`](../../graphics/metal/device.m) at `d62631b`. Without a complete configuration, a generic
+fragment samples the first mapped texture only if its width or height exceeds one. A four-channel
+matrix operation requires a complete matrix. Rust plans the texture reads and bindings from the
+resolved stage in the same call. The encoder still handles skip diagnostics and dirty storage.
+
+The [sampling plan](src/sampling.rs) distinguishes required inputs from optional masks. Variable
+blur can bind its second input even if a skipped kernel marked it dirty. Glass requires its second
+input and can use a clean background. The [adapter](src/sampling_ffi.rs) borrows both active sources
+and the projected vertices in one call. It initializes coordinates and selects the sampler filters
+and mip levels before returning. Neither operation reads vertex colors or pixel contents.
+
+The two new entries replace the separate generic fragment, read, texture setup and filter entries.
+Local ARM64 and Intel device objects requested the same 63 Metal exports as their Rust archives
+with diagnostics on and off. The retained native render objects matched the prior build byte for
+byte. The signed Metal suite and rendered output remain open for this binding change.
+
 The [adapter](native/window.h) copies scalar state from a zero-initialized raster. The compositor
 [packs and validates](../graphics-compositor/src/color.rs) the six color opcodes. For the clipped pixel
 count, [Rust](src/window_ffi.rs) reads only the first two coordinates of each valid vertex. The
@@ -234,11 +251,22 @@ encodings and signed zero [directly in Rust](src/integral/tests.rs).
 
 ### WindowServer fragment uniforms
 
-The [uniform decoder](src/uniform.rs) identifies which fields a pipeline needs before the device
-looks up fragment buffer 1. Generic shaders request all image and color fields. The
+The [initial raster plan](src/window.rs) in `_rvDraw:` at `d543941` calls the [uniform decoder](src/uniform.rs)
+directly. It chooses texture slots 3 and 4 for both QuartzCore vertex shaders and 0 and 1 otherwise.
+The projection traces use the first slot before fragment setup. Only the QuartzCore pair enables
+video color programs. All nonzero glass tints select source-over blending, but only mode 2 reads
+analytic glass dimensions.
+
+The encoder looks up fragment buffer 1 only when the plan requests uniforms.
+Generic shaders request all image and color fields. The
 [adapter](src/uniform_ffi.rs) reads complete stage words and the three active glass shape values.
 The native trace copies its 48 bytes to aligned storage because both fragment offset setters accept
 arbitrary byte offsets. The [color stage](native/uniform.h) runs after that trace.
+
+A temporary sanitized replay matched 1,048,576 draws per host profile, including 232,017 QuartzCore
+draws and 174,515 with no uniform lookup. It compared the initial raster, selected fields, both trace
+slots, draw slots, decoded uniforms and trace order. The ARM64 and Intel reference objects remained
+byte-identical with diagnostics on and off. The separate uniform selection export is retired.
 
 Only inline bindings of at least 384 bytes use the all-float layout. Other bindings keep half values
 at offsets 96 and 208. The texture function accepts a complete 12-element argument even when the

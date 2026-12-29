@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use crate::draw::{Blend, Fragment, Operation, Texture};
-use crate::window::Raster;
+use crate::window::{Raster, Reads};
 
 // ImageFunction number and name in RV_IN_* order, starting at RV_IN_SRC.
 const IMAGES: [(u8, &[u8; 3]); 25] = [
@@ -87,12 +87,25 @@ pub(crate) struct Configuration {
     pub images: [u8; 2],
     pub pipeline_blend: bool,
     pub ignore_color: bool,
+    pub configured: bool,
+    pub half_source: bool,
+    pub half_target: bool,
+    pub float_output: bool,
+    pub matrix_available: bool,
+    pub mapped_size: [usize; 2],
 }
 
 #[repr(C)]
-pub(crate) struct Generic {
+pub(crate) struct Stage {
     pub raster: Raster,
+    pub reads: Reads,
     pub ignore_color: bool,
+    pub missing_matrix: bool,
+}
+
+struct Generic {
+    raster: Raster,
+    ignore_color: bool,
 }
 
 impl Configuration {
@@ -187,7 +200,7 @@ impl Configuration {
         Some(operation)
     }
 
-    pub(crate) fn configure(&self, raster: Raster) -> Generic {
+    fn configure(&self, raster: Raster) -> Generic {
         let mut result = Generic {
             raster,
             ignore_color: self.ignore_color,
@@ -209,5 +222,33 @@ impl Configuration {
         };
         result.raster.fragment = fragment as i32;
         result
+    }
+
+    // _rvDraw: in device.m at d62631b. Resolve the generic shader first.
+    // Its operation and blend factors determine which resources will be read.
+    pub(crate) fn stage(&self, mut raster: Raster) -> Stage {
+        let mut ignore_color = self.ignore_color;
+        if raster.fragment == Fragment::Generic as i32 {
+            if self.configured {
+                let generic = self.configure(raster);
+                raster = generic.raster;
+                ignore_color = generic.ignore_color;
+            } else if self.mapped_size.iter().any(|&dimension| dimension > 1) {
+                raster.fragment = Fragment::Texture as i32;
+            } else {
+                raster.fragment = Fragment::Color as i32;
+            }
+        }
+        Stage {
+            reads: raster.reads(
+                self.half_source,
+                self.half_target,
+                self.float_output,
+                ignore_color,
+            ),
+            missing_matrix: raster.texture == Texture::Matrix4 as i32 && !self.matrix_available,
+            raster,
+            ignore_color,
+        }
     }
 }

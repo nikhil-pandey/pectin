@@ -3993,17 +3993,12 @@ static PectinTextureFilter rv_texture_filter(PectinV3DSamplerState *samp) {
                                   samp->_rvMip, samp->_rvValid != 0, samp->_rvLodMin, samp->_rvLodMax };
 }
 
-static int rv_tex_from(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
-    memset(t, 0, sizeof(*t));
-    if (!tex) return 0;
-    return pectin_metal_tex_from(t, rv_mip_storage(tex), tex->_bytesLen, tex->_pixelFormat, pectin_bpp(tex->_pixelFormat),
-                                 tex->_alphaContents, tex->_alphaPitch, tex->_alphaLen, rv_texture_filter(samp));
-}
-
-static void rv_tex_filter(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp, const RvVert *verts,
-                          const uint8_t *vok, NSUInteger cnt, NSUInteger pt, int second) {
-    pectin_metal_tex_filter(t, rv_mip_storage(tex), tex->_alphaContents != NULL, rv_texture_filter(samp),
-                             verts, vok, cnt, pt, second != 0);
+static PectinTextureSource rv_texture_source(PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
+    return (PectinTextureSource){
+        .storage = rv_mip_storage(tex), .bytes = tex->_bytesLen, .pixel = tex->_pixelFormat,
+        .bpp = pectin_bpp(tex->_pixelFormat), .alpha = tex->_alphaContents,
+        .alpha_pitch = tex->_alphaPitch, .alpha_len = tex->_alphaLen, .filter = rv_texture_filter(samp),
+    };
 }
 #else
 static int rv_tex_from(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
@@ -8020,6 +8015,26 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         verts = tv; vok = tok; cnt = o; pt = 3u;
     }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    /* The projection traces and the draw use the same texture slots. */
+    PectinWindowTarget target = {
+        .size = { (int)_colorTex->_width, (int)_colorTex->_height },
+        .pitch = _colorTex->_pitch, .length = _colorTex->_bytesLen,
+        .pixel_bytes = dbpp, .format = _colorTex->_pixelFormat, .viewport = { vpX, vpY, vpW, vpH },
+        .blending = pso->_rvBlend,
+        .state = { pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvOpRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvOpA },
+        .has_scissor = _hasScissor, .unbounded = pso->_rvUnbounded,
+        .vertex = vs, .fragment = pso->_rvFs, .operation = pso->_rvQcOp,
+        .input = { pso->_rvQcIn0, pso->_rvQcIn1 }, .texture = pso->_rvTexFn,
+        .blend = pso->_rvBlendFn, .glass_tint = pso->_rvGlassTint,
+    };
+    if (_hasScissor) {
+        target.scissor[0] = _scissor.x; target.scissor[1] = _scissor.y;
+        target.scissor[2] = _scissor.width; target.scissor[3] = _scissor.height;
+    }
+    const PectinWindowInitialRaster initial = pectin_metal_window_begin(target);
+    const int t0Slot = initial.texture_slots[0], t1Slot = initial.texture_slots[1];
+#endif
     int sRvDbgAll = rv_trace_on();
     if (sRvDbgAll) {
         /* Projection leaves rejected slots untouched except for the first UV pair. */
@@ -8029,7 +8044,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                    !cnt ? "absent" : vok[0] ? "ok" : "rejected",
                    cnt <= 2 ? "absent" : vok[2] ? "ok" : "rejected");
         } else {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            PectinV3DTexture *lt = _textures.fragment[t0Slot];
+#else
             PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
+#endif
             RV_LOG("D ff=%.24s pt=%lu b=%d(%u,%u|%u,%u)wm%u fc[tf%u bf%u df%u if%u/%u ci%u/%u pm%u] n=%lu dst=%lux%lu tex=%lux%lu M=(%g,%g,%g,%g) v0=(%.1f,%.1f|%.3f,%.3f|a%.2f ok%d) v2=(%.1f,%.1f|%.3f,%.3f)",
                    pso->_fragName ? [pso->_fragName UTF8String] : "-", (unsigned long)ptIn,
                    pso->_rvBlend, pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvWriteMask,
@@ -8047,7 +8066,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (pso->_rvGlassTint)
             RV_LOG("  glass geometry mode=%d target=%lux%lu", pso->_rvGlassTint,
                    (unsigned long)_colorTex->_width, (unsigned long)_colorTex->_height);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        PectinV3DTexture *lt = _textures.fragment[t0Slot];
+#else
         PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
+#endif
         if (vs == RV_VS_QC_GEN) {
             NSUInteger cl = 0; const uint8_t *cf = rv_enc_vbuf(self, 0, &cl);
             RV_LOG("  gen cfg=%02x %02x vbuf1 off=%lu M=[%g %g %g %g | w %g %g %g %g]",
@@ -8075,30 +8098,22 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     RvRaster R;
     memset(&R, 0, sizeof(R));
     R.dst = (uint8_t *)_colorTex->_contents;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    R.dstPitch = target.pitch;
+    R.dstLen = target.length;
+    R.dstPf = target.format;
+#else
     R.dstPitch = _colorTex->_pitch;
     R.dstLen = _colorTex->_bytesLen;
     R.dstW = (int)_colorTex->_width;
     R.dstH = (int)_colorTex->_height;
     R.dstPf = _colorTex->_pixelFormat;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
     R.unbounded = pso->_rvUnbounded && R.dstPf == 115u;
 #endif
     R.dstAlpha = (uint8_t *)_colorTex->_alphaContents;
     R.dstAlphaPitch = _colorTex->_alphaPitch;
     R.dstAlphaLen = _colorTex->_alphaLen;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-    PectinWindowTarget target = {
-        .size = { R.dstW, R.dstH }, .pitch = R.dstPitch, .length = R.dstLen,
-        .pixel_bytes = dbpp, .format = R.dstPf, .viewport = { vpX, vpY, vpW, vpH },
-        .blending = pso->_rvBlend,
-        .state = { pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvOpRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvOpA },
-        .has_scissor = _hasScissor, .glass_tint = pso->_rvGlassTint, .unbounded = pso->_rvUnbounded,
-    };
-    if (_hasScissor) {
-        target.scissor[0] = _scissor.x; target.scissor[1] = _scissor.y;
-        target.scissor[2] = _scissor.width; target.scissor[3] = _scissor.height;
-    }
-    const PectinWindowInitialRaster initial = pectin_metal_window_begin(target);
     R.dstW = initial.size[0]; R.dstH = initial.size[1];
     R.unbounded = initial.unbounded;
     R.clipX0 = initial.clip[0]; R.clipY0 = initial.clip[1];
@@ -8146,8 +8161,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
 #ifndef PECTIN_METAL_RENDER_REFERENCE
         _Static_assert(RV_IN_DFR == 15 && RV_IN_DFA == 16 && RV_IN_RRG == 22 && RV_IN_RSD == 24,
                        "WindowServer stage arguments");
-        const PectinUniformFields fields = pectin_metal_uniform_fields(
-            pso->_rvFs, pso->_rvQcOp, pso->_rvQcIn0, pso->_rvQcIn1, pso->_rvTexFn, pso->_rvBlendFn, pso->_rvGlassTint);
+        const PectinUniformFields fields = initial.uniforms;
         const bool needUniform = fields.active;
 #else
         /* Only unpack Uniform fields needed by this pipeline (saves ~44 half->float unpacks per draw on plain Timg/Tcim). */
@@ -8297,8 +8311,10 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             RV_LOG("  ufn tf=%d bf=%d op=%d ul=%lu%s tOk=%d bOk=%d",
                    R.texFn, R.blendFn, pso->_rvQcOp, (unsigned long)fl, _fragmentData[1].length ? "x" : "b", tOk, bOk);
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     int qcFs = (vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN);
     int t0Slot = qcFs ? 3 : 0, t1Slot = qcFs ? 4 : 1;
+#endif
     int s0Slot = 0, s1Slot = 1;
     PectinV3DTexture *tex0 = _textures.fragment[t0Slot], *tex1 = _textures.fragment[t1Slot];
     if (tex0 == _colorTex) tex0 = NULL;
@@ -8332,28 +8348,49 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         cops[k][4] = (uint8_t)hi; cops[k][5] = (uint8_t)(hi >> 8);
     }
     R.cclamp = (pso->_fc[37] & 1u) != 0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinWindowConfiguration config = {
+        .pipeline_blend = pso->_rvBlend, .ignore_color = ignoreColor,
+        .half_source = tex0 && tex0->_pixelFormat == 115u, .half_target = R.dstPf == 115u,
+        .float_output = pso->_rvFloatOut, .matrix_available = matrixAvailable,
+    };
+    if (R.fs == RV_FS_QC) {
+        R.qcOp = pso->_rvQcOp; R.qcIn0 = pso->_rvQcIn0; R.qcIn1 = pso->_rvQcIn1;
+    } else if (R.fs == RV_FS_GENERIC) {
+        if (fc && fcl >= 40) {
+            config.configured = true;
+            config.texture = fc[33]; config.blend = fc[34]; config.count = fc[36];
+            if (config.count) config.images[0] = fc[0];
+            if (config.count > 1) config.images[1] = fc[16];
+            if (fcl > 43 && config.half_target) R.unbounded = fc[43] & 1u;
+        } else if (tex0 && tex0->_contents) {
+            config.mapped_size[0] = tex0->_width;
+            config.mapped_size[1] = tex0->_height;
+        }
+    }
+    const PectinWindowFragment fragment = pectin_metal_window_fragment(rv_window_raster(&R), config);
+    const PectinWindowReads reads = fragment.reads;
+#endif
     if (R.fs == RV_FS_GENERIC) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinWindowRaster *stage = &fragment.raster;
+        const int gfs = stage->fragment;
+        if (config.configured) {
+            int tfn = config.texture, bfn = config.blend, nimg = config.count;
+#else
         int gfs = -1;
         if (fc && fcl >= 40) {
             int tfn = fc[33], bfn = fc[34], nimg = fc[36];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
             int blend = fragment_blend_code(bfn);
             int okBlend = bfn <= 11 || bfn == 0x3f || blend != RV_BF_NONE;
 #endif
             for (int k = 0; k < 2; ++k) memcpy(cops[k], fc + 16 * k + 4, 6);
             if (fcl > 41) R.cclamp = fc[41] & 1u;
-            if (fcl > 43 && R.dstPf == 115u) R.unbounded = fc[43] & 1u;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-            const PectinWindowConfiguration config = {
-                .texture = tfn, .blend = bfn, .count = nimg,
-                .images = { nimg ? fc[0] : 0, nimg > 1 ? fc[16] : 0 },
-                .pipeline_blend = pso->_rvBlend, .ignore_color = ignoreColor,
-            };
-            const PectinWindowGeneric generic = pectin_metal_window_generic(rv_window_raster(&R), config);
-            const PectinWindowRaster *stage = &generic.raster;
             R.plusD = stage->plus_darker;
             R.blendFn = stage->blend;
 #else
+            if (fcl > 43 && R.dstPf == 115u) R.unbounded = fc[43] & 1u;
             R.plusD = blend == RV_BF_PLUSD;
             R.blendFn = R.plusD ? RV_BF_NONE : blend;
             int in0 = -1, in1 = -1;
@@ -8364,7 +8401,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
 #endif
             if (sRvDbgAll) RV_LOG("  gcfg tfn=%d bfn=%d n=%d i0=%d i1=%d pbl=%d", tfn, bfn, nimg, fc[0], fc[16], pso->_rvBlend);
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-            gfs = stage->fragment;
             R.qcOp = stage->operation;
             R.qcIn0 = stage->input[0];
             R.qcIn1 = stage->input[1];
@@ -8372,7 +8408,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             R.blendOn = stage->blending;
             R.sRGB = stage->state[0]; R.dRGB = stage->state[1]; R.opRGB = stage->state[2];
             R.sA = stage->state[3]; R.dA = stage->state[4]; R.opA = stage->state[5];
-            ignoreColor = generic.ignore_color;
+            ignoreColor = fragment.ignore_color;
 #else
             if (bfn >= 1 && bfn <= 11 && !pso->_rvBlend) {
                 /* uber shader Porter-Duff blend via framebuffer fetch -> fixed-function factors */
@@ -8444,12 +8480,18 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_note_skip(pso, "(generic-cfg)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        R.fs = gfs;
+    }
+    if (fragment.missing_matrix) {
+#else
         if (gfs < 0) gfs = (tex0 && tex0->_contents && (tex0->_width > 1 || tex0->_height > 1)) ? RV_FS_TEX : RV_FS_COLOR;
         R.fs = gfs;
     } else if (R.fs == RV_FS_QC) {
         R.qcOp = pso->_rvQcOp; R.qcIn0 = pso->_rvQcIn0; R.qcIn1 = pso->_rvQcIn1;
     }
     if (R.texFn == RV_TF_CM4 && !matrixAvailable) {
+#endif
         if (verts != stackVerts) free(verts);
         if (vok != stackOk) free(vok);
         ++gRvStatSkips;
@@ -8460,7 +8502,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
      * such programs too; for an SDR display they are drawn without, for an HDR one the colours need them.
      * "videocolor" in pectin_off: off. */
     R.hdr = R.unbounded && rv_hdr_desktop();
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    if (initial.quartz) {
+#else
     if (pso->_rvVs == RV_VS_QC_SPC || pso->_rvVs == RV_VS_QC_GEN) {
+#endif
         const uint8_t *cp = NULL; NSUInteger cl = 0;
         for (int k = 0; k < 2; ++k) {
             PectinV3DTexture *ct = k ? tex1 : tex0;
@@ -8474,10 +8520,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         }
     }
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-    const bool halfSource = R.fs == RV_FS_QC && R.qcOp == RV_OP_IMG && R.qcIn0 == RV_IN_SRC &&
-                            tex0 && tex0->_pixelFormat == 115u;
-    const PectinWindowReads reads = pectin_metal_window_reads(rv_window_raster(&R), halfSource, R.dstPf == 115u,
-                                                             pso->_rvFloatOut, ignoreColor);
+    PectinWindowSamples samples = {0};
     R.needDst = reads.destination;
     R.sdfPath = reads.sdf;
     R.floatOut = reads.float_out;
@@ -8542,14 +8585,26 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_note_skip(pso, "(compute-src)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (reads.sampling.bind[0] || reads.sampling.bind[1]) {
+            PectinTextureSource first, second;
+            const bool bind0 = reads.sampling.bind[0] && tex0 && !d0;
+            const bool bind1 = reads.sampling.bind[1] && tex1;
+            if (bind0) first = rv_texture_source(tex0, _fragSamp[s0Slot]);
+            if (bind1) second = rv_texture_source(tex1, _fragSamp[s1Slot]);
+            samples = pectin_metal_window_sample(reads.sampling, bind0 ? &first : NULL, bind1 ? &second : NULL,
+                                                 &R.t0, &R.t1, tcMax, verts, vok, cnt, pt);
+            R.hasT0 = samples.has[0];
+            R.hasT1 = samples.has[1];
+        }
+#endif
     }
     if (R.fs == RV_FS_QC) {
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-        int need0 = reads.texture[0], need1 = reads.texture[1];
+        if (samples.missing) {
 #else
         int need0 = RV_IN_TEXTURED(R.qcIn0);
         int need1 = (R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && RV_IN_TEXTURED(R.qcIn1);
-#endif
         if (need0) {
             R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
             if (R.hasT0 && R.t0.normalized < 0) R.t0.normalized = (tcMax <= 1.5f) ? 1 : 0;
@@ -8559,6 +8614,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             if (R.hasT1 && R.t1.normalized < 0) R.t1.normalized = 1;
         }
         if ((need0 && !R.hasT0) || (need1 && !R.hasT1)) {
+#endif
             static int sNoQcTexLogs = 0;
             if (sNoQcTexLogs < 16) {
                 ++sNoQcTexLogs;
@@ -8570,8 +8626,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (samples.missing) {
+#else
         R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
         if (!R.hasT0) {
+#endif
             static int sNoTexLogs = 0;
             if (sNoTexLogs < 16) {
                 ++sNoTexLogs;
@@ -8582,23 +8642,25 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             ++gRvStatSkips;
             return YES;
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         if (R.t0.normalized < 0) R.t0.normalized = (tcMax <= 1.5f) ? 1 : 0;
         R.t0.alphaOnly = (R.fs == RV_FS_TEX_ALPHA);
         if (R.fs == RV_FS_TEX_MASK) {
             R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
             if (R.hasT1 && R.t1.normalized < 0) R.t1.normalized = 1;
         }
+#endif
     } else if (R.fs == RV_FS_VBLUR) {
-        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-        R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
-        if (R.hasT0) R.t0.normalized = 1;
-        if (R.hasT1) R.t1.normalized = 1;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinBytes variable = rv_fragment_bytes(self, 1, 1);
         int vbOk = R.hasT0 && variable.base && variable.bytes >= pectin_metal_blur_bytes(0, true) &&
                    !rv_off("vblur") && pectin_metal_variable_blur(variable.base, &R.vb);
         R.vbEdr = rv_blur_edr(self);
 #else
+        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
+        R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
+        if (R.hasT0) R.t0.normalized = 1;
+        if (R.hasT1) R.t1.normalized = 1;
         const uint8_t *vu = NULL; NSUInteger vl = 0;
         if (_fragmentData[1].length) { vu = pectin_inline_bytes(&_fragmentData[1]); vl = _fragmentData[1].length; }
         else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
@@ -8678,8 +8740,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_BLUR) {
-        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-        if (R.hasT0) R.t0.normalized = 1;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
         _Static_assert(RV_BLUR_DS4 == 0 && RV_BLUR_NARROW3 == 1 && RV_BLUR_DS6 == 2 && RV_BLUR_DS8 == 3 &&
                        RV_BLUR_DSB2 == 4 && RV_BLUR_DSB4 == 5, "QuartzCore blur layouts");
@@ -8697,6 +8757,8 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         }
         R.blurEdr = rv_blur_edr(self);
 #else
+        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
+        if (R.hasT0) R.t0.normalized = 1;
         const uint8_t *bu = NULL; NSUInteger bl = 0;
         if (_fragmentData[1].length) { bu = pectin_inline_bytes(&_fragmentData[1]); bl = _fragmentData[1].length; }
         else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
@@ -8753,19 +8815,25 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_GLASS_TEX) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        if (samples.missing) {
+#else
         R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
         if (!R.hasT1) {
+#endif
             if (verts != stackVerts) free(verts);
             if (vok != stackOk) free(vok);
             ++gRvStatSkips;
             rv_note_skip(pso, "(glass-tex)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         R.t1.normalized = 1; R.t1.linear = 1;
         if (tex0 && !rv_cs_dirty(tex0->_contents)) {
             R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
             if (R.hasT0) { R.t0.normalized = 1; R.t0.linear = 1; }
         }
+#endif
         /* Decode GlassBackgroundUniforms (fragment buffer 1, 240B):
          * face_cm0..2 = 3 x half4 @80..103, face_opacity = half @182;
          * GlassBackgroundUniformsExt (fragment buffer 9, 28B): max_luma_complement = float @16. */
@@ -8828,10 +8896,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                R.dstW, R.dstH, R.clipX0, R.clipY0, R.clipX1, R.clipY1);
     }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (R.fs == RV_FS_QC || R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA) {
         if (R.hasT0) rv_tex_filter(&R.t0, tex0, _fragSamp[s0Slot], verts, vok, cnt, pt, 0);
         if (R.hasT1) rv_tex_filter(&R.t1, tex1, _fragSamp[s1Slot], verts, vok, cnt, pt, 1);
     }
+#endif
 
     /* ---- GPU (mfws), else rasterise on the CPU ---- */
     const int gpuDraw = rv_gpu_try(_colorTex, &R, verts, vok, cnt, pt, tex0, tex1);

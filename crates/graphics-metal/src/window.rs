@@ -3,7 +3,11 @@
 //! graphics/compositor/mfws_glue.inc at f264b6e.
 #![forbid(unsafe_code)]
 
-// Initial raster state from _rvDraw: in device.m at 4d2a62c.
+use crate::draw::Vertex;
+use crate::sampling::Sampling;
+use crate::uniform::Fields;
+
+// _rvDraw: raster bounds at 4d2a62c and stage selection at d543941.
 #[repr(C)]
 pub(crate) struct Target {
     pub size: [i32; 2],
@@ -16,8 +20,14 @@ pub(crate) struct Target {
     pub blending: i32,
     pub state: [u8; 6],
     pub has_scissor: bool,
-    pub glass_tint: bool,
     pub unbounded: bool,
+    pub vertex: i32,
+    pub fragment: i32,
+    pub operation: i32,
+    pub input: [i32; 2],
+    pub texture: i32,
+    pub blend: i32,
+    pub glass_tint: i32,
 }
 
 #[repr(C)]
@@ -27,6 +37,9 @@ pub(crate) struct InitialRaster {
     pub blending: i32,
     pub state: [u8; 6],
     pub unbounded: bool,
+    pub uniforms: Fields,
+    pub texture_slots: [u8; 2],
+    pub quartz: bool,
 }
 
 impl Target {
@@ -55,16 +68,25 @@ impl Target {
                 clip[axis + 2] = clip[axis + 2].min(limit as i32);
             }
         }
+        let quartz =
+            self.vertex == Vertex::Quartz as i32 || self.vertex == Vertex::QuartzGeneric as i32;
+        let glass = self.glass_tint != 0;
         InitialRaster {
             size,
             clip,
-            blending: if self.glass_tint { 1 } else { self.blending },
-            state: if self.glass_tint {
-                SOURCE_OVER
-            } else {
-                self.state
-            },
+            blending: if glass { 1 } else { self.blending },
+            state: if glass { SOURCE_OVER } else { self.state },
             unbounded: self.unbounded && self.format == 115,
+            uniforms: Fields::select(
+                self.fragment,
+                self.operation,
+                self.input,
+                self.texture,
+                self.blend,
+                self.glass_tint,
+            ),
+            texture_slots: if quartz { [3, 4] } else { [0, 1] },
+            quartz,
         }
     }
 }
@@ -91,6 +113,7 @@ pub(crate) struct Reads {
     pub sdf: bool,
     pub float_out: bool,
     pub texture: [bool; 2],
+    pub sampling: Sampling,
 }
 
 #[repr(C)]
@@ -184,15 +207,30 @@ impl Raster {
         } else {
             self.blend
         };
+        let texture = [
+            matches!(self.fragment, 2..=5 | 9 | 10) || (quartz && textured(first)),
+            matches!(self.fragment, 4 | 11) || (quartz && second_input && textured(second)),
+        ];
+        // Variable blur also binds an optional mask, even when marked dirty.
+        // Glass can use a clean background alongside its required second input.
+        let glass = self.fragment == 11;
+        let sampling = Sampling {
+            bind: [texture[0] || glass, texture[1] || self.fragment == 9],
+            required: [
+                matches!(self.fragment, 2..=5) || (quartz && texture[0]),
+                glass || (quartz && texture[1]),
+            ],
+            filtered: quartz || matches!(self.fragment, 2..=5),
+            alpha_only: self.fragment == 3,
+            linear: glass,
+        };
         Reads {
             blend,
             destination,
             sdf,
             float_out,
-            texture: [
-                matches!(self.fragment, 2..=5 | 9 | 10) || (quartz && textured(first)),
-                matches!(self.fragment, 4 | 11) || (quartz && second_input && textured(second)),
-            ],
+            texture,
+            sampling,
         }
     }
 }

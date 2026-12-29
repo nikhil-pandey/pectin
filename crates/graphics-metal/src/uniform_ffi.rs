@@ -26,20 +26,6 @@ const _: () = {
     assert!(offset_of!(Colors, matrix_available) == 23);
 };
 
-// SAFETY: Sole native/uniform.h definition. All inputs are scalar shader codes.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_uniform_fields(
-    fragment: i32,
-    operation: i32,
-    first: i32,
-    second: i32,
-    texture: i32,
-    blend: i32,
-    tint: i32,
-) -> Fields {
-    Fields::select(fragment, operation, [first, second], texture, blend, tint)
-}
-
 /// # Safety
 /// Supply any complete active stage words and the three selected glass
 /// floats as specified in native/uniform.h. Lend separate output storage.

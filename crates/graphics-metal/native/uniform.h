@@ -33,10 +33,7 @@ _Static_assert(sizeof(PectinUniformColors) == 24 && _Alignof(PectinUniformColors
                offsetof(PectinUniformColors, blend_valid) == 21 && offsetof(PectinUniformColors, texture_valid) == 22 &&
                offsetof(PectinUniformColors, matrix_available) == 23, "Metal fragment color parameters");
 
-PectinUniformFields pectin_metal_uniform_fields(int32_t fragment, int32_t operation, int32_t first,
-                                               int32_t second, int32_t texture, int32_t blend, int32_t tint);
-
-// Return the selected fields unchanged. Supply NULL or a live, immutable
+// Pass the initial raster's uniform fields unchanged. Supply NULL or a live, immutable
 // binding with the initialized active fields below. All raster outputs
 // are separate, exclusive and zeroed by the encoder. No pointer escapes.
 //
