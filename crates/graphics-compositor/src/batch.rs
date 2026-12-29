@@ -45,6 +45,25 @@ pub struct Batch {
 }
 
 impl Batch {
+    #[cfg(not(feature = "comparison"))]
+    pub(crate) fn snapshot(
+        state: &crate::order::State<'_>,
+        failed: bool,
+        second_store: bool,
+        copy: bool,
+    ) -> Self {
+        Self {
+            parked: state.parked.active,
+            active: state.open.active,
+            draws: state.open.progress.draws != 0,
+            failed,
+            second_store,
+            copy,
+            large_cache: *state.cache,
+            large_upload: state.open.large != 0,
+        }
+    }
+
     pub fn can_park(self, size: u64, pixels: u64) -> bool {
         !self.parked
             && self.active

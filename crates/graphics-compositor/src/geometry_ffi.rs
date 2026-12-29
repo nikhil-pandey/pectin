@@ -2,6 +2,9 @@
 #![allow(unsafe_code, reason = "C vertex arrays and libSystem math functions")]
 
 use crate::geometry::{self, MAX_TRIANGLES, Point, Rect};
+#[cfg(not(feature = "comparison"))]
+use crate::{batch::SurfaceRef, order::Raster};
+#[cfg(feature = "comparison")]
 use core::mem::MaybeUninit;
 
 // SAFETY: math.h functions on both targets, defined for every float input.
@@ -25,6 +28,7 @@ const _: () = {
     assert!(offset_of!(Vertex, xy) == 0 && offset_of!(Vertex, uv) == 8);
 };
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Both fields must come from a live draw. A nonzero handle requires an
 /// initialized mip mix. A mix that is not positive also requires a count.
@@ -44,6 +48,144 @@ unsafe extern "C" fn pectin_tracks_read(
     )
 }
 
+// Checked prefix of mfws_surface. Read fields through raw pointers, never
+// borrow the whole prefix, even for an active texture.
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+struct ReadSurface {
+    reference: SurfaceRef,
+    va: u32,
+    offset: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    layout: [u32; 3],
+    normalized: i32,
+    sampling: [u32; 5],
+    next_mix: f32,
+}
+
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct ReadInputs {
+    pub(crate) dst: SurfaceRef,
+    textures: [*const ReadSurface; 2],
+    vertices: *const *const Vertex,
+    count: *const u32,
+    offsets: *const Point,
+    taps: *const i32,
+    valid: *const *const u8,
+    scale: extern "C" fn(f32, f32, f32) -> f32,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<ReadSurface>() == 68 && align_of::<ReadSurface>() == 4);
+    assert!(offset_of!(ReadSurface, reference) == 0 && offset_of!(ReadSurface, va) == 8);
+    assert!(offset_of!(ReadSurface, offset) == 12 && offset_of!(ReadSurface, width) == 16);
+    assert!(offset_of!(ReadSurface, height) == 20 && offset_of!(ReadSurface, pitch) == 24);
+    assert!(offset_of!(ReadSurface, normalized) == 40 && offset_of!(ReadSurface, next_mix) == 64);
+    assert!(size_of::<ReadInputs>() == 72 && align_of::<ReadInputs>() == 8);
+    assert!(offset_of!(ReadInputs, dst) == 0 && offset_of!(ReadInputs, textures) == 8);
+    assert!(offset_of!(ReadInputs, vertices) == 24 && offset_of!(ReadInputs, count) == 32);
+    assert!(offset_of!(ReadInputs, offsets) == 40 && offset_of!(ReadInputs, taps) == 48);
+    assert!(offset_of!(ReadInputs, valid) == 56 && offset_of!(ReadInputs, scale) == 64);
+};
+
+#[cfg(not(feature = "comparison"))]
+impl ReadInputs {
+    /// # Safety
+    /// Lend a live draw with initialized identities through the last
+    /// texture slot, including any intervening slot without a sampler.
+    pub(crate) unsafe fn references(&self, reads: &mut [SurfaceRef]) {
+        for (out, source) in reads.iter_mut().zip(self.textures) {
+            // SAFETY: render.h checks the two identity words at offset zero.
+            *out = unsafe { (*source).reference };
+        }
+    }
+
+    /// # Safety
+    /// Supply a nonempty image or blur read. The first texture must have
+    /// initialized dimensions and sampling mode. Only blur reads use taps.
+    unsafe fn footprint(&self, blur: bool) -> Footprint {
+        let source = self.textures[0];
+        // SAFETY: The draw holds these fields stable through measurement.
+        unsafe {
+            Footprint {
+                vertices: *self.vertices,
+                valid: core::ptr::null(),
+                count: *self.count,
+                offsets: self.offsets,
+                taps: if blur { *self.taps as u32 } else { 0 },
+                width: (*source).width,
+                height: (*source).height,
+                normalized: (*source).normalized != 0,
+            }
+        }
+    }
+
+    /// # Safety
+    /// Supply an image or blur draw per mfws.h. A base-level BO read
+    /// requires initialized UVs even at vertices rejected by the draw.
+    /// A blur supplies the normalized number of initialized tap pairs.
+    pub(crate) unsafe fn area(&self, blur: bool) -> Option<(Raster, Rect)> {
+        let source = self.textures[0];
+        // SAFETY: Image and blur draws always expose the first handle.
+        let handle = unsafe { (*source).reference.handle };
+        if !geometry::tracks_read(
+            handle,
+            // SAFETY: A BO-backed image supplies its mip mix.
+            || unsafe { (*source).next_mix },
+            // SAFETY: Only a base-level read requests the vertex count.
+            || unsafe { *self.count },
+        ) {
+            return None;
+        }
+        // SAFETY: Only a nonempty, base-level read reaches the UVs.
+        let input = unsafe { self.footprint(blur) };
+        // SAFETY: The draw retains all UVs and offsets through measurement.
+        let rect = unsafe { input.measure(None) }?;
+        // SAFETY: A known footprint has a live BO and raster layout.
+        let raster = unsafe {
+            Raster {
+                handle,
+                va: (*source).va,
+                offset: (*source).offset,
+                width: input.width,
+                height: input.height,
+                pitch: (*source).pitch,
+            }
+        };
+        Some((raster, rect))
+    }
+
+    /// # Safety
+    /// Supply an eligible blur and a live validity array or null. The
+    /// native scale function is pure and uses the draw's contraction flags.
+    pub(crate) unsafe fn crop(&self, crop: &mut geometry::Crop) -> bool {
+        // SAFETY: Only an admitted blur has initialized taps and validity.
+        let mut input = unsafe { self.footprint(true) };
+        // SAFETY: The optional validity array covers all vertex slots.
+        input.valid = unsafe { *self.valid };
+        // SAFETY: Every selected UV and tap pair is initialized.
+        let bounds = unsafe { input.measure(Some(self.scale)) };
+        bounds.is_some_and(|bounds| crop.measure(bounds, crate::v3d::blur_uif_bytes))
+    }
+}
+
+struct Footprint {
+    vertices: *const Vertex,
+    valid: *const u8,
+    count: u32,
+    offsets: *const Point,
+    taps: u32,
+    width: u32,
+    height: u32,
+    normalized: bool,
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply count stable vertices and optionally count validity bytes. All
 /// selected UV pairs and taps offset pairs must be initialized. The output
@@ -62,32 +204,55 @@ unsafe extern "C" fn pectin_footprint(
     blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
     output: *mut Rect,
 ) -> bool {
-    let coordinates = (0..count as usize).filter_map(|i| {
-        // SAFETY: The caller supplies count entries. Ignore invalid UVs only on the blur crop path.
-        if !valid.is_null() && unsafe { valid.add(i).read() } == 0 {
-            return None;
-        }
-        // SAFETY: Read only this selected vertex's initialized pair.
-        Some(unsafe { (&raw const (*vertices.add(i)).uv).read() })
-    });
-    let offsets = if taps == 0 {
-        &[]
-    } else {
-        // SAFETY: stage validation admits at most eight initialized pairs.
-        unsafe { core::slice::from_raw_parts(offsets, taps as usize) }
-    };
-    let Some(rect) = geometry::footprint(
-        coordinates,
+    let input = Footprint {
+        vertices,
+        valid,
+        count,
         offsets,
-        [width, height],
+        taps,
+        width,
+        height,
         normalized,
-        blur_scale,
-    ) else {
+    };
+    // SAFETY: The caller supplies stable geometry through this operation.
+    let Some(rect) = (unsafe { input.measure(blur_scale) }) else {
         return false;
     };
     // SAFETY: The caller provides one independent output rectangle.
     unsafe { output.write(rect) };
     true
+}
+
+impl Footprint {
+    /// # Safety
+    /// Supply count stable vertices, optional validity bytes, initialized
+    /// UVs at selected slots, taps offset pairs and a pure scale operation.
+    unsafe fn measure(
+        &self,
+        blur_scale: Option<extern "C" fn(f32, f32, f32) -> f32>,
+    ) -> Option<Rect> {
+        let coordinates = (0..self.count as usize).filter_map(|i| {
+            // SAFETY: The caller supplies count entries. Ignore invalid UVs only on the blur crop path.
+            if !self.valid.is_null() && unsafe { self.valid.add(i).read() } == 0 {
+                return None;
+            }
+            // SAFETY: Read only this selected vertex's initialized pair.
+            Some(unsafe { (&raw const (*self.vertices.add(i)).uv).read() })
+        });
+        let offsets = if self.taps == 0 {
+            &[]
+        } else {
+            // SAFETY: stage validation admits at most eight initialized pairs.
+            unsafe { core::slice::from_raw_parts(self.offsets, self.taps as usize) }
+        };
+        geometry::footprint(
+            coordinates,
+            offsets,
+            [self.width, self.height],
+            self.normalized,
+            blur_scale,
+        )
+    }
 }
 
 #[repr(C)]
@@ -277,6 +442,7 @@ unsafe extern "C" fn pectin_vertices(
     written as u32
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The synchronous, locked switch reader accepts a static C string.
 // SAFETY: Unique geometry.h export with a checked by-value source.
@@ -289,6 +455,7 @@ unsafe extern "C" fn pectin_blur_source(
     source.eligible(|| unsafe { off(c"blurtmu".as_ptr()) })
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend the initialized crop. Supply a synchronous RGBA16F
 /// size query which cannot access the crop, reenter or unwind.

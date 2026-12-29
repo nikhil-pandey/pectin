@@ -80,13 +80,19 @@ impl Blur {
 #[repr(C)]
 pub(super) struct Commands<'a> {
     pub(super) textures: &'a Operations<'a>,
+    #[cfg(feature = "comparison")]
     switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
+    #[cfg(not(feature = "comparison"))]
+    reads: unsafe extern "C" fn(Draw) -> crate::geometry_ffi::ReadInputs,
     #[cfg(feature = "comparison")]
     raster: unsafe extern "C" fn(Draw, u32) -> Raster,
     #[cfg(not(feature = "comparison"))]
     raster: unsafe extern "C" fn(Draw) -> crate::stage::Draw,
     settings: unsafe extern "C" fn(Draw, &Stages, i32, i32) -> Pipeline,
+    #[cfg(feature = "comparison")]
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
+    #[cfg(not(feature = "comparison"))]
+    blur_source: unsafe extern "C" fn(Draw) -> crate::geometry::BlurSource,
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
     job: &'a DrawJob,
@@ -110,6 +116,10 @@ struct Encoder<'a> {
     frame: Frame,
     draw: Draw,
     stages: &'a Stages,
+    #[cfg(not(feature = "comparison"))]
+    target: &'a Target,
+    #[cfg(not(feature = "comparison"))]
+    reads: crate::geometry_ffi::ReadInputs,
 }
 
 impl Renderer for Encoder<'_> {
@@ -118,9 +128,30 @@ impl Renderer for Encoder<'_> {
             handle: 0,
             surface_id: 0,
         }; 2];
-        // SAFETY: The frame contains at most two normalized inputs. The
-        // native switch finishes all read queries before moving a job.
-        unsafe { (self.ops.switch)(self.frame, track, blur, &mut reads) };
+        #[cfg(feature = "comparison")]
+        // SAFETY: The fixture lends a live frame with two read slots.
+        unsafe {
+            (self.ops.switch)(self.frame, track, blur, &mut reads)
+        };
+        #[cfg(not(feature = "comparison"))]
+        {
+            let area = if track {
+                // SAFETY: Only image and blur stages use the first UV set.
+                unsafe { self.reads.area(blur) }
+            } else {
+                None
+            };
+            let prefix = &mut reads[..self.stages.count as usize];
+            // SAFETY: Stages resolves at most two slots. Their identities
+            // remain live and independent of the jobs through the switch.
+            unsafe {
+                self.reads.references(prefix);
+                self.ops
+                    .textures
+                    .order
+                    .switch_target(self.target, self.reads.dst, prefix, area);
+            }
+        }
         reads
     }
 
@@ -148,9 +179,23 @@ impl Renderer for Encoder<'_> {
         }
     }
 
+    #[cfg(feature = "comparison")]
     fn crop(&self, crop: &mut Crop) -> bool {
         // SAFETY: Only a normalized blur supplies offsets and a footprint.
         unsafe { (self.ops.crop)(self.draw, crop) }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    fn crop(&self, crop: &mut Crop) -> bool {
+        // SAFETY: Only a validated blur draw reaches this projection.
+        let source = unsafe { (self.ops.blur_source)(self.draw) };
+        // SAFETY: No state borrow survives while reading the locked switch cache.
+        let jobs = unsafe { self.ops.textures.order.driver() };
+        if !source.eligible(|| jobs.off(c"blurtmu")) {
+            return false;
+        }
+        // SAFETY: The eligible source and its geometry stay live through measurement.
+        unsafe { self.reads.crop(crop) }
     }
 
     fn keys(&mut self) -> (u64, u32, bool) {
@@ -318,6 +363,12 @@ pub(super) unsafe fn record(
         frame,
         draw,
         stages,
+        #[cfg(not(feature = "comparison"))]
+        target: &target,
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The draw lends addresses without accessing inactive
+        // texture or vertex data. The frame retains them through recording.
+        reads: unsafe { (ops.reads)(draw) },
     };
     render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
 }
@@ -363,18 +414,24 @@ unsafe extern "C" fn pectin_clear_surface(
 }
 
 /// # Safety
-/// Hold g_lock after switching to the validated target. Supply that live
-/// destination and color, with synchronous callbacks as specified in render.h.
+/// Hold g_lock with a validated destination and color, with synchronous
+/// callbacks as specified in render.h. The fixture switches before entry.
 // SAFETY: Unique definition matching render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_hardware_clear(
     order: &Native,
     target: Target,
+    #[cfg(not(feature = "comparison"))] reference: SurfaceRef,
     dst: Draw,
     color: &Color,
     replace: unsafe extern "C" fn(&Color),
     #[cfg(feature = "comparison")] begin: unsafe extern "C" fn(Draw, &Color) -> bool,
 ) -> bool {
+    #[cfg(not(feature = "comparison"))]
+    // SAFETY: A clear targets the validated surface and reads no textures.
+    unsafe {
+        order.switch_target(&target, reference, &[], None)
+    }
     // SAFETY: The caller grants order.h access between native operations.
     let mut jobs = unsafe { order.driver() };
     render::hardware_clear(
@@ -397,14 +454,15 @@ const _: () = {
     assert!(align_of::<Blur>() == 8);
     assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
     assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, textures) == 0 && offset_of!(Ops, switch) == 8);
+    assert!(offset_of!(Ops, textures) == 0);
     assert!(offset_of!(Ops, raster) == 16 && offset_of!(Ops, settings) == 24);
-    assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
+    assert!(offset_of!(Ops, keys) == 40);
     assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
     assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
     assert!(offset_of!(Ops, trace) == 96 && size_of::<Ops>() == 104);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Ops, switch) == 8 && offset_of!(Ops, crop) == 32);
         assert!(size_of::<Blur>() == 48);
         assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
         assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
@@ -412,6 +470,7 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
+        assert!(offset_of!(Ops, reads) == 8 && offset_of!(Ops, blur_source) == 32);
         assert!(size_of::<Blur>() == 32);
         assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
         assert!(offset_of!(Ops, pixels) == 80 && offset_of!(Ops, coverage) == 88);

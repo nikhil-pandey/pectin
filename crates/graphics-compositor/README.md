@@ -14,6 +14,16 @@ For each draw the native frame projects the active shader inputs. Rust resolves 
 the blend mode, validates the projected destination, then requests the full target key. The frame keeps a copy
 of the normalized stages through encoding. Only the comparison archive exports those individual decisions.
 
+[Target switching](src/order_ffi.rs) runs under the same lock for draws, hardware clears and independent GPU
+work. Rust checks a parked job first, resolves its inline BO addresses against the saved copy and finishes
+all dependency checks before moving a job. Independent work has no resumable target and still submits the open
+job after parking. The native adapter lends the selected job and keeps ownership of its embedded storage.
+
+Image and blur draws track the first texture's [read rectangle](src/geometry_ffi.rs) only for base-level BO
+reads. Tracking uses every vertex's UVs, including vertices outside the valid set. The blur crop uses only
+valid vertices, retains the native floating-point contraction for the halo and gets the tiled RGBA16F size
+directly from [V3D](../graphics-v3d/src/compositor.rs).
+
 Draws, hardware clears, deferred clear replay and standalone scanout share the
 [Rust pool](src/pool.rs) under the compositor lock. Replay can rotate the queue, so the pool waits for the
 current slot after replay. The native adapter installs the surface wrappers and configures the recording.

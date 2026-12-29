@@ -19,7 +19,7 @@ use core::ffi::CStr;
 pub struct Stages {
     op: i32,
     inputs: [i32; 2],
-    count: i32,
+    pub(crate) count: i32,
     used: [bool; 2],
     formats: [i32; 2],
 }

@@ -213,12 +213,12 @@ pub fn take(jobs: &mut impl Jobs, target: &Target, held_matches: bool) -> bool {
 #[repr(C)]
 #[derive(PartialEq)]
 pub struct Raster {
-    handle: u32,
-    va: u32,
-    offset: u32,
-    width: u32,
-    height: u32,
-    pitch: u32,
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) offset: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pitch: u32,
 }
 
 impl From<&Target> for Raster {

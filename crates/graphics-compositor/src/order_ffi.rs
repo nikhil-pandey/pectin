@@ -41,6 +41,8 @@ pub(crate) struct Native {
     pool: *const crate::pool_ffi::Operations<'static>,
     #[cfg(not(feature = "comparison"))]
     pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
+    #[cfg(not(feature = "comparison"))]
+    candidate: unsafe extern "C" fn(bool) -> View,
     #[cfg(feature = "comparison")]
     finish: unsafe extern "C" fn(bool, bool),
     #[cfg(feature = "comparison")]
@@ -238,13 +240,24 @@ struct View {
     count: u32,
     twin: u32,
     target: SurfaceRef,
+    #[cfg(feature = "comparison")]
     dst: SurfaceRef,
+    #[cfg(feature = "comparison")]
     reads: *const SurfaceRef,
+    #[cfg(feature = "comparison")]
     nreads: u32,
+    #[cfg(feature = "comparison")]
     raster: Raster,
+    #[cfg(feature = "comparison")]
     rect: *const c_void,
     #[cfg(not(feature = "comparison"))]
     job: *const c_void,
+    #[cfg(not(feature = "comparison"))]
+    failed: bool,
+    #[cfg(not(feature = "comparison"))]
+    second_store: bool,
+    #[cfg(not(feature = "comparison"))]
+    copy: bool,
     #[cfg(feature = "comparison")]
     touches: unsafe extern "C" fn(*const c_void, *const c_void) -> bool,
     #[cfg(feature = "comparison")]
@@ -252,17 +265,27 @@ struct View {
     trace: unsafe extern "C" fn(u32, bool, bool, bool),
 }
 
+// The external read list is needed only if a job can be parked or passed.
+// A known read rectangle belongs exclusively to the first texture.
+struct Incoming<'a> {
+    dst: SurfaceRef,
+    reads: *const SurfaceRef,
+    nreads: u32,
+    area: Option<(&'a Raster, *const c_void)>,
+}
+
 impl View {
     /// # Safety
     /// The caller supplies the completed native job projection in order.h.
     /// Inline BO addresses are relative to home even when the job is parked.
     /// External BOs and the read list must remain live during these queries.
-    unsafe fn passes(&self, target: Raster) -> bool {
-        let reads = if self.nreads == 0 {
+    unsafe fn passes(&self, target: Raster, incoming: &Incoming<'_>) -> bool {
+        let dst = incoming.dst;
+        let reads = if incoming.nreads == 0 {
             &[]
         } else {
             // SAFETY: The input list has nreads initialized mfws_ref values.
-            unsafe { core::slice::from_raw_parts(self.reads, self.nreads as usize) }
+            unsafe { core::slice::from_raw_parts(incoming.reads, incoming.nreads as usize) }
         };
         let reads_dst = || {
             if self.count == 0 {
@@ -290,16 +313,18 @@ impl View {
                 };
                 SurfaceRef { handle, surface_id }
             });
-            order::reads_buffer(self.target.handle, self.dst, buffers)
+            order::reads_buffer(self.target.handle, dst, buffers)
         };
         let untouched = || {
             #[cfg(feature = "comparison")]
             let (touches, job) = (self.touches, self.batch.cast());
             #[cfg(not(feature = "comparison"))]
             let (touches, job) = (crate::v3d::job_touches, self.job);
-            !self.rect.is_null() && self.raster == target
+            incoming.area.is_some_and(|(raster, rect)| {
+                *raster == target
                 // SAFETY: The rectangle and candidate job remain live through the query.
-                && !unsafe { touches(job, self.rect) }
+                && !unsafe { touches(job, rect) }
+            })
         };
         #[cfg(feature = "comparison")]
         // SAFETY: The scripted diagnostic is a synchronous read-only query.
@@ -308,12 +333,12 @@ impl View {
         let tracing = crate::v3d::tracing();
         let trace = tracing.then_some(|writes, samples, untouched| {
             // SAFETY: The trace receives only scalar values.
-            unsafe { (self.trace)(self.dst.handle, writes, samples, untouched) }
+            unsafe { (self.trace)(dst.handle, writes, samples, untouched) }
         });
         order::passes(
             self.target,
             self.twin,
-            self.dst,
+            dst,
             reads,
             reads_dst,
             untouched,
@@ -322,6 +347,73 @@ impl View {
     }
 }
 
+#[cfg(not(feature = "comparison"))]
+impl Native {
+    /// # Safety
+    /// Hold g_lock and release any state borrows. Supply the read list and
+    /// optional rectangle for this operation through the synchronous query.
+    unsafe fn switch(&self, dst: Option<&Target>, pixels: u64, incoming: Incoming<'_>) {
+        let mut jobs = Driver(self);
+        let parked = jobs.state().parked.active;
+        // SAFETY: No state borrow survives the projection. Only the parked
+        // job, when present, can let this work pass.
+        let view = unsafe { (self.candidate)(parked) };
+        let candidate = Batch::snapshot(&jobs.state(), view.failed, view.second_store, view.copy);
+        order::switch(&mut jobs, dst, candidate, pixels, |target| {
+            // SAFETY: The scheduler completes all read queries before either
+            // job can move. Inline wrapper addresses still refer to home.
+            unsafe { view.passes(target, &incoming) }
+        });
+    }
+
+    /// # Safety
+    /// Hold g_lock without outstanding state borrows. The target and read
+    /// references must describe the same validated draw or hardware clear.
+    pub(crate) unsafe fn switch_target(
+        &self,
+        target: &Target,
+        dst: SurfaceRef,
+        reads: &[SurfaceRef],
+        area: Option<(Raster, crate::geometry::Rect)>,
+    ) {
+        let incoming = Incoming {
+            dst,
+            reads: reads.as_ptr(),
+            nreads: reads.len() as u32,
+            area: area
+                .as_ref()
+                .map(|(raster, rect)| (raster, core::ptr::from_ref(rect).cast())),
+        };
+        let pixels = u64::from(target.width) * u64::from(target.height);
+        // SAFETY: The draw's read list and rectangle outlive the switch.
+        unsafe { self.switch(Some(target), pixels, incoming) }
+    }
+}
+
+#[cfg(not(feature = "comparison"))]
+/// # Safety
+/// Supply locked order.h storage. The independent caller lends nreads
+/// initialized references through any read query. Null is valid at zero.
+// SAFETY: Unique export matching order.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_submit_before(
+    native: &Native,
+    dst: SurfaceRef,
+    pixels: u64,
+    reads: *const SurfaceRef,
+    nreads: u32,
+) {
+    let incoming = Incoming {
+        dst,
+        reads,
+        nreads,
+        area: None,
+    };
+    // SAFETY: The external work has no resumable target or read rectangle.
+    unsafe { native.switch(None, pixels, incoming) }
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the locked native state and callbacks per order.h. The optional
 /// target key and the selected job view must remain valid through the read
@@ -335,10 +427,16 @@ unsafe extern "C" fn pectin_order_switch(
     pixels: u64,
     view: &View,
 ) {
+    let incoming = Incoming {
+        dst: view.dst,
+        reads: view.reads,
+        nreads: view.nreads,
+        area: (!view.rect.is_null()).then_some((&view.raster, view.rect)),
+    };
     order::switch(&mut Driver(native), dst, candidate, pixels, |target| {
         // SAFETY: The caller supplies the parked job when present, otherwise
         // the open job. The read queries run before either can be replaced.
-        unsafe { view.passes(target) }
+        unsafe { view.passes(target, &incoming) }
     });
 }
 
@@ -450,23 +548,25 @@ const _: () = {
     {
         assert!(offset_of!(Native, pool) == 88);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
-        assert!(size_of::<Native>() == 104);
+        assert!(offset_of!(Native, candidate) == 104 && size_of::<Native>() == 112);
     }
     assert!(align_of::<View>() == 8);
     assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
     assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);
     assert!(offset_of!(View, count) == 32 && offset_of!(View, twin) == 36);
-    assert!(offset_of!(View, target) == 40 && offset_of!(View, dst) == 48);
-    assert!(offset_of!(View, reads) == 56 && offset_of!(View, nreads) == 64);
-    assert!(offset_of!(View, raster) == 68 && offset_of!(View, rect) == 96);
+    assert!(offset_of!(View, target) == 40);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(View, dst) == 48 && offset_of!(View, reads) == 56);
+        assert!(offset_of!(View, nreads) == 64 && offset_of!(View, raster) == 68);
+        assert!(offset_of!(View, rect) == 96);
         assert!(offset_of!(View, touches) == 104 && offset_of!(View, tracing) == 112);
         assert!(offset_of!(View, trace) == 120 && size_of::<View>() == 128);
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(View, job) == 104 && offset_of!(View, trace) == 112);
-        assert!(size_of::<View>() == 120);
+        assert!(offset_of!(View, job) == 48 && offset_of!(View, failed) == 56);
+        assert!(offset_of!(View, second_store) == 57 && offset_of!(View, copy) == 58);
+        assert!(offset_of!(View, trace) == 64 && size_of::<View>() == 72);
     }
 };

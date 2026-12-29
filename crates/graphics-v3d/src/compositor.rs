@@ -17,6 +17,11 @@ use core::mem::MaybeUninit;
 pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tracing};
 pub use crate::iokit::ffi::note_write;
 
+/// Bytes required by a cropped RGBA16F texture in the TFU destination slot.
+pub fn blur_uif_bytes(width: u32, height: u32) -> u32 {
+    crate::job::uif_size(width, height, crate::job::format::RGBA16F)
+}
+
 /// # Safety
 /// Lend exclusive mf_device storage and a matching immutable mf_backend_ops
 /// and backend through teardown. Callbacks may not reenter initialization.

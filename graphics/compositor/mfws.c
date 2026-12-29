@@ -466,13 +466,13 @@ ref_of(const struct mfws_surface *s)
    return (struct mfws_ref){ s->handle, s->surface_id };
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* The pixels of an image that a draw reads. Unknown: the whole image. */
 struct read_area {
    const struct mfws_surface *of;
    struct mf_rect rect;
 };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 job_touches(const void *batch, const void *rect)
 {
@@ -487,6 +487,7 @@ trace_access(uint32_t dst, bool reads_dst, bool samples_target, bool untouched)
    mf_perf_trace("B%u/w%d/r%d/a%d", dst, reads_dst, samples_target, untouched);
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* A parked job, when present, is the only one that can let this work pass.
  * BO addresses embedded in it still refer to g_batch. The order controller
  * finishes its read queries before either native job can move. */
@@ -504,11 +505,7 @@ switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uin
    struct pectin_job_view view = {
       .home = &g_batch, .batch = b, .size = sizeof(*b), .buffers = b->job.bos, .count = b->job.bo_count,
       .twin = b->twin_bo.handle, .target = ref_of(&b->dst), .dst = target, .reads = reads, .nreads = n,
-#ifdef PECTIN_COMPOSITOR_COMPARISON
       .touches = job_touches, .tracing = mf_perf_tracing,
-#else
-      .job = &b->job,
-#endif
       .trace = trace_access,
    };
    if (area && area->of) {
@@ -519,6 +516,18 @@ switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uin
    const struct pectin_target_key key = dst ? target_key(dst) : (struct pectin_target_key){0};
    pectin_order_switch(&g_order, dst ? &key : NULL, state, pixels, &view);
 }
+#else
+static struct pectin_job_view
+candidate_job(bool parked)
+{
+   const struct batch *b = parked ? &g_parked : &g_batch;
+   return (struct pectin_job_view){
+      .home = &g_batch, .batch = b, .size = sizeof(*b), .buffers = b->job.bos, .count = b->job.bo_count,
+      .twin = b->twin_bo.handle, .target = ref_of(&b->dst), .job = &b->job, .trace = trace_access,
+      .failed = g_batch.job.failed, .second_store = g_batch.job.color1_store, .copy = g_batch.job.has_copy,
+   };
+}
+#endif
 
 /* Uploaded client storage may include unwritten texels. Keep the native
  * byte operation here so Rust never borrows those rows as initialized slices. */
@@ -668,7 +677,7 @@ static const struct pectin_order g_order = {
    .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
    .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL,
-   .pool = &g_pool, .finish = &g_finish,
+   .pool = &g_pool, .finish = &g_finish, .candidate = candidate_job,
 #endif
 };
 
@@ -919,6 +928,7 @@ struct draw_frame {
    struct mf_submit_tfu tfu;
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 select_target(void *context, bool track, bool blur, struct mfws_ref reads[2])
 {
@@ -932,6 +942,17 @@ select_target(void *context, bool track, bool blur, struct mfws_ref reads[2])
    switch_target_locked(&d->dst, ref_of(&d->dst), (uint64_t)d->dst.width * d->dst.height,
                         reads, frame->stages.ntex, &area);
 }
+#else
+static struct pectin_read_inputs
+read_inputs(const struct mfws_draw *d)
+{
+   return (struct pectin_read_inputs){
+      .dst = ref_of(&d->dst), .textures = {&d->tex[0], &d->tex[1]},
+      .vertices = &d->verts, .count = &d->count, .offsets = d->blur_off, .taps = &d->blur_taps,
+      .valid = &d->vok, .scale = scale_and_add,
+   };
+}
+#endif
 
 static uint64_t
 draw_keys(void *context, uint32_t *blocks, bool *unbounded)
@@ -1074,13 +1095,15 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 }
 
 static const struct pectin_render_ops g_render = {
-   .textures = &g_textures, .select_target = select_target, .settings = pipeline_settings,
-   .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
+   .textures = &g_textures, .settings = pipeline_settings,
+   .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
    .emit = emit_draw, .blur = &g_blur,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .raster = raster_plan, .encode = encode_draw, .destroy = destroy_recording,
+   .select_target = select_target, .raster = raster_plan, .crop = blur_region,
+   .encode = encode_draw, .destroy = destroy_recording,
 #else
-   .raster = raster_fields, .pixels = draw_pixels, .coverage = coverage_inputs,
+   .reads = read_inputs, .raster = raster_fields, .blur_source = blur_source,
+   .pixels = draw_pixels, .coverage = coverage_inputs,
 #endif
    .trace = trace_blur,
 };
@@ -1266,11 +1289,11 @@ hardware_clear(uint32_t conn, const struct mfws_surface *dst, const struct pecti
    pthread_mutex_lock(&g_lock);
    bool accepted = false;
    if (init_locked(conn)) {
-      switch_target_locked(dst, ref_of(dst), (uint64_t)dst->width * dst->height, NULL, 0, NULL);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+      switch_target_locked(dst, ref_of(dst), (uint64_t)dst->width * dst->height, NULL, 0, NULL);
       accepted = pectin_hardware_clear(&g_order, target_key(dst), dst, color, replace_clear, begin_clear);
 #else
-      accepted = pectin_hardware_clear(&g_order, target_key(dst), dst, color, replace_clear);
+      accepted = pectin_hardware_clear(&g_order, target_key(dst), ref_of(dst), dst, color, replace_clear);
 #endif
    }
    pthread_mutex_unlock(&g_lock);
@@ -1394,7 +1417,11 @@ mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *
    if (!g_inited)
       return;
    pthread_mutex_lock(&g_lock);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    switch_target_locked(NULL, dst, pixels, reads, n, NULL);
+#else
+   pectin_submit_before(&g_order, dst, pixels, reads, n);
+#endif
    pthread_mutex_unlock(&g_lock);
 }
 

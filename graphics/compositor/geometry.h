@@ -20,15 +20,14 @@ _Static_assert(sizeof(struct pectin_coverage) == 8 && _Alignof(struct pectin_cov
                offsetof(struct pectin_coverage, touched) == 0 && offsetof(struct pectin_coverage, full) == 4,
                "coverage counts");
 
-bool pectin_tracks_read(uint32_t handle, const float *next_mix, const uint32_t *count);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_footprint(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count,
                       const float *offsets, uint32_t taps, uint32_t width, uint32_t height, bool normalized,
                       float (*pad)(float, float, float), struct mf_rect *rect);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
+bool pectin_tracks_read(uint32_t handle, const float *next_mix, const uint32_t *count);
 struct pectin_coverage pectin_cover(const struct mfws_vertex *verts, const uint8_t *valid, bool strip,
                                      uint32_t ntri, bool opaque, struct mf_rect clip,
                                      struct mf_rect touch[512], struct mf_rect full[256]);
-#endif
 
 static void
 read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
@@ -40,6 +39,7 @@ read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
                         s->width, s->height, s->normalized, NULL, &a->rect))
       a->of = s;
 }
+#endif
 
 /* Preserve native contraction for both the blur halo and the vertex transform. */
 static float
@@ -78,6 +78,19 @@ _Static_assert(sizeof(struct blur_region) == 20 && _Alignof(struct blur_region) 
                offsetof(struct blur_region, w) == 8 && offsetof(struct blur_region, h) == 12 &&
                offsetof(struct blur_region, size) == 16, "blur crop");
 
+static struct pectin_blur_source
+blur_source(const struct mfws_draw *d)
+{
+   const struct mfws_surface *s = &d->tex[0];
+   return (struct pectin_blur_source){
+      .taps = d->blur_taps, .symmetry = d->blur_sym, .dst_width = d->dst.width, .dst_height = d->dst.height,
+      .handle = s->handle, .width = s->width, .height = s->height, .pitch = s->pitch,
+      .offset = s->handle ? s->bo_offset : 0, .format = s->fmt, .clean = s->handle && s->gpu_clean,
+      .normalized = s->normalized, .linear = s->linear,
+   };
+}
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_blur_source(struct pectin_blur_source, bool (*off)(const char *));
 bool pectin_measure_blur(struct blur_region *, struct mf_rect, uint32_t (*size)(uint32_t, uint32_t));
 
@@ -91,12 +104,7 @@ static bool
 blur_region(const struct mfws_draw *d, struct blur_region *r)
 {
    const struct mfws_surface *s = &d->tex[0];
-   const struct pectin_blur_source source = {
-      .taps = d->blur_taps, .symmetry = d->blur_sym, .dst_width = d->dst.width, .dst_height = d->dst.height,
-      .handle = s->handle, .width = s->width, .height = s->height, .pitch = s->pitch,
-      .offset = s->handle ? s->bo_offset : 0, .format = s->fmt, .clean = s->handle && s->gpu_clean,
-      .normalized = s->normalized, .linear = s->linear,
-   };
+   const struct pectin_blur_source source = blur_source(d);
    if (!pectin_blur_source(source, mfws_off))
       return false;
    struct mf_rect rect;
@@ -106,7 +114,6 @@ blur_region(const struct mfws_draw *d, struct blur_region *r)
    return pectin_measure_blur(r, rect, blur_size);
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int y0, int x1, int y1)
 {
