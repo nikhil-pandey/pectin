@@ -40,8 +40,10 @@ static_assert([] {
         {88200, 0x00ea6030}, {96000, 0x00046500}, {176400, 0x00753030}, {192000, 0x00046501}
     };
     for (const auto& sample : expected) {
-        auto rate = supported_rate(0x7f, sample.hz);
-        if (!rate || rate->mai_divider != sample.divider) return false;
+        // A missing rate already fails constant evaluation on dereference.
+        // GCC 13 with UBSan rejects a separate null check on this array element.
+        const auto &rate = *supported_rate(0x7f, sample.hz);
+        if (rate.mai_divider != sample.divider) return false;
     }
     return true;
 }());

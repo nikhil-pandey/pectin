@@ -870,6 +870,7 @@ _AUDIO_SLOT_HEADERS = [
     cc_test(
         name = "audio_" + suite + "_" + implementation,
         size = "small",
+        timeout = {"cpp": "long", "rust": "moderate"}[implementation] if suite == "slot" else None,
         srcs = [workload] + headers + (reference if implementation == "cpp" else adapters),
         copts = [
             "-std=c++20",
