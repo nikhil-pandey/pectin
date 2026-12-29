@@ -72,9 +72,16 @@ Recheck the real 26B131 images and the final board memory map independently.
 At `4bdb1a2`, Rust generated six startup fragments. At `ced038d`, the
 [generator](../crates/tools-image-builder/src/stage1.rs) began using validated transfer destinations
 directly when it fills the [startup template](../crates/tools-image-builder/native/stage1.S.in).
-The private `stage1` command replaces both `patches` and `plan`. Python supplies the property offsets,
-assembles the result with the native console and USB bridge, and publishes after the Rust writer succeeds.
+The private `stage1` command replaces both `patches` and `plan`. Python passes the patch groups to the
+image builder, assembles the result with the native console and USB bridge, and publishes after the Rust writer succeeds.
 The [command description](../crates/tools-image-builder/README.md) gives the payload order and units.
+
+At `431ed28` the [device tree planner](../crates/tools-device-tree/README.md#stage-1) began validating the
+serialized property locations directly. It returns four reservation offsets, the frequency and nine clock
+offsets, then 15 optional identity fields. A validation error can return only complete preceding groups.
+Python still writes the intermediate tree after the reservation checks and rejects incomplete plans before
+assembly. The no-argument tool still emits the full property index for comparisons. Both 26B131 source keys
+read 1,265 files. Compare fixed and OTP identities, clock widths and late failures with real inputs.
 
 At the first step, 18 synthetic image pairs and 384 sets of patches per profile matched. At the second,
 27 pairs matched across 2,347,712 image bytes, 1,096,920 tree bytes, 585,705 assembly bytes and 449,688
@@ -170,7 +177,7 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 | --- | --- | --- |
 | `kernel/image.py` | `tools-image-builder` owns boot arguments and image layout. Atomic output and shared BOOT validation remain in Python. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
 | `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and initial CHRP v2 bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
-| `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Rust plans memory reservations and renders Stage 1. Separate radio payloads, trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
+| `kernel/pack.py` | `tools-device-tree` plans the patch fields. `tools-image-builder` plans memory reservations and renders Stage 1. Separate radio payloads, trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
 | `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
 | `kernel/interfaces/build.py`, `apple_usb.py`, `host_kext.py`, `kernel/patch.py` | `tools-kernel-pack` builds freestanding objects and applies verified changes to the working copy. Keep the translated reference separate from the EL1-bound input. | [USB import tests](../tests/test_apple_usb.py), [host kext tests](../tests/test_host_kext.py), driver suites and intermediate image comparisons |

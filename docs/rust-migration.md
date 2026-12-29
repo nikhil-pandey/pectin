@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#workgroups-deferred-commands-and-gpu-retirement)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#stage-1-patch-planning-and-frame-recording)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`3e0a65b`](#workgroups-deferred-commands-and-gpu-retirement) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`431ed28`](#stage-1-patch-planning-and-frame-recording) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,7 +57,7 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 53 packages and 642 Rust files, including tests |
+| Rust workspace | 53 packages and 643 Rust files, including tests |
 | Local builds | [Linux ARM64](#workgroups-deferred-commands-and-gpu-retirement) built 370 targets in each of three profiles through `3e0a65b`, plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [470 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 430. No extra hosted driver exports remain. A new full link is pending. |
@@ -86,7 +86,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 18 | EDID blocks and mode lists, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache spans, overlap, paired completion, utilization and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO discovery and backplane reads, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shaders, arm64e packaging, texture layout, sampling and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
-| 21 | Host instruction conversion, boot records, memory reservations, Stage 1 generation, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
+| 21 | Host instruction conversion, boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
@@ -246,6 +246,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Rebuild the compiler and both driver modes. Check direct Rust calls and retain the original sources.
 - [x] Build [workgroups, deferred commands and GPU retirement](#workgroups-deferred-commands-and-gpu-retirement).
       Inspect the compiler and V3D archives together. Track the prediction callback across both.
+- [x] Build [Stage 1 patch planning and frame recording](#stage-1-patch-planning-and-frame-recording).
+      Link the 11 shader and pass fixtures against the comparison compiler.
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -452,7 +454,7 @@ flowchart TD
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Boot reservations, transfers and Stage 1 source"]
-    ImageLayout --> DeviceTree["21 · Apple device tree and Stage 1 index"]
+    ImageLayout --> DeviceTree["21 · Apple tree, Stage 1 patch locations and identity fields"]
     DeviceTree --> Bank["21 · Initial CHRP v2 bank"]
     Bank --> Code
     Resources --> Settings["21 · Per-drive boot settings for source builds"]
@@ -851,7 +853,7 @@ flowchart TD
     A76Test[Platform comparison against a76.h] --> A76
     Translate --> Boot[Boot image]
     Installer --> BootRecord[Boot argument record and serial slot]
-    Installer --> AppleTree[Apple device tree and property index]
+    Installer --> AppleTree[Apple tree, reservation offsets, clock and identity patches]
     Installer --> DriveSettings[Per-drive root, logging, UART and fan settings]
     Installer --> DriveGpt[Protective MBR, GPT headers and partition arrays]
     DriveGpt --> WritePlan[Ordered source installation writes]
@@ -1298,7 +1300,7 @@ flowchart TD
     Storage -->|Direct Rust call| Slots
     Storage --> V3D
     Device --> Queue[IOKit GPU queue]
-    Device --> FrameReport[Metal frame counters and diagnostic sampling]
+    Device --> FrameReport[Metal frame counters, sampling and trace sessions]
     Queue --> Drivers
     Drivers --> Display[Display]
     Video[Incoming HEVC video] --> Provider[VideoToolbox provider]
@@ -5049,7 +5051,7 @@ bytes for diagnostics off and on. These links use synthetic kernel symbols and c
 
 | Source and revision | Rust owner | Boundary and pending verification |
 | --- | --- | --- |
-| [Compute compiler](../graphics/compiler/mfcs.c) · `bb10e90`, `7f620c4` | [Resource and divergence scans](../crates/graphics-compiler/src/coarsen_ffi/analysis.rs), [workgroup and imageblock passes](../crates/graphics-compiler/src/coarsen_ffi/passes.rs) | Mesa owns instructions and cursors. Check [store list allocation](issues/open/108-imageblock-snapshot.md), mutation order and output. |
+| [Compute compiler](../graphics/compiler/mfcs.c) · `bb10e90`, `7f620c4` | [Resource and divergence scans](../crates/graphics-compiler/src/coarsen_ffi/analysis.rs), [workgroup and imageblock passes](../crates/graphics-compiler/src/coarsen_ffi/passes.rs) | Mesa owns instructions and cursors. Check [store list allocation](issues/fixed/108-imageblock-snapshot.md), mutation order and output. |
 | [Fragment compilation](../graphics/compiler/mfcs_render.h) · `5ef1f12` | [Vertex prediction](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) receives the inputs without a C forwarding function. | V3D still invokes a C ABI function pointer. Keep the interface open and verify synchronous delivery and worker joins. |
 | [Metal device](../graphics/metal/device.m) · `fb0dcd2`, `eb095d3` | [Recorded arguments and parallel replay](../crates/graphics-metal/src/recording_ffi.rs), [deferred commands and surface holds](../crates/graphics-metal/src/recording_ffi/commands.rs) | Objective-C registers listeners and supplies locks, messages and render barriers. Check parked waits, abandonment and final release. |
 | [V3D worker](../drivers/gpu/v3d71_hw.cpp) · `51e4144`, `3e0a65b` | [Cache spans](../crates/driver-gpu/src/submission.rs), [overlap, paired retirement and snapshots](../crates/driver-gpu/src/queue.rs) | Native code pins mappings, runs jobs and publishes completion. Check [fault ownership](issues/open/109-gpu-fault-ownership.md) and wakeups on the Pi. |
@@ -5057,6 +5059,22 @@ bytes for diagnostics off and on. These links use synthetic kernel symbols and c
 Both Darwin archive sets built. The [symbol and callback scans](rust-ffi.md#current-interfaces) and
 [installer key inventory](rust-host-tools.md#runtime-source-key) cover these source choices. Runtime parity,
 the signed 26B131 build, Intel execution and final board verification remain open.
+
+### Stage 1 patch planning and frame recording
+
+**December 29, 2026 · Linux ARM64 through `431ed28` · build checks only.**
+
+| Source | Production change | Evidence and next check |
+| --- | --- | --- |
+| [Performance reporting](../graphics/compiler/mfcs.c) · `dfb7704` | [V3D](../crates/graphics-v3d/src/device/report.rs) owns the trace session and line order. | Both diagnostic modes compiled. Check [simultaneous consumers](issues/open/110-frame-report-order.md). |
+| [Imageblock lowering](../crates/graphics-compiler/src/coarsen_ffi/passes.rs) · `549d74b` | Rust collects the original store handles before any replacement. | [P108](issues/fixed/108-imageblock-snapshot.md) closed for production. Verify error order separately. |
+| [Texture fixtures](../tests/graphics.sh) · `19a6169` | Sampling, texel and TMU fixtures use the comparison compiler. | All 11 mip, depth, pass and NIR binaries linked locally with native sanitizers and host platform shims. No fixture ran. |
+| [Packer](../kernel/pack.py) · `431ed28` | The [Rust device tree builder](../crates/tools-device-tree/src/stage1.rs) validates and orders the patch fields. | Eight Bazel targets built for the tree and image tools. Check both identity modes and partial diagnostic trees on the 26B131 inputs. |
+
+Both Darwin Rust archive sets built. At `dfb7704` each freestanding Objective-C device object resolved
+all 80 `pectin_*` imports against its Rust archives with diagnostics off and on. These object checks used
+the existing fixed program header. They do not verify the signed plug-in. At `431ed28` both direct scans
+found zero matches across 114 units. The prediction callback still needs a Rust interface.
 
 ### Remaining native work and hardware gates
 

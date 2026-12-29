@@ -79,7 +79,7 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 At `bb10e90` and `7f620c4`, the [compute cache](../crates/graphics-compiler/src/compiler_ffi/cache.rs)
 began driving resource and divergence scans, hoisting, workgroup preparation and imageblock stores.
-Check [allocation of the store list](issues/open/108-imageblock-snapshot.md) before releasing the Mesa
+At `549d74b` [snapshot ownership](issues/fixed/108-imageblock-snapshot.md) moved to Rust. Mesa owns the
 instructions. At `5ef1f12`, V3D began invoking the [vertex prediction callback](rust-ffi.md#current-interfaces)
 without a native forwarding function. Its C ABI still spans two Rust crates.
 
@@ -283,6 +283,11 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `dfb7704` the [V3D recorder](../crates/graphics-v3d/src/device/report.rs) took over trace activation,
+file lifetime and line selection. The compiler supplies the clock, file and address callbacks. The
+[report lock](issues/open/110-frame-report-order.md) protects the session while producers still use the
+counter lock. Check concurrent samples independently.
 
 At `b2f5a42`, [picture hashing](../crates/graphics-compositor/src/picture.rs) began reading initialized
 fields directly. Mapped texture rows, vertices and parameter tails can contain unwritten bytes. Keep

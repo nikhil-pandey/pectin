@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `431ed28`.** At `dfb7704`, one
+[frame recorder](../crates/graphics-v3d/src/device_ffi.rs) replaced the four private snapshot, polling,
+recording and formatting exports. Both Darwin slices had 80 `pectin_*` device imports in either diagnostic
+mode, including 71 Metal names. The two compiler diagnostic modes each imported 63 `pectin_*` names when
+excluding the host-only `dladdr` shim. At `431ed28` the Rust archives had no duplicate or cross-archive
+project names. Both direct scans remained clear. The compiler still had 19 roots and 179 candidate pairs.
+
 **December 29, 2026 · Linux ARM64 at `3e0a65b`.** The 26 driver archives match on 470 names. Both links
 select 429 functions and one data symbol with 657 direct branches to those functions. Each includes
 22 GPU names. Cache plans, overlap, paired retirement and result snapshots replace the old cache sync,

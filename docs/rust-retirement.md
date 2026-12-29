@@ -171,6 +171,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Workgroup passes](../crates/graphics-compiler/src/coarsen_ffi/passes.rs) | At `7f620c4`, both compiler archives define 71 production names, down from 81. | Check imageblock ordering and the [prediction callback](rust-ffi.md#current-interfaces). |
 | [Deferred Metal commands](../crates/graphics-metal/src/recording_ffi/commands.rs) | At `eb095d3`, Rust controls command ownership through completion. | Verify wait retries, release order and parallel replay on both signed slices. |
 | [Queued GPU work](../crates/driver-gpu/README.md) | At `3e0a65b`, four aggregate operations replaced four earlier GPU calls. | Verify cache visibility, overlap, failures and the lifetime of paired jobs. |
+| [Frame recorder](../crates/graphics-v3d/src/device/report.rs) | At `dfb7704`, one call replaced four private trace operations. | Verify trace order and concurrent presentation. |
+| [Imageblock stores](issues/fixed/108-imageblock-snapshot.md) | At `549d74b`, Rust replaced the active C store list. | Compare missing slots, early exit and cleanup. |
+| [Stage 1 patches](rust-host-tools.md#stage-1-source) | At `431ed28`, the production packer stopped decoding the property index. | Retain the no-argument comparison interface and compare both identity modes. |
 
 ### Changes after d970067
 

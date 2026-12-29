@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 32 | 20 |
-| [Fixed and improved](fixed/README.md) | 77 | 29 |
+| [Open](open/README.md) | 32 | 21 |
+| [Fixed and improved](fixed/README.md) | 78 | 29 |
 
 ## Apple silicon findings
 
@@ -120,6 +120,7 @@ Record each result separately, including passes that leave a suspected failure u
 | WindowServer startup, concurrent draws and recovery | [P009](fixed/009-compositor-atomic-state.md), [P018](fixed/018-pipeline-memory-flags.md), [P020](open/020-compositor-initialization.md), [P022](open/022-duplicate-variants.md), [P029](fixed/029-shared-receipt.md), [P030](fixed/030-shared-callback.md), [P038](fixed/038-rejected-vertex-uv.md), [P043](fixed/043-overlapping-gpu-waits.md), [P047](fixed/047-device-probes.md) |
 | GPU diagnostic and allocation failures | [P007](fixed/007-gpu-depth-pipeline.md), [P041](fixed/041-gpu-buffer-checks.md), [P042](open/042-job-pool-retry.md) |
 | Direct GPU submissions during queued job failure and recovery | [P109](open/109-gpu-fault-ownership.md) |
+| WindowServer diagnostic capture with simultaneous commits | [P110](open/110-frame-report-order.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
 | HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |
