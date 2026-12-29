@@ -341,7 +341,6 @@ def main():
     kc_blob = KC_IMG.read_bytes()
     rd_sz = RD_IMG.stat().st_size if args.with_ramdisk else 0
 
-    base = 1 << 36
     frame = int((WORK / "objects/apple_usb_frame").read_text(), 0)
     if not 0 <= frame < 1 << 64:
         raise ValueError("Missing linked Apple USB MSI frame")
@@ -418,16 +417,10 @@ def main():
                 and off_pram_reg % 4 == 0 and off_fb_mm % 4 == 0)
         print(f"[pectin:pack] Stage-1 OTP identity: sn@+{hex(off_sn)} mlb@+{hex(off_mlb)} ucid@+{hex(off_ucid)} die@+{hex(off_die)} chip@+{hex(off_chip)} board@+{hex(off_board)} dram-size@+{hex(off_dram_sz)} mem@+{hex(off_mem_reg)} pram@+{hex(off_pram_reg)} fb@+{hex(off_fb_mm)} rnd@+{hex(off_rnd)}")
         identity = [
-            int(args.dynamic_ram), PHYS_BASE, fb_reserve, PANIC_SIZE, panic_guard, BA_PA, MBOX_BUF_PA, VC_MBOX_PA,
+            int(args.dynamic_ram), fb_reserve, PANIC_SIZE, panic_guard,
             off_sn, off_mlb, off_ucid, off_die, off_chip, off_board, off_dram_sz, off_mem_reg, off_pram_reg,
             off_fb_mm, off_rnd,
         ]
-
-    fields = [DT_PA, off_fdt, EL2_PA, PI5_FREQ, *clock_offsets, *identity]
-    result = subprocess.run([tool, "patches", *map(str, fields)], capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or "Stage 1 patch generation failed")
-    id_query_asm, id_patch_asm, fdt_patch_asm, tb_patch_asm, memsize_patch_asm, id_helpers_asm = result.stdout.split("\0")
 
     # Preserve the 26B131 kernel profile. The firmware's separate -v token
     # selects boot_args.Video.v_display, not another XNU command-line flag.
@@ -445,12 +438,16 @@ def main():
     result = subprocess.run([tool], input=fields + cmdline, capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.decode().strip() or "Boot argument encoding failed")
-    arguments, serial_slot, serial_suffix = struct.unpack("<4096sI9s", result.stdout)
+    arguments, serial_slot = struct.unpack("<4096sI9x", result.stdout)
 
     # 4. Pack Stage-1 ARM64 Linux Image header + payloads into kernel_2712.img
     splash_blob = Path(args.splash).read_bytes() if args.splash else b""
+    startup = [
+        RP1_UART0_PA, BCM_UART10_PA, MBOX_BUF_PA, VC_MBOX_PA, PHYS_BASE, INITRD_STAGE_PA, top_kd,
+        serial_slot, usb_ranges, uart_reg, serial_device, off_fdt, PI5_FREQ, *clock_offsets, *identity,
+    ]
     layout = PackedImage(
-        tool, 0x6000, MBOX_BUF_PA - STAGE_ADDR, rd_sz,
+        tool, 0x6000, MBOX_BUF_PA - STAGE_ADDR, rd_sz, startup,
         # Payload, transfer destination, exclusive limit and cache clean after copy.
         el2=(el2_blob, EL2_PA, EL2_PA + EL2_BYTES, False),
         records=(tc_blob, TC_PA, KC_PA, False),
@@ -460,447 +457,12 @@ def main():
         wifi=(wifi_payload, WIFI_FW_PA, BT_HCD_PA, True),
         bluetooth=(hcd_payload, BT_HCD_PA, RADIO_FW_LIMIT, True),
     )
-    asm = f"""
-.section .text.boot, "ax"
-.global _start
-_start:
-    b       real_start
-    .word   0
-    .quad   0x80000
-    .quad   {layout.size:#x}
-    .quad   0x0a
-    .quad   0, 0, 0
-    .ascii  "ARM\\x64"
-    .word   0
-
-real_start:
-    msr     daifset, #0xf
-    mov     x19, x0
-    adr     x1, console_stack_top
-    mov     sp, x1
-    ldr     x1, ={hex(EL2_PA)}
-    bl      boot_console
-    mov     x25, x1                   /* console::Boot requests, preserved across firmware queries */
-    mov     x17, x19
-    mov     x20, xzr
-    cmp     w0, #2
-    b.ne    check_debug
-    ldr     x20, ={hex(RP1_UART0_PA)}
-    b       check_transmitter
-check_debug:
-    cmp     w0, #1
-    b.ne    uart_banner
-    /* TF-A has already configured UART10 at 115200. Keep its clock and FIFO. */
-    ldr     x20, ={hex(BCM_UART10_PA)}
-check_transmitter:
-    ldr     w2, [x20, #0x30]          /* PL011 UARTCR */
-    tbz     w2, #0, uart_skip         /* UARTEN */
-    tbnz    w2, #8, uart_banner       /* TXE */
-uart_skip:
-    mov     x20, xzr
-uart_banner:
-    adr     x0, msg_banner
-    bl      puts
-
-    /* Query Pi 5 VideoCore Property Mailbox for the connected monitor's native
-     * resolution (0x00040003 Get Physical Display WH, falling back to 1920x1080),
-     * allocate a 32-bit BGRA HDMI framebuffer (retrying 1920x1080 if native alloc
-     * fails), and draw the centered boot splash before the kernel copy. */
-    mov     x26, #0
-    mov     x27, #0
-    mov     w22, #1920
-    mov     w23, #1080
-    mov     w28, #0                   /* 0 = first attempt (native), 1 = 1080p fallback */
-    ldr     x21, ={hex(MBOX_BUF_PA)}
-    ldr     x24, ={hex(VC_MBOX_PA)}
-
-    /* Step 1: Pre-query native physical display width/height via tag 0x00040003 */
-    adr     x9, mbox_wh_req
-    mov     x10, #0
-mbox_wh_cp:
-    ldr     w0, [x9, x10]
-    str     w0, [x21, x10]
-    add     x10, x10, #4
-    cmp     x10, #32
-    b.lo    mbox_wh_cp
-    mov     x0, #32
-    bl      mbox_call
-    cbz     w0, fb_alloc_try
-    ldr     w1, [x21, #20]            /* native physical width */
-    ldr     w2, [x21, #24]            /* native physical height */
-    cmp     w1, #640
-    b.lo    fb_alloc_try
-    cmp     w1, #3840
-    b.hi    fb_alloc_try
-    cmp     w2, #480
-    b.lo    fb_alloc_try
-    cmp     w2, #2160
-    b.hi    fb_alloc_try
-    mov     w22, w1
-    mov     w23, w2
-
-    /* Step 2: Allocate BGRA32 framebuffer at (w22 x w23); retry 1920x1080 on error */
-fb_alloc_try:
-    adr     x9, mbox_req
-    mov     x10, #0
-mbox_cp:
-    ldr     w0, [x9, x10]
-    str     w0, [x21, x10]
-    add     x10, x10, #4
-    cmp     x10, #144
-    b.lo    mbox_cp
-    str     w22, [x21, #20]           /* 0x00048003 physical width */
-    str     w23, [x21, #24]           /* 0x00048003 physical height */
-    str     w22, [x21, #40]           /* 0x00048004 virtual width */
-    str     w23, [x21, #44]           /* 0x00048004 virtual height */
-    mov     x0, #144
-    bl      mbox_call
-    cbz     w0, fb_alloc_retry
-    ldr     w26, [x21, #112]
-    and     w26, w26, #0x3fffffff
-    ldr     w27, [x21, #132]          /* pitch (bytes/row) */
-    ldr     w1, [x21, #20]            /* actual physical width */
-    ldr     w2, [x21, #24]            /* actual physical height */
-    cbz     w26, fb_alloc_retry
-    cbz     w1, fb_alloc_retry
-    cbz     w2, fb_alloc_retry
-    /* The 500+ can report depth 32 with a 16-bit pitch. */
-    ldr     w3, [x21, #80]           /* depth */
-    cmp     w3, #32
-    b.ne    fb_alloc_retry
-    tst     w27, #3
-    b.ne    fb_alloc_retry
-    cmp     x27, x1, lsl #2
-    b.lo    fb_alloc_retry
-    umull   x0, w2, w27
-    ldr     w3, [x21, #116]          /* allocated bytes */
-    cmp     x0, x3
-    b.hi    fb_alloc_retry
-    uxtw    x22, w1
-    uxtw    x23, w2
-    /* Ensure FB does not collide with EL2 stub @ 0x40080000 */
-    add     x0, x26, x0
-    ldr     x1, =0x40000000
-    cmp     x0, x1
-    b.ls    fb_alloc_ok
-fb_alloc_retry:
-    mov     x26, #0
-    cbnz    w28, mbox_done
-    mov     w28, #1
-    mov     w22, #1920
-    mov     w23, #1080
-    b       fb_alloc_try
-fb_alloc_ok:
-
-    /* Clear full BGRA32 framebuffer to opaque black (0xFF000000) using pitch >> 4
-     * so non-multiple-of-4 widths (e.g. 1366x768) clear cleanly without overrun. */
-    movz    x3, #0xff00, lsl #16
-    movk    x3, #0xff00, lsl #48
-    mov     x4, x26
-    mov     w5, w23
-fb_clr_row:
-    mov     x6, x4
-    lsr     w7, w27, #4               /* pitch / 16 iterations of 16 bytes */
-    cbz     w7, fb_clr_next
-fb_clr_col:
-    stp     x3, x3, [x6], #16
-    subs    w7, w7, #1
-    b.ne    fb_clr_col
-fb_clr_next:
-    add     x4, x4, x27
-    subs    w5, w5, #1
-    b.ne    fb_clr_row
-
-    /* Blit dead-centered RLE boot splash (if embedded and fits inside FB) */
-    adr     x10, splash_rle
-    ldrh    w8, [x10, #0]             /* tw */
-    cbz     w8, fb_flush
-    ldrh    w9, [x10, #2]             /* th */
-    cbz     w9, fb_flush
-    cmp     w22, w8
-    b.lo    fb_flush
-    cmp     w23, w9
-    b.lo    fb_flush
-    ldrh    w11, [x10, #4]            /* n_pal */
-    add     x12, x10, #8              /* palette base (n_pal * u32 BGRA) */
-    add     x13, x12, x11, lsl #2     /* RLE stream: (cnt, idx)..., cnt==0 ends */
-    sub     w0, w22, w8
-    lsr     w0, w0, #1                /* ox = (fb_w - tw) / 2 */
-    sub     w1, w23, w9
-    lsr     w1, w1, #1                /* oy = (fb_h - th) / 2 */
-    uxtw    x0, w0
-    uxtw    x1, w1
-    mul     x15, x1, x27
-    add     x15, x15, x26
-    add     x15, x15, x0, lsl #2      /* row_ptr = fb + oy*pitch + ox*4 */
-    mov     x16, x15                  /* cur_ptr */
-    mov     w14, #0                   /* col */
-sp_next:
-    ldrb    w0, [x13], #1
-    cbz     w0, fb_flush
-    ldrb    w1, [x13], #1
-    ldr     w2, [x12, x1, lsl #2]
-sp_run:
-    str     w2, [x16], #4
-    add     w14, w14, #1
-    cmp     w14, w8
-    b.lo    sp_same_row
-    mov     w14, #0
-    add     x15, x15, x27
-    mov     x16, x15
-sp_same_row:
-    subs    w0, w0, #1
-    b.ne    sp_run
-    b       sp_next
-
-fb_flush:
-    mov     x0, x26
-    mul     x1, x23, x27
-    add     x1, x0, x1
-fb_dc:
-    dc      cvac, x0
-    add     x0, x0, #64
-    cmp     x0, x1
-    b.lo    fb_dc
-    dsb     sy
-    adr     x0, msg_fb_ok
-    bl      puts
-mbox_done:
-{id_query_asm}
-{layout.transfers["el2"]}
-{layout.transfers["records"]}
-{layout.transfers["tree"]}
-    /* XNU uses the same PL011 as the boot console. The reg address is
-     * relative to arm-io. A silent route has no usable range, which tells
-     * the drivers not to log. XNU itself would still map that empty range
-     * and program the UART, even without serial=, and fault before it has a
-     * console. It skips the UART if /defaults names no serial-device, so
-     * shorten that name to "serial". */
-    ldr     x9, ={hex(DT_PA + uart_reg)}
-    and     x10, x20, #0xfffffffff
-    str     w10, [x9]
-    lsr     x10, x10, #32
-    str     w10, [x9, #4]
-    cbnz    x20, console_recorded
-    str     wzr, [x9, #8]
-    ldr     x9, ={hex(DT_PA + serial_device)}
-    ldr     w10, ={hex(int.from_bytes(b"al", "little"))}
-    str     w10, [x9, #4]
-console_recorded:
-{id_patch_asm}
-{fdt_patch_asm}
-    /* Skip the three PCI child address cells. */
-    ldr     x0, ={hex(DT_PA + usb_ranges + 12)}
-    ldr     x1, ={hex(base)}
-    bl      boot_usb_bridge
-{tb_patch_asm}
-{layout.transfers["arguments"]}
-    /* Leave the command terminated unless this UART can transmit.
-     * Byte stores work before the MMU even at an unaligned command end. */
-    cbz     x20, serial_done
-    tbz     x25, #0, serial_done      /* verboseUart */
-    ldr     x9, ={hex(BA_PA + serial_slot)}
-    adr     x10, serial_suffix
-serial_copy:
-    ldrb    w11, [x10], #1
-    strb    w11, [x9], #1
-    cbnz    w11, serial_copy
-serial_done:
-{memsize_patch_asm}
-    adr     x0, msg_copy_kc
-    bl      puts
-{layout.transfers["kernel"]}
-    .if {rd_sz}
-    /* puts reads UART status into w2. Load all copy arguments after it. */
-    adr     x0, msg_copy_rd
-    bl      puts
-    ldr     x0, ={hex(INITRD_STAGE_PA)}
-    ldr     x1, ={hex(RD_PA)}
-    ldr     x2, ={hex(layout.ramdisk_transfer_size)}
-    bl      copy64
-    .endif
-
-    /* Patch boot_args.Video at {hex(BA_PA)} + 40 with the live VideoCore HDMI FB */
-    ldr     x1, ={hex(BA_PA)}
-    /* ARM PE_create_console selects text for v_display == 0. Keep the
-     * encoded graphics default unless the firmware requested textVideo. */
-    tbz     x25, #1, display_selected
-    str     xzr, [x1, #48]
-display_selected:
-    cbz     x26, skip_fb_ba
-    str     x26, [x1, #40]
-    str     x27, [x1, #56]
-    str     x22, [x1, #64]
-    str     x23, [x1, #72]
-    mov     x2, #32
-    str     x2, [x1, #80]
-skip_fb_ba:
-
-{layout.transfers["wifi"]}
-{layout.transfers["bluetooth"]}
-    /* Clean D-cache to PoC over EL2 stub + kernel + DT + boot_args */
-    adr     x0, msg_jump
-    bl      puts
-    ldr     x0, ={hex(EL2_PA)}
-    ldr     x1, ={hex(EL2_PA + EL2_BYTES)}
-fl_el2:
-    dc      cvac, x0
-    add     x0, x0, #64
-    cmp     x0, x1
-    b.lo    fl_el2
-
-    ldr     x0, ={hex(PHYS_BASE)}
-    ldr     x1, ={hex(top_kd)}
-fl_kc:
-    dc      cvac, x0
-    add     x0, x0, #64
-    cmp     x0, x1
-    b.lo    fl_kc
-    dsb     sy
-    ic      iallu
-    dsb     sy
-    isb
-
-    /* Pass the selected physical transmitter to the monitor. */
-    mov     x5, x20
-    ldr     x1, ={hex(EL2_PA)}
-    br      x1
-{id_helpers_asm}
-copy64:
-    cbz     x2, copy_done
-copy_loop:
-    ldp     x3, x4, [x0], #16
-    ldp     x5, x6, [x0], #16
-    stp     x3, x4, [x1], #16
-    stp     x5, x6, [x1], #16
-    ldp     x3, x4, [x0], #16
-    ldp     x5, x6, [x0], #16
-    stp     x3, x4, [x1], #16
-    stp     x5, x6, [x1], #16
-    subs    x2, x2, #64
-    b.hi    copy_loop
-copy_done:
-    ret
-
-/* Bound the single selected transmitter to ~2 ms per byte.
- * Clobbers x0..x4. Never spin indefinitely on a failed transmitter. */
-.macro put_port port
-    cbz     \\port, 3f
-    mrs     x3, cntpct_el0
-    mrs     x4, cntfrq_el0
-    add     x3, x3, x4, lsr #9
-1:  ldr     w2, [\\port, #0x18]
-    tbz     w2, #5, 2f
-    mrs     x4, cntpct_el0
-    cmp     x4, x3
-    b.lo    1b
-    mov     \\port, xzr
-    b       3f
-2:  str     w1, [\\port]
-3:
-.endm
-puts:
-    ldrb    w1, [x0], #1
-    cbz     w1, 4f
-    put_port x20
-    b       puts
-4:  ret
-
-/* Send Property Channel 8 request in [x21, x21 + x0) to VC_MBOX_PA (x24).
- * Returns w0 = 1 if firmware replied 0x80000000, else 0. Preserves x20..x28. */
-mbox_call:
-    mov     x3, x0                    /* save request byte length */
-    mov     x1, x21
-    add     x2, x21, x3
-1:  dc      civac, x1
-    add     x1, x1, #64
-    cmp     x1, x2
-    b.lo    1b
-    dsb     sy
-
-    mov     w4, #0x40000
-2:  ldr     w0, [x24, #0x18]
-    tbz     w0, #31, 3f
-    subs    w4, w4, #1
-    b.ne    2b
-    mov     w0, #0
-    ret
-3:  orr     w0, w21, #0xc0000000      /* uncached VC bus alias */
-    orr     w0, w0, #8
-    str     w0, [x24, #0x20]
-    dsb     sy
-
-    mov     w4, #0x100000
-4:  ldr     w0, [x24, #0x18]
-    tbnz    w0, #30, 5f
-    ldr     w1, [x24, #0x00]
-    and     w2, w1, #0xf
-    cmp     w2, #8
-    b.eq    6f
-5:  subs    w4, w4, #1
-    b.ne    4b
-    mov     w0, #0
-    ret
-6:  mov     x1, x21
-    add     x2, x21, x3
-7:  dc      ivac, x1
-    add     x1, x1, #64
-    cmp     x1, x2
-    b.lo    7b
-    dsb     sy
-    ldr     w0, [x21, #4]
-    ldr     w1, =0x80000000
-    cmp     w0, w1
-    cset    w0, eq
-    ret
-
-.balign 16
-mbox_wh_req:
-    .word 32, 0
-    .word 0x00040003, 8, 0, 0, 0
-    .word 0
-
-.balign 16
-mbox_req:
-    .word 144, 0
-    .word 0x00048003, 8, 8, 1920, 1080
-    .word 0x00048004, 8, 8, 1920, 1080
-    .word 0x00048009, 8, 8, 0, 0
-    .word 0x00048005, 4, 4, 32
-    .word 0x00048006, 4, 4, 0
-    .word 0x00040001, 8, 4, 4096, 0
-    .word 0x00040008, 4, 4, 0
-    .word 0, 0
-
-msg_banner:  .asciz "\\r\\n[pectin:boot] BCM2712 startup\\r\\n"
-msg_copy_kc: .asciz "[pectin:boot] Loading macOS 27.2.1 (26B131) kernel ({len(kc_blob)} bytes) at {KC_PA:#x}\\r\\n"
-msg_copy_rd: .asciz "[pectin:boot] Loading restore disk ({rd_sz} bytes) at {RD_PA:#x}\\r\\n"
-msg_fb_ok:   .asciz "[pectin:boot] VideoCore HDMI framebuffer active\\r\\n"
-msg_jump:    .asciz "[pectin:boot] Entering EL2 at {EL2_PA:#x}\\r\\n"
-msg_fdt_ok:  .asciz "[pectin:boot] Firmware device tree recorded for startup drive selection\\r\\n"
-msg_tb_24:   .asciz "[pectin:boot] System counter 24 MHz (Apple timebase)\\r\\n"
-msg_tb_other: .asciz "[pectin:boot] System counter is not 24 MHz: DT follows CNTFRQ_EL0 (Swift sleeps need the 24 MHz armstub)\\r\\n"
-msg_fdt_none: .asciz "[pectin:boot] No firmware device tree in x0 (startup drive by rd= order)\\r\\n"
-msg_dram_2g:  .asciz "[pectin:boot] Dynamic DRAM: 2 GB configured from OTP board rev\\r\\n"
-msg_dram_4g:  .asciz "[pectin:boot] Dynamic DRAM: 4 GB configured from OTP board rev\\r\\n"
-msg_dram_8g:  .asciz "[pectin:boot] Dynamic DRAM: 8 GB configured from OTP board rev\\r\\n"
-msg_dram_16g: .asciz "[pectin:boot] Dynamic DRAM: 16 GB configured from OTP board rev\\r\\n"
-
-.balign 4
-serial_suffix: .asciz "{serial_suffix.decode()}"
-.balign 4
-splash_rle:
-    .incbin "splash.bin"
-    .balign 16
-    .space 4096
-console_stack_top:
-"""
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "splash.bin").write_bytes(splash_blob or bytes(8))
         s_file = Path(td) / "stage1.S"
         elf_file = Path(td) / "stage1.elf"
         bin_file = Path(td) / "stage1.bin"
-        s_file.write_text(asm)
+        s_file.write_text(layout.source)
         ld_s1 = Path(td) / "s1.ld"
         ld_s1.write_text("ENTRY(_start) SECTIONS { . = 0x80000; .text : { *(.text.boot) *(.text*) *(.rodata*) } }")
         root = SRC.parents[1]
@@ -929,7 +491,7 @@ console_stack_top:
 class PackedImage:
     """Use one ordered payload description before and after Stage 1 assembly."""
 
-    def __init__(self, tool, reserved, limit, ramdisk_size, **payloads):
+    def __init__(self, tool, reserved, limit, ramdisk_size, startup, **payloads):
         self.tool = tool
         self.bounds = [str(reserved), str(limit)]
         self.requests = []
@@ -937,14 +499,12 @@ class PackedImage:
         for name, (data, start, end, clean) in payloads.items():
             self.payloads.append(bytes(data))
             self.requests.extend([name, str(len(data)), str(start), str(end), str(clean).lower()])
-        result = subprocess.run([tool, "plan", *self.bounds, str(ramdisk_size), *self.requests],
-                                capture_output=True, text=True)
+        result = subprocess.run([tool, "stage1", *self.bounds, str(ramdisk_size), *self.requests],
+                                input=" ".join(map(str, startup)), capture_output=True, text=True)
         if result.returncode:
             raise ValueError(result.stderr.strip() or "Image layout failed")
-        size, ramdisk, *code = result.stdout.split("\0")
+        size, self.source = result.stdout.split("\0", 1)
         self.size = int(size)
-        self.ramdisk_transfer_size = int(ramdisk)
-        self.transfers = dict(zip(payloads, code, strict=True))
 
     def write(self, destination, prefix):
         command = [self.tool, "write", *self.bounds, str(len(prefix)), *self.requests]

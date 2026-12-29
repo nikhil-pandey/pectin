@@ -10,7 +10,7 @@ pub fn align64(length: u64) -> Result<u64, &'static str> {
 
 pub struct Payload {
     offset: u64,
-    length: u64,
+    pub length: u64,
     aligned: u64,
 }
 

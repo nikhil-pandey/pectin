@@ -20,28 +20,13 @@ payloads. Both commands take decimal integers and return little-endian 64-bit wo
   the physical frame address and its offset in the kernel. The packer checks the frame bytes in the loaded image.
   Stage 1 uses the guard when checking RAM detected from the board revision.
 
-## Stage 1 device tree patches
-
-The `patches` command renders the [ARM64 templates](native/) from `kernel/pack.py` at `cc34ed2`. The
-[generator](src/stage1.rs) takes decimal integers in the following order.
-
-1. Tree address, firmware FDT offset, EL2 address and packed timer frequency in Hz.
-2. The root clock offset, then the timebase and fixed frequency offsets for each of four CPUs. The root
-   takes a single word. The CPU fields each take two aligned word stores while the MMU is off.
-3. When OTP identity is enabled, the dynamic RAM flag, physical base, framebuffer and panic sizes, guard,
-   boot argument address, mailbox buffer and register addresses. Eleven tree offsets follow for the serial,
-   MLB serial, unique chip ID, die ID, chip ID, board ID, DRAM size, memory, panic region, framebuffer and seed.
-
-The six NUL-separated fragments are the identity query, identity patch, firmware FDT patch, timer patch,
-RAM patch and identity helpers. Disabled fragments stay empty. The packer checks the property widths and
-offsets before calling the tool and interleaves the fragments with payload transfers before assembly.
-
 ## ARM boot arguments
 
 The packer sends eleven little-endian 64-bit integers in the field order of [BootArguments](src/boot_args.rs),
 then the command bytes without a terminator. The device tree length must fit its 32-bit field. The
 [command](src/main.rs) without arguments writes the 4096-byte record, a little-endian 32-bit offset to the
 command terminator and the nine bytes of ` serial=3`. Only the record goes into the boot arguments payload.
+The Stage 1 generator uses the same suffix constant directly.
 Stage 1 appends the suffix and a NUL at that offset when the selected UART can transmit and verbose output is enabled.
 Encoding accepts up to 1023 command bytes. Packing also requires room for the serial suffix and terminator.
 
@@ -52,13 +37,30 @@ the prefix reservation and mailbox limit in bytes, a command-specific length and
 Each payload supplies its name, byte length, destination address, exclusive limit and cache clean flag
 (`true` or `false`). Numbers are decimal.
 
-- `plan` takes the length of the separately staged RAM disk. It returns the image size, aligned RAM disk
-  transfer size and one assembly fragment per payload, separated by NULs. Empty payloads retain their position
-  and emit no instructions. A transfer may end at its limit. The image must end strictly before the mailbox.
+- `stage1` takes the length of the separately staged RAM disk and reads the startup parameters below from
+  standard input. It returns the image size, a NUL and the complete ARM64 source for the prefix. Payloads
+  are EL2, records, tree, arguments, kernel, Wi-Fi and Bluetooth in that order. Empty payloads retain their
+  position and emit no instructions. A transfer may end at its limit. The image must end before the mailbox.
 - `write` takes the assembled prefix length. It reads the prefix followed by the same ordered payloads from
   standard input and writes the complete image to standard output. Rust zero-fills the unused prefix and pads
   each payload to 64 bytes. The packer's shared `output_file` context replaces the destination only after the
   writer succeeds and the temporary file closes.
+
+The [generator](src/stage1.rs) places transfer instructions and [device tree patches](native/) from
+`kernel/pack.py` at `cc34ed2` in the [startup template](native/stage1.S.in) from `4bdb1a2`. The tree and
+boot argument payload destinations supply the addresses used by the patches. The boot argument limit is
+the RAM disk destination. The packer validates the property widths and offsets, supplies the following
+space-separated decimal values and runs the native assembler and linker.
+
+1. RP1 UART and debug UART addresses, mailbox buffer and register addresses, physical base, RAM disk
+   staging address and kernel data limit.
+2. Serial slot, USB ranges, UART register, serial property name and firmware FDT offsets, then the packed
+   timer frequency in Hz.
+3. Root clock offset, then the timebase and fixed frequency offsets for each of four CPUs. The root takes
+   a single word. The CPU fields each take two aligned word stores while the MMU is off.
+4. When OTP identity is enabled, the dynamic RAM flag, framebuffer and panic sizes and panic guard.
+   Eleven tree offsets follow for the serial, MLB serial, unique chip ID, die ID, chip ID, board ID,
+   DRAM size, memory, panic region, framebuffer and seed.
 
 Run `bazelisk test //crates/tools-image-builder:tests` for the [Rust cases](src/tests.rs) and
 `make test-fileset` for the [Python reference](../../tests/test_fileset.py).

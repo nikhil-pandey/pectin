@@ -10,7 +10,7 @@ mod stage1;
 mod tests;
 
 use boot_args::{BootArguments, SERIAL_SUFFIX, serial_slot};
-use layout::{ImageLayout, align64};
+use layout::ImageLayout;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
@@ -53,15 +53,13 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     let [command, fields @ ..] = args.as_slice() else {
         return boot_arguments();
     };
-    if matches!(command.as_str(), "memory" | "kernel" | "patches") {
+    if matches!(command.as_str(), "memory" | "kernel") {
         let values = fields
             .iter()
             .map(|field| field.parse())
             .collect::<Result<Vec<_>, _>>()?;
         let mut output = io::stdout().lock();
-        if command == "patches" {
-            output.write_all(stage1::patches(&values)?.join("\0").as_bytes())?;
-        } else if command == "memory" {
+        if command == "memory" {
             let plan = memory::reservations(&values)?;
             output.write_all(plan.map(u64::to_le_bytes).as_flattened())?;
         } else {
@@ -85,16 +83,26 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     // Validate the same transfer descriptions before either command emits bytes.
     let mut transfers = Vec::with_capacity(requests.len());
     for ([name, _, start, limit, clean], payload) in requests.iter().zip(&layout.payloads) {
-        transfers.push(payload.transfer(name, start.parse()?, limit.parse()?, clean.parse()?)?);
+        let start = start.parse()?;
+        let limit = limit.parse()?;
+        transfers.push(stage1::Transfer {
+            name,
+            start,
+            limit,
+            length: payload.length,
+            code: payload.transfer(name, start, limit, clean.parse()?)?,
+        });
     }
     let mut output = io::stdout().lock();
     match command.as_str() {
-        "plan" => {
-            // Keep empty transfers and the leading and trailing newlines of each fragment.
-            write!(output, "{}\0{}", layout.size, align64(length.parse()?)?)?;
-            for code in transfers {
-                write!(output, "\0{code}")?;
-            }
+        "stage1" => {
+            let inputs = io::read_to_string(io::stdin().lock())?;
+            let fields = inputs
+                .split_ascii_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<_>, _>>()?;
+            let source = stage1::source(layout.size, length.parse()?, &transfers, &fields)?;
+            write!(output, "{}\0{source}", layout.size)?;
             output.flush()?;
         }
         "write" => layout.write(length.parse()?, io::stdin().lock(), output)?,
