@@ -1006,7 +1006,21 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 208 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, trace_texture) == 184 &&
                offsetof(struct pectin_draw_ops, bind_texture) == 192 && offsetof(struct pectin_draw_ops, used) == 200,
                "pectin_draw_ops");
-bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops,
+/* The pass's job can be replaced in place during a split. The compiler
+ * accesses job, draw, jobs and the diagnostic count only while locked. */
+struct pectin_draw_recording {
+   const struct mfrp_draw *source;
+   struct mf_job *job;
+   const struct mf_draw *draw;
+   const uint32_t *jobs;
+   uint32_t *buffers;
+};
+_Static_assert(sizeof(struct pectin_draw_recording) == 40 && _Alignof(struct pectin_draw_recording) == 8 &&
+               offsetof(struct pectin_draw_recording, source) == 0 && offsetof(struct pectin_draw_recording, job) == 8 &&
+               offsetof(struct pectin_draw_recording, draw) == 16 && offsetof(struct pectin_draw_recording, jobs) == 24 &&
+               offsetof(struct pectin_draw_recording, buffers) == 32, "pectin_draw_recording");
+bool pectin_render_encode(struct pectin_draw_batch batch, struct pectin_draw_recording recording,
+                          void *context, const struct pectin_draw_ops *ops,
                           void *request, const struct pectin_shadow_ops *);
 
 /* Comparison archive only. The scripted fixture supplies every step. */

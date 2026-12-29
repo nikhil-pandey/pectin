@@ -23,9 +23,28 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::transfer::Buffer as Bo;
+use pectin_graphics_v3d::compiler as v3d;
 use state::{Frame, Inputs};
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
+
+// A split replaces the job in place. Retain its address, never a borrow,
+// between the initial preflight, texture copies and final admission.
+#[repr(C)]
+struct Recording {
+    source: *const state::Draw,
+    job: *mut c_void,
+    draw: *const c_void,
+    jobs: *const u32,
+    buffers: *mut u32,
+}
+
+const _: () = {
+    assert!(size_of::<Recording>() == 40 && align_of::<Recording>() == 8);
+    assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, job) == 8);
+    assert!(offset_of!(Recording, draw) == 16 && offset_of!(Recording, jobs) == 24);
+    assert!(offset_of!(Recording, buffers) == 32);
+};
 
 #[repr(C)]
 struct Ops {
@@ -83,11 +102,18 @@ const _: () = {
 // variant acquisition, subdraw boundary or call to finish.
 struct Native<'a> {
     context: *mut c_void,
+    recording: Recording,
     ops: &'a Ops,
     copies: Job<'a>,
 }
 
 impl Native<'_> {
+    fn buffers(&self) -> (u32, u32) {
+        // SAFETY: Both preflights run under the lock after vertex binding,
+        // with the pipeline and active buffers retained by this pass.
+        unsafe { v3d::draw_buffer_counts(self.recording.job, self.recording.draw) }
+    }
+
     fn perform(&self, step: Step, arg: u32) -> u32 {
         // SAFETY: Native steps run serially with no outstanding borrows.
         unsafe { (self.ops.perform)(self.context, step, arg) }
@@ -100,6 +126,7 @@ impl Native<'_> {
         // each. The callback initializes both prefixes when both are used.
         let mut budget = unsafe { (self.ops.budget)(self.context, &mut copies, &mut units) };
         if budget.draws != 0 {
+            (budget.buffers, budget.new_buffers) = self.buffers();
             budget.new_copies = if budget.shadows == 0 || budget.units == 0 {
                 budget.units
             } else {
@@ -376,10 +403,15 @@ impl Native<'_> {
 /// mappings must cover each successful plan and remain live through encoding.
 /// Lend a distinct shadow request for the pass. Its operations must satisfy
 /// mfcs_shadow.h and release all borrowed input pointers before returning.
+/// Keep the source draw readable and the recording addresses stationary.
+/// Under the lock, exclusively lend the job with CPU-owned command mappings,
+/// a disjoint draw and a writable count. Retain all bound resources through
+/// GPU completion, including after a split replaces the job in place.
 // SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_encode(
     batch: Batch,
+    recording: Recording,
     context: *mut c_void,
     ops: &Ops,
     request: *mut c_void,
@@ -387,6 +419,7 @@ unsafe extern "C" fn pectin_render_encode(
 ) -> bool {
     let native = Native {
         context,
+        recording,
         ops,
         copies: Job {
             context: request,
@@ -400,6 +433,12 @@ unsafe extern "C" fn pectin_render_encode(
         |step| unsafe { (ops.stencil)(context, step) },
         |step, arg| {
             match step {
+                Step::NonEmpty => {
+                    let draw = native.recording.source;
+                    // SAFETY: Read only the source counts, in draw order.
+                    return unsafe { (*draw).vertex_count != 0 && (*draw).instance_count != 0 }
+                        .into();
+                }
                 Step::Prepare => {
                     // SAFETY: A nonempty subdraw owns this projection through
                     // variant selection, with no global lock held yet.

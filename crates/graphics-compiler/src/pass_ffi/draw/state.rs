@@ -51,8 +51,8 @@ pub(super) struct State {
 pub(super) struct Draw {
     primitive: u8,
     vertex_start: u32,
-    vertex_count: u32,
-    instance_count: u32,
+    pub(super) vertex_count: u32,
+    pub(super) instance_count: u32,
     base_instance: u32,
     pub(super) indexed: u8,
     index_type: u8,
@@ -148,6 +148,7 @@ pub(super) struct Frame {
     inputs: Inputs,
     wrappers: Wrappers,
     viewport: raster::Viewport,
+    encoded: Option<u32>,
 }
 
 impl Frame {
@@ -164,6 +165,7 @@ impl Frame {
             inputs,
             wrappers,
             viewport: raster::Viewport::default(),
+            encoded: None,
         })
     }
 
@@ -189,6 +191,37 @@ impl Frame {
             Step::Vertices => {
                 // Wrapping the optional index precedes raster and attribute setup.
                 (native.perform(step, arg) != 0 && native.vertices(inputs, &self.wrappers)).into()
+            }
+            Step::HasRoom => {
+                // SAFETY: The locked pass owns the current job and both
+                // control lists, including after a split.
+                unsafe { super::v3d::has_room(native.recording.job, 8192, arg) }.into()
+            }
+            Step::Buffers => {
+                // Publish the active texture prefix before the final count.
+                native.perform(step, arg);
+                let (current, new) = native.buffers();
+                let count = current.wrapping_add(new);
+                // SAFETY: This draw owns the diagnostic slot until Finish.
+                unsafe { native.recording.buffers.write(count) };
+                count
+            }
+            Step::Encode => {
+                let recording = &native.recording;
+                // SAFETY: The locked pass owns the initialized job and
+                // mappings. All bindings survive submission and completion.
+                self.encoded =
+                    unsafe { super::v3d::encode_compiler_draw(recording.job, recording.draw) };
+                self.encoded.is_some().into()
+            }
+            Step::BoundsSlot => {
+                // SAFETY: Sample the locked pass after encoding. Only a
+                // single-job pass has an unambiguous draw position.
+                if unsafe { *native.recording.jobs } == 1 {
+                    self.encoded.unwrap_or_default()
+                } else {
+                    0
+                }
             }
             Step::Fixed => self.fixed(native, arg).into(),
             Step::Clip => {

@@ -250,10 +250,19 @@ unsafe fn buffers(job: &Job) -> Result<Buffers, Error> {
 /// Lend a live initialized job, draw and pipeline read-only. Retain the
 /// job's BOs and the active inputs required by with_inputs for this call.
 // SAFETY: Unique mfv3d.h buffer preflight entry point.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_draw_new_bos(raw: *const Job, draw: *const Draw) -> u32 {
     // SAFETY: The job, draw and pipeline are immutable during preflight.
-    let (job, draw, pipeline) = unsafe { (&*raw, &*draw, &*(*draw).pipeline) };
+    unsafe { new_bos(&*raw, &*draw) }
+}
+
+/// # Safety
+/// Retain the active draw bindings, compiled pipeline and job buffers
+/// immutably through this preflight.
+unsafe fn new_bos(job: &Job, draw: &Draw) -> u32 {
+    // SAFETY: The caller retains the initialized pipeline.
+    let pipeline = unsafe { &*draw.pipeline };
     // SAFETY: The caller retains the initialized BO prefix and all active
     // bindings. No command storage is accessed during preflight.
     unsafe {
@@ -262,6 +271,35 @@ unsafe extern "C" fn mf_job_draw_new_bos(raw: *const Job, draw: *const Draw) -> 
         })
     }
     .unwrap_or_default()
+}
+
+/// Return the job's current buffer count and this draw's additional buffers.
+///
+/// # Safety
+/// Supply an initialized mf_job and mf_draw. Keep their active BOs and
+/// pipeline live and immutable for this preflight.
+#[cfg(not(test))]
+pub unsafe fn draw_buffer_counts(job: *const c_void, draw: *const c_void) -> (u32, u32) {
+    // SAFETY: These are the caller's stable job and active draw bindings.
+    unsafe {
+        let job = &*job.cast::<Job>();
+        (job.bo_count, new_bos(job, &*draw.cast::<Draw>()))
+    }
+}
+
+/// Encode one compiler draw and return its position in this job.
+///
+/// # Safety
+/// Supply a stationary exclusive mf_job with disjoint CPU-owned command
+/// mappings and a separate initialized mf_draw. Retain all active inputs,
+/// buffers and shaders through GPU completion.
+#[cfg(not(test))]
+pub unsafe fn encode_compiler_draw(job: *mut c_void, draw: *const c_void) -> Option<u32> {
+    // SAFETY: Job ownership covers both encoding and reading its new count.
+    unsafe {
+        let job = &mut *job.cast::<Job>();
+        encode(job, &*draw.cast::<Draw>()).then_some(job.draw_count)
+    }
 }
 
 /// # Safety

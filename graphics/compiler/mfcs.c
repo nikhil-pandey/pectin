@@ -7888,6 +7888,7 @@ struct rp_draw_context {
    struct mf_bo *upload;
    uint32_t upload_offset;
    struct mf_draw draw;
+   uint32_t referenced_buffers;
    struct mf_draw_rt rts[MF_MAX_RTS];
 };
 
@@ -8382,8 +8383,10 @@ rp_draw_budget(void *data, struct pectin_job_view *copies, struct pectin_job_vie
    _Static_assert(RP_BOUND_DRAWS == 64, "Rust draw bounds capacity");
    struct pectin_draw_budget budget = { .draws = ps->job.draw_count, .units = ctx->v->nunits };
    if (budget.draws) {
+#if 0 /* The Rust compiler calls V3D preflight before and after texture binding. */
       budget.buffers = ps->job.bo_count;
       budget.new_buffers = mf_job_draw_new_bos(&ps->job, &ctx->draw);
+#endif
       _Static_assert(MF_MAX_DRAW_TEXTURES <= 32, "fragment texture view capacity");
       if (ps->nshadow && budget.units) {
          rp_job_views(ps, copies, false);
@@ -8497,7 +8500,11 @@ rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
       break;
    case RP_DRAW_TOO_MANY_BUFFERS:
       snprintf(err, err_size, "%s: one draw references %u buffers; a V3D job takes at most %u", p->name,
+#if 0 /* Reuse the locked preflight count. */
                ps->job.bo_count + mf_job_draw_new_bos(&ps->job, &ctx->draw), MF_MAX_JOB_BOS);
+#else
+               ctx->referenced_buffers, MF_MAX_JOB_BOS);
+#endif
       break;
    case RP_DRAW_PARAMETERS_FAILED:
       snprintf(err, err_size, "%s: out of memory", p->name);
@@ -8525,8 +8532,10 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 #endif
    struct mf_draw *d = &ctx->draw;
    switch (step) {
+#if 0 /* Rust checks the counts before acquiring a variant. */
    case RP_DRAW_NONEMPTY:
       return ctx->dr->vertex_count && ctx->dr->instance_count;
+#endif
 #if 0 /* Rust acquires the specialized or general variant directly. */
    case RP_DRAW_PREPARE:
       return rp_draw_prepare(ctx);
@@ -8574,8 +8583,10 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 
    case RP_DRAW_VERTICES:
       return rp_draw_vertices(ctx);
+#if 0 /* Rust inspects the current job under the lock. */
    case RP_DRAW_HAS_ROOM:
       return mf_job_has_room(&ps->job, 8192, arg);
+#endif
 #if 0 /* Rust runs draw splits directly against rp_completion_ops. */
    case RP_DRAW_SPLIT_RESOURCES:
    case RP_DRAW_SPLIT_LIST:
@@ -8584,14 +8595,20 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 
    case RP_DRAW_BUFFERS:
       d->num_textures = ctx->v->nunits;
+#if 0 /* Rust preflights and encodes the bound draw directly. */
       return ps->job.bo_count + mf_job_draw_new_bos(&ps->job, d);
    case RP_DRAW_ENCODE:
       return mf_job_draw(&ps->job, d);
+#else
+      return true;
+#endif
    case RP_DRAW_MARK_WRITE:
       ps->writes_memory = true;
       return true;
+#if 0 /* Rust retains the draw index returned by encoding. */
    case RP_DRAW_BOUNDS_SLOT:
       return ps->njobs == 1 ? ps->job.draw_count : 0;
+#endif
 #if 0 /* Retain the previous draw path for upstream comparison. */
    case RP_DRAW_FIXED:
       return rp_draw_fixed(ctx, arg);
@@ -8675,7 +8692,8 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   return pectin_render_encode(batch, &ctx, &ops, &request, &shadow_ops);
+   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, &ctx.referenced_buffers};
+   return pectin_render_encode(batch, recording, &ctx, &ops, &request, &shadow_ops);
 }
 
 #if 0 /* Retain the previous WindowServer draw bounds for upstream comparison. */

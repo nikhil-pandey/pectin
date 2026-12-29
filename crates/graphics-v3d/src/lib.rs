@@ -27,6 +27,8 @@ mod abi;
 #[cfg(not(test))]
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
+    pub use crate::compositor::has_room;
+    pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{Fragment, LenderInputs, compatible};
 }
