@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 26 | 17 |
-| [Fixed and improved](fixed/README.md) | 64 | 27 |
+| [Open](open/README.md) | 27 | 17 |
+| [Fixed and improved](fixed/README.md) | 65 | 27 |
 
 ## Apple silicon findings
 
@@ -42,6 +42,13 @@ also retained a copy routine that used x18. Both the hotplug driver and the
 [NVMe revision formatter](fixed/089-nvme-revision.md) pulled in a Rust panic handler during development.
 The full and synthetic driver builds passed after the corrections.
 
+During the Metal stencil pitch port, Cargo found
+[two panic handlers in the hosted graphics compiler](fixed/091-graphics-layout-panic.md) with
+`panic=abort`. The compiler, Metal device and V3D now share the layout calculations in a separate library.
+Forcing that flag across the entire Cargo workspace separately reproduced
+[missing HEVC panic handlers](open/092-hevc-cargo-abort.md) before and after the layout change.
+The normal Cargo and Bazel builds passed.
+
 An extra UBSan run found a [signed shift in Mesa’s command decoder](open/086-mesa-packet-shift.md)
 when both GPU launchers validated the first clear pass. The normal offline comparisons still matched.
 
@@ -57,7 +64,7 @@ when both GPU launchers validated the first clear pass. The normal offline compa
 | [Depth pipeline](fixed/007-gpu-depth-pipeline.md) and [AIR shader cleanup](fixed/008-gpu-air-deserialization.md) | Partial failures now release the first successful allocation | Source inspection, no byte count measured |
 | [V3D job pool](open/042-job-pool-retry.md) | Retrying after the first command buffer allocation failed left two buffers live after cleanup | Offline allocation failure injection |
 | [Layered pipeline](open/045-layered-program-cleanup.md) | Destruction left one or two buffers live after geometry compilation failed | Offline buffer counts, retained bytes unknown |
-| [Texture pitch](fixed/013-texture-pitch.md) | Only Stencil8 still needs the native layout callback | Matching host output, time saved unknown |
+| [Texture pitch](fixed/013-texture-pitch.md) | Metal now uses [shared Rust layout](../rust-migration.md#metal-stencil-pitch) for stencil textures as well | Matching host output, time saved unknown |
 | [HEVC probing](open/004-hevc-probe-allocation.md) | 173,888 to 239,552 bytes requested per probe, an increase of 65,664 bytes | Compiled allocation arguments, resident cost unknown |
 | [HEVC frame pacing](open/003-hevc-queue-lock.md) | The queue lock covers more work | Contention and dropped frames need measurement |
 

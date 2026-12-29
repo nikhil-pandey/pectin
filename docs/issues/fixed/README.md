@@ -121,3 +121,4 @@ reference when evaluating the effect of the rewrite.
 | P088 | [Keep panic calls and x18 out of the display hotplug driver](088-display-client.md) | Build | `6201eaf` | Confirmed | Host only |
 | P089 | [Keep the division panic handler out of the NVMe revision formatter](089-nvme-revision.md) | Build | `5450b71` | Confirmed | Host only |
 | P090 | [Keep Wi-Fi station copies from using x18](090-wifi-copy.md) | Build | `09bc6e2` | Confirmed | Host only |
+| P091 | [Isolate shared graphics layout from the V3D panic handler](091-graphics-layout-panic.md) | Build | `ed59744` | Confirmed | Host only |
