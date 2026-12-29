@@ -19,21 +19,21 @@ pub struct Callbacks {
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
     time: unsafe extern "C" fn(*mut c_void, u64) -> u64,
     wait: unsafe extern "C" fn(*mut c_void, u32, u64),
-    timing: extern "C" fn(u32, bool) -> Timing,
 }
 
 const _: () = {
-    assert!(size_of::<Callbacks>() == 48 && align_of::<Callbacks>() == 8);
+    assert!(size_of::<Callbacks>() == 40 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, time) == 24);
-    assert!(offset_of!(Callbacks, wait) == 32 && offset_of!(Callbacks, timing) == 40);
+    assert!(offset_of!(Callbacks, wait) == 32);
     assert!(size_of::<Result>() == 4 && Result::Failed as i32 == 2);
     assert!(size_of::<Timing>() == 16 && align_of::<Timing>() == 4);
     assert!(offset_of!(Timing, hcnt) == 0 && offset_of!(Timing, lcnt) == 4);
     assert!(offset_of!(Timing, spklen) == 8 && offset_of!(Timing, sda_hold) == 12);
 };
 
-// SAFETY: designware.hpp passes scalar inputs and receives the checked layout by value.
+// SAFETY: The camera adapter passes scalar inputs through designware.hpp and
+// receives the checked timing layout by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_i2c_timing(clock: u32, fast: bool) -> Timing {
     timing::compute(clock, fast)
@@ -59,10 +59,6 @@ impl Bus for Callbacks {
         // SAFETY: The driver owns interrupt synchronization. No buffer or
         // context reference escapes to the interrupt handler.
         unsafe { (self.wait)(self.context, mask, remaining) }
-    }
-
-    fn timing(&self, clock: u32, fast: bool) -> Timing {
-        (self.timing)(clock, fast)
     }
 }
 

@@ -15,17 +15,13 @@ struct Callbacks {
     void (*write)(void *, uint32_t, uint32_t) noexcept;
     uint64_t (*time)(void *, uint64_t) noexcept;
     void (*wait)(void *, uint32_t, uint64_t) noexcept;
-    DwI2cSclTiming (*timing)(uint32_t, bool) noexcept;
 };
 
 static_assert(sizeof(Result) == 4 && static_cast<int32_t>(Result::failed) == 2);
-static_assert(sizeof(Callbacks) == 48 && alignof(Callbacks) == 8);
+static_assert(sizeof(Callbacks) == 40 && alignof(Callbacks) == 8);
 static_assert(offsetof(Callbacks, context) == 0 && offsetof(Callbacks, read) == 8);
 static_assert(offsetof(Callbacks, write) == 16 && offsetof(Callbacks, time) == 24);
-static_assert(offsetof(Callbacks, wait) == 32 && offsetof(Callbacks, timing) == 40);
-static_assert(sizeof(DwI2cSclTiming) == 16 && alignof(DwI2cSclTiming) == 4);
-static_assert(offsetof(DwI2cSclTiming, hcnt) == 0 && offsetof(DwI2cSclTiming, lcnt) == 4);
-static_assert(offsetof(DwI2cSclTiming, spklen) == 8 && offsetof(DwI2cSclTiming, sda_hold) == 12);
+static_assert(offsetof(Callbacks, wait) == 32);
 
 extern "C" Result pectin_i2c_transfer(const Callbacks *, uint32_t clock, uint32_t rate,
                                      uint32_t address, const uint8_t *tx, uint32_t writes,
@@ -54,7 +50,6 @@ Result transfer(IO &io, Time now, uint32_t clock, uint32_t rate,
         [](void *ctx, uint32_t mask, uint64_t remaining) noexcept {
             static_cast<Context *>(ctx)->wait(mask, remaining);
         },
-        compute_dw_i2c_timing,
     };
     return pectin_i2c_transfer(&callbacks, clock, rate, address, tx, writes, rx, reads);
 }

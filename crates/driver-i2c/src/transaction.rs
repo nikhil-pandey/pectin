@@ -4,7 +4,7 @@
 
 use core::mem::MaybeUninit;
 
-use crate::timing::Timing;
+use crate::timing;
 
 #[repr(i32)]
 #[derive(PartialEq, Eq)]
@@ -63,7 +63,6 @@ pub trait Bus {
     fn write(&self, reg: Register, value: u32);
     fn time(&self, delta: u64) -> u64;
     fn wait(&self, mask: u32, remaining: u64);
-    fn timing(&self, clock: u32, fast: bool) -> Timing;
 }
 
 fn enable(bus: &impl Bus, value: u32) -> bool {
@@ -174,7 +173,7 @@ pub fn transfer(
         return Result::Failed;
     }
     let fast = rate == 400_000;
-    let timing = bus.timing(clock, fast);
+    let timing = timing::compute(clock, fast);
     let speed = if fast { FAST_SPEED } else { STANDARD_SPEED };
     bus.write(InterruptMask, 0);
     bus.write(RxThreshold, 0);
