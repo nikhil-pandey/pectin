@@ -684,8 +684,11 @@ struct pectin_draw_ops {
    void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *);
    bool (*slots)(void *, const struct pectin_vertex_slots *);
    void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
+   /* Each draw split lends a fresh locked job until the split returns. */
+   void *(*split)(void *, bool resources, bool *prepare);
+   const struct pectin_completion_ops *completion;
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 152 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 168 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
@@ -695,7 +698,8 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 152 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, ubo) == 88 && offsetof(struct pectin_draw_ops, targets) == 96 &&
                offsetof(struct pectin_draw_ops, viewport) == 104 && offsetof(struct pectin_draw_ops, counter) == 112 &&
                offsetof(struct pectin_draw_ops, raster) == 120 && offsetof(struct pectin_draw_ops, vertex) == 128 &&
-               offsetof(struct pectin_draw_ops, slots) == 136 && offsetof(struct pectin_draw_ops, fixed) == 144,
+               offsetof(struct pectin_draw_ops, slots) == 136 && offsetof(struct pectin_draw_ops, fixed) == 144 &&
+               offsetof(struct pectin_draw_ops, split) == 152 && offsetof(struct pectin_draw_ops, completion) == 160,
                "pectin_draw_ops");
 bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops);
 

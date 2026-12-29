@@ -1,5 +1,7 @@
 /* Exercise Metal pass setup and decode V3D 7.1 transfers without a GPU. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #include "mfv3d_offline.h"
 
 #define __gen_user_data void

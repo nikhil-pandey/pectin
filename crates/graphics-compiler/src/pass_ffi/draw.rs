@@ -4,6 +4,7 @@
 
 mod state;
 
+use super::finish;
 use super::{
     BUFFERS, Buffer, Textures, VertexLayout, VertexSlots, bind_vertices, bindings,
     render_param_bytes, upload_len, write_render_params,
@@ -48,10 +49,12 @@ struct Ops {
     vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
+    split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
+    completion: &'static finish::Ops,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
@@ -61,7 +64,8 @@ const _: () = {
     assert!(offset_of!(Ops, targets) == 96 && offset_of!(Ops, viewport) == 104);
     assert!(offset_of!(Ops, counter) == 112 && offset_of!(Ops, raster) == 120);
     assert!(offset_of!(Ops, vertex) == 128 && offset_of!(Ops, slots) == 136);
-    assert!(offset_of!(Ops, fixed) == 144);
+    assert!(offset_of!(Ops, fixed) == 144 && offset_of!(Ops, split) == 152);
+    assert!(offset_of!(Ops, completion) == 160);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -244,6 +248,20 @@ unsafe extern "C" fn pectin_render_encode(batch: Batch, context: *mut c_void, op
         |step| unsafe { (ops.stencil)(context, step) },
         |step, arg| {
             match step {
+                Step::SplitResources | Step::SplitList => {
+                    let mut prepare = false;
+                    // SAFETY: The draw owns a fresh completion context.
+                    // No job or target borrows survive across the split.
+                    let job = unsafe {
+                        let job = (ops.split)(
+                            context,
+                            matches!(step, Step::SplitResources),
+                            &mut prepare,
+                        );
+                        finish::Native::new(job, ops.completion)
+                    };
+                    return job.split(prepare).into();
+                }
                 Step::Params => {
                     frame = Frame::begin(&native);
                     return frame.is_some().into();

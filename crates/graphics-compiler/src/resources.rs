@@ -243,10 +243,10 @@ impl Binding {
 // damage. The latter additionally needs an exact load/store view.
 #[repr(C)]
 pub(crate) struct Job {
-    targets: u32,
+    pub(crate) targets: u32,
     samples: u32,
     layers: u32,
-    jobs: u32,
+    pub(crate) jobs: u32,
     depth_stencil: bool,
 }
 

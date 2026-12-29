@@ -584,7 +584,7 @@ const _: () = {
 // Metal exposes 32,768 eight-byte results. V3D groups its 32-bit counters
 // in rows of 16 at 1 KiB intervals (Mesa v3dv_query.c).
 pub const COUNTERS: usize = 1024;
-const MAX_COUNTERS: usize = 32768;
+pub(crate) const MAX_COUNTERS: usize = 32768;
 pub const COUNTER_BYTES: usize = counter_offset(COUNTERS);
 
 const fn counter_offset(index: usize) -> usize {

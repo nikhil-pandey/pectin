@@ -74,11 +74,12 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
 # Exercise internal pass and cache operations with an offline GPU.
+compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     compiler="$out/lib/libpectin_graphics_compiler.a"
-    if [[ $name == mip_cache ]]; then
-        compiler=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
+    if [[ $name == mip_cache || $name == depth_stencil ]]; then
+        compiler="$compiler_comparison"
     fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
@@ -191,7 +192,7 @@ done
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" "$ROOT/compositor/mfws.c" -o shared_jobs \
     "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-    "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+    "$compiler_comparison" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
 # The Mesa cache workload counts calls to private preparation passes. Link

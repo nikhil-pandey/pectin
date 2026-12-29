@@ -1,9 +1,11 @@
 //! Synthetic geometry and single-operation queries for the host comparisons.
 
 use super::{Descriptor, Surface, Textures, begin_pass, compute_params, params, render_params};
+use super::{binding_plan, finish};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
-use crate::resources;
+use crate::resources::Binding;
+use crate::resources::{self, Job, Step, retirement};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -346,4 +348,160 @@ unsafe extern "C" fn pectin_test_render_params(
 ) {
     // SAFETY: The fixture lends the same slots with its own synchronous query.
     unsafe { render_params(words, base_vertex, mask, vs, fs, |texture| pitch(texture)) }
+}
+
+// SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_job_can_queue(
+    job: Job,
+    queued: bool,
+    tracked: bool,
+    sid: u32,
+    handle: u32,
+    target_sid: u32,
+    target_handle: u32,
+) -> bool {
+    job.queues(queued, tracked, sid, handle, target_sid, target_handle)
+}
+
+/// # Safety
+/// Hold the compiler lock. Supply a live native pass and, for direct submission,
+/// its command list. The callback performs the requested step synchronously,
+/// must not unwind, and must keep the context and pass alive until return.
+// SAFETY: Sole implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_submit_pass(
+    share: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+) -> bool {
+    // SAFETY: No Rust references into the pass survive any native step.
+    resources::submit(share, |step| unsafe { perform(context, step) })
+}
+
+// SAFETY: Unique implementation with a by-value job and flags.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_keep_mip(job: Job, root: bool, failed: bool, resolve: bool) -> bool {
+    job.keep_mip(root, failed, resolve)
+}
+
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
+    resources::invalidate_aspects(store, scratch, same)
+}
+
+/// # Safety
+/// Lend a live context satisfying the callback's requirements. Each step
+/// must run synchronously without unwinding. The production callback
+/// requires the compiler lock, a live pass and, when prepare is set,
+/// a live mirror upload callback.
+// SAFETY: Sole implementation of pectin_split_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_split_pass(
+    prepare: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> bool {
+    // SAFETY: Native code retains the context. Rust never borrows its contents.
+    resources::split(prepare, |step| unsafe { perform(context, step) })
+}
+
+/// # Safety
+/// Lend a live context satisfying the callback's requirements. Each step
+/// must run synchronously without unwinding. The production callback
+/// requires the compiler lock and a live pass for the entire call,
+/// including its root texture when mip is set.
+// SAFETY: Sole implementation of pectin_finish_pass in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_finish_pass(
+    mip: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> bool {
+    // SAFETY: Native code retains the context. Rust never borrows its contents.
+    resources::finish(mip, |step| unsafe { perform(context, step) })
+}
+
+/// # Safety
+/// Lend the current wrapper prefix and output as for binding_plan. The pass
+/// being recorded remains immutable across all waits on earlier passes.
+// SAFETY: Sole implementation of pectin_input_waits in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_input_waits(
+    wrappers: *const Binding,
+    count: u32,
+    output: *mut core::mem::MaybeUninit<retirement::InputWait>,
+) -> u32 {
+    // SAFETY: The recording pass owns this immutable chunk under the lock.
+    unsafe { binding_plan(wrappers, count, output, Binding::input_wait) }
+}
+
+/// # Safety
+/// The context and synchronous callbacks obey the same compiler lock and
+/// mirror lifetime requirements as pectin_split_pass.
+// SAFETY: Sole implementation of pectin_pass_barrier in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_barrier(
+    failed: bool,
+    draws: u32,
+    prepare: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
+) -> resources::Barrier {
+    resources::barrier(failed, draws, prepare, |step| {
+        // SAFETY: The locked pass remains live for every synchronous split step.
+        unsafe { perform(context, step) }
+    })
+}
+
+/// # Safety
+/// The fixture provides the same synchronized storage as read_visibility.
+// SAFETY: Single visibility block comparison in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pass_visibility(
+    modes: &[u8; crate::pass::COUNTERS],
+    gpu: &[u8; crate::pass::COUNTER_BYTES],
+    results: *mut u8,
+    add: bool,
+) {
+    // SAFETY: This fixture lends initialized, disjoint inputs and active results.
+    unsafe { super::read_visibility(modes, gpu, results, add) }
+}
+
+/// # Safety
+/// The offline fixture supplies the same locked job as pectin_complete_pass.
+// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_copy_shadows(context: *mut c_void, ops: &finish::Ops) -> bool {
+    // SAFETY: All borrowed pass storage remains live through the operation.
+    unsafe { finish::Native::new(context, ops) }.copy()
+}
+
+/// # Safety
+/// The offline fixture supplies the same locked job as pectin_complete_pass.
+// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_submit_render(context: *mut c_void, ops: &finish::Ops) -> bool {
+    // SAFETY: All borrowed pass storage remains live through the operation.
+    unsafe { finish::Native::new(context, ops) }.submit(false)
+}
+
+/// # Safety
+/// The offline fixture supplies the same locked job as pectin_complete_pass.
+// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_split(
+    prepare: bool,
+    context: *mut c_void,
+    ops: &finish::Ops,
+) -> bool {
+    // SAFETY: All borrowed pass storage remains live through the operation.
+    unsafe { finish::Native::new(context, ops) }.split(prepare)
+}
+
+// SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
+    resources::split_aspects(depth, stencil, packed)
 }

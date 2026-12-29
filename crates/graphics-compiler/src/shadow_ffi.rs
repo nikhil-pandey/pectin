@@ -95,7 +95,7 @@ struct CopySlot {
 }
 
 #[repr(C)]
-struct CopyOps {
+pub(crate) struct CopyOps {
     slot: unsafe extern "C" fn(*mut c_void, u32) -> CopySlot,
     reader: unsafe extern "C" fn(u32, *mut u32) -> *mut c_void,
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
@@ -121,9 +121,7 @@ const _: () = {
 /// cache entry prefix. Keep both aligned and disjoint from the cursor.
 /// The synchronous, non-unwinding callbacks obey mfcs_shadow.h. Only wait
 /// may remove older passes. No callback may access the cursor.
-// SAFETY: Sole implementation of pectin_copy_shadows in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_copy_shadows(
+pub(crate) unsafe fn copy_shadows(
     copied: &mut u32,
     count: u32,
     context: *mut c_void,

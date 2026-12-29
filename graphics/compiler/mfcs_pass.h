@@ -96,11 +96,6 @@ _Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin
                "pectin_fixed_layout");
 /* UINT32_MAX rejects a restart index or a position outside the supplied span. */
 uint32_t pectin_position_offset(uint32_t index, uint32_t index_bytes, uint32_t vertex_bytes);
-bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
-/* Bit zero is depth, bit one is stencil. */
-uint8_t pectin_split_aspects(bool depth, bool stencil, bool packed);
-uint8_t pectin_invalidate_aspects(uint8_t store, uint8_t scratch, bool same);
-
 struct pectin_pass_store {
    struct pectin_pass_job job;
    uint32_t handle, offset, stride, width, height, pass_width, pass_height;
@@ -134,16 +129,7 @@ _Static_assert(sizeof(struct pectin_pass_store) == 68 && _Alignof(struct pectin_
                offsetof(struct pectin_pass_store, resolve) == 66 &&
                offsetof(struct pectin_pass_store, raster) == 67, "pectin_pass_store");
 
-bool pectin_pass_queues(bool ticket, bool queued_compute);
-bool pectin_job_can_share(bool surface, bool callback, bool writes_memory, bool failed);
-bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uint32_t sid, uint32_t handle,
-                          uint32_t target_sid, uint32_t target_handle);
 bool pectin_partial_store(struct pectin_pass_store);
-bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
-/* Lend one immutable wrapper chunk at a time under the compiler lock.
- * Each output array holds count elements. Use only the returned prefix. */
-uint32_t pectin_write_handles(const struct mf_bo *wrappers, uint32_t count, uint32_t *handles);
-
 /* Synchronous steps under the compiler lock. Keep the native context and
  * pass alive through the call. Mirror preparation and mip storage require
  * the corresponding callback and root texture, respectively. */
@@ -152,12 +138,7 @@ enum {
    RP_SUBMIT, RP_VISIBILITY, RP_RECORD_SPLIT, RP_INVALIDATE_COLORS, RP_INVALIDATE_DEPTH_STENCIL,
    RP_RELEASE_SHADOWS, RP_RESTART, RP_PUBLISH_TIME, RP_CACHE_COLORS, RP_RECORD_FINAL, RP_RECORD_FAILURE,
 };
-bool pectin_split_pass(bool prepare, void *context, bool (*perform)(void *, uint8_t));
 enum { RP_BARRIER_FAILED, RP_BARRIER_EMPTY, RP_BARRIER_SPLIT, RP_BARRIER_REJECTED };
-uint8_t pectin_pass_barrier(bool failed, uint32_t draws, bool prepare, void *context,
-                            bool (*perform)(void *, uint8_t));
-bool pectin_finish_pass(bool mip, void *context, bool (*perform)(void *, uint8_t));
-
 #define RP_MAX_POOLS 16
 struct pectin_upload {
    uint32_t allocate, offset, end;
@@ -231,8 +212,6 @@ struct pectin_input_wait {
 _Static_assert(sizeof(struct pectin_input_wait) == 20 && _Alignof(struct pectin_input_wait) == 4 &&
                offsetof(struct pectin_input_wait, access) == 0 && offsetof(struct pectin_input_wait, writer) == 16,
                "input wait");
-uint32_t pectin_input_waits(const struct mf_bo *wrappers, uint32_t count, struct pectin_input_wait *waits);
-
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 struct pectin_counter {
    uint32_t buffer, offset; /* UINT32_MAX buffer for an invalid result slot */
@@ -241,11 +220,6 @@ _Static_assert(sizeof(struct pectin_counter) == 8 && _Alignof(struct pectin_coun
                offsetof(struct pectin_counter, buffer) == 0 && offsetof(struct pectin_counter, offset) == 4,
                "pectin_counter");
 struct pectin_counter pectin_pass_counter(uint32_t offset, size_t size);
-/* One fully initialized and synchronized BO. Only active result slots are
- * accessed. Their previous bytes must be initialized when adding. */
-void pectin_pass_visibility(const uint8_t modes[RP_BO_COUNTERS], const uint8_t gpu[RP_COUNTER_BYTES],
-                            uint8_t *results, bool add);
-
 struct pectin_pass_formats {
    uint32_t (*cpp)(enum mf_format);
    bool (*resolvable)(enum mf_format);
@@ -319,6 +293,140 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
 uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture);
 uint32_t pectin_pass_pitch(uint32_t width, uint32_t height, bool combined);
 
+/* Under the compiler lock lend all eight initialized slots of the
+ * initial pass target copy. */
+void pectin_job_load_colors(struct mf_rt_target colors[8], uint32_t count, uint32_t jobs);
+
+/* The completion context owns the command list and error buffer. The
+ * current pass and all its targets survive every synchronous callback.
+ * Copy cursor and slot requirements are in mfcs_shadow.h. Capture one
+ * immutable chunk (up to 128 wrappers) before any input or writer wait.
+ * A wait may retire earlier passes, never the one being recorded.
+ * The pass owns eight initialized color slots and, when enabled, two
+ * disjoint depth/stencil slots. Allocation uses separate scratch slots.
+ * Mapped visibility blocks are synchronized before publication. Only
+ * active results are touched and accumulation needs initialized bytes. */
+struct pectin_copy_cursor {
+   uint32_t *copied;
+   uint32_t count;
+};
+struct pectin_share {
+   bool surface, callback, writes_memory, failed;
+};
+struct pectin_queue {
+   struct pectin_pass_job job;
+   uint32_t sid, handle, target_sid, target_handle;
+   bool tracked, ticket, queued_compute;
+};
+struct pectin_chunk {
+   const void *current;
+   const struct mf_bo *bindings;
+   uint32_t count;
+};
+struct pectin_preserve {
+   struct pectin_pass plan;
+   uint32_t count;
+   struct mf_rt_target *colors;
+   struct mf_zs_target *next;
+};
+struct pectin_colors {
+   struct pectin_pass_job job;
+   bool root, failed;
+   const struct mf_rt_target *targets;
+};
+struct pectin_depth {
+   uint8_t store, scratch;
+   bool same;
+};
+struct pectin_visibility {
+   const uint8_t *modes, *gpu;
+   uint8_t *results;
+   bool add, ok;
+};
+struct pectin_completion_ops {
+   bool (*perform)(void *, uint8_t);
+   bool (*submit)(void *, uint8_t);
+   struct pectin_copy_cursor (*cursor)(void *);
+   const struct pectin_copy_ops *copies;
+   struct pectin_share (*share)(void *);
+   struct pectin_queue (*queue)(void *);
+   uint32_t (*pending)(bool *server);
+   struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
+   bool (*wait)(struct pectin_input_wait);
+   void (*note)(void *, uint32_t handle);
+   void (*publish)(void *);
+   struct pectin_preserve (*preserve)(void *);
+   bool (*allocate)(void *, uint32_t, const struct pectin_pass_target *, struct mf_surface *);
+   void (*install)(void *, const struct mf_zs_target *intermediate);
+   struct pectin_colors (*colors)(void *);
+   void (*cache)(void *, uint32_t, bool keep);
+   bool (*restart)(void *, const struct mf_rt_target *colors);
+   struct pectin_depth (*depth)(void *);
+   void (*invalidate)(void *, uint8_t);
+   struct pectin_visibility (*visibility)(void *, uint32_t index);
+};
+_Static_assert(sizeof(struct pectin_copy_cursor) == 16 && offsetof(struct pectin_copy_cursor, count) == 8,
+               "pectin_copy_cursor");
+_Static_assert(sizeof(struct pectin_share) == 4 && offsetof(struct pectin_share, writes_memory) == 2,
+               "pectin_share");
+_Static_assert(sizeof(struct pectin_queue) == 40 && offsetof(struct pectin_queue, sid) == 20 &&
+               offsetof(struct pectin_queue, target_sid) == 28 && offsetof(struct pectin_queue, tracked) == 36,
+               "pectin_queue");
+_Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
+               offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
+_Static_assert(sizeof(struct pectin_preserve) == 48 && offsetof(struct pectin_preserve, count) == 24 &&
+               offsetof(struct pectin_preserve, colors) == 32 && offsetof(struct pectin_preserve, next) == 40,
+               "pectin_preserve");
+_Static_assert(sizeof(struct pectin_colors) == 32 && offsetof(struct pectin_colors, root) == 20 &&
+               offsetof(struct pectin_colors, targets) == 24, "pectin_colors");
+_Static_assert(sizeof(struct pectin_depth) == 3 && offsetof(struct pectin_depth, same) == 2, "pectin_depth");
+_Static_assert(sizeof(struct pectin_visibility) == 32 && offsetof(struct pectin_visibility, gpu) == 8 &&
+               offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
+               "pectin_visibility");
+_Static_assert(sizeof(struct pectin_completion_ops) == 160 && _Alignof(struct pectin_completion_ops) == 8 &&
+               offsetof(struct pectin_completion_ops, perform) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
+               offsetof(struct pectin_completion_ops, cursor) == 16 && offsetof(struct pectin_completion_ops, copies) == 24 &&
+               offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
+               offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, chunk) == 56 &&
+               offsetof(struct pectin_completion_ops, wait) == 64 && offsetof(struct pectin_completion_ops, note) == 72 &&
+               offsetof(struct pectin_completion_ops, publish) == 80 && offsetof(struct pectin_completion_ops, preserve) == 88 &&
+               offsetof(struct pectin_completion_ops, allocate) == 96 && offsetof(struct pectin_completion_ops, install) == 104 &&
+               offsetof(struct pectin_completion_ops, colors) == 112 && offsetof(struct pectin_completion_ops, cache) == 120 &&
+               offsetof(struct pectin_completion_ops, restart) == 128 && offsetof(struct pectin_completion_ops, depth) == 136 &&
+               offsetof(struct pectin_completion_ops, invalidate) == 144 &&
+               offsetof(struct pectin_completion_ops, visibility) == 152, "pectin_completion_ops");
+
+bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
+uint8_t pectin_complete_barrier(bool failed, uint32_t draws, bool prepare, void *context,
+                                const struct pectin_completion_ops *ops);
+
+#ifdef PECTIN_COMPILER_COMPARISON
+bool pectin_test_copy_shadows(void *context, const struct pectin_completion_ops *ops);
+bool pectin_test_submit_render(void *context, const struct pectin_completion_ops *ops);
+bool pectin_test_split(bool prepare, void *context, const struct pectin_completion_ops *ops);
+#endif
+
+/* Individual decisions and callback scripts in the pass comparison. */
+bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);
+/* Bit zero is depth, bit one is stencil. */
+uint8_t pectin_split_aspects(bool depth, bool stencil, bool packed);
+uint8_t pectin_invalidate_aspects(uint8_t store, uint8_t scratch, bool same);
+
+bool pectin_job_can_queue(struct pectin_pass_job, bool queued, bool tracked, uint32_t sid, uint32_t handle,
+                          uint32_t target_sid, uint32_t target_handle);
+bool pectin_submit_pass(bool share, void *context, bool (*perform)(void *, uint8_t));
+bool pectin_split_pass(bool prepare, void *context, bool (*perform)(void *, uint8_t));
+uint8_t pectin_pass_barrier(bool failed, uint32_t draws, bool prepare, void *context,
+                            bool (*perform)(void *, uint8_t));
+bool pectin_finish_pass(bool mip, void *context, bool (*perform)(void *, uint8_t));
+
+uint32_t pectin_input_waits(const struct mf_bo *wrappers, uint32_t count, struct pectin_input_wait *waits);
+
+/* One fully initialized and synchronized BO. Only active result slots are
+ * accessed. Their previous bytes must be initialized when adding. */
+void pectin_pass_visibility(const uint8_t modes[RP_BO_COUNTERS], const uint8_t gpu[RP_COUNTER_BYTES],
+                            uint8_t *results, bool add);
+
 /* Standalone comparisons only. Supply synthetic format queries and
  * unmodified pass plans. Keep all inputs immutable and live through the call. */
 typedef uint32_t (*pectin_layout_pitch)(const struct mfcs_texture *);
@@ -350,17 +458,6 @@ uint32_t pectin_test_pass_pitch(const struct pectin_pass_formats *formats, uint3
 struct pectin_pass_target pectin_pass_scratch(const struct pectin_pass_formats *formats, uint32_t width,
                                                uint32_t height, uint32_t samples, uint32_t layers, uint8_t format);
 uint32_t pectin_test_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
-
-/* Under the compiler lock lend all eight initialized color slots. Use
- * a copy for loads and the running job for intermediate stores. The two
- * aspect arrays are disjoint, with intermediate initially zeroed. The
- * synchronous allocator retains buffers in separate pass-owned slots. */
-void pectin_job_load_colors(struct mf_rt_target colors[8], uint32_t count, uint32_t jobs);
-void pectin_job_preserve_colors(struct mf_rt_target colors[8], uint32_t count);
-bool pectin_job_preserve_aspects(
-   const struct pectin_pass *pass,
-   struct mf_zs_target next[2], struct mf_zs_target intermediate[2], void *context,
-   bool (*allocate)(void *, uint32_t, const struct pectin_pass_target *, struct mf_surface *));
 
 _Static_assert(sizeof(struct mf_surface) == 40 && _Alignof(struct mf_surface) == 8 &&
                offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8,

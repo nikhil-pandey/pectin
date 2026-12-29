@@ -7,6 +7,7 @@
 #[cfg(feature = "comparison")]
 mod comparison;
 mod draw;
+mod finish;
 
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture, V3d};
 use core::ffi::c_int;
@@ -111,37 +112,6 @@ unsafe extern "C" fn pectin_job_load_colors(
 }
 
 /// # Safety
-/// Lend the active job's eight initialized targets exclusively for this
-/// call. The pass owner retains all color and resolve buffers.
-// SAFETY: Sole implementation of pectin_job_preserve_colors in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_job_preserve_colors(colors: &mut [targets::Color; 8], count: u32) {
-    targets::preserve_colors(colors, count);
-}
-
-/// # Safety
-/// Lend a fully initialized plan matching the active pass.
-/// Under the compiler lock supply disjoint, exclusive initialized pass
-/// targets and a zeroed intermediate pair. The synchronous, non-unwinding
-/// callback owns separate scratch slots and may only borrow the supplied
-/// layout and surface for its call. The pass owns all allocated buffers.
-// SAFETY: Sole implementation of pectin_job_preserve_aspects in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_job_preserve_aspects(
-    pass: &Pass,
-    next: &mut [targets::Aspect; 2],
-    intermediate: &mut [targets::Aspect; 2],
-    context: *mut c_void,
-    allocate: unsafe extern "C" fn(*mut c_void, u32, &Target, &mut targets::Surface) -> bool,
-) -> bool {
-    pass.preserve_aspects(next, intermediate, |index, layout, surface| {
-        // SAFETY: The index selects one of two pass-owned scratch slots.
-        // The output is exclusively reborrowed from that same aspect.
-        unsafe { allocate(context, index, layout, surface) }
-    })
-}
-
-/// # Safety
 /// The texture descriptor must be live, initialized, aligned and immutable
 /// for the call. None of the described GPU memory is accessed.
 // SAFETY: Unique implementation of pectin_pass_texture_span in mfcs_pass.h.
@@ -186,9 +156,7 @@ fn counter(offset: u32, size: usize) -> crate::pass::Counter {
 /// allocation. Each active slot in results must provide eight writable bytes
 /// disjoint from both inputs and initialized when accumulating. No alignment
 /// is required. The native pass owner excludes concurrent access.
-// SAFETY: Unique definition matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pass_visibility(
+unsafe fn read_visibility(
     modes: &[u8; crate::pass::COUNTERS],
     gpu: &[u8; crate::pass::COUNTER_BYTES],
     results: *mut u8,
@@ -278,25 +246,8 @@ unsafe extern "C" fn pectin_metal_texture_key(
     texture.key(dimension, render, read, write)
 }
 
-use crate::resources::{self, Job, Step, Store};
+use crate::resources::{self, Job, Store};
 use core::ffi::c_void;
-
-// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pass_queues(ticket: bool, queued_compute: bool) -> bool {
-    resources::pass_queues(ticket, queued_compute)
-}
-
-// SAFETY: Sole scalar implementation declared in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_job_can_share(
-    surface: bool,
-    callback: bool,
-    writes_memory: bool,
-    failed: bool,
-) -> bool {
-    resources::can_share(surface, callback, writes_memory, failed)
-}
 
 /// # Safety
 /// Lend one immutable, aligned wrapper chunk under the compiler lock.
@@ -320,52 +271,10 @@ unsafe fn binding_plan<T>(
     used
 }
 
-/// # Safety
-/// Lend the submitted pass's wrapper prefix and output as for binding_plan.
-// SAFETY: Sole implementation of pectin_write_handles in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_write_handles(
-    wrappers: *const Binding,
-    count: u32,
-    output: *mut core::mem::MaybeUninit<u32>,
-) -> u32 {
-    // SAFETY: The submitted pass owns this immutable chunk under the lock.
-    unsafe { binding_plan(wrappers, count, output, Binding::write_handle) }
-}
-
-// SAFETY: Unique by-value implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_job_can_queue(
-    job: Job,
-    queued: bool,
-    tracked: bool,
-    sid: u32,
-    handle: u32,
-    target_sid: u32,
-    target_handle: u32,
-) -> bool {
-    job.queues(queued, tracked, sid, handle, target_sid, target_handle)
-}
-
 // SAFETY: Unique by-value implementation matching mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_partial_store(store: Store) -> bool {
     store.partial()
-}
-
-/// # Safety
-/// Hold the compiler lock. Supply a live native pass and, for direct submission,
-/// its command list. The callback performs the requested step synchronously,
-/// must not unwind, and must keep the context and pass alive until return.
-// SAFETY: Sole implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_submit_pass(
-    share: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, Step) -> bool,
-) -> bool {
-    // SAFETY: No Rust references into the pass survive any native step.
-    resources::submit(share, |step| unsafe { perform(context, step) })
 }
 
 // SAFETY: Unique by-value exports matching mfcs_pass.h. No borrowed storage.
@@ -405,56 +314,6 @@ extern "C" fn pectin_position_offset(index: u32, index_bytes: u32, vertex_bytes:
 #[unsafe(no_mangle)]
 extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {
     job.compact(window_server, disabled)
-}
-
-// SAFETY: Unique implementation with a by-value job and flags.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_keep_mip(job: Job, root: bool, failed: bool, resolve: bool) -> bool {
-    job.keep_mip(root, failed, resolve)
-}
-
-// SAFETY: Unique scalar implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
-    resources::split_aspects(depth, stencil, packed)
-}
-
-// SAFETY: Unique scalar implementation matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
-    resources::invalidate_aspects(store, scratch, same)
-}
-
-/// # Safety
-/// Lend a live context satisfying the callback's requirements. Each step
-/// must run synchronously without unwinding. The production callback
-/// requires the compiler lock, a live pass and, when prepare is set,
-/// a live mirror upload callback.
-// SAFETY: Sole implementation of pectin_split_pass in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_split_pass(
-    prepare: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
-) -> bool {
-    // SAFETY: Native code retains the context. Rust never borrows its contents.
-    resources::split(prepare, |step| unsafe { perform(context, step) })
-}
-
-/// # Safety
-/// Lend a live context satisfying the callback's requirements. Each step
-/// must run synchronously without unwinding. The production callback
-/// requires the compiler lock and a live pass for the entire call,
-/// including its root texture when mip is set.
-// SAFETY: Sole implementation of pectin_finish_pass in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_finish_pass(
-    mip: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
-) -> bool {
-    // SAFETY: Native code retains the context. Rust never borrows its contents.
-    resources::finish(mip, |step| unsafe { perform(context, step) })
 }
 
 use crate::pass::params;
@@ -820,38 +679,6 @@ unsafe extern "C" fn pectin_resource_idle(handle: u32, pending: u32, conflicts: 
     // SAFETY: All lookups use live indices and leave the queue intact.
     Access::idle(handle, pending, |index, access| unsafe {
         conflicts(index, access)
-    })
-}
-
-/// # Safety
-/// Lend the current wrapper prefix and output as for binding_plan. The pass
-/// being recorded remains immutable across all waits on earlier passes.
-// SAFETY: Sole implementation of pectin_input_waits in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_input_waits(
-    wrappers: *const Binding,
-    count: u32,
-    output: *mut core::mem::MaybeUninit<retirement::InputWait>,
-) -> u32 {
-    // SAFETY: The recording pass owns this immutable chunk under the lock.
-    unsafe { binding_plan(wrappers, count, output, Binding::input_wait) }
-}
-
-/// # Safety
-/// The context and synchronous callbacks obey the same compiler lock and
-/// mirror lifetime requirements as pectin_split_pass.
-// SAFETY: Sole implementation of pectin_pass_barrier in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pass_barrier(
-    failed: bool,
-    draws: u32,
-    prepare: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, resources::FinishStep) -> bool,
-) -> resources::Barrier {
-    resources::barrier(failed, draws, prepare, |step| {
-        // SAFETY: The locked pass remains live for every synchronous split step.
-        unsafe { perform(context, step) }
     })
 }
 

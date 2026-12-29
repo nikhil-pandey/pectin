@@ -74,7 +74,6 @@ _Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_co
                offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, retire_step) == 24 &&
                offsetof(struct pectin_copy_ops, wait) == 32 && offsetof(struct pectin_copy_ops, fill) == 40,
                "pectin_copy_ops");
-bool pectin_copy_shadows(uint32_t *copied, uint32_t count, void *context, const struct pectin_copy_ops *ops);
 
 struct pectin_bo_pool {
    uint32_t size[RP_BO_POOL_MAX];

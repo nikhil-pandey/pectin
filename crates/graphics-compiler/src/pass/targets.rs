@@ -16,6 +16,7 @@ pub(crate) struct Surface {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Color {
     surface: Surface,
     load: u32,
@@ -26,7 +27,7 @@ pub(crate) struct Color {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Aspect {
     surface: Surface,
     layer_stride: u32,
@@ -45,6 +46,15 @@ const _: () = {
     assert!(offset_of!(Aspect, surface) == 0 && offset_of!(Aspect, layer_stride) == 40);
     assert!(offset_of!(Aspect, load) == 44 && offset_of!(Aspect, store) == 45);
 };
+
+impl Color {
+    pub(crate) fn stored(&self) -> bool {
+        self.surface.buffer.is_some() && self.store
+    }
+    pub(crate) fn resolves(&self) -> bool {
+        self.resolve.buffer.is_some()
+    }
+}
 
 // The first job keeps the encoder's load actions. On continuation only
 // change the job-local copy, leaving holes and final store actions alone.

@@ -23,11 +23,17 @@ and draws use the same [counter layout](src/pass.rs). Fixed-position bounds read
 vertex stride after encoding. Other read-only draws can record a partial scissor. The offline mip cache fixture
 uses the comparison archive to supply that clip to its existing coverage cases.
 
+[Pass completion](src/pass_ffi/finish.rs) runs final jobs, barriers and draw-triggered splits through the same
+submission and shadow-copy code. A split preserves targets before mirror preparation and reloads the retained
+colors only after the previous job has been destroyed. A final job checks visibility after successful submission
+and publishes timing and cache updates only after readback. The native adapter retains the compiler lock,
+command storage, GPU mappings, timestamp queries and backend calls throughout these operations.
+
 [Pass dependencies](src/resources/retirement.rs) keep wrapper order, including duplicate handles. The recording
 pass's wrappers stay immutable while the native caller waits on earlier passes. Each required storage wait precedes
 the corresponding writer wait. A failed writer wait stops submission. Accepted asynchronous jobs publish writes
 to the backend's existing writer table, skipping only proven shared reads.
 
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
-individual decisions and synthetic geometry used by the existing C comparisons. Production bindings call the Rust
-implementations directly.
+individual decisions and synthetic geometry used by the existing C comparisons. The offline mip cache, depth
+and stencil, and shared job fixtures use this archive to exercise copying, submission and splitting in isolation.
