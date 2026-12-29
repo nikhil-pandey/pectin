@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 29 | 18 |
+| [Open](open/README.md) | 30 | 19 |
 | [Fixed and improved](fixed/README.md) | 74 | 29 |
 
 ## Apple silicon findings
@@ -106,6 +106,7 @@ Record each result separately, including passes that leave a suspected failure u
 | Verify both RP1 USB handoffs, input and storage after cold boot and restart on the 8 GB Pi 5 | [P072](fixed/072-usb-register-alignment.md) |
 | Compare polled and interrupt-driven NVMe completion ownership | [P073](open/073-nvme-polled-completions.md) |
 | Check SD write contents after a speed change on disposable test media | [P103](open/103-sd-recovery-buffer.md) |
+| Check that timed-out NVMe requests retain DMA mappings until the controller is idle | [P104](open/104-nvme-timeout-mapping.md) |
 | Camera control requests and streaming after format changes | [P074](fixed/074-camera-control-buffer.md) |
 | Query color inversion during display updates from multiple clients | [P075](fixed/075-display-tint-reader.md) |
 | Trace CAM0 capture slot reuse during full and half resolution conversion | [P076](open/076-camera-frame-ownership.md) |

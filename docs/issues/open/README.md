@@ -47,6 +47,7 @@ Rust follows the one-second threshold at both limits.
 | P086 | [Mesa shifts a packet byte past the signed integer limit](086-mesa-packet-shift.md) | GPU diagnostic | `ee0ab1a` | Confirmed | Host only |
 | P098 | [Wi-Fi image verification expects an older boot layout](098-wifi-image-layout.md) | Wi-Fi | `cc34ed2` | Confirmed | Host only |
 | P103 | [SD recovery can overwrite a pending write](103-sd-recovery-buffer.md) | Storage | `d62631b` | Confirmed | Pending |
+| P104 | [NVMe timeout and DMA mapping lifetime](104-nvme-timeout-mapping.md) | Storage | `077932b` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 
