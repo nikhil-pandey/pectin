@@ -116,8 +116,8 @@ uncatchable signals remain outside that guarantee.
 
 1. **Parent orchestration.** Repeat the [publication checks](#output-publication) as each owning process moves.
    Preserve the separate image replacements and the installer's success check before Swift consumes the plan.
-2. **Prebuilt installations.** Keep matching both paths against the same templates, modes, UUIDs and file extents.
-   Verify release packaging and host tool provenance before changing the toolchain-independent path.
+2. **Prebuilt installations.** Preserve [verification without Bazel](#prebuilt-runtime-verification). Before
+   replacing the Python generators, establish how the release supplies and authenticates any required host tool.
 
 ## Source map
 
@@ -180,6 +180,35 @@ logic as it moves. The following paths are relative to [tools/prepare](../tools/
 | Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
 | Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
 
+### Prebuilt runtime verification
+
+Use [`build --runtime`](../tools/prepare/Sources/Prepare/main.swift) with a trusted installer runtime and the
+matching local IPSW to check inputs without selecting a drive. This skips the Rust and Bazel build. The
+[launcher](../pectin-prepare) still builds the Swift CLI with Xcode.
+[Prebuilt mode](../tools/prepare/Sources/PectinSetup/Media.swift) requires Homebrew Python and `ipsw`.
+Drive preparation also uses Clang to build the [pinned APFS helper](../tools/prepare/sources.py).
+
+**26B131 host check.** Copies of both [`f1d9b0f` builds](rust-migration.md#shader-traversal-and-hosted-fixtures)
+passed [verification](../tools/prepare/prepare.py) with temporary format 5 receipts covering 13 files each.
+The checks included BOOT, notices, strict Metal signature verification and both ARM slice hashes in the kernel.
+For each copy the verifier rejected a missing or old receipt, a wrong build and an incorrect kernel digest.
+An older runtime matched its receipt but failed the wordmark check because its kernel still contained the
+`7bf7d41` artwork, replaced at `2685fa3`.
+
+The compiled Swift CLI accepted one copy with Bazel, Bazelisk, Cargo and Rust absent from `PATH`.
+The [catalog](../tools/prepare/Sources/PectinSetup/Release.swift) matched the 25,595,954,706-byte IPSW.
+The [restore checks](../tools/prepare/restore.py) used the pinned manifest and verified cached images.
+Separately, the prebuilt generators accepted 24 settings combinations, rejected eight invalid ones and produced
+three ordered write plans on regular files without starting a subprocess. The ARM-only package rejected Intel
+mode. Intel installation, physical transfers, read-back, eject and [Pi startup](rust-migration.md#final-pi-verification)
+remain open.
+
+**Release boundary.** Temporary receipts establish consistency only. [CI](../.github/workflows/ci.yml) tests
+the installer but publishes no authenticated runtime or standalone installer generator. Keep the Python path
+for explicit `--runtime`. Use [the installer build](../tools/prepare/README.md#other-commands) to create real
+receipts. [Manual builds](../Makefile) clear them. Review the [distribution terms](runtime.md#runtime-distribution)
+and [host checks](rust-migration.md#graphics-layout-and-display-inputs) before packaging a replacement.
+
 ### Runtime source key
 
 The [installer](../tools/prepare/prepare.py) compares `sources.sha256` with `source_key` for the selected macOS
@@ -188,12 +217,13 @@ Check a rebuild and reuse separately. `make graphics` clears the stamp and recei
 skips the source comparison and cannot establish which revision produced the supplied files.
 
 Include each producer and its build inputs when wiring a port. The key covers the shared
-[A76 rules](../crates/kernel-a76/src/lib.rs) and the [Wi-Fi verifier](../tests/wifi/verify_wifi_native_wcl.py)
+[A76 rules](../crates/kernel-a76/src/lib.rs), [image geometry](../crates/graphics-layout/src/lib.rs) used by
+V3D, Metal and the pass compiler, and the [Wi-Fi verifier](../tests/wifi/verify_wifi_native_wcl.py)
 that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-key.md)). It hashes the base
 `config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
-[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 83 native files, 31 Rust test sources, the hosted
+[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 native files, 31 Rust test sources, the hosted
 [EL1](../crates/kernel-el1/src/host.rs) and [EL2](../crates/kernel-el2/src/host.rs) comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
@@ -202,12 +232,26 @@ runtime key because the installer generates fresh drive settings even on a cache
 The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline tests, the shared
 [decoder](../crates/hevc-decoder/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
 
+Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
+[`sink_caps.hpp`](../drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
+[driver tests](../tests/drivers/BUILD.bazel), but none include it. The production key covers the
+[Rust block parser](../crates/driver-display/src/modes/edid/blocks.rs),
+[`edid_extension.hpp`](../drivers/display/edid_extension.hpp) in the mailbox and
+[`detailed_timing.hpp`](../drivers/display/detailed_timing.hpp) through the HDMI
+[video plan](../drivers/display/video_plan.hpp).
+
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
 [C comparison](../kernel/translation/scalar.h). The [native bindings](../crates/kernel-el1/native/el1_bindings.c)
 still check the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
 that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites.rs).
 Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).
+
+For 26B131, both Intel settings hashed 1,138 distinct files. Clang traced 333 repository inputs across
+47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.
+In a temporary copy, changing all 118 excluded files left both keys unchanged. Editing 33 covered files
+one at a time, including the block parser and all four files in the [layout crate](../crates/graphics-layout/),
+changed both keys each time. Restoring the original files restored both keys.
 
 ### Write plan
 
