@@ -41,6 +41,9 @@ pub fn stripe_samples(depth: u32) -> u32 {
     if depth == 8 { 128 } else { 96 }
 }
 
+// Keep the freestanding hfe_sizes stores in the caller. Copying the 44-byte
+// result from a temporary pulls in a memcpy that uses XNU's reserved x18.
+#[cfg_attr(target_os = "none", inline(always))]
 pub fn sizes(width: u32, height: u32, depth: u32) -> Result<Sizes, Status> {
     if !matches!(depth, 8 | 10) {
         return Err(Status::BitDepth);
