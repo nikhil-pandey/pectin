@@ -11,7 +11,11 @@
  * PWR_GPIO configured as an output the driver refuses to start.
  */
 
+#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-power/native/button_policy.hpp"
+#else
+#include "pwrbtn_bcm2712.hpp"
+#endif
 
 #include "platform.hpp"
 #include "pwrbtn_kpi_slots.hpp"
@@ -88,8 +92,13 @@ IOHIDEvent *svc_copyEvent(void *, uint32_t type, IOHIDEvent *matching, uint32_t)
         kpi_pwrbtn_IOHIDEvent_getIntegerValue(matching, kHidFieldKeyboardUsagePage, 0u)) : 0u;
     const uint32_t usage = has ? static_cast<uint32_t>(
         kpi_pwrbtn_IOHIDEvent_getIntegerValue(matching, kHidFieldKeyboardUsage, 0u)) : 0u;
+#ifndef PECTIN_CPP_REFERENCE
+    const HidKeyEvent k = pectin_button_copy_event(type, has, page, usage, g.deb.reported());
+    if (!k.send) return nullptr;
+#else
     if (!copy_event_matches(type, has, page, usage)) return nullptr;
-    const HidKeyEvent k = power_key_event(g.deb.reported());
+    const HidKeyEvent k = power_key_event(__atomic_load_n(&g.deb.reported_pressed, __ATOMIC_RELAXED));
+#endif
     return kpi_pwrbtn_IOHIDEvent_keyboardEvent(kpi_mach_absolute_time(), k.page, k.usage, k.down, 0u);
 }
 bool svc_handleStart(void *self, IOService *provider) noexcept {
@@ -102,15 +111,24 @@ uint64_t us_to_abs(uint64_t us) noexcept {
     return abs;
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+void report(HidKeyEvent k, uint64_t edge_us) noexcept {
+    const bool down = k.down;
+#else
 void report(Edge e, uint64_t edge_us) noexcept {
     g.stats.on_edge(e, edge_us);
     const bool down = (e == Edge::Press);
+#endif
     kpi_IORegistryEntry_setPropBool(g.svc, "ButtonDown", down);
     kpi_IORegistryEntry_setPropU64(g.svc, "PressCount", g.stats.presses, 32u);
     if (!down) kpi_IORegistryEntry_setPropU64(g.svc, "LastHoldMs", g.stats.last_hold_ms, 64u);
 
+#ifndef PECTIN_CPP_REFERENCE
+    if (k.send) {
+#else
     if (g.mode == Mode::On) {
         const HidKeyEvent k = power_key_event(down);
+#endif
         IOHIDEvent *ev = kpi_pwrbtn_IOHIDEvent_keyboardEvent(us_to_abs(edge_us), k.page, k.usage, k.down, 0u);
         if (ev) {
             kpi_pwrbtn_IOHIDEventService_dispatchEvent(g.svc, ev, 0u);
@@ -142,9 +160,15 @@ int64_t gio_relay(bool enable) noexcept {
 }
 
 void pwr_irq_handler(OSObject *, void *, IOService *, int) noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t st = g.gio.rd32(kGioRegStat);
+    if (st & kPwrGpioBit) {
+        g.gio.wr32(kGioRegStat, kPwrGpioBit);
+#else
     const uint32_t st = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegStat));
     if (st & kPwrGpioBit) {
         g.gio.wr32(gio_reg(kPwrGpioBank, kGioRegStat), kPwrGpioBit);
+#endif
         if (g.timer) (void)kpi_IOTimerEventSource_setTimeoutMS(g.timer, 1u);
     }
 }
@@ -164,6 +188,15 @@ void setup_pwr_irq() noexcept {
         (void)kpi_IOService_unregisterInterrupt(g.irq_nub, 0);
         return;
     }
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t ei = g.gio.rd32(kGioRegEi) & ~kPwrGpioBit;
+    const uint32_t ec = g.gio.rd32(kGioRegEc) | kPwrGpioBit;
+    const uint32_t mk = g.gio.rd32(kGioRegMask) | kPwrGpioBit;
+    g.gio.wr32(kGioRegStat, kPwrGpioBit);
+    g.gio.wr32(kGioRegEi, ei);
+    g.gio.wr32(kGioRegEc, ec);
+    g.gio.wr32(kGioRegMask, mk);
+#else
     const uint32_t ei = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegEi)) & ~kPwrGpioBit;
     const uint32_t ec = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegEc)) | kPwrGpioBit;
     const uint32_t mk = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegMask)) | kPwrGpioBit;
@@ -171,6 +204,7 @@ void setup_pwr_irq() noexcept {
     g.gio.wr32(gio_reg(kPwrGpioBank, kGioRegEi), ei);
     g.gio.wr32(gio_reg(kPwrGpioBank, kGioRegEc), ec);
     g.gio.wr32(gio_reg(kPwrGpioBank, kGioRegMask), mk);
+#endif
     g.l2.wr32(kGioL2MaskClear, 1u);
     g.irq_enabled = true;
     klog("[pectin:power] PWR_GPIO edge interrupt enabled (GIC INTID=%u)\n", kGioIntId);
@@ -178,16 +212,27 @@ void setup_pwr_irq() noexcept {
 
 /* Runs on the service's own work loop, like AppleVirtualPlatformButtons' event sources. */
 void poll_tick(OSObject *, IOTimerEventSource *timer) noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t data = g.gio.rd32(kGioRegData);
+    const auto sample = g.deb.poll(g.stats, data, now_usec(), g.mode);
+    if (sample.just_armed) {
+        kpi_IORegistryEntry_setPropBool(g.svc, "Armed", true);
+        klog("[pectin:power] PWR_GPIO idle high: armed\n");
+    }
+    if (sample.edge != Edge::None) report(sample.key, sample.edge_us);
+    if (!g.irq_enabled || sample.pending) {
+#else
     const uint32_t data = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegData));
-    const bool was_armed = g.deb.samples.armed;
+    const bool was_armed = g.deb.armed;
     uint64_t edge_us = 0ULL;
     const Edge e = g.deb.step(level_is_pressed(data), now_usec(), &edge_us);
-    if (!was_armed && g.deb.samples.armed) {
+    if (!was_armed && g.deb.armed) {
         kpi_IORegistryEntry_setPropBool(g.svc, "Armed", true);
         klog("[pectin:power] PWR_GPIO idle high: armed\n");
     }
     if (e != Edge::None) report(e, edge_us);
-    if (!g.irq_enabled || !g.deb.samples.armed || g.deb.samples.candidate_pressed != g.deb.reported()) {
+    if (!g.irq_enabled || !g.deb.armed || g.deb.candidate_pressed != g.deb.reported_pressed) {
+#endif
         (void)kpi_IOTimerEventSource_setTimeoutMS(timer, g.poll_ms);
     }
 }
@@ -201,8 +246,15 @@ void log_pinctrl() noexcept {
     /* D0 pinctrl@7d504100 is only 0x20 bytes (reading C0 pull_off=0x20 on D0 causes an AXI SError). */
     const PinFields &f = is_d0 ? kPin20D0 : kPin20C0;
     const uint32_t mux = pc.rd32(f.mux_off), pull = pc.rd32(f.pull_off);
+#ifndef PECTIN_CPP_REFERENCE
+    const auto pin = pectin_button_pin(f, mux, pull);
+#endif
     klog("[pectin:power] pinctrl gpio20 (read only, %s): fsel=%u pull=%u (fsel 0 = GPIO, pull 2 = up)\n",
+#ifndef PECTIN_CPP_REFERENCE
+         is_d0 ? "D0" : "C0", pin.fsel, pin.pull);
+#else
          is_d0 ? "D0" : "C0", pin_fsel(f, mux), pin_pull(f, pull));
+#endif
 }
 
 bool make_class() noexcept {
@@ -260,29 +312,53 @@ bool start() noexcept {
         return false;
     }
     int deb = 0, poll = 0;
+#ifndef PECTIN_CPP_REFERENCE
+    const bool has_deb = kpi_PE_parse_boot_argn("pi5_pwrbtn_debounce_ms", &deb, sizeof(deb));
+    const bool has_poll = kpi_PE_parse_boot_argn("pi5_pwrbtn_poll_ms", &poll, sizeof(poll));
+    const auto timing = g.deb.configure(has_deb, deb, has_poll, poll);
+    g.debounce_ms = timing.debounce_ms;
+    g.poll_ms = timing.poll_ms;
+#else
     g.debounce_ms = clamp_u32(kpi_PE_parse_boot_argn("pi5_pwrbtn_debounce_ms", &deb, sizeof(deb)), deb,
                               kDefaultDebounceMs, kMinDebounceMs, kMaxDebounceMs);
     g.poll_ms = clamp_u32(kpi_PE_parse_boot_argn("pi5_pwrbtn_poll_ms", &poll, sizeof(poll)), poll,
                           kDefaultPollMs, kMinPollMs, kMaxPollMs);
     g.deb.reset(static_cast<uint64_t>(g.debounce_ms) * 1000ULL);
+#endif
 
     if (!g.gio.map(kGioBase, kGioSize)) {
         klog("[pectin:power] cannot map gio @0x%llx\n", kGioBase);
         return false;
     }
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t data = g.gio.rd32(kGioRegData);
+    const uint32_t iodir = g.gio.rd32(kGioRegIodir);
+    log_pinctrl();
+    const auto line = pectin_button_line(data, iodir);
+    if (!line.reachable) {
+#else
     const uint32_t data = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegData));
     const uint32_t iodir = g.gio.rd32(gio_reg(kPwrGpioBank, kGioRegIodir));
     log_pinctrl();
     if (!bus_reads_valid(data, iodir)) {
+#endif
         klog("[pectin:power] gio reads all-ones (block not reachable): not starting\n");
         return false;
     }
+#ifndef PECTIN_CPP_REFERENCE
+    if (!line.input) {
+#else
     if (!line_is_input(iodir)) {
+#endif
         klog("[pectin:power] PWR_GPIO (gio 20) is an output (IODIR=0x%08x): not starting, line left as is\n", iodir);
         return false;
     }
     klog("[pectin:power] PWR_GPIO gio 20 input, level %s (DATA=0x%08x IODIR=0x%08x), debounce %u ms, poll %u ms, %s\n",
+#ifndef PECTIN_CPP_REFERENCE
+         line.pressed ? "LOW (pressed)" : "high (released)", data, iodir, g.debounce_ms, g.poll_ms,
+#else
          level_is_pressed(data) ? "LOW (pressed)" : "high (released)", data, iodir, g.debounce_ms, g.poll_ms,
+#endif
          g.mode == Mode::On ? "HID power key" : "observe only (pi5_pwrbtn=2)");
 
     if (!make_class()) return false;

@@ -1,9 +1,11 @@
 //! C linkage for native/button_policy.hpp. All borrows end before HID dispatch.
 #![allow(unsafe_code, reason = "C linkage for the native power button service")]
 
-use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+use core::mem::{align_of, offset_of, size_of};
 
-use crate::button::{self, Edge, HidKeyEvent, Mode, PinFields, PressStats, Samples};
+use crate::button::{
+    self, Edge, HidKeyEvent, Line, Mode, Pin, PinFields, Poll, PressStats, Samples, Timing,
+};
 
 const _: () = {
     assert!(size_of::<Mode>() == 4 && align_of::<Mode>() == 4);
@@ -13,6 +15,17 @@ const _: () = {
     assert!(offset_of!(PinFields, pull_off) == 8 && offset_of!(PinFields, pull_shift) == 12);
     assert!(size_of::<HidKeyEvent>() == 12 && align_of::<HidKeyEvent>() == 4);
     assert!(offset_of!(HidKeyEvent, usage) == 4 && offset_of!(HidKeyEvent, down) == 8);
+    assert!(offset_of!(HidKeyEvent, send) == 9);
+    assert!(size_of::<Pin>() == 8 && align_of::<Pin>() == 4 && offset_of!(Pin, pull) == 4);
+    assert!(size_of::<Line>() == 3 && align_of::<Line>() == 1);
+    assert!(offset_of!(Line, input) == 1 && offset_of!(Line, pressed) == 2);
+    assert!(
+        size_of::<Timing>() == 8 && align_of::<Timing>() == 4 && offset_of!(Timing, poll_ms) == 4
+    );
+    assert!(size_of::<Poll>() == 24 && align_of::<Poll>() == 8);
+    assert!(offset_of!(Poll, edge_us) == 0 && offset_of!(Poll, key) == 8);
+    assert!(offset_of!(Poll, edge) == 20 && offset_of!(Poll, just_armed) == 21);
+    assert!(offset_of!(Poll, pending) == 22);
     assert!(size_of::<Samples>() == 24 && align_of::<Samples>() == 8);
     assert!(offset_of!(Samples, candidate_since_us) == 8 && offset_of!(Samples, have_sample) == 16);
     assert!(offset_of!(Samples, candidate_pressed) == 17 && offset_of!(Samples, armed) == 18);
@@ -22,57 +35,28 @@ const _: () = {
     );
 };
 
-// SAFETY: Unique button symbol taking the bank and register offset by value.
+// SAFETY: Both pin register values and the board layout are copied by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_gio_reg(bank: u32, reg: u32) -> u32 {
-    button::gio_reg(bank, reg)
+pub extern "C" fn pectin_button_pin(fields: PinFields, mux: u32, pull: u32) -> Pin {
+    fields.decode(mux, pull)
 }
 
-// SAFETY: The native pin description and register word are copied by value.
+// SAFETY: The service copies both bank-zero registers before startup.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_pin_fsel(fields: PinFields, mux: u32) -> u32 {
-    fields.fsel(mux)
+pub extern "C" fn pectin_button_line(data: u32, iodir: u32) -> Line {
+    button::line(data, iodir)
 }
 
-// SAFETY: Same checked PinFields layout as the mux decoder.
+// SAFETY: The HID query supplies only scalar attributes and an atomic snapshot.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_pin_pull(fields: PinFields, pull: u32) -> u32 {
-    fields.pull(pull)
-}
-
-// SAFETY: The native driver supplies a copy of the GPIO data word.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_level_is_pressed(data: u32) -> bool {
-    button::level_is_pressed(data)
-}
-
-// SAFETY: The native driver supplies a copy of the direction word.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_line_is_input(iodir: u32) -> bool {
-    button::line_is_input(iodir)
-}
-
-// SAFETY: Both register values are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_bus_reads_valid(data: u32, iodir: u32) -> bool {
-    button::bus_reads_valid(data, iodir)
-}
-
-// SAFETY: The HID service supplies scalar event attributes only.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_copy_event_matches(
+pub extern "C" fn pectin_button_copy_event(
     event_type: u32,
     has_matching: bool,
     page: u32,
     usage: u32,
-) -> bool {
-    button::copy_event_matches(event_type, has_matching, page, usage)
-}
-
-// SAFETY: The returned keyboard event has the checked native layout.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_power_key_event(down: bool) -> HidKeyEvent {
-    button::power_key_event(down)
+    reported: bool,
+) -> HidKeyEvent {
+    button::copy_event(event_type, has_matching, page, usage, reported)
 }
 
 // SAFETY: Scalar boot arguments in, a valid 32-bit Mode out.
@@ -81,53 +65,32 @@ pub extern "C" fn pectin_button_parse_mode(present: bool, value: i32) -> Mode {
     button::parse_mode(present, value)
 }
 
-// SAFETY: The native boot argument and limits are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_button_clamp_u32(
-    present: bool,
-    value: i32,
-    default: u32,
-    lo: u32,
-    hi: u32,
-) -> u32 {
-    button::clamp_u32(present, value, default, lo, hi)
-}
-
 /// # Safety
-/// Exclusively lend the initialized sample history for this call.
-// SAFETY: The driver resets the history before starting the work loop.
+/// Exclusively lend the initialized history before starting the work loop.
+// SAFETY: Both settings come from the native boot argument reader.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_button_reset(samples: &mut Samples, debounce_us: u64) {
-    samples.reset(debounce_us);
-}
-
-/// # Safety
-/// Exclusively lend initialized samples and, if non-null, a disjoint writable
-/// timestamp slot. The reported button level must be passed by value.
-// SAFETY: The work loop owns the history and supplies a local timestamp.
-// The concurrent HID query only accesses the separate native atomic flag.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_button_step(
+pub unsafe extern "C" fn pectin_button_configure(
     samples: &mut Samples,
-    pressed: bool,
-    now_us: u64,
-    reported_pressed: bool,
-    edge_us: Option<&mut MaybeUninit<u64>>,
-) -> Edge {
-    let edge = samples.step(pressed, now_us, reported_pressed);
-    if !matches!(edge, Edge::None)
-        && let Some(out) = edge_us
-    {
-        // Timestamp the first sample of the stable run.
-        out.write(samples.candidate_since_us);
-    }
-    edge
+    has_debounce: bool,
+    debounce: i32,
+    has_poll: bool,
+    poll: i32,
+) -> Timing {
+    samples.configure(has_debounce, debounce, has_poll, poll)
 }
 
 /// # Safety
-/// Exclusively lend initialized counters and supply a valid Edge discriminant.
-// SAFETY: The service work loop records only edges returned by the sampler.
+/// Lend disjoint, initialized history and counters exclusively. The service
+/// reads the reported state atomically and supplies a valid mode by value.
+// SAFETY: The work loop owns both objects until the new edge is published.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_button_on_edge(stats: &mut PressStats, edge: Edge, edge_us: u64) {
-    stats.on_edge(edge, edge_us);
+pub unsafe extern "C" fn pectin_button_poll(
+    samples: &mut Samples,
+    stats: &mut PressStats,
+    data: u32,
+    now_us: u64,
+    reported: bool,
+    mode: Mode,
+) -> Poll {
+    samples.poll(stats, data, now_us, reported, mode)
 }

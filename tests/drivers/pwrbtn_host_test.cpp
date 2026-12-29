@@ -18,6 +18,26 @@ using namespace pectin::pwrbtn;
 
 namespace {
 
+#ifdef PECTIN_RUST_POWER
+// Feed the original contact histories through the same bank-zero sample and
+// work-loop decision as the HID service. The fixture supplies no MMIO or IRQ.
+struct Sampler {
+    Debouncer deb;
+    PressStats stats;
+
+    void reset(uint64_t us) {
+        deb.configure(true, static_cast<int>(us / 1000), false, 0);
+    }
+    Edge step(bool pressed, uint64_t now, uint64_t *edge) {
+        const auto result = deb.poll(stats, pressed ? 0 : kPwrGpioBit, now, Mode::On);
+        if (result.edge != Edge::None) *edge = result.edge_us;
+        return result.edge;
+    }
+};
+#else
+using Sampler = Debouncer;
+#endif
+
 struct Ev {
     Edge e;
     uint64_t at_us;
@@ -34,8 +54,9 @@ struct Line {
 };
 
 std::vector<Ev> run(const Line &line, uint64_t until_us, uint32_t poll_ms = kDefaultPollMs,
-                    uint32_t debounce_ms = kDefaultDebounceMs, uint64_t t0 = 1000000ULL) {
-    Debouncer d;
+                    uint32_t debounce_ms = kDefaultDebounceMs, uint64_t t0 = 1000000ULL,
+                    PressStats *stats = nullptr) {
+    Sampler d;
     d.reset(static_cast<uint64_t>(debounce_ms) * 1000ULL);
     std::vector<Ev> out;
     for (uint64_t t = t0; t <= until_us; t += poll_ms * 1000ULL) {
@@ -43,13 +64,28 @@ std::vector<Ev> run(const Line &line, uint64_t until_us, uint32_t poll_ms = kDef
         const Edge e = d.step(line.at(t), t, &edge);
         if (e != Edge::None) out.push_back({e, edge});
     }
+#ifdef PECTIN_RUST_POWER
+    if (stats) *stats = d.stats;
+#else
+    (void)stats;
+#endif
     return out;
 }
 
 void test_hw_constants() {
     assert(kGioBase == 0x107d508500ULL);
+#ifdef PECTIN_RUST_POWER
+    assert(kGioRegData == 0x04u && kGioRegIodir == 0x08u);
+    assert(kGioBankStride + kGioRegData == 0x24u);
+    const auto level_is_pressed = [](uint32_t data) { return pectin_button_line(data, kPwrGpioBit).pressed; };
+    const auto line_is_input = [](uint32_t dir) { return pectin_button_line(0, dir).input; };
+    const auto bus_reads_valid = [](uint32_t data, uint32_t dir) { return pectin_button_line(data, dir).reachable; };
+    const auto pin_fsel = [](PinFields fields, uint32_t word) { return pectin_button_pin(fields, word, 0).fsel; };
+    const auto pin_pull = [](PinFields fields, uint32_t word) { return pectin_button_pin(fields, 0, word).pull; };
+#else
     assert(gio_reg(0, kGioRegData) == 0x04u && gio_reg(0, kGioRegIodir) == 0x08u);
     assert(gio_reg(1, kGioRegData) == 0x24u);
+#endif
     assert(kPwrGpioBank == 0u && kPwrGpioBit == (1u << 20));
     /* active low: bit 20 clear = pressed */
     assert(level_is_pressed(0x00000000u));
@@ -68,6 +104,12 @@ void test_hw_constants() {
 }
 
 void test_hid_encoding() {
+#ifdef PECTIN_RUST_POWER
+    const auto power_key_event = [](bool down) { return pectin_button_copy_event(3, false, 0, 0, down); };
+    const auto copy_event_matches = [](uint32_t type, bool has, uint32_t page, uint32_t usage) {
+        return pectin_button_copy_event(type, has, page, usage, false).send;
+    };
+#endif
     /* AppleVirtualPlatformButtons (26B131): getPrimaryUsagePage -> 0xc, getPrimaryUsage -> 0x1,
      * _pressPowerButton -> IOHIDEvent::keyboardEvent(ts, 0xc, 0x30, 1, 0), release value 0. */
     assert(kHidPageConsumer == 0x0Cu && kHidUsageConsumerControl == 0x01u && kHidUsagePower == 0x30u);
@@ -84,6 +126,12 @@ void test_hid_encoding() {
 }
 
 void test_bootargs() {
+#ifdef PECTIN_RUST_POWER
+    const auto clamp_u32 = [](bool present, int value, uint32_t def, uint32_t lo, uint32_t hi) {
+        assert(def == kDefaultDebounceMs && lo == kMinDebounceMs && hi == kMaxDebounceMs);
+        return Debouncer{}.configure(present, value, false, 0).debounce_ms;
+    };
+#endif
     assert(parse_mode(false, 0) == Mode::On);
     assert(parse_mode(true, 0) == Mode::Off);
     assert(parse_mode(true, 1) == Mode::On);
@@ -113,7 +161,7 @@ void test_bounce_is_filtered() {
     for (uint64_t t = ms(1990); t < ms(2010); t += ms(4)) l.pressed.push_back({t, t + ms(2)});
     l.pressed.push_back({ms(2010), ms(2310)});
     for (uint64_t t = ms(2310); t < ms(2330); t += ms(4)) l.pressed.push_back({t + ms(1), t + ms(3)});
-    Debouncer d;
+    Sampler d;
     d.reset(ms(kDefaultDebounceMs));
     std::vector<Ev> ev;
     for (uint64_t t = ms(1000); t <= ms(4000); t += ms(1)) { /* 1 kHz sampling sees every bounce */
@@ -133,10 +181,15 @@ void test_glitch_shorter_than_debounce_ignored() {
 
 void test_long_hold_single_pair() {
     Line l{{{ms(2000), ms(12000)}}}; /* 10 s hold: one press, one release, nothing in between */
+#ifdef PECTIN_RUST_POWER
+    PressStats s;
+    auto ev = run(l, ms(14000), kDefaultPollMs, kDefaultDebounceMs, 1000000ULL, &s);
+#else
     auto ev = run(l, ms(14000));
-    assert(ev.size() == 2 && ev[0].e == Edge::Press && ev[1].e == Edge::Release);
     PressStats s;
     for (auto &e : ev) s.on_edge(e.e, e.at_us);
+#endif
+    assert(ev.size() == 2 && ev[0].e == Edge::Press && ev[1].e == Edge::Release);
     assert(s.presses == 1u && s.last_hold_ms == 10000u);
 }
 

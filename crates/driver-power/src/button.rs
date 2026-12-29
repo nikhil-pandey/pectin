@@ -1,12 +1,7 @@
 //! BCM2712 power button policy from drivers/power/pwrbtn_bcm2712.hpp.
 #![forbid(unsafe_code)]
 
-const GIO_BANK_STRIDE: u32 = 0x20;
 const PWR_GPIO_BIT: u32 = 1 << 20;
-
-pub fn gio_reg(bank: u32, reg: u32) -> u32 {
-    bank.wrapping_mul(GIO_BANK_STRIDE).wrapping_add(reg)
-}
 
 #[repr(C)]
 pub struct PinFields {
@@ -16,28 +11,40 @@ pub struct PinFields {
     pub pull_shift: u32,
 }
 
-impl PinFields {
-    pub fn fsel(&self, mux: u32) -> u32 {
-        mux.wrapping_shr(self.mux_shift) & 0xf
-    }
+#[repr(C)]
+pub struct Pin {
+    pub fsel: u32,
+    pub pull: u32,
+}
 
-    pub fn pull(&self, pull: u32) -> u32 {
-        pull.wrapping_shr(self.pull_shift) & 0x3
+impl PinFields {
+    pub fn decode(&self, mux: u32, pull: u32) -> Pin {
+        Pin {
+            fsel: mux.wrapping_shr(self.mux_shift) & 0xf,
+            pull: pull.wrapping_shr(self.pull_shift) & 0x3,
+        }
     }
 }
 
 // The PMIC drives PWR_GPIO low while the button is held.
-pub fn level_is_pressed(data: u32) -> bool {
+fn level_is_pressed(data: u32) -> bool {
     data & PWR_GPIO_BIT == 0
 }
 
-pub fn line_is_input(iodir: u32) -> bool {
-    iodir & PWR_GPIO_BIT != 0
+#[repr(C)]
+pub struct Line {
+    pub reachable: bool,
+    pub input: bool,
+    pub pressed: bool,
 }
 
-pub fn bus_reads_valid(data: u32, iodir: u32) -> bool {
-    // An unreachable GPIO block returns all ones for both registers.
-    data != u32::MAX || iodir != u32::MAX
+pub fn line(data: u32, iodir: u32) -> Line {
+    Line {
+        // An unreachable GPIO block returns all ones for both registers.
+        reachable: data != u32::MAX || iodir != u32::MAX,
+        input: iodir & PWR_GPIO_BIT != 0,
+        pressed: level_is_pressed(data),
+    }
 }
 
 // AppleVirtualPlatformButtons in 26B131 reports Consumer/Power keyboard events.
@@ -45,22 +52,31 @@ const KEYBOARD: u32 = 3;
 const CONSUMER: u32 = 0x0c;
 const POWER: u32 = 0x30;
 
-pub fn copy_event_matches(event_type: u32, has_matching: bool, page: u32, usage: u32) -> bool {
-    event_type == KEYBOARD && (!has_matching || (page == CONSUMER && usage == POWER))
-}
-
 #[repr(C)]
 pub struct HidKeyEvent {
     pub page: u32,
     pub usage: u32,
     pub down: bool,
+    pub send: bool,
 }
 
-pub fn power_key_event(down: bool) -> HidKeyEvent {
+pub fn copy_event(
+    event_type: u32,
+    has_matching: bool,
+    page: u32,
+    usage: u32,
+    down: bool,
+) -> HidKeyEvent {
+    let matches = event_type == KEYBOARD && (!has_matching || (page == CONSUMER && usage == POWER));
+    power_key_event(down, matches)
+}
+
+fn power_key_event(down: bool, send: bool) -> HidKeyEvent {
     HidKeyEvent {
         page: CONSUMER,
         usage: POWER,
         down,
+        send,
     }
 }
 
@@ -79,7 +95,7 @@ pub fn parse_mode(present: bool, value: i32) -> Mode {
     }
 }
 
-pub fn clamp_u32(present: bool, value: i32, default: u32, lo: u32, hi: u32) -> u32 {
+fn clamp_u32(present: bool, value: i32, default: u32, lo: u32, hi: u32) -> u32 {
     if !present {
         default
     } else if value < lo as i32 {
@@ -92,10 +108,26 @@ pub fn clamp_u32(present: bool, value: i32, default: u32, lo: u32, hi: u32) -> u
 }
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 pub enum Edge {
     None = 0,
     Press = 1,
     Release = 2,
+}
+
+#[repr(C)]
+pub struct Timing {
+    pub debounce_ms: u32,
+    pub poll_ms: u32,
+}
+
+#[repr(C)]
+pub struct Poll {
+    pub edge_us: u64,
+    pub key: HidKeyEvent,
+    pub edge: Edge,
+    pub just_armed: bool,
+    pub pending: bool,
 }
 
 // Only the work loop updates this history. The HID service can query the
@@ -111,14 +143,54 @@ pub struct Samples {
 }
 
 impl Samples {
-    pub fn reset(&mut self, debounce_us: u64) {
+    pub fn configure(
+        &mut self,
+        has_debounce: bool,
+        debounce: i32,
+        has_poll: bool,
+        poll: i32,
+    ) -> Timing {
+        let debounce_ms = clamp_u32(has_debounce, debounce, 50, 10, 200);
         *self = Self {
-            debounce_us,
+            debounce_us: u64::from(debounce_ms) * 1_000,
             ..Self::default()
         };
+        Timing {
+            debounce_ms,
+            poll_ms: clamp_u32(has_poll, poll, 20, 5, 25),
+        }
     }
 
-    pub fn step(&mut self, pressed: bool, now_us: u64, reported_pressed: bool) -> Edge {
+    pub fn poll(
+        &mut self,
+        stats: &mut PressStats,
+        data: u32,
+        now_us: u64,
+        reported: bool,
+        mode: Mode,
+    ) -> Poll {
+        let armed = self.armed;
+        let edge = self.step(level_is_pressed(data), now_us, reported);
+        let edge_us = self.candidate_since_us;
+        stats.on_edge(edge, edge_us);
+        let down = match edge {
+            Edge::None => reported,
+            Edge::Press => true,
+            Edge::Release => false,
+        };
+        Poll {
+            edge_us,
+            key: power_key_event(
+                down,
+                matches!(mode, Mode::On) && !matches!(edge, Edge::None),
+            ),
+            edge,
+            just_armed: !armed && self.armed,
+            pending: !self.armed || self.candidate_pressed != down,
+        }
+    }
+
+    fn step(&mut self, pressed: bool, now_us: u64, reported_pressed: bool) -> Edge {
         if !self.have_sample || pressed != self.candidate_pressed {
             self.have_sample = true;
             self.candidate_pressed = pressed;
