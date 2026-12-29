@@ -83,18 +83,23 @@ pub(super) struct Commands<'a> {
     #[cfg(feature = "comparison")]
     switch: unsafe extern "C" fn(Frame, bool, bool, &mut [SurfaceRef; 2]),
     #[cfg(not(feature = "comparison"))]
-    reads: unsafe extern "C" fn(Draw) -> crate::geometry_ffi::ReadInputs,
+    fields: unsafe extern "C" fn(Draw) -> super::inputs::Inputs,
     #[cfg(feature = "comparison")]
     raster: unsafe extern "C" fn(Draw, u32) -> Raster,
     #[cfg(not(feature = "comparison"))]
     raster: unsafe extern "C" fn(Draw) -> crate::stage::Draw,
+    #[cfg(feature = "comparison")]
     settings: unsafe extern "C" fn(Draw, &Stages, i32, i32) -> Pipeline,
     #[cfg(feature = "comparison")]
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
     #[cfg(not(feature = "comparison"))]
     blur_source: unsafe extern "C" fn(Draw) -> crate::geometry::BlurSource,
+    #[cfg(feature = "comparison")]
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
+    #[cfg(feature = "comparison")]
     pipeline: unsafe extern "C" fn(u64) -> Handle,
+    #[cfg(not(feature = "comparison"))]
+    pipelines: &'a crate::pipeline_ffi::Pipelines,
     job: &'a DrawJob,
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
     blur: &'a Blur,
@@ -119,7 +124,7 @@ struct Encoder<'a> {
     #[cfg(not(feature = "comparison"))]
     target: &'a Target,
     #[cfg(not(feature = "comparison"))]
-    reads: crate::geometry_ffi::ReadInputs,
+    fields: super::inputs::Inputs,
 }
 
 impl Renderer for Encoder<'_> {
@@ -137,7 +142,7 @@ impl Renderer for Encoder<'_> {
         {
             let area = if track {
                 // SAFETY: Only image and blur stages use the first UV set.
-                unsafe { self.reads.area(blur) }
+                unsafe { self.fields.area(blur) }
             } else {
                 None
             };
@@ -145,11 +150,11 @@ impl Renderer for Encoder<'_> {
             // SAFETY: Stages resolves at most two slots. Their identities
             // remain live and independent of the jobs through the switch.
             unsafe {
-                self.reads.references(prefix);
+                self.fields.references(prefix);
                 self.ops
                     .textures
                     .order
-                    .switch_target(self.target, self.reads.dst, prefix, area);
+                    .switch_target(self.target, self.fields.dst, prefix, area);
             }
         }
         reads
@@ -167,6 +172,7 @@ impl Renderer for Encoder<'_> {
         unsafe { (self.ops.raster)(self.draw) }.raster(limit)
     }
 
+    #[cfg(feature = "comparison")]
     fn settings(&self, raster: &Raster) -> Pipeline {
         // SAFETY: Both blend modes come from this draw's accepted raster.
         unsafe {
@@ -176,6 +182,16 @@ impl Renderer for Encoder<'_> {
                 raster.hardware_blend,
                 raster.shader_blend,
             )
+        }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    fn settings(&self, raster: &Raster) -> Pipeline {
+        // SAFETY: The raster and normalized stages belong to this draw.
+        // The diagnostic switch cache is available under the lock.
+        unsafe {
+            self.fields
+                .settings(self.stages, raster, &self.ops.textures.order.driver())
         }
     }
 
@@ -195,9 +211,10 @@ impl Renderer for Encoder<'_> {
             return false;
         }
         // SAFETY: The eligible source and its geometry stay live through measurement.
-        unsafe { self.reads.crop(crop) }
+        unsafe { self.fields.crop(crop) }
     }
 
+    #[cfg(feature = "comparison")]
     fn keys(&mut self) -> (u64, u32, bool) {
         let mut blocks = 0;
         let mut unbounded = false;
@@ -206,9 +223,33 @@ impl Renderer for Encoder<'_> {
         (key, blocks, unbounded)
     }
 
+    #[cfg(not(feature = "comparison"))]
+    fn keys(&mut self) -> (u64, u32, bool) {
+        // SAFETY: The validated target and switch cache stay live under g_lock.
+        let jobs = unsafe { self.ops.textures.order.driver() };
+        // SAFETY: The native client retains the target's active flags.
+        let unbounded = unsafe { self.fields.unbounded() };
+        // SAFETY: Normalized stages select only active slots. The projection
+        // reads no program table entries while assigning IDs for this draw.
+        let (key, blocks) = unsafe {
+            self.ops.pipelines.keys(self.stages, |slot, format| {
+                self.fields.texture(slot, format, &jobs)
+            })
+        };
+        (key, blocks, unbounded)
+    }
+
     fn pipeline(&mut self, key: u64) -> Handle {
+        #[cfg(feature = "comparison")]
         // SAFETY: The native cache retains a compiled pipeline for the draw.
-        unsafe { (self.ops.pipeline)(key) }
+        unsafe {
+            (self.ops.pipeline)(key)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The program assignment finished before this locked lookup.
+        unsafe {
+            self.ops.pipelines.lookup(key)
+        }
     }
 
     fn action(&self, plan: &Plan, inputs: &Inputs, room: Room, readers: &Pending) -> Action {
@@ -368,7 +409,7 @@ pub(super) unsafe fn record(
         #[cfg(not(feature = "comparison"))]
         // SAFETY: The draw lends addresses without accessing inactive
         // texture or vertex data. The frame retains them through recording.
-        reads: unsafe { (ops.reads)(draw) },
+        fields: unsafe { (ops.fields)(draw) },
     };
     render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
 }
@@ -455,14 +496,14 @@ const _: () = {
     assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0);
-    assert!(offset_of!(Ops, raster) == 16 && offset_of!(Ops, settings) == 24);
-    assert!(offset_of!(Ops, keys) == 40);
-    assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
-    assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
-    assert!(offset_of!(Ops, trace) == 96 && size_of::<Ops>() == 104);
+    assert!(offset_of!(Ops, raster) == 16);
     #[cfg(feature = "comparison")]
     {
-        assert!(offset_of!(Ops, switch) == 8 && offset_of!(Ops, crop) == 32);
+        assert!(offset_of!(Ops, switch) == 8 && offset_of!(Ops, settings) == 24);
+        assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
+        assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
+        assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
+        assert!(offset_of!(Ops, trace) == 96 && size_of::<Ops>() == 104);
         assert!(size_of::<Blur>() == 48);
         assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
         assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
@@ -470,9 +511,12 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, reads) == 8 && offset_of!(Ops, blur_source) == 32);
+        assert!(offset_of!(Ops, fields) == 8 && offset_of!(Ops, blur_source) == 24);
+        assert!(offset_of!(Ops, pipelines) == 32 && offset_of!(Ops, job) == 40);
+        assert!(offset_of!(Ops, emit) == 48 && offset_of!(Ops, blur) == 56);
+        assert!(offset_of!(Ops, trace) == 80 && size_of::<Ops>() == 88);
         assert!(size_of::<Blur>() == 32);
         assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
-        assert!(offset_of!(Ops, pixels) == 80 && offset_of!(Ops, coverage) == 88);
+        assert!(offset_of!(Ops, pixels) == 64 && offset_of!(Ops, coverage) == 72);
     }
 };

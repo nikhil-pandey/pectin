@@ -30,7 +30,10 @@ struct Operations<'a> {
     begin: unsafe extern "C" fn(Client) -> bool,
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
     job: &'a DrawJob,
+    #[cfg(feature = "comparison")]
     pipeline: unsafe extern "C" fn(u64) -> Handle,
+    #[cfg(not(feature = "comparison"))]
+    pipelines: &'a crate::pipeline_ffi::Pipelines,
     #[cfg(feature = "comparison")]
     encode: unsafe extern "C" fn(&Bindings, &Quad) -> bool,
     #[cfg(feature = "comparison")]
@@ -104,8 +107,17 @@ impl Request for Call<'_> {
     }
 
     fn pipeline(&self, key: u64) -> Handle {
+        #[cfg(feature = "comparison")]
         // SAFETY: A prior room check selected the dedicated copy key.
-        unsafe { (self.ops.pipeline)(key) }
+        unsafe {
+            (self.ops.pipeline)(key)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The caller holds the compositor lock, with both cache
+        // tables available for the dedicated scanout pipeline.
+        unsafe {
+            self.ops.pipelines.lookup(key)
+        }
     }
 
     fn encode(&self, bindings: &Bindings, quad: &Quad) -> bool {
@@ -254,7 +266,7 @@ const _: () = {
     #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, copy) == 48 && offset_of!(Ops, job) == 56);
-        assert!(offset_of!(Ops, pipeline) == 64 && offset_of!(Ops, vertices) == 72);
+        assert!(offset_of!(Ops, pipelines) == 64 && offset_of!(Ops, vertices) == 72);
         assert!(offset_of!(Ops, twin) == 80 && size_of::<Ops>() == 88);
     }
 };

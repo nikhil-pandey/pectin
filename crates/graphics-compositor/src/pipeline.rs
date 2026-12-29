@@ -4,26 +4,27 @@
 use crate::compositor::{RGBA16F, RGBA16F_RAW, XR10, XR10_1P, XR10_2P};
 use crate::stage::{BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, VBLUR};
 
+#[derive(Default)]
 #[repr(C)]
 pub struct Pipeline {
     pub(crate) op: i32,
     pub(crate) inputs: [u32; 2],
-    formats: [u32; 2],
-    linear: [u32; 2],
+    pub(crate) formats: [u32; 2],
+    pub(crate) linear: [u32; 2],
     pub(crate) target: i32,
-    hardware_blend: u32,
-    shader_blend: u32,
-    texture_fn: u32,
-    taps: i32,
-    divide_alpha: u32,
-    symmetry: u32,
-    variable: [f32; 4],
-    edge: u32,
-    trim: u32,
-    copy: [f32; 4],
-    size: [u32; 2],
-    glass_matrix: u32,
-    glass_complement: f32,
+    pub(crate) hardware_blend: u32,
+    pub(crate) shader_blend: u32,
+    pub(crate) texture_fn: u32,
+    pub(crate) taps: i32,
+    pub(crate) divide_alpha: u32,
+    pub(crate) symmetry: u32,
+    pub(crate) variable: [f32; 4],
+    pub(crate) edge: u32,
+    pub(crate) trim: u32,
+    pub(crate) copy: [f32; 4],
+    pub(crate) size: [u32; 2],
+    pub(crate) glass_matrix: u32,
+    pub(crate) glass_complement: f32,
 }
 
 const _: () = {
@@ -164,10 +165,10 @@ pub(crate) fn video_texels(
 
 #[repr(C)]
 pub(crate) struct Texture {
-    program: u32,
-    next_mix: f32,
-    clamp: bool,
-    texels: bool,
+    pub(crate) program: u32,
+    pub(crate) next_mix: f32,
+    pub(crate) clamp: bool,
+    pub(crate) texels: bool,
 }
 
 const _: () = {

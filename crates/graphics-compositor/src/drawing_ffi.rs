@@ -5,6 +5,8 @@
     reason = "Native texture storage and synchronous compositor operations"
 )]
 
+#[cfg(not(feature = "comparison"))]
+pub(crate) mod inputs;
 mod render;
 
 use crate::batch::SyncHistory;

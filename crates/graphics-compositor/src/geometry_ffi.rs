@@ -3,7 +3,7 @@
 
 use crate::geometry::{self, MAX_TRIANGLES, Point, Rect};
 #[cfg(not(feature = "comparison"))]
-use crate::{batch::SurfaceRef, order::Raster};
+use crate::{batch::SurfaceRef, drawing_ffi::inputs::Inputs, order::Raster};
 #[cfg(feature = "comparison")]
 use core::mem::MaybeUninit;
 
@@ -16,7 +16,7 @@ unsafe extern "C" {
 // Access only the fields used by this operation. Inactive attributes and
 // rejected vertices need not contain initialized floats.
 #[repr(C)]
-struct Vertex {
+pub(crate) struct Vertex {
     xy: Point,
     uv: Point,
     unused: [f32; 6],
@@ -48,53 +48,8 @@ unsafe extern "C" fn pectin_tracks_read(
     )
 }
 
-// Checked prefix of mfws_surface. Read fields through raw pointers, never
-// borrow the whole prefix, even for an active texture.
 #[cfg(not(feature = "comparison"))]
-#[repr(C)]
-struct ReadSurface {
-    reference: SurfaceRef,
-    va: u32,
-    offset: u32,
-    width: u32,
-    height: u32,
-    pitch: u32,
-    layout: [u32; 3],
-    normalized: i32,
-    sampling: [u32; 5],
-    next_mix: f32,
-}
-
-#[cfg(not(feature = "comparison"))]
-#[repr(C)]
-pub(crate) struct ReadInputs {
-    pub(crate) dst: SurfaceRef,
-    textures: [*const ReadSurface; 2],
-    vertices: *const *const Vertex,
-    count: *const u32,
-    offsets: *const Point,
-    taps: *const i32,
-    valid: *const *const u8,
-    scale: extern "C" fn(f32, f32, f32) -> f32,
-}
-
-#[cfg(not(feature = "comparison"))]
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<ReadSurface>() == 68 && align_of::<ReadSurface>() == 4);
-    assert!(offset_of!(ReadSurface, reference) == 0 && offset_of!(ReadSurface, va) == 8);
-    assert!(offset_of!(ReadSurface, offset) == 12 && offset_of!(ReadSurface, width) == 16);
-    assert!(offset_of!(ReadSurface, height) == 20 && offset_of!(ReadSurface, pitch) == 24);
-    assert!(offset_of!(ReadSurface, normalized) == 40 && offset_of!(ReadSurface, next_mix) == 64);
-    assert!(size_of::<ReadInputs>() == 72 && align_of::<ReadInputs>() == 8);
-    assert!(offset_of!(ReadInputs, dst) == 0 && offset_of!(ReadInputs, textures) == 8);
-    assert!(offset_of!(ReadInputs, vertices) == 24 && offset_of!(ReadInputs, count) == 32);
-    assert!(offset_of!(ReadInputs, offsets) == 40 && offset_of!(ReadInputs, taps) == 48);
-    assert!(offset_of!(ReadInputs, valid) == 56 && offset_of!(ReadInputs, scale) == 64);
-};
-
-#[cfg(not(feature = "comparison"))]
-impl ReadInputs {
+impl Inputs {
     /// # Safety
     /// Lend a live draw with initialized identities through the last
     /// texture slot, including any intervening slot without a sampler.

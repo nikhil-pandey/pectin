@@ -261,6 +261,7 @@ read_switches(uint8_t *bytes, size_t capacity)
 
 static struct pectin_switches g_switches;
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 mfws_off(const char *word)
 {
@@ -268,6 +269,7 @@ mfws_off(const char *word)
       return false;
    return pectin_ws_off(&g_switches, mf_perf_now_ns(), word, read_switches);
 }
+#endif
 
 static const struct pectin_order g_order;
 
@@ -360,12 +362,24 @@ compile_pipe(uint32_t slot, uint64_t key, struct pectin_compile_plan plan)
    return ok;
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static const struct mf_render_pipeline *
 get_pipe(uint64_t key)
 {
    const uint32_t slot = pectin_cached_pipeline(g_pipe_slots, key, compile_pipe);
    return slot < PECTIN_PIPELINE_SLOTS ? &g_pipes[slot] : NULL;
 }
+#else
+static const struct mf_render_pipeline *
+pipeline_at(uint32_t slot)
+{
+   return &g_pipes[slot];
+}
+
+static const struct pectin_pipelines g_pipelines = {
+   .programs = &g_cprogs, .slots = &g_pipe_slots, .compile = compile_pipe, .at = pipeline_at,
+};
+#endif
 
 /* ---- batches ---------------------------------------------------------------- */
 
@@ -942,17 +956,6 @@ select_target(void *context, bool track, bool blur, struct mfws_ref reads[2])
    switch_target_locked(&d->dst, ref_of(&d->dst), (uint64_t)d->dst.width * d->dst.height,
                         reads, frame->stages.ntex, &area);
 }
-#else
-static struct pectin_read_inputs
-read_inputs(const struct mfws_draw *d)
-{
-   return (struct pectin_read_inputs){
-      .dst = ref_of(&d->dst), .textures = {&d->tex[0], &d->tex[1]},
-      .vertices = &d->verts, .count = &d->count, .offsets = d->blur_off, .taps = &d->blur_taps,
-      .valid = &d->vok, .scale = scale_and_add,
-   };
-}
-#endif
 
 static uint64_t
 draw_keys(void *context, uint32_t *blocks, bool *unbounded)
@@ -962,6 +965,20 @@ draw_keys(void *context, uint32_t *blocks, bool *unbounded)
    *unbounded = d->dst.fmt == MFWS_FMT_RGBA16F && d->unbounded;
    return texture_keys(g_cprogs, d, &frame->stages, blocks);
 }
+#else
+static struct pectin_draw_fields
+draw_fields(const struct mfws_draw *d)
+{
+   return (struct pectin_draw_fields){
+      .dst = ref_of(&d->dst), .textures = {&d->tex[0], &d->tex[1]},
+      .vertices = &d->verts, .count = &d->count, .offsets = d->blur_off, .taps = &d->blur_taps,
+      .valid = &d->vok, .scale = scale_and_add, .format = d->dst.fmt, .texture_fn = d->texfn,
+      .divide_alpha = &d->blur_div_a, .symmetry = &d->blur_sym, .variable = d->vb,
+      .edge = &d->copy_edge, .copy = d->copy_rc, .glass_matrix = &d->glass_cm_ok,
+      .glass_complement = &d->glass_mlc, .unbounded = &d->unbounded,
+   };
+}
+#endif
 
 static uint32_t
 emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bound *bound,
@@ -1095,14 +1112,14 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 }
 
 static const struct pectin_render_ops g_render = {
-   .textures = &g_textures, .settings = pipeline_settings,
-   .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
+   .textures = &g_textures, .job = &g_draw_job,
    .emit = emit_draw, .blur = &g_blur,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .settings = pipeline_settings, .keys = draw_keys, .pipeline = get_pipe,
    .select_target = select_target, .raster = raster_plan, .crop = blur_region,
    .encode = encode_draw, .destroy = destroy_recording,
 #else
-   .reads = read_inputs, .raster = raster_fields, .blur_source = blur_source,
+   .fields = draw_fields, .raster = raster_fields, .blur_source = blur_source, .pipelines = &g_pipelines,
    .pixels = draw_pixels, .coverage = coverage_inputs,
 #endif
    .trace = trace_blur,
@@ -1233,11 +1250,12 @@ destroy_scanout(bool reset_twin)
 static const struct pectin_scanout_ops g_scanout = {
    .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
    .target = target_key, .scanout = scanout_storage, .copy = copy_scanout,
-   .job = &g_draw_job, .pipeline = get_pipe,
+   .job = &g_draw_job,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .pipeline = get_pipe,
    .begin = begin_scanout, .encode = encode_scanout, .store = store_scanout, .destroy = destroy_scanout,
 #else
-   .vertices = write_scanout, .twin = &g_batch.twin_bo,
+   .pipelines = &g_pipelines, .vertices = write_scanout, .twin = &g_batch.twin_bo,
 #endif
 };
 

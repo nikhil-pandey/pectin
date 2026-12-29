@@ -25,8 +25,24 @@ _Static_assert(sizeof(struct pectin_compile_plan) == 4 && _Alignof(struct pectin
                "compile plan");
 
 typedef bool (*pectin_compile_fn)(uint32_t slot, uint64_t key, struct pectin_compile_plan plan);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 uint32_t pectin_cached_pipeline(struct pectin_pipeline_slot slots[PECTIN_PIPELINE_SLOTS], uint64_t key,
                                 pectin_compile_fn compile);
+#else
+/* Both tables are initialized and exclusively available under g_lock.
+ * Compilation may inspect the program table, never the cache metadata.
+ * The returned native pipeline stays at its slot through all GPU uses. */
+struct pectin_pipelines {
+   uint32_t (*programs)[31];
+   struct pectin_pipeline_slot (*slots)[PECTIN_PIPELINE_SLOTS];
+   pectin_compile_fn compile;
+   const struct mf_render_pipeline *(*at)(uint32_t slot);
+};
+_Static_assert(sizeof(struct pectin_pipelines) == 32 && _Alignof(struct pectin_pipelines) == 8 &&
+               offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
+               offsetof(struct pectin_pipelines, compile) == 16 && offsetof(struct pectin_pipelines, at) == 24,
+               "pipeline operations");
+#endif
 
 struct pectin_pipeline {
    int op;
@@ -62,6 +78,7 @@ _Static_assert(offsetof(struct pectin_pipeline, size) == 96, "pipeline.size");
 _Static_assert(offsetof(struct pectin_pipeline, glass_matrix) == 104, "pipeline.glass_matrix");
 _Static_assert(offsetof(struct pectin_pipeline, glass_complement) == 108, "pipeline.glass_complement");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_key_texture {
    uint32_t program;
    float next_mix;
@@ -139,4 +156,5 @@ texture_keys(uint32_t table[31], const struct mfws_draw *d, const struct stage_d
 {
    return pectin_texture_keys(table, n, d, key_texture, blocks);
 }
+#endif
 #endif

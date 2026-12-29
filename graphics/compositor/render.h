@@ -24,10 +24,11 @@ struct pectin_blur_ops {
 
 #ifndef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_blur_source;
-/* All pointers are borrowed from the locked client draw. An unused slot
- * or field may be uninitialized, so project addresses before read tracking.
+/* stage_fields and destination_fields have already validated texture_fn
+ * and format. All pointers are borrowed from the locked client draw. Unused
+ * fields may be uninitialized, so project addresses before read tracking.
  * Only the blur crop filters vertices and uses native FP contraction. */
-struct pectin_read_inputs {
+struct pectin_draw_fields {
    struct mfws_ref dst;
    const struct mfws_surface *textures[2];
    const struct mfws_vertex *const *vertices;
@@ -36,10 +37,18 @@ struct pectin_read_inputs {
    const int *taps;
    const uint8_t *const *valid;
    float (*scale)(float, float, float);
+   int format, texture_fn;
+   const int *divide_alpha, *symmetry;
+   const float *variable;
+   const int *edge;
+   const float *copy;
+   const int *glass_matrix;
+   const float *glass_complement;
+   const int *unbounded;
 };
-_Static_assert(sizeof(struct pectin_read_inputs) == 72 && _Alignof(struct pectin_read_inputs) == 8,
-               "read inputs");
-#define CHECK_READ(field, offset) _Static_assert(offsetof(struct pectin_read_inputs, field) == offset, #field)
+_Static_assert(sizeof(struct pectin_draw_fields) == 144 && _Alignof(struct pectin_draw_fields) == 8,
+               "draw inputs");
+#define CHECK_READ(field, offset) _Static_assert(offsetof(struct pectin_draw_fields, field) == offset, #field)
 CHECK_READ(dst, 0);
 CHECK_READ(textures, 8);
 CHECK_READ(vertices, 24);
@@ -48,6 +57,16 @@ CHECK_READ(offsets, 40);
 CHECK_READ(taps, 48);
 CHECK_READ(valid, 56);
 CHECK_READ(scale, 64);
+CHECK_READ(format, 72);
+CHECK_READ(texture_fn, 76);
+CHECK_READ(divide_alpha, 80);
+CHECK_READ(symmetry, 88);
+CHECK_READ(variable, 96);
+CHECK_READ(edge, 104);
+CHECK_READ(copy, 112);
+CHECK_READ(glass_matrix, 120);
+CHECK_READ(glass_complement, 128);
+CHECK_READ(unbounded, 136);
 #undef CHECK_READ
 #define CHECK_SOURCE(field, offset) _Static_assert(offsetof(struct mfws_surface, field) == offset, #field)
 CHECK_SOURCE(handle, 0);
@@ -58,7 +77,14 @@ CHECK_SOURCE(width, 16);
 CHECK_SOURCE(height, 20);
 CHECK_SOURCE(pitch, 24);
 CHECK_SOURCE(normalized, 40);
+CHECK_SOURCE(linear, 44);
 CHECK_SOURCE(next_mix, 64);
+CHECK_SOURCE(c_width, 96);
+CHECK_SOURCE(c_height, 100);
+CHECK_SOURCE(ycc, 104);
+CHECK_SOURCE(cprog, 152);
+CHECK_SOURCE(cparams, 160);
+CHECK_SOURCE(cclamp, 168);
 #undef CHECK_SOURCE
 
 /* Borrow the original client vertices and exclusive scratch rectangles
@@ -85,18 +111,16 @@ struct pectin_render_ops {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*select_target)(void *, bool track, bool blur, struct mfws_ref reads[2]);
    struct pectin_raster (*raster)(const struct mfws_draw *, uint32_t limit);
-#else
-   struct pectin_read_inputs (*reads)(const struct mfws_draw *);
-   struct pectin_raster_fields (*raster)(const struct mfws_draw *);
-#endif
    struct pectin_pipeline (*settings)(const struct mfws_draw *, const struct stage_draw *, int hw, int sb);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*crop)(const struct mfws_draw *, struct blur_region *);
-#else
-   struct pectin_blur_source (*blur_source)(const struct mfws_draw *);
-#endif
    uint64_t (*keys)(void *, uint32_t *blocks, bool *unbounded);
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
+#else
+   struct pectin_draw_fields (*fields)(const struct mfws_draw *);
+   struct pectin_raster_fields (*raster)(const struct mfws_draw *);
+   struct pectin_blur_source (*blur_source)(const struct mfws_draw *);
+   const struct pectin_pipelines *pipelines;
+#endif
    const struct pectin_draw_job *job;
    uint32_t (*emit)(void *, const struct pectin_raster *, const struct pectin_bound *,
                     const struct pectin_selected *, uint32_t bytes, uint64_t key, struct mf_rect *clip);
@@ -156,24 +180,30 @@ CHECK_OP(submit, 24);
 _Static_assert(_Alignof(struct pectin_render_ops) == 8, "render operations");
 CHECK_OP(textures, 0);
 CHECK_OP(raster, 16);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_OP(select_target, 8);
 CHECK_OP(settings, 24);
+CHECK_OP(crop, 32);
 CHECK_OP(keys, 40);
 CHECK_OP(pipeline, 48);
 CHECK_OP(job, 56);
 CHECK_OP(emit, 64);
 CHECK_OP(blur, 72);
-_Static_assert(sizeof(struct pectin_render_ops) == 104, "render operations");
+_Static_assert(sizeof(struct pectin_render_ops) == 104, "scripted render operations");
 CHECK_OP(trace, 96);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_OP(select_target, 8);
-CHECK_OP(crop, 32);
 CHECK_OP(encode, 80);
 CHECK_OP(destroy, 88);
 #else
-CHECK_OP(reads, 8);
-CHECK_OP(blur_source, 32);
-CHECK_OP(pixels, 80);
-CHECK_OP(coverage, 88);
+CHECK_OP(fields, 8);
+CHECK_OP(blur_source, 24);
+CHECK_OP(pipelines, 32);
+CHECK_OP(job, 40);
+CHECK_OP(emit, 48);
+CHECK_OP(blur, 56);
+CHECK_OP(pixels, 64);
+CHECK_OP(coverage, 72);
+CHECK_OP(trace, 80);
+_Static_assert(sizeof(struct pectin_render_ops) == 88, "render operations");
 #endif
 #undef CHECK_OP
 #endif

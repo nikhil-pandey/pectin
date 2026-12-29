@@ -39,8 +39,8 @@ struct pectin_ws_failure pectin_ws_failure(struct pectin_recovery *, struct pect
 struct pectin_order;
 struct drawn;
 struct pectin_ws_failure pectin_ws_failed_job(const struct pectin_order *, struct drawn *, struct pectin_recovery *);
-#endif
 bool pectin_ws_off(struct pectin_switches *, uint64_t now, const char *word, void (*read)(uint8_t *, size_t));
+#endif
 
 void pectin_ws_drawn(uint32_t vertices, bool clear);
 bool pectin_ws_end_encoding(struct pectin_status);

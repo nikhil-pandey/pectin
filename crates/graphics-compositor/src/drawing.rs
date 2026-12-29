@@ -17,11 +17,11 @@ use core::ffi::CStr;
 
 #[repr(C)]
 pub struct Stages {
-    op: i32,
-    inputs: [i32; 2],
+    pub(crate) op: i32,
+    pub(crate) inputs: [i32; 2],
     pub(crate) count: i32,
-    used: [bool; 2],
-    formats: [i32; 2],
+    pub(crate) used: [bool; 2],
+    pub(crate) formats: [i32; 2],
 }
 
 impl Stages {

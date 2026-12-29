@@ -4,14 +4,16 @@
     reason = "Compositor runtime state and native I/O callbacks"
 )]
 
-use crate::runtime::{self, Path, Startup, Statistics, Switches};
+use crate::runtime::{self, Path, Startup, Statistics};
 use crate::submission::{Recovery, Slots};
 #[cfg(feature = "comparison")]
 use crate::{
-    runtime::Failure,
+    runtime::{Failure, Switches},
     schedule::{HeldClear, Status},
 };
-use core::ffi::{CStr, c_char, c_void};
+#[cfg(feature = "comparison")]
+use core::ffi::CStr;
+use core::ffi::{c_char, c_void};
 
 #[cfg(feature = "comparison")]
 type Clock = unsafe extern "C" fn() -> u64;
@@ -111,6 +113,7 @@ unsafe extern "C" fn pectin_ws_failure(
     runtime::failure(recovery, held, now)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend initialized switch storage exclusively under g_lock. The word must
 /// be a separate, nonempty, NUL-terminated switch name. The synchronous reader may write

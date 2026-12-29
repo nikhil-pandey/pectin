@@ -21,8 +21,10 @@ extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
     i32::from(crate::color::program_supported(program))
 }
 
+#[cfg(feature = "comparison")]
 type Off = unsafe extern "C" fn(*const core::ffi::c_char) -> bool;
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the synchronous switch reader, accepting a static C string.
 // SAFETY: Unique definition of the pipeline.h export.
@@ -32,8 +34,10 @@ unsafe extern "C" fn pectin_copy_trim(op: i32, edge: u32, format: i32, off: Off)
     pipeline::copy_trim(op, edge, format, || unsafe { off(c"copytrim".as_ptr()) })
 }
 
+#[cfg(feature = "comparison")]
 type Draw = *const core::ffi::c_void;
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the initialized program table exclusively under g_lock, disjoint
 /// from the normalized stages, live draw and output. The synchronous native
@@ -56,6 +60,7 @@ unsafe extern "C" fn pectin_texture_keys(
     key
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The caller lends a two-plane texture's inline matrix. Only coefficients
 /// reached by the filter checks must be initialized. The switch reader
@@ -84,6 +89,55 @@ unsafe extern "C" fn pectin_video_texels(
 
 type Compile = unsafe extern "C" fn(u32, u64, CompilePlan) -> bool;
 
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct Pipelines {
+    programs: *mut [u32; 31],
+    slots: *mut [CacheSlot; CACHE_SIZE],
+    compile: Compile,
+    at: unsafe extern "C" fn(u32) -> crate::storage::Handle,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Pipelines>() == 32 && align_of::<Pipelines>() == 8);
+    assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
+    assert!(offset_of!(Pipelines, compile) == 16 && offset_of!(Pipelines, at) == 24);
+};
+
+#[cfg(not(feature = "comparison"))]
+impl Pipelines {
+    /// # Safety
+    /// Hold g_lock with the color programs exclusively available. Each
+    /// texture projection may inspect the draw and diagnostic switches only.
+    pub(crate) unsafe fn keys(
+        &self,
+        stages: &crate::drawing::Stages,
+        source: impl Fn(usize, i32) -> pipeline::Texture,
+    ) -> (u64, u32) {
+        // SAFETY: The initialized table is disjoint from the draw. Release
+        // it before a miss can build shaders using the selected programs.
+        pipeline::texture_keys(unsafe { &mut *self.programs }, stages, source)
+    }
+
+    /// # Safety
+    /// Hold g_lock with the cache metadata exclusively available and no
+    /// outstanding program borrow. Compilation cannot reenter this lookup.
+    pub(crate) unsafe fn lookup(&self, key: u64) -> crate::storage::Handle {
+        // SAFETY: pipeline.h grants exclusive access to all initialized slots.
+        let slots = unsafe { &mut *self.slots };
+        let index = pipeline::cached_pipeline(slots, key, |index, plan| {
+            // SAFETY: The disjoint native array has a pipeline for each slot.
+            // The compiler may read the program table while populating it.
+            unsafe { (self.compile)(index, key, plan) }
+        })?;
+        // SAFETY: Only a successfully compiled, bounded slot can be returned.
+        unsafe { (self.at)(index) }
+    }
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Under g_lock, lend an aligned, initialized, exclusive table of CACHE_SIZE
 /// entries through the call. The synchronous compiler must accept the given
