@@ -14,6 +14,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
+| `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
@@ -203,6 +204,24 @@ for 1,048,576 draws. It compared the first refusal and detail or all bytes of th
 descriptors with simulated surface bindings. It also matched 262,144 pixel format queries, 131,072 color
 programs and 65,536 clipped areas. The ARM64 and Intel reference objects stayed byte-identical with
 diagnostics on and off. The signed macOS workloads and live WindowServer rendering remain open.
+
+### WindowServer fragment uniforms
+
+The [uniform decoder](src/uniform.rs) identifies which fields a pipeline needs before the device
+looks up fragment buffer 1. Generic shaders request all image and color fields. The
+[adapter](src/uniform_ffi.rs) reads complete stage words and the three active glass shape values.
+The native trace copies its 48 bytes to aligned storage because both fragment offset setters accept
+arbitrary byte offsets. The [color stage](native/uniform.h) runs after that trace.
+
+Only inline bindings of at least 384 bytes use the all-float layout. Other bindings keep half values
+at offsets 96 and 208. The texture function accepts a complete 12-element argument even when the
+20-element color matrix is missing. Invalid optional terms after the first 20 are zeroed without
+invalidating the matrix. Missing image and blend matrices keep their distinct identity and zero defaults.
+
+Temporary AddressSanitizer and UndefinedBehaviorSanitizer comparisons matched 524,288 draws per profile,
+including 255,193 log messages and 36,594 skipped inline reads. Another 65,664 calls placed the end
+of each binding at a protected page, covering lengths 0 through 512 and unaligned traces. The signed
+Metal workload and WindowServer output on the 8 GB Pi 5 remain open.
 
 ### WindowServer surface bindings
 

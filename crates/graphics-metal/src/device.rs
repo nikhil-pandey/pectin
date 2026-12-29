@@ -46,6 +46,8 @@ mod texture;
 mod texture_ffi;
 mod transfer;
 mod transfer_ffi;
+mod uniform;
+mod uniform_ffi;
 mod vertex;
 mod vertex_ffi;
 mod view;

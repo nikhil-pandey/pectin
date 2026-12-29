@@ -522,6 +522,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #include "../../crates/graphics-metal/native/draw.h"
 #include "../../crates/graphics-metal/native/kernel.h"
 #include "../../crates/graphics-metal/native/sampling.h"
+#include "../../crates/graphics-metal/native/uniform.h"
 #endif
 #ifndef PECTIN_METAL_TEXTURE_REFERENCE
 #include "../../crates/graphics-metal/native/texture.h"
@@ -8069,6 +8070,13 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     R.plusD = (uint8_t)(pso->_rvPlusD ? 1 : 0);
     int matrixAvailable = 0;
     {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        _Static_assert(RV_IN_DFR == 15 && RV_IN_DFA == 16 && RV_IN_RRG == 22 && RV_IN_RSD == 24,
+                       "WindowServer stage arguments");
+        const PectinUniformFields fields = pectin_metal_uniform_fields(
+            pso->_rvFs, pso->_rvQcOp, pso->_rvQcIn0, pso->_rvQcIn1, pso->_rvTexFn, pso->_rvBlendFn, pso->_rvGlassTint);
+        const bool needUniform = fields.active;
+#else
         /* Only unpack Uniform fields needed by this pipeline (saves ~44 half->float unpacks per draw on plain Timg/Tcim). */
         int isGen = (pso->_rvFs == RV_FS_GENERIC);
         int needStArg = isGen ||
@@ -8078,13 +8086,44 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         int needTf = isGen || (pso->_rvTexFn != RV_TF_NONE);
         int needSdfK = isGen || (pso->_rvBlendFn == RV_BF_SDFU);
         int needGlassSdf = (pso->_rvGlassTint == 2);
+        const bool needUniform = needStArg || needVcm || needBvcm || needTf || needSdfK || needGlassSdf;
+#endif
         const uint8_t *fu = NULL; NSUInteger fl = 0;
-        if (needStArg || needVcm || needBvcm || needTf || needSdfK || needGlassSdf) {
+        if (needUniform) {
             if (_fragmentData[1].length) { fu = pectin_inline_bytes(&_fragmentData[1]); fl = _fragmentData[1].length; }
             else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
                 fu = (const uint8_t *)_fbufs[1]->_contents + _foffs[1]; fl = _fbufs[1]->_length - _foffs[1];
             }
         }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinUniformGlass glass = pectin_metal_uniform_stages(fields, fu, fl, &R.stArg);
+        R.glassOk = glass.valid;
+        if (glass.valid) {
+            R.glassHx = glass.width;
+            R.glassHy = glass.height;
+            R.glassR = glass.radius;
+        }
+        if (glass.present && sRvDbgAll) {
+            /* A fragment buffer offset can start between float boundaries. */
+            float g[12];
+            memcpy(g, fu, sizeof(g));
+            RV_LOG("  glass u=[%g %g %g %g | %g %g %g %g | %g %g %g %g] ok=%d", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11], R.glassOk);
+        }
+        R.texFn = pso->_rvTexFn;
+        R.blendFn = pso->_rvBlendFn;
+        const PectinUniformColors colors = pectin_metal_uniform_colors(
+            fields, fu, fl, _fragmentData[1].length != 0, &R.vcm, &R.bvcm, &R.tfArg, &R.hk);
+        const int tOk = colors.image_valid, bOk = colors.blend_valid;
+        R.vcmValid = tOk;
+        R.vcmP0 = colors.image[0];
+        R.vcmP1 = colors.image[1];
+        R.bvcmValid = bOk;
+        R.bvcmP0 = colors.blend[0];
+        R.bvcmP1 = colors.blend[1];
+        R.tfArgOk = colors.texture_valid;
+        R.sdfK = colors.sdf;
+        matrixAvailable = colors.matrix_available;
+#else
         /* image_arg float4[6]: stage s owns image_arg[3*s .. 3*s+2] (UberShader IR: stage 1 reads [3]) */
         if (needStArg && fu) {
             for (int st = 0; st < 2; ++st) {
@@ -8180,6 +8219,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             if (uFloat) memcpy(&f, fu + 96, 4);
             R.sdfK = (rv_isfinite(f) && f > 0.0f && f < 1e4f) ? f : 0.0f;
         }
+#endif
         if (sRvDbgAll && (pso->_rvQcOp == RV_OP_VCM || R.texFn || R.blendFn))
             RV_LOG("  ufn tf=%d bf=%d op=%d ul=%lu%s tOk=%d bOk=%d",
                    R.texFn, R.blendFn, pso->_rvQcOp, (unsigned long)fl, _fragmentData[1].length ? "x" : "b", tOk, bOk);

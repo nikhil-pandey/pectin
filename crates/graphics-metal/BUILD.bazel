@@ -42,6 +42,8 @@ DEVICE_SRCS = [
     "src/texture_ffi.rs",
     "src/transfer.rs",
     "src/transfer_ffi.rs",
+    "src/uniform.rs",
+    "src/uniform_ffi.rs",
     "src/vertex.rs",
     "src/vertex/project.rs",
     "src/vertex_ffi.rs",
