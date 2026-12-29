@@ -31,6 +31,7 @@ mod software;
 mod engine {
     use crate::engine_client::{Info, Sand, Status};
     use crate::native_client::Client;
+    use crate::sample_abi::Kept;
     use crate::{provider_ffi, software_session};
     use core::ffi::{CStr, c_char, c_void};
     use core::ptr::{NonNull, null_mut};
@@ -97,19 +98,36 @@ mod engine {
         unsafe { provider_ffi::emit(p.cast(), token, status, image, asynchronous) }
     }
 
-    unsafe extern "C" fn software_open(p: Object, first: *const c_void) -> Object {
+    // engine.h passes a void * session. The software.h functions taking
+    // struct mhs * cannot be installed directly in the engine callback table.
+    unsafe extern "C" fn software_open(p: Object, first: *const Kept) -> Object {
         // SAFETY: Both provider and immutable sample fields survive the call.
-        unsafe { provider_ffi::software_open(p.cast(), first.cast()) }
+        unsafe { provider_ffi::software_open(p.cast(), first).cast() }
+    }
+
+    unsafe extern "C" fn software_give(
+        session: Object,
+        sample: *mut Kept,
+        hidden: bool,
+        reset: bool,
+    ) {
+        // SAFETY: The script lends the open session and a live sample for this call.
+        unsafe { software_session::give(session.cast(), sample, hidden, reset) }
     }
 
     unsafe extern "C" fn software_take(
         p: Object,
         session: Object,
-        sample: Object,
+        sample: *mut Kept,
         status: &mut Status,
     ) -> Object {
         // SAFETY: The script lends a live session, retained sample and status slot.
-        unsafe { provider_ffi::software_take(p.cast(), session, sample.cast(), status) }
+        unsafe { provider_ffi::software_take(p.cast(), session.cast(), sample, status) }
+    }
+
+    unsafe extern "C" fn software_close(session: Object) {
+        // SAFETY: The script returns its sole session reference after the last call.
+        unsafe { software_session::close(session.cast()) }
     }
 
     unsafe extern "C" fn note(what: *const c_char, value: i32) {
@@ -129,9 +147,9 @@ mod engine {
             take,
             emit,
             software_open,
-            software_give: software_session::give,
+            software_give,
             software_take,
-            software_close: software_session::software_close,
+            software_close,
             note,
         };
         let mut engine = null_mut();
@@ -179,7 +197,12 @@ mod software_session {
     use core::ffi::c_void;
 
     type Context = *mut c_void;
-    pub(crate) type Session = c_void;
+
+    // The C script owns the opaque struct mhs behind this handle.
+    #[repr(C)]
+    pub(crate) struct Session {
+        _private: [u8; 0],
+    }
 
     // SAFETY: The script checks the attributes, borrows each Kept for one call
     // and returns a retained image or null via the software.h interface.
@@ -189,17 +212,17 @@ mod software_session {
         #[link_name = "mhs_making"]
         pub(crate) safe fn making() -> bool;
         #[link_name = "mhs_open"]
-        pub(crate) fn open(first: *const Kept, attributes: *const c_void) -> Context;
+        pub(crate) fn open(first: *const Kept, attributes: *const c_void) -> *mut Session;
         #[link_name = "mhs_give"]
-        pub(crate) fn give(session: Context, sample: Context, hidden: bool, reset: bool);
-        fn mhs_take(session: Context, sample: *mut Kept, status: *mut i32) -> Context;
+        pub(crate) fn give(session: *mut Session, sample: *mut Kept, hidden: bool, reset: bool);
+        fn mhs_take(session: *mut Session, sample: *mut Kept, status: *mut i32) -> Context;
         #[link_name = "mhs_close"]
-        pub(crate) fn software_close(session: Context);
+        pub(crate) fn close(session: *mut Session);
     }
 
     /// # Safety
     /// Supply a scripted session and a live sample.
-    pub(crate) unsafe fn take(session: Context, sample: *mut Kept) -> (Context, i32) {
+    pub(crate) unsafe fn take(session: *mut Session, sample: *mut Kept) -> (Context, i32) {
         let mut status = 0;
         // SAFETY: The script writes this local result before returning the image.
         let image = unsafe { mhs_take(session, sample, &mut status) };

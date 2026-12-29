@@ -29,6 +29,7 @@ Rust follows the one-second threshold at both limits.
 | P045 | [Failed geometry compilation leaves shader buffers allocated](045-layered-program-cleanup.md) | Memory | `ab88ef7` | Confirmed | Host only |
 | P050 | [Reentering the HEVC parser during a format switch deadlocks](050-hevc-format-reentry.md) | Concurrency | `35fe571` | Confirmed | Pending |
 | P052 | [The C HEVC pacing comparison overflows at timestamp limits](052-hevc-timestamp-limits.md) | Correctness | `9811a22` | Confirmed | Host only |
+| P097 | [A large vertex start can select the first attribute](097-vertex-attribute-offset.md) | Metal | `3f22b00` | Confirmed | Host only |
 
 ## Upstream integration
 

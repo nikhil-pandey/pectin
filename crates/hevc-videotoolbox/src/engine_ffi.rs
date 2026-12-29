@@ -556,7 +556,7 @@ mod comparison {
 
         pub(super) unsafe fn start_software(&self, first: *const Kept) -> *mut Session {
             // SAFETY: The caller lends the header and snapshot throughout open.
-            unsafe { (self.0.software_open)(self.0.context, first.cast()) }
+            unsafe { (self.0.software_open)(self.0.context, first) }
         }
 
         pub(super) unsafe fn copy_frame(&self, token: &Token, picture: &Sand, range: u32) -> Image {
@@ -582,21 +582,14 @@ mod comparison {
         pub fn give(&mut self, k: &Held, hidden: bool, reset: bool) {
             let client = &self.client.0;
             // SAFETY: The worker lends this session and retained sample to the script.
-            unsafe {
-                (client.software_give)(self.session.as_ptr(), k.address().cast(), hidden, reset)
-            };
+            unsafe { (client.software_give)(self.session.as_ptr(), k.address(), hidden, reset) };
         }
 
         pub fn take(&mut self, k: &Held, status: &mut Status) -> Image {
             let client = &self.client.0;
             // SAFETY: The callback returns a valid status and transfers the image.
             Image(unsafe {
-                (client.software_take)(
-                    client.context,
-                    self.session.as_ptr(),
-                    k.address().cast(),
-                    status,
-                )
+                (client.software_take)(client.context, self.session.as_ptr(), k.address(), status)
             })
         }
     }
