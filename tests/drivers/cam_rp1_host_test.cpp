@@ -376,7 +376,8 @@ void test_sensor_probe_and_imx219() {
         assert(res.id == SensorId::Imx296 && res.mono == (mono == 1));
     }
 
-    /* 7. IMX219 exposure clamping & analog gain math */
+#ifdef PECTIN_CPP_REFERENCE
+    /* 7. IMX219 exposure clamping & analog gain math (Rust cases in driver-camera/src/tests.rs) */
     assert(imx219_clamp_exposure(0u, 1763u) == 4u);
     assert(imx219_clamp_exposure(500u, 1763u) == 500u);
     assert(imx219_clamp_exposure(5000u, 1763u) == 1759u);
@@ -391,6 +392,7 @@ void test_sensor_probe_and_imx219() {
     assert(imx219_reg_to_gain_x256(128u) == 512u);
     assert(imx219_reg_to_gain_x256(192u) == 1024u);
     assert(imx219_reg_to_gain_x256(224u) == 2048u);
+#endif
     printf("[PASS] test_sensor_probe_and_imx219\n");
 }
 
@@ -399,6 +401,7 @@ void test_sensor_probe_and_imx219() {
  * ========================================================================= */
 void test_dphy_and_csi2() {
     uint8_t code = 0u;
+#ifdef PECTIN_CPP_REFERENCE
     /* Out-of-range checks */
     assert(!dphy_lookup_hsfreqrange(79u, code));
     assert(!dphy_lookup_hsfreqrange(1501u, code));
@@ -415,6 +418,7 @@ void test_dphy_and_csi2() {
     for (uint32_t mbps = 80u; mbps <= 1500u; ++mbps) {
         assert(dphy_lookup_hsfreqrange(mbps, code));
     }
+#endif
 
     /* Verify D-PHY start sequence & test-bus write of (0x29 << 1) = 0x52 to reg 0x44 */
     MockDphyBus dphy{};
@@ -620,11 +624,13 @@ void test_uvc_descriptors() {
     assert(saw_iad && saw_vc_hdr && saw_vs_hdr && saw_bulk_ep && vs_frames == 2u);
     assert(desc_count == 14u);
 
+#ifdef PECTIN_CPP_REFERENCE
     /* String descriptor UTF-16LE encoding */
     uint8_t sbuf[64]{};
     const uint32_t slen = build_usb_string_desc("PI5", sbuf, sizeof(sbuf));
     assert(slen == 8u && sbuf[0] == 8u && sbuf[1] == kUsbDescString);
     assert(sbuf[2] == 'P' && sbuf[3] == 0u && sbuf[4] == 'I' && sbuf[5] == 0u && sbuf[6] == '5' && sbuf[7] == 0u);
+#endif
     printf("[PASS] test_uvc_descriptors (%u descriptors, %uB config)\n", desc_count, kUvcConfigTotalLen);
 }
 

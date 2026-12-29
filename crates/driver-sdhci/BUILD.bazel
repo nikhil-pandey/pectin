@@ -34,7 +34,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = SDHCI_SRCS + ["src/transfer/tests.rs"],
+    srcs = SDHCI_SRCS + [
+        "src/tests.rs",
+        "src/transfer/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )

@@ -42,7 +42,6 @@ static_assert(offsetof(AeAwbController, r_gain_x256) == 8 && offsetof(AeAwbContr
 static_assert(offsetof(AeAwbController, frame_count) == 16 && offsetof(AeAwbController, ae_enabled) == 20);
 
 extern "C" {
-uint32_t pectin_camera_string(const char *, uint8_t *, uint32_t) noexcept;
 void pectin_camera_uvc_init(UvcDeviceState *) noexcept;
 Ep0Result pectin_camera_ep0(UvcDeviceState *, const UsbSetupPacket *, uint8_t *, uint32_t,
                            uint32_t *, UvcControlSideEffects *) noexcept;
@@ -57,9 +56,6 @@ bool pectin_camera_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *
 void pectin_camera_colorbars(uint8_t *, uint32_t, uint32_t, uint32_t) noexcept;
 }
 
-inline uint32_t build_usb_string_desc(const char *ascii, uint8_t *output, uint32_t cap) noexcept {
-    return pectin_camera_string(ascii, output, cap);
-}
 inline void UvcDeviceState::init_controls() noexcept { pectin_camera_uvc_init(this); }
 
 inline Ep0Result UvcDeviceState::handle_ep0(const UsbSetupPacket &setup, uint8_t *data, uint32_t cap,

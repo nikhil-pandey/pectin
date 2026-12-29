@@ -6,13 +6,11 @@ namespace pectin::sdhci::bus {
 
 enum Mode : uint8_t { high_speed = 1, sdr50 = 2, sdr104 = 3, ddr50 = 4 };
 
-extern "C" unsigned pectin_sdhci_limit(uint8_t) noexcept;
 extern "C" uint16_t pectin_sdhci_host_control(uint16_t, Mode) noexcept;
 extern "C" unsigned pectin_sdhci_slower(unsigned) noexcept;
 
 struct Capabilities {
     uint8_t access, current;
-    unsigned limit() const { return pectin_sdhci_limit(current); }
 };
 
 inline uint16_t host_control(uint16_t old, Mode mode) { return pectin_sdhci_host_control(old, mode); }

@@ -80,18 +80,13 @@ I2cStatus pectin_camera_configure(CameraMaster *, const CameraMode *, bool) noex
 I2cStatus pectin_camera_stream(CameraMaster *, SensorId, bool) noexcept;
 I2cStatus pectin_camera_exposure(CameraMaster *, SensorId, uint32_t, uint16_t) noexcept;
 I2cStatus pectin_camera_gain(CameraMaster *, SensorId, uint32_t) noexcept;
-uint16_t pectin_camera_clamp_exposure(uint32_t, uint16_t) noexcept;
-uint8_t pectin_camera_gain_register(uint32_t) noexcept;
-uint32_t pectin_camera_register_gain(uint8_t) noexcept;
 uint32_t pectin_camera_stride(uint32_t, uint8_t) noexcept;
-bool pectin_camera_dphy_range(uint32_t, uint8_t *) noexcept;
 bool pectin_camera_dphy_start(const CameraBus *, uint32_t, uint32_t, uint8_t *) noexcept;
 void pectin_camera_dphy_stop(const CameraBus *) noexcept;
 void pectin_camera_csi_buffer(const CameraBus *, uint32_t, uint64_t, uint32_t, uint32_t) noexcept;
 void pectin_camera_csi_stop(const CameraBus *, uint32_t) noexcept;
 uint32_t pectin_camera_csi_arm(const CameraBus *, uint32_t, uint8_t, uint32_t, uint32_t,
                              uint64_t, uint32_t, uint32_t) noexcept;
-uint32_t pectin_camera_bt601(uint8_t, uint8_t, uint8_t) noexcept;
 bool pectin_camera_half_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t) noexcept;
 bool pectin_camera_nv12(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t,
                         uint8_t *, uint32_t) noexcept;
@@ -175,16 +170,8 @@ I2cStatus imx219_configure_mode(Master &i2c, const CamModeSpec &m, bool bars = f
     return pectin_camera_configure(&i2c.master, &mode, bars);
 }
 
-inline uint16_t imx219_clamp_exposure(uint32_t lines, uint16_t vts) noexcept {
-    return pectin_camera_clamp_exposure(lines, vts);
-}
-inline uint8_t imx219_gain_x256_to_reg(uint32_t gain) noexcept { return pectin_camera_gain_register(gain); }
-inline uint32_t imx219_reg_to_gain_x256(uint8_t reg) noexcept { return pectin_camera_register_gain(reg); }
 inline uint32_t compute_csi_packed_stride(uint32_t width, uint8_t bpp) noexcept {
     return pectin_camera_stride(width, bpp);
-}
-inline bool dphy_lookup_hsfreqrange(uint32_t mbps, uint8_t &code) noexcept {
-    return pectin_camera_dphy_range(mbps, &code);
 }
 
 template <class Bus, class Delay>
@@ -217,13 +204,6 @@ uint32_t csi2_start_channel_and_arm(Bus &bus, uint32_t channel, uint8_t type, ui
                                     uint32_t height, uint64_t address, uint32_t stride, uint32_t size) noexcept {
     const auto io = camera_bus(bus);
     return pectin_camera_csi_arm(&io, channel, type, width, height, address, stride, size);
-}
-
-inline void rgb8_to_bt601(uint8_t r, uint8_t g, uint8_t b, uint8_t &y, uint8_t &u, uint8_t &v) noexcept {
-    const uint32_t yuv = pectin_camera_bt601(r, g, b);
-    y = uint8_t(yuv);
-    u = uint8_t(yuv >> 8);
-    v = uint8_t(yuv >> 16);
 }
 
 inline bool debayer_rggb10_packed_half_to_yuy2(const uint8_t *raw, uint32_t stride, uint32_t w, uint32_t h,

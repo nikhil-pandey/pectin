@@ -14,6 +14,9 @@ mod image;
 mod sensor;
 mod uvc;
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(target_os = "none")]
 #[panic_handler]
 #[allow(unsafe_code, reason = "Freestanding kernel panic trap")]

@@ -276,44 +276,10 @@ pub unsafe extern "C" fn pectin_camera_gain(
     sensor::gain(&mut master.borrow(), id, gain)
 }
 
-// SAFETY: rp1.hpp passes only scalar exposure values.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_clamp_exposure(lines: u32, vts: u16) -> u16 {
-    sensor::clamp_exposure(lines, vts)
-}
-
-// SAFETY: Scalar gain and result follow rp1.hpp.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_gain_register(gain: u32) -> u8 {
-    sensor::gain_register(gain, 256, 232) as u8
-}
-
-// SAFETY: Scalar register and result follow rp1.hpp.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_register_gain(reg: u8) -> u32 {
-    sensor::register_gain(reg)
-}
-
 // SAFETY: The packed row geometry is passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_stride(width: u32, bpp: u8) -> u32 {
     capture::stride(width, bpp)
-}
-
-/// # Safety
-/// Lend an initialized, exclusive result byte for this call.
-// SAFETY: The caller owns the result byte.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_dphy_range(mbps: u32, code: &mut u8) -> bool {
-    let Some(value) = capture::range(mbps) else {
-        return false;
-    };
-    *code = value;
-    true
 }
 
 /// # Safety
@@ -399,23 +365,6 @@ unsafe fn ascii(ptr: &*const u8, limit: usize) -> &[u8] {
     }
     // SAFETY: Every byte was just read within the immutable native string.
     unsafe { slice::from_raw_parts(*ptr, length) }
-}
-
-/// # Safety
-/// Lend a NUL-terminated immutable string and a separate initialized,
-/// exclusively writable buffer of cap bytes. Either may be null.
-// SAFETY: uvc.hpp passes storage live throughout this conversion.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_string(input: *const u8, output: *mut u8, cap: u32) -> u32 {
-    if input.is_null() || output.is_null() || cap < 2 {
-        return 0;
-    }
-    // SAFETY: The string is live and terminated. The descriptor fits at most 120 characters.
-    let input = unsafe { ascii(&input, 120) };
-    // SAFETY: A u32 count fits isize on this 64-bit target and the output is exclusive.
-    let output = unsafe { slice::from_raw_parts_mut(output, cap as usize) };
-    uvc::string_descriptor(input, output) as u32
 }
 
 /// # Safety
@@ -527,14 +476,6 @@ pub extern "C" fn pectin_camera_exposure_lines(exposure: u32, vts: u16) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_gain_x256(gain: u16) -> u32 {
     u32::from(gain) * 256 / 100
-}
-
-// SAFETY: rp1.hpp receives the three converted bytes in a scalar.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_bt601(red: u8, green: u8, blue: u8) -> u32 {
-    let [y, u, v] = image::bt601(red, green, blue);
-    u32::from_le_bytes([y, u, v, 0])
 }
 
 // Keep the address by value while tying the reader to the call's pointer

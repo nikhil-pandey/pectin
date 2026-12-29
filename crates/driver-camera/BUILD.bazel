@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     ["native/rp1.hpp"],
@@ -14,30 +14,40 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+CAMERA_SRCS = [
+    "src/capture.rs",
+    "src/ffi.rs",
+    "src/i2c.rs",
+    "src/image.rs",
+    "src/lib.rs",
+    "src/sensor.rs",
+    "src/uvc.rs",
+]
+
 rust_static_library(
     name = "driver-camera",
-    srcs = [
-        "src/capture.rs",
-        "src/ffi.rs",
-        "src/i2c.rs",
-        "src/image.rs",
-        "src/lib.rs",
-        "src/sensor.rs",
-        "src/uvc.rs",
-    ],
+    srcs = CAMERA_SRCS,
     crate_name = "pectin_driver_camera",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = CAMERA_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-camera"],
+    targets = [":driver-camera", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-camera"],
+    targets = [":driver-camera", ":unit"],
 )
 
 test_suite(
@@ -45,6 +55,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:camera_host_cpp",
         "//tests/drivers:camera_host_rust",
     ],

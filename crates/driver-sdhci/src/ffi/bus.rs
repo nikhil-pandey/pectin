@@ -80,13 +80,6 @@ impl Port for Card {
     }
 }
 
-// SAFETY: native/bus.hpp passes CMD6 group 4 by value.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_sdhci_limit(current: u8) -> u32 {
-    bus::limit(current)
-}
-
 // SAFETY: Only the two register values cross the ABI.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_sdhci_host_control(old: u16, mode: u8) -> u16 {

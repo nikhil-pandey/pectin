@@ -7,8 +7,8 @@ root="$here/../.."
 objects=${1:-$root/build/output/work/objects}
 (
     cd "$root"
-    bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-        --symlink_prefix="$tmp/bazel-" -c opt //crates/driver-storage //crates/driver-sdhci
+    bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+        --symlink_prefix="$tmp/bazel-" -c opt //crates/driver-storage //crates/driver-sdhci //crates/driver-sdhci:unit
 )
 run_suite() {
     xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \

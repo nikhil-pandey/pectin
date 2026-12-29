@@ -15,13 +15,8 @@ struct Capacity {
 template<class T>
 inline void put(uint8_t *p, T value) noexcept { __builtin_memcpy(p, &value, sizeof value); }
 
-} // namespace pectin::sdhci::card
-
-#ifndef PECTIN_CPP_REFERENCE
-#include "../../../crates/driver-sdhci/native/card_layout.hpp"
-#else
-namespace pectin::sdhci::card {
-
+#if defined(PECTIN_CPP_REFERENCE) || __STDC_HOSTED__
+// The host fixture uses the original CRC for both test media and repaired headers.
 inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
     // Reflected CRC-32, one nibble per lookup.
     constexpr uint32_t step[] = {
@@ -38,6 +33,14 @@ inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
     }
     return ~value;
 }
+#endif
+
+} // namespace pectin::sdhci::card
+
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/card_layout.hpp"
+#else
+namespace pectin::sdhci::card {
 
 // Only restore missing headers for the 16 KiB entry layout that fits the
 // existing read window. Never synthesize partition entries. The caller

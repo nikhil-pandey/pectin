@@ -3,13 +3,8 @@
 
 namespace pectin::sdhci::card {
 
-extern "C" uint32_t pectin_sdhci_checksum(const uint8_t *, unsigned) noexcept;
 extern "C" bool pectin_sdhci_backup(const uint8_t *, uint64_t) noexcept;
 extern "C" bool pectin_sdhci_reconstruct(uint8_t *, uint64_t, uint64_t, uint32_t, uint32_t) noexcept;
-
-inline uint32_t checksum(const uint8_t *data, unsigned bytes) noexcept {
-    return pectin_sdhci_checksum(data, bytes);
-}
 
 // inspect checks the buffer size before the first call. Release the borrow
 // before reading the tail and wait for completion before lending both regions.

@@ -945,11 +945,14 @@ inline bool probe_known_sensors(DwI2cMaster<Bus, DelayUs> &i2c, SensorProbeResul
     }
     return false;
 }
+#endif
 
 /* =========================================================================
  * 7. Fast Integer-Only Bayer RGGB10 -> YUY2 (YUYV 4:2:2) & NV12 (4:2:0)
  *    Safe inside ARM64 kernel (-mgeneral-regs-only, zero FP/NEON registers).
  * ========================================================================= */
+#if defined(PECTIN_CPP_REFERENCE) || __STDC_HOSTED__
+// The host fixture also computes expected pixels independently of the Rust converters.
 inline constexpr uint8_t clamp_u8(int32_t v) noexcept {
     return (v < 0) ? 0u : ((v > 255) ? 255u : static_cast<uint8_t>(v));
 }
@@ -962,7 +965,9 @@ inline constexpr void rgb8_to_bt601(uint8_t r, uint8_t g, uint8_t b,
     u = clamp_u8(((-38 * ri -  74 * gi + 112 * bi + 128) >> 8) + 128);
     v = clamp_u8(((112 * ri -  94 * gi -  18 * bi + 128) >> 8) + 128);
 }
+#endif
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Unpack a single MIPI CSI-2 RAW10 packed row (5 bytes -> 4 pixels) into 8-bit top bits.
  * For 10-bit CSI-2 packed format, bytes 0..3 hold the MSBs [9:2] of pixels 0..3 directly,
  * and byte 4 holds the 2 LSBs of each pixel — reading MSBs gives zero-cost 8-bit Bayer! */

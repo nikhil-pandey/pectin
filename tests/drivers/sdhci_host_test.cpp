@@ -20,7 +20,14 @@ struct Card {
     bus::Capabilities capabilities() { return caps; }
     bool time_left(const char *) { return time; }
     bool select(bus::Mode m, unsigned limit) {
+#ifdef PECTIN_CPP_REFERENCE
         assert(limit == (m == bus::high_speed ? 0 : caps.limit()));
+#else
+        // Check the callback independently of the Rust calculation that supplied it.
+        const unsigned current = caps.current;
+        const unsigned expected = current & 8 ? 3 : current & 4 ? 2 : current & 2 ? 1 : 0;
+        assert(limit == (m == bus::high_speed ? 0 : expected));
+#endif
         switched = switched * 10 + m;
         return selectable;
     }
@@ -35,7 +42,10 @@ static void speeds() {
     for (unsigned i = 0; i != 256; ++i) {
         Card c;
         c.caps = {uint8_t(i), uint8_t(i)};
+#ifdef PECTIN_CPP_REFERENCE
+        // The Rust sweep calls bus::limit directly in driver-sdhci/src/tests.rs.
         assert(c.caps.limit() == (i & 8 ? 3 : i & 4 ? 2 : i & 2 ? 1 : 0));
+#endif
         auto r = bus::negotiate(c, true, 200);
         assert(r.mhz == (i & 8 ? 200 : i & 4 ? 100 : 50));
         assert(c.switched == (i & 8 ? 3 : i & 4 ? 2 : i & 16 ? 4 : 1));

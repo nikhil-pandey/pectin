@@ -13,3 +13,6 @@ mod command;
 mod ffi;
 mod identity;
 mod transfer;
+
+#[cfg(test)]
+mod tests;
