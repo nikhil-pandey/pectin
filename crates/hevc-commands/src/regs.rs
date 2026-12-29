@@ -9,25 +9,6 @@ use crate::abi::{
 use core::mem::MaybeUninit;
 use pectin_hevc_layout::stripe_samples;
 
-impl Window {
-    fn fits(&self, need: u64) -> bool {
-        self.iova.is_multiple_of(64)
-            && (0x10000..1 << 32).contains(&self.iova)
-            && self.size != 0
-            && self.size >= need
-            && self.size <= (1 << 32) - self.iova
-    }
-
-    // Both windows have already been checked against the 32-bit address space.
-    fn apart(&self, other: &Self) -> bool {
-        self.iova + self.size <= other.iova || other.iova + other.size <= self.iova
-    }
-
-    fn base(&self) -> u32 {
-        (self.iova >> 6) as u32
-    }
-}
-
 fn write(reg: u32, value: u32) -> MaybeUninit<Write> {
     MaybeUninit::new(Write { reg, value })
 }

@@ -20,7 +20,10 @@ rust_static_library(
     crate_name = "pectin_driver_hevc",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/hevc-layout",
+        "//crates/platform-firmware",
+    ],
 )
 
 rust_clippy_test(

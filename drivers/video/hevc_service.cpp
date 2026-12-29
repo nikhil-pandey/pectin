@@ -118,8 +118,10 @@ void release(Memory &m) noexcept {
 // Buffers follow each other with at least 64 KiB of unmapped space between.
 struct Plan {
     Session &s;
+#ifdef PECTIN_CPP_REFERENCE
     uint64_t at=guard;
     bool ok=true;
+#endif
     bool leaves(IOMemoryDescriptor *md,uint64_t offset,uint64_t bytes,uint64_t iova,uint32_t flags) noexcept {
         auto *pte=reinterpret_cast<uint32_t *>(s.tables.cpu);
         for (uint64_t end=offset+bytes;offset<end;) {
@@ -138,25 +140,37 @@ struct Plan {
         }
         return true;
     }
+#ifdef PECTIN_CPP_REFERENCE
     // bytes are rounded up to whole leaves. With pad, 16 KiB of kernel zeros
     // follow read-only, so reading ahead of the data cannot fault.
     hfe_window place(IOMemoryDescriptor *md,uint64_t offset,uint64_t size,uint32_t flags,bool pad) noexcept {
-#ifndef PECTIN_CPP_REFERENCE
-        const auto window=pectin_hevc_window(at,size,pad);
-        const uint64_t bytes=window.bytes, start=at;
-        at=window.next;
-#else
         const uint64_t bytes=up(size,leaf), start=at;
         at=up(start+bytes+(pad?host_page:0u)+guard,guard);
-#endif
         if (at>space_limit) ok=false;
         if (ok && s.tables.cpu)
             ok=leaves(md,offset,bytes,start,flags) &&
                 (!pad || leaves(s.commands.md,fifo_bytes*MH_MAX_BITSTREAMS,host_page,start+bytes,0u));
         return {start,size};
     }
+#else
+    bool map(const Mapping &m) noexcept {
+        IOMemoryDescriptor *md;
+        uint32_t flags=pte_write;
+        switch (m.descriptor) {
+        case Descriptor::stream: md=s.stream[m.index].pin.md; flags=0; break;
+        case Descriptor::commands: md=s.commands.md; flags=0; break;
+        case Descriptor::prediction: md=s.prediction.md; break;
+        case Descriptor::coefficients: md=s.coefficients.md; break;
+        case Descriptor::frame: md=s.frame[m.index].pin.md; break;
+        case Descriptor::motion: md=s.motion.md; break;
+        case Descriptor::done: return false;
+        }
+        return leaves(md,m.offset,m.bytes,m.start,flags);
+    }
+#endif
 };
 // The first call only measures, the second one writes the tables.
+#ifdef PECTIN_CPP_REFERENCE
 bool layout(Session &s,const struct hfe_sizes &z,uint64_t &end) noexcept {
     Plan p{s};
     for (uint32_t i=0;i<s.streams;++i) s.source[i]=p.place(s.stream[i].pin.md,0,s.stream[i].bytes,0u,true);
@@ -177,6 +191,26 @@ bool layout(Session &s,const struct hfe_sizes &z,uint64_t &end) noexcept {
 }
 bool tables(Session &s,uint64_t end) noexcept {
     s.space.count=uint32_t(up(end,uint64_t(leaf)<<10)>>22);
+#else
+bool layout(Session &s,const struct hfe_sizes &z) noexcept {
+    Layout cursor{};
+    cursor.at=guard;
+    cursor.frames=s.frames;
+    cursor.streams=s.streams;
+    for (uint32_t i=0;i<s.streams;++i) cursor.stream_bytes[i]=s.stream[i].bytes;
+    Plan p{s};
+    bool ok=true;
+    for (;;) {
+        const auto m=pectin_hevc_next(&cursor,&z,&s.map,&s.source,&s.fifo);
+        if (m.descriptor==Descriptor::done) break;
+        if (cursor.at>space_limit) ok=false;
+        if (ok && s.tables.cpu) ok=p.map(m);
+    }
+    if (ok && !s.tables.cpu) s.space.count=cursor.tables;
+    return ok;
+}
+bool tables(Session &s) noexcept {
+#endif
     if (!allocate(s.tables,uint64_t(s.space.count)*leaf)) return false;
     for (uint32_t i=0;i<s.space.count;++i) {
         IOByteCount n=0;
@@ -250,12 +284,17 @@ IOReturn open_session(uintptr_t owner,const mh_open &in,uint64_t &id) noexcept {
         if (!v3d::codec_pin(in.bitstream_bo[i],owner,leaf,b.pin)) return fail(not_permitted);
         b.bytes=b.pin.bytes<max_stream ? uint32_t(b.pin.bytes) : max_stream;
     }
-    uint64_t end=0;
     if (!allocate(s->commands,fifo_bytes*MH_MAX_BITSTREAMS+host_page) || !allocate(s->prediction,z.prediction) ||
         !allocate(s->coefficients,z.coefficients) || !allocate(s->motion,in.frames*up(z.motion,host_page)))
         return fail(kIOReturnNoMemory);
+#ifdef PECTIN_CPP_REFERENCE
+    uint64_t end=0;
     if (!layout(*s,z,end)) return fail(kIOReturnNoResources);
     if (!tables(*s,end) || !layout(*s,z,end)) return fail(kIOReturnNoMemory);
+#else
+    if (!layout(*s,z)) return fail(kIOReturnNoResources);
+    if (!tables(*s) || !layout(*s,z)) return fail(kIOReturnNoMemory);
+#endif
     hw::bus::publish(s->tables.cpu,s->tables.bytes);
     // Frames were zeroed when they were made. A client that mapped one may have
     // written since, so nothing dirty may be left over.

@@ -3,10 +3,9 @@
 #![forbid(unsafe_code)]
 
 use core::mem::{align_of, offset_of, size_of};
-pub(crate) use pectin_hevc_layout::{MAX_SIDE, Sizes, Status};
+pub(crate) use pectin_hevc_layout::{Buffers, MAX_SIDE, MAX_SLOTS, Sizes, Slot, Status, Window};
 
 pub(crate) const MAX_REFS: usize = 16;
-pub(crate) const MAX_SLOTS: usize = 32;
 pub(crate) const PHASE1_WRITES: usize = 6;
 pub(crate) const PHASE2_WRITES: usize = 80;
 
@@ -32,31 +31,6 @@ pub(crate) struct Picture {
     pub ctb_rows: u16,
     pub depth: u8,
     pub log2_ctb: u8,
-}
-
-#[repr(C)]
-pub(crate) struct Window {
-    pub iova: u64,
-    pub size: u64,
-}
-
-#[repr(C)]
-pub(crate) struct Slot {
-    pub luma: Window,
-    pub chroma: Window,
-    pub motion: Window,
-}
-
-#[repr(C)]
-pub(crate) struct Buffers {
-    pub fifo: Window,
-    pub bitstream: Window,
-    pub prediction: Window,
-    pub coefficients: Window,
-    pub luma_pitch: u32,
-    pub chroma_pitch: u32,
-    pub motion_pitch: u32,
-    pub slot: [Slot; MAX_SLOTS],
 }
 
 #[repr(C)]

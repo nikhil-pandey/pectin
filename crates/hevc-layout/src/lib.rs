@@ -1,9 +1,10 @@
-//! SAND columns and decoder scratch space.
+//! SAND columns, decoder scratch space and DMA windows.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 pub const MAX_SIDE: u32 = 4096;
+pub const MAX_SLOTS: usize = 32;
 
 #[repr(u32)]
 pub enum Status {
@@ -28,6 +29,51 @@ pub struct Sizes {
     pub coefficients: u32,
     pub fifo: u32,
     pub bitstream: u32,
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Window {
+    pub iova: u64,
+    pub size: u64,
+}
+
+impl Window {
+    pub fn fits(&self, need: u64) -> bool {
+        self.iova.is_multiple_of(64)
+            && (0x10000..1 << 32).contains(&self.iova)
+            && self.size != 0
+            && self.size >= need
+            && self.size <= (1 << 32) - self.iova
+    }
+
+    // Both windows have already been checked against the 32-bit address space.
+    pub fn apart(&self, other: &Self) -> bool {
+        self.iova + self.size <= other.iova || other.iova + other.size <= self.iova
+    }
+
+    pub fn base(&self) -> u32 {
+        (self.iova >> 6) as u32
+    }
+}
+
+#[repr(C)]
+pub struct Slot {
+    pub luma: Window,
+    pub chroma: Window,
+    pub motion: Window,
+}
+
+#[repr(C)]
+pub struct Buffers {
+    pub fifo: Window,
+    pub bitstream: Window,
+    pub prediction: Window,
+    pub coefficients: Window,
+    pub luma_pitch: u32,
+    pub chroma_pitch: u32,
+    pub motion_pitch: u32,
+    pub slot: [Slot; MAX_SLOTS],
 }
 
 #[cfg(test)]

@@ -5,9 +5,10 @@
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+use pectin_hevc_layout::{Buffers, Sizes};
 use pectin_platform_firmware::Tree;
 
-use crate::address::{self, Window};
+use crate::address::{self, Layout, Mapping, Streams};
 use crate::engine::{self, Health};
 use crate::identity;
 use crate::probe;
@@ -16,8 +17,15 @@ use crate::submission::{self, Job, Preparation};
 const _: () = {
     assert!(size_of::<Health>() == 2 && align_of::<Health>() == 1);
     assert!(offset_of!(Health, suitable) == 0 && offset_of!(Health, healthy) == 1);
-    assert!(size_of::<Window>() == 16 && align_of::<Window>() == 8);
-    assert!(offset_of!(Window, bytes) == 0 && offset_of!(Window, next) == 8);
+    assert!(size_of::<Layout>() == 48 && align_of::<Layout>() == 8);
+    assert!(offset_of!(Layout, at) == 0 && offset_of!(Layout, padding) == 8);
+    assert!(offset_of!(Layout, step) == 16 && offset_of!(Layout, streams) == 20);
+    assert!(offset_of!(Layout, frames) == 24 && offset_of!(Layout, stream_bytes) == 28);
+    assert!(offset_of!(Layout, tables) == 44);
+    assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
+    assert!(offset_of!(Mapping, start) == 0 && offset_of!(Mapping, offset) == 8);
+    assert!(offset_of!(Mapping, bytes) == 16 && offset_of!(Mapping, descriptor) == 24);
+    assert!(offset_of!(Mapping, index) == 28);
     assert!(size_of::<Preparation>() == 8 && align_of::<Preparation>() == 4);
     assert!(offset_of!(Preparation, config2) == 0 && offset_of!(Preparation, ctb_rows) == 4);
     assert!(offset_of!(Preparation, repeat) == 6 && offset_of!(Preparation, collocated_frame) == 7);
@@ -98,10 +106,21 @@ pub unsafe extern "C" fn pectin_hevc_flush(
     )
 }
 
-// SAFETY: Only scalar sizes and the checked by-value plan cross this boundary.
+/// # Safety
+/// Lend the initialized, disjoint session fields exclusively until return.
+/// Supply the immutable successful hfe_sizes result and an admitted session's
+/// fresh cursor or the cursor returned by the preceding call in this pass.
+// SAFETY: The service zeroes the private session before either mapping pass
+// and publishes it only after both passes succeed.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_hevc_window(start: u64, size: u64, pad: bool) -> Window {
-    address::window(start, size, pad)
+pub unsafe extern "C" fn pectin_hevc_next(
+    layout: &mut Layout,
+    sizes: &Sizes,
+    map: &mut Buffers,
+    source: &mut Streams,
+    fifo: &mut Streams,
+) -> Mapping {
+    layout.next(sizes, map, source, fifo)
 }
 
 // SAFETY: The physical address is a number, never a pointer into the mapping.

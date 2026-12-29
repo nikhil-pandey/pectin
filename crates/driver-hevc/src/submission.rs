@@ -4,7 +4,7 @@
 
 const VERSION: u32 = 1;
 const MAX_FRAMES: u32 = 20;
-const MAX_STREAMS: u32 = 4;
+pub const MAX_STREAMS: u32 = 4;
 const MAX_REFS: usize = 16;
 const BITSTREAM_BASE: u64 = 0x10000;
 pub const MAX_FIFO: u32 = 8192;

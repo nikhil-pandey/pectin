@@ -9,4 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-hevc-layout = { path = "../hevc-layout" }
 pectin-platform-firmware = { path = "../platform-firmware" }
