@@ -78,9 +78,6 @@ inline uint32_t edid_width(const uint8_t *edid) noexcept { return edid[56] | (ed
 inline uint32_t edid_height(const uint8_t *edid) noexcept { return edid[59] | (edid[61] & 0xf0u) << 4; }
 
 inline bool same_id(const EdidId &a, const EdidId &b) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    return pectin_display_same_id(a, b);
-#else
     if (a.valid != b.valid) return false;
     if (!a.valid) return true;
     if (a.port != b.port) return false;
@@ -88,7 +85,6 @@ inline bool same_id(const EdidId &a, const EdidId &b) noexcept {
         if (a.b[i] != b.b[i]) return false;
     }
     return true;
-#endif
 }
 
 /* --------------------------------------------------------------------------------------------

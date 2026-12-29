@@ -95,15 +95,8 @@ inline avi_image::Image infoframe(uint8_t peak) noexcept {
 // The desktop's white until macOS sets the brightness of SDR content.
 inline constexpr uint32_t usual_white = 200;
 
-#ifdef PECTIN_RUST_DISPLAY
-inline uint32_t pointer(uint32_t bgra, uint32_t white, const tint::Light &tint = {}) noexcept {
-    return pectin_display_hdr_pointer(bgra, white, &tint);
-}
-
-inline uint32_t sdr_pointer(uint32_t bgra, const tint::Light &tint) noexcept {
-    return pectin_display_sdr_pointer(bgra, &tint);
-}
-#else
+// Hosted uploads compare the driver's cursor conversion with the original arithmetic.
+#if !defined(PECTIN_RUST_DISPLAY) || __STDC_HOSTED__
 namespace detail {
 
 constexpr double exponential(double x) noexcept {

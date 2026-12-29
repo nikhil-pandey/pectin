@@ -7,4 +7,5 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
     //tests/drivers:display_properties_cpp //tests/drivers:display_properties_rust \
     //tests/drivers:monitor_controller_cpp //tests/drivers:monitor_controller_rust \
     //tests/drivers:edid_extension_cpp //tests/drivers:edid_extension_rust \
-    //tests/drivers:hdr_cpp //tests/drivers:hdr_rust
+    //tests/drivers:hdr_cpp //tests/drivers:hdr_rust \
+    //crates/driver-display:unit

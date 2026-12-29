@@ -158,13 +158,6 @@ pub extern "C" fn pectin_ethernet_link_change(
     gem::link_change(aux, previous, was_up, up)
 }
 
-// SAFETY: The host fixture passes a copied PHY reading and an initialized Mode.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_negotiated(aux: i32, previous: Mode) -> Mode {
-    gem::negotiated(aux, previous)
-}
-
 // SAFETY: Both the link settings and receive flag are passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_configuration(link: Mode, promiscuous: bool) -> u32 {

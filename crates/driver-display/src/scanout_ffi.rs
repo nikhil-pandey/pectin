@@ -215,13 +215,6 @@ pub unsafe extern "C" fn pectin_scanout_software(
     software_frame(words, planes, background)
 }
 
-// SAFETY: The driver has already read the control word.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_pointer_word(control: u32) -> u32 {
-    scanout::pointer_word(control)
-}
-
 /// # Safety
 /// Supply the mapped channel, list base and a live non-throwing HVS word reader under fb_lock.
 // SAFETY: The native display owner keeps the HVS mapping live for the synchronous call.
@@ -521,15 +514,6 @@ pub unsafe extern "C" fn pectin_scanout_console(out: &mut MaybeUninit<ConsoleMov
 }
 
 /// # Safety
-/// Supply initialized matrices with the exclusive output disjoint from both inputs.
-// SAFETY: Matrix::after uses two immutable inputs and a fresh zeroed matrix.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_after(matrix: &Matrix, first: &Matrix, out: &mut Matrix) {
-    matrix.after(first, out);
-}
-
-/// # Safety
 /// Supply initialized immutable state for the call.
 // SAFETY: tint::read copies the exact payload to an aligned local matrix.
 #[unsafe(no_mangle)]
@@ -571,24 +555,6 @@ pub unsafe extern "C" fn pectin_scanout_tone(colors: &Colors) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_light(colors: &Colors, out: &mut Light) {
     out.set(colors);
-}
-
-/// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: Light::tone lends its immutable coefficients.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_light_tone(light: &Light, code: u32) -> u32 {
-    light.tone(code)
-}
-
-/// # Safety
-/// Supply immutable light coefficients and three exclusive disjoint channels.
-// SAFETY: Light::apply accepts exactly three initialized channel values.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_apply(light: &Light, rgb: &mut [u32; 3]) {
-    light.apply(rgb);
 }
 
 /// # Safety
@@ -653,15 +619,6 @@ pub unsafe extern "C" fn pectin_scanout_show(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_drawn(displays: &mut Displays, surface: u32) {
     displays.drawn(surface);
-}
-
-/// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: The swap lock stabilizes the selected display.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_stale(display: &Display) -> bool {
-    display.stale()
 }
 
 /// # Safety

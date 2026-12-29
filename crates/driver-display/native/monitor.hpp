@@ -37,7 +37,6 @@ extern "C" {
 int32_t pectin_display_port(uint32_t) noexcept;
 bool pectin_display_connected_at_boot(bool, uint32_t) noexcept;
 EdidId pectin_display_identity(const uint8_t *, uint32_t) noexcept;
-bool pectin_display_same_id(EdidId, EdidId) noexcept;
 void pectin_display_boot(Monitor *, bool, bool, EdidId) noexcept;
 void pectin_display_report(Monitor *, State, EdidId) noexcept;
 void pectin_display_first_edid_failed(Monitor *) noexcept;

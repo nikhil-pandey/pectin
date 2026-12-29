@@ -1,6 +1,16 @@
 //! Sampling and swap cases from tests/drivers/scanout_host_test.cpp.
 use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, woke};
 
+mod hdr;
+
+#[test]
+fn desktop_pointer_word() {
+    for revision in [0, 0x000c_0000] {
+        assert_eq!(super::pointer_word(0x4900_c007 | revision), 5);
+        assert_eq!(super::pointer_word(0x5200_4007 | revision), 6);
+    }
+}
+
 #[test]
 fn compositing() {
     for alpha in 0..=255 {
@@ -218,10 +228,11 @@ fn display_tint() {
         colors.matrix.m[8] = blue;
         colors
     };
-    let mut pair = Displays {
+    let displays = || Displays {
         display: [fresh(), fresh()],
         issued: 0,
     };
+    let mut pair = displays();
     let any = u32::MAX;
     assert!(!pair.set(0, &Colors::DEFAULT, 0));
     assert_eq!(pair.display[0].candidate(any, 1_000_000), 0);
@@ -264,10 +275,7 @@ fn display_tint() {
     assert!(!pair.display[0].stale());
 
     // Mirrored displays share an identifier only while their matrices agree.
-    let mut pair = Displays {
-        display: [fresh(), fresh()],
-        issued: 0,
-    };
+    let mut pair = displays();
     pair.display[0].show(1, 0, 0);
     pair.display[1].show(2, 0, 0);
     pair.set(0, &shade(5), 0);
@@ -276,4 +284,27 @@ fn display_tint() {
     assert_eq!(pair.display[0].id, pair.display[1].id);
     pair.set(1, &shade(6), 0);
     assert_ne!(pair.display[0].id, pair.display[1].id);
+
+    // Removing both the color filter and Night Shift restores the picture on screen.
+    let mut pair = displays();
+    pair.display[0].show(4, 0, 0);
+    let filter = shade(Matrix::ONE / 2).matrix;
+    let night = shade(Matrix::ONE / 4).matrix;
+    assert!(pair.give_matrix(0, 1, &filter, 70, 0));
+    assert!(pair.display[0].stale());
+    assert!(pair.give_matrix(0, 0, &night, 70, 0));
+    assert!(!pair.give_matrix(0, 1, &filter, 70, 0));
+    assert!(pair.give_matrix(0, 1, &Matrix::IDENTITY, 70, 0));
+    assert!(pair.give_matrix(0, 0, &Matrix::IDENTITY, 70, 0));
+    assert_eq!(pair.display[0].id, 0);
+    assert!(!pair.display[0].stale());
+
+    let mut pair = displays();
+    pair.display[0].show(5, 0, 0);
+    assert!(!pair.give_tone(0, 2, 0, 70, 0));
+    assert!(!pair.give_tone(0, 3, 0, 70, 0));
+    assert!(!pair.display[0].stale());
+    assert!(pair.give_tone(0, 3, 1, 70, 0));
+    assert!(pair.display[0].stale());
+    assert_ne!(pair.display[0].id, 0);
 }

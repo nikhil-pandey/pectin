@@ -141,17 +141,10 @@ constexpr LpcmRates lpcm_rates(const uint8_t* bytes, size_t size) noexcept {
 #else
 static_assert(sizeof(LpcmRates) == 9 && alignof(LpcmRates) == 1);
 
-extern "C" {
-LpcmRates pectin_audio_rates(const uint8_t *edid, size_t length) noexcept;
-bool pectin_audio_has_speakers(uint16_t speakers, unsigned channels) noexcept;
-}
+extern "C" LpcmRates pectin_audio_rates(const uint8_t *edid, size_t length) noexcept;
 
 inline LpcmRates lpcm_rates(const uint8_t *edid, size_t length) noexcept {
     return pectin_audio_rates(edid, length);
-}
-
-inline bool has_speakers(uint16_t speakers, unsigned channels) noexcept {
-    return pectin_audio_has_speakers(speakers, channels);
 }
 #endif
 

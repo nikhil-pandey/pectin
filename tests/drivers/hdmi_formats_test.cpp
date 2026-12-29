@@ -6,7 +6,9 @@
 #include <vector>
 
 using namespace pectin::hdmi_audio;
+#ifdef PECTIN_CPP_REFERENCE
 using pectin::hdmi_packets::has_speakers;
+#endif
 using pectin::hdmi_packets::lpcm_rates;
 
 namespace {
@@ -54,7 +56,12 @@ void check_edid() {
     assert(parse({{0x83, 0x4f, 0, 0}, kSurround}) == eight);
     // Six channels do not make eight, even with the speakers.
     assert(parse({{0x23, 0x0d, 0x04, 0x01}, {0x83, 0x4f, 0, 0}}) == (LpcmRates{{{7, 0, 0}, {4, 0, 0}}}));
+#ifdef PECTIN_CPP_REFERENCE
     assert(!has_speakers(0x4b, 6) && has_speakers(0, 2)); // No center
+#else
+    // The EDID without a speaker block above covers stereo. A missing center rules out 5.1.
+    assert(parse({kSurround, {0x83, 0x4b, 0, 0}}) == kStereo);
+#endif
     std::puts("PASS sample sizes, channels and speakers from the EDID");
 }
 

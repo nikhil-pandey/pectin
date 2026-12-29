@@ -86,13 +86,6 @@ pub extern "C" fn pectin_display_identity(head: Option<&[u8; 18]>, port: u32) ->
     Identity::read(head, port)
 }
 
-// SAFETY: Initialized monitor identities are copied by value.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_same_id(a: Identity, b: Identity) -> bool {
-    a == b
-}
-
 // SAFETY: The monitor thread lends exclusive state for this synchronous operation.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_boot(

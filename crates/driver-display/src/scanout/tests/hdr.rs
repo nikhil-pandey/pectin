@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT
+//! Color and pointer calculations from tests/drivers/hdr_test.cpp.
+use crate::hdr::{pointer, sdr_pointer};
+use crate::scanout::{Colors, Light, Matrix};
+
+// Night Shift at 2700 K on macOS 26.
+const WARM: [[f64; 3]; 3] = [
+    [0.6756, 0.2876, 0.0368],
+    [-0.0138, 0.4278, 0.0033],
+    [-0.0178, -0.0574, 0.1696],
+];
+const UNTINTED: Light = Light {
+    m: [65536, 0, 0, 0, 65536, 0, 0, 0, 65536],
+    contrast: 0,
+    inverted: false,
+    on: false,
+};
+
+fn fixed(rows: [[f64; 3]; 3]) -> Matrix {
+    Matrix {
+        m: core::array::from_fn(|i| (rows[i / 3][i % 3] * 4294967296.0) as i64),
+    }
+}
+
+fn tint(matrix: Matrix, contrast: u32, inverted: bool) -> Light {
+    let mut out = UNTINTED;
+    out.set(&Colors {
+        matrix,
+        contrast,
+        inverted,
+    });
+    out
+}
+
+fn pq(nits: f64) -> f64 {
+    let y = (nits / 10000.0).powf(0.1593017578125);
+    255.0 * ((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y)).powf(78.84375)
+}
+
+fn light(code: u32) -> f64 {
+    let v = f64::from(code) / 255.0;
+    if v > 0.04045 {
+        ((v + 0.055) / 1.055).powf(2.4)
+    } else {
+        v / 12.92
+    }
+}
+
+fn encode(v: f64) -> f64 {
+    255.0
+        * if v > 0.0031308 {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        } else {
+            12.92 * v
+        }
+}
+
+fn near(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{actual} differs from {expected} by more than {tolerance}"
+    );
+}
+
+fn rgb(pixel: u32) -> [f64; 3] {
+    [16, 8, 0].map(|shift| f64::from((pixel >> shift) & 255u32))
+}
+
+#[test]
+fn color_filter() {
+    let after = |matrix: Matrix, first: Matrix| {
+        let mut out = Matrix { m: [0; 9] };
+        matrix.after(&first, &mut out);
+        out
+    };
+    let gray = [0.3, 0.59, 0.11];
+    let grayscale = fixed([gray; 3]);
+    let night = fixed(WARM);
+    let one = Matrix::IDENTITY;
+    assert_eq!(after(one, one).m, one.m);
+    assert_eq!(after(night, one).m, night.m);
+    assert_eq!(after(one, grayscale).m, grayscale.m);
+
+    // The filter comes first, so every color becomes a shade of the same warm white.
+    let both = after(night, grayscale);
+    for (i, value) in both.m.into_iter().enumerate() {
+        let [r, g, b] = WARM[i / 3];
+        near(value as f64 / 4294967296.0, (r + g + b) * gray[i % 3], 1e-8);
+    }
+    let far = Matrix {
+        m: [-Matrix::LARGEST; 9],
+    };
+    assert_eq!(after(far, far).m, [768 * Matrix::ONE; 9]);
+    assert_eq!(tint(after(far, far), 0, false).m[0], 768 * 65536);
+}
+
+#[test]
+fn tinted_pointer() {
+    let warm = tint(fixed(WARM), 0, false);
+    let mut white = [65535; 3];
+    warm.apply(&mut white);
+    let expected = [1.0, 0.4173, 0.0944];
+    for (value, want) in white.into_iter().zip(expected) {
+        near(f64::from(value) / 65535.0, want, 0.0002);
+    }
+
+    let identity = tint(Matrix::IDENTITY, 0, false);
+    for r in (0..256).step_by(15) {
+        for g in (0..256).step_by(15) {
+            for b in (0..256).step_by(15) {
+                let pixel = 0x8000_0000 | r << 16 | g << 8 | b;
+                assert_eq!(sdr_pointer(pixel, &UNTINTED), pixel);
+                assert_eq!(
+                    pointer(pixel, 200, &identity),
+                    pointer(pixel, 200, &UNTINTED)
+                );
+                let out = sdr_pointer(pixel, &warm);
+                assert_eq!(out >> 24, 0x80);
+                let [red, green, blue] = [r, g, b].map(light);
+                for (code, [x, y, z]) in rgb(out).into_iter().zip(WARM) {
+                    let want = (x * red + y * green + z * blue).clamp(0.0, 1.0);
+                    near(code, encode(want), 0.8);
+                }
+            }
+        }
+    }
+    let out = pointer(0xffff_ffff, 200, &warm);
+    for (code, want) in rgb(out).into_iter().zip(expected) {
+        near(code, pq(want * 200.0), 1.5);
+    }
+}
+
+// The contrast table produced by IOMobileFramebuffer on macOS 27.2.1.
+fn contrast_table(level: f64, at: u32) -> f64 {
+    let low = (256.0 * level / 2.0) as u32;
+    let high = (256.0 * (1.0 - level / 2.0)) as u32;
+    if at < low {
+        0.0
+    } else if at < high {
+        (f64::from(at - low) * 256.0 / f64::from(high - low)).floor() / 256.0
+    } else {
+        1.0
+    }
+}
+
+#[test]
+fn contrast() {
+    for step in 0..=20 {
+        let c = f64::from(step) / 20.0;
+        let level = (c * 65536.0) as u32;
+        let plain = tint(Matrix::IDENTITY, level, false);
+        let inverse = tint(Matrix::IDENTITY, level, true);
+        assert_eq!(plain.on, step != 0);
+        assert!(inverse.on);
+        for code in 0..256 {
+            let want = 0.5 + (f64::from(code) / 255.0 - 0.5) / (1.0 - c).max(1.0 / 256.0);
+            let actual = f64::from(plain.tone(code));
+            near(actual, 255.0 * want.clamp(0.0, 1.0), 0.51);
+            assert_eq!(inverse.tone(code), plain.tone(255 - code));
+            if c <= 0.9 {
+                near(
+                    actual / 255.0,
+                    contrast_table(c, code),
+                    2.0 / 256.0 / (1.0 - c),
+                );
+            }
+        }
+    }
+    let invert = tint(Matrix::IDENTITY, 0, true);
+    assert_eq!(sdr_pointer(0x80ff_0040, &invert), 0x8000_ffbf);
+    assert_eq!(
+        pointer(0xff00_0000, 200, &invert),
+        pointer(0xffff_ffff, 200, &UNTINTED)
+    );
+    assert_eq!(
+        sdr_pointer(0xff00_0000, &tint(fixed(WARM), 0, true)),
+        sdr_pointer(0xffff_ffff, &tint(fixed(WARM), 0, false))
+    );
+    let contrast = tint(Matrix::IDENTITY, 20000, false);
+    for code in 0..256 {
+        assert_eq!(
+            sdr_pointer(0xff00_0000 | code, &contrast) & 255,
+            contrast.tone(code)
+        );
+    }
+}
+
+#[test]
+fn hdr_pointer() {
+    for white in [80, 200, 417, 1000] {
+        for code in 0..256 {
+            let out = pointer(0xff00_0000 | (code * 0x10101), white, &UNTINTED);
+            assert_eq!(out >> 24, 255);
+            for channel in rgb(out) {
+                near(channel, pq(light(code) * f64::from(white)), 1.5);
+            }
+        }
+        assert_eq!(pointer(0x00ff_ffff, white, &UNTINTED) >> 24, 0);
+        let shadow = pq(light(255 - 77) * f64::from(white)) / pq(f64::from(white));
+        let alpha = pointer(77 << 24, white, &UNTINTED) >> 24;
+        near(1.0 - f64::from(alpha) / 255.0, shadow, 0.012);
+    }
+    let red = pointer(0xffff_0000, 200, &UNTINTED);
+    for (code, fraction) in rgb(red).into_iter().zip([0.6274, 0.0691, 0.0164]) {
+        near(code, pq(fraction * 200.0), 1.5);
+    }
+}

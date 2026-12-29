@@ -1,7 +1,22 @@
 //! Mode selection and firmware buffers from tests/drivers/hotplug_host_test.cpp.
-use crate::hotplug::{candidates, frame_ticks};
+use crate::hotplug::{Identity, candidates, frame_ticks};
 use crate::link::{Axis, Request, Storage, raster};
 use crate::modes::{Mode, Plane, Settings, disjoint, firmware_size};
+
+#[test]
+fn monitor_identity() {
+    let identity = |serial| {
+        let header = [
+            0, 255, 255, 255, 255, 255, 255, 0, 0x30, 0xe4, 1, 0, serial, 0, 0, 0, 10, 34,
+        ];
+        Identity::read(Some(&header), 0)
+    };
+    let none = Identity::default();
+    assert!(identity(2) == identity(2));
+    assert!(identity(2) != identity(3));
+    assert!(none == Identity::default());
+    assert!(identity(2) != none);
+}
 
 #[test]
 fn modes() {

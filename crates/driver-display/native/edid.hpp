@@ -18,18 +18,12 @@ struct vendor_block;
 extern "C" void pectin_display_inspect_vendor(const uint8_t *, size_t, vendor_block *) noexcept;
 }
 
-namespace pectin::display::tint {
-struct Light;
-}
-
 namespace pectin::display::hdr {
 struct Sink;
 extern "C" {
 void pectin_display_hdr_sink(Sink *, const uint8_t *) noexcept;
 uint32_t pectin_display_hdr_nits(uint8_t) noexcept;
 void pectin_display_hdr_infoframe(uint8_t, uint32_t *) noexcept;
-uint32_t pectin_display_hdr_pointer(uint32_t, uint32_t, const tint::Light *) noexcept;
-uint32_t pectin_display_sdr_pointer(uint32_t, const tint::Light *) noexcept;
 }
 }
 

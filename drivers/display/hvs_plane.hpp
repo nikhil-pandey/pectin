@@ -13,9 +13,6 @@ constexpr uint32_t unity = 1u << 15;
 constexpr uint32_t end = 1u << 31;
 constexpr uint32_t context = 0xc0c0c0c0u;
 constexpr unsigned pointer_word(uint32_t control) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_scanout_pointer_word(control);
-#endif
     return control & unity ? 5 : 6;
 }
 constexpr uint32_t chain(uint32_t control, unsigned words) noexcept {

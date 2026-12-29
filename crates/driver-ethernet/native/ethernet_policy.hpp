@@ -113,10 +113,6 @@ Checksum pectin_ethernet_checksum(uint32_t status) noexcept;
 inline uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t data) noexcept {
     return pectin_ethernet_maintenance(uint32_t(op), phy, reg, data);
 }
-#if __STDC_HOSTED__
-extern "C" Mode pectin_ethernet_negotiated(int32_t aux, Mode previous) noexcept;
-inline Mode negotiated(int aux, Mode previous) noexcept { return pectin_ethernet_negotiated(aux, previous); }
-#endif
 inline uint32_t configuration(Mode link, bool promiscuous) noexcept {
     return pectin_ethernet_configuration(link, promiscuous);
 }

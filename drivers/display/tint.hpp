@@ -25,13 +25,6 @@ struct Matrix {
 
     // This matrix after `first`. Entries within `largest` cannot overflow, and the identity changes nothing.
     constexpr Matrix after(const Matrix &first) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) {
-            Matrix result{};
-            pectin_scanout_after(this, &first, &result);
-            return result;
-        }
-#endif
         Matrix out{};
         for (unsigned i = 0; i < 9; ++i) {
             __int128 sum = one / 2;
@@ -154,9 +147,6 @@ struct Light {
 
     // An 8-bit sRGB code with the contrast. macOS cuts off half of the level at either end and stretches the rest.
     constexpr uint32_t tone(uint32_t code) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) return pectin_scanout_light_tone(this, code);
-#endif
         const int32_t rest = static_cast<int32_t>(Colors::full - contrast);
         const int64_t left = rest < 256 ? 256 : rest;   // a step of the 256 in macOS's table is the steepest
         const int64_t from = (2 * static_cast<int64_t>(code) - 255) * (inverted ? -65536 : 65536);
@@ -165,9 +155,6 @@ struct Light {
     }
 
     constexpr void apply(uint32_t (&rgb)[3]) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) return pectin_scanout_apply(this, rgb);
-#endif
         if (!on) return;
         const int64_t in[3] = {rgb[0], rgb[1], rgb[2]};
         for (unsigned i = 0; i < 3; ++i) {
@@ -281,12 +268,8 @@ struct Displays {
     }
 
     bool stale(uint32_t which) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        return pectin_scanout_stale(&display[which]);
-#else
         const auto &d = display[which];
         return d.surface && d.shown != d.id;
-#endif
     }
 
     // The next display to draw again. `soon`: one that has to wait for macOS. One that is off waits for the event that
