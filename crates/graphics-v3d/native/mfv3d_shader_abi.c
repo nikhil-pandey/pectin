@@ -427,7 +427,6 @@ struct pectin_scalar {
 };
 
 extern bool pectin_half_convert(nir_alu_instr *alu, const char *name, uint32_t components, bool compared);
-extern bool pectin_half_use(nir_def *def, const char *name, uint32_t depth);
 extern uint32_t pectin_half_width(const char *name);
 
 struct pectin_scalar
@@ -460,24 +459,25 @@ pectin_half_info(struct pectin_scalar value, bool *constant, uint32_t *inputs, u
    return nir_op_infos[alu->op].name;
 }
 
-bool
-pectin_half_any_use(nir_def *d, uint32_t depth)
+/* Resume nir_foreach_use after the previous source. Multiple sources of the
+ * same instruction can use this definition. The pass keeps the list intact. */
+nir_alu_instr *
+pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
 {
-   nir_foreach_use(u, d) {
-      nir_instr *instruction = nir_src_use_instr(u);
+   struct list_head *uses = &alu->def.uses;
+   struct list_head *start = *previous ? (*previous)->use_link.next : uses->next;
+   list_for_each_entry_from(nir_src, src, start, uses, use_link) {
+      if (nir_src_is_if(src))
+         continue;
+      nir_instr *instruction = nir_src_use_instr(src);
       if (instruction->type != nir_instr_type_alu)
          continue;
-      nir_alu_instr *alu = nir_instr_as_alu(instruction);
-      if (pectin_half_use(&alu->def, nir_op_infos[alu->op].name, depth))
-         return true;
+      nir_alu_instr *user = nir_instr_as_alu(instruction);
+      *previous = src;
+      *name = nir_op_infos[user->op].name;
+      return user;
    }
-   return false;
-}
-
-bool
-pectin_half_widened_use(nir_alu_instr *alu)
-{
-   return pectin_half_any_use(&alu->def, 0);
+   return NULL;
 }
 
 static bool

@@ -6,7 +6,8 @@ use super::mesa::{Compiler, digest, ralloc_free};
 use super::sys::{Array, Bytes};
 use super::{FragmentKey, Inputs, Samples, Stage, Targets};
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{NonNull, null_mut};
+use core::marker::PhantomData;
+use core::ptr::{NonNull, null, null_mut};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -89,8 +90,11 @@ unsafe extern "C" {
     ) -> *const c_char;
     fn pectin_half_component(alu: *mut c_void, component: u32) -> Scalar;
     fn pectin_half_source(value: Scalar, index: u32) -> Scalar;
-    fn pectin_half_any_use(def: *mut c_void, depth: u32) -> bool;
-    fn pectin_half_widened_use(alu: *mut c_void) -> bool;
+    fn pectin_half_next_use(
+        alu: *mut c_void,
+        previous: *mut *mut c_void,
+        name: *mut *const c_char,
+    ) -> *mut c_void;
 }
 
 // Keep Apple half rounding visible when the compiler would otherwise
@@ -126,9 +130,41 @@ unsafe fn already_half(value: Scalar, depth: u32) -> bool {
     true
 }
 
+// Borrowed for the read-only portion of mark_exact. Each iterator keeps
+// its own opaque NIR source so recursion can resume at the next sibling.
+struct Alu<'nir>(*mut c_void, PhantomData<&'nir Nir>);
+
+impl Alu<'_> {
+    fn uses(&self) -> impl Iterator<Item = (Alu<'_>, &'static [u8])> {
+        let mut previous = null_mut();
+        core::iter::from_fn(move || {
+            let mut name = null();
+            // SAFETY: The shader is unchanged during the walk. The cursor is
+            // null or a source returned for this same live ALU instruction.
+            let user = unsafe { pectin_half_next_use(self.0, &mut previous, &mut name) };
+            if user.is_null() {
+                return None;
+            }
+            // SAFETY: Mesa stores terminated names in its static opcode table.
+            let op = unsafe { CStr::from_ptr(name) }.to_bytes();
+            Some((Alu(user, PhantomData), op))
+        })
+    }
+
+    // QuartzCore compares the widened result directly or through up to
+    // three sign, saturate or move operations.
+    fn compared(&self, depth: u8) -> bool {
+        self.uses().any(|(user, op)| match op {
+            b"flt" | b"fge" | b"feq" | b"fneu" | b"flt32" | b"fge32" | b"feq32" | b"fneu32" => true,
+            b"fabs" | b"fneg" | b"fsat" | b"mov" if depth < 3 => user.compared(depth + 1),
+            _ => false,
+        })
+    }
+}
+
 /// # Safety
-/// mark_exact supplies a live ALU instruction with the given component
-/// count and a terminated opcode name for this synchronous callback.
+/// mark_exact supplies a live ALU instruction with the given component count
+/// and a terminated opcode name. Its shader stays unchanged until return.
 // SAFETY: Private callback of the matching NIR bridge.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_half_convert(
@@ -143,39 +179,14 @@ unsafe extern "C" fn pectin_half_convert(
         return false;
     }
     if compared {
-        // SAFETY: The conversion's use list is read-only during this traversal.
-        return unsafe { pectin_half_widened_use(alu) };
+        return Alu(alu, PhantomData)
+            .uses()
+            .any(|(user, op)| op == b"f2f32" && user.compared(0));
     }
     (0..components).any(|i| {
         // SAFETY: All three conversion ops have a scalar source per component.
         !unsafe { already_half(pectin_half_component(alu, i), 0) }
     })
-}
-
-/// # Safety
-/// The current NIR use must remain readable, including its static opcode name.
-// SAFETY: Private callback of pectin_half_any_use.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_half_use(def: *mut c_void, name: *const c_char, depth: u32) -> bool {
-    // SAFETY: Mesa's opcode table owns the terminated name.
-    let op = unsafe { CStr::from_ptr(name) }.to_bytes();
-    // First find a widening. QuartzCore compares its result directly or
-    // through up to three sign, saturate or move operations.
-    if depth != 0
-        && matches!(
-            op,
-            b"flt" | b"fge" | b"feq" | b"fneu" | b"flt32" | b"fge32" | b"feq32" | b"fneu32"
-        )
-    {
-        return true;
-    }
-    let chase = if depth == 0 {
-        op == b"f2f32"
-    } else {
-        depth < 4 && matches!(op, b"fabs" | b"fneg" | b"fsat" | b"mov")
-    };
-    // SAFETY: The definition is live and recursive callbacks never mutate it.
-    chase && unsafe { pectin_half_any_use(def, depth + 1) }
 }
 
 /// # Safety
