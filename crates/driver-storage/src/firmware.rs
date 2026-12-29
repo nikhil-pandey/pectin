@@ -4,7 +4,7 @@
 use crate::boot::{self, Selection};
 use crate::fdt::{self, Event, Node};
 use core::ffi::CStr;
-use core::mem::{self, MaybeUninit};
+use core::mem::MaybeUninit;
 use target::{Declaration, Target, TargetList};
 
 pub mod target;
@@ -81,7 +81,9 @@ impl Firmware {
                 declaration.property(name.to_bytes(), value);
             }
             Event::EndTarget(bus) => {
-                mem::take(&mut declaration).finish(bus == Node::Spi0, targets, &mut allocate);
+                // Moving the declaration by value can pull in a memcpy that uses x18.
+                declaration.finish(bus == Node::Spi0, targets, &mut allocate);
+                declaration = Declaration::default();
             }
             Event::Property(node, name, value) => {
                 self.property(node, name.to_bytes(), value, &mut parse);

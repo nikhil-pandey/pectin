@@ -44,7 +44,7 @@ impl<'a> Declaration<'a> {
     }
 
     pub(super) fn finish<'list>(
-        self,
+        &self,
         spi: bool,
         targets: &mut TargetList<'list>,
         allocate: impl FnOnce() -> Option<&'list mut MaybeUninit<Target<'list>>>,
