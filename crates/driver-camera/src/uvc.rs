@@ -113,6 +113,17 @@ pub struct Request<'a> {
     pub missing: bool,
 }
 
+// Keep both variable-length UVC copies out of the compiler's freestanding
+// memcpy, which uses XNU's reserved x18. Read only the current packet.
+#[inline(never)]
+fn copy_payload(output: &mut [u8], source: &[u8], count: usize) {
+    for (index, &byte) in source.iter().take(count).enumerate() {
+        if let Some(dst) = output.get_mut(index) {
+            *dst = byte;
+        }
+    }
+}
+
 impl Request<'_> {
     fn length(&self) -> usize {
         usize::from(u16::from_le_bytes([self.setup[6], self.setup[7]]))
@@ -127,9 +138,7 @@ impl Request<'_> {
             return None;
         }
         let count = len.min(self.data.len());
-        for (dst, &byte) in self.data.iter_mut().zip(src).take(count) {
-            *dst = byte;
-        }
+        copy_payload(self.data, src, count);
         Some(count as u32)
     }
 
@@ -362,9 +371,7 @@ impl Framer {
         output[2..6].copy_from_slice(&self.pts.to_le_bytes());
         output[6..10].copy_from_slice(&clock.to_le_bytes());
         output[10..12].copy_from_slice(&(sof & 0x7ff).to_le_bytes());
-        for (dst, &byte) in output[12..].iter_mut().zip(remaining) {
-            *dst = byte;
-        }
+        copy_payload(&mut output[12..], remaining, take);
         if eof {
             self.offset = 0;
             self.fid ^= 1;
