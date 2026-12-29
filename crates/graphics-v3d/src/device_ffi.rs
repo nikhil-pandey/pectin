@@ -5,6 +5,7 @@
 )]
 
 use crate::abi::{BackendOps, Buffer, Device};
+use crate::device::report::TimedEvent;
 use crate::device::{Counters, Pass, Trace, copy_name, page_aligned, report};
 use crate::job::render::Job;
 #[cfg(not(test))]
@@ -43,7 +44,6 @@ unsafe extern "C" {
     static pectin_v3d_info_size: usize;
     safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
     fn pectin_v3d_has_draw_index(info: *const c_void) -> bool;
-    fn mf_perf_trace(fmt: *const c_char, ...);
     static pectin_v3d_clock: c_int;
     #[cfg(target_os = "macos")]
     fn clock_gettime_nsec_np(clock: c_int) -> u64;
@@ -391,6 +391,16 @@ extern "C" fn mfcs_perf_scanout(
     });
 }
 
+// Format outside the lock. Each event and each counter update takes its
+// own turn under the performance lock, just as for the native recorders.
+fn trace_timing(event: TimedEvent<'_>, ns: u64) {
+    if mf_perf_tracing() {
+        let mut bytes = [0; 160];
+        let event = event.format(ns, &mut bytes);
+        with_frame(|frame| frame.trace.append(event));
+    }
+}
+
 /// # Safety
 /// Supply null or lend a readable NUL-terminated name until return.
 // SAFETY: Export mfv3d.h's compute timer with its optional name.
@@ -398,22 +408,14 @@ extern "C" fn mfcs_perf_scanout(
 unsafe extern "C" fn mf_perf_record_csd(ns: u64, name: *const c_char) {
     // SAFETY: A non-null input is a C string borrowed for this call.
     let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) });
-    // SAFETY: %s receives a live C string and %llu an unsigned long long.
-    unsafe {
-        mf_perf_trace(
-            c"C%s:%llu".as_ptr(),
-            name.unwrap_or(c"?").as_ptr(),
-            ns / 1000,
-        )
-    };
+    trace_timing(TimedEvent::Compute(name), ns);
     with_frame(|frame| frame.counters.csd(ns, name));
 }
 
 // SAFETY: Export mfv3d.h's shadow conversion timer.
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_record_shadow_tfu(ns: u64) {
-    // SAFETY: %llu matches the u64 argument on both supported architectures.
-    unsafe { mf_perf_trace(c"T%llu".as_ptr(), ns / 1000) };
+    trace_timing(TimedEvent::ShadowTfu, ns);
     with_frame(|frame| frame.counters.shadow_tfu(ns));
 }
 
@@ -456,8 +458,7 @@ unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, 
 extern "C" fn mf_perf_record_flush(caller: usize, ns: u64, had_work: bool) {
     with_frame(|frame| frame.counters.flush(ns));
     if had_work {
-        // SAFETY: Format the u64 while unlocked, since trace takes the lock.
-        unsafe { mf_perf_trace(c"F%llu".as_ptr(), ns / 1000) };
+        trace_timing(TimedEvent::Flush, ns);
         with_frame(|frame| frame.counters.flush_work(caller, ns));
     }
 }

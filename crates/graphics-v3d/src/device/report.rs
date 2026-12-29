@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use super::Counters;
+use core::ffi::CStr;
 use core::fmt::{self, Write};
 use core::mem::{align_of, offset_of, size_of};
 
@@ -92,7 +93,7 @@ pub(crate) fn recording(open: bool, lines: u32) -> bool {
 }
 
 // Like snprintf, reserve the last byte and retain even the partial field
-// on overflow. Only the caller list uses a truncated result.
+// on overflow. The caller list and trace events use the truncated result.
 struct Buffer<'a> {
     bytes: &'a mut [u8],
     len: usize,
@@ -115,6 +116,35 @@ impl Buffer<'_> {
         } else {
             Ok(())
         }
+    }
+}
+
+pub(crate) enum TimedEvent<'a> {
+    Compute(Option<&'a CStr>),
+    ShadowTfu,
+    Flush,
+}
+
+impl TimedEvent<'_> {
+    // Match mf_perf_trace's 160-byte vsnprintf buffer. Names are raw C
+    // strings, so truncation may occur at any byte, even within a character.
+    pub(crate) fn format(self, ns: u64, bytes: &mut [u8; 160]) -> &[u8] {
+        let mut out = Buffer { bytes, len: 0 };
+        let _ = self.write(&mut out, ns / 1000);
+        &out.bytes[..out.len]
+    }
+
+    fn write(self, out: &mut Buffer<'_>, us: u64) -> fmt::Result {
+        match self {
+            Self::Compute(name) => {
+                out.append(b"C")?;
+                out.append(name.unwrap_or(c"?").to_bytes())?;
+                out.append(b":")?;
+            }
+            Self::ShadowTfu => out.append(b"T")?,
+            Self::Flush => out.append(b"F")?,
+        }
+        write!(out, "{us}")
     }
 }
 
