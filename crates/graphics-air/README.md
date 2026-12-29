@@ -1,0 +1,33 @@
+# AIR shader translation
+
+[The graphics build](../../graphics/build.sh) combines the production Rust archive with LLVM and Mesa adapters
+in `libair2nir.a`. Rebuild the Rust archive, [translator](../../graphics/compiler/air2nir.c),
+[math adapter](native/air_math_abi.c) and [NIR adapter](native/air_nir_abi.c) together after changing a shared
+record or callback signature. An old object can link successfully even when it uses the wrong argument layout.
+
+## Following a shader
+
+1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate
+   old handles. [Specialization](src/llvm/ir/specialize.rs) and [interface binding](src/air2nir/interface.rs)
+   use the types and metadata of the current module.
+2. [Control flow](src/llvm/ir/flow.rs) walks reachable blocks and places incoming phi stores at their
+   predecessors. The [value resolver](src/air2nir/values.rs) shares constant and address lookups within one
+   shader. Preserve the insertion point when creating a definition that must dominate later uses.
+3. [Instruction dispatch](src/air2nir/emit.rs) handles arithmetic, vectors and comparisons. It delegates
+   [memory and address operations](src/air2nir/emit/memory.rs), [aggregate values and returns](src/air2nir/emit/aggregate.rs)
+   and [AIR and OpenCL calls](src/air2nir/emit/calls.rs) to Rust modules. Preserve the first diagnostic and the
+   order of operand lookups. A failed lookup can already have published a cache entry.
+4. [Call state](src/nir/calls.rs) belongs to one translation. Read live masks and optional tile state only
+   when a call needs them. End field borrows before the next cache lookup. Keep LLVM and Mesa pointer handling
+   in their adapters. The [lowering rules](src/air2nir.rs) forbid unsafe code.
+
+## Checking changes
+
+Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
+reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
+compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
+needs private lowering helpers. Keep the production archive on the full translation path.
+
+The [native audit](../../docs/rust-native-audit.md#shader-translation-and-compilation) records which
+operations still depend on native code. The [migration record](../../docs/rust-migration.md#integration-and-test-record)
+separates build and shader comparisons from final verification on the Pi.
