@@ -19,6 +19,7 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
 void mf_air_unroll(nir_shader *shader);
 bool mf_air_lower_int64(nir_shader *shader);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 enum air_bit_kind {
    AIR_CTZ,
    AIR_CLZ,
@@ -44,6 +45,8 @@ nir_def *mf_air_bitcast(nir_builder *b, nir_def *x, uint32_t width, uint32_t bit
 nir_def *mf_air_element(nir_builder *b, nir_def *vector, nir_def *element, nir_def *index, uint32_t lane);
 nir_def *mf_air_shuffle(nir_builder *b, nir_def *x, nir_def *y, const int32_t *mask, uint32_t count, int32_t undef);
 
+#endif
+
 /* Pointer analysis identifies the buffer. Lowering also needs its live NIR
  * byte offset, optional non-null predicate and optional run-time buffer slot.
  * All definitions and phi variables belong to the builder's shader. */
@@ -56,13 +59,13 @@ _Static_assert(sizeof(struct mf_air_address) == 56 && _Alignof(struct mf_air_add
                offsetof(struct mf_air_address, nn) == 40 && offsetof(struct mf_air_address, which) == 48,
                "AIR address layout");
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* Compare and store return a static diagnostic on failure, NULL on success.
  * Compare and select write the output only on success. */
 const char *mf_air_compare_pointer(nir_builder *b, uint32_t pred, struct mf_air_address x,
                                    struct mf_air_address y, nir_def **out);
 bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address x, struct mf_air_address y,
                            struct mf_air_address *out);
-#ifdef PECTIN_AIR_POINTER_TEST
 const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 #endif
@@ -290,10 +293,12 @@ struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValue
                                                        struct mf_air_tile_state *tile, void *blocks,
                                                        mf_air_same_block same_block);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* name is normalized by emit_call. args holds the first min(count, 4) operands.
  * Return NULL when no arithmetic intrinsic matches. */
 nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,
                           uint32_t bits, uint32_t width, uint32_t fpclass_mask, bool compared_fast_root,
                           bool opencl);
+#endif
 
 #endif

@@ -116,7 +116,9 @@ bool mf_air_bind_interface(struct ctx *ctx, struct nir_builder *builder, LLVMVal
  * query always writes the component count. For non-numeric types it leaves
  * the caller's bit width and floating-point flag untouched. */
 bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bits, bool *is_float);
+#ifdef PECTIN_AIR_POINTER_TEST
 unsigned mf_air_raw_bits(LLVMTypeRef t);
+#endif
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);

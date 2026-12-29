@@ -1,5 +1,6 @@
 /* Optimize while the input is unknown, then evaluate the resulting code.
  * Folding a constant input before optimization hides this regression. */
+#define PECTIN_AIR_POINTER_TEST
 #include "air_lower.h"
 #include "compiler/glsl_types.h"
 #include "util/ralloc.h"

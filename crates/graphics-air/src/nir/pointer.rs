@@ -1,14 +1,19 @@
 //! Translate the pointer fields of an AIR value into shader-scoped handles.
 
 #[cfg(feature = "comparison")]
-use super::Local;
-use super::{Builder, Def, Pred};
-use crate::air2nir::pointer::lower::{self, Address};
+use super::{Builder, Local};
+use super::{Def, Pred};
+#[cfg(feature = "comparison")]
+use crate::air2nir::pointer::lower;
+use crate::air2nir::pointer::lower::Address;
 use crate::llvm::pointer::Pointer;
+#[cfg(feature = "comparison")]
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
-use core::ptr::{null, null_mut};
+#[cfg(feature = "comparison")]
+use core::ptr::null;
+use core::ptr::null_mut;
 
 #[repr(C)]
 pub(super) struct RawAddress<'a> {
@@ -35,7 +40,7 @@ impl<'a> RawAddress<'a> {
         }
     }
 
-    fn encode(address: Address<'a>) -> Self {
+    pub(super) fn encode(address: Address<'a>) -> Self {
         Self {
             root: address.root,
             offset: address.offset.unwrap_or(Def(null_mut(), PhantomData)),
@@ -50,6 +55,7 @@ impl<'a> RawAddress<'a> {
 /// writable result slot. Memory pointers must have a scalar offset, dynamic
 /// buffers a selector and nullable pointers a one-bit predicate.
 // SAFETY: Sole definition of mf_air_compare_pointer in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_compare_pointer<'a>(
     b: Builder<'a>,
@@ -72,6 +78,7 @@ unsafe extern "C" fn mf_air_compare_pointer<'a>(
 /// Supply the same address and builder invariants as mf_air_compare_pointer,
 /// a one-bit condition from that shader and a writable mf_air_address slot.
 // SAFETY: Sole definition of mf_air_select_pointer in air_lower.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_select_pointer<'a>(
     b: Builder<'a>,

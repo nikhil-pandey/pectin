@@ -25,6 +25,7 @@ use core::ptr::{NonNull, null_mut};
 pub(crate) const MEMBERS: usize = 24;
 type Ptr = *mut c_void;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct Record<'a> {
     kind: u32,
@@ -258,6 +259,25 @@ impl<'a> Values<'a> {
 
     pub(crate) fn set_resource(&mut self, entry: Entry<'a>, resource: u32) {
         self.edit(entry).resource = resource;
+    }
+
+    pub(crate) fn copy_value(&mut self, v: Value<'a>, source: Entry<'a>) {
+        // The private arrays and all NIR definitions have shader lifetime.
+        let record = *self.read(source);
+        let entry = self.create(v, record.kind);
+        *self.edit(entry) = record;
+    }
+
+    pub(crate) fn publish_address(&mut self, v: Value<'a>, address: Address<'a>) {
+        let raw = RawAddress::encode(address);
+        let entry = self.create(v, raw.root.kind);
+        let record = self.edit(entry);
+        record.resource = raw.root.resource;
+        record.private = raw.root.private;
+        record.candidates = raw.root.candidates;
+        record.which = raw.which;
+        record.offset = raw.offset;
+        record.nonnull = raw.nn;
     }
 
     pub(crate) fn copy_base(&mut self, entry: Entry<'a>, base: Entry<'a>) {

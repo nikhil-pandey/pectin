@@ -10,6 +10,7 @@ pub(crate) mod analysis;
 pub(crate) mod call;
 pub(crate) mod compute;
 pub(crate) mod constants;
+mod emit;
 pub(crate) mod flow;
 pub(crate) mod imageblock;
 pub(crate) mod instruction;

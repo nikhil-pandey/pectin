@@ -128,7 +128,7 @@ done
 
 # Test the translator's private comparison builder against the V3D optimizer.
 xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip "$root/tests/graphics/test_unordered.c" \
-    -o unordered "$out/lib/libair2nir.a" "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+    -o unordered "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./unordered
 
 # Assemble synthetic AIR modules with the same LLVM used by the driver.

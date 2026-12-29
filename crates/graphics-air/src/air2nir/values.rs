@@ -20,7 +20,7 @@ use crate::storage::{Diagnostic, Storage};
 use core::fmt::Write;
 
 // enum aval_kind is checked in air_analysis.h.
-const VALUE: u32 = 0;
+pub(super) const VALUE: u32 = 0;
 const AGGREGATE: u32 = 1;
 const SAMPLER: u32 = 9;
 

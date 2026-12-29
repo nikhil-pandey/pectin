@@ -181,6 +181,7 @@ unsafe extern "C" {
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
     fn pectin_air_begin_block(ctx: Handle, block: Handle);
     fn pectin_air_end_block(ctx: Handle, block: Handle);
+    fn pectin_air_begin_instruction(ctx: Handle, inst: Handle);
     fn pectin_air_emit_instruction(ctx: Handle, inst: Handle, outputs: Handle) -> bool;
     fn pectin_air_record_pointer_phi(
         ctx: Handle,
@@ -207,6 +208,12 @@ impl<'a> Emitter<'a> {
     fn emit(&mut self, inst: Instruction<'a>) -> bool {
         let value = inst.value();
         if inst.opcode() != opcode::PHI {
+            // SAFETY: Count the current instruction and install its LLVM
+            // fast-math flags on the builder before looking up any operands.
+            unsafe { pectin_air_begin_instruction(self.ctx, value.0) };
+            if self.values.emit_plain(inst).is_some() {
+                return !self.values.failed();
+            }
             // SAFETY: This instruction belongs to the current block and
             // the native context owns its builder and output bindings.
             return unsafe { pectin_air_emit_instruction(self.ctx, value.0, self.outputs) };
@@ -260,8 +267,7 @@ impl<'a> Emitter<'a> {
                 let op = term.0.opcode();
                 let emitted = match flow::exit(op, self.multi) {
                     flow::Exit::Return | flow::Exit::Unreachable => {
-                        let ok = op != opcode::RETURN
-                            || pectin_air_emit_instruction(self.ctx, stop, self.outputs);
+                        let ok = op != opcode::RETURN || self.emit(term.0);
                         let jumped = !self.multi
                             || pectin_air_jump(self.ctx, null_mut(), null_mut(), null_mut());
                         ok && jumped

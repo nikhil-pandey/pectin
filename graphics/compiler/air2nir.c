@@ -431,6 +431,7 @@ get(struct ctx *c, LLVMValueRef v)
 }
 #endif
 
+#if 0 /* Retain the original labels for pointer select diagnostics. */
 static const char *
 aval_kind_name(const struct aval *a)
 {
@@ -438,6 +439,8 @@ aval_kind_name(const struct aval *a)
                                         "private pointer", "address", "null pointer", "texture", "sampler" };
    return a && (unsigned)a->kind < sizeof(names) / sizeof(names[0]) ? names[a->kind] : "?";
 }
+
+#endif
 
 #if 0 /* Rust validates plain operands and preserves the first diagnostic. */
 static nir_def *
@@ -1455,6 +1458,7 @@ starts(const char *s, const char *p)
    return !strncmp(s, p, strlen(p));
 }
 
+#if 0 /* Rust resolves unary result widths in air2nir/emit.rs. */
 static unsigned
 result_bits(LLVMTypeRef t)
 {
@@ -1462,6 +1466,8 @@ result_bits(LLVMTypeRef t)
    bool f;
    return type_shape(t, &n, &bits, &f) ? bits : 32;
 }
+
+#endif
 
 _Static_assert(MF_AIR_TILE_MAX_RTS == 8 && MF_AIR_TILE_RT_SLOT(0) == 15 && MF_AIR_TILE_RT_SLOT(7) == 8,
                "AIR tile texture slots");
@@ -1711,11 +1717,10 @@ load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampl
    }
 }
 
-static void
-emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
+void
+pectin_air_begin_instruction(struct ctx *c, LLVMValueRef inst)
 {
    nir_builder *b = &c->b;
-   const LLVMOpcode op = LLVMGetInstructionOpcode(inst);
    c->info->instructions++;
    /* Without fast math, x - x is not 0 for an infinite x */
    b->fp_math_ctrl &= ~(nir_fp_preserve_nan | nir_fp_preserve_inf);
@@ -1724,7 +1729,15 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       b->fp_math_ctrl |= (flags & LLVMFastMathNoNaNs ? 0 : nir_fp_preserve_nan) |
                          (flags & LLVMFastMathNoInfs ? 0 : nir_fp_preserve_inf);
    }
+}
+
+static void
+emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
+{
+   nir_builder *b = &c->b;
+   const LLVMOpcode op = LLVMGetInstructionOpcode(inst);
 #define OPD(i) getd(c, LLVMGetOperand(inst, i))
+#if 0 /* Keep the original arithmetic, cast and comparison cases for upstream changes. */
    /* LLVM's arithmetic and bitwise binary operators form one contiguous
     * range, checked against the driver's headers in air_analysis.h. */
    if (op >= LLVMAdd && op <= LLVMXor) {
@@ -1733,7 +1746,9 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          set_def(c, inst, mf_air_binary(b, op, x, y));
       return;
    }
+#endif
    switch (op) {
+#if 0
    case LLVMFNeg:
    case LLVMSIToFP:
    case LLVMUIToFP:
@@ -1804,6 +1819,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       set_def(c, inst, mf_air_icmp(b, LLVMGetICmpPredicate(inst), OPD(0), OPD(1)));
       break;
    }
+#endif
    case LLVMAlloca: {
       LLVMValueRef cnt = LLVMGetOperand(inst, 0);
       uint64_t size = LLVMABISizeOfType(c->td, LLVMGetAllocatedType(inst));
@@ -1826,6 +1842,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       c->has_priv = true;
       break;
    }
+#if 0 /* Rust resolves select operands and vector lanes directly. */
    case LLVMSelect: {
       LLVMValueRef cv = LLVMGetOperand(inst, 0);
       if (LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind && !LLVMIsAConstantInt(cv)) {
@@ -1897,6 +1914,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          fail(c, "unsupported shuffle of %u components", n);
       break;
    }
+#endif
    case LLVMExtractValue: {
       struct aval *agg = get(c, LLVMGetOperand(inst, 0));
       if (!agg || LLVMGetNumIndices(inst) != 1 || agg->kind != AV_AGG) {
@@ -2052,6 +2070,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
             io_store(c, outs->var[i], r->m[i]);
       break;
    }
+#if 0 /* Freeze now copies the Rust cache entry directly. */
    case LLVMFreeze: {
       struct aval *src = get(c, LLVMGetOperand(inst, 0));
       if (src) {
@@ -2060,6 +2079,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       }
       break;
    }
+#endif
    default:
       fail(c, "LLVM instruction opcode %d not supported yet", (int)op);
       break;

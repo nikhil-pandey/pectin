@@ -32,6 +32,11 @@ unsafe extern "C" {
     fn LLVMGetNextInstruction(inst: Handle) -> Handle;
     fn LLVMGetInstructionOpcode(inst: Handle) -> u32;
     fn LLVMGetNumOperands(inst: Handle) -> c_int;
+    fn LLVMGetICmpPredicate(inst: Handle) -> u32;
+    fn LLVMGetFCmpPredicate(inst: Handle) -> u32;
+    fn LLVMGetNumMaskElements(inst: Handle) -> u32;
+    fn LLVMGetMaskValue(inst: Handle, element: u32) -> c_int;
+    fn LLVMGetUndefMaskElem() -> c_int;
     fn LLVMGetCalledValue(inst: Handle) -> Handle;
     fn LLVMGetFirstUse(value: Handle) -> Handle;
     fn LLVMGetNextUse(usage: Handle) -> Handle;
@@ -97,6 +102,8 @@ pub(crate) mod opcode {
     pub const CALL: u32 = 45;
     pub const SELECT: u32 = 46;
     pub const EXTRACT_ELEMENT: u32 = 50;
+    pub const INSERT_ELEMENT: u32 = 51;
+    pub const SHUFFLE_VECTOR: u32 = 52;
     pub const INSERT_VALUE: u32 = 54;
     pub const ADDR_SPACE_CAST: u32 = 60;
     pub const FNEG: u32 = 66;
@@ -309,6 +316,31 @@ impl<'m> Instruction<'m> {
         unsafe { LLVMGetInstructionOpcode(self.value.0) }
     }
 
+    pub(crate) fn comparison(self) -> Option<u32> {
+        // SAFETY: Query the predicate only for the matching instruction
+        // kind. air_lower.h checks both LLVM predicate layouts.
+        unsafe {
+            match self.opcode() {
+                opcode::ICMP => Some(LLVMGetICmpPredicate(self.value.0)),
+                opcode::FCMP => Some(LLVMGetFCmpPredicate(self.value.0)),
+                _ => None,
+            }
+        }
+    }
+
+    pub(crate) fn shuffle_mask(self, lanes: &mut [i32]) -> (u32, i32) {
+        assert_eq!(self.opcode(), opcode::SHUFFLE_VECTOR);
+        // SAFETY: A live shuffle owns its mask. Read only the prefix that
+        // fits in the supplied array, including LLVM's signed undef marker.
+        unsafe {
+            let count = LLVMGetNumMaskElements(self.value.0);
+            for (i, lane) in lanes.iter_mut().take(count as usize).enumerate() {
+                *lane = LLVMGetMaskValue(self.value.0, i as u32);
+            }
+            (count, LLVMGetUndefMaskElem())
+        }
+    }
+
     pub(crate) fn operands(self) -> impl Iterator<Item = Value<'m>> {
         // SAFETY: LLVM instructions are Users and expose an operand count.
         let count = unsafe { LLVMGetNumOperands(self.value.0) };
@@ -371,6 +403,7 @@ unsafe extern "C" fn mf_air_type_shape(
 /// # Safety
 /// Supply a live LLVMTypeRef for the call.
 // SAFETY: Sole definition of mf_air_raw_bits in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_raw_bits(ty: Handle) -> u32 {
     // SAFETY: The caller keeps the type alive for the query.

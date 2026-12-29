@@ -1,10 +1,11 @@
 //! Mesa builder and native call boundaries for plain LLVM instructions.
 
 use super::{Builder, Def, math::int_width};
+#[cfg(feature = "comparison")]
 use crate::air2nir::instruction::{self, Index};
 use core::ffi::c_void;
-use core::ptr::null_mut;
-use core::slice;
+#[cfg(feature = "comparison")]
+use core::{ptr::null_mut, slice};
 
 pub(crate) fn vector_width(width: u32) -> bool {
     matches!(width, 1..=5 | 8 | 16)
@@ -34,6 +35,7 @@ builders! {
 /// Supply a live builder and matching operands from the same shader for
 /// one of LLVMAdd through LLVMXor. The builder is exclusive for this call.
 // SAFETY: Sole definition of air_lower.h's mf_air_binary.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_binary<'a>(
     b: Builder<'a>,
@@ -48,6 +50,7 @@ unsafe extern "C" fn mf_air_binary<'a>(
 /// Supply a live operand from this exclusive builder's shader, its LLVM
 /// unary opcode and the destination bit width after AIR type lowering.
 // SAFETY: Sole definition of air_lower.h's mf_air_unary.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_unary<'a>(
     b: Builder<'a>,
@@ -65,6 +68,7 @@ unsafe extern "C" fn mf_air_unary<'a>(
 /// Supply an exclusive builder, a live definition in its shader and the
 /// lowered result shape and original LLVM bit counts from emit_inst.
 // SAFETY: Sole definition of air_lower.h's mf_air_bitcast.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_bitcast<'a>(
     b: Builder<'a>,
@@ -84,6 +88,7 @@ unsafe extern "C" fn mf_air_bitcast<'a>(
 /// Supply an exclusive builder and a live vector in its shader. Non-null
 /// element and index handles must be scalar definitions from that shader.
 // SAFETY: Sole definition of air_lower.h's mf_air_element.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_element<'a>(
     b: Builder<'a>,
@@ -106,6 +111,7 @@ unsafe extern "C" fn mf_air_element<'a>(
 /// shader. For a valid NIR width the mask must hold count initialized i32
 /// entries, readable and immutable for the call.
 // SAFETY: Sole definition of air_lower.h's mf_air_shuffle.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_shuffle<'a>(
     b: Builder<'a>,
