@@ -12,7 +12,8 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
-| `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection, formats and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
+| `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
+| [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations, supply color matrices and wait for prior work |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, transform vertices, allocate storage, copy bytes and retain and release each bound object |
@@ -177,6 +178,24 @@ for 1,048,576 draws. It compared the first refusal and detail or all bytes of th
 descriptors with simulated surface bindings. It also matched 262,144 pixel format queries, 131,072 color
 programs and 65,536 clipped areas. The ARM64 and Intel reference objects stayed byte-identical with
 diagnostics on and off. The signed macOS workloads and live WindowServer rendering remain open.
+
+### WindowServer surface bindings
+
+The [surface planner](src/surface.rs) checks extra planes, aliases and unsupported formats in the order
+used by the encoder. Valid layouts request either a parent buffer or the texture mapping. A source may
+stage data when a mapping cannot supply both planes at aligned offsets. A target needs writable GPU
+storage. An out-of-range root view still fails without overwriting the caller's refusal code.
+
+The [adapter](native/surface.h) exchanges copied fields. Rust uses integer addresses only to compare
+plane locations and calculate offsets. [Objective-C](../../graphics/compositor/mfws_glue.inc) performs the
+IOSurface queries and imports, assigns pointers, checks GPU ownership before refreshing the generation
+and waits before CPU access. The existing YCC matrix helper keeps its floating-point evaluation order.
+
+A temporary host replay matched 524,288 surface and draw attempts per profile, including 34,929 imports
+and 431,298 waits at simulated platform boundaries. It checked descriptor bytes, refusals, object state
+and call order with the native helpers under AddressSanitizer and UndefinedBehaviorSanitizer. ARM64 and
+Intel reference objects stayed byte-identical with diagnostics on and off. Actual IOSurface imports,
+GPU ownership and presentation on the 8 GB Pi 5 remain open.
 
 ### Argument buffers and vertex records
 

@@ -37,12 +37,6 @@ const _: () = {
     assert!(offset_of!(Plan, used) == 48 && offset_of!(Plan, raw_half) == 50);
 };
 
-// SAFETY: Sole native/window.h entry for a copied pixel format and usage.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_window_format(pixel: usize, target: bool) -> i32 {
-    window::format(pixel, target)
-}
-
 // SAFETY: The caller supplies the copied scalar fields of an initialized raster.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_window_reads(

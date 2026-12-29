@@ -19,6 +19,7 @@
 #include "mfws.h"
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/window.h"
+#include "../../crates/graphics-metal/native/surface.h"
 
 static PectinWindowRaster rv_window_raster(const RvRaster *r) {
     return (PectinWindowRaster) {
@@ -53,11 +54,9 @@ static uint32_t rv_cprog_pack(const uint8_t op[6]) {
 
 void mfws_log(const char *fmt, ...);
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* MTLPixelFormat -> MFWS_FMT_*, -1 = not handled */
 static int rv_gpu_fmt(NSUInteger pf, int isDst) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-    return pectin_metal_window_format(pf, isDst);
-#else
     switch (pf) {
         case 80u: case 81u: return MFWS_FMT_BGRA8;
         case 70u: case 71u: return MFWS_FMT_RGBA8;
@@ -77,8 +76,8 @@ static int rv_gpu_fmt(NSUInteger pf, int isDst) {
         case 500u: case 502u: case 503u: return isDst ? -1 : MFWS_FMT_YCC_2P;
         default: return -1;
     }
-#endif
 }
+#endif
 
 /* Describe a stand-in texture for mfws; 0 if the GPU cannot use it as is.
  * For source textures (!isDst), buffer-backed BOs bind zero-copy via bo_offset
@@ -86,6 +85,78 @@ static int rv_gpu_fmt(NSUInteger pf, int isDst) {
 static int rv_gpu_describe(struct mfws_surface *s, PectinV3DTexture *t, int isDst, uint32_t *why) {
     memset(s, 0, sizeof(*s));
     if (!t || !t->_contents) { if (why) *why = 1u; return 0; }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinSurfaceImage image = {
+        .pixel = t->_pixelFormat, .width = t->_width, .height = t->_height,
+        .pitch = t->_pitch, .length = t->_bytesLen,
+        .chroma_width = t->_rvCw, .chroma_height = t->_rvCh,
+        .second_pitch = t->_alphaPitch, .second_length = t->_alphaLen,
+        .second = t->_alphaContents != NULL, .ordered = t->_rvYccOrder != 0,
+        .target = isDst, .parent = t->_parentBuf != NULL,
+    };
+    const PectinSurfaceLayout layout = pectin_metal_surface_layout(image);
+    if (layout.why) { if (why) *why = layout.why; return 0; }
+    if (layout.matrix) mfws_ycc_matrix(s->ycc, t->_rvYccRaw, t->_rvYccKr, t->_rvYccKb, t->_rvYccFull);
+    if (layout.chroma) { s->c_width = (uint32_t)t->_rvCw; s->c_height = (uint32_t)t->_rvCh; }
+    s->width = (uint32_t)t->_width;
+    s->height = (uint32_t)t->_height;
+    s->pitch = (uint32_t)t->_pitch;
+    s->bpp = layout.bpp;
+    s->fmt = layout.format;
+    s->surface_id = rv_ws_surface_id(t);
+
+    /* Import can publish a new BO on both the root and its view. Only
+     * inspect the handle and IOSurface mapping after the address query. */
+    PectinSurfaceStorage storage = {0};
+    if (layout.query == PectinSurfaceBuffer) {
+        PectinV3DBuffer *parent = t->_parentBuf;
+        storage.handle = parent->_boHandle;
+        storage.address = parent->_gpuVa;
+        storage.offset = t->_parentBufOff;
+        storage.length = parent->_length;
+    } else if (layout.query == PectinSurfaceTexture) {
+        storage.address = pectin_tex_ensure_gpu_va(t);
+        if (storage.address && t->_boHandle) {
+            storage.handle = t->_boHandle;
+            if (t->_iosurface) {
+                storage.base = (uintptr_t)IOSurfaceGetBaseAddress(t->_iosurface);
+                storage.length = IOSurfaceGetAllocSize(t->_iosurface);
+            }
+            storage.first = (uintptr_t)t->_contents;
+            if (layout.second) {
+                storage.second = (uintptr_t)t->_alphaContents;
+            } else if (!storage.base || storage.first <= storage.base) {
+                PectinV3DTexture *root = rv_tex_root(t);
+                storage.offset = t->_rvViewBaseOff;
+                storage.allocation = root->_allocationBytes;
+                storage.root_length = root->_bytesLen;
+            }
+        }
+    }
+
+    const PectinSurfaceBinding binding = pectin_metal_surface_bind(layout, storage);
+    if (binding.kind == PectinSurfaceReject) {
+        if (why && binding.why) *why = binding.why;
+        return 0;
+    }
+    s->len = binding.length;
+    if (layout.second) s->alpha_pitch = (uint32_t)t->_alphaPitch;
+    if (binding.kind == PectinSurfaceStage) {
+        s->cpu = t->_contents;
+        if (layout.second) s->alpha_cpu = t->_alphaContents;
+    } else {
+        s->handle = storage.handle;
+        s->va = storage.address;
+        s->bo_offset = binding.offset;
+        s->alpha_off = binding.second_offset;
+        if (binding.kind == PectinSurfaceTexture) {
+            s->gpu_clean = (uint8_t)rv_tex_is_gpu_clean(t);
+            s->gen = rv_tex_gen(t);
+            s->no_post_sync = (isDst && gIsWindowServer) ? 1 : 0;
+        }
+    }
+    return 1;
+#else
     if (!t->_width || !t->_height || !t->_pitch || !t->_bytesLen) { if (why) *why = 3u; return 0; }
     int fmt = rv_gpu_fmt(t->_pixelFormat, isDst);
     if (fmt < 0) { if (why) *why = 4u; return 0; }
@@ -208,6 +279,7 @@ static int rv_gpu_describe(struct mfws_surface *s, PectinV3DTexture *t, int isDs
     }
     if (why) *why = 7u;
     return 0;
+#endif
 }
 
 /* The GPU runs this draw after the AIR passes queued before it. Memory that the CPU reads (staging)
@@ -404,7 +476,8 @@ _Static_assert(MFWS_FMT_BGRA8 == 0 && MFWS_FMT_RGBA8 == 1 && MFWS_FMT_R8 == 2 &&
                "WindowServer MFWS_FMT codes");
 _Static_assert(RVG_OK == 0 && RVG_OFF == 1 && RVG_CPUONLY_BLENDFN == 2 && RVG_CPUONLY_TEXFN == 3 &&
                RVG_CPUONLY_DST == 4 && RVG_PLUSD == 5 && RVG_FS == 6 && RVG_QCOP == 7 && RVG_QCIN == 8 &&
-               RVG_WMASK0 == 9 && RVG_PRIM == 10 && RVG_BLEND == 11,
+               RVG_WMASK0 == 9 && RVG_PRIM == 10 && RVG_BLEND == 11 &&
+               RVG_DST_FMT == 12 && RVG_DST_OTHER == 13 && RVG_TEX_FMT == 14 && RVG_TEX_OTHER == 15,
                "WindowServer RVG codes");
 
 /* RvRaster starts zeroed. Only the selected uniform blocks are copied to
@@ -686,11 +759,17 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
 #endif
 
     /* target */
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinSurfaceAdmission target = pectin_metal_surface_admit(
+        dstTex ? dstTex->_pixelFormat : 0, true, dstTex != NULL, R->dstAlpha != NULL, false);
+    if (target.reason) { reason = target.reason; detail = target.detail; goto cpu; }
+#else
     if (!dstTex) { reason = RVG_DST_OTHER; detail = 0x1000u; goto cpu; }
     if (R->dstAlpha && dstTex->_pixelFormat != 550u && dstTex->_pixelFormat != 551u) {
         reason = RVG_DST_OTHER; detail = 0x2000u | (uint32_t)dstTex->_pixelFormat; goto cpu;
     }
     if (rv_gpu_fmt(dstTex->_pixelFormat, 1) < 0) { reason = RVG_DST_FMT; detail = (uint32_t)dstTex->_pixelFormat; goto cpu; }
+#endif
     {
         uint32_t why = 0;
         if (!rv_gpu_surface(&d.dst, dstTex, 1, &why)) {
@@ -716,6 +795,12 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
         if (!texUse[s]) continue;
         PectinV3DTexture *t = s ? tex1 : tex0;
         const RvTex *rt = s ? &R->t1 : &R->t0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinSurfaceAdmission source = pectin_metal_surface_admit(
+            t ? t->_pixelFormat : 0, false, t != NULL, rt->alpha != NULL,
+            t && (t == dstTex || t->_contents == dstTex->_contents));
+        if (source.reason) { reason = source.reason; detail = source.detail; goto cpu; }
+#else
         if (!t) { reason = RVG_TEX_OTHER; detail = 0x1000u; goto cpu; }
         /* a second plane is understood for the RGB10A8 2-plane formats (alpha) and for 2-plane
          * Y'CbCr (chroma, 1a2: rv_gpu_surface binds it); any other plane 1 is not (detail 0x2000) */
@@ -727,6 +812,7 @@ static BOOL rv_gpu_try(PectinV3DTexture *dstTex, const RvRaster *R, const RvVert
             reason = RVG_TEX_OTHER; detail = 0x8000u | (uint32_t)t->_pixelFormat; goto cpu;
         }
         if (rv_gpu_fmt(t->_pixelFormat, 0) < 0) { reason = RVG_TEX_FMT; detail = (uint32_t)t->_pixelFormat; goto cpu; }
+#endif
         uint32_t why = 0;
         if (!rv_gpu_surface(&d.tex[s], t, 0, &why)) {
             reason = RVG_TEX_OTHER; detail = (why << 12) | (uint32_t)t->_pixelFormat; goto cpu;

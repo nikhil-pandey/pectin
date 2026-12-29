@@ -88,7 +88,6 @@ _Static_assert(sizeof(PectinWindowPlan) == 52 && _Alignof(PectinWindowPlan) == 4
 PectinWindowReads pectin_metal_window_reads(PectinWindowRaster, bool half_source, bool half_target,
                                              bool float_output, bool ignore_color);
 PectinWindowPlan pectin_metal_window_plan(PectinWindowRaster, PectinWindowBindings, size_t primitive);
-int32_t pectin_metal_window_format(size_t pixel, bool target);
 
 /* Lend count RvVert records and an optional byte mask until return. Only
  * x and y in each selected record must be initialized. */

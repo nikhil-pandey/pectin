@@ -457,27 +457,6 @@ fn samples(code: u8) -> bool {
     matches!(code, 0..=4 | 13..=17 | 19..=24)
 }
 
-pub(crate) fn format(pixel: usize, target: bool) -> i32 {
-    match pixel {
-        80 | 81 => 0,   // BGRA8
-        70 | 71 => 1,   // RGBA8
-        554 | 555 => 4, // XR10
-        550 | 551 => 9, // XR10 with a possible second plane
-        115 => 5,       // RGBA16F
-        94 => 11,       // BGR10A2
-        63 => 16,       // RG16Uint
-        _ if target => -1,
-        1 | 10 | 11 => 2,      // R8
-        30 | 31 => 3,          // RG8
-        110 => 10,             // RGBA16U
-        241 | 562 => 12,       // packed Cb Y0 Cr Y1
-        240 | 501 => 13,       // packed Y0 Cb Y1 Cr
-        505 => 15,             // X420
-        500 | 502 | 503 => 14, // two-plane YCbCr
-        _ => -1,
-    }
-}
-
 pub(crate) fn area(vertices: impl Iterator<Item = [f32; 2]>, clip: [i32; 4]) -> u64 {
     let [mut x0, mut y0, mut x1, mut y1] = [1e30_f32, 1e30, -1e30, -1e30];
     for [x, y] in vertices {

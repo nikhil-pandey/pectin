@@ -33,6 +33,8 @@ mod encoder;
 mod encoder_ffi;
 mod fragment;
 mod recording;
+mod surface;
+mod surface_ffi;
 mod texture;
 mod texture_ffi;
 mod transfer;

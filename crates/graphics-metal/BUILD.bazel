@@ -28,6 +28,8 @@ DEVICE_SRCS = [
     "src/encoder_ffi.rs",
     "src/fragment.rs",
     "src/recording.rs",
+    "src/surface.rs",
+    "src/surface_ffi.rs",
     "src/texture.rs",
     "src/texture_ffi.rs",
     "src/transfer.rs",
