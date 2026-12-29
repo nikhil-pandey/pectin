@@ -126,6 +126,7 @@ pub fn retry(word: u32, result: Outcome, repeated: bool) -> bool {
     !repeated && word & 0xff == 2 && !matches!(result, Outcome::NoRetry | Outcome::Success)
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Cursor {
     pub tail: u16,
@@ -181,4 +182,69 @@ pub fn complete(head: u16, depth: u32, status: u16, mismatched: bool) -> Consume
 pub fn doorbell(id: u16, completion: bool, stride: u32) -> u32 {
     let index = 2 * u32::from(id) + u32::from(completion);
     0x1000u32.wrapping_add(index.wrapping_mul(stride))
+}
+
+// An admin command has one synchronous owner from issue through completion.
+// The interrupt handler wakes that owner and never advances its queue.
+#[repr(C)]
+pub struct Reply {
+    pub value: u32,
+    pub id: u16,
+    pub status: u16,
+    pub present: bool,
+}
+
+pub trait AdminPort {
+    fn store(&self, slot: u16, next: u16, command: &Command);
+    fn submit(&self, offset: u32, tail: u16);
+    fn wait(&self, slot: u16, phase: bool) -> Reply;
+    fn acknowledge(&self, offset: u32, head: u16, phase: Option<bool>);
+    fn failed(&self, lost: bool);
+}
+
+pub struct AdminQueue {
+    pub depth: u32,
+    pub stride: u32,
+    pub id: u16,
+}
+
+impl AdminQueue {
+    pub fn execute(
+        &self,
+        port: &impl AdminPort,
+        cursor: Cursor,
+        command: &Command,
+        output: impl FnOnce(u32),
+    ) -> Outcome {
+        let mut tagged = Command { word: command.word };
+        let next = issue(cursor.next, &mut tagged);
+        port.store(cursor.tail, next, &tagged);
+        let tail = posted(cursor.tail, self.depth);
+        port.submit(doorbell(self.id, false, self.stride), tail);
+
+        // The completion doorbell releases the slot. Copy the result even
+        // on errors, then publish it to the caller only after acknowledgment.
+        let reply = port.wait(cursor.head, cursor.phase);
+        let result = if reply.present {
+            let consumed = complete(
+                cursor.head,
+                self.depth,
+                reply.status,
+                reply.id != cursor.next,
+            );
+            port.acknowledge(
+                doorbell(self.id, true, self.stride),
+                consumed.head,
+                consumed.wrapped.then_some(!cursor.phase),
+            );
+            output(reply.value);
+            consumed.outcome
+        } else {
+            Outcome::Timeout
+        };
+        if result != Outcome::Success {
+            port.failed(lost_queue(result));
+        }
+        result
+    }
 }

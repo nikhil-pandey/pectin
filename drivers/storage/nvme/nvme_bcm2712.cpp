@@ -293,10 +293,25 @@ struct QueuePort {
         platform::dsb_st();
     }
 
-    void ring(protocol::Queue kind, uint16_t position) noexcept {
-        driver.bar0.wr32(protocol::doorbell(pair.qid, kind, driver.db_stride_bytes), position);
+    void ring_at(uint32_t offset, uint16_t position) noexcept {
+        driver.bar0.wr32(offset, position);
         platform::dsb_st();
     }
+
+    void ring(protocol::Queue kind, uint16_t position) noexcept {
+        ring_at(protocol::doorbell(pair.qid, kind, driver.db_stride_bytes), position);
+    }
+
+#ifndef PECTIN_CPP_REFERENCE
+    protocol::Admin admin() noexcept {
+        return protocol::admin_port(*this, pair.cursor, pair.depth, pair.qid, driver.db_stride_bytes);
+    }
+
+    void record_error(bool lost) noexcept {
+        ++driver.io_errors;
+        if (lost) driver.needs_reset = true;
+    }
+#endif
 
     // The polled path looks without waiting.
     const volatile protocol::Completion *peek(uint16_t slot, bool phase) noexcept {
@@ -358,6 +373,7 @@ void cleanup_driver(NvmeDriver *drv) noexcept {
     kpi_IOFreeData(drv, sizeof(NvmeDriver));
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 protocol::Outcome issue_locked(NvmeDriver &d, QueuePair &q, const protocol::Command &cmd,
                                uint64_t timeout_us, uint32_t *value = nullptr) noexcept {
     QueuePort port{d, q, timeout_us};
@@ -366,10 +382,17 @@ protocol::Outcome issue_locked(NvmeDriver &d, QueuePair &q, const protocol::Comm
     if (protocol::lost_queue(result)) d.needs_reset = true;
     return result;
 }
+#endif
 
 bool admin_command(NvmeDriver &d, const protocol::Command &cmd, uint64_t timeout_us,
                    uint32_t *value = nullptr) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     return issue_locked(d, d.admin_q, cmd, timeout_us, value) == protocol::Outcome::success;
+#else
+    QueuePort port{d, d.admin_q, timeout_us};
+    const auto admin = port.admin();
+    return protocol::pectin_nvme_admin(&admin, &cmd, value) == protocol::Outcome::success;
+#endif
 }
 
 /* Offer the allocated host memory buffer. After a controller reset, MR tells
@@ -547,6 +570,7 @@ bool setup_msix(NvmeDriver &d) noexcept {
 }
 
 bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
+    set_io_online(driver, false);
 #ifdef PECTIN_CPP_REFERENCE
     const auto wait = [&](bool enabled) {
         return platform::wait_us_until(uint64_t(driver.timeout_ms) * 1000, 100, [&] {
@@ -555,6 +579,9 @@ bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
     };
     const auto prepare = [&](unsigned id) {
         return (id ? driver.io_q : driver.admin_q).prepare();
+    };
+    const auto submit = [&](const protocol::Command &cmd) {
+        return admin_command(driver, cmd, 1000000);
     };
 #else
     struct Wait {
@@ -568,11 +595,9 @@ bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
     const auto prepare = [&](unsigned id, protocol::Cursor initial) {
         return (id ? driver.io_q : driver.admin_q).prepare(initial);
     };
+    QueuePort port{driver, driver.admin_q, 1000000};
+    const auto submit = port.admin();
 #endif
-    const auto submit = [&](const protocol::Command &cmd) {
-        return admin_command(driver, cmd, 1000000);
-    };
-    set_io_online(driver, false);
     if (!protocol::start(driver.bar0, wait, prepare, platform::dsb_st, submit)) return false;
     driver.needs_reset = false;
     set_io_online(driver, true);

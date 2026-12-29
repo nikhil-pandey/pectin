@@ -4,6 +4,9 @@
     reason = "C linkage, volatile DMA accesses, callbacks and the kernel trap"
 )]
 
+mod admin;
+
+use admin::Admin;
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -16,7 +19,7 @@ use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
 
 #[repr(C)]
-pub struct Startup {
+pub struct Startup<'a> {
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
     timeout_ms: unsafe extern "C" fn(*mut c_void) -> u32,
@@ -25,7 +28,7 @@ pub struct Startup {
     delay_us: unsafe extern "C" fn(*mut c_void, u32),
     prepare: unsafe extern "C" fn(*mut c_void, u32, Cursor) -> QueueAddresses,
     publish: unsafe extern "C" fn(*mut c_void),
-    submit: unsafe extern "C" fn(*mut c_void, &Command) -> bool,
+    admin: &'a Admin,
 }
 
 #[repr(C)]
@@ -48,7 +51,7 @@ const _: () = {
     assert!(offset_of!(Startup, timeout_ms) == 16 && offset_of!(Startup, now_us) == 24);
     assert!(offset_of!(Startup, status) == 32 && offset_of!(Startup, delay_us) == 40);
     assert!(offset_of!(Startup, prepare) == 48 && offset_of!(Startup, publish) == 56);
-    assert!(offset_of!(Startup, submit) == 64);
+    assert!(offset_of!(Startup, admin) == 64);
     assert!(size_of::<Trim>() == 24 && align_of::<Trim>() == 8);
     assert!(offset_of!(Trim, context) == 0 && offset_of!(Trim, publish) == 8);
     assert!(offset_of!(Trim, submit) == 16);
@@ -149,7 +152,7 @@ pub extern "C" fn pectin_nvme_shutdown_ms(rtd3e_us: u32) -> u32 {
     controller::shutdown_ms(rtd3e_us)
 }
 
-impl controller::Startup for Startup {
+impl controller::Startup for Startup<'_> {
     fn write(&self, offset: u32, value: u32) {
         // SAFETY: Startup writes only aligned configuration and admin queue registers.
         unsafe { (self.write)(self.context, offset, value) }
@@ -187,18 +190,18 @@ impl controller::Startup for Startup {
     }
 
     fn submit(&self, command: &Command) -> bool {
-        // SAFETY: The submitter copies the command before returning.
-        unsafe { (self.submit)(self.context, command) }
+        self.admin.execute(command, |_| {}) == Outcome::Success
     }
 }
 
 /// # Safety
 /// Supply a live immutable startup table with a paired context and non-throwing
-/// callbacks. They must own the mapped BAR and both queue pairs, consume each
-/// command synchronously and retain no references after returning.
+/// callbacks. They must own the mapped BAR and both queue pairs and retain
+/// no references after returning. The admin table must satisfy the same
+/// exclusivity and DMA requirements as pectin_nvme_admin.
 // SAFETY: enable_controller_and_create_ioq takes the I/O queue offline first.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_start(io: &Startup) -> bool {
+pub unsafe extern "C" fn pectin_nvme_start(io: &Startup<'_>) -> bool {
     controller::start(io)
 }
 

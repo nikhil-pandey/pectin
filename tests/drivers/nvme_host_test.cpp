@@ -160,6 +160,13 @@ struct Device {
             step = 0;
         }
     }
+#ifndef PECTIN_CPP_REFERENCE
+    void ring_at(uint32_t offset, uint16_t index) {
+        assert(offset == 0x1000 || offset == 0x1004);
+        ring(offset == 0x1000 ? Queue::submission : Queue::completion, index);
+    }
+    void record_error(bool) {}
+#endif
     const Completion *wait(unsigned slot, bool phase) {
         assert(step++ == 2 && slot == acknowledged % depth);
         assert(phase == bool(entry.status & 1));
@@ -201,19 +208,25 @@ static void wrap(unsigned depth) {
     cursor.reset();
     Device device{depth};
     const auto c = transfer(true, 5, 1, 0x1000, 0);
+#ifdef PECTIN_CPP_REFERENCE
+    const auto execute = [&](uint32_t *word) { return cursor.execute(device, depth, c, word); };
+#else
+    const auto admin = admin_port(device, cursor, depth, 0, 4);
+    const auto execute = [&](uint32_t *word) { return pectin_nvme_admin(&admin, &c, word); };
+#endif
     uint32_t result = 0;
     for (unsigned i = 0; i < 131072; ++i) {
-        assert(cursor.execute(device, depth, c, &result) == Outcome::success);
+        assert(execute(&result) == Outcome::success);
         assert(result == 0x12345678);
     }
     device.failed = true;
-    assert(cursor.execute(device, depth, c, nullptr) == Outcome::device_error);
+    assert(execute(nullptr) == Outcome::device_error);
     device.wrong_id = true;
-    assert(cursor.execute(device, depth, c, nullptr) == Outcome::out_of_sync);
+    assert(execute(nullptr) == Outcome::out_of_sync);
     device.late = true;
     result = 0;
     const auto before = cursor.head;
-    assert(cursor.execute(device, depth, c, &result) == Outcome::timeout);
+    assert(execute(&result) == Outcome::timeout);
     assert(!result && cursor.head == before);
     assert(device.submitted == 131075 && device.acknowledged == 131074);
     cursor.reset();
@@ -367,11 +380,30 @@ static void startup() {
             }
             void delay_us(uint32_t) const { assert(false); }
         };
+        Cursor admin_cursor{};
         auto reset = [&](unsigned id, Cursor initial) {
             assert(!initial.tail && !initial.head && initial.next == 1 && initial.phase);
+            if (id == 0) admin_cursor = initial;
             return prepare(id);
         };
-        assert(start(regs, Wait{regs, wait}, reset, barrier, submit) == !fail);
+        struct AdminPort {
+            decltype(submit) &check;
+            Completion entry{};
+            void store(uint16_t, const Command &tagged) {
+                // The same command checks now run after the queue assigned its tag.
+                entry.id = uint16_t(tagged.word[0] >> 16);
+                Command original = tagged;
+                original.word[0] &= 0xffff;
+                entry.status = check(original) ? 1 : 3;
+            }
+            void ring_at(uint32_t offset, uint16_t) {
+                if (offset == 0x1004) entry = {};
+            }
+            const Completion *wait(uint16_t, bool) { return &entry; }
+            void record_error(bool) {}
+        } port{submit};
+        const auto admin = admin_port(port, admin_cursor, admin_depth, 0, 4);
+        assert(start(regs, Wait{regs, wait}, reset, barrier, admin) == !fail);
 #endif
         assert(steps == (fail ? fail : 5));
         assert(allocations == (fail == 1 ? 0u : fail == 2 || fail == 3 ? 1u : 2u));

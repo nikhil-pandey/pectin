@@ -9,6 +9,7 @@ exports_files(
 NVME_SRCS = [
     "src/controller.rs",
     "src/ffi.rs",
+    "src/ffi/admin.rs",
     "src/host_memory.rs",
     "src/identify.rs",
     "src/lib.rs",

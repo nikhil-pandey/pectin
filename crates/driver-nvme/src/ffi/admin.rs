@@ -1,0 +1,108 @@
+//! Synchronous admin queue access. The cursor is ordinary host memory.
+//! Native code owns the DMA slots, interrupt wait and both doorbells.
+
+use crate::queue::{AdminPort, AdminQueue, Command, Cursor, Outcome, Reply};
+use core::ffi::c_void;
+use core::mem::offset_of;
+
+#[repr(C)]
+pub(super) struct Admin {
+    context: *mut c_void,
+    cursor: *mut Cursor,
+    depth: u32,
+    stride: u32,
+    id: u16,
+    store: unsafe extern "C" fn(*mut c_void, u16, &Command),
+    ring: unsafe extern "C" fn(*mut c_void, u32, u16),
+    wait: unsafe extern "C" fn(*mut c_void, u16, bool) -> Reply,
+    failed: unsafe extern "C" fn(*mut c_void, bool),
+}
+
+const _: () = {
+    assert!(size_of::<Admin>() == 64 && align_of::<Admin>() == 8);
+    assert!(offset_of!(Admin, context) == 0 && offset_of!(Admin, cursor) == 8);
+    assert!(offset_of!(Admin, depth) == 16 && offset_of!(Admin, stride) == 20);
+    assert!(offset_of!(Admin, id) == 24 && offset_of!(Admin, store) == 32);
+    assert!(offset_of!(Admin, ring) == 40 && offset_of!(Admin, wait) == 48);
+    assert!(offset_of!(Admin, failed) == 56);
+    assert!(size_of::<Reply>() == 12 && align_of::<Reply>() == 4);
+    assert!(offset_of!(Reply, value) == 0 && offset_of!(Reply, id) == 4);
+    assert!(offset_of!(Reply, status) == 6 && offset_of!(Reply, present) == 8);
+};
+
+impl Admin {
+    pub(super) fn execute(&self, command: &Command, output: impl FnOnce(u32)) -> Outcome {
+        let queue = AdminQueue {
+            depth: self.depth,
+            stride: self.stride,
+            id: self.id,
+        };
+        // SAFETY: The controller owner serializes admin commands. The
+        // initialized cursor is copied before invoking any native callback.
+        let cursor = unsafe { self.cursor.read() };
+        queue.execute(self, cursor, command, output)
+    }
+}
+
+impl AdminPort for Admin {
+    fn store(&self, slot: u16, next: u16, command: &Command) {
+        // SAFETY: Publish the next tag before the native copy to this
+        // unsubmitted slot. The callback retains no command reference.
+        unsafe {
+            (*self.cursor).next = next;
+            (self.store)(self.context, slot, command);
+        }
+    }
+
+    fn submit(&self, offset: u32, tail: u16) {
+        // SAFETY: The preceding store issued the DMA write barrier. The
+        // exclusive cursor advances before handing the slot to the controller.
+        unsafe {
+            (*self.cursor).tail = tail;
+            (self.ring)(self.context, offset, tail);
+        }
+    }
+
+    fn wait(&self, slot: u16, phase: bool) -> Reply {
+        // SAFETY: Native code checks the phase and reads the completion
+        // behind its load barriers. Only copied fields cross this boundary.
+        unsafe { (self.wait)(self.context, slot, phase) }
+    }
+
+    fn acknowledge(&self, offset: u32, head: u16, phase: Option<bool>) {
+        // SAFETY: Publish the new head and any phase change before the
+        // controller may reuse the completion slot. No DMA borrow remains.
+        unsafe {
+            (*self.cursor).head = head;
+            if let Some(phase) = phase {
+                (*self.cursor).phase = phase;
+            }
+            (self.ring)(self.context, offset, head);
+        }
+    }
+
+    fn failed(&self, lost: bool) {
+        // SAFETY: The native owner still holds the driver and its error state.
+        unsafe { (self.failed)(self.context, lost) };
+    }
+}
+
+/// # Safety
+/// The native owner exclusively lends the initialized admin cursor, live
+/// queue mappings and matching geometry through this synchronous command.
+/// Callbacks must not unwind, retain arguments or re-enter the admin queue.
+/// Supply a complete command and a disjoint writable result word or null.
+// SAFETY: Sole standalone entry for the native admin port in nvme.hpp.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_nvme_admin(
+    admin: &Admin,
+    command: &Command,
+    output: *mut u32,
+) -> Outcome {
+    admin.execute(command, |value| {
+        if !output.is_null() {
+            // SAFETY: The optional word stays writable until this call returns.
+            unsafe { output.write(value) };
+        }
+    })
+}

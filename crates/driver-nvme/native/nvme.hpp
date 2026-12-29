@@ -63,6 +63,7 @@ struct QueueAddresses {
 };
 
 struct Cursor;
+struct Admin;
 struct Startup {
     void *context;
     void (*write)(void *, uint32_t, uint32_t) noexcept;
@@ -72,7 +73,7 @@ struct Startup {
     void (*delay_us)(void *, uint32_t) noexcept;
     QueueAddresses (*prepare)(void *, uint32_t, Cursor) noexcept;
     void (*publish)(void *) noexcept;
-    bool (*submit)(void *, const Command *) noexcept;
+    const Admin *admin;
 };
 
 // Each successful publication reserves one physical DMA page until submit.
@@ -107,7 +108,7 @@ static_assert(offsetof(Startup, context) == 0 && offsetof(Startup, write) == 8);
 static_assert(offsetof(Startup, timeout_ms) == 16 && offsetof(Startup, now_us) == 24);
 static_assert(offsetof(Startup, status) == 32 && offsetof(Startup, delay_us) == 40);
 static_assert(offsetof(Startup, prepare) == 48 && offsetof(Startup, publish) == 56);
-static_assert(offsetof(Startup, submit) == 64);
+static_assert(offsetof(Startup, admin) == 64);
 static_assert(sizeof(Trim) == 24 && alignof(Trim) == 8);
 static_assert(offsetof(Trim, context) == 0 && offsetof(Trim, publish) == 8 && offsetof(Trim, submit) == 16);
 static_assert(sizeof(Appended) == 16 && alignof(Appended) == 8 && offsetof(Appended, first) == 0);
@@ -234,19 +235,6 @@ struct Cursor {
         port.ring(Queue::completion, head);
         return true;
     }
-
-    template<class Port>
-    Outcome execute(Port &port, uint32_t depth, Command command, uint32_t *output) noexcept {
-        const auto id = issue(port, depth, command);
-        const volatile Completion *entry = port.wait(head, phase);
-        if (!entry) return Outcome::timeout;
-        const uint32_t value = entry->result;
-        const uint16_t completed = entry->id;
-        const auto result = complete(depth, entry->status, completed != id);
-        port.ring(Queue::completion, head);
-        if (output) *output = value;
-        return result;
-    }
 };
 
 static_assert(sizeof(Cursor) == 8 && alignof(Cursor) == 2);
@@ -255,16 +243,64 @@ static_assert(offsetof(Cursor, next) == 4 && offsetof(Cursor, phase) == 6);
 extern "C" Cursor pectin_nvme_reset() noexcept;
 inline void Cursor::reset() noexcept { *this = pectin_nvme_reset(); }
 
-template<class IO, class Wait, class Prepare, class Publish, class Submit>
-bool start(IO &io, Wait wait, Prepare prepare, Publish publish, Submit submit) {
+struct Reply {
+    uint32_t value;
+    uint16_t id, status;
+    bool present;
+};
+
+struct Admin {
+    void *context;
+    Cursor *cursor;
+    uint32_t depth, stride;
+    uint16_t id;
+    void (*store)(void *, uint16_t, const Command *) noexcept;
+    void (*ring)(void *, uint32_t, uint16_t) noexcept;
+    Reply (*wait)(void *, uint16_t, bool) noexcept;
+    void (*failed)(void *, bool) noexcept;
+};
+static_assert(sizeof(Admin) == 64 && alignof(Admin) == 8);
+static_assert(offsetof(Admin, context) == 0 && offsetof(Admin, cursor) == 8);
+static_assert(offsetof(Admin, depth) == 16 && offsetof(Admin, stride) == 20);
+static_assert(offsetof(Admin, id) == 24 && offsetof(Admin, store) == 32);
+static_assert(offsetof(Admin, ring) == 40 && offsetof(Admin, wait) == 48);
+static_assert(offsetof(Admin, failed) == 56);
+static_assert(sizeof(Reply) == 12 && alignof(Reply) == 4);
+static_assert(offsetof(Reply, value) == 0 && offsetof(Reply, id) == 4);
+static_assert(offsetof(Reply, status) == 6 && offsetof(Reply, present) == 8);
+
+extern "C" Outcome pectin_nvme_admin(const Admin *, const Command *, uint32_t *) noexcept;
+
+// The owner serializes this cursor and keeps both rings live until return.
+template<class Port>
+Admin admin_port(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride) {
+    return {
+        &port, &cursor, depth, stride, id,
+        [](void *p, uint16_t slot, const Command *cmd) noexcept {
+            static_cast<Port *>(p)->store(slot, *cmd);
+        },
+        [](void *p, uint32_t offset, uint16_t index) noexcept {
+            static_cast<Port *>(p)->ring_at(offset, index);
+        },
+        [](void *p, uint16_t slot, bool phase) noexcept {
+            const volatile Completion *entry = static_cast<Port *>(p)->wait(slot, phase);
+            // Read once in controller order. The next doorbell can reclaim the entry.
+            if (!entry) return Reply{};
+            return Reply{entry->result, entry->id, entry->status, true};
+        },
+        [](void *p, bool lost) noexcept { static_cast<Port *>(p)->record_error(lost); },
+    };
+}
+
+template<class IO, class Wait, class Prepare, class Publish>
+bool start(IO &io, Wait wait, Prepare prepare, Publish publish, const Admin &admin) {
     // These callbacks and the objects they borrow live only for this synchronous startup.
     struct Context {
         IO &io;
         Wait &wait;
         Prepare &prepare;
         Publish &publish;
-        Submit &submit;
-    } context{io, wait, prepare, publish, submit};
+    } context{io, wait, prepare, publish};
     const Startup callbacks{
         &context,
         [](void *p, uint32_t offset, uint32_t value) noexcept { static_cast<Context *>(p)->io.wr32(offset, value); },
@@ -276,7 +312,7 @@ bool start(IO &io, Wait wait, Prepare prepare, Publish publish, Submit submit) {
             return static_cast<Context *>(p)->prepare(id, initial);
         },
         [](void *p) noexcept { static_cast<Context *>(p)->publish(); },
-        [](void *p, const Command *cmd) noexcept { return static_cast<Context *>(p)->submit(*cmd); },
+        &admin,
     };
     return pectin_nvme_start(&callbacks);
 }
