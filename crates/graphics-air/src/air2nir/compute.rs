@@ -2,7 +2,18 @@
 
 use super::analysis;
 use crate::llvm::ir::Type;
-use crate::nir::{Builder, Def, simd::TileCoordinates};
+use crate::nir::{Builder, Def};
+
+// A tile shader computes its local coordinates once and reuses both
+// definitions for all thread and quad arguments in the same entry block.
+#[derive(Default)]
+pub(crate) struct TileCoordinates<'a>(Option<(Def<'a>, Def<'a>)>);
+
+impl<'a> TileCoordinates<'a> {
+    fn coordinates(&mut self, b: Builder<'a>) -> (Def<'a>, Def<'a>) {
+        *self.0.get_or_insert_with(|| super::simd::tile_thread(b))
+    }
+}
 
 pub(crate) fn cast_sysval<'a>(
     b: Builder<'a>,

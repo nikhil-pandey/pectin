@@ -111,14 +111,6 @@ const _: () = {
     assert!(offset_of!(ResultSlot, min_h) == 24);
 };
 
-/// # Safety
-/// Supply the argument metadata from a module held live and immutable for the call.
-// SAFETY: Sole definition of mf_air_has_implicit_imageblock in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_has_implicit_imageblock(arguments: Value<'_>) -> bool {
-    imageblock::has_implicit_imageblock(arguments)
-}
-
 // SAFETY: Sole definition of mf_air_allocate_imageblock in air_lower.h.
 #[unsafe(no_mangle)]
 extern "C" fn mf_air_allocate_imageblock(

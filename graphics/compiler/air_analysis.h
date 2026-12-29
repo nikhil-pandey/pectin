@@ -60,33 +60,72 @@ bool mf_air_static_init_evaluated(LLVMModuleRef module);
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
 int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
 
-/* Interface metadata borrows the module until the input or output is emitted.
- * Binding fails on an unresolved predicate or a native emission error. */
-struct mf_air_io_binding {
-   LLVMValueRef kind, detail, members;
-   int64_t address_space, target, clip_count;
-   uint32_t index, location, size;
-   bool present, uniform, unused, flat, linear, centroid, sample;
-   bool second_source, any_depth, has_space, has_clip_count;
+/* AIR interface plans in air2nir/interface.rs. Stage is the metadata
+ * index from air2nir::stage. Start all accumulated state at zero. */
+struct mf_air_interface {
+   uint64_t uniform_args;
+   uint32_t tg_mask, tile_mask, offsets[8], targets[8], members, stage;
+   bool int64, opencl, vertex_stores, simd32, per_sample;
 };
-_Static_assert(sizeof(struct mf_air_io_binding) == 72 && _Alignof(struct mf_air_io_binding) == 8 &&
-               offsetof(struct mf_air_io_binding, address_space) == 24 &&
-               offsetof(struct mf_air_io_binding, index) == 48 &&
-               offsetof(struct mf_air_io_binding, present) == 60 &&
-               offsetof(struct mf_air_io_binding, has_clip_count) == 70, "AIR binding layout");
+
+enum mf_air_input_op {
+   AIR_IN_NULL, AIR_IN_UNDEF, AIR_IN_VERTEX, AIR_IN_UBO, AIR_IN_SSBO, AIR_IN_SHARED,
+   AIR_IN_TEXTURE, AIR_IN_SAMPLER, AIR_IN_FLAT, AIR_IN_LINEAR, AIR_IN_SMOOTH,
+   AIR_IN_SAMPLE_ID, AIR_IN_SAMPLE_MASK, AIR_IN_POSITION, AIR_IN_FETCH, AIR_IN_LAYER,
+   AIR_IN_FRONT_FACE, AIR_IN_POINT_COORD, AIR_IN_VERTEX_ID, AIR_IN_INSTANCE_ID,
+   AIR_IN_BASE_INSTANCE, AIR_IN_BASE_VERTEX, AIR_IN_IMAGEBLOCK, AIR_IN_TILE,
+};
+
+enum mf_air_output_op {
+   AIR_OUT_ABSENT, AIR_OUT_CLIP, AIR_OUT_POSITION, AIR_OUT_POINT_SIZE, AIR_OUT_VARYING,
+   AIR_OUT_COLOR, AIR_OUT_SECOND_SOURCE, AIR_OUT_DEPTH, AIR_OUT_STENCIL, AIR_OUT_SAMPLE_MASK,
+   AIR_OUT_LAYER,
+};
+
+struct mf_air_io_plan {
+   LLVMValueRef name;
+   uint32_t location, size, components, bits;
+   bool floating, center, centroid, sample;
+};
+
+enum mf_air_io_problem {
+   AIR_BAD_PREDICATE, AIR_BAD_ARGUMENT, AIR_BAD_VERTEX, AIR_BAD_CL_BUFFERS, AIR_BAD_SHARED_STAGE,
+   AIR_BAD_SHARED_INDEX, AIR_BAD_ADDRESS_SPACE, AIR_BAD_BUFFER_INDEX, AIR_BAD_TEXTURE_INDEX,
+   AIR_BAD_SAMPLER_INDEX, AIR_BAD_FRAGMENT, AIR_BAD_INPUT_TARGET, AIR_BAD_TILE_MEMBER,
+   AIR_BAD_EMPTY_TILE, AIR_BAD_IMAGEBLOCK, AIR_BAD_INPUT_KIND, AIR_BAD_OUTPUT, AIR_BAD_CLIP,
+   AIR_BAD_OUTPUT_TARGET, AIR_BAD_DEPTH, AIR_BAD_OUTPUT_KIND, AIR_BAD_VARYINGS,
+};
+
+struct mf_air_io_error {
+   enum mf_air_io_problem problem;
+   uint32_t index;
+   int64_t number, offset;
+   LLVMValueRef name;
+};
+
+_Static_assert(sizeof(struct mf_air_interface) == 96 && _Alignof(struct mf_air_interface) == 8 &&
+               offsetof(struct mf_air_interface, offsets) == 16 && offsetof(struct mf_air_interface, targets) == 48 &&
+               offsetof(struct mf_air_interface, members) == 80 && offsetof(struct mf_air_interface, stage) == 84 &&
+               offsetof(struct mf_air_interface, int64) == 88 && offsetof(struct mf_air_interface, per_sample) == 92,
+               "AIR interface state");
+_Static_assert(sizeof(enum mf_air_input_op) == 4 && AIR_IN_TILE == 23 &&
+               sizeof(enum mf_air_output_op) == 4 && AIR_OUT_LAYER == 10 &&
+               sizeof(enum mf_air_io_problem) == 4 && AIR_BAD_VARYINGS == 21, "AIR interface operations");
+_Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_plan) == 8 &&
+               offsetof(struct mf_air_io_plan, location) == 8 && offsetof(struct mf_air_io_plan, components) == 16 &&
+               offsetof(struct mf_air_io_plan, floating) == 24 && offsetof(struct mf_air_io_plan, sample) == 27,
+               "AIR interface plan");
+_Static_assert(sizeof(struct mf_air_io_error) == 32 && _Alignof(struct mf_air_io_error) == 8 &&
+               offsetof(struct mf_air_io_error, number) == 8 && offsetof(struct mf_air_io_error, name) == 24,
+               "AIR interface error");
+
 struct ctx;
 struct outputs;
-bool mf_air_bind_interface(struct ctx *ctx, LLVMValueRef fn, LLVMValueRef inputs,
-                           LLVMTypeRef ret, LLVMValueRef outputs, struct outputs *vars);
-struct mf_air_tile_error {
-   int64_t target, offset;
-   uint32_t index;
-};
-_Static_assert(sizeof(struct mf_air_tile_error) == 24 && offsetof(struct mf_air_tile_error, index) == 16,
-               "AIR tile error");
-bool mf_air_tile_members(LLVMValueRef members, uint32_t offsets[8], uint32_t targets[8], uint32_t *count,
-                         uint32_t *mask, struct mf_air_tile_error *error);
-bool mf_air_per_sample(LLVMValueRef args);
+struct nir_builder;
+struct mf_air_varyings;
+bool mf_air_bind_interface(struct ctx *ctx, struct nir_builder *builder, LLVMValueRef fn, LLVMValueRef inputs,
+                           LLVMTypeRef ret, LLVMValueRef outputs, struct outputs *vars, struct mf_air_interface *io,
+                           struct mf_air_varyings *varyings, struct mf_air_io_error *error);
 
 /* All handles borrow a live, immutable LLVM module for the call. The shape
  * query always writes the component count. For non-numeric types it leaves

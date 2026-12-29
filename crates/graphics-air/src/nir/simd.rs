@@ -1,7 +1,6 @@
 //! Subgroup builders and the tile publication cache shared with air2nir.c.
 
 use super::{Builder, Def, Pred};
-use crate::air2nir::compute;
 use crate::air2nir::simd::{self, Status};
 use crate::llvm::{Value, ir::flow::Block};
 use core::ffi::{CStr, c_char, c_void};
@@ -114,55 +113,6 @@ impl<'a> Builder<'a> {
 }
 
 #[repr(C)]
-pub(crate) struct TileCoordinates<'a> {
-    position: Def<'a>,
-    index: Def<'a>,
-}
-
-impl<'a> TileCoordinates<'a> {
-    pub(crate) fn coordinates(&mut self, b: Builder<'a>) -> (Def<'a>, Def<'a>) {
-        if self.position.0.is_null() {
-            (self.position, self.index) = simd::tile_thread(b);
-        }
-        (self.position, self.index)
-    }
-}
-
-/// # Safety
-/// Supply an exclusive builder and a live LLVM metadata string. For
-/// tile shaders, supply an exclusive cache initialized to zero and used
-/// only by this shader. Definitions remain owned by the shader.
-// SAFETY: Sole definition of mf_air_thread_value in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_thread_value<'a>(
-    b: Builder<'a>,
-    kind: Value<'_>,
-    tile: *mut TileCoordinates<'a>,
-) -> *mut c_void {
-    let Some(kind) = kind.string() else {
-        return null_mut();
-    };
-    // SAFETY: Only tile shaders supply a live, exclusively borrowed cache.
-    let tile = unsafe { tile.as_mut() };
-    compute::thread_value(b, kind, tile).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder, a live system value in its shader and
-/// the corresponding LLVM argument from the borrowed module.
-// SAFETY: Sole definition of mf_air_cast_sysval in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_cast_sysval<'a>(
-    b: Builder<'a>,
-    value: Def<'a>,
-    arg: Value<'_>,
-    int64: bool,
-) -> Def<'a> {
-    arg.value_type()
-        .map_or(value, |ty| compute::cast_sysval(b, value, ty, int64))
-}
-
-#[repr(C)]
 struct Publication {
     def: *mut c_void,
     offset: u32,
@@ -185,8 +135,6 @@ struct Output {
 }
 
 const _: () = {
-    assert!(size_of::<TileCoordinates>() == 16 && align_of::<TileCoordinates>() == 8);
-    assert!(offset_of!(TileCoordinates, index) == 8);
     assert!(size_of::<Publication>() == 16 && align_of::<Publication>() == 8);
     assert!(offset_of!(Publication, offset) == 8 && offset_of!(Publication, is_float) == 12);
     assert!(size_of::<State>() == 272 && align_of::<State>() == 8);

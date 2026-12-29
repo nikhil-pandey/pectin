@@ -53,6 +53,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/llvm/ir/constants.rs",
     "src/llvm/ir/flow.rs",
     "src/llvm/ir/gep.rs",
+    "src/llvm/ir/interface.rs",
     "src/llvm/ir/specialize.rs",
     "src/llvm/ir/texture.rs",
     "src/llvm/pointer.rs",

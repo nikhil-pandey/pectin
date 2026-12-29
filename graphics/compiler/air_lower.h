@@ -155,9 +155,6 @@ struct mf_air_opencl_result mf_air_opencl_query(nir_builder *b, LLVMValueRef ins
  * Returns NULL if the two inputs have different element widths. */
 nir_def *mf_air_opencl_shuffle(nir_builder *b, nir_def *first, nir_def *second, nir_def *mask);
 
-/* Inspect the kernel's argument metadata before binding thread coordinates. */
-bool mf_air_has_implicit_imageblock(LLVMValueRef arguments);
-
 /* Initial explicit imageblock placement after all shared globals. */
 struct mf_air_imageblock_allocation {
    uint32_t base, shared_size;
@@ -212,17 +209,6 @@ _Static_assert(sizeof(struct mf_air_imageblock_result) == 32 && _Alignof(struct 
 struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValueRef inst, uint32_t count, bool int64,
                                                        const struct mf_air_imageblock *block, void *data,
                                                        mf_air_texture_lookup lookup);
-
-/* Emit the tile's local position and thread index once per shader. */
-struct mf_air_tile_coordinates {
-   nir_def *position, *index;
-};
-_Static_assert(sizeof(struct mf_air_tile_coordinates) == 16 && _Alignof(struct mf_air_tile_coordinates) == 8 &&
-               offsetof(struct mf_air_tile_coordinates, index) == 8, "AIR tile coordinates");
-/* Supply the zero-initialized cache only for tile shaders. Other argument
- * kinds return NULL and leave the builder and cache unchanged. */
-nir_def *mf_air_thread_value(nir_builder *b, LLVMValueRef kind, struct mf_air_tile_coordinates *tile);
-nir_def *mf_air_cast_sysval(nir_builder *b, nir_def *value, LLVMValueRef arg, bool int64);
 
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */

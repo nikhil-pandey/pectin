@@ -63,7 +63,12 @@ address(const struct aval *a)
    };
 }
 
-_Static_assert(MAX_AGG == 24 && MF_AIR_TILE_MAX_RTS == 8, "Rust AIR interface limits");
+_Static_assert(MAX_AGG == 24 && MAX_CLIP_DISTANCES == 8 && MF_AIR_TILE_MAX_RTS == 8 &&
+               MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_CL_ARGUMENTS == 3 && MF_AIR_MAX_TG_BUFFERS == 31,
+               "Rust AIR interface limits");
+_Static_assert(MF_AIR_MAX_VARYINGS == 32 && sizeof(struct mf_air_varyings) == 4100 &&
+               _Alignof(struct mf_air_varyings) == 4 && offsetof(struct mf_air_varyings, names) == 4,
+               "Rust AIR varying slots");
 
 struct phi_var {
    LLVMValueRef phi;
@@ -92,21 +97,12 @@ struct ctx {
    bool has_priv;               /* allocas were translated (indirect derefs to lower) */
    bool has_subgroups;          /* subgroup ops emitted (lower reductions/scans/shuffles) */
    bool has_gradients;
-   bool vertex_stores;   /* mf_air_stores_device_memory */
    nir_load_const_instr *ib_base_const; /* patched to imageblock_shared_base after globals */
    nir_def *ib_size_def;        /* uvec2(imageblock_w, imageblock_h) from param UBO */
    /* tile function: implicit imageblock members (byte offset -> render target), see
     * MF_AIR_TILE_RT_SLOT */
-   unsigned tile_members;
-   uint32_t tile_member_off[MF_AIR_TILE_MAX_RTS], tile_member_rt[MF_AIR_TILE_MAX_RTS];
-   /* tile function: 32-wide SIMD-groups emulated through threadgroup memory (mf_air_simd_call) */
-   bool simd32;
-   /* a fragment function that runs once per sample (Metal: it reads [[sample_id]] or has
-    * sample-interpolated inputs): its centre-interpolated inputs and [[position]] are still
-    * the pixel centre's (measured on Apple GPUs: tests/mfcs/ms_capture.m interp_sid, sample_pos) */
-   bool per_sample;
+   struct mf_air_interface io;
    struct mf_air_tile_state tile;
-   struct mf_air_tile_coordinates tile_thread;
    bool opencl;                 /* an OpenCL kernel: see mf_air_to_nir_linked */
 };
 
@@ -381,6 +377,7 @@ set_def(struct ctx *c, LLVMValueRef inst, nir_def *d)
 
 /* ---- function signature ---------------------------------------------------- */
 
+#if 0 /* Retained for upstream comparison. Rust now matches varying slots and checks I/O types. */
 static int
 varying_slot(struct ctx *c, const char *name)
 {
@@ -417,6 +414,7 @@ io_load(struct ctx *c, nir_variable *var, LLVMTypeRef t)
       d = f ? nir_f2f16(&c->b, d) : nir_i2i16(&c->b, d);
    return d;
 }
+#endif
 
 static void
 io_store(struct ctx *c, nir_variable *var, nir_def *d)
@@ -437,6 +435,13 @@ io_store(struct ctx *c, nir_variable *var, nir_def *d)
    nir_store_var(&c->b, var, d, nir_component_mask(d->num_components));
 }
 
+/* Output variables, in return-value order. */
+struct outputs {
+   nir_variable *var[MAX_AGG];
+   unsigned n;
+};
+
+#if 0 /* Original binding decisions, retained for upstream comparison. */
 bool
 pectin_air_input(struct ctx *c, LLVMValueRef fn, const struct mf_air_io_binding *binding)
 {
@@ -729,12 +734,6 @@ pectin_air_input(struct ctx *c, LLVMValueRef fn, const struct mf_air_io_binding 
    return !c->failed;
 }
 
-/* Output variables, in return-value order. */
-struct outputs {
-   nir_variable *var[MAX_AGG];
-   unsigned n;
-};
-
 bool
 pectin_air_output(struct ctx *c, LLVMTypeRef ret, struct outputs *o, unsigned e,
                    const struct mf_air_io_binding *binding)
@@ -818,6 +817,258 @@ pectin_air_output(struct ctx *c, LLVMTypeRef ret, struct outputs *o, unsigned e,
    }
    o->var[o->n++] = var;
    return !c->failed;
+}
+
+#endif
+
+/* Materialize one validated operation. Rust owns stage selection, locations,
+ * varying registration and the per-function tile and threadgroup state. */
+void
+pectin_air_input_value(struct ctx *c, LLVMValueRef arg, nir_def *value)
+{
+   new_val(c, arg, AV_VALUE)->def = value;
+}
+
+void
+pectin_air_input(struct ctx *c, LLVMValueRef arg, enum mf_air_input_op op, const struct mf_air_io_plan *plan)
+{
+   nir_builder *b = &c->b;
+   const unsigned loc = plan->location;
+   nir_def *d;
+   switch (op) {
+   case AIR_IN_NULL:
+      new_val(c, arg, AV_NULL_PTR)->res = ~0u;
+      return;
+   case AIR_IN_UNDEF:
+      d = nir_undef(b, plan->components, plan->bits);
+      break;
+   case AIR_IN_UBO:
+   case AIR_IN_SSBO: {
+      struct aval *a = new_val(c, arg, op == AIR_IN_SSBO ? AV_PTR_SSBO : AV_PTR_UBO);
+      a->res = loc;
+      a->offset = nir_imm_int(b, 0);
+      c->info->buffer_mask |= 1u << loc;
+      if (loc < ARRAY_SIZE(c->info->buffer_size))
+         c->info->buffer_size[loc] = plan->size;
+      return;
+   }
+   case AIR_IN_SHARED: {
+      struct aval *a = new_val(c, arg, AV_PTR_SHARED);
+      a->res = loc;
+      a->offset = nir_load_ubo(b, 1, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO),
+                               nir_imm_int(b, MF_AIR_TG_PARAM_OFF + 4 * (int)loc),
+                               .align_mul = 4, .align_offset = 0, .range_base = 0, .range = ~0u);
+      b->shader->info.shared_memory_explicit_layout = true;
+      c->info->tg_buffer_size[loc] = plan->size;
+      return;
+   }
+   case AIR_IN_TEXTURE:
+      new_val(c, arg, AV_TEXTURE)->res = loc;
+      c->info->texture_mask |= 1u << loc;
+      return;
+   case AIR_IN_SAMPLER:
+      new_val(c, arg, AV_SAMPLER)->res = loc;
+      c->info->sampler_mask |= 1u << loc;
+      return;
+   case AIR_IN_VERTEX:
+   case AIR_IN_FLAT:
+   case AIR_IN_LINEAR:
+   case AIR_IN_SMOOTH: {
+      const struct glsl_type *gt = glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
+      const char *name = op == AIR_IN_VERTEX ? "attr" : md_str(plan->name);
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, name);
+      if (op == AIR_IN_VERTEX) {
+         var->data.location = VERT_ATTRIB_GENERIC0 + loc;
+         c->info->vertex_input_mask |= 1u << loc;
+         c->info->vertex_input_components[loc] = glsl_get_vector_elements(gt);
+      } else {
+         var->data.location = VARYING_SLOT_VAR0 + loc;
+         var->data.interpolation = op == AIR_IN_FLAT ? INTERP_MODE_FLAT :
+                                   op == AIR_IN_LINEAR ? INTERP_MODE_NOPERSPECTIVE : INTERP_MODE_SMOOTH;
+         var->data.centroid = plan->centroid;
+         var->data.sample = plan->sample;
+      }
+      if (plan->center) {
+         nir_deref_instr *dv = nir_build_deref_var(b, var);
+         d = nir_interp_deref_at_offset(b, plan->components, 32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
+      } else {
+         d = nir_load_var(b, var);
+      }
+      if (plan->bits == 16)
+         d = plan->floating ? nir_f2f16(b, d) : nir_i2i16(b, d);
+      break;
+   }
+   case AIR_IN_SAMPLE_ID:
+      d = nir_load_sample_id(b);
+      break;
+   case AIR_IN_SAMPLE_MASK:
+      d = nir_load_sample_mask_in(b);
+      break;
+   case AIR_IN_POSITION: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(), "air.position");
+      var->data.location = VARYING_SLOT_POS;
+      var->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
+      d = nir_load_var(b, var);
+      if (plan->center) {
+         nir_def *xy = nir_fadd_imm(b, nir_ffloor(b, nir_trim_vector(b, d, 2)), 0.5f);
+         d = nir_vec4(b, nir_channel(b, xy, 0), nir_channel(b, xy, 1), nir_channel(b, d, 2), nir_channel(b, d, 3));
+      }
+      break;
+   }
+   case AIR_IN_FETCH: {
+      nir_def *comp[4];
+      for (unsigned i = 0; i < 4; i++)
+         comp[i] = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)loc), .base = 0, .component = i);
+      d = nir_vec(b, comp, plan->components);
+      if (plan->bits == 16)
+         d = nir_f2f16(b, d);
+      c->info->fb_fetch_mask |= 1u << loc;
+      break;
+   }
+   case AIR_IN_LAYER: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_uint_type(),
+                                              "air.render_target_array_index");
+      var->data.location = VARYING_SLOT_LAYER;
+      var->data.interpolation = INTERP_MODE_FLAT;
+      d = nir_load_var(b, var);
+      if (plan->bits == 16)
+         d = nir_u2u16(b, d);
+      c->info->reads_layer = true;
+      break;
+   }
+   case AIR_IN_FRONT_FACE:
+      d = nir_load_front_face(b, 1);
+      break;
+   case AIR_IN_POINT_COORD: {
+      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec_type(2), "air.point_coord");
+      var->data.location = VARYING_SLOT_PNTC;
+      nir_def *pc = nir_load_var(b, var);
+      d = nir_vec2(b, nir_channel(b, pc, 0), nir_fsub_imm(b, 1.0, nir_channel(b, pc, 1)));
+      c->info->reads_point_coord = true;
+      break;
+   }
+   case AIR_IN_VERTEX_ID:
+      d = nir_load_vertex_id(b);
+      break;
+   case AIR_IN_INSTANCE_ID:
+      d = nir_iadd(b, nir_load_instance_id(b), nir_load_base_instance(b));
+      break;
+   case AIR_IN_BASE_INSTANCE:
+      d = nir_load_base_instance(b);
+      break;
+   case AIR_IN_BASE_VERTEX:
+      d = nir_load_base_vertex(b);
+      break;
+   case AIR_IN_IMAGEBLOCK:
+   case AIR_IN_TILE:
+      if (op == AIR_IN_IMAGEBLOCK) {
+         c->info->imageblock_pixel_bytes = plan->size;
+         b->shader->info.shared_memory_explicit_layout = true;
+         c->ib_base_const = nir_load_const_instr_create(b->shader, 1, 32);
+         c->ib_base_const->value[0].u32 = 0;
+         nir_builder_instr_insert(b, &c->ib_base_const->instr);
+      }
+      c->ib_size_def = nir_load_ubo(b, 2, 32, nir_imm_int(b, MF_AIR_IB_PARAM_UBO), nir_imm_int(b, MF_AIR_IB_PARAM_OFF),
+                                    .align_mul = 16, .align_offset = 0, .range_base = 0, .range = ~0u);
+      new_val(c, arg, AV_NULL_PTR)->res = ~0u;
+      return;
+   }
+   pectin_air_input_value(c, arg, d);
+}
+
+void
+pectin_air_output(struct ctx *c, struct outputs *o, enum mf_air_output_op op, const struct mf_air_io_plan *plan)
+{
+   nir_shader *shader = c->b.shader;
+   if (op == AIR_OUT_ABSENT) {
+      o->var[o->n++] = NULL;
+      return;
+   }
+   const struct glsl_type *type = op == AIR_OUT_CLIP ? glsl_array_type(glsl_float_type(), plan->components, 0) :
+      glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
+   nir_variable *var = nir_variable_create(shader, nir_var_shader_out, type, md_str(plan->name));
+   switch (op) {
+   case AIR_OUT_ABSENT:
+      UNREACHABLE("absent output has no variable");
+   case AIR_OUT_CLIP:
+      var->data.location = VARYING_SLOT_CLIP_DIST0;
+      var->data.compact = true;
+      shader->info.clip_distance_array_size = plan->components;
+      break;
+   case AIR_OUT_POSITION:
+      var->data.location = VARYING_SLOT_POS;
+      break;
+   case AIR_OUT_POINT_SIZE:
+      var->data.location = VARYING_SLOT_PSIZ;
+      c->info->writes_point_size = true;
+      break;
+   case AIR_OUT_VARYING:
+      var->data.location = VARYING_SLOT_VAR0 + plan->location;
+      break;
+   case AIR_OUT_COLOR:
+   case AIR_OUT_SECOND_SOURCE:
+      var->data.location = FRAG_RESULT_DATA0 + plan->location;
+      if (op == AIR_OUT_SECOND_SOURCE)
+         var->data.index = 1;
+      else
+         c->info->render_target_mask |= 1u << plan->location;
+      break;
+   case AIR_OUT_DEPTH:
+      var->data.location = FRAG_RESULT_DEPTH;
+      shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
+      break;
+   case AIR_OUT_STENCIL:
+      var->data.location = FRAG_RESULT_STENCIL;
+      c->info->writes_stencil = true;
+      break;
+   case AIR_OUT_SAMPLE_MASK:
+      var->data.location = FRAG_RESULT_SAMPLE_MASK;
+      break;
+   case AIR_OUT_LAYER:
+      var->data.location = VARYING_SLOT_LAYER;
+      c->info->writes_layer = true;
+      break;
+   }
+   o->var[o->n++] = var;
+}
+
+static void
+interface_error(struct ctx *c, const struct mf_air_io_error *error)
+{
+   const long long n = error->number;
+   switch (error->problem) {
+   case AIR_BAD_PREDICATE:     fail(c, "function-constant predicate did not fold"); break;
+   case AIR_BAD_ARGUMENT:      fail(c, "malformed argument metadata"); break;
+   case AIR_BAD_VERTEX:        fail(c, "unsupported vertex input type/location"); break;
+   case AIR_BAD_CL_BUFFERS:    fail(c, "more than %u buffer arguments", MF_AIR_IB_PARAM_UBO - MF_AIR_CL_ARGUMENTS); break;
+   case AIR_BAD_SHARED_STAGE:  fail(c, "threadgroup buffer argument outside compute shader"); break;
+   case AIR_BAD_SHARED_INDEX:  fail(c, "threadgroup buffer argument index %lld", n); break;
+   case AIR_BAD_ADDRESS_SPACE: fail(c, "unsupported buffer address space %lld", n); break;
+   case AIR_BAD_BUFFER_INDEX:  fail(c, "unsupported buffer argument index %lld", n); break;
+   case AIR_BAD_TEXTURE_INDEX: fail(c, "unsupported texture argument index %lld", n); break;
+   case AIR_BAD_SAMPLER_INDEX: fail(c, "unsupported sampler argument index %lld", n); break;
+   case AIR_BAD_FRAGMENT:      fail(c, "unsupported fragment input"); break;
+   case AIR_BAD_INPUT_TARGET:  fail(c, "unsupported render_target input (index %lld)", n); break;
+   case AIR_BAD_TILE_MEMBER:
+      fail(c, "implicit imageblock member %u: render target %lld at %lld not supported",
+           error->index, n, (long long)error->offset);
+      break;
+   case AIR_BAD_EMPTY_TILE:
+      fail(c, "implicit imageblock without render target members (only [[color(n)]] tile memory is supported)");
+      break;
+   case AIR_BAD_IMAGEBLOCK: {
+      const char *layout = md_str(error->name);
+      fail(c, "argument kind air.imageblock (%s) not supported on V3D", layout ? layout : "unknown");
+      break;
+   }
+   case AIR_BAD_INPUT_KIND:    fail(c, "argument kind %s not supported yet", md_str(error->name)); break;
+   case AIR_BAD_OUTPUT:        fail(c, "unsupported output"); break;
+   case AIR_BAD_CLIP:          fail(c, "unsupported clip distance array"); break;
+   case AIR_BAD_OUTPUT_TARGET: fail(c, "unsupported render_target output (index %lld)", n); break;
+   case AIR_BAD_DEPTH:         fail(c, "unsupported fragment depth type or qualifier"); break;
+   case AIR_BAD_OUTPUT_KIND:   fail(c, "output kind %s not supported yet", md_str(error->name)); break;
+   case AIR_BAD_VARYINGS:      fail(c, "too many varyings"); break;
+   }
 }
 
 /* ---- memory -------------------------------------------------------------- */
@@ -1097,7 +1348,7 @@ emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigne
 {
    const struct mf_air_imageblock block = {
       .size = c->ib_size_def, .base = c->ib_base_const ? &c->ib_base_const->def : NULL,
-      .offsets = c->tile_member_off, .targets = c->tile_member_rt, .members = c->tile_members,
+      .offsets = c->io.offsets, .targets = c->io.targets, .members = c->io.members,
       .pixel_bytes = c->info->imageblock_pixel_bytes, .texture_mask = c->info->texture_mask,
    };
    struct mf_air_imageblock_result r = mf_air_imageblock_call(&c->b, inst, nargs, t_int64, &block, c, texture_operand);
@@ -1287,7 +1538,7 @@ emit_call(struct ctx *c, LLVMValueRef inst)
       return;
    struct mf_air_arithmetic_result r =
       mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, c, texture_operand, store_math_result,
-                             c->simd32 ? &c->tile : NULL, c->blocks, same_block);
+                             c->io.simd32 ? &c->tile : NULL, c->blocks, same_block);
    c->has_subgroups |= r.has_subgroups;
    if (r.error)
       fail(c, r.error, r.normalized[0] ? r.normalized : name);
@@ -2185,15 +2436,20 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
 
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
-   c->simd32 = stage == MESA_SHADER_COMPUTE && mf_air_has_implicit_imageblock(inputs);
    t_int64 = mf_air_uses_int64(fn);
-   c->vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
-   if (stage == MESA_SHADER_FRAGMENT) {
-      c->per_sample = mf_air_per_sample(inputs);
-      c->b.shader->info.fs.uses_sample_shading = c->per_sample;
-   }
-   if (!mf_air_bind_interface(c, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret, outputs, &outs))
-      fail(c, "function-constant predicate did not fold");
+   c->io.stage = kind;
+   c->io.int64 = t_int64;
+   c->io.opencl = c->opencl;
+   c->io.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
+   struct mf_air_io_error error;
+   if (!mf_air_bind_interface(c, &c->b, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret,
+                              outputs, &outs, &c->io, c->vary, &error))
+      interface_error(c, &error);
+   c->tile.uniform_args = c->io.uniform_args;
+   info->tg_buffer_mask = c->io.tg_mask;
+   info->tile_rt_mask = c->io.tile_mask;
+   if (stage == MESA_SHADER_FRAGMENT)
+      c->b.shader->info.fs.uses_sample_shading = c->io.per_sample;
 
    if (!c->failed)
       emit_cfg(c, fn, &outs);
