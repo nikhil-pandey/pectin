@@ -2,19 +2,22 @@
 //! owns each zero-initialized aval separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-use super::{Builder, Def, Local, Pred, pointer::RawAddress};
 #[cfg(not(feature = "comparison"))]
-use super::{memory, texture::Operand};
+use super::texture::Operand;
+use super::{Builder, Def, Local, Pred, memory, pointer::RawAddress};
 use crate::air2nir::{
     analysis::Shape,
     constants::{self, Binding},
-    pointer::lower::Address,
+    pointer::{
+        lower::Address,
+        offset::{self, Resource, ResourceError},
+    },
     texture::InlineSamplers,
 };
 use crate::llvm::pointer::PrivateVariable;
 use crate::llvm::{
     Value,
-    ir::{constants::Global, gep, opcode},
+    ir::{Instruction, constants::Global, gep, opcode},
     translate,
 };
 use crate::storage::{Diagnostic, Storage};
@@ -55,6 +58,27 @@ pub(crate) struct Values<'a> {
     pub(crate) int64: bool,
 }
 
+// The binding pass zeroes every slot before recording the output variables
+// in return-value order. A null binding is a skipped output.
+#[repr(C)]
+pub(crate) struct Outputs<'a> {
+    vars: [Local<'a>; MEMBERS],
+    count: u32,
+}
+
+impl Outputs<'_> {
+    pub(crate) fn len(&self) -> usize {
+        self.count as usize
+    }
+}
+
+#[repr(C)]
+struct ResourceFields {
+    records: *mut [Resource; 32],
+    count: *mut u32,
+    mask: *mut u32,
+}
+
 // air2nir.c stores scalar and pointer destinations in one list and
 // aggregate destinations in another. Only the latter contain an array.
 #[repr(C)]
@@ -73,6 +97,12 @@ pub(crate) enum Destination<'a> {
 }
 
 const _: () = {
+    type Out = Outputs<'static>;
+    assert!(size_of::<Out>() == 200 && align_of::<Out>() == 8);
+    assert!(offset_of!(Out, vars) == 0 && offset_of!(Out, count) == 192);
+    assert!(size_of::<ResourceFields>() == 24 && align_of::<ResourceFields>() == 8);
+    assert!(offset_of!(ResourceFields, records) == 0 && offset_of!(ResourceFields, count) == 8);
+    assert!(offset_of!(ResourceFields, mask) == 16);
     type Dest = Phi<'static>;
     assert!(size_of::<Dest>() == 32 && align_of::<Dest>() == 8);
     assert!(offset_of!(Dest, value) == 0 && offset_of!(Dest, var) == 8);
@@ -112,6 +142,10 @@ unsafe extern "C" {
     fn pectin_air_cached<'a>(ctx: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
     fn pectin_air_new<'a>(ctx: Ptr, v: Value<'a>, kind: u32) -> Entry<'a>;
     fn pectin_air_bound(ctx: Ptr, kind: u32, slot: u32, size: u32);
+    fn pectin_air_private_array(b: Builder<'_>, words: u32) -> PrivateVariable;
+    fn pectin_air_resource_fields(ctx: Ptr, sampler: bool) -> ResourceFields;
+    fn pectin_air_access(ctx: Ptr, write: bool);
+    fn pectin_air_store_output<'a>(ctx: Ptr, var: Local<'a>, def: Def<'a>);
     fn pectin_air_constant_table(b: Builder<'_>, bytes: *const u8, words: u32) -> PrivateVariable;
     fn pectin_air_constant_cursor(b: Builder<'_>, after: Ptr, saved: *mut Cursor);
     fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
@@ -244,6 +278,18 @@ impl<'a> Values<'a> {
         self.edit(entry).def = def;
     }
 
+    pub(crate) fn count(&self, entry: Entry<'a>) -> u32 {
+        self.read(entry).count
+    }
+
+    pub(crate) fn copy_members(&mut self, entry: Entry<'a>, source: Entry<'a>) {
+        self.edit(entry).members = self.read(source).members;
+    }
+
+    pub(crate) fn set_nonnull(&mut self, entry: Entry<'a>, nonnull: Pred<'a>) {
+        self.edit(entry).nonnull = nonnull;
+    }
+
     pub(crate) fn set_count(&mut self, entry: Entry<'a>, count: u32) {
         self.edit(entry).count = count;
     }
@@ -299,6 +345,63 @@ impl<'a> Values<'a> {
 
     pub(crate) fn set_offset(&mut self, entry: Entry<'a>, offset: Def<'a>) {
         self.edit(entry).offset = offset;
+    }
+
+    pub(crate) fn store_output(
+        &mut self,
+        outputs: &Outputs<'a>,
+        index: usize,
+        def: Option<Def<'a>>,
+    ) {
+        if let (Some(var), Some(def)) = (outputs.vars[index].optional(), def) {
+            // SAFETY: Binding created this output in the same shader. Mesa
+            // widens narrow results and stores only the declared array lanes.
+            unsafe { pectin_air_store_output(self.ctx, var, def) };
+        }
+    }
+
+    pub(crate) fn allocated_size(&self, inst: Instruction<'a>) -> u64 {
+        // SAFETY: The target data belongs to the current instruction's module.
+        unsafe { inst.allocated_size(self.layout) }
+    }
+
+    pub(crate) fn allocate_private(&mut self, v: Value<'a>, words: u32) {
+        assert!((1..=4096).contains(&words));
+        // SAFETY: The implementation owns this nonempty, bounded uint array
+        // until translation and all its private accesses are complete.
+        let private = unsafe { pectin_air_private_array(self.b, words) };
+        let kind = crate::air2nir::pointer::PRIVATE;
+        let entry = self.create(v, kind);
+        self.edit(entry).private = private;
+        self.set_offset(entry, self.b.imm_int(0));
+        // SAFETY: This only marks the current shader as using private storage.
+        unsafe { pectin_air_bound(self.ctx, kind, 0, 0) };
+    }
+
+    pub(crate) fn resource_slot(
+        &mut self,
+        entry: Entry<'a>,
+        sampler: bool,
+    ) -> Result<u32, ResourceError> {
+        let address = self.address(entry);
+        // SAFETY: The exclusive context lends disjoint, initialized fields of
+        // mf_air_info. Only shader definitions are inspected during this
+        // borrow. The table, count and selected class mask stay in the caller.
+        unsafe {
+            let fields = pectin_air_resource_fields(self.ctx, sampler);
+            offset::resource_slot(
+                address,
+                sampler,
+                &mut *fields.records,
+                &mut *fields.count,
+                &mut *fields.mask,
+            )
+        }
+    }
+
+    pub(crate) fn mark_access(&mut self, write: bool) {
+        // SAFETY: This updates only the selected field in this shader's info.
+        unsafe { pectin_air_access(self.ctx, write) };
     }
 
     pub(crate) fn binding<'s>(&mut self, v: Value<'a>, storage: &'s Storage) -> Binding<'s> {
@@ -375,9 +478,16 @@ impl<'a> Values<'a> {
         value: Value<'a>,
     ) -> Option<crate::air2nir::pointer::memory::Memory<'a>> {
         let entry = self.get(value)?;
+        Some(self.memory_entry(entry))
+    }
+
+    pub(crate) fn memory_entry(
+        &self,
+        entry: Entry<'a>,
+    ) -> crate::air2nir::pointer::memory::Memory<'a> {
         // SAFETY: The private array, if present, is owned by this shader's
         // implementation and stays live through all uses of the address.
-        Some(unsafe { memory::decode(self.raw_address(entry)) })
+        unsafe { memory::decode(self.raw_address(entry)) }
     }
 
     pub(crate) fn address(&self, entry: Entry<'a>) -> Address<'a> {
@@ -433,12 +543,4 @@ unsafe extern "C" fn mf_air_get<'a>(mut values: Values<'a>, v: Value<'a>) -> Opt
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_getd<'a>(mut values: Values<'a>, v: Value<'a>) -> Ptr {
     values.plain(v).map_or(null_mut(), |d| d.0)
-}
-
-/// # Safety
-/// Follow mf_air_get and supply a GEP with a fixed-size source type.
-// SAFETY: Sole definition of mf_air_gep_offset in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_gep_offset<'a>(mut values: Values<'a>, v: Value<'a>) -> Def<'a> {
-    values.gep(v)
 }

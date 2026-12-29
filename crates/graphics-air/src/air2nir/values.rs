@@ -21,8 +21,8 @@ use core::fmt::Write;
 
 // enum aval_kind is checked in air_analysis.h.
 pub(super) const VALUE: u32 = 0;
-const AGGREGATE: u32 = 1;
-const SAMPLER: u32 = 9;
+pub(super) const AGGREGATE: u32 = 1;
+pub(super) const SAMPLER: u32 = 9;
 
 fn clipped(message: &mut Diagnostic<'_>, text: &[u8], limit: usize) {
     let text = &text[..text.len().min(limit)];
@@ -64,7 +64,7 @@ impl<'a> Values<'a> {
         Some(self.publish_global(v, kind, slot, offset, table, size))
     }
 
-    fn null(&mut self, v: Value<'a>) -> Entry<'a> {
+    pub(super) fn null(&mut self, v: Value<'a>) -> Entry<'a> {
         let entry = self.create(v, NULL);
         self.set_resource(entry, u32::MAX);
         entry

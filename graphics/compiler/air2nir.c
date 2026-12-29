@@ -145,6 +145,7 @@ md_str(LLVMValueRef v)
  * instruction emission needs that decision per thread as shaders compile in parallel. */
 static _Thread_local bool t_int64;
 
+#if 0 /* Retain the original type queries. Rust plans load and phi widths. */
 static bool
 type_shape(LLVMTypeRef t, unsigned *ncomp, unsigned *bits, bool *is_float)
 {
@@ -161,7 +162,6 @@ glsl_for(LLVMTypeRef t)
    return glsl_vector_type(f ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, n);
 }
 
-#if 0 /* Retained for upstream comparison. Rust validates phi shapes directly. */
 /* any scalar/vector shape, for phi temporaries */
 static const struct glsl_type *
 glsl_for_any(LLVMTypeRef t)
@@ -204,7 +204,6 @@ new_val(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
 
 static nir_def *getd(struct ctx *c, LLVMValueRef v);
 static bool starts(const char *s, const char *p);
-static nir_def *gep_offset(struct ctx *c, LLVMValueRef inst);
 
 _Static_assert(sizeof(struct aval) == 256 && _Alignof(struct aval) == 8 &&
                offsetof(struct aval, kind) == 0 && offsetof(struct aval, def) == 8 &&
@@ -241,7 +240,6 @@ values(struct ctx *c)
 
 struct aval *mf_air_get(struct mf_air_values values, LLVMValueRef v);
 nir_def *mf_air_getd(struct mf_air_values values, LLVMValueRef v);
-nir_def *mf_air_gep_offset(struct mf_air_values values, LLVMValueRef gep);
 
 /* ralloc owns each entry through shader emission, including across insertions. */
 struct aval *
@@ -524,8 +522,8 @@ io_load(struct ctx *c, nir_variable *var, LLVMTypeRef t)
 }
 #endif
 
-static void
-io_store(struct ctx *c, nir_variable *var, nir_def *d)
+void
+pectin_air_store_output(struct ctx *c, nir_variable *var, nir_def *d)
 {
    if (!var || !d)
       return;
@@ -548,6 +546,9 @@ struct outputs {
    nir_variable *var[MAX_AGG];
    unsigned n;
 };
+_Static_assert(sizeof(struct outputs) == 200 && _Alignof(struct outputs) == 8 &&
+               offsetof(struct outputs, var) == 0 && offsetof(struct outputs, n) == 192,
+               "AIR return bindings");
 
 #if 0 /* Original binding decisions, retained for upstream comparison. */
 bool
@@ -1181,7 +1182,7 @@ interface_error(struct ctx *c, const struct mf_air_io_error *error)
 
 /* ---- memory -------------------------------------------------------------- */
 
-#if 0 /* Retained for upstream comparison. Rust stores paired arithmetic results directly. */
+#if 0 /* Retain the original access helpers. Rust resolves memory operands directly. */
 static void
 store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
 {
@@ -1189,7 +1190,6 @@ store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
    if (error)
       fail(c, "%s", error);
 }
-#endif
 
 static nir_def *
 load_ptr(struct ctx *c, const struct aval *p, unsigned n, unsigned bits, unsigned align)
@@ -1198,6 +1198,22 @@ load_ptr(struct ctx *c, const struct aval *p, unsigned n, unsigned bits, unsigne
    if (!value)
       fail(c, "load from an unsupported pointer or of an unsupported type");
    return value;
+}
+#endif
+
+nir_variable *
+pectin_air_private_array(nir_builder *b, uint32_t words)
+{
+   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), "priv");
+}
+
+void
+pectin_air_access(struct ctx *c, bool write)
+{
+   if (write)
+      c->info->writes_addresses = true;
+   else
+      c->info->reads_addresses = true;
 }
 
 /* ---- llvm.memset / llvm.memcpy / llvm.memmove ---------------------------------
@@ -1420,12 +1436,6 @@ gep_offset(struct ctx *c, LLVMValueRef inst)
    return offset;
 }
 
-#else
-static nir_def *
-gep_offset(struct ctx *c, LLVMValueRef inst)
-{
-   return mf_air_gep_offset(values(c), inst);
-}
 #endif
 
 /* Dimension IDs in crates/graphics-air/src/air2nir/texture.rs, also
@@ -1612,8 +1622,8 @@ store_math_result(void *data, LLVMValueRef dest, nir_def *value)
 }
 #endif
 
-static void
-emit_call(struct ctx *c, LLVMValueRef inst)
+void
+pectin_air_emit_call(struct ctx *c, LLVMValueRef inst)
 {
    nir_builder *b = &c->b;
    LLVMValueRef callee = LLVMGetCalledValue(inst);
@@ -1694,9 +1704,24 @@ _Static_assert(MF_AIR_MAX_ARG_RESOURCES == 32 &&
                offsetof(struct mf_air_arg_resource, offset) == 0 && offsetof(struct mf_air_arg_resource, buffer) == 4 &&
                offsetof(struct mf_air_arg_resource, slot) == 5 && offsetof(struct mf_air_arg_resource, sampler) == 6,
                "AIR argument resource layout");
-const char *mf_air_resource_slot(struct mf_air_address p, bool sampler, struct mf_air_arg_resource (*records)[32],
-                                 uint32_t *count, uint32_t *mask, uint32_t *slot);
+struct mf_air_resource_fields {
+   struct mf_air_arg_resource (*records)[MF_AIR_MAX_ARG_RESOURCES];
+   uint32_t *count, *mask;
+};
+_Static_assert(sizeof(struct mf_air_resource_fields) == 24 && _Alignof(struct mf_air_resource_fields) == 8 &&
+               offsetof(struct mf_air_resource_fields, records) == 0 &&
+               offsetof(struct mf_air_resource_fields, count) == 8 &&
+               offsetof(struct mf_air_resource_fields, mask) == 16, "AIR resource fields");
 
+struct mf_air_resource_fields
+pectin_air_resource_fields(struct ctx *c, bool sampler)
+{
+   struct mf_air_info *info = c->info;
+   return (struct mf_air_resource_fields){ &info->arg_resources, &info->arg_resource_count,
+                                           sampler ? &info->sampler_mask : &info->texture_mask };
+}
+
+#if 0 /* Retained for upstream comparison. Rust resolves argument-buffer slots directly. */
 static void
 load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampler)
 {
@@ -1716,6 +1741,7 @@ load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampl
          a->nn = nir_ine_imm(&c->b, value, 0);
    }
 }
+#endif
 
 void
 pectin_air_begin_instruction(struct ctx *c, LLVMValueRef inst)
@@ -1731,13 +1757,13 @@ pectin_air_begin_instruction(struct ctx *c, LLVMValueRef inst)
    }
 }
 
+#if 0 /* Retain the original dispatch. Rust now emits every non-call instruction. */
 static void
 emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
 {
    nir_builder *b = &c->b;
    const LLVMOpcode op = LLVMGetInstructionOpcode(inst);
 #define OPD(i) getd(c, LLVMGetOperand(inst, i))
-#if 0 /* Keep the original arithmetic, cast and comparison cases for upstream changes. */
    /* LLVM's arithmetic and bitwise binary operators form one contiguous
     * range, checked against the driver's headers in air_analysis.h. */
    if (op >= LLVMAdd && op <= LLVMXor) {
@@ -1746,9 +1772,7 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          set_def(c, inst, mf_air_binary(b, op, x, y));
       return;
    }
-#endif
    switch (op) {
-#if 0
    case LLVMFNeg:
    case LLVMSIToFP:
    case LLVMUIToFP:
@@ -1819,7 +1843,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       set_def(c, inst, mf_air_icmp(b, LLVMGetICmpPredicate(inst), OPD(0), OPD(1)));
       break;
    }
-#endif
    case LLVMAlloca: {
       LLVMValueRef cnt = LLVMGetOperand(inst, 0);
       uint64_t size = LLVMABISizeOfType(c->td, LLVMGetAllocatedType(inst));
@@ -1842,7 +1865,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       c->has_priv = true;
       break;
    }
-#if 0 /* Rust resolves select operands and vector lanes directly. */
    case LLVMSelect: {
       LLVMValueRef cv = LLVMGetOperand(inst, 0);
       if (LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind && !LLVMIsAConstantInt(cv)) {
@@ -1914,7 +1936,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
          fail(c, "unsupported shuffle of %u components", n);
       break;
    }
-#endif
    case LLVMExtractValue: {
       struct aval *agg = get(c, LLVMGetOperand(inst, 0));
       if (!agg || LLVMGetNumIndices(inst) != 1 || agg->kind != AV_AGG) {
@@ -2070,7 +2091,6 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
             io_store(c, outs->var[i], r->m[i]);
       break;
    }
-#if 0 /* Freeze now copies the Rust cache entry directly. */
    case LLVMFreeze: {
       struct aval *src = get(c, LLVMGetOperand(inst, 0));
       if (src) {
@@ -2079,13 +2099,13 @@ emit_inst(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
       }
       break;
    }
-#endif
    default:
       fail(c, "LLVM instruction opcode %d not supported yet", (int)op);
       break;
    }
 #undef OPD
 }
+#endif
 
 /* ---- control flow -----------------------------------------------------------
  *
@@ -2206,10 +2226,10 @@ pectin_air_record_struct_phi(struct ctx *c, LLVMValueRef inst, nir_variable *con
    c->info->phis++;
 }
 
+#if 0 /* Retain the original phi cases. Rust plans and resolves their operands. */
 bool
 pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
 {
-#if 0 /* Retain the original phi cases. Rust plans and resolves their operands. */
    nir_builder *b = &c->b;
    nir_function_impl *impl = b->impl;
    if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
@@ -2288,10 +2308,10 @@ pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *ou
       c->info->phis++;
       return true;
    }
-#endif
    emit_inst(c, inst, outs);
    return !c->failed;
 }
+#endif
 
 void
 pectin_air_end_block(struct ctx *c, LLVMBasicBlockRef bb)

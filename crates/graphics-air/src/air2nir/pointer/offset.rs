@@ -6,7 +6,6 @@ use crate::nir::{
     Builder, Def,
     offset::{Scalar, Term},
 };
-use core::ffi::CStr;
 
 pub(crate) fn gep<'a>(
     b: Builder<'a>,
@@ -65,8 +64,10 @@ const _: () = {
     assert!(offset_of!(Resource, slot) == 5 && offset_of!(Resource, sampler) == 6);
 };
 
-const NOT_FIXED: &CStr = c"%s read from an argument buffer that is not at a fixed place";
-const FULL: &CStr = c"more than 16 %ss, with those in argument buffers";
+pub(crate) enum ResourceError {
+    NotFixed,
+    Full,
+}
 
 pub(crate) fn resource_slot(
     address: Address<'_>,
@@ -74,15 +75,17 @@ pub(crate) fn resource_slot(
     records: &mut [Resource; 32],
     count: &mut u32,
     mask: &mut u32,
-) -> Result<u32, &'static CStr> {
+) -> Result<u32, ResourceError> {
     let root = address.root;
     if !matches!(root.kind, UBO | SSBO) || root.candidates != 0 || root.resource >= 31 {
-        return Err(NOT_FIXED);
+        return Err(ResourceError::NotFixed);
     }
     let buffer = root.resource as u8;
-    let offset =
-        constant_offset(Scalar::first(address.offset.ok_or(NOT_FIXED)?)).ok_or(NOT_FIXED)?;
-    let used = records.get(..*count as usize).ok_or(FULL)?;
+    let offset = constant_offset(Scalar::first(
+        address.offset.ok_or(ResourceError::NotFixed)?,
+    ))
+    .ok_or(ResourceError::NotFixed)?;
+    let used = records.get(..*count as usize).ok_or(ResourceError::Full)?;
     if let Some(record) = used
         .iter()
         .rev()
@@ -92,9 +95,11 @@ pub(crate) fn resource_slot(
     }
     let slot = mask.trailing_ones();
     if slot >= 16 {
-        return Err(FULL);
+        return Err(ResourceError::Full);
     }
-    let record = records.get_mut(*count as usize).ok_or(FULL)?;
+    let record = records
+        .get_mut(*count as usize)
+        .ok_or(ResourceError::Full)?;
     *record = Resource {
         offset,
         buffer,

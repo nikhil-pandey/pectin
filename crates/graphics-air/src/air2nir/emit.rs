@@ -1,6 +1,9 @@
 //! Ordinary LLVM instruction dispatch from air2nir.c. Operand lookup can
 //! publish constants and record the first diagnostic, so keep its order.
 
+mod aggregate;
+mod memory;
+
 use super::{
     analysis, fcmp, icmp,
     instruction::{self, Index},
@@ -11,7 +14,11 @@ use crate::llvm::{
     Value,
     ir::{Instruction, opcode::*},
 };
-use crate::nir::{Def, MAX_COMPONENTS, values::Values, vector_width};
+use crate::nir::{
+    Def, MAX_COMPONENTS,
+    values::{Outputs, Values},
+    vector_width,
+};
 use core::fmt::Write;
 
 fn kind_name(kind: u32) -> &'static str {
@@ -197,9 +204,17 @@ impl<'a> Values<'a> {
         }
     }
 
-    // None leaves the instruction to the remaining native cases. Handled
-    // instructions report failure through the translator's first diagnostic.
-    pub(crate) fn emit_plain(&mut self, inst: Instruction<'a>) -> Option<()> {
+    pub(crate) fn emit_instruction(&mut self, inst: Instruction<'a>, outputs: &Outputs<'a>) {
+        if self.dispatch(inst, outputs).is_none() {
+            let _ = write!(
+                self.error(),
+                "LLVM instruction opcode {} not supported yet",
+                inst.opcode()
+            );
+        }
+    }
+
+    fn dispatch(&mut self, inst: Instruction<'a>, outputs: &Outputs<'a>) -> Option<()> {
         let v = inst.value();
         let op = inst.opcode();
         let mut args = inst.operands();
@@ -239,6 +254,17 @@ impl<'a> Values<'a> {
             EXTRACT_ELEMENT => self.element(v, args.next()?, None, args.next()?),
             INSERT_ELEMENT => self.element(v, args.next()?, Some(args.next()?), args.next()?),
             SHUFFLE_VECTOR => self.shuffle(inst, args.next()?, args.next()?),
+            ALLOCA => self.alloca(inst, args.next()?),
+            EXTRACT_VALUE => self.extract_value(inst, args.next()?),
+            INSERT_VALUE => self.insert_value(inst, args.next()?, args.next()?),
+            GET_ELEMENT_PTR => self.get_element_ptr(v, args.next()?),
+            LOAD => self.load(inst, args.next()?),
+            STORE => self.store(inst, args.next()?, args.next()?),
+            RETURN => {
+                if let Some(value) = args.next() {
+                    self.return_value(outputs, value);
+                }
+            }
             FREEZE => {
                 if let Some(entry) = self.get(args.next()?) {
                     self.copy_value(v, entry);

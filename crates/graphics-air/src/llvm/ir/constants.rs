@@ -1,9 +1,9 @@
 //! LLVM constants, aggregate members, global initializers and target layout.
 
 use super::{
-    Handle, LLVMGetAggregateElement, LLVMGetElementType, LLVMGetIntTypeWidth, LLVMGetOperand,
-    LLVMGetTypeKind, LLVMGetVectorSize, LLVMIsAConstantExpr, LLVMIsAConstantPointerNull,
-    LLVMTypeOf, Value, opcode,
+    Handle, Instruction, LLVMGetAggregateElement, LLVMGetElementType, LLVMGetIntTypeWidth,
+    LLVMGetOperand, LLVMGetTypeKind, LLVMGetVectorSize, LLVMIsAConstantExpr,
+    LLVMIsAConstantPointerNull, LLVMTypeOf, Value, opcode,
 };
 use core::ffi::{CStr, c_char};
 
@@ -18,7 +18,10 @@ unsafe extern "C" {
     fn LLVMGetArrayLength2(ty: Handle) -> u64;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
     fn LLVMGlobalGetValueType(global: Handle) -> Handle;
-    fn LLVMGetAlignment(global: Handle) -> u32;
+    fn LLVMGetAlignment(value: Handle) -> u32;
+    fn LLVMGetAllocatedType(alloca: Handle) -> Handle;
+    fn LLVMGetNumIndices(inst: Handle) -> u32;
+    fn LLVMGetIndices(inst: Handle) -> *const u32;
     fn LLVMGetConstOpcode(value: Handle) -> u32;
     fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
     fn LLVMConstNull(ty: Handle) -> Handle;
@@ -38,7 +41,59 @@ pub(crate) struct Members<'m> {
     count: u32,
 }
 
+impl<'m> Instruction<'m> {
+    pub(crate) fn alignment(self) -> u32 {
+        assert!(matches!(self.opcode(), opcode::LOAD | opcode::STORE));
+        // SAFETY: Only a live memory instruction has its alignment read.
+        unsafe { LLVMGetAlignment(self.value().0) }
+    }
+
+    pub(crate) fn indices(self) -> &'m [u32] {
+        assert!(matches!(
+            self.opcode(),
+            opcode::INSERT_VALUE | opcode::EXTRACT_VALUE
+        ));
+        // SAFETY: LLVM lends the index array of this insert or extract
+        // until the module is edited. Zero indices need no backing pointer.
+        unsafe {
+            let count = LLVMGetNumIndices(self.value().0);
+            if count == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(LLVMGetIndices(self.value().0), count as usize)
+            }
+        }
+    }
+
+    /// # Safety
+    /// Supply this module's live target layout for the alloca's sized type.
+    pub(crate) unsafe fn allocated_size(self, layout: Handle) -> u64 {
+        assert!(self.opcode() == opcode::ALLOCA);
+        // SAFETY: This alloca belongs to the module using the supplied layout.
+        unsafe { LLVMABISizeOfType(layout, LLVMGetAllocatedType(self.value().0)) }
+    }
+}
+
 impl<'m> Value<'m> {
+    pub(crate) fn float_array(self, member: Option<u32>) -> Option<u32> {
+        if !self.present() {
+            return None;
+        }
+        // SAFETY: Query only an in-range field of a struct and the element
+        // type and length of an array. LLVM owns all the referenced types.
+        unsafe {
+            let mut ty = LLVMTypeOf(self.0);
+            if let Some(index) = member {
+                if LLVMGetTypeKind(ty) != 10 || index >= LLVMCountStructElementTypes(ty) {
+                    return None;
+                }
+                ty = LLVMStructGetTypeAtIndex(ty, index);
+            }
+            (LLVMGetTypeKind(ty) == 11 && LLVMGetTypeKind(LLVMGetElementType(ty)) == 2)
+                .then(|| LLVMGetArrayLength2(ty) as u32)
+        }
+    }
+
     pub(crate) fn pointer_expression(self) -> Option<(Self, u32)> {
         // SAFETY: Only a constant-expression pointer has its opcode read.
         // Each accepted expression has a live base in operand zero.

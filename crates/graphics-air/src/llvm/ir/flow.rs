@@ -6,7 +6,10 @@ use super::{
 };
 use crate::air2nir::{flow, pointer};
 use crate::llvm::{Module, pointer::Pointer, translate::report};
-use crate::nir::{Local, values::Values};
+use crate::nir::{
+    Local,
+    values::{Outputs, Values},
+};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -182,7 +185,7 @@ unsafe extern "C" {
     fn pectin_air_begin_block(ctx: Handle, block: Handle);
     fn pectin_air_end_block(ctx: Handle, block: Handle);
     fn pectin_air_begin_instruction(ctx: Handle, inst: Handle);
-    fn pectin_air_emit_instruction(ctx: Handle, inst: Handle, outputs: Handle) -> bool;
+    fn pectin_air_emit_call(ctx: Handle, inst: Handle);
     fn pectin_air_record_pointer_phi(
         ctx: Handle,
         inst: Handle,
@@ -198,7 +201,7 @@ unsafe extern "C" {
 
 struct Emitter<'a> {
     ctx: Handle,
-    outputs: Handle,
+    outputs: &'a Outputs<'a>,
     blocks: &'a [Block<'a>],
     multi: bool,
     values: Values<'a>,
@@ -211,12 +214,14 @@ impl<'a> Emitter<'a> {
             // SAFETY: Count the current instruction and install its LLVM
             // fast-math flags on the builder before looking up any operands.
             unsafe { pectin_air_begin_instruction(self.ctx, value.0) };
-            if self.values.emit_plain(inst).is_some() {
-                return !self.values.failed();
+            if inst.opcode() == opcode::CALL {
+                // SAFETY: This call belongs to the current block. No cache
+                // borrow is live while the native call adapter runs.
+                unsafe { pectin_air_emit_call(self.ctx, value.0) };
+            } else {
+                self.values.emit_instruction(inst, self.outputs);
             }
-            // SAFETY: This instruction belongs to the current block and
-            // the native context owns its builder and output bindings.
-            return unsafe { pectin_air_emit_instruction(self.ctx, value.0, self.outputs) };
+            return !self.values.failed();
         }
         if !value.is_pointer() {
             return self.values.define_phi(value);
@@ -326,7 +331,8 @@ impl<'a> Emitter<'a> {
 }
 
 /// # Safety
-/// ctx and outputs belong to one exclusive translation. order contains
+/// ctx and the immutable, fully initialized output bindings belong to
+/// one translation. At most MEMBERS outputs are bound. order contains
 /// count live, reachable blocks whose successors are all mapped in ctx.
 /// The array and LLVM module stay immutable throughout emission. The
 /// value cache, builder and typed phi temporaries belong to ctx and
@@ -335,7 +341,7 @@ impl<'a> Emitter<'a> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_emit_blocks<'a>(
     ctx: Handle,
-    outputs: Handle,
+    outputs: &'a Outputs<'a>,
     order: *const Block<'a>,
     count: u32,
     multi: bool,

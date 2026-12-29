@@ -5,10 +5,14 @@ use super::{
     Value,
 };
 use crate::air2nir::analysis;
-use core::ffi::{c_char, c_int};
+#[cfg(feature = "comparison")]
+use core::ffi::c_char;
+use core::ffi::c_int;
 use core::iter::from_fn;
 use core::marker::PhantomData;
-use core::ptr::{null, null_mut};
+#[cfg(feature = "comparison")]
+use core::ptr::null;
+use core::ptr::null_mut;
 
 pub(crate) mod constants;
 pub(crate) mod flow;
@@ -83,6 +87,7 @@ pub(crate) mod opcode {
     pub const AND: u32 = 23;
     pub const OR: u32 = 24;
     pub const XOR: u32 = 25;
+    pub const ALLOCA: u32 = 26;
     pub const LOAD: u32 = 27;
     pub const STORE: u32 = 28;
     pub const GET_ELEMENT_PTR: u32 = 29;
@@ -104,6 +109,7 @@ pub(crate) mod opcode {
     pub const EXTRACT_ELEMENT: u32 = 50;
     pub const INSERT_ELEMENT: u32 = 51;
     pub const SHUFFLE_VECTOR: u32 = 52;
+    pub const EXTRACT_VALUE: u32 = 53;
     pub const INSERT_VALUE: u32 = 54;
     pub const ADDR_SPACE_CAST: u32 = 60;
     pub const FNEG: u32 = 66;
@@ -376,6 +382,7 @@ impl<'m> Instruction<'m> {
 /// Supply a live LLVMTypeRef and three separate, aligned, writable outputs
 /// as in air2nir.c. The outputs may be uninitialized.
 // SAFETY: Sole definition of mf_air_type_shape in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_type_shape(
     ty: Handle,
@@ -464,6 +471,7 @@ unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
 /// Supply a pointer value from a module held live and immutable for the
 /// call. The returned string, when present, has static lifetime.
 // SAFETY: Sole definition of mf_air_opaque_use in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_opaque_use(pointer: Value<'_>) -> *const c_char {
     analysis::opaque_use(pointer, 0).map_or(null(), |name| name.as_ptr())

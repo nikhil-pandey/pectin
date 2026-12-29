@@ -70,18 +70,9 @@ const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
 #endif
 
-/* Memory operands belong to this shader. A private address names a
- * function-local uint array. A non-NULL byte displacement selects OpenCL
- * vector accesses in pieces of at most four lanes. Ordinary accesses use
- * the supplied power-of-two alignment, or four bytes for zero.
- * LLVM stores and OpenCL vector operations split 64-bit elements into
- * word pairs. Stores of a builtin's second result keep the native width.
- * Stores and transfers set writes_addresses on a global write and return
- * a static diagnostic on failure. A non-NULL byte selects memset. */
-nir_def *mf_air_load(nir_builder *b, struct mf_air_address src, uint32_t n, uint32_t bits,
-                      uint32_t align, nir_def *bytes);
-const char *mf_air_store(nir_builder *b, struct mf_air_address dst, nir_def *value,
-                         uint32_t align, nir_def *bytes, bool split64, bool *writes_addresses);
+/* Both addresses belong to this shader. Private storage is a local
+ * uint array. A non-NULL byte selects memset. A global write sets
+ * writes_addresses and failures return a static diagnostic. */
 const char *mf_air_transfer(nir_builder *b, struct mf_air_address dst, struct mf_air_address src,
                             nir_def *byte, bool moving, uint32_t len, uint32_t align, bool *writes_addresses);
 

@@ -6,7 +6,7 @@ use crate::air2nir::pointer::memory::{self, Memory, Source};
 use crate::llvm::pointer::PrivateVariable;
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -92,30 +92,6 @@ pub(super) unsafe fn decode<'a>(raw: RawAddress<'a>) -> Memory<'a> {
     Memory { address, array }
 }
 
-/// # Safety
-/// Supply an exclusive builder and an address from its shader. Memory
-/// pointers carry a scalar byte offset, selected buffers a selector, and
-/// nullable pointers a one-bit predicate. Private identities must satisfy
-/// decode. A non-null displacement is a scalar definition in this shader.
-/// The alignment is zero or a power of two.
-// SAFETY: Sole definition of mf_air_load in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_load<'a>(
-    b: Builder<'a>,
-    raw: RawAddress<'a>,
-    n: u32,
-    bits: u32,
-    align: u32,
-    bytes: Def<'a>,
-) -> *mut c_void {
-    // SAFETY: The caller supplies the matching shader-owned private array.
-    let source = unsafe { decode(raw) };
-    let bytes = (!bytes.0.is_null()).then_some(bytes);
-    source
-        .load(b, n, bits, align, bytes)
-        .map_or(null_mut(), |v| v.0)
-}
-
 fn report(result: Result<bool, &'static CStr>, writes_addresses: &mut bool) -> *const c_char {
     match result {
         Ok(written) => {
@@ -127,31 +103,10 @@ fn report(result: Result<bool, &'static CStr>, writes_addresses: &mut bool) -> *
 }
 
 /// # Safety
-/// The builder, address, alignment and displacement follow mf_air_load.
-/// The value is a live definition in this shader. The caller lends an
-/// initialized, exclusive writes_addresses field for the duration.
-// SAFETY: Sole definition of mf_air_store in air_lower.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_store<'a>(
-    b: Builder<'a>,
-    raw: RawAddress<'a>,
-    value: Def<'a>,
-    align: u32,
-    bytes: Def<'a>,
-    split64: bool,
-    writes_addresses: &mut bool,
-) -> *const c_char {
-    // SAFETY: The caller supplies the matching shader-owned private array.
-    let dest = unsafe { decode(raw) };
-    let bytes = (!bytes.0.is_null()).then_some(bytes);
-    report(
-        dest.store(b, value, align, bytes, split64),
-        writes_addresses,
-    )
-}
-
-/// # Safety
-/// The builder, both addresses and output flag follow mf_air_store.
+/// Both addresses, including private arrays, belong to the exclusive
+/// builder's shader and meet decode's requirements. Each memory pointer
+/// has a scalar byte offset, each selected buffer a selector and each
+/// nullable pointer a predicate. Lend an initialized, exclusive output flag.
 /// A non-null byte is a live scalar i8 for memset, with the unused source
 /// zeroed. Otherwise src is a memory or null pointer. The caller checks
 /// the constant length against MEM_INTRINSIC_MAX_BYTES.

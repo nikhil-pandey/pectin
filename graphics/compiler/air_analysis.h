@@ -20,7 +20,8 @@ _Static_assert(sizeof(LLVMOpcode) == 4 && LLVMRet == 1 && LLVMSwitch == 3 && LLV
                LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
                LLVMFMul == 13 && LLVMUDiv == 14 && LLVMSDiv == 15 && LLVMFDiv == 16 && LLVMURem == 17 &&
                LLVMSRem == 18 && LLVMFRem == 19 && LLVMShl == 20 && LLVMLShr == 21 && LLVMAShr == 22 &&
-               LLVMAnd == 23 && LLVMOr == 24 && LLVMXor == 25 && LLVMLoad == 27 && LLVMStore == 28 &&
+               LLVMAnd == 23 && LLVMOr == 24 && LLVMXor == 25 && LLVMAlloca == 26 &&
+               LLVMLoad == 27 && LLVMStore == 28 &&
                LLVMGetElementPtr == 29 && LLVMTrunc == 30 && LLVMZExt == 31 && LLVMSExt == 32 &&
                LLVMFPToUI == 33 && LLVMFPToSI == 34 && LLVMUIToFP == 35 && LLVMSIToFP == 36 &&
                LLVMFPTrunc == 37 && LLVMFPExt == 38 && LLVMBitCast == 41 && LLVMICmp == 42 && LLVMFCmp == 43 &&
@@ -112,18 +113,18 @@ bool mf_air_bind_interface(struct ctx *ctx, struct nir_builder *builder, LLVMVal
                            LLVMTypeRef ret, LLVMValueRef outputs, struct outputs *vars, struct mf_air_interface *io,
                            struct mf_air_varyings *varyings, struct mf_air_io_error *error);
 
+#ifdef PECTIN_AIR_POINTER_TEST
 /* All handles borrow a live, immutable LLVM module for the call. The shape
  * query always writes the component count. For non-numeric types it leaves
  * the caller's bit width and floating-point flag untouched. */
 bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bits, bool *is_float);
-#ifdef PECTIN_AIR_POINTER_TEST
 unsigned mf_air_raw_bits(LLVMTypeRef t);
+/* A borrowed static string, or NULL for a plain address. */
+const char *mf_air_opaque_use(LLVMValueRef pointer);
 #endif
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
-/* A borrowed static string, or NULL for a plain address. */
-const char *mf_air_opaque_use(LLVMValueRef pointer);
 
 /* Block order visits reachable blocks once in reverse postorder. The callback
  * marks a block in a fresh set and returns true on its first visit. The output
