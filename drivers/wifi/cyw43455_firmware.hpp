@@ -16,6 +16,11 @@ public:
     bool transfer(sdio::Direction direction, uint32_t address, uint8_t *data, uint32_t size) noexcept;
     bool fifo(sdio::Direction direction, uint8_t *data, uint32_t size) noexcept;
     void renew_deadline() noexcept { host_.begin_firmware_probe(); }
+#ifdef PECTIN_RUST_WIFI
+    bool read_cores(uint32_t erom, WlanCores &out) noexcept {
+        return discover_cores(host_.discovery(), window_, erom, out);
+    }
+#endif
 
 private:
     bool select(uint32_t address) noexcept;

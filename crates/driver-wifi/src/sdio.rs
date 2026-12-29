@@ -1,4 +1,5 @@
 //! SDIO commands, card information tuples and the AI backplane enumeration ROM.
+#![forbid(unsafe_code)]
 
 const MAX_ADDRESS: u32 = 0x1ffff;
 
@@ -79,8 +80,21 @@ pub fn matches(common: &CisInfo, f1: &CisInfo, f2: &CisInfo) -> bool {
         && f2.block_size >= 512
 }
 
-/// Read only the fields used by the driver. Publish them only after an END tuple.
+/// Read the three-byte CIS pointer from function zero before following it.
+/// Leave the diagnostic address untouched if a pointer read fails.
 pub fn cis(
+    function: u32,
+    address: &mut u32,
+    mut cmd52: impl FnMut(u32) -> Option<u32>,
+) -> Option<CisInfo> {
+    let mut read = |addr| Some(cmd52(direct(false, 0, addr, 0, false)?)? as u8);
+    let pointer = function.wrapping_mul(0x100) + 9;
+    *address = u32::from_le_bytes([read(pointer)?, read(pointer + 1)?, read(pointer + 2)?, 0]);
+    tuples(*address, function, read)
+}
+
+/// Read only the fields used by the driver. Publish them only after an END tuple.
+fn tuples(
     mut address: u32,
     function: u32,
     mut read: impl FnMut(u32) -> Option<u8>,
@@ -166,8 +180,53 @@ pub struct Cores {
 const BASE: u32 = 0x1800_0000;
 const LIMIT: u32 = 0x1900_0000;
 const EROM_BYTES: u32 = 1024 * 4;
+const WINDOW_BYTES: u32 = 0x8000;
+const WINDOW_LOW: u32 = 0x1000a;
+const BACKPLANE_ADDRESS: u32 = 0x8000;
 
-pub fn cores(found: &mut Cores, erom: u32, mut read: impl FnMut(u32) -> Option<u32>) -> Option<()> {
+/// Backplane::select and the aligned four-byte read in cyw43455_firmware.cpp.
+/// A failed window write invalidates the cached selection. A failed data
+/// transfer retains the selection that already reached the card.
+fn read_word(
+    address: u32,
+    window: &mut u32,
+    cmd52: &mut impl FnMut(u32) -> Option<u32>,
+    cmd53: &mut impl FnMut(&Transfer) -> Option<[u8; 4]>,
+) -> Option<u32> {
+    let offset = address & (WINDOW_BYTES - 1);
+    let selected = address - offset;
+    if *window != selected {
+        *window = u32::MAX;
+        for i in 0..3 {
+            let byte = (selected >> (8 + i * 8)) as u8;
+            cmd52(direct(true, 1, WINDOW_LOW + i, byte, false)?)?;
+        }
+        *window = selected;
+    }
+    // EROM words are aligned and never span windows. Four bytes always
+    // use byte mode and programmed I/O, even on a DMA-capable host.
+    let plan = transfer(
+        Command {
+            write: false,
+            function: 1,
+            address: BACKPLANE_ADDRESS | offset,
+            increment: true,
+            blocks_mode: false,
+        },
+        64,
+        4,
+        false,
+    )?;
+    Some(u32::from_le_bytes(cmd53(&plan)?))
+}
+
+pub fn cores(
+    found: &mut Cores,
+    window: &mut u32,
+    erom: u32,
+    mut cmd52: impl FnMut(u32) -> Option<u32>,
+    mut cmd53: impl FnMut(&Transfer) -> Option<[u8; 4]>,
+) -> Option<()> {
     if erom & 3 != 0 || !(BASE..=LIMIT - EROM_BYTES).contains(&erom) {
         return None;
     }
@@ -176,7 +235,7 @@ pub fn cores(found: &mut Cores, erom: u32, mut read: impl FnMut(u32) -> Option<u
         if address == erom + EROM_BYTES {
             return None;
         }
-        let word = read(address);
+        let word = read_word(address, window, &mut cmd52, &mut cmd53);
         address += 4;
         word
     };

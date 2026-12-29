@@ -134,47 +134,74 @@ pub unsafe extern "C" fn pectin_wifi_matches_cis(
     sdio::matches(common, f1, f2)
 }
 
-type Read<T> = unsafe extern "C" fn(*mut c_void, u32, *mut T) -> bool;
+/// The native host executes already planned requests, including response
+/// checks and interrupt waits. Neither transaction re-enters the SDIO planner.
+#[repr(C)]
+pub struct Discovery {
+    host: *mut c_void,
+    cmd52: unsafe extern "C" fn(*mut c_void, u32, &mut u32) -> bool,
+    read_word: unsafe extern "C" fn(*mut c_void, &Transfer, *mut u8) -> bool,
+}
 
-/// # Safety
-/// Keep context and read live through the call. The callback must perform a
-/// synchronous byte read without unwinding or retaining the byte pointer.
-/// Lend a separate aligned, exclusively writable card record.
-// SAFETY: The template in native/sdio.hpp keeps its reader on the stack.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_cis(
-    context: *mut c_void,
-    read: Read<u8>,
-    address: u32,
-    function: u32,
-    out: &mut MaybeUninit<CisInfo>,
-) -> bool {
-    let info = sdio::cis(address, function, |addr| {
-        let mut value = 0;
-        // SAFETY: read operates on the live reader and writes only this local byte.
-        unsafe { read(context, addr, &mut value) }.then_some(value)
-    });
-    publish(out, info)
+const _: () = {
+    assert!(size_of::<Discovery>() == 24 && align_of::<Discovery>() == 8);
+    assert!(offset_of!(Discovery, host) == 0 && offset_of!(Discovery, cmd52) == 8);
+    assert!(offset_of!(Discovery, read_word) == 16);
+};
+
+impl Discovery {
+    fn direct(&self, argument: u32) -> Option<u32> {
+        let mut response = 0;
+        // SAFETY: The native probe keeps the host live and writes the R5
+        // response synchronously into this exclusive word.
+        unsafe { (self.cmd52)(self.host, argument, &mut response) }.then_some(response)
+    }
+
+    fn word(&self, plan: &Transfer) -> Option<[u8; 4]> {
+        let mut bytes = [0; 4];
+        if plan.blocks != 1 || plan.block_size != bytes.len() as u32 {
+            return None;
+        }
+        // SAFETY: The EROM reader supplies one four-byte PIO read. The host
+        // borrows the descriptor and writes only these bytes before returning.
+        unsafe { (self.read_word)(self.host, plan, bytes.as_mut_ptr()) }.then_some(bytes)
+    }
 }
 
 /// # Safety
-/// Keep context and read live through the call. The callback must perform a
-/// synchronous word read without unwinding or retaining the word pointer.
-/// Exclusively lend a separate aligned, zero-initialized core record.
-// SAFETY: The template in native/backplane.hpp keeps its reader on the stack.
+/// Lend a live exclusive SDIO host with synchronous, non-retaining callbacks
+/// and separate exclusive storage for the diagnostic address and card record.
+// SAFETY: Bcm2712Host::cis retains the host and both outputs through the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_cis(
+    probe: &Discovery,
+    function: u32,
+    address: &mut u32,
+    out: &mut MaybeUninit<CisInfo>,
+) -> bool {
+    publish(out, sdio::cis(function, address, |arg| probe.direct(arg)))
+}
+
+/// # Safety
+/// Keep the host and synchronous, non-retaining callbacks live throughout
+/// enumeration. Lend the initialized window and zeroed scratch record exclusively.
+/// Neither output may overlap the host or be accessed by the callbacks.
+// SAFETY: Backplane lends its cached window separately from the SDIO host.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_cores(
-    context: *mut c_void,
-    read: Read<u32>,
+    probe: &Discovery,
+    window: &mut u32,
     erom: u32,
-    out: &mut Cores,
+    found: &mut Cores,
 ) -> bool {
-    let cores = sdio::cores(out, erom, |addr| {
-        let mut value = 0;
-        // SAFETY: read receives only a live reader and one aligned local word.
-        unsafe { read(context, addr, &mut value) }.then_some(value)
-    });
-    cores.is_some()
+    sdio::cores(
+        found,
+        window,
+        erom,
+        |arg| probe.direct(arg),
+        |plan| probe.word(plan),
+    )
+    .is_some()
 }
 
 type ReadWord = unsafe extern "C" fn(*mut c_void, u32) -> u32;

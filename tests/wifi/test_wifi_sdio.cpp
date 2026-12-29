@@ -367,6 +367,41 @@ void command_fields() {
 #endif
 }
 
+#ifdef PECTIN_RUST_WIFI
+// Adapt the existing tuple reader to the host's CMD52 interface. Supply
+// its starting address through the three F0 pointer registers first.
+template <typename Reader>
+bool read_cis(Reader read, uint32_t start, unsigned function, CisInfo &out) {
+    struct Card {
+        Reader &read;
+        uint32_t pointer, start;
+        unsigned index;
+    } card{read, function * 0x100u + 9u, start, 0};
+    const Discovery probe{
+        &card,
+        [](void *context, uint32_t argument, uint32_t *response) noexcept {
+            auto &card = *static_cast<Card *>(context);
+            const uint32_t address = (argument >> 9) & kMaxAddress;
+            CHECK(argument == (address << 9));
+            if (card.index < 3) {
+                CHECK(address == card.pointer + card.index);
+                *response = (card.start >> (card.index++ * 8)) & 0xffu;
+                return true;
+            }
+            uint8_t byte = 0;
+            if (!card.read(address, byte)) return false;
+            *response = byte;
+            return true;
+        },
+        [](void *, const Transfer *, uint8_t *) noexcept -> bool { std::abort(); },
+    };
+    uint32_t address = UINT32_MAX;
+    const bool valid = pectin_wifi_cis(&probe, function, &address, &out);
+    CHECK(address == start);
+    return valid;
+}
+#endif
+
 template <size_t Size>
 bool parse_cis(const std::array<uint8_t, Size> &bytes, unsigned function, CisInfo &info) {
     return read_cis([&](uint32_t address, uint8_t &out) {
@@ -487,6 +522,45 @@ void bluetooth_handoff() {
         }
     }
 }
+
+#ifdef PECTIN_RUST_WIFI
+// Reconstruct each EROM word address from the actual window writes and
+// four-byte CMD53, without consulting the driver's cached window.
+template <typename Reader>
+bool read_wlan_cores(Reader read, uint32_t erom, WlanCores &out) {
+    struct Card {
+        Reader &read;
+        uint32_t window, next;
+        unsigned index;
+    } card{read, 0, erom, 0};
+    const Discovery probe{
+        &card,
+        [](void *context, uint32_t arg, uint32_t *) noexcept {
+            auto &card = *static_cast<Card *>(context);
+            CHECK(card.index < 3);
+            CHECK((arg & ~0xffu) == (0x90000000u | ((0x1000au + card.index) << 9)));
+            card.window |= (arg & 0xffu) << (8u + 8u * card.index++);
+            return true;
+        },
+        [](void *context, const Transfer *plan, uint8_t *bytes) noexcept {
+            auto &card = *static_cast<Card *>(context);
+            CHECK(card.index == 3);
+            CHECK(plan->blocks == 1 && plan->block_size == 4 && plan->mode == 0x10);
+            const uint32_t offset = (plan->argument >> 9) & 0x7fffu;
+            CHECK(plan->argument == (0x14000004u | ((0x8000u | offset) << 9)));
+            const uint32_t address = card.window | offset;
+            CHECK(address == card.next);
+            card.next += 4;
+            uint32_t word = 0;
+            if (!card.read(address, word)) return false;
+            store_le32(bytes, word);
+            return true;
+        },
+    };
+    uint32_t window = UINT32_MAX;
+    return discover_cores(probe, window, erom, out);
+}
+#endif
 
 void backplane_rom() {
     constexpr uint32_t erom = 0x18100000;

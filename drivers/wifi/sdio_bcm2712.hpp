@@ -20,6 +20,9 @@ public:
     bool transfer(Direction direction, unsigned function, uint32_t address,
                   AddressMode address_mode, TransferMode transfer_mode,
                   unsigned block_size, uint8_t *data, size_t size) noexcept;
+#ifdef PECTIN_RUST_WIFI
+    Discovery discovery() noexcept;
+#endif
     bool enable_function(unsigned function) noexcept;
     void begin_firmware_probe() noexcept;
     void enable_dat1(bool enabled) noexcept;
@@ -33,6 +36,9 @@ private:
     bool clock(uint32_t hz) noexcept;
     bool command(unsigned index, uint32_t argument, unsigned flags, uint32_t &response,
                  uint16_t transfer_flags = 0) noexcept;
+#ifdef PECTIN_RUST_WIFI
+    bool execute(Direction direction, const Transfer &transfer, uint8_t *data, size_t size) noexcept;
+#endif
     bool switch_to_1v8() noexcept;
     bool wait_irq(uint32_t completion, uint64_t timeout_us) noexcept;
     bool cis(unsigned function, CisInfo &info) noexcept;

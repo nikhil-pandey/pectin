@@ -220,7 +220,11 @@ bool Bcm2712Host::transfer(Direction direction, unsigned function, uint32_t addr
     Transfer transfer{};
     if (!pectin_wifi_transfer(direction == Direction::Write, function, address, address_mode == AddressMode::Increment,
                               transfer_mode == TransferMode::Blocks, block_size, size, dma_ready_, &transfer)) return false;
-    block_size = transfer.block_size;
+    return execute(direction, transfer, data, size);
+}
+
+bool Bcm2712Host::execute(Direction direction, const Transfer &transfer, uint8_t *data, size_t size) noexcept {
+    const unsigned block_size = transfer.block_size;
     const unsigned blocks = transfer.blocks;
     const uint32_t arg = transfer.argument;
     const uint16_t mode = transfer.mode;
@@ -299,7 +303,27 @@ bool Bcm2712Host::transfer(Direction direction, unsigned function, uint32_t addr
     return false;
 }
 
+#ifdef PECTIN_RUST_WIFI
+Discovery Bcm2712Host::discovery() noexcept {
+    return {
+        this,
+        [](void *host, uint32_t arg, uint32_t *response) noexcept {
+            return static_cast<Bcm2712Host *>(host)->command(52, arg, kRespShort, *response);
+        },
+        [](void *host, const Transfer *plan, uint8_t *bytes) noexcept {
+            return static_cast<Bcm2712Host *>(host)->execute(Direction::Read, *plan, bytes, 4);
+        },
+    };
+}
+#endif
+
 bool Bcm2712Host::cis(unsigned function, CisInfo &info) noexcept {
+#ifdef PECTIN_RUST_WIFI
+    const auto probe = discovery();
+    uint32_t address = 0xffffffffu; // Outside the 24-bit CIS pointer range.
+    if (!pectin_wifi_cis(&probe, function, &address, &info)) {
+        if (address == 0xffffffffu) return false;
+#else
     uint32_t address = 0;
     for (unsigned i = 0; i < 3; ++i) {
         uint8_t byte = 0;
@@ -308,6 +332,7 @@ bool Bcm2712Host::cis(unsigned function, CisInfo &info) noexcept {
     }
     if (!read_cis([this](uint32_t addr, uint8_t &value) { return read(0, addr, value); },
                   address, function, info)) {
+#endif
         klog("[pectin:wifi] malformed/unreadable F%u CIS (address=%05x)\n", function, address);
         return false;
     }
