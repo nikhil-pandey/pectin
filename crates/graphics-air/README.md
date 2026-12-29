@@ -21,6 +21,19 @@ record or callback signature. An old object can link successfully even when it u
    when a call needs them. End field borrows before the next cache lookup. Keep LLVM and Mesa pointer handling
    in their adapters. The [lowering rules](src/air2nir.rs) forbid unsafe code.
 
+## Linked function lifetimes
+
+[Visible function linking](src/llvm/translate/link.rs) gives LLVM ownership of each source module, including on a
+failed link. Compare signatures after the linker maps structure types into the destination. A call may supply extra
+arguments when the caller has at most 32 parameters, both signatures are fixed, the return types match and the
+definition accepts an exact prefix.
+
+A source module can also define the destination declaration itself. In a paired host check, adding that definition
+replaced the declaration with a different LLVM function. The retained C implementation reused the old handle.
+Rust checks the live destination list before replacing uses and reports the existing `modules do not link` diagnostic
+if the original declaration disappeared or acquired a body. It also refreshes the metadata after each link while
+leaving new references for the next round.
+
 ## Checking changes
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,

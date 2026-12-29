@@ -1,6 +1,6 @@
-/* Native AIR interface for crates/graphics-air. Keep LLVM module edits,
- * Mesa's private graph structures and the per-shader value cache here.
- * Rust owns translation order, operand analysis and lowering policy. */
+/* Native AIR interface for crates/graphics-air. Keep Mesa's private graph
+ * structures and the per-shader value cache here. Rust owns LLVM module
+ * edits, translation order, operand analysis and lowering policy. */
 #include "air2nir.h"
 #include "air_analysis.h"
 #include "air_lower.h"
@@ -10,12 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <llvm-c/BitReader.h>
 #include <llvm-c/Core.h>
-#include <llvm-c/Linker.h>
 #include <llvm-c/Target.h>
-#include <llvm-c/Transforms/PassBuilder.h>
-
 
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir.h"
@@ -86,7 +82,6 @@ _Static_assert(sizeof(struct phi_var) == 32 && _Alignof(struct phi_var) == 8 &&
 
 struct ctx {
    nir_builder b;
-   LLVMModuleRef mod;
    LLVMTargetDataRef td;
    struct hash_table *vals;
    struct mf_air_varyings *vary;
@@ -2497,6 +2492,7 @@ pectin_air_specialize(struct ctx *c, const struct mf_air_constants *fc)
 
 /* ---- linked visible functions ---------------------------------------------- */
 
+#if 0 /* Rust owns both modules, the prefix wrapper and the link diagnostics. */
 /* A caller may pass a linked function more arguments than it takes: the calling convention of
  * Apple's GPUs ignores the rest, and MPSGraph relies on it (reductionStitched::write_fn). Returns a
  * function of the caller's type that passes the first ones on, or 'def' when the types differ otherwise. */
@@ -2596,6 +2592,8 @@ pectin_air_unresolved(struct ctx *c, const char *name, bool visible)
       fail(c, "calls externally defined function %.100s, which is not a linked visible function", name);
 }
 
+#endif
+
 _Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf_air_linked_function) == 8 &&
                offsetof(struct mf_air_linked_function, bitcode) == 8 &&
                offsetof(struct mf_air_linked_function, size) == 16, "linked functions in llvm/translate.rs");
@@ -2634,14 +2632,6 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
    return mf_air_translate(&c, dev, bitcode, size, name, constants, info->function_constants, linked, linked_count);
 }
 
-/* The translator owns the LLVM module. ctx and all its Mesa allocations
- * live entirely inside the synchronous call from mf_air_to_nir_linked. */
-void
-pectin_air_set_module(struct ctx *c, LLVMModuleRef module)
-{
-   c->mod = module;
-}
-
 /* Like fail(), lend the error buffer only for the first diagnostic. */
 char *
 pectin_air_error_buffer(struct ctx *c, size_t *size)
@@ -2653,6 +2643,7 @@ pectin_air_error_buffer(struct ctx *c, size_t *size)
    return c->err;
 }
 
+#if 0 /* Rust reports module errors directly to the first-diagnostic buffer. */
 void
 pectin_air_missing_function(struct ctx *c, const char *name)
 {
@@ -2664,6 +2655,8 @@ pectin_air_link_depth(struct ctx *c, const char *name)
 {
    fail(c, "visible function %.80s: linked functions call each other more than 8 levels deep", name);
 }
+
+#endif
 
 struct mf_air_start {
    struct mf_air_values values;
@@ -2686,14 +2679,14 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
 {
 #else
 struct mf_air_start
-pectin_air_start(struct ctx *c, struct mf_device *dev, const char *name, unsigned kind)
+pectin_air_start(struct ctx *c, struct mf_device *dev, const char *name, unsigned kind, LLVMValueRef fn)
 {
 #endif
    static const int stages[] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
    const int stage = stages[kind];
    struct mf_air_info *info = c->info;
    info->stage = stage;
-   c->td = LLVMCreateTargetData(LLVMGetDataLayoutStr(c->mod));
+   c->td = LLVMCreateTargetData(LLVMGetDataLayoutStr(LLVMGetGlobalParent(fn)));
    c->vals = _mesa_pointer_hash_table_create(NULL);
    c->b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
    if (stage == MESA_SHADER_COMPUTE) {

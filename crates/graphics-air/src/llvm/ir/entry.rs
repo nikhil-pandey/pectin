@@ -35,6 +35,7 @@ unsafe extern "C" {
         device: Handle,
         name: *const c_char,
         stage: u32,
+        function: Handle,
     ) -> Start<'a>;
     fn pectin_air_publish_interface(ctx: Handle);
     fn pectin_air_patch_imageblock(ctx: Handle, base: u32);
@@ -122,7 +123,7 @@ pub(in crate::llvm) unsafe fn emit<'a>(
     // SAFETY: No arena-backed reference survives translate. End runs once
     // for every start, including binding, emission and lowering failures.
     unsafe {
-        pectin_air_start(ctx, device, name, stage).translate(ctx, entry, inputs, outputs);
+        pectin_air_start(ctx, device, name, stage, entry.0).translate(ctx, entry, inputs, outputs);
         pectin_air_end(ctx)
     }
 }

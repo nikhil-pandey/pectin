@@ -2,6 +2,8 @@
 //! passes and linking can invalidate LLVM values, so resolve the entry again
 //! after each round of edits and borrow stage metadata only at the end.
 
+mod link;
+
 use super::ir::specialize::Constants;
 use super::{Handle, Module, ParseError, Value};
 use crate::air2nir;
@@ -17,6 +19,8 @@ use core::slice;
 unsafe extern "C" {
     fn LLVMGetNamedFunction(module: Handle, name: *const c_char) -> Handle;
     fn LLVMGetFirstFunction(module: Handle) -> Handle;
+    fn LLVMGetFirstUse(value: Handle) -> Handle;
+    fn LLVMGetSection(function: Handle) -> *const c_char;
     fn LLVMGetNextFunction(function: Handle) -> Handle;
     fn LLVMCountBasicBlocks(function: Handle) -> u32;
     fn LLVMGetEnumAttributeKindForName(name: *const c_char, len: usize) -> u32;
@@ -31,24 +35,11 @@ unsafe extern "C" {
     fn LLVMAddAttributeAtIndex(function: Handle, index: u32, attribute: Handle);
 }
 
-// SAFETY: The synchronous adapters in air2nir.c borrow the stack context
-// and module until emission returns. Only the result shader escapes.
+// SAFETY: The diagnostic adapter in air2nir.c lends the exclusive buffer
+// only for the first error. The pass pipeline borrows the module synchronously.
 unsafe extern "C" {
-    fn pectin_air_set_module(ctx: Handle, module: Handle);
-    fn pectin_air_missing_function(ctx: Handle, name: *const c_char);
     fn pectin_air_error_buffer(ctx: Handle, size: &mut usize) -> *mut c_char;
-    fn LLVMGetFirstUse(value: Handle) -> Handle;
-    fn pectin_air_link_depth(ctx: Handle, name: *const c_char);
-    fn pectin_air_link(
-        ctx: Handle,
-        decl: Handle,
-        name: *const c_char,
-        linked: &Linked,
-        serial: u32,
-    ) -> bool;
     fn mf_air_run_cleanup_passes(module: Handle) -> c_int;
-    fn LLVMGetSection(function: Handle) -> *const c_char;
-    fn pectin_air_unresolved(ctx: Handle, name: *const c_char, visible: bool);
 }
 
 /// # Safety
@@ -92,7 +83,7 @@ pub(crate) struct Translation<'a> {
     module: Module,
 }
 
-// Native failures have already written the first diagnostic into ctx.
+// A failure without a static message has already written a diagnostic.
 pub(crate) type Result<T> = core::result::Result<T, Option<&'static CStr>>;
 
 // Unused or already linked declarations need no further processing.
@@ -123,7 +114,10 @@ impl Translation<'_> {
         let entry = unsafe { LLVMGetNamedFunction(self.module.module, self.name.as_ptr()) };
         if entry.is_null() {
             // SAFETY: The output belongs to this translation.
-            unsafe { pectin_air_missing_function(self.ctx, self.name.as_ptr()) };
+            let mut message = unsafe { error_buffer(self.ctx) };
+            message.push(b"function ");
+            message.push(self.name.to_bytes());
+            message.push(b" not in module");
             return Err(None);
         }
         Ok(Value(entry, PhantomData))
@@ -133,35 +127,49 @@ impl Translation<'_> {
         self.entry()?;
         let mut serial = 0u32;
         for depth in 0..=8 {
-            let storage = Storage::default();
-            let nodes = self
-                .module
-                .named(c"air.visible_function_references", &storage)
-                .map_err(|_| Some(c"out of memory"))?;
+            // A link may replace operands of later records and append new
+            // references. Re-read those records from the edited module, but
+            // keep this round bounded by its original metadata count.
+            let mut index = 0;
+            let mut limit = usize::MAX;
             let mut progress = false;
-            for node in nodes {
-                // The linker can replace a declaration in subsequent records.
-                let Some((decl, target)) = visible(*node) else {
-                    continue;
-                };
-                if depth == 8 {
-                    let name = storage.string(target).map_err(|_| Some(c"out of memory"))?;
-                    // SAFETY: The copy is NUL-terminated until storage drops.
-                    unsafe { pectin_air_link_depth(self.ctx, name) };
-                    return Err(None);
+            while index < limit {
+                let storage = Storage::default();
+                let nodes = self
+                    .module
+                    .named(c"air.visible_function_references", &storage)
+                    .map_err(|_| Some(c"out of memory"))?;
+                limit = limit.min(nodes.len());
+                let mut next = None;
+                while index < limit {
+                    let node = nodes[index];
+                    index += 1;
+                    let Some((decl, target)) = visible(node) else {
+                        continue;
+                    };
+                    if depth == 8 {
+                        // SAFETY: The context buffer is disjoint from the
+                        // module. The target name is read before any edit.
+                        let mut message = unsafe { error_buffer(self.ctx) };
+                        message.push(b"visible function ");
+                        message.push(link::prefix(target, 80));
+                        message.push(b": linked functions call each other more than 8 levels deep");
+                        return Err(None);
+                    }
+                    if let Some(linked) = self.linked.iter().find(|lf| {
+                        // SAFETY: Non-null descriptor names are C strings.
+                        !lf.name.is_null()
+                            && unsafe { CStr::from_ptr(lf.name) }.to_bytes() == target
+                    }) {
+                        next = Some((decl, linked));
+                        break;
+                    }
+                    // Specialization may yet remove an unresolved call.
                 }
-                let Some(linked) = self.linked.iter().find(|lf| {
-                    // SAFETY: Non-null descriptor names are C strings.
-                    !lf.name.is_null() && unsafe { CStr::from_ptr(lf.name) }.to_bytes() == target
-                }) else {
-                    // Specialization may yet remove this call.
-                    continue;
-                };
-                // SAFETY: The current declaration is unused after this call.
-                // The adapter consumes only the newly parsed source module.
-                if !unsafe { pectin_air_link(self.ctx, decl, linked.name, linked, serial) } {
-                    return Err(None);
-                }
+                let Some((decl, linked)) = next else { break };
+                // SAFETY: The linked descriptor is independent of the module.
+                // Do not use any node or declaration handle after this edit.
+                unsafe { link::import(self.ctx, &mut self.module, decl, linked, serial) }?;
                 serial = serial.wrapping_add(1);
                 progress = true;
             }
@@ -258,10 +266,17 @@ impl Translation<'_> {
     }
 
     fn unresolved(&self, name: &[u8], visible: bool) -> Result<()> {
-        let storage = Storage::default();
-        let name = storage.string(name).map_err(|_| Some(c"out of memory"))?;
-        // SAFETY: The diagnostic reads a NUL-terminated copy synchronously.
-        unsafe { pectin_air_unresolved(self.ctx, name, visible) };
+        // SAFETY: The caller's buffer is disjoint from the immutable name.
+        let mut message = unsafe { error_buffer(self.ctx) };
+        if visible {
+            message.push(b"calls visible function ");
+            message.push(link::prefix(name, 80));
+            message.push(b", which the pipeline does not link (MTLLinkedFunctions)");
+        } else {
+            message.push(b"calls externally defined function ");
+            message.push(link::prefix(name, 100));
+            message.push(b", which is not a linked visible function");
+        }
         Err(None)
     }
 
@@ -326,8 +341,6 @@ unsafe extern "C" fn mf_air_translate(
             })
         })
         .and_then(|module| {
-            // SAFETY: ctx borrows the module for the lifetime of this job.
-            unsafe { pectin_air_set_module(ctx, module.module) };
             let mut job = Translation {
                 ctx,
                 device,

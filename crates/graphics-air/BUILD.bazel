@@ -64,6 +64,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/llvm/ir/texture.rs",
     "src/llvm/pointer.rs",
     "src/llvm/translate.rs",
+    "src/llvm/translate/link.rs",
     "src/math.rs",
     "src/math/float.rs",
     "src/math/integer.rs",
