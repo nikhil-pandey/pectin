@@ -42,40 +42,92 @@ impl Commands {
     }
 }
 
+// The worker lends its existing span array. Addresses are opaque mapping
+// identities. The slot number is valid only while the BO lock is held.
 #[repr(C)]
-pub struct QueuedBuffer {
+#[derive(Clone, Copy)]
+pub struct SyncSpan {
+    pub address: *mut core::ffi::c_void,
     pub bytes: u64,
+    pub post_sync: bool,
+    pub flags: u8,
+    pub slot: u16,
     pub base: u32,
-    pub allocated: bool,
-    pub mapped: bool,
-    pub cleaned: bool,
-    pub d4_enabled: bool,
 }
 
-#[repr(u8)]
-pub enum CacheSync {
-    Both,
-    Before,
-    Skip,
+#[repr(C)]
+#[derive(Default)]
+pub struct CachePlan {
+    pub skipped_bytes: u64,
+    pub skipped_syncs: u32,
+    pub count: u32,
 }
 
-impl QueuedBuffer {
-    pub fn cache_sync(self, commands: Option<&Commands>) -> CacheSync {
-        if !self.d4_enabled {
+// The discriminant counts omitted operations from the normal pre/post pair.
+#[derive(Clone, Copy, PartialEq)]
+enum CacheSync {
+    Both = 0,
+    Before = 1,
+    Skip = 2,
+}
+
+impl SyncSpan {
+    fn cache_sync(self, commands: Option<&Commands>, d4: bool) -> CacheSync {
+        const ALLOCATED: u8 = 1;
+        const MAPPED: u8 = 2;
+        const CLEANED: u8 = 4;
+        if !d4 {
             return CacheSync::Both;
         }
-        if !self.mapped {
+        if self.flags & MAPPED == 0 {
             return CacheSync::Skip;
         }
-        if !self.allocated || !commands.is_some_and(|job| job.tile_scratch(self.base, self.bytes)) {
+        if self.flags & ALLOCATED == 0
+            || !commands.is_some_and(|job| job.tile_scratch(self.base, self.bytes))
+        {
             return CacheSync::Both;
         }
-        if self.cleaned {
+        if self.flags & CLEANED != 0 {
             CacheSync::Skip
         } else {
             CacheSync::Before
         }
     }
+}
+
+// Compact in submission order. Only retained spans suppress later aliases.
+// Skipped entries still count each time, including repeated unmapped BOs.
+pub fn cache_plan(spans: &mut [SyncSpan], commands: Option<&Commands>, d4: bool) -> CachePlan {
+    let mut plan = CachePlan::default();
+    for index in 0..spans.len() {
+        let mut span = spans[index];
+        let used = plan.count as usize;
+        if span.address.is_null()
+            || span.bytes == 0
+            || spans
+                .iter()
+                .take(used)
+                .any(|prior| prior.address == span.address)
+        {
+            continue;
+        }
+        let sync = span.cache_sync(commands, d4);
+        plan.skipped_syncs += sync as u32;
+        plan.skipped_bytes = plan
+            .skipped_bytes
+            .wrapping_add(span.bytes.wrapping_mul(sync as u64));
+        if sync == CacheSync::Skip {
+            continue;
+        }
+        span.post_sync = sync == CacheSync::Both;
+        // One input contributes at most one output. The destination is
+        // always at or before the current input, never in the unread suffix.
+        if let Some(next) = spans.get_mut(used) {
+            *next = span;
+            plan.count += 1;
+        }
+    }
+    plan
 }
 
 pub enum Job<'a> {

@@ -2058,13 +2058,13 @@ void unpin_locked(const QueuedJob &j) noexcept {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 struct SyncSpan {
     void *kvaddr;
     size_t size;
     bool post_sync;
 };
 
-#ifdef PECTIN_CPP_REFERENCE
 /* Only skip cache maintenance for GPU-private tile scratch that does not overlap command streams. */
 inline bool is_pure_tile_scratch(const BoEntry &bo, const QueuedJob &job) noexcept {
     if (job.type != kJobCl || bo.kind != kBoKindAlloc) return false;
@@ -2157,6 +2157,7 @@ void worker_thread(void *) noexcept {
              * running GPU job. BOs stay pinned until unpin_locked() below. */
             if (!job.cancelled && g.online && (job.flags & kV2FlagCacheSync)) {
                 kpi_IOLockLock(g.lock);
+#ifdef PECTIN_CPP_REFERENCE
                 for (uint32_t i = 0; i < job.bo_count; ++i) {
                     BoEntry *bo = find_bo_locked(job.bo_handles[i]);
                     if (!bo || !bo->kvaddr || !bo->size_bytes) continue;
@@ -2168,7 +2169,6 @@ void worker_thread(void *) noexcept {
                         }
                     }
                     if (dup) continue;
-#ifdef PECTIN_CPP_REFERENCE
                     if (g.d4_opt_enabled) {
                         if (!bo->cpu_mapped) {
                             g.d4_skipped_syncs += 2u;
@@ -2195,20 +2195,27 @@ void worker_thread(void *) noexcept {
                     spans[nspans].size = bo->size_bytes;
                     spans[nspans].post_sync = true;
                     ++nspans;
-#else
-                    const QueuedBuffer buffer{bo->size_bytes, bo->gpu_va, bo->kind == kBoKindAlloc,
-                                              bo->cpu_mapped, bo->tile_scratch_cleaned, g.d4_opt_enabled};
-                    const auto sync = pectin_gpu_cache_sync(buffer, job.type == kJobCl ? &job.cl : nullptr);
-                    if (sync != CacheSync::Both) {
-                        const unsigned skipped = sync == CacheSync::Skip ? 2u : 1u;
-                        g.d4_skipped_syncs += skipped;
-                        g.d4_skipped_bytes += bo->size_bytes * skipped;
-                        if (sync == CacheSync::Skip) continue;
-                        bo->tile_scratch_cleaned = true;
-                    }
-                    spans[nspans++] = {bo->kvaddr, bo->size_bytes, sync == CacheSync::Both};
-#endif
                 }
+#else
+                static_assert(kMaxBos <= UINT16_MAX);
+                for (uint32_t i = 0; i < job.bo_count; ++i) {
+                    const BoEntry *bo = find_bo_locked(job.bo_handles[i]);
+                    if (!bo) continue;
+                    const uint8_t flags = (bo->kind == kBoKindAlloc ? SyncAllocated : 0) |
+                                          (bo->cpu_mapped ? SyncMapped : 0) |
+                                          (bo->tile_scratch_cleaned ? SyncCleaned : 0);
+                    spans[nspans++] = {bo->kvaddr, bo->size_bytes, false, flags,
+                                       static_cast<uint16_t>(bo - g.bos), bo->gpu_va};
+                }
+                const auto plan = pectin_gpu_cache_plan(spans, nspans, job.type == kJobCl ? &job.cl : nullptr,
+                                                        g.d4_opt_enabled);
+                nspans = plan.count;
+                g.d4_skipped_syncs += plan.skipped_syncs;
+                g.d4_skipped_bytes += plan.skipped_bytes;
+                for (uint32_t i = 0; i < nspans; ++i) {
+                    if (!spans[i].post_sync) g.bos[spans[i].slot].tile_scratch_cleaned = true;
+                }
+#endif
                 kpi_IOLockUnlock(g.lock);
                 for (uint32_t i = 0; i < nspans; ++i) {
                     cpu_cache_clean_inv(spans[i].kvaddr, spans[i].size);

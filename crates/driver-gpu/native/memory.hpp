@@ -29,13 +29,22 @@ struct BufferBounds {
     bool used;
 };
 
-struct QueuedBuffer {
-    uint64_t bytes;
+// Use the original span's trailing padding for the locked BO snapshot.
+// The worker consumes only kvaddr, size and post_sync after unlocking.
+enum SyncFlags : uint8_t { SyncAllocated = 1, SyncMapped = 2, SyncCleaned = 4 };
+struct SyncSpan {
+    void *kvaddr;
+    size_t size;
+    bool post_sync;
+    uint8_t flags;
+    uint16_t slot;
     uint32_t base;
-    bool allocated, mapped, cleaned, d4_enabled;
 };
 
-enum class CacheSync : uint8_t { Both, Before, Skip };
+struct CachePlan {
+    uint64_t skipped_bytes;
+    uint32_t skipped_syncs, count;
+};
 
 struct BufferTable {
     const uint16_t *entries;
@@ -65,10 +74,13 @@ static_assert(sizeof(PhysicalRun) == 16 && alignof(PhysicalRun) == 8 && offsetof
 static_assert(sizeof(UseState) == 2 && alignof(UseState) == 1 && offsetof(UseState, released) == 1);
 static_assert(sizeof(BufferBounds) == 16 && alignof(BufferBounds) == 8);
 static_assert(offsetof(BufferBounds, base) == 8 && offsetof(BufferBounds, used) == 12);
-static_assert(sizeof(QueuedBuffer) == 16 && alignof(QueuedBuffer) == 8);
-static_assert(offsetof(QueuedBuffer, bytes) == 0 && offsetof(QueuedBuffer, base) == 8);
-static_assert(offsetof(QueuedBuffer, allocated) == 12 && offsetof(QueuedBuffer, mapped) == 13);
-static_assert(offsetof(QueuedBuffer, cleaned) == 14 && offsetof(QueuedBuffer, d4_enabled) == 15);
+static_assert(sizeof(SyncSpan) == 24 && alignof(SyncSpan) == 8);
+static_assert(offsetof(SyncSpan, kvaddr) == 0 && offsetof(SyncSpan, size) == 8);
+static_assert(offsetof(SyncSpan, post_sync) == 16 && offsetof(SyncSpan, flags) == 17);
+static_assert(offsetof(SyncSpan, slot) == 18 && offsetof(SyncSpan, base) == 20);
+static_assert(sizeof(CachePlan) == 16 && alignof(CachePlan) == 8);
+static_assert(offsetof(CachePlan, skipped_bytes) == 0 && offsetof(CachePlan, skipped_syncs) == 8);
+static_assert(offsetof(CachePlan, count) == 12);
 static_assert(sizeof(BufferTable) == 32 && alignof(BufferTable) == 8);
 static_assert(offsetof(BufferTable, buffers) == 8 && offsetof(BufferTable, bounds) == 16);
 static_assert(offsetof(BufferTable, slots) == 24);
@@ -89,7 +101,7 @@ bool pectin_gpu_populate(PageRange, uint64_t length, void *context,
 bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owner,
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;
-CacheSync pectin_gpu_cache_sync(QueuedBuffer, const PectinClJob *) noexcept;
+CachePlan pectin_gpu_cache_plan(SyncSpan *, uint32_t count, const PectinClJob *, bool d4) noexcept;
 bool pectin_gpu_pin(UseState *) noexcept;
 bool pectin_gpu_unpin(UseState *) noexcept;
 bool pectin_gpu_release(UseState *) noexcept;

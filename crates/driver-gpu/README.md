@@ -4,13 +4,15 @@ The [hardware driver](../../drivers/gpu/v3d71_hw.cpp) holds the buffer lock whil
 [resolves addresses](src/memory.rs) and [checks job endpoints](src/submission.rs). Native code authorizes each
 buffer and pins it until retirement. The [queue](src/queue.rs) tracks completion and exceptional results.
 
-For queued jobs that request cache synchronization, the worker filters duplicate mappings under the lock.
-Rust uses a copy of the buffer fields and, for control-list jobs, a borrow of the active command record.
+For queued jobs that request cache synchronization, the worker snapshots the pinned mappings into its existing
+24-byte span slots under the lock. [Rust](src/submission.rs) compacts the array in submission order and returns
+the skipped operation and byte counts. Only a retained span suppresses a later alias. A skipped mapping still
+counts for every occurrence. Control-list jobs lend the active command record for this call.
 With the existing D4 policy enabled, the worker skips buffers with no CPU mapping history. A mapped driver allocation
 qualifies as tile scratch only when its nonzero base matches the tile allocation or state address and neither
 command list starts inside the buffer. The worker cleans that scratch once before use. Other mapped buffers
-require both operations. Native code records skipped operations and performs the requested cache maintenance
-after releasing the lock.
+require both operations. The worker marks newly cleaned scratch slots under the buffer lock, then performs
+the requested cache maintenance after unlocking.
 
 The [accelerator service](../../drivers/gpu/v3d_service.cpp) samples the clock and busy counters and publishes
 the [utilization estimates](src/performance.rs) to IORegistry. The first sample establishes the baseline.

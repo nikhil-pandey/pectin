@@ -13,7 +13,7 @@ use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKE
 use crate::performance::{BusyTime, Utilization};
 use crate::queue::{self, Exception, History, MAX_BUFFERS, Outcome};
 use crate::recovery::{self, Overflow, Reserve};
-use crate::submission::{self, CacheSync, Commands, Handles, Job, Mapping, QueuedBuffer};
+use crate::submission::{self, CachePlan, Commands, Handles, Job, Mapping, SyncSpan};
 
 #[repr(C)]
 pub struct BufferTable<'a> {
@@ -42,11 +42,13 @@ const _: () = {
     assert!(offset_of!(BufferUse, released) == 1);
     assert!(size_of::<Bounds>() == 16 && align_of::<Bounds>() == 8);
     assert!(offset_of!(Bounds, base) == 8 && offset_of!(Bounds, used) == 12);
-    assert!(size_of::<QueuedBuffer>() == 16 && align_of::<QueuedBuffer>() == 8);
-    assert!(offset_of!(QueuedBuffer, bytes) == 0 && offset_of!(QueuedBuffer, base) == 8);
-    assert!(offset_of!(QueuedBuffer, allocated) == 12 && offset_of!(QueuedBuffer, mapped) == 13);
-    assert!(offset_of!(QueuedBuffer, cleaned) == 14 && offset_of!(QueuedBuffer, d4_enabled) == 15);
-    assert!(size_of::<CacheSync>() == 1);
+    assert!(size_of::<SyncSpan>() == 24 && align_of::<SyncSpan>() == 8);
+    assert!(offset_of!(SyncSpan, address) == 0 && offset_of!(SyncSpan, bytes) == 8);
+    assert!(offset_of!(SyncSpan, post_sync) == 16 && offset_of!(SyncSpan, flags) == 17);
+    assert!(offset_of!(SyncSpan, slot) == 18 && offset_of!(SyncSpan, base) == 20);
+    assert!(size_of::<CachePlan>() == 16 && align_of::<CachePlan>() == 8);
+    assert!(offset_of!(CachePlan, skipped_bytes) == 0 && offset_of!(CachePlan, skipped_syncs) == 8);
+    assert!(offset_of!(CachePlan, count) == 12);
     assert!(size_of::<BusyTime>() == 24 && align_of::<BusyTime>() == 8);
     assert!(offset_of!(BusyTime, cl_us) == 0 && offset_of!(BusyTime, csd_us) == 8);
     assert!(offset_of!(BusyTime, tfu_us) == 16);
@@ -362,16 +364,21 @@ pub unsafe extern "C" fn pectin_gpu_endpoints(
 }
 
 /// # Safety
-/// Supply null for other engines. For a control-list job, lend its aligned,
-/// initialized, immutable PectinClJob payload until return.
-// SAFETY: The worker owns the queued copy and selects only its active union
-// member. The buffer fields are copied under the BO lock.
+/// Under the BO lock, lend the exclusive, aligned, initialized prefix of
+/// the worker's span array, with count at most MAX_BUFFERS. Supply a
+/// separate immutable PectinClJob for command jobs and null otherwise.
+// SAFETY: The worker owns both arrays and selects only the active payload.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_cache_sync(
-    buffer: QueuedBuffer,
+pub unsafe extern "C" fn pectin_gpu_cache_plan(
+    spans: *mut SyncSpan,
+    count: u32,
     commands: Option<&Commands>,
-) -> CacheSync {
-    buffer.cache_sync(commands)
+    d4: bool,
+) -> CachePlan {
+    // SAFETY: Only the initialized prefix is exposed. The worker keeps
+    // the whole array live, including when the prefix is empty.
+    let spans = unsafe { slice::from_raw_parts_mut(spans, count as usize) };
+    submission::cache_plan(spans, commands, d4)
 }
 
 // SAFETY: The service supplies both counter snapshots and elapsed time by value.
