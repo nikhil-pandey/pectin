@@ -26,6 +26,7 @@ DEVICE_SRCS = [
     "src/draw_ffi.rs",
     "src/encoder.rs",
     "src/encoder_ffi.rs",
+    "src/fragment.rs",
     "src/recording.rs",
     "src/texture.rs",
     "src/texture_ffi.rs",
@@ -59,11 +60,14 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The transfer fixture also checks one dimension of a compressed block directly.
+# The fragment and transfer fixtures inspect individual operations directly.
 rust_static_library(
     name = "comparison",
     testonly = True,
-    srcs = DEVICE_SRCS + ["src/transfer_ffi/comparison.rs"],
+    srcs = DEVICE_SRCS + [
+        "src/draw_ffi/comparison.rs",
+        "src/transfer_ffi/comparison.rs",
+    ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_metal_comparison",
     crate_root = "src/device.rs",

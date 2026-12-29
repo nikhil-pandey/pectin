@@ -1,10 +1,15 @@
 //! The Metal plug-in retains the pipeline and its shader names.
 #![allow(
     unsafe_code,
-    reason = "native/draw.h exports and synchronous NSString UTF8String borrows"
+    reason = "Metal shader names, active configuration bytes and synchronous native entries"
 )]
 
+#[cfg(feature = "comparison")]
+mod comparison;
+
 use crate::draw::{self, Air, Classification, Route, Shader};
+use crate::fragment::{self, Configuration, Generic};
+use crate::window::Raster;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
@@ -25,9 +30,17 @@ const _: () = {
     assert!(size_of::<Shader>() == 16 && align_of::<Shader>() == 4);
     assert!(offset_of!(Shader, vertex) == 0 && offset_of!(Shader, fragment) == 4);
     assert!(offset_of!(Shader, texture) == 8 && offset_of!(Shader, input) == 12);
-    assert!(size_of::<Route>() == 3 && align_of::<Route>() == 1);
+    assert!(size_of::<Route>() == 4 && align_of::<Route>() == 1);
     assert!(offset_of!(Route, try_air) == 0 && offset_of!(Route, legacy) == 1);
-    assert!(offset_of!(Route, skip) == 2 && size_of::<Air>() == 1);
+    assert!(offset_of!(Route, skip) == 2 && offset_of!(Route, dynamic) == 3);
+    assert!(size_of::<Air>() == 1);
+    assert!(size_of::<Configuration>() == 7 && align_of::<Configuration>() == 1);
+    assert!(offset_of!(Configuration, texture) == 0 && offset_of!(Configuration, blend) == 1);
+    assert!(offset_of!(Configuration, count) == 2 && offset_of!(Configuration, images) == 3);
+    assert!(offset_of!(Configuration, pipeline_blend) == 5);
+    assert!(offset_of!(Configuration, ignore_color) == 6);
+    assert!(size_of::<Generic>() == 40 && align_of::<Generic>() == 4);
+    assert!(offset_of!(Generic, raster) == 0 && offset_of!(Generic, ignore_color) == 36);
 };
 
 /// # Safety
@@ -61,16 +74,44 @@ unsafe extern "C" fn pectin_metal_generic_fragment(name: *const c_char) -> bool 
     draw::generic_fragment(unsafe { CStr::from_ptr(name) }.to_bytes())
 }
 
-// SAFETY: Unique native/draw.h symbol. Only copied values cross the boundary.
+/// # Safety
+/// For a non-null configuration of at least 40 bytes, lend the count at
+/// byte 36 and the first byte of each active record, up to two.
+unsafe fn requires_air(config: *const u8, length: usize) -> bool {
+    if config.is_null() || length < 40 {
+        return false;
+    }
+    // SAFETY: The count byte is initialized by the encoder. Leave inactive
+    // records and gaps between fields entirely unread.
+    let count = unsafe { *config.add(36) };
+    fragment::requires_air(count, |index| {
+        // SAFETY: The planner requests only active indices zero and one.
+        unsafe { *config.add(16 * index) }
+    })
+}
+
+/// # Safety
+/// The configuration must satisfy requires_air until the call returns.
+// SAFETY: Sole native/draw.h entry. No pointer escapes the routing check.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_draw_route(
+unsafe extern "C" fn pectin_metal_draw_route(
     shader: Shader,
     primitive: usize,
     forced: bool,
     air: bool,
     mask: u8,
+    config: *const u8,
+    length: usize,
 ) -> Route {
-    shader.route(primitive, forced, air, mask)
+    // SAFETY: The encoder retains the inline storage or buffer during the query.
+    let dynamic = unsafe { requires_air(config, length) };
+    shader.route(primitive, forced, air, mask, dynamic)
+}
+
+// SAFETY: Unique native/window.h symbol. Both inputs are copied values.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_window_generic(raster: Raster, config: Configuration) -> Generic {
+    config.configure(raster)
 }
 
 // SAFETY: Unique native/draw.h symbol. The AIR choice is output only.

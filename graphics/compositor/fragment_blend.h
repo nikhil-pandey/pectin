@@ -13,6 +13,13 @@ static const struct { char token[5]; uint8_t function; } fragment_blends[] = {
     [RV_BF_PLUSD] = {"Bpld", 26},
 };
 
+#ifdef PECTIN_METAL_FRAGMENT_COMPARISON
+int fragment_blend_code(unsigned code);
+/* The fixture lends four readable token bytes. */
+int fragment_blend_token(const char *token);
+int fragment_source_over(unsigned src, unsigned dst, unsigned op, unsigned src_a, unsigned dst_a, unsigned op_a);
+int fragment_sdf_output(int blend_fn, int blending, int source_over, int unbounded, int opaque_field);
+#else
 static inline int fragment_blend_code(unsigned code) {
     for (unsigned i = 1; i < sizeof(fragment_blends) / sizeof(*fragment_blends); ++i)
         if (fragment_blends[i].function == code) return (int)i;
@@ -38,6 +45,7 @@ static inline int fragment_sdf_output(int blend_fn, int blending, int source_ove
     if (!blending) return blend_fn == RV_BF_NONE || blend_fn == RV_BF_SDFU;
     return blend_fn == RV_BF_NONE && source_over && unbounded && opaque_field;
 }
+#endif
 
 static inline void transform_rgba(const float columns[20], const float src[4], float out[4]) {
     for (int row = 0; row < 4; ++row) {

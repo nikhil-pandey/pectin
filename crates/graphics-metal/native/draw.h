@@ -19,7 +19,7 @@ typedef struct {
 } PectinMetalShader;
 
 typedef struct {
-    bool try_air, legacy, skip;
+    bool try_air, legacy, skip, dynamic;
 } PectinMetalRoute;
 
 typedef enum : uint8_t {
@@ -39,14 +39,18 @@ _Static_assert(sizeof(PectinMetalShader) == 16 && _Alignof(PectinMetalShader) ==
                offsetof(PectinMetalShader, vertex) == 0 && offsetof(PectinMetalShader, fragment) == 4 &&
                offsetof(PectinMetalShader, texture) == 8 && offsetof(PectinMetalShader, input) == 12,
                "Metal draw shader");
-_Static_assert(sizeof(PectinMetalRoute) == 3 && _Alignof(PectinMetalRoute) == 1 &&
+_Static_assert(sizeof(PectinMetalRoute) == 4 && _Alignof(PectinMetalRoute) == 1 &&
                offsetof(PectinMetalRoute, try_air) == 0 && offsetof(PectinMetalRoute, legacy) == 1 &&
-               offsetof(PectinMetalRoute, skip) == 2 && sizeof(PectinMetalAir) == 1, "Metal draw route");
+               offsetof(PectinMetalRoute, skip) == 2 && offsetof(PectinMetalRoute, dynamic) == 3 &&
+               sizeof(PectinMetalAir) == 1, "Metal draw route");
 
 // Borrow NUL-terminated shader names only until return. Only the application name may be null.
 PectinMetalClassification pectin_metal_classify(const char *vertex, const char *fragment, bool descriptor,
                                                bool glass, bool bvcm, bool vcm_as_image);
 bool pectin_metal_generic_fragment(const char *name);
-PectinMetalRoute pectin_metal_draw_route(PectinMetalShader shader, size_t primitive, bool forced, bool air, uint8_t mask);
+// For a non-null configuration of at least 40 bytes, lend the count at
+// byte 36 and the first byte of each active 16-byte record until return.
+PectinMetalRoute pectin_metal_draw_route(PectinMetalShader shader, size_t primitive, bool forced, bool air, uint8_t mask,
+                                        const uint8_t *config, size_t length);
 PectinMetalAir pectin_metal_draw_air(PectinMetalShader shader, int32_t mode, bool prepared, bool required,
                                     bool same_pass, uint32_t draws);

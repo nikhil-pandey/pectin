@@ -47,6 +47,11 @@ static const struct { unsigned char function; char name[4]; unsigned char input;
 };
 
 /* RV_IN_NONE: an input the built-in renderer does not know */
+#ifdef PECTIN_METAL_FRAGMENT_COMPARISON
+int rv_input_for_function(unsigned function);
+/* The fixture lends a NUL-terminated name. */
+int rv_input_for_name(const char *name);
+#else
 static inline int rv_input_for_function(unsigned function) {
     for (size_t i = 0; i < sizeof(kImageInputs) / sizeof(kImageInputs[0]); ++i)
         if (kImageInputs[i].function == function) return kImageInputs[i].input;
@@ -60,3 +65,4 @@ static inline int rv_input_for_name(const char *name) {
     }
     return RV_IN_NONE;
 }
+#endif

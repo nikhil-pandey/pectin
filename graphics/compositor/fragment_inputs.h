@@ -6,6 +6,9 @@ enum { FRAGMENT_CONFIG_SIZE = 49 }; /* FragmentShaderConfig without its tail pad
 
 /* FragmentShaderConfig at fragment buffer 0 has two 16-byte image records.
  * Only active records count. The other slot may still describe a previous draw. */
+#ifdef PECTIN_METAL_FRAGMENT_COMPARISON
+int fragment_requires_air(const uint8_t *config, size_t length);
+#else
 static inline int fragment_requires_air(const uint8_t *config, size_t length) {
     if (!config || length < 40) return 0;
     for (unsigned i = 0; i < config[36] && i < 2; ++i) {
@@ -18,3 +21,4 @@ static inline int fragment_requires_air(const uint8_t *config, size_t length) {
     }
     return 0;
 }
+#endif

@@ -50,7 +50,23 @@ const QUARTZ: i32 = 7;
 const IMAGE: i32 = 1;
 const MIX: i32 = 4;
 const SDF_UNION: i32 = 2;
-const SOURCE_OVER: [u8; 6] = [1, 5, 0, 1, 5, 0];
+pub(crate) fn source_over(state: [u32; 6]) -> bool {
+    state == [1, 5, 0, 1, 5, 0]
+}
+
+pub(crate) fn sdf_output(
+    blend: i32,
+    blending: bool,
+    over: bool,
+    unbounded: bool,
+    opaque_field: bool,
+) -> bool {
+    if blending {
+        blend == 0 && over && unbounded && opaque_field
+    } else {
+        matches!(blend, 0 | SDF_UNION)
+    }
+}
 
 impl Raster {
     // Read dependencies are determined before disabling the union blend
@@ -77,17 +93,18 @@ impl Raster {
         // half-float source additionally needs the pipeline's float output.
         let field = matches!(first, 15 | 16 | 24);
         let sampled = first == 1 && half_source;
-        let sdf_output = if self.blending {
-            self.blend == 0 && self.state == SOURCE_OVER && self.unbounded && field && ignore_color
-        } else {
-            matches!(self.blend, 0 | SDF_UNION)
-        };
         let float_out = image
             && self.texture == 0
             && half_target
             && (field || (sampled && float_output))
             && !self.plus_darker
-            && sdf_output;
+            && sdf_output(
+                self.blend,
+                self.blending,
+                source_over(self.state.map(u32::from)),
+                self.unbounded,
+                field && ignore_color,
+            );
         let sdf = float_out
             || (image
                 && match self.texture {
@@ -363,7 +380,7 @@ impl Raster {
             5 => Blend::Add,
             _ if self.plus_darker => Blend::PlusDarker,
             _ if !self.blending => Blend::None,
-            _ if self.state == SOURCE_OVER => Blend::SourceOver,
+            _ if source_over(self.state.map(u32::from)) => Blend::SourceOver,
             _ if src <= 10 && dst <= 10 && src_a <= 10 && dst_a <= 10 && rgb <= 4 && alpha <= 4 => {
                 Blend::State
             }

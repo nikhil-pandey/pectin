@@ -7495,14 +7495,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             fcl = _fbufs[0]->_length - _foffs[0];
         }
     }
-    const BOOL dynamicShader = fragment_requires_air(fc, fcl);
 #ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalRoute route = pectin_metal_draw_route(rv_draw_shader(pso), pt, gRvForceLegacy == 1,
-                                                          pso && pso->_rvAirState > 0, pso ? pso->_rvWriteMask : 0);
+                                                          pso && pso->_rvAirState > 0, pso ? pso->_rvWriteMask : 0,
+                                                          fc, fcl);
+    const BOOL dynamicShader = route.dynamic;
     const BOOL air = route.try_air && rv_ws_air_allows(self, pso, dynamicShader);
     if (!air) rv_ws_air_pass_end(self);
     if (route.legacy && !air) {
 #else
+    const BOOL dynamicShader = fragment_requires_air(fc, fcl);
     const BOOL air = pso && pso->_rvAirState > 0 && gRvForceLegacy != 1 && pt <= 4u && rv_ws_air_allows(self, pso, dynamicShader);
     if (!air) rv_ws_air_pass_end(self);
     if (!pso || (pso->_rvVs == RV_VS_UNKNOWN && !air) || gRvForceLegacy == 1) {
@@ -8060,11 +8062,24 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         int gfs = -1;
         if (fc && fcl >= 40) {
             int tfn = fc[33], bfn = fc[34], nimg = fc[36];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             int blend = fragment_blend_code(bfn);
             int okBlend = bfn <= 11 || bfn == 0x3f || blend != RV_BF_NONE;
+#endif
             for (int k = 0; k < 2; ++k) memcpy(cops[k], fc + 16 * k + 4, 6);
             if (fcl > 41) R.cclamp = fc[41] & 1u;
             if (fcl > 43 && R.dstPf == 115u) R.unbounded = fc[43] & 1u;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            const PectinWindowConfiguration config = {
+                .texture = tfn, .blend = bfn, .count = nimg,
+                .images = { nimg ? fc[0] : 0, nimg > 1 ? fc[16] : 0 },
+                .pipeline_blend = pso->_rvBlend, .ignore_color = ignoreColor,
+            };
+            const PectinWindowGeneric generic = pectin_metal_window_generic(rv_window_raster(&R), config);
+            const PectinWindowRaster *stage = &generic.raster;
+            R.plusD = stage->plus_darker;
+            R.blendFn = stage->blend;
+#else
             R.plusD = blend == RV_BF_PLUSD;
             R.blendFn = R.plusD ? RV_BF_NONE : blend;
             int in0 = -1, in1 = -1;
@@ -8072,7 +8087,19 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 const int input = rv_input_for_function(fc[k * 16]), m = input == RV_IN_NONE ? -1 : input;
                 if (k == 0) in0 = m; else in1 = m;
             }
+#endif
             if (sRvDbgAll) RV_LOG("  gcfg tfn=%d bfn=%d n=%d i0=%d i1=%d pbl=%d", tfn, bfn, nimg, fc[0], fc[16], pso->_rvBlend);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            gfs = stage->fragment;
+            R.qcOp = stage->operation;
+            R.qcIn0 = stage->input[0];
+            R.qcIn1 = stage->input[1];
+            R.texFn = stage->texture;
+            R.blendOn = stage->blending;
+            R.sRGB = stage->state[0]; R.dRGB = stage->state[1]; R.opRGB = stage->state[2];
+            R.sA = stage->state[3]; R.dA = stage->state[4]; R.opA = stage->state[5];
+            ignoreColor = generic.ignore_color;
+#else
             if (bfn >= 1 && bfn <= 11 && !pso->_rvBlend) {
                 /* uber shader Porter-Duff blend via framebuffer fetch -> fixed-function factors */
                 static const uint8_t kPdS[12] = { 0, 1, 0, 1, 8, 9, 8, 9, 0, 0, 9, 9 };
@@ -8122,6 +8149,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 gfs = RV_FS_QC; R.qcOp = (tfn == 5) ? RV_OP_MUA : RV_OP_M1A; R.qcIn0 = in0; R.qcIn1 = in1;
             } else gfs = RV_FS_SKIP;
             if (gfs == RV_FS_QC && tfn == 13 && nimg == 0) { R.qcOp = RV_OP_IMG; R.qcIn0 = RV_IN_WHT; R.texFn = RV_TF_CMA; }
+#endif
             if (gfs == RV_FS_SKIP) {
                 static int sCfgLogs = 0;
                 if (sCfgLogs < 48) {

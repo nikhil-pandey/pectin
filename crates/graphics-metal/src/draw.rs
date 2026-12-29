@@ -55,12 +55,14 @@ pub(crate) enum Texture {
     None = 0,
     Curve = 1,
     Matrix3Bias = 2,
+    Normalize = 3,
     Mix = 4,
     Highlight = 5,
     Gain = 6,
     Rim = 7,
     Premultiply = 8,
     SourceAlpha = 9,
+    InverseSourceAlpha = 10,
     Matrix3 = 11,
     Fill = 12,
     Matrix4 = 13,
@@ -122,34 +124,7 @@ fn input_code(name: &[u8]) -> Option<u8> {
     if name.get(3).is_some_and(|c| !c.is_ascii_uppercase()) {
         return None;
     }
-    Some(match name.get(..3)? {
-        b"src" => SOURCE,
-        b"xrg" => 2,
-        b"sar" => 3,
-        b"sxr" => 4,
-        b"ara" => 5,
-        b"arx" => 6,
-        b"red" => 7,
-        b"grn" => 8,
-        b"blu" => 9,
-        b"alp" => ALPHA,
-        b"inv" => 11,
-        b"sa1" => 12,
-        b"sr1" => 13,
-        b"srg" => 14,
-        b"dfr" => 15,
-        b"dfa" => 16,
-        b"blk" => 17,
-        b"wht" => WHITE,
-        b"clr" => 19,
-        b"sqr" => 20,
-        b"cir" => 21,
-        b"rrg" => 22,
-        b"ref" => RECT_FIELD,
-        b"rsd" => 24,
-        b"dst" => 25,
-        _ => return None,
-    })
+    crate::fragment::image_name(name)
 }
 
 struct Stages<'a> {
@@ -177,15 +152,10 @@ fn stages(name: &[u8]) -> Option<Stages<'_>> {
             b'L' if matches!(suffix, [b'a'..=b'z', b'a'..=b'z']) => {}
             b'B' if blend == Blend::None => {
                 // graphics/compositor/fragment_blend.h, including the SDF input requirement.
-                blend = match suffix {
-                    b"vcm" => Blend::Vcm,
-                    b"dfu" if !first => Blend::Sdf,
-                    b"cdg" => Blend::Dodge,
-                    b"drk" => Blend::Darken,
-                    b"adc" => Blend::Add,
-                    b"pld" => Blend::PlusDarker,
-                    _ => return None,
-                };
+                blend = crate::fragment::blend_name(suffix);
+                if blend == Blend::None || (blend == Blend::Sdf && first) {
+                    return None;
+                }
             }
             b'X' if !suffix.is_empty() && rest.is_empty() => {
                 return Some(Stages {
@@ -494,13 +464,22 @@ pub(crate) struct Route {
     pub try_air: bool,
     pub legacy: bool,
     pub skip: bool,
+    pub dynamic: bool,
 }
 
 impl Shader {
     // AIR gets first refusal, including when there is no built-in implementation.
     // A missing pipeline arrives as the zero shader with no AIR.
-    pub(crate) fn route(&self, primitive: usize, forced: bool, air: bool, mask: u8) -> Route {
+    pub(crate) fn route(
+        &self,
+        primitive: usize,
+        forced: bool,
+        air: bool,
+        mask: u8,
+        dynamic: bool,
+    ) -> Route {
         Route {
+            dynamic,
             try_air: air && !forced && primitive <= 4,
             legacy: forced || self.vertex == Vertex::Unknown as i32,
             skip: self.vertex == Vertex::Skip as i32

@@ -105,6 +105,14 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o transfer_rust
 ./transfer_rust
 
+# Run the same fragment assertions against the individual Rust decisions.
+for name in blend image_inputs fragment_inputs; do
+    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+        -DPECTIN_METAL_FRAGMENT_COMPARISON "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" \
+        bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o "${name}_rust"
+    "./${name}_rust"
+done
+
 # Both fixtures include mfws.c. Keep the recovery clock and shader expression
 # checks private, with one V3D backend and the same native adapters.
 for name in compositor_failures color_nir; do

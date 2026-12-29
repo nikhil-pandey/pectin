@@ -14,6 +14,27 @@ typedef struct {
 } PectinWindowRaster;
 
 typedef struct {
+    uint8_t texture, blend, count, images[2];
+    bool pipeline_blend, ignore_color;
+} PectinWindowConfiguration;
+
+typedef struct {
+    PectinWindowRaster raster;
+    bool ignore_color;
+} PectinWindowGeneric;
+
+_Static_assert(sizeof(PectinWindowConfiguration) == 7 && _Alignof(PectinWindowConfiguration) == 1 &&
+               offsetof(PectinWindowConfiguration, texture) == 0 && offsetof(PectinWindowConfiguration, blend) == 1 &&
+               offsetof(PectinWindowConfiguration, count) == 2 && offsetof(PectinWindowConfiguration, images) == 3 &&
+               offsetof(PectinWindowConfiguration, pipeline_blend) == 5 &&
+               offsetof(PectinWindowConfiguration, ignore_color) == 6, "WindowServer generic configuration");
+_Static_assert(sizeof(PectinWindowGeneric) == 40 && _Alignof(PectinWindowGeneric) == 4 &&
+               offsetof(PectinWindowGeneric, raster) == 0 && offsetof(PectinWindowGeneric, ignore_color) == 36,
+               "WindowServer generic fragment");
+
+PectinWindowGeneric pectin_metal_window_generic(PectinWindowRaster, PectinWindowConfiguration);
+
+typedef struct {
     int32_t blend;
     bool destination, sdf, float_out, texture[2];
 } PectinWindowReads;

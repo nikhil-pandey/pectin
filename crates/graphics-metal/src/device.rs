@@ -31,6 +31,7 @@ mod draw;
 mod draw_ffi;
 mod encoder;
 mod encoder_ffi;
+mod fragment;
 mod recording;
 mod texture;
 mod texture_ffi;

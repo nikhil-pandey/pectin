@@ -11,7 +11,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
-| `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs) | Read names and active image records, compile AIR, check pass readiness and keep barriers in order |
+| `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection, formats and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
@@ -128,6 +128,20 @@ WindowServer offers eligible draws to AIR first. If AIR declines, the encoder en
 planned built-in, skip or legacy path. A solid fill or procedural rim can join a pass on the same target while it
 has fewer than 16 draws. Objective-C reads the current AIR mode, checks compilation and calls `mfrp_can_join`.
 The [draw interface](native/draw.h) passes no Metal objects to Rust.
+
+The [generic fragment decoder](src/fragment.rs) uses the same image and blend tables as specialized shader
+names. For AIR routing, the [adapter](src/draw_ffi.rs) reads only the count and the first byte of each active
+image record, up to two. It leaves short configurations and inactive slots untouched. If the built-in path
+runs, Objective-C reads the configuration again and copies the selected function codes into the planner.
+Rust resolves image inputs, vertex color, texture operations and Porter-Duff factors. Objective-C still owns
+the color opcode bytes and optional clamp and unbounded flags.
+
+The [offline suite](../../tests/graphics.sh) runs the existing [blend](../../tests/graphics/test_blend.c),
+[image](../../tests/graphics/test_image_inputs.c) and [fragment](../../tests/graphics/test_fragment_inputs.c)
+checks against C and the [comparison entries](src/draw_ffi/comparison.rs). Only that archive exposes
+the seven individual queries. The CPU rasterizer continues to perform pixel arithmetic in native code.
+A temporary replay matched 1,048,576 draw routes and configurations, including 75,960 requiring AIR.
+Both ARM64 and Intel device objects import 41 Metal operations from the production archive.
 
 The [late store planner](src/attachment.rs) distinguishes an unknown action in the descriptor from one set after
 the pass starts. A late unknown color action keeps the samples and clears the resolve. An unknown depth or
