@@ -7,7 +7,7 @@ use crate::pass::{
     self,
     targets::{self, Aspect, Color, Surface},
 };
-use crate::resources::{self, Binding, FinishStep, Job, Step, retirement::InputWait};
+use crate::resources::{self, Binding, FinishStep, Job, Step};
 use crate::shadow_ffi::{
     self, CopyOps,
     storage::{Invalidation, Mip},
@@ -46,7 +46,6 @@ struct Queue {
 #[repr(C)]
 struct Trace {
     fail: unsafe extern "C" fn(*mut c_void),
-    wait: unsafe extern "C" fn(*mut c_void),
     report: unsafe extern "C" fn(*mut c_void, u64, u64),
 }
 
@@ -58,10 +57,11 @@ struct Recording {
     gpu_us: *mut u64,
     output: *mut u64,
     draws_done: *mut u32,
-    receipt: *const u64,
+    receipt: *mut u64,
     shared: *const bool,
     draws: *const u32,
     reason: u32,
+    post: *mut bool,
 }
 
 #[repr(C)]
@@ -106,8 +106,6 @@ pub(super) struct Ops {
     queue: unsafe extern "C" fn(*mut c_void) -> Queue,
     pending: &'static pending::Ops,
     recording: unsafe extern "C" fn(*mut c_void) -> Recording,
-    wait: unsafe extern "C" fn(InputWait) -> bool,
-    note: unsafe extern "C" fn(*mut c_void, u32),
     publish: unsafe extern "C" fn(*mut c_void),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
     allocate: unsafe extern "C" fn(*mut c_void, u32, u32, &Target, &mut Surface) -> bool,
@@ -127,15 +125,16 @@ const _: () = {
     assert!(size_of::<Share>() == 4 && offset_of!(Share, writes_memory) == 2);
     assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
     assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
-    assert!(size_of::<Trace>() == 24 && align_of::<Trace>() == 8);
-    assert!(offset_of!(Trace, fail) == 0 && offset_of!(Trace, wait) == 8);
-    assert!(offset_of!(Trace, report) == 16);
-    assert!(size_of::<Recording>() == 80 && align_of::<Recording>() == 8);
+    assert!(size_of::<Trace>() == 16 && align_of::<Trace>() == 8);
+    assert!(offset_of!(Trace, fail) == 0);
+    assert!(offset_of!(Trace, report) == 8);
+    assert!(size_of::<Recording>() == 88 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
     assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
     assert!(offset_of!(Recording, receipt) == 48 && offset_of!(Recording, shared) == 56);
     assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
+    assert!(offset_of!(Recording, post) == 80);
     assert!(size_of::<Preserve>() == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
     assert!(
@@ -146,18 +145,17 @@ const _: () = {
     assert!(size_of::<Depth>() == 3 && offset_of!(Depth, same) == 2);
     assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
-    assert!(offset_of!(Ops, wait) == 64 && offset_of!(Ops, note) == 72);
-    assert!(offset_of!(Ops, publish) == 80 && offset_of!(Ops, preserve) == 88);
-    assert!(offset_of!(Ops, allocate) == 96 && offset_of!(Ops, install) == 104);
-    assert!(offset_of!(Ops, colors) == 112 && offset_of!(Ops, mip) == 120);
-    assert!(offset_of!(Ops, restart) == 128 && offset_of!(Ops, depth) == 136);
-    assert!(offset_of!(Ops, target) == 144 && offset_of!(Ops, visibility) == 152);
-    assert!(offset_of!(Ops, trace) == 160 && offset_of!(Ops, last_us) == 168);
+    assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
+    assert!(offset_of!(Ops, allocate) == 80 && offset_of!(Ops, install) == 88);
+    assert!(offset_of!(Ops, colors) == 96 && offset_of!(Ops, mip) == 104);
+    assert!(offset_of!(Ops, restart) == 112 && offset_of!(Ops, depth) == 120);
+    assert!(offset_of!(Ops, target) == 128 && offset_of!(Ops, visibility) == 136);
+    assert!(offset_of!(Ops, trace) == 144 && offset_of!(Ops, last_us) == 152);
 };
 
 pub(super) struct Native<'a> {
@@ -447,8 +445,14 @@ impl<'a> Native<'a> {
                     self.pending.wait(input.access);
                     // SAFETY: The writer hook observes the same live input
                     // after the storage wait has retired all conflicting jobs.
-                    !input.writer || unsafe { (self.ops.wait)(input) }
+                    !input.writer
+                        || unsafe { self.pending.queue().wait_writer(input.access.handle) }
                 }),
+                Step::SubmitSync => {
+                    // SAFETY: The locked pass owns the completed submission
+                    // and retains its buffers through this synchronous call.
+                    unsafe { self.pending.queue().submit(self.recording.commands) }
+                }
                 Step::SubmitAsync => {
                     let timing = self.ops.trace.and_then(|trace| {
                         let traced = v3d::tracing();
@@ -467,19 +471,28 @@ impl<'a> Native<'a> {
                         let end = v3d::now_ns();
                         Some((trace, end.wrapping_sub(start), end))
                     });
-                    if !perform(step) {
+                    let r = &self.recording;
+                    let queue = self.pending.queue();
+                    // SAFETY: This unshared pass owns its post-sync and
+                    // receipt slots until publication, including on failure.
+                    let receipt = unsafe {
+                        let receipt = queue.enqueue(r.commands, r.post);
+                        r.receipt.write(receipt);
+                        receipt
+                    };
+                    if receipt == 0 {
                         return false;
                     }
                     self.pass.bindings(false, Binding::write_handle, |handle| {
-                        // SAFETY: The successful submission owns its receipt.
-                        unsafe { (self.ops.note)(self.context, handle) };
+                        // SAFETY: The accepted job owns this bound writer.
+                        unsafe { queue.note_write(handle, receipt) };
                         true
                     });
                     // SAFETY: All writes are now recorded. Publish once.
                     unsafe { (self.ops.publish)(self.context) };
                     if let Some((trace, copies, start)) = timing {
                         // SAFETY: The published receipt stays live under the lock.
-                        unsafe { (trace.wait)(self.context) };
+                        unsafe { queue.wait(receipt) };
                         let elapsed = v3d::now_ns().wrapping_sub(start);
                         // SAFETY: Only the current pass dimensions are needed.
                         unsafe { (trace.report)(self.context, copies / 1000, elapsed / 1000) };

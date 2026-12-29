@@ -238,6 +238,37 @@ struct pectin_cache_targets {
 _Static_assert(sizeof(struct pectin_cache_targets) == 40 && _Alignof(struct pectin_cache_targets) == 4 &&
                offsetof(struct pectin_cache_targets, bound) == 32 && offsetof(struct pectin_cache_targets, sid) == 36,
                "pectin_cache_targets");
+/* The compiler lock protects the client slot. Only comparison workloads
+ * substitute their own IOKit operations, keeping the native prototypes. */
+struct mf_iokit;
+struct pectin_queue_hooks {
+   bool (*wait)(struct mf_iokit *, uint64_t);
+   bool (*writer)(struct mf_iokit *, uint32_t);
+   void (*note)(uint32_t, uint64_t);
+   uint64_t (*transfer)(struct mf_iokit *, const struct mf_submit_tfu *);
+   uint64_t (*submit)(struct mf_iokit *, const struct mf_submit_cl *, bool *);
+   bool (*finish)(struct mf_iokit *, const struct mf_submit_cl *, uint64_t, bool);
+};
+struct pectin_render_queue {
+   struct mf_device *device;
+   struct mf_iokit *const *client;
+   const struct pectin_queue_hooks *hooks;
+};
+struct pectin_submission {
+   const struct mf_submit_cl *commands;
+   bool post;
+};
+_Static_assert(sizeof(struct pectin_queue_hooks) == 48 && _Alignof(struct pectin_queue_hooks) == 8 &&
+               offsetof(struct pectin_queue_hooks, wait) == 0 && offsetof(struct pectin_queue_hooks, writer) == 8 &&
+               offsetof(struct pectin_queue_hooks, note) == 16 && offsetof(struct pectin_queue_hooks, transfer) == 24 &&
+               offsetof(struct pectin_queue_hooks, submit) == 32 && offsetof(struct pectin_queue_hooks, finish) == 40,
+               "pectin_queue_hooks");
+_Static_assert(sizeof(struct pectin_render_queue) == 24 && _Alignof(struct pectin_render_queue) == 8 &&
+               offsetof(struct pectin_render_queue, device) == 0 && offsetof(struct pectin_render_queue, client) == 8 &&
+               offsetof(struct pectin_render_queue, hooks) == 16, "pectin_render_queue");
+_Static_assert(sizeof(struct pectin_submission) == 16 && _Alignof(struct pectin_submission) == 8 &&
+               offsetof(struct pectin_submission, commands) == 0 && offsetof(struct pectin_submission, post) == 8,
+               "pectin_submission");
 struct pectin_pass_storage;
 struct pectin_pending_ops {
    uint32_t (*count)(void);
@@ -249,24 +280,26 @@ struct pectin_pending_ops {
    const struct pectin_pass_storage *storage;
    uint32_t (*copied)(void *);
    struct pectin_pending_copy (*transfer)(void *, uint32_t index);
-   bool (*wait)(uint64_t);
+   const struct pectin_render_queue *queue;
    struct pectin_cache_targets (*targets)(void *);
    bool (*store)(void *, struct pectin_pass_store *);
    void (*mark)(void *, bool partial);
    bool (*outstanding)(const void *ticket);
+   struct pectin_submission (*submission)(void *);
 };
 _Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
                offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
 _Static_assert(sizeof(struct pectin_pending_copy) == 16 && offsetof(struct pectin_pending_copy, levels) == 8 &&
                offsetof(struct pectin_pending_copy, handle) == 12 && MFCS_MAX_LEVELS == 15, "pectin_pending_copy");
-_Static_assert(sizeof(struct pectin_pending_ops) == 112 && _Alignof(struct pectin_pending_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_pending_ops) == 120 && _Alignof(struct pectin_pending_ops) == 8 &&
                offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
                offsetof(struct pectin_pending_ops, at) == 16 && offsetof(struct pectin_pending_ops, output) == 24 &&
                offsetof(struct pectin_pending_ops, chunk) == 32 && offsetof(struct pectin_pending_ops, perform) == 40 &&
                offsetof(struct pectin_pending_ops, storage) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
-               offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, wait) == 72 &&
+               offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, queue) == 72 &&
                offsetof(struct pectin_pending_ops, targets) == 80 && offsetof(struct pectin_pending_ops, store) == 88 &&
-               offsetof(struct pectin_pending_ops, mark) == 96 && offsetof(struct pectin_pending_ops, outstanding) == 104,
+               offsetof(struct pectin_pending_ops, mark) == 96 && offsetof(struct pectin_pending_ops, outstanding) == 104 &&
+               offsetof(struct pectin_pending_ops, submission) == 112,
                "pectin_pending_ops");
 void pectin_pending_drain(const struct pectin_pending_ops *ops, const void *ticket);
 void pectin_pending_wait(const struct pectin_pending_ops *ops, struct pectin_access access);
@@ -441,12 +474,10 @@ struct pectin_visibility {
 };
 struct pectin_submit_trace {
    void (*fail)(void *);
-   void (*wait)(void *);
    void (*report)(void *, uint64_t copy_us, uint64_t job_us);
 };
-_Static_assert(sizeof(struct pectin_submit_trace) == 24 && _Alignof(struct pectin_submit_trace) == 8 &&
-               offsetof(struct pectin_submit_trace, fail) == 0 && offsetof(struct pectin_submit_trace, wait) == 8 &&
-               offsetof(struct pectin_submit_trace, report) == 16, "pectin_submit_trace");
+_Static_assert(sizeof(struct pectin_submit_trace) == 16 && _Alignof(struct pectin_submit_trace) == 8 &&
+               offsetof(struct pectin_submit_trace, fail) == 0 && offsetof(struct pectin_submit_trace, report) == 8, "pectin_submit_trace");
 /* The recording and output slots stay stationary through submission.
  * No job borrow may survive a split. Only the saved draw count crosses it. */
 struct pectin_recording {
@@ -455,17 +486,19 @@ struct pectin_recording {
    struct mf_submit_cl *commands;
    uint64_t *gpu_us, *output;
    uint32_t *draws_done;
-   const uint64_t *receipt;
+   uint64_t *receipt;
    const bool *shared;
    const uint32_t *draws;
    uint32_t reason;
+   bool *post;
 };
-_Static_assert(sizeof(struct pectin_recording) == 80 && _Alignof(struct pectin_recording) == 8 &&
+_Static_assert(sizeof(struct pectin_recording) == 88 && _Alignof(struct pectin_recording) == 8 &&
                offsetof(struct pectin_recording, pass) == 0 && offsetof(struct pectin_recording, job) == 8 &&
                offsetof(struct pectin_recording, commands) == 16 && offsetof(struct pectin_recording, gpu_us) == 24 &&
                offsetof(struct pectin_recording, output) == 32 && offsetof(struct pectin_recording, draws_done) == 40 &&
                offsetof(struct pectin_recording, receipt) == 48 && offsetof(struct pectin_recording, shared) == 56 &&
-               offsetof(struct pectin_recording, draws) == 64 && offsetof(struct pectin_recording, reason) == 72,
+               offsetof(struct pectin_recording, draws) == 64 && offsetof(struct pectin_recording, reason) == 72 &&
+               offsetof(struct pectin_recording, post) == 80,
                "pectin_recording");
 struct pectin_cache_mip;
 struct pectin_invalidation;
@@ -478,8 +511,6 @@ struct pectin_completion_ops {
    struct pectin_queue (*queue)(void *);
    const struct pectin_pending_ops *pending;
    struct pectin_recording (*recording)(void *);
-   bool (*wait)(struct pectin_input_wait);
-   void (*note)(void *, uint32_t handle);
    void (*publish)(void *);
    struct pectin_preserve (*preserve)(void *);
    bool (*allocate)(void *, uint32_t, uint32_t best, const struct pectin_pass_target *, struct mf_surface *);
@@ -509,20 +540,19 @@ _Static_assert(sizeof(struct pectin_depth) == 3 && offsetof(struct pectin_depth,
 _Static_assert(sizeof(struct pectin_visibility) == 32 && offsetof(struct pectin_visibility, gpu) == 8 &&
                offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
                "pectin_visibility");
-_Static_assert(sizeof(struct pectin_completion_ops) == 176 && _Alignof(struct pectin_completion_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_completion_ops) == 160 && _Alignof(struct pectin_completion_ops) == 8 &&
                offsetof(struct pectin_completion_ops, perform) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
                offsetof(struct pectin_completion_ops, cursor) == 16 && offsetof(struct pectin_completion_ops, copies) == 24 &&
                offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
                offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, recording) == 56 &&
-               offsetof(struct pectin_completion_ops, wait) == 64 && offsetof(struct pectin_completion_ops, note) == 72 &&
-               offsetof(struct pectin_completion_ops, publish) == 80 && offsetof(struct pectin_completion_ops, preserve) == 88 &&
-               offsetof(struct pectin_completion_ops, allocate) == 96 && offsetof(struct pectin_completion_ops, install) == 104 &&
-               offsetof(struct pectin_completion_ops, colors) == 112 && offsetof(struct pectin_completion_ops, mip) == 120 &&
-               offsetof(struct pectin_completion_ops, restart) == 128 && offsetof(struct pectin_completion_ops, depth) == 136 &&
-               offsetof(struct pectin_completion_ops, target) == 144 &&
-               offsetof(struct pectin_completion_ops, visibility) == 152 &&
-               offsetof(struct pectin_completion_ops, trace) == 160 &&
-               offsetof(struct pectin_completion_ops, last_us) == 168, "pectin_completion_ops");
+               offsetof(struct pectin_completion_ops, publish) == 64 && offsetof(struct pectin_completion_ops, preserve) == 72 &&
+               offsetof(struct pectin_completion_ops, allocate) == 80 && offsetof(struct pectin_completion_ops, install) == 88 &&
+               offsetof(struct pectin_completion_ops, colors) == 96 && offsetof(struct pectin_completion_ops, mip) == 104 &&
+               offsetof(struct pectin_completion_ops, restart) == 112 && offsetof(struct pectin_completion_ops, depth) == 120 &&
+               offsetof(struct pectin_completion_ops, target) == 128 &&
+               offsetof(struct pectin_completion_ops, visibility) == 136 &&
+               offsetof(struct pectin_completion_ops, trace) == 144 &&
+               offsetof(struct pectin_completion_ops, last_us) == 152, "pectin_completion_ops");
 
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
 uint8_t pectin_complete_barrier(bool failed, uint32_t draws, bool prepare, void *context,

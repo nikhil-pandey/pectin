@@ -88,6 +88,18 @@ static inline uint64_t rp_last_job_us(void)
    return g_kio_used ? __atomic_load_n(&g_kio_used->last_job_us, __ATOMIC_RELAXED) : 0u;
 }
 static struct mf_device g_dev;
+#ifdef PECTIN_COMPILER_COMPARISON
+static const struct pectin_queue_hooks rp_queue_hooks = {
+   .wait = mf_iokit_wait_seqno, .writer = mf_iokit_wait_writer, .note = mf_iokit_note_write,
+   .transfer = mf_iokit_submit_tfu_async, .submit = mf_iokit_submit_cl_async, .finish = mf_iokit_finish_cl,
+};
+#endif
+static const struct pectin_render_queue rp_queue = {
+   .device = &g_dev, .client = &g_kio_used,
+#ifdef PECTIN_COMPILER_COMPARISON
+   .hooks = &rp_queue_hooks,
+#endif
+};
 static bool g_inited, g_ok;
 static struct mf_bo *g_scratch;
 static FILE *g_log;
@@ -5874,6 +5886,7 @@ shadow_tfu_begin(const struct pectin_shadow_copy *copy, const struct mf_surface 
 }
 #endif
 
+#if 0 /* The Rust compiler uses the shared V3D queue directly. */
 static bool
 shadow_tfu_sync(const struct mf_bo *source)
 {
@@ -5885,6 +5898,7 @@ shadow_tfu_submit(const struct mf_submit_tfu *tfu, bool queued)
 {
    return queued ? mf_iokit_submit_tfu_async(g_kio_used, tfu) : g_dev.ops->submit_tfu(g_dev.backend, tfu);
 }
+#endif
 
 static void
 shadow_tfu_report(const struct pectin_shadow_copy *copy, uint8_t failure, uint32_t level, uint32_t width, uint32_t height)
@@ -5919,7 +5933,7 @@ static const struct pectin_tfu_ops shadow_tfu_ops = {
 };
 #else
 static const struct pectin_tfu_ops shadow_tfu_ops = {
-   .sync = shadow_tfu_sync, .submit = shadow_tfu_submit, .report = shadow_tfu_report,
+   .queue = &rp_queue, .report = shadow_tfu_report,
 };
 #endif
 
@@ -6417,11 +6431,13 @@ rp_mark_output(void *data, bool partial)
    out->mark(out->sid, out->width, out->height, r.x0, r.y0, r.x1, r.y1);
 }
 
+#if 0 /* The Rust queue owns the corresponding wait. */
 static bool
 rp_wait_copy(uint64_t sequence)
 {
    return mf_iokit_wait_seqno(g_kio_used, sequence);
 }
+#endif
 
 #if 0 /* Rust retains the full copy walk, including failure cleanup. */
 /* Check every queued copy even after a failed transfer. */
@@ -6487,7 +6503,9 @@ rp_retire_step(void *context, uint8_t step, uint64_t value)
    case RP_RETIRE_SUBMIT:
       g_submit_jobs();
       break;
+#if 0 /* The Rust queue finishes the submitted descriptor after acquiring its receipt. */
    case RP_RETIRE_RENDER: return mf_iokit_finish_cl(g_kio_used, &ps->submitted, value, ps->post_sync);
+#endif
 #if 0 /* Rust invalidates failed renders before reporting the ticket fault. */
    case RP_RETIRE_INVALIDATE:
       for (uint32_t i = 0; i < ps->nrt; i++)
@@ -6601,10 +6619,18 @@ rp_outstanding(const void *data)
    return __atomic_load_n(&ticket->outstanding, __ATOMIC_RELAXED) != 0;
 }
 
+static struct pectin_submission
+rp_submission(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   return (struct pectin_submission){&ps->submitted, ps->post_sync};
+}
+
 static const struct pectin_pending_ops rp_pending_ops = {
    .count = rp_pending_count, .server = rp_window_server, .at = rp_pending_at, .output = rp_pending_output,
    .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
-   .copied = rp_copied, .transfer = rp_pending_copy, .wait = rp_wait_copy, .targets = rp_cache_targets,
+   .copied = rp_copied, .transfer = rp_pending_copy, .queue = &rp_queue, .targets = rp_cache_targets,
+   .submission = rp_submission,
    .store = rp_store_state, .mark = rp_mark_output, .outstanding = rp_outstanding,
 };
 
@@ -7015,11 +7041,13 @@ rp_can_queue(const struct mfrp_pass *ps)
 }
 #endif
 
+#if 0 /* The Rust queue owns the corresponding wait. */
 static bool
 rp_wait_input(struct pectin_input_wait input)
 {
    return mf_iokit_wait_writer(g_kio_used, input.access.handle);
 }
+#endif
 
 static struct pectin_share
 rp_share_state(void *data)
@@ -7053,7 +7081,7 @@ rp_recording(void *data)
    return (struct pectin_recording){
       .pass = ps, .job = &ps->job, .commands = &job->commands, .gpu_us = &ps->gpu_us, .output = job->gpu_us,
       .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
-      .draws = &job->draws, .reason = job->reason,
+      .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
    };
 }
 
@@ -7105,12 +7133,14 @@ rp_fail_ticket(void *data)
    __atomic_store_n(&job->pass->ticket->failed, 1, __ATOMIC_RELEASE);
 }
 
+#if 0 /* The Rust queue owns the corresponding wait. */
 static void
 rp_wait_submission(void *data)
 {
    const struct rp_completion *job = data;
    mf_iokit_wait_seqno(g_kio_used, job->pass->receipt);
 }
+#endif
 
 static void
 rp_trace_submission(void *data, uint64_t copies, uint64_t elapsed)
@@ -7121,11 +7151,12 @@ rp_trace_submission(void *data, uint64_t copies, uint64_t elapsed)
 }
 
 static const struct pectin_submit_trace rp_submit_trace = {
-   .fail = rp_fail_ticket, .wait = rp_wait_submission, .report = rp_trace_submission,
+   .fail = rp_fail_ticket, .report = rp_trace_submission,
 };
 #endif
 #endif
 
+#if 0 /* The Rust compiler uses the shared V3D queue directly. */
 static bool
 rp_submit_async(struct rp_completion *job)
 {
@@ -7154,6 +7185,7 @@ rp_note_write(void *data, uint32_t handle)
    const struct rp_completion *job = data;
    mf_iokit_note_write(handle, job->pass->receipt);
 }
+#endif
 
 static void
 rp_publish_submission(void *data)
@@ -7206,8 +7238,10 @@ rp_submit_step(void *data, uint8_t step)
    case RP_TRACK_SHARED:
       rp_in_flight(ps);
       return true;
+#if 0 /* The Rust queue submits and publishes each writer directly. */
    case RP_SUBMIT_ASYNC: return rp_submit_async(job);
    case RP_SUBMIT_SYNC: return g_dev.ops->submit_cl(g_dev.backend, &job->commands);
+#endif
    default: abort();
    }
 }
@@ -9238,7 +9272,7 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us,
    .perform = rp_finish_step, .submit = rp_submit_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
-   .wait = rp_wait_input, .note = rp_note_write, .publish = rp_publish_submission,
+   .publish = rp_publish_submission,
    .preserve = rp_preserve, .allocate = rp_allocate_aspect, .install = rp_install_aspects,
    .colors = rp_color_state, .mip = rp_cache_mip, .restart = rp_restart,
    .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,

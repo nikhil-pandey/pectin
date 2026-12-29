@@ -165,7 +165,7 @@ pub struct Binding {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Access {
-    handle: u32,
+    pub(crate) handle: u32,
     offset: u32,
     surface_id: u32,
     shared_read: bool,

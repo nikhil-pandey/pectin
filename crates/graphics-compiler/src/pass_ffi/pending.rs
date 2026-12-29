@@ -8,6 +8,7 @@ use crate::shadow_ffi::storage::{Cache, PassOps};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use pectin_graphics_v3d::compiler::RenderQueue;
 
 #[repr(C)]
 struct Chunk {
@@ -31,6 +32,12 @@ struct Targets {
 }
 
 #[repr(C)]
+struct Submission {
+    commands: *const c_void,
+    post: bool,
+}
+
+#[repr(C)]
 pub(crate) struct Ops {
     count: unsafe extern "C" fn() -> u32,
     server: unsafe extern "C" fn() -> bool,
@@ -41,11 +48,12 @@ pub(crate) struct Ops {
     storage: &'static PassOps,
     copied: unsafe extern "C" fn(*mut c_void) -> u32,
     transfer: unsafe extern "C" fn(*mut c_void, u32) -> Transfer,
-    wait: unsafe extern "C" fn(u64) -> bool,
+    queue: &'static RenderQueue,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
     store: unsafe extern "C" fn(*mut c_void, &mut MaybeUninit<Store>) -> bool,
     mark: unsafe extern "C" fn(*mut c_void, bool),
     outstanding: unsafe extern "C" fn(*const c_void) -> bool,
+    submission: unsafe extern "C" fn(*mut c_void) -> Submission,
 }
 
 const _: () = {
@@ -61,14 +69,17 @@ const _: () = {
     );
     assert!(size_of::<Targets>() == 40 && align_of::<Targets>() == 4);
     assert!(offset_of!(Targets, bound) == 32 && offset_of!(Targets, sid) == 36);
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(size_of::<Submission>() == 16 && align_of::<Submission>() == 8);
+    assert!(offset_of!(Submission, commands) == 0 && offset_of!(Submission, post) == 8);
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
     assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
     assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
     assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, copied) == 56);
-    assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, wait) == 72);
+    assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, queue) == 72);
     assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, store) == 88);
     assert!(offset_of!(Ops, mark) == 96 && offset_of!(Ops, outstanding) == 104);
+    assert!(offset_of!(Ops, submission) == 112);
 };
 
 #[derive(Clone, Copy)]
@@ -106,6 +117,10 @@ impl<'a> Pending<'a> {
     pub(super) fn count(self) -> u32 {
         // SAFETY: The lock serializes all queue updates.
         unsafe { (self.0.count)() }
+    }
+
+    pub(super) fn queue(self) -> &'a RenderQueue {
+        self.0.queue
     }
 
     fn conflicts(self, index: u32, access: Access) -> bool {
@@ -169,6 +184,16 @@ impl<'a> Pending<'a> {
         };
         retirement::retire(|step, value| match step {
             retirement::Step::FinishCopies => u64::from(pass.copies()),
+            retirement::Step::FinishRender => {
+                // SAFETY: The acquired receipt belongs to the locked front
+                // pass. Its descriptor and buffers survive post-sync.
+                unsafe {
+                    let submission = (self.0.submission)(context);
+                    self.queue()
+                        .finish(submission.commands, value, submission.post)
+                        .into()
+                }
+            }
             retirement::Step::InvalidateTargets => {
                 pass.invalidate_colors();
                 0
@@ -215,7 +240,7 @@ impl Pass<'_> {
                 unsafe { &mut *transfer.receipts },
                 transfer.levels,
                 // SAFETY: Wait only on a published copy receipt.
-                |sequence| unsafe { (ops.wait)(sequence) },
+                |sequence| unsafe { ops.queue.wait(sequence) },
                 || self.pending.cache().invalidate(transfer.handle, 0),
             );
         }

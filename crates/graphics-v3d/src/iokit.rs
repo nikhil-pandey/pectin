@@ -1,6 +1,8 @@
 //! Queue ordering, cache maintenance and submissions for IOAccelV3DUserClient.
 //! Keep the kernel records separate from the renderer descriptors in abi.rs.
 
+#[cfg(not(test))]
+pub(crate) mod compiler;
 pub(crate) mod ffi;
 mod sys;
 

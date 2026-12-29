@@ -38,9 +38,9 @@ struct pectin_shadow_copy {
    uint32_t width, height, format, levels;
 };
 enum { SHADOW_SYNC_FAILED, SHADOW_LEVEL_FAILED, SHADOW_BASE_FAILED };
+struct pectin_render_queue;
 struct pectin_tfu_ops {
-   bool (*sync)(const struct mf_bo *);
-   uint64_t (*submit)(const struct mf_submit_tfu *, bool queued);
+   const struct pectin_render_queue *queue;
    void (*report)(const struct pectin_shadow_copy *, uint8_t failure, uint32_t level, uint32_t width, uint32_t height);
 };
 _Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin_shadow_copy) == 8 &&
@@ -50,9 +50,8 @@ _Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin
                offsetof(struct pectin_shadow_copy, capacity) == 48 && offsetof(struct pectin_shadow_copy, width) == 56 &&
                offsetof(struct pectin_shadow_copy, height) == 60 && offsetof(struct pectin_shadow_copy, format) == 64 &&
                offsetof(struct pectin_shadow_copy, levels) == 68, "pectin_shadow_copy");
-_Static_assert(sizeof(struct pectin_tfu_ops) == 24 && _Alignof(struct pectin_tfu_ops) == 8 &&
-               offsetof(struct pectin_tfu_ops, sync) == 0 && offsetof(struct pectin_tfu_ops, submit) == 8 &&
-               offsetof(struct pectin_tfu_ops, report) == 16,
+_Static_assert(sizeof(struct pectin_tfu_ops) == 16 && _Alignof(struct pectin_tfu_ops) == 8 &&
+               offsetof(struct pectin_tfu_ops, queue) == 0 && offsetof(struct pectin_tfu_ops, report) == 8,
                "pectin_tfu_ops");
 
 /* Under g_lock, lend the copied cursor exclusively. Each slot retains its

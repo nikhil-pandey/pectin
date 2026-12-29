@@ -66,6 +66,7 @@ DEVICE_SRCS = [
 
 IOKIT_SRCS = [
     "src/iokit.rs",
+    "src/iokit/compiler.rs",
     "src/iokit/ffi.rs",
     "src/iokit/sys.rs",
 ]

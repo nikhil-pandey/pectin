@@ -6,9 +6,7 @@ use crate::shadow::Transfers;
 use core::ffi::c_char;
 use core::mem::offset_of;
 use pectin_graphics_layout::image::Miptree;
-use pectin_graphics_layout::transfer::{
-    Buffer, SubmitTfu, Surface, miptree_surface, raster_surface, transfer,
-};
+use pectin_graphics_layout::transfer::{Surface, miptree_surface, raster_surface, transfer};
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
 
@@ -36,8 +34,7 @@ enum Failure {
 
 #[repr(C)]
 pub(super) struct Ops {
-    sync: unsafe extern "C" fn(*const Buffer) -> bool,
-    submit: unsafe extern "C" fn(&SubmitTfu, bool) -> u64,
+    queue: &'static v3d::RenderQueue,
     report: unsafe extern "C" fn(&Projection, Failure, u32, u32, u32),
 }
 
@@ -49,9 +46,8 @@ const _: () = {
     assert!(offset_of!(Projection, capacity) == 48 && offset_of!(Projection, width) == 56);
     assert!(offset_of!(Projection, height) == 60 && offset_of!(Projection, format) == 64);
     assert!(offset_of!(Projection, levels) == 68);
-    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, sync) == 0 && offset_of!(Ops, submit) == 8);
-    assert!(offset_of!(Ops, report) == 16);
+    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, queue) == 0 && offset_of!(Ops, report) == 8);
 };
 
 impl Projection {
@@ -92,7 +88,7 @@ impl Projection {
         let ok = plan.execute(
             || {
                 // SAFETY: The backend syncs the retained source once.
-                if unsafe { (ops.sync)(source.bo) } {
+                if unsafe { ops.queue.sync(source.bo) } {
                     return true;
                 }
                 // SAFETY: The original diagnostic buffer remains writable.
@@ -150,7 +146,7 @@ impl Projection {
             }
             let queued = !self.receipts.is_null();
             // SAFETY: The native backend copies this complete request.
-            let receipt = unsafe { (ops.submit)(&tfu.submit, queued) };
+            let receipt = unsafe { ops.queue.transfer(&tfu.submit, queued) };
             if queued {
                 // SAFETY: Store even a zero receipt from a failed submission.
                 // Rejected encodings leave the slot untouched.

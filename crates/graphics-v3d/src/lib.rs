@@ -33,6 +33,7 @@ pub mod compiler {
         append_trace, now_ns, record_render_pass, record_setup, record_shadow_hit,
         record_shadow_miss, record_shadow_tfu, record_sync, tracing,
     };
+    pub use crate::iokit::compiler::RenderQueue;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;
     pub use crate::shader::Inputs as Prediction;
