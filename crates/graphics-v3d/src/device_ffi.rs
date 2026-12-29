@@ -479,8 +479,18 @@ pub fn record_shadow_tfu(ns: u64) {
 /// Lend null or a readable job. For pending jobs keep the first render
 /// target alive, and for successful jobs supply initialized command lists.
 // SAFETY: mfv3d.h passes enum mf_rp_end as a 32-bit scalar.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, pending: u32) {
+    // SAFETY: Forward the fixture's optional native job unchanged.
+    unsafe { record_render_pass(ns, job.cast(), reason, pending) }
+}
+
+/// # Safety
+/// Lend null or a retained mf_job. A pending job keeps its first target
+/// live, and a successful job has initialized command lists.
+pub unsafe fn record_render_pass(ns: u64, job: *const c_void, reason: u32, pending: u32) {
+    let job = job.cast::<Job>();
     with_frame(|frame| {
         let mut pass = Pass::default();
         if !job.is_null() {

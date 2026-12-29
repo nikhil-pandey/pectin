@@ -12,8 +12,10 @@ use crate::shadow_ffi::{
     self, CopyOps,
     storage::{Invalidation, Mip},
 };
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
+use pectin_graphics_v3d::compiler as v3d;
 
 #[repr(C)]
 struct Cursor {
@@ -43,9 +45,23 @@ struct Queue {
 
 #[repr(C)]
 struct Trace {
-    begin: unsafe extern "C" fn(*mut c_void) -> bool,
-    start: unsafe extern "C" fn(*mut c_void),
-    end: unsafe extern "C" fn(*mut c_void, bool),
+    fail: unsafe extern "C" fn(*mut c_void),
+    wait: unsafe extern "C" fn(*mut c_void),
+    report: unsafe extern "C" fn(*mut c_void, u64, u64),
+}
+
+#[repr(C)]
+struct Recording {
+    pass: *mut c_void,
+    job: *mut c_void,
+    commands: *mut c_void,
+    gpu_us: *mut u64,
+    output: *mut u64,
+    draws_done: *mut u32,
+    receipt: *const u64,
+    shared: *const bool,
+    draws: *const u32,
+    reason: u32,
 }
 
 #[repr(C)]
@@ -82,14 +98,14 @@ struct Visibility {
 
 #[repr(C)]
 pub(super) struct Ops {
-    perform: unsafe extern "C" fn(*mut c_void, FinishStep) -> bool,
+    perform: unsafe extern "C" fn(*mut c_void, FinishStep, u64) -> bool,
     submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
     cursor: unsafe extern "C" fn(*mut c_void) -> Cursor,
     copies: &'static CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
     queue: unsafe extern "C" fn(*mut c_void) -> Queue,
     pending: &'static pending::Ops,
-    recording: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    recording: unsafe extern "C" fn(*mut c_void) -> Recording,
     wait: unsafe extern "C" fn(InputWait) -> bool,
     note: unsafe extern "C" fn(*mut c_void, u32),
     publish: unsafe extern "C" fn(*mut c_void),
@@ -103,6 +119,7 @@ pub(super) struct Ops {
     target: unsafe extern "C" fn(*mut c_void, u32, bool) -> Invalidation,
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
     trace: Option<&'static Trace>,
+    last_us: unsafe extern "C" fn() -> u64,
 }
 
 const _: () = {
@@ -110,9 +127,15 @@ const _: () = {
     assert!(size_of::<Share>() == 4 && offset_of!(Share, writes_memory) == 2);
     assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
     assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
-    assert!(
-        size_of::<Trace>() == 24 && offset_of!(Trace, start) == 8 && offset_of!(Trace, end) == 16
-    );
+    assert!(size_of::<Trace>() == 24 && align_of::<Trace>() == 8);
+    assert!(offset_of!(Trace, fail) == 0 && offset_of!(Trace, wait) == 8);
+    assert!(offset_of!(Trace, report) == 16);
+    assert!(size_of::<Recording>() == 80 && align_of::<Recording>() == 8);
+    assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
+    assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
+    assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
+    assert!(offset_of!(Recording, receipt) == 48 && offset_of!(Recording, shared) == 56);
+    assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
     assert!(size_of::<Preserve>() == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
     assert!(
@@ -123,7 +146,7 @@ const _: () = {
     assert!(size_of::<Depth>() == 3 && offset_of!(Depth, same) == 2);
     assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
@@ -134,7 +157,7 @@ const _: () = {
     assert!(offset_of!(Ops, colors) == 112 && offset_of!(Ops, mip) == 120);
     assert!(offset_of!(Ops, restart) == 128 && offset_of!(Ops, depth) == 136);
     assert!(offset_of!(Ops, target) == 144 && offset_of!(Ops, visibility) == 152);
-    assert!(offset_of!(Ops, trace) == 160);
+    assert!(offset_of!(Ops, trace) == 160 && offset_of!(Ops, last_us) == 168);
 };
 
 pub(super) struct Native<'a> {
@@ -142,6 +165,8 @@ pub(super) struct Native<'a> {
     ops: &'a Ops,
     pending: pending::Pending<'a>,
     pass: pending::Pass<'a>,
+    recording: Recording,
+    start: Cell<u64>,
 }
 
 impl<'a> Native<'a> {
@@ -149,16 +174,23 @@ impl<'a> Native<'a> {
     /// All operations require a live locked completion context satisfying
     /// mfcs_pass.h and mfcs_shadow.h. Keep the pass, any split preparation,
     /// and the final root alive through every synchronous, non-unwinding call.
+    /// Exclusively lend the stationary recording, command lists, disjoint
+    /// submission and timing outputs. Hold all GPU references through
+    /// completion. Only a finished split may destroy the current job.
     pub(super) unsafe fn new(context: *mut c_void, ops: &'a Ops) -> Self {
         // SAFETY: The recording pass outlives each wait on earlier jobs.
         let pending = unsafe { pending::Pending::locked(ops.pending) };
         // SAFETY: The native context owns this recording throughout completion.
-        let pass = unsafe { pending.recording((ops.recording)(context)) };
+        let recording = unsafe { (ops.recording)(context) };
+        // SAFETY: The recording pass is distinct from every earlier job.
+        let pass = unsafe { pending.recording(recording.pass) };
         Self {
             context,
             ops,
             pending,
             pass,
+            recording,
+            start: Cell::new(0),
         }
     }
 
@@ -168,7 +200,52 @@ impl<'a> Native<'a> {
 
     fn perform(&self, step: FinishStep) -> bool {
         // SAFETY: Each native action runs without outstanding pass borrows.
-        unsafe { (self.ops.perform)(self.context, step) }
+        unsafe { (self.ops.perform)(self.context, step, 0) }
+    }
+
+    fn queued(&self) -> bool {
+        // SAFETY: Both fields belong to the locked pass and are read only
+        // after submission. A shared pass may still have a zero receipt.
+        unsafe { *self.recording.shared || *self.recording.receipt != 0 }
+    }
+
+    fn add_gpu_time(&self) {
+        // SAFETY: The compiler lock keeps the IOKit backend stable.
+        let us = unsafe { (self.ops.last_us)() };
+        let total = self.recording.gpu_us;
+        // SAFETY: No other thread updates this locked pass's accumulated time.
+        unsafe { total.write(total.read().wrapping_add(us)) };
+    }
+
+    fn record(&self, step: FinishStep) {
+        let ns = v3d::now_ns().wrapping_sub(self.start.get());
+        let r = &self.recording;
+        let split = matches!(step, FinishStep::RecordSplit);
+        let pending = if !split && self.queued() {
+            self.pending.count()
+        } else {
+            0
+        };
+        let job = if matches!(step, FinishStep::RecordFailure) {
+            core::ptr::null()
+        } else {
+            r.job.cast_const()
+        };
+        // SAFETY: Until retirement or restart the job keeps both command
+        // list metadata and the pending pass's first target live.
+        unsafe { v3d::record_render_pass(ns, job, r.reason, pending) };
+        if split {
+            self.add_gpu_time();
+            // SAFETY: PreserveTargets saved the draw count before preparation.
+            // The prior jobs' total is a separate, exclusive pass field.
+            unsafe {
+                r.draws_done
+                    .write(r.draws_done.read().wrapping_add(*r.draws))
+            };
+        } else if v3d::tracing() {
+            // SAFETY: Native formatting inspects only this retained job.
+            unsafe { (self.ops.perform)(self.context, step, ns) };
+        }
     }
 
     pub(super) fn copy(&self) -> bool {
@@ -239,7 +316,35 @@ impl<'a> Native<'a> {
                 self.pending.drain();
                 true
             }
-            CopyShadows => self.copy() && self.perform(step),
+            CopyShadows => {
+                if !self.copy() {
+                    return false;
+                }
+                self.start.set(v3d::now_ns());
+                true
+            }
+            Encode => {
+                let r = &self.recording;
+                // SAFETY: This exclusive recording owns current command
+                // mappings. Split failures leave submission storage untouched.
+                let ok = unsafe { v3d::finish_compiler_job(r.job, r.commands, r.reason != 0) };
+                ok || self.perform(step)
+            }
+            RecordSplit | RecordFinal | RecordFailure => {
+                self.record(step);
+                true
+            }
+            PublishTime => {
+                if !self.queued() {
+                    self.add_gpu_time();
+                }
+                let r = &self.recording;
+                if !r.output.is_null() {
+                    // SAFETY: The optional caller slot stays writable through completion.
+                    unsafe { r.output.write(*r.gpu_us) };
+                }
+                true
+            }
             TryShare => {
                 // SAFETY: Inspect the current sharing hooks only after copies.
                 let s = unsafe { (self.ops.share)(self.context) };
@@ -295,6 +400,9 @@ impl<'a> Native<'a> {
             }
             Restart => {
                 self.perform(step);
+                // SAFETY: The submitted split is complete. Its storage can
+                // now be destroyed before reusing the same job address.
+                unsafe { v3d::destroy_job(self.recording.job) };
                 // SAFETY: Destruction releases the previous job only. Copy
                 // the retained pass targets before applying load actions.
                 let state = unsafe { (self.ops.colors)(self.context) };
@@ -342,17 +450,23 @@ impl<'a> Native<'a> {
                     !input.writer || unsafe { (self.ops.wait)(input) }
                 }),
                 Step::SubmitAsync => {
-                    if let Some(trace) = self.ops.trace {
-                        // SAFETY: The diagnostic timer belongs to this submission.
-                        if unsafe { (trace.begin)(self.context) } {
-                            self.pending.drain();
-                            // SAFETY: Only the copies are timed after draining.
-                            unsafe { (trace.start)(self.context) };
-                            let ok = self.pass.copies();
-                            // SAFETY: A failed copy marks the ticket before submit.
-                            unsafe { (trace.end)(self.context, ok) };
+                    let timing = self.ops.trace.and_then(|trace| {
+                        let traced = v3d::tracing();
+                        // Diagnostic builds sample the submission clock even
+                        // when the per-frame trace flag is currently off.
+                        let _ = v3d::now_ns();
+                        if !traced {
+                            return None;
                         }
-                    }
+                        self.pending.drain();
+                        let start = v3d::now_ns();
+                        if !self.pass.copies() {
+                            // SAFETY: The ticket belongs to this queued pass.
+                            unsafe { (trace.fail)(self.context) };
+                        }
+                        let end = v3d::now_ns();
+                        Some((trace, end.wrapping_sub(start), end))
+                    });
                     if !perform(step) {
                         return false;
                     }
@@ -363,6 +477,13 @@ impl<'a> Native<'a> {
                     });
                     // SAFETY: All writes are now recorded. Publish once.
                     unsafe { (self.ops.publish)(self.context) };
+                    if let Some((trace, copies, start)) = timing {
+                        // SAFETY: The published receipt stays live under the lock.
+                        unsafe { (trace.wait)(self.context) };
+                        let elapsed = v3d::now_ns().wrapping_sub(start);
+                        // SAFETY: Only the current pass dimensions are needed.
+                        unsafe { (trace.report)(self.context, copies / 1000, elapsed / 1000) };
+                    }
                     true
                 }
                 _ => perform(step),

@@ -6702,13 +6702,19 @@ struct rp_completion {
    char *err;
    size_t err_size;
    struct mf_submit_cl commands;
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
    uint64_t start;
    uint32_t draws, bos;
+#else
+   uint32_t draws, bos;
+#endif
    const struct mfcs_texture *root;
    uint64_t next_gen, *gpu_us;
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    bool traced;
    uint64_t submit_start, copy_time;
+#endif
 #endif
 };
 
@@ -6966,11 +6972,17 @@ rp_queue_state(void *data)
    };
 }
 
-static void *
+static struct pectin_recording
 rp_recording(void *data)
 {
-   const struct rp_completion *job = data;
-   return job->pass;
+   struct rp_completion *job = data;
+   struct mfrp_pass *ps = job->pass;
+   _Static_assert(MF_RP_FINAL == 0, "Rust final pass reason");
+   return (struct pectin_recording){
+      .pass = ps, .job = &ps->job, .commands = &job->commands, .gpu_us = &ps->gpu_us, .output = job->gpu_us,
+      .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
+      .draws = &job->draws, .reason = job->reason,
+   };
 }
 
 static void
@@ -6983,6 +6995,7 @@ rp_in_flight(struct mfrp_pass *ps)
 }
 
 #if PECTIN_GRAPHICS_DIAGNOSTICS
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
 /* Keep the native timestamp queries adjacent to the operations they time. */
 static bool
 rp_trace_submission(void *data)
@@ -7012,6 +7025,33 @@ rp_trace_copy_end(void *data, bool ok)
 static const struct pectin_submit_trace rp_submit_trace = {
    .begin = rp_trace_submission, .start = rp_trace_copy_start, .end = rp_trace_copy_end,
 };
+#else
+static void
+rp_fail_ticket(void *data)
+{
+   const struct rp_completion *job = data;
+   __atomic_store_n(&job->pass->ticket->failed, 1, __ATOMIC_RELEASE);
+}
+
+static void
+rp_wait_submission(void *data)
+{
+   const struct rp_completion *job = data;
+   mf_iokit_wait_seqno(g_kio_used, job->pass->receipt);
+}
+
+static void
+rp_trace_submission(void *data, uint64_t copies, uint64_t elapsed)
+{
+   const struct rp_completion *job = data;
+   const struct mfrp_pass *ps = job->pass;
+   mf_perf_trace("G%ux%u/c%llu:%llu", ps->width, ps->height, (unsigned long long)copies, (unsigned long long)elapsed);
+}
+
+static const struct pectin_submit_trace rp_submit_trace = {
+   .fail = rp_fail_ticket, .wait = rp_wait_submission, .report = rp_trace_submission,
+};
+#endif
 #endif
 
 static bool
@@ -7064,6 +7104,7 @@ rp_publish_submission(void *data)
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
 #endif
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    if (job->traced) {
       const uint64_t copies = job->copy_time, start = job->submit_start;
@@ -7071,6 +7112,7 @@ rp_publish_submission(void *data)
       mf_perf_trace("G%ux%u/c%llu:%llu", ps->width, ps->height, (unsigned long long)(copies / 1000u),
                     (unsigned long long)((mf_perf_now_ns() - start) / 1000u));
    }
+#endif
 #endif
 }
 
@@ -8944,6 +8986,7 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
    return 1;
 }
 
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
 static void
 rp_record_final(struct mfrp_pass *ps, uint64_t start, bool ok)
 {
@@ -8959,6 +9002,21 @@ rp_record_final(struct mfrp_pass *ps, uint64_t start, bool ok)
                        ps->job.perf_st_emit, ps->job.perf_st_grid);
    }
 }
+#else
+static void
+rp_trace_final(struct mfrp_pass *ps, uint64_t ns, bool ok)
+{
+   if (ps->rts[0].surf.bo) {
+      mf_perf_trace("P%ux%u/h%u/d%u:%llu", ps->width, ps->height, ps->rts[0].surf.bo->handle,
+                    ps->draws_done + ps->job.draw_count, (unsigned long long)(ns / 1000));
+      /* The final job of this pass: RT0 load action, clip union, emitted/grid supertiles. */
+      if (ok)
+         mf_perf_trace("R%u/b%u,%u,%u,%u/s%u,%u", ps->job.rt[0].load,
+                       ps->job.bb_x0, ps->job.bb_y0, ps->job.bb_x1, ps->job.bb_y1,
+                       ps->job.perf_st_emit, ps->job.perf_st_grid);
+   }
+}
+#endif
 
 static struct pectin_colors
 rp_color_state(void *data)
@@ -9011,7 +9069,7 @@ rp_cache_target(void *data, uint32_t index, bool depth_stencil)
 }
 
 static bool
-rp_finish_step(void *data, uint8_t step)
+rp_finish_step(void *data, uint8_t step, uint64_t elapsed)
 {
    struct rp_completion *job = data;
    struct mfrp_pass *ps = job->pass;
@@ -9024,6 +9082,7 @@ rp_finish_step(void *data, uint8_t step)
    case RP_PREPARE_MIRRORS:
       ps->prepare_split(ps->prepare_ctx);
       return true;
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
    case RP_COPY_SHADOWS:
       job->start = mf_perf_now_ns();
       return true;
@@ -9035,12 +9094,19 @@ rp_finish_step(void *data, uint8_t step)
       }
       return true;
    }
+#else
+   case RP_ENCODE:
+      snprintf(job->err, job->err_size, "render job encoding failed (%u BOs)",
+               job->reason == MF_RP_FINAL ? ps->job.bo_count : job->bos);
+      return false;
+#endif
    case RP_SUBMIT:
       snprintf(job->err, job->err_size, "render job submit failed (kr 0x%x)", rp_last_kr());
       return false;
    case RP_VISIBILITY:
       snprintf(job->err, job->err_size, "visibility results could not be read back");
       return false;
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
    case RP_RECORD_SPLIT:
       mf_perf_record_mfrp(mf_perf_now_ns() - job->start, &ps->job, job->reason, 0);
       ps->gpu_us += rp_last_job_us();
@@ -9056,9 +9122,11 @@ rp_finish_step(void *data, uint8_t step)
       rp_release_shadows_locked(ps);
       return true;
 #endif
+#endif
    case RP_RESTART:
       logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs,
             job->draws, job->bos);
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
       mf_job_destroy(&ps->job);
       return true;
    case RP_PUBLISH_TIME:
@@ -9066,6 +9134,9 @@ rp_finish_step(void *data, uint8_t step)
       if (job->gpu_us)
          *job->gpu_us = ps->gpu_us;
       return true;
+#else
+      return true;
+#endif
 #if 0 /* Rust selects storage or invalidation for each final color target. */
    case RP_CACHE_COLORS:
       for (uint32_t i = 0; i < ps->nrt; i++) {
@@ -9082,13 +9153,18 @@ rp_finish_step(void *data, uint8_t step)
 
    case RP_RECORD_FINAL:
    case RP_RECORD_FAILURE:
+#if 0 /* Rust owns job completion and timing under the compiler lock. */
       rp_record_final(ps, job->start, step == RP_RECORD_FINAL);
+#else
+      rp_trace_final(ps, elapsed, step == RP_RECORD_FINAL);
+#endif
       return true;
    default: abort();
    }
 }
 
 static const struct pectin_completion_ops rp_completion_ops = {
+   .last_us = rp_last_job_us,
    .perform = rp_finish_step, .submit = rp_submit_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .wait = rp_wait_input, .note = rp_note_write, .publish = rp_publish_submission,

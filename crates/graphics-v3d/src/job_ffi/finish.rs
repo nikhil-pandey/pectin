@@ -43,6 +43,21 @@ unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
 }
 
 /// # Safety
+/// Exclusively lend a stationary, initialized mf_job, its CPU-owned command
+/// mappings and a separate writable mf_submit_cl. Retain all buffers through
+/// GPU completion. A failed intermediate job does not write the output.
+#[cfg(not(test))]
+pub unsafe fn finish_compiler_job(
+    job: *mut core::ffi::c_void,
+    commands: *mut core::ffi::c_void,
+    split: bool,
+) -> bool {
+    let job = job.cast::<Job>();
+    // SAFETY: Both pointers denote the distinct records lent by the caller.
+    unsafe { !(split && (*job).failed) && end(job, commands.cast()) }
+}
+
+/// # Safety
 /// As for mf_job_end, own the initialized job and its writable command
 /// mappings exclusively. Retain all its BOs through completion.
 pub(crate) unsafe fn end(raw: *mut Job, submit: *mut SubmitCl) -> bool {

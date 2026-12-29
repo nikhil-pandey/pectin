@@ -103,7 +103,7 @@ impl<'a> Pending<'a> {
         unsafe { self.0.storage.cache() }
     }
 
-    fn count(self) -> u32 {
+    pub(super) fn count(self) -> u32 {
         // SAFETY: The lock serializes all queue updates.
         unsafe { (self.0.count)() }
     }
