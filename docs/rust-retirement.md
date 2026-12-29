@@ -101,6 +101,13 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Metal device](../crates/graphics-metal/README.md) | At `f949cad` and `21171d7`, production stopped selecting Rust render and texture code by flag. At `6ad324f`, the standalone block-range export left the plug-in. | The reference selectors remain for comparisons. Check replay, bindings and transfers on the signed bundle. |
 | [Draws and pools](../crates/graphics-compositor/src/drawing_ffi.rs) | At `95d3cf0`, Rust took over stage selection, validation, render entry, pool setup and V3D job attachment. Seven more exports left production. | Preserve scripted failures and check live surface lifetimes and held clears. |
 | [HEVC service](../crates/driver-hevc/README.md) | At `2c8fd2e`, the driver dropped the command archive and all three `hfe_*` imports. Host fixtures retain the C interface. | Recheck the full kernel link, concurrent streams, seek and failures. |
+| [Draw records and coverage](../crates/graphics-compositor/src/draw_plan_ffi.rs) | At `5fd91ac`, direct Rust calls replaced four standalone operations. At `2e85b38`, the same switch handles draws, clears and independent work. | Preserve geometry and queue comparisons. Verify live dependencies, blur and recovery. |
+| [GPU cache and counters](../crates/driver-gpu/README.md) | At `160a214`, the worker stopped classifying tile scratch in C++ and the service stopped computing utilization. | Retain lock ownership, cache operations and IORegistry publication. Check live counters and buffer reuse. |
+| [AIR entry analysis](../crates/graphics-air/src/air2nir/interface.rs) | At `e9f2aea`, two queries moved into Rust interface binding. | Only the comparison archive exports them. Recheck the signed compiler and vertex writes. |
+| [Stage 1](rust-host-tools.md#stage-1-reservations) | At `cc34ed2`, Rust replaced Python memory and kernel address calculations. | The parent checks the linked frame and publishes the image. Verify the final memory map on the Pi. |
+| [Compiler](rust-ffi.md#compiler-calls-at-9af5dbc) | At `9af5dbc`, Rust took over inline sampler and attachment decisions without calling back through C. | Mesa converts half floats. Recheck the signed plug-in and disabled rasterization. |
+| [Pipeline lookup](../crates/graphics-compositor/src/pipeline_ffi.rs) | At `26f7c84`, draws and scanout shared the Rust cache. Five operations left the production interface. | Native code creates the pipelines and retains their addresses. Check cold and warm starts. |
+| [Startup generation](rust-host-tools.md#stage-1-source) | At `4bdb1a2` and `ced038d`, Rust took over Stage 1 generation, then combined patch placement and payload transfers. | Preserve the ARM64 templates. Recheck both final images and board startup. |
 
 ### Changes after d970067
 
@@ -418,7 +425,8 @@ for this migration can go when the last production, test and tool caller has mov
    Run the affected Bazel suites in default, release and native sanitizer profiles, plus the corresponding
    [Make workloads](../Makefile). For a full host pass use the [CI configurations](../.github/workflows/ci.yml).
    Native ASan and UBSan coverage does not extend to uninstrumented Rust. Preserve independent ABI assertions
-   and existing C ThreadSanitizer coverage.
+   and existing C ThreadSanitizer coverage. See the
+   [separate Rust ASan run](rust-migration.md#rust-addresssanitizer-on-linux-arm64).
 
    ```sh
    bazelisk test --config=ci --nocache_test_results //crates/...

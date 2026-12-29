@@ -224,8 +224,11 @@ The table already counts these functions.
   range. [Submission](../crates/driver-gpu/src/submission.rs) validates command, transfer and compute endpoints
   for direct and queued jobs. It keeps every explicit handle in order and appends each missing implicit handle
   once. [Native code](../drivers/gpu/v3d71_hw.cpp) supplies buffer bounds, authorizes access under the lock and
-  retains pinning, cache maintenance, `run_pair` and interrupt completion. Review `is_pure_tile_scratch` and the
-  counter deltas, elapsed-time ratios and clamping in [`update_perf_stats`](../drivers/gpu/v3d_service.cpp).
+  retains pinning, cache maintenance, `run_pair` and interrupt completion.
+  At `160a214`, [cache decisions](../crates/driver-gpu/src/submission.rs)
+  and [counter deltas and clamping](../crates/driver-gpu/src/performance.rs) moved to Rust. Native code
+  deduplicates mappings and performs cache operations after releasing the lock.
+  [The service](../drivers/gpu/v3d_service.cpp) reads the clock and publishes the sampled percentages.
   Preserve the first sample, counter rollback and overlapping renderer and tiler time.
   [Rust cases](../crates/driver-gpu/src/tests.rs) cover wide addresses and lengths directly. The
   [GPU workload](../tests/drivers/gpu_host_test.cpp) now checks native index mutations through the production

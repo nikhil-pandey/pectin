@@ -1,7 +1,7 @@
 # Phase 21 · Host tools and installer
 
-The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, image layout, transfers,
-the Apple device tree, its initial NVRAM bank and the Stage 1 property index. Python coordinates assembly and
+The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, boot reservations, transfers,
+the Apple tree, its initial NVRAM bank, the property index and Stage 1 source. Python coordinates assembly and
 publishes the completed image. Source-based installations use Rust for GPT generation, per-drive BOOT settings
 and [ordered write plans](#write-plan). See
 [partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
@@ -52,6 +52,37 @@ available for fixed-seed comparisons. Both Rust producers participate in the ins
 The [bank encoder](../crates/tools-device-tree/src/nvram.rs) creates the fixed 16 KiB CHRP v2 bank. The
 [Python reference](../platform/device-tree/nvram.py) also supports other formats and generations. The packer
 only needs generation one. Verify the two chosen-node values independently because the OS consumes the proxy.
+
+### Stage 1 reservations
+
+At `cc34ed2`, the [Rust memory planner](../crates/tools-image-builder/src/memory.rs) took over the fallback
+profiles, radio bounds, panic log, framebuffer, kernel data limit and linked USB frame address.
+[The packer](../kernel/pack.py) checks the linked frame bytes and preserves the order of firmware reads,
+RAM disk inspection, assembly and publication.
+
+Fixed-seed local comparisons for all three profiles matched 18 full synthetic images totaling 1,557,504 bytes.
+They also matched 726,456 bytes of tree data, 427,452 bytes of assembly and 297,048 bytes of prefixes.
+All six failure cases preserved the previous destination. Across the three host profiles, each run also
+covered 30 accepted and 24 rejected reservations and 708 kernel address plans.
+[The standalone Wi-Fi check](issues/open/098-wifi-image-layout.md) assumes a different prefix and memory layout.
+Recheck the real 26B131 images and the final board memory map independently.
+
+### Stage 1 source
+
+At `4bdb1a2`, Rust generated six startup fragments. At `ced038d`, the
+[generator](../crates/tools-image-builder/src/stage1.rs) began using validated transfer destinations
+directly when it fills the [startup template](../crates/tools-image-builder/native/stage1.S.in).
+The private `stage1` command replaces both `patches` and `plan`. Python supplies the property offsets,
+assembles the result with the native console and USB bridge, and publishes after the Rust writer succeeds.
+The [command description](../crates/tools-image-builder/README.md) gives the payload order and units.
+
+At the first step, 18 synthetic image pairs and 384 sets of patches per profile matched. At the second,
+27 pairs matched across 2,347,712 image bytes, 1,096,920 tree bytes, 585,705 assembly bytes and 449,688
+linked prefix bytes. Inputs varied the RAM disk across 63, 64 and 65 bytes and included Wi-Fi data and
+alternate serial slots. The comparisons used Clang and LLD. Eight rejection or cancellation cases and
+two more runs with identity disabled matched. Six writer failures kept the prior file and inode and left
+no scratch file behind. Two successful writes produced mode `0600`. Default, release and native sanitizer
+runs each matched all 384 full sources against the Python generator and its transfer reference.
 
 ### Per-drive settings
 
@@ -139,7 +170,7 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 | --- | --- | --- |
 | `kernel/image.py` | `tools-image-builder` owns boot arguments and image layout. Atomic output and shared BOOT validation remain in Python. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
 | `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and initial CHRP v2 bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
-| `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Separate radio payloads, trust records, memory reservations and Stage 1 assembly. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
+| `kernel/pack.py` | `tools-image-builder` consumes the tree and patched kernel. Rust plans memory reservations and renders Stage 1. Separate radio payloads, trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
 | `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
 | `kernel/interfaces/build.py`, `apple_usb.py`, `host_kext.py`, `kernel/patch.py` | `tools-kernel-pack` builds freestanding objects and applies verified changes to the working copy. Keep the translated reference separate from the EL1-bound input. | [USB import tests](../tests/test_apple_usb.py), [host kext tests](../tests/test_host_kext.py), driver suites and intermediate image comparisons |
@@ -275,6 +306,14 @@ comparison-only command crate. The kernel no longer includes [check.h](../driver
 Both Intel settings hashed 1,153 inputs at that revision, including 665 crate files. Editing all 134
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
+
+At `ced038d`, both settings covered 1,167 inputs, including 679 crate files. All 134 exclusions held.
+Edits to each of the eight templates, Stage 1 generator, compiler sampler and attachment logic, compositor
+input projection and pipeline lookup changed the key in both configurations.
+
+At `2e85b38`, both settings covered 1,157 inputs, including 669 crate files. All 134 explicit exclusions
+held. Editing the image packer, memory planner, two GPU sources, AIR interface, two compositor sources
+or the V3D compositor interface changed both keys.
 
 In the earlier [26B131 check](rust-migration.md#prebuilt-arm-inputs), Clang traced 333 repository inputs across
 47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.

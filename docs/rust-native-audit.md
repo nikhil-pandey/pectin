@@ -77,6 +77,10 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `e9f2aea`, [interface preparation](../crates/graphics-air/src/air2nir/interface.rs) began using the LLVM
+entry directly for 64-bit integer analysis and vertex writes. Native instruction emission still needs a
+thread-local copy of the width decision. The input and output callbacks consume the Rust interface fields.
+
 The [Rust block emitter](../crates/graphics-air/src/llvm/ir/flow.rs) handles pointer PHIs through
 [pointer analysis](../crates/graphics-air/src/air2nir/pointer.rs). It selects a common root or candidate set,
 handles all-null inputs and requests offset, candidate and non-null locals as needed.
@@ -101,6 +105,11 @@ On ARM64, 70 complete NIR graphs serialized just before SSA conversion matched b
 the SkyLight survey and both [`fc_null_fragment` options](../tests/graphics/test_air2nir_fc.c). A separate
 comparison with native ASan and UBSan matched 5,010 signatures, including 1,783 accepted inputs with
 serialized NIR and 3,227 rejections with the same diagnostics.
+
+At `9af5dbc`, [inline sampler decoding](../crates/graphics-compiler/src/texture_ffi.rs) started calling
+Mesa directly for both half-float conversions. [Pipeline creation](../crates/graphics-compiler/src/render/templates.rs)
+selects the effective fragment state after applying the rasterization flag. Only the color step borrows the
+attachment plan, and only after allocation. The native callback copies the plan or formats a diagnostic.
 
 For render-pass shadow uploads, [Rust](../crates/graphics-compiler/src/shadow.rs) checks earlier readers of
 the same destination, requests their submission receipts and decides whether to queue the transfer or wait.
@@ -144,6 +153,15 @@ began entering recovery directly. Native callbacks still supply diagnostics.
 At `95d3cf0`, [draw admission](../crates/graphics-compositor/src/drawing_ffi.rs) began calling stage and
 target checks, rendering and pool setup directly. [V3D](../crates/graphics-v3d/src/compositor.rs) attaches
 the job while the caller retains its storage. The C fixture still supplies scripted callbacks.
+At `26f7c84`, [draw inputs](../crates/graphics-compositor/src/drawing_ffi/inputs.rs) and
+[pipeline lookup](../crates/graphics-compositor/src/pipeline_ffi.rs) moved into the locked Rust operations.
+Assign color programs before compiling. The compiler may read them while populating a separate pipeline
+array. Native code retains the NIR builders, compiler and stable pipeline addresses.
+
+The [draw recorder](../crates/graphics-compositor/src/draw_plan_ffi.rs) handles tile coverage and failed-job
+cleanup in Rust. [Target selection](../crates/graphics-compositor/src/order_ffi.rs) can query a parked job before
+moving it. [Read footprints and blur](../crates/graphics-compositor/src/geometry_ffi.rs) retain distinct validity
+rules. The native adapter keeps the client and job storage alive for each projection.
 The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 

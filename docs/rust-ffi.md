@@ -5,8 +5,12 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `2c8fd2e`.** The 26 hosted driver archives and 26 freestanding
-archives define the same 505 project names. [Rust HEVC admission](../crates/driver-hevc/src/submission.rs)
+**December 29, 2026 · Linux ARM64 · `ced038d`.** The 26 hosted driver archives and 26 freestanding
+archives define the same 507 project names. At `160a214`, [the GPU driver](../crates/driver-gpu/README.md)
+added `pectin_gpu_cache_sync` and `pectin_gpu_utilization`. Each has one direct native caller. GPU functions
+selected by the synthetic link rose from 20 to 22.
+
+At `2c8fd2e`, both sets defined 505 names. [Rust HEVC admission](../crates/driver-hevc/src/submission.rs)
 takes the session layout and prepares both register lists. The driver uses `pectin_hevc_accept` in place of
 `pectin_hevc_prepare`. Only [host comparisons](../crates/hevc-commands/README.md) use `hfe_sizes`,
 `hfe_registers` and `hfe_check_fifo` from the separate Rust command archive.
@@ -35,6 +39,7 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After shared timing | 464 | 463 | 1 | 731 |
 | After HEVC mapping and audio changes at `21171d7` | 468 | 467 | 1 | 737 |
 | After direct register planning at `2c8fd2e` | 465 | 464 | 1 | 734 |
+| After GPU cache and counter changes at `e9f2aea` | 467 | 466 | 1 | 736 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -65,6 +70,16 @@ For example, [V3D](../crates/graphics-v3d/src/abi.rs) identifies its two static 
 and calls ordinary Rust functions for them. Native callers can copy the table and override just one function.
 Those copies must keep the supplied function pointers. Symbol counts alone cannot distinguish these routes.
 
+### Compiler calls at `9af5dbc`
+
+The Rust [compute and render paths](../crates/graphics-compiler/src/texture_ffi.rs) decode inline samplers
+directly, leaving only Mesa's half-float conversion in the callback. The
+[render path](../crates/graphics-compiler/src/render/templates.rs) passes a color plan to the native
+allocation context. The production archive dropped `pectin_sampler_inline` and `pectin_render_colors`.
+The comparison archive supplies the former and keeps `pectin_test_render_colors` for the scripted query.
+Production defines 199 names on Linux ARM64 and both Darwin targets. The Linux comparison archive defines
+223. Native `mfcs.o` imports 165 `pectin_*` names, down from 167.
+
 ### AIR and the GPU diagnostic at `a9ca482`
 
 The [AIR archive](../crates/graphics-air/BUILD.bazel) has 55 production symbols. Eighteen additional names
@@ -80,6 +95,11 @@ the ARM64 provider. It cannot detect private calls inside one archive or resolve
 [scripted HEVC imports](../crates/hevc-videotoolbox/src/provider_test.rs) bind to the native fixture.
 The [AIR builder](../crates/graphics-air/src/nir.rs) names its native functions by macro expansion.
 
+At `e9f2aea`, [AIR interface binding](../crates/graphics-air/src/llvm/ir/interface.rs) started computing
+integer width and device stores directly. Only the comparison archive exposes `mf_air_uses_int64` and
+`mf_air_stores_device_memory`. The AIR production archive defines 53 names, the comparison archive
+defines 73 and `air2nir.o` imports 34 from Rust.
+
 ### Combined compositor and V3D
 
 At `aed206d`, the [Metal build](../graphics/build.sh) started packing a single Rust archive into
@@ -94,15 +114,27 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `41fabb1`, Rust submission | 167 | 75 |
 | `21171d7`, upload reuse and recovery | 165 | 72 |
 | `95d3cf0`, draw admission and pool selection | 158 | 65 |
+| `5fd91ac`, recording and cleanup | 154 | 58 |
+| `2e85b38`, target switching and blur | 150 | 53 |
+| `26f7c84`, draw and scanout pipeline lookup | 145 | 48 |
 
-Both columns count `mf*` and `pectin_*` names. At `95d3cf0`, the set contains 156 functions
+Both columns count `mf*` and `pectin_*` names. At `26f7c84`, the set contains 143 functions
 and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
 Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
 and `pectin_finish_batch` from production. The comparison archive still defines 280 names.
 
-The last seven definitions to leave the production archive were `pectin_begin_pooled`, `pectin_raster_plan`,
+At `95d3cf0`, production dropped `pectin_begin_pooled`, `pectin_raster_plan`,
 `pectin_render_draw`, `pectin_same_target`, `pectin_stages`, `pectin_validate_target` and `mf_job_call`.
 [Native fixtures](../tests/graphics/BUILD.bazel) still exercise these operations.
+
+At `5fd91ac`, production dropped `pectin_draw_record`, `pectin_hash_draw`, `pectin_cover` and `pectin_ws_failed_job`.
+At `2e85b38`, `pectin_submit_before` became the native entry point for independent work. Target switching,
+read tracking, footprints, blur sources and blur measurement use ordinary Rust calls. Their five standalone
+entry points remain in the comparison archive.
+
+At `26f7c84`, production dropped `pectin_cached_pipeline`, `pectin_copy_trim`, `pectin_texture_keys`,
+`pectin_video_texels` and `pectin_ws_off`. Diagnostic builds import one additional name. The Objective-C
+device still needs `mfws_cprog_ok`. Comparison builds retain the scripted cache and switch readers.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
