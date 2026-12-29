@@ -145,8 +145,9 @@ impl Runner for Execution<'_> {
 /// # Safety
 /// The queue's single runner owns the committed list. Retain the queue,
 /// buffer and live GPU start field throughout execution. Native messages
-/// cannot unwind or reenter the runner. Resume a barrier only after the
-/// caller finishes the current render ticket. Resume waits without a barrier.
+/// cannot unwind or reenter the runner. After a barrier, finish the current
+/// render ticket before resuming with `finished_pass = true`. Resume a parked
+/// wait with `finished_pass = false` so the same wait requests a fresh barrier.
 // SAFETY: Unique recording.h entry from the active queue's autorelease pool.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_run(
