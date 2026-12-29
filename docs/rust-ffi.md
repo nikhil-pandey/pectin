@@ -1,22 +1,71 @@
 # Rust and native interfaces
 
-[Driver imports](#driver-imports) · [Hosted helpers](#hosted-helpers) · [Metal bundle](#metal-bundle) ·
+[Current interfaces](#current-interfaces) · [Driver imports](#driver-imports) · [Hosted helpers](#hosted-helpers) · [Metal bundle](#metal-bundle) ·
 [Call paths](#call-paths-to-review) · [Test dependencies](#test-dependencies) · [Reproduction](#reproduce-the-inventory)
 
-**Baseline at `9c4c52b` · December 28, 2026 · macOS 27.2.1 (26B131) target.** This revision records the
-[integrated build at `f9007ad`](rust-migration.md#validation-at-f9007ad) with documentation changes only.
-The counts below come from the Apple silicon build products and the corresponding source. They describe static
-dependencies. They cannot establish runtime frequency, exercise a callback or provide 8 GB Pi 5 sign-off.
+## Current interfaces
 
-**For current status, see the [dependency changes](rust-retirement.md#dependency-changes) and
-[integration record](rust-migration.md#integration-and-test-record).** The tables describe the baseline,
-including work since completed. Links open the current sources. Use `git show 9c4c52b:path/to/file` to review
-an earlier caller.
+**December 28, 2026 · `991e124` · macOS 27.2.1 (26B131) target.**
+
+The [integration record](rust-migration.md#graphics-layout-and-display-inputs) and
+[dependency changes](rust-retirement.md#dependency-changes) track each move. Counts from the Apple silicon
+build products describe static dependencies. They cannot establish runtime frequency, exercise a callback
+or provide 8 GB Pi 5 sign-off.
+
+### Drivers and hosted tests
+
+The [full and synthetic links](rust-migration.md#current-driver-interfaces) select all **505** names
+defined by the 27 freestanding archives. In both configurations the [mailbox](../platform/bcm2712/vc_mailbox.cpp)
+was the only caller of ten former display imports. Four [block operations](../crates/driver-display/native/edid_modes.hpp)
+replace them, bringing the display archive from 107 names to 101.
+
+| AArch64 build | Selected names | Final functions | Final data | Direct branch sites |
+| --- | ---: | ---: | ---: | ---: |
+| Full 26B131 with native Wi-Fi | 504 | 501 | 1 | 812 |
+| Local synthetic driver | 465 | 464 | 1 | 735 |
+
+The corresponding hosted archives define **507** names. The 47 release driver and Wi-Fi executables
+branch directly to **395**. The EDID, HDR and scanout fixtures call `pectin_display_edid_extension`
+at 5, 6 and 11 sites respectively. The [Rust test](../crates/driver-display/src/tests.rs) checks
+the raw DisplayID timing fields that the final monitor record omits.
+
+The [remaining hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) have 13 direct
+branch sites in the camera fixture. Eleven exercise native I²C callbacks and recovery. Two compare NV12
+buffers with independent C++ calculations. Retain both until the workloads can preserve those checks.
+
+### ARM64 Metal bundle
+
+All names below resolve in `device.arm64`. Each column counts distinct names across 13 native objects
+and six Rust archives. The [previous build](rust-migration.md#shader-traversal-and-hosted-fixtures)
+had 422 native imports from Rust and 370 in the opposite direction.
+
+| Rust archive | Native imports from Rust | Rust imports from native | Change since `d970067` |
+| --- | ---: | ---: | --- |
+| graphics-air | 42 | 262 | [AIR translation](../graphics/compiler/air2nir.c) drops five imports. Rust calls `pectin_air_input_value` for a planned input. |
+| graphics-compiler | 176 | 0 | [Pass layout](../crates/graphics-compiler/src/pass.rs) shares stencil pitch with Metal. The native pass implementation retains `pectin_pass_pitch`. |
+| graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons retain them. |
+| graphics-v3d | 85 | 87 | [Device timing](../crates/graphics-v3d/src/device_ffi.rs) drops `mf_perf_trace`. The native compiler and compositor still call it. |
+| graphics-metal device | 32 | 0 | [Texture allocation](../graphics/metal/device.m) replaces `pectin_metal_image` and `pectin_metal_mip_chain` with `pectin_metal_texture_image` and `pectin_metal_texture_mips`. |
+| hevc-videotoolbox | 9 | 6 | [Provider registration](../crates/hevc-videotoolbox/native/provider_spi.c) is unchanged. |
+| **Total** | **415** | **370** | |
+
+The Metal device object also stopped importing `mfrp_zs_pitch` and `mfrp_s8_pitch`. Both endpoints of
+that former call were native, so the totals above do not change for those two names. The
+[depth and stencil workload](../tests/graphics/test_depth_stencil.c) still calls both. The
+[shared Rust layout](../crates/graphics-layout/src/lib.rs) computes the Metal pitch directly. Pass
+comparisons can still supply their own size callback.
 
 Follow the [Phase 22 work order](rust-retirement.md#work-order). Record each build's last caller, what moved to
 Rust, the new import and export sets and the tests that still exercise the interface. Keep the original C and
 C++ sources, headers, fragments and fixtures in place for upstream work. Track [hardware verification and final
 retirement](rust-retirement.md#verification-and-sign-off) separately.
+
+## Baseline at 9c4c52b
+
+**December 28, 2026 · macOS 27.2.1 (26B131) target.** This revision records the
+[integrated build at `f9007ad`](rust-migration.md#validation-at-f9007ad) with documentation changes only.
+The following tables describe that baseline, including work since completed. Links open the current sources.
+Use `git show 9c4c52b:path/to/file` to review an earlier caller.
 
 ## Driver imports
 

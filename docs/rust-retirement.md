@@ -1,6 +1,6 @@
 # Phase 22 · Retiring native dependencies
 
-[Changes](#changes-after-062db75) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
+[Changes](#changes-after-d970067) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
 [Graphics](#graphics-and-diagnostics) · [CPU](#cpu-and-rosetta) ·
 [Drivers](#drivers-and-platform) · [Metal](#metal) · [Sign-off](#verification-and-sign-off)
 
@@ -60,6 +60,20 @@ uses IOKit. Verify hardware submission, completion and readback separately.
 
 The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
 after the entire code migration and host integration.
+
+### Changes after d970067
+
+See [graphics layout and display inputs](rust-migration.md#graphics-layout-and-display-inputs) for host checks
+and [current interfaces](rust-ffi.md#current-interfaces) for the remaining calls. Each operation still has
+native consumers and a pending Pi workload. The retirement count is unchanged.
+
+| Operation | Rust owner and changed dependency | Remaining consumer or check |
+| --- | --- | --- |
+| [V3D timing records](../crates/graphics-v3d/src/device/report.rs) | [Device operations](../crates/graphics-v3d/src/device_ffi.rs) format compute, shadow TFU and flush events directly. The ARM64 object dropped three calls to `mf_perf_trace`. | [The variadic formatter](../crates/graphics-v3d/native/mfv3d_device_abi.c) still serves the compiler and compositor. Check live traces and counters under load. |
+| [AIR inputs and outputs](../crates/graphics-air/src/air2nir/interface.rs) | [Rust](../crates/graphics-air/src/llvm/ir/interface.rs) reads the signature, assigns binding and varying slots and validates return records. Direct calls replace five exports for thread values, casts, sample shading, tile members and implicit imageblocks. | [`air2nir.c`](../graphics/compiler/air2nir.c) keeps the old decisions under `#if 0`. C still creates Mesa variables, records values and reports the first error. Verify linked stages, interpolation and tile shaders on the Pi. |
+| [Compositor submission](../crates/graphics-compositor/src/flight.rs) | [Rust](../crates/graphics-compositor/src/flight_ffi.rs) checks picture history and writes [upload lengths](../crates/graphics-compositor/src/storage.rs) before encoding. Both ARM64 and Intel builds of `mfws.o` import 54 `pectin_*` names, down from 56. | [Recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons still call `pectin_remember_picture` and `pectin_compact_used`. Check repeated frames, slot reuse and recovery under WindowServer. |
+| [Metal texture pitch](../crates/graphics-metal/src/texture.rs) | [Texture creation](../graphics/metal/device.m) passes a pixel format in place of a pitch callback. Base images and mips use [shared UIF geometry](../crates/graphics-layout/src/lib.rs) for `Stencil8` and `Depth32Float_Stencil8`. | [Render passes](../crates/graphics-compiler/src/pass.rs) still query S8 size through the format table. Keep the [native pitch API](../graphics/compiler/mfcs.h) and Objective-C comparison. Check stencil mips and combined attachments on the Pi. |
+| [Raw EDID](../crates/driver-display/src/modes/edid/blocks.rs) | Four [block operations](../crates/driver-display/native/edid_modes.hpp) replace five timing and preference exports and five descriptor, HDR and overscan exports. Rust validates blocks, parses base and extension data and completes the mode list. | [The mailbox](../platform/bcm2712/vc_mailbox.cpp) retains DDC reads, retries, per-port buffers, the C++ comparison and the separate `pectin_display_cvt_rb` call. Keep the [extension fixtures](rust-driver-audit.md#display-and-hdmi-audio). Check preferred modes and refresh rates on both ports after hot-plug. |
 
 ### Changes after 062db75
 

@@ -10,13 +10,15 @@ system UUID parser and commits journal updates. The [follow-up](rust-migration.m
 moved version and memory replies, CPU sampling, power rails, EL1 arithmetic and IRQ ownership into Rust.
 The [next ports](rust-migration.md#partition-maps-render-attachments-and-driver-events) moved fan polling,
 GPIO events and floating-point operand selection. The [host converter and EL1](#early-boot-and-cpu-support)
-now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now assembles monitor
-timings in Rust. The native mailbox caller still reads and traverses EDID blocks.
+now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now parses EDID blocks
+and assembles monitor timings in Rust. The native mailbox caller still controls DDC transfers.
 
 See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa),
-[storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e)
-and [the hosted fixture changes](rust-retirement.md#changes-after-062db75)
-for revisions and checks. The source counts remain those of `78de17a`. All hardware workloads
+[storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e),
+[the hosted fixture changes](rust-retirement.md#changes-after-062db75) and
+[graphics layout and display inputs](rust-migration.md#graphics-layout-and-display-inputs) for revisions and checks.
+The [current interfaces](rust-ffi.md#current-interfaces) track the remaining calls across the native boundary.
+The source counts remain those of `78de17a`. All hardware workloads
 in this audit belong to the [final Pi pass](rust-migration.md#final-pi-verification) after the complete code
 migration and host integration.
 
@@ -128,15 +130,28 @@ The table already counts these functions.
 - **EDID mode lists.** At `85db49b`, [Rust](../crates/driver-display/src/modes/edid.rs) took over assembly of
   the 32-entry timing list, VIC precedence, preferred mode and physical size selection, CVT reduced blanking
   and high refresh rates. Timings with the same resolution merge when their refresh rates differ by less than
-  300 mHz. The [six entry points](../crates/driver-display/native/edid_modes.hpp) accept decoded values and
-  borrow the caller’s storage. [Host comparisons](rust-migration.md#host-comparisons-and-retired-dependencies)
-  matched 6,000 simulated lists across two ports. Verify both physical ports through hot-plug and mode changes.
-- **Raw EDID and DDC.** [The mailbox](../platform/bcm2712/vc_mailbox.cpp) still checks block headers and
-  checksums, traverses raw base and CEA descriptors and owns DDC reads, retries and status capture. The
-  [existing Rust decoder](../crates/driver-display/src/edid.rs) handles individual detailed timings and sink
-  fields. Trace `parse_edid_dtd`, `edid_parse_cea_block` and `parse_edid_full` with the
-  [extension](../tests/drivers/edid_extension_test.cpp) and [hot-plug](../tests/drivers/hotplug_host_test.cpp)
-  workloads before moving more of the parser. The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
+  300 mHz. The six original entry points accepted decoded values and borrowed the caller’s storage.
+  [Host comparisons](rust-migration.md#host-comparisons-and-retired-dependencies) matched 6,000 simulated
+  lists across two ports.
+- **Raw EDID and DDC.** [Rust](../crates/driver-display/src/modes/edid/blocks.rs) checks headers and
+  checksums and reads the base descriptors, CEA data and later DisplayID extensions. It uses the
+  [existing decoder](../crates/driver-display/src/edid.rs) for detailed timings and sink fields. The
+  [adapter](../crates/driver-display/native/edid_modes.hpp) checks the 1,028-byte `EdidMode` layout.
+  [The mailbox](../platform/bcm2712/vc_mailbox.cpp) still owns DDC reads, retries, per-port storage and
+  status capture. Each [Rust call](../crates/driver-display/src/monitor_ffi.rs) borrows one 128-byte block
+  and returns before the next read. Only the first extension sets overscan. For a malformed DisplayID
+  timing with a zero total period, checked division yields zero refresh and the timing filter rejects it.
+  Verify both physical ports through hot-plug and refresh changes.
+- **EDID comparisons.** The C++ and mixed drivers at `dc76fb7` and the revised Rust parser matched
+  byte for byte on 16,384 simulated monitor records spanning one to four blocks on both ports, with
+  and without native ASan and UBSan. The comparison covered 349,943 timings, including 3,633 full lists,
+  plus status, retries, per-port buffers and logs from 16,957 attempts to read additional blocks.
+  The Rust variants of the [extension](../tests/drivers/edid_extension_test.cpp),
+  [HDR](../tests/drivers/hdr_test.cpp) and [scanout](../tests/drivers/scanout_host_test.cpp)
+  fixtures pass [complete blocks](../tests/drivers/edid_rust.hpp)
+  through `pectin_display_edid_extension`. [Direct Rust checks](../crates/driver-display/src/tests.rs)
+  inspect the raw DisplayID timing flags before the mode list consumes the preference bit.
+- **Display properties.** The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
   remain visible to the compiler, but the selected [`checked`](../platform/bcm2712/display_properties.hpp)
   routes fixed display requests through the Rust mailbox helper. Verify a runtime caller before porting the
   generic multi-tag parser.
