@@ -55,6 +55,7 @@ These include deliberate changes to error handling, initialization and ownership
 | P048 | [HEVC reference counts could wrap with live owners](048-hevc-reference-counts.md) | Lifetime | `42f1d27` | Inspected | Host only |
 | P049 | [HEVC provider used unchecked objects and plane pointers](049-hevc-provider-ownership.md) | Lifetime | `42f1d27` | Partial | Pending |
 | P051 | [Software decoding could use partially initialized resources](051-software-decoder-startup.md) | Reliability | `35fe571` | Inspected | Pending |
+| P099 | [AIR linking could reuse a replaced declaration](099-air-linked-declaration.md) | Lifetime | `685e7ff` | Confirmed | Host only |
 
 ## Corrections first made in native code
 
