@@ -7,6 +7,8 @@
 use crate::abi::{BackendOps, Buffer, Device};
 use crate::device::{Counters, Pass, Trace, copy_name, page_aligned, report};
 use crate::job::render::Job;
+#[cfg(not(test))]
+use crate::shader::free_cache;
 use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::null_mut;
@@ -50,7 +52,7 @@ unsafe extern "C" {
 }
 
 // SAFETY: Mesa 26.3.2 broadcom/{common/v3d_device_info,compiler/v3d_compiler}.h,
-// compiler/glsl_types.h and Pectin's mfv3d.h. Device info and compiler remain
+// and compiler/glsl_types.h. Device info and compiler remain
 // opaque except for the leading uint8_t ver checked against the native header.
 unsafe extern "C" {
     fn v3d_get_device_info(fd: c_int, info: *mut c_void, ioctl: Ioctl) -> bool;
@@ -58,7 +60,14 @@ unsafe extern "C" {
     fn glsl_type_singleton_decref();
     fn v3d_compiler_init(info: *const c_void, max_inline_buffers: u32) -> *const c_void;
     fn v3d_compiler_free(compiler: *const c_void);
-    fn mf_shader_cache_free(dev: *mut Device);
+}
+
+// SAFETY: The host fixtures omit the Mesa shader module. Their device_mesa.c
+// stub reads the live device and checks teardown order against the C reference.
+#[cfg(test)]
+unsafe extern "C" {
+    #[link_name = "mf_shader_cache_free"]
+    fn free_cache(dev: *mut Device);
 }
 
 enum Lock {
@@ -171,7 +180,8 @@ unsafe extern "C" fn mf_device_init(
 
 /// # Safety
 /// Finish a device with a successful probe and matching GLSL reference
-/// exactly once. The backend must remain live and all GPU use must be over.
+/// exactly once. The backend must remain live, GPU use and compiler calls
+/// must have ended, and this thread must not be the cache's dispatch queue.
 // SAFETY: Sole implementation of the mfv3d.h destructor.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
@@ -180,7 +190,7 @@ unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
     unsafe {
         mf_bo_destroy(dev, (*dev).csd_shared_bo);
         mf_bo_destroy(dev, (*dev).csd_unif_bo);
-        mf_shader_cache_free(dev);
+        free_cache(dev);
         if !(*dev).compiler.is_null() {
             v3d_compiler_free((*dev).compiler);
         }

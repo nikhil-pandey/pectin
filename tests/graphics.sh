@@ -147,7 +147,21 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
     "$out/lib/libpectin_graphics_compiler.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
-for name in prepared register_intervals byte_dot v3d71_cl mfws; do
+# The Mesa cache workload counts calls to private preparation passes. Link
+# the same native adapters with the test archive in place of libmfv3d.a.
+(
+    cd "$root"
+    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
+        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
+        --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
+        //crates/graphics-v3d:prepared_test
+)
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_prepared.c" -o prepared \
+    bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./prepared
+
+for name in register_intervals byte_dot v3d71_cl mfws; do
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
         "${graphics_libs[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     if [[ "$name" == mfws ]]; then

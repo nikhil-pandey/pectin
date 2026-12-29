@@ -155,6 +155,8 @@ bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
 void mf_shader_cache_write_behind(void);
 void *mf_air_cache_read(struct mf_device *dev, const uint8_t digest[32], size_t *n);
 void mf_air_cache_write(struct mf_device *dev, const uint8_t digest[32], const void *data, size_t n);
+/* Only the C device comparison calls this directly. The Rust device drains
+ * and frees its cache during mf_device_finish. */
 void mf_shader_cache_free(struct mf_device *dev);
 
 struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);

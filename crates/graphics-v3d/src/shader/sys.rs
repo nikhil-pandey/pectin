@@ -358,7 +358,7 @@ struct Task {
 
 /// # Safety
 /// The private queue supplies the unique Task allocated in enqueue. Its
-/// cache stays alive through the synchronous drain in mf_shader_cache_free.
+/// cache stays alive through the synchronous drain in free_cache.
 unsafe extern "C" fn perform(ptr: *mut c_void) {
     // SAFETY: The serial queue exclusively receives this task. Cache fields
     // are immutable or protected by Storage's mutex, including trim accounting.
@@ -397,7 +397,7 @@ impl Cache {
             };
         }
         // SAFETY: Release publication of the initialized cache precedes access.
-        // Only mf_shader_cache_free reclaims it after all compilers finish.
+        // Only free_cache reclaims it after all compilers finish.
         Some(Published(unsafe { &*raw.cast::<Self>() }))
     }
 }
@@ -426,9 +426,7 @@ impl Published<'_> {
 /// # Safety
 /// The device is exclusively being torn down after the final compiler
 /// returns. The calling thread must not be its own dispatch queue.
-// SAFETY: Sole mfv3d.h definition. mf_device_finish observes these obligations.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_shader_cache_free(dev: *mut Device) {
+pub(crate) unsafe fn free_cache(dev: *mut Device) {
     // SAFETY: Compilers are quiescent. The queue only borrows the cache
     // allocation and cannot enqueue more writes. Drain before taking ownership.
     unsafe {

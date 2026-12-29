@@ -855,31 +855,3 @@ unsafe extern "C" fn mf_air_cache_write(
         }
     }
 }
-
-/// # Safety
-/// Lend one live device and a mutable shader. prepare runs synchronously
-/// and must leave the same shader root live.
-// SAFETY: Private test entry point for the original test_prepared.c workload.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_prepare_stored(
-    dev: *mut Device,
-    shader: Ptr,
-    prepare: unsafe extern "C" fn(Ptr),
-) {
-    // SAFETY: The callback sees the original borrowed root. ManuallyDrop
-    // keeps ownership with the caller on both a hit and a miss.
-    unsafe {
-        if let Some(s) = Nir::take(shader) {
-            ManuallyDrop::new(s).stored(&Compiler::new(dev, null_mut()), |s| prepare(s.raw()));
-        }
-    }
-}
-
-/// # Safety
-/// Supply a live NUL-terminated directory entry name.
-// SAFETY: Private predicate for the original cache-corruption workload.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shader_is_entry(name: *const c_char) -> bool {
-    // SAFETY: The directory iterator lends its terminated name for this call.
-    cache::is_entry(unsafe { CStr::from_ptr(name) }.to_bytes())
-}

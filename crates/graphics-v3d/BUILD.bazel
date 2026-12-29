@@ -77,26 +77,41 @@ BACKEND_SRCS = DEVICE_SRCS + [
     "src/offline_ffi.rs",
 ]
 
+V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
+    "src/shader/cache.rs",
+    "src/shader/ffi.rs",
+    "src/shader/mesa.rs",
+    "src/shader/nir.rs",
+    "src/shader/sys.rs",
+]
+
+V3D_FLAGS = select({
+    ":metal": [
+        "-Cpanic=abort",
+        "-Cembed-bitcode=yes",
+        "-Clto=fat",
+    ],
+    "//conditions:default": [],
+})
+
 rust_static_library(
     name = "graphics-v3d",
-    srcs = BACKEND_SRCS + IOKIT_SRCS + [
-        "src/shader/cache.rs",
-        "src/shader/ffi.rs",
-        "src/shader/mesa.rs",
-        "src/shader/nir.rs",
-        "src/shader/sys.rs",
-    ],
+    srcs = V3D_SRCS,
     crate_name = "pectin_graphics_v3d",
     edition = "2024",
-    rustc_flags = select({
-        ":metal": [
-            "-Cpanic=abort",
-            "-Cembed-bitcode=yes",
-            "-Clto=fat",
-        ],
-        "//conditions:default": [],
-    }),
+    rustc_flags = V3D_FLAGS,
     visibility = ["//tests/graphics:__pkg__"],
+)
+
+# tests/graphics.sh links the real Mesa adapters and the cache workload.
+rust_static_library(
+    name = "prepared_test",
+    testonly = True,
+    srcs = V3D_SRCS + ["src/shader/nir/prepared_test.rs"],
+    crate_features = ["prepared-test"],
+    crate_name = "pectin_graphics_prepared_test",
+    edition = "2024",
+    rustc_flags = V3D_FLAGS,
 )
 
 # The host fixtures supply compiler and shader cache lifetimes. Exercise the
@@ -124,12 +139,12 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend_test", ":graphics-v3d", ":iokit_test"],
+    targets = [":backend_test", ":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-v3d", ":iokit_test"],
+    targets = [":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 test_suite(

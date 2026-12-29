@@ -6,7 +6,6 @@ use super::mesa::{Compiler, digest, ralloc_free};
 use super::sys::{Array, Bytes};
 use super::{FragmentKey, Inputs, Samples, Stage, Targets};
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::ManuallyDrop;
 use core::ptr::{NonNull, null_mut};
 
 #[repr(C)]
@@ -492,22 +491,5 @@ impl Nir {
     }
 }
 
-// tests/graphics/test_prepared.c originally included the C implementation
-// to count calls on cache hits and misses. Keep those same pass entry points.
-macro_rules! prepare {
-    ($name:ident, $method:ident) => {
-        /// # Safety
-        /// Lend one initialized, exclusive NIR of the matching stage.
-        // SAFETY: Unique private test interface declared in test_prepared.c.
-        #[unsafe(no_mangle)]
-        unsafe extern "C" fn $name(raw: *mut c_void) {
-            // SAFETY: Only borrow this live root. Its caller retains ownership.
-            if let Some(shader) = unsafe { Nir::take(raw) } {
-                ManuallyDrop::new(shader).$method();
-            }
-        }
-    };
-}
-
-prepare!(pectin_prepare_render, render);
-prepare!(pectin_prepare_kernel, optimize);
+#[cfg(feature = "prepared-test")]
+mod prepared_test;

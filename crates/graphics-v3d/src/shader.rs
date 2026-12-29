@@ -12,6 +12,9 @@ mod nir;
 #[cfg(not(test))]
 mod sys;
 
+#[cfg(not(test))]
+pub(crate) use sys::free_cache;
+
 use crate::abi::Buffer;
 use crate::job::format::*;
 use core::ffi::{CStr, c_void};

@@ -7,3 +7,7 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[features]
+# Only the host Mesa cache workload calls the private preparation passes.
+prepared-test = []
