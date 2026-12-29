@@ -1,6 +1,7 @@
 #pragma once
 
-// Use the SDK wire types and byte helpers from slice.hpp for the same assertions.
+// Retired test adapter from 4c4a4e6. The Rust fixture now calls the converter
+// directly in crates/graphics-metal/src/slice/tests.rs. These exports are gone.
 using pectin::metal::Bytes;
 using pectin::metal::Starts;
 using pectin::metal::read;

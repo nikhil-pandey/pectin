@@ -5,6 +5,9 @@
 
 use std::ops::Range;
 
+#[cfg(test)]
+mod tests;
+
 type Result<T> = std::result::Result<T, &'static str>;
 const OUTSIDE: &str = "range outside containing record";
 const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -19,10 +22,10 @@ const DYLD_CHAINED_PTR_ARM64E_USERLAND24: u16 = 12;
 const DYLD_CHAINED_PTR_START_MULTI: u16 = 0x8000;
 const DYLD_CHAINED_PTR_START_NONE: u16 = 0xffff;
 
-pub(crate) struct Segment {
-    pub vmaddr: u64,
-    pub fileoff: u64,
-    pub filesize: u64,
+struct Segment {
+    vmaddr: u64,
+    fileoff: u64,
+    filesize: u64,
 }
 
 // Keep file-relative ranges so a write cannot alias a borrowed command or page table.
@@ -43,7 +46,7 @@ fn u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(read(bytes, offset)?))
 }
 
-pub(crate) fn adapt_page(page: &mut [u8], mut offset: usize, imports: u32) -> Result<()> {
+fn adapt_page(page: &mut [u8], mut offset: usize, imports: u32) -> Result<()> {
     loop {
         let word = u64::from_le_bytes(read(page, offset)?);
         let next = (word >> 51) & 0xfff;
@@ -75,7 +78,7 @@ pub(crate) fn adapt_page(page: &mut [u8], mut offset: usize, imports: u32) -> Re
     }
 }
 
-pub(crate) fn adapt_segment(
+fn adapt_segment(
     file: &mut [u8],
     segment: Segment,
     record: Range<usize>,

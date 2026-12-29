@@ -1,5 +1,10 @@
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
+exports_files(
+    ["slice_words.inc"],
+    visibility = ["//crates/graphics-metal:__pkg__"],
+)
+
 # Tell the Apple toolchain when the native sanitizer profile uses ASan.
 # Otherwise it redefines Clang's built-in _FORTIFY_SOURCE under -Werror.
 config_setting(
@@ -7,32 +12,26 @@ config_setting(
     values = {"copt": "-fsanitize=address,undefined"},
 )
 
-[
-    cc_test(
-        name = "slice_" + implementation,
-        size = "small",
-        srcs = [
-            "test_slice.cpp",
-            "//graphics/metal:packaging/slice.hpp",
-        ] + (["slice_rust.hpp"] if implementation == "rust" else []),
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-        ],
-        features = select({
-            ":sanitize": ["asan"],
-            "//conditions:default": [],
-        }),
-        local_defines = ["PECTIN_RUST_METAL_SLICE"] if implementation == "rust" else [],
-        target_compatible_with = ["@platforms//os:macos"],
-        visibility = ["//crates/graphics-metal:__pkg__"],
-        deps = ["//crates/graphics-metal:slice_test"] if implementation == "rust" else [],
-    )
-    for implementation in [
-        "cpp",
-        "rust",
-    ]
-]
+# Validate the shared wire values using the native SDK bitfields.
+cc_test(
+    name = "slice_cpp",
+    size = "small",
+    srcs = [
+        "slice_words.inc",
+        "test_slice.cpp",
+        "//graphics/metal:packaging/slice.hpp",
+    ],
+    copts = [
+        "-std=c++20",
+        "-UNDEBUG",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    features = select({
+        ":sanitize": ["asan"],
+        "//conditions:default": [],
+    }),
+    target_compatible_with = ["@platforms//os:macos"],
+    visibility = ["//crates/graphics-metal:__pkg__"],
+)

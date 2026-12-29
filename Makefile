@@ -90,7 +90,7 @@ test-wifi:
 
 .PHONY: test-slice
 test-slice:
-	bazelisk test --lockfile_mode=error //tests/metal:slice_cpp //tests/metal:slice_rust
+	bazelisk test --lockfile_mode=error //tests/metal:slice_cpp //crates/graphics-metal:unit
 
 test-metal: test-slice
 	bash tests/metal.sh "$(BUNDLE)/Contents/MacOS/PectinMetal"

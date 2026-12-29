@@ -3,11 +3,17 @@
 #include <cassert>
 #include <iostream>
 
-#ifdef PECTIN_RUST_METAL_SLICE
-#include "slice_rust.hpp"
-#else
 using namespace pectin::metal;
-#endif
+
+// Check the shared Rust fixture against the SDK's wire layouts.
+struct SliceWords {
+    uint64_t header, offset, pages, symbol, address;
+    uint64_t converted_header, bound, target;
+    uint64_t no_chain, multiple_chains, odd_stride;
+};
+constexpr SliceWords wire
+#include "slice_words.inc"
+;
 
 template<class F> void rejects(F operation) {
     try {
@@ -45,6 +51,11 @@ int main() {
     address.high8 = 0xAB;
     store(file, 80, address);
     const auto original = file;
+    assert(read<uint64_t>(record, 0) == wire.header);
+    assert(read<uint64_t>(record, 8) == wire.offset);
+    assert(read<uint64_t>(record, 16) == wire.pages);
+    assert(read<uint64_t>(file, 64) == wire.symbol);
+    assert(read<uint64_t>(file, 80) == wire.address);
 
     starts.segment_offset = 32;
     rejects([&] { adapt_segment(file, data, record, 70000); });
@@ -59,21 +70,27 @@ int main() {
     const auto target = read<dyld_chained_ptr_arm64e_rebase>(file, 80);
     assert(!target.bind && !target.auth && !target.next);
     assert(target.target == address.target && target.high8 == address.high8);
+    assert(read<uint64_t>(record, 0) == wire.converted_header);
+    assert(read<uint64_t>(file, 64) == wire.bound);
+    assert(read<uint64_t>(file, 80) == wire.target);
     rejects([&] { adapt_segment(file, data, record, 70000); });
 
     starts.pointer_format = DYLD_CHAINED_PTR_64;
     starts.page_start[0] = DYLD_CHAINED_PTR_START_NONE;
+    assert(read<uint64_t>(record, 16) == wire.no_chain);
     file = original;
     adapt_segment(file, data, record, 70000);
     assert(file == original);
     starts.pointer_format = DYLD_CHAINED_PTR_64;
     starts.page_start[0] = DYLD_CHAINED_PTR_START_MULTI;
+    assert(read<uint64_t>(record, 16) == wire.multiple_chains);
     rejects([&] { adapt_segment(file, data, record, 70000); });
     rejects([&] { adapt_page(file, 64, 1); });
     rejects([&] { adapt_page(file, 68, 70000); });
     rejects([&] { adapt_page(Bytes(file).first(80), 64, 70000); });
     symbol.next = 1;
     store(file, 64, symbol);
+    assert(read<uint64_t>(file, 64) == wire.odd_stride);
     rejects([&] { adapt_page(file, 64, 70000); });
     rejects([&] { prepare_slice(Bytes(file).first(8)); });
     rejects([&] { prepare_slice(file); });
