@@ -105,7 +105,9 @@ descriptor and retains the BO address. A parked job must move back before it can
 [Scanout](src/scanout_ffi.rs) reads the active output flags after restoring any parked job. It uses the same
 BGRA wrapper for a second target, an additional store or a standalone copy. Only the V3D job parity and
 compositor comparison builds expose `mf_job_begin_pooled_mrt`,
-`mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler still uses the public raster, UIF and TFU APIs.
+`mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler and compositor share the Rust
+[TFU encoder](../graphics-layout/src/transfer.rs). The compositor comparison backend also exposes
+`mf_tfu_raster_to_uif` to the retained native blur fixture.
 
 The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.
 An empty or fully clipped draw stops before Rust reads the parameter fields. The encoder borrows partially

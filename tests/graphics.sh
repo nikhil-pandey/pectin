@@ -80,15 +80,20 @@ done
 
 # Exercise internal pass and cache operations with an offline GPU.
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
+# mip_cache, prepared and v3d71_cl each link the standalone V3D comparison archive.
+v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
+                "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o)
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     compiler="$out/lib/libpectin_graphics_compiler.a"
+    v3d=("$out/lib/libmfv3d.a")
+    if [[ $name == mip_cache ]]; then v3d=("${v3d_comparison[@]}"); fi
     if [[ $name == mip_cache || $name == depth_stencil || $name == open_passes || $name == variant_nir ]]; then
         compiler="$compiler_comparison"
     fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$compiler" "$out/lib/libmfv3d.a" libdiagnostics.a \
+        "$compiler" "${v3d[@]}" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done
@@ -215,13 +220,15 @@ ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 # The Mesa cache workload counts calls to private preparation passes. Link
 # the same native adapters with the test archive in place of libmfv3d.a.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_prepared.c" -o prepared \
-    bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o \
+    "${v3d_comparison[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./prepared
 
 for name in register_intervals byte_dot v3d71_cl mfws; do
+    v3d=("$out/lib/libmfv3d.a")
+    if [[ $name == v3d71_cl ]]; then v3d=("${v3d_comparison[@]}"); fi
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+        "${v3d[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     if [[ "$name" == mfws ]]; then
         python3 -B - <<'REPLAY'
 import subprocess

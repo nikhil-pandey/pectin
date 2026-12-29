@@ -125,6 +125,19 @@ rust_library(
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
+# The retained compositor blur fixture encodes a transfer before submission.
+rust_library(
+    name = "comparison_backend",
+    testonly = True,
+    srcs = V3D_SRCS,
+    crate_features = ["tfu-test"],
+    crate_name = "pectin_graphics_v3d",
+    edition = "2024",
+    deps = ["//crates/graphics-layout"],
+    rustc_flags = BACKEND_FLAGS,
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+)
+
 # The standalone GPU diagnostic has its own hosted runtime.
 rust_library(
     name = "diagnostic",
@@ -141,12 +154,12 @@ rust_library(
     visibility = ["//crates/tools-gpu-test:__pkg__"],
 )
 
-# tests/graphics.sh links the real Mesa adapters and the cache workload.
+# tests/graphics.sh links the real Mesa adapters for cache, mip and TFU checks.
 rust_static_library(
     name = "prepared_test",
     testonly = True,
     srcs = V3D_SRCS + ["src/shader/nir/prepared_test.rs"],
-    crate_features = ["prepared-test"],
+    crate_features = ["prepared-test", "tfu-test"],
     crate_name = "pectin_graphics_prepared_test",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -180,7 +193,7 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
 )
 
 rustfmt_test(

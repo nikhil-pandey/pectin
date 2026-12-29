@@ -6,6 +6,7 @@ rust_library(
     srcs = [
         "src/image.rs",
         "src/lib.rs",
+        "src/transfer.rs",
     ],
     crate_name = "pectin_graphics_layout",
     edition = "2024",

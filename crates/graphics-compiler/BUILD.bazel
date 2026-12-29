@@ -47,6 +47,7 @@ COMPILER_SRCS = [
     "src/shadow_ffi.rs",
     "src/shadow_ffi/acquisition.rs",
     "src/shadow_ffi/storage.rs",
+    "src/shadow_ffi/transfer.rs",
     "src/specialization.rs",
     "src/texture.rs",
     "src/texture/format.rs",

@@ -523,6 +523,17 @@ pub(crate) struct Transfers {
 }
 
 impl Transfers {
+    pub(crate) fn execute(
+        &self,
+        sync: impl FnOnce() -> bool,
+        mut submit: impl FnMut(u32, bool) -> bool,
+    ) -> bool {
+        (!self.sync || sync())
+            && self.levels[..self.count as usize]
+                .iter()
+                .all(|&level| submit(u32::from(level), self.chain))
+    }
+
     pub(crate) fn plan(levels: u32, mask: u32, no_sync: bool) -> Self {
         let mut result = Self::default();
         if levels <= 1 {

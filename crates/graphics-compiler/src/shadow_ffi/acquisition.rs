@@ -1,7 +1,8 @@
 //! Compute and render share one locked texture acquisition. Publish only
-//! pinned entries. Native code owns the GPU buffers and their surfaces.
+//! pinned entries. The backend retains the underlying GPU allocations.
 
 use super::storage::{self, Cache};
+use super::transfer;
 use crate::pass::Texture;
 use crate::shadow::cache::Entry;
 use crate::shadow::{
@@ -11,7 +12,11 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use pectin_graphics_layout::image::Miptree;
 
-type Surface = *const c_void;
+use pectin_graphics_layout::transfer::{
+    Buffer, Surface, miptree_base, raster_surface, uif_surface,
+};
+
+type Bound = *const c_void;
 
 pub(crate) struct Job<'a> {
     pub(crate) context: *mut c_void,
@@ -20,18 +25,30 @@ pub(crate) struct Job<'a> {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    wrap: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    wrap: unsafe extern "C" fn(*mut c_void, u32) -> *mut Buffer,
     cache: &'static storage::Ops,
-    allocate:
-        unsafe extern "C" fn(*mut c_void, u32, u32, Option<&Miptree>, *mut Allocation) -> bool,
-    fill: unsafe extern "C" fn(*mut c_void, *const Entry, u32, u32) -> bool,
-    destination: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    create_entry: unsafe extern "C" fn(*mut c_void) -> *mut Entry,
+    allocate: unsafe extern "C" fn(
+        *mut c_void,
+        u32,
+        u32,
+        Option<&Miptree>,
+        *mut Allocation,
+    ) -> *mut Buffer,
+    copy: unsafe extern "C" fn(*mut c_void, *const Entry, &Surface) -> transfer::Projection,
+    tfu: &'static transfer::Ops,
+    create_entry: unsafe extern "C" fn(*mut c_void, &Surface) -> *mut Entry,
     clock: *mut u64,
     begin: unsafe extern "C" fn(*mut c_void, &Texture, &Selection, u32),
-    finish: unsafe extern "C" fn(*mut c_void, &Selection, Reservation, u32) -> Surface,
+    finish: unsafe extern "C" fn(
+        *mut c_void,
+        &Selection,
+        Reservation,
+        u32,
+        &Surface,
+        Option<&Surface>,
+    ) -> Bound,
     views: unsafe extern "C" fn(*mut c_void, &mut super::Views) -> u32,
-    existing: unsafe extern "C" fn(*mut c_void, u32) -> Surface,
+    existing: unsafe extern "C" fn(*mut c_void, u32) -> Bound,
 }
 
 #[repr(C)]
@@ -50,8 +67,8 @@ struct Reservation {
 const _: () = {
     assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, wrap) == 0 && offset_of!(Ops, cache) == 8);
-    assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, fill) == 24);
-    assert!(offset_of!(Ops, destination) == 32 && offset_of!(Ops, create_entry) == 40);
+    assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, copy) == 24);
+    assert!(offset_of!(Ops, tfu) == 32 && offset_of!(Ops, create_entry) == 40);
     assert!(offset_of!(Ops, clock) == 48 && offset_of!(Ops, begin) == 56);
     assert!(offset_of!(Ops, finish) == 64 && offset_of!(Ops, views) == 72);
     assert!(offset_of!(Ops, existing) == 80);
@@ -71,12 +88,27 @@ struct Native<'a> {
     texture: &'a Texture,
     entry: *mut Entry,
     bytes: u32,
+    format: u32,
+    source: Option<Surface>,
+    destination: Surface,
+}
+
+impl Native<'_> {
+    fn raster(&self, bo: *mut Buffer) -> Surface {
+        let t = self.texture;
+        raster_surface(bo, t.offset, t.width, t.height, t.pitch, self.format)
+    }
 }
 
 impl Storage for Native<'_> {
     fn wrap(&mut self) -> bool {
         // SAFETY: Deferred requests retain the pass and source binding.
-        unsafe { (self.ops.wrap)(self.context, self.texture.source_span()) }
+        let bo = unsafe { (self.ops.wrap)(self.context, self.texture.source_span()) };
+        if bo.is_null() {
+            return false;
+        }
+        self.source = Some(self.raster(bo));
+        true
     }
 
     fn slots(&self, slots: &mut [Slot; CAPACITY]) {
@@ -92,28 +124,50 @@ impl Storage for Native<'_> {
         let best = self.cache.best(need);
         // SAFETY: The job owns the destination and copies the borrowed layout.
         // The callback fills the disjoint output on success.
-        if !unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) } {
+        let bo = unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) };
+        if bo.is_null() {
             return None;
         }
+        self.destination = match tree {
+            Some(tree) => miptree_base(tree, bo, 0, self.format),
+            None => uif_surface(bo, 0, self.texture.width, self.texture.height, self.format),
+        };
         self.bytes = allocation.bytes;
         Some(allocation)
     }
 
     fn fill(&mut self, mask: u32) -> bool {
-        // SAFETY: Either a retained entry or the newly allocated destination
-        // supplies the surface. No borrow of cache metadata overlaps the fill.
-        unsafe { (self.ops.fill)(self.context, self.entry, mask, self.texture.source_span()) }
+        // Compute uses a synchronous, stack-local raster wrapper matching
+        // wrap_bo_ex. The source is never written by this submission.
+        let span = self.texture.source_span();
+        let mut bo = Buffer {
+            handle: self.texture.handle,
+            offset: self.texture.va,
+            size: if span == 0 { u32::MAX } else { span },
+            no_sync: self.texture.gpu_clean != 0,
+            no_post_sync: true,
+            client_mapped: self.texture.handle != 0,
+            ..Buffer::default()
+        };
+        let source = self.raster(&raw mut bo);
+        // SAFETY: Either the selected entry or our new allocation retains
+        // the destination through this copy. No cache metadata borrow
+        // overlaps the submission. The source wrapper lives until return.
+        unsafe {
+            let copy = (self.ops.copy)(self.context, self.entry, &self.destination);
+            copy.run(self.ops.tfu, &source, mask)
+        }
     }
 
     fn recycle(&mut self) {
         // SAFETY: A failed new fill leaves the destination owned by this job.
-        unsafe { self.cache.give((self.ops.destination)(self.context)) }
+        unsafe { self.cache.give(self.destination.bo.cast()) }
     }
 
     fn create_entry(&mut self) {
         // SAFETY: The job owns a complete destination. Native code returns
         // null or a fresh initialized entry, unpublished until we return.
-        self.entry = unsafe { (self.ops.create_entry)(self.context) };
+        self.entry = unsafe { (self.ops.create_entry)(self.context, &self.destination) };
     }
 
     fn entry(&mut self) -> Option<&mut Entry> {
@@ -128,7 +182,7 @@ impl Job<'_> {
     /// Hold the compiler lock. Lend a current pass with up to 32 live views
     /// and the exclusive scratch required by acquire. The surface remains
     /// valid only until this job ends or splits.
-    pub(crate) unsafe fn render(&self, texture: &Texture, format: u32) -> Surface {
+    pub(crate) unsafe fn render(&self, texture: &Texture, format: u32) -> Bound {
         let mut copies = [MaybeUninit::uninit(); 32];
         // SAFETY: Sample the current job after any split. The callback
         // writes exactly count complete records and retains no pointers.
@@ -147,7 +201,7 @@ impl Job<'_> {
     /// # Safety
     /// Hold the compiler lock and provide the exclusive scratch required
     /// by acquire, including one unused compute reference at slot.
-    pub(crate) unsafe fn compute(&self, texture: &Texture, format: u32, slot: u32) -> Surface {
+    pub(crate) unsafe fn compute(&self, texture: &Texture, format: u32, slot: u32) -> Bound {
         // SAFETY: The dispatcher reserves a separate slot for each new copy.
         unsafe { self.acquire(texture, format, slot, false) }
     }
@@ -157,7 +211,7 @@ impl Job<'_> {
     /// satisfy mfcs_shadow.h. Callbacks never unwind. Begin may lend the
     /// immutable texture and key to the job only through Finish. Its output
     /// slot is exclusive and survives all storage operations.
-    unsafe fn acquire(&self, texture: &Texture, format: u32, slot: u32, render: bool) -> Surface {
+    unsafe fn acquire(&self, texture: &Texture, format: u32, slot: u32, render: bool) -> Bound {
         // SAFETY: The lock covers selection, any compaction and publication.
         let cache = unsafe { Cache::locked(self.ops.cache) };
         let key = Key::new(texture, format);
@@ -173,6 +227,9 @@ impl Job<'_> {
             texture,
             entry,
             bytes: 0,
+            format,
+            source: None,
+            destination: Surface::default(),
         };
         // SAFETY: Only the selected or freshly allocated node can advance
         // this clock. Native callbacks leave it untouched.
@@ -189,6 +246,15 @@ impl Job<'_> {
         let result = Reservation { entry, status };
         // SAFETY: Finish consumes the result and drops both input pointers,
         // retaining only the pinned surface or the owned uncached buffer.
-        unsafe { (self.ops.finish)(self.context, &selection, result, slot) }
+        unsafe {
+            (self.ops.finish)(
+                self.context,
+                &selection,
+                result,
+                slot,
+                &storage.destination,
+                storage.source.as_ref(),
+            )
+        }
     }
 }

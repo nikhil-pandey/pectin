@@ -20,16 +20,44 @@ _Static_assert(sizeof(struct pectin_job_view) == 28 && _Alignof(struct pectin_jo
                offsetof(struct pectin_job_view, pitch) == 8 && offsetof(struct pectin_job_view, width) == 12 &&
                offsetof(struct pectin_job_view, height) == 16 && offsetof(struct pectin_job_view, format) == 20 &&
                offsetof(struct pectin_job_view, levels) == 24, "pectin_job_view");
-struct pectin_shadow_transfers {
-   uint8_t levels[PECTIN_SHADOW_LEVELS], count;
-   bool chain, sync;
+/* A locked copy borrows the destination and the selected raster levels
+ * through the last synchronous callback. A queued submission returns a
+ * receipt to store by mip index. Keep the optional receipt array and
+ * diagnostic buffer writable and disjoint from all inputs. */
+struct mf_surface;
+struct mf_bo;
+struct mf_miptree;
+struct mf_submit_tfu;
+struct pectin_shadow_copy {
+   const struct mf_surface *destination;
+   const struct mf_miptree *tree;
+   const uint32_t *offsets, *pitches;
+   uint64_t *receipts;
+   char *error;
+   size_t capacity;
+   uint32_t width, height, format, levels;
 };
-_Static_assert(sizeof(struct pectin_shadow_transfers) == 18 && _Alignof(struct pectin_shadow_transfers) == 1 &&
-               offsetof(struct pectin_shadow_transfers, levels) == 0 && offsetof(struct pectin_shadow_transfers, count) == 15 &&
-               offsetof(struct pectin_shadow_transfers, chain) == 16 && offsetof(struct pectin_shadow_transfers, sync) == 17,
-               "pectin_shadow_transfers");
-/* Validate the surface layout and level count (at most PECTIN_SHADOW_LEVELS) before planning. */
-struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
+enum { SHADOW_SYNC_FAILED, SHADOW_LEVEL_FAILED, SHADOW_BASE_FAILED };
+struct pectin_tfu_ops {
+   uint64_t (*begin)(const struct pectin_shadow_copy *, const struct mf_surface *, bool detailed);
+   bool (*sync)(const struct mf_bo *);
+   void (*record)(uint64_t, uint64_t, uint64_t, uint32_t, uint32_t);
+   uint64_t (*submit)(const struct mf_submit_tfu *, bool queued);
+   void (*report)(const struct pectin_shadow_copy *, uint8_t failure, uint32_t level, uint32_t width, uint32_t height);
+   void (*finish)(uint64_t start);
+};
+_Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin_shadow_copy) == 8 &&
+               offsetof(struct pectin_shadow_copy, destination) == 0 && offsetof(struct pectin_shadow_copy, tree) == 8 &&
+               offsetof(struct pectin_shadow_copy, offsets) == 16 && offsetof(struct pectin_shadow_copy, pitches) == 24 &&
+               offsetof(struct pectin_shadow_copy, receipts) == 32 && offsetof(struct pectin_shadow_copy, error) == 40 &&
+               offsetof(struct pectin_shadow_copy, capacity) == 48 && offsetof(struct pectin_shadow_copy, width) == 56 &&
+               offsetof(struct pectin_shadow_copy, height) == 60 && offsetof(struct pectin_shadow_copy, format) == 64 &&
+               offsetof(struct pectin_shadow_copy, levels) == 68, "pectin_shadow_copy");
+_Static_assert(sizeof(struct pectin_tfu_ops) == 48 && _Alignof(struct pectin_tfu_ops) == 8 &&
+               offsetof(struct pectin_tfu_ops, begin) == 0 && offsetof(struct pectin_tfu_ops, sync) == 8 &&
+               offsetof(struct pectin_tfu_ops, record) == 16 && offsetof(struct pectin_tfu_ops, submit) == 24 &&
+               offsetof(struct pectin_tfu_ops, report) == 32 && offsetof(struct pectin_tfu_ops, finish) == 40,
+               "pectin_tfu_ops");
 
 /* Under g_lock, lend the copied cursor exclusively. Each slot retains its
  * flag and optional cache pin through fill. The copied state excludes dirty
@@ -53,7 +81,8 @@ struct pectin_copy_ops {
    uint32_t (*destination)(void *reader, uint32_t slot);
    uint64_t (*retire_step)(void *reader, uint8_t step, uint64_t value);
    struct pectin_access (*access)(void *context, uint32_t index);
-   bool (*fill)(void *context, uint32_t index, bool queued, uint32_t mask);
+   struct pectin_shadow_copy (*copy)(void *context, uint32_t index, bool queued, struct mf_surface *source);
+   const struct pectin_tfu_ops *tfu;
 };
 _Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_copy_state) == 4 &&
                offsetof(struct pectin_copy_state, destination) == 0 && offsetof(struct pectin_copy_state, pending) == 4 &&
@@ -64,10 +93,11 @@ _Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_copy_slot) == 8 &&
                offsetof(struct pectin_copy_slot, state) == 0 && offsetof(struct pectin_copy_slot, needs_copy) == 16 &&
                offsetof(struct pectin_copy_slot, entry) == 24, "pectin_copy_slot");
-_Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_copy_ops) == 56 && _Alignof(struct pectin_copy_ops) == 8 &&
                offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
                offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, retire_step) == 24 &&
-               offsetof(struct pectin_copy_ops, access) == 32 && offsetof(struct pectin_copy_ops, fill) == 40,
+               offsetof(struct pectin_copy_ops, access) == 32 && offsetof(struct pectin_copy_ops, copy) == 40 &&
+               offsetof(struct pectin_copy_ops, tfu) == 48,
                "pectin_copy_ops");
 
 struct pectin_bo_pool {
@@ -110,7 +140,6 @@ _Static_assert(sizeof(struct pectin_shadow_acquisition) == 8 && _Alignof(struct 
                offsetof(struct pectin_shadow_acquisition, layout) == 4 &&
                offsetof(struct pectin_shadow_acquisition, deferred) == 5 &&
                offsetof(struct pectin_shadow_acquisition, hit) == 6, "pectin_shadow_acquisition");
-struct mf_miptree;
 struct pectin_shadow_selection {
    struct pectin_shadow_key key;
    struct shadow_cache_ent *entry;
@@ -122,7 +151,6 @@ struct pectin_shadow_selection {
  * initialized metadata. Each pooled BO has a single owner. The callbacks
  * project native state, compact the BO pool or free transferred allocations.
  * No callback retains a borrow or changes either table independently. */
-struct mf_bo;
 struct pectin_cache_ops {
    struct shadow_cache_ent *(*entries)[RP_SHADOW_CACHE_MAX];
    uint32_t *count;
@@ -203,7 +231,9 @@ void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
  * A miss may compact the table before allocation. Acquire the selected
  * pooled buffer before changing the pool again.
  * Allocation reports the actual pooled BO size and current cache totals.
- * Fill uses a selected surface or the allocation if entry is null.
+ * Copy uses a selected surface or the new Rust surface if entry is null.
+ * Wrap retains the source in the pass. Finish copies all required surface
+ * descriptors before the borrowed Rust records expire.
  * create_entry returns an unpublished, initialized entry or null. Rust
  * publishes a new pin on SHADOW_READY. SHADOW_REUSED retains a live pin.
  * The callbacks are synchronous and must not retain scratch pointers. */
@@ -218,19 +248,19 @@ struct pectin_shadow_result {
    struct shadow_cache_ent *entry;
    uint8_t status;
 };
-struct mf_surface;
 struct pectin_shadow_ops {
-   bool (*wrap)(void *context, uint32_t span);
+   struct mf_bo *(*wrap)(void *context, uint32_t span);
    const struct pectin_cache_ops *cache;
-   bool (*allocate)(void *context, uint32_t need, uint32_t best, const struct mf_miptree *tree,
-                    struct pectin_shadow_allocation *allocation);
-   bool (*fill)(void *context, const struct shadow_cache_ent *entry, uint32_t mask, uint32_t span);
-   struct mf_bo *(*destination)(void *context);
-   struct shadow_cache_ent *(*create_entry)(void *context);
+   struct mf_bo *(*allocate)(void *, uint32_t need, uint32_t best, const struct mf_miptree *,
+                             struct pectin_shadow_allocation *);
+   struct pectin_shadow_copy (*copy)(void *, const struct shadow_cache_ent *, const struct mf_surface *);
+   const struct pectin_tfu_ops *tfu;
+   struct shadow_cache_ent *(*create_entry)(void *, const struct mf_surface *);
    uint64_t *clock;
    void (*begin)(void *, const struct mfcs_texture *, const struct pectin_shadow_selection *, uint32_t slot);
    const struct mf_surface *(*finish)(void *, const struct pectin_shadow_selection *, struct pectin_shadow_result,
-                                      uint32_t slot);
+                                      uint32_t slot, const struct mf_surface *destination,
+                                      const struct mf_surface *source);
    uint32_t (*views)(void *, struct pectin_job_view copies[32]);
    const struct mf_surface *(*existing)(void *, uint32_t slot);
 };
@@ -239,8 +269,8 @@ _Static_assert(sizeof(struct pectin_shadow_allocation) == 16 && _Alignof(struct 
                offsetof(struct pectin_shadow_allocation, bytes) == 12, "pectin_shadow_allocation");
 _Static_assert(sizeof(struct pectin_shadow_ops) == 88 && _Alignof(struct pectin_shadow_ops) == 8 &&
                offsetof(struct pectin_shadow_ops, wrap) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
-               offsetof(struct pectin_shadow_ops, allocate) == 16 && offsetof(struct pectin_shadow_ops, fill) == 24 &&
-               offsetof(struct pectin_shadow_ops, destination) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40 &&
+               offsetof(struct pectin_shadow_ops, allocate) == 16 && offsetof(struct pectin_shadow_ops, copy) == 24 &&
+               offsetof(struct pectin_shadow_ops, tfu) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40 &&
                offsetof(struct pectin_shadow_ops, clock) == 48 && offsetof(struct pectin_shadow_ops, begin) == 56 &&
                offsetof(struct pectin_shadow_ops, finish) == 64 && offsetof(struct pectin_shadow_ops, views) == 72 &&
                offsetof(struct pectin_shadow_ops, existing) == 80,
@@ -277,6 +307,17 @@ _Static_assert(sizeof(struct pectin_shadow_removals) == 68 && _Alignof(struct pe
                offsetof(struct pectin_shadow_removals, index) == 4, "pectin_shadow_removals");
 
 /* Only the standalone shadow comparison archive exports these operations. */
+struct pectin_shadow_transfers {
+   uint8_t levels[PECTIN_SHADOW_LEVELS], count;
+   bool chain, sync;
+};
+_Static_assert(sizeof(struct pectin_shadow_transfers) == 18 && _Alignof(struct pectin_shadow_transfers) == 1 &&
+               offsetof(struct pectin_shadow_transfers, levels) == 0 && offsetof(struct pectin_shadow_transfers, count) == 15 &&
+               offsetof(struct pectin_shadow_transfers, chain) == 16 && offsetof(struct pectin_shadow_transfers, sync) == 17,
+               "pectin_shadow_transfers");
+/* Validate the surface layout and level count (at most PECTIN_SHADOW_LEVELS) before planning. */
+struct pectin_shadow_transfers pectin_shadow_transfers(uint32_t levels, uint32_t mask, bool no_sync);
+
 /* The arrays have 32 slots. Only the indicated prefixes must be initialized.
  * Lookup returns UINT32_MAX for a miss. Budget counts missing texture units. */
 uint32_t pectin_job_lookup(const struct pectin_job_view copies[32], uint32_t count, struct pectin_job_view view);

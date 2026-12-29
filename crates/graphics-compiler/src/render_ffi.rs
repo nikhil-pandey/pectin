@@ -655,12 +655,6 @@ extern "C" fn pectin_render_unsampled(
     render::draw::unsampled(fragment, vertex, textures, sampled)
 }
 
-// SAFETY: Sole value-only implementation of pectin_render_trace_size.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_trace_size(width: u32, height: u32) -> bool {
-    render::draw::trace_size(width, height)
-}
-
 use crate::render::templates::{self, Header};
 
 type TemplateOp = unsafe extern "C" fn(*mut c_void, templates::Step) -> bool;

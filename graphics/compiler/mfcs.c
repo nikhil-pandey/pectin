@@ -1388,8 +1388,6 @@ struct shadow_request {
    const struct mfcs_texture *texture;
    const struct pectin_shadow_key *key;
    struct mf_miptree mt;
-   struct mf_bo *src;
-   struct mf_surface dst;
    char *err;
    size_t err_size;
 };
@@ -4787,54 +4785,119 @@ shadow_cache_unpin_locked(struct shadow_cache_ent *ent)
 }
 #endif
 
+#if 0 /* Retain the original TFU copy loop at 8995a54 for upstream comparison. */
 static int
 tfu_fill_shadow_locked(const struct mf_surface *src_l0, const struct mf_surface *dst_l0,
                        uint32_t levels, uint32_t copy_mask, const uint32_t level_offset[MFCS_MAX_LEVELS],
                        const uint32_t level_pitch[MFCS_MAX_LEVELS], const struct mf_miptree *mt,
                        uint32_t width, uint32_t height, uint32_t mtl, uint64_t *receipts, char *err, size_t err_size)
 {
-   if (mf_perf_tracing() && pectin_render_trace_size(width, height))
+   if (mf_perf_tracing() && width >= 1280 && height >= 720)
       mf_perf_trace("S%u.%u/f%u/%ux%u/l%u/c%u", src_l0->bo->handle, src_l0->offset, mtl, width, height,
                     levels, (unsigned)src_l0->bo->no_sync);
    const uint64_t t0 = mf_perf_now_ns();
-   const struct pectin_shadow_transfers plan = pectin_shadow_transfers(levels, copy_mask, src_l0->bo->no_sync);
-   bool ok = true;
-   if (plan.sync && g_dev.ops->bo_sync && !g_dev.ops->bo_sync(g_dev.backend, src_l0->bo)) {
-      snprintf(err, err_size, "mip chain source cache sync failed (%ux%u, format %u)", width, height, mtl);
-      ok = false;
-   }
-   for (unsigned i = 0; ok && i < plan.count; ++i) {
-      const uint32_t l = plan.levels[i];
-      struct mf_surface raster, tiled;
-      const struct mf_surface *src = src_l0, *dst = dst_l0;
-      if (plan.chain) {
-         mf_surface_init_miptree_level(&tiled, dst_l0->bo, 0, mt, l, dst_l0->format);
-         mf_surface_init_raster(&raster, src_l0->bo, level_offset[l], tiled.width, tiled.height, level_pitch[l],
-                                src_l0->format);
-         src = &raster;
-         dst = &tiled;
+   struct mf_submit_tfu tfu;
+   if (levels > 1) {
+      /* Sync the source raster BO once before the mip loop instead of
+       * re-syncing on every level (dst is an unmapped UIF shadow with no_sync=true). */
+      if (!src_l0->bo->no_sync && g_dev.ops->bo_sync &&
+          !g_dev.ops->bo_sync(g_dev.backend, src_l0->bo)) {
+         snprintf(err, err_size, "mip chain source cache sync failed (%ux%u, format %u)", width, height, mtl);
+         mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
+         return 0;
       }
-      struct mf_submit_tfu tfu;
-      ok = mf_tfu_raster_to_uif(&g_dev, src, dst, &tfu);
-      if (ok) {
-         if (plan.chain && tfu.bo_handles[1])
+      for (uint32_t l = 0; l < levels; l++) {
+         if (!(copy_mask & (1u << l)))
+            continue;
+         struct mf_surface src, dst;
+         mf_surface_init_miptree_level(&dst, dst_l0->bo, 0, mt, l, dst_l0->format);
+         mf_surface_init_raster(&src, src_l0->bo, level_offset[l], dst.width, dst.height, level_pitch[l],
+                                src_l0->format);
+         if (!mf_tfu_raster_to_uif(&g_dev, &src, &dst, &tfu)) {
+            snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst.width,
+                     dst.height, mtl);
+            mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
+            return 0;
+         }
+         if (tfu.bo_handles[1])
             tfu.bo_pre_nosync_mask |= (1u << 1);
-         if (receipts) {
-            receipts[l] = mf_iokit_submit_tfu_async(g_kio_used, &tfu);
-            ok = receipts[l] != 0;
-         } else {
-            ok = g_dev.ops->submit_tfu(g_dev.backend, &tfu);
+         if (receipts ? !(receipts[l] = mf_iokit_submit_tfu_async(g_kio_used, &tfu))
+                      : !g_dev.ops->submit_tfu(g_dev.backend, &tfu)) {
+            snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst.width,
+                     dst.height, mtl);
+            mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
+            return 0;
          }
       }
-      if (!ok && plan.chain)
-         snprintf(err, err_size, "mip level %u copy for sampling failed (%ux%u, format %u)", l, dst->width,
-                  dst->height, mtl);
-      else if (!ok)
-         snprintf(err, err_size, "texture copy for sampling failed (%ux%u, format %u)", width, height, mtl);
+      mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
+      return 1;
+   }
+   bool ok = mf_tfu_raster_to_uif(&g_dev, src_l0, dst_l0, &tfu);
+   if (ok && receipts)
+      ok = (receipts[0] = mf_iokit_submit_tfu_async(g_kio_used, &tfu)) != 0;
+   else if (ok)
+      ok = g_dev.ops->submit_tfu(g_dev.backend, &tfu);
+   if (!ok) {
+      snprintf(err, err_size, "texture copy for sampling failed (%ux%u, format %u)", width, height, mtl);
+      mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
+      return 0;
    }
    mf_perf_record_shadow_tfu(mf_perf_now_ns() - t0);
-   return ok;
+   return 1;
 }
+#endif
+
+static uint64_t
+shadow_tfu_begin(const struct pectin_shadow_copy *copy, const struct mf_surface *source, bool detailed)
+{
+   if (mf_perf_tracing() && detailed)
+      mf_perf_trace("S%u.%u/f%u/%ux%u/l%u/c%u", source->bo->handle, source->offset, copy->format,
+                    copy->width, copy->height, copy->levels, (unsigned)source->bo->no_sync);
+   return mf_perf_now_ns();
+}
+
+static bool
+shadow_tfu_sync(const struct mf_bo *source)
+{
+   return !g_dev.ops->bo_sync || g_dev.ops->bo_sync(g_dev.backend, source);
+}
+
+static uint64_t
+shadow_tfu_submit(const struct mf_submit_tfu *tfu, bool queued)
+{
+   return queued ? mf_iokit_submit_tfu_async(g_kio_used, tfu) : g_dev.ops->submit_tfu(g_dev.backend, tfu);
+}
+
+static void
+shadow_tfu_report(const struct pectin_shadow_copy *copy, uint8_t failure, uint32_t level, uint32_t width, uint32_t height)
+{
+   switch (failure) {
+   case SHADOW_SYNC_FAILED:
+      snprintf(copy->error, copy->capacity, "mip chain source cache sync failed (%ux%u, format %u)",
+               width, height, copy->format);
+      break;
+   case SHADOW_LEVEL_FAILED:
+      snprintf(copy->error, copy->capacity, "mip level %u copy for sampling failed (%ux%u, format %u)",
+               level, width, height, copy->format);
+      break;
+   case SHADOW_BASE_FAILED:
+      snprintf(copy->error, copy->capacity, "texture copy for sampling failed (%ux%u, format %u)",
+               width, height, copy->format);
+      break;
+   default: abort();
+   }
+}
+
+static void
+shadow_tfu_finish(uint64_t start)
+{
+   mf_perf_record_shadow_tfu(mf_perf_now_ns() - start);
+}
+
+static const struct pectin_tfu_ops shadow_tfu_ops = {
+   .begin = shadow_tfu_begin, .sync = shadow_tfu_sync, .record = mfcs_perf_add_sync,
+   .submit = shadow_tfu_submit, .report = shadow_tfu_report, .finish = shadow_tfu_finish,
+};
 
 #if 0 /* The compute controller releases acquired slots in Rust. */
 static void
@@ -5664,14 +5727,17 @@ rp_copy_access(void *data, uint32_t index)
    return (struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id, sh->src.bo->shared_read};
 }
 
-static bool
-rp_copy_fill(void *data, uint32_t index, bool queued, uint32_t mask)
+static struct pectin_shadow_copy
+rp_copy_inputs(void *data, uint32_t index, bool queued, struct mf_surface *source)
 {
-   struct rp_completion *job = data;
+   const struct rp_completion *job = data;
    struct rp_shadow *sh = &job->pass->shadow[index];
-   return tfu_fill_shadow_locked(&sh->src, &sh->dst, sh->levels, mask, sh->level_offset, sh->level_pitch,
-                                 &sh->mt, sh->width, sh->height, sh->mtl, queued ? sh->receipts : NULL,
-                                 job->err, job->err_size);
+   *source = sh->src;
+   return (struct pectin_shadow_copy){
+      .destination = &sh->dst, .tree = &sh->mt, .offsets = sh->level_offset, .pitches = sh->level_pitch,
+      .receipts = queued ? sh->receipts : NULL, .error = job->err, .capacity = job->err_size,
+      .width = sh->width, .height = sh->height, .format = sh->mtl, .levels = sh->levels,
+   };
 }
 
 static struct pectin_copy_cursor
@@ -5683,7 +5749,7 @@ rp_copy_cursor(void *data)
 
 static const struct pectin_copy_ops rp_copy_ops = {
    .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
-   .retire_step = rp_retire_step, .access = rp_copy_access, .fill = rp_copy_fill,
+   .retire_step = rp_retire_step, .access = rp_copy_access, .copy = rp_copy_inputs, .tfu = &shadow_tfu_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -6415,62 +6481,46 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
 }
 #endif
 
-static bool
+static struct mf_bo *
 shadow_wrap_source(void *data, uint32_t span)
 {
-   struct shadow_request *job = data;
+   const struct shadow_request *job = data;
    const struct mfcs_texture *bt = job->texture;
-   job->src = rp_wrap_ex(job->pass, bt->handle, bt->va, span, bt->gpu_clean != 0, true, bt->owned_bo);
-   if (job->src && bt->surface_id)
-      job->src->surface_id = bt->surface_id;
-   return job->src != NULL;
+   struct mf_bo *src = rp_wrap_ex(job->pass, bt->handle, bt->va, span, bt->gpu_clean != 0, true, bt->owned_bo);
+   if (src && bt->surface_id)
+      src->surface_id = bt->surface_id;
+   return src;
 }
 
-static bool
+static struct mf_bo *
 shadow_allocate(void *data, uint32_t need, uint32_t best, const struct mf_miptree *tree,
                 struct pectin_shadow_allocation *allocation)
 {
    struct shadow_request *job = data;
-   const struct pectin_shadow_key *key = job->key;
    struct mf_bo *bo = rp_bo_acquire_locked(need, false, "mfrp_tex", best);
    if (!bo)
-      return false;
-   if (tree) {
+      return NULL;
+   if (tree)
       job->mt = *tree;
-      mf_surface_init_miptree_level(&job->dst, bo, 0, tree, 0, key->format);
-   } else {
-      mf_surface_init_uif(&job->dst, bo, 0, key->width, key->height, key->format);
-   }
    *allocation = (struct pectin_shadow_allocation){g_shadow_cache_bytes, g_shadow_cache_n, bo->size};
-   return true;
+   return bo;
 }
 
-static bool
-shadow_fill(void *data, const struct shadow_cache_ent *entry, uint32_t mask, uint32_t span)
-{
-   struct shadow_request *job = data;
-   const struct mfcs_texture *bt = job->texture;
-   const struct pectin_shadow_key *raster = entry ? &entry->key : job->key;
-   const struct mf_miptree *tree = entry ? &entry->mt : &job->mt;
-   const struct mf_surface *dst = entry ? &entry->dst : &job->dst;
-   struct mf_bo src_bo;
-   struct mf_surface source;
-   wrap_bo_ex(&src_bo, bt->handle, bt->va, span, bt->gpu_clean != 0, true);
-   mf_surface_init_raster(&source, &src_bo, bt->offset, bt->width, bt->height, bt->pitch, job->key->format);
-   return tfu_fill_shadow_locked(&source, dst, job->key->levels, mask, raster->level_offset,
-                                 raster->level_pitch, tree, bt->width, bt->height, bt->pixel_format,
-                                 NULL, job->err, job->err_size);
-}
-
-static struct mf_bo *
-shadow_destination(void *data)
+static struct pectin_shadow_copy
+shadow_copy_inputs(void *data, const struct shadow_cache_ent *entry, const struct mf_surface *fresh)
 {
    const struct shadow_request *job = data;
-   return job->dst.bo;
+   const struct mfcs_texture *bt = job->texture;
+   const struct pectin_shadow_key *raster = entry ? &entry->key : job->key;
+   return (struct pectin_shadow_copy){
+      .destination = entry ? &entry->dst : fresh, .tree = entry ? &entry->mt : &job->mt,
+      .offsets = raster->level_offset, .pitches = raster->level_pitch, .error = job->err, .capacity = job->err_size,
+      .width = bt->width, .height = bt->height, .format = bt->pixel_format, .levels = job->key->levels,
+   };
 }
 
 static struct shadow_cache_ent *
-shadow_create_entry(void *data)
+shadow_create_entry(void *data, const struct mf_surface *destination)
 {
    const struct shadow_request *job = data;
    struct shadow_cache_ent *entry = calloc(1, sizeof(*entry));
@@ -6478,7 +6528,7 @@ shadow_create_entry(void *data)
       entry->key = *job->key;
       entry->surface_id = job->texture->surface_id;
       entry->mt = job->mt;
-      entry->dst = job->dst;
+      entry->dst = *destination;
    }
    return entry;
 }
@@ -6495,14 +6545,12 @@ shadow_begin(void *data, const struct mfcs_texture *bt, const struct pectin_shad
       mf_perf_record_shadow_miss();
    job->texture = bt;
    job->key = &selection->key;
-   job->src = NULL;
-   job->dst = (struct mf_surface){0};
    job->mt = (struct mf_miptree){0};
 }
 
 static const struct mf_surface *
 shadow_finish(void *data, const struct pectin_shadow_selection *selection, struct pectin_shadow_result result,
-              uint32_t slot)
+              uint32_t slot, const struct mf_surface *fresh, const struct mf_surface *source)
 {
    struct shadow_request *job = data;
    const struct mfcs_texture *bt = job->texture;
@@ -6512,12 +6560,14 @@ shadow_finish(void *data, const struct pectin_shadow_selection *selection, struc
    char *err = job->err;
    size_t err_size = job->err_size;
    struct shadow_cache_ent *entry = result.entry;
+   struct mf_surface dst;
    switch (result.status) {
    case SHADOW_READY:
+      dst = *fresh;
       break;
    case SHADOW_REUSED:
-      job->dst = entry->dst;
-      job->dst.levels = selection->key.levels;
+      dst = entry->dst;
+      dst.levels = selection->key.levels;
       if (selection->plan.hit)
          mf_perf_record_shadow_hit();
       else
@@ -6541,8 +6591,8 @@ shadow_finish(void *data, const struct pectin_shadow_selection *selection, struc
       struct cs_shadow_ref *compute = &job->compute[slot];
       compute->cache_ent = entry;
       if (!entry)
-         compute->uncached_bo = job->dst.bo;
-      compute->dst = job->dst;
+         compute->uncached_bo = dst.bo;
+      compute->dst = dst;
       return &compute->dst;
    }
 
@@ -6555,12 +6605,12 @@ shadow_finish(void *data, const struct pectin_shadow_selection *selection, struc
    sh->height = bt->height;
    sh->mtl = bt->pixel_format;
    sh->levels = selection->key.levels;
-   sh->dst = job->dst;
+   sh->dst = dst;
    sh->cache_ent = entry;
    sh->needs_copy = selection->plan.deferred;
    if (selection->plan.deferred) {
       const struct pectin_shadow_key *raster = entry ? &entry->key : &selection->key;
-      mf_surface_init_raster(&sh->src, job->src, bt->offset, bt->width, bt->height, bt->pitch, selection->key.format);
+      sh->src = *source;
       sh->mt = entry ? entry->mt : job->mt;
       memcpy(sh->level_offset, raster->level_offset, sizeof(sh->level_offset));
       memcpy(sh->level_pitch, raster->level_pitch, sizeof(sh->level_pitch));
@@ -6588,7 +6638,7 @@ shadow_existing(void *data, uint32_t slot)
 
 static const struct pectin_shadow_ops shadow_ops = {
    .wrap = shadow_wrap_source, .cache = &rp_cache_ops,
-   .allocate = shadow_allocate, .fill = shadow_fill, .destination = shadow_destination,
+   .allocate = shadow_allocate, .copy = shadow_copy_inputs, .tfu = &shadow_tfu_ops,
    .create_entry = shadow_create_entry, .clock = &g_shadow_lru, .begin = shadow_begin, .finish = shadow_finish,
    .views = shadow_views, .existing = shadow_existing,
 };
@@ -6879,7 +6929,7 @@ rp_draw_params(struct rp_draw_context *ctx)
    struct mfrp_pipeline *p = st->pipeline;
    struct rp_variant *v = ctx->v;
    if (mf_perf_tracing()) {
-      if (pectin_render_trace_size(ps->width, ps->height)) {
+      if (ps->width >= 1280 && ps->height >= 720) {
          const unsigned b = p->nattrs ? p->attr_buf[0] : 0;
          mf_perf_trace("V%u/i%u/p%u/f%u/a%u,%u,%u,%u/%s/q%u", dr->vertex_count, dr->indexed, dr->primitive,
                        (unsigned)p->qc_fixed_position, b, p->attr_off[0], p->layout[b].stride, p->attr_comps[0],

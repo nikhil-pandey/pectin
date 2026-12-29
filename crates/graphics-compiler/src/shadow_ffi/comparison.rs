@@ -189,3 +189,10 @@ unsafe extern "C" fn pectin_test_shadow(
         unsafe { job.compute(texture, format, 0) }
     }
 }
+
+// SAFETY: Unique by-value implementation in mfcs_shadow.h. The caller
+// has validated the mip layout against MFCS_MAX_LEVELS.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_shadow_transfers(levels: u32, mask: u32, no_sync: bool) -> shadow::Transfers {
+    shadow::Transfers::plan(levels, mask, no_sync)
+}

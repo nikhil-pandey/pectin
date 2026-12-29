@@ -11,6 +11,13 @@ It also supplies format sizes, render target blend support and the mip chain sha
 Block sizes are 1, 2, 4, 8 or 16 bytes. Each microtile holds 64 bytes. Rounding functions require a positive
 unit. Size queries use the original unsigned 32-bit rounding and wrapping rules.
 
+The [transfer module](src/transfer.rs) builds raster and tiled surface descriptors and encodes V3D 7.1 TFU
+requests. The caller supplies initialized buffer metadata separately. The encoder copies opaque buffer
+pointers into descriptors without dereferencing them and returns synchronization counts with the request.
+The [compiler](../graphics-compiler/src/shadow_ffi/transfer.rs), [compositor](../graphics-v3d/src/compositor.rs)
+and [GPU diagnostic](../graphics-v3d/src/diagnostic.rs) share this encoder. Each records the counts on the
+V3D backend that owns the buffers.
+
 Stencil dimensions are in sample pixels. Four samples double each dimension before layout. A zero dimension
 returns pitch zero. Even a 1 × 1 stencil mip needs a full padded UIF S8 image. The pitch in bytes is rounded
 up to 64 bytes. Combined depth and stencil images hold two equal halves, each large enough for the padded

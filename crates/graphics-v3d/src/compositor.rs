@@ -174,8 +174,8 @@ pub unsafe fn copy_blur(dev: *mut c_void, src: &Surface, bo: *mut c_void) -> Opt
     let dst = crate::job::uif_surface(bo.cast(), 0, src.width, src.height, RGBA16F);
     // SAFETY: Both BOs have stable metadata during transfer preparation.
     let (input, output) = unsafe { (src.bo.as_ref()?, dst.bo.as_ref()?) };
-    let transfer = crate::job::transfer(src, &dst, input, output)?;
-    transfer.record_sync();
+    let transfer = pectin_graphics_layout::transfer::transfer(src, &dst, input, output)?;
+    transfer.record_sync(crate::device_ffi::record_sync);
     // SAFETY: Producer waits retired outstanding writes. The slot remains
     // unavailable to other GPU or CPU users until submission returns.
     unsafe { job_ffi::submit_tfu(dev.cast(), &transfer.submit) }.then_some(dst)

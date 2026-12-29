@@ -6,8 +6,9 @@
 )]
 
 use crate::abi::{Buffer, Device, SubmitTfu};
-use crate::device_ffi::record_sync;
-use crate::job::{self, Block, Miptree, Surface};
+use crate::job::{self, Block, Surface};
+#[cfg(any(test, feature = "prepared-test"))]
+use pectin_graphics_layout::image::Miptree;
 
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
 // function. Format and tiling enums use the native 32-bit integer ABI.
@@ -94,6 +95,7 @@ unsafe extern "C" fn mf_surface_init_raster(
 /// # Safety
 /// Lend an exclusive, aligned mf_miptree output for the duration of the call.
 // SAFETY: Unique mfv3d.h export with the native descriptor layout.
+#[cfg(any(test, feature = "prepared-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_miptree_layout(
     out: *mut Miptree,
@@ -113,6 +115,7 @@ unsafe extern "C" fn mf_miptree_layout(
 /// Supply the initialized tree from mf_miptree_layout and a distinct, exclusive
 /// mf_surface output. The caller retains ownership of the buffer.
 // SAFETY: Unique mfv3d.h export with the native descriptor layouts.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_surface_init_miptree_level(
     out: *mut Surface,
@@ -123,7 +126,13 @@ unsafe extern "C" fn mf_surface_init_miptree_level(
     format: u32,
 ) {
     // SAFETY: The tree is aligned and shared read-only for this call.
-    let surface = job::miptree_surface(unsafe { &*tree }, bo, base, level, format);
+    let surface = pectin_graphics_layout::transfer::miptree_surface(
+        unsafe { &*tree },
+        bo,
+        base,
+        level,
+        format,
+    );
     // SAFETY: Initialize the exclusive output without reading its prior contents.
     unsafe { out.write(surface.unwrap_or_default()) }
 }
@@ -133,6 +142,7 @@ unsafe extern "C" fn mf_surface_init_miptree_level(
 /// buffer metadata. They may share a buffer. Supply a disjoint, exclusive
 /// mf_submit_tfu output. No mappings are read and no work is submitted.
 // SAFETY: Unique mfv3d.h export with the native descriptor layouts.
+#[cfg(any(test, feature = "tfu-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_tfu_raster_to_uif(
     _dev: *mut Device,
@@ -147,21 +157,13 @@ unsafe extern "C" fn mf_tfu_raster_to_uif(
     let (Some(input), Some(output)) = (unsafe { (src.bo.as_ref(), dst.bo.as_ref()) }) else {
         return false;
     };
-    let Some(transfer) = job::transfer(src, dst, input, output) else {
+    let Some(transfer) = pectin_graphics_layout::transfer::transfer(src, dst, input, output) else {
         return false;
     };
     // SAFETY: The caller lends the entire output. Leave it untouched on rejection.
     unsafe { out.write(transfer.submit) }
-    transfer.record_sync();
+    transfer.record_sync(crate::device_ffi::record_sync);
     true
-}
-
-impl job::Transfer {
-    pub(crate) fn record_sync(&self) {
-        if self.synced != 0 || self.skipped != 0 {
-            record_sync(0, self.synced, self.skipped, 0, 0);
-        }
-    }
 }
 
 #[cfg(not(test))]

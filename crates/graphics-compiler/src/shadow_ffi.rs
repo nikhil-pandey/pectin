@@ -5,12 +5,14 @@ pub(crate) mod acquisition;
 #[cfg(feature = "comparison")]
 mod comparison;
 pub(crate) mod storage;
+mod transfer;
 
 use crate::resources::retirement;
 use crate::shadow::cache::Entry;
-use crate::shadow::{self, CopyState, JobView};
+use crate::shadow::{CopyState, JobView};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
+use pectin_graphics_layout::transfer::Surface;
 
 pub(crate) type Views = [MaybeUninit<JobView>; 32];
 
@@ -20,13 +22,6 @@ pub(crate) unsafe fn active(views: &Views, count: u32) -> &[JobView] {
     let prefix = &views[..count as usize];
     // SAFETY: The caller initialized the entire checked prefix.
     unsafe { prefix.assume_init_ref() }
-}
-
-// SAFETY: Unique by-value implementation in mfcs_shadow.h. The caller
-// has validated the mip layout against MFCS_MAX_LEVELS.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_shadow_transfers(levels: u32, mask: u32, no_sync: bool) -> shadow::Transfers {
-    shadow::Transfers::plan(levels, mask, no_sync)
 }
 
 #[repr(C)]
@@ -43,17 +38,19 @@ pub(crate) struct CopyOps {
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     retire_step: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
     access: unsafe extern "C" fn(*mut c_void, u32) -> crate::resources::Access,
-    fill: unsafe extern "C" fn(*mut c_void, u32, bool, u32) -> bool,
+    copy: unsafe extern "C" fn(*mut c_void, u32, bool, &mut Surface) -> transfer::Projection,
+    tfu: &'static transfer::Ops,
 }
 
 const _: () = {
     assert!(size_of::<CopySlot>() == 32 && align_of::<CopySlot>() == 8);
     assert!(offset_of!(CopySlot, state) == 0 && offset_of!(CopySlot, needs_copy) == 16);
     assert!(offset_of!(CopySlot, entry) == 24);
-    assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
+    assert!(size_of::<CopyOps>() == 56 && align_of::<CopyOps>() == 8);
     assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
     assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, retire_step) == 24);
-    assert!(offset_of!(CopyOps, access) == 32 && offset_of!(CopyOps, fill) == 40);
+    assert!(offset_of!(CopyOps, access) == 32 && offset_of!(CopyOps, copy) == 40);
+    assert!(offset_of!(CopyOps, tfu) == 48);
 };
 
 /// # Safety
@@ -91,8 +88,15 @@ pub(crate) unsafe fn copy_shadows(
                 || pending.wait(unsafe { (ops.access)(context, index) }),
                 // SAFETY: The pin survives a wait. End the borrow before fill.
                 || unsafe { slot.entry.as_ref() }.map_or(0, Entry::dirty_levels),
-                // SAFETY: Native code owns the live surfaces and receipt slots.
-                |queued, mask| unsafe { (ops.fill)(context, index, queued, mask) },
+                |queued, mask| {
+                    let mut source = Surface::default();
+                    // SAFETY: The pass still owns this source and destination.
+                    // Only queued copies supply writable receipt slots.
+                    unsafe {
+                        let copy = (ops.copy)(context, index, queued, &mut source);
+                        copy.run(ops.tfu, &source, mask)
+                    }
+                },
             );
             let Some(remaining) = remaining else {
                 return false;

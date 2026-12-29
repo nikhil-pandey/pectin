@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod image;
+pub mod transfer;
 
 pub const PAGE_BYTES: u32 = 4096;
 // A UIF row is four 256-byte blocks. The cache spans eight pages.

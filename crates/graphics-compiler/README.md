@@ -46,8 +46,13 @@ an entry, runs the [reservation](src/shadow.rs) and publishes any new pin using 
 Native code records a miss before allocation and counts a reused entry only after pinning succeeds. It retains
 the V3D surfaces and GPU buffer handles. Render can defer a copy until the job needs it. Compute finishes the
 copy before binding its surface and releases only the acquired slots if a later unit fails.
-The compiler and V3D use the same [Rust layout functions](../graphics-layout/src/image.rs) for blocks, stencil
-storage, mip chains and tiled surfaces.
+
+[Shadow copies](src/shadow_ffi/transfer.rs) use the same [image layout](../graphics-layout/src/image.rs)
+and [TFU encoder](../graphics-layout/src/transfer.rs) as V3D. A deferred copy reads the retained surfaces
+after pending writers finish. A mip chain synchronizes its source once when required, then submits the
+selected levels in order. A failed queued submission stores a zero receipt. An encoding failure leaves
+that receipt untouched. Both stop the copy at the first failed level. The native adapter submits the
+encoded requests to the existing backend and records the original timing and diagnostics.
 
 [Buffer and shadow lifetime](src/shadow_ffi/storage.rs) is shared by compute, render and pending jobs.
 An eviction immediately removes the entry from lookup. The last reader returns its buffer to the pool.

@@ -9,21 +9,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 pub(crate) const MAX_JOB_BOS: usize = 64;
 
-#[repr(C)]
-pub(crate) struct Buffer {
-    pub handle: u32,
-    pub offset: u32,
-    pub size: u32,
-    pub map: *mut c_void,
-    pub no_sync: bool,
-    pub no_post_sync: bool,
-    pub client_mapped: bool,
-    pub shared_read: bool,
-    pub binning: bool,
-    pub upload_bytes: u32,
-    pub name: [u8; 32],
-    pub surface_id: u32,
-}
+pub(crate) use pectin_graphics_layout::transfer::{Buffer, SubmitTfu};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -41,23 +27,6 @@ pub(crate) struct SubmitCl {
     pub bo_nosync_mask: u64,
     pub bo_upload_bytes: [u32; MAX_JOB_BOS],
     pub prefer_userspace_sync: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct SubmitTfu {
-    pub icfg: u32,
-    pub iia: u32,
-    pub iis: u32,
-    pub ica: u32,
-    pub iua: u32,
-    pub ioa: u32,
-    pub ios: u32,
-    pub coef: [u32; 4],
-    pub v71_ioc: u32,
-    pub bo_handles: [u32; 4],
-    pub bo_pre_nosync_mask: u32,
-    pub bo_post_nosync_mask: u32,
 }
 
 #[repr(C)]
@@ -123,18 +92,7 @@ pub(crate) struct Device {
 
 // Match the assertions in tests/graphics/{offline,device}_parity.c.
 const _: () = {
-    assert!(size_of::<Buffer>() == 72 && align_of::<Buffer>() == 8);
-    assert!(offset_of!(Buffer, handle) == 0);
-    assert!(offset_of!(Buffer, offset) == 4);
-    assert!(offset_of!(Buffer, size) == 8);
-    assert!(offset_of!(Buffer, map) == 16);
-    assert!(offset_of!(Buffer, no_sync) == 24);
-    assert!(offset_of!(Buffer, name) == 36);
-    assert!(offset_of!(Buffer, surface_id) == 68);
     assert!(size_of::<SubmitCl>() == 568 && align_of::<SubmitCl>() == 8);
-    assert!(size_of::<SubmitTfu>() == 72 && align_of::<SubmitTfu>() == 4);
-    assert!(offset_of!(SubmitTfu, icfg) == 0 && offset_of!(SubmitTfu, iis) == 8);
-    assert!(offset_of!(SubmitTfu, ios) == 24 && offset_of!(SubmitTfu, v71_ioc) == 44);
     assert!(size_of::<SubmitCsd>() == 312 && align_of::<SubmitCsd>() == 8);
     assert!(size_of::<BackendOps>() == 72 && align_of::<BackendOps>() == 8);
     assert!(offset_of!(BackendOps, bo_alloc) == 0);

@@ -161,8 +161,9 @@ impl Surface<'_> {
         // SAFETY: Each immutable descriptor retains its own initialized BO.
         // No mapping is read or written while preparing the transfer.
         let (src, dst) = unsafe { (self.buffer.bo.as_ref(), output.buffer.bo.as_ref()) };
-        let transfer = job::transfer(&self.image, &output.image, src, dst)?;
-        transfer.record_sync();
+        let transfer =
+            pectin_graphics_layout::transfer::transfer(&self.image, &output.image, src, dst)?;
+        transfer.record_sync(crate::device_ffi::record_sync);
         Some(Transfer {
             context: self.buffer.context,
             submit: transfer.submit,
