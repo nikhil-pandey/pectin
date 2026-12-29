@@ -307,6 +307,12 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `057a8de`, ten Rust and seven native edits changed both keys. At `5e98037`, 18 Rust and
+nine native edits changed both keys. At `274b010`, the two settings each covered 1,227 inputs,
+including 740 crate files. All 24 Rust and 11 native edits changed the key. The 139 exclusions,
+including [the vertex fixture entries](../crates/graphics-metal/src/vertex_ffi/comparison.rs),
+had no effect.
+
 At `038f707`, 16 Rust and eight native edits changed both keys among 1,218 inputs. At `60e328f`,
 23 Rust and ten native edits changed both keys among 1,221 inputs, including 734 crate files.
 Neither key changed for edits to the 138 exclusions.

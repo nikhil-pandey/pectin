@@ -153,6 +153,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Tuning](../crates/driver-sdhci/src/bus.rs) and [retry](../crates/driver-sdhci/src/retry.rs) | At `2a32b02` and `60e328f`, Rust began driving CMD6, CMD19 and CMD12. Six calls gave way to one retry entry. | Compare card removal, retuning and speed changes under load. |
 | [Mip selection](../crates/graphics-metal/src/sampling.rs) | At `288b9aa`, both AIR encoders began sharing mip projection with Rust texture code. | Check fractional filtering, alpha planes and inaccessible mappings. |
 | [Vertex reuse](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) | At `038f707`, prediction and final selection stopped calling the native lender wrapper. | Compare simultaneous completion, failed workers and shader reuse. |
+| [SD transfers](../crates/driver-sdhci/src/engine.rs) | At `687344d` and `274b010`, negotiation began using Rust retry and both engines began calling transfer planning directly. | Compare direct DMA, retries and card replacement during reinitialization. |
+| [Vertex projection](../crates/graphics-metal/src/vertex/project.rs) | At `057a8de`, the single-record and diameter exports moved to comparisons. [P101](issues/fixed/101-vertex-diagnostics.md) fixed the log reader. | Verify triangle rejection, point size and line coverage. |
+| [Compute variants](../crates/graphics-compiler/src/compiler_ffi/cache.rs) | At `ed5d2c5`, the compiler dropped from 132 to 125 production names. The storage span and timing update are direct calls. | Check cached failures, uneven workgroups and timing on both architectures. |
 
 ### Changes after d970067
 

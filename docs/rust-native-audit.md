@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `ed5d2c5`, [compute dispatch](../crates/graphics-compiler/src/compiler_ffi/cache.rs) began
+resolving each box under the compiler lock. Retain failed nodes. Hoist before reading shared memory
+requirements and placing the image block. Resolve every variant before changing scratch storage.
+The C adapter still manipulates Mesa objects, submits work and reports errors. The
+[variant fixture](../tests/graphics/test_variant_nir.c) now selects the comparison archive.
+
 At `038f707`, [vertex reuse](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
 began searching the locked variant list directly. Only completed, successful variants can lend a
 vertex program. The first search checks the fragment inputs, the final search checks the compiled
@@ -246,6 +252,12 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `057a8de`, [projection](../crates/graphics-metal/src/vertex/project.rs) took over indexed
+vertex reads, transforms, validity and expansion to triangles. Rejected vertices supply only the
+first UV pair. At `5e98037`, [the logger](issues/fixed/101-vertex-diagnostics.md) began respecting
+that contract. The inherited [stride calculation](issues/open/097-vertex-attribute-offset.md)
+remains unchanged. Both native and Rust paths retain the original bounds checks on the selected record.
 
 At `288b9aa`, Rust began selecting [texture levels](../crates/graphics-metal/src/sampling.rs)
 for transfers, views, WindowServer surfaces and both AIR encoders. Level zero can exist without

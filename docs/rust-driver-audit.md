@@ -268,6 +268,13 @@ The table already counts these functions.
   took over CMD12, retuning, health and speed reduction. Count a command only once across recovery.
   Check both card identity and capacity after initialization and restore the original read-only state.
   The native driver still owns each DMA or programmed transfer and the initialization callback.
+- **SD transfers.** At `687344d`, [negotiation](../crates/driver-sdhci/src/bus.rs) began reading
+  one or four sectors twice through Rust retry. Retain the first snapshot at byte 4096 in the
+  controller buffer. Nested recovery uses distinct command and response storage. At `274b010`,
+  [the engines](../crates/driver-sdhci/src/engine.rs) took over register sequencing and timeouts.
+  Finish writing the descriptor table before cache maintenance. A programmed block error
+  acknowledges status without reading command diagnostics. The controller retains mapped memory,
+  volatile block transfers, barriers, timers and kernel logging.
 - **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
   handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
   every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations

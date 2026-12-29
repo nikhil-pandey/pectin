@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `274b010`.** The 26 hosted and freestanding driver
+archives agree on 494 names, including 15 from SDHCI. Both [transfer engines](../crates/driver-sdhci/src/engine.rs)
+use the command and descriptor code directly. The standalone scatter path calls `pectin_sdhci_adma`.
+Neither `pectin_sdhci_transfer` nor `pectin_sdhci_describe` remains in the archives.
+
 **December 29, 2026 · Linux ARM64 · `60e328f`.** All three builds of the 26 driver archives
 agree on 495 names. At `2a32b02`, SD tuning replaced `pectin_sdhci_start` with `pectin_sdhci_tune`.
 At `60e328f`, [recovery](../crates/driver-sdhci/src/ffi/retry.rs) replaced that intermediate entry
@@ -82,6 +87,8 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After NVMe admin at `7891679`, checked at `326e738` | 460 | 459 | 1 | 716 |
 | After SD tuning at `2a32b02`, checked at `038f707` | 460 | 459 | 1 | 714 |
 | After SD retries at `60e328f` | 455 | 454 | 1 | 708 |
+| After verification reads at `687344d`, checked at `5e98037` | 455 | 454 | 1 | 710 |
+| After SD transfer engines at `274b010` | 454 | 453 | 1 | 708 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -143,6 +150,13 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `ed5d2c5`, [compute dispatch](../crates/graphics-compiler/src/compiler_ffi/cache.rs) took over
+variant lookup, storage spans and timing. Production and comparison expose 125 and 217 names.
+The native compiler imports 100 `pectin_*` functions with diagnostics off and 103 with them on.
+The mixed scan at `274b010` found 25 roots and 260 possible pairs. Of these, 73 end in `pectin_*`
+with 41 distinct final native calls. The [variant fixture](../tests/graphics/test_variant_nir.c)
+calls private helpers through the comparison archive.
 
 At `038f707`, [vertex selection](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
 retired `pectin_vs_lender`. Production and comparison expose 132 and 216 names. The native object
@@ -340,6 +354,11 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `057a8de`, [vertex projection](../crates/graphics-metal/native/projection.h) added four calls.
+The [single-record and point diameter entries](../crates/graphics-metal/src/vertex_ffi/comparison.rs)
+are comparison-only. Both device architectures import 55 Metal operations with either diagnostic setting.
+The [geometry fixture](../tests/graphics/test_geometry.c) links the comparison archive.
 
 At `288b9aa`, [mip selection](../crates/graphics-metal/native/sampling.h) added five calls.
 Both Metal targets consume 53 Rust functions in both diagnostic configurations. The platform
@@ -746,6 +765,12 @@ At `038f707`, all 17 possible negotiation returns used a single card verificatio
 each reach `pectin_sdhci_retry`. That entry has 11 candidates through transfers or reinitialization.
 Block submission still has 16 through SD and NVMe. These counts stop at the first Rust function.
 Consolidating operations can move an edge to a new caller even as the total falls.
+
+At `057a8de` and `5e98037`, the driver scan found 39 pairs after the same metadata exclusion.
+Negotiation now uses retry in Rust. Both entries receive the same operations table, so both now
+reach the same 11 candidates. At `274b010`, two transfer helpers left each set. Both configurations
+reported 35 pairs. Negotiation and retry each have nine destinations through `init_card_locked`.
+Inspection has one and block submission has 16. The direct scans still found zero pairs.
 
 ### Boundaries that still have native consumers
 
