@@ -1,10 +1,12 @@
-//! Playback policy from drivers/audio/{hdmi_audio_format.hpp,hdmi_audio_bcm2712.cpp}
+//! Playback policy from drivers/audio/{hdmi_audio_format.hpp,hdmi_audio_bcm2712.cpp,hdmi_audio_iokit.cpp}
 //! and clock recovery from drivers/display/hdmi_packets.hpp.
 //! See Project Malum (https://github.com/Cam396/ProjectMalum/commit/bf11e5c)
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
 
 use crate::sink::{BITS, CHANNELS, LpcmRates};
+use crate::transport::RING_FRAMES;
+use core::mem::MaybeUninit;
 
 /// Generated at compile time alongside the display clock checks.
 #[repr(C)]
@@ -20,11 +22,100 @@ pub struct PcmRate {
 pub type Rates = [PcmRate; 7];
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct StreamFormat {
     pub hz: u32,
     pub channels: u8,
     pub bits: u8,
+}
+
+// IOAudioTypes.h on Darwin ARM64. The driver tag is zero on output and
+// ignored on input, even when the caller hasn't set it.
+#[repr(C)]
+pub struct AudioFormat {
+    pub channels: u32,
+    pub format: u32,
+    pub representation: u32,
+    pub depth: u8,
+    pub width: u8,
+    pub alignment: u8,
+    pub byte_order: u8,
+    pub mixable: u8,
+    pub driver_tag: MaybeUninit<u32>,
+}
+
+#[repr(C)]
+pub struct SampleRate {
+    pub whole: u32,
+    pub fraction: u32,
+}
+
+impl AudioFormat {
+    pub fn new(stream: StreamFormat) -> Self {
+        Self {
+            channels: u32::from(stream.channels),
+            format: u32::from_be_bytes(*b"lpcm"),
+            representation: u32::from_be_bytes(*b"sint"),
+            depth: stream.bits,
+            // Samples of 20 and 24 bits fill the high bits of a 32-bit word.
+            width: if stream.bits == 16 { 16 } else { 32 },
+            alignment: 1,
+            byte_order: 1,
+            mixable: 1,
+            driver_tag: MaybeUninit::new(0),
+        }
+    }
+
+    fn matches(&self, stream: StreamFormat) -> bool {
+        let expected = Self::new(stream);
+        self.channels == expected.channels
+            && self.format == expected.format
+            && self.representation == expected.representation
+            && self.depth == expected.depth
+            && self.width == expected.width
+            && self.alignment == expected.alignment
+            && self.byte_order == expected.byte_order
+            && self.mixable == expected.mixable
+    }
+
+    pub fn valid_buffer(&self, stream: StreamFormat, first: u32, count: u32) -> bool {
+        self.matches(stream) && first < RING_FRAMES && count <= RING_FRAMES - first
+    }
+}
+
+pub fn change(
+    table: &Rates,
+    sink: LpcmRates,
+    mut next: StreamFormat,
+    format: Option<&AudioFormat>,
+    rate: Option<&SampleRate>,
+) -> Option<StreamFormat> {
+    if let Some(format) = format {
+        next.channels = format.channels as u8;
+        next.bits = format.depth;
+        // Compare the original 32-bit count, including any truncated bits.
+        if !format.matches(next) {
+            return None;
+        }
+    }
+    if let Some(rate) = rate {
+        if rate.fraction != 0 {
+            return None;
+        }
+        next.hz = rate.whole;
+    }
+    supported_format(table, sink, next)?;
+    Some(next)
+}
+
+pub fn speaker_channels(sink: LpcmRates) -> u32 {
+    let mut speakers = 2;
+    for (masks, channels) in sink.rates.iter().zip(CHANNELS) {
+        if masks.iter().any(|&mask| mask != 0) {
+            speakers = u32::from(channels);
+        }
+    }
+    speakers
 }
 
 #[repr(C)]

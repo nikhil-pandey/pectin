@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 const BLOCK_FRAMES: u32 = 192;
-const RING_FRAMES: u32 = 64 * BLOCK_FRAMES;
+pub const RING_FRAMES: u32 = 64 * BLOCK_FRAMES;
 
 #[repr(C)]
 pub struct Subframe {

@@ -1,5 +1,6 @@
-//! C linkage for the adapters in native/. No register or DMA mapping crosses
-//! the boundary. The packet owner holds the display lock across each update.
+//! C linkage for native/ and the IOAudioFamily callbacks in hdmi_audio_iokit.cpp.
+//! Register and DMA mappings stay native. The packet owner holds the display
+//! lock across each update.
 #![allow(
     unsafe_code,
     reason = "C linkage, borrowed driver state and the kernel panic trap"
@@ -7,7 +8,7 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::format::{self, PcmRate, Rates, StreamFormat, StreamWords};
+use crate::format::{self, AudioFormat, PcmRate, Rates, SampleRate, StreamFormat, StreamWords};
 use crate::loan::Loan;
 use crate::sink::{self, LpcmRates};
 use crate::transport::{self, Subframe};
@@ -17,6 +18,14 @@ const _: () = {
     assert!(size_of::<LpcmRates>() == 9 && align_of::<LpcmRates>() == 1);
     assert!(size_of::<StreamFormat>() == 8 && align_of::<StreamFormat>() == 4);
     assert!(offset_of!(StreamFormat, channels) == 4 && offset_of!(StreamFormat, bits) == 5);
+    assert!(size_of::<AudioFormat>() == 24 && align_of::<AudioFormat>() == 4);
+    assert!(offset_of!(AudioFormat, channels) == 0 && offset_of!(AudioFormat, format) == 4);
+    assert!(offset_of!(AudioFormat, representation) == 8 && offset_of!(AudioFormat, depth) == 12);
+    assert!(offset_of!(AudioFormat, width) == 13 && offset_of!(AudioFormat, alignment) == 14);
+    assert!(offset_of!(AudioFormat, byte_order) == 15 && offset_of!(AudioFormat, mixable) == 16);
+    assert!(offset_of!(AudioFormat, driver_tag) == 20);
+    assert!(size_of::<SampleRate>() == 8 && align_of::<SampleRate>() == 4);
+    assert!(offset_of!(SampleRate, whole) == 0 && offset_of!(SampleRate, fraction) == 4);
     assert!(size_of::<StreamWords>() == 24 && align_of::<StreamWords>() == 4);
     assert!(offset_of!(StreamWords, config) == 4 && offset_of!(StreamWords, mapping) == 8);
     assert!(offset_of!(StreamWords, packet) == 12 && offset_of!(StreamWords, recovery_n) == 16);
@@ -31,6 +40,52 @@ const _: () = {
     assert!(offset_of!(Loan, original_enabled) == 1 && offset_of!(Loan, expected_enabled) == 2);
     assert!(offset_of!(Loan, token) == 4);
 };
+
+// SAFETY: IOAudioFamily receives the checked format record by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_format(stream: StreamFormat) -> AudioFormat {
+    AudioFormat::new(stream)
+}
+
+/// # Safety
+/// Lend the immutable seven-row table and any non-null request records,
+/// aligned and initialized except for the optional driver tag. The candidate
+/// stream must be an initialized, disjoint, exclusively writable copy.
+// SAFETY: format_changed owns its stack copy throughout the synchronous call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_change(
+    table: &Rates,
+    sink: LpcmRates,
+    stream: &mut StreamFormat,
+    format: Option<&AudioFormat>,
+    rate: Option<&SampleRate>,
+) -> bool {
+    let Some(next) = format::change(table, sink, *stream, format, rate) else {
+        return false;
+    };
+    *stream = next;
+    true
+}
+
+/// # Safety
+/// Lend an immutable, aligned callback format with all comparable fields set.
+// SAFETY: clip and erase check PCM and stream identity and a non-null format
+// before borrowing the record. No sample storage crosses this boundary.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_valid_buffer(
+    format: &AudioFormat,
+    stream: StreamFormat,
+    first: u32,
+    count: u32,
+) -> bool {
+    format.valid_buffer(stream, first, count)
+}
+
+// SAFETY: Only the sink's channel/rate masks are copied by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_speaker_channels(sink: LpcmRates) -> u32 {
+    format::speaker_channels(sink)
+}
 
 /// # Safety
 /// A non-null EDID must be readable and immutable through the call for
