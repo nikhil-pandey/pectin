@@ -23,7 +23,9 @@ contain active code, a required adapter and a comparison after one of its operat
 3. **Split the remaining mixed units by operation.** Start with a decision that has observable outputs, such as
    the full EDID mode list or a late Metal store action. Compare the complete result, including the first error
    and side-effect order. Leave device access, callbacks and ownership with their verified native caller.
-4. **Collect Pi evidence as ports land.** Begin with root selection, both USB controllers, login and restart.
+4. **Defer all Pi checks until the entire code migration and host checks are complete.** During each port,
+   record the pending workload and continue with the next port. In the final hardware pass on the 8 GB Pi 5,
+   begin with root selection, both USB controllers, login and restart.
    Run the [component workloads](../tests/pi/README.md#reference-board-verification-matrix) on the same verified
    image. Close individual rows as their evidence becomes available. A missing device blocks only its own checks.
 
@@ -293,7 +295,8 @@ for this migration can go when the last production, test and tool caller has mov
    input change and a comparison-only change, with Intel support on and off. Check the independent prebuilt
    [installation path](rust-host-tools.md#installer-and-drive-safety). Preserve credits and run `make test-notices`.
    [Rebuild and verify](runtime.md#build-and-verify) the kernel and signed bundle together. Record skipped slices.
-5. **Record the result.** Follow the [Pi evidence guide](../tests/pi/README.md#limits-and-recording-results).
+5. **Record host results with each port.** Leave hardware-dependent retirement pending. At the end of the
+   migration, follow the [Pi evidence guide](../tests/pi/README.md#limits-and-recording-results).
    Require the corresponding 8 GB Pi 5 result for each hardware-dependent operation before disconnecting a
    hardware workaround or runtime fallback. For an entirely host-side operation, document why Pi verification
    is **N/A** and leave dependent hardware checks open. Record blocking issues and the next check explicitly.

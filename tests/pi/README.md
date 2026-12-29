@@ -1,6 +1,7 @@
 # Verify Pectin on a Raspberry Pi 5
 
-Use the 8 GB Pi 5 as the reference board for the [Rust migration](../../docs/rust-migration.md#scope-and-status).
+Run this guide only after the entire [Rust code migration](../../docs/rust-migration.md#scope-and-status) and
+host checks are complete. Use the 8 GB Pi 5 as the reference board for final verification.
 The first run checks boot, login, CPU emulation and hardware rendering. A desktop alone cannot verify every port.
 Keep the [earlier hardware results](../../docs/status.md) separate from results for the build under test.
 

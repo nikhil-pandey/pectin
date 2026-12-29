@@ -35,6 +35,9 @@
     [Phase 22](rust-retirement.md) with every port. Keep comparison headers, fragments, test sources and branches
     in mixed files even after retirement. Only wrappers and declarations added solely for the Rust migration may
     be removed once unused. Keep their files.
+11. **Run all Pi hardware checks last.** Complete the entire code migration, host checks and production integration
+    first. Record pending workloads as you port each component. Keep hardware-dependent sign-off open until the
+    [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix).
 
 ## Scope and status
 
@@ -157,15 +160,23 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [ ] Compare [write-plan extents and ordering](rust-host-tools.md#next-independent-steps). Keep the independent
       Swift bounds checks. Move publication with the parent callers.
 - [ ] Compare [draw classification and late store actions](../crates/graphics-metal/README.md#device-source-map).
-      Investigate [P083](issues/open/083-metal-attachment-layers.md) separately. Check blits and rendering on the GPU.
-- [ ] Compare [reported modes](rust-driver-audit.md#display-and-hdmi-audio) on both HDMI ports across hot-plug
-      and refresh changes. Capture raw firmware replies, rail values, fan telemetry and GPIO loopbacks on the Pi.
-- [ ] Check [EL1 kept slots and scalar access](rust-driver-audit.md#early-boot-and-cpu-support), live exceptions
-      and boot of the translated kernel. Retain assembly for register state and faultable access.
+      Investigate [P083](issues/open/083-metal-attachment-layers.md) separately.
 - [ ] Verify the hosted ARM64 synthetic link on the tested revision. Qualify Rust sanitizer support before
       changing the stable compiler pin. Keep native sanitizer coverage in the meantime.
-- [ ] In parallel, run [reference board checks](#remaining-native-work-and-hardware-gates) on the 8 GB Pi 5.
-      Start with boot, USB input, root selection and graphical login. Record each subsystem workload separately.
+
+### Final Pi verification
+
+Only start these checks after completing all code migration and host validation. Use the
+[verification matrix](../tests/pi/README.md#reference-board-verification-matrix) for the full workload list.
+
+- [ ] Boot the integrated image on the 8 GB Pi 5. Check root selection, USB input, graphical login and restart.
+- [ ] Check [EL1 kept slots and scalar access](rust-driver-audit.md#early-boot-and-cpu-support), live exceptions
+      and boot of the translated kernel. Retain assembly for register state and faultable access.
+- [ ] Compare [reported modes](rust-driver-audit.md#display-and-hdmi-audio) on both HDMI ports across hot-plug
+      and refresh changes. Check GPU blits and rendering. Capture raw firmware replies, rail values, fan telemetry
+      and GPIO loopbacks.
+- [ ] Complete the [remaining subsystem checks](#remaining-native-work-and-hardware-gates). Record evidence and
+      review hardware-dependent retirement for each operation separately.
 
 ### Recommended end state
 
@@ -223,111 +234,83 @@ flowchart TD
     Pectin[Pectin Rust migration] --> Deprecate["22 · Continuous deprecation<br/>Trace consumers with every port"]
     Deprecate --> Inventory["22 · Check actual imports, tests and installer inputs"]
     Inventory --> Cleanup["Retire obsolete dependencies and selectors<br/>Keep C and C++ in place for upstream"]
-    Cleanup --> Finish["Sign off each operation after consumer review<br/>and applicable target checks"]
     Pectin --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
     Pectin --> Synthetic["0 · ARM64 link and full Wi-Fi object checked locally<br/>Hosted run pending"]
     C --> Sizing["2 and 4 · Direct HEVC buffer sizing"]
     Sizing --> Sessions["4 · Direct provider calls into Rust sessions"]
-    Sessions --> Pi
+    Sessions --> Code
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Cache["5 · Direct shader cache teardown"]
-    Cache --> Pi
+    Cache --> Code
     C --> Diagnostic["5 and 8 · Shared V3D buffers, surfaces and transfers"]
-    Diagnostic --> Pi
+    Diagnostic --> Code
     C --> CpuOps["9 · Flags, rounding, load extension and IRQ ownership"]
-    CpuOps --> Pi
     CpuOps --> FloatOperands["9 · Scalar and complex operands"]
-    FloatOperands --> Pi
+    FloatOperands --> Code
     C --> A76["9 · Shared A76 instruction selection"]
-    A76 --> Pi["8 GB Pi 5 · No hardware sign-off yet"]
+    A76 --> Code
     A76 --> HostOnly["9 · Original host.c retired<br/>Pi check inapplicable"]
     C --> Simulator["5 · Original V3D simulator retired<br/>Pi check inapplicable"]
     Simulator --> Retire
     HostOnly --> Retire
-    Pi --> Retire["Original C map · Final retirement<br/>2 of 38 recorded"]
-    Cleanup --> Retire
+    Finish --> Retire["Original C map · Final retirement<br/>2 of 38 recorded"]
 
     Pectin --> Tools["Tool resources moved<br/>Lab, CPU translator and GPU diagnostic"]
     Tools --> Native["10 · Native adapters moved<br/>9 files across 5 crates"]
     Native --> Resources["Remaining shared headers<br/>and component resources"]
 
     Pectin --> Fan["11 · Rust fan policy<br/>Host verified and linked"]
-    Fan --> FanPi["Pi 5 fan check pending<br/>Automatic control and RPM"]
     Fan --> FanPoll["11 · Polling and shared thermal hysteresis"]
-    FanPoll --> FanPi
-    FanPi --> Finish
+    FanPoll --> Code
     Fan --> RTC["11 · Rust clock policy<br/>Host verified and linked"]
-    RTC --> RtcPi["Pi 5 clock check pending<br/>Restart, battery and alarms"]
-    RtcPi --> Finish
     RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
-    Power --> PowerPi["Pi 5 power checks pending<br/>Clocks, readings and key events"]
     Power --> Samples["11 · Load, residency and rail samples"]
-    Samples --> PowerPi
-    PowerPi --> Finish
+    Samples --> Code
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
-    Identity --> IdentityPi["Pi 5 identity check pending<br/>System Information and About This Mac"]
     Identity --> Replies["12 · Memory and version replies"]
-    Replies --> IdentityPi
-    IdentityPi --> Finish
+    Replies --> Code
     Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
-    Header --> HeaderPi["Pi 5 header checks pending<br/>Pin access, UART loopback and bus transfers"]
     Header --> UartQueue["13 · Queue cursors and software flow control"]
     Header --> Edges["13 · GPIO edge counts and collection"]
-    Edges --> HeaderPi
-    UartQueue --> HeaderPi
+    Edges --> Code
+    UartQueue --> Code
     Header --> Targets["13 and 17 · I²C and SPI target discovery"]
     Header --> I2cTiming["13 · Direct I²C timing under the bus lock"]
-    I2cTiming --> HeaderPi
-    Targets --> HeaderPi
-    HeaderPi --> Finish
+    I2cTiming --> Code
+    Targets --> Code
     Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>I/O page ranges and startup"]
-    KernelPolicy --> KernelPi["Pi 5 checks pending<br/>Root disk, persistence, I/O and scanout"]
     KernelPolicy --> JournalEdits["14 · Journal reads, swaps and erasures"]
-    JournalEdits --> KernelPi
-    KernelPi --> Finish
+    JournalEdits --> Code
     KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
-    Connectivity --> ConnectivityPi["Pi 5 checks pending<br/>USB boot and input, Ethernet and pairing"]
-    ConnectivityPi --> Finish
     Connectivity --> Board["11–15 · Sensors, LED, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
     Media --> UvcPayload["16 · UVC control and bulk payload copies"]
-    UvcPayload --> DriverPi
+    UvcPayload --> Code
     Media --> Disks["17 · Boot selection, NVMe and SDHCI"]
     Disks --> Drivers["18 · Display and GPU policies"]
     Drivers --> EdidModes["18 · EDID mode lists and preferred timing"]
-    EdidModes --> DriverPi
+    EdidModes --> Code
     Drivers --> Radio["19 · Wi-Fi, SDIO and macOS network records"]
     Radio --> RadioBoot["15 and 19 · Radio boot data and firmware checks"]
-    RadioBoot --> DriverPi
+    RadioBoot --> Code
     Radio --> Skywalk["19 · Packet ring cursors and transmit priorities"]
-    Skywalk --> DriverPi
+    Skywalk --> Code
     Radio --> MetalTools["20 · Fixed shaders and arm64e preparation"]
     MetalTools --> MetalTexture["20 · Texture layout and allocation decisions"]
     MetalTexture --> Views["20 · Descriptor checks and texture views"]
     Views --> Blits["20 · Transfer plans and mip selection"]
-    Blits --> DriverPi
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
-    AttachmentPlan --> DriverPi
     AttachmentPlan --> Metal["20 · Draw decisions and command encoders"]
-    Views --> DriverPi
     C --> Damage["7 · Compositor surface damage"]
-    Damage --> Pi
-    MetalTexture --> DriverPi
-    MetalTools --> DriverPi["11–20 · Pi 5 component checks pending"]
-    DriverPi --> Finish
+    Damage --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Image layout and payload transfers"]
     ImageLayout --> DeviceTree["21 · Apple device tree and Stage 1 index"]
     DeviceTree --> Bank["21 · Initial CHRP v2 bank"]
-    Bank --> BootPi
+    Bank --> Code
     Resources --> Settings["21 · Per-drive boot settings for source builds"]
-    Settings --> BootPi
     Settings --> DriveMap["21 · Primary and backup GPT for source builds"]
-    DriveMap --> BootPi
     DriveMap --> Host["21 · Write planning and remaining host tools"]
-    DeviceTree --> BootPi
-    BootArgs --> BootPi["21 · Reference boot and serial checks pending"]
-    BootPi --> Finish
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
@@ -335,9 +318,33 @@ flowchart TD
     DriverExports --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Exclude obsolete installer inputs<br/>Track the Wi-Fi generator"]
     SourceKey --> Host
-    Coverage --> Finish
-    Metal --> DriverPi
-    Host --> Finish
+    Coverage --> Code
+    Metal --> Code
+    Host --> Code
+
+    Synthetic --> Code["All code migrated and integrated<br/>Host checks complete"]
+    Code --> FinalPi["Final hardware pass · 8 GB Pi 5<br/>Boot, USB, root selection, login and restart"]
+    FinalPi --> Pi["1–9 · Live CPU, GPU and playback checks pending"]
+    Pi --> Finish
+    FinalPi --> FanPi["Pi 5 fan check pending<br/>Automatic control and RPM"]
+    FanPi --> Finish
+    FinalPi --> RtcPi["Pi 5 clock check pending<br/>Restart, battery and alarms"]
+    RtcPi --> Finish
+    FinalPi --> PowerPi["Pi 5 power checks pending<br/>Clocks, readings and key events"]
+    PowerPi --> Finish
+    FinalPi --> IdentityPi["Pi 5 identity check pending<br/>System Information and About This Mac"]
+    IdentityPi --> Finish
+    FinalPi --> HeaderPi["Pi 5 header checks pending<br/>Pin access, UART loopback and bus transfers"]
+    HeaderPi --> Finish
+    FinalPi --> KernelPi["Pi 5 checks pending<br/>Root disk, persistence, I/O and scanout"]
+    KernelPi --> Finish
+    FinalPi --> ConnectivityPi["Pi 5 checks pending<br/>USB boot and input, Ethernet and pairing"]
+    ConnectivityPi --> Finish
+    FinalPi --> DriverPi["11–20 · Pi 5 component checks pending"]
+    DriverPi --> Finish
+    FinalPi --> BootPi["21 · Reference boot and serial checks pending"]
+    BootPi --> Finish
+    Finish["Review each hardware-dependent operation<br/>for final retirement"]
 
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
@@ -352,7 +359,7 @@ flowchart TD
     class Damage,Views,Targets,JournalEdits,ImageLayout,DeviceTree integrated
     class CpuOps,Samples,Replies,Blits,Bank,Settings integrated
     class FloatOperands,FanPoll,Edges,AttachmentPlan,DriveMap integrated
-    class DriverPi,BootPi,Synthetic,Retire pending
+    class Code,FinalPi,Finish,DriverPi,BootPi,Synthetic,Retire pending
     class Tools,Native moved
     class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi,ConnectivityPi pending
 ```
@@ -665,7 +672,8 @@ Record [final retirement](rust-retirement.md#verification-and-sign-off) per oper
 
 Green means a reviewed Rust implementation passed host checks and the production build selects it.
 Dashed edges lead to native adapters in the owning crate (blue).
-Purple marks host comparisons. Amber marks a pending hardware check. Uncolored components provide context.
+Purple marks host comparisons. Amber marks checks deferred to [final Pi verification](#final-pi-verification).
+Uncolored components provide context.
 The [retirement map](rust-retirement.md) records the remaining consumers. Only mark a port migrated after
 applicable target checks and retirement.
 
@@ -1000,7 +1008,8 @@ flowchart TD
     GPU --> V3D
     GPU --> Offline["V3D simulator<br/>Original C backend retired · Pi N/A"]
     OfflineTest[Offline callback workload] --> Offline
-    GpuPi["8 GB Pi 5 · Submission and readback pending"] --> Queue
+    AllPorts["All code migrated and host verified"] --> FinalPi["Final 8 GB Pi 5 verification<br/>Boot and all subsystem workloads"]
+    FinalPi --> GpuPi["Submission and readback pending"] --> Queue
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Damage[Surface damage, clipping and reset]
@@ -1060,7 +1069,7 @@ flowchart TD
     CodecPolicy -->|Kernel service ABI| Sizing
     PaceParity["Phase 22 · HEVC parity test"] --> Pace
     PaceParity --> PaceReference["Comparison only · pace.c"]
-    PacePi["8 GB Pi 5 · Signed bundle playback pending"] --> Engine
+    FinalPi --> PacePi["Signed bundle playback pending"] --> Engine
     Pace --> Time{Time to decode?}
     Time -->|No| Skip[Skip eligible picture]
     Time -->|Yes| Decoder[Parse parameters and slices, emit commands]
@@ -1081,7 +1090,7 @@ flowchart TD
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
     classDef pending fill:#ffe2a8,color:#382600
-    class PacePi,GpuPi pending
+    class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,PaceReference,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
     class DriverCases,HostHelpers comparison
@@ -1183,6 +1192,8 @@ Document any boundary change before implementing it.
 ## Migration record
 
 Advance individual components through **planned → in progress → host verified → target checked → migrated**.
+Leave hardware-dependent rows at **host verified** until [final Pi verification](#final-pi-verification).
+Pending Pi results do not block work on subsequent ports.
 Record Pi evidence for hardware-dependent work or a reason for **N/A** for host-only work. Track final retirement
 separately. Explain blockers and split rows when components advance independently. Record the exact source revision,
 change link, checks, hardware configuration and issue links. Keep raw logs and private inputs outside the repository.
@@ -2211,7 +2222,9 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
 - [ ] Update the [Phase 22 map](rust-retirement.md). Check production, comparison and packaging consumers, including
       direct includes and generated inputs. Remove obsolete dependencies and verify the result.
 - [ ] Resolve findings, rerun affected checks, record the evidence and commit the reviewed unit separately.
-- [ ] Record [final retirement](rust-retirement.md#verification-and-sign-off) after applicable target checks pass.
+- [ ] Record [final retirement](rust-retirement.md#verification-and-sign-off) for reviewed host-only operations
+      with Pi **N/A**. For hardware-dependent operations, list the workload for [final verification](#final-pi-verification)
+      and continue porting.
 
 ### How to port one component
 
@@ -2232,8 +2245,9 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
 6. **Deprecate as consumers move.** Follow [Phase 22](#phase-22--continuous-deprecation) throughout the port. Retire
    obsolete production dependencies and selection flags. Recheck the artifacts and keep the original C and C++
    implementations in place.
-7. **Verify on the target.** Validate hardware-dependent changes on the reference Pi 5 with 8 GB. Record the macOS
-   build, boot drive and relevant peripherals. Check other boards when available. Record final retirement separately.
+7. **Schedule target verification.** Defer every Pi workload until all ports and host checks are complete.
+   During the final pass, record the macOS build, boot drive and relevant peripherals on the 8 GB Pi 5.
+   Check other boards when available. Record final retirement separately.
 
 The pilot ports `media/hevc/src/pace.c` at `9811a22` to [pace.rs](../crates/hevc-decoder/src/pace.rs).
 The local macro in [ffi.rs](../crates/hevc-decoder/src/ffi.rs) forwards the three [pace.h](../media/hevc/src/pace.h)
@@ -2285,7 +2299,7 @@ algorithms when mapping the work. The largest remaining Objective-C unit is [Met
 The installer and build also use Python, Swift and shell. Follow the [target tree](#repository-layout) throughout.
 
 The order of phases 10–21 is provisional. Check actual dependencies before starting each phase. Run Phase 22
-alongside every port and keep hardware checks running alongside independent work. Apply the
+alongside every port. Defer all Pi checks to [final verification](#final-pi-verification). Apply the
 [same verification checklist](#verification-checklist-for-each-port) to each replacement. Define the file map
 before coding and create a package only when its first implementation lands.
 
@@ -2367,7 +2381,7 @@ Only the host workload used the standalone trip update entry.
 [Direct Rust checks](#host-comparisons-and-retired-dependencies) have since replaced it. The 26B131 runtime passed
 [verification](../tests/runtime.py) with the arm64 and arm64e Metal slices. The Intel slice was absent.
 
-**Next hardware check.** On the 8 GB Pi 5 with a working fan, follow the [cooling guide](cooling.md).
+**Final Pi check.** On the 8 GB Pi 5 with a working fan, follow the [cooling guide](cooling.md).
 Record the selected firmware curve, temperature, requested duty and actual RPM through warm-up and cooldown.
 Check manual ownership and return to automatic mode once two stable speeds have been observed.
 
@@ -2409,7 +2423,7 @@ clock checks with simulated kernel calls. With the native corrections through `4
 [startup](../tests/drivers/run_startup_tests.sh) and [fan](../tests/drivers/run_fan_tests.sh) suites passed.
 The 26B131 runtime passed verification with arm64 and arm64e Metal slices and no Intel slice.
 
-**Next hardware check.** On the 8 GB Pi 5, compare calendar and monotonic time across a warm restart and power
+**Final Pi check.** On the 8 GB Pi 5, compare calendar and monotonic time across a warm restart and power
 loss with and without a backup cell. Check the reported voltage, network time correction and preservation of an
 enabled firmware alarm. Follow the [battery and alarm guidance](runtime.md#device-trees).
 
@@ -2446,7 +2460,7 @@ ARM64 checks passed and all 25 production power entry points survived the link. 
 [verification](../tests/runtime.py) with arm64 and arm64e Metal slices. The optional Intel package was absent. A second kernel build produced byte-identical driver ELFs and
 kernelcaches. The only differences in the packed images were the 256 bytes of `/chosen/random-seed`.
 
-**Next hardware check.** On the 8 GB Pi 5, compare reported clock levels and time in each state during idle,
+**Final Pi check.** On the 8 GB Pi 5, compare reported clock levels and time in each state during idle,
 sustained load and cooldown. Check [power readings](cooling.md#power-readings) against the firmware response.
 Verify a short press produces one down and one up event with the correct hold duration.
 The [activity LED](../drivers/power/act_led.cpp) and remaining sensor integration still use native code.
@@ -2488,7 +2502,7 @@ unchanged [driver checks](../kernel/interfaces/build.py). The 26B131 driver link
 `.data` and `.bss` were unchanged. The runtime passed [verification](../tests/runtime.py) with arm64 and
 arm64e Metal slices. The optional Intel slice was absent.
 
-**Next hardware check.** On the 8 GB Pi 5, compare the model, board revision and processor in About This Mac
+**Final Pi check.** On the 8 GB Pi 5, compare the model, board revision and processor in About This Mac
 and System Information with the firmware board revision code. Check `housing-color` on `/chosen` against the
 board picture and `chip-revision` on `/arm-io` against the low byte of the logged BCM2712 product ID.
 
@@ -2552,7 +2566,7 @@ to all 11 Rust entry points. Relative to `5db2ca2`, `.text` grew by 1,280 bytes.
 `.data` and `.bss` were unchanged. The rebuilt runtime passed [verification](../tests/runtime.py) with arm64
 and arm64e Metal slices. The optional Intel slice was absent.
 
-**Next hardware check.** Run the [header workload](../tests/pi/header_io.c) on the 8 GB Pi 5 with the
+**Final Pi check.** Run the [header workload](../tests/pi/header_io.c) on the 8 GB Pi 5 with the
 [standard header configuration](header.md#controller-discovery). Start with nothing connected to the header.
 
 1. Run without arguments to check controller isolation and open UART0 at 115200 baud, 8N1.
@@ -2659,7 +2673,7 @@ Two 26B131 builds produced byte-identical drivers and kernelcaches. The runtime 
 [verification](../tests/runtime.py) with the existing arm64 and arm64e Metal slices. The optional Intel slice
 was absent.
 
-**Next hardware check.** On the 8 GB Pi 5, [capture a cold boot](../tests/pi/README.md#capture-the-first-boot)
+**Final Pi check.** On the 8 GB Pi 5, [capture a cold boot](../tests/pi/README.md#capture-the-first-boot)
 and a restart with the same prepared drive. Confirm that board discovery runs once per boot, the keystore matches
 the mounted root and `PectinNVMode` reports `persistent` on `PectinNVStoreEAN`. Check that the journal reloads
 after restart and the NVRAM controller registers and serves reads. Exercise register mappings with the
@@ -2754,7 +2768,7 @@ objects. The packed images differed only within the 256-byte `/chosen/random-see
 [verification](../tests/runtime.py) with the existing arm64 and arm64e Metal slices. The optional Intel
 slice was absent.
 
-**Next hardware checks.** On the 8 GB Pi 5, record the build, startup disk and attached devices for each run.
+**Final Pi checks.** On the 8 GB Pi 5, record the build, startup disk and attached devices for each run.
 
 1. [Capture an SD boot](../tests/pi/README.md#capture-the-first-boot) and check both `AppleUSBXHCIPCI`
    instances, the mounted root, keyboard and pointer input. Repeat with a USB startup disk and transfer files
