@@ -397,6 +397,7 @@ bool admin_command(NvmeDriver &d, protocol::Command cmd, uint64_t timeout_us,
 }
 #endif
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Offer the allocated host memory buffer. After a controller reset, MR tells
  * the controller that the same buffer returns with its contents intact. */
 bool enable_host_memory(NvmeDriver &d, bool returning) noexcept {
@@ -408,6 +409,7 @@ bool enable_host_memory(NvmeDriver &d, bool returning) noexcept {
     hmb.enabled = admin_command(d, protocol::host_memory(flags, pages, list, hmb.count), 1000000ULL);
     return hmb.enabled;
 }
+#endif
 
 /* Allocate up to the planned size in the largest chunks available, halving
  * the chunk size when contiguous memory runs short. */
@@ -415,6 +417,7 @@ void setup_host_memory(NvmeDriver &d) noexcept {
     const auto &info = d.info;
     uint32_t cap_mb = static_cast<uint32_t>(protocol::host_memory_default_cap >> 20);
     (void)kpi_PE_parse_boot_argn("pectin_nvme_hmb_mb", &cap_mb, sizeof(cap_mb));
+#ifdef PECTIN_CPP_REFERENCE
     const auto plan = protocol::plan_host_memory(info.hmpre_pages, info.hmmin_pages, info.hmminds_pages,
                                                  info.hmmaxd, uint64_t(cap_mb) << 20);
     if (!plan.target) {
@@ -450,6 +453,56 @@ void setup_host_memory(NvmeDriver &d) noexcept {
         hmb.release();
         return;
     }
+#else
+    auto &hmb = d.hmb;
+    QueuePort port{d, d.admin_q, 1000000};
+    const auto admin = port.admin();
+    const protocol::Memory memory{
+        &hmb,
+        [](void *ctx) noexcept -> uint64_t {
+            auto &list = static_cast<HostMemory *>(ctx)->list;
+            return list.alloc(protocol::page_size, protocol::page_size) ? list.phys : 0;
+        },
+        [](void *ctx, uint64_t bytes) noexcept -> uint64_t {
+            auto &hmb = *static_cast<HostMemory *>(ctx);
+            auto &chunk = hmb.chunks[hmb.count];
+            return chunk.alloc(static_cast<size_t>(bytes), protocol::page_size) ? chunk.phys : 0;
+        },
+        [](void *ctx, uint64_t address, uint32_t pages) noexcept {
+            auto &hmb = *static_cast<HostMemory *>(ctx);
+            auto *entry = hmb.list.as<volatile protocol::HostMemoryEntry>() + hmb.count;
+            entry->address = address;
+            entry->pages = pages;
+            entry->reserved = 0;
+            hmb.bytes += uint64_t(pages) * protocol::page_size;
+            ++hmb.count;
+        },
+        [](void *ctx) noexcept {
+            auto &hmb = *static_cast<HostMemory *>(ctx);
+            for (uint32_t i = 0; i < hmb.count; ++i) hmb.chunks[i].release();
+            hmb.count = 0;
+            hmb.bytes = 0;
+        },
+        platform::dsb_st,
+        &admin,
+    };
+    uint64_t target = 0;
+    const auto result = protocol::pectin_nvme_offer(&memory, info.hmpre_pages, info.hmmin_pages,
+        info.hmminds_pages, info.hmmaxd, uint64_t(cap_mb) << 20, &target);
+    if (result == protocol::Offer::disabled) {
+        if (info.hmpre_pages)
+            klog("[pectin:nvme] HMB not offered (preferred %u pages, minimum %u, cap %u MiB)\n",
+                 info.hmpre_pages, info.hmmin_pages, cap_mb);
+        return;
+    }
+    if (result == protocol::Offer::no_list) return;
+    hmb.enabled = result == protocol::Offer::enabled;
+    if (!hmb.enabled) {
+        klog("[pectin:nvme] HMB unavailable (%llu of %llu MiB allocated)\n", hmb.bytes >> 20, target >> 20);
+        hmb.release();
+        return;
+    }
+#endif
     d.info.hmb_bytes = hmb.bytes;
     klog("[pectin:nvme] HMB enabled: %llu MiB in %u descriptors (preferred %llu MiB)\n", hmb.bytes >> 20,
          hmb.count, (uint64_t(info.hmpre_pages) * protocol::page_size) >> 20);
@@ -1511,9 +1564,14 @@ void prov_systemWillShutdown(void *self, uint32_t specifier) noexcept {
             d.online = false;
             drain_io_locked(d);
             set_io_online(d, false);
+#ifdef PECTIN_CPP_REFERENCE
             d.bar0.wr32(protocol::config, protocol::shutdown(d.bar0.rd32(protocol::config)));
             const bool done = platform::wait_us_until(uint64_t(protocol::shutdown_ms(d.info.rtd3e_us)) * 1000, 1000,
                                                       [&] { return protocol::shut_down(d.bar0.rd32(protocol::status)); });
+#else
+            const auto port = controller_port(&d);
+            const auto done = protocol::pectin_nvme_stop(&port, d.bar0.rd32(protocol::config), d.info.rtd3e_us);
+#endif
             klog("[pectin:nvme] shutdown notification %s\n", done ? "complete" : "timed out");
         }
     }
@@ -2124,12 +2182,19 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
 
     const auto low = drv->bar0.rd32(protocol::cap_low);
     const auto high = drv->bar0.rd32(protocol::cap_high);
+#ifdef PECTIN_CPP_REFERENCE
     if (!protocol::supports_pages(high)) {
+#else
+    const auto timing = protocol::Timing::decode(low, high);
+    if (!timing.supports_pages) {
+#endif
         klog("[pectin:nvme] Controller requires pages larger than 4 KiB\n");
         cleanup_driver(drv);
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     const auto timing = protocol::Timing::decode(low, high);
+#endif
     drv->info.nvme_version = drv->bar0.rd32(protocol::version);
     drv->db_stride_bytes = timing.stride;
     drv->timeout_ms = timing.timeout_ms;

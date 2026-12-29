@@ -317,7 +317,11 @@ static void reports() {
         assert(info.max_transfer_bytes == bound);
     }
     for (unsigned min = 0; min < 16; ++min)
+#ifdef PECTIN_CPP_REFERENCE
         assert(supports_pages(0xfff0ffffu | (min << 16)) == (min == 0));
+#else
+        assert(Timing::decode(0, 0xfff0ffffu | (min << 16)).supports_pages == (min == 0));
+#endif
     memset(bytes, 0, sizeof bytes);
     bytes[26] = 0x1f;
     bytes[190] = 12;
@@ -504,6 +508,7 @@ static void completion_policy() {
 }
 #endif
 
+#ifdef PECTIN_CPP_REFERENCE
 static void host_memory_buffer() {
     constexpr uint64_t mib = 1 << 20;
     const auto enable = host_memory(host_memory_enable | host_memory_return, 32768,
@@ -534,17 +539,26 @@ static void host_memory_buffer() {
     assert(plan_host_memory(69836, 0, 0, 0, 64 * mib + 100).target == 64 * mib);
 }
 
+#endif
+
 static void features() {
+#ifdef PECTIN_CPP_REFERENCE
     CHECK_FEATURE(shutdown(0x00460001) == 0x00464001 && shutdown(0x0046c001) == 0x00464001);
     CHECK_FEATURE(!shut_down(0x1) && !shut_down(0x5) && shut_down(0x9) && !shut_down(0xd));
+#endif
     CHECK_FEATURE(write_cache(true).word[0] == 9 && write_cache(true).word[10] == 6 && write_cache(true).word[11] == 1);
     CHECK_FEATURE(!write_cache(false).word[11] && write_cache_state().word[0] == 10 && write_cache_state().word[10] == 6);
+#ifdef PECTIN_CPP_REFERENCE
     CHECK_FEATURE(shutdown_ms(0) == 5000 && shutdown_ms(8000001) == 8001 && shutdown_ms(90000000) == 60000);
+#endif
 }
 
 int main() {
     features();
+#ifdef PECTIN_CPP_REFERENCE
+    // Direct Rust checks in driver-nvme/src/tests.rs cover the same feature words and plans.
     host_memory_buffer();
+#endif
     smart_requests();
     smart_sampling();
 #ifdef PECTIN_CPP_REFERENCE

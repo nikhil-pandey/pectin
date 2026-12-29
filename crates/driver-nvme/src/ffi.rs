@@ -5,6 +5,7 @@
 )]
 
 mod admin;
+mod host_memory;
 mod io;
 mod polled;
 mod request;
@@ -15,9 +16,7 @@ use core::mem::{align_of, offset_of, size_of};
 use io::{Operations, Queue};
 
 use crate::controller::{self, QueueAddresses, Timing};
-use crate::host_memory::{self, Plan};
 use crate::identify::{self, Controller, Namespace, Report, SmartHealth};
-use crate::pages;
 use crate::queue::{Command, Consumed, Cursor, Outcome};
 use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
@@ -44,9 +43,10 @@ struct Trim<'a> {
 
 const _: () = {
     assert!(
-        size_of::<Timing>() == 8
+        size_of::<Timing>() == 12
             && align_of::<Timing>() == 4
             && offset_of!(Timing, timeout_ms) == 4
+            && offset_of!(Timing, supports_pages) == 8
     );
     assert!(size_of::<QueueAddresses>() == 16 && align_of::<QueueAddresses>() == 8);
     assert!(offset_of!(QueueAddresses, completion) == 8);
@@ -76,10 +76,6 @@ const _: () = {
     assert!(size_of::<Consumed>() == 8 && align_of::<Consumed>() == 4);
     assert!(offset_of!(Consumed, head) == 0 && offset_of!(Consumed, wrapped) == 2);
     assert!(offset_of!(Consumed, outcome) == 4);
-    assert!(size_of::<Plan>() == 40 && align_of::<Plan>() == 8);
-    assert!(offset_of!(Plan, target) == 0 && offset_of!(Plan, minimum) == 8);
-    assert!(offset_of!(Plan, largest) == 16 && offset_of!(Plan, smallest) == 24);
-    assert!(offset_of!(Plan, entries) == 32);
     assert!(size_of::<Controller>() == 24 && align_of::<Controller>() == 4);
     assert!(offset_of!(Controller, rtd3e_us) == 0 && offset_of!(Controller, hmpre_pages) == 4);
     assert!(
@@ -126,22 +122,14 @@ pub extern "C" fn pectin_nvme_timing(low: u32, high: u32) -> Timing {
     controller::timing(low, high)
 }
 
-// SAFETY: The configuration word is copied by value.
+/// # Safety
+/// Keep the immutable controller table, register mapping and synchronous
+/// timer callbacks live while the driver holds the I/O lock with both queues
+/// offline. The callbacks must return without unwinding.
+// SAFETY: systemWillShutdown drains all slots before notifying the controller.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_shutdown(config: u32) -> u32 {
-    controller::shutdown(config)
-}
-
-// SAFETY: The status word is copied by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_shut_down(status: u32) -> bool {
-    controller::shut_down(status)
-}
-
-// SAFETY: The native adapter supplies the RTD3E field by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_shutdown_ms(rtd3e_us: u32) -> u32 {
-    controller::shutdown_ms(rtd3e_us)
+unsafe extern "C" fn pectin_nvme_stop(io: &Startup, config: u32, rtd3e_us: u32) -> bool {
+    controller::stop(io, config, rtd3e_us)
 }
 
 impl controller::Startup for Startup {
@@ -292,45 +280,10 @@ unsafe extern "C" fn pectin_nvme_unmap(
     trim::unmap(extents, total, io)
 }
 
-// SAFETY: The list bus address is only encoded in the command.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_host_memory(
-    flags: u32,
-    pages: u32,
-    list: u64,
-    entries: u32,
-) -> Command {
-    Command::host_memory(flags, pages, list, entries)
-}
-
-// SAFETY: All sizes and limits are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_plan(
-    preferred: u32,
-    minimum: u32,
-    descriptor_pages: u32,
-    descriptors: u16,
-    cap: u64,
-) -> Plan {
-    host_memory::plan(preferred, minimum, descriptor_pages, descriptors, cap)
-}
-
-// SAFETY: The native caller supplies two byte counts.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_usable(bytes: u64, minimum: u64) -> bool {
-    host_memory::usable(bytes, minimum)
-}
-
 // SAFETY: Returns an initialized cursor, including on first use.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_reset() -> Cursor {
     Cursor::reset()
-}
-
-// SAFETY: The caller passes CAP's high dword by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_supports_pages(high: u32) -> bool {
-    pages::supports_pages(high)
 }
 
 /// # Safety

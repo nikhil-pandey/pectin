@@ -3,6 +3,15 @@
 The [controller](src/controller.rs) configures the two queue pairs. Startup and standalone admin commands share
 the [synchronous admin queue](src/queue.rs). Each admin command has one owner through completion.
 
+Controller capability decoding checks the 4 KiB page requirement with the doorbell stride and timeout.
+Startup polls status every 100 µs. Shutdown uses 1 ms intervals and the controller's reported exit time
+rounded up to milliseconds, bounded to 5–60 seconds. Both check readiness before the deadline on each poll.
+
+[Host memory](src/host_memory.rs) limits the drive's preferred allocation to the configured cap and the
+descriptor count to one list page. A partial allocation that meets the reported minimum can be offered.
+Otherwise the native owner releases the chunks before the next attempt at half the chunk size. Rust issues
+Set Features only after the descriptor store barrier. Recovery reuses the allocation with the return bit set.
+
 ## Ordinary I/O
 
 [Mapped requests](src/request.rs) use the [shared block library](../driver-block/src/block.rs) for individual
@@ -48,6 +57,7 @@ tracks whether the interrupt consumer can run during polled I/O.
 
 Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
 Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch
-with a nonzero result can pull in a [copy that uses x18](../../docs/issues/fixed/100-nvme-command-copy.md).
+with a nonzero result or copying a returned polled request can pull in a
+[copy that uses x18](../../docs/issues/fixed/100-nvme-command-copy.md). Initialize both records in place.
 Verify live controller reset, sustained I/O, trim and completion ownership in the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

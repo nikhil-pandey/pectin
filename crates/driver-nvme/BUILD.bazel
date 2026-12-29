@@ -10,6 +10,7 @@ NVME_SRCS = [
     "src/controller.rs",
     "src/ffi.rs",
     "src/ffi/admin.rs",
+    "src/ffi/host_memory.rs",
     "src/ffi/io.rs",
     "src/ffi/polled.rs",
     "src/ffi/request.rs",

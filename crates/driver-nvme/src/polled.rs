@@ -29,19 +29,34 @@ pub enum Admission {
     Unsupported,
 }
 
+pub struct Request {
+    pub op: u32,
+    pub offset: u32,
+    pub device_offset: u64,
+    pub length: u64,
+}
+
+// Initialize the caller's record directly. A returned Result<State, _>
+// can require a freestanding memcpy using XNU's reserved x18 register.
 pub fn admit(
-    op: u32,
-    offset: u32,
-    device_offset: u64,
-    length: u64,
+    state: &mut State,
+    request: Request,
     mapped: u64,
     total: u64,
     sector: u32,
-) -> Result<State, Admission> {
+) -> Admission {
+    let Request {
+        op,
+        offset,
+        device_offset,
+        length,
+    } = request;
     if !matches!(op, WRITE | READ | FLUSH) {
-        return Err(Admission::Unsupported);
+        return Admission::Unsupported;
     }
-    let sector = NonZeroU64::new(u64::from(sector)).ok_or(Admission::Invalid)?;
+    let Some(sector) = NonZeroU64::new(u64::from(sector)) else {
+        return Admission::Invalid;
+    };
     let offset = u64::from(offset);
     let lba = device_offset / sector;
     let remaining = length / sector;
@@ -54,9 +69,9 @@ pub fn admit(
             || lba > total
             || remaining > total - lba)
     {
-        return Err(Admission::Invalid);
+        return Admission::Invalid;
     }
-    Ok(State {
+    *state = State {
         offset,
         lba,
         remaining,
@@ -64,7 +79,8 @@ pub fn admit(
         chunk: 0,
         id: 0,
         op: op as u16,
-    })
+    };
+    Admission::Accepted
 }
 
 pub trait Port {

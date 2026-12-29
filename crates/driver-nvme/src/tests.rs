@@ -1,5 +1,6 @@
 //! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp.
-use crate::controller::{fatal, settled};
+use crate::controller::{fatal, settled, shut_down, shutdown, shutdown_ms};
+use crate::host_memory::{plan, usable};
 use crate::io;
 use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
 use crate::queue::{Command, Outcome, decode_status, doorbell, lost_queue};
@@ -62,6 +63,59 @@ fn commands() {
     let trim = Command::deallocate(page, 1);
     assert_eq!(trim.word[0], 9);
     assert_eq!(&trim.word[10..12], &[0, 4]);
+
+    // The host_memory_buffer and features cases from nvme_host_test.cpp.
+    host_memory_buffer();
+    let enable = Command::host_memory(3, 32768, 0x1122_3344_5566_7010, 3);
+    assert_eq!(
+        enable.word,
+        [
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0x0d,
+            3,
+            32768,
+            0x5566_7010,
+            0x1122_3344,
+            3,
+        ]
+    );
+    assert_eq!(shutdown(0x0046_0001), 0x0046_4001);
+    assert_eq!(shutdown(0x0046_c001), 0x0046_4001);
+    assert!(!shut_down(1) && !shut_down(5) && shut_down(9) && !shut_down(13));
+    assert_eq!(shutdown_ms(0), 5000);
+    assert_eq!(shutdown_ms(8_000_001), 8001);
+    assert_eq!(shutdown_ms(90_000_000), 60000);
+}
+
+// Existing allocation limits from host_memory_buffer in nvme_host_test.cpp.
+fn host_memory_buffer() {
+    const MIB: u64 = 1 << 20;
+    const CAP: u64 = 128 * MIB;
+    let p = plan(69836, 0, 0, 0, CAP);
+    assert_eq!((p.target, p.minimum, p.entries), (128 * MIB, 0, 256));
+    assert_eq!((p.largest, p.smallest), (4 * MIB, 8192));
+    assert!(usable(4096, p.minimum) && !usable(0, p.minimum));
+    let p = plan(512, 256, 0, 0, CAP);
+    assert_eq!((p.target, p.minimum, p.largest), (2 * MIB, MIB, 2 * MIB));
+    assert!(!usable(MIB - 4096, p.minimum) && usable(MIB, p.minimum));
+    let p = plan(16384, 0, 512, 8, CAP);
+    assert_eq!((p.smallest, p.largest, p.entries), (2 * MIB, 4 * MIB, 8));
+    let p = plan(16384, 0, 2048, 0, CAP);
+    assert_eq!((p.smallest, p.largest), (8 * MIB, 8 * MIB));
+    assert_eq!(plan(0, 0, 0, 0, CAP).target, 0);
+    assert_eq!(plan(69836, 0, 0, 0, 0).target, 0);
+    assert_eq!(plan(69836, 65536, 0, 0, CAP).target, 0);
+    assert_eq!(plan(4, 0, 8, 0, CAP).target, 0);
+    assert_eq!(plan(69836, 0, 0, 0, 64 * MIB + 100).target, 64 * MIB);
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! Host Memory Buffer allocation limits from drivers/storage/nvme/host_memory.hpp.
 #![forbid(unsafe_code)]
 
+use crate::controller::HostMemory;
 use crate::pages::PAGE_SIZE;
+use crate::queue::Command;
+use pectin_platform_pcie::dma;
 
 #[derive(Default)]
-#[repr(C)]
 pub struct Plan {
     pub target: u64,
     pub minimum: u64,
@@ -48,4 +50,72 @@ pub fn plan(
 
 pub fn usable(bytes: u64, minimum: u64) -> bool {
     bytes != 0 && bytes >= minimum
+}
+
+pub trait Allocator {
+    fn list(&self) -> u64;
+    fn chunk(&self, bytes: u64) -> u64;
+    fn record(&self, address: u64, pages: u32);
+    fn clear(&self);
+    fn publish(&self);
+    fn submit(&self, command: &mut Command) -> bool;
+}
+
+#[repr(u32)]
+pub enum Offer {
+    Disabled,
+    NoList,
+    Unavailable,
+    Enabled,
+}
+
+// The descriptor list survives smaller allocation attempts. Each attempt
+// starts with no chunks and keeps a partial allocation if it meets HMMIN.
+pub fn offer(plan: &Plan, allocator: &impl Allocator) -> Offer {
+    if plan.target == 0 {
+        return Offer::Disabled;
+    }
+    let physical = allocator.list();
+    if physical == 0 {
+        return Offer::NoList;
+    }
+    let mut chunk = plan.largest;
+    let mut bytes = 0;
+    let mut entries = 0;
+    while chunk >= plan.smallest {
+        while bytes < plan.target && entries < plan.entries {
+            let size = chunk.min(plan.target - bytes);
+            if size < plan.smallest {
+                break;
+            }
+            let address = allocator.chunk(size);
+            if address == 0 {
+                break;
+            }
+            allocator.record(dma(address), (size / u64::from(PAGE_SIZE)) as u32);
+            bytes += size;
+            entries += 1;
+        }
+        if bytes >= plan.target || usable(bytes, plan.minimum) {
+            break;
+        }
+        allocator.clear();
+        bytes = 0;
+        entries = 0;
+        chunk /= 2;
+    }
+    allocator.publish();
+    if !usable(bytes, plan.minimum) {
+        return Offer::Unavailable;
+    }
+    let memory = HostMemory {
+        physical,
+        pages: (bytes / u64::from(PAGE_SIZE)) as u32,
+        entries,
+    };
+    if allocator.submit(&mut memory.command(false)) {
+        Offer::Enabled
+    } else {
+        Offer::Unavailable
+    }
 }

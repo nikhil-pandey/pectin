@@ -86,13 +86,13 @@ unsafe extern "C" fn pectin_nvme_polled_request(
     total: u64,
     sector: u32,
 ) -> Admission {
-    match polled::admit(op, offset, device_offset, length, mapped, total, sector) {
-        Ok(request) => {
-            *state = request;
-            Admission::Accepted
-        }
-        Err(error) => error,
-    }
+    let request = polled::Request {
+        op,
+        offset,
+        device_offset,
+        length,
+    };
+    polled::admit(state, request, mapped, total, sector)
 }
 
 /// # Safety

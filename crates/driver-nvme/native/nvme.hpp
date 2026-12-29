@@ -42,16 +42,11 @@ struct HostMemoryEntry {
 };
 
 constexpr uint32_t host_memory_entries = page_size / sizeof(HostMemoryEntry);
-constexpr uint32_t host_memory_enable = 1, host_memory_return = 2;
 constexpr uint64_t host_memory_default_cap = uint64_t{128} << 20;
-
-struct HostMemoryPlan {
-    uint64_t target, minimum, largest, smallest;
-    uint32_t entries;
-};
 
 struct Timing {
     uint32_t stride, timeout_ms;
+    bool supports_pages;
     static Timing decode(uint32_t low, uint32_t high) noexcept;
 };
 
@@ -114,11 +109,8 @@ static_assert(sizeof(Extent) == 16 && alignof(Extent) == 8);
 static_assert(offsetof(Extent, blockStart) == 0 && offsetof(Extent, blockCount) == 8);
 static_assert(sizeof(Outcome) == 4 && alignof(Outcome) == 4);
 static_assert(uint32_t(Outcome::out_of_sync) == 3 && uint32_t(Outcome::timeout) == 4);
-static_assert(sizeof(HostMemoryPlan) == 40 && alignof(HostMemoryPlan) == 8);
-static_assert(offsetof(HostMemoryPlan, target) == 0 && offsetof(HostMemoryPlan, minimum) == 8);
-static_assert(offsetof(HostMemoryPlan, largest) == 16 && offsetof(HostMemoryPlan, smallest) == 24);
-static_assert(offsetof(HostMemoryPlan, entries) == 32);
-static_assert(sizeof(Timing) == 8 && alignof(Timing) == 4 && offsetof(Timing, timeout_ms) == 4);
+static_assert(sizeof(Timing) == 12 && alignof(Timing) == 4);
+static_assert(offsetof(Timing, timeout_ms) == 4 && offsetof(Timing, supports_pages) == 8);
 static_assert(sizeof(QueueAddresses) == 16 && alignof(QueueAddresses) == 8 && offsetof(QueueAddresses, completion) == 8);
 static_assert(sizeof(Startup) == 128 && alignof(Startup) == 8);
 static_assert(offsetof(Startup, context) == 0 && offsetof(Startup, write) == 8);
@@ -131,9 +123,7 @@ static_assert(offsetof(Trim, operations) == 0 && offsetof(Trim, publish) == 8 &&
 
 extern "C" {
 Timing pectin_nvme_timing(uint32_t, uint32_t) noexcept;
-uint32_t pectin_nvme_shutdown(uint32_t) noexcept;
-bool pectin_nvme_shut_down(uint32_t) noexcept;
-uint32_t pectin_nvme_shutdown_ms(uint32_t) noexcept;
+bool pectin_nvme_stop(const Startup *, uint32_t, uint32_t) noexcept;
 bool pectin_nvme_start(const Startup *) noexcept;
 Command pectin_nvme_identify(bool, uint64_t) noexcept;
 Command pectin_nvme_health(uint64_t) noexcept;
@@ -141,33 +131,36 @@ Command pectin_nvme_write_cache(bool) noexcept;
 Command pectin_nvme_write_cache_state() noexcept;
 bool pectin_nvme_discard(uint64_t, uint64_t, uint64_t (*capacity)() noexcept, const Trim *) noexcept;
 bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t, const Trim *) noexcept;
-Command pectin_nvme_host_memory(uint32_t, uint32_t, uint64_t, uint32_t) noexcept;
-HostMemoryPlan pectin_nvme_plan(uint32_t, uint32_t, uint32_t, uint16_t, uint64_t) noexcept;
-bool pectin_nvme_usable(uint64_t, uint64_t) noexcept;
-bool pectin_nvme_supports_pages(uint32_t) noexcept;
 }
 
 inline Timing Timing::decode(uint32_t low, uint32_t high) noexcept { return pectin_nvme_timing(low, high); }
-inline uint32_t shutdown(uint32_t value) noexcept { return pectin_nvme_shutdown(value); }
-inline bool shut_down(uint32_t value) noexcept { return pectin_nvme_shut_down(value); }
-inline uint32_t shutdown_ms(uint32_t us) noexcept { return pectin_nvme_shutdown_ms(us); }
-
 inline Command identify(Identify target, uint64_t address) noexcept {
     return pectin_nvme_identify(target == Identify::first_namespace, address);
 }
 inline Command health(uint64_t address) noexcept { return pectin_nvme_health(address); }
 inline Command write_cache(bool enable) noexcept { return pectin_nvme_write_cache(enable); }
 inline Command write_cache_state() noexcept { return pectin_nvme_write_cache_state(); }
-inline Command host_memory(uint32_t flags, uint32_t pages, uint64_t list, uint32_t entries) noexcept {
-    return pectin_nvme_host_memory(flags, pages, list, entries);
-}
-inline HostMemoryPlan plan_host_memory(uint32_t preferred, uint32_t minimum, uint32_t descriptor_pages,
-                                       uint16_t descriptors, uint64_t cap) noexcept {
-    return pectin_nvme_plan(preferred, minimum, descriptor_pages, descriptors, cap);
-}
-inline bool host_memory_usable(uint64_t bytes, const HostMemoryPlan &plan) noexcept {
-    return pectin_nvme_usable(bytes, plan.minimum);
-}
+
+enum class Offer : uint32_t { disabled, no_list, unavailable, enabled };
+
+struct Memory {
+    void *context;
+    uint64_t (*list)(void *) noexcept;
+    uint64_t (*chunk)(void *, uint64_t) noexcept;
+    void (*record)(void *, uint64_t, uint32_t) noexcept;
+    void (*clear)(void *) noexcept;
+    void (*publish)() noexcept;
+    const Admin *admin;
+};
+static_assert(sizeof(Memory) == 56 && alignof(Memory) == 8);
+static_assert(offsetof(Memory, context) == 0 && offsetof(Memory, list) == 8);
+static_assert(offsetof(Memory, chunk) == 16 && offsetof(Memory, record) == 24);
+static_assert(offsetof(Memory, clear) == 32 && offsetof(Memory, publish) == 40);
+static_assert(offsetof(Memory, admin) == 48);
+static_assert(sizeof(Offer) == 4 && alignof(Offer) == 4);
+
+extern "C" Offer pectin_nvme_offer(const Memory *, uint32_t, uint32_t, uint32_t, uint16_t,
+                                   uint64_t, uint64_t *) noexcept;
 
 struct Consumed {
     uint16_t head;
@@ -453,8 +446,6 @@ bool start(IO &io, Wait wait, Prepare prepare, Publish publish, const Admin &adm
     };
     return pectin_nvme_start(&callbacks);
 }
-
-inline bool supports_pages(uint32_t high) noexcept { return pectin_nvme_supports_pages(high); }
 
 } // namespace pectin::nvme::protocol
 
