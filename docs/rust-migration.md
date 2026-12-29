@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#continuous-retirement-and-direct-rust-calls)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#freestanding-driver-exports-and-uvc-payloads)
 
 ## Non-negotiable rules
 
@@ -45,7 +45,7 @@ boot image builder. Source builds use Rust for GPT and BOOT generation. **C and 
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 28, 2026 · `ee0ab1a` · [Changes since `9c4c52b`](#continuous-retirement-and-direct-rust-calls) · macOS 27.2.1 (26B131)**
+**December 28, 2026 · [`53dfe21`](#freestanding-driver-exports-and-uvc-payloads) · macOS 27.2.1 (26B131)**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -54,7 +54,7 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
 | Rust workspace | 45 packages and 522 Rust files, including tests |
 | Tests | [274/274 targets in each of three profiles](#integrated-checks-and-open-gates), including 21 unit targets with 98 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
-| Driver interfaces | [492 names selected by the full driver, 457 by the synthetic driver](#current-driver-interfaces). Of 520 hosted names, 27 are outside both selections. |
+| Driver interfaces | [All 493 freestanding names selected](#current-driver-interfaces). The full driver requests 492, the synthetic driver 457. All 27 additional names in the 520 hosted exports have test callers. |
 | Hardware | Earlier 4 GB Pi 5 login and SSH. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) remain open. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -69,13 +69,13 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
 | 11–12 | Fan polling, sensors, clock, load and rail sampling, LED, identity, RP1 and firmware reply parsing | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses including direct I²C timing, target discovery, serial policy, NVRAM, journal edits, kernel runtime, USB, Ethernet and Bluetooth | Device loopbacks, persistence, USB boot and pairing |
-| 16 | Camera, HDMI audio and hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
+| 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI audio and hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT, shared block I/O, NVMe and SDHCI policies | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | EDID mode lists, scanout, GPU memory, jobs and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO, scan, join, network records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptor checks, views, transfers and initial render attachments | [Draw decisions and command encoding](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT and per-drive settings for source builds | [Write planning, publication and packaging](rust-host-tools.md#next-independent-steps) |
-| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
+| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. All [27 test helpers](#current-driver-interfaces) are hosted only. | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
 
@@ -87,7 +87,7 @@ and 1,653 in [graphics, media, tools and crate adapters](rust-native-audit.md). 
 helpers and templates. The audits identify another 554 and 558 comparison sites respectively. Treat them as a
 dated inventory. Update the relevant group when a caller moves and record deltas in the [integration record](#integration-and-test-record).
 
-| Sources at [`ee0ab1a`](#continuous-retirement-and-direct-rust-calls) | Outside `tests/` | Under `tests/` | Long-term ownership |
+| Sources at [`53dfe21`](#freestanding-driver-exports-and-uvc-payloads) | Outside `tests/` | Under `tests/` | Long-term ownership |
 | --- | ---: | ---: | --- |
 | Rust | 522 | 0 | Portable implementations and crate-local tests |
 | C / C++ | 52 / 64 | 144 / 52 | Framework, compiler and IOKit adapters, native ABI checks and retained upstream sources |
@@ -142,14 +142,18 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       and preserve the Rust calculations used inside production operations.
 - [x] Retire the original host converter and V3D simulator after [host verification](rust-retirement.md#dependency-changes).
       Keep both C sources in place. Check the resulting kernel and live IOKit backend separately on the Pi.
-- [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
-      comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [x] Replace [provider and GPU diagnostic calls](rust-ffi.md#rust-callers-of-rust-symbols) with direct Rust calls.
       Preserve scripted session callbacks, native device records and independent command decoding.
+- [x] Restrict the [last 15 test helpers](#freestanding-driver-exports-and-uvc-payloads) in freestanding driver
+      archives to hosted builds. Verify the UVC payload copies and inspect both complete driver links.
+- [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
+      comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
       owners. Compare GPU endpoint checks and compositor storage waits before changing lock or callback boundaries.
-- [ ] Check remaining [hosted helpers](rust-ffi.md#hosted-helpers) against the [current builds](#current-driver-interfaces).
-      Start with the camera and SDHCI test callers. Preserve the native checks for layouts and error handling.
+- [ ] Move repeated camera and SDHCI calculations into direct Rust workloads where the
+      [hosted callers](rust-ffi.md#hosted-helpers) allow it. Keep native layout and error checks.
+- [ ] Recheck both GPU launchers with UBSan on the [Mesa decoder](issues/open/086-mesa-packet-shift.md)
+      after the upstream shift is corrected. Compare the logs and command dumps.
 - [ ] Compare [write-plan extents and ordering](rust-host-tools.md#next-independent-steps). Keep the independent
       Swift bounds checks. Move publication with the parent callers.
 - [ ] Compare [draw classification and late store actions](../crates/graphics-metal/README.md#device-source-map).
@@ -286,6 +290,8 @@ flowchart TD
     ConnectivityPi --> Finish
     Connectivity --> Board["11–15 · Sensors, LED, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
+    Media --> UvcPayload["16 · UVC control and bulk payload copies"]
+    UvcPayload --> DriverPi
     Media --> Disks["17 · Boot selection, NVMe and SDHCI"]
     Disks --> Drivers["18 · Display and GPU policies"]
     Drivers --> EdidModes["18 · EDID mode lists and preferred timing"]
@@ -325,7 +331,8 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> Coverage["Remaining workloads and FFI review"]
+    Fixtures --> DriverExports["22 · All 493 freestanding names selected<br/>27 additional helpers hosted only"]
+    DriverExports --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Exclude obsolete installer inputs<br/>Track the Wi-Fi generator"]
     SourceKey --> Host
     Coverage --> Finish
@@ -338,6 +345,7 @@ flowchart TD
     classDef ongoing fill:#8250df,color:#fff
     class Deprecate,Inventory,Cleanup ongoing
     class Sizing,Sessions,Cache,Diagnostic,A76,HostOnly,Simulator,I2cTiming,EdidModes integrated
+    class Fixtures,DriverExports,UvcPayload integrated
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
@@ -790,6 +798,7 @@ flowchart TD
     Bluetooth --> BlueTool[Probe replies and chip publication]
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
     CameraPolicy -->|Native camera setup| BusTiming
+    CameraPolicy --> UvcPayload[Bounded UVC control and bulk payload copies]
     Drivers --> HdmiAudio[Audio formats, transport, volume and packet loans]
     Drivers --> CodecPolicy[Decoder identity, address and submission checks]
     CodecPolicy --> Check
@@ -821,6 +830,13 @@ flowchart TD
     TxRings --> WifiInspection[Freestanding Wi-Fi ABI inspection]
     TxRings --> PacketsNative[Native endpoint lock, packet storage and completion]
     Drivers -.-> DriverAbi[Native device and kernel adapters]
+    DriverCases[Native driver workloads] --> HostHelpers[15 more helpers restricted to hosted builds]
+    HostHelpers --> CameraPolicy
+    HostHelpers --> HdmiAudio
+    HostHelpers --> SdPolicy
+    HostHelpers --> Sdio
+    HostHelpers --> AppleWifi
+    HostHelpers --> Property
     Installer --> Metal[Metal plug-in]
     Metal --> FixedShaders[Fixed V3D shader recipes]
     Metal --> Slice[Arm64e slice preparation]
@@ -1068,13 +1084,14 @@ flowchart TD
     class PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,PaceReference,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
+    class DriverCases,HostHelpers comparison
     classDef moved fill:#1f6feb,color:#fff
     class HostStdio moved
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
     class HeaderAbi,SerialAbi,NvramAbi,NvStoreAbi,IoPagesAbi,StartupAbi moved
     class UsbAbi,EthernetAbi,H4Abi,DriverAbi,FixedNative moved
     classDef integrated fill:#238636,color:#fff
-    class A76,EdidModes,Sizing,CacheFree,CheckIes,GpuBuffers integrated
+    class A76,EdidModes,Sizing,CacheFree,CheckIes,GpuBuffers,UvcPayload integrated
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class DriveGpt,FloatInputs,PollSample,ClockGuard,GpioEvents,RenderAttachments integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
@@ -1180,7 +1197,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 5. V3D | Host verified (Linux and macOS ARM64), [original simulator retired](#host-comparisons-and-retired-dependencies) | Verify IOKit submission, buffer lifetimes and rendered output on the Pi. |
 | 6. Compilers | Host verified (Linux and macOS ARM64) | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
 | 7. Compositor | Host verified (Linux and macOS ARM64) | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
-| 8. GPU tool | Host verified (Linux and macOS ARM64) | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
+| 8. GPU tool | Offline output verified (Linux and macOS ARM64). [Supplemental Mesa UBSan failure](issues/open/086-mesa-packet-shift.md) open. | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64), [original host converter retired](#continuous-retirement-and-direct-rust-calls) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Verify [sensor and activity LED policies](#driver-and-metal-source-map) on the same board. |
@@ -1191,7 +1208,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
 | 20. Metal | [Build tools](#metal-build-tools) and [texture and blit plans](#installer-firmware-cpu-and-metal-transfers) host verified | Continue render and command encoder work. Check the signed plug-in with WindowServer and apps. |
 | 21. Host tools | [Boot image and source installer settings](#installer-firmware-cpu-and-metal-transfers) and [partition layout](#partition-maps-render-attachments-and-driver-events) host verified | Compare write ordering and qualify installation and serial output on the Pi. |
-| 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [integrated checks](#continuous-retirement-and-direct-rust-calls) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
+| 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [freestanding export checks](#freestanding-driver-exports-and-uvc-payloads) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
 ### Apple silicon host verification
 
@@ -2865,8 +2882,8 @@ The [Mesa adapters](../crates/graphics-metal/native/) own private compiler repre
 
 ### Integration and test record
 
-See [continuous retirement and direct Rust calls](#continuous-retirement-and-direct-rust-calls) for the current
-totals and [partition maps, render attachments and driver events](#partition-maps-render-attachments-and-driver-events)
+See [freestanding driver exports and UVC payloads](#freestanding-driver-exports-and-uvc-payloads) for the current
+totals and [continuous retirement and direct Rust calls](#continuous-retirement-and-direct-rust-calls)
 for the previous run. Historical counts describe the named revision. Source links open the current files.
 
 **December 28, 2026, through `47e1dc1`.** The source audits use `78de17a`. The integration run includes the
@@ -3038,11 +3055,11 @@ The following 28 cases reuse existing workloads. Their native and Python counter
 | Image · `398f60b` | [3 additional cases](../crates/tools-image-builder/src/tests.rs) cover empty and unaligned payloads, reservations and transfer limits. | [Python image and ABI cases](../tests/test_fileset.py) and final image verification |
 | Tree · `338cbcf` | [5 tree](../crates/tools-device-tree/src/tree/tests.rs) and [2 USB](../crates/tools-device-tree/src/usb/tests.rs) cases cover padding, serial offsets, duplicate siblings, removal, mapping and frame checks. | [Tree](../tests/test_tree.py), [bridge](../tests/test_apple_usb.py) and [runtime](../tests/runtime.py) checks |
 
-At `338cbcf`, five display exports served native tests. [The latest changes](#continuous-retirement-and-direct-rust-calls)
-retain `pectin_display_same_id` and drop `pectin_scanout_{channel,over,span,set}`. All 22 GPU imports had production
+At `338cbcf`, five display exports served native tests. [The changes through `ee0ab1a`](#driver-interfaces-at-ee0ab1a)
+kept `pectin_display_same_id` and dropped `pectin_scanout_{channel,over,span,set}`. All 22 GPU imports had production
 callers. The firmware tree walk collected I²C and SPI properties directly, suppressed duplicates and
-initialized each 80-byte record. Moving the decoder from
-`platform-rp1` removed the visitor and `pectin_rp1_target`. Native code still maps the tree, parses UUIDs
+initialized each 80-byte record. Moving the decoder from `platform-rp1` removed the visitor and
+`pectin_rp1_target`. Native code still maps the tree, parses UUIDs
 and allocates and frees records. Both paths passed 47 boot cases and the header checks with five trees.
 
 Rust returns read, swap and erase plans under the existing journal lock. The native caller copies bytes and
@@ -3322,10 +3339,10 @@ uses each interface. A retired test bridge does not sign off the driver or devic
   [Wi-Fi linker script generator](issues/fixed/084-wifi-generator-key.md) changed the key with Intel enabled and disabled.
   Reverting the edit restored each value. The generated 26B131 linker script matched byte for byte.
 
-#### Current driver interfaces
+#### Driver interfaces at ee0ab1a
 
 Using the [same symbol and branch filters](rust-ffi.md#reproduce-the-inventory) as at `9c4c52b`, compare
-the 27 Rust driver objects with their native callers. Each pair shows **baseline → current**.
+the 27 Rust driver objects with their native callers. Each pair shows **`9c4c52b` → `ee0ab1a`**.
 
 | AArch64 build | Native imports from Rust | Linked functions | Linked data | Direct branch sites | Code bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -3339,12 +3356,12 @@ for `pectin_wifi_valid_ies` left both selections unchanged. [Station parsing](..
 [Apple network records](../crates/driver-wifi/src/apple.rs) still call Rust validation directly.
 
 Across the 27 crates, the freestanding archives went from 516 to 508 names and hosted archives from 538 to
-520. The two drivers together select 493 distinct names, up from 487. Of the other 27, 15 remain in
-freestanding archives and 12 are hosted only. The 47 release driver and Wi-Fi test executables branched
+520. The two drivers together selected 493 distinct names, up from 487. Of the other 27, 15 remained in
+freestanding archives and 12 were hosted only. The 47 release driver and Wi-Fi test executables branched
 directly to 427 hosted names, down from 443. They reached all 27 outside the driver selections at 106 sites.
 These static counts exclude indirect calls, EL1, Metal and runtime frequency.
 
-#### Integrated checks and open gates
+#### Integrated checks at ee0ab1a
 
 All **274 targets passed in default, release and native sanitizer profiles** with test result reuse disabled.
 The 822 executions included 45 Clippy, 45 rustfmt and 21 unit targets with 98 Rust test functions per profile.
@@ -3373,6 +3390,69 @@ No 8 GB Pi 5 result applies to these changes. Follow the
 [reference board matrix](../tests/pi/README.md#reference-board-verification-matrix) for root selection, both
 USB controllers, login and restart, then record each device workload separately. Keep the signed bundle and
 kernel together when checking HEVC sessions, shader cache reuse, display modes and GPU recovery.
+
+### Freestanding driver exports and UVC payloads
+
+**December 28, 2026 · `53dfe21` · macOS 27.3 (26C62) on Apple silicon · 27.2.1 (26B131) target.**
+Of the [508 freestanding names at `ee0ab1a`](#driver-interfaces-at-ee0ab1a), 15 had test callers but no
+import from either driver. Five crates now expose these functions only on hosted targets. Seven release
+executables still call all 15 at 66 direct branch sites. The native workloads and upstream sources remain
+in place. The [baseline inventory](rust-ffi.md#hosted-helpers) lists the exact names.
+
+| Phase | Rust interface restricted to hosted builds | Native workload | Names | Direct sites |
+| --- | --- | --- | ---: | ---: |
+| 12 | [Mailbox clock conversion](../crates/platform-mailbox/src/ffi.rs) | [Mailbox](../tests/drivers/mailbox_host_test.cpp) | 1 | 1 |
+| 16 | [HDMI speaker layout](../crates/driver-audio/src/ffi.rs) | [Formats](../tests/drivers/hdmi_formats_test.cpp) | 1 | 2 |
+| 16 | [Camera bus, sensor, UVC and pixel helpers](../crates/driver-camera/src/ffi.rs) | [Camera](../tests/drivers/cam_rp1_host_test.cpp) | 9 | 40 |
+| 17 | [Card checksum](../crates/driver-sdhci/src/ffi.rs) and [current limit](../crates/driver-sdhci/src/ffi/bus.rs) | [Partitions](../tests/drivers/partition_host_test.cpp) and [SDHCI](../tests/drivers/sdhci_host_test.cpp) | 2 | 7 |
+| 19 | [CMD53](../crates/driver-wifi/src/ffi.rs) and [channel width](../crates/driver-wifi/src/apple_ffi.rs) | [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) | 2 | 16 |
+
+The camera also limits [`nv12`](../crates/driver-camera/src/image.rs) and
+[`register_gain`](../crates/driver-camera/src/sensor.rs) to hosted builds. Changing the export set exposed
+[P087](issues/fixed/087-camera-copy.md) during the full driver build. The compiler emitted two calls to a
+freestanding `memcpy` that used XNU's reserved x18. At `746b260`, a bounded
+[UVC copy loop](../crates/driver-camera/src/uvc.rs) kept control replies within the request and buffer limits
+and bulk payloads within the packet after its 12-byte header. Both camera objects retained 22 exports and a
+48-byte copy routine with no `memcpy` or x18 use. Keep the object check while
+[P082](issues/open/082-reserved-register.md) remains open.
+
+#### Current driver interfaces
+
+The [27 freestanding archives](rust-ffi.md#reproduce-the-inventory) now define **exactly the 493 names**
+requested across the two driver builds. The 520 hosted names include another 27 test helpers. The 47
+release executables still branch directly to 427 names, reaching all 27 hosted helpers at 106 sites.
+The native objects, selected names and direct branch counts matched [`ee0ab1a`](#driver-interfaces-at-ee0ab1a).
+Only the camera and Wi-Fi Rust code changed in the linked objects.
+
+| AArch64 build | Selected names | Linked functions | Linked data | Direct branch sites | Code bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full 26B131 with native Wi-Fi | 492 | 489 | 1 | 801 | 527,976 |
+| Local synthetic driver | 457 | 456 | 1 | 728 | 496,100 |
+
+The full driver still drops `pectin_wifi_pack_sae_tx` and `pectin_wifi_wcl_channel` during final linking.
+Only the synthetic build requests `pectin_wifi_dhcp_frame`. Check both selections before removing an interface.
+
+#### Integrated checks and open gates
+
+All **274 targets passed in each of the default, release and native sanitizer profiles** without test result
+reuse. The [test mix](#integrated-checks-at-ee0ab1a) still includes 98 Rust tests across 21 unit targets.
+All 32 optimized freestanding targets built. The camera cases covered endpoint zero control requests and
+reassembled two 460,800-byte frames byte for byte using 65,536-byte and 5,120-byte transfers. Frame identifiers
+and end-of-frame flags matched. All 27 driver scripts, Wi-Fi tests, native station ABI, fileset and boot checks passed.
+
+The Bazel sanitizer profile covers native callers. Rust and the standalone Mesa command decoder remain
+outside that coverage. With nonrecovering UBSan on the decoder, both offline GPU launchers aborted on the
+same signed shift before and after the direct Rust calls in `ee0ab1a`. [P086](issues/open/086-mesa-packet-shift.md)
+tracks that separate failure. The [offline output comparison](#host-comparisons-and-retired-dependencies)
+used the regular decoder.
+
+Two 26B131 builds verified both Metal slices against 18,897 signature records. The EL1 code, dispatch,
+driver ELF and kernelcache matched byte for byte. Only the random seed changed in the 82,917,184-byte boot
+images. All 48 device tree variants matched across 39,120 property locations. The installer passed 11 Swift
+and 25 Python cases with one Rosetta package check skipped. Intel application execution, hosted ARM64 CI
+and live device checks remain open. On the 8 GB Pi 5, check UVC streaming and
+[DMA slot reuse](issues/open/076-camera-frame-ownership.md) separately. No original C path advanced its
+hardware or retirement status in this step.
 
 ### Remaining native work and hardware gates
 

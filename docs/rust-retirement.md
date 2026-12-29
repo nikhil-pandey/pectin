@@ -60,6 +60,13 @@ These changes follow `9c4c52b`. See the [integrated checks](rust-migration.md#co
 for the revisions tested together. Compare the [baseline imports](rust-ffi.md#driver-imports) and
 [test consumers](rust-ffi.md#test-dependencies) with the rows below before acting on the older inventory.
 
+**Kernel driver exports.** The last 15 [comparison helpers](rust-ffi.md#hosted-helpers) outside both driver
+selections now build only for hosts. They cover nine camera operations, two SDHCI operations, two Wi-Fi operations,
+one audio check and one mailbox conversion. Seven test executables still call these helpers at 66 direct branch
+sites. The 27 freestanding archives now define exactly the 493 names selected across the
+[full and synthetic drivers](rust-migration.md#current-driver-interfaces). Hosted archives retain 520 names,
+including all 27 used only by host workloads. This change leaves the C and C++ sources and Pi checks intact.
+
 | Operation | Dependency removed or restricted | Remaining consumer or check |
 | --- | --- | --- |
 | [A76 instruction selection](../crates/kernel-a76/src/lib.rs) | [Host conversion](../crates/tools-cpu-translate/src/main.rs) and [EL1](../crates/kernel-el1/src/shim.rs) share a direct Rust call. Each mode matched 83,886,080 instruction encodings. | The platform comparison retains `a76.h`. The host adapter preserves stdio and EL1 retains native register and fault handling. |
