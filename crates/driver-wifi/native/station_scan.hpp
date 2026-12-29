@@ -34,7 +34,6 @@ bool pectin_wifi_parse_bdc(ByteView, BdcFrame *) noexcept;
 bool pectin_wifi_parse_firmware_event(ByteView, FirmwareEvent *) noexcept;
 bool pectin_wifi_parse_bss(ByteView, bool escan, uint16_t sync_id, ScanBss *) noexcept;
 unsigned pectin_wifi_pack_escan(uint8_t *, bool version2, uint16_t sync_id, const EscanTarget *) noexcept;
-bool pectin_wifi_valid_ies(ByteView) noexcept;
 }
 
 inline bool parse_bdc(ByteView frame, BdcFrame &out) noexcept {
@@ -52,10 +51,6 @@ inline unsigned passive_escan(uint8_t (&request)[kEscanV2Bytes], bool version2, 
 inline unsigned targeted_escan(uint8_t (&request)[kEscanTargetedBytes], bool version2,
                                uint16_t sync_id, const EscanTarget &target) noexcept {
     return pectin_wifi_pack_escan(request, version2, sync_id, &target);
-}
-
-inline bool valid_ies(ByteView ies) noexcept {
-    return pectin_wifi_valid_ies(ies);
 }
 
 inline bool parse_bss_info(ByteView record, ScanBss &out) noexcept {

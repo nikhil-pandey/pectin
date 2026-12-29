@@ -280,15 +280,6 @@ pub unsafe extern "C" fn pectin_wifi_pack_escan(
 }
 
 /// # Safety
-/// Supply a readable, immutable information element list.
-// SAFETY: The scan and join callers lend a ByteView for this call only.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_valid_ies(ies: ByteView) -> bool {
-    // SAFETY: The caller holds the IE list for this call.
-    unsafe { ies.as_slice() }.is_some_and(station::valid_ies)
-}
-
-/// # Safety
 /// Lend two readable six-byte addresses. They may coincide.
 // SAFETY: Both arguments are immutable byte arrays of the advertised size.
 #[unsafe(no_mangle)]
