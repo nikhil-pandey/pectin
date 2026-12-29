@@ -269,6 +269,7 @@ bool hci_cmd_sync(const MmioRegion &uarta, uint16_t opcode,
             if (!uarta_rx_byte_poll(uarta, &buf[i], 200000u)) return false;
         }
 
+#ifdef PECTIN_CPP_REFERENCE
         if (evt_code == 0x0eu && evt_len >= 4u) {
             const uint16_t rsp_op = static_cast<uint16_t>(buf[1]) |
                                     (static_cast<uint16_t>(buf[2]) << 8);
@@ -281,6 +282,16 @@ bool hci_cmd_sync(const MmioRegion &uarta, uint16_t opcode,
                 return buf[3] == 0x00u; /* status == Success */
             }
         }
+#else
+        const auto reply = pectin_bluetooth_command_reply(opcode, evt_code, buf, evt_len);
+        if (reply == CommandReply::Ignore) continue;
+        if (resp && resp_cap > 0u) {
+            const uint32_t n = (evt_len < resp_cap) ? evt_len : resp_cap;
+            mem_copy(resp, buf, n);
+        }
+        if (resp_len) *resp_len = evt_len;
+        return reply == CommandReply::Success;
+#endif
     }
     return false;
 }
@@ -298,6 +309,7 @@ bool hci_reset_retry(const MmioRegion &uarta, uint32_t attempts) noexcept {
 }
 
 bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     const uint8_t p[6] = {
         0x00u, 0x00u,
         static_cast<uint8_t>(baud & 0xffu),
@@ -305,6 +317,10 @@ bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
         static_cast<uint8_t>((baud >> 16) & 0xffu),
         static_cast<uint8_t>((baud >> 24) & 0xffu),
     };
+#else
+    const auto payload = pectin_bluetooth_baud_payload(baud);
+    const uint8_t *p = payload.bytes;
+#endif
     uint8_t resp[16];
     uint32_t rlen = 0;
     if (!hci_cmd_sync(uarta, 0xfc18u, p, 6u, resp, sizeof(resp), &rlen, 500u)) {
@@ -367,9 +383,16 @@ bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) no
         uint8_t header[3];
         if (boot::kBluetoothHcdBytes - off < sizeof(header)) return false;
         boot::copy_bytes(word, off, header, sizeof(header));
+#ifdef PECTIN_CPP_REFERENCE
         const uint16_t op = static_cast<uint16_t>(header[0]) | (static_cast<uint16_t>(header[1]) << 8);
         const uint8_t plen = header[2];
         if (off + 3u + plen > boot::kBluetoothHcdBytes) {
+#else
+        const auto record = pectin_bluetooth_hcd_record(&header, boot::kBluetoothHcdBytes - off);
+        const uint16_t op = record.opcode;
+        const uint8_t plen = record.length;
+        if (record.truncated) {
+#endif
             klog("[pectin:bluetooth] HCD truncated at rec=%u off=%u\n", rec, off);
             return false;
         }

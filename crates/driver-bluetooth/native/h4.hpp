@@ -4,6 +4,34 @@
 
 namespace pectin::bt {
 
+struct HcdRecord {
+    uint16_t opcode;
+    uint8_t length;
+    bool truncated;
+};
+
+enum class CommandReply : uint8_t { Ignore = 0, Success = 1, Failure = 2 };
+
+struct BaudPayload {
+    uint8_t bytes[6];
+};
+
+// Firmware bring-up lends local copies only. The event buffer contains
+// exactly length initialized bytes, including for a short or empty event.
+extern "C" {
+HcdRecord pectin_bluetooth_hcd_record(const uint8_t (*header)[3], uint32_t remaining) noexcept;
+CommandReply pectin_bluetooth_command_reply(uint16_t opcode, uint8_t event,
+                                             const uint8_t *parameters, uint8_t length) noexcept;
+BaudPayload pectin_bluetooth_baud_payload(uint32_t baud) noexcept;
+}
+
+static_assert(sizeof(HcdRecord) == 4 && alignof(HcdRecord) == 2);
+static_assert(offsetof(HcdRecord, opcode) == 0 && offsetof(HcdRecord, length) == 2);
+static_assert(offsetof(HcdRecord, truncated) == 3);
+static_assert(sizeof(CommandReply) == 1 && alignof(CommandReply) == 1);
+static_assert(sizeof(BaudPayload) == 6 && alignof(BaudPayload) == 1);
+static_assert(offsetof(BaudPayload, bytes) == 0);
+
 struct H4Commands;
 struct ChipReports;
 struct H4Receive;

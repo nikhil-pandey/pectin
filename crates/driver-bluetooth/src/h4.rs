@@ -1,5 +1,6 @@
 //! H4 wire state from drivers/bluetooth/h4.hpp at 0f46335.
 //! BlueTool probes and report publication from bluetooth_cyw43455.cpp at fa7c578.
+//! Synchronous firmware commands from bluetooth_cyw43455.cpp at fb64a6e.
 #![forbid(unsafe_code)]
 
 use core::slice;
@@ -15,6 +16,32 @@ const LE_META_EVENT: u8 = 0x3e;
 const RESET_REPLY: &[u8; 7] = &[4, 0x0e, 4, 1, 3, 0x0c, 0];
 const CHIP_REPLY: &[u8; 13] = &[4, 0x0e, 10, 1, 0x79, 0xfc, 0, 0x5c, 0, 0, 0, 0, 0];
 const LOCAL_VERSION_REPLY: &[u8; 15] = &[4, 0x0e, 12, 1, 1, 0x10, 0, 8, 0, 0, 8, 0x0f, 0, 0x86, 0];
+
+#[repr(u8)]
+pub enum CommandReply {
+    Ignore,
+    Success,
+    Failure,
+}
+
+/// A failed Command Complete still ends the exchange and supplies a response.
+pub fn command_reply(opcode: u16, event: u8, parameters: &[u8]) -> CommandReply {
+    let [_, low, high, status, ..] = parameters else {
+        return CommandReply::Ignore;
+    };
+    if event != COMMAND_COMPLETE || u16::from_le_bytes([*low, *high]) != opcode {
+        CommandReply::Ignore
+    } else if *status == 0 {
+        CommandReply::Success
+    } else {
+        CommandReply::Failure
+    }
+}
+
+pub fn baud_payload(baud: u32) -> [u8; 6] {
+    let [a, b, c, d] = baud.to_le_bytes();
+    [0, 0, a, b, c, d]
+}
 
 pub fn is_bluetool(process: &[u8; 32]) -> bool {
     process.starts_with(b"BlueTool\0")

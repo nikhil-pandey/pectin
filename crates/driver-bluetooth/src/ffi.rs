@@ -1,4 +1,4 @@
-//! C linkage for the boot descriptor and native/h4.hpp. The port lock protects the wire state.
+//! C linkage for firmware upload and native/h4.hpp. The port lock protects the wire state.
 #![allow(
     unsafe_code,
     reason = "C linkage, borrowed OSData and UART state, and the kernel panic trap"
@@ -6,8 +6,15 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::h4::{self, BlueToolCommand, ChipReports, H4Commands, H4Data, H4Receive, Publication};
-use crate::hcd;
+use crate::h4::{
+    self, BlueToolCommand, ChipReports, CommandReply, H4Commands, H4Data, H4Receive, Publication,
+};
+use crate::hcd::{self, Record};
+
+#[repr(C)]
+pub struct BaudPayload {
+    bytes: [u8; 6],
+}
 
 #[repr(C)]
 pub struct Delivery {
@@ -23,6 +30,14 @@ pub struct BlueToolPacket {
 }
 
 const _: () = {
+    assert!(size_of::<Record>() == 4 && align_of::<Record>() == 2);
+    assert!(offset_of!(Record, opcode) == 0 && offset_of!(Record, length) == 2);
+    assert!(offset_of!(Record, truncated) == 3);
+    assert!(size_of::<CommandReply>() == 1 && align_of::<CommandReply>() == 1);
+    assert!(CommandReply::Ignore as u8 == 0 && CommandReply::Success as u8 == 1);
+    assert!(CommandReply::Failure as u8 == 2);
+    assert!(size_of::<BaudPayload>() == 6 && align_of::<BaudPayload>() == 1);
+    assert!(offset_of!(BaudPayload, bytes) == 0);
     assert!(size_of::<H4Data>() == 6 && align_of::<H4Data>() == 2);
     assert!(offset_of!(H4Data, remaining) == 0 && offset_of!(H4Data, header) == 2);
     assert!(offset_of!(H4Data, low) == 3 && offset_of!(H4Data, kind) == 4);
@@ -67,6 +82,39 @@ pub unsafe extern "C" fn pectin_bluetooth_hcd_descriptor(
     crc32: u32,
 ) -> bool {
     hcd::valid_descriptor(data, address, size, crc32)
+}
+
+/// # Safety
+/// Lend three initialized header bytes immutably for this call.
+// SAFETY: upload_cyw43455_firmware copies the whole header into a local array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_hcd_record(header: &[u8; 3], remaining: u32) -> Record {
+    hcd::record(header, remaining)
+}
+
+/// # Safety
+/// Supply a non-null pointer to a single buffer with at least `length` initialized
+/// bytes, readable and unchanged for the call.
+// SAFETY: native/h4.hpp declares this entry point for hci_cmd_sync.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_bluetooth_command_reply(
+    opcode: u16,
+    event: u8,
+    parameters: *const u8,
+    length: u8,
+) -> CommandReply {
+    // SAFETY: hci_cmd_sync fills exactly this prefix of its 256-byte local
+    // buffer before calling. The buffer is live even for a zero-length event.
+    let parameters = unsafe { core::slice::from_raw_parts(parameters, usize::from(length)) };
+    h4::command_reply(opcode, event, parameters)
+}
+
+// SAFETY: native/h4.hpp declares this symbol with a by-value six-byte result.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_bluetooth_baud_payload(baud: u32) -> BaudPayload {
+    BaudPayload {
+        bytes: h4::baud_payload(baud),
+    }
 }
 
 /// # Safety
