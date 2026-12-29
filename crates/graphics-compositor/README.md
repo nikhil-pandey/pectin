@@ -5,6 +5,12 @@ The compositor depends on [V3D](../graphics-v3d/src/compositor.rs) as a Rust lib
 writer tracker, performance counters and abort handler in each slice. The standalone GPU diagnostic links its
 own hosted V3D backend.
 
+The first draw or hardware clear [starts the device](src/runtime_ffi.rs) under the compositor lock. Rust marks
+the attempt before opening the native log, attaches the borrowed IOKit connection and tries the user's shader
+cache. An unavailable user cache still allows startup. A replacement backend bypasses the environment switch
+and requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
+buffers in order, completing all three attempts in a slot before deciding whether to continue.
+
 The native adapter in [`mfws.c`](../../graphics/compositor/mfws.c) lends surface fields and opaque device resources
 to Rust. Rust checks the dimensions and format before selecting a scanout pair or planning a clear. The adapter
 reads the pair's layout only after validation. Hardware clear and draw callbacks retain their own lock scopes so

@@ -4,6 +4,7 @@
     reason = "Compositor runtime state and native I/O callbacks"
 )]
 
+use crate::rings::{PAGE, PARAM_CAPACITY, VERTEX_CAPACITY};
 use crate::runtime::{self, Path, Startup, Statistics};
 use crate::submission::{Recovery, Slots};
 #[cfg(feature = "comparison")]
@@ -11,57 +12,144 @@ use crate::{
     runtime::{Failure, Switches},
     schedule::{HeldClear, Status},
 };
-#[cfg(feature = "comparison")]
-use core::ffi::CStr;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
 #[cfg(feature = "comparison")]
 type Clock = unsafe extern "C" fn() -> u64;
 
 type Device = *mut c_void;
+type Buffer = *mut c_void;
 
 #[repr(C)]
-struct Setup {
+struct Streams {
+    compact: *mut Buffer,
+    vertex: *mut Buffer,
+    params: *mut Buffer,
+}
+
+#[repr(C)]
+pub(crate) struct Setup {
     device: Device,
-    cache: unsafe extern "C" fn(Device, *const c_char) -> bool,
-    allocate: unsafe extern "C" fn(i32) -> bool,
-    report: Option<unsafe extern "C" fn(Startup)>,
+    client: *mut c_void,
+    initialized: *mut bool,
+    slots: *mut Slots,
+    open_log: unsafe extern "C" fn(u32) -> *mut c_void,
+    backend_log: unsafe extern "C" fn(*const c_char),
+    cache: unsafe extern "C" fn(bool),
+    report: unsafe extern "C" fn(Startup),
+    streams: unsafe extern "C" fn(i32) -> Streams,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Setup>() == 32 && align_of::<Setup>() == 8);
-    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, cache) == 8);
-    assert!(offset_of!(Setup, allocate) == 16 && offset_of!(Setup, report) == 24);
+    assert!(size_of::<Streams>() == 24 && align_of::<Streams>() == 8);
+    assert!(offset_of!(Streams, compact) == 0 && offset_of!(Streams, vertex) == 8);
+    assert!(offset_of!(Streams, params) == 16);
+    assert!(size_of::<Setup>() == 72 && align_of::<Setup>() == 8);
+    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
+    assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
+    assert!(offset_of!(Setup, open_log) == 32 && offset_of!(Setup, backend_log) == 40);
+    assert!(offset_of!(Setup, cache) == 48 && offset_of!(Setup, report) == 56);
+    assert!(offset_of!(Setup, streams) == 64);
 };
 
+impl Setup {
+    /// # Safety
+    /// Supply the locked, initialized device and a valid submission slot.
+    /// Each pointer returned by streams must be writable, distinct and
+    /// disjoint from the slot indices and device during all three allocations.
+    unsafe fn allocate(&self, index: i32) -> bool {
+        // SAFETY: initialize visits only the live slots under the lock.
+        let slot = unsafe { (self.streams)(index) };
+        let allocate = |out: *mut Buffer, bytes, name: &CStr| {
+            // SAFETY: The live backend supplies a mapped BO or null. Publish
+            // each result immediately into the corresponding exclusive slot.
+            let bo = unsafe { crate::v3d::create_buffer(self.device, bytes, name, true) };
+            // SAFETY: Only the three disjoint outputs of streams reach here.
+            unsafe { out.write(bo) };
+            !bo.is_null()
+        };
+        // Attempt every allocation in this slot even if an earlier one failed.
+        let compact = allocate(slot.compact, PAGE, c"draw_streams");
+        let vertex = allocate(slot.vertex, VERTEX_CAPACITY, c"mfws_vb");
+        let params = allocate(slot.params, PARAM_CAPACITY, c"mfws_params");
+        compact && vertex && params
+    }
+
+    /// # Safety
+    /// Hold g_lock and supply the runtime.h resources. No live queue borrow
+    /// may overlap this call. Retain a first connection through device teardown.
+    pub(crate) unsafe fn initialize(&self, connection: u32) -> bool {
+        // SAFETY: The compositor owns this flag under g_lock. As in init_locked,
+        // publish the first attempt before opening the log, even if it fails.
+        unsafe {
+            if *self.initialized {
+                return !runtime::dead();
+            }
+            *self.initialized = true;
+        }
+        // SAFETY: The native owner retains the optional file and lends it to IOKit.
+        let log = unsafe { (self.open_log)(connection) };
+        runtime::initialize(
+            // SAFETY: Neither the backend nor a logger accesses slot indices.
+            unsafe { &mut *self.slots },
+            // SAFETY: The client and device are live, disjoint and exclusive.
+            || unsafe { crate::v3d::initialize_iokit(self.device, self.client, connection, log) },
+            || {
+                // SAFETY: Attachment succeeded. The user cache is best effort.
+                unsafe { (self.cache)(crate::v3d::use_user_cache(self.device)) };
+                true
+            },
+            // SAFETY: Only a successfully initialized device allocates streams.
+            |slot| unsafe { self.allocate(slot) },
+            // SAFETY: Native logging reads the initialized client on success only.
+            Some(|status| unsafe { (self.report)(status) }),
+        )
+    }
+}
+
 /// # Safety
-/// Supply the locked runtime.h setup, initialized slot indices and a live
-/// native backend. The optional cache path is a NUL-terminated string.
-/// The synchronous callbacks leave the indices exclusively on loan.
+/// Supply the locked setup and borrowed connection as for Setup::initialize.
+// SAFETY: Unique runtime.h entry for hardware clears. Draws call initialize directly.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ws_initialize(setup: &Setup, connection: u32) -> bool {
+    // SAFETY: The caller holds the compositor lock through initialization.
+    unsafe { setup.initialize(connection) }
+}
+
+/// # Safety
+/// Supply the locked runtime.h setup and a live backend with no outstanding
+/// jobs. The optional log and cache paths must be NUL-terminated. Keep the
+/// backend and operations table live through teardown.
 // SAFETY: Unique runtime.h definition. Native device storage stays opaque.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_initialize(
-    setup: Setup,
-    slots: &mut Slots,
-    attached: bool,
+unsafe extern "C" fn pectin_ws_install_backend(
+    setup: &Setup,
     ops: *const c_void,
     backend: *mut c_void,
+    log: *const c_char,
     directory: *const c_char,
 ) -> bool {
+    // SAFETY: The backend override owns this flag under the compositor lock.
+    unsafe { *setup.initialized = true };
+    runtime::force_backend();
+    // SAFETY: The native logger opens the optional file before device setup.
+    unsafe { (setup.backend_log)(log) };
     runtime::initialize(
-        slots,
-        // SAFETY: Device and backend match mf_device_init upon attachment.
-        || attached && unsafe { crate::v3d::initialize(setup.device, ops, backend) },
-        // SAFETY: Cache configuration runs only on a live device. The
-        // production adapter accepts null to select the user's cache.
-        || unsafe { (setup.cache)(setup.device, directory) },
-        // SAFETY: initialize visits each native submission slot at most once.
-        |slot| unsafe { (setup.allocate)(slot) },
-        setup.report.map(|report| {
-            // SAFETY: A production diagnostic consumes only the result code.
-            move |status| unsafe { report(status) }
-        }),
+        // SAFETY: No backend callback accesses the queue's slot indices.
+        unsafe { &mut *setup.slots },
+        // SAFETY: The supplied backend matches the live operations table.
+        || unsafe { crate::v3d::initialize(setup.device, ops, backend) },
+        || {
+            if directory.is_null() {
+                return true;
+            }
+            // SAFETY: A non-null directory is terminated and the device is live.
+            unsafe { crate::v3d::set_cache_directory(setup.device, directory) }
+        },
+        // SAFETY: Only a successfully configured device allocates streams.
+        |slot| unsafe { setup.allocate(slot) },
+        None::<fn(Startup)>,
     )
 }
 
@@ -140,6 +228,7 @@ extern "C" fn pectin_ws_dead() -> bool {
     runtime::dead()
 }
 
+#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition. All shared flags are atomic.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_force_backend() {

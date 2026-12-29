@@ -53,7 +53,7 @@ struct pectin_draw_result { int status; uint64_t sequence; };
  * fields. After validation, prepare copies the stages into the frame and
  * returns the full target key. No callback retains a borrowed pointer. */
 struct pectin_draw_ops {
-   bool (*initialize)(uint32_t conn);
+   const struct pectin_setup *setup;
    struct pectin_stage_fields (*fields)(const struct mfws_draw *);
    struct pectin_texture_format (*texture)(const void *, uint32_t);
    struct pectin_destination (*destination)(const struct mfws_draw *, const struct stage_draw *);
@@ -80,7 +80,7 @@ _Static_assert(MFWS_OPEN == -1, "open drawing status");
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
 CHECK_LAYOUT(pectin_draw_ops, 56, 8);
-CHECK_FIELD(pectin_draw_ops, initialize, 0);
+CHECK_FIELD(pectin_draw_ops, setup, 0);
 CHECK_FIELD(pectin_draw_ops, fields, 8);
 CHECK_FIELD(pectin_draw_ops, texture, 16);
 CHECK_FIELD(pectin_draw_ops, destination, 24);

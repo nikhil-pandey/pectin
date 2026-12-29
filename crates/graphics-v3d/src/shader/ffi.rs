@@ -844,6 +844,13 @@ unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, o
 // SAFETY: Unique mfv3d.h private-directory configuration.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_device_set_shader_cache_dir(dev: *mut Device, dir: *const c_char) -> bool {
+    // SAFETY: Forward the borrowed device and optional directory.
+    unsafe { set_cache_directory(dev, dir) }
+}
+
+/// # Safety
+/// Lend a live device and a null or terminated directory string.
+pub(crate) unsafe fn set_cache_directory(dev: *mut Device, dir: *const c_char) -> bool {
     // SAFETY: The device remains live and the directory is copied before return.
     unsafe {
         let compiler = Compiler::new(dev, null_mut());
@@ -858,6 +865,13 @@ unsafe extern "C" fn mf_device_set_shader_cache_dir(dev: *mut Device, dir: *cons
 // SAFETY: Unique mfv3d.h user-cache configuration.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_device_use_user_cache(dev: *mut Device) -> bool {
+    // SAFETY: The native caller keeps the device live through cache setup.
+    unsafe { use_user_cache(dev) }
+}
+
+/// # Safety
+/// Lend a live device for configuring the Darwin user cache.
+pub(crate) unsafe fn use_user_cache(dev: *mut Device) -> bool {
     let mut path = [0; 1024];
     let Some(dir) = cache::user_path(&mut path) else {
         return false;

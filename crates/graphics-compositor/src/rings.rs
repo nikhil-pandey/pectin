@@ -4,9 +4,10 @@
 use crate::compositor::BIG_CACHE_MAX;
 
 pub(crate) const VERTEX_CAPACITY: u32 = 512 << 10;
+pub(crate) const PARAM_CAPACITY: u32 = 148 << 10;
 const PARAMS: u32 = 2048;
 const UPLOAD: u32 = PARAMS + 4 * 1024;
-const PAGE: u32 = 16 * 1024;
+pub(crate) const PAGE: u32 = 16 * 1024;
 pub(crate) const SMALL: u32 = 1 << 20;
 const CUTOFF: u32 = 256 << 10;
 pub(crate) const LARGE: u32 = 10 << 20;
@@ -118,7 +119,7 @@ impl Usage {
 
     pub(crate) fn streams_full(self, vertices: u32, params: u32) -> bool {
         self.vertex.wrapping_add(vertices) > VERTEX_CAPACITY
-            || self.params.wrapping_add(params) > 148 << 10
+            || self.params.wrapping_add(params) > PARAM_CAPACITY
     }
 
     pub fn full(self, add: Reservation, vertices: u32, params: u32, foreign: u32) -> bool {

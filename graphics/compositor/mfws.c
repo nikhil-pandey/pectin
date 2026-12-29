@@ -180,6 +180,7 @@ mfws_enabled(void)
    return !pectin_ws_dead();
 }
 
+#if 0 /* Retain the original allocation and cache setup for upstream changes. */
 static bool
 init_slot(int i)
 {
@@ -196,6 +197,33 @@ user_cache(struct mf_device *dev, const char *directory)
    logf_("mfws: disk cache %s", mf_device_use_user_cache(dev) ? "enabled" : "unavailable");
    return true;
 }
+#endif
+
+static struct pectin_setup_streams
+setup_streams(int i)
+{
+   return (struct pectin_setup_streams){&g_uploads.compact[i], &g_slots[i].vb, &g_slots[i].params};
+}
+
+static FILE *
+open_log(uint32_t conn)
+{
+   g_log = fopen("/private/tmp/mfws.log", "a");
+   logf_("mfws: init (conn 0x%x)", conn);
+   return g_log;
+}
+
+static void
+backend_log(const char *path)
+{
+   g_log = path ? fopen(path, "w") : NULL;
+}
+
+static void
+log_cache(bool enabled)
+{
+   logf_("mfws: disk cache %s", enabled ? "enabled" : "unavailable");
+}
 
 static void
 log_setup(uint32_t status)
@@ -209,6 +237,7 @@ log_setup(uint32_t status)
             g_kio.info.total_qpus, g_kio.has_v2 ? "v2-async" : "v1-sync");
 }
 
+#if 0 /* Rust initializes the device before the first clear or draw. */
 static bool
 init_locked(uint32_t conn)
 {
@@ -227,6 +256,13 @@ test_cache(struct mf_device *dev, const char *directory)
 {
    return !directory || mf_device_set_shader_cache_dir(dev, directory);
 }
+#endif
+
+static const struct pectin_setup g_setup = {
+   .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
+   .open_log = open_log, .backend_log = backend_log, .cache = log_cache,
+   .report = log_setup, .streams = setup_streams,
+};
 
 /* Tests: use any libmfv3d backend instead of attaching to a connection. */
 int mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *log_path, const char *cache_dir);
@@ -234,11 +270,15 @@ int
 mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *log_path, const char *cache_dir)
 {
    pthread_mutex_lock(&g_lock);
+#if 0 /* Previous replacement-backend sequence. */
    g_inited = true;
    pectin_ws_force_backend();
    g_log = log_path ? fopen(log_path, "w") : NULL;
    const struct pectin_setup setup = {&g_dev, test_cache, init_slot, NULL};
    const bool ok = pectin_ws_initialize(setup, &g_queue.slots, true, ops, backend, cache_dir);
+#else
+   const bool ok = pectin_ws_install_backend(&g_setup, ops, backend, log_path, cache_dir);
+#endif
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
@@ -1167,7 +1207,7 @@ prepare_frame(void *context, const struct stage_draw *stages)
 }
 
 static const struct pectin_draw_ops g_draw = {
-   .initialize = init_locked, .fields = stage_fields, .texture = stage_format, .destination = destination_fields,
+   .setup = &g_setup, .fields = stage_fields, .texture = stage_format, .destination = destination_fields,
    .prepare = prepare_frame, .render = &g_render, .log = log_decline,
 };
 
@@ -1337,7 +1377,7 @@ hardware_clear(uint32_t conn, const struct mfws_surface *dst, const struct pecti
 {
    pthread_mutex_lock(&g_lock);
    bool accepted = false;
-   if (init_locked(conn)) {
+   if (pectin_ws_initialize(&g_setup, conn)) {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
       switch_target_locked(dst, ref_of(dst), (uint64_t)dst->width * dst->height, NULL, 0, NULL);
       accepted = pectin_hardware_clear(&g_order, target_key(dst), dst, color, replace_clear, begin_clear);

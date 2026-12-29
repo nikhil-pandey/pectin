@@ -111,6 +111,37 @@ pub unsafe fn initialize(dev: *mut c_void, ops: *const c_void, backend: *mut c_v
 }
 
 /// # Safety
+/// Lend exclusive mf_device and mf_iokit storage through teardown. Retain
+/// the borrowed connection until all uses end and supply null or a writable
+/// FILE for the probe. Keep the environment stable during attachment.
+pub unsafe fn initialize_iokit(
+    dev: *mut c_void,
+    client: *mut c_void,
+    connection: u32,
+    log: *mut c_void,
+) -> bool {
+    // SAFETY: Attach initializes the borrowed client before device probing.
+    unsafe {
+        crate::iokit::ffi::attach(client.cast(), connection, log)
+            && device_ffi::initialize(dev.cast(), crate::iokit::ffi::IOKIT.table, client)
+    }
+}
+
+/// # Safety
+/// Lend a live mf_device for configuring the user's shader cache.
+pub unsafe fn use_user_cache(dev: *mut c_void) -> bool {
+    // SAFETY: The compositor owns this initialized device under its lock.
+    unsafe { crate::shader::ffi::use_user_cache(dev.cast()) }
+}
+
+/// # Safety
+/// Lend an initialized mf_device and a terminated path through configuration.
+pub unsafe fn set_cache_directory(dev: *mut c_void, directory: *const core::ffi::c_char) -> bool {
+    // SAFETY: The device owns the cache, which copies the path synchronously.
+    unsafe { crate::shader::ffi::set_cache_directory(dev.cast(), directory) }
+}
+
+/// # Safety
 /// Supply stationary mf_device storage with stable ops and backend fields.
 /// Only the built-in IOKit table identifies a borrowed mf_iokit client.
 pub unsafe fn iokit_client(dev: *const c_void) -> *mut c_void {

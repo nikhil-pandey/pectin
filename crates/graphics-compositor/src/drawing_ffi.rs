@@ -321,7 +321,7 @@ unsafe extern "C" fn pectin_prepare_blur(
 
 #[repr(C)]
 struct DrawOps<'a> {
-    initialize: unsafe extern "C" fn(u32) -> bool,
+    setup: &'a crate::runtime_ffi::Setup,
     fields: unsafe extern "C" fn(Draw) -> crate::stage_ffi::Fields,
     texture: crate::stage_ffi::Texture,
     destination: unsafe extern "C" fn(Draw, &Stages) -> crate::validation_ffi::Destination,
@@ -349,7 +349,7 @@ unsafe extern "C" fn pectin_submit_draw(
         &mut jobs,
         alone,
         // SAFETY: The device initializes under g_lock before any draw projection.
-        || unsafe { (ops.initialize)(connection) },
+        || unsafe { ops.setup.initialize(connection) },
         // SAFETY: Initialization succeeded. The selector requests only the
         // active textures and reads blend after resolving the inputs.
         || unsafe { (ops.fields)(draw).resolve(draw, ops.texture) },
@@ -370,7 +370,7 @@ const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
     assert!(size_of::<Request>() == 56 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, initialize) == 0 && offset_of!(Request, fields) == 8);
+    assert!(offset_of!(Request, setup) == 0 && offset_of!(Request, fields) == 8);
     assert!(offset_of!(Request, texture) == 16 && offset_of!(Request, destination) == 24);
     assert!(offset_of!(Request, prepare) == 32 && offset_of!(Request, render) == 40);
     assert!(offset_of!(Request, log) == 48);
