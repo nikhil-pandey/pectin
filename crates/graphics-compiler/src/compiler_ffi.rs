@@ -317,8 +317,9 @@ const _: () = {
 /// through the first zero. For nonempty work supply an initialized usage,
 /// three local dimensions and either null or three grid dimensions. Keep
 /// them and all projected inputs aligned, live and immutable through binding.
-/// The input callback must meet the memory and stage-key contracts above
-/// for the slots visited. Keep the native context live, the zeroed diagnostic
+/// For each active slot, lend initialized memory sizes, binding flags and
+/// bound descriptors with their AIR dimensions. Initialize the declared
+/// inline sampler prefix. Keep the native context live, the zeroed diagnostic
 /// exclusive and all callbacks synchronous and non-unwinding. Submit may
 /// mutate the key's per-box fields but must retain neither borrowed pointer
 /// and must return a valid Outcome.
