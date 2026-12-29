@@ -136,8 +136,8 @@ md_str(LLVMValueRef v)
 
 /* ---- types --------------------------------------------------------------- */
 
-/* The function being translated uses the upper halves of 64-bit integers (mf_air_uses_int64): they stay
- * 64-bit values and mf_air_lower_int64() splits them at the end. Per thread: shaders compile in parallel. */
+/* Rust plans interface widths before the input and output callbacks. Native
+ * instruction emission needs that decision per thread as shaders compile in parallel. */
 static _Thread_local bool t_int64;
 
 static bool
@@ -2445,15 +2445,18 @@ pectin_air_emit(struct ctx *c, struct mf_device *dev, const char *name, LLVMValu
 
    LLVMTypeRef ret = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
    struct outputs outs = { 0 };
-   t_int64 = mf_air_uses_int64(fn);
    c->io.stage = kind;
-   c->io.int64 = t_int64;
    c->io.opencl = c->opencl;
+#if 0 /* Retained for upstream changes. Rust analyzes the entry in Interface::prepare. */
+   t_int64 = mf_air_uses_int64(fn);
+   c->io.int64 = t_int64;
    c->io.vertex_stores = stage == MESA_SHADER_VERTEX && mf_air_stores_device_memory(fn);
+#endif
    struct mf_air_io_error error;
    if (!mf_air_bind_interface(c, &c->b, fn, inputs, LLVMGetTypeKind(ret) == LLVMVoidTypeKind ? NULL : ret,
                               outputs, &outs, &c->io, c->vary, &error))
       interface_error(c, &error);
+   t_int64 = c->io.int64;
    c->tile.uniform_args = c->io.uniform_args;
    info->tg_buffer_mask = c->io.tg_mask;
    info->tile_rt_mask = c->io.tile_mask;

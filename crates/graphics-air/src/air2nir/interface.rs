@@ -331,7 +331,9 @@ pub(crate) struct ReturnType {
 }
 
 impl Interface {
-    pub(crate) fn prepare(&mut self, inputs: Value<'_>) {
+    pub(crate) fn prepare(&mut self, function: Value<'_>, inputs: Value<'_>) {
+        self.int64 = analysis::uses_int64(function);
+        self.vertex_stores = self.stage == VERTEX && analysis::stores_device_memory(function);
         self.simd32 = self.stage == COMPUTE && imageblock::has_implicit_imageblock(inputs);
         self.per_sample = self.stage == FRAGMENT && per_sample(inputs);
     }

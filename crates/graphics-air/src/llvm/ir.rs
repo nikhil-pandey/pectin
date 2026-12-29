@@ -380,6 +380,7 @@ unsafe extern "C" fn mf_air_raw_bits(ty: Handle) -> u32 {
 /// # Safety
 /// Supply a function from a module held live and immutable for the call.
 // SAFETY: Sole definition of mf_air_uses_int64 in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_uses_int64(function: Value<'_>) -> bool {
     analysis::uses_int64(function)
@@ -388,6 +389,7 @@ unsafe extern "C" fn mf_air_uses_int64(function: Value<'_>) -> bool {
 /// # Safety
 /// Supply a function from a module held live and immutable for the call.
 // SAFETY: Sole definition of mf_air_stores_device_memory in air_analysis.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_stores_device_memory(function: Value<'_>) -> bool {
     analysis::stores_device_memory(function)

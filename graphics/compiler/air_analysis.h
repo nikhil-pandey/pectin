@@ -38,12 +38,14 @@ struct mf_air_constants;
 bool mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
                        uint64_t declared[2], char *error, size_t size);
 bool mf_air_static_init_evaluated(LLVMModuleRef module);
+bool mf_air_uses_int64(LLVMValueRef fn);
+bool mf_air_stores_device_memory(LLVMValueRef fn);
 /* An active predicate removes two metadata entries from the writable array.
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
 int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
 
-/* AIR interface plans in air2nir/interface.rs. Stage is the metadata
- * index from air2nir::stage. Start all accumulated state at zero. */
+/* AIR interface plans in air2nir/interface.rs. Supply the metadata stage
+ * index from air2nir::stage and the OpenCL flag. All other fields start at zero. */
 struct mf_air_interface {
    uint64_t uniform_args;
    uint32_t tg_mask, tile_mask, offsets[8], targets[8], members, stage;
@@ -116,8 +118,6 @@ bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bit
 unsigned mf_air_raw_bits(LLVMTypeRef t);
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
-bool mf_air_uses_int64(LLVMValueRef fn);
-bool mf_air_stores_device_memory(LLVMValueRef fn);
 bool mf_air_global_is_fixed_table(LLVMValueRef global);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 /* A borrowed static string, or NULL for a plain address. */

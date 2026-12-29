@@ -40,7 +40,7 @@ unsafe extern "C" {
 struct Signature<'a> {
     ctx: Handle,
     builder: Builder<'a>,
-    function: Handle,
+    function: Value<'a>,
     ret: Handle,
     vars: Handle,
 }
@@ -50,10 +50,10 @@ impl<'a> Signature<'a> {
         // SAFETY: The caller lends a live function for the translation.
         // Only an in-range index can reach LLVMGetParam.
         unsafe {
-            if index >= LLVMCountParams(self.function) {
+            if index >= LLVMCountParams(self.function.0) {
                 return Value::default();
             }
-            Value(LLVMGetParam(self.function, index), PhantomData)
+            Value(LLVMGetParam(self.function.0, index), PhantomData)
         }
     }
 
@@ -90,7 +90,7 @@ impl<'a> Signature<'a> {
         inputs: Value<'a>,
         outputs: Value<'a>,
     ) -> Result<(), Error<'a>> {
-        io.prepare(inputs);
+        io.prepare(self.function, inputs);
         let mut entries = [Value::default(); MAX_OPS];
         let mut tile = Default::default();
         for node in inputs.record(&mut entries) {
@@ -142,7 +142,7 @@ impl<'a> Signature<'a> {
 unsafe extern "C" fn mf_air_bind_interface<'a>(
     ctx: Handle,
     builder: Builder<'a>,
-    function: Handle,
+    function: Value<'a>,
     inputs: Value<'a>,
     ret: Handle,
     outputs: Value<'a>,
