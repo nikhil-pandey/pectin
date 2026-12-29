@@ -27,6 +27,39 @@ In the Linux ARM64 native object, `mfws.o` imports 52 `pectin_*` names, down fro
 These are archive definitions and object imports. The [previous bundle](#arm64-metal-bundle) counts
 resolved links across the entire plug-in.
 
+### Provider and graphics at `2aa1434`
+
+An ARM64 Darwin cross-build of the [provider](../crates/hevc-videotoolbox/README.md) exposes nine `mhp_*`
+entry points and imports six `mhp_*` symbols from its native adapter. The former ten `mhk_*`, ten `kept_*`
+and two extra `mhp_*` exports are absent. The scripted native clients use a separate test build.
+The framework callbacks still use the platform ABI. Verify the signed slice separately.
+
+| Linux ARM64 release archive | Production names | Additional comparison names | Native object imports of `pectin_*` before → after |
+| --- | ---: | ---: | --- |
+| [Compiler](../crates/graphics-compiler/README.md) | 201 | 23 | `mfcs.o` 174 → 167 |
+| [Compositor](../crates/graphics-compositor/README.md) | 71 | 110 | `mfws.o` 54 → 52 |
+
+Count distinct defined `mf*` and `pectin_*` symbols in the Bazel release archives, excluding object labels.
+The object columns compare the same Linux compile with the sources at `34a6d31`. They exclude indirect calls.
+For example, [V3D](../crates/graphics-v3d/src/abi.rs) identifies its two static backend tables by address
+and calls ordinary Rust functions for them. Native callers can copy the table and override just one function.
+Those copies must keep the supplied function pointers. Symbol counts alone cannot distinguish these routes.
+
+### AIR and the GPU diagnostic at `a9ca482`
+
+The [AIR archive](../crates/graphics-air/BUILD.bazel) has 55 production symbols. Eighteen additional names
+serve the pointer, lowering, math and reflection workloads. The native translator imports 36 `mf_air*`
+and `pectin_air*` names. Specialization, constructor checks and math control flow use direct Rust calls.
+The [GPU device adapter](../crates/tools-gpu-test/native/gpu_test_abi.c) went from 25 to nine
+`pectin_gpu_*` definitions. It still provides startup, signal recovery, device access, tiling and the native
+decoder. [Job storage](../crates/graphics-v3d/src/diagnostic/render.rs) stays stationary across encoding.
+
+At `36beeee`, the separately cross-compiled Darwin Rust archives had no named C imports matched by a Rust
+archive export on either architecture. This check covers AIR, compiler, V3D, compositor, Metal device and
+the ARM64 provider. It cannot detect private calls inside one archive or resolve callback tables. The
+[scripted HEVC imports](../crates/hevc-videotoolbox/src/provider_test.rs) bind to the native fixture.
+The [AIR builder](../crates/graphics-air/src/nir.rs) names its native functions by macro expansion.
+
 ## Previous Apple silicon build
 
 **December 28, 2026 · `991e124` · macOS 27.2.1 (26B131) target.**
@@ -261,6 +294,10 @@ The I²C row shows the baseline. The [updated header transaction](../crates/driv
 computes timing directly. The header object now requests only `pectin_i2c_transfer` from that crate.
 At `2dd6628`, the [camera master](../crates/driver-camera/src/i2c.rs) also started calling the
 [shared library](../crates/driver-i2c-timing/src/lib.rs) directly, removing the final two timing calls in C++.
+
+The GPU submission row also describes the baseline. The [current submission](../crates/driver-gpu/src/submission.rs)
+resolves the range through the [Rust memory index](../crates/driver-gpu/src/memory.rs). Native callbacks
+read the buffer bounds and check ownership under the lock. Range containment alone cannot grant access.
 
 ### Boundaries that still have native consumers
 

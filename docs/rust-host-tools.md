@@ -253,6 +253,14 @@ installer key and the Metal source freshness check. The [shared timing library](
 is a production input. Changing all 124 exclusions left both keys unchanged. Eleven individual changes to
 production inputs changed both keys, including the timing implementation and both driver callers.
 
+At `2aa1434`, both settings hashed 1,143 files. The [compiler](../crates/graphics-compiler/README.md)
+and [VideoToolbox](../crates/hevc-videotoolbox/README.md) each added three comparison sources to the
+exclusions. Changing all 130 exclusions preserved both keys. Changing any of 11 production inputs, including
+the shared image layout, sample handling, stream operations and V3D backend, changed both keys.
+At `a9ca482`, the [pipeline](../crates/graphics-v3d/src/diagnostic/pipeline.rs) and
+[render job](../crates/graphics-v3d/src/diagnostic/render.rs) brought the exclusion count to 132. The hashed
+count remained 1,143 for both settings. The production V3D and AIR sources still changed both keys.
+
 In the earlier [26B131 check](rust-migration.md#prebuilt-arm-inputs), Clang traced 333 repository inputs across
 47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.
 In a temporary copy, changing all 118 excluded files left both keys unchanged. Editing 33 covered files

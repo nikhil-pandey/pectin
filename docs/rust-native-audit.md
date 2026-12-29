@@ -108,7 +108,10 @@ A wait can retire earlier passes. The [adapter](../crates/graphics-compiler/src/
 entry's dirty levels after that wait and updates them only after a successful fill.
 [`mfcs.c`](../graphics/compiler/mfcs.c) owns the lock, storage pins, atomic receipt reads, storage waits and
 TFU submissions. At `062db75`, the original `rp_copy_step` callback returned to the same file under `#if 0`.
-It is dormant and available for upstream comparison. The separate `shadow_acquire_step` callback remains active.
+At `c7b45bc` the separate `shadow_acquire_step` callback also became dormant. The
+[Rust acquisition code](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs) uses the shared
+[image layout](../crates/graphics-layout/src/image.rs) to plan allocation and reuse. The
+[compiler lock and wait order](../crates/graphics-compiler/README.md) still apply.
 
 The following ranges identify consecutive groups of definitions in source order at the baseline. They include
 both the remaining decisions and the native code that applies decisions already made by Rust.
@@ -131,6 +134,10 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `9e941f7`, the [two built-in backends](../crates/graphics-v3d/src/abi.rs) gained direct Rust dispatch.
+Calls through native tables still support overrides in the graphics fixtures. Compare the full job sequence
+and the first failed operation, including the case where a caller overrides just one table entry.
 
 Since `9054e2b`, [device operations](../crates/graphics-v3d/src/device_ffi.rs) format compute, shadow TFU
 and flush events through [Rust](../crates/graphics-v3d/src/device/report.rs). The

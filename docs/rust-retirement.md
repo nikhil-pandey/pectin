@@ -87,6 +87,12 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Camera fixture](../crates/driver-camera/README.md) | Direct Rust cases replaced [both hosted exports](#remaining-hosted-driver-helpers) at `ccd8cfe`. | The C++ bus still exercises production probes. Verify CAM0 controls and streaming. |
 | [DesignWare timing](../crates/driver-i2c-timing/README.md) | Camera setup was the final consumer of `pectin_i2c_timing`. At `2dd6628`, header and camera drivers share a safe library. | The controller callbacks retain register access and waits. Verify CAM0 and I²C1 timing on the Pi. |
 | [Compositor](../crates/graphics-compositor/README.md) | At `2e7bbfa`, direct Rust calls replaced two internal exports. A separate archive isolates 110 comparison exports. | Keep the C parity and shader callers. Verify both display paths, clears and recovery under WindowServer. |
+| [Stream operations](../crates/graphics-compositor/src/stream_ffi.rs) | At `eb53545`, Rust waits, positions and upload copies stopped using their own C entry points. | Keep the native stream interface and check worker shutdown. |
+| [VideoToolbox](../crates/hevc-videotoolbox/README.md) | At `43e9d80`, internal sample, session and kernel operations stopped exporting 22 C symbols in the ARM64 provider. | Keep the class callbacks and scripted comparison clients. Verify decode, reentry and teardown on the Pi. |
+| [Compiler](../crates/graphics-compiler/README.md) | At `c7b45bc`, direct shadow acquisition and pass planning replaced the acquisition callback. Only comparisons use 23 intermediate exports. | Keep the native compiler lock, allocation, waits and submission. Check compute and render results. |
+| [V3D](../crates/graphics-v3d/src/abi.rs) | At `9e941f7`, direct Rust calls took over the built-in tables, job setup, timing and shader operations. | Native and overridden tables remain valid. Recheck live queues, cache synchronization and recovery. |
+| [AIR](../crates/graphics-air/src/llvm/ir/specialize.rs) | At `36beeee`, specialization and its first diagnostic moved together. Sixteen more exports joined the two private pointer checks in the comparison archive. | Keep the LLVM and Mesa calls and check the signed shader pipeline. |
+| [GPU diagnostic](../crates/tools-gpu-test/README.md) | At `c7ff3c2`, 16 native forwarding exports left the diagnostic. Rust owns pipeline and command storage. | The native decoder still inspects completed records. Verify live readback, failure recovery and timeouts. |
 
 ### Changes after d970067
 
