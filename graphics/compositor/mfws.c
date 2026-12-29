@@ -543,6 +543,7 @@ trace_picture(bool same)
    mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
 }
 
+#if 0 /* Retain the original stream accounting for upstream changes. */
 /* The command list borrows slot storage until the GPU finishes. The native
  * recording job can be destroyed immediately after the encoding attempt. */
 struct batch_dispatch {
@@ -552,7 +553,6 @@ struct batch_dispatch {
    bool used_big;
 };
 
-#if 0 /* Retain the original stream accounting for upstream changes. */
 static bool
 encode_batch(void *context)
 {
@@ -573,18 +573,6 @@ encode_batch(void *context)
    return mf_job_end(&g_batch.job, &job->sub);
 }
 #endif
-
-static struct pectin_stream_buffers
-measure_batch(void *context)
-{
-   struct batch_dispatch *job = context;
-   const struct mf_job *jb = &g_batch.job;
-   const uint64_t target_px = (uint64_t)jb->width * jb->height;
-   job->render_px = mf_job_render_px(jb);
-   job->load = (int)jb->load;
-   mf_perf_record_job(target_px, job->render_px, job->load);
-   return stream_buffers();
-}
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
@@ -630,55 +618,41 @@ submission_failed(uint32_t fault)
  * freshly imported BO has a new handle, so neither can match a stale entry. */
 static struct pectin_history g_synced;
 
-static struct pectin_outputs
-submission_outputs(void *context)
-{
-   const struct batch_dispatch *job = context;
-   return (struct pectin_outputs){
-      .target = g_batch.dst_bo, .sync_bytes = g_batch.job.perf_sync_bytes,
-      .twin = g_batch.twin_bo.handle, .copy_only = g_batch.job.copy_only,
-      .user_sync = job->sub.prefer_userspace_sync,
-   };
-}
-
 static void
-trace_submission(void *context, int idx, uint64_t elapsed_us)
+trace_submission(int idx, uint64_t elapsed_us, int load, uint64_t render_px, bool used_big)
 {
-   const struct batch_dispatch *job = context;
    const struct pectin_flight *sl = &g_queue.jobs[idx];
    mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,
-                 sl->target.handle, sl->draws, job->load, (unsigned long long)job->render_px, sl->ops,
-                 sl->textures, sl->texture_kib, sl->upload_kib, job->used_big ? "B" : "", sl->sync_kib,
+                 sl->target.handle, sl->draws, load, (unsigned long long)render_px, sl->ops,
+                 sl->textures, sl->texture_kib, sl->upload_kib, used_big ? "B" : "", sl->sync_kib,
                  sl->user_sync ? 'U' : 'K', g_batch.blur, (unsigned long long)elapsed_us);
 }
 
+static const struct pectin_finish g_finish = {
+   .waits = &g_wait, .client = &g_dev.backend, .sources = &g_batch.foreign, .synced = &g_synced,
+   .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .drawn = g_drawn, .mix = hash_bytes,
+   .trace_picture = trace_picture, .uploads = &g_uploads, .streams = stream_buffers,
+   .job = &g_batch.job, .device = &g_dev, .job_failed = &g_batch.job.failed,
+   .failed = submission_failed, .trace = trace_submission,
+};
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 finish_batch(bool discard, bool used_cache)
 {
-   static const struct pectin_finish ops = {
-      .order = &g_order, .waits = &g_wait, .sources = &g_batch.foreign, .synced = &g_synced,
-      .target = &g_batch.dst_bo.handle, .drawn = g_drawn, .mix = hash_bytes, .trace_picture = trace_picture,
-      .uploads = &g_uploads, .measure = measure_batch, .job = &g_batch.job, .device = &g_dev,
-      .failed = submission_failed, .outputs = submission_outputs, .trace = trace_submission,
-   };
-   struct batch_dispatch job;
-   job.used_big = used_cache;
-   const struct pectin_closed closed = {
-      .discard = discard, .big = used_cache,
-      .clear = !discard && g_batch.job.load == MF_LOAD_CLEAR, .failed = !discard && g_batch.job.failed,
-   };
-   pectin_finish_batch(&ops, &job, g_dev.backend, &job.sub, closed);
+   pectin_finish_batch(&g_order, &g_finish, discard, used_cache);
 }
+#endif
 
 static const struct pectin_order g_order = {
    .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
    .asynchronous = has_async_v2, .off = mfws_off, .copy_job = copy_job, .save_clear = save_clear,
-   .begin_clear = begin_held_clear, .finish = finish_batch,
+   .begin_clear = begin_held_clear,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .wait = wait_all_locked, .clock = mf_perf_now_ns,
+   .finish = finish_batch, .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
-   .waits = &g_wait, .client = &g_dev.backend,
+   .finish = &g_finish,
 #endif
 };
 

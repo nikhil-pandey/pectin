@@ -21,14 +21,13 @@ struct pectin_order {
    void (*copy_job)(bool restoring);
    void (*save_clear)(void);
    bool (*begin_clear)(void);
-   void (*finish)(bool discard, bool used_cache);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   void (*finish)(bool discard, bool used_cache);
    void (*wait)(void);
    uint64_t (*clock)(void);
    void (*elapsed)(uint64_t ns);
 #else
-   const struct pectin_wait_ops *waits;
-   void *const *client;
+   const struct pectin_finish *finish;
 #endif
 };
 
@@ -94,9 +93,7 @@ CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, clock, 112);
 CHECK_FIELD(pectin_order, elapsed, 120);
 #else
-CHECK_LAYOUT(pectin_order, 120, 8);
-CHECK_FIELD(pectin_order, waits, 104);
-CHECK_FIELD(pectin_order, client, 112);
+CHECK_LAYOUT(pectin_order, 104, 8);
 #endif
 CHECK_LAYOUT(pectin_read_raster, 24, 4);
 CHECK_FIELD(pectin_read_raster, handle, 0);

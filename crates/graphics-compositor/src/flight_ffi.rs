@@ -6,13 +6,13 @@ use crate::flight::{self, Completions, Device, Queue};
 #[cfg(feature = "comparison")]
 use crate::flight::{Publication, Timing, Wait};
 use crate::order::Jobs;
+use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::Recording;
 use crate::recording_ffi::{self, Mixer};
 use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
 use crate::v3d;
 use core::ffi::c_void;
-use core::ptr::null;
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -57,7 +57,6 @@ extern "C" fn pectin_job_time(timing: Timing, start: u64, end: u64, waiting: boo
 }
 
 type Client = *mut c_void;
-type Submission = *const c_void;
 
 #[repr(C)]
 pub(crate) struct Operations {
@@ -74,15 +73,13 @@ pub(crate) struct Operations {
 struct Backend<'a> {
     ops: &'a Operations,
     client: Client,
-    next: Submission,
+    next: Option<&'a v3d::Submission>,
 }
 
 impl Device for Backend<'_> {
     fn needs_wait(&self, target: &Buffer, post: bool) -> bool {
-        self.next.is_null()
-            // SAFETY: Successful encoding leaves a complete list, borrowed
-            // only while the pending destination is checked.
-            || unsafe { v3d::needs_wait(self.next, target.handle, post && !target.no_post_sync) }
+        self.next
+            .is_none_or(|next| next.needs_wait(target.handle, post && !target.no_post_sync))
     }
 
     fn now_us(&self) -> u64 {
@@ -150,7 +147,7 @@ impl Operations {
             &mut Locked(Backend {
                 ops: self,
                 client,
-                next: null(),
+                next: None,
             }),
             traced,
         );
@@ -164,7 +161,7 @@ impl Operations {
             &mut Locked(Backend {
                 ops: self,
                 client,
-                next: null(),
+                next: None,
             }),
             index,
         );
@@ -207,37 +204,42 @@ const _: () = {
     assert!(offset_of!(Operations, failed) == 24 && size_of::<Operations>() == 32);
 };
 
-type Context = *mut c_void;
-
 #[repr(C)]
-struct Finish<'a> {
-    order: &'a crate::order_ffi::Native,
-    waits: &'a Operations,
+pub(crate) struct Finish<'a> {
+    pub(crate) waits: &'a Operations,
+    pub(crate) client: *const Client,
     sources: *const Foreign,
     synced: *mut crate::batch::SyncHistory,
-    target: *const u32,
+    target: *const Buffer,
+    twin: *const u32,
     drawn: *mut [Drawn; 256],
     mix: Mixer,
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
-    measure: unsafe extern "C" fn(Context) -> StreamBuffers,
+    streams: unsafe extern "C" fn() -> StreamBuffers,
     job: *mut c_void,
     device: *mut c_void,
+    job_failed: *const bool,
     failed: unsafe extern "C" fn(flight::Fault),
-    outputs: unsafe extern "C" fn(Context) -> flight::Outputs,
-    trace: unsafe extern "C" fn(Context, i32, u64),
+    trace: unsafe extern "C" fn(i32, u64, i32, u64, bool),
 }
 
-// Created only by the locked entry point. The native job retains ownership
-// of the command list and all borrowed BOs through publication.
+// Only the encoded list and measurements survive recording destruction.
+struct Encoded {
+    list: v3d::Submission,
+    render_px: u64,
+    load: i32,
+}
+
 struct Batch<'a> {
     ops: &'a Finish<'a>,
-    context: Context,
+    order: &'a Native,
     client: Client,
-    list: *mut c_void,
 }
 
 impl flight::Commands for Batch<'_> {
+    type Encoded = Encoded;
+
     fn remember(&self, recording: &Recording) -> bool {
         // SAFETY: Only an eligible closed clear reaches this point. Its color
         // remains initialized until destruction. The history is disjoint and
@@ -246,7 +248,7 @@ impl flight::Commands for Batch<'_> {
             recording_ffi::remember_picture(
                 recording,
                 &mut *self.ops.drawn,
-                &*self.ops.order.color,
+                &*self.order.color,
                 self.ops.mix,
             )
         }
@@ -257,13 +259,14 @@ impl flight::Commands for Batch<'_> {
         unsafe { (self.ops.trace_picture)(same) }
     }
 
-    fn encode(&self) -> bool {
-        // SAFETY: The closed job is live. Measurement returns its current
-        // slot's streams and saves the native job counters for tracing.
-        let streams = unsafe { (self.ops.measure)(self.context) };
+    fn encode(&self) -> Option<Encoded> {
+        // SAFETY: The closed job remains stationary with its active slot.
+        let (render_px, load) = unsafe { v3d::measure_job(self.ops.job) };
+        // SAFETY: The callback reads the current slot before command writes.
+        let streams = unsafe { (self.ops.streams)() };
         // SAFETY: g_lock protects the initialized pool and disjoint state.
         // No callback runs until all five buffer fields have been updated.
-        let (uploads, mut jobs) = unsafe { (&*self.ops.uploads, self.ops.order.driver()) };
+        let (uploads, mut jobs) = unsafe { (&*self.ops.uploads, self.order.driver()) };
         let state = jobs.state();
         let slot = state.queue.slots.current as usize;
         for (buffer, bytes) in uploads.writes(slot, streams, state.open) {
@@ -271,9 +274,14 @@ impl flight::Commands for Batch<'_> {
             // before encoding. No other field or mapped memory is borrowed.
             unsafe { (*buffer.cast::<Buffer>().as_ptr()).upload_bytes = bytes };
         }
-        // SAFETY: mf_job_end receives the native job and writable command
-        // list after the queue, recording and pool borrows have ended.
-        unsafe { v3d::end_job(self.ops.job, self.list) }
+        // SAFETY: The command mappings are exclusively writable after
+        // the queue, recording and pool borrows have ended.
+        let list = unsafe { v3d::end_job(self.ops.job) }?;
+        Some(Encoded {
+            list,
+            render_px,
+            load,
+        })
     }
 
     fn destroy(&self) {
@@ -283,16 +291,16 @@ impl flight::Commands for Batch<'_> {
 
     fn asynchronous(&self) -> bool {
         // SAFETY: The read-only query runs under g_lock with no state borrow.
-        unsafe { self.ops.order.driver() }.asynchronous()
+        unsafe { self.order.driver() }.asynchronous()
     }
 
-    fn dependencies(&self) -> bool {
+    fn dependencies(&self, job: &Encoded) -> bool {
         // Successful encoding initialized the command list. Waits can
         // recover the queue and invalidate shared passes before submission.
         flight::wait_dependencies(&mut Locked(Backend {
             ops: self.ops.waits,
             client: self.client,
-            next: self.list,
+            next: Some(&job.list),
         }))
     }
 
@@ -301,15 +309,15 @@ impl flight::Commands for Batch<'_> {
         unsafe { (self.ops.waits.now_us)() }
     }
 
-    fn submit(&self) -> bool {
+    fn submit(&self, job: &Encoded) -> bool {
         // SAFETY: The backend consumes the encoded list synchronously.
-        unsafe { v3d::submit_cl(self.ops.device, self.list) }
+        unsafe { job.list.submit_cl(self.ops.device) }
     }
 
-    fn submit_async(&self, post: &mut bool) -> u64 {
+    fn submit_async(&self, job: &Encoded, post: &mut bool) -> u64 {
         // SAFETY: The client owns this list's resources. The post flag is
         // initialized and writable only during this call.
-        unsafe { v3d::submit_cl_async(self.client, self.list, post) }
+        unsafe { job.list.submit_cl_async(self.client, post) }
     }
 
     fn failed(&self, fault: flight::Fault) {
@@ -322,18 +330,26 @@ impl flight::Commands for Batch<'_> {
         // source storage are live and the passes retain their aligned receipts.
         unsafe {
             recording_ffi::publish_recording(
-                self.ops.order,
+                self.order,
                 &*self.ops.sources,
                 &mut *self.ops.synced,
-                *self.ops.target,
+                (*self.ops.target).handle,
                 sequence,
             )
         }
     }
 
-    fn outputs(&self) -> flight::Outputs {
-        // SAFETY: The native caller projects initialized fields after encoding.
-        unsafe { (self.ops.outputs)(self.context) }
+    fn outputs(&self, job: &Encoded) -> flight::Outputs {
+        // SAFETY: The locked target wrapper and twin handle remain initialized
+        // through publication. Only the metadata is copied, never BO storage.
+        let (target, twin) = unsafe { ((*self.ops.target).clone(), *self.ops.twin) };
+        flight::Outputs {
+            target,
+            twin,
+            sync_bytes: job.list.sync_bytes,
+            copy_only: job.list.copy_only,
+            user_sync: job.list.user_sync(),
+        }
     }
 
     fn sources(&self) -> &Foreign {
@@ -355,10 +371,10 @@ impl flight::Commands for Batch<'_> {
         unsafe { self.ops.waits.wait_all(self.client, true) }
     }
 
-    fn trace(&self, slot: i32, elapsed_us: u64) {
+    fn trace(&self, job: &Encoded, slot: i32, elapsed_us: u64, big: bool) {
         assert!((0..crate::submission::SLOTS).contains(&slot));
         // SAFETY: The locked slot still contains the completed job's fields.
-        unsafe { (self.ops.trace)(self.context, slot, elapsed_us) }
+        unsafe { (self.ops.trace)(slot, elapsed_us, job.load, job.render_px, big) }
     }
 }
 
@@ -366,43 +382,49 @@ impl flight::Commands for Batch<'_> {
 /// Supply flight.h's operations under g_lock for the closed recording.
 /// Lend separate picture history and the initialized color of any clear.
 /// Each present stream and upload BO in the current slot permits an
-/// exclusive upload_bytes write until mf_job_end consumes those lengths.
-/// The native context contains the writable command list. Keep the backend,
+/// exclusive upload_bytes write until V3D consumes those lengths. Keep the backend,
 /// wrappers and slot-owned BOs live for their jobs and each shared receipt
 /// until its release store. Callbacks must return synchronously and never unwind.
-// SAFETY: Unique definition matching flight.h.
+pub(crate) unsafe fn finish(order: &Native, ops: &Finish<'_>, discard: bool, big: bool) {
+    // SAFETY: The native lock grants exclusive access between callbacks. A
+    // discarded job need not provide a load action or failure flag.
+    let (mut jobs, client) = unsafe { (order.driver(), *ops.client) };
+    let closed = flight::Closed {
+        discard,
+        big,
+        // SAFETY: A retained job has an initialized mf_load_action and flag.
+        clear: !discard && unsafe { *order.load == 2 },
+        // SAFETY: No callback has replaced the retained recording.
+        failed: !discard && unsafe { *ops.job_failed },
+    };
+    flight::finish(&mut jobs, &Batch { ops, order, client }, closed);
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the same locked recording and storage as finish.
+// SAFETY: The mfws.c fixtures install this operation in the scripted table.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_finish_batch(
+    order: &Native,
     ops: &Finish<'_>,
-    context: Context,
-    client: Client,
-    list: *mut c_void,
-    closed: flight::Closed,
+    discard: bool,
+    big: bool,
 ) {
-    // SAFETY: The native lock grants exclusive access between callbacks.
-    let mut jobs = unsafe { ops.order.driver() };
-    flight::finish(
-        &mut jobs,
-        &Batch {
-            ops,
-            context,
-            client,
-            list,
-        },
-        closed,
-    );
+    // SAFETY: The fixture invokes this callback only for a closed job.
+    unsafe { finish(order, ops, discard, big) }
 }
 
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, waits) == 8);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, waits) == 0 && offset_of!(Ops, client) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, drawn) == 40);
-    assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
-    assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, measure) == 72);
-    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
-    assert!(offset_of!(Ops, failed) == 96 && offset_of!(Ops, outputs) == 104);
-    assert!(offset_of!(Ops, trace) == 112);
+    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
+    assert!(offset_of!(Ops, drawn) == 48 && offset_of!(Ops, mix) == 56);
+    assert!(offset_of!(Ops, trace_picture) == 64 && offset_of!(Ops, uploads) == 72);
+    assert!(offset_of!(Ops, streams) == 80 && offset_of!(Ops, job) == 88);
+    assert!(offset_of!(Ops, device) == 96 && offset_of!(Ops, job_failed) == 104);
+    assert!(offset_of!(Ops, failed) == 112 && offset_of!(Ops, trace) == 120);
 };

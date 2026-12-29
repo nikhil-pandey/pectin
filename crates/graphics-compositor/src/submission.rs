@@ -123,29 +123,29 @@ impl Closing {
 
 // Encoding consumes the native job even on overflow. Keep its command list
 // on the caller's stack until submission and receipt publication finish.
-pub fn dispatch<Route: Copy>(
-    encode: impl FnOnce() -> bool,
+pub fn dispatch<Encoded, Route: Copy>(
+    encode: impl FnOnce() -> Option<Encoded>,
     destroy: impl FnOnce(),
-    wait_dependencies: impl FnOnce() -> Option<Route>,
-    submit: impl FnOnce(Route) -> (u64, bool),
-    publish: impl FnOnce(Route, u64, bool),
+    wait_dependencies: impl FnOnce(&Encoded) -> Option<Route>,
+    submit: impl FnOnce(&Encoded, Route) -> (u64, bool),
+    publish: impl FnOnce(&Encoded, Route, u64, bool),
     fail: impl FnOnce(Option<Route>),
 ) {
     let encoded = encode();
     destroy();
-    if !encoded {
+    let Some(encoded) = encoded else {
         fail(None);
         return;
-    }
+    };
     // A failed wait can return the parts to their owners. Their buffers
     // are no longer available even if the GPU has already recovered.
-    let Some(route) = wait_dependencies() else {
+    let Some(route) = wait_dependencies(&encoded) else {
         return;
     };
-    let (receipt, post) = submit(route);
+    let (receipt, post) = submit(&encoded, route);
     if receipt == 0 {
         fail(Some(route));
     } else {
-        publish(route, receipt, post);
+        publish(&encoded, route, receipt, post);
     }
 }

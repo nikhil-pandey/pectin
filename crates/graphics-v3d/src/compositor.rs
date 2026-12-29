@@ -11,6 +11,7 @@ use crate::iokit::Client;
 use crate::job::render::Job;
 use crate::{device_ffi, job_ffi};
 use core::ffi::{CStr, c_void};
+use core::mem::MaybeUninit;
 
 pub use crate::device_ffi::{now_ns, record_latency, record_mfws, record_sync, tracing};
 pub use crate::iokit::ffi::note_write;
@@ -42,21 +43,6 @@ pub unsafe fn create_buffer(
 pub unsafe fn destroy_buffer(dev: *mut c_void, buffer: *mut c_void) {
     // SAFETY: No command list or mapping user still borrows the allocation.
     unsafe { device_ffi::release_buffer(dev.cast(), buffer.cast()) }
-}
-
-/// # Safety
-/// Lend a complete, immutable mf_submit_cl for the next draw. The earlier
-/// render only needs a wait if the CPU must service the shared BO.
-pub unsafe fn needs_wait(next: *const c_void, handle: u32, post: bool) -> bool {
-    // SAFETY: Successful job encoding initialized the entire command record.
-    let next = unsafe { &*next.cast::<SubmitCl>() };
-    next.prefer_userspace_sync
-        && next
-            .bo_handles
-            .iter()
-            .take(next.bo_handle_count as usize)
-            .enumerate()
-            .any(|(i, &bo)| bo == handle && (post || next.bo_nosync_mask & (1u64 << i) == 0))
 }
 
 /// # Safety
@@ -92,13 +78,47 @@ pub unsafe fn job_touches(job: *const c_void, rect: *const c_void) -> bool {
     unsafe { job_ffi::render::touches(&*job.cast(), rect.cast()) }
 }
 
+/// The queue owns the encoded descriptor after it releases the recording.
+/// The underlying BOs remain with the pool until the GPU finishes.
+pub struct Submission {
+    list: SubmitCl,
+    pub sync_bytes: u64,
+    pub copy_only: bool,
+}
+
 /// # Safety
-/// Lend a stationary, initialized mf_job, its writable command lists and a
-/// disjoint mf_submit_cl output exclusively. Retain every referenced BO
-/// through completion and keep the upload fields exclusive while encoding.
-pub unsafe fn end_job(job: *mut c_void, submit: *mut c_void) -> bool {
-    // SAFETY: The caller supplies all retained inputs and the exclusive output.
-    unsafe { job_ffi::finish::end(job.cast(), submit.cast()) }
+/// Lend an initialized mf_job before its encoding attempt. Record the job
+/// even when the subsequent command list overflows.
+pub unsafe fn measure_job(job: *const c_void) -> (u64, i32) {
+    // SAFETY: The closed recording remains stationary during measurement.
+    let job = unsafe { &*job.cast::<Job>() };
+    let target = u64::from(job.width) * u64::from(job.height);
+    let render = job.render_pixels();
+    let load = job.load as i32;
+    device_ffi::record_job(target, render, load);
+    (render, load)
+}
+
+/// # Safety
+/// Lend a stationary, initialized mf_job and its writable command lists
+/// exclusively. Retain every referenced BO through completion and keep
+/// the upload fields exclusive while encoding.
+pub unsafe fn end_job(job: *mut c_void) -> Option<Submission> {
+    let mut list = MaybeUninit::uninit();
+    let job = job.cast::<Job>();
+    // SAFETY: The initialized input and fresh output are disjoint.
+    if !unsafe { job_ffi::finish::end(job, list.as_mut_ptr()) } {
+        return None;
+    }
+    // SAFETY: A successful encoding initialized the entire list and its
+    // counters. Snapshot these fields before the caller destroys the job.
+    unsafe {
+        Some(Submission {
+            list: list.assume_init(),
+            sync_bytes: (*job).perf_sync_bytes,
+            copy_only: (*job).copy_only,
+        })
+    }
 }
 
 /// # Safety
@@ -109,21 +129,38 @@ pub unsafe fn destroy_job(job: *mut c_void) {
     unsafe { job_ffi::render::destroy(&mut *job.cast()) }
 }
 
-/// # Safety
-/// Supply a live mf_device with a synchronous CL backend and a complete
-/// mf_submit_cl. Retain the referenced BOs without conflicting CPU or GPU
-/// access until submission and cache maintenance finish.
-pub unsafe fn submit_cl(dev: *mut c_void, submit: *const c_void) -> bool {
-    // SAFETY: The backend retains no pointer to the complete command record.
-    unsafe { job_ffi::finish::submit(dev.cast(), &*submit.cast()) }
-}
+impl Submission {
+    pub fn user_sync(&self) -> bool {
+        self.list.prefer_userspace_sync
+    }
 
-/// # Safety
-/// Lend a live mf_iokit, an initialized mf_submit_cl and a separate output.
-/// Retain all BOs without conflicting CPU or GPU access through retirement
-/// and any post-sync indicated by the output.
-pub unsafe fn submit_cl_async(client: *mut c_void, submit: *const c_void, post: &mut bool) -> u64 {
-    // SAFETY: The queue copies the command descriptor while it is borrowed.
-    let (client, submit) = unsafe { (&*client.cast::<Client>(), &*submit.cast::<SubmitCl>()) };
-    client.submit_cl_async(submit, post)
+    /// A pending render only needs a wait if the CPU must service the shared BO.
+    pub fn needs_wait(&self, handle: u32, post: bool) -> bool {
+        self.user_sync()
+            && self
+                .list
+                .bo_handles
+                .iter()
+                .take(self.list.bo_handle_count as usize)
+                .enumerate()
+                .any(|(i, &bo)| {
+                    bo == handle && (post || self.list.bo_nosync_mask & (1u64 << i) == 0)
+                })
+    }
+
+    /// # Safety
+    /// Supply a live mf_device with a synchronous CL backend. Retain the
+    /// BOs without conflicting access until submission and sync finish.
+    pub unsafe fn submit_cl(&self, dev: *mut c_void) -> bool {
+        // SAFETY: The backend retains no pointer to the command record.
+        unsafe { job_ffi::finish::submit(dev.cast(), &self.list) }
+    }
+
+    /// # Safety
+    /// Lend a live mf_iokit. Retain all BOs without conflicting CPU or GPU
+    /// access through retirement and any post-sync indicated by the output.
+    pub unsafe fn submit_cl_async(&self, client: *mut c_void, post: &mut bool) -> u64 {
+        // SAFETY: The queue copies the command descriptor while it is borrowed.
+        unsafe { &*client.cast::<Client>() }.submit_cl_async(&self.list, post)
+    }
 }

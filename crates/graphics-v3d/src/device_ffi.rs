@@ -391,7 +391,6 @@ macro_rules! recorder {
 recorder!(mf_perf_record_setup(air: u64, variant: u64) => setup);
 recorder!(mf_perf_record_shadow_hit() => shadow_hit);
 recorder!(mf_perf_record_shadow_miss() => shadow_miss);
-recorder!(mf_perf_record_job(target: u64, render: u64, load: c_int) => job);
 
 // Rust renderers and the native entry points share a single set of counters.
 // Only the native comparisons still call the original compiler and queue hooks.
@@ -413,6 +412,7 @@ macro_rules! shared_recorder {
 shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,
     disk_hit: bool, disk_attempt: bool, stored: bool) => record_compile, compile);
 shared_recorder!(#[cfg(test)] mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => record_kcall, kcall);
+shared_recorder!(#[cfg(test)] mf_perf_record_job(target: u64, render: u64, load: c_int) => record_job, job);
 shared_recorder!(#[cfg(test)] mf_perf_record_mfws(ns: u64) => record_mfws, mfws);
 shared_recorder!(#[cfg(test)] mf_perf_record_job_latency(ns: u64) => record_latency, latency);
 shared_recorder!(#[cfg(test)] mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32)

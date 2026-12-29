@@ -51,40 +51,34 @@ struct pectin_timing pectin_job_time(struct pectin_timing, uint64_t start, uint6
 
 /* The closed recording retains its clear color until destruction. The
  * history and upload pool are disjoint from it. The mixer reads its
- * inputs synchronously. Measurement supplies the current slot's streams.
+ * inputs synchronously. The current slot supplies the active streams.
  * Every non-null stream or upload BO has a writable upload_bytes field
- * until end() encodes the job. The resulting command list and slot storage
- * live through publication. Callbacks run under g_lock and never retain
- * borrowed Rust pointers. Only a successful encode supplies outputs. */
+ * until V3D encodes the job. The target and twin stay initialized through
+ * publication. Callbacks run under g_lock and retain no borrowed pointers. */
 struct pectin_order;
 struct drawn;
-struct pectin_closed { bool discard, big, clear, failed; };
-struct pectin_outputs {
-   struct mf_bo target;
-   uint64_t sync_bytes;
-   uint32_t twin;
-   bool copy_only, user_sync;
-};
 enum { PECTIN_OVERFLOW, PECTIN_FAILED_SYNC, PECTIN_FAILED_ASYNC };
 struct pectin_finish {
-   const struct pectin_order *order;
    const struct pectin_wait_ops *waits;
+   void *const *client;
    const struct pectin_foreign *sources;
    struct pectin_history *synced;
-   const uint32_t *target;
+   const struct mf_bo *target;
+   const uint32_t *twin;
    struct drawn *drawn;
    uint64_t (*mix)(uint64_t, const void *, size_t);
    void (*trace_picture)(bool same);
    const struct pectin_upload_pool *uploads;
-   struct pectin_stream_buffers (*measure)(void *);
+   struct pectin_stream_buffers (*streams)(void);
    struct mf_job *job;
    struct mf_device *device;
+   const bool *job_failed;
    void (*failed)(uint32_t fault);
-   struct pectin_outputs (*outputs)(void *);
-   void (*trace)(void *, int slot, uint64_t elapsed_us);
+   void (*trace)(int slot, uint64_t elapsed_us, int load, uint64_t render_px, bool big);
 };
-void pectin_finish_batch(const struct pectin_finish *, void *context, void *client,
-                         struct mf_submit_cl *, struct pectin_closed);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+void pectin_finish_batch(const struct pectin_order *, const struct pectin_finish *, bool discard, bool big);
+#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
@@ -138,33 +132,23 @@ CHECK_LAYOUT(pectin_wait_ops, 32, 8);
 CHECK_FIELD(pectin_wait_ops, failed, 24);
 #endif
 _Static_assert(MF_PART_DONE == 1, "synchronous receipt");
-CHECK_LAYOUT(pectin_closed, 4, 1);
-CHECK_FIELD(pectin_closed, discard, 0);
-CHECK_FIELD(pectin_closed, big, 1);
-CHECK_FIELD(pectin_closed, clear, 2);
-CHECK_FIELD(pectin_closed, failed, 3);
-CHECK_LAYOUT(pectin_outputs, 88, 8);
-CHECK_FIELD(pectin_outputs, target, 0);
-CHECK_FIELD(pectin_outputs, sync_bytes, 72);
-CHECK_FIELD(pectin_outputs, twin, 80);
-CHECK_FIELD(pectin_outputs, copy_only, 84);
-CHECK_FIELD(pectin_outputs, user_sync, 85);
-CHECK_LAYOUT(pectin_finish, 120, 8);
-CHECK_FIELD(pectin_finish, order, 0);
-CHECK_FIELD(pectin_finish, waits, 8);
+CHECK_LAYOUT(pectin_finish, 128, 8);
+CHECK_FIELD(pectin_finish, waits, 0);
+CHECK_FIELD(pectin_finish, client, 8);
 CHECK_FIELD(pectin_finish, sources, 16);
 CHECK_FIELD(pectin_finish, synced, 24);
 CHECK_FIELD(pectin_finish, target, 32);
-CHECK_FIELD(pectin_finish, drawn, 40);
-CHECK_FIELD(pectin_finish, mix, 48);
-CHECK_FIELD(pectin_finish, trace_picture, 56);
-CHECK_FIELD(pectin_finish, uploads, 64);
-CHECK_FIELD(pectin_finish, measure, 72);
-CHECK_FIELD(pectin_finish, job, 80);
-CHECK_FIELD(pectin_finish, device, 88);
-CHECK_FIELD(pectin_finish, failed, 96);
-CHECK_FIELD(pectin_finish, outputs, 104);
-CHECK_FIELD(pectin_finish, trace, 112);
+CHECK_FIELD(pectin_finish, twin, 40);
+CHECK_FIELD(pectin_finish, drawn, 48);
+CHECK_FIELD(pectin_finish, mix, 56);
+CHECK_FIELD(pectin_finish, trace_picture, 64);
+CHECK_FIELD(pectin_finish, uploads, 72);
+CHECK_FIELD(pectin_finish, streams, 80);
+CHECK_FIELD(pectin_finish, job, 88);
+CHECK_FIELD(pectin_finish, device, 96);
+CHECK_FIELD(pectin_finish, job_failed, 104);
+CHECK_FIELD(pectin_finish, failed, 112);
+CHECK_FIELD(pectin_finish, trace, 120);
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

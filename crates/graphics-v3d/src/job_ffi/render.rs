@@ -265,6 +265,7 @@ unsafe extern "C" fn mf_job_cover(
 /// # Safety
 /// Lend a stable initialized job for this query.
 // SAFETY: Unique mfv3d.h coverage query.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_render_px(job: *const Job) -> u64 {
     // SAFETY: The immutable job borrow ends before return.

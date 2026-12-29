@@ -16,7 +16,7 @@ pub(crate) type Handle = Option<NonNull<c_void>>;
 // These native mf_bo wrappers live inside the batch. Recorded draws retain
 // their addresses, so update an existing entry in place and never reorder it.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Buffer {
     pub(crate) handle: u32,
     offset: u32,

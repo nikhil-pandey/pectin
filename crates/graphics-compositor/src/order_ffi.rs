@@ -23,18 +23,17 @@ pub(crate) struct Native {
     queue: *mut Queue,
     held: *mut HeldClear,
     cache: *mut bool,
-    load: *const u32,
+    pub(crate) load: *const u32,
     pub(crate) color: *const [f32; 4],
     asynchronous: unsafe extern "C" fn() -> bool,
     off: unsafe extern "C" fn(*const c_char) -> bool,
     copy_job: unsafe extern "C" fn(bool),
     save_clear: unsafe extern "C" fn(),
     begin_clear: unsafe extern "C" fn() -> bool,
+    #[cfg(not(feature = "comparison"))]
+    finish: *const crate::flight_ffi::Finish<'static>,
+    #[cfg(feature = "comparison")]
     finish: unsafe extern "C" fn(bool, bool),
-    #[cfg(not(feature = "comparison"))]
-    waits: *const crate::flight_ffi::Operations,
-    #[cfg(not(feature = "comparison"))]
-    client: *const *mut c_void,
     #[cfg(feature = "comparison")]
     wait: unsafe extern "C" fn(),
     #[cfg(feature = "comparison")]
@@ -54,7 +53,9 @@ impl Native {
     /// be valid for the current backend, including after a replacement.
     pub(crate) unsafe fn wait_slot(&self, slot: i32) {
         // SAFETY: The shared wait table and backend pointer are live under the lock.
-        unsafe { (*self.waits).wait_slot(*self.client, slot) }
+        let ops = unsafe { &*self.finish };
+        // SAFETY: The caller releases all storage borrows before waiting.
+        unsafe { ops.waits.wait_slot(*ops.client, slot) }
     }
 
     /// # Safety
@@ -114,8 +115,16 @@ impl Jobs for Driver<'_> {
     }
 
     fn finish(&mut self, discard: bool, used_cache: bool) {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The script owns the closed recording during this callback.
+        unsafe {
+            (self.0.finish)(discard, used_cache)
+        }
+        #[cfg(not(feature = "comparison"))]
         // SAFETY: The closed job is consumed once. No state borrow survives.
-        unsafe { (self.0.finish)(discard, used_cache) }
+        unsafe {
+            crate::flight_ffi::finish(self.0, &*self.0.finish, discard, used_cache)
+        }
     }
 
     fn wait(&mut self) {
@@ -128,7 +137,8 @@ impl Jobs for Driver<'_> {
         // SAFETY: No state borrow survives this call. The backend remains
         // live across the drain and any associated recovery.
         unsafe {
-            (*self.0.waits).wait_all(*self.0.client, false)
+            let ops = &*self.0.finish;
+            ops.waits.wait_all(*ops.client, false)
         }
     }
 
@@ -362,10 +372,7 @@ const _: () = {
         assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
     }
     #[cfg(not(feature = "comparison"))]
-    {
-        assert!(offset_of!(Native, waits) == 104 && offset_of!(Native, client) == 112);
-        assert!(size_of::<Native>() == 120);
-    }
+    assert!(size_of::<Native>() == 104);
     assert!(align_of::<View>() == 8);
     assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
     assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);

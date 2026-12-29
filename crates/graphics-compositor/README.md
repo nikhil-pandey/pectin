@@ -10,9 +10,10 @@ to Rust. Rust checks the dimensions and format before selecting a scanout pair o
 reads the pair's layout only after validation. Hardware clear and draw callbacks retain their own lock scopes so
 a failed hardware clear can follow the existing draw path.
 
-Under the compositor lock, the queue checks each matching BO for CPU sync, waits for its sequence when required
-and releases its borrow before invoking failure recovery. The slot keeps its storage until the GPU finishes and
-any post-sync completes.
+The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
+checks matching BOs for CPU sync and waits for their sequences as needed. A failed wait can return shared passes
+to their owners, so submission stops when recovery changes the recording. Successful submissions publish receipts
+before slot rotation. The slot keeps its storage until the GPU finishes and any post-sync completes.
 
 Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and native host checks. The
 `testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C

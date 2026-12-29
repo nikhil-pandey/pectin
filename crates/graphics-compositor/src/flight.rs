@@ -185,21 +185,19 @@ pub fn wait_dependencies(jobs: &mut impl Completions) -> bool {
     !runtime::dead() && jobs.parts() == parts
 }
 
-#[repr(C)]
 pub struct Closed {
-    discard: bool,
-    big: bool,
-    clear: bool,
-    failed: bool,
+    pub(crate) discard: bool,
+    pub(crate) big: bool,
+    pub(crate) clear: bool,
+    pub(crate) failed: bool,
 }
 
-#[repr(C)]
 pub struct Outputs {
-    target: Buffer,
-    sync_bytes: u64,
-    twin: u32,
-    copy_only: bool,
-    user_sync: bool,
+    pub(crate) target: Buffer,
+    pub(crate) sync_bytes: u64,
+    pub(crate) twin: u32,
+    pub(crate) copy_only: bool,
+    pub(crate) user_sync: bool,
 }
 
 #[repr(u32)]
@@ -210,23 +208,25 @@ pub enum Fault {
 }
 
 pub trait Commands {
+    type Encoded;
+
     fn remember(&self, recording: &Recording) -> bool;
     fn trace_picture(&self, same: bool);
-    fn encode(&self) -> bool;
+    fn encode(&self) -> Option<Self::Encoded>;
     fn destroy(&self);
     fn asynchronous(&self) -> bool;
-    fn dependencies(&self) -> bool;
+    fn dependencies(&self, job: &Self::Encoded) -> bool;
     fn now_us(&self) -> u64;
-    fn submit(&self) -> bool;
-    fn submit_async(&self, post: &mut bool) -> u64;
+    fn submit(&self, job: &Self::Encoded) -> bool;
+    fn submit_async(&self, job: &Self::Encoded, post: &mut bool) -> u64;
     fn failed(&self, fault: Fault);
     fn publish(&self, sequence: u64);
-    fn outputs(&self) -> Outputs;
+    fn outputs(&self, job: &Self::Encoded) -> Outputs;
     fn sources(&self) -> &Foreign;
     fn note_write(&self, handle: u32, sequence: u64);
     fn tracing(&self) -> bool;
     fn wait_traced(&self);
-    fn trace(&self, slot: i32, elapsed_us: u64);
+    fn trace(&self, job: &Self::Encoded, slot: i32, elapsed_us: u64, big: bool);
 }
 
 pub fn finish(jobs: &mut impl Jobs, commands: &impl Commands, batch: Closed) {
@@ -248,28 +248,28 @@ pub fn finish(jobs: &mut impl Jobs, commands: &impl Commands, batch: Closed) {
     submission::dispatch(
         || commands.encode(),
         || commands.destroy(),
-        || {
+        |job| {
             let asynchronous = commands.asynchronous();
-            (!asynchronous || commands.dependencies()).then_some(asynchronous)
+            (!asynchronous || commands.dependencies(job)).then_some(asynchronous)
         },
-        |asynchronous| {
+        |job, asynchronous| {
             let start = commands.now_us();
             let mut post = false;
             let receipt = if asynchronous {
-                commands.submit_async(&mut post)
+                commands.submit_async(job, &mut post)
             } else {
                 // MF_PART_DONE for a successful synchronous job.
-                u64::from(commands.submit())
+                u64::from(commands.submit(job))
             };
             runtime::elapsed(start, commands.now_us(), false);
             (receipt, post)
         },
-        |asynchronous, sequence, post| {
+        |job, asynchronous, sequence, post| {
             commands.publish(sequence);
             if !asynchronous {
                 return;
             }
-            let outputs = commands.outputs();
+            let outputs = commands.outputs(job);
             if !outputs.copy_only {
                 commands.note_write(outputs.target.handle, sequence);
             }
@@ -298,7 +298,12 @@ pub fn finish(jobs: &mut impl Jobs, commands: &impl Commands, batch: Closed) {
                 .publish(outputs.target, commands.sources(), publication);
             if commands.tracing() {
                 commands.wait_traced();
-                commands.trace(index, jobs.clock().wrapping_sub(submitted) / 1000);
+                commands.trace(
+                    job,
+                    index,
+                    jobs.clock().wrapping_sub(submitted) / 1000,
+                    batch.big,
+                );
             }
         },
         |route| {
@@ -310,17 +315,6 @@ pub fn finish(jobs: &mut impl Jobs, commands: &impl Commands, batch: Closed) {
         },
     );
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Closed>() == 4 && align_of::<Closed>() == 1);
-    assert!(offset_of!(Closed, discard) == 0 && offset_of!(Closed, big) == 1);
-    assert!(offset_of!(Closed, clear) == 2 && offset_of!(Closed, failed) == 3);
-    assert!(size_of::<Outputs>() == 88 && align_of::<Outputs>() == 8);
-    assert!(offset_of!(Outputs, target) == 0 && offset_of!(Outputs, sync_bytes) == 72);
-    assert!(offset_of!(Outputs, twin) == 80 && offset_of!(Outputs, copy_only) == 84);
-    assert!(offset_of!(Outputs, user_sync) == 85);
-};
 
 #[repr(C)]
 pub struct Timing {
