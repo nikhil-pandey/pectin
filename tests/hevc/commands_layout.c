@@ -1,4 +1,4 @@
-// Match the compile-time assertions in crates/hevc-commands/src/abi.rs.
+// Match the compile-time assertions in crates/hevc-registers/src/abi.rs.
 #include "../../drivers/video/check.h"
 
 _Static_assert(HFE_MAX_SLOTS == 32 && HFE_MAX_REFS == 16 && HFE_MAX_ACTIVE == 15, "references");

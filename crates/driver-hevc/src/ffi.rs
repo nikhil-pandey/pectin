@@ -6,13 +6,14 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use pectin_hevc_layout::{Buffers, Sizes};
+use pectin_hevc_registers::{MAX_REFS, PHASE1_WRITES, PHASE2_WRITES, Write};
 use pectin_platform_firmware::Tree;
 
 use crate::address::{self, Layout, Mapping, Streams};
 use crate::engine::{self, Health};
 use crate::identity;
 use crate::probe;
-use crate::submission::{self, Job, Preparation};
+use crate::submission::{self, Decode, Job};
 
 const _: () = {
     assert!(size_of::<Health>() == 2 && align_of::<Health>() == 1);
@@ -26,9 +27,10 @@ const _: () = {
     assert!(offset_of!(Mapping, start) == 0 && offset_of!(Mapping, offset) == 8);
     assert!(offset_of!(Mapping, bytes) == 16 && offset_of!(Mapping, descriptor) == 24);
     assert!(offset_of!(Mapping, index) == 28);
-    assert!(size_of::<Preparation>() == 8 && align_of::<Preparation>() == 4);
-    assert!(offset_of!(Preparation, config2) == 0 && offset_of!(Preparation, ctb_rows) == 4);
-    assert!(offset_of!(Preparation, repeat) == 6 && offset_of!(Preparation, collocated_frame) == 7);
+    assert!(size_of::<Decode>() == 40 && align_of::<Decode>() == 8);
+    assert!(offset_of!(Decode, width) == 0 && offset_of!(Decode, height) == 4);
+    assert!(offset_of!(Decode, depth) == 8 && offset_of!(Decode, frames) == 12);
+    assert!(offset_of!(Decode, source) == 16 && offset_of!(Decode, fifo) == 24);
     assert!(size_of::<Job>() == 124 && align_of::<Job>() == 4);
     assert!(offset_of!(Job, version) == 0 && offset_of!(Job, session) == 4);
     assert!(offset_of!(Job, bitstream) == 8 && offset_of!(Job, bitstream_bytes) == 12);
@@ -129,10 +131,24 @@ pub extern "C" fn pectin_hevc_segment(address: u64, length: u64, table: bool) ->
     address::segment(address, length, table)
 }
 
-// SAFETY: Only copied mh_open fields are passed by value.
+/// # Safety
+/// Supply aligned, exclusively writable storage for one hfe_sizes.
+// SAFETY: open_session lends a local result and passes copied mh_open fields.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_hevc_open(version: u32, frames: u32, streams: u32) -> bool {
-    submission::open(version, frames, streams)
+pub unsafe extern "C" fn pectin_hevc_open(
+    version: u32,
+    frames: u32,
+    streams: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    output: &mut MaybeUninit<Sizes>,
+) -> bool {
+    let Some(sizes) = submission::open(version, frames, streams, width, height, depth) else {
+        return false;
+    };
+    output.write(sizes);
+    true
 }
 
 /// # Safety
@@ -144,21 +160,23 @@ pub unsafe extern "C" fn pectin_hevc_submission(job: &Job, size: usize) -> bool 
 }
 
 /// # Safety
-/// Supply an immutable, aligned and initialized mh_job and disjoint, exclusive
-/// output storage. The locked stream reservation must cover all fifo_entries
-/// initialized words in one allocation. Exclude CPU and device access to the
-/// copy until return. Publish the commands only after the remaining checks.
+/// Lend aligned, initialized and immutable job, geometry and session map
+/// records. Reserve disjoint, aligned storage for the initialized reference
+/// slots, both register lists and the collocated index. The FIFO must cover
+/// job.fifo_entries initialized words in one allocation. Exclude other CPU
+/// and DMA access to the stream until return. Publish only after admission.
 // SAFETY: hevc_service.cpp reserves this slot and copies from the client before
-/// lending the kernel FIFO. The driver holds a session user until validation ends.
+// lending the kernel FIFO. The driver holds a session user until validation ends.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_hevc_prepare(
+pub unsafe extern "C" fn pectin_hevc_accept(
     job: &Job,
-    frames: u32,
-    depth: u32,
-    height: u32,
-    source: u64,
+    decode: &Decode,
+    map: &Buffers,
     fifo: *mut u64,
-    output: &mut MaybeUninit<Preparation>,
+    refs: &mut [u8; MAX_REFS],
+    one: &mut [MaybeUninit<Write>; PHASE1_WRITES],
+    two: &mut [MaybeUninit<Write>; PHASE2_WRITES],
+    collocated: &mut MaybeUninit<u8>,
 ) -> bool {
     if fifo.is_null()
         || !fifo.is_aligned()
@@ -169,10 +187,10 @@ pub unsafe extern "C" fn pectin_hevc_prepare(
     // SAFETY: The kernel owns the complete aligned prefix, at most 64 KiB,
     // with no overlapping client, device or other stream access during the call.
     let entries = unsafe { core::slice::from_raw_parts_mut(fifo, job.fifo_entries as usize) };
-    let Some(plan) = submission::prepare(job, frames, depth, height, source, entries) else {
+    let Some(frame) = decode.accept(job, map, entries, refs, one, two) else {
         return false;
     };
-    output.write(plan);
+    collocated.write(frame);
     true
 }
 

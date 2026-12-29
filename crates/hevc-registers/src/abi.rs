@@ -5,12 +5,12 @@
 use core::mem::{align_of, offset_of, size_of};
 pub(crate) use pectin_hevc_layout::{Buffers, MAX_SIDE, MAX_SLOTS, Sizes, Slot, Status, Window};
 
-pub(crate) const MAX_REFS: usize = 16;
-pub(crate) const PHASE1_WRITES: usize = 6;
-pub(crate) const PHASE2_WRITES: usize = 80;
+pub const MAX_REFS: usize = 16;
+pub const PHASE1_WRITES: usize = 6;
+pub const PHASE2_WRITES: usize = 80;
 
 #[repr(C)]
-pub(crate) struct Picture {
+pub struct Picture {
     pub serial: u64,
     pub poc: i32,
     pub slot: u8,
@@ -35,7 +35,7 @@ pub(crate) struct Picture {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct Write {
+pub struct Write {
     pub reg: u32,
     pub value: u32,
 }

@@ -2,9 +2,11 @@
 #include "hevc_engine.hpp"
 #include "hevc_bus.hpp"
 #include "v3d71_hw.hpp"
+#ifdef PECTIN_CPP_REFERENCE
 extern "C" {
 #include "check.h"
 }
+#endif
 #include "hevc_uapi.h"
 #ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-hevc/native/service.hpp"
@@ -255,8 +257,7 @@ void worker(void *) noexcept;
 IOReturn open_session(uintptr_t owner,const mh_open &in,uint64_t &id) noexcept {
     struct hfe_sizes z;
 #ifndef PECTIN_CPP_REFERENCE
-    if (!pectin_hevc_open(in.version,in.frames,in.bitstreams) ||
-        hfe_sizes(in.width,in.height,in.depth,&z)!=HFE_OK)
+    if (!pectin_hevc_open(in.version,in.frames,in.bitstreams,in.width,in.height,in.depth,&z))
 #else
     if (in.version!=MH_VERSION || !in.frames || in.frames>MH_MAX_FRAMES || !in.bitstreams ||
         in.bitstreams>MH_MAX_BITSTREAMS || hfe_sizes(in.width,in.height,in.depth,&z)!=HFE_OK)
@@ -420,8 +421,8 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     auto &b=s.stream[slot];
 #ifndef PECTIN_CPP_REFERENCE
     auto *fifo=reinterpret_cast<uint64_t *>(s.commands.cpu+slot*fifo_bytes);
-    Preparation plan;
-    if (!pectin_hevc_prepare(&j,s.frames,s.depth,s.height,s.source[slot].iova,fifo,&plan)) return false;
+    const Decode decode{s.width,s.height,s.depth,s.frames,s.source[slot].iova,s.fifo[slot]};
+    if (!pectin_hevc_accept(&j,&decode,&s.map,fifo,&b.ref,&b.one,&b.two,&b.collocated)) return false;
 #else
     if (j.frame>=s.frames || j.ref_count>MH_MAX_REFS || j.write_motion>1 || j.has_collocated>1 ||
         j.log2_ctb<4 || j.log2_ctb>6 || (j.has_collocated && j.collocated>=j.ref_count)) return false;
@@ -430,7 +431,6 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     // Same depth twice, both deep flags, motion as stated, and no unknown bit.
     if ((c&0x3ffu)!=(s.depth|s.depth<<4|(deep?0x300u:0u)) || (c>>10&7u)!=j.log2_ctb ||
         (c>>15&1u)!=j.write_motion || merge<2 || merge>j.log2_ctb || c>>31) return false;
-#endif
     hfe_picture p;
     mem_zero(&p,sizeof(p));
     p.poc=j.poc;
@@ -445,17 +445,6 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
     p.height=uint16_t(s.height);
     p.depth=uint8_t(s.depth);
     p.log2_ctb=j.log2_ctb;
-#ifndef PECTIN_CPP_REFERENCE
-    p.config2=plan.config2;
-    p.ctb_rows=plan.ctb_rows;
-    for (uint32_t i=0;i<MH_MAX_REFS;++i) {
-        if (i<j.ref_count) {
-            b.ref[i]=j.ref_frame[i];
-            p.ref_poc[i]=j.ref_poc[i];
-        }
-        p.ref_slot[i]=i<j.ref_count ? j.ref_frame[i] : plan.repeat;
-    }
-#else
     // Bit 19 makes the decoder fetch collocated motion even if every slice is
     // intra. Without a collocated picture that is address 0 and an IOMMU fault.
     p.config2=j.has_collocated ? c : c&~(1u<<19);
@@ -480,18 +469,16 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
         // A P or B slice with temporal prediction reads the collocated motion.
         if (reg==0x4000u && temporal && !j.has_collocated && (fifo[i]>>32&3u)!=1u) return false;
     }
-#endif
     auto map=s.map;
     map.bitstream={s.source[slot].iova,j.bitstream_bytes};
     map.fifo=s.fifo[slot];
     if (!hfe_check_fifo(&p,&map,fifo) || hfe_registers(&p,&map,b.one,b.two)!=HFE_OK) return false;
+#endif
     b.used=j.bitstream_bytes;
     b.commands=j.fifo_entries;
     b.frame=j.frame;
     b.refs=j.ref_count;
-#ifndef PECTIN_CPP_REFERENCE
-    b.collocated=plan.collocated_frame;
-#else
+#ifdef PECTIN_CPP_REFERENCE
     b.collocated=j.has_collocated ? j.ref_frame[j.collocated] : 0xff;
 #endif
     b.motion=j.write_motion;

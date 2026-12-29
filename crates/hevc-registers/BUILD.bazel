@@ -1,0 +1,38 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "hevc-registers",
+    srcs = [
+        "src/abi.rs",
+        "src/check.rs",
+        "src/lib.rs",
+        "src/regs.rs",
+    ],
+    crate_name = "pectin_hevc_registers",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-hevc:__pkg__",
+        "//crates/hevc-commands:__pkg__",
+    ],
+    deps = ["//crates/hevc-layout"],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":hevc-registers"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":hevc-registers"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+    ],
+    visibility = ["//crates/hevc-commands:__pkg__"],
+)

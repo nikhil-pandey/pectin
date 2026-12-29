@@ -298,6 +298,6 @@ fn validate(picture: &Picture, bitstream: &Window, entries: &[u64]) -> Option<()
     None
 }
 
-pub(crate) fn check_fifo(picture: &Picture, bitstream: &Window, entries: &[u64]) -> bool {
-    validate(picture, bitstream, entries).is_some()
+pub fn check_fifo(picture: &Picture, bitstream: &Window, entries: &[u64]) -> bool {
+    entries.len() == picture.commands as usize && validate(picture, bitstream, entries).is_some()
 }

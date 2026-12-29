@@ -22,6 +22,7 @@ rust_library(
     visibility = [
         "//crates/driver-hevc:__pkg__",
         "//crates/hevc-commands:__pkg__",
+        "//crates/hevc-registers:__pkg__",
         "//crates/hevc-videotoolbox:__pkg__",
     ],
 )

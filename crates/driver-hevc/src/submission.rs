@@ -1,11 +1,15 @@
-//! Admission of kernel-owned copies of hevc_uapi.h requests, before the
-//! independent hevc-commands FIFO and register checks.
+//! Admission of kernel-owned copies of hevc_uapi.h requests.
 #![forbid(unsafe_code)]
+
+use core::mem::MaybeUninit;
+use pectin_hevc_layout::{Buffers, Sizes, Window, sizes};
+use pectin_hevc_registers::{
+    MAX_REFS, PHASE1_WRITES, PHASE2_WRITES, Picture, Write, check_fifo, registers,
+};
 
 const VERSION: u32 = 1;
 const MAX_FRAMES: u32 = 20;
 pub const MAX_STREAMS: u32 = 4;
-const MAX_REFS: usize = 16;
 const BITSTREAM_BASE: u64 = 0x10000;
 pub const MAX_FIFO: u32 = 8192;
 
@@ -32,15 +36,37 @@ pub struct Job {
 }
 
 #[repr(C)]
-pub struct Preparation {
-    pub config2: u32,
-    pub ctb_rows: u16,
-    pub repeat: u8,
-    pub collocated_frame: u8,
+pub struct Decode {
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub frames: u32,
+    pub source: u64,
+    pub fifo: Window,
 }
 
-pub fn open(version: u32, frames: u32, streams: u32) -> bool {
-    version == VERSION && (1..=MAX_FRAMES).contains(&frames) && (1..=MAX_STREAMS).contains(&streams)
+struct Preparation {
+    config2: u32,
+    ctb_rows: u16,
+    repeat: u8,
+    collocated_frame: u8,
+}
+
+pub fn open(
+    version: u32,
+    frames: u32,
+    streams: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+) -> Option<Sizes> {
+    if version != VERSION
+        || !(1..=MAX_FRAMES).contains(&frames)
+        || !(1..=MAX_STREAMS).contains(&streams)
+    {
+        return None;
+    }
+    sizes(width, height, depth).ok()
 }
 
 pub fn submission(job: &Job, size: usize) -> bool {
@@ -50,7 +76,7 @@ pub fn submission(job: &Job, size: usize) -> bool {
         && job.bitstream_bytes != 0
 }
 
-pub fn prepare(
+fn prepare(
     job: &Job,
     frames: u32,
     depth: u32,
@@ -111,4 +137,62 @@ pub fn prepare(
         repeat: refs.last().copied().unwrap_or(job.frame),
         collocated_frame,
     })
+}
+
+impl Decode {
+    // The shared map is immutable while other streams may be submitting.
+    // Only this reserved stream's windows, references and writes can change.
+    pub fn accept(
+        &self,
+        job: &Job,
+        map: &Buffers,
+        fifo: &mut [u64],
+        refs: &mut [u8; MAX_REFS],
+        one: &mut [MaybeUninit<Write>; PHASE1_WRITES],
+        two: &mut [MaybeUninit<Write>; PHASE2_WRITES],
+    ) -> Option<u8> {
+        let plan = prepare(job, self.frames, self.depth, self.height, self.source, fifo)?;
+        let mut picture = Picture {
+            serial: 0,
+            poc: job.poc,
+            slot: job.frame,
+            shown: 0,
+            irap: 0,
+            write_motion: job.write_motion,
+            has_collocated: job.has_collocated,
+            collocated: if job.has_collocated != 0 {
+                job.collocated
+            } else {
+                0
+            },
+            ref_count: job.ref_count,
+            ref_slot: [plan.repeat; MAX_REFS],
+            ref_poc: [0; MAX_REFS],
+            ref_long: 0,
+            segments: job.segments,
+            commands: job.fifo_entries,
+            config2: plan.config2,
+            width: self.width as u16,
+            height: self.height as u16,
+            ctb_rows: plan.ctb_rows,
+            depth: self.depth as u8,
+            log2_ctb: job.log2_ctb,
+        };
+        for (index, slot) in refs.iter_mut().take(usize::from(job.ref_count)).enumerate() {
+            *slot = job.ref_frame[index];
+            picture.ref_slot[index] = *slot;
+            picture.ref_poc[index] = job.ref_poc[index];
+        }
+        let bitstream = Window {
+            iova: self.source,
+            size: u64::from(job.bitstream_bytes),
+        };
+        if u64::from(job.fifo_entries) > self.fifo.size / 8
+            || !check_fifo(&picture, &bitstream, fifo)
+        {
+            return None;
+        }
+        registers(&picture, map, &self.fifo, &bitstream, one, two).ok()?;
+        Some(plan.collocated_frame)
+    }
 }

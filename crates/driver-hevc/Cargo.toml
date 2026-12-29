@@ -10,4 +10,5 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-hevc-layout = { path = "../hevc-layout" }
+pectin-hevc-registers = { path = "../hevc-registers" }
 pectin-platform-firmware = { path = "../platform-firmware" }

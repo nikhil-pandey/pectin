@@ -203,6 +203,7 @@ name = "pectin-driver-hevc"
 version = "0.1.0"
 dependencies = [
  "pectin-hevc-layout",
+ "pectin-hevc-registers",
  "pectin-platform-firmware",
 ]
 
@@ -309,6 +310,7 @@ name = "pectin-hevc-commands"
 version = "0.1.0"
 dependencies = [
  "pectin-hevc-layout",
+ "pectin-hevc-registers",
 ]
 
 [[package]]
@@ -321,6 +323,13 @@ dependencies = [
 [[package]]
 name = "pectin-hevc-layout"
 version = "0.1.0"
+
+[[package]]
+name = "pectin-hevc-registers"
+version = "0.1.0"
+dependencies = [
+ "pectin-hevc-layout",
+]
 
 [[package]]
 name = "pectin-hevc-videotoolbox"

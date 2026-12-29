@@ -264,7 +264,6 @@ def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
 def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
-        "hevc-commands",
         "driver-audio", "driver-bluetooth", "driver-camera", "driver-display", "driver-ethernet",
         "driver-gpio", "driver-gpu", "driver-hevc", "driver-i2c", "driver-nvme", "driver-nvram",
         "driver-power", "driver-rtc", "driver-sdhci", "driver-sensors", "driver-serial", "driver-spi",
@@ -275,7 +274,7 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
     undefined = subprocess.check_output(["llvm-nm", "-ju", *callers], text=True)
-    imports = {name for name in undefined.splitlines() if name.startswith(("pectin_", "hfe_"))}
+    imports = {name for name in undefined.splitlines() if name.startswith("pectin_")}
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",

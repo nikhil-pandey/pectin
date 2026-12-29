@@ -50,8 +50,8 @@ rust_static_library(
     }),
     visibility = ["//tests/hevc:__pkg__"],
     deps = [
-        "//crates/hevc-commands:layout",
         "//crates/hevc-decoder:decoder",
+        "//crates/hevc-layout",
     ],
 )
 
@@ -73,8 +73,8 @@ rust_static_library(
     }),
     visibility = ["//tests/hevc:__pkg__"],
     deps = [
-        "//crates/hevc-commands:layout",
         "//crates/hevc-decoder:decoder",
+        "//crates/hevc-layout",
     ],
 )
 

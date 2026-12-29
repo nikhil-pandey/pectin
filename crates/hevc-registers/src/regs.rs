@@ -22,9 +22,13 @@ fn planes(reg: u32, slot: &Slot, buffers: &Buffers) -> [MaybeUninit<Write>; 4] {
     ]
 }
 
-pub(crate) fn registers(
+// The kernel session owns the shared slots and pitches. Each submission
+// supplies its own FIFO and the used prefix of its bitstream.
+pub fn registers(
     picture: &Picture,
     buffers: &Buffers,
+    fifo: &Window,
+    bitstream: &Window,
     one: &mut [MaybeUninit<Write>; PHASE1_WRITES],
     two: &mut [MaybeUninit<Write>; PHASE2_WRITES],
 ) -> Result<(), Status> {
@@ -50,15 +54,15 @@ pub(crate) fn registers(
         || u64::from(buffers.luma_pitch) < luma_tail
         || u64::from(buffers.chroma_pitch) < chroma_tail
         || buffers.motion_pitch < width
-        || !buffers.fifo.fits(u64::from(picture.commands) * 8)
-        || !buffers.bitstream.fits(1)
+        || !fifo.fits(u64::from(picture.commands) * 8)
+        || !bitstream.fits(1)
         || !buffers.prediction.fits(64 * rows)
         || !buffers.coefficients.fits(64 * rows)
     {
         return Err(Status::Address);
     }
     // Keep the C unsigned subtraction for a zero width, even though the driver
-    // rejects it earlier in hfe_sizes and hfe_check_fifo.
+    // rejects it earlier during session sizing and FIFO validation.
     let preceding = u64::from(columns.wrapping_sub(1));
     let luma = u64::from(buffers.luma_pitch) * preceding + luma_tail;
     let chroma = u64::from(buffers.chroma_pitch) * preceding + chroma_tail;
@@ -103,8 +107,8 @@ pub(crate) fn registers(
     ];
     for (i, destination) in destinations.iter().enumerate() {
         let Some(window) = destination else { continue };
-        if !window.apart(&buffers.fifo)
-            || !window.apart(&buffers.bitstream)
+        if !window.apart(fifo)
+            || !window.apart(bitstream)
             || collocated.is_some_and(|w| !window.apart(w))
         {
             return Err(Status::Address);
@@ -132,7 +136,7 @@ pub(crate) fn registers(
         write(0x58, buffers.coefficients.base()),
         write(0x5c, coefficient_pitch),
         write(0x70, picture.commands),
-        write(0x6c, buffers.fifo.base()), // FIFO base starts phase one.
+        write(0x6c, fifo.base()), // FIFO base starts phase one.
     ];
     // The second list consists of four-write groups, one per reference plus
     // two each for setup and completion. Keep all lengths fixed for the kernel.

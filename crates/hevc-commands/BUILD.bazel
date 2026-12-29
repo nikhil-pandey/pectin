@@ -7,20 +7,12 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-alias(
-    name = "layout",
-    actual = "//crates/hevc-layout",
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-)
-
 rust_static_library(
     name = "hevc-commands",
+    testonly = True,
     srcs = [
-        "src/abi.rs",
-        "src/check.rs",
         "src/ffi.rs",
         "src/lib.rs",
-        "src/regs.rs",
     ],
     crate_name = "pectin_hevc_commands",
     edition = "2024",
@@ -29,7 +21,10 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
-    deps = [":layout"],
+    deps = [
+        "//crates/hevc-layout",
+        "//crates/hevc-registers",
+    ],
 )
 
 # Keep the existing focused Make and Bazel checks on the shared implementation.
@@ -54,6 +49,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//crates/hevc-layout:tests",
+        "//crates/hevc-registers:tests",
         "//tests/hevc:commands_parity",
         "//tests/hevc:layout_c",
         "//tests/hevc:layout_parity",
