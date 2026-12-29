@@ -190,6 +190,9 @@ fn checksum(bytes: &[u8; 17]) -> u8 {
     bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte))
 }
 
+// Keep both builders in the caller. Copying a temporary 36-byte image
+// otherwise pulls in the freestanding memcpy, which clobbers XNU's x18.
+#[inline(always)]
 fn encode(bytes: &[u8; 17]) -> Option<AviImage> {
     if bytes[..3] != [0x82, 2, 13]
         || bytes[8..].iter().any(|&byte| byte != 0)
@@ -205,7 +208,7 @@ fn encode(bytes: &[u8; 17]) -> Option<AviImage> {
 }
 
 // The board uses square pixels, A0 clear and R = 8. VIC is seven bits in AVI v2.
-#[inline]
+#[inline(always)]
 pub fn metadata(width: u16, height: u16, vic: u8, hdr: bool) -> Option<AviImage> {
     let w = u32::from(width);
     let h = u32::from(height);
