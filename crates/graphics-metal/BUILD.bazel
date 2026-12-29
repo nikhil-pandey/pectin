@@ -101,6 +101,7 @@ rust_static_library(
     name = "graphics-metal",
     srcs = [
         "src/lib.rs",
+        "src/link.rs",
         "src/nir.rs",
         "src/nir/compiler.rs",
         "src/recipes.rs",

@@ -449,9 +449,10 @@ Neither tool ships in the Metal bundle.
   describe the shaders. The [NIR adapter](native/nir.c) exposes Mesa's generated inline builders and the
   [V3D adapter](native/fixed.c) owns the compiler, its private keys and the mapping from Mesa uniforms to
   [persisted binding IDs](../../graphics/metal/shaders/bindings.h). Each recipe borrows one builder.
-  Compilation consumes its shader and Rust releases the returned words and metadata after writing the record.
-  The [linker](../../graphics/metal/shaders/link.py) checks all 29 [program hashes](../../graphics/metal/shaders/programs.sha256)
-  before generating the header used by every architecture.
+  Compilation consumes its shader and Rust releases the returned words and metadata after copying the record.
+  With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
+  [linker](src/link.rs) checks all 29 program hashes before replacing the header used by every architecture.
+  With no arguments the command writes the JSON stream for the [Python reference](../../graphics/metal/shaders/link.py).
 - `prepare-slice` reads the [arm64 link](../../graphics/metal/build.py) and produces an arm64e intermediate.
   The [converter](src/slice.rs) reads little-endian fields from the macOS SDK's Mach-O layouts. It matches chain
   records by virtual address, then confines each fixup to the file-backed bytes of its page. Packaging combines
@@ -462,6 +463,14 @@ These tools translate Pectin's [fixed compiler](../../graphics/metal/shaders/com
 and [chain conversion](../../graphics/metal/packaging/slice.hpp) at `fa7c578`. The fixed pipelines retain
 [Cam396's Project Malum](../../ACKNOWLEDGMENTS.md) layouts and shading model under the
 [MIT license](../../third_party/licenses/cam396.txt). The C++ sources remain available for comparison.
+
+The linker ports `link.py` at `d265c71`. Each pipeline supplies coordinate, vertex and fragment programs in order.
+Each kernel supplies one compute program. The compiler passes these typed groups directly to the linker. The
+checksum input is the same compact JSON with keys in the order `code`, `state`, `uniforms`. The existing build
+utility `/usr/bin/shasum -a 256` hashes each record. The pinned code includes the final 16-digit zero prefetch
+word. The upload adds two more zero words and skips alignment gaps. Each program begins on a 64-byte boundary
+inside the 64 KiB resident image. The [shader comparisons](../../tests/graphics/test_shaders.py) check the
+generated header against the Python layout.
 
 Run `bazelisk test //crates/graphics-metal:tests` to check the Rust targets and run both transfer planners against
 the [texture boxes](../../tests/graphics/test_transfer.c). The [portable slice fixture](src/slice/tests.rs)

@@ -38,6 +38,15 @@ unsafe extern "C" {
     fn pectin_fixed_layout(compiler: Ptr, coord: &mut Data, vertex: &mut Data) -> bool;
     fn pectin_fixed_uniform(data: &Data, index: u32, value: &mut u32) -> u32;
     fn pectin_fixed_release(data: &mut Data);
+    fn pectin_fixed_finish(compiler: Ptr);
+}
+
+impl Drop for Compiler<'_> {
+    fn drop(&mut self) {
+        // SAFETY: This is the sole owner of the initialized backend and
+        // singleton reference. The native caller still owns the stack slot.
+        unsafe { pectin_fixed_finish(self.raw) };
+    }
 }
 
 impl Compiler<'_> {
@@ -117,16 +126,16 @@ impl Program {
 }
 
 /// # Safety
-/// native/fixed.c must lend the initialized compiler exclusively until return,
-/// with the GLSL type singleton active throughout this call.
+/// native/fixed.c lends the compiler storage until return and transfers
+/// ownership of the backend and one GLSL type singleton reference.
 // SAFETY: Unique host-tool entry point matching the declaration in native/fixed.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_fixed_programs(raw: Ptr) -> bool {
-    let mut compiler = Compiler {
+    let compiler = Compiler {
         raw,
         scope: PhantomData,
     };
-    match crate::compile(&mut compiler, &mut io::stdout().lock()) {
+    match crate::run(compiler) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("{error}");

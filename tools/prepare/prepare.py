@@ -95,7 +95,7 @@ NON_RUNTIME_SOURCES = {
     "graphics/compositor": {"hdr_backdrop_match.h", "mfws.c", "stage_damage.inc", "stream.c"},
     "graphics/metal": {"integral.h"},
     "graphics/metal/packaging": {"slice.cpp", "slice.hpp"},
-    "graphics/metal/shaders": {"compile.cpp", "recipes.hpp"},
+    "graphics/metal/shaders": {"compile.cpp", "link.py", "recipes.hpp"},
     "graphics/v3d": {
         "mfv3d_cl.h", "mfv3d_device.c", "mfv3d_iokit.c", "mfv3d_job.c", "mfv3d_offline.c", "mfv3d_shader.c",
     },

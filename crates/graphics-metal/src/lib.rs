@@ -6,39 +6,45 @@
     clippy::undocumented_unsafe_blocks
 )]
 
+mod link;
 mod nir;
 mod recipes;
 
-use nir::{Compiler, Program};
+use link::{Group, Record};
+use nir::Compiler;
 use recipes::{Operation, Surface};
 use std::io::{self, Write};
 
-impl Program {
-    fn emit(&self, out: &mut impl Write, role: &str, name: &str) -> io::Result<()> {
-        write!(out, r#","{role}":{{"name":"{name}","code":["#)?;
-        for word in self.words() {
-            write!(out, r#""{word:016x}","#)?;
+fn run(mut compiler: Compiler<'_>) -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => {
+            // Keep the record stream for the Python comparison and pin checks.
+            let mut output = io::stdout().lock();
+            compile(&mut compiler, |group| group.emit(&mut output))?;
+            output.flush()
         }
-        // Include the prefetch word in the manifest checksum.
-        write!(out, r#""0000000000000000"],"uniforms":["#)?;
-        for (index, (binding, value)) in self.uniforms().enumerate() {
-            if index != 0 {
-                write!(out, ",")?;
-            }
-            write!(out, "[{binding},{value}]")?;
+        [manifest, output] => {
+            let pins = link::manifest(&std::fs::read_to_string(manifest)?)?;
+            let mut groups = Vec::new();
+            compile(&mut compiler, |group| {
+                groups.push(group);
+                Ok(())
+            })?;
+            // Release all compiler resources before checking pins or publishing.
+            drop(compiler);
+            link::publish(groups, pins, output.as_ref())
         }
-        write!(out, r#"],"state":["#)?;
-        for (index, value) in self.state().iter().enumerate() {
-            if index != 0 {
-                write!(out, ",")?;
-            }
-            write!(out, "{value}")?;
-        }
-        write!(out, "]}}")
+        _ => Err(io::Error::other(
+            "Expected a shader manifest and output header",
+        )),
     }
 }
 
-fn compile(compiler: &mut Compiler<'_>, out: &mut impl Write) -> io::Result<()> {
+fn compile(
+    compiler: &mut Compiler<'_>,
+    mut accept: impl FnMut(Group) -> io::Result<()>,
+) -> io::Result<()> {
     use Surface::*;
     let pipelines = [
         ("quad_solid", "p2d_solid", "p2d_solid", Solid, false),
@@ -65,19 +71,20 @@ fn compile(compiler: &mut Compiler<'_>, out: &mut impl Write) -> io::Result<()> 
         let mut coord = compiler.compile(&cs, recipes::vertex(mesh), None)?;
         let mut vertex = compiler.compile(&vs, recipes::vertex(mesh), Some(&fragment))?;
         compiler.layout(base, &mut coord, &mut vertex)?;
-        write!(out, r#"{{"pipeline":"{name}""#)?;
-        coord.emit(out, "coordinate", &cs)?;
-        vertex.emit(out, "vertex", &vs)?;
-        fragment.emit(out, "fragment", &fs)?;
-        writeln!(out, "}}")?;
+        accept(Group::Pipeline(
+            name,
+            Box::new([
+                Record::new(cs, &coord),
+                Record::new(vs, &vertex),
+                Record::new(fs, &fragment),
+            ]),
+        ))?;
     }
 
     for op in [Operation::Saxpy, Operation::Fill] {
         let name = op.name().to_str().expect("static ASCII kernel name");
         let kernel = compiler.compile(name, recipes::compute(op), None)?;
-        write!(out, r#"{{"kernel":"{name}""#)?;
-        kernel.emit(out, "compute", name)?;
-        writeln!(out, "}}")?;
+        accept(Group::Kernel(name, Record::new(name.into(), &kernel)))?;
     }
-    out.flush()
+    Ok(())
 }

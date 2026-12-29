@@ -14,7 +14,7 @@ struct compiler {
 };
 
 /* Corresponds to Data in src/nir/compiler.rs. Keep the state fields in
- * descriptor order for graphics/metal/shaders/link.py. */
+ * descriptor order for the linker in src/link.rs. */
 struct program {
    struct v3d_prog_data *info;
    uint64_t *words;
@@ -145,6 +145,12 @@ void pectin_fixed_release(struct program *program)
 
 extern bool pectin_fixed_programs(struct compiler *);
 
+void pectin_fixed_finish(struct compiler *compiler)
+{
+   v3d_compiler_free(compiler->backend);
+   glsl_type_singleton_decref();
+}
+
 int main(void)
 {
    struct compiler compiler = {
@@ -157,8 +163,6 @@ int main(void)
    compiler.backend = v3d_compiler_init(&compiler.device, 4);
    if (!compiler.backend)
       return 1;
-   bool ok = pectin_fixed_programs(&compiler);
-   v3d_compiler_free(compiler.backend);
-   glsl_type_singleton_decref();
-   return ok ? 0 : 1;
+   /* Rust finishes the compiler before it publishes a linked header. */
+   return pectin_fixed_programs(&compiler) ? 0 : 1;
 }

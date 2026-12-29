@@ -36,7 +36,7 @@ if [[ "$ARCH" == arm64 ]]; then
   "$CC" $CFLAGS -I"$ROOT/metal/shaders" "$METAL_NATIVE/fixed.c" "$METAL_NATIVE/nir.c" \
     -o "$OUT/bin/compile-fixed" "$RUST_LIBS/graphics-metal/libpectin_graphics_metal.a" \
     "$OUT/lib/libpectin_mesa.a" "${libs[@]}"
-  python3 -B "$ROOT/metal/shaders/link.py" "$OUT/bin/compile-fixed" "$OUT/generated/pectin_programs.h"
+  "$OUT/bin/compile-fixed" "$ROOT/metal/shaders/programs.sha256" "$OUT/generated/pectin_programs.h"
 fi
 
 # The compositor archive already contains the shared Rust V3D backend.
