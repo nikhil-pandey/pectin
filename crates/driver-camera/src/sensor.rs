@@ -148,6 +148,7 @@ pub fn gain_register(gain: u32, scale: u32, maximum: u32) -> u16 {
     scale.saturating_sub(denominator).min(maximum) as u16
 }
 
+#[cfg(not(target_os = "none"))]
 pub fn register_gain(reg: u8) -> u32 {
     let denominator = 256 - u32::from(reg.min(232));
     (65536 + denominator / 2) / denominator

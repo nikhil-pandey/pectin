@@ -44,6 +44,7 @@ pub unsafe extern "C" fn pectin_audio_rates(edid: *const u8, length: usize) -> L
 }
 
 // SAFETY: The speaker predicate accepts only scalar arguments.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_has_speakers(speakers: u16, channels: u32) -> bool {
     sink::has_speakers(speakers, channels)

@@ -157,6 +157,7 @@ pub unsafe extern "C" fn pectin_camera_i2c_init(master: &mut CameraMaster, fast:
 /// As for i2c_init. Supply disjoint initialized buffers of the given lengths,
 /// with exclusive access to the receive buffer and no overlap with the master.
 // SAFETY: rp1.hpp supplies separate address, payload and result buffers.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_i2c_transfer(
     master: &mut CameraMaster,
@@ -214,6 +215,7 @@ pub unsafe extern "C" fn pectin_camera_probe(
 /// # Safety
 /// Supply a live context and non-throwing synchronous sensor writer returning a valid I2cStatus.
 // SAFETY: The host adapter borrows the mock writer only until this sequence returns.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_standby(
     context: *mut c_void,
@@ -275,18 +277,21 @@ pub unsafe extern "C" fn pectin_camera_gain(
 }
 
 // SAFETY: rp1.hpp passes only scalar exposure values.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_clamp_exposure(lines: u32, vts: u16) -> u16 {
     sensor::clamp_exposure(lines, vts)
 }
 
 // SAFETY: Scalar gain and result follow rp1.hpp.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_gain_register(gain: u32) -> u8 {
     sensor::gain_register(gain, 256, 232) as u8
 }
 
 // SAFETY: Scalar register and result follow rp1.hpp.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_register_gain(reg: u8) -> u32 {
     sensor::register_gain(reg)
@@ -301,6 +306,7 @@ pub extern "C" fn pectin_camera_stride(width: u32, bpp: u8) -> u32 {
 /// # Safety
 /// Lend an initialized, exclusive result byte for this call.
 // SAFETY: The caller owns the result byte.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_dphy_range(mbps: u32, code: &mut u8) -> bool {
     let Some(value) = capture::range(mbps) else {
@@ -399,6 +405,7 @@ unsafe fn ascii(ptr: &*const u8, limit: usize) -> &[u8] {
 /// Lend a NUL-terminated immutable string and a separate initialized,
 /// exclusively writable buffer of cap bytes. Either may be null.
 // SAFETY: uvc.hpp passes storage live throughout this conversion.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_string(input: *const u8, output: *mut u8, cap: u32) -> u32 {
     if input.is_null() || output.is_null() || cap < 2 {
@@ -523,6 +530,7 @@ pub extern "C" fn pectin_camera_gain_x256(gain: u16) -> u32 {
 }
 
 // SAFETY: rp1.hpp receives the three converted bytes in a scalar.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_camera_bt601(red: u8, green: u8, blue: u8) -> u32 {
     let [y, u, v] = image::bt601(red, green, blue);
@@ -633,6 +641,7 @@ pub unsafe extern "C" fn pectin_camera_half_yuy2(
 /// Supply the live RAW10 frame as for half_yuy2, plus disjoint initialized
 /// exclusive Y and UV planes of y_pitch * height and uv_pitch * (height / 2) bytes.
 // SAFETY: The host workload allocates three separate image buffers.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_nv12(
     src: *const u8,

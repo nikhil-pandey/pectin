@@ -92,6 +92,7 @@ pub unsafe extern "C" fn pectin_wifi_direct(
 /// # Safety
 /// Lend an aligned, exclusively writable argument word for the call.
 // SAFETY: The CMD53 adapter lends its local argument by reference.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_extended(
     write: bool,

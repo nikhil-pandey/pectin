@@ -90,6 +90,7 @@ pub extern "C" fn pectin_sdhci_internal_clock(source: u32, target: u32) -> u32 {
 /// For nonzero length lend one contiguous immutable allocation of that many
 /// initialized bytes for this call.
 // SAFETY: native/card_layout.hpp supplies the complete checksum input.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sdhci_checksum(data: *const u8, bytes: u32) -> u32 {
     if bytes == 0 {

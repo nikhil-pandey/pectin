@@ -209,6 +209,7 @@ pub extern "C" fn pectin_mailbox_display_clock(id: u32) -> bool {
 }
 
 // SAFETY: clock_policy.hpp passes the checked range layout by value.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_mailbox_mhz(range: Range, mhz: u32) -> u32 {
     range.bounded_hz(mhz)

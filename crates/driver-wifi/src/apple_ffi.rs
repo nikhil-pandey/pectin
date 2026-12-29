@@ -78,6 +78,7 @@ pub extern "C" fn pectin_wifi_primary_scan_chanspec(number: u32, flags: u32) -> 
 }
 
 // SAFETY: The 32-bit firmware record arrives by value.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_wifi_wide_channel_flag(spec: u32) -> u16 {
     apple::wide_channel_flag(spec)

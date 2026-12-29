@@ -136,6 +136,7 @@ pub fn half_yuy2(raw: &impl Raw10, width: usize, output: Plane<'_>) -> Option<()
     Some(())
 }
 
+#[cfg(not(target_os = "none"))]
 pub fn nv12(raw: &impl Raw10, width: usize, luma: Plane<'_>, chroma: Plane<'_>) -> Option<()> {
     let mut lines = luma.data.chunks_exact_mut(luma.stride.get());
     for (row, uv) in chroma
