@@ -298,11 +298,11 @@ struct QueuePort {
         platform::dsb_st();
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     void ring(protocol::Queue kind, uint16_t position) noexcept {
         ring_at(protocol::doorbell(pair.qid, kind, driver.db_stride_bytes), position);
     }
-
-#ifndef PECTIN_CPP_REFERENCE
+#else
     protocol::Admin admin() noexcept {
         return protocol::admin_port(*this, pair.cursor, pair.depth, pair.qid, driver.db_stride_bytes);
     }
@@ -1040,6 +1040,7 @@ struct BufferMapping {
     }
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 // Read or write command for bytes of md from md_offset, using slot's dedicated PRP list page.
 bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset, uint64_t lba,
                       uint32_t nblocks, bool is_write, protocol::Command &io, uint32_t slot = 0u) noexcept {
@@ -1062,7 +1063,6 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     return true;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
 [[clang::noinline]] bool nvme_rw_chunk(NvmeDriver &d, IOMemoryDescriptor *md, const BufferMapping &mapping,
                    uint64_t md_offset, uint64_t lba, uint32_t nblocks, bool is_write) noexcept {
     if (nblocks == 0u || lba >= d.info.total_blocks || nblocks > (d.info.total_blocks - lba)) return false;
@@ -1096,15 +1096,17 @@ bool transfer_command(NvmeDriver &d, IOMemoryDescriptor *md, uint64_t md_offset,
     }
 }
 #else
+uint64_t descriptor_segment(void *md, uint64_t offset, uint64_t *length) noexcept {
+    return storage::segment(static_cast<IOMemoryDescriptor *>(md), offset, length);
+}
+
 storage::Progress mapped_io(NvmeDriver &d, IOMemoryDescriptor *md, const BufferMapping &mapping,
                             uint64_t block, uint64_t count, uint32_t maximum, bool write,
                             const void *context = nullptr, protocol::Copy copy = nullptr) noexcept {
     const protocol::Buffer buffer{
         md, &mapping, d.prp_list_dma.as<volatile uint64_t>(), d.prp_list_dma.phys,
         d.info.total_blocks, d.info.sector_bytes, d.info.max_transfer_bytes,
-        [](void *md, uint64_t offset, uint64_t *length) noexcept {
-            return storage::segment(static_cast<IOMemoryDescriptor *>(md), offset, length);
-        },
+        descriptor_segment,
         [](const void *mapping, uint64_t offset, uint64_t bytes) noexcept {
             static_cast<const BufferMapping *>(mapping)->sync(offset, bytes);
         },
@@ -1164,7 +1166,9 @@ storage::Progress mapped_io(NvmeDriver &d, IOMemoryDescriptor *md, const BufferM
  * the completion runs, as with Apple's adapter around IONVMeController::PolledIO and PollEntry.
  * ========================================================================= */
 namespace polled {
+#ifdef PECTIN_CPP_REFERENCE
 constexpr uint32_t kWrite = 1, kRead = 2, kFlush = 3;   // startIO operations
+#endif
 constexpr uint32_t kPostflight = 4, kPostflightCoreDump = 6;   // close states
 constexpr uint32_t kInstanceBytes = 64;
 
@@ -1180,10 +1184,14 @@ struct Request {
     uintptr_t va;
     uint64_t length;
     bool busy, locked;
+#ifdef PECTIN_CPP_REFERENCE
     uint32_t op;
     uint64_t offset, lba, remaining, done;
     uint32_t chunk;
     uint16_t id;
+#else
+    protocol::PollState state;
+#endif
     Completion completion;
 };
 
@@ -1198,6 +1206,7 @@ void unmap() noexcept {
     g.length = 0;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool post(NvmeDriver &d) noexcept {
     protocol::Command cmd = protocol::flush();
     if (g.op != kFlush) {
@@ -1211,10 +1220,31 @@ bool post(NvmeDriver &d) noexcept {
     g.id = d.io_q.cursor.issue(port, d.io_q.depth, cmd);
     return true;
 }
+#else
+protocol::PollResult poll(NvmeDriver &d, bool start) noexcept {
+    const protocol::Buffer buffer{
+        g.buffer, &g.va, d.prp_list_dma.as<volatile uint64_t>(), d.prp_list_dma.phys,
+        d.info.total_blocks, d.info.sector_bytes, d.info.max_transfer_bytes,
+        descriptor_segment,
+        [](const void *mapping, uint64_t offset, uint64_t bytes) noexcept {
+            const auto va = *static_cast<const uintptr_t *>(mapping);
+            cpu_cache_clean_inv(reinterpret_cast<void *>(va + offset), size_t(bytes));
+        },
+        platform::dsb_st, nullptr, nullptr,
+    };
+    QueuePort port{d, d.io_q, 0};
+    return protocol::poll(port, d.io_q.cursor, d.io_q.depth, d.io_q.qid, d.db_stride_bytes,
+                          buffer, g.state, start);
+}
+#endif
 
 IOReturn finish(NvmeDriver &d, IOReturn status) noexcept {
     const Completion done = g.completion;
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t bytes = g.done;
+#else
+    const uint64_t bytes = g.state.done;
+#endif
     g.busy = false;
     if (g.locked) kpi_IOLockUnlock(d.lock);
     if (done.action) done.action(done.target, done.parameter, status, bytes);
@@ -1248,6 +1278,7 @@ IOReturn start(void *, uint32_t op, uint32_t buffer_offset, uint64_t device_offs
     auto *d = g_nvme;
     if (!d || !d->online) return kIOReturnOffline;
     if (g.busy) return kIOReturnBusy;
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t sector = d->info.sector_bytes;
     if (op == kWrite || op == kRead) {
         if (!g.va || !length || length % sector || device_offset % sector || buffer_offset > g.length ||
@@ -1256,20 +1287,36 @@ IOReturn start(void *, uint32_t op, uint32_t buffer_offset, uint64_t device_offs
     } else if (op != kFlush) {
         return kIOReturnUnsupported;
     }
+#else
+    protocol::PollState state{};
+    const auto admission = protocol::pectin_nvme_polled_request(
+        &state, op, buffer_offset, device_offset, length, g.va ? g.length : 0,
+        d->info.total_blocks, d->info.sector_bytes);
+    if (admission == protocol::Admission::invalid) return kIOReturnBadArgument;
+    if (admission == protocol::Admission::unsupported) return kIOReturnUnsupported;
+#endif
     // A thread holds the I/O lock until the request completes. At panic interrupts are off and
     // the lock may belong to a stopped CPU, so the queue is taken as it stands.
     const bool interrupts = kpi_ml_set_interrupts_enabled(false);
     kpi_ml_set_interrupts_enabled(interrupts);
     g.locked = interrupts;
     if (g.locked) kpi_IOLockLock(d->lock);
+#ifdef PECTIN_CPP_REFERENCE
     g.op = op;
     g.offset = buffer_offset;
     g.lba = device_offset / sector;
     g.remaining = length / sector;
     g.done = 0;
+#else
+    g.state = state;
+#endif
     g.completion = completion;
     g.busy = true;
+#ifdef PECTIN_CPP_REFERENCE
     if (!post(*d)) {
+#else
+    if (poll(*d, true).outcome != protocol::Outcome::success) {
+#endif
         g.busy = false;
         if (g.locked) kpi_IOLockUnlock(d->lock);
         return kIOReturnIOError;
@@ -1280,6 +1327,7 @@ IOReturn start(void *, uint32_t op, uint32_t buffer_offset, uint64_t device_offs
 IOReturn check(void *) noexcept {
     auto *d = g_nvme;
     if (!g.busy || !d) return kIOReturnSuccess;
+#ifdef PECTIN_CPP_REFERENCE
     QueuePort port{*d, d->io_q, 0};
     uint16_t id = 0;
     protocol::Outcome result{};
@@ -1296,6 +1344,11 @@ IOReturn check(void *) noexcept {
         if (!g.remaining) return finish(*d, kIOReturnSuccess);
         if (!post(*d)) return finish(*d, kIOReturnIOError);
     }
+#else
+    const auto result = poll(*d, false);
+    if (result.complete)
+        return finish(*d, result.outcome == protocol::Outcome::success ? kIOReturnSuccess : kIOReturnIOError);
+#endif
     return kIOReturnSuccess;
 }
 

@@ -106,12 +106,6 @@ struct Trim {
     void (*release)(void *, bool) noexcept;
 };
 
-struct Appended {
-    uint64_t first;
-    uint32_t count;
-    bool valid;
-};
-
 static_assert(sizeof(Command) == 64 && alignof(Command) == 64 && offsetof(Command, word) == 0);
 static_assert(sizeof(Completion) == 16 && sizeof(Range) == 16 && sizeof(HostMemoryEntry) == 16);
 static_assert(alignof(Range) == 8 && offsetof(Range, attributes) == 0);
@@ -134,8 +128,6 @@ static_assert(offsetof(Startup, prepare) == 48 && offsetof(Startup, publish) == 
 static_assert(offsetof(Startup, admin) == 64);
 static_assert(sizeof(Trim) == 24 && alignof(Trim) == 8);
 static_assert(offsetof(Trim, operations) == 0 && offsetof(Trim, publish) == 8 && offsetof(Trim, release) == 16);
-static_assert(sizeof(Appended) == 16 && alignof(Appended) == 8 && offsetof(Appended, first) == 0);
-static_assert(offsetof(Appended, count) == 8 && offsetof(Appended, valid) == 12);
 
 extern "C" {
 Timing pectin_nvme_timing(uint32_t, uint32_t) noexcept;
@@ -145,8 +137,6 @@ uint32_t pectin_nvme_shutdown_ms(uint32_t) noexcept;
 bool pectin_nvme_start(const Startup *) noexcept;
 Command pectin_nvme_identify(bool, uint64_t) noexcept;
 Command pectin_nvme_health(uint64_t) noexcept;
-Command pectin_nvme_transfer(bool, uint64_t, uint32_t, uint64_t, uint64_t) noexcept;
-Command pectin_nvme_flush() noexcept;
 Command pectin_nvme_write_cache(bool) noexcept;
 Command pectin_nvme_write_cache_state() noexcept;
 bool pectin_nvme_discard(uint64_t, uint64_t, uint64_t (*capacity)() noexcept, const Trim *) noexcept;
@@ -154,11 +144,7 @@ bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t, const Trim *) noexcep
 Command pectin_nvme_host_memory(uint32_t, uint32_t, uint64_t, uint32_t) noexcept;
 HostMemoryPlan pectin_nvme_plan(uint32_t, uint32_t, uint32_t, uint16_t, uint64_t) noexcept;
 bool pectin_nvme_usable(uint64_t, uint64_t) noexcept;
-uint32_t pectin_nvme_doorbell(uint16_t, bool, uint32_t) noexcept;
 bool pectin_nvme_supports_pages(uint32_t) noexcept;
-Appended pectin_nvme_append(volatile uint64_t *, uint64_t, uint32_t, uint64_t, uint64_t, bool) noexcept;
-bool pectin_nvme_uses_list(uint32_t) noexcept;
-uint64_t pectin_nvme_second(uint32_t, uint64_t, const volatile uint64_t *) noexcept;
 }
 
 inline Timing Timing::decode(uint32_t low, uint32_t high) noexcept { return pectin_nvme_timing(low, high); }
@@ -170,10 +156,6 @@ inline Command identify(Identify target, uint64_t address) noexcept {
     return pectin_nvme_identify(target == Identify::first_namespace, address);
 }
 inline Command health(uint64_t address) noexcept { return pectin_nvme_health(address); }
-inline Command transfer(bool write, uint64_t lba, uint32_t blocks, uint64_t first, uint64_t second) noexcept {
-    return pectin_nvme_transfer(write, lba, blocks, first, second);
-}
-inline Command flush() noexcept { return pectin_nvme_flush(); }
 inline Command write_cache(bool enable) noexcept { return pectin_nvme_write_cache(enable); }
 inline Command write_cache_state() noexcept { return pectin_nvme_write_cache_state(); }
 inline Command host_memory(uint32_t flags, uint32_t pages, uint64_t list, uint32_t entries) noexcept {
@@ -185,10 +167,6 @@ inline HostMemoryPlan plan_host_memory(uint32_t preferred, uint32_t minimum, uin
 }
 inline bool host_memory_usable(uint64_t bytes, const HostMemoryPlan &plan) noexcept {
     return pectin_nvme_usable(bytes, plan.minimum);
-}
-
-inline uint32_t doorbell(uint16_t id, Queue kind, uint32_t stride) noexcept {
-    return pectin_nvme_doorbell(id, kind == Queue::completion, stride);
 }
 
 struct Consumed {
@@ -326,46 +304,11 @@ static_assert(offsetof(Drain, peek) == 0);
 static_assert(offsetof(Drain, finish) == 8 && offsetof(Drain, acknowledge) == 16);
 extern "C" void pectin_nvme_reap(void *, const Drain *, uint32_t, uint16_t, uint32_t) noexcept;
 
-extern "C" {
-uint16_t pectin_nvme_issue(uint16_t, Command *) noexcept;
-uint16_t pectin_nvme_posted(uint16_t, uint32_t) noexcept;
-Consumed pectin_nvme_complete(uint16_t, uint32_t, uint16_t, bool) noexcept;
-}
-
-// Store and ring remain separate. The DMA slot belongs to the controller
-// immediately after the corresponding doorbell.
 struct Cursor {
     uint16_t tail, head, next;
     bool phase;
 
     void reset() noexcept;
-    void posted(uint32_t depth) noexcept { tail = pectin_nvme_posted(tail, depth); }
-    Outcome complete(uint32_t depth, uint16_t status, bool mismatched = false) noexcept {
-        const auto consumed = pectin_nvme_complete(head, depth, status, mismatched);
-        head = consumed.head;
-        if (consumed.wrapped) phase = !phase;
-        return consumed.outcome;
-    }
-
-    template<class Port>
-    uint16_t issue(Port &port, uint32_t depth, Command command) noexcept {
-        const auto id = next;
-        next = pectin_nvme_issue(id, &command);
-        port.store(tail, command);
-        posted(depth);
-        port.ring(Queue::submission, tail);
-        return id;
-    }
-
-    template<class Port>
-    bool reap(Port &port, uint32_t depth, uint16_t &id, Outcome &result) noexcept {
-        const volatile Completion *entry = port.peek(head, phase);
-        if (!entry) return false;
-        id = entry->id;
-        result = complete(depth, entry->status);
-        port.ring(Queue::completion, head);
-        return true;
-    }
 };
 
 static_assert(sizeof(Cursor) == 8 && alignof(Cursor) == 2);
@@ -373,6 +316,89 @@ static_assert(offsetof(Cursor, tail) == 0 && offsetof(Cursor, head) == 2);
 static_assert(offsetof(Cursor, next) == 4 && offsetof(Cursor, phase) == 6);
 extern "C" Cursor pectin_nvme_reset() noexcept;
 inline void Cursor::reset() noexcept { *this = pectin_nvme_reset(); }
+
+struct PollState {
+    uint64_t offset, lba, remaining, done;
+    uint32_t chunk;
+    uint16_t id, op;
+};
+
+enum class Admission : uint32_t { accepted, invalid, unsupported };
+
+struct PollPort {
+    void *context;
+    uint32_t depth, stride;
+    uint16_t id;
+    uint16_t (*next)(void *) noexcept;
+    uint16_t (*store)(void *, uint16_t, const Command *) noexcept;
+    void (*submit)(void *, uint32_t, uint16_t) noexcept;
+    Entry (*peek)(void *) noexcept;
+    void (*acknowledge)(void *, uint32_t, Consumed) noexcept;
+};
+
+struct PollResult {
+    Outcome outcome;
+    bool complete;
+};
+
+static_assert(sizeof(PollState) == 40 && alignof(PollState) == 8);
+static_assert(offsetof(PollState, offset) == 0 && offsetof(PollState, lba) == 8);
+static_assert(offsetof(PollState, remaining) == 16 && offsetof(PollState, done) == 24);
+static_assert(offsetof(PollState, chunk) == 32 && offsetof(PollState, id) == 36 && offsetof(PollState, op) == 38);
+static_assert(sizeof(Admission) == 4 && alignof(Admission) == 4);
+static_assert(sizeof(PollPort) == 64 && alignof(PollPort) == 8);
+static_assert(offsetof(PollPort, context) == 0 && offsetof(PollPort, depth) == 8);
+static_assert(offsetof(PollPort, stride) == 12 && offsetof(PollPort, id) == 16);
+static_assert(offsetof(PollPort, next) == 24 && offsetof(PollPort, store) == 32);
+static_assert(offsetof(PollPort, submit) == 40 && offsetof(PollPort, peek) == 48);
+static_assert(offsetof(PollPort, acknowledge) == 56);
+static_assert(sizeof(PollResult) == 8 && alignof(PollResult) == 4);
+static_assert(offsetof(PollResult, outcome) == 0 && offsetof(PollResult, complete) == 4);
+
+extern "C" Admission pectin_nvme_polled_request(PollState *, uint32_t, uint32_t, uint64_t, uint64_t,
+                                               uint64_t, uint64_t, uint32_t) noexcept;
+extern "C" PollResult pectin_nvme_poll(const PollPort *, const Buffer *, PollState *, bool) noexcept;
+
+// Read each cursor field at the point of use. The poller can take over a
+// live queue with interrupts disabled and cannot wait for the IRQ lock.
+template<class Port>
+PollResult poll(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride,
+                const Buffer &buffer, PollState &state, bool start) noexcept {
+    struct Context {
+        Port &port;
+        Cursor &cursor;
+    } context{port, cursor};
+    const PollPort callbacks{
+        &context, depth, stride, id,
+        [](void *p) noexcept { return static_cast<Context *>(p)->cursor.next; },
+        [](void *p, uint16_t next, const Command *cmd) noexcept {
+            auto &c = *static_cast<Context *>(p);
+            c.cursor.next = next;
+            c.port.store(c.cursor.tail, *cmd);
+            return c.cursor.tail;
+        },
+        [](void *p, uint32_t offset, uint16_t tail) noexcept {
+            auto &c = *static_cast<Context *>(p);
+            c.cursor.tail = tail;
+            c.port.ring_at(offset, tail);
+        },
+        [](void *p) noexcept {
+            auto &c = *static_cast<Context *>(p);
+            const volatile Completion *entry = c.port.peek(c.cursor.head, c.cursor.phase);
+            if (!entry) return Entry{};
+            const uint16_t id = entry->id;
+            const uint16_t status = entry->status;
+            return Entry{c.cursor.head, id, status, true};
+        },
+        [](void *p, uint32_t offset, Consumed consumed) noexcept {
+            auto &c = *static_cast<Context *>(p);
+            c.cursor.head = consumed.head;
+            if (consumed.wrapped) c.cursor.phase = !c.cursor.phase;
+            c.port.ring_at(offset, c.cursor.head);
+        },
+    };
+    return pectin_nvme_poll(&callbacks, &buffer, &state, start);
+}
 
 // The caller exclusively lends its submission command for in-place tagging.
 extern "C" Outcome pectin_nvme_admin(const Admin *, Command *, uint32_t *) noexcept;
@@ -429,22 +455,6 @@ bool start(IO &io, Wait wait, Prepare prepare, Publish publish, const Admin &adm
 }
 
 inline bool supports_pages(uint32_t high) noexcept { return pectin_nvme_supports_pages(high); }
-
-// The caller owns one PRP page until the native store barrier and submission.
-struct Pages {
-    volatile uint64_t *list;
-    uint64_t first = 0;
-    uint32_t count = 0;
-
-    bool append(uint64_t address, uint64_t length, bool last) noexcept {
-        const auto result = pectin_nvme_append(list, first, count, address, length, last);
-        first = result.first;
-        count = result.count;
-        return result.valid;
-    }
-    bool uses_list() const noexcept { return pectin_nvme_uses_list(count); }
-    uint64_t second(uint64_t list_address) const noexcept { return pectin_nvme_second(count, list_address, list); }
-};
 
 } // namespace pectin::nvme::protocol
 

@@ -6,6 +6,7 @@
 
 mod admin;
 mod io;
+mod polled;
 mod request;
 
 use admin::Admin;
@@ -16,8 +17,8 @@ use io::{Operations, Queue};
 use crate::controller::{self, QueueAddresses, Timing};
 use crate::host_memory::{self, Plan};
 use crate::identify::{self, Controller, Namespace, Report, SmartHealth};
-use crate::pages::{self, Pages};
-use crate::queue::{self, Command, Consumed, Cursor, Outcome};
+use crate::pages;
+use crate::queue::{Command, Consumed, Cursor, Outcome};
 use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
 
@@ -79,12 +80,6 @@ const _: () = {
     assert!(offset_of!(Plan, target) == 0 && offset_of!(Plan, minimum) == 8);
     assert!(offset_of!(Plan, largest) == 16 && offset_of!(Plan, smallest) == 24);
     assert!(offset_of!(Plan, entries) == 32);
-    assert!(size_of::<Pages>() == 16 && align_of::<Pages>() == 8);
-    assert!(
-        offset_of!(Pages, first) == 0
-            && offset_of!(Pages, count) == 8
-            && offset_of!(Pages, valid) == 12
-    );
     assert!(size_of::<Controller>() == 24 && align_of::<Controller>() == 4);
     assert!(offset_of!(Controller, rtd3e_us) == 0 && offset_of!(Controller, hmpre_pages) == 4);
     assert!(
@@ -214,24 +209,6 @@ pub extern "C" fn pectin_nvme_health(address: u64) -> Command {
     Command::health(address)
 }
 
-// SAFETY: Only scalar command fields cross the interface.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_transfer(
-    write: bool,
-    lba: u64,
-    blocks: u32,
-    first: u64,
-    second: u64,
-) -> Command {
-    Command::transfer(write, lba, blocks, first, second)
-}
-
-// SAFETY: Returns a complete command in the checked native layout.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_flush() -> Command {
-    Command::flush()
-}
-
 // SAFETY: The feature flag is copied by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_write_cache(enable: bool) -> Command {
@@ -350,83 +327,10 @@ pub extern "C" fn pectin_nvme_reset() -> Cursor {
     Cursor::reset()
 }
 
-/// # Safety
-/// Lend an initialized and aligned local command exclusively for this call.
-// SAFETY: The adapter passes its private command before the DMA store.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_issue(id: u16, command: &mut Command) -> u16 {
-    queue::issue(id, command)
-}
-
-// SAFETY: Only the current tail index and queue depth are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_posted(tail: u16, depth: u32) -> u16 {
-    queue::posted(tail, depth)
-}
-
-// SAFETY: Native code snapshots the completion fields before returning the slot.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_complete(
-    head: u16,
-    depth: u32,
-    status: u16,
-    mismatched: bool,
-) -> Consumed {
-    queue::complete(head, depth, status, mismatched)
-}
-
-// SAFETY: Only scalar offset arithmetic crosses the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_doorbell(id: u16, completion: bool, stride: u32) -> u32 {
-    queue::doorbell(id, completion, stride)
-}
-
 // SAFETY: The caller passes CAP's high dword by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_supports_pages(high: u32) -> bool {
     pages::supports_pages(high)
-}
-
-/// # Safety
-/// Provide a page of 512 aligned, writable u64 entries. The slot must be
-/// exclusively CPU-owned until publication after all appends have completed.
-// SAFETY: transfer_command gives every occupied slot a separate PRP page.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_append(
-    list: *mut u64,
-    first: u64,
-    count: u32,
-    address: u64,
-    length: u64,
-    last: bool,
-) -> Pages {
-    let pages = Pages {
-        first,
-        count,
-        valid: false,
-    };
-    pages.append(address, length, last, |index, value| {
-        // SAFETY: append checks 1..=LIST_CAPACITY before subtracting one.
-        // Write a single volatile word to the uncached mapping.
-        unsafe { list.add(index as usize).write_volatile(value) }
-    })
-}
-
-// SAFETY: The current page count is passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_uses_list(count: u32) -> bool {
-    pages::uses_list(count)
-}
-
-/// # Safety
-/// For two pages, the CPU must still own the aligned, initialized first list entry.
-// SAFETY: transfer_command reads the second address before command submission.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_second(count: u32, address: u64, list: *const u64) -> u64 {
-    pages::second(count, address, || {
-        // SAFETY: The first entry was written by append when count reached two.
-        unsafe { list.read_volatile() }
-    })
 }
 
 /// # Safety

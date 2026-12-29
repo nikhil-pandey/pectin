@@ -36,9 +36,15 @@ The [native callbacks](native/nvme.hpp) read each volatile entry behind the phas
 the cursor, verify the complete tag and wake the matching slot. Rust advances the cursor from copied fields
 and acknowledges each nonempty drain once. It never borrows the live cursor. The waiter holds the IRQ lock
 through the drain and the subsequent slot check, including registration of a sleep if needed. Only the
-interrupt handler calls `pectin_nvme_reap` from C++. The native polled path can take the I/O lock when
-interrupts are enabled. [P073](../../docs/issues/open/073-nvme-polled-completions.md) tracks whether the
-interrupt consumer can run during polled I/O.
+interrupt handler calls `pectin_nvme_reap` from C++.
+
+[Polled I/O](src/polled.rs) checks the request before the native caller selects its lock mode. With interrupts
+enabled the caller holds the I/O lock until completion. During a panic that lock can belong to a stopped CPU.
+The poller then uses the live queue without waiting. It shares the mapped request builder, uses the first PRP
+list page and acknowledges each completion before checking its tag. Other tags can belong to stopped threads.
+A successful read synchronizes its bytes before advancing the request. The driver clears the busy flag and
+drops any lock before invoking the completion callback. [P073](../../docs/issues/open/073-nvme-polled-completions.md)
+tracks whether the interrupt consumer can run during polled I/O.
 
 Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
 Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch

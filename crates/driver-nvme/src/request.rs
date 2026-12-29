@@ -13,6 +13,42 @@ pub trait Mapping {
     fn store(&self, slot: u32, index: u32, address: u64);
     fn first_entry(&self, slot: u32) -> u64;
     fn publish(&self, slot: u32) -> u64;
+
+    fn build(&self, slot: u32, chunk: Chunk, command: &mut Command) -> bool {
+        let mut pages = Pages {
+            first: 0,
+            count: 0,
+            valid: false,
+        };
+        let mut offset = 0;
+        while offset < chunk.bytes {
+            let (physical, length) = self.segment(chunk.offset.wrapping_add(offset));
+            if physical == 0 {
+                return false;
+            }
+            let remaining = chunk.bytes - offset;
+            let length = length.min(remaining);
+            pages.valid = false;
+            pages = pages.append(
+                dma(physical),
+                length,
+                length == remaining,
+                |index, value| self.store(slot, index, value),
+            );
+            if !pages.valid {
+                return false;
+            }
+            offset += length;
+        }
+        let address = if pages::uses_list(pages.count) {
+            dma(self.publish(slot))
+        } else {
+            0
+        };
+        let second = pages::second(pages.count, address, || self.first_entry(slot));
+        command.set_pages(pages.first, second);
+        true
+    }
 }
 
 pub struct Request {
@@ -32,42 +68,6 @@ pub struct Mapped<'a, Q, M> {
 }
 
 impl<Q: Port, M: Mapping> Mapped<'_, Q, M> {
-    fn build(&self, slot: u32, chunk: Chunk, command: &mut Command) -> bool {
-        let mut pages = Pages {
-            first: 0,
-            count: 0,
-            valid: false,
-        };
-        let mut offset = 0;
-        while offset < chunk.bytes {
-            let (physical, length) = self.mapping.segment(chunk.offset.wrapping_add(offset));
-            if physical == 0 {
-                return false;
-            }
-            let remaining = chunk.bytes - offset;
-            let length = length.min(remaining);
-            pages.valid = false;
-            pages = pages.append(
-                dma(physical),
-                length,
-                length == remaining,
-                |index, value| self.mapping.store(slot, index, value),
-            );
-            if !pages.valid {
-                return false;
-            }
-            offset += length;
-        }
-        let address = if pages::uses_list(pages.count) {
-            dma(self.mapping.publish(slot))
-        } else {
-            0
-        };
-        let second = pages::second(pages.count, address, || self.mapping.first_entry(slot));
-        command.set_pages(pages.first, second);
-        true
-    }
-
     fn single(&self, chunk: Chunk) -> bool {
         if !block::raw_range(chunk.lba, chunk.blocks, self.total)
             || chunk.bytes > u64::from(self.limit)
@@ -79,7 +79,7 @@ impl<Q: Port, M: Mapping> Mapped<'_, Q, M> {
         let ok = io::run(&mut command, |command| {
             let slot = self.port.claim(true)?;
             self.mapping.sync(chunk.offset, chunk.bytes);
-            if !self.build(slot, chunk, command) {
+            if !self.mapping.build(slot, chunk, command) {
                 self.port.release(slot, Outcome::NoRetry);
                 return None;
             }
@@ -158,7 +158,10 @@ impl<Q: Port, M: Mapping> Mapped<'_, Q, M> {
             for entry in batch.iter_mut() {
                 entry.command =
                     Command::transfer(r.write, entry.chunk.lba, entry.chunk.blocks, 0, 0);
-                if !self.build(entry.slot, entry.chunk, &mut entry.command) {
+                if !self
+                    .mapping
+                    .build(entry.slot, entry.chunk, &mut entry.command)
+                {
                     for reserved in batch {
                         self.port.release(reserved.slot, Outcome::NoRetry);
                     }

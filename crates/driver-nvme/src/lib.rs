@@ -13,6 +13,7 @@ mod host_memory;
 mod identify;
 mod io;
 mod pages;
+mod polled;
 mod queue;
 mod request;
 mod smart;

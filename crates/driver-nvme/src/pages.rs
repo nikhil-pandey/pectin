@@ -24,7 +24,6 @@ pub fn transfer_limit(mdts: u8) -> u32 {
     size
 }
 
-#[repr(C)]
 pub struct Pages {
     pub first: u64,
     pub count: u32,

@@ -7,14 +7,14 @@ use core::mem::offset_of;
 use pectin_driver_block::block::Progress;
 
 #[repr(C)]
-struct Buffer {
+pub(super) struct Buffer {
     descriptor: *mut c_void,
     mapping: *const c_void,
     list: *mut u64,
     physical: u64,
     total: u64,
-    sector: u32,
-    limit: u32,
+    pub(super) sector: u32,
+    pub(super) limit: u32,
     segment: unsafe extern "C" fn(*mut c_void, u64, &mut u64) -> u64,
     sync: unsafe extern "C" fn(*const c_void, u64, u64),
     barrier: unsafe extern "C" fn(),
@@ -44,15 +44,16 @@ impl Mapping for Buffer {
     }
 
     fn sync(&self, offset: u64, bytes: u64) {
-        // SAFETY: BufferMapping bounds each operation to the live mapping.
+        // SAFETY: The ordinary mapping bounds the range. Polled I/O checks
+        // its whole range before the first chunk and retains the mapping.
         unsafe { (self.sync)(self.mapping, offset, bytes) }
     }
 
     fn store(&self, slot: u32, index: u32, address: u64) {
         let word = slot * LIST_CAPACITY + index;
-        // SAFETY: claim bounds slot to 0..32. Pages::append bounds index
-        // to 0..512. The owner reserves one aligned, uncached PRP page per
-        // slot, CPU-owned until the submission barrier and doorbell.
+        // SAFETY: A claim bounds slot to 0..32. The poller uses slot zero.
+        // Pages::append bounds index to 0..512. Each aligned, uncached PRP
+        // page is written before its submission barrier and doorbell.
         unsafe { self.list.add(word as usize).write_volatile(address) };
     }
 

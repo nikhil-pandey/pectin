@@ -123,6 +123,7 @@ static void smart_sampling() {
 
 static void commands() {
     constexpr uint64_t page = 0x1122334455667000ULL;
+#ifdef PECTIN_CPP_REFERENCE
     constexpr uint64_t list = 0x8910111213145000ULL;
     const auto read = transfer(false, 0x0123456789abcdefULL, 65536, page, list);
     constexpr uint32_t expected[] = {
@@ -132,24 +133,25 @@ static void commands() {
     assert(!memcmp(&read, expected, sizeof read));
     const auto write = transfer(true, 7, 1, page, 0);
     assert(write.word[0] == 1 && write.word[1] == 1 && write.word[12] == 0);
-#ifdef PECTIN_CPP_REFERENCE
     // driver-nvme/src/tests.rs checks these commands directly. Startup still checks submitted words.
     const auto cq = create(Queue::completion, 64, page);
     const auto sq = create(Queue::submission, 64, list);
     assert(cq.word[0] == 5 && cq.word[10] == 0x3f0001 && cq.word[11] == 3);   // IEN on vector 0
     assert(sq.word[0] == 1 && sq.word[10] == cq.word[10] && sq.word[11] == 0x10001);
     assert(request_pair().word[10] == 7 && !request_pair().word[11]);
-#endif
     assert(doorbell(0, Queue::submission, 4) == 0x1000);
     assert(doorbell(0, Queue::completion, 4) == 0x1004);
     assert(doorbell(1, Queue::submission, 16) == 0x1020);
     assert(doorbell(1, Queue::completion, 16) == 0x1030);
+#endif
     assert(health(page).word[1] == 0xffffffff && health(page).word[10] == 0x7f0002);
     const auto ctrl = identify(Identify::controller, page);
     const auto ns = identify(Identify::first_namespace, page);
     assert(ctrl.word[1] == 0 && ctrl.word[10] == 1);
     assert(ns.word[1] == 1 && ns.word[10] == 0);
+#ifdef PECTIN_CPP_REFERENCE
     assert(flush().word[0] == 0 && flush().word[1] == 1);
+#endif
     const auto trim = deallocate(page);
     assert(trim.word[0] == 9 && trim.word[10] == 0 && trim.word[11] == 4);
 }
@@ -201,31 +203,66 @@ static void polled(unsigned depth) {
     Cursor cursor;
     cursor.reset();
     Device device{depth};
+#ifdef PECTIN_CPP_REFERENCE
     const auto c = transfer(true, 5, 1, 0x1000, 0);
+    const auto issue = [&] { return cursor.issue(device, depth, c); };
+    const auto reap = [&](uint16_t &seen, Outcome &result) { return cursor.reap(device, depth, seen, result); };
+#else
+    // The production poller issues one sector at LBA 5 and acknowledges
+    // each completion before returning. Save the observed ID before reuse.
+    uint64_t list[list_capacity]{};
+    const Buffer buffer{
+        nullptr, nullptr, list, 0, 6, 512, 512,
+        [](void *, uint64_t, uint64_t *length) noexcept -> uint64_t {
+            *length = 512;
+            return 0x1000;
+        },
+        [](const void *, uint64_t, uint64_t) noexcept {},
+        []() noexcept {}, nullptr, nullptr,
+    };
+    PollState state{};
+    const auto issue = [&] {
+        const auto admission = pectin_nvme_polled_request(&state, 1, 0, 5 * 512, 512, 512, buffer.total, buffer.sector);
+        assert(admission == Admission::accepted);
+        const auto posted = poll(device, cursor, depth, 0, 4, buffer, state, true);
+        assert(!posted.complete);
+        return state.id;
+    };
+    const auto reap = [&](uint16_t &seen, Outcome &result) {
+        const auto id = device.entry.id;
+        const auto checked = poll(device, cursor, depth, 0, 4, buffer, state, false);
+        if (!checked.complete) return false;
+        seen = id;
+        result = checked.outcome;
+        return true;
+    };
+#endif
     for (unsigned i = 0; i < 4 * depth + 3; ++i) {
         device.late = true;
-        const auto id = cursor.issue(device, depth, c);
+        const auto id = issue();
         uint16_t seen = 0;
         Outcome result{};
-        assert(!cursor.reap(device, depth, seen, result));   // still running
+        assert(!reap(seen, result));   // still running
         device.late = false;
-        assert(cursor.reap(device, depth, seen, result) && seen == id && result == Outcome::success);
+        assert(reap(seen, result) && seen == id && result == Outcome::success);
     }
     device.failed = true;
-    const auto id = cursor.issue(device, depth, c);
+    const auto id = issue();
     uint16_t seen = 0;
     Outcome result{};
-    assert(cursor.reap(device, depth, seen, result) && seen == id && result == Outcome::device_error);
+    assert(reap(seen, result) && seen == id && result == Outcome::device_error);
 }
 
 static void wrap(unsigned depth) {
     Cursor cursor;
     cursor.reset();
     Device device{depth};
-    const auto c = transfer(true, 5, 1, 0x1000, 0);
 #ifdef PECTIN_CPP_REFERENCE
+    const auto c = transfer(true, 5, 1, 0x1000, 0);
     const auto execute = [&](uint32_t *word) { return cursor.execute(device, depth, c, word); };
 #else
+    // Same untagged one-sector write as the original queue workload.
+    const Command c{{1, 1, 0, 0, 0, 0, 0x1000, 0, 0, 0, 5}};
     const auto admin = admin_port(device, cursor, depth, 0, 4);
     const auto execute = [&](uint32_t *word) {
         Command submission = c;
@@ -306,6 +343,8 @@ static void reports() {
     assert(smart.power_cycles == 4 && smart.power_on_hours == 3 && smart.media_errors == 2);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
+// The same page-list cases call Pages::append directly in driver-nvme/src/tests.rs.
 static void mapping() {
     uint64_t list[list_capacity]{};
     constexpr uint64_t base = 0x1000000000;
@@ -330,6 +369,7 @@ static void mapping() {
     Pages too_many{list};
     assert(!too_many.append(base, max_bytes + 4097, true));
 }
+#endif
 
 static void startup() {
     for (unsigned value = 0; value < 4096; ++value) {
@@ -513,7 +553,9 @@ int main() {
 #endif
     startup();
     reports();
+#ifdef PECTIN_CPP_REFERENCE
     mapping();
+#endif
     commands();
     wrap(32);
     polled(16);
