@@ -5,6 +5,7 @@ IMAGE_SRCS = [
     "src/boot_args.rs",
     "src/layout.rs",
     "src/main.rs",
+    "src/memory.rs",
 ]
 
 rust_binary(

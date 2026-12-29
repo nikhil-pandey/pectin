@@ -4,6 +4,7 @@
 
 mod boot_args;
 mod layout;
+mod memory;
 #[cfg(test)]
 mod tests;
 
@@ -48,10 +49,26 @@ fn boot_arguments() -> Result<(), Box<dyn std::error::Error>> {
 
 fn build() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.is_empty() {
+    let [command, fields @ ..] = args.as_slice() else {
         return boot_arguments();
+    };
+    if matches!(command.as_str(), "memory" | "kernel") {
+        let values = fields
+            .iter()
+            .map(|field| field.parse())
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut output = io::stdout().lock();
+        if command == "memory" {
+            let plan = memory::reservations(&values)?;
+            output.write_all(plan.map(u64::to_le_bytes).as_flattened())?;
+        } else {
+            let plan = memory::kernel(&values)?;
+            output.write_all(plan.map(u64::to_le_bytes).as_flattened())?;
+        }
+        output.flush()?;
+        return Ok(());
     }
-    let [command, reserved, limit, length, fields @ ..] = args.as_slice() else {
+    let [reserved, limit, length, fields @ ..] = fields else {
         return Err("Expected image command, reservation, limit and length".into());
     };
     let (requests, []) = fields.as_chunks::<5>() else {

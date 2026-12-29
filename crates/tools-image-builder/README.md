@@ -5,6 +5,21 @@ The [image packer](../../kernel/pack.py) builds this host tool with Bazel and ru
 [kernel/image.py](../../kernel/image.py) at `78de17a` for macOS 27.2.1 (26B131).
 The [runtime verifier](../../tests/runtime.py) independently checks AMFI options with the Python reference.
 
+## Stage 1 memory
+
+The [memory planner](src/memory.rs) ports the reservations from [kernel/pack.py](../../kernel/pack.py) at
+`000f4ee`. The packer supplies the same addresses it uses for linking, assembling the startup code and copying
+payloads. Both commands take decimal integers and return little-endian 64-bit words.
+
+- `memory` takes the fallback profile (3, 7 or 15), physical base, panic size, EL2 address and size, Wi-Fi and
+  Bluetooth addresses, radio limit and tree address. It checks the reservations before firmware is read. It returns
+  the fallback width, height, stride, framebuffer reservation and address, managed bytes, panic address and DRAM
+  size. The panic log belongs inside DRAM and above the managed pages. The framebuffer starts at the end of DRAM.
+- `kernel` takes the boot argument address, RAM disk address and size, virtual and physical bases, kernel address
+  and linked USB MSI frame address. It returns the 4 MiB-aligned kernel data limit, the guard 16 MiB above it,
+  the physical frame address and its offset in the kernel. The packer checks the frame bytes in the loaded image.
+  Stage 1 uses the guard when checking RAM detected from the board revision.
+
 ## ARM boot arguments
 
 The packer sends eleven little-endian 64-bit integers in the field order of [BootArguments](src/boot_args.rs),

@@ -33,7 +33,6 @@ RADIO_FW_LIMIT = 0x42F00000
 PHYS_BASE = 0x42F04000
 PANIC_SIZE = 0x100000         # 1 MiB panic region (/pram) at the top of DRAM, below the framebuffer
 VIRT_BASE = 0xfffffe0006F04000
-MEM_SIZE  = 0xBC000000        # ~2.93 GiB (safe on both 4 GB & 8 GB Pi 5; expandable to 7 GiB)
 TC_PA     = 0x42F04000
 KC_PA     = 0x43004000
 DT_PA     = 0x48200000
@@ -155,6 +154,16 @@ def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, tru
     return blob, index, serial, removed_util
 
 
+def boot_addresses(tool, command, *fields):
+    result = subprocess.run([tool, command, *map(str, fields)], capture_output=True)
+    if result.returncode:
+        message = result.stderr.decode().strip() or "Boot memory layout failed"
+        if command == "memory":
+            raise SystemExit(message)
+        raise ValueError(message)
+    return struct.unpack("<8Q" if command == "memory" else "<4Q", result.stdout)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=WORK / "kernel_2712_macos27.img")
@@ -185,31 +194,11 @@ def main():
         except ValueError:
             raise SystemExit(f"--boot-uuid {args.boot_uuid!r} is not a UUID")
 
-    mem_size = {3: MEM_SIZE, 7: 0x1BC000000, 15: 0x3BC000000}[args.mem_gb]
-    # The framebuffer when no monitor answers. Only an add-on GPU shows it: macOS uses a virtual display.
-    fb_width, fb_height, fb_stride, fb_reserve = 1920, 1080, 7680, 8 * 1024 * 1024
-    assert fb_stride * fb_height <= fb_reserve
-    fb_fallback_pa = PHYS_BASE + mem_size - fb_reserve
-    managed_mem = mem_size - fb_reserve
-    # Panic region (/pram), laid out the way iBoot does it on a Mac: inside DRAM as XNU sees it
-    # (/chosen dram-base..dram-base+dram-size) but outside the kernel-managed range (boot_args
-    # memSize, /memory reg). Both conditions matter. pmap_map_bd_with_options()/wimg_to_pte()
-    # map VM_WIMG_WCOMB as Normal non-cacheable only when is_dram_addr(pa); outside DRAM they
-    # use Device-GRE. check_for_panic_log() bzero()s the region early in PE_create_console(),
-    # and DC ZVA on Device memory takes an alignment fault before the console exists (the
-    # early boot hang, where the region sat below dram-base). Inside the managed range it would be
-    # handed to the VM as free pages. Carve it from the top of the managed range; the
-    # framebuffer above it stays outside dram-size, as before. dram-size must equal boot_args
-    # memSizeActual (checked by arm_init), so memSizeActual covers the region as well.
-    panic_pa = PHYS_BASE + managed_mem - PANIC_SIZE
-    managed_mem -= PANIC_SIZE
-    dram_size = managed_mem + PANIC_SIZE
-    assert panic_pa % 0x4000 == 0 and panic_pa + PANIC_SIZE == fb_fallback_pa
-    # The incoming firmware FDT and the splash are below EL2_PA. XNU manages
-    # memory from PHYS_BASE. Keep the two radio extents strictly disjoint.
-    if not (EL2_PA + EL2_BYTES <= WIFI_FW_PA < BT_HCD_PA < RADIO_FW_LIMIT <= PHYS_BASE
-            <= panic_pa < fb_fallback_pa and RADIO_FW_LIMIT <= DT_PA):
-        raise SystemExit("Radio firmware reservation intersects the boot memory layout")
+    tool = build_host_tool("tools-image-builder")
+    # Validate both radio extents before reading firmware into their reservations.
+    fb_width, fb_height, fb_stride, fb_reserve, fb_fallback_pa, managed_mem, panic_pa, dram_size = boot_addresses(
+        tool, "memory", args.mem_gb, PHYS_BASE, PANIC_SIZE, EL2_PA, EL2_BYTES, WIFI_FW_PA, BT_HCD_PA,
+        RADIO_FW_LIMIT, DT_PA)
     hcd_payload, hcd_descriptor = load_bluetooth_hcd()
     print(f"[pectin:pack] Bluetooth HCD: PA={BT_HCD_PA:#x}, bytes={len(hcd_payload)}, "
           f"CRC32={zlib.crc32(hcd_payload):08x}")
@@ -351,13 +340,14 @@ def main():
     assert len(tc_blob) <= (KC_PA - TC_PA), f"TrustCache too large: {len(tc_blob)}"
     kc_blob = KC_IMG.read_bytes()
     rd_sz = RD_IMG.stat().st_size if args.with_ramdisk else 0
-    top_kd = (((RD_PA + rd_sz) if rd_sz else (BA_PA + 0x10000)) + 0x3fffff) & ~0x3fffff
 
     base = 1 << 36
     frame = int((WORK / "objects/apple_usb_frame").read_text(), 0)
-    frame_pa = frame - VIRT_BASE + PHYS_BASE
-    offset = frame_pa - KC_PA
-    if offset < 0 or kc_blob[offset:offset + 4096] != struct.pack("<3I", 0, 0, 0x83e80008).ljust(4096, b"\0"):
+    if not 0 <= frame < 1 << 64:
+        raise ValueError("Missing linked Apple USB MSI frame")
+    top_kd, panic_guard, frame_pa, offset = boot_addresses(
+        tool, "kernel", BA_PA, RD_PA, rd_sz, VIRT_BASE, PHYS_BASE, KC_PA, frame)
+    if kc_blob[offset:offset + 4096] != struct.pack("<3I", 0, 0, 0x83e80008).ljust(4096, b"\0"):
         raise ValueError("Missing linked Apple USB MSI frame")
     dt_blob, dt_offs, serial_device, removed_util = build_tree(
         build_host_tool("tools-device-tree"), template, args, os.urandom(256), dram_size, managed_mem,
@@ -533,7 +523,7 @@ tb_done:
     sub     x8, x9, x5                /* x8 = panic_pa = fb_fallback_pa - PANIC_SIZE */
     sub     x7, x8, x3                /* x7 = managed_mem = panic_pa - PHYS_BASE */
     /* Guard: panic_pa must stay strictly above top_kd + 16 MiB */
-    ldr     x5, ={hex(top_kd + 0x1000000)}
+    ldr     x5, ={hex(panic_guard)}
     cmp     x8, x5
     b.ls    memsize_skip
 
@@ -829,7 +819,6 @@ msg_trng_ok: .ascii "[pectin:boot] iproc-rng200 seeded /chosen/random-seed (256B
         parts.append(args.extra_args.strip())
     cmdline = " ".join(parts).encode()
     print(f"[pectin:pack] boot-args: {cmdline.decode()}")
-    tool = build_host_tool("tools-image-builder")
     fields = struct.pack("<11Q", VIRT_BASE, PHYS_BASE, managed_mem, dram_size, top_kd,
                          fb_fallback_pa, fb_stride, fb_width, fb_height, DT_PA, len(dt_blob))
     result = subprocess.run([tool], input=fields + cmdline, capture_output=True)
