@@ -81,8 +81,8 @@ fn null_native_arguments() {
     assert_eq!(response(false, None), None);
     assert_eq!(response(true, None), None);
     // SAFETY: The summary adapter accepts a null buffer regardless of the capacity.
-    let len = unsafe { ffi::pectin_rtc_summary(present_battery(), core::ptr::null_mut(), 10) };
-    assert_eq!(len, 0);
+    let output = unsafe { ffi::output(core::ptr::null_mut(), 10) };
+    assert_eq!(format_battery_summary(&present_battery(), output), 0);
 }
 
 #[test]

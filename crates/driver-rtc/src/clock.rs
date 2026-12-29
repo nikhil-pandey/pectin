@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 use crate::battery::BatteryTelemetry;
-use crate::mailbox::{ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, CHARGE_MIN, Mailbox, TIME};
+use crate::mailbox::{
+    ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, CHARGE_MIN, TIME, Transport,
+};
 
 // Reject an uninitialised clock before 2024 and the all-ones bus fault.
 pub const MIN_EPOCH: u32 = 1_704_067_200;
@@ -107,24 +109,24 @@ fn is_alarm_time(value: u32) -> bool {
     (MIN_EPOCH..MIN_EPOCH.wrapping_neg()).contains(&value)
 }
 
-impl Mailbox {
-    fn read(&self, reg: u32) -> Option<u32> {
+pub trait Clock: Transport {
+    fn read(&mut self, reg: u32) -> Option<u32> {
         let mut value = 0;
         self.get(reg, &mut value).then_some(value)
     }
 
-    fn alarm_free(&self) -> bool {
+    fn alarm_free(&mut self) -> bool {
         self.read(ALARM_ENABLE)
             .is_some_and(|enabled| enabled & 1 == 0)
     }
 
-    pub fn sample(&self) -> Sample {
+    fn sample(&mut self) -> Sample {
         let mut raw = 0;
         let readable = self.get(TIME, &mut raw);
         Sample { raw, readable }
     }
 
-    pub fn inspect(&self, state: &mut Snapshot) {
+    fn inspect(&mut self, state: &mut Snapshot) {
         state.time = self.sample();
         if state.time.readable {
             let b = &mut state.battery;
@@ -137,11 +139,11 @@ impl Mailbox {
         }
     }
 
-    pub fn charge(&self, microvolts: u32) -> bool {
+    fn charge(&mut self, microvolts: u32) -> bool {
         self.read(CHARGE) == Some(microvolts) || self.set(CHARGE, microvolts)
     }
 
-    pub fn start(&self, time: Sample) -> u32 {
+    fn start(&mut self, time: Sample) -> u32 {
         if !time.readable || epoch(time.raw.into(), 0).is_none() || !self.alarm_free() {
             return MIN_EPOCH;
         }
@@ -152,7 +154,7 @@ impl Mailbox {
             .unwrap_or(MIN_EPOCH)
     }
 
-    pub fn save_start(&self, offset: i64) -> bool {
+    fn save_start(&mut self, offset: i64) -> bool {
         let Some(rounded) = offset.checked_add(500_000) else {
             return false;
         };
@@ -170,8 +172,8 @@ impl Mailbox {
 
     // The service holds the clock lock throughout the exchange. A failed
     // request or malformed acknowledgement must allow an immediate retry.
-    pub fn update(
-        &self,
+    fn update(
+        &mut self,
         history: &mut WriteLimiter,
         seconds: u64,
         ns: u32,
@@ -193,3 +195,5 @@ impl Mailbox {
         }
     }
 }
+
+impl<T: Transport> Clock for T {}

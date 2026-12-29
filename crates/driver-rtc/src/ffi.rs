@@ -7,8 +7,26 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::battery::{self, BatteryTelemetry};
-use crate::clock::{self, Change, Sample, Snapshot, WriteLimiter};
-use crate::mailbox::{Frame, Mailbox, Reply};
+use crate::clock::{self, Change, Clock, Sample, Snapshot, WriteLimiter};
+use crate::mailbox::{Frame, Reply, Transport};
+
+// The native transport copies between this local frame and its own DMA arena.
+// Both callbacks borrow the frame synchronously and never retain it.
+#[repr(C)]
+pub struct Mailbox {
+    send: extern "C" fn(&mut Frame) -> Reply,
+    failure: extern "C" fn(bool, u32, u32, bool, &Frame),
+}
+
+impl Transport for Mailbox {
+    fn send(&mut self, frame: &mut Frame) -> Reply {
+        (self.send)(frame)
+    }
+
+    fn failure(&mut self, write: bool, reg: u32, value: u32, received: bool, frame: &Frame) {
+        (self.failure)(write, reg, value, received, frame);
+    }
+}
 
 const _: () = {
     assert!(size_of::<Frame>() == 32 && align_of::<Frame>() == 4);
@@ -83,8 +101,11 @@ pub extern "C" fn pectin_rtc_present(battery: BatteryTelemetry) -> bool {
 
 /// # Safety
 /// A non-null buffer must be exclusively writable for cap bytes in a single
-/// allocation, with cap no larger than isize::MAX.
-unsafe fn output<'a>(buf: *mut MaybeUninit<u8>, cap: usize) -> &'a mut [MaybeUninit<u8>] {
+/// allocation throughout the returned borrow, with cap no larger than isize::MAX.
+pub(crate) unsafe fn output<'a>(
+    buf: *mut MaybeUninit<u8>,
+    cap: usize,
+) -> &'a mut [MaybeUninit<u8>] {
     if buf.is_null() {
         return &mut [];
     }
@@ -109,7 +130,7 @@ pub unsafe extern "C" fn pectin_rtc_summary(
 // The sender borrows exactly eight words. The failure logger receives only
 // an immutable view after send returns. Neither callback retains the frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_sample(mailbox: Mailbox) -> Sample {
+pub extern "C" fn pectin_rtc_sample(mut mailbox: Mailbox) -> Sample {
     mailbox.sample()
 }
 
@@ -118,25 +139,25 @@ pub extern "C" fn pectin_rtc_sample(mailbox: Mailbox) -> Sample {
 // SAFETY: The native adapter supplies a fresh local record. Filling it in place avoids
 // the freestanding memcpy implementation, which uses XNU's reserved x18 register.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_inspect(mailbox: Mailbox, state: &mut Snapshot) {
+pub unsafe extern "C" fn pectin_rtc_inspect(mut mailbox: Mailbox, state: &mut Snapshot) {
     mailbox.inspect(state)
 }
 
 // SAFETY: Same callback contract as sample. Voltage is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_charge(mailbox: Mailbox, uv: u32) -> bool {
+pub extern "C" fn pectin_rtc_charge(mut mailbox: Mailbox, uv: u32) -> bool {
     mailbox.charge(uv)
 }
 
 // SAFETY: Same callback contract as sample. The clock sample is an initialized copy.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_start(mailbox: Mailbox, time: Sample) -> u32 {
+pub extern "C" fn pectin_rtc_start(mut mailbox: Mailbox, time: Sample) -> u32 {
     mailbox.start(time)
 }
 
 // SAFETY: Same callback contract as sample. The offset is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_save_start(mailbox: Mailbox, offset: i64) -> bool {
+pub extern "C" fn pectin_rtc_save_start(mut mailbox: Mailbox, offset: i64) -> bool {
     mailbox.save_start(offset)
 }
 
@@ -146,7 +167,7 @@ pub extern "C" fn pectin_rtc_save_start(mailbox: Mailbox, offset: i64) -> bool {
 // SAFETY: The native service serializes updates and passes a separate local epoch.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rtc_update(
-    mailbox: Mailbox,
+    mut mailbox: Mailbox,
     history: &mut WriteLimiter,
     seconds: u64,
     ns: u32,
