@@ -13,8 +13,9 @@ GPIO events and floating-point operand selection. The [host converter and EL1](#
 now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now assembles monitor
 timings in Rust. The native mailbox caller still reads and traverses EDID blocks.
 
-See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) for the revisions and
-checks behind the latest changes below. The source counts remain those of `78de17a`. All hardware workloads
+See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) and
+[storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e)
+for revisions and checks. The source counts remain those of `78de17a`. All hardware workloads
 in this audit belong to the [final Pi pass](rust-migration.md#final-pi-verification) after the complete code
 migration and host integration.
 
@@ -106,11 +107,16 @@ The table already counts these functions.
   Both optimized and native sanitizer runs matched 4,786 transfers and 3,332,165 ordered events. The legacy
   [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
+- **RTC.** [Rust](../crates/driver-rtc/src/mailbox.rs) builds and validates the eight-word mailbox frame.
+  [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
+  allowing an immediate retry on failure. [The transport](../platform/bcm2712/vc_mailbox.cpp) still moves
+  words through the locked DMA buffer and logs failures. [The driver](../drivers/rtc/rtc_bcm2712.cpp) owns
+  the clock lock, IORTC registration and result translation. Check persistence and alarm behavior on the Pi.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
-  [`store`](../drivers/rtc/rtc_bcm2712.cpp) and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
-  already use Rust policy. Keep timers, HID dispatch, native result translation, IORTC and sysctl registration,
+  and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
+  already use Rust policy. Keep timers, HID dispatch, native result translation, sysctl registration,
   locking and bank copies beside the IOKit callers. Review only residual value decisions with their owning port.
 
 ### Display and HDMI audio
@@ -200,40 +206,46 @@ The table already counts these functions.
 
 ### Storage and networking
 
-- **NVMe.** Move [`format_nvme_rev`](../drivers/storage/nvme/nvme_bcm2712.cpp) to `driver-nvme`. Then
-  split extent validation and chunking out of `blk_doDiscard` and `blk_doUnmap`. Preserve zero lengths,
-  32-bit chunk limits, 64-entry batches and when an error can follow an earlier submission. `trim_batch`
-  owns serialization, DMA publication and completion. The [NVMe workload](../tests/drivers/nvme_host_test.cpp)
-  exercises command generation. Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)
+- **NVMe.** Rust formats the [revision](../crates/driver-nvme/src/identify.rs) and splits nonempty
+  [discard and unmap requests](../crates/driver-nvme/src/trim.rs) into ranges with 32-bit block counts.
+  Discard calls the [native range check](../drivers/storage/nvme/nvme_bcm2712.cpp) for each chunk. Unmap
+  validates each whole extent before adding its ranges to a 64-entry batch. A later error leaves earlier
+  submissions intact. Native `trim_batch` owns serialization, DMA publication and completion.
+  The formatter uses [constant division](issues/fixed/089-nvme-revision.md) to avoid linking a panic handler.
+  The [NVMe workload](../tests/drivers/nvme_host_test.cpp) exercises command generation.
+  Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)
   separately before changing queue ownership.
 - **SDHCI.** At `8c2e527`, [direct Rust tests](../crates/driver-sdhci/src/tests.rs) replaced two hosted
   exports for the 256 current-limit inputs and the CRC-32 vector. The
   [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
   Test media and repaired headers still use the
   [original checksum](../drivers/storage/sdhci/card_layout.hpp) for comparison.
-  In [sdhci_bcm2712.cpp](../drivers/storage/sdhci/sdhci_bcm2712.cpp),
-  `transfer_attempts`, `step_down_locked`, `detect_card` and `init_card_pass`
-  still choose transfer attempts, retuning, card presence and voltage transitions. Pass observations into
-  `driver-sdhci`. Preserve the existing ADMA and PIO sequence and card-removal exits. Keep rail transitions,
-  timing, buffer ownership and interrupt acknowledgement native. Reuse the [SDHCI workload](../tests/drivers/sdhci_host_test.cpp),
-  then check boot, sustained I/O and removal. [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
+  Rust now interprets [card presence and voltage replies](../crates/driver-sdhci/src/card.rs), checks card
+  identity during recovery, applies the [reduced speed limit](../crates/driver-sdhci/src/bus.rs) and plans
+  [ADMA and PIO attempts](../crates/driver-sdhci/src/transfer.rs), including stop commands and retuning.
+  [The driver](../drivers/storage/sdhci/sdhci_bcm2712.cpp) still samples pins, checks removal, issues commands,
+  switches rails and owns timing, buffers and interrupt acknowledgement. Check boot, sustained I/O and removal.
+  [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
   separate live checks for `transfer` and `raw_disk_for_driver`.
-- **Ethernet.** Move PHY sample validity and change detection in
-  [`mdio_val_ok` and `poll_phy_link`](../drivers/ethernet/eth_rp1_macb.cpp) into `driver-ethernet`.
-  Preserve the double read of the latch-low link bit, ordering of link events and
-  [mbuf retirement](../drivers/ethernet/packets.hpp). Rust handles negotiated mode and descriptor decisions.
+- **Ethernet.** [Rust](../crates/driver-ethernet/src/gem.rs) checks MDIO samples and distinguishes carrier
+  transitions from changes in negotiated speed or duplex. [The driver](../drivers/ethernet/eth_rp1_macb.cpp)
+  still reads the latch-low link bit twice, reconfigures the MAC and delivers link events. Keep
+  [mbuf retirement](../drivers/ethernet/packets.hpp) under its existing owner.
   Reuse the [ring](../tests/drivers/ethernet_host_test.cpp) and [interface](../tests/drivers/ethernet_interface_test.cpp)
   workloads, then check a cable disconnect and reconnect.
-- **Bluetooth.** In [bluetooth_cyw43455.cpp](../drivers/bluetooth/bluetooth_cyw43455.cpp), move HCD record
-  parsing from `upload_cyw43455_firmware`, reply matching from `hci_cmd_sync` and payload construction from
-  `hci_set_baud` into `driver-bluetooth`. Keep boot UART polling, delays and baud changes native. The
+- **Bluetooth.** Rust decodes [HCD record headers](../crates/driver-bluetooth/src/hcd.rs), checks for truncation,
+  matches Command Complete replies and builds [baud payloads](../crates/driver-bluetooth/src/h4.rs).
+  [The driver](../drivers/bluetooth/bluetooth_cyw43455.cpp) retains aligned firmware reads, boot UART polling,
+  response copies, delays and baud changes. The
   [port mock](../tests/drivers/bluetooth_port_test.cpp) exercises a later worker. Check cold initialization
   and pairing with Wi-Fi active.
-- **Wi-Fi.** [`copy_personal_bss` and `select_personal_bss`](../drivers/wifi/cyw43455_link.cpp) still copy
-  selected fields and rank candidates. [`set_regulatory_country`, `station_bss_info`, `station_traffic_counters`
-  and `station_extended_bss_info`](../drivers/wifi/wifi_native_registry.cpp) retain normalization and record
-  assembly. Move bounded input and output decisions into `driver-wifi`, preserving private 26B131 layouts.
-  Keep locks, firmware transfer, DAT1 handling, key lifetimes and framework submission native. Run the
+- **Wi-Fi.** [Native scan callbacks](../drivers/wifi/cyw43455_link.cpp) supply a candidate rank.
+  [Rust](../crates/driver-wifi/src/station.rs) checks eligibility, breaks ties by signal strength and copies
+  the selected BSS fields. A [bounded copy and borrowed scan record](issues/fixed/090-wifi-copy.md) keep
+  generated code clear of the reserved x18 register. [Station reports](../crates/driver-wifi/src/reports.rs)
+  normalize country codes and populate beacon, traffic and extended BSS records for 26B131.
+  [The registry](../drivers/wifi/wifi_native_registry.cpp) retains locking and station state. Firmware transfer,
+  DAT1 handling, key lifetimes and framework submission also remain native. Run the
   [Wi-Fi workloads](../tests/wifi.sh) and check scan, join and roaming on hardware.
 
 ### Early boot and CPU support

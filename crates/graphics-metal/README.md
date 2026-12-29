@@ -13,6 +13,8 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs) | Read names and active image records, compile AIR, check pass readiness and keep barriers in order |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
+| `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
+| WindowServer encoder headers | [Vertex layout, texture ranges and inline storage](src/encoder.rs) | Fetch attributes, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Sampling and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
@@ -127,6 +129,38 @@ classifications matched across eight SkyLight vertex and 25 fragment names. The
 passed with name lookup routed through Rust. Simulated pass calls matched 10,240 color, 256 depth and 256 stencil
 changes, including errors and state before and after each call. A relocatable Intel link resolved all 23 Metal
 imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 5 remain open.
+
+### Argument buffers and vertex records
+
+The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/metal/arguments.h) and the
+[device](../../graphics/metal/device.m) at `fb64a6e`. The plug-in uses `PECTIN_RUST_METAL_RENDER` for these
+operations. The [adapter](src/encoder_ffi.rs) receives copied values through the
+[encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces. Client memory stays in Objective-C.
+
+Fixed 512-byte records return `SIZE_MAX` on overflow. Reflected arrays preserve the original wrapping
+`NSUInteger` offsets. Objective-C walks nested members in selector order and supplies the eight-byte stride
+for resources without one. Rust checks each field against the buffer length before the encoder forms a pointer.
+The device still copies unaligned words with `memcpy`.
+
+Sampler IDs store two 12-bit LOD clamps in units of 1/256. Texture IDs retain the existing 20-bit generation and
+12-bit slot layout, with zero mapped to one in either field. Objective-C publishes, looks up and retires entries
+under the texture lock. The [texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range
+before touching the caller's array. The [inline copy](../../graphics/metal/encoder/inline_data.h) clears the
+active length before allocation and publishes it after copying. The [vertex reader](../../graphics/metal/encoder/geometry.h)
+uses the same range check as argument slots and reads only complete records.
+
+The [Bazel targets](../../tests/graphics/BUILD.bazel) and [offline suite](../../tests/graphics.sh) run the existing
+[argument](../../tests/graphics/test_arguments.c) and [geometry](../../tests/graphics/test_geometry.c) workloads
+against both implementations. They cover 65,152 unaligned and aligned word writes, 65,536 texture publications
+including counter wrap, and 364 line vertices plus point and surface layouts. Temporary host traces matched
+77,824 sampler IDs and decoded states, including all half-precision bit patterns and the values on either side
+of each LOD rounding threshold.
+
+The original and Rust-linked bundles passed all 34 [Metal host checks](../../tests/metal.sh). The
+[argument encoder](../../tests/metal/argument_encoder_host_test.m) matched 38 reflected offsets. The
+[texture lifetime](../../tests/metal/texture_bindings.m) and [inline copy](../../tests/metal/inline_data.m)
+checks also matched. A relocatable Intel link resolved all 32 Metal imports. Verify Intel execution and check
+shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5.
 
 ### Fixed-function render lists
 

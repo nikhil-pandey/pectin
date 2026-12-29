@@ -18,8 +18,10 @@ The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has seven func
 [host bindings](../crates/tools-cpu-translate/native/host_abi.c) remain for standard I/O.
 
 The tables retain the counts at `78de17a` for macOS 27.2.1 (26B131). See the
-[current comparison consumers](#current-comparison-consumers) and
-[host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) for later changes.
+[current comparison consumers](#current-comparison-consumers),
+[host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) and
+[storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e)
+for later changes.
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
@@ -78,8 +80,13 @@ The [Rust block emitter](../crates/graphics-air/src/llvm/ir/flow.rs) handles poi
 [pointer analysis](../crates/graphics-air/src/air2nir/pointer.rs). It selects a common root or candidate set,
 handles all-null inputs and requests offset, candidate and non-null locals as needed.
 [`air2nir.c`](../graphics/compiler/air2nir.c) owns the value cache, creates a fresh visited set per query,
-records the PHI and emits the loads at the current NIR cursor. The standalone `mf_air_query_pointer` export
-belongs to the [pointer comparison](../crates/graphics-air/BUILD.bazel). Review non-pointer emission separately.
+records the PHI and emits the loads at the current NIR cursor.
+
+Since `f9582e1`, the block emitter also writes [pointer PHI stores](../crates/graphics-air/src/nir/pointer.rs)
+directly. For each reachable predecessor, C positions the builder and resolves the incoming value. Rust
+emits the stores before the next edge can move the cursor. C still handles scalar and aggregate stores.
+Only the [comparison archive](../crates/graphics-air/BUILD.bazel) exports `mf_air_query_pointer` and
+`mf_air_store_pointer_phi`. The latter serves the [lowering workload](../tests/graphics/test_air_lower.c).
 
 For render-pass shadow uploads, [Rust](../crates/graphics-compiler/src/shadow.rs) checks earlier readers of
 the same destination, requests their submission receipts and decides whether to queue the transfer or wait.
@@ -116,10 +123,21 @@ now calls [the slot wait](../crates/graphics-compositor/src/flight_ffi.rs) direc
 the recording, so queue and recording borrows end before it starts. [`mfws.c`](../graphics/compositor/mfws.c)
 retains the lock, buffer creation and destruction, and the native wait entry for pooled jobs and blur.
 
+Draws and scanout now share a [snapshot of the current recording](../crates/graphics-compositor/src/draw_plan.rs).
+The [Rust adapter](../crates/graphics-compositor/src/draw_plan_ffi.rs) reads native stream and buffer details
+only for an active job. An inactive recording can still require a cache flush.
+
+For blur, [Rust](../crates/graphics-compositor/src/drawing/render.rs) sequences buffer replacement, TFU
+preparation and submission. The [adapter](../crates/graphics-compositor/src/drawing_ffi/render.rs) reacquires
+the buffer slot after waits and sets `no_sync` on a new buffer because only the GPU writes it. Rust updates
+the [crop](../crates/graphics-compositor/src/params.rs) only after successful submission. C owns the V3D
+surfaces and command storage. Its old `blur_capacity` and `copy_blur` remain dormant. The
+[parameter workload](../tests/graphics/params_parity.c) still calls `pectin_blur_crop`.
+
 | Source and owner | Definitions | Work and existing checks |
 | --- | ---: | --- |
 | [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../graphics/metal/renderer/pass.h) uses the same calculation through `pectin_grid` with 256. Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
-| [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Review `draw_room` and `copy_blur`. Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
+| [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
 | Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
 | [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
@@ -137,13 +155,21 @@ definitions, including seven from `mfws.h`. Count these at their source paths on
 - **WindowServer draws.** [Rust](../crates/graphics-metal/src/draw.rs) classifies shader names, interprets
   QuartzCore fragment names and decides which draws may use AIR, join a pass or use a built-in path.
   [The encoder](../graphics/metal/device.m) still owns pipeline creation, the final readiness check, resource
-  bindings and submission. Review command encoding and application render passes separately.
+  lifetimes and submission. Review command encoding and application render passes separately.
+- **Encoder bindings.** At `7173b29`, [Rust](../crates/graphics-metal/src/encoder.rs) took over argument and
+  array offsets, field and vertex bounds, sampler packing and decoding, texture IDs and texture range clipping.
+  Fixed offsets saturate on overflow. Reflected arrays retain the original wrapping arithmetic.
+  Rust also chooses vertex layouts and when to reuse or grow inline storage.
+  [Native callers](../graphics/metal/encoder/) retain allocation, memory access and texture ownership.
+  [`device.m`](../graphics/metal/device.m) still walks reflected types and nested members. The
+  [offline suite](../tests/graphics.sh) exercises both implementations with the same
+  [argument](../tests/graphics/test_arguments.c) and [geometry](../tests/graphics/test_geometry.c) workloads.
 
 | Headers under [graphics/metal](../graphics/metal/) | Definitions | Portable operation and native constraint |
 | --- | ---: | --- |
 | `pixels.h`, `blit.h`, `integral.h`, `raster.h`, `transfer.h` | 41 | Rust now handles `pectin_block_region` and `pectin_transfer_plan`. Review `pectin_bilerp` and `pectin_triangle` next. Match block rounding, edge clipping, half conversion and stride bounds. Keep pointer validation and the lifetime of mapped rows explicit. |
 | `desktop.h`, `desktop_gpu.h`, `layer.h`, `texture_choice.h`, `heap_cache.h` | 26 | Move `pectin_consider`, `pectin_place_layer` and `rv_heap_cache_take` with the ordering, eviction and generation rules. Native code owns retained objects, maps and release timing. |
-| `arguments.h`, `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Preserve unaligned argument records, sampler IDs, vertex offsets and texture ranges. Start with `pectin_argument_offset`, `pectin_sampler_id` and `pectin_record_at`. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
+| [`arguments.h`](../graphics/metal/arguments.h), `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Check unaligned argument reads and writes, texture table generations and lock order. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
 | `renderer/*.h` and `freestanding/cle/v3d_packet_helpers.h` | 56 | Split `pectin_refresh_display` snapshot checks from IOKit mapping. Review `pectin_draw`, `pectin_render_list` and `pectin_batch` against encoded bytes and fence order. Keep Mesa's generated packers and the [packet macro](../graphics/metal/renderer/packets.h) until every caller moves. |
 
 Run the existing [offline graphics suite](../tests/graphics.sh) against replacements, including the header-only
@@ -173,7 +199,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 
 | Starting points | Remaining decision or constraint |
 | --- | --- |
-| [Camera](../crates/driver-camera/native/rp1.hpp), [audio](../crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | Review `DwI2cMaster::read_reg16_u16be` and its little-endian counterpart for byte order and unchanged output on failure. `RecordLoan::capture` copies fixed native arrays under the display lock. `Clock::update` commits history only after firmware accepts the write. |
+| [Camera](../crates/driver-camera/native/rp1.hpp), [audio](../crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | Review `DwI2cMaster::read_reg16_u16be` and its little-endian counterpart for byte order and unchanged output on failure. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
 | [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. Keep the 512-byte copy in `reconstruct` native while the freestanding helper uses reserved x18. |
 | [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
@@ -185,8 +211,12 @@ stopped needing these four wrappers. The other three
 
 At `8c2e527`, [camera](../crates/driver-camera/src/tests.rs) and [SDHCI](../crates/driver-sdhci/src/tests.rs)
 cases moved to five direct Rust tests. The [native driver audit](rust-driver-audit.md#capture-decode-and-gpu)
-tracks the remaining camera and GPU boundaries. See [storage](rust-driver-audit.md#storage-and-networking)
-for the independent card checks.
+tracks the remaining camera and GPU boundaries. See [storage and networking](rust-driver-audit.md#storage-and-networking)
+for the NVMe and SDHCI decisions and the Ethernet, Bluetooth and Wi-Fi callers selected after `fb64a6e`.
+
+For [RTC](rust-driver-audit.md#firmware-power-and-expansion), Rust calls the mailbox transport directly.
+The [four separate exports](../crates/driver-rtc/src/ffi.rs) for register validation, request construction,
+reply parsing and write evaluation remain available to [host fixtures](../tests/drivers/rtc_rust.hpp).
 
 ## Retained comparisons
 

@@ -1,6 +1,6 @@
 # Phase 22 · Retiring native dependencies
 
-[Changes](#changes-after-3d268fa) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
+[Changes](#changes-after-fb64a6e) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
 [Graphics](#graphics-and-diagnostics) · [CPU](#cpu-and-rosetta) ·
 [Drivers](#drivers-and-platform) · [Metal](#metal) · [Sign-off](#verification-and-sign-off)
 
@@ -58,11 +58,34 @@ The [graphics suite](../tests/graphics.sh) separately compares the two launchers
 The simulator’s Pi check is **N/A**. The [live diagnostic](../crates/tools-gpu-test/native/gpu_test_abi.c)
 uses IOKit. Verify hardware submission, completion and readback separately.
 
+The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
+after the entire code migration and host integration.
+
+### Changes after fb64a6e
+
+See [storage, networking and graphics](rust-migration.md#storage-networking-and-graphics-after-fb64a6e)
+for the host results. The earlier [dependency changes](#changes-after-3d268fa) describe the starting point.
+
+| Operation | Rust owner and changed dependency | Remaining consumer or check |
+| --- | --- | --- |
+| [RTC frame exchange](../crates/driver-rtc/src/mailbox.rs) and [clock writes](../crates/driver-rtc/src/clock.rs) | `pectin_rtc_update` changes history only after a successful write. [Direct tests](../crates/driver-rtc/src/tests.rs) replaced `pectin_rtc_valid_reg`, `pectin_rtc_request` and `pectin_rtc_evaluate`. Only [host tests](../tests/drivers/rtc_rust.hpp) need `pectin_rtc_response` for malformed and null frames. | [Mailbox callbacks](../platform/bcm2712/vc_mailbox.cpp) retain locked DMA, FIFO and interrupt handling, then log failures after unlocking. [The clock driver](../drivers/rtc/rtc_bcm2712.cpp) still owns IORTC synchronization and publication. Check persistence and corrections. |
+| [NVMe revision](../crates/driver-nvme/src/identify.rs) and [deallocation](../crates/driver-nvme/src/trim.rs) | Rust splits discard requests at `UINT32_MAX`. Unmap skips empty extents and validates each one before adding ranges to a 64-entry batch. All 37 exports passed the kernel checks after [P089](issues/fixed/089-nvme-revision.md). | [The driver](../drivers/storage/nvme/nvme_bcm2712.cpp) checks each discard chunk, holds locks, copies DMA records and submits batches. Check the revision string, live discard and [polled completions](issues/open/073-nvme-polled-completions.md). |
+| [SD card detection](../crates/driver-sdhci/src/card.rs) and [transfer retries](../crates/driver-sdhci/src/transfer.rs) | Rust checks GPIO and controller state, negotiates voltage and selects retuning, ADMA or PIO retries and [recovery limits](../crates/driver-sdhci/src/bus.rs). Recovery checks the full card ID and block count. | [The driver](../drivers/storage/sdhci/sdhci_bcm2712.cpp) retains the comparison, command execution, interrupts, cache and buffer ownership, resets and power changes. Verify insertion, removal and recovery with actual cards. |
+| [Ethernet PHY](../crates/driver-ethernet/src/gem.rs) | Rust checks MDIO values, interprets PHY samples and selects link transitions. Only the [host fixture](../tests/drivers/ethernet_host_test.cpp) calls `pectin_ethernet_negotiated` at eight sites. Both paths matched on 720,901 simulated polls. | [Native code](../drivers/ethernet/eth_rp1_macb.cpp) keeps the two status reads, optional register reads, lock, waits, MAC and TimeSync updates and link notifications. Verify cable removal, reconnection and transfers. |
+| [Wi-Fi selection](../crates/driver-wifi/src/station.rs) and [station replies](../crates/driver-wifi/src/reports.rs) | Six exports select and copy scan results for personal networks, normalize country codes and build BSS and traffic records. After [P090](issues/fixed/090-wifi-copy.md), the full and synthetic drivers select 87 and 48 names respectively, covering all 88 freestanding exports together. | [The link driver](../drivers/wifi/cyw43455_link.cpp) retains scan callbacks, authentication and key lifetimes. [The registry](../drivers/wifi/wifi_native_registry.cpp) keeps locks, timestamps, wakeups and publication. Verify scan, join and reconnect. |
+| [Bluetooth firmware](../crates/driver-bluetooth/src/hcd.rs) and [command replies](../crates/driver-bluetooth/src/h4.rs) | Rust decodes HCD records, matches Command Complete events and builds the six-byte baud payload. Host comparisons matched 68,617 HCI exchanges, 65,541 baud cases and 20 synthetic uploads. | [Native code](../drivers/bluetooth/bluetooth_cyw43455.cpp) keeps the short-header check, aligned reads, UART polling, reply copies, retries, delays and baud changes. Verify cold upload, pairing and reconnection with Wi-Fi active. |
+| [AIR pointer phi stores](../crates/graphics-air/src/llvm/ir/flow.rs) | At `f9582e1`, [Rust](../crates/graphics-air/src/nir/pointer.rs) calls [the lowering routine](../crates/graphics-air/src/air2nir/pointer/lower.rs) before the insertion point moves. [The lowering fixture](../tests/graphics/test_air_lower.c) uses `mf_air_store_pointer_phi` through the same [test archive](../crates/graphics-air/BUILD.bazel) as the pointer query. | [Native code](../graphics/compiler/air2nir.c) positions the builder, resolves incoming values and stores nonpointer inputs. Check translated shaders on the GPU. |
+| [Draw capacity](../crates/graphics-compositor/src/draw_plan.rs) and [blur copies](../crates/graphics-compositor/src/drawing/render.rs) | Drawing and [scanout](../crates/graphics-compositor/src/scanout_ffi.rs) share a borrowed [job view](../crates/graphics-compositor/src/draw_plan_ffi.rs) in place of `draw_room`. Rust sequences allocation and transfer before cropping. The ARM64 compositor now imports 73 Rust names, down from 74. | [Parameter comparisons](../tests/graphics/params_parity.c) still call `pectin_blur_crop`. [`mfws.c`](../graphics/compositor/mfws.c) retains the dormant blur code, frame storage, `mf_job_has_room`, encoding and submission. Verify buffer reuse and blur under WindowServer. |
+| [Metal argument and encoder records](../crates/graphics-metal/src/encoder.rs) | Nine [value-only calls](../crates/graphics-metal/src/encoder_ffi.rs) cover argument offsets and bounds, sampler IDs, texture IDs and counts, geometry and inline copies. ARM imports of `pectin_metal_*` rose from 23 to 32. Intel resolved all 32. | [Argument](../graphics/metal/arguments.h) and [encoder](../graphics/metal/encoder/) comparisons remain. [Objective-C](../graphics/metal/device.m) retains selector and member traversal, pointers, copies, allocation, synchronization and object lifetimes. Check live bindings on the Pi. Intel execution remains open. |
+
+**[Output publication](rust-host-tools.md#output-publication).** The audit found no caller to retire.
+Keep the [installer](../tools/prepare/layout.py) scratch write after successful plan generation. Eight cases matched
+across 32 runs with source and prebuilt installations. Keep [kernel image replacement](../kernel/image.py) in
+the parent process. Seven handled failures preserved the original destination. Each image commits separately.
+
 ### Changes after 3d268fa
 
 See [host integration](rust-migration.md#host-integration-after-3d268fa) for the revisions tested together.
-The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
-after the entire code migration and host integration.
 
 | Operation | Rust owner and changed dependency | Remaining consumer or check |
 | --- | --- | --- |
