@@ -13,6 +13,9 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+#include <stdatomic.h>
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -39,7 +42,12 @@
 /* ---- state ------------------------------------------------------------------ */
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool g_inited;
+#else
+static _Atomic bool g_inited;
+#endif
+
 /* The kernel resets the GPU after a failed job and goes on, so one failure costs one job. Several in a row turn the
  * GPU path off for a while, longer each time, until jobs work again.
  * Unlike Apple: the CPU draws meanwhile. Apple's window server only redraws the screen after a failed job. */
@@ -168,6 +176,18 @@ now_us(void)
    struct timespec ts;
    clock_gettime(CLOCK_MONOTONIC, &ts);
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+/* Setup signals an attempt before opening the log. The flag only guards
+ * early returns. The compositor mutex still protects device accesses. */
+static bool
+setup_started(void)
+{
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   return g_inited;
+#else
+   return atomic_load_explicit(&g_inited, memory_order_relaxed);
+#endif
 }
 
 static uint8_t
@@ -1418,7 +1438,7 @@ void
 mfws_onepass_forget(uint32_t bgra_handle)
 {
    pthread_mutex_lock(&g_lock);
-   pectin_detach_scanout(&g_scanout, g_inited, bgra_handle);
+   pectin_detach_scanout(&g_scanout, setup_started(), bgra_handle);
    pthread_mutex_unlock(&g_lock);
 }
 
@@ -1426,7 +1446,7 @@ int
 mfws_copy_tiles(const struct mfws_surface *src, const struct mfws_surface *bgra, int (*rects)[4], int n)
 {
    pthread_mutex_lock(&g_lock);
-   const bool copied = pectin_copy_scanout(&g_scanout, g_inited, src, bgra, rects, n);
+   const bool copied = pectin_copy_scanout(&g_scanout, setup_started(), src, bgra, rects, n);
    pthread_mutex_unlock(&g_lock);
    return copied;
 }
@@ -1435,7 +1455,7 @@ int
 mfws_onepass(const struct mfws_surface *src, uint32_t bgra_handle, int (*rects)[4], int n)
 {
    pthread_mutex_lock(&g_lock);
-   const bool stored = pectin_present_scanout(&g_scanout, g_inited, src, bgra_handle, rects, n);
+   const bool stored = pectin_present_scanout(&g_scanout, setup_started(), src, bgra_handle, rects, n);
    pthread_mutex_unlock(&g_lock);
    return stored;
 }
@@ -1513,14 +1533,14 @@ mfws_take_clear(const struct mfws_surface *dst)
    pthread_mutex_unlock(&g_lock);
    return taken;
 #else
-   return pectin_order_take(&g_order, &g_session, g_inited, dst);
+   return pectin_order_take(&g_order, &g_session, setup_started(), dst);
 #endif
 }
 
 int
 mfws_submit_async(void)
 {
-   if (!g_inited)
+   if (!setup_started())
       return 0;
    pthread_mutex_lock(&g_lock);
    /* Keep g_batch open across endEncoding so consecutive encoders targeting the same surface
@@ -1537,7 +1557,7 @@ mfws_submit_async(void)
 uint64_t
 mfws_submit_nowait(void)
 {
-   if (!g_inited)
+   if (!setup_started())
       return 0;
    pthread_mutex_lock(&g_lock);
    const uint64_t seq = pectin_order_nowait(&g_order);
@@ -1558,7 +1578,7 @@ mfws_wait_job(uint64_t seq, uint32_t *fault)
 void
 mfws_flush(void)
 {
-   if (!g_inited)
+   if (!setup_started())
       return;
 #if 0 /* Retain the previous timed drain for upstream comparison. */
    const uint64_t t0 = mf_perf_now_ns();
@@ -1575,7 +1595,7 @@ mfws_flush(void)
 void
 mfws_submit(void)
 {
-   if (!g_inited)
+   if (!setup_started())
       return;
    pthread_mutex_lock(&g_lock);
    submit_batch_locked(PECTIN_SUBMIT);
@@ -1585,7 +1605,7 @@ mfws_submit(void)
 void
 mfws_submit_others(const struct mfws_surface *dst)
 {
-   if (!g_inited)
+   if (!setup_started())
       return;
    pthread_mutex_lock(&g_lock);
    pectin_submit_others(&g_pool, dst);
@@ -1595,7 +1615,7 @@ mfws_submit_others(const struct mfws_surface *dst)
 void
 mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, unsigned n)
 {
-   if (!g_inited)
+   if (!setup_started())
       return;
    pthread_mutex_lock(&g_lock);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -1610,7 +1630,7 @@ int
 mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt)
 {
    pthread_mutex_lock(&g_lock);
-   const bool accepted = pectin_join_part(&g_pool, g_inited, dst, part, receipt);
+   const bool accepted = pectin_join_part(&g_pool, setup_started(), dst, part, receipt);
    pthread_mutex_unlock(&g_lock);
    return accepted;
 }
@@ -1619,7 +1639,7 @@ mfws_call(const struct mfws_surface *dst, struct mf_job *part, uint64_t *receipt
 void
 mfws_flush_for(const uint32_t *handles, unsigned n)
 {
-   if (!g_inited)
+   if (!setup_started())
       return;
 #if 0 /* Retain the previous selective flush for upstream comparison. */
    if (PECTIN_GRAPHICS_DIAGNOSTICS) {

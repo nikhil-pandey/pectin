@@ -13,6 +13,8 @@ use crate::{
     schedule::{HeldClear, Status},
 };
 use core::ffi::{CStr, c_char, c_void};
+#[cfg(not(feature = "comparison"))]
+use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "comparison")]
 type Clock = unsafe extern "C" fn() -> u64;
@@ -114,7 +116,10 @@ struct Streams {
 pub(crate) struct Setup {
     device: Device,
     client: *mut c_void,
+    #[cfg(feature = "comparison")]
     initialized: *mut bool,
+    #[cfg(not(feature = "comparison"))]
+    initialized: &'static AtomicBool,
     slots: *mut Slots,
     open_log: unsafe extern "C" fn(u32) -> *mut c_void,
     backend_log: unsafe extern "C" fn(*const c_char),
@@ -131,6 +136,8 @@ const _: () = {
     assert!(size_of::<Streams>() == 24 && align_of::<Streams>() == 8);
     assert!(offset_of!(Streams, compact) == 0 && offset_of!(Streams, vertex) == 8);
     assert!(offset_of!(Streams, params) == 16);
+    #[cfg(not(feature = "comparison"))]
+    assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
     assert!(size_of::<Setup>() == 72 && align_of::<Setup>() == 8);
     assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
     assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
@@ -140,6 +147,24 @@ const _: () = {
 };
 
 impl Setup {
+    #[cfg(not(feature = "comparison"))]
+    pub(crate) fn started(&self) -> bool {
+        self.initialized.load(Ordering::Relaxed)
+    }
+
+    /// # Safety
+    /// Hold g_lock. The scripted flag is exclusive. Production callers
+    /// may concurrently probe the same atomic byte before taking g_lock.
+    unsafe fn mark_started(&self) {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The comparison supplies its own locked plain bool.
+        unsafe {
+            *self.initialized = true;
+        }
+        #[cfg(not(feature = "comparison"))]
+        self.initialized.store(true, Ordering::Relaxed);
+    }
+
     /// # Safety
     /// Supply the locked, initialized device and a valid submission slot.
     /// Each pointer returned by streams must be writable, distinct and
@@ -179,14 +204,17 @@ impl Setup {
     /// Hold g_lock and supply the runtime.h resources. No live queue borrow
     /// may overlap this call. Retain a first connection through device teardown.
     pub(crate) unsafe fn initialize(&self, connection: u32) -> bool {
-        // SAFETY: The compositor owns this flag under g_lock. As in init_locked,
-        // publish the first attempt before opening the log, even if it fails.
-        unsafe {
-            if *self.initialized {
-                return !runtime::dead();
-            }
-            *self.initialized = true;
+        #[cfg(feature = "comparison")]
+        // SAFETY: The caller holds the scripted initialization lock.
+        let started = unsafe { *self.initialized };
+        #[cfg(not(feature = "comparison"))]
+        let started = self.started();
+        if started {
+            return !runtime::dead();
         }
+        // SAFETY: As in init_locked, publish the first attempt under g_lock
+        // before opening the log, even if setup subsequently fails.
+        unsafe { self.mark_started() };
         // SAFETY: The native owner retains the optional file and lends it to IOKit.
         let log = unsafe { (self.open_log)(connection) };
         runtime::initialize(
@@ -230,8 +258,8 @@ unsafe extern "C" fn pectin_ws_install_backend(
     log: *const c_char,
     directory: *const c_char,
 ) -> bool {
-    // SAFETY: The backend override owns this flag under the compositor lock.
-    unsafe { *setup.initialized = true };
+    // SAFETY: The backend override publishes its attempt under g_lock.
+    unsafe { setup.mark_started() };
     runtime::force_backend();
     // SAFETY: The native logger opens the optional file before device setup.
     unsafe { (setup.backend_log)(log) };

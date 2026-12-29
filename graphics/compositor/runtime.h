@@ -29,7 +29,8 @@ struct pectin_session {
 bool pectin_ws_enabled(const struct pectin_session *);
 
 /* Setup runs under g_lock. The device, IOKit client, initialized flag,
- * indices and stream pointers are disjoint. Keep the device and backend
+ * indices and stream pointers are disjoint. The production flag is a
+ * process-lifetime atomic byte. Keep the device and backend
  * alive through teardown. Synchronous callbacks never access the indices
  * or reenter setup. The optional log and directory paths are terminated. */
 enum { PECTIN_WS_DEVICE_FAILED, PECTIN_WS_BUFFERS_FAILED, PECTIN_WS_READY };
@@ -41,7 +42,11 @@ struct pectin_setup_streams {
 struct pectin_setup {
    struct mf_device *device;
    struct mf_iokit *client;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool *initialized;
+#else
+   _Atomic bool *initialized;
+#endif
    struct pectin_slots *slots;
    FILE *(*open_log)(uint32_t conn);
    void (*backend_log)(const char *path);
@@ -98,6 +103,9 @@ CHECK_LAYOUT(pectin_setup_streams, 24, 8);
 CHECK_FIELD(pectin_setup_streams, compact, 0);
 CHECK_FIELD(pectin_setup_streams, vertex, 8);
 CHECK_FIELD(pectin_setup_streams, params, 16);
+#endif
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(_Atomic bool) == 1 && _Alignof(_Atomic bool) == 1, "Rust AtomicBool");
 #endif
 CHECK_LAYOUT(pectin_setup, 72, 8);
 CHECK_FIELD(pectin_setup, device, 0);
