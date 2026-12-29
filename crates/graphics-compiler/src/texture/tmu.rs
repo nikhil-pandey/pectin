@@ -66,7 +66,7 @@ pub(crate) struct Binding {
     format: u8,
     owned_bo: u8,
     sampled: bool,
-    needs_mips: bool,
+    pub(crate) needs_mips: bool,
 }
 
 const _: () = {
@@ -77,6 +77,17 @@ const _: () = {
 };
 
 impl Binding {
+    pub(crate) fn format(&self) -> Option<u32> {
+        (self.format != UNSUPPORTED).then_some(u32::from(self.format))
+    }
+
+    pub(crate) fn effective(&self, texture: &Texture) -> Texture {
+        let mut effective = *texture;
+        effective.owned_bo = self.owned_bo;
+        effective.levels = self.levels;
+        effective
+    }
+
     pub(crate) fn invalid() -> Self {
         Self {
             format: UNSUPPORTED,

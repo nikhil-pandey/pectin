@@ -5,7 +5,7 @@ use super::{Buffers, Native, Step, Textures, VertexLayout};
 use crate::compiler::BUFFERS;
 use crate::render::{Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, BoundDraw};
-use crate::texture::{SLOTS, Sampler};
+use crate::texture::{INLINE, Key, SLOTS, Sampler, tmu::Unit};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -83,11 +83,13 @@ pub(super) struct Inputs {
     pub(super) vertex_read_only: bool,
     pub(super) fragment_read_only: bool,
     pub(super) tracing: bool,
-    logging: bool,
+    pub(super) logging: bool,
     software: bool,
     has_zs: bool,
     has_depth: bool,
     has_stencil: bool,
+    pub(super) units: *const Unit,
+    pub(super) samplers: *const [Key; SLOTS + INLINE],
 }
 
 const _: () = {
@@ -111,7 +113,7 @@ const _: () = {
     assert!(offset_of!(Draw, vertex_count) == 8 && offset_of!(Draw, instance_count) == 12);
     assert!(offset_of!(Draw, base_instance) == 16 && offset_of!(Draw, indexed) == 20);
     assert!(offset_of!(Draw, index_type) == 21 && offset_of!(Draw, base_vertex) == 72);
-    assert!(size_of::<Inputs>() == 128 && align_of::<Inputs>() == 8);
+    assert!(size_of::<Inputs>() == 144 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, state) == 0 && offset_of!(Inputs, draw) == 8);
     assert!(offset_of!(Inputs, colors) == 16 && offset_of!(Inputs, formats) == 24);
     assert!(offset_of!(Inputs, stride) == 32 && offset_of!(Inputs, ubos) == 40);
@@ -133,6 +135,7 @@ const _: () = {
     assert!(offset_of!(Inputs, tracing) == 122 && offset_of!(Inputs, logging) == 123);
     assert!(offset_of!(Inputs, software) == 124 && offset_of!(Inputs, has_zs) == 125);
     assert!(offset_of!(Inputs, has_depth) == 126 && offset_of!(Inputs, has_stencil) == 127);
+    assert!(offset_of!(Inputs, units) == 128 && offset_of!(Inputs, samplers) == 136);
 };
 
 // Only constructed from the locked inputs callback, after the variant
@@ -158,6 +161,7 @@ impl Frame {
         match step {
             Step::BindVertex => native.stage(inputs, true).into(),
             Step::BindFragment => native.stage(inputs, false).into(),
+            Step::BindTexture => native.texture(inputs, arg).into(),
             Step::Targets => inputs.targets(native),
             Step::Viewport => {
                 self.viewport = inputs.viewport(native);

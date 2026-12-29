@@ -30,6 +30,18 @@ pub(crate) struct JobView {
 }
 
 impl JobView {
+    pub(crate) fn new(texture: &Texture, format: u32) -> Self {
+        Self {
+            handle: texture.handle,
+            offset: texture.offset,
+            pitch: texture.pitch,
+            width: texture.width,
+            height: texture.height,
+            format,
+            levels: texture.levels,
+        }
+    }
+
     fn find(self, copies: &[Self], check_format: bool) -> Option<usize> {
         copies.iter().position(|copy| {
             copy.handle == self.handle
@@ -253,7 +265,7 @@ pub(crate) enum AcquireStatus {
 pub(crate) struct Allocation {
     used: u64,
     count: u32,
-    bytes: u32,
+    pub(crate) bytes: u32,
 }
 
 pub(crate) trait Storage {

@@ -1,6 +1,7 @@
 //! Standalone shadow policy and hosted cache fixtures.
 
-use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, Removals, Slot};
+use super::{Views, active};
+use crate::shadow::{self, BufferPool, CAPACITY, JobView, Key, MipStore, Removals, Slot};
 
 /// # Safety
 /// Lend one aligned, initialized, immutable bound texture for the call.
@@ -142,4 +143,49 @@ unsafe extern "C" fn pectin_test_cache_release(ops: &Ops, hold: Hold) {
 unsafe extern "C" fn pectin_test_cache_store(ops: &Ops, mip: Mip) {
     // SAFETY: The fixture retains its root and exclusive cache table.
     unsafe { Cache::locked(ops).store_mip(mip) };
+}
+
+/// # Safety
+/// Lend an aligned, immutable array with count initialized records, count <= 32.
+// SAFETY: Sole implementation of pectin_job_lookup in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_lookup(copies: &Views, count: u32, view: JobView) -> u32 {
+    // SAFETY: The compiler lends precisely this active prefix under its lock.
+    view.lookup(unsafe { active(copies, count) })
+}
+
+/// # Safety
+/// Lend aligned immutable tables with count and used initialized records respectively, both <= 32.
+// SAFETY: Sole implementation of pectin_job_budget in mfcs_shadow.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_job_budget(
+    copies: &Views,
+    count: u32,
+    units: &Views,
+    used: u32,
+) -> u32 {
+    // SAFETY: Both initialized prefixes stay live throughout the lookup.
+    unsafe { JobView::budget(active(copies, count), active(units, used)) }
+}
+
+/// # Safety
+/// Supply an exclusive locked shadow request with one compute output or
+/// a retained render pass, as for dispatch or draw respectively.
+// SAFETY: Sole entry for the native mip-cache acquisition fixture.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_shadow(
+    context: *mut core::ffi::c_void,
+    ops: &super::acquisition::Ops,
+    texture: &crate::pass::Texture,
+    format: u32,
+    render: bool,
+) -> *const core::ffi::c_void {
+    let job = super::acquisition::Job { context, ops };
+    if render {
+        // SAFETY: The fixture owns the pass and its current shadow list.
+        unsafe { job.render(texture, format) }
+    } else {
+        // SAFETY: The fixture supplies a single exclusive output slot.
+        unsafe { job.compute(texture, format, 0) }
+    }
 }

@@ -1,19 +1,25 @@
-//! Locked texture acquisition. Native code owns the GPU buffers and publishes
-//! a new entry into its table only after Rust pins it.
+//! Compute and render share one locked texture acquisition. Publish only
+//! pinned entries. Native code owns the GPU buffers and their surfaces.
 
 use super::storage::{self, Cache};
 use crate::pass::Texture;
-use crate::shadow::cache::{self, Entry};
+use crate::shadow::cache::Entry;
 use crate::shadow::{
-    AcquireStatus, Acquisition, Allocation, CAPACITY, Key, Removals, Slot, Storage,
+    AcquireStatus, Acquisition, Allocation, CAPACITY, JobView, Key, Removals, Slot, Storage,
 };
 use core::ffi::c_void;
-use core::mem::offset_of;
-use core::ptr;
+use core::mem::{MaybeUninit, offset_of};
 use pectin_graphics_layout::image::Miptree;
 
+type Surface = *const c_void;
+
+pub(crate) struct Job<'a> {
+    pub(crate) context: *mut c_void,
+    pub(crate) ops: &'a Ops,
+}
+
 #[repr(C)]
-struct Ops {
+pub(crate) struct Ops {
     wrap: unsafe extern "C" fn(*mut c_void, u32) -> bool,
     cache: &'static storage::Ops,
     allocate:
@@ -21,6 +27,11 @@ struct Ops {
     fill: unsafe extern "C" fn(*mut c_void, *const Entry, u32, u32) -> bool,
     destination: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     create_entry: unsafe extern "C" fn(*mut c_void) -> *mut Entry,
+    clock: *mut u64,
+    begin: unsafe extern "C" fn(*mut c_void, &Texture, &Selection, u32),
+    finish: unsafe extern "C" fn(*mut c_void, &Selection, Reservation, u32) -> Surface,
+    views: unsafe extern "C" fn(*mut c_void, &mut super::Views) -> u32,
+    existing: unsafe extern "C" fn(*mut c_void, u32) -> Surface,
 }
 
 #[repr(C)]
@@ -37,10 +48,13 @@ struct Reservation {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, wrap) == 0 && offset_of!(Ops, cache) == 8);
     assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, fill) == 24);
     assert!(offset_of!(Ops, destination) == 32 && offset_of!(Ops, create_entry) == 40);
+    assert!(offset_of!(Ops, clock) == 48 && offset_of!(Ops, begin) == 56);
+    assert!(offset_of!(Ops, finish) == 64 && offset_of!(Ops, views) == 72);
+    assert!(offset_of!(Ops, existing) == 80);
     assert!(size_of::<Selection>() == 168 && align_of::<Selection>() == 8);
     assert!(offset_of!(Selection, key) == 0 && offset_of!(Selection, entry) == 152);
     assert!(offset_of!(Selection, plan) == 160);
@@ -56,6 +70,7 @@ struct Native<'a> {
     cache: Cache<'a>,
     texture: &'a Texture,
     entry: *mut Entry,
+    bytes: u32,
 }
 
 impl Storage for Native<'_> {
@@ -77,8 +92,11 @@ impl Storage for Native<'_> {
         let best = self.cache.best(need);
         // SAFETY: The job owns the destination and copies the borrowed layout.
         // The callback fills the disjoint output on success.
-        unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) }
-            .then_some(allocation)
+        if !unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) } {
+            return None;
+        }
+        self.bytes = allocation.bytes;
+        Some(allocation)
     }
 
     fn fill(&mut self, mask: u32) -> bool {
@@ -105,66 +123,72 @@ impl Storage for Native<'_> {
     }
 }
 
-/// # Safety
-/// Hold the compiler lock and lend the immutable texture and table.
-/// The active prefix contains initialized, aligned, live entry pointers.
-/// Keep the lock and all entries until the matching reservation.
-// SAFETY: Sole implementation of pectin_shadow_select in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_select(
-    entries: &[*mut Entry; CAPACITY],
-    count: u32,
-    texture: &Texture,
-    format: u32,
-    render: bool,
-) -> Selection {
-    let key = Key::new(texture, format);
-    let active = entries[..(count as usize).min(CAPACITY)]
-        .iter()
-        .copied()
-        .filter_map(|entry| {
-            // SAFETY: Only the locked, initialized prefix is inspected.
-            unsafe { entry.as_ref() }.map(|metadata| (entry, metadata))
-        });
-    let (selected, plan) = cache::select(active, &key, render);
-    Selection {
-        key,
-        entry: selected.unwrap_or(ptr::null_mut()),
-        plan,
+impl Job<'_> {
+    /// # Safety
+    /// Hold the compiler lock. Lend a current pass with up to 32 live views
+    /// and the exclusive scratch required by acquire. The surface remains
+    /// valid only until this job ends or splits.
+    pub(crate) unsafe fn render(&self, texture: &Texture, format: u32) -> Surface {
+        let mut copies = [MaybeUninit::uninit(); 32];
+        // SAFETY: Sample the current job after any split. The callback
+        // writes exactly count complete records and retains no pointers.
+        let count = unsafe { (self.ops.views)(self.context, &mut copies) };
+        // SAFETY: Only the just-published prefix is examined.
+        let slot = JobView::new(texture, format).lookup(unsafe { super::active(&copies, count) });
+        if slot != u32::MAX || count == copies.len() as u32 {
+            // SAFETY: An in-range slot selects a live surface. A miss at
+            // capacity reports the original diagnostic without allocation.
+            return unsafe { (self.ops.existing)(self.context, slot) };
+        }
+        // SAFETY: There is space to append to the still-locked pass.
+        unsafe { self.acquire(texture, format, count, true) }
     }
-}
 
-/// # Safety
-/// Under the same compiler lock, lend the unchanged selection, texture and cache
-/// count, exclusive clock and immutable operations, all disjoint from the
-/// table and entries. The synchronous, non-unwinding callbacks follow
-/// mfcs_shadow.h and retain the context, source binding and selected entry.
-// SAFETY: Sole implementation of pectin_shadow_reserve in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_shadow_reserve(
-    selection: &Selection,
-    texture: &Texture,
-    count: u32,
-    clock: &mut u64,
-    context: *mut c_void,
-    ops: &Ops,
-) -> Reservation {
-    let mut storage = Native {
-        context,
-        ops,
-        texture,
-        entry: selection.entry,
-        // SAFETY: The caller holds the compiler lock through reservation.
-        cache: unsafe { Cache::locked(ops.cache) },
-    };
-    let status = selection.plan.execute(
-        &selection.key,
-        (count as usize).min(CAPACITY),
-        clock,
-        &mut storage,
-    );
-    Reservation {
-        entry: storage.entry,
-        status,
+    /// # Safety
+    /// Hold the compiler lock and provide the exclusive scratch required
+    /// by acquire, including one unused compute reference at slot.
+    pub(crate) unsafe fn compute(&self, texture: &Texture, format: u32, slot: u32) -> Surface {
+        // SAFETY: The dispatcher reserves a separate slot for each new copy.
+        unsafe { self.acquire(texture, format, slot, false) }
+    }
+
+    /// # Safety
+    /// The locked cache, disjoint exclusive clock and caller-owned job
+    /// satisfy mfcs_shadow.h. Callbacks never unwind. Begin may lend the
+    /// immutable texture and key to the job only through Finish. Its output
+    /// slot is exclusive and survives all storage operations.
+    unsafe fn acquire(&self, texture: &Texture, format: u32, slot: u32, render: bool) -> Surface {
+        // SAFETY: The lock covers selection, any compaction and publication.
+        let cache = unsafe { Cache::locked(self.ops.cache) };
+        let key = Key::new(texture, format);
+        let (entry, plan, count) = cache.select(&key, render);
+        let selection = Selection { key, entry, plan };
+        // SAFETY: Both inputs outlive this request. Count a miss before
+        // layout or allocation, even if the reservation will fail.
+        unsafe { (self.ops.begin)(self.context, texture, &selection, slot) };
+        let mut storage = Native {
+            context: self.context,
+            ops: self.ops,
+            cache,
+            texture,
+            entry,
+            bytes: 0,
+        };
+        // SAFETY: Only the selected or freshly allocated node can advance
+        // this clock. Native callbacks leave it untouched.
+        let clock = unsafe { &mut *self.ops.clock };
+        let status = selection
+            .plan
+            .execute(&selection.key, count, clock, &mut storage);
+        let entry = storage.entry;
+        if matches!(status, AcquireStatus::Ready) && !entry.is_null() {
+            // SAFETY: The new entry is pinned and fits the table at the
+            // actual pooled buffer size returned by allocation.
+            unsafe { cache.publish(entry, storage.bytes) };
+        }
+        let result = Reservation { entry, status };
+        // SAFETY: Finish consumes the result and drops both input pointers,
+        // retaining only the pinned surface or the owned uncached buffer.
+        unsafe { (self.ops.finish)(self.context, &selection, result, slot) }
     }
 }

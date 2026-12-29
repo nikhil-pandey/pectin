@@ -338,6 +338,7 @@ _Static_assert(sizeof(struct pectin_cs_resources) == 80 && _Alignof(struct pecti
 
 struct pectin_cs_operations;
 struct pectin_job_view;
+struct pectin_shadow_ops;
 struct pectin_tmu_binding;
 struct pectin_shadow_hold;
 struct pectin_invalidation;
@@ -353,15 +354,16 @@ bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const uint32_t *gro
                         struct pectin_shadow_hold (*shadow)(void *, uint32_t),
                         struct pectin_invalidation (*written)(void *, uint32_t),
                         struct pectin_cs_resources (*resources)(void *),
-                        bool (*view)(void *, uint32_t, const struct pectin_tmu_binding *, struct pectin_job_view *),
+                        void *request, const struct pectin_shadow_ops *,
+                        void (*bind)(void *, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *),
                         struct pectin_pass_diagnostic *diagnostic);
 
 /* Execute under the compiler lock. The immutable operation table and the
  * native context must outlive all synchronous callbacks. Only declared
  * slots are projected. The parameter upload returns the first variant's
- * unit count (at most MF_CS_MAX_TEXTURES). Each validated view immediately precedes its
- * bind. The view callback returns whether sampling needs mip levels.
- * On failure it leaves the handle zero.
+ * unit count (at most MF_CS_MAX_TEXTURES). The request owns that many exclusive
+ * slots. Bind receives a completed slot and a borrowed sampler state or
+ * a null binding to report a format error without reading the slot.
  *
  * publish installs the read-only mask and bound unit count, then reports
  * whether logging is active. Failed bindings publish zero units and a
@@ -376,7 +378,6 @@ struct pectin_cs_operations {
    struct pectin_cs_buffer_input (*buffer)(void *, uint32_t index);
    void (*bind_buffer)(void *, uint32_t index, struct pectin_cs_binding);
    bool (*bind_used)(void *);
-   bool (*bind_unit)(void *, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels);
    bool (*publish)(void *, uint64_t read_only, uint32_t units);
    struct pectin_cs_launch (*select_box)(void *, uint32_t index);
    void (*record_box)(void *, uint32_t index, struct pectin_cs_result);
@@ -386,11 +387,11 @@ _Static_assert(sizeof(struct pectin_cs_buffer_input) == 16 && _Alignof(struct pe
                offsetof(struct pectin_cs_buffer_input, bytes) == 0 && offsetof(struct pectin_cs_buffer_input, offset) == 4 &&
                offsetof(struct pectin_cs_buffer_input, size) == 8 && offsetof(struct pectin_cs_buffer_input, client) == 12,
                "pectin_cs_buffer_input");
-_Static_assert(sizeof(struct pectin_cs_operations) == 64 && _Alignof(struct pectin_cs_operations) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_operations) == 56 && _Alignof(struct pectin_cs_operations) == 8 &&
                offsetof(struct pectin_cs_operations, buffer) == 0 && offsetof(struct pectin_cs_operations, bind_buffer) == 8 &&
-               offsetof(struct pectin_cs_operations, bind_used) == 16 && offsetof(struct pectin_cs_operations, bind_unit) == 24 &&
-               offsetof(struct pectin_cs_operations, publish) == 32 && offsetof(struct pectin_cs_operations, select_box) == 40 &&
-               offsetof(struct pectin_cs_operations, record_box) == 48 && offsetof(struct pectin_cs_operations, finish) == 56,
+               offsetof(struct pectin_cs_operations, bind_used) == 16 &&
+               offsetof(struct pectin_cs_operations, publish) == 24 && offsetof(struct pectin_cs_operations, select_box) == 32 &&
+               offsetof(struct pectin_cs_operations, record_box) == 40 && offsetof(struct pectin_cs_operations, finish) == 48,
                "pectin_cs_operations");
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -442,7 +443,8 @@ uint8_t pectin_cs_dispatch_locked(struct pectin_cs_usage, uint32_t buffers, bool
                                   bool (*prepare)(void *, uint8_t, uint32_t, bool),
                                   void (*bind_storage)(void *, uint32_t),
                                   uint32_t (*params)(void *, uint32_t used),
-                                  bool (*view)(void *, uint32_t unit, uint32_t used, struct pectin_job_view *));
+                                  bool (*view)(void *, uint32_t unit, uint32_t used, struct pectin_job_view *),
+                                  bool (*bind)(void *, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels));
 
 #endif
 #endif

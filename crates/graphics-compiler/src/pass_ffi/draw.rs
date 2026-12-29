@@ -15,8 +15,10 @@ use crate::render::{DrawTarget, raster};
 use crate::render_ffi::variants;
 use crate::resources::FixedLayout;
 use crate::resources::{Arena, Upload};
-use crate::shadow::BufferPool;
+use crate::shadow::{BufferPool, JobView};
+use crate::shadow_ffi::{Views, acquisition::Job, active};
 use crate::texture::SLOTS;
+use crate::texture::tmu::{Binding, Stage};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
@@ -28,7 +30,7 @@ type Buffers = [MaybeUninit<Buffer>; BUFFERS];
 struct Ops {
     stencil: unsafe extern "C" fn(*mut c_void, StencilStep),
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
-    budget: unsafe extern "C" fn(*mut c_void) -> Budget,
+    budget: unsafe extern "C" fn(*mut c_void, &mut Views, &mut Views) -> Budget,
     inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
     trace_vertex: unsafe extern "C" fn(*mut c_void, bool),
     trace_bindings: unsafe extern "C" fn(*mut c_void, &[u8; SLOTS]),
@@ -54,10 +56,12 @@ struct Ops {
     completion: &'static finish::Ops,
     variants: &'static variants::Ops,
     selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
+    trace_texture: unsafe extern "C" fn(*mut c_void, u32, Option<&Binding>),
+    bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 184 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 200 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
@@ -69,7 +73,8 @@ const _: () = {
     assert!(offset_of!(Ops, vertex) == 128 && offset_of!(Ops, slots) == 136);
     assert!(offset_of!(Ops, fixed) == 144 && offset_of!(Ops, split) == 152);
     assert!(offset_of!(Ops, completion) == 160 && offset_of!(Ops, variants) == 168);
-    assert!(offset_of!(Ops, selection) == 176);
+    assert!(offset_of!(Ops, selection) == 176 && offset_of!(Ops, trace_texture) == 184);
+    assert!(offset_of!(Ops, bind_texture) == 192);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -77,12 +82,75 @@ const _: () = {
 struct Native<'a> {
     context: *mut c_void,
     ops: &'a Ops,
+    copies: Job<'a>,
 }
 
 impl Native<'_> {
     fn perform(&self, step: Step, arg: u32) -> u32 {
         // SAFETY: Native steps run serially with no outstanding borrows.
         unsafe { (self.ops.perform)(self.context, step, arg) }
+    }
+
+    fn budget(&self) -> Budget {
+        let mut copies = [MaybeUninit::uninit(); 32];
+        let mut units = [MaybeUninit::uninit(); 32];
+        // SAFETY: The locked pass and selected variant own up to 32 views
+        // each. The callback initializes both prefixes when both are used.
+        let mut budget = unsafe { (self.ops.budget)(self.context, &mut copies, &mut units) };
+        if budget.draws != 0 {
+            budget.new_copies = if budget.shadows == 0 || budget.units == 0 {
+                budget.units
+            } else {
+                // SAFETY: Only read the prefixes returned above. No view
+                // or native surface survives a resource split here.
+                unsafe {
+                    JobView::budget(
+                        active(&copies, budget.shadows),
+                        active(&units, budget.units),
+                    )
+                }
+            };
+        }
+        budget
+    }
+
+    fn texture(&self, inputs: &Inputs, index: u32) -> bool {
+        // SAFETY: BindTexture visits only the selected variant's active
+        // units. Their texture indices name initialized handles. A nonzero
+        // handle supplies a complete descriptor, and all sampler keys are
+        // initialized for this subdraw.
+        let (unit, texture, samplers) = unsafe {
+            let unit = *inputs.units.add(index as usize);
+            let textures = &(*inputs.state).fs.textures;
+            let texture = crate::texture_ffi::selected_texture(&textures[unit.texture as usize]);
+            (unit, texture, &*inputs.samplers)
+        };
+        let stage = Stage::Fragment {
+            read_only: inputs.fragment_read_only,
+        };
+        let selected = texture.and_then(|texture| {
+            let binding = unit.bind(texture, samplers, stage);
+            binding.format().map(|format| (binding, format, texture))
+        });
+        let Some((binding, format, texture)) = selected else {
+            // SAFETY: Only the compiled texture index is needed for the error.
+            unsafe { (self.ops.trace_texture)(self.context, index, None) };
+            return false;
+        };
+        if inputs.logging {
+            // SAFETY: The trace borrows the selected unit and sampler before
+            // any attempt to acquire a shadow, even on allocation failure.
+            unsafe { (self.ops.trace_texture)(self.context, index, Some(&binding)) };
+        }
+        let effective = binding.effective(texture);
+        // SAFETY: This pass still holds the compiler lock. It retains the
+        // surface until completion and the callback copies only sampler
+        // state. Publish a null surface on failure as in the native path.
+        unsafe {
+            let surface = self.copies.render(&effective, format);
+            (self.ops.bind_texture)(self.context, index, &binding, surface);
+            !surface.is_null()
+        }
     }
 
     fn report(&self, error: Error) -> bool {
@@ -242,10 +310,25 @@ impl Native<'_> {
 /// valid and immutable, including selected stage and vertex descriptors and
 /// the parameter inputs required by write_render_params. Exclusive, aligned
 /// mappings must cover each successful plan and remain live through encoding.
+/// Lend a distinct shadow request for the pass. Its operations must satisfy
+/// mfcs_shadow.h and release all borrowed input pointers before returning.
 // SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_encode(batch: Batch, context: *mut c_void, ops: &Ops) -> bool {
-    let native = Native { context, ops };
+unsafe extern "C" fn pectin_render_encode(
+    batch: Batch,
+    context: *mut c_void,
+    ops: &Ops,
+    request: *mut c_void,
+    shadow_ops: &crate::shadow_ffi::acquisition::Ops,
+) -> bool {
+    let native = Native {
+        context,
+        ops,
+        copies: Job {
+            context: request,
+            ops: shadow_ops,
+        },
+    };
     let mut frame = None;
     let mut selection = None;
     batch.run(
@@ -300,7 +383,6 @@ unsafe extern "C" fn pectin_render_encode(batch: Batch, context: *mut c_void, op
                 native.perform(step, arg)
             }
         },
-        // SAFETY: Sample a bound draw and valid variant under the lock.
-        || unsafe { (ops.budget)(context) },
+        || native.budget(),
     )
 }

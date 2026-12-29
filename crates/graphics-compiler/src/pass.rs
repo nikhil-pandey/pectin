@@ -419,6 +419,7 @@ const TEX_3D: u8 = 4;
 pub(crate) const TEX_2D_MS: u8 = 6;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Texture {
     pub(crate) handle: u32,
     va: u32,

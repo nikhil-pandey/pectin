@@ -35,12 +35,6 @@ _Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin
                offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
                "pectin_tmu_binding");
 
-/* Lend the original argument and inline sampler keys and selected binding.
- * A format of UINT8_MAX rejects the binding before any shadow is acquired. */
-struct pectin_tmu_binding pectin_draw_texture(
-   struct rp_unit unit, const struct mfcs_texture *texture,
-   const struct sampler_key samplers[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS], bool read_only);
-
 /* Project the Rust catalog for the native format and TMU reference checks. */
 static inline int
 tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is32)

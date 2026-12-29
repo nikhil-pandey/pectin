@@ -81,6 +81,37 @@ impl<'a> Cache<'a> {
         unsafe { *self.0.count as usize }
     }
 
+    pub(super) fn select(
+        self,
+        key: &Key,
+        render: bool,
+    ) -> (*mut Entry, shadow::Acquisition, usize) {
+        let count = self.count().min(CAPACITY);
+        // SAFETY: The locked table contains live metadata in its active
+        // prefix. Its borrow ends before a miss can evict any entry.
+        let entries = unsafe { &*self.0.entries }[..count]
+            .iter()
+            .filter_map(|&ptr| {
+                // SAFETY: Each selected pointer remains live under the lock.
+                unsafe { ptr.as_ref() }.map(|entry| (ptr, entry))
+            });
+        let (entry, plan) = cache::select(entries, key, render);
+        (entry.unwrap_or(ptr::null_mut()), plan, count)
+    }
+
+    /// # Safety
+    /// Publish a fresh pinned entry whose allocation fits the current table
+    /// and byte budget. No other operation may change either before insertion.
+    pub(super) unsafe fn publish(self, entry: *mut Entry, bytes: u32) {
+        let count = self.count();
+        // SAFETY: The reservation checked both limits after any evictions.
+        unsafe {
+            (*self.0.entries)[count] = entry;
+            *self.0.count += 1;
+            *self.0.bytes += u64::from(bytes);
+        }
+    }
+
     pub(crate) fn best(self, bytes: u32) -> u32 {
         // SAFETY: The native table is stable until acquisition.
         unsafe { (self.0.snapshot)() }

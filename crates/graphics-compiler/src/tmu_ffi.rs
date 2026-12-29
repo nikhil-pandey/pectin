@@ -151,18 +151,16 @@ impl ComputeResources {
     /// Keep the compiled unit prefix, keys and descriptor arrays live and
     /// immutable. Select an initialized unit below count. For fetches each
     /// active texture and written buffer supplies a handle.
-    pub(crate) unsafe fn binding(&self, index: u32, active: u32) -> Binding {
+    pub(crate) unsafe fn binding(&self, index: u32, active: u32) -> Option<(&Texture, Binding)> {
         // SAFETY: The dispatcher visits only the first variant's active units.
         let unit = unsafe { *self.units.add(index as usize) };
         let slot = usize::from(unit.texture);
         // SAFETY: Inactive texture slots may be uninitialized.
         let textures = unsafe { &*self.textures };
-        let Some(texture) = textures.get(slot).and_then(|t| {
+        let texture = textures.get(slot).and_then(|t| {
             // SAFETY: The selected handle and any bound descriptor are initialized.
             unsafe { selected_texture(t) }
-        }) else {
-            return Binding::invalid();
-        };
+        })?;
         let base_only = || {
             let textures = core::array::from_fn(|i| {
                 if active & (1 << i) == 0 {
@@ -185,33 +183,16 @@ impl ComputeResources {
         // SAFETY: The variant key is fully initialized. The texture lookup
         // above bounded the index into the parallel swizzle array.
         let (samplers, swizzle) = unsafe { (&*self.samplers, (*self.swizzles)[slot]) };
-        unit.bind(
+        let binding = unit.bind(
             texture,
             samplers,
             Stage::Compute {
                 swizzle,
                 base_only: &base_only,
             },
-        )
+        );
+        Some((texture, binding))
     }
-}
-
-/// # Safety
-/// Lend the selected texture and the draw's original, initialized sampler
-/// keys without mutation. Only bound textures require a complete descriptor.
-// SAFETY: Sole implementation of pectin_draw_texture in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_texture(
-    unit: Unit,
-    texture: &MaybeUninit<Texture>,
-    samplers: &[Key; SLOTS + INLINE],
-    read_only: bool,
-) -> Binding {
-    // SAFETY: This slot's handle is initialized, as is any bound descriptor.
-    let Some(texture) = (unsafe { selected_texture(texture) }) else {
-        return Binding::invalid();
-    };
-    unit.bind(texture, samplers, Stage::Fragment { read_only })
 }
 
 /// # Safety

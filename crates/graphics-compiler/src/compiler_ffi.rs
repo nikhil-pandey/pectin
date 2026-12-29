@@ -207,7 +207,7 @@ extern "C" fn pectin_cs_packed_words(
     variant::packed_words(components, bits, full_mask, base, alignment, offset)
 }
 
-use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome};
+use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome, bind_units};
 use crate::shadow::JobView;
 use crate::texture::tmu::Binding;
 use crate::tmu_ffi::ComputeResources;
@@ -257,7 +257,9 @@ const _: () = {
 /// lock and report any native diagnostic.
 /// After preparation, resources lends the first variant's complete unit
 /// prefix, descriptor tables, initialized keys and zeroed exclusive scratch.
-/// Only written buffers need handles. View may retain neither pointer.
+/// Only written buffers need handles. The shadow job lends one exclusive
+/// slot per acquired texture until release. Bind_unit consumes the borrowed
+/// sampler binding immediately or reports a format error on null.
 // SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch(
@@ -284,9 +286,15 @@ unsafe extern "C" fn pectin_cs_dispatch(
     shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
     written: unsafe extern "C" fn(*mut c_void, u32) -> Invalidation,
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
-    view: unsafe extern "C" fn(*mut c_void, u32, &Binding, &mut JobView) -> bool,
+    request: *mut c_void,
+    shadow_ops: &crate::shadow_ffi::acquisition::Ops,
+    bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, Option<&Binding>),
     diagnostic: &mut Diagnostic,
 ) -> bool {
+    let copies = crate::shadow_ffi::acquisition::Job {
+        context: request,
+        ops: shadow_ops,
+    };
     prepare::dispatch(
         !usage.is_null(),
         // SAFETY: Read at most three counts, stopping at the first zero.
@@ -341,15 +349,39 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 unsafe { inputs.upload(used) };
                 (inputs.count, inputs)
             };
-            let select = |inputs: &ComputeResources, unit, used| {
-                // SAFETY: Only compiled units below the validated count reach
-                // this call, while the first variant and its keys are live.
-                let binding = unsafe { inputs.binding(unit, used) };
-                let mut output = JobView::default();
-                // SAFETY: The driver copies the binding and writes only the
-                // temporary view. Failure leaves its handle zero.
-                let mips = unsafe { view(context, unit, &binding, &mut output) };
-                (output, mips)
+            let textures = |inputs: &ComputeResources, count, used, shadows: &mut u32| {
+                bind_units(
+                    count,
+                    shadows,
+                    |unit| {
+                        // SAFETY: The compiled prefix, sampler keys and selected
+                        // textures stay live through the entire locked dispatch.
+                        let selected = unsafe { inputs.binding(unit, used) };
+                        let Some((texture, binding, format)) =
+                            selected.and_then(|(t, b)| b.format().map(|format| (t, b, format)))
+                        else {
+                            // SAFETY: Failure reports only the current compiled unit.
+                            unsafe { bind_unit(context, unit, 0, None) };
+                            return None;
+                        };
+                        let view = JobView::new(texture, format);
+                        Some((view, binding.needs_mips, (texture, binding, format)))
+                    },
+                    |unit, slot, acquire, levels, (texture, binding, format)| {
+                        if acquire {
+                            let mut effective = *texture;
+                            effective.levels = levels;
+                            // SAFETY: A new slot belongs exclusively to this unit.
+                            // The immediate copy completes before publication.
+                            if unsafe { copies.compute(&effective, format, slot) }.is_null() {
+                                return false;
+                            }
+                        }
+                        // SAFETY: This slot owns a completed copy, new or shared.
+                        unsafe { bind_unit(context, unit, slot, Some(&binding)) };
+                        true
+                    },
+                )
             };
             // SAFETY: The compiler lock covers the pending queue until unlock.
             let pending = unsafe { Pending::locked(queue) };
@@ -401,7 +433,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     (prepare, finish),
                     upload,
                     |inputs, index| bind_storage(context, index, inputs.storage_span(index)),
-                    select,
+                    textures,
                 )
             };
             // SAFETY: Every outcome releases the same lock exactly once.
@@ -430,7 +462,6 @@ struct Operations {
     buffer: unsafe extern "C" fn(*mut c_void, u32) -> Buffer,
     bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
     bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
-    bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
     publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
     select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
     record_box: unsafe extern "C" fn(*mut c_void, u32, RunResult),
@@ -443,11 +474,11 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<Operations>() == 64 && align_of::<Operations>() == 8);
+    assert!(size_of::<Operations>() == 56 && align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, buffer) == 0 && offset_of!(Operations, bind_buffer) == 8);
-    assert!(offset_of!(Operations, bind_used) == 16 && offset_of!(Operations, bind_unit) == 24);
-    assert!(offset_of!(Operations, publish) == 32 && offset_of!(Operations, select_box) == 40);
-    assert!(offset_of!(Operations, record_box) == 48 && offset_of!(Operations, finish) == 56);
+    assert!(offset_of!(Operations, bind_used) == 16);
+    assert!(offset_of!(Operations, publish) == 24 && offset_of!(Operations, select_box) == 32);
+    assert!(offset_of!(Operations, record_box) == 40 && offset_of!(Operations, finish) == 48);
 };
 
 /// # Safety
@@ -456,8 +487,7 @@ const _: () = {
 /// The callbacks run synchronously without unwinding. The parameter callback
 /// reports the compiled unit count (at most 16). Each successful acquisition
 /// retains its slot until the finish callback releases it exactly once.
-/// The view callback must not retain its temporary output pointer. Each
-/// selected box supplies a valid launch for run_box through record_box.
+/// Each selected box supplies a valid launch through record_box.
 unsafe fn dispatch_locked<R>(
     locked: Locked,
     boxes: u32,
@@ -468,7 +498,7 @@ unsafe fn dispatch_locked<R>(
     ),
     params: impl Fn(u32) -> (u32, R),
     storage: impl Fn(&R, u32),
-    view: impl Fn(&R, u32, u32) -> (JobView, bool),
+    textures: impl Fn(&R, u32, u32, &mut u32) -> bool,
 ) -> Outcome {
     let driver = Driver {
         prepare: &mut prepare,
@@ -481,11 +511,7 @@ unsafe fn dispatch_locked<R>(
         bind_storage: &storage,
         // SAFETY: Called only for an address-reading pipeline with a live used list.
         bind_used: &|| unsafe { (ops.bind_used)(context) },
-        view: &view,
-        // SAFETY: The unit was just validated. Reuse an acquired slot or append one.
-        bind_unit: &|u, slot, acquire, levels| unsafe {
-            (ops.bind_unit)(context, u, slot, acquire, levels)
-        },
+        bind_units: &textures,
         // SAFETY: Failed bindings publish zero units and a partial mask. The dispatch is live.
         publish: &|mask, units| unsafe { (ops.publish)(context, mask, units) },
         run_box: &|index| {

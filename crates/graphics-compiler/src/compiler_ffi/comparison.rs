@@ -54,6 +54,7 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
     storage: unsafe extern "C" fn(*mut c_void, u32),
     params: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     view: unsafe extern "C" fn(*mut c_void, u32, u32, &mut JobView) -> bool,
+    bind: unsafe extern "C" fn(*mut c_void, u32, u32, bool, u32) -> bool,
 ) -> Outcome {
     let locked = Locked {
         usage,
@@ -75,10 +76,17 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
             ),
             |used| (params(context, used), ()),
             |(), index| storage(context, index),
-            |(), unit, used| {
-                let mut output = JobView::default();
-                let mips = view(context, unit, used, &mut output);
-                (output, mips)
+            |(), count, used, shadows| {
+                super::bind_units(
+                    count,
+                    shadows,
+                    |unit| {
+                        let mut output = JobView::default();
+                        let mips = view(context, unit, used, &mut output);
+                        Some((output, mips, ()))
+                    },
+                    |unit, slot, acquire, levels, ()| bind(context, unit, slot, acquire, levels),
+                )
             },
         )
     }

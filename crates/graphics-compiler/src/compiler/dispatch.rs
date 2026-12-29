@@ -43,8 +43,7 @@ pub(crate) struct Driver<'a, Resources> {
     pub bind_buffer: &'a dyn Fn(u32, BufferBinding),
     pub bind_storage: &'a dyn Fn(&Resources, u32),
     pub bind_used: &'a dyn Fn() -> bool,
-    pub view: &'a dyn Fn(&Resources, u32, u32) -> (JobView, bool),
-    pub bind_unit: &'a dyn Fn(u32, u32, bool, u32) -> bool,
+    pub bind_units: &'a dyn Fn(&Resources, u32, u32, &mut u32) -> bool,
     pub publish: &'a dyn Fn(u64, u32) -> bool,
     pub run_box: &'a dyn Fn(u32) -> RunResult,
     pub finish: &'a dyn Fn(SubmitStep, u32, RunResult),
@@ -77,7 +76,7 @@ impl Dispatch {
         let mut shadows = 0;
         let ready = self.bind_storage(&driver, &resources, storage, &mut read_only)
             && (!self.reads_addresses || (driver.bind_used)())
-            && bind_units(&driver, &resources, units, used, &mut shadows);
+            && (driver.bind_units)(&resources, units, used, &mut shadows);
         let logging = (driver.publish)(read_only, if ready { units } else { 0 });
 
         // A failed binding can own a prefix of the texture copies or just
@@ -148,19 +147,20 @@ impl Dispatch {
     }
 }
 
-fn bind_units<R>(
-    driver: &Driver<'_, R>,
-    resources: &R,
+pub(crate) fn bind_units<T>(
     units: u32,
-    used: u32,
     shadows: &mut u32,
+    select: impl Fn(u32) -> Option<(JobView, bool, T)>,
+    bind: impl Fn(u32, u32, bool, u32, T) -> bool,
 ) -> bool {
     let mut copies = [JobView::default(); MAX_UNITS];
     if units > MAX_UNITS as u32 {
         return false;
     }
     for unit in 0..units {
-        let (mut view, needs_mips) = (driver.view)(resources, unit, used);
+        let Some((mut view, needs_mips, binding)) = select(unit) else {
+            return false;
+        };
         if view.handle == 0 {
             return false;
         }
@@ -172,7 +172,7 @@ fn bind_units<R>(
         let slot = view.lookup(&copies[..*shadows as usize]);
         let acquire = slot == u32::MAX;
         let slot = if acquire { *shadows } else { slot };
-        if !(driver.bind_unit)(unit, slot, acquire, view.levels) {
+        if !bind(unit, slot, acquire, view.levels, binding) {
             return false;
         }
         if acquire {

@@ -97,12 +97,12 @@ pub(crate) struct Batch {
 // Sample these counts after binding vertices and before making texture copies.
 #[repr(C)]
 pub(crate) struct Budget {
-    draws: u32,
-    units: u32,
+    pub(crate) draws: u32,
+    pub(crate) units: u32,
     buffers: u32,
     new_buffers: u32,
-    new_copies: u32,
-    shadows: u32,
+    pub(crate) new_copies: u32,
+    pub(crate) shadows: u32,
     transient_depth: bool,
     transient_stencil: bool,
 }

@@ -1382,6 +1382,20 @@ struct cs_shadow_ref {
    struct mf_surface dst;
 };
 
+struct shadow_request {
+   struct mfrp_pass *pass;
+   struct cs_shadow_ref *compute;
+   const struct mfcs_texture *texture;
+   const struct pectin_shadow_key *key;
+   struct mf_miptree mt;
+   struct mf_bo *src;
+   struct mf_surface dst;
+   char *err;
+   size_t err_size;
+};
+
+static const struct pectin_shadow_ops shadow_ops;
+
 static struct pectin_job_view
 job_view(const struct mfcs_texture *bt, uint32_t format)
 {
@@ -1409,8 +1423,6 @@ tex_byte_span(const struct mfcs_texture *bt)
    return pectin_pass_texture_span(bt);
 }
 
-static int shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
-                                          struct cs_shadow_ref *out, char *err, size_t err_size);
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
 static struct mf_bo *
@@ -1461,7 +1473,6 @@ struct cs_submission {
    struct mf_compute_dispatch *dispatch;
    struct mf_bo *bos, *used_wraps, **used;
    struct cs_shadow_ref *shadows;
-   struct pectin_tmu_binding binding; /* cs_view through cs_bind_unit */
    char *err;
    size_t err_size;
    uint64_t start;
@@ -1688,37 +1699,18 @@ cs_bind_used(void *context)
    return true;
 }
 
-static bool
-cs_view(void *context, uint32_t unit, const struct pectin_tmu_binding *binding, struct pectin_job_view *view)
+static void
+cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *binding)
 {
    struct cs_submission *job = context;
-   const struct variant *v = job->variants[0];
-   const struct rp_unit *un = &v->units[unit];
-   job->binding = *binding;
-   if (job->binding.format == UINT8_MAX) {
+   if (!binding) {
+      const struct rp_unit *un = &job->variants[0]->units[unit];
       snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
-      return false;
-   }
-   *view = job_view(&job->bindings->textures[un->tex], job->binding.format);
-   return job->binding.needs_mips;
-}
-
-static bool
-cs_bind_unit(void *context, uint32_t unit, uint32_t slot, bool acquire, uint32_t levels)
-{
-   struct cs_submission *job = context;
-   struct cs_shadow_ref *ref = &job->shadows[slot];
-   const unsigned tex = job->variants[0]->units[unit].tex;
-   if (acquire) {
-      struct mfcs_texture effective = job->bindings->textures[tex];
-      effective.levels = levels;
-      if (!shadow_acquire_and_copy_locked(&effective, job->binding.format, ref, job->err, job->err_size))
-         return false;
+      return;
    }
    struct mf_texture_binding *tb = &job->dispatch->textures[unit];
-   tb->surface = &ref->dst;
-   rp_sampler_state(tb, job->binding.state);
-   return true;
+   tb->surface = &job->shadows[slot].dst;
+   rp_sampler_state(tb, binding->state);
 }
 
 static bool
@@ -1799,16 +1791,18 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .pipeline = p, .bindings = bind, .dispatch = &d, .bos = bos, .shadows = shadows,
       .err = err, .err_size = err_size,
    };
+   struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
    static const struct pectin_cs_operations ops = {
       .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
-      .bind_used = cs_bind_used, .bind_unit = cs_bind_unit,
+      .bind_used = cs_bind_used,
       .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
    };
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, tgs, tpg, grid, &job, cs_inputs, _mesa_half_to_float,
                                             cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops, cs_bind_storage,
                                             &rp_pending_ops, cs_pending_access,
-                                            cs_shadow_hold, cs_written, cs_resources, cs_view, &reason);
+                                            cs_shadow_hold, cs_written, cs_resources, &request, &shadow_ops,
+                                            cs_bind_unit, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
    return complete;
@@ -5716,20 +5710,24 @@ rp_job_views(const struct mfrp_pass *ps, struct pectin_job_view copies[32], bool
    }
 }
 
+#if 0 /* Retain the original pre-split budget for upstream comparison. */
 static uint32_t
 rp_new_shadow_bos(const struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct rp_variant *v)
 {
-   _Static_assert(MF_MAX_DRAW_TEXTURES <= 32, "fragment texture view capacity");
-   if (!ps->nshadow || !v->nunits)
-      return v->nunits;
-   struct pectin_job_view copies[32], units[32];
-   rp_job_views(ps, copies, false);
+   uint32_t n = 0;
    for (uint32_t u = 0; u < v->nunits; u++) {
       const struct mfcs_texture *bt = &st->fs.textures[v->units[u].tex];
-      units[u] = bt->handle ? job_view(bt, 0) : (struct pectin_job_view){0};
+      bool have = false;
+      for (uint32_t i = 0; i < ps->nshadow && !have; i++) {
+         const struct rp_shadow *sh = &ps->shadow[i];
+         have = sh->handle == bt->handle && sh->offset == bt->offset && sh->pitch == bt->pitch &&
+                sh->width == bt->width && sh->height == bt->height && sh->levels == (bt->levels > 1 ? bt->levels : 1);
+      }
+      n += !have;
    }
-   return pectin_job_budget(copies, ps->nshadow, units, v->nunits);
+   return n;
 }
+#endif
 
 void
 mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
@@ -6417,17 +6415,6 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
 }
 #endif
 
-struct shadow_request {
-   struct mfrp_pass *pass;
-   const struct mfcs_texture *texture;
-   const struct pectin_shadow_key *key;
-   struct mf_miptree mt;
-   struct mf_bo *src;
-   struct mf_surface dst;
-   char *err;
-   size_t err_size;
-};
-
 static bool
 shadow_wrap_source(void *data, uint32_t span)
 {
@@ -6496,44 +6483,48 @@ shadow_create_entry(void *data)
    return entry;
 }
 
-/* The caller holds g_lock from selection through publication of the pin.
- * Render owns the deferred source. Compute receives a completed copy. */
-static const struct mf_surface *
-shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf,
-                      struct cs_shadow_ref *compute, char *err, size_t err_size)
+/* The compiler lock spans selection, pin publication and binding.
+ * The borrowed descriptor and key survive only through shadow_finish. */
+static void
+shadow_begin(void *data, const struct mfcs_texture *bt, const struct pectin_shadow_selection *selection, uint32_t slot)
 {
-   static const struct pectin_shadow_ops ops = {
-      .wrap = shadow_wrap_source, .cache = &rp_cache_ops,
-      .allocate = shadow_allocate, .fill = shadow_fill, .destination = shadow_destination,
-      .create_entry = shadow_create_entry,
-   };
-   const struct pectin_shadow_selection selection = pectin_shadow_select(g_shadow_cache, g_shadow_cache_n, bt, mf,
-                                                                        ps != NULL);
-   /* Record a miss before layout or allocation, even if either fails.
-    * Hits and deferred refreshes count only after successful pinning. */
-   if (!selection.entry)
+   struct shadow_request *job = data;
+   if (job->compute)
+      memset(&job->compute[slot], 0, sizeof(job->compute[slot]));
+   if (!selection->entry)
       mf_perf_record_shadow_miss();
-   struct shadow_request job = {.pass = ps, .texture = bt, .key = &selection.key, .err = err, .err_size = err_size};
-   const struct pectin_shadow_result result = pectin_shadow_reserve(
-      &selection, bt, g_shadow_cache_n, &g_shadow_lru, &job, &ops);
+   job->texture = bt;
+   job->key = &selection->key;
+   job->src = NULL;
+   job->dst = (struct mf_surface){0};
+   job->mt = (struct mf_miptree){0};
+}
+
+static const struct mf_surface *
+shadow_finish(void *data, const struct pectin_shadow_selection *selection, struct pectin_shadow_result result,
+              uint32_t slot)
+{
+   struct shadow_request *job = data;
+   const struct mfcs_texture *bt = job->texture;
+   job->texture = NULL;
+   job->key = NULL;
+   struct mfrp_pass *ps = job->pass;
+   char *err = job->err;
+   size_t err_size = job->err_size;
    struct shadow_cache_ent *entry = result.entry;
    switch (result.status) {
    case SHADOW_READY:
-      if (entry) {
-         g_shadow_cache[g_shadow_cache_n++] = entry;
-         g_shadow_cache_bytes += entry->dst.bo->size;
-      }
       break;
    case SHADOW_REUSED:
-      job.dst = entry->dst;
-      job.dst.levels = selection.key.levels;
-      if (selection.plan.hit)
+      job->dst = entry->dst;
+      job->dst.levels = selection->key.levels;
+      if (selection->plan.hit)
          mf_perf_record_shadow_hit();
       else
          mf_perf_record_shadow_miss();
       break;
    case SHADOW_LAYOUT_ERROR:
-      snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, selection.key.levels);
+      snprintf(err, err_size, "%ux%u texture with %u mip levels", bt->width, bt->height, selection->key.levels);
       return NULL;
    case SHADOW_BIND_ERROR:
       snprintf(err, err_size, "could not bind raster mip chain");
@@ -6546,11 +6537,12 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
    default: abort();
    }
 
-   if (compute) {
+   if (job->compute) {
+      struct cs_shadow_ref *compute = &job->compute[slot];
       compute->cache_ent = entry;
       if (!entry)
-         compute->uncached_bo = job.dst.bo;
-      compute->dst = job.dst;
+         compute->uncached_bo = job->dst.bo;
+      compute->dst = job->dst;
       return &compute->dst;
    }
 
@@ -6562,42 +6554,61 @@ shadow_acquire_locked(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum 
    sh->width = bt->width;
    sh->height = bt->height;
    sh->mtl = bt->pixel_format;
-   sh->levels = selection.key.levels;
-   sh->dst = job.dst;
+   sh->levels = selection->key.levels;
+   sh->dst = job->dst;
    sh->cache_ent = entry;
-   sh->needs_copy = selection.plan.deferred;
-   if (selection.plan.deferred) {
-      const struct pectin_shadow_key *raster = entry ? &entry->key : &selection.key;
-      mf_surface_init_raster(&sh->src, job.src, bt->offset, bt->width, bt->height, bt->pitch, mf);
-      sh->mt = entry ? entry->mt : job.mt;
+   sh->needs_copy = selection->plan.deferred;
+   if (selection->plan.deferred) {
+      const struct pectin_shadow_key *raster = entry ? &entry->key : &selection->key;
+      mf_surface_init_raster(&sh->src, job->src, bt->offset, bt->width, bt->height, bt->pitch, selection->key.format);
+      sh->mt = entry ? entry->mt : job->mt;
       memcpy(sh->level_offset, raster->level_offset, sizeof(sh->level_offset));
       memcpy(sh->level_pitch, raster->level_pitch, sizeof(sh->level_pitch));
    }
    return &sh->dst;
 }
 
+static uint32_t
+shadow_views(void *data, struct pectin_job_view copies[32])
+{
+   const struct shadow_request *job = data;
+   rp_job_views(job->pass, copies, true);
+   return job->pass->nshadow;
+}
+
+static const struct mf_surface *
+shadow_existing(void *data, uint32_t slot)
+{
+   const struct shadow_request *job = data;
+   if (slot != UINT32_MAX)
+      return &job->pass->shadow[slot].dst;
+   snprintf(job->err, job->err_size, "more than %u sampled textures in one render pass", RP_MAX_SHADOWS);
+   return NULL;
+}
+
+static const struct pectin_shadow_ops shadow_ops = {
+   .wrap = shadow_wrap_source, .cache = &rp_cache_ops,
+   .allocate = shadow_allocate, .fill = shadow_fill, .destination = shadow_destination,
+   .create_entry = shadow_create_entry, .clock = &g_shadow_lru, .begin = shadow_begin, .finish = shadow_finish,
+   .views = shadow_views, .existing = shadow_existing,
+};
+
+#ifdef PECTIN_COMPILER_COMPARISON
 static int
 shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
                                struct cs_shadow_ref *out, char *err, size_t err_size)
 {
-   memset(out, 0, sizeof(*out));
-   return shadow_acquire_locked(NULL, bt, mf, out, err, err_size) != NULL;
+   struct shadow_request request = {.compute = out, .err = err, .err_size = err_size};
+   return pectin_test_shadow(&request, &shadow_ops, bt, mf, false) != NULL;
 }
 
 static const struct mf_surface *
 rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf, char *err, size_t err_size)
 {
-   struct pectin_job_view copies[32];
-   rp_job_views(ps, copies, true);
-   const uint32_t slot = pectin_job_lookup(copies, ps->nshadow, job_view(bt, mf));
-   if (slot != UINT32_MAX)
-      return &ps->shadow[slot].dst;
-   if (ps->nshadow >= RP_MAX_SHADOWS) {
-      snprintf(err, err_size, "more than %u sampled textures in one render pass", RP_MAX_SHADOWS);
-      return NULL;
-   }
-   return shadow_acquire_locked(ps, bt, mf, NULL, err, err_size);
+   struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
+   return pectin_test_shadow(&request, &shadow_ops, bt, mf, true);
 }
+#endif
 
 static uint32_t g_last_vb_stride;
 uint32_t
@@ -6939,6 +6950,7 @@ rp_draw_inputs(void *data)
       .tracing = tracing, .logging = g_log != NULL, .software = p->nrt && p->ms.software_blend,
       .has_zs = ps->job.has_zs, .has_depth = ps->job.has_zs && ps->has_depth,
       .has_stencil = ps->job.has_zs && ps->has_stencil,
+      .units = ctx->v->units, .samplers = ctx->samplers,
    };
 }
 
@@ -7266,7 +7278,7 @@ rp_draw_vertices(struct rp_draw_context *ctx)
 }
 
 static struct pectin_draw_budget
-rp_draw_budget(void *data)
+rp_draw_budget(void *data, struct pectin_job_view *copies, struct pectin_job_view *units)
 {
    const struct rp_draw_context *ctx = data;
    struct mfrp_pass *ps = ctx->ps;
@@ -7276,7 +7288,14 @@ rp_draw_budget(void *data)
    if (budget.draws) {
       budget.buffers = ps->job.bo_count;
       budget.new_buffers = mf_job_draw_new_bos(&ps->job, &ctx->draw);
-      budget.new_copies = rp_new_shadow_bos(ps, ctx->st, ctx->v);
+      _Static_assert(MF_MAX_DRAW_TEXTURES <= 32, "fragment texture view capacity");
+      if (ps->nshadow && budget.units) {
+         rp_job_views(ps, copies, false);
+         for (uint32_t u = 0; u < budget.units; u++) {
+            const struct mfcs_texture *bt = &ctx->st->fs.textures[ctx->v->units[u].tex];
+            units[u] = bt->handle ? job_view(bt, 0) : (struct pectin_job_view){0};
+         }
+      }
       budget.shadows = ps->nshadow;
       budget.transient_depth = ps->has_depth && !ps->zs[0].surf.bo;
       budget.transient_stencil = ps->has_stencil && !ps->zs[1].surf.bo;
@@ -7284,34 +7303,35 @@ rp_draw_budget(void *data)
    return budget;
 }
 
-static bool
-rp_draw_texture(struct rp_draw_context *ctx, uint32_t u)
+static void
+rp_draw_trace_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding)
 {
+   const struct rp_draw_context *ctx = data;
    const struct mfrp_draw_state *st = ctx->st;
    struct mfrp_pipeline *p = st->pipeline;
    const struct rp_unit *un = &ctx->v->units[u];
    const struct mfcs_texture *bt = &st->fs.textures[un->tex];
-   const struct pectin_tmu_binding binding = pectin_draw_texture(*un, bt, ctx->samplers, p->fs.read_only);
-   if (binding.format == UINT8_MAX) {
+   if (!binding) {
       snprintf(ctx->err, ctx->err_size, "%s: texture %u changed format", p->name, un->tex);
-      return false;
+      return;
    }
    if (g_log) {
-      const struct sampler_key *sk = binding.sampled ? &ctx->samplers[un->smp] : NULL;
+      const struct sampler_key *sk = binding->sampled ? &ctx->samplers[un->smp] : NULL;
       logf_("mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
             u, un->tex, bt->pixel_format, bt->width, bt->height, bt->pitch, bt->offset, bt->handle,
             sk ? un->smp : -1, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
             sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
    }
-   struct mfcs_texture bt_eff = *bt;
-   bt_eff.owned_bo = binding.owned_bo;
-   bt_eff.levels = binding.levels;
+}
+
+static void
+rp_draw_bind_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding, const struct mf_surface *surface)
+{
+   struct rp_draw_context *ctx = data;
    struct mf_texture_binding *tb = &ctx->draw.textures[u];
-   tb->surface = rp_shadow(ctx->ps, &bt_eff, binding.format, ctx->err, ctx->err_size);
-   if (!tb->surface)
-      return false;
-   rp_sampler_state(tb, binding.state);
-   return true;
+   tb->surface = surface;
+   if (surface)
+      rp_sampler_state(tb, binding->state);
 }
 
 #if 0 /* Retain the previous draw path for upstream comparison. */
@@ -7462,8 +7482,6 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
       return rp_split(ps, step == RP_DRAW_SPLIT_RESOURCES ? MF_RP_RESOURCE : MF_RP_LIST, ctx->err, ctx->err_size);
 #endif
 
-   case RP_DRAW_BIND_TEXTURE:
-      return rp_draw_texture(ctx, arg);
    case RP_DRAW_BUFFERS:
       d->num_textures = ctx->v->nunits;
       return ps->job.bo_count + mf_job_draw_new_bos(&ps->job, d);
@@ -7554,8 +7572,10 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
+      .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture,
    };
-   return pectin_render_encode(batch, &ctx, &ops);
+   struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
+   return pectin_render_encode(batch, &ctx, &ops, &request, &shadow_ops);
 }
 
 /* Consult exactly the bytes the GPU reads: arena uploads for setBytes,

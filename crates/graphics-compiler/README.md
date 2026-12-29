@@ -36,10 +36,16 @@ fragment inputs, a matching vertex program can avoid starting a worker. Once com
 the actual fragment programs for compatibility. Only successful completed variants with matching vertex
 bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 
-[Shadow selection](src/shadow/cache.rs) identifies a reusable pinned texture or requests a new layout.
-[Reservation](src/shadow.rs) applies eviction, wrapping, allocation, copy and pin rules while that lock stays held.
-The caller records a miss before attempting a new allocation and counts a reused entry only after pinning succeeds.
-Render passes can defer copies. Compute requests finish them before the texture is used.
+[Texture binding](src/texture/tmu.rs) selects the sampler, format and mip count before looking up a copy.
+The render pass estimates space before a split by counting each missing unit without checking format.
+When binding a unit, it checks format against the copies still in the current job. Compute units share a
+completed copy within the dispatch. Each unit keeps its own sampler state.
+
+Both paths call [shadow acquisition](src/shadow_ffi/acquisition.rs) under the compiler lock. Rust selects
+an entry, runs the [reservation](src/shadow.rs) and publishes any new pin using the actual pooled buffer size.
+Native code records a miss before allocation and counts a reused entry only after pinning succeeds. It retains
+the V3D surfaces and GPU buffer handles. Render can defer a copy until the job needs it. Compute finishes the
+copy before binding its surface and releases only the acquired slots if a later unit fails.
 The compiler and V3D use the same [Rust layout functions](../graphics-layout/src/image.rs) for blocks, stencil
 storage, mip chains and tiled surfaces.
 

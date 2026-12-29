@@ -813,6 +813,8 @@ struct pectin_draw_inputs {
    uint32_t width, height, mip_used, raster, targets, attributes;
    uint32_t vertex_buffers, fragment_buffers, vertex_textures, fragment_textures;
    bool vertex_read_only, fragment_read_only, tracing, logging, software, has_zs, has_depth, has_stencil;
+   const struct rp_unit *units;
+   const struct sampler_key *samplers;
 };
 struct pectin_upload_arena {
    uint32_t count, used, capacity;
@@ -849,7 +851,7 @@ _Static_assert(sizeof(struct mfrp_draw) == 80 && _Alignof(struct mfrp_draw) == 8
                offsetof(struct mfrp_draw, base_instance) == 16 && offsetof(struct mfrp_draw, indexed) == 20 &&
                offsetof(struct mfrp_draw, index_type) == 21 && offsetof(struct mfrp_draw, base_vertex) == 72,
                "mfrp_draw");
-_Static_assert(sizeof(struct pectin_draw_inputs) == 128 && _Alignof(struct pectin_draw_inputs) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_inputs) == 144 && _Alignof(struct pectin_draw_inputs) == 8 &&
                offsetof(struct pectin_draw_inputs, state) == 0 && offsetof(struct pectin_draw_inputs, draw) == 8 &&
                offsetof(struct pectin_draw_inputs, colors) == 16 && offsetof(struct pectin_draw_inputs, formats) == 24 &&
                offsetof(struct pectin_draw_inputs, stride) == 32 && offsetof(struct pectin_draw_inputs, ubos) == 40 &&
@@ -871,7 +873,8 @@ _Static_assert(sizeof(struct pectin_draw_inputs) == 128 && _Alignof(struct pecti
                offsetof(struct pectin_draw_inputs, software) == 124 &&
                offsetof(struct pectin_draw_inputs, has_zs) == 125 &&
                offsetof(struct pectin_draw_inputs, has_depth) == 126 &&
-               offsetof(struct pectin_draw_inputs, has_stencil) == 127,
+               offsetof(struct pectin_draw_inputs, has_stencil) == 127 &&
+               offsetof(struct pectin_draw_inputs, units) == 128 && offsetof(struct pectin_draw_inputs, samplers) == 136,
                "pectin_draw_inputs");
 _Static_assert(sizeof(struct pectin_upload_arena) == 12 && _Alignof(struct pectin_upload_arena) == 4 &&
                offsetof(struct pectin_upload_arena, count) == 0 && offsetof(struct pectin_upload_arena, used) == 4 &&
@@ -891,10 +894,19 @@ struct pectin_stencil_faces;
 struct pectin_metal_raster;
 struct pectin_counter;
 struct pectin_fixed_layout;
+struct pectin_job_view;
+struct pectin_tmu_binding;
+struct pectin_shadow_ops;
+struct mf_surface;
+/* A draw with existing draws, copies and units initializes both budget
+ * prefixes (at most 32 each). Bind only active units, using complete
+ * nonzero texture bindings and initialized argument and inline keys.
+ * Trace accepts null for a format error. Bind borrows its sampler and
+ * retains a surface owned by this pass, or records null on failure. */
 struct pectin_draw_ops {
    void (*stencil)(void *, struct pectin_stencil_step);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
-   struct pectin_draw_budget (*budget)(void *);
+   struct pectin_draw_budget (*budget)(void *, struct pectin_job_view *copies, struct pectin_job_view *units);
    struct pectin_draw_inputs (*inputs)(void *);
    void (*trace_vertex)(void *, bool);
    void (*trace_bindings)(void *, const uint8_t modes[MFCS_MAX_TEXTURES]);
@@ -917,8 +929,10 @@ struct pectin_draw_ops {
    const struct pectin_completion_ops *completion;
    const struct pectin_variant_ops *variants;
    struct pectin_variant_draw (*selection)(void *);
+   void (*trace_texture)(void *, uint32_t unit, const struct pectin_tmu_binding *);
+   void (*bind_texture)(void *, uint32_t unit, const struct pectin_tmu_binding *, const struct mf_surface *);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 184 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 200 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
@@ -930,9 +944,12 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 184 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, raster) == 120 && offsetof(struct pectin_draw_ops, vertex) == 128 &&
                offsetof(struct pectin_draw_ops, slots) == 136 && offsetof(struct pectin_draw_ops, fixed) == 144 &&
                offsetof(struct pectin_draw_ops, split) == 152 && offsetof(struct pectin_draw_ops, completion) == 160 &&
-               offsetof(struct pectin_draw_ops, variants) == 168 && offsetof(struct pectin_draw_ops, selection) == 176,
+               offsetof(struct pectin_draw_ops, variants) == 168 && offsetof(struct pectin_draw_ops, selection) == 176 &&
+               offsetof(struct pectin_draw_ops, trace_texture) == 184 &&
+               offsetof(struct pectin_draw_ops, bind_texture) == 192,
                "pectin_draw_ops");
-bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops);
+bool pectin_render_encode(struct pectin_draw_batch batch, void *context, const struct pectin_draw_ops *ops,
+                          void *request, const struct pectin_shadow_ops *);
 
 /* Comparison archive only. The scripted fixture supplies every step. */
 bool pectin_render_draw_batch(struct pectin_draw_batch batch, void *context,
