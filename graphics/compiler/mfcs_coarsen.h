@@ -488,14 +488,6 @@ static const struct wg_operations wg_ops = {
 };
 #undef WG_OPERATIONS
 
-struct wg_control {
-   bool barrier, in_loop, bad_jump, uneven;
-};
-_Static_assert(sizeof(struct wg_control) == 4 && _Alignof(struct wg_control) == 1 &&
-               offsetof(struct wg_control, barrier) == 0 && offsetof(struct wg_control, in_loop) == 1 &&
-               offsetof(struct wg_control, bad_jump) == 2 && offsetof(struct wg_control, uneven) == 3, "wg_control");
-struct wg_control pectin_workgroup_control(const struct wg_operations *, struct wg_context *);
-
 bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
 nir_def *pectin_cs_grid_guard(const struct wg_operations *, nir_builder *, nir_def *id, nir_def *limit);
 nir_def *pectin_cs_partial_id(const struct wg_operations *, nir_builder *, nir_def *local, const uint32_t whole[3],

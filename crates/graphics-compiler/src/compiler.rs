@@ -506,7 +506,7 @@ pub(crate) struct Usage {
     coarsen_ok: bool,
     has_subgroup: bool,
     has_barrier: bool,
-    bar_in_loop: bool,
+    pub(crate) bar_in_loop: bool,
     bar_if_phi: bool,
 }
 

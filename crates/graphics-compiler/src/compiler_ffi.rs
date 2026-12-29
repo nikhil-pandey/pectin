@@ -103,50 +103,12 @@ unsafe extern "C" fn pectin_cs_finish(
     )
 }
 
-use crate::compiler::{Access, Usage};
+use crate::compiler::Usage;
 
 // SAFETY: Unique value-only export matching mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_cs_thread_limit(usage: Usage, advertised: bool) -> u32 {
     usage.thread_limit(advertised)
-}
-
-use core::ffi::{CStr, c_char};
-
-// SAFETY: Sole value-only implementation of pectin_cs_usage in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_cs_usage(shared: u32, buffers: u32) -> Usage {
-    Usage::new(shared, buffers)
-}
-
-/// # Safety
-/// Pass the shader's exclusively borrowed, initialized usage record.
-// SAFETY: Unique implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_barriers(u: &mut Usage, found: bool, in_loop: bool, bad_jump: bool) {
-    u.barriers(found, in_loop, bad_jump);
-}
-
-/// # Safety
-/// Supply an exclusive initialized record, a valid access tag and either
-/// a null name or a live immutable Mesa string terminated by NUL.
-// SAFETY: Unique implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_track(
-    u: &mut Usage,
-    access: Access,
-    fixed: bool,
-    index: u32,
-    sampler: u32,
-    name: *const c_char,
-) {
-    let name = if name.is_null() {
-        &[][..]
-    } else {
-        // SAFETY: Mesa's static intrinsic name stays live throughout this call.
-        unsafe { CStr::from_ptr(name) }.to_bytes()
-    };
-    u.track(access, fixed.then_some(index), sampler, name);
 }
 
 use crate::pass::Texture;
@@ -155,21 +117,6 @@ use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::mem::MaybeUninit;
 
 use crate::compiler::variant;
-
-/// # Safety
-/// Supply a valid cleanup mode and an exclusive live compute shader. The
-/// callback must apply each Mesa pass synchronously without retaining the
-/// shader or unwinding, and report progress for the optimization passes.
-// SAFETY: Unique implementation of pectin_cs_cleanup in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_cleanup(
-    mode: variant::Cleanup,
-    shader: *mut c_void,
-    apply: unsafe extern "C" fn(*mut c_void, variant::CleanupPass) -> bool,
-) {
-    // SAFETY: The caller lends the shader for this sequence of passes.
-    mode.run(|pass| unsafe { apply(shader, pass) });
-}
 
 // SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
 #[unsafe(no_mangle)]
@@ -538,15 +485,28 @@ use crate::compiler::pipeline::{self, Cache, Create};
 /// # Safety
 /// Supply a live creation context and a synchronous, non-unwinding driver.
 /// A successful translation retains its shader until release or publication.
+/// The creation job and analysis callbacks must meet the requirements of
+/// analysis::Ops::scan for the newly translated template.
 // SAFETY: Unique implementation of pectin_cs_create in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_create(
     ready: bool,
     context: *mut c_void,
     perform: unsafe extern "C" fn(*mut c_void, Create) -> bool,
+    analysis: &crate::coarsen_ffi::analysis::Ops,
 ) -> bool {
-    // SAFETY: All operations use the caller's live context sequentially.
-    pipeline::create(ready, |step| unsafe { perform(context, step) })
+    pipeline::create(ready, |step| {
+        let scan = matches!(step, Create::Scan);
+        // SAFETY: All operations use the caller's live context sequentially.
+        let result = unsafe { perform(context, step) };
+        if scan {
+            // SAFETY: Translation has completed. The template is immutable
+            // and the new pipeline's usage record is still unpublished.
+            unsafe { analysis.scan(context) }
+        } else {
+            result
+        }
+    })
 }
 
 type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;

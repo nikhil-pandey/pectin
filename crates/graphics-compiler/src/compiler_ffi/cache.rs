@@ -34,6 +34,7 @@ pub(super) struct Ops {
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
     apply: unsafe extern "C" fn(*mut c_void, Step, Option<&crate::compiler::Placement>) -> bool,
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
+    analysis: &'static crate::coarsen_ffi::analysis::Ops,
 }
 
 const _: () = {
@@ -44,10 +45,10 @@ const _: () = {
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
-    assert!(offset_of!(Ops, cleanup) == 32);
+    assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
 };
 
 impl Request {
@@ -77,10 +78,15 @@ impl Request {
                 Some((candidate, compiled))
             },
             |step, serial| {
-                let argument = if matches!(step, Cache::Lower) {
-                    key.forbidden(self.exact, self.writes)
-                } else {
-                    serial
+                let argument = match step {
+                    Cache::Lower => key.forbidden(self.exact, self.writes),
+                    Cache::Compile => {
+                        // SAFETY: All lowering and packing has completed.
+                        // Validate this variant and analyze a private clone of
+                        // its template before the backend consumes the shader.
+                        u32::from(unsafe { ops.analysis.uneven(context, ops.cleanup) })
+                    }
+                    _ => serial,
                 };
                 // SAFETY: Insert publishes the node before lowering. Only
                 // Compile and Discard consume the clone, exactly once.

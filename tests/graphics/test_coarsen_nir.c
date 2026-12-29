@@ -1,5 +1,6 @@
 /* Check generated control flow and register-bound values before subsequent
  * V3D optimization. test_partial_groups also executes the lowered NIR. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "barrier_reference.inc"

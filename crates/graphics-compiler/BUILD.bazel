@@ -5,6 +5,7 @@ COMPILER_SRCS = [
     "src/coarsen.rs",
     "src/coarsen/hoist.rs",
     "src/coarsen_ffi.rs",
+    "src/coarsen_ffi/analysis.rs",
     "src/coarsen_ffi/hoist.rs",
     "src/compiler.rs",
     "src/compiler/dispatch.rs",

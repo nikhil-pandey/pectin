@@ -283,6 +283,7 @@ is_wg_barrier(const nir_instr *instr)
 
 #include "mfcs_coarsen.h"
 
+#if 0 /* Rust collects resource and control-flow information while creating the pipeline. */
 /* Project Mesa instructions into the resource operands needed by the Rust planner. */
 static void
 scan_template(struct mfcs_pipeline *p)
@@ -353,6 +354,167 @@ scan_template(struct mfcs_pipeline *p)
       }
    }
 }
+#endif
+
+/* Resume the same function, block and instruction walk as nir_foreach_*.
+ * Both template resource scans and fragment field discovery are read-only. */
+struct shader_scan {
+   nir_shader *shader;
+   nir_function *function;
+   nir_block *block;
+   nir_instr *instruction;
+};
+
+static nir_function_impl *
+scan_next_function(struct shader_scan *scan)
+{
+   if (!scan->function)
+      scan->function = nir_foreach_function_with_impl_first(scan->shader);
+   else if (!nir_foreach_function_with_impl_next(&scan->function))
+      return NULL;
+   if (!scan->function)
+      return NULL;
+   nir_function_impl *impl = scan->function->impl;
+   scan->block = nir_start_block(impl);
+   scan->instruction = nir_block_first_instr(scan->block);
+   return impl;
+}
+
+static nir_instr *
+scan_next_instruction(struct shader_scan *scan)
+{
+   while (scan->block) {
+      if (scan->instruction) {
+         nir_instr *instr = scan->instruction;
+         scan->instruction = nir_instr_next(instr);
+         return instr;
+      }
+      scan->block = nir_block_cf_tree_next(scan->block);
+      if (scan->block)
+         scan->instruction = nir_block_first_instr(scan->block);
+   }
+   return NULL;
+}
+
+struct cs_scan {
+   struct shader_scan walk;
+   struct wg_context workgroup;
+};
+
+struct cs_scan_source {
+   struct cs_scan *cursor;
+   nir_shader *shader;
+   struct pectin_cs_usage *usage;
+   uint32_t shared, buffers;
+};
+
+struct cs_access {
+   const char *name;
+   uint32_t index, sampler;
+   uint8_t op;
+   bool fixed;
+};
+
+struct pectin_cs_analysis {
+   const struct wg_operations *workgroup;
+   struct cs_scan_source (*template_source)(void *);
+   struct cs_scan_source (*divergence_source)(void *);
+   struct wg_context *(*function)(struct cs_scan *, bool);
+   bool (*access)(struct cs_scan *, struct cs_access *);
+   void (*release)(void *);
+};
+
+_Static_assert(sizeof(struct cs_scan_source) == 32 && _Alignof(struct cs_scan_source) == 8 &&
+               offsetof(struct cs_scan_source, cursor) == 0 && offsetof(struct cs_scan_source, shader) == 8 &&
+               offsetof(struct cs_scan_source, usage) == 16 && offsetof(struct cs_scan_source, shared) == 24 &&
+               offsetof(struct cs_scan_source, buffers) == 28, "cs_scan_source");
+_Static_assert(sizeof(struct cs_access) == 24 && _Alignof(struct cs_access) == 8 &&
+               offsetof(struct cs_access, name) == 0 && offsetof(struct cs_access, index) == 8 &&
+               offsetof(struct cs_access, sampler) == 12 && offsetof(struct cs_access, op) == 16 &&
+               offsetof(struct cs_access, fixed) == 17, "cs_access");
+_Static_assert(sizeof(struct pectin_cs_analysis) == 48 && _Alignof(struct pectin_cs_analysis) == 8 &&
+               offsetof(struct pectin_cs_analysis, workgroup) == 0 && offsetof(struct pectin_cs_analysis, template_source) == 8 &&
+               offsetof(struct pectin_cs_analysis, divergence_source) == 16 && offsetof(struct pectin_cs_analysis, function) == 24 &&
+               offsetof(struct pectin_cs_analysis, access) == 32 && offsetof(struct pectin_cs_analysis, release) == 40,
+               "pectin_cs_analysis");
+
+static const struct pectin_cs_analysis cs_analysis;
+
+static struct wg_context *
+cs_next_function(struct cs_scan *scan, bool divergence)
+{
+   nir_function_impl *impl = scan_next_function(&scan->walk);
+   if (!impl)
+      return NULL;
+   scan->workgroup = (struct wg_context){ .impl = impl, .scan = divergence ? WG_DIVERGENCE : WG_BARRIERS };
+   return &scan->workgroup;
+}
+
+static bool
+cs_next_access(struct cs_scan *scan, struct cs_access *out)
+{
+   nir_instr *instr;
+   while ((instr = scan_next_instruction(&scan->walk))) {
+      if (instr->type == nir_instr_type_tex) {
+         nir_tex_instr *t = nir_instr_as_tex(instr);
+         const uint8_t op = t->op == nir_texop_txs || t->op == nir_texop_query_levels ? PECTIN_CS_QUERY
+                          : t->op == nir_texop_txf || t->op == nir_texop_txf_ms ? PECTIN_CS_FETCH
+                          : PECTIN_CS_SAMPLE;
+         *out = (struct cs_access){ .op = op, .fixed = true, .index = t->texture_index,
+                                   .sampler = op == PECTIN_CS_SAMPLE ? t->sampler_index : 0 };
+         return true;
+      }
+      if (instr->type != nir_instr_type_intrinsic)
+         continue;
+      nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+      const nir_src *index = NULL;
+      const char *name = NULL;
+      uint8_t op;
+      switch (in->intrinsic) {
+      case nir_intrinsic_load_ubo:
+      case nir_intrinsic_load_ssbo:
+      case nir_intrinsic_get_ssbo_size:
+         op = PECTIN_CS_BUFFER_READ;
+         index = &in->src[0];
+         break;
+      case nir_intrinsic_store_ssbo:
+      case nir_intrinsic_ssbo_atomic:
+      case nir_intrinsic_ssbo_atomic_swap:
+         op = PECTIN_CS_BUFFER_WRITE;
+         index = &in->src[in->intrinsic == nir_intrinsic_store_ssbo ? 1 : 0];
+         break;
+      case nir_intrinsic_image_store:
+         op = PECTIN_CS_IMAGE_STORE;
+         index = &in->src[0];
+         break;
+      case nir_intrinsic_load_local_invocation_id:
+      case nir_intrinsic_load_local_invocation_index:
+      case nir_intrinsic_load_workgroup_id:
+      case nir_intrinsic_load_num_workgroups:
+      case nir_intrinsic_load_workgroup_size:
+      case nir_intrinsic_barrier:
+      case nir_intrinsic_load_shared:
+      case nir_intrinsic_store_shared:
+         op = PECTIN_CS_LOCAL;
+         break;
+      case nir_intrinsic_load_subgroup_id:
+      case nir_intrinsic_load_num_subgroups:
+      case nir_intrinsic_load_subgroup_invocation:
+      case nir_intrinsic_load_subgroup_size:
+         op = PECTIN_CS_SUBGROUP;
+         break;
+      default:
+         op = PECTIN_CS_OTHER;
+         name = nir_intrinsic_infos[in->intrinsic].name;
+         break;
+      }
+      const bool fixed = index && nir_src_is_const(*index);
+      *out = (struct cs_access){ .name = name, .op = op, .fixed = fixed,
+                                .index = fixed ? (uint32_t)nir_src_as_uint(*index) : 0 };
+      return true;
+   }
+   return false;
+}
 
 struct mfcs_pipeline *
 mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
@@ -372,7 +534,17 @@ struct cs_creation {
    char *err;
    size_t err_size;
    struct mfcs_pipeline *pipeline;
+   struct cs_scan scan;
 };
+
+static struct cs_scan_source
+cs_template_source(void *storage)
+{
+   struct cs_creation *job = storage;
+   struct mfcs_pipeline *p = job->pipeline;
+   job->scan.walk = (struct shader_scan){ .shader = p->tmpl };
+   return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
+}
 
 static bool
 cs_create_step(void *context, uint8_t step)
@@ -429,8 +601,11 @@ cs_create_step(void *context, uint8_t step)
       break;
    case CS_PIPELINE_SCAN:
       snprintf(p->name, sizeof(p->name), "%s", name);
+#if 0 /* The creation driver collects usage after copying the name. */
       scan_template(p);
       return p->usage.bar_in_loop;
+#endif
+      break;
    case CS_PIPELINE_PRINT_SHADER:
       if (g_log && getenv("MFCS_LOG_NIR"))
          nir_print_shader(p->tmpl, g_log);
@@ -455,7 +630,7 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
-   return pectin_cs_create(g_ok, &job, cs_create_step) ? job.pipeline : NULL;
+   return pectin_cs_create(g_ok, &job, cs_create_step, &cs_analysis) ? job.pipeline : NULL;
 }
 
 struct mfcs_pipeline *
@@ -1090,6 +1265,7 @@ cs_cleanup_pass(void *shader, uint8_t pass)
    return progress;
 }
 
+#if 0 /* The Rust cache driver analyzes a separate clone before compilation. */
 /* does a loop run for a different number of rounds from thread to thread? */
 static bool
 cs_has_uneven_loop(const nir_shader *tmpl)
@@ -1104,6 +1280,35 @@ cs_has_uneven_loop(const nir_shader *tmpl)
    ralloc_free(c);
    return yes;
 }
+
+#endif
+
+static struct cs_scan_source
+cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
+{
+   nir_shader *shader = nir_shader_clone(NULL, tmpl);
+   scan->walk = (struct shader_scan){ .shader = shader };
+   return (struct cs_scan_source){ .cursor = scan, .shader = shader };
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON
+bool pectin_test_cs_scan(const struct pectin_cs_analysis *, void *job);
+bool pectin_test_cs_uneven(const struct pectin_cs_analysis *, struct cs_scan_source, bool (*cleanup)(void *, uint8_t));
+
+static void
+scan_template(struct mfcs_pipeline *p)
+{
+   struct cs_creation job = { .pipeline = p };
+   pectin_test_cs_scan(&cs_analysis, &job);
+}
+
+static bool
+cs_has_uneven_loop(const nir_shader *tmpl)
+{
+   struct cs_scan scan;
+   return pectin_test_cs_uneven(&cs_analysis, cs_clone_for_divergence(&scan, tmpl), cs_cleanup_pass);
+}
+#endif
 
 static bool
 lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
@@ -1126,6 +1331,7 @@ struct variant_context {
    struct lower_ctx lc;
    uint32_t tex32;
    uint64_t lower_start;
+   struct cs_scan scan;
    char *err;
    size_t err_size;
 };
@@ -1252,18 +1458,38 @@ cs_describe_variant(void *context)
    return (struct pectin_cs_program){variant, ctx->s, &ctx->s->info.shared_size};
 }
 
+static struct cs_scan_source
+cs_divergence_source(void *storage)
+{
+   struct variant_context *ctx = storage;
+   nir_shader *s = ctx->s;
+   s->info.num_textures = ctx->v->nunits;
+   s->info.num_images = 0;
+   s->info.workgroup_size_variable = false;
+   nir_validate_shader(s, "mfcs");
+   return cs_clone_for_divergence(&ctx->scan, ctx->p->tmpl);
+}
+
+static const struct pectin_cs_analysis cs_analysis = {
+   .workgroup = &wg_ops, .template_source = cs_template_source, .divergence_source = cs_divergence_source,
+   .function = cs_next_function, .access = cs_next_access, .release = ralloc_free,
+};
+
 static bool
-cs_compile_variant(struct variant_context *ctx)
+cs_compile_variant(struct variant_context *ctx, bool uneven)
 {
    struct variant *v = ctx->v;
    struct mfcs_pipeline *p = ctx->p;
    const struct variant_key *key = ctx->key;
    nir_shader *s = ctx->s;
+#if 0 /* Validation and divergence analysis have completed in the cache driver. */
    s->info.num_textures = v->nunits;
    s->info.num_images = 0;
    s->info.workgroup_size_variable = false;
    nir_validate_shader(s, "mfcs");
    v->uneven = cs_has_uneven_loop(p->tmpl);
+#endif
+   v->uneven = uneven;
    mf_perf_record_setup(0, mf_perf_now_ns() - ctx->lower_start);
    v->ok = mf_compute_compile(&g_dev, s, ctx->tex32, &v->cp, g_log);
    if (!v->ok) {
@@ -1313,7 +1539,7 @@ cs_cache_step(void *context, uint8_t step, uint32_t argument)
       NIR_PASS(_, ctx->s, nir_shader_instructions_pass, pack_16bit_shared_io, nir_metadata_control_flow, NULL);
       break;
    case CS_CACHE_COMPILE:
-      return cs_compile_variant(ctx);
+      return cs_compile_variant(ctx, argument != 0);
    default: abort();
    }
    return true;
@@ -1337,7 +1563,7 @@ cs_release_step(void *context, uint8_t step, uint32_t unused)
 
 static const struct pectin_cs_cache_ops cs_cache_ops = {
    .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
-   .apply = apply_variant_step, .cleanup = cs_cleanup_pass,
+   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis,
 };
 
 static struct pectin_cs_request
@@ -2813,9 +3039,7 @@ struct rp_fragment {
    const struct rp_key *key;
    struct rp_stage stage;
    uint8_t digest[32];
-   nir_function *function;
-   nir_block *block;
-   nir_instr *instruction;
+   struct shader_scan scan;
 };
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8, "fragment constants");
@@ -3365,35 +3589,20 @@ rp_begin_fragment(void *storage, struct mfrp_pipeline *p, const struct rp_varian
    };
 }
 
-/* Resume the same function, block and instruction walk as nir_foreach_*.
- * No graph edits take place while the translator collects the loads. */
 static bool
 rp_next_fragment_load(void *context, struct pectin_fragment_load *load)
 {
    struct rp_fragment *ctx = context;
-   if (!ctx->function) {
-      ctx->function = nir_foreach_function_with_impl_first(ctx->stage.tmpl);
-      if (!ctx->function)
-         return false;
-      ctx->block = nir_start_block(ctx->function->impl);
-      ctx->instruction = nir_block_first_instr(ctx->block);
-   }
-   for (;;) {
-      while (ctx->instruction) {
-         nir_instr *instr = ctx->instruction;
-         ctx->instruction = nir_instr_next(instr);
+   struct shader_scan *scan = &ctx->scan;
+   scan->shader = ctx->stage.tmpl;
+   do {
+      nir_instr *instr;
+      while ((instr = scan_next_instruction(scan))) {
          if (instr->type == nir_instr_type_intrinsic && rp_fragment_load(nir_instr_as_intrinsic(instr), load))
             return true;
       }
-      ctx->block = nir_block_cf_tree_next(ctx->block);
-      if (!ctx->block) {
-         nir_function_impl *impl = nir_foreach_function_with_impl_next(&ctx->function);
-         if (!impl)
-            return false;
-         ctx->block = nir_start_block(impl);
-      }
-      ctx->instruction = nir_block_first_instr(ctx->block);
-   }
+   } while (scan_next_function(scan));
+   return false;
 }
 
 static void

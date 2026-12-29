@@ -647,20 +647,12 @@ impl<'a> Pass<'a> {
 // Scan template barriers before scheduling. The separate post-LCSSA scan
 // reports divergent exits, including loops below branches and other loops.
 #[derive(Default)]
-#[repr(C)]
 pub(crate) struct Control {
-    barrier: bool,
-    in_loop: bool,
-    bad_jump: bool,
-    uneven: bool,
+    pub(crate) barrier: bool,
+    pub(crate) in_loop: bool,
+    pub(crate) bad_jump: bool,
+    pub(crate) uneven: bool,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Control>() == 4 && align_of::<Control>() == 1);
-    assert!(offset_of!(Control, barrier) == 0 && offset_of!(Control, in_loop) == 1);
-    assert!(offset_of!(Control, bad_jump) == 2 && offset_of!(Control, uneven) == 3);
-};
 
 impl Control {
     fn include(&mut self, child: Self) {

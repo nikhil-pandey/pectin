@@ -618,23 +618,23 @@ compare_creation(void)
       CS_PIPELINE_SCAN, CS_PIPELINE_PRINT_SHADER, CS_PIPELINE_LOG,
    };
    struct pipeline_trace t = {.fail = UINT8_MAX};
-   assert(pectin_cs_create(true, &t, pipeline_step));
+   assert(pectin_test_cs_create(true, &t, pipeline_step));
    assert(t.count == sizeof(success) && !memcmp(t.steps, success, sizeof(success)));
    t = (struct pipeline_trace){.fail = CS_PIPELINE_SCAN};
-   assert(pectin_cs_create(true, &t, pipeline_step));
+   assert(pectin_test_cs_create(true, &t, pipeline_step));
    assert(t.count == 6 && !memcmp(t.steps, success, 5) && t.steps[5] == CS_PIPELINE_LOG);
    t = (struct pipeline_trace){.fail = CS_PIPELINE_IS_KERNEL};
-   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(!pectin_test_cs_create(true, &t, pipeline_step));
    assert(t.count == 7 && !memcmp(t.steps, success, 4) && t.steps[4] == CS_PIPELINE_WRONG_STAGE &&
           t.steps[5] == CS_PIPELINE_RELEASE_SHADER && t.steps[6] == CS_PIPELINE_FREE);
    t = (struct pipeline_trace){.fail = CS_PIPELINE_TRANSLATE};
-   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(!pectin_test_cs_create(true, &t, pipeline_step));
    assert(t.count == 4 && !memcmp(t.steps, success, 3) && t.steps[3] == CS_PIPELINE_FREE);
    t = (struct pipeline_trace){.fail = CS_PIPELINE_ALLOCATE};
-   assert(!pectin_cs_create(true, &t, pipeline_step));
+   assert(!pectin_test_cs_create(true, &t, pipeline_step));
    assert(t.count == 2 && !memcmp(t.steps, success, 2));
    t = (struct pipeline_trace){0};
-   assert(!pectin_cs_create(false, &t, pipeline_step));
+   assert(!pectin_test_cs_create(false, &t, pipeline_step));
    assert(t.count == 1 && t.steps[0] == CS_PIPELINE_NO_BACKEND);
 }
 

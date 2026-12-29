@@ -211,8 +211,6 @@ impl Variant {
     }
 }
 
-#[repr(u8)]
-#[expect(dead_code, reason = "Cleanup modes are supplied by mfcs.c")]
 pub(crate) enum Cleanup {
     Divergence,
     Hoist,

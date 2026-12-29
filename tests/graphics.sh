@@ -89,7 +89,7 @@ for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     v3d=("$out/lib/libmfv3d.a")
     if [[ $name == mip_cache ]]; then v3d=("${v3d_comparison[@]}"); fi
     if [[ $name == mip_cache || $name == depth_stencil || $name == open_passes ||
-          $name == attributes_nir || $name == variant_nir ]]; then
+          $name == attributes_nir || $name == variant_nir || $name == coarsen_nir ]]; then
         compiler="$compiler_comparison"
     fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \

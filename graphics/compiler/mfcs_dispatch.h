@@ -42,13 +42,15 @@ _Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs
                offsetof(struct pectin_cs_usage, bar_in_loop) == 28 &&
                offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
 
-struct pectin_cs_usage pectin_cs_usage(uint32_t shared_size, uint32_t buffers);
 uint32_t pectin_cs_thread_limit(struct pectin_cs_usage, bool advertised);
 /* Only compilation can fail. Visit the bindings under g_lock before compiling. */
 enum { CS_DRAIN, CS_WAIT_BUFFER, CS_WAIT_TEXTURE, CS_COMPILE_BOX };
+#ifdef PECTIN_COMPILER_COMPARISON
+struct pectin_cs_usage pectin_cs_usage(uint32_t shared_size, uint32_t buffers);
 void pectin_cs_barriers(struct pectin_cs_usage *, bool found, bool in_loop, bool bad_jump);
 void pectin_cs_track(struct pectin_cs_usage *, uint8_t access, bool fixed, uint32_t index,
                      uint32_t sampler, const char *name);
+#endif
 
 struct pectin_cs_size {
    uint32_t axis[3];
@@ -110,12 +112,10 @@ _Static_assert(sizeof(struct pectin_cs_step) == 12 && _Alignof(struct pectin_cs_
 
 /* Apply each pass synchronously to the private clone. Optimization passes
  * report progress so Rust can repeat the full sequence until stable. */
-enum { CS_CLEANUP_DIVERGENCE, CS_CLEANUP_HOIST };
 enum {
    CS_LOWER_VARS_TO_SSA, CS_COPY_PROP, CS_REMOVE_PHIS, CS_CONSTANT_FOLDING, CS_DEAD_CF,
    CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES,
 };
-void pectin_cs_cleanup(uint8_t mode, void *shader, bool (*apply)(void *, uint8_t pass));
 
 /* All callbacks are synchronous. Only translation acquires the compiler
  * lock during creation. The scan reports a barrier in a loop. */
@@ -124,7 +124,11 @@ enum {
    CS_PIPELINE_IS_KERNEL, CS_PIPELINE_WRONG_STAGE, CS_PIPELINE_RELEASE_SHADER, CS_PIPELINE_FREE,
    CS_PIPELINE_SCAN, CS_PIPELINE_PRINT_SHADER, CS_PIPELINE_LOG,
 };
-bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
+struct pectin_cs_analysis;
+bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t), const struct pectin_cs_analysis *);
+#ifdef PECTIN_COMPILER_COMPARISON
+bool pectin_test_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
+#endif
 
 /* Walk a pipeline's private list under the compiler lock. The cursor saves
  * the successor before returning a live, fully initialized key or NULL.
@@ -162,6 +166,7 @@ struct pectin_cs_cache_ops {
    struct pectin_cs_program (*describe)(void *);
    bool (*apply)(void *, struct pectin_cs_step, const struct pectin_cs_placement *);
    bool (*cleanup)(void *, uint8_t pass);
+   const struct pectin_cs_analysis *analysis;
 };
 _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_cs_request) == 8 &&
                offsetof(struct pectin_cs_request, context) == 0 && offsetof(struct pectin_cs_request, current) == 8 &&
@@ -171,10 +176,10 @@ _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 40 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 48 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
                offsetof(struct pectin_cs_cache_ops, next) == 0 && offsetof(struct pectin_cs_cache_ops, perform) == 8 &&
                offsetof(struct pectin_cs_cache_ops, describe) == 16 && offsetof(struct pectin_cs_cache_ops, apply) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 32, "pectin_cs_cache_ops");
+               offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40, "pectin_cs_cache_ops");
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 
 bool pectin_cs_imageblock_size(uint32_t components, uint32_t bits, uint64_t offset);

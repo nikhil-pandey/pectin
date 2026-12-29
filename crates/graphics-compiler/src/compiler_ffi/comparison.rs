@@ -2,13 +2,65 @@
 
 use super::{CacheStep, NextVariant, Plan, VariantKey, cache};
 use super::{JobView, Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
+use crate::compiler::Access;
 use crate::compiler::pipeline;
 use crate::compiler::variant::{Step, Variant};
 use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::ffi::c_void;
+use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
+
+// SAFETY: Sole value-only implementation of pectin_cs_usage in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_cs_usage(shared: u32, buffers: u32) -> Usage {
+    Usage::new(shared, buffers)
+}
+
+/// # Safety
+/// Pass the shader's exclusively borrowed, initialized usage record.
+// SAFETY: Unique implementation matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_barriers(u: &mut Usage, found: bool, in_loop: bool, bad_jump: bool) {
+    u.barriers(found, in_loop, bad_jump);
+}
+
+/// # Safety
+/// Supply an exclusive initialized record, a valid access tag and either
+/// a null name or a live immutable Mesa string terminated by NUL.
+// SAFETY: Unique implementation matching mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_track(
+    u: &mut Usage,
+    access: Access,
+    fixed: bool,
+    index: u32,
+    sampler: u32,
+    name: *const c_char,
+) {
+    let name = if name.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: Mesa's static intrinsic name stays live throughout this call.
+        unsafe { CStr::from_ptr(name) }.to_bytes()
+    };
+    u.track(access, fixed.then_some(index), sampler, name);
+}
+
+/// # Safety
+/// The comparison's callback owns its trace and simulates the scan result.
+/// It may neither retain temporaries nor unwind.
+// SAFETY: Sole comparison entry for the pipeline creation sequence.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_cs_create(
+    ready: bool,
+    context: *mut c_void,
+    perform: unsafe extern "C" fn(*mut c_void, pipeline::Create) -> bool,
+) -> bool {
+    // SAFETY: The trace remains exclusive throughout the sequence.
+    pipeline::create(ready, |step| unsafe { perform(context, step) })
+}
 
 /// # Safety
 /// Supply the synchronous submission context and callbacks required by run_box.
