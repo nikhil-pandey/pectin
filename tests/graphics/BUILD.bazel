@@ -26,6 +26,12 @@ METAL_RUST_HEADERS = {
     "transfer": [],
 }
 
+METAL_TEST_DEFINES = {
+    "arguments_c": ["PECTIN_METAL_RENDER_REFERENCE"],
+    "geometry_c": ["PECTIN_METAL_RENDER_REFERENCE"],
+    "transfer_rust": ["PECTIN_RUST_METAL_TEXTURE"],
+}
+
 [
     cc_test(
         name = component + "_" + implementation,
@@ -43,9 +49,7 @@ METAL_RUST_HEADERS = {
             ":sanitize": ["asan"],
             "//conditions:default": [],
         }),
-        local_defines = [
-            "PECTIN_RUST_METAL_TEXTURE" if component == "transfer" else "PECTIN_RUST_METAL_RENDER",
-        ] if implementation == "rust" else [],
+        local_defines = METAL_TEST_DEFINES.get(component + "_" + implementation, []),
         visibility = ["//crates/graphics-metal:__pkg__"],
         deps = ["//crates/graphics-metal:device"] if implementation == "rust" else [],
     )

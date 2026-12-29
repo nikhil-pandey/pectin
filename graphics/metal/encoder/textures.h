@@ -1,5 +1,5 @@
 #pragma once
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../../crates/graphics-metal/native/encoder.h"
 #endif
 
@@ -31,7 +31,7 @@ static void pectin_set_textures(PectinEncoderTextures *set, PectinTextureStage s
                                 NSUInteger first, NSUInteger count, const id *textures) {
     const bool fragment = stage == PECTIN_BIND_FRAGMENT;
     const unsigned limit = fragment ? PECTIN_FRAGMENT_TEXTURES : PECTIN_VERTEX_TEXTURES;
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     count = pectin_metal_texture_count(first, count, limit);
     if (!count) return;
 #else

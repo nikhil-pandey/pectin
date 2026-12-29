@@ -11,15 +11,18 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets geometry transfer integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster arguments desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets transfer integral display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
 done
-# Repeat the argument and vertex record workloads through the plug-in's encoder.
+# Run the same argument and vertex workloads against the retained C and plug-in encoders.
 for name in arguments geometry; do
+    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
+        -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
+    "./$name"
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-        -DPECTIN_RUST_METAL_RENDER "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" \
+        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" \
         "$out/lib/libpectin_graphics_metal_device.a" -o "${name}_rust"
     "./${name}_rust"
 done

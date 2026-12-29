@@ -14,7 +14,7 @@ typedef struct PectinGeometry {
     bool packed;
 } PectinGeometry;
 
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../../crates/graphics-metal/native/encoder.h"
 _Static_assert(sizeof(PectinGeometry) == 16 && _Alignof(PectinGeometry) == 4 &&
                offsetof(PectinGeometry, kind) == 0 && offsetof(PectinGeometry, stride) == 4 &&
@@ -25,7 +25,7 @@ _Static_assert(sizeof(PectinGeometry) == 16 && _Alignof(PectinGeometry) == 4 &&
 
 static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t length, bool packed) {
     if (!config || length < 3) return (PectinGeometry){0};
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     return pectin_metal_geometry(config[2], packed);
 #else
     switch (config[2]) {
@@ -39,7 +39,7 @@ static inline PectinGeometry pectin_geometry(const uint8_t *config, size_t lengt
 
 static inline const uint8_t *pectin_record_at(PectinGeometry layout, const uint8_t *base,
                                                size_t bytes, size_t index) {
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!base) return NULL;
     const PectinMetalRecord record = pectin_metal_record(bytes, 0, index, layout.stride, layout.stride);
     return record.valid ? base + record.offset : NULL;
@@ -51,6 +51,15 @@ static inline const uint8_t *pectin_record_at(PectinGeometry layout, const uint8
 
 static inline bool pectin_vertex(PectinGeometry layout, const uint8_t *base, size_t bytes,
                                  size_t index, float pos[4], float uv0[2], float uv1[2], float color[4]) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinMetalVertex vertex = pectin_metal_vertex(layout, base, bytes, index);
+    if (!vertex.valid) return false;
+    memcpy(pos, vertex.position, sizeof(vertex.position));
+    memcpy(uv0, vertex.texture0, sizeof(vertex.texture0));
+    memcpy(uv1, vertex.texture1, sizeof(vertex.texture1));
+    memcpy(color, vertex.color, sizeof(vertex.color));
+    return true;
+#else
     const uint8_t *v = pectin_record_at(layout, base, bytes, index);
     if (!v) return false;
     if (layout.kind == PECTIN_SURFACE_VERTEX) {
@@ -72,6 +81,7 @@ static inline bool pectin_vertex(PectinGeometry layout, const uint8_t *base, siz
         for (int i = 0; i < 4; ++i) color[i] = channels[i];
     }
     return true;
+#endif
 }
 
 static inline float pectin_point_size(PectinGeometry layout, const uint8_t *base, size_t bytes,

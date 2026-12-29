@@ -166,7 +166,7 @@ pub(crate) fn texture_count(first: usize, count: usize, limit: usize) -> usize {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct Geometry {
     pub kind: u32,
     pub stride: u32,

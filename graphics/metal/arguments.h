@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/encoder.h"
 #endif
 
@@ -11,7 +11,7 @@
 enum { PECTIN_ARGUMENT_BYTES = 512, PECTIN_ARGUMENT_ALIGN = 8 };
 
 static inline size_t pectin_argument_offset(size_t offset, size_t element) {
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     return pectin_metal_argument_offset(offset, element, PECTIN_ARGUMENT_BYTES, false);
 #else
     if (element > (SIZE_MAX - offset) / PECTIN_ARGUMENT_BYTES) return SIZE_MAX;
@@ -20,7 +20,7 @@ static inline size_t pectin_argument_offset(size_t offset, size_t element) {
 }
 
 static inline uint8_t *pectin_argument_slot(void *bytes, size_t length, size_t offset, size_t index) {
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!bytes) return NULL;
     const PectinMetalRecord record = pectin_metal_record(length, offset, index, sizeof(uint64_t), sizeof(uint64_t));
     return record.valid ? (uint8_t *)bytes + record.offset : NULL;
@@ -32,7 +32,7 @@ static inline uint8_t *pectin_argument_slot(void *bytes, size_t length, size_t o
 
 // A field of a record that a shader's struct describes
 static inline uint8_t *pectin_argument_at(void *bytes, size_t length, size_t offset, size_t field, size_t size) {
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!bytes) return NULL;
     const PectinMetalRecord record = pectin_metal_record(length, offset, field, 1, size);
     return record.valid ? (uint8_t *)bytes + record.offset : NULL;
@@ -54,7 +54,7 @@ typedef struct {
 
 enum { PECTIN_SAMPLER_TAG = 0x534d };
 
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/sampler.h"
 
 static inline uint64_t pectin_sampler_id(const PectinSampler *s) {
@@ -115,7 +115,7 @@ static inline unsigned pectin_texture_slot(uint64_t id) {
 // The device holds its lock until lookup has also retained the result.
 // Entries themselves do not own a retain on textures.
 static inline uint64_t pectin_publish_texture(PectinTextureTable *table, void *object) {
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     _Static_assert(PECTIN_TEXTURE_SLOTS == 4096, "Metal texture identifier slot width");
     const uint64_t id = pectin_metal_texture_id(++table->issued);
     const unsigned index = pectin_texture_slot(id);

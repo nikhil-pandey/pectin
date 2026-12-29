@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../../crates/graphics-metal/native/encoder.h"
 #endif
 
@@ -21,7 +21,7 @@ static inline const uint8_t *pectin_inline_bytes(const PectinInlineData *slot) {
 
 static inline void pectin_inline_copy(PectinInlineData *slot, const void *bytes, size_t length) {
     slot->length = 0;
-#ifdef PECTIN_RUST_METAL_RENDER
+#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!bytes) return;
     const PectinMetalInlineCopy copy = pectin_metal_inline_copy(length, slot->capacity, sizeof(slot->local));
     if (copy == PectinInlineEmpty) return;

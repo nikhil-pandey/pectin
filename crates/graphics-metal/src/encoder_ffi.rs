@@ -5,6 +5,8 @@
 )]
 
 use crate::encoder::{self, ArrayElement, DecodedSampler, Geometry, InlineCopy, Record, Sampler};
+use crate::recording::{self, Pointer};
+use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
@@ -25,7 +27,25 @@ const _: () = {
     assert!(offset_of!(Geometry, kind) == 0 && offset_of!(Geometry, stride) == 4);
     assert!(offset_of!(Geometry, color_offset) == 8 && offset_of!(Geometry, packed) == 12);
     assert!(size_of::<InlineCopy>() == 1);
+    assert!(size_of::<Pointer>() == 16 && align_of::<Pointer>() == 8);
+    assert!(offset_of!(Pointer, max_count) == 0 && offset_of!(Pointer, width) == 8);
+    assert!(offset_of!(Pointer, count_index) == 9 && offset_of!(Pointer, range) == 10);
+    assert!(offset_of!(Pointer, objects) == 11);
 };
+
+/// # Safety
+/// The selector name must be a readable, immutable C string for this call.
+// SAFETY: Unique native/encoder.h symbol. The invocation remains in Objective-C.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_recorded_pointer(
+    name: *const c_char,
+    index: usize,
+    arguments: usize,
+) -> Pointer {
+    // SAFETY: sel_getName supplies a NUL-terminated name or the caller uses "".
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    recording::pointer(name, index, arguments).unwrap_or_default()
+}
 
 // SAFETY: Unique native/encoder.h symbol. All inputs and results are copied values.
 #[unsafe(no_mangle)]

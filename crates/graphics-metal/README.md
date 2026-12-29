@@ -14,9 +14,10 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs) | Read names and active image records, compile AIR, check pass readiness and keep barriers in order |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
-| WindowServer encoder headers | [Vertex layout, texture ranges and inline storage](src/encoder.rs) | Fetch attributes, allocate storage, copy bytes and retain and release each bound object |
+| WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, transform vertices, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Sampling and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
-| `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
+| `PectinV3DRecEncoder` | [Deferred argument sizes, count sources and object arrays](src/recording.rs) | Read NSInvocation arguments, copy storage, retain resources and replay calls |
+| Command buffers and queues | Scheduling and presentation decisions | Own callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
 ### Texture allocation
@@ -84,7 +85,7 @@ and synchronization still need verification on the 8 GB Pi 5.
 
 ### Application render-pass attachments
 
-The [plug-in build](../../graphics/metal/build.py) selects `PECTIN_RUST_METAL_RENDER`. The
+The [plug-in build](../../graphics/metal/build.py) uses Rust for render commands by default. The
 [attachment planner](src/attachment.rs) takes [copied values](native/attachment.h) from the application
 render encoder in [device.m](../../graphics/metal/device.m) at `1c256e0`. Array slices and cube faces retain
 their numbering across mips. The [depth calculation](src/texture.rs) shared with blits shrinks 3D volumes
@@ -105,7 +106,7 @@ stores, resolves and layered output on the 8 GB Pi 5.
 
 ### Draw classification and late stores
 
-The same `PECTIN_RUST_METAL_RENDER` switch selects the encoder decisions translated from
+The encoder uses the draw decisions translated from
 [device.m](../../graphics/metal/device.m) at `3d268fa`. The [draw adapter](src/draw_ffi.rs) borrows shader names
 for one call. The [classifier](src/draw.rs) reads QuartzCore stage tokens and maps the
 [image names](../../graphics/compositor/image_inputs.h) and [blend tokens](../../graphics/compositor/fragment_blend.h)
@@ -134,9 +135,9 @@ imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 
 ### Argument buffers and vertex records
 
 The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/metal/arguments.h) and the
-[device](../../graphics/metal/device.m) at `fb64a6e`. The plug-in uses `PECTIN_RUST_METAL_RENDER` for these
-operations. The [adapter](src/encoder_ffi.rs) receives copied values through the
-[encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces. Client memory stays in Objective-C.
+[device](../../graphics/metal/device.m) at `fb64a6e`. The [adapter](src/encoder_ffi.rs) receives copied
+values through the [encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces.
+Objective-C owns the client memory.
 
 Fixed 512-byte records return `SIZE_MAX` on overflow. Reflected arrays preserve the original wrapping
 `NSUInteger` offsets. Objective-C walks nested members in selector order and supplies the eight-byte stride
@@ -162,6 +163,27 @@ The original and Rust-linked bundles passed all 34 [Metal host checks](../../tes
 [texture lifetime](../../tests/metal/texture_bindings.m) and [inline copy](../../tests/metal/inline_data.m)
 checks also matched. A relocatable Intel link resolved all 32 Metal imports. Verify Intel execution and check
 shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5.
+
+### Vertex pulls and deferred commands
+
+The [WindowServer encoder](../../graphics/metal/device.m) at `577ec4d` supplies the vertex shader kind,
+formats and buffer slots to [Rust](src/vertex.rs). Rust picks the position, two texture coordinates, color
+and transform binding. The [vertex adapter](src/vertex_ffi.rs) borrows only complete, initialized fields
+for one read. It skips record padding and the separate point diameter. Descriptor attributes preserve
+half-precision NaN payloads. Generic QuartzCore colors quiet signaling NaNs as the original `_Float16` cast did.
+
+The [deferred recorder](src/recording.rs) identifies the count argument, element width, maximum count
+and object retention requirement from up to 16 selector parts. Byte pointers require an adjacent length.
+Arrays use the first count or range. Objective-C reads that argument from the invocation, rejects oversized
+copies before allocation and retains objects in array order. Null pointers still bypass recording.
+
+The [native fixtures](../../tests/graphics/BUILD.bazel) select `PECTIN_METAL_RENDER_REFERENCE` to exercise
+the retained C versions. On ARM64 Linux the default, release and native sanitizer profiles each passed
+all nine compatible Metal checks. Temporary comparisons against the original code matched 988,672 attribute
+reads, 397,232 vertex records, 589,824 source selections and 1,751 selector strings. ARM64 and Intel
+Mach-O device objects each imported 36 Metal operations, all defined by the matching Rust archive, with
+diagnostics on and off. Run the [macOS host suite](../../tests/metal.sh) on the new bundle before the final
+Pi checks for live bindings, deferred replay and rendered output.
 
 ### Fixed-function render lists
 
