@@ -20,6 +20,7 @@
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/window.h"
 #include "../../crates/graphics-metal/native/surface.h"
+#include "../../crates/graphics-metal/native/copy.h"
 
 static PectinWindowRaster rv_window_raster(const RvRaster *r) {
     return (PectinWindowRaster) {
@@ -896,6 +897,34 @@ static BOOL rv_gpu_take_clear(PectinV3DTexture *t) {
            rv_gpu_surface(&dst, t, 1, NULL) && mfws_take_clear(&dst);
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(RV_SD_MAX_RECTS == 96 && MFWS_FMT_RGBA16F_RAW == 6 && MFWS_BLEND_NONE == 0,
+               "WindowServer display copy constants");
+_Static_assert(sizeof(struct mfws_vertex) == 40 && _Alignof(struct mfws_vertex) == 4 &&
+               offsetof(struct mfws_vertex, x) == 0 && offsetof(struct mfws_vertex, y) == 4 &&
+               offsetof(struct mfws_vertex, u0) == 8 && offsetof(struct mfws_vertex, v0) == 12 &&
+               offsetof(struct mfws_vertex, u1) == 16 && offsetof(struct mfws_vertex, v1) == 20 &&
+               offsetof(struct mfws_vertex, r) == 24 && offsetof(struct mfws_vertex, g) == 28 &&
+               offsetof(struct mfws_vertex, b) == 32 && offsetof(struct mfws_vertex, a) == 36,
+               "WindowServer copy vertices");
+
+static void rv_gpu_copy_apply(struct mfws_draw *d, PectinV3DTexture *dst, PectinCopyPlan plan,
+                              const struct mfws_vertex *vertices, float colors[MFWS_CPROG_FLOATS]) {
+    d->tex[0].fmt = plan.format;
+    if (plan.colors) mfws_display_colors(&d->tex[0], dst->_hdrWhite, dst->_tint, colors);
+    d->op = MFWS_OP_COPY_CLAMP;
+    d->in[0] = MFWS_IN_TEX;
+    d->blend = plan.blend;
+    d->write_mask = 15;
+    memcpy(d->copy_rc, plan.clamp, sizeof(d->copy_rc));
+    d->copy_edge = plan.edge;
+    d->clip_x0 = plan.clip[0]; d->clip_y0 = plan.clip[1];
+    d->clip_x1 = plan.clip[2]; d->clip_y1 = plan.clip[3];
+    d->verts = vertices;
+    d->count = plan.count;
+}
+#endif
+
 static int rv_gpu_copy_quad_ex(PectinV3DTexture *src, PectinV3DTexture *dst,
                                int dx, int dy, int w, int h,
                                float u0, float v0, float u1, float v1,
@@ -907,6 +936,16 @@ static int rv_gpu_copy_quad_ex(PectinV3DTexture *src, PectinV3DTexture *dst,
     memset(&d, 0, sizeof(d));
     if (!rv_gpu_surface(&d.dst, dst, 1, NULL)) return 0;
     if (!rv_gpu_surface(&d.tex[0], src, 0, NULL)) return 0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinCopySurfaces surfaces = { d.tex[0].fmt, d.dst.fmt, dst->_tint != NULL };
+    PectinCopyQuad quad = { .area = { dx, dy, w, h }, .uv = { u0, v0, u1, v1 },
+                            .edge = copy_edge, .blend = blend };
+    memcpy(quad.clamp, copy_rc, sizeof(quad.clamp));
+    struct mfws_vertex verts[6];
+    float colors[MFWS_CPROG_FLOATS];
+    const PectinCopyPlan plan = pectin_metal_copy_quad(surfaces, quad, verts);
+    rv_gpu_copy_apply(&d, dst, plan, verts, colors);
+#else
     if (d.tex[0].fmt == MFWS_FMT_RGBA16F) d.tex[0].fmt = MFWS_FMT_RGBA16F_RAW;
     float colors[MFWS_CPROG_FLOATS];
     if (d.dst.fmt == MFWS_FMT_BGR10A2 || dst->_tint) mfws_display_colors(&d.tex[0], dst->_hdrWhite, dst->_tint, colors);
@@ -930,6 +969,7 @@ static int rv_gpu_copy_quad_ex(PectinV3DTexture *src, PectinV3DTexture *dst,
     };
     d.verts = verts;
     d.count = 6;
+#endif
     if (mfws_draw((uint32_t)gDev.conn, &d)) {
         rv_tex_mark_gpu_wrote(dst, gIsWindowServer ? 1 : 0);
         return 1;
@@ -945,6 +985,13 @@ static int rv_gpu_copy_same_place(PectinV3DTexture *src, PectinV3DTexture *dst, 
     memset(&d, 0, sizeof(d));
     if (!rv_gpu_surface(&d.dst, dst, 1, NULL)) return 0;
     if (!rv_gpu_surface(&d.tex[0], src, 0, NULL)) return 0;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinCopySurfaces surfaces = { d.tex[0].fmt, d.dst.fmt, dst->_tint != NULL };
+    struct mfws_vertex v[6 * RV_SD_MAX_RECTS];
+    float colors[MFWS_CPROG_FLOATS];
+    const PectinCopyPlan plan = pectin_metal_copy_rects(surfaces, src->_width, src->_height, rects, n, v);
+    rv_gpu_copy_apply(&d, dst, plan, v, colors);
+#else
     if (d.tex[0].fmt == MFWS_FMT_RGBA16F) d.tex[0].fmt = MFWS_FMT_RGBA16F_RAW;
     float colors[MFWS_CPROG_FLOATS];
     if (d.dst.fmt == MFWS_FMT_BGR10A2 || dst->_tint) mfws_display_colors(&d.tex[0], dst->_hdrWhite, dst->_tint, colors);
@@ -967,6 +1014,7 @@ static int rv_gpu_copy_same_place(PectinV3DTexture *src, PectinV3DTexture *dst, 
     }
     d.verts = v;
     d.count = (uint32_t)(6 * n);
+#endif
     return seq ? mfws_draw_alone((uint32_t)gDev.conn, &d, seq) : mfws_draw((uint32_t)gDev.conn, &d);
 }
 
@@ -1024,6 +1072,17 @@ static BOOL rv_gpu_blit_tex(PectinV3DTexture *src, NSUInteger sx, NSUInteger sy,
                             PectinV3DTexture *dst, NSUInteger dx, NSUInteger dy) {
     if (!mfws_enabled() || !gDev.conn || !src || !dst || src == dst ||
         src->_contents == dst->_contents || dst->_ioLockOpts == 1u) return NO;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinCopyBlitPlan plan = pectin_metal_copy_blit((PectinCopyBlit){
+        .source_size = { src->_width, src->_height }, .target_size = { dst->_width, dst->_height },
+        .source_origin = { sx, sy }, .target_origin = { dx, dy }, .extent = { w, h },
+        .source_pixel = src->_pixelFormat, .target_pixel = dst->_pixelFormat,
+    });
+    if (plan.action != PectinCopyDraw) return plan.action == PectinCopyEmpty;
+    const PectinCopyQuad *q = &plan.quad;
+    return rv_gpu_copy_quad_ex(src, dst, q->area[0], q->area[1], q->area[2], q->area[3],
+                               q->uv[0], q->uv[1], q->uv[2], q->uv[3], q->clamp, q->edge, q->blend) ? YES : NO;
+#else
     NSUInteger spf = src->_pixelFormat, dpf = dst->_pixelFormat;
     int same = ((spf == 80u || spf == 81u) && (dpf == 80u || dpf == 81u)) ||
                ((spf == 70u || spf == 71u) && (dpf == 70u || dpf == 71u)) ||
@@ -1038,6 +1097,7 @@ static BOOL rv_gpu_blit_tex(PectinV3DTexture *src, NSUInteger sx, NSUInteger sy,
     float rc[4] = { 0.0f, 0.0f, (float)(src->_width - 1u), (float)(src->_height - 1u) };
     return rv_gpu_copy_quad(src, dst, (int)dx, (int)dy, (int)w, (int)h,
                             (float)sx, (float)sy, (float)(sx + w), (float)(sy + h), rc, 1) ? YES : NO;
+#endif
 }
 
 __attribute__((unused))

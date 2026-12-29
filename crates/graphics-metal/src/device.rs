@@ -26,6 +26,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 mod attachment;
 mod attachment_ffi;
+mod copy;
+mod copy_ffi;
 mod descriptor;
 mod draw;
 mod draw_ffi;

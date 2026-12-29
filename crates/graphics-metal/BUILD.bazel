@@ -20,6 +20,8 @@ config_setting(
 DEVICE_SRCS = [
     "src/attachment.rs",
     "src/attachment_ffi.rs",
+    "src/copy.rs",
+    "src/copy_ffi.rs",
     "src/descriptor.rs",
     "src/device.rs",
     "src/draw.rs",

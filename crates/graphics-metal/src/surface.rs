@@ -5,7 +5,7 @@
 // MFWS_FMT_* in graphics/compositor/mfws.h.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
-enum Format {
+pub(crate) enum Format {
     Bgra = 0,
     Rgba = 1,
     R8 = 2,
@@ -24,7 +24,7 @@ enum Format {
 }
 
 impl Format {
-    fn from_metal(pixel: usize, target: bool) -> Option<Self> {
+    pub(crate) fn from_metal(pixel: usize, target: bool) -> Option<Self> {
         use Format::*;
         Some(match pixel {
             80 | 81 => Bgra,

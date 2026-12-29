@@ -14,6 +14,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
 | `_rvDraw:` and [`rv_gpu_try`](../../graphics/compositor/mfws_glue.inc) | [WindowServer texture reads, SDF output, input and blend selection and clipped area](src/window.rs) | Hold texture objects, copy selected uniforms, publish damage and flush before CPU drawing |
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations, supply color matrices and wait for prior work |
+| [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Vertex sources and decoding](src/vertex.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, transform vertices, allocate storage, copy bytes and retain and release each bound object |
@@ -196,6 +197,25 @@ and 431,298 waits at simulated platform boundaries. It checked descriptor bytes,
 and call order with the native helpers under AddressSanitizer and UndefinedBehaviorSanitizer. ARM64 and
 Intel reference objects stayed byte-identical with diagnostics on and off. Actual IOSurface imports,
 GPU ownership and presentation on the 8 GB Pi 5 remain open.
+
+### WindowServer texture and display copies
+
+The [copy planner](src/copy.rs) clips a texture blit to both surfaces before narrowing coordinates to
+the encoder's signed fields. It distinguishes incompatible formats from empty blits. The first case
+declines the request and the second succeeds without binding either surface. A nonempty blit goes through
+the same compositor availability check as the other quad copies a second time.
+
+The [native adapter](native/copy.h) lends storage for six vertices per rectangle. For stage damage,
+Rust emits the same coordinates for the texture and destination and clips to the full surface. It sends
+half-float samples through unchanged and requests display colors for BGR10A2 or a tinted display.
+[Objective-C](../../graphics/compositor/mfws_glue.inc) keeps vertices and color parameters live until
+submission returns. Whole-display copies use an isolated job and return its sequence to the worker.
+
+A temporary replay matched 262,144 copy attempts per profile, 16,150 submissions and all 1,474,470
+vertices under AddressSanitizer and UndefinedBehaviorSanitizer. It checked double availability probes,
+empty copies, the 96-rectangle limit, sequence returns, generation changes and damage calls. ARM64 and
+Intel reference objects stayed byte-identical with diagnostics on and off. Live blits, display colors
+and damage tracking on the 8 GB Pi 5 remain open.
 
 ### Argument buffers and vertex records
 
