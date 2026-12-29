@@ -169,11 +169,11 @@ unsafe fn same_rows(
 
 #[repr(C)]
 pub(crate) struct Upload {
-    image: Image,
-    pitch: u32,
-    second_pitch: u32,
-    pixels: *const u8,
-    second: *const u8,
+    pub(crate) image: Image,
+    pub(crate) pitch: u32,
+    pub(crate) second_pitch: u32,
+    pub(crate) pixels: *const u8,
+    pub(crate) second: *const u8,
 }
 
 const _: () = {

@@ -2,7 +2,7 @@
 //! encoder holds the mapped stream addresses and optional tiled surface.
 
 #[cfg(not(feature = "comparison"))]
-use super::inputs::Source;
+use super::client::Source;
 use super::{Draw, Native, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
 use crate::display::Target;

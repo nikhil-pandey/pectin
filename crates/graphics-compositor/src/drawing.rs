@@ -68,17 +68,17 @@ impl Stages {
 
 #[repr(C)]
 pub struct Fields {
-    surface: Surface,
-    source: Source,
+    pub(crate) surface: Surface,
+    pub(crate) source: Source,
 }
 
 #[repr(C)]
 pub struct Texture {
-    client: Client,
-    offset: u32,
-    pitch: u32,
-    alpha_offset: u32,
-    alpha_pitch: u32,
+    pub(crate) client: Client,
+    pub(crate) offset: u32,
+    pub(crate) pitch: u32,
+    pub(crate) alpha_offset: u32,
+    pub(crate) alpha_pitch: u32,
 }
 
 #[repr(C)]

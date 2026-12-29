@@ -68,26 +68,6 @@ CHECK_READ(glass_matrix, 120);
 CHECK_READ(glass_complement, 128);
 CHECK_READ(unbounded, 136);
 #undef CHECK_READ
-_Static_assert(sizeof(struct mfws_surface) >= 176 && _Alignof(struct mfws_surface) == 8, "texture prefix");
-#define CHECK_SOURCE(field, offset) _Static_assert(offsetof(struct mfws_surface, field) == offset, #field)
-CHECK_SOURCE(handle, 0);
-CHECK_SOURCE(surface_id, 4);
-CHECK_SOURCE(va, 8);
-CHECK_SOURCE(bo_offset, 12);
-CHECK_SOURCE(width, 16);
-CHECK_SOURCE(height, 20);
-CHECK_SOURCE(pitch, 24);
-CHECK_SOURCE(normalized, 40);
-CHECK_SOURCE(linear, 44);
-CHECK_SOURCE(next_mix, 64);
-CHECK_SOURCE(c_width, 96);
-CHECK_SOURCE(c_height, 100);
-CHECK_SOURCE(ycc, 104);
-CHECK_SOURCE(cprog, 152);
-CHECK_SOURCE(cparams, 160);
-CHECK_SOURCE(cclamp, 168);
-#undef CHECK_SOURCE
-
 /* Keep the original client vertices through encoding. Only a successful
  * draw can write the scratch arrays of 512 and 256 rectangles. */
 struct pectin_coverage_inputs {

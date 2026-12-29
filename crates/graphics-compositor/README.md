@@ -21,9 +21,15 @@ reads the pair's layout only after validation. An empty [clear](src/drawing_ffi/
 The hardware attempt releases the mutex before a fallback draw probes availability again. The native frame
 borrows all six vertices until the ordinary Rust draw returns.
 
-For each draw the native frame projects the active shader inputs. Rust resolves the texture slots before reading
-the blend mode, validates the projected destination, then requests the full target key. The frame keeps a copy
-of the normalized stages through encoding. Only the comparison archive exports those individual decisions.
+The [client adapter](src/drawing_ffi/client.rs) checks both descriptor layouts against
+[drawing.h](../../graphics/compositor/drawing.h). It reads active fields through raw pointers because clients
+may leave unused fields uninitialized. Rust resolves the texture slots before reading the blend mode, validates
+the destination, then requests the full target key. The native frame keeps a copy of the normalized stages
+through encoding. Only the comparison archive exports those individual decisions.
+
+Texture validation reads mip layout only for a GPU buffer with a positive mix. A CPU image supplies integer
+addresses for snapshot identity and the original pointers for pixel comparisons and uploads. The snapshot
+keeps the second plane's pitch even when the pointer is null. A copy uses zero pitch for an absent plane.
 
 [Target switching](src/order_ffi.rs) runs under the same lock for draws, hardware clears and independent GPU
 work. Rust checks a parked job first, resolves its inline BO addresses against the saved copy and finishes
@@ -101,7 +107,9 @@ are feature gated.
 | `src/picture_ffi.rs` | [`comparison/picture_ffi.rs`](comparison/picture_ffi.rs) |
 | `src/rings_ffi.rs` | [`comparison/rings_ffi.rs`](comparison/rings_ffi.rs) |
 | `src/schedule_ffi.rs` | [`comparison/schedule_ffi.rs`](comparison/schedule_ffi.rs) |
+| `src/stage_ffi.rs` | [`comparison/stage_ffi.rs`](comparison/stage_ffi.rs) |
 | `src/submission_ffi.rs` | [`comparison/submission_ffi.rs`](comparison/submission_ffi.rs) |
+| `src/validation_ffi.rs` | [`comparison/validation_ffi.rs`](comparison/validation_ffi.rs) |
 
 The original native implementations remain in place for upstream changes. Device waits, scanout and rendering
 still need final Pi verification before hardware-dependent retirement.

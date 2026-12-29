@@ -1,6 +1,7 @@
 //! render.h borrows field addresses once for the normalized draw. Inactive
 //! slots, program fields and unused matrix coefficients may be uninitialized.
 
+use super::client::Source;
 use crate::batch::SurfaceRef;
 use crate::compositor::{RGBA16F, X420, YCC_2P};
 use crate::drawing::Stages;
@@ -11,30 +12,6 @@ use crate::pipeline::{self, Pipeline, Texture};
 use crate::stage::{
     BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, Raster, VBLUR,
 };
-
-// Checked prefix of mfws_surface. Never form a reference to the entire
-// texture, even after the controller has validated its active fields.
-#[repr(C)]
-pub(crate) struct Source {
-    pub(crate) reference: SurfaceRef,
-    pub(crate) va: u32,
-    pub(crate) offset: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pitch: u32,
-    layout: [u32; 3],
-    pub(crate) normalized: i32,
-    linear: i32,
-    next_level: [u32; 4],
-    pub(crate) next_mix: f32,
-    planes: [u8; 28],
-    chroma_width: u32,
-    chroma_height: u32,
-    matrix: [f32; 12],
-    program: u32,
-    parameters: *const f32,
-    clamp: u8,
-}
 
 #[repr(C)]
 pub(crate) struct Inputs {
@@ -60,15 +37,6 @@ pub(crate) struct Inputs {
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Source>() == 176 && align_of::<Source>() == 8);
-    assert!(offset_of!(Source, reference) == 0 && offset_of!(Source, va) == 8);
-    assert!(offset_of!(Source, offset) == 12 && offset_of!(Source, width) == 16);
-    assert!(offset_of!(Source, height) == 20 && offset_of!(Source, pitch) == 24);
-    assert!(offset_of!(Source, normalized) == 40 && offset_of!(Source, linear) == 44);
-    assert!(offset_of!(Source, next_mix) == 64 && offset_of!(Source, chroma_width) == 96);
-    assert!(offset_of!(Source, chroma_height) == 100 && offset_of!(Source, matrix) == 104);
-    assert!(offset_of!(Source, program) == 152 && offset_of!(Source, parameters) == 160);
-    assert!(offset_of!(Source, clamp) == 168);
     assert!(size_of::<Inputs>() == 144 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, dst) == 0 && offset_of!(Inputs, textures) == 8);
     assert!(offset_of!(Inputs, vertices) == 24 && offset_of!(Inputs, count) == 32);

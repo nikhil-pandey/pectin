@@ -37,11 +37,11 @@ pub struct Buffer {
 pub struct Client {
     pub(crate) handle: u32,
     pub(crate) va: u32,
-    size: u32,
-    surface_id: u32,
+    pub(crate) size: u32,
+    pub(crate) surface_id: u32,
     pub(crate) generation: u64,
     pub(crate) clean: bool,
-    no_post_sync: bool,
+    pub(crate) no_post_sync: bool,
 }
 
 impl Client {
@@ -154,10 +154,10 @@ impl Foreign {
 #[derive(Clone, Copy, Default)]
 pub struct Source {
     pub(crate) image: Image,
-    pitch: u32,
-    alpha_pitch: u32,
-    cpu: usize,
-    alpha_cpu: usize,
+    pub(crate) pitch: u32,
+    pub(crate) alpha_pitch: u32,
+    pub(crate) cpu: usize,
+    pub(crate) alpha_cpu: usize,
 }
 
 impl Source {

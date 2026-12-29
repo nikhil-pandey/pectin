@@ -922,6 +922,7 @@ begin_locked(const struct mfws_surface *dst, const float clear[4])
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_texture_fields
 texture_fields(const void *draw, uint32_t slot, int fmt)
 {
@@ -945,7 +946,6 @@ client_texture(const void *draw, uint32_t slot)
    };
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 same_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding binding)
 {
@@ -988,12 +988,14 @@ copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding bind
                              g_dev.ops == &mf_iokit_ops ? g_dev.backend : NULL);
 }
 #else
+#if 0 /* Retained with the earlier upload projections. */
 static struct pectin_upload_data
 upload_fields(const void *draw, uint32_t slot, int fmt)
 {
    const struct mfws_draw *d = draw;
    return upload_data(&d->tex[slot], fmt);
 }
+#endif
 
 static void
 log_upload(uint32_t bytes, const char *label, bool cached)
@@ -1025,13 +1027,11 @@ begin_draw(const void *draw)
 
 static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
-   .cache = &g_big_cache.snapshot, .pool = &g_uploads, .fields = texture_fields, .texture = client_texture,
-   .allocator = &g_allocator,
+   .cache = &g_big_cache.snapshot, .pool = &g_uploads, .allocator = &g_allocator,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .fields = texture_fields, .texture = client_texture,
    .held_matches = matches_held_target, .begin = begin_draw,
    .matches = same_upload, .copy = copy_upload, .wait = wait_slot_locked,
-#else
-   .upload = upload_fields,
 #endif
 };
 
@@ -1281,7 +1281,7 @@ prepare_frame(void *context, const struct stage_draw *stages)
 }
 
 static const struct pectin_draw_ops g_draw = {
-   .setup = &g_setup, .fields = stage_fields, .texture = stage_format, .destination = destination_fields,
+   .setup = &g_setup,
    .prepare = prepare_frame, .render = &g_render, .log = log_decline, .session = &g_session,
 };
 

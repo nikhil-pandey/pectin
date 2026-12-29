@@ -1,10 +1,11 @@
-//! drawing.h interface. The native draw stays opaque because inactive
-//! arguments, client rows and color program tails may be uninitialized.
+//! drawing.h interface. Inactive arguments, client rows and color program
+//! tails may be uninitialized. Keep the native draw behind a raw pointer.
 #![allow(
     unsafe_code,
     reason = "Native texture storage and synchronous compositor operations"
 )]
 
+mod client;
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod inputs;
 mod render;
@@ -24,6 +25,9 @@ use crate::{
     order::Jobs,
     schedule::Pending,
 };
+use client::ClientDraw;
+#[cfg(not(feature = "comparison"))]
+use client::Source;
 use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 #[cfg(feature = "comparison")]
@@ -39,10 +43,10 @@ struct Operations<'a> {
     uploads: *mut [Snapshot; MAX_UPLOADS],
     cache: *mut Snapshot,
     pool: *mut UploadPool,
+    #[cfg(feature = "comparison")]
     fields: unsafe extern "C" fn(Draw, u32, i32) -> Fields,
+    #[cfg(feature = "comparison")]
     texture: unsafe extern "C" fn(Draw, u32) -> Texture,
-    #[cfg(not(feature = "comparison"))]
-    upload: unsafe extern "C" fn(Draw, u32, i32) -> crate::upload_ffi::Upload,
     #[cfg(feature = "comparison")]
     matches: unsafe extern "C" fn(Draw, u32, i32, Binding) -> bool,
     allocator: &'a UploadOps,
@@ -97,14 +101,29 @@ impl Textures for SourceDraw<'_> {
     }
 
     fn fields(&self, slot: usize, format: i32) -> Fields {
-        // SAFETY: Stages selects a used slot in the live draw. Native code
-        // projects only initialized fields of that texture's format.
-        unsafe { (self.ops.fields)(self.draw, slot as u32, format) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted comparison supplies one active slot.
+        unsafe {
+            (self.ops.fields)(self.draw, slot as u32, format)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Stages selects a used slot and its resolved format.
+        unsafe {
+            Source::fields(ClientDraw::texture(self.draw, slot), format)
+        }
     }
 
     fn texture(&self, slot: usize) -> Texture {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted slot passed BO validation.
+        unsafe {
+            (self.ops.texture)(self.draw, slot as u32)
+        }
+        #[cfg(not(feature = "comparison"))]
         // SAFETY: This slot passed validation as a BO-backed texture.
-        unsafe { (self.ops.texture)(self.draw, slot as u32) }
+        unsafe {
+            Source::binding(ClientDraw::texture(self.draw, slot))
+        }
     }
 
     fn matches(&self, slot: usize, format: i32, binding: Binding) -> bool {
@@ -117,7 +136,7 @@ impl Textures for SourceDraw<'_> {
         // SAFETY: Only the active snapshot prefix can match. Its BO remains
         // mapped and only this draw's client addresses may be read.
         unsafe {
-            let source = (self.ops.upload)(self.draw, slot as u32, format);
+            let source = Source::upload(ClientDraw::texture(self.draw, slot), format);
             crate::upload_ffi::same_upload(binding, source)
         }
     }
@@ -153,7 +172,7 @@ impl Textures for SourceDraw<'_> {
         // SAFETY: The idle allocation covers both validated planes. The
         // locked device owns the mapping and any required IOKit sync.
         unsafe {
-            let source = (self.ops.upload)(self.draw, slot as u32, format);
+            let source = Source::upload(ClientDraw::texture(self.draw, slot), format);
             let client = crate::v3d::iokit_client(self.ops.allocator.device);
             crate::upload_ffi::copy_upload(binding, source, cache, client)
         }
@@ -322,9 +341,6 @@ unsafe extern "C" fn pectin_prepare_blur(
 #[repr(C)]
 struct DrawOps<'a> {
     setup: &'a crate::runtime_ffi::Setup,
-    fields: unsafe extern "C" fn(Draw) -> crate::stage_ffi::Fields,
-    texture: crate::stage_ffi::Texture,
-    destination: unsafe extern "C" fn(Draw, &Stages) -> crate::validation_ffi::Destination,
     prepare: unsafe extern "C" fn(*mut c_void, &Stages) -> crate::display::Target,
     render: &'a render::Commands<'a>,
     log: unsafe extern "C" fn(u32, *const c_char, Draw),
@@ -385,9 +401,9 @@ unsafe fn submit_locked(
         || unsafe { ops.setup.initialize(connection) },
         // SAFETY: Initialization succeeded. The selector requests only the
         // active textures and reads blend after resolving the inputs.
-        || unsafe { (ops.fields)(draw).resolve(draw, ops.texture) },
+        || unsafe { ClientDraw::stages(draw) },
         // SAFETY: The normalized stages select the active target fields.
-        |stages| unsafe { (ops.destination)(draw, stages) }.validate(),
+        |stages| unsafe { ClientDraw::validate(draw, stages) },
         // SAFETY: Validation enables the full target key. The frame copies
         // the stages and no mutable order state survives into rendering.
         |stages| unsafe {
@@ -402,27 +418,26 @@ unsafe fn submit_locked(
 const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
-    assert!(size_of::<Request>() == 64 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, setup) == 0 && offset_of!(Request, fields) == 8);
-    assert!(offset_of!(Request, texture) == 16 && offset_of!(Request, destination) == 24);
-    assert!(offset_of!(Request, prepare) == 32 && offset_of!(Request, render) == 40);
-    assert!(offset_of!(Request, log) == 48 && offset_of!(Request, session) == 56);
+    assert!(size_of::<Request>() == 40 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, setup) == 0 && offset_of!(Request, prepare) == 8);
+    assert!(offset_of!(Request, render) == 16 && offset_of!(Request, log) == 24);
+    assert!(offset_of!(Request, session) == 32);
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);
     assert!(offset_of!(Ops, synced) == 16 && offset_of!(Ops, uploads) == 24);
     assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, pool) == 40);
-    assert!(offset_of!(Ops, fields) == 48 && offset_of!(Ops, texture) == 56);
-    assert!(offset_of!(Ops, allocator) == 72);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Ops, fields) == 48 && offset_of!(Ops, texture) == 56);
+        assert!(offset_of!(Ops, allocator) == 72);
         assert!(offset_of!(Ops, matches) == 64 && offset_of!(Ops, copy) == 80);
         assert!(offset_of!(Ops, held_matches) == 88 && offset_of!(Ops, begin) == 96);
         assert!(offset_of!(Ops, wait) == 104 && size_of::<Ops>() == 112);
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Ops, upload) == 64 && size_of::<Ops>() == 80);
+        assert!(offset_of!(Ops, allocator) == 48 && size_of::<Ops>() == 56);
     }
     #[cfg(feature = "comparison")]
     {

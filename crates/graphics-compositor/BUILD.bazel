@@ -31,6 +31,7 @@ COMPOSITOR_SRCS = [
     "src/drawing.rs",
     "src/drawing/render.rs",
     "src/drawing_ffi.rs",
+    "src/drawing_ffi/client.rs",
     "src/drawing_ffi/inputs.rs",
     "src/drawing_ffi/render.rs",
     "src/flight.rs",
@@ -63,7 +64,6 @@ COMPOSITOR_SRCS = [
     "src/scanout_ffi.rs",
     "src/schedule.rs",
     "src/stage.rs",
-    "src/stage_ffi.rs",
     "src/storage.rs",
     "src/storage_ffi.rs",
     "src/stream.rs",
@@ -74,7 +74,6 @@ COMPOSITOR_SRCS = [
     "src/upload_ffi.rs",
     "src/validation.rs",
     "src/validation/presentation.rs",
-    "src/validation_ffi.rs",
     "src/vertex.rs",
 ]
 
@@ -107,7 +106,9 @@ rust_static_library(
         "comparison/picture_ffi.rs",
         "comparison/rings_ffi.rs",
         "comparison/schedule_ffi.rs",
+        "comparison/stage_ffi.rs",
         "comparison/submission_ffi.rs",
+        "comparison/validation_ffi.rs",
     ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_compositor_comparison",
