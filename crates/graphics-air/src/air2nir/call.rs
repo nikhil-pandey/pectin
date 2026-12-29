@@ -3,7 +3,7 @@
 use super::{analysis, intrinsic, pointer, simd};
 use crate::llvm::Value;
 use crate::math;
-use crate::nir::{Builder, Def, simd::Tile, texture::Call};
+use crate::nir::{Builder, Def, memory_call::Call, simd::Tile};
 use core::ffi::CStr;
 
 pub(crate) enum Error {
@@ -21,6 +21,7 @@ pub(crate) enum Output<'a> {
 pub(crate) struct Effects {
     pub has_subgroups: bool,
     pub normalized: [u8; 96],
+    pub store: Result<bool, &'static CStr>,
 }
 
 enum Pair {
@@ -51,17 +52,20 @@ impl Pair {
         self,
         b: Builder<'a>,
         call: &mut Call<'a>,
-        store: impl FnOnce(Value<'a>, Def<'a>),
+        effects: &mut Effects,
     ) -> Result<Output<'a>, Error> {
         let x = operand(call, 0);
         let y = (call.count == 3).then(|| operand(call, 1));
         let index = call.count.checked_sub(1).ok_or(Error::Lookup)?;
-        let destination = call.arg(index).ok_or(Error::Lookup)?;
-        let kind = call.resource(index).ok_or(Error::Lookup)?.kind;
+        let destination = call
+            .address(index)
+            .map_err(|_| Error::Lookup)?
+            .ok_or(Error::Lookup)?;
         // Finish all lookups before inspecting their results. Only sincos
         // and modf allow a null pointer to discard the second result.
         let x = x?;
         let y = y.transpose()?;
+        let kind = destination.address.root.kind;
         let null = kind == pointer::NULL;
         if !pointer::memory_kind(kind) && (!null || matches!(self, Self::GammaOrRemainder)) {
             return Err(Error::Message(match self {
@@ -71,6 +75,13 @@ impl Pair {
             }));
         }
 
+        // Preserve the first store diagnostic without suppressing the
+        // remaining arithmetic or the primary result on an invalid store.
+        let mut store = |value| {
+            if !null {
+                effects.store = destination.store(b, value, 0, None, false);
+            }
+        };
         const MISSING: Error = Error::Message(c"internal: null result");
         let result = match self {
             Self::SinCos { precise } => {
@@ -80,16 +91,12 @@ impl Pair {
                     sine = math::precise_math(b, b"sin", &[x]).ok_or(MISSING)?;
                     cosine = math::precise_math(b, b"cos", &[x]).ok_or(MISSING)?;
                 }
-                if !null {
-                    store(destination, cosine);
-                }
+                store(cosine);
                 sine
             }
             Self::Modf => {
                 let whole = b.ftrunc(x);
-                if !null {
-                    store(destination, whole);
-                }
+                store(whole);
                 b.fsub(x, whole)
             }
             Self::GammaOrRemainder => {
@@ -101,7 +108,7 @@ impl Pair {
                         math::gamma_sign(b, x),
                     )
                 };
-                store(destination, second);
+                store(second);
                 value
             }
         };
@@ -110,8 +117,16 @@ impl Pair {
 }
 
 fn operand<'a>(call: &mut Call<'a>, index: u32) -> Result<Def<'a>, Error> {
-    let value = call.operand(index).ok_or(Error::Lookup)?;
-    call.resolve(value).ok_or(Error::Lookup)
+    // Mandatory arguments include the callee on a short call, matching LLVMGetOperand.
+    let value = call
+        .inst
+        .operands()
+        .nth(index as usize)
+        .filter(|v| v.present())
+        .ok_or(Error::Lookup)?;
+    call.resolve(value)
+        .map_err(|_| Error::Lookup)?
+        .ok_or(Error::Lookup)
 }
 
 fn normalize<'s>(name: &'s [u8], buffer: &'s mut [u8; 96]) -> &'s [u8] {
@@ -135,12 +150,11 @@ pub(crate) fn emit<'a>(
     opencl: bool,
     tile: Option<Tile<'a, '_>>,
     effects: &mut Effects,
-    store: impl FnOnce(Value<'a>, Def<'a>),
 ) -> Result<Output<'a>, Error> {
     let name = call.inst.callee_name();
     let count = call.count;
     if let Some(pair) = Pair::parse(name, count, opencl) {
-        return pair.emit(b, call, store);
+        return pair.emit(b, call, effects);
     }
 
     // The original dispatcher resolves at most four arguments, in order.
@@ -151,7 +165,7 @@ pub(crate) fn emit<'a>(
         let len = count.min(4) as usize;
         let mut inputs = [None; 4];
         for (i, slot) in inputs[..len].iter_mut().enumerate() {
-            *slot = call.arg(i as u32).and_then(|value| call.resolve(value));
+            *slot = operand(call, i as u32).ok();
         }
         slots = [inputs[0].ok_or(Error::Lookup)?; 4];
         for (slot, input) in slots.iter_mut().zip(&inputs[..len]) {
@@ -218,7 +232,7 @@ pub(crate) fn emit<'a>(
         return Ok(Output::Demote);
     }
     let fpclass_mask = if name.starts_with(b"llvm.is.fpclass.") {
-        call.arg(1).and_then(Value::constant_uint).unwrap_or(0) as u32
+        call.operand(1).and_then(Value::constant_uint).unwrap_or(0) as u32
     } else {
         0
     };

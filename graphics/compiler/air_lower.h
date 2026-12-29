@@ -253,26 +253,29 @@ struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, co
                                            uint32_t count, bool int64, struct mf_air_tile_state *tile,
                                            void *blocks, mf_air_same_block same_block);
 
-/* The optional secondary result is stored during emission, before later
- * instructions in the same call. An empty normalized name uses the callee. */
-typedef void (*mf_air_store_result)(void *data, LLVMValueRef dest, nir_def *value);
+/* Store errors still leave the primary result available. An empty
+ * normalized name uses the callee. */
 struct mf_air_arithmetic_result {
    nir_def *value;
    const char *error;
    uint32_t reverse_bits;
    bool has_subgroups, demote;
    char normalized[96];
+   bool writes_addresses;
+   const char *store_error;
 };
-_Static_assert(sizeof(struct mf_air_arithmetic_result) == 120 && _Alignof(struct mf_air_arithmetic_result) == 8 &&
+_Static_assert(sizeof(struct mf_air_arithmetic_result) == 128 && _Alignof(struct mf_air_arithmetic_result) == 8 &&
                offsetof(struct mf_air_arithmetic_result, error) == 8 &&
                offsetof(struct mf_air_arithmetic_result, reverse_bits) == 16 &&
                offsetof(struct mf_air_arithmetic_result, has_subgroups) == 20 &&
                offsetof(struct mf_air_arithmetic_result, demote) == 21 &&
-               offsetof(struct mf_air_arithmetic_result, normalized) == 22, "AIR arithmetic result");
+               offsetof(struct mf_air_arithmetic_result, normalized) == 22 &&
+               offsetof(struct mf_air_arithmetic_result, writes_addresses) == 118 &&
+               offsetof(struct mf_air_arithmetic_result, store_error) == 120, "AIR arithmetic result");
 
 struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValueRef inst, uint32_t count,
                                                        bool opencl, bool int64, void *data,
-                                                       mf_air_texture_lookup lookup, mf_air_store_result store,
+                                                       mf_air_memory_lookup lookup,
                                                        struct mf_air_tile_state *tile, void *blocks,
                                                        mf_air_same_block same_block);
 

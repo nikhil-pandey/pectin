@@ -1073,6 +1073,7 @@ interface_error(struct ctx *c, const struct mf_air_io_error *error)
 
 /* ---- memory -------------------------------------------------------------- */
 
+#if 0 /* Retained for upstream comparison. Rust stores paired arithmetic results directly. */
 static void
 store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
 {
@@ -1080,6 +1081,7 @@ store_ptr(struct ctx *c, const struct aval *p, nir_def *val, unsigned align)
    if (error)
       fail(c, "%s", error);
 }
+#endif
 
 static nir_def *
 load_ptr(struct ctx *c, const struct aval *p, unsigned n, unsigned bits, unsigned align)
@@ -1470,12 +1472,14 @@ emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return r.handled;
 }
 
+#if 0 /* Retained for upstream comparison. The first operand lookup supplies the full address. */
 static void
 store_math_result(void *data, LLVMValueRef dest, nir_def *value)
 {
    struct ctx *c = data;
    store_ptr(c, get(c, dest), value, 0);
 }
+#endif
 
 static void
 emit_call(struct ctx *c, LLVMValueRef inst)
@@ -1537,9 +1541,12 @@ emit_call(struct ctx *c, LLVMValueRef inst)
    if (emit_memory_call(c, inst, name, nargs))
       return;
    struct mf_air_arithmetic_result r =
-      mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, c, texture_operand, store_math_result,
+      mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, c, memory_operand,
                              c->io.simd32 ? &c->tile : NULL, c->blocks, same_block);
    c->has_subgroups |= r.has_subgroups;
+   c->info->writes_addresses |= r.writes_addresses;
+   if (r.store_error)
+      fail(c, "%s", r.store_error);
    if (r.error)
       fail(c, r.error, r.normalized[0] ? r.normalized : name);
    else if (r.reverse_bits)

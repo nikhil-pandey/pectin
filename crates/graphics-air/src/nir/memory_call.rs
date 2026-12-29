@@ -1,4 +1,4 @@
-//! Operand resolution for OpenCL vector accesses, workgroup copies and atomics.
+//! Operand resolution for memory builtins and arithmetic calls.
 
 use super::{Builder, Def, memory, pointer::RawAddress};
 use crate::air2nir::pointer::{
@@ -10,7 +10,7 @@ use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{null, null_mut};
 
-type Lookup<'a> =
+pub(super) type Lookup<'a> =
     unsafe extern "C" fn(*mut c_void, Value<'a>, *mut RawAddress<'a>, *mut *mut c_void) -> bool;
 
 pub(crate) struct Call<'a> {
@@ -18,8 +18,8 @@ pub(crate) struct Call<'a> {
     pub count: u32,
     pub returns_void: bool,
     pub int64: bool,
-    data: *mut c_void,
-    lookup: Lookup<'a>,
+    pub(super) data: *mut c_void,
+    pub(super) lookup: Lookup<'a>,
 }
 
 impl<'a> Call<'a> {
@@ -49,6 +49,10 @@ impl<'a> Call<'a> {
         let Some(value) = self.operand(index) else {
             return Ok(None);
         };
+        self.resolve(value)
+    }
+
+    pub(crate) fn resolve(&mut self, value: Value<'a>) -> Result<Option<Def<'a>>, Error> {
         let mut def = null_mut();
         // SAFETY: The callback writes a shader-owned definition or null and
         // retains neither the output slot nor the borrowed LLVM operand.

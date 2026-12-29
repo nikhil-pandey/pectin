@@ -11,7 +11,7 @@ struct call_context {
     struct hash_table *blocks;
     struct mf_air_pointer pointer;
     LLVMValueRef destination;
-    nir_def *result;
+    nir_def *result, *offset;
     bool opencl, simd32, has_subgroups, failed;
     char error[256];
 };
@@ -36,20 +36,28 @@ static struct mf_air_pointer *call_get(struct call_context *c, LLVMValueRef valu
     assert(LLVMGetTypeKind(LLVMTypeOf(value)) == LLVMPointerTypeKind);
     blob_write_bytes(&c->graph, &value, sizeof(value));
     c->destination = value;
+    if (c->pointer.kind == AV_PTR_SHARED)
+        c->offset = nir_imm_int(&c->b, 0);
     return &c->pointer;
 }
 
-static struct mf_air_texture_operand lookup_call(void *data, LLVMValueRef value, bool plain) {
-    if (plain)
-        return (struct mf_air_texture_operand){ .def = call_getd(data, value) };
-    return (struct mf_air_texture_operand){ .kind = call_get(data, value)->kind };
+static bool lookup_call(void *data, LLVMValueRef value, struct mf_air_address *address, nir_def **def) {
+    struct call_context *c = data;
+    if (address) {
+        address->root = *call_get(c, value);
+        address->offset = c->offset;
+        address->which = address->nn = NULL;
+    } else {
+        *def = call_getd(c, value);
+    }
+    return !c->failed;
 }
 
 static void call_store(void *data, LLVMValueRef destination, nir_def *value) {
     struct call_context *c = data;
     assert(c->destination == destination && is_mem_ptr(&c->pointer));
     blob_write_bytes(&c->graph, &destination, sizeof(destination));
-    nir_store_shared(&c->b, value, nir_imm_int(&c->b, 0),
+    nir_store_shared(&c->b, value, c->offset,
                      .write_mask = nir_component_mask(value->num_components), .align_mul = 4);
 }
 
@@ -66,10 +74,19 @@ static struct blob call_graph(LLVMValueRef inst, unsigned mode, bool rust) {
     if (rust) {
         struct mf_air_arithmetic_result result =
             mf_air_arithmetic_call(&c.b, inst, LLVMGetNumArgOperands(inst), c.opencl, t_int64,
-                                   &c, lookup_call, call_store, c.simd32 ? &c.tile : NULL,
+                                   &c, lookup_call, c.simd32 ? &c.tile : NULL,
                                    c.blocks, simd_same_block);
         c.result = result.value;
         c.has_subgroups = result.has_subgroups;
+        assert(!result.store_error && !result.writes_addresses);
+        /* Record the actual store through the resolved pointer, as call_store does. */
+        if (c.offset) {
+            nir_foreach_use(src, c.offset) {
+                nir_intrinsic_instr *op = nir_instr_as_intrinsic(nir_src_use_instr(src));
+                assert(op->intrinsic == nir_intrinsic_store_shared && src == &op->src[1]);
+                blob_write_bytes(&c.graph, &c.destination, sizeof(c.destination));
+            }
+        }
         if (result.error) {
             size_t length;
             const char *name = LLVMGetValueName2(LLVMGetCalledValue(inst), &length);
