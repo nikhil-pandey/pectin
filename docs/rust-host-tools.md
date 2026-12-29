@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `a9051bd`, ten edits to production Rust inputs for SDIO, AIR, V3D and compositor pipelines changed
+both keys. At `2425270`, the three RTC inputs did too. Both revisions covered the same 1,169 inputs,
+681 crate files and 134 exclusions.
+
 At `cf01bba`, both settings covered 1,169 inputs, including 681 crate files. Eleven edits to firmware,
 HEVC identity, compute, compositor and V3D sources each changed both keys. All 134 exclusions held.
 

@@ -5,7 +5,7 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `cf01bba`.** The 26 hosted driver archives and 26 freestanding
+**December 29, 2026 · Linux ARM64 · `2425270`.** The 26 hosted driver archives and 26 freestanding
 archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
 replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
 and `pectin_storage_root_entry` with `pectin_storage_inspect`. Neither former partition helper remains
@@ -95,6 +95,10 @@ At `c9dd03b`, the [compute resource projection](../crates/graphics-compiler/src/
 replaced both `pectin_compute_params` and `pectin_cs_texture` in production and comparison builds.
 The archives define 194 and 221 names. The native object imports 161 `pectin_*` names.
 
+At `29260ee`, [paired arithmetic](../crates/graphics-air/src/air2nir/call.rs) stopped calling
+`store_math_result` to look up the destination and call `mf_air_store` again. The latter still handles
+ordinary stores. At `a9051bd`, AIR defines 53 production and 73 comparison names.
+
 ### AIR and the GPU diagnostic at `a9ca482`
 
 The [AIR archive](../crates/graphics-air/BUILD.bazel) has 55 production symbols. Eighteen additional names
@@ -135,8 +139,9 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `f6c6511`, mapped vertices and parameters | 142 | 45 |
 | `3a24ab7`, pooled surfaces, copies and TFU | 138 | 38 |
 | `cf01bba`, device setup and stream allocation | 138 | 33 |
+| `a9051bd`, pipeline compilation | 133 | 27 |
 
-Both columns count `mf*` and `pectin_*` names. At `cf01bba`, the set contains 136 functions
+Both columns count `mf*` and `pectin_*` names. At `a9051bd`, the set contains 131 functions
 and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
 Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
 and `pectin_finish_batch` from production. Through `3a24ab7` the comparison archive defined 280 names.
@@ -162,6 +167,12 @@ uses [ordinary Rust calls](../crates/graphics-v3d/src/compositor.rs) and honors 
 At `cf01bba`, [device setup](../crates/graphics-compositor/src/runtime_ffi.rs) replaced
 `pectin_ws_force_backend` with `pectin_ws_install_backend` in production. Both are available in the
 281-name comparison archive. The compiler still uses the public device and buffer entry points.
+
+At `a9051bd`, [cache misses](../crates/graphics-compositor/src/pipeline_ffi.rs) started calling
+[V3D compilation](../crates/graphics-v3d/src/shader/ffi.rs) directly. The two named shader emitters
+remain comparison-only. Production passes scoped emitters to Mesa adapters. The three private
+`mf_pipeline_compile_` variants for unsigned, two-plane and multiple targets left both archives.
+The comparison archive now defines 279 names including the comparison lookup.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -434,6 +445,11 @@ eight return paths. In the synthetic ELF at `cf01bba`, the only remaining direct
 At `c9dd03b`, the compute row's two calls disappeared from the native object. Compute compilation, shadow
 acquisition and backend submission still need review.
 
+At `93af4d5`, [SDIO discovery](../crates/driver-wifi/src/sdio.rs) began constructing CMD52 and CMD53
+arguments directly in Rust. The two callbacks now issue complete commands. The synthetic scan at
+`a9051bd` found 43 address loads and five possible paths back into Rust, down from 45 and seven.
+The remaining roots are RP1 preparation, NVMe unmap, storage inspection, buffered I/O and request issue.
+
 ### Boundaries that still have native consumers
 
 - **Hardware.** The Rust driver objects have no unresolved functions. Callbacks still carry
@@ -470,7 +486,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 | [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
 | [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](../tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
-| [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. The [RTC null checks](../crates/driver-rtc/src/tests.rs) deliberately call the ABI and the [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) supplies Rust functions with C calling convention. Preserve these distinctions when counting direct cases. |
+| [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. At `2425270` the [RTC formatter](../crates/driver-rtc/src/tests.rs) and [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) also use ordinary Rust calls. The native fixture checks the ABI. |
 
 ## Reproduce the inventory
 

@@ -124,7 +124,8 @@ The table already counts these functions.
   the clock lock, IORTC registration and result translation. The [host fixture](../tests/drivers/rtc_rust.hpp)
   replays 14 frames and maps two nulls to transport failures. The C++ reference still passes null pointers
   to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
-  Check persistence and alarm behavior on the Pi.
+  At `2425270`, the [simulated register bank](../crates/driver-rtc/src/tests/firmware.rs) began
+  implementing the same Rust transport directly. Check persistence and alarm behavior on the Pi.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
@@ -284,6 +285,12 @@ The table already counts these functions.
   response copies, delays and baud changes. The
   [port mock](../tests/drivers/bluetooth_port_test.cpp) exercises a later worker. Check cold initialization
   and pairing with Wi-Fi active.
+- **SDIO discovery.** At `93af4d5`, [Rust](../crates/driver-wifi/src/sdio.rs) began reading the CIS
+  pointer, selecting backplane windows and planning aligned word reads. A failed window write invalidates
+  the cached window. A failed data read retains it. [Native code](../drivers/wifi/sdio_bcm2712.cpp) owns
+  command execution and logging. It publishes cores only after successful enumeration. Returning the
+  52-byte structure by value triggered a copy using the reserved x18 register. Keeping the original
+  scratch record in the caller passed the freestanding checks.
 - **Wi-Fi.** [Native scan callbacks](../drivers/wifi/cyw43455_link.cpp) supply a candidate rank.
   [Rust](../crates/driver-wifi/src/station.rs) checks eligibility, breaks ties by signal strength and copies
   the selected BSS fields. A [bounded copy and borrowed scan record](issues/fixed/090-wifi-copy.md) keep

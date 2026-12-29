@@ -114,6 +114,10 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Shared firmware reader](../crates/platform-firmware/src/fdt.rs) | At `f9ad0b0`, eight discovery operations dropped the indirect property lookup. HEVC no longer needs a second copy of the same pointer and length. | Preserve C++ and Stage 1 consumers. Measure code size on the full link. |
 | [Compute resources](../crates/graphics-compiler/src/tmu_ffi.rs) | At `c9dd03b`, the compiler dropped two helpers from both archives. | Retain native resource ownership. Verify mip selection, shadow reuse and failures. |
 | [Compositor startup](../crates/graphics-compositor/src/runtime_ffi.rs) | At `cf01bba`, startup stopped making five native calls to V3D and runtime helpers. | Other native callers remain. Verify the first live IOKit connection and failure reporting. |
+| [AIR paired results](../crates/graphics-air/src/air2nir/call.rs) | At `29260ee`, the store callback and duplicate destination lookup left production. | Keep native operand lookup and the ordinary LLVM store interface. |
+| [CIS and WLAN cores](../crates/driver-wifi/src/sdio.rs) | At `93af4d5`, two native callbacks stopped re-entering the Rust command planners. | Preserve command errors, window invalidation and native scratch ownership. Check firmware startup on the Pi. |
+| [Pipeline cache](../crates/graphics-compositor/src/pipeline_ffi.rs) | At `a9051bd`, two named emitters and three private compiler variants left production. | Keep stack builders in the Mesa adapter. Verify failed compilations and cached draws on the Pi. |
+| [RTC transport](../crates/driver-rtc/src/tests/firmware.rs) | At `2425270`, eight Rust cases dropped the C calling convention and shared thread-local state. | Keep the native workload for pointer, callback and ABI checks. |
 
 ### Changes after d970067
 

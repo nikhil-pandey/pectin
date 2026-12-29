@@ -77,6 +77,10 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `29260ee`, [arithmetic lowering](../crates/graphics-air/src/air2nir/call.rs) began using the first
+operand lookup for secondary writes by `modf`, `sincos`, `lgamma` and `remquo`. The result carries the
+address-write flag and first store diagnostic. The native translator still owns the LLVM value cache.
+
 At `e9f2aea`, [interface preparation](../crates/graphics-air/src/air2nir/interface.rs) began using the LLVM
 entry directly for 64-bit integer analysis and vertex writes. Native instruction emission still needs a
 thread-local copy of the width decision. The input and output callbacks consume the Rust interface fields.
@@ -147,6 +151,11 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `a9051bd`, [pipeline compilation](../crates/graphics-compositor/src/pipeline_ffi.rs) began handing
+both shaders directly to V3D. Native code lends a fresh stack builder to each synchronous emitter to
+keep Mesa's private layout in C. The lock protects the program table, cache metadata and stable native
+slots. V3D consumes both roots on success and failure. A failed slot stays cached.
 
 The [combined archive](rust-ffi.md#combined-compositor-and-v3d) handles the job lifetime in Rust.
 At `41fabb1`, the [scheduler](../crates/graphics-compositor/src/flight.rs) measures the job before encoding,
