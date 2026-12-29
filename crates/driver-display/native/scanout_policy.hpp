@@ -13,6 +13,10 @@ struct SwapReceipts;
 struct AwaitedSwaps;
 struct SurfaceDisplays;
 struct ScanoutOutput { uint32_t width, height, port, filter; };
+enum class Latch : uint8_t { pending, uncertain, confirmed };
+struct ScanoutArm { uint64_t address; uint32_t ptr0, ptr1; };
+static_assert(sizeof(ScanoutArm) == 16 && alignof(ScanoutArm) == 8);
+static_assert(offsetof(ScanoutArm, ptr0) == 8 && offsetof(ScanoutArm, ptr1) == 12);
 struct ConsoleMove { uint32_t release, text_mode, acquire; };
 
 enum class ConversionEvent : uint32_t {
@@ -64,6 +68,9 @@ uint32_t pectin_scanout_bgra(uint32_t rgba) noexcept;
 void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
 uint32_t pectin_scanout_software(const uint32_t *words, scanout::SoftwarePlane *planes, uint32_t *background) noexcept;
 uint32_t pectin_scanout_pointer_word(uint32_t control) noexcept;
+Latch pectin_scanout_latch(bool later, uint32_t channel, uint32_t list_base, uint64_t address,
+                           uint32_t armed_frame, uint32_t (*read)(uint32_t) noexcept) noexcept;
+ScanoutArm pectin_scanout_arm(uint32_t index, uint64_t firmware, uint64_t second, uint32_t ptr0) noexcept;
 uint32_t pectin_scanout_coefficient(uint32_t i) noexcept;
 void pectin_scanout_desktop(
     hvs::Plane *plane, const uint32_t *base, Raster source, ScanoutOutput output, scanout::Rect area) noexcept;
@@ -114,6 +121,9 @@ bool pectin_scanout_leave(tint::Displays *displays, uint32_t which, uintptr_t cl
 void pectin_scanout_show(tint::DisplayTint *display, uint32_t surface, uint32_t id, uint64_t now) noexcept;
 void pectin_scanout_drawn(tint::Displays *displays, uint32_t surface) noexcept;
 bool pectin_scanout_stale(const tint::DisplayTint *display) noexcept;
+bool pectin_scanout_may_draw_again(const tint::DisplayTint *display, const AwaitedSwaps *swaps,
+                                   uint32_t surface) noexcept;
+bool pectin_scanout_waiting_for_job(uint32_t state, uint64_t sequence, const uint64_t *waited) noexcept;
 uint32_t pectin_scanout_candidate(const tint::DisplayTint *display, uint32_t given_up, uint64_t now) noexcept;
 bool pectin_scanout_free(uint32_t state, uint64_t age) noexcept;
 bool pectin_scanout_waits(const tint::Again *again, uint32_t state, uint64_t age) noexcept;

@@ -402,6 +402,33 @@ template <typename Port>
 struct NotifyTable {
     NotifyClient<Port> c[kMaxNotifyClients]{};
 
+#ifdef PECTIN_RUST_DISPLAY
+    using Client = NotifyClient<Port>;
+    static_assert(kMaxNotifyClients == 16 && kNotifyTypes == 12);
+    static_assert(sizeof(Client) == 256 && alignof(Client) == 8);
+    static_assert(offsetof(Client, uc) == 0 && offsetof(Client, ports) == 8);
+    static_assert(offsetof(Client, hotplug_callback) == 104 && offsetof(Client, hotplug_refcon) == 112);
+    static_assert(offsetof(Client, hotplug_ref) == 120 && offsetof(Client, vsync_ref) == 184);
+    static_assert(offsetof(Client, hotplug_armed) == 248 && offsetof(Client, vsync_armed) == 249);
+
+    Client *entry(const void *uc, ClientPlan plan) noexcept {
+        if (plan.action == ClientAction::missing || plan.action == ClientAction::reject) return nullptr;
+        auto &e = c[plan.slot];
+        if (plan.action == ClientAction::add) {
+            e = Client{};
+            e.uc = uc;
+        }
+        return &e;
+    }
+
+    Client *find(const void *uc) noexcept {
+        return entry(uc, pectin_display_client(c, uc, ClientRequest::find));
+    }
+
+    Client *find_or_add(const void *uc) noexcept {
+        return entry(uc, pectin_display_client(c, uc, ClientRequest::find_or_add));
+    }
+#else
     NotifyClient<Port> *find(const void *uc) noexcept {
         for (auto &e : c) {
             if (e.uc == uc && uc) return &e;
@@ -420,12 +447,22 @@ struct NotifyTable {
         }
         return nullptr;
     }
+#endif
 
     /* registerNotificationPort(port, type, refcon). On success the table owns `port`; a port
      * registered before for the same type is handed back in *old (to release after unlocking).
      * On failure the caller keeps `port` (MIG releases it). */
     template <typename Release>
     int32_t register_port(const void *uc, uint32_t type, Port *port, Release release) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        const auto plan = pectin_display_client(c, uc, ClientRequest::register_port, type, port);
+        if (plan.action == ClientAction::reject) return kRetBadArgument;
+        Client *e = entry(uc, plan);
+        if (!e) return kRetNoResources;
+        if (plan.release) release(e->ports[type]);
+        if (plan.action == ClientAction::disarm_hotplug) e->hotplug_armed = false;
+        if (plan.action == ClientAction::disarm_vsync) e->vsync_armed = false;
+#else
         if (type >= kNotifyTypes || !uc) return kRetBadArgument;
         NotifyClient<Port> *e = find_or_add(uc);
         if (!e) return kRetNoResources;
@@ -435,6 +472,7 @@ struct NotifyTable {
             if (type == kNotifyHotPlug) e->hotplug_armed = false;
             else if (type == kNotifyVSync) e->vsync_armed = false;
         }
+#endif
         e->ports[type] = port;
         return kRetSuccess;
     }
@@ -492,11 +530,20 @@ struct NotifyTable {
     /* Client closed or freed: drop every port it registered. */
     template <typename Release>
     void remove(const void *uc, Release release) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        const auto plan = pectin_display_client(c, uc, ClientRequest::remove);
+        Client *e = entry(uc, plan);
+        if (!e) return;
+        for (uint32_t t = 0; t < kNotifyTypes; ++t) {
+            if (plan.release & (1u << t)) release(e->ports[t]);
+        }
+#else
         NotifyClient<Port> *e = find(uc);
         if (!e) return;
         for (uint32_t t = 0; t < kNotifyTypes; ++t) {
             if (e->ports[t]) release(e->ports[t]);
         }
+#endif
         *e = NotifyClient<Port>{};
     }
 

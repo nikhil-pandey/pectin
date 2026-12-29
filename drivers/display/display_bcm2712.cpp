@@ -3189,6 +3189,13 @@ bool scanout_latched_locked(DisplayState &d) noexcept {
         d.scan_pending = false;
         return true;
     };
+#ifdef PECTIN_RUST_DISPLAY
+    const auto latch = pectin_scanout_latch(g_hvs_d0, d.hvs_ch, kHvs6DlistOff, d.scan_address,
+                                            d.scan_arm_frcnt, [](uint32_t offset) noexcept {
+        return g_hvs.rd32(offset);
+    });
+    return latch != Latch::pending && retire(latch == Latch::confirmed);
+#else
     /* a disabled display channel (DPMS off, mode change) scans nothing out: the armed list is
      * taken when it starts again, and no buffer can tear until then. (INIT/RUN/EOF are phases of a
      * running channel and do not count.) */
@@ -3211,14 +3218,22 @@ bool scanout_latched_locked(DisplayState &d) noexcept {
     }
     if (((hvs_frame_count(d) - d.scan_arm_frcnt) & 0x3fu) >= 2u) return retire(false);
     return false;
+#endif
 }
 
 void scanout_arm_locked(DisplayState &d, uint32_t idx, Raster layout = {}) noexcept {
     if (d.blocked()) return;
     d.scan_layout = layout;
+#ifdef PECTIN_RUST_DISPLAY
+    const auto arm = pectin_scanout_arm(idx, d.fb.phys_addr, d.scan1.phys, d.hvs_primary[5]);
+    const uint64_t pa = arm.address;
+    d.hvs_primary[5] = arm.ptr0;
+    d.hvs_primary[6] = arm.ptr1;
+#else
     const uint64_t pa = scan_phys(d, idx);
     d.hvs_primary[5] = (d.hvs_primary[5] & ~0xffu) | static_cast<uint32_t>((pa >> 32) & 0xffu); /* PTR0 upper addr */
     d.hvs_primary[6] = static_cast<uint32_t>(pa & 0xffffffffu);                                 /* PTR1 */
+#endif
     asm volatile("dsb sy" ::: "memory");
     commit_planes_locked(d); /* new list: primary plane (this buffer) + cursor plane, armed in LPTRS */
     d.scan_front = idx;
@@ -3556,20 +3571,33 @@ void direct_show_locked(DisplayState &d, bool good) noexcept {
 /* A picture that only waits for its GPU job: let it be shown before anything else happens to the buffers.
  * Gives present_lock up while it waits. */
 void direct_settle_locked(DisplayState &d) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    if (!pectin_scanout_waiting_for_job(d.direct_state, d.direct_seq, nullptr)) return;
+#else
     if (d.direct_state != 3u) return;
+#endif
     const uint64_t seq = d.direct_seq;
     kpi_IOLockUnlock(d.present_lock);
     v3d::QueueStatus st;
     const bool done = v3d::wait_seqno(seq, 1000000ULL, st);
     kpi_IOLockLock(d.present_lock);
+#ifdef PECTIN_RUST_DISPLAY
+    if (pectin_scanout_waiting_for_job(d.direct_state, d.direct_seq, &seq))
+        direct_show_locked(d, done && st.outcome == v3d::JobOutcome::Succeeded);
+#else
     if (d.direct_state == 3u && d.direct_seq == seq) direct_show_locked(d, done && st.outcome == v3d::JobOutcome::Succeeded);
+#endif
 }
 
 /* May the picture on the screen be drawn again, or does macOS have a newer one? The caller holds present_lock. */
 bool may_draw_again_locked(const DisplayState &d, uint32_t sid) noexcept {
     const uint32_t display = d.secondary ? 1u : 0u;
     kpi_IOLockLock(g_swaps_lock);
+#ifdef PECTIN_RUST_DISPLAY
+    const bool shown = pectin_scanout_may_draw_again(&g_tints.display[display], &g_awaited, sid);
+#else
     const bool shown = g_tints.stale(display) && g_tints.display[display].surface == sid && !g_awaited.drawing(sid);
+#endif
     kpi_IOLockUnlock(g_swaps_lock);
     return shown && tint::free(d.direct_state, now_usec() - d.direct_time);
 }

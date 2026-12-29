@@ -281,6 +281,71 @@ pub fn pointer_word(control: u32) -> u32 {
     if control & UNITY != 0 { 5 } else { 6 }
 }
 
+#[repr(u8)]
+pub enum Latch {
+    Pending,
+    Uncertain,
+    Confirmed,
+}
+
+// Read the live channel only as far as the current observation requires.
+// The native driver owns the mapping and holds fb_lock throughout.
+pub fn latch(
+    later: bool,
+    channel: u32,
+    list_base: u32,
+    address: u64,
+    armed_frame: u32,
+    mut read: impl FnMut(u32) -> u32,
+) -> Latch {
+    let regs = link::channel(later, channel);
+    if (read(regs.status) >> 13) & 3 == 0 {
+        // A disabled channel cannot tear. INIT, RUN and EOF are still live.
+        return Latch::Uncertain;
+    }
+    let active = read(regs.active) & 0xfff;
+    if active == read(regs.head) & 0xfff {
+        let base = list_base.wrapping_add(active * 4);
+        let pointer = base.wrapping_add(pointer_word(read(base)) * 4);
+        let low = read(pointer.wrapping_add(4));
+        if low == address as u32 {
+            // Reuse needs only the low word. Count a confirmed flip only if
+            // all 40 bits match and the same list is still active.
+            let high = u64::from(read(pointer) & 0xff);
+            return if (high << 32 | u64::from(low)) == address
+                && read(regs.active) & 0xfff == active
+            {
+                Latch::Confirmed
+            } else {
+                Latch::Uncertain
+            };
+        }
+    }
+    // Two steps of the six-bit counter include at least one frame start.
+    let frame = read(regs.status) >> 16;
+    if frame.wrapping_sub(armed_frame) & 0x3f >= 2 {
+        Latch::Uncertain
+    } else {
+        Latch::Pending
+    }
+}
+
+#[repr(C)]
+pub struct ScanoutArm {
+    pub address: u64,
+    pub ptr0: u32,
+    pub ptr1: u32,
+}
+
+pub fn arm(index: u32, firmware: u64, second: u64, ptr0: u32) -> ScanoutArm {
+    let address = if index == 0 { firmware } else { second };
+    ScanoutArm {
+        address,
+        ptr0: (ptr0 & !0xff) | ((address >> 32) as u32 & 0xff),
+        ptr1: address as u32,
+    }
+}
+
 pub const fn coefficient_word(i: u32) -> u32 {
     if i == 5 {
         return 240 | (240 << 9);
@@ -1216,6 +1281,10 @@ impl Display {
         self.surface != 0 && self.shown != self.id
     }
 
+    pub fn may_draw_again(&self, swaps: &Awaited, surface: u32) -> bool {
+        self.stale() && self.surface == surface && swaps.displays(surface).is_none()
+    }
+
     // The lock owner polls power only for a candidate and checks for a
     // busy back buffer only once WindowServer has had time to draw.
     pub fn candidate(&self, given_up: u32, now: u64) -> u32 {
@@ -1345,6 +1414,12 @@ impl Displays {
             }
         }
     }
+}
+
+// State 3 is a swapped picture waiting only for its GPU job. After dropping
+// the presentation lock to wait, the same sequence must still own the slot.
+pub fn waiting_for_job(state: u32, sequence: u64, waited: Option<u64>) -> bool {
+    state == 3 && waited.is_none_or(|job| job == sequence)
 }
 
 pub fn free(state: u32, age: u64) -> bool {

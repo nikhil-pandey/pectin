@@ -24,6 +24,15 @@ struct Mode {
 enum class State : uint8_t;
 enum class Event : uint8_t;
 enum class Notification : uint8_t { reject, ignore, disarm, not_ready, arm };
+enum class ClientRequest : uint8_t { find, find_or_add, register_port, remove };
+enum class ClientAction : uint8_t { missing, found, add, reject, disarm_hotplug, disarm_vsync };
+struct ClientPlan {
+    uint8_t slot;
+    ClientAction action;
+    uint16_t release;
+};
+static_assert(sizeof(ClientPlan) == 4 && alignof(ClientPlan) == 2);
+static_assert(offsetof(ClientPlan, action) == 1 && offsetof(ClientPlan, release) == 2);
 extern "C" {
 int32_t pectin_display_port(uint32_t) noexcept;
 bool pectin_display_connected_at_boot(bool, uint32_t) noexcept;
@@ -37,6 +46,8 @@ bool pectin_display_settled(const Monitor *) noexcept;
 uint32_t pectin_display_candidates(Mode, Mode, Mode *) noexcept;
 bool pectin_display_needs_scanout(bool, Mode, Mode) noexcept;
 uint64_t pectin_display_frame_ticks(uint64_t, uint32_t, uint32_t) noexcept;
+ClientPlan pectin_display_client(const void *clients, const void *user, ClientRequest request,
+                                 uint32_t type = 0, const void *port = nullptr) noexcept;
 Notification pectin_display_notify(uint32_t, uint64_t, bool) noexcept;
 }
 } // namespace hotplug

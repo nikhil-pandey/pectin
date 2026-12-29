@@ -13,6 +13,11 @@ const _: () = {
     assert!(size_of::<Layer>() == 40 && align_of::<Layer>() == 4);
     assert!(size_of::<Plane>() == 80 && align_of::<Plane>() == 4);
     assert!(size_of::<Output>() == 16 && align_of::<Output>() == 4);
+    assert!(size_of::<ScanoutArm>() == 16 && align_of::<ScanoutArm>() == 8);
+    assert!(offset_of!(ScanoutArm, ptr0) == 8 && offset_of!(ScanoutArm, ptr1) == 12);
+    assert!(
+        Latch::Pending as u8 == 0 && Latch::Uncertain as u8 == 1 && Latch::Confirmed as u8 == 2
+    );
     assert!(size_of::<Cursor>() == 36 && align_of::<Cursor>() == 4);
     use ConversionEvent::*;
     assert!(size_of::<ConversionEvent>() == 4);
@@ -211,9 +216,40 @@ pub unsafe extern "C" fn pectin_scanout_software(
 }
 
 // SAFETY: The driver has already read the control word.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_pointer_word(control: u32) -> u32 {
     scanout::pointer_word(control)
+}
+
+/// # Safety
+/// Supply the mapped channel, list base and a live non-throwing HVS word reader under fb_lock.
+// SAFETY: The native display owner keeps the HVS mapping live for the synchronous call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_latch(
+    later: bool,
+    channel: u32,
+    list_base: u32,
+    address: u64,
+    armed_frame: u32,
+    read: unsafe extern "C" fn(u32) -> u32,
+) -> Latch {
+    scanout::latch(later, channel, list_base, address, armed_frame, |offset| {
+        // SAFETY: The driver supplies the channel and list window. The active
+        // head is masked to 12 bits and the furthest plane read is word 7.
+        unsafe { read(offset) }
+    })
+}
+
+// SAFETY: The caller copies the two physical addresses and the existing pointer word.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_scanout_arm(
+    index: u32,
+    firmware: u64,
+    second: u64,
+    ptr0: u32,
+) -> ScanoutArm {
+    scanout::arm(index, firmware, second, ptr0)
 }
 
 // SAFETY: The filter index is passed by value.
@@ -622,9 +658,34 @@ pub unsafe extern "C" fn pectin_scanout_drawn(displays: &mut Displays, surface: 
 /// # Safety
 /// Supply initialized immutable state for the call.
 // SAFETY: The swap lock stabilizes the selected display.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_stale(display: &Display) -> bool {
     display.stale()
+}
+
+/// # Safety
+/// Lend the selected display and the picture list under the swaps lock.
+// SAFETY: Both immutable borrows end before the caller unlocks and samples the clock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_may_draw_again(
+    display: &Display,
+    swaps: &Awaited,
+    surface: u32,
+) -> bool {
+    display.may_draw_again(swaps, surface)
+}
+
+/// # Safety
+/// Pass null before the wait and a live copy of the waited sequence afterward.
+// SAFETY: The caller holds the presentation lock. The copy lives on its stack.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_waiting_for_job(
+    state: u32,
+    sequence: u64,
+    waited: Option<&u64>,
+) -> bool {
+    scanout::waiting_for_job(state, sequence, waited.copied())
 }
 
 /// # Safety

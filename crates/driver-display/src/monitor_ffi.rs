@@ -4,12 +4,34 @@
     reason = "C linkage, fixed native arrays and the kernel panic trap"
 )]
 
-use crate::hotplug::{self, Event, Identity, Monitor, Notification, State};
+use crate::hotplug::{
+    self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
+};
 use crate::modes::edid::{self, Preference, Range, Timings};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+type NotifyClient = hotplug::NotifyClient<*const c_void>;
+
 const _: () = {
+    assert!(size_of::<NotifyClient>() == 256 && align_of::<NotifyClient>() == 8);
+    assert!(offset_of!(NotifyClient, user) == 0 && offset_of!(NotifyClient, ports) == 8);
+    assert!(offset_of!(NotifyClient, callback) == 104 && offset_of!(NotifyClient, refcon) == 112);
+    assert!(
+        offset_of!(NotifyClient, hotplug_ref) == 120 && offset_of!(NotifyClient, vsync_ref) == 184
+    );
+    assert!(
+        offset_of!(NotifyClient, hotplug_armed) == 248
+            && offset_of!(NotifyClient, vsync_armed) == 249
+    );
+    assert!(size_of::<ClientPlan>() == 4 && align_of::<ClientPlan>() == 2);
+    assert!(offset_of!(ClientPlan, action) == 1 && offset_of!(ClientPlan, release) == 2);
+    assert!(ClientRequest::Find as u8 == 0 && ClientRequest::FindOrAdd as u8 == 1);
+    assert!(ClientRequest::Register as u8 == 2 && ClientRequest::Remove as u8 == 3);
+    assert!(ClientAction::Missing as u8 == 0 && ClientAction::Found as u8 == 1);
+    assert!(ClientAction::Add as u8 == 2 && ClientAction::Reject as u8 == 3);
+    assert!(ClientAction::DisarmHotplug as u8 == 4 && ClientAction::DisarmVsync as u8 == 5);
     assert!(size_of::<Identity>() == 12 && align_of::<Identity>() == 1);
     assert!(offset_of!(Identity, valid) == 10 && offset_of!(Identity, port) == 11);
     assert!(size_of::<Monitor>() == 40 && align_of::<Monitor>() == 4);
@@ -140,6 +162,20 @@ pub extern "C" fn pectin_display_needs_scanout(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_frame_ticks(hz: u64, running: u32, preferred: u32) -> u64 {
     hotplug::frame_ticks(hz, running, preferred)
+}
+
+/// # Safety
+/// Lend 16 initialized NotifyClient records under the notification lock and pass a valid request.
+// SAFETY: Handles are compared only. The borrow ends before any release or change to a slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_client(
+    clients: &[NotifyClient; 16],
+    user: *const c_void,
+    request: ClientRequest,
+    kind: u32,
+    port: *const c_void,
+) -> ClientPlan {
+    hotplug::client_plan(clients, user, request, kind, port)
 }
 
 // SAFETY: The native client table retains all references and port rights.
