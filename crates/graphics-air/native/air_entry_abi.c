@@ -6,6 +6,7 @@
 #include "air_lower.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "compiler/glsl_types.h"
@@ -146,6 +147,9 @@ void *
 pectin_air_insert(struct graph *c, LLVMValueRef v, size_t size)
 {
    void *entry = rzalloc_size(c->vals, size);
+   /* As in new_val, allocation failure is fatal. Rust receives a NonNull entry. */
+   if (!entry)
+      abort();
    _mesa_hash_table_insert(c->vals, v, entry);
    return entry;
 }
@@ -423,20 +427,25 @@ pectin_air_begin_block(struct graph *c, LLVMBasicBlockRef bb)
    c->b.cursor = nir_after_block(ablock(c, bb)->block);
 }
 
-/* Rust determines the two sequences of phi destinations. Mesa's growable
- * arrays and the aggregate local arrays all belong to the graph arena. */
+/* Rust borrows both the completed phi lists and the aggregate member arrays
+ * as slices. Check allocations before copying into any nonempty range. */
 void
 pectin_air_append_phi(struct graph *c, struct phi_var phi, bool aggregate, unsigned count)
 {
    if (aggregate) {
       nir_variable **vars = ralloc_array(c->vals, nir_variable *, count);
-      if (count)
+      if (count) {
+         if (!vars)
+            abort();
          memcpy(vars, phi.var, sizeof(*vars) * count);
+      }
       phi.var = vars;
-      util_dynarray_append(&c->aggphis, phi);
-   } else {
-      util_dynarray_append(&c->phis, phi);
    }
+   struct util_dynarray *list = aggregate ? &c->aggphis : &c->phis;
+   void *slot = util_dynarray_grow(list, struct phi_var, 1);
+   if (!slot)
+      abort();
+   memcpy(slot, &phi, sizeof(phi));
 }
 
 const struct phi_var *

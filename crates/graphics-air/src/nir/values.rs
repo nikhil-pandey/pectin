@@ -264,8 +264,9 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn create(&mut self, v: Value<'a>, kind: u32) -> Entry<'a> {
-        // SAFETY: The graph arena aligns the fresh allocation to at least
-        // eight bytes. All fields accept zero. No lookup precedes kind.
+        // SAFETY: The adapter aborts on allocation failure. The arena
+        // aligns each record to at least eight bytes. All fields accept
+        // zero and no lookup precedes initialization of kind.
         let entry = unsafe { pectin_air_insert(self.graph, v, size_of::<Record>()) };
         self.edit(entry).kind = kind;
         entry
