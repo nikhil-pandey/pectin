@@ -51,17 +51,17 @@ pub(crate) enum FlushResult {
 impl VariantKey {
     // Iterate only the original stores. Each successful replacement may
     // emit more instructions, including additional memory writes.
-    pub(crate) fn flushes(
+    pub(crate) fn flushes<T: Copy>(
         &self,
-        count: u32,
-        mut slot: impl FnMut(u32) -> u32,
-        mut lower: impl FnMut(u32, u32, &'static Format) -> bool,
+        stores: Vec<T>,
+        mut slot: impl FnMut(T) -> u32,
+        mut lower: impl FnMut(T, u32, &'static Format) -> bool,
     ) -> (FlushResult, u32) {
-        if count == 0 {
+        if stores.is_empty() {
             return (FlushResult::Empty, 0);
         }
-        for index in 0..count {
-            let target = slot(index);
+        for store in stores {
+            let target = slot(store);
             let Some(format) = self
                 .formats
                 .get(target as usize)
@@ -70,7 +70,7 @@ impl VariantKey {
             else {
                 return (FlushResult::Missing, target);
             };
-            if !lower(index, target, format) {
+            if !lower(store, target, format) {
                 return (FlushResult::Unsupported, target);
             }
         }

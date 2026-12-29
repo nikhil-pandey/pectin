@@ -1,5 +1,5 @@
 //! Pass-local handles for the locked compute variant driver. Mesa owns the
-//! control-flow list, cursors and snapshots of the original slice stores.
+//! control-flow list, cursors and instructions behind the store handles.
 
 use super::{Builder, Ctx, Def, Emit, apply_coarsening, hoist};
 use crate::compiler::prepare::{FlushResult, VariantKey};
@@ -12,6 +12,7 @@ use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
 type Job = *mut c_void;
+type Store = NonNull<c_void>;
 
 #[repr(C)]
 struct Guard<'a> {
@@ -29,17 +30,18 @@ pub(crate) struct Ops {
     coarsen_failed: unsafe extern "C" fn(Job),
     guard: for<'a> unsafe extern "C" fn(Job, &mut MaybeUninit<Guard<'a>>),
     finish_guard: unsafe extern "C" fn(Job, Def<'_>),
-    flushes: unsafe extern "C" fn(Job) -> u32,
-    slot: unsafe extern "C" fn(Job, u32) -> u32,
+    flushes: unsafe extern "C" fn(Job),
+    next: unsafe extern "C" fn(Job) -> Option<Store>,
+    slot: unsafe extern "C" fn(Store) -> u32,
     input: for<'a> unsafe extern "C" fn(
         Job,
-        u32,
+        Store,
         &'static Format,
         u32,
         u32,
         &mut MaybeUninit<Flush<'a>>,
     ),
-    remove: unsafe extern "C" fn(Job, u32),
+    remove: unsafe extern "C" fn(Store),
     finish_flushes: unsafe extern "C" fn(Job, FlushResult, u32),
 }
 
@@ -47,13 +49,14 @@ const _: () = {
     assert!(size_of::<Guard<'_>>() == 24 && align_of::<Guard<'_>>() == 8);
     assert!(offset_of!(Guard<'_>, builder) == 0 && offset_of!(Guard<'_>, id) == 8);
     assert!(offset_of!(Guard<'_>, limit) == 16);
-    assert!(size_of::<Ops>() == 96 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, hoisting) == 8);
     assert!(offset_of!(Ops, context) == 16 && offset_of!(Ops, finish_hoist) == 24);
     assert!(offset_of!(Ops, coarsen_failed) == 32 && offset_of!(Ops, guard) == 40);
     assert!(offset_of!(Ops, finish_guard) == 48 && offset_of!(Ops, flushes) == 56);
-    assert!(offset_of!(Ops, slot) == 64 && offset_of!(Ops, input) == 72);
-    assert!(offset_of!(Ops, remove) == 80 && offset_of!(Ops, finish_flushes) == 88);
+    assert!(offset_of!(Ops, next) == 64 && offset_of!(Ops, slot) == 72);
+    assert!(offset_of!(Ops, input) == 80 && offset_of!(Ops, remove) == 88);
+    assert!(offset_of!(Ops, finish_flushes) == 96);
 };
 
 impl Ops {
@@ -116,28 +119,31 @@ impl Ops {
     /// callback must fill a complete Flush with live slice-store sources,
     /// the native sample and imageblock tables and an exclusive builder.
     pub(crate) unsafe fn flush(&self, job: Job, key: &VariantKey, physical: u32) -> bool {
-        // SAFETY: The job owns a snapshot of all remaining subpass stores.
-        let count = unsafe { (self.flushes)(job) };
+        // SAFETY: Folding completes before the read-only walk begins.
+        unsafe { (self.flushes)(job) };
+        // SAFETY: The native cursor enumerates each original store once.
+        // Collect all handles before graph changes can affect traversal.
+        let stores = core::iter::from_fn(|| unsafe { (self.next)(job) }).collect();
         let (result, slot) = key.flushes(
-            count,
-            // SAFETY: Only indices below count are requested, before removal.
-            |index| unsafe { (self.slot)(job, index) },
-            |index, slot, format| {
+            stores,
+            // SAFETY: Inspect the source only before removing this store.
+            |store| unsafe { (self.slot)(store) },
+            |store, slot, format| {
                 let mut input = MaybeUninit::uninit();
                 // SAFETY: The selected store is still linked. The descriptor
                 // is static and the cursor is private to this replacement.
-                unsafe { (self.input)(job, index, format, slot, physical, &mut input) };
+                unsafe { (self.input)(job, store, format, slot, physical, &mut input) };
                 // SAFETY: The callback initialized the entire input. All
                 // handles expire before removal changes the instruction list.
                 if !unsafe { input.assume_init() }.lower() {
                     return false;
                 }
                 // SAFETY: Each original store is replaced at most once.
-                unsafe { (self.remove)(job, index) };
+                unsafe { (self.remove)(store) };
                 true
             },
         );
-        // SAFETY: Always release the snapshot. Only a completed nonempty
+        // SAFETY: All handles have expired. Only a completed nonempty
         // pass updates metadata and runs the final graph cleanup.
         unsafe { (self.finish_flushes)(job, result, slot) };
         matches!(result, FlushResult::Empty | FlushResult::Done)

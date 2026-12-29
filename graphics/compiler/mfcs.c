@@ -1341,7 +1341,6 @@ struct variant_context {
    uint32_t tex32;
    uint64_t lower_start;
    struct cs_scan scan;
-   nir_intrinsic_instr **flushes;
    char *err;
    size_t err_size;
 };
@@ -1409,44 +1408,41 @@ cs_finish_guard(void *storage, nir_def *predicate)
    nir_progress(true, wg->impl, nir_metadata_none);
 }
 
-/* Save the original stores before emitting replacement instructions. */
-static uint32_t
+/* The Rust pass collects all original stores before emitting replacements. */
+static void
 cs_begin_flushes(void *storage)
 {
    struct variant_context *ctx = storage;
    nir_shader *s = ctx->s;
    NIR_PASS(_, s, nir_opt_constant_folding);
    NIR_PASS(_, s, nir_opt_algebraic);
-   nir_function_impl *impl = nir_shader_get_entrypoint(s);
-   uint32_t nfl = 0, cap = 0;
-   ctx->flushes = NULL;
-   nir_foreach_block(blk, impl) {
-      nir_foreach_instr(instr, blk) {
-         if (is_ib_flush(instr)) {
-            if (nfl == cap) {
-               cap = cap ? cap * 2 : 8;
-               ctx->flushes = realloc(ctx->flushes, cap * sizeof(*ctx->flushes));
-            }
-            ctx->flushes[nfl++] = nir_instr_as_intrinsic(instr);
-         }
-      }
+   nir_block *block = nir_start_block(nir_shader_get_entrypoint(s));
+   ctx->scan.walk = (struct shader_scan){ .block = block, .instruction = nir_block_first_instr(block) };
+}
+
+static nir_intrinsic_instr *
+cs_next_flush(void *storage)
+{
+   struct variant_context *ctx = storage;
+   nir_instr *instr;
+   while ((instr = scan_next_instruction(&ctx->scan.walk))) {
+      if (is_ib_flush(instr))
+         return nir_instr_as_intrinsic(instr);
    }
-   return nfl;
+   return NULL;
 }
 
 static uint32_t
-cs_flush_slot(void *storage, uint32_t index)
+cs_flush_slot(nir_intrinsic_instr *in)
 {
-   const struct variant_context *ctx = storage;
-   return nir_src_as_uint(ctx->flushes[index]->src[0]);
+   return nir_src_as_uint(in->src[0]);
 }
 
 static void
-cs_flush_input(void *storage, uint32_t index, const struct fmt_desc *format, uint32_t slot,
+cs_flush_input(void *storage, nir_intrinsic_instr *in, const struct fmt_desc *format, uint32_t slot,
                uint32_t physical, struct pectin_ib_flush *out)
 {
    struct variant_context *ctx = storage;
-   nir_intrinsic_instr *in = ctx->flushes[index];
    nir_builder *b = &ctx->scan.workgroup.at;
    *b = nir_builder_at(nir_before_instr(&in->instr));
    *out = (struct pectin_ib_flush){
@@ -1462,10 +1458,9 @@ cs_flush_input(void *storage, uint32_t index, const struct fmt_desc *format, uin
 }
 
 static void
-cs_remove_flush(void *storage, uint32_t index)
+cs_remove_flush(nir_intrinsic_instr *in)
 {
-   const struct variant_context *ctx = storage;
-   nir_instr_remove(&ctx->flushes[index]->instr);
+   nir_instr_remove(&in->instr);
 }
 
 enum { CS_FLUSH_EMPTY, CS_FLUSH_DONE, CS_FLUSH_MISSING, CS_FLUSH_UNSUPPORTED };
@@ -1482,7 +1477,6 @@ cs_finish_flushes(void *storage, uint8_t result, uint32_t slot)
       snprintf(lc->err, lc->err_size, "imageblock flush: unsupported slice format");
       lc->failed = true;
    }
-   free(ctx->flushes);
    if (result != CS_FLUSH_DONE)
       return;
    nir_shader *s = ctx->s;
@@ -1500,27 +1494,29 @@ struct pectin_cs_passes {
    void (*coarsen_failed)(void *);
    void (*guard)(void *, struct cs_guard *);
    void (*finish_guard)(void *, nir_def *);
-   uint32_t (*flushes)(void *);
-   uint32_t (*slot)(void *, uint32_t);
-   void (*input)(void *, uint32_t, const struct fmt_desc *, uint32_t, uint32_t, struct pectin_ib_flush *);
-   void (*remove)(void *, uint32_t);
+   void (*flushes)(void *);
+   nir_intrinsic_instr *(*next)(void *);
+   uint32_t (*slot)(nir_intrinsic_instr *);
+   void (*input)(void *, nir_intrinsic_instr *, const struct fmt_desc *, uint32_t, uint32_t, struct pectin_ib_flush *);
+   void (*remove)(nir_intrinsic_instr *);
    void (*finish_flushes)(void *, uint8_t, uint32_t);
 };
 
-_Static_assert(sizeof(struct pectin_cs_passes) == 96 && _Alignof(struct pectin_cs_passes) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_passes) == 104 && _Alignof(struct pectin_cs_passes) == 8 &&
                offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8 &&
                offsetof(struct pectin_cs_passes, context) == 16 && offsetof(struct pectin_cs_passes, finish_hoist) == 24 &&
                offsetof(struct pectin_cs_passes, coarsen_failed) == 32 && offsetof(struct pectin_cs_passes, guard) == 40 &&
                offsetof(struct pectin_cs_passes, finish_guard) == 48 && offsetof(struct pectin_cs_passes, flushes) == 56 &&
-               offsetof(struct pectin_cs_passes, slot) == 64 && offsetof(struct pectin_cs_passes, input) == 72 &&
-               offsetof(struct pectin_cs_passes, remove) == 80 && offsetof(struct pectin_cs_passes, finish_flushes) == 88,
+               offsetof(struct pectin_cs_passes, next) == 64 && offsetof(struct pectin_cs_passes, slot) == 72 &&
+               offsetof(struct pectin_cs_passes, input) == 80 && offsetof(struct pectin_cs_passes, remove) == 88 &&
+               offsetof(struct pectin_cs_passes, finish_flushes) == 96,
                "pectin_cs_passes");
 
 static const struct pectin_cs_passes cs_passes = {
    .workgroup = &wg_ops, .hoisting = &hoist_ops, .context = cs_workgroup, .finish_hoist = cs_finish_hoist,
    .coarsen_failed = cs_coarsen_failed, .guard = cs_begin_guard, .finish_guard = cs_finish_guard,
-   .flushes = cs_begin_flushes, .slot = cs_flush_slot, .input = cs_flush_input, .remove = cs_remove_flush,
-   .finish_flushes = cs_finish_flushes,
+   .flushes = cs_begin_flushes, .next = cs_next_flush, .slot = cs_flush_slot, .input = cs_flush_input,
+   .remove = cs_remove_flush, .finish_flushes = cs_finish_flushes,
 };
 
 static bool
