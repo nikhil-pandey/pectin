@@ -3,6 +3,39 @@
 
 use crate::pages;
 
+// The longest VS register string is "65535.255.255" followed by a NUL.
+pub fn revision(version: u32, output: &mut [u8; 16]) {
+    let mut bytes = output.iter_mut();
+    let mut push = |byte| {
+        if let Some(slot) = bytes.next() {
+            *slot = byte;
+        }
+    };
+    let parts = [version >> 16, (version >> 8) & 0xff, version & 0xff];
+    for (index, mut value) in parts.into_iter().enumerate() {
+        if index == 2 && value == 0 {
+            break;
+        }
+        if index != 0 {
+            push(b'.');
+        }
+        let mut digits = [0; 5];
+        let mut count = 0;
+        for digit in &mut digits {
+            *digit = b'0' + (value % 10) as u8;
+            count += 1;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        for &digit in digits.iter().take(count).rev() {
+            push(digit);
+        }
+    }
+    push(0);
+}
+
 #[repr(C)]
 pub struct Controller {
     pub rtd3e_us: u32,

@@ -196,10 +196,14 @@ void *g_blk_inst = nullptr;
 inline constexpr uint32_t kNvmeRawDiskMagic = 0x4E564D45u; /* 'NVME' */
 inline constexpr uint32_t kNvmeRawAttachGen = 1u;
 
+#ifdef PECTIN_CPP_REFERENCE
 struct IOBlockStorageDeviceExtent {
     uint64_t blockStart;
     uint64_t blockCount;
 };
+#else
+using IOBlockStorageDeviceExtent = protocol::Extent;
+#endif
 
 void set_prop_data(void *obj, const char *key, const void *bytes, uint32_t len) noexcept {
     if (!obj || !key || !bytes || len == 0u) return;
@@ -221,6 +225,7 @@ void dict_set_bool(OSDictionary *d, const char *key, bool val) noexcept {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 void format_nvme_rev(uint32_t vs, char out[16]) noexcept {
     const uint32_t maj = (vs >> 16) & 0xFFFFu;
     const uint32_t min = (vs >> 8) & 0xFFu;
@@ -245,6 +250,7 @@ void format_nvme_rev(uint32_t vs, char out[16]) noexcept {
     }
     *p = '\0';
 }
+#endif
 
 uint32_t pcie1_cfg_rd32(MmioRegion &rc, uint8_t bus, uint8_t dev, uint8_t fn, uint16_t off) noexcept {
     const uint32_t idx = (static_cast<uint32_t>(bus) << 20) | (static_cast<uint32_t>(dev) << 15) |
@@ -1221,6 +1227,7 @@ IOReturn blk_setWriteCacheState(void *, bool enable) noexcept {
 IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     if (!g_nvme->info.supports_trim) return kIOReturnUnsupported;
+#ifdef PECTIN_CPP_REFERENCE
     if (nblks == 0ULL) return kIOReturnSuccess;
     uint64_t cur = block;
     uint64_t rem = nblks;
@@ -1231,6 +1238,9 @@ IOReturn blk_doDiscard(void *, uint64_t block, uint64_t nblks) noexcept {
         rem -= chunk;
     }
     return kIOReturnSuccess;
+#else
+    return protocol::pectin_nvme_discard(block, nblks, trim_range) ? kIOReturnSuccess : kIOReturnIOError;
+#endif
 }
 
 bool trim_batch(NvmeDriver &d, const protocol::Range *ranges, uint32_t count) noexcept {
@@ -1259,6 +1269,7 @@ IOReturn blk_doUnmap(void *, IOBlockStorageDeviceExtent *extents, uint32_t exten
                      uint32_t) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     if (!g_nvme->info.supports_trim) return kIOReturnUnsupported;
+#ifdef PECTIN_CPP_REFERENCE
     if (!extents || extentsCount == 0u) return kIOReturnSuccess;
     protocol::Range batch[64];
     uint32_t n = 0u;
@@ -1282,6 +1293,13 @@ IOReturn blk_doUnmap(void *, IOBlockStorageDeviceExtent *extents, uint32_t exten
         }
     }
     return flush_batch() ? kIOReturnSuccess : kIOReturnIOError;
+#else
+    const auto submit = [](const protocol::Range *ranges, uint32_t count) noexcept {
+        return trim_batch(*g_nvme, ranges, count);
+    };
+    return protocol::pectin_nvme_unmap(extents, extentsCount, g_nvme->info.total_blocks, submit)
+        ? kIOReturnSuccess : kIOReturnIOError;
+#endif
 }
 
 IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block, uint64_t nblks,
@@ -1867,7 +1885,11 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
     kpi_IORegistryEntry_setPropStr(prov, "Serial Number", drv->info.serial);
     kpi_IORegistryEntry_setPropStr(prov, "Firmware Revision", drv->info.firmware);
     char nvme_rev[16]{};
+#ifdef PECTIN_CPP_REFERENCE
     format_nvme_rev(drv->info.nvme_version, nvme_rev);
+#else
+    pectin_nvme_revision(drv->info.nvme_version, &nvme_rev);
+#endif
     kpi_IORegistryEntry_setPropStr(prov, "NVMe Revision Supported", nvme_rev);
     /* SPNVMeController reads vendor-id/device-id/revision-id as 64-bit LE from NSData (`ldr x9, [x0]`). */
     set_prop_u64_data(prov, "vendor-id", drv->info.vendor_id);

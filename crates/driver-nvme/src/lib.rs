@@ -14,6 +14,7 @@ mod identify;
 mod pages;
 mod queue;
 mod smart;
+mod trim;
 
 #[cfg(test)]
 mod tests;

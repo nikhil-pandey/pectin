@@ -15,6 +15,7 @@ NVME_SRCS = [
     "src/pages.rs",
     "src/queue.rs",
     "src/smart.rs",
+    "src/trim.rs",
 ]
 
 rust_static_library(

@@ -9,10 +9,11 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::controller::{self, QueueAddresses, Timing};
 use crate::host_memory::{self, Plan};
-use crate::identify::{Controller, Namespace, Report, SmartHealth};
+use crate::identify::{self, Controller, Namespace, Report, SmartHealth};
 use crate::pages::{self, Pages};
 use crate::queue::{self, Command, Consumed, Cursor, Outcome};
 use crate::smart::{self, Request};
+use crate::trim::{self, Extent, Range};
 
 #[repr(C)]
 pub struct Startup {
@@ -39,6 +40,11 @@ const _: () = {
     assert!(
         size_of::<Command>() == 64 && align_of::<Command>() == 64 && offset_of!(Command, word) == 0
     );
+    assert!(size_of::<Extent>() == 16 && align_of::<Extent>() == 8);
+    assert!(offset_of!(Extent, start) == 0 && offset_of!(Extent, blocks) == 8);
+    assert!(size_of::<Range>() == 16 && align_of::<Range>() == 8);
+    assert!(offset_of!(Range, attributes) == 0 && offset_of!(Range, blocks) == 4);
+    assert!(offset_of!(Range, start) == 8);
     assert!(size_of::<Outcome>() == 4 && align_of::<Outcome>() == 4);
     // Native wait and slot acquisition paths supply these outcomes.
     assert!(Outcome::OutOfSync as u32 == 3 && Outcome::Timeout as u32 == 4);
@@ -213,6 +219,46 @@ pub extern "C" fn pectin_nvme_deallocate(range: u64, count: u32) -> Command {
     Command::deallocate(range, count)
 }
 
+/// # Safety
+/// Provide a non-throwing submitter that checks each range against the live
+/// controller and consumes it synchronously.
+// SAFETY: blk_doDiscard supplies trim_range for the duration of the request.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_nvme_discard(
+    start: u64,
+    blocks: u64,
+    submit: unsafe extern "C" fn(u64, u32) -> bool,
+) -> bool {
+    trim::discard(Extent { start, blocks }, |start, blocks| {
+        // SAFETY: trim_range accepts scalar LBAs and nonzero 32-bit counts.
+        unsafe { submit(start, blocks) }
+    })
+}
+
+/// # Safety
+/// Lend count aligned, initialized IOKit extents in a single allocation,
+/// unchanged until return. The non-throwing callback must copy each batch
+/// synchronously without modifying or retaining the borrowed ranges.
+// SAFETY: blk_doUnmap borrows the request and trim_batch owns DMA publication.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_nvme_unmap(
+    extents: *const Extent,
+    count: u32,
+    total: u64,
+    submit: unsafe extern "C" fn(*const Range, u32) -> bool,
+) -> bool {
+    if extents.is_null() || count == 0 {
+        return true;
+    }
+    // SAFETY: The caller lends the array. Even u32::MAX extents fit in isize
+    // bytes on the 64-bit target.
+    let extents = unsafe { core::slice::from_raw_parts(extents, count as usize) };
+    trim::unmap(extents, total, |batch| {
+        // SAFETY: The batch contains 1..=64 initialized ranges until submit returns.
+        unsafe { submit(batch.as_ptr(), batch.len() as u32) }
+    })
+}
+
 // SAFETY: The list bus address is only encoded in the command.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_host_memory(
@@ -345,6 +391,14 @@ pub unsafe extern "C" fn pectin_nvme_second(count: u32, address: u64, list: *con
         // SAFETY: The first entry was written by append when count reached two.
         unsafe { list.read_volatile() }
     })
+}
+
+/// # Safety
+/// Lend an initialized 16-byte output buffer exclusively until return.
+// SAFETY: register_nvme passes its zero-initialized local revision string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_nvme_revision(version: u32, output: &mut [u8; 16]) {
+    identify::revision(version, output);
 }
 
 /// # Safety

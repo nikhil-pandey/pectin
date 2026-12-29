@@ -35,6 +35,10 @@ struct Range {
     uint64_t start;
 };
 
+struct Extent {
+    uint64_t blockStart, blockCount;
+};
+
 struct HostMemoryEntry {
     uint64_t address;
     uint32_t pages, reserved;
@@ -75,6 +79,10 @@ struct Appended {
 
 static_assert(sizeof(Command) == 64 && alignof(Command) == 64 && offsetof(Command, word) == 0);
 static_assert(sizeof(Completion) == 16 && sizeof(Range) == 16 && sizeof(HostMemoryEntry) == 16);
+static_assert(alignof(Range) == 8 && offsetof(Range, attributes) == 0);
+static_assert(offsetof(Range, blocks) == 4 && offsetof(Range, start) == 8);
+static_assert(sizeof(Extent) == 16 && alignof(Extent) == 8);
+static_assert(offsetof(Extent, blockStart) == 0 && offsetof(Extent, blockCount) == 8);
 static_assert(sizeof(Outcome) == 4 && alignof(Outcome) == 4);
 static_assert(uint32_t(Outcome::out_of_sync) == 3 && uint32_t(Outcome::timeout) == 4);
 static_assert(sizeof(HostMemoryPlan) == 40 && alignof(HostMemoryPlan) == 8);
@@ -105,6 +113,9 @@ Command pectin_nvme_flush() noexcept;
 Command pectin_nvme_write_cache(bool) noexcept;
 Command pectin_nvme_write_cache_state() noexcept;
 Command pectin_nvme_deallocate(uint64_t, uint32_t) noexcept;
+bool pectin_nvme_discard(uint64_t, uint64_t, bool (*)(uint64_t, uint32_t) noexcept) noexcept;
+bool pectin_nvme_unmap(const Extent *, uint32_t, uint64_t,
+                       bool (*)(const Range *, uint32_t) noexcept) noexcept;
 Command pectin_nvme_host_memory(uint32_t, uint32_t, uint64_t, uint32_t) noexcept;
 HostMemoryPlan pectin_nvme_plan(uint32_t, uint32_t, uint32_t, uint16_t, uint64_t) noexcept;
 bool pectin_nvme_usable(uint64_t, uint64_t) noexcept;
@@ -303,6 +314,7 @@ static_assert(offsetof(SmartHealth, power_cycles) == 24 && offsetof(SmartHealth,
 static_assert(offsetof(SmartHealth, media_errors) == 40);
 
 extern "C" {
+void pectin_nvme_revision(uint32_t, char (*)[16]) noexcept;
 ControllerFields pectin_nvme_controller(const volatile uint8_t *, char (*)[21], char (*)[41], char (*)[9]) noexcept;
 Namespace pectin_nvme_first_namespace(const volatile uint8_t *) noexcept;
 SmartHealth pectin_nvme_smart_health(const volatile uint8_t *) noexcept;
