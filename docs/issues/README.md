@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 26 | 17 |
-| [Fixed and improved](fixed/README.md) | 68 | 27 |
+| [Fixed and improved](fixed/README.md) | 69 | 27 |
 
 ## Apple silicon findings
 
@@ -48,6 +48,8 @@ During the Metal stencil pitch port, Cargo found
 Forcing that flag across the entire Cargo workspace separately reproduced
 [missing HEVC panic handlers](fixed/092-hevc-cargo-abort.md) before and after the layout change.
 The shared HEVC libraries now build separately from the native archives. Both Cargo configurations pass.
+The [HEVC kernel layout fix](fixed/095-hevc-layout-copy.md) keeps a copy routine that uses x18
+out of the freestanding driver after that split.
 
 An extra UBSan run found a [signed shift in Mesa’s command decoder](open/086-mesa-packet-shift.md)
 when both GPU launchers validated the first clear pass. The normal offline comparisons still matched.

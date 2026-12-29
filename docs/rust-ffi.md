@@ -60,6 +60,29 @@ the ARM64 provider. It cannot detect private calls inside one archive or resolve
 [scripted HEVC imports](../crates/hevc-videotoolbox/src/provider_test.rs) bind to the native fixture.
 The [AIR builder](../crates/graphics-air/src/nir.rs) names its native functions by macro expansion.
 
+### Combined compositor and V3D
+
+At `aed206d`, the [Metal build](../graphics/build.sh) started packing a single Rust archive into
+`libmfv3d.a`. Its [compositor](../crates/graphics-compositor/README.md) embeds V3D through a Rust library.
+At `41fabb1`, [submission](../crates/graphics-compositor/src/flight.rs) owns the encoded descriptor
+after releasing the recording. The comparison callers alone provide scripted capacity and clock operations.
+
+| Revision | Release definitions across both components | Imports in `mfws.o` |
+| --- | ---: | ---: |
+| `2aa1434`, two archives | 176 | 93 |
+| `aed206d`, shared backend | 170 | 78 |
+| `41fabb1`, Rust submission | 167 | 75 |
+
+Both columns count `mf*` and `pectin_*` names. The final set contains 165 functions and the two backend
+tables. It matched across Linux ARM64 and both Darwin targets. Direct waits, cache maintenance and counters
+retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
+and `pectin_finish_batch` from production. The comparison archive still defines 280 names.
+
+The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
+libraries directly. The kernel's three `hfe_*` calls remain native. At `577ec4d`, the synthetic driver still
+selected 464 names and had 731 direct branches. The [reserved register check](issues/fixed/095-hevc-layout-copy.md)
+also passed for the linked HEVC code.
+
 ## Previous Apple silicon build
 
 **December 28, 2026 · `991e124` · macOS 27.2.1 (26B131) target.**
@@ -332,7 +355,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 | Consumer at `9c4c52b` | What the test actually needs |
 | --- | --- |
 | [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/src/host.rs) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
-| [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-decoder/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
+| [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
 | [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](../tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
 | [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. The [RTC null checks](../crates/driver-rtc/src/tests.rs) deliberately call the ABI and the [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) supplies Rust functions with C calling convention. Preserve these distinctions when counting direct cases. |

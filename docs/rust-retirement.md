@@ -93,6 +93,8 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [V3D](../crates/graphics-v3d/src/abi.rs) | At `9e941f7`, direct Rust calls took over the built-in tables, job setup, timing and shader operations. | Native and overridden tables remain valid. Recheck live queues, cache synchronization and recovery. |
 | [AIR](../crates/graphics-air/src/llvm/ir/specialize.rs) | At `36beeee`, specialization and its first diagnostic moved together. Sixteen more exports joined the two private pointer checks in the comparison archive. | Keep the LLVM and Mesa calls and check the signed shader pipeline. |
 | [GPU diagnostic](../crates/tools-gpu-test/README.md) | At `c7ff3c2`, 16 native forwarding exports left the diagnostic. Rust owns pipeline and command storage. | The native decoder still inspects completed records. Verify live readback, failure recovery and timeouts. |
+| [HEVC libraries](issues/fixed/092-hevc-cargo-abort.md) | At `a7016c8`, two shared Rust libraries replaced the embedded `library` features. At `577ec4d`, the [driver stores](issues/fixed/095-hevc-layout-copy.md) stopped pulling in an x18-using copy. | Keep both standalone comparison workloads and the service ABI. Verify live allocations. |
+| [Compositor submission](../crates/graphics-compositor/README.md) | At `aed206d`, the plug-in stopped linking V3D separately. At `41fabb1`, a typed Rust submission replaced the private C descriptor and finish callback. | The scripted scheduler uses a comparison archive. Verify post-sync, asynchronous failure and recovery under WindowServer. |
 
 ### Changes after d970067
 
@@ -205,7 +207,7 @@ retained 520 names, including 27 used only by host workloads.
 | --- | --- | --- |
 | [A76 instruction selection](../crates/kernel-a76/src/lib.rs) | [Host conversion](../crates/tools-cpu-translate/src/main.rs) and [EL1](../crates/kernel-el1/src/shim.rs) share a direct Rust call. Each mode matched 83,886,080 instruction encodings. | The platform comparison retains `a76.h`. The host adapter preserves stdio and EL1 retains native register and fault handling. |
 | [Header I²C](../crates/driver-i2c/src/transaction.rs) | The transfer calls Rust timing directly. Removing the timing callback reduced the callback table from 48 to 40 bytes. [Ordered comparisons](rust-driver-audit.md#firmware-power-and-expansion) matched 4,786 transfers. | [Camera setup](../crates/driver-camera/native/rp1.hpp) still needs the timing export. Native callbacks retain controller I/O and locking. |
-| [HEVC layout](../crates/hevc-videotoolbox/src/engine_kernel.rs) | The Rust engine uses [the layout library](../crates/hevc-commands/BUILD.bazel) directly. The ARM bundle no longer links a separate command archive. | The kernel service needs all three `hfe_*` exports. The C engine comparison links the original C layout. Keep ABI checks beside [direct Rust cases](../crates/hevc-commands/src/layout/tests.rs). |
+| [HEVC layout](../crates/hevc-videotoolbox/src/engine_kernel.rs) | The Rust engine uses [the layout library](../crates/hevc-layout/BUILD.bazel) directly. The ARM bundle no longer links a separate command archive. | The kernel service needs all three `hfe_*` exports. The C engine comparison links the original C layout. Keep ABI checks beside [direct Rust cases](../crates/hevc-layout/src/tests.rs). |
 | [VideoToolbox provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) | Direct Rust calls replaced nine `mhe_*` engine imports, six `mhs_*` software session imports and `sand_convert` in production. All 11 provider definitions remain. Nine VideoToolbox checks passed in each profile. | [Scripted provider tests](../crates/hevc-videotoolbox/src/provider_test.rs) still import all 16 names. Keep `mhp_install` and `mhp_note` for registration and logging. Verify both hardware and software sessions on the Pi. |
 | [HEVC contexts](../crates/hevc-decoder/src/contexts.rs) | The Rust workload emits the CABAC stream directly, replacing `pectin_test_contexts`. [Make](../Makefile) now checks the digest of the Rust output and runs Bazel pacing and layout comparisons. | [Parity](../tests/hevc/contexts_parity.sh) compares separate C and Rust processes byte for byte. The original C emitter, decoder layout assertions and CoreVideo SAND check remain in use. |
 | [Power](../crates/driver-power/src/tests.rs), [RTC](../crates/driver-rtc/src/tests.rs) and [sensors](../crates/driver-sensors/src/fan/tests.rs) | Retired 16 test exports, covering 15 helper functions and the RTC constants array. Direct Rust cases and existing production interfaces cover these operations. Hosted exports fell from 70 to 54 across these crates. | Native workloads retain mailbox, polling, firmware tree, null argument and record layout checks. All 54 remaining names have driver callers. |
@@ -249,8 +251,9 @@ At `9c4c52b` all 16 originals were **comparisons**. The [driver build](../kernel
 `hevc-commands` for the native [service](../drivers/video/hevc_service.cpp). The [Metal build](../graphics/metal/build.py)
 linked `hevc-commands`, `hevc-videotoolbox` and the required
 [provider adapter](../crates/hevc-videotoolbox/native/provider_spi.c) into arm64 and derived arm64e.
-The Intel slice omits the provider. The [engine](../crates/hevc-videotoolbox/src/engine.rs) uses
-`hevc-decoder:decoder` directly. Its `library` configuration excludes the decoder’s C test entry points.
+The Intel slice omits the provider. The [engine](../crates/hevc-videotoolbox/src/engine.rs) now uses
+[bitstream processing](../crates/hevc-bitstream/) and [layout](../crates/hevc-layout/) directly.
+The decoder's standalone C entry points serve the native comparisons.
 
 Use [Bazel HEVC targets](../tests/hevc/BUILD.bazel) and [`make test-hevc`](../Makefile) together. The latter
 still compiles C directly and checks the two `hevcfe.h` copies and the command digest. Preserve the same assertions
@@ -258,15 +261,15 @@ in the Rust workloads. Each Pi check below needs the signed bundle and matching 
 
 | Original source | Rust owner | Remaining dependencies and comparison | Pi check |
 | --- | --- | --- | --- |
-| `media/hevc/src/pace.c` | `hevc-decoder` | Keep `pace_c`, `pace_rust`, `pace_parity`, the Make workload and the engine reference together. Check the extra reset and timestamp cases beyond the direct Rust workload. | Compare frame decisions, drops and timing under load. |
-| `drivers/video/hevc_layout.c` | `hevc-commands` | Check layout, command and Make workloads. Both the service and [engine client](../crates/hevc-videotoolbox/src/engine_kernel.rs) used `hfe_sizes` at the baseline. Moving the Rust caller leaves the driver ABI live. | Open 8-bit and 10-bit sessions and verify frame allocations. |
+| `media/hevc/src/pace.c` | `hevc-bitstream` | Keep `pace_c`, `pace_rust`, `pace_parity`, the Make workload and the engine reference together. Check the extra reset and timestamp cases beyond the direct Rust workload. | Compare frame decisions, drops and timing under load. |
+| `drivers/video/hevc_layout.c` | `hevc-layout` | Check layout, command and Make workloads. Both the service and [engine client](../crates/hevc-videotoolbox/src/engine_kernel.rs) used `hfe_sizes` at the baseline. Moving the Rust caller leaves the driver ABI live. | Open 8-bit and 10-bit sessions and verify frame allocations. |
 | `drivers/video/hevc_regs.c` | `hevc-commands` | Compare register lists with the media emitter in `commands_parity`. The service supplies both phases to the engine. | Submit both phases and check completion. |
 | `drivers/video/hevc_check.c` | `hevc-commands` | Preserve the driver-side FIFO reference and service rejection behavior. | Check admission and failure handling before hardware submission. |
 | `media/hevc/lib/check.c` | `hevc-commands` | Compare the separately renamed media and driver FIFO checks on identical bytes. Track both original paths even when their contents match. | Verify the same FIFO across the user and kernel boundary. |
-| `media/hevc/lib/params.c` | `hevc-decoder` | `decoder_reference` feeds both decoder and engine parity. Compare parameter-set replacement and rejection. | Change bit depth with output queued. |
-| `media/hevc/lib/slice.c` | `hevc-decoder` | Preserve decoder and engine cases for partial input, retry and picture boundaries. | Seek and resume across pictures. |
-| `media/hevc/lib/emit.c` | `hevc-decoder` | [Contexts](../tests/hevc/contexts.c) includes the file. Check the command, decoder and engine references too. [`cabac.h`](../media/hevc/lib/cabac.h) is Rust compile data. | Compare decoded output and job completion. |
-| `media/hevc/lib/decoder.c` | `hevc-decoder` | Preserve decoder state, output order, flush and resynchronization in both parity suites. | Drain, seek and restart playback. |
+| `media/hevc/lib/params.c` | `hevc-bitstream` | `decoder_reference` feeds both decoder and engine parity. Compare parameter-set replacement and rejection. | Change bit depth with output queued. |
+| `media/hevc/lib/slice.c` | `hevc-bitstream` | Preserve decoder and engine cases for partial input, retry and picture boundaries. | Seek and resume across pictures. |
+| `media/hevc/lib/emit.c` | `hevc-bitstream` | [Contexts](../tests/hevc/contexts.c) includes the file. Check the command, decoder and engine references too. [`cabac.h`](../media/hevc/lib/cabac.h) is Rust compile data. | Compare decoded output and job completion. |
+| `media/hevc/lib/decoder.c` | `hevc-bitstream` | Preserve decoder state, output order, flush and resynchronization in both parity suites. | Drain, seek and restart playback. |
 | `media/hevc/src/kept.c` | `hevc-videotoolbox` | `kept_parity` counts releases. Retain shared image layouts and token lifetimes for software and engine callers. | Release outstanding images during seek and teardown. |
 | `media/hevc/src/sand.c` | `hevc-videotoolbox` | Both ARM64 SAND targets use the reference. The Make target also checks real CoreVideo surfaces. | Compare converted 8-bit and 10-bit frames. |
 | `media/hevc/src/software.c` | `hevc-videotoolbox` | `software_parity` uses scripted framework symbols, real threads and ABI checks. | Exercise software decoding, callback timing and release. |

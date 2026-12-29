@@ -130,3 +130,4 @@ reference when evaluating the effect of the rewrite.
 | P090 | [Keep Wi-Fi station copies from using x18](090-wifi-copy.md) | Build | `09bc6e2` | Confirmed | Host only |
 | P091 | [Isolate shared graphics layout from the V3D panic handler](091-graphics-layout-panic.md) | Build | `ed59744` | Confirmed | Host only |
 | P092 | [Keep each standalone HEVC archive’s panic handler](092-hevc-cargo-abort.md) | Build | `a7016c8` | Confirmed | Host only |
+| P095 | [Keep the HEVC buffer layout from using x18](095-hevc-layout-copy.md) | Build | `577ec4d` | Confirmed | Host only |

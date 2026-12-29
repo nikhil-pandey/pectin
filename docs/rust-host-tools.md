@@ -230,7 +230,7 @@ At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 n
 `tests.rs` modules, the [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) and
 [RTC](../crates/driver-rtc/src/tests/firmware.rs) fixtures and the [CABAC comparison](../crates/hevc-decoder/src/contexts.rs).
 The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline tests, the shared
-[decoder](../crates/hevc-decoder/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
+[decoder](../crates/hevc-bitstream/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
 
 Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
 [`sink_caps.hpp`](../drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
@@ -260,6 +260,10 @@ the shared image layout, sample handling, stream operations and V3D backend, cha
 At `a9ca482`, the [pipeline](../crates/graphics-v3d/src/diagnostic/pipeline.rs) and
 [render job](../crates/graphics-v3d/src/diagnostic/render.rs) brought the exclusion count to 132. The hashed
 count remained 1,143 for both settings. The production V3D and AIR sources still changed both keys.
+
+After the HEVC split, both settings hashed 1,150 files at `41fabb1`. All 132 exclusions stayed outside
+both keys. Individual changes to the bitstream crate root and emitter, layout calculations, engine and kernel
+client, compositor order and V3D submission code each invalidated both keys.
 
 In the earlier [26B131 check](rust-migration.md#prebuilt-arm-inputs), Clang traced 333 repository inputs across
 47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.

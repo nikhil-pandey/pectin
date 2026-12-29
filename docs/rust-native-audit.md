@@ -135,6 +135,12 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 
 ## V3D and the compositor
 
+The [combined archive](rust-ffi.md#combined-compositor-and-v3d) handles the job lifetime in Rust.
+At `41fabb1`, the [scheduler](../crates/graphics-compositor/src/flight.rs) measures the job before encoding,
+releases the recording on success or failure and passes the encoded descriptor to the correct backend.
+The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
+The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
+
 At `9e941f7`, the [two built-in backends](../crates/graphics-v3d/src/abi.rs) gained direct Rust dispatch.
 Calls through native tables still support overrides in the graphics fixtures. Compare the full job sequence
 and the first failed operation, including the case where a caller overrides just one table entry.
@@ -328,7 +334,7 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   [`hevc-commands:layout`](../crates/hevc-commands/BUILD.bazel) directly. The [Metal build](../graphics/metal/build.py)
   links the provider without a separate command archive. The [kernel service](../drivers/video/hevc_service.cpp)
   still calls all three command exports. The [engine comparison](../tests/hevc/BUILD.bazel) links the original
-  C layout for the C engine. [Direct Rust cases](../crates/hevc-commands/src/layout/tests.rs) exercise stripe and
+  C layout for the C engine. [Direct Rust cases](../crates/hevc-layout/src/tests.rs) exercise stripe and
   row boundaries alongside the existing C, Rust ABI and parity targets.
 - **HEVC contexts.** At `861b610`, [separate processes](../tests/hevc/contexts_parity.sh) replaced the
   `pectin_test_contexts` bridge. The [C fixture](../tests/hevc/contexts.c) and
