@@ -170,11 +170,18 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 `config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
-[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 82 native files, five Rust test sources and the
+[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 83 native files, 30 Rust test sources, the hosted
+[EL1](../crates/kernel-el1/src/host.rs) and [EL2](../crates/kernel-el2/src/host.rs) comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
-[standalone GPU tool](../crates/tools-gpu-test/README.md) links that module. The five test sources include the
-[CABAC comparison](../crates/hevc-decoder/src/contexts.rs). The shared [decoder](../crates/hevc-decoder/src/emit.rs),
-[table](../media/hevc/lib/cabac.h) and ordinary unit tests in the listed crates remain covered.
+[standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
+`tests.rs` modules, the [RTC fixture](../crates/driver-rtc/src/tests/firmware.rs) and the
+[CABAC comparison](../crates/hevc-decoder/src/contexts.rs). Files with inline tests, the shared
+[decoder](../crates/hevc-decoder/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
+
+EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
+[C comparison](../kernel/translation/scalar.h). The [native bindings](../crates/kernel-el1/native/el1_bindings.c)
+still check the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
+that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites.rs).
 Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).
 
