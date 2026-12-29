@@ -1,10 +1,9 @@
 # Pectin HEVC decoder
 
-The [VideoToolbox engine](../hevc-videotoolbox/src/engine.rs) uses `//crates/hevc-decoder:decoder` for
-bitstream parsing, picture management, command generation and pacing. Its [session](../hevc-videotoolbox/src/engine_kernel.rs)
-calls `//crates/hevc-commands:layout` directly for buffer sizes. Both Rust libraries ship inside the
-[ARM Metal provider](../../graphics/metal/build.py). The [kernel service](../../drivers/video/hevc_service.cpp)
-uses the separate `//crates/hevc-commands` archive for sizes, register writes and FIFO validation.
+The [VideoToolbox engine](../hevc-videotoolbox/src/engine.rs) links the [bitstream and pacing library](../hevc-bitstream/)
+and [buffer layout library](../hevc-layout/) directly. The [kernel service](../../drivers/video/hevc_service.cpp) uses
+the separate `//crates/hevc-commands` archive for sizes, register writes and FIFO validation. The command, decoder
+and provider archives can each choose their own [panic handling](../../docs/issues/fixed/092-hevc-cargo-abort.md).
 
 ## Host checks
 

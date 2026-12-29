@@ -112,6 +112,7 @@ reference when evaluating the effect of the rewrite.
 | ID | Change | Area | Fix | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
 | P093 | [Read scanout pixels from aligned byte storage](093-scanout-pixel-readback.md) | Test | `ed26652` | Confirmed | Host only |
+| P094 | [Keep HDMI divider checks constant under GCC sanitizers](094-hdmi-rate-assertion.md) | Test | `9a49003` | Confirmed | Host only |
 
 ## macOS host verification
 
@@ -128,3 +129,4 @@ reference when evaluating the effect of the rewrite.
 | P089 | [Keep the division panic handler out of the NVMe revision formatter](089-nvme-revision.md) | Build | `5450b71` | Confirmed | Host only |
 | P090 | [Keep Wi-Fi station copies from using x18](090-wifi-copy.md) | Build | `09bc6e2` | Confirmed | Host only |
 | P091 | [Isolate shared graphics layout from the V3D panic handler](091-graphics-layout-panic.md) | Build | `ed59744` | Confirmed | Host only |
+| P092 | [Keep each standalone HEVC archive’s panic handler](092-hevc-cargo-abort.md) | Build | `a7016c8` | Confirmed | Host only |

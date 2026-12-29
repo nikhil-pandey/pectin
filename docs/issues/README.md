@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 27 | 17 |
-| [Fixed and improved](fixed/README.md) | 66 | 27 |
+| [Open](open/README.md) | 26 | 17 |
+| [Fixed and improved](fixed/README.md) | 68 | 27 |
 
 ## Apple silicon findings
 
@@ -46,8 +46,8 @@ During the Metal stencil pitch port, Cargo found
 [two panic handlers in the hosted graphics compiler](fixed/091-graphics-layout-panic.md) with
 `panic=abort`. The compiler, Metal device and V3D now share the layout calculations in a separate library.
 Forcing that flag across the entire Cargo workspace separately reproduced
-[missing HEVC panic handlers](open/092-hevc-cargo-abort.md) before and after the layout change.
-The normal Cargo and Bazel builds passed.
+[missing HEVC panic handlers](fixed/092-hevc-cargo-abort.md) before and after the layout change.
+The shared HEVC libraries now build separately from the native archives. Both Cargo configurations pass.
 
 An extra UBSan run found a [signed shift in Mesa’s command decoder](open/086-mesa-packet-shift.md)
 when both GPU launchers validated the first clear pass. The normal offline comparisons still matched.

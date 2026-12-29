@@ -13,7 +13,6 @@ establish or rule out the problem. The revision identifies where the behavior wa
 | P003 | [HEVC queue contention could distort frame pacing](003-hevc-queue-lock.md) | Performance | `42f1d27` | Inspected | Pending |
 | P004 | [HEVC format probing requests 65,664 extra bytes](004-hevc-probe-allocation.md) | Memory | `42f1d27` | Measured | Pending |
 | P082 | [Rust warns that the x18 reservation flag will stop working](082-reserved-register.md) | Toolchain | `a3ce293` | Confirmed | Host only |
-| P092 | [Forcing panic abort across the Cargo workspace leaves HEVC archives without handlers](092-hevc-cargo-abort.md) | Build | `cea881c` | Confirmed | Host only |
 
 ## Inherited from C
 

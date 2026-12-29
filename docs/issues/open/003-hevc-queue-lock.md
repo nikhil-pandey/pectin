@@ -28,4 +28,4 @@ format switches separately. Establish whether lock wait explains any reproducibl
 - [`engine.rs`](../../../crates/hevc-videotoolbox/src/engine.rs)
 - [`engine_worker.rs`](../../../crates/hevc-videotoolbox/src/engine_worker.rs)
 - [`engine_kernel.rs`](../../../crates/hevc-videotoolbox/src/engine_kernel.rs)
-- [`pace.rs`](../../../crates/hevc-decoder/src/pace.rs)
+- [`pace.rs`](../../../crates/hevc-bitstream/src/pace.rs)
