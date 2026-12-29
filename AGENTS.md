@@ -52,7 +52,9 @@ Prefer native macOS interfaces—frameworks, preferences, telemetry and system l
 
 **Aim for Raspberry Pi tutorials to work as written.** Where Raspberry Pi OS uses `config.txt` or `cmdline.txt`, prefer the same lines with the same effect, and ship useful ones turned on in [config/](config/). Exceptions are allowed, for example for settings that macOS keeps in System Settings. Consider them carefully and document why.
 
-Hardware discovered at runtime should work out of the box without opt-in boot arguments. Reserve custom flags for narrowly scoped diagnostics, keep normal startup quiet and free of bring-up self-tests, and retire superseded fallbacks, polling paths and parallel implementations once the native path is verified on the reference board.
+Hardware discovered at runtime should work without opt-in boot arguments. Reserve custom flags for narrow diagnostics
+and keep startup quiet and free of bring-up self-tests. Verify replacements for hardware workarounds, polling paths
+and runtime fallbacks on the reference board before disconnecting the old paths.
 
 ## Before implementing
 
@@ -61,7 +63,8 @@ Hardware discovered at runtime should work out of the box without opt-in boot ar
 - **Explain non-obvious tradeoffs, constraints and departures from existing patterns before coding. Get the user's approval before choosing a fallback.**
 - Start from a documented requirement, reproduced failure or verified interface. Check exact names, case, values, units and layouts against specifications, SDK headers, Raspberry Pi hardware documentation and—when matching macOS behavior—a reference Mac running the target build. Resolve uncertainty with a focused test or diagnostic. Avoid speculative code paths.
 - Preserve platform identity, compatibility with existing disks, AMFI enforcement and user consent. Investigate failed integrity checks before changing expected values.
-- Before removing a workaround, identify its trigger and test both the normal and affected paths. When a hardware-backed or native path replaces a workaround, software fallback or bring-up probe, remove the old path instead of maintaining both.
+- Before retiring a workaround, identify its trigger and test both the normal and affected paths. When a hardware-backed
+  or native path replaces a workaround, software fallback or bring-up probe, disconnect the old path from production.
 
 ## Project structure
 
@@ -75,8 +78,11 @@ modules. Split crates only for distinct responsibilities or compilation boundari
 of platform integration. Document new tools in the [tools index](docs/tools.md).
 
 Treat `drivers/`, `graphics/`, `kernel/`, `media/`, `platform/` and `tools/` as legacy. Limit changes there to
-preserving existing behavior, wiring verified ports and bringing in changes from upstream Pectin. Keep native
-references until their replacements are verified. Retire each legacy path after its last consumer moves.
+preserving existing behavior, wiring verified ports and bringing in changes from upstream Pectin.
+Run [Phase 22](docs/rust-retirement.md) with every port. **Keep all C and C++ files and implementations at their
+original paths for upstream changes**, including comparison headers, fragments and deprecated code. After the last
+consumer moves, drop obsolete dependencies and selectors. Wrappers or declarations added solely for the Rust
+migration may then be removed from the retained files.
 
 Follow the language's filename conventions and nearby examples, such as `snake_case` for C++ and `UpperCamelCase` for Swift types and their files. When a custom identifier is genuinely needed, use `pectin` for the project and C++ namespace, `Pectin` for globally registered classes, `PECTIN_` for environment variables and `pectin_` for boot arguments. Trace callers and persistent identifiers before renaming inherited symbols.
 

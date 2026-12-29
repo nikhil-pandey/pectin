@@ -2,7 +2,8 @@
 
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
-[Driver and Metal map](#driver-and-metal-source-map) · [Latest evidence](#integration-and-test-record)
+[Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
+[Latest evidence](#integration-and-test-record)
 
 ## Non-negotiable rules
 
@@ -19,7 +20,7 @@
    test expectation, hash or ABI.
 5. **Preserve the tests and run them against Rust.** Keep existing fixtures, inputs, assertions and hardware probes.
    Change only the wiring needed to exercise the replacement. Preserve implementation-specific checks in Rust when
-   the original test cannot reach them through the public interface. Keep the native reference until parity is verified.
+   the original test cannot reach them through the public interface. Keep native comparisons available for verification.
 6. **Maximize legitimate cache reuse.** Pin toolchains, declare precise inputs, keep actions deterministic and share
    eligible results through BuildBuddy. **No PR gate may populate a shared cache**, including same-repository PRs,
    retries and merge checks on untrusted revisions. Only trusted post-merge builds may publish shared results.
@@ -30,6 +31,10 @@
    Apple media, firmware, local inputs and lab data out of Git and shared build services.
 9. **Use safe Rust by default.** Keep algorithms, parsers, state machines and policy free of `unsafe`. Only a verified
    interface requirement can justify an exception. Follow the [Rust safety rules](#rust-safety) before adding one.
+10. **Preserve all C and C++ files and implementations at their original paths for upstream adoption.** Apply
+    [Phase 22](rust-retirement.md) with every port. Keep comparison headers, fragments, test sources and branches
+    in mixed files even after retirement. Only wrappers and declarations added solely for the Rust migration may
+    be removed once unused. Keep their files.
 
 ## Scope and status
 
@@ -37,8 +42,8 @@
 
 The production build uses Rust across the original C map, driver policies, part of the Metal device and the
 boot image builder. Source builds use Rust for GPT and BOOT generation. **C and C++ still ship.** The maps
-track specific operations in mixed files. The numbered phases describe sequence. Neither the file count nor
-the phase count measures engineering effort.
+track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
+as consumers move. Neither the file count nor the phase count measures engineering effort.
 
 **December 28, 2026 · `f9007ad` · macOS 27.2.1 (26B131)**
 
@@ -69,7 +74,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 19 | Wi-Fi, SDIO, scan, join, network records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptor checks, views, transfers and initial render attachments | [Draw decisions and command encoding](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT and per-drive settings for source builds | [Write planning, publication and packaging](rust-host-tools.md#next-independent-steps) |
-| 22 | References retained for comparison | Retire each verified path after checking its last caller |
+| 22 | [Continuous deprecation](rust-retirement.md) | Trace consumers and retire obsolete dependencies with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
 
@@ -83,7 +88,7 @@ dated inventory. Update the relevant group when a caller moves and record deltas
 | Tracked sources at `f9007ad` | Outside `tests/` | Under `tests/` | Long-term ownership |
 | --- | ---: | ---: | --- |
 | Rust | 516 | 0 | Portable implementations and crate-local tests |
-| C / C++ | 52 / 64 | 144 / 52 | Framework, compiler and IOKit adapters, native ABI checks |
+| C / C++ | 52 / 64 | 144 / 52 | Framework, compiler and IOKit adapters, native ABI checks and retained upstream sources |
 | Objective-C | 1 | 72 | Metal selectors, object lifetimes, blocks and client integration |
 | Assembly | 8 | 3 | [Exception entry, register contracts, exact instruction layout and independent probes](rust-native-audit.md#assembly) |
 | Python / shell (`.sh`) | 33 / 9 | 14 / 32 | Move build and installer decisions to Rust, retain required launchers and independent verifiers |
@@ -125,6 +130,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move scalar and complex floating-point operand selection and compare both CPU implementations.
 - [x] Compare Metal attachment selection, initial store and resolve actions, sample counts and render bounds.
       See [the file map and run evidence](#partition-maps-render-attachments-and-driver-events).
+- [ ] **Start each port with the [Phase 22 work order](rust-retirement.md#work-order).**
+      Trace remaining native consumers, separate comparison targets from production and retire unused imports,
+      exports, build inputs and selectors. Check installer fingerprints and packaged notices with each change.
 - [ ] Compare [write-plan extents and ordering](rust-host-tools.md#next-independent-steps). Keep the independent
       Swift bounds checks. Move publication with the parent callers.
 - [ ] Compare [draw classification and late store actions](../crates/graphics-metal/README.md#device-source-map).
@@ -137,20 +145,19 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       changing the stable compiler pin. Keep native sanitizer coverage in the meantime.
 - [ ] In parallel, run [reference board checks](#remaining-native-work-and-hardware-gates) on the 8 GB Pi 5.
       Start with boot, USB input, root selection and graphical login. Record each subsystem workload separately.
-- [ ] Remove verified comparisons, selectors and unused interfaces in dependency order. Check build rules, tests,
-      installer fingerprints and packaged notices before deleting a legacy directory.
 
 ### Recommended end state
 
-- [ ] Every first-party portable operation has a safe Rust owner. Each retained native implementation has a
-      documented platform, hardware or toolchain requirement and a named consumer.
+- [ ] Every first-party portable operation has a safe Rust owner. Each native adapter in production has a documented
+      platform, hardware or toolchain requirement and a named consumer.
 - [ ] Rust components call each other directly. Native interfaces carry bounded values or documented borrows.
       Every unsafe operation has a reviewed lifetime, synchronization, initialization and failure contract.
 - [ ] Algorithms run directly in Rust tests. Independent native ABI, framework and hardware workloads still exercise
       real production callers. Bazel builds, lints and tests every crate on its supported targets.
 - [ ] The installer, manual build and runtime verifier agree on source inputs, image layout, signatures and notices.
-- [ ] Each hardware-dependent port has evidence on the reference board. All superseded implementations and unused
-      legacy paths are retired, with historical paths and evidence preserved in the tracker.
+- [ ] Each hardware-dependent port has evidence on the reference board. No production path selects a deprecated
+      implementation or silently falls back to it. All C and C++ files and original implementations remain in
+      place for upstream changes. The [retirement record](rust-retirement.md) identifies comparisons and dormant code.
 
 ### Baseline and counting rules
 
@@ -163,13 +170,14 @@ Upstream `03ea77b` added two EL1 paths. Production callers now use reviewed Rust
 checks on Linux ARM64 and [Apple silicon](#apple-silicon-host-verification). Each path counts once, including
 mixed implementations that still call LLVM, Mesa or shared C headers.
 
-**Pi verification and reference retirement are both at 0 of 38.** Start with the
+**Pi verification and final retirement are both at 0 of 38.** Track [dependency changes](rust-retirement.md)
+independently from those counts. For hardware verification, start with the
 [Pi 5 bring-up guide](../tests/pi/README.md), then run the [relevant workloads](issues/README.md#hardware-checks)
 for each component. The [build and CI work](#migration-record) in phase 0 is still in progress.
 
 The [4 GB Pi 5 trial](issues/fixed/059-usb-capability-read.md) reached graphical login and SSH after the USB fix.
-That establishes a boot result for one board. Run the component workloads on the 8 GB reference Pi before retiring
-their original implementations. The driver build includes host-verified Rust code for
+That establishes a boot result for one board. Run hardware-dependent workloads on the 8 GB reference Pi before
+signing off those operations. The driver build includes host-verified Rust code for
 [fan control](#phase-11-fan-control-pilot), the [real-time clock](#phase-11-real-time-clock),
 [power management](#phase-11-power-management), [board identity](#phase-12-board-identity), the
 [expansion header](#phase-13-expansion-header), [NVRAM and kernel runtime](#phase-14-nvram-and-kernel-runtime)
@@ -182,12 +190,16 @@ source files, so adding the rows would double count work. The 8 GB Pi checks and
 ## Migration roadmap
 
 Read each branch from top to bottom. Green marks Rust selected in production after host checks. Blue marks native
-files moved to their owning crates. Amber marks pending validation. Unshaded work is pending.
+files moved to their owning crates. Purple marks continuous work. Amber marks pending validation.
+Apply [Phase 22](rust-retirement.md) to each branch as it advances. Each operation needs its own evidence.
 The [system checklist](#system-checklist) shows the individual components and their connections.
 
 ```mermaid
 flowchart TD
-    Pectin[Pectin Rust migration] --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
+    Pectin[Pectin Rust migration] --> Deprecate["22 · Continuous deprecation<br/>Trace consumers with every port"]
+    Deprecate --> Cleanup["Retire obsolete dependencies and selectors<br/>Keep C and C++ in place for upstream"]
+    Cleanup --> Finish["Sign off each operation after consumer review<br/>and applicable target checks"]
+    Pectin --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
     Pectin --> Synthetic["0 · ARM64 link and full Wi-Fi object checked locally<br/>Hosted run pending"]
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Pi
@@ -195,8 +207,11 @@ flowchart TD
     CpuOps --> Pi
     CpuOps --> FloatOperands["9 · Scalar and complex operands"]
     FloatOperands --> Pi
-    C --> Pi["Reference Pi verification<br/>0 of 38 recorded"]
-    Pi --> Retire["Originals retired<br/>0 of 38"]
+    C --> Pi["Hardware-dependent · Reference Pi verification<br/>0 of 38 recorded"]
+    C --> HostOnly["Host-only · Record host evidence<br/>and why the Pi check is inapplicable"]
+    HostOnly --> Retire
+    Pi --> Retire["Original C map · Final retirement<br/>0 of 38 recorded"]
+    Cleanup --> Retire
 
     Pectin --> Tools["Tool resources moved<br/>Lab, CPU translator and GPU diagnostic"]
     Tools --> Native["10 · Native adapters moved<br/>9 files across 5 crates"]
@@ -277,20 +292,21 @@ flowchart TD
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Coverage["Remaining workloads and FFI review"]
     Coverage --> Finish
-    Retire --> Finish["22 · Retire unused legacy paths"]
-    Metal --> Finish
+    Metal --> DriverPi
     Host --> Finish
 
     classDef integrated fill:#238636,color:#fff
     classDef moved fill:#1f6feb,color:#fff
     classDef pending fill:#ffe2a8,color:#382600
+    classDef ongoing fill:#8250df,color:#fff
+    class Deprecate,Cleanup ongoing
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
     class Damage,Views,Targets,JournalEdits,ImageLayout,DeviceTree integrated
     class CpuOps,Samples,Replies,Blits,Bank,Settings integrated
     class FloatOperands,FanPoll,Edges,AttachmentPlan,DriveMap integrated
-    class DriverPi,BootPi,Synthetic pending
+    class DriverPi,BootPi,Synthetic,Retire pending
     class Tools,Native moved
     class Pi,FanPi,RtcPi,PowerPi,IdentityPi,HeaderPi,KernelPi,ConnectivityPi pending
 ```
@@ -429,8 +445,14 @@ Pectin/
   config/               Shared Raspberry Pi firmware profiles and boot arguments
   crates/               First-party components and their private resources
   docs/                 Guides, architecture, migration records and issues
+  drivers/              Retained upstream driver sources and interfaces
+  graphics/             Retained upstream graphics sources and interfaces
+  kernel/               Retained upstream kernel sources and interfaces
+  media/                Retained upstream media sources and interfaces
+  platform/             Retained upstream platform sources and interfaces
   tests/                System tests, cross-component fixtures and hardware probes
   third_party/          Dependency recipes, patches, compatibility headers and licenses
+  tools/                Retained upstream tools and interfaces
 
   README.md             Project overview and getting started
   AGENTS.md             Repository working agreements
@@ -549,9 +571,9 @@ Limit changes there to preserving existing behavior, integrating verified ports 
 [upstream Pectin](https://github.com/Cosmo/pectin). Put new Pectin features in the owning crate even when the
 original implementation still lives in a legacy directory. Keep feature work separate from behavior-preserving ports.
 
-Keep each original implementation available for comparison until verification is complete. Update build rules,
-tests, documentation and packaging when moving files. Retire a legacy directory when its last consumer moves.
-For example, `tools/graphics/gpu_test/gpu_test.c` remains the comparison reference for `crates/tools-gpu-test/`.
+Keep the upstream C and C++ implementations in their current locations. Update build rules, tests, documentation
+and packaging as their consumers move. For example, the [GPU diagnostic](../crates/tools-gpu-test/) can own the
+Rust workload while [the original C source](../tools/graphics/gpu_test/gpu_test.c) stays available for comparison.
 
 Keep LLVM, Mesa and Trusted Firmware-A integration in
 `third_party/`, including Mesa's compatibility headers and patches. Resolve published Rust dependencies through Cargo
@@ -564,13 +586,40 @@ place while consumed. In particular, `graphics/metal/device.m` includes `mfws_gl
 `stage_damage.inc` in its comparison branch.
 The former `mfws_hdr_backdrop.inc` now lives in `graphics-compositor/src/fragment/hdr.rs` under `crates/`.
 Its C reference is in `tests/graphics/shader_reference.inc`. Trace tests, generators and packaging scripts
-before removing private headers or fragments.
+before dropping dependencies on private headers or fragments.
+
+### Phase 22 — Continuous deprecation
+
+Review native consumers whenever a caller moves to Rust or an upstream change touches a port. Use the
+[retirement map](rust-retirement.md) to record what still depends on each operation. A single translation unit
+can contain several roles.
+
+| Native role | Evidence and action |
+| --- | --- |
+| Active | A production caller, build tool or supported installation path still selects the operation. Identify the caller and the work left to port. |
+| Required adapter | A named consumer needs a verified ABI, platform or toolchain interface. Document the boundary and keep it working. |
+| Comparison | Only an explicit comparison or test uses the old implementation. Keep the workload isolated from production and record what it checks. |
+| Dormant | No current consumer selects the implementation. Keep it in place for future upstream changes. |
+
+After host parity, switch verified callers and check the resulting artifacts. Drop obsolete build selectors, link
+inputs and exports as their last users move. A wrapper or declaration added solely to connect Pectin’s Rust port
+may be removed once no production, test or tool needs it. Keep the file, the original C or C++ implementation and
+all comparison headers in place for upstream changes. A mixed file may still ship for a required adapter.
+
+Record [final retirement](rust-retirement.md#verification-and-sign-off) per operation after consumer review.
+
+- **Hardware-dependent operations** require the relevant workload on the 8 GB Pi 5. Verify the replacement there
+  before disconnecting a hardware workaround or runtime fallback.
+- **Host-only operations** can close with host evidence and a documented reason for marking the Pi check
+  **N/A**. Leave any separate device workload open. For example, a host simulation cannot verify GPU submission.
 
 ## System checklist
 
 Green means a reviewed Rust implementation passed host checks and the production build selects it.
 Dashed edges lead to native adapters in the owning crate (blue).
-Uncolored components provide context. Only mark a port migrated after target verification and retirement.
+The HEVC pacing example shows how a comparison consumer and its pending hardware check (amber) relate to a
+production component. Uncolored components provide context. Only mark a port migrated after target checks and
+retirement.
 
 ```mermaid
 flowchart TD
@@ -930,6 +979,9 @@ flowchart TD
     Provider --> Kept[Keep samples and parameter sets]
     Kept --> Engine[Decode engine]
     Engine --> Pace[Frame pacing]
+    PaceParity["Phase 22 · HEVC parity test"] --> Pace
+    PaceParity --> PaceReference["Comparison only · pace.c"]
+    PacePi["8 GB Pi 5 · Signed bundle playback pending"] --> Engine
     Pace --> Time{Time to decode?}
     Time -->|No| Skip[Skip eligible picture]
     Time -->|Yes| Decoder[Parse parameters and slices, emit commands]
@@ -947,6 +999,8 @@ flowchart TD
     V3D -.-> V3dNative[Device, job, shader and IOKit adapters]
     Stream -.-> StreamNative[Native stream primitives]
     Provider -.-> ProviderNative[VideoToolbox class records]
+    classDef pending fill:#ffe2a8,color:#382600
+    class PacePi pending
     classDef moved fill:#1f6feb,color:#fff
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
     class HeaderAbi,SerialAbi,NvramAbi,NvStoreAbi,IoPagesAbi,StartupAbi moved
@@ -994,9 +1048,10 @@ flowchart TD
 
 ## Migration order and file map
 
-Each destination is relative to `crates/`. Each row means port the implementation, switch its callers and retire the
-old source after verification. A shared destination requires checking both consumers. Keep the source path in this
-table after deletion. Document any boundary change before implementing it.
+Each destination is relative to `crates/`. Each row tracks the mapped operations, including those in mixed files.
+Check both consumers of a shared destination. **Retired** records
+[Phase 22 sign-off](rust-retirement.md#verification-and-sign-off). The original source stays at its listed path.
+Document any boundary change before implementing it.
 
 | Phase | Existing source | Rust destination | Reviewed | Host | Production wiring | Target | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1041,10 +1096,10 @@ table after deletion. Document any boundary change before implementing it.
 
 ## Migration record
 
-Advance individual components through **planned → in progress → host verified → Pi verified → migrated**. Mark a
-blocked component with the reason. For host-only work, explain why Pi verification is inapplicable. Split rows when
-components advance separately. Record the exact source revision, change link, checks, hardware configuration and issue
-links as work proceeds. Keep raw logs and private inputs outside the repository.
+Advance individual components through **planned → in progress → host verified → target checked → migrated**.
+Record Pi evidence for hardware-dependent work or a reason for **N/A** for host-only work. Track final retirement
+separately. Explain blockers and split rows when components advance independently. Record the exact source revision,
+change link, checks, hardware configuration and issue links. Keep raw logs and private inputs outside the repository.
 
 | Phase | Status | Evidence required to complete the phase |
 | --- | --- | --- |
@@ -1067,7 +1122,7 @@ links as work proceeds. Keep raw logs and private inputs outside the repository.
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
 | 20. Metal | [Build tools](#metal-build-tools) and [texture and blit plans](#installer-firmware-cpu-and-metal-transfers) host verified | Continue render and command encoder work. Check the signed plug-in with WindowServer and apps. |
 | 21. Host tools | [Boot image and source installer settings](#installer-firmware-cpu-and-metal-transfers) host verified | Compare partition layout and qualify installation and serial output on the Pi. |
-| 22. Retirement | Pending | Check Pi evidence, callers, build inputs and notices for each replacement. |
+| 22. Continuous deprecation | [In progress](rust-retirement.md) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
 ### Apple silicon host verification
 
@@ -1147,7 +1202,7 @@ The optimized macOS decoder uses `no_std`, abort-on-panic and link-time optimiza
 not pull in a hosted panic runtime with thread-local storage. A Darwin ARM64 smoke link against stub system symbols
 verified private HEVC symbols and no thread-local sections. It does not cover the SDK, signing, ARM64e conversion or
 actual playback. The NEON converter retains the pixel layout and traversal order. Advisory prefetch hints are omitted
-because stable Rust lacks a matching intrinsic. Measure timing on hardware before retiring the C reference.
+because stable Rust lacks a matching intrinsic. Measure timing on hardware before signing off the converter.
 
 ### V3D verification evidence
 
@@ -1236,8 +1291,8 @@ branch declarations and the LLVM 23.1 runtime. The full ARM Metal bundle built o
 The compute and render compiler now selects Rust for the portable stages in the checklist. The host and wiring
 checks for `mfcs.c` cover those stages. The C translation unit still supplies the public entry points, Mesa graph
 access and mutation, native half-float conversion, atomics, locks, buffer ownership, job submission and diagnostics.
-Two original helpers remain for the independent scalar and mip fixtures. Do not remove the native adapters with
-the references. The target gate still requires the Metal bundle, device submission and output checks on the Pi.
+Two original helpers remain for the independent scalar and mip fixtures. Track these comparison helpers separately
+from the required adapters. Verify the Metal bundle, device submission and output on the Pi.
 
 Compute cleanup from `d9890bb` matched 36,864 scripted progress patterns. Each round runs all four common
 passes. Divergence analysis adds copy propagation before them. Independent references matched 160 coarsening
@@ -1279,7 +1334,7 @@ objects reference Rust. Grid, partial-group, coarsening, deferred copies and 131
 Deferred imageblock copies from `1077d12` matched 11,797 shaders and 12,509,052 serialized bytes across
 67 destination formats and 16 slice types. AIR and the compute pass share the format table. The comparison
 starts with synthetic instructions after hoisting. Both Darwin objects reference Rust. Check tile contents
-on hardware before retiring the C reference.
+on hardware before signing off the port.
 
 The memory layout port from `37aced6` matched 65,536 cases including tile dimensions, length limits and
 placement after a flush mailbox. A separate native dispatch run with three dynamic buffers and an imageblock
@@ -1693,7 +1748,7 @@ vector and bitfield ranges even when Mesa assertions are disabled.
 The reflection tests compare resource trees and diagnostics with C for 277 scripted metadata cases. Real LLVM
 18.1.8 matched all 81 lookups across 11 existing AIR fixtures using temporary declarations on Linux ARM64.
 The Mac graphics suite matched 99 lookups across 16 modules with the driver's LLVM. The Metal
-`reflection_host_test` passed. Verify reflection in a Metal client on the Pi before retiring either C reference.
+`reflection_host_test` passed. Verify reflection in a Metal client on the Pi before signing off either port.
 
 The math port from `423e26b` implements the twelve arithmetic and control-flow exports. A patched Mesa run
 matched the serialized C output for 1,586 cases, including wider operand lists for 24-bit multiplication.
@@ -2027,7 +2082,7 @@ Both ran on [Apple silicon](#apple-silicon-host-verification).
 - The [Rosetta hook](../crates/rosetta-hook/src/lib.rs) passed the C and Rust workloads for 396,576 marks
   across 118 instruction forms. The freestanding comparison matched 70,659,200 emitted words. The linked
   hook used 2,460 bytes at synthetic addresses. The [Mac run](#apple-silicon-host-verification) verified
-  space and signatures in both 26B131 translators. Check Intel application execution before retiring the reference.
+  space and signatures in both 26B131 translators. Check Intel application execution before signing off the hook.
 
 ### Upstream changes after the baseline
 
@@ -2063,10 +2118,12 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
 - [ ] Connect the production build and installer. Check which implementation the resulting artifact actually uses.
 - [ ] Have a fresh reviewer inspect the diff, including safety contracts, target flags, failure paths and test coverage.
 - [ ] Link relevant issues from the migration record. Update their status and evidence as findings are reproduced,
-      fixed or verified. Track host and Pi results separately. When retiring a comparison test, C source or FFI
-      adapter, update the issue links to the replacement code and regression checks.
+      fixed or verified. Track host and Pi results separately. Link replacement code and regression checks when
+      retiring dependencies on a comparison or FFI adapter.
+- [ ] Update the [Phase 22 map](rust-retirement.md). Check production, comparison and packaging consumers, including
+      direct includes and generated inputs. Remove obsolete dependencies and verify the result.
 - [ ] Resolve findings, rerun affected checks, record the evidence and commit the reviewed unit separately.
-- [ ] Verify on the target and retire the reference when the checks above and the target checks pass.
+- [ ] Record [final retirement](rust-retirement.md#verification-and-sign-off) after applicable target checks pass.
 
 ### How to port one component
 
@@ -2084,9 +2141,11 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
 5. **Wire the production artifact.** Have the existing native build consume the Bazel-produced object or library for
    the correct architecture. Keep signing and packaging in their current sequence. Update manual and installer builds
    together. Recheck notices and signatures, then run the applicable runtime verification.
-6. **Verify and retire.** Validate hardware-dependent changes on the reference Pi 5 with 8 GB. Record the macOS build,
-   boot drive and relevant peripherals. Check other boards when available. Remove the superseded implementation and
-   stale build references once verified. Leave no permanent dual path, selection flag or silent fallback.
+6. **Deprecate as consumers move.** Follow [Phase 22](#phase-22--continuous-deprecation) throughout the port. Retire
+   obsolete production dependencies and selection flags. Recheck the artifacts and keep the original C and C++
+   implementations in place.
+7. **Verify on the target.** Validate hardware-dependent changes on the reference Pi 5 with 8 GB. Record the macOS
+   build, boot drive and relevant peripherals. Check other boards when available. Record final retirement separately.
 
 The pilot ports `media/hevc/src/pace.c` at `9811a22` to [pace.rs](../crates/hevc-decoder/src/pace.rs).
 The local macro in [ffi.rs](../crates/hevc-decoder/src/ffi.rs) forwards the three [pace.h](../media/hevc/src/pace.h)
@@ -2100,8 +2159,8 @@ The original workload covers 8,422 pictures. Another 4,096 exercise reset bounda
 layer and cost values. Run `//crates/hevc-decoder:tests` with `--config=release` for optimized coverage and separately
 with `--config=sanitize` for ASan and UBSan on the C reference, adapter and workload. Rust code is uninstrumented.
 The [Metal build](../graphics/metal/build.py) links the optimized Rust archive into the ARM64 slice before deriving
-ARM64e. The Intel slice has no HEVC provider. Keep the C reference for host comparisons until the signed bundle
-and playback pass on the reference board. Rebuild any cached installer runtime with the updated notices.
+ARM64e. The Intel slice has no HEVC provider. Keep `pace.c` available for host comparisons. Verify the signed bundle
+and playback on the reference board. Rebuild any cached installer runtime with the updated notices.
 
 Some tests include implementation files directly. For example, [contexts.c](../tests/hevc/contexts.c) includes
 `emit.c`, and [test_queue.c](../tests/graphics/test_queue.c) includes `mfv3d_iokit.c`. Preserve the assertions when
@@ -2137,9 +2196,10 @@ At `6dac8af`, the six legacy directories contained 64 C++ sources and 224 `.hpp`
 algorithms when mapping the work. The largest remaining Objective-C unit is [Metal device integration](../graphics/metal/device.m).
 The installer and build also use Python, Swift and shell. Follow the [target tree](#repository-layout) throughout.
 
-The order below is provisional. Check actual dependencies before starting each phase. Keep the C hardware checks
-running alongside independent work. Apply the [same verification checklist](#verification-checklist-for-each-port)
-to each replacement. Define the file map before coding and create a package only when its first implementation lands.
+The order of phases 10–21 is provisional. Check actual dependencies before starting each phase. Run Phase 22
+alongside every port and keep hardware checks running alongside independent work. Apply the
+[same verification checklist](#verification-checklist-for-each-port) to each replacement. Define the file map
+before coding and create a package only when its first implementation lands.
 
 | Phase | Scope | Intended owners under `crates/` |
 | --- | --- | --- |
@@ -2155,12 +2215,11 @@ to each replacement. Define the file map before coding and create a package only
 | 19 | [Wi-Fi and SDIO](#driver-and-metal-source-map) | `driver-wifi` and shared platform code |
 | 20 | [Metal implementation and Objective-C integration](#driver-and-metal-source-map) | `graphics-metal` and existing graphics crates |
 | 21 | Device trees, image preparation, packaging, installer and lab tools | `tools-device-tree`, `tools-image-builder`, `tools-kernel-pack`, `tools-installer`, `tools-lab` |
-| 22 | Retire remaining verified references and unused legacy directories | Each component owner |
+| 22 | [Continuous deprecation](rust-retirement.md) of superseded dependencies, flags and fallbacks | Each component owner |
 
 Keep IOKit object lifetimes and C++ virtual dispatch, Objective-C selectors, Swift UI, assembly entry points and
 Metal shaders in their native form where required. Move portable logic behind narrow interfaces. Keep the public
-`./pectin-prepare` command and the existing installation workflow. Retire verified references as each component
-finishes so phase 22 only needs to check remaining consumers and clean up unused paths.
+`./pectin-prepare` command and the existing installation workflow.
 
 ### Phase 10 native adapters
 
@@ -2221,8 +2280,7 @@ The standalone trip update entry is only needed by the host workload. The 26B131
 
 **Next hardware check.** On the 8 GB Pi 5 with a working fan, follow the [cooling guide](cooling.md).
 Record the selected firmware curve, temperature, requested duty and actual RPM through warm-up and cooldown.
-Check manual ownership and return to automatic mode once two stable speeds have been observed. Retain the C++
-reference until these checks pass.
+Check manual ownership and return to automatic mode once two stable speeds have been observed.
 
 ### Phase 11 real-time clock
 
@@ -2264,8 +2322,7 @@ The 26B131 runtime passed verification with arm64 and arm64e Metal slices and no
 
 **Next hardware check.** On the 8 GB Pi 5, compare calendar and monotonic time across a warm restart and power
 loss with and without a backup cell. Check the reported voltage, network time correction and preservation of an
-enabled firmware alarm. Follow the [battery and alarm guidance](runtime.md#device-trees). Retain both reference
-headers until these checks pass.
+enabled firmware alarm. Follow the [battery and alarm guidance](runtime.md#device-trees).
 
 ### Phase 11 power management
 
@@ -2302,9 +2359,8 @@ kernelcaches. The only differences in the packed images were the 256 bytes of `/
 
 **Next hardware check.** On the 8 GB Pi 5, compare reported clock levels and time in each state during idle,
 sustained load and cooldown. Check [power readings](cooling.md#power-readings) against the firmware response.
-Verify a short press produces one down and one up event with the correct hold duration. Keep the four C++
-reference headers until the device checks pass. The [activity LED](../drivers/power/act_led.cpp) and remaining
-sensor integration still use native code.
+Verify a short press produces one down and one up event with the correct hold duration.
+The [activity LED](../drivers/power/act_led.cpp) and remaining sensor integration still use native code.
 
 ### Phase 12 board identity
 
@@ -2346,7 +2402,6 @@ arm64e Metal slices. The optional Intel slice was absent.
 **Next hardware check.** On the 8 GB Pi 5, compare the model, board revision and processor in About This Mac
 and System Information with the firmware board revision code. Check `housing-color` on `/chosen` against the
 board picture and `chip-revision` on `/arm-io` against the low byte of the logged BCM2712 product ID.
-Retain the C++ reference until these checks pass.
 
 ### Phase 13 expansion header
 
@@ -2418,8 +2473,6 @@ and arm64e Metal slices. The optional Intel slice was absent.
    and the pin claim should fail.
 4. Power down before connecting UART0 TX to RX on [physical pins 8 and 10](header.md). With only that jumper
    attached, run `--loopback` and compare all 512 bytes.
-
-Keep the four C++ references until the corresponding hardware checks pass.
 
 ### Phase 14 NVRAM and kernel runtime
 
@@ -2522,7 +2575,7 @@ and a restart with the same prepared drive. Confirm that board discovery runs on
 the mounted root and `PectinNVMode` reports `persistent` on `PectinNVStoreEAN`. Check that the journal reloads
 after restart and the NVRAM controller registers and serves reads. Exercise register mappings with the
 [expansion header workload](#phase-13-expansion-header). Check scanout target and flip results with a display
-add-on. Keep each C++ reference until its hardware checks pass.
+add-on.
 
 ### Phase 15 USB, Ethernet and Bluetooth
 
@@ -2613,7 +2666,6 @@ objects. The packed images differed only within the 256-byte `/chosen/random-see
 slice was absent.
 
 **Next hardware checks.** On the 8 GB Pi 5, record the build, startup disk and attached devices for each run.
-Keep the C++ references until the corresponding checks pass.
 
 1. [Capture an SD boot](../tests/pi/README.md#capture-the-first-boot) and check both `AppleUSBXHCIPCI`
    instances, the mounted root, keyboard and pointer input. Repeat with a USB startup disk and transfer files
@@ -3105,8 +3157,8 @@ was unavailable. Intel application execution, physical GPU results and 8 GB Pi v
 ### Remaining native work and hardware gates
 
 These results cover the mapped decisions. They do not establish parity for every function in a mixed driver.
-Retain the references until their corresponding 8 GB Pi 5 checks pass. Record the 26B131 boot drive, firmware,
-RAM, peripherals and workload each time.
+Track [Phase 22 dependency changes](rust-retirement.md) separately from the corresponding 8 GB Pi 5 checks.
+Record the 26B131 boot drive, firmware, RAM, peripherals and workload each time.
 
 | Area | Native responsibility or further review | Reference board check |
 | --- | --- | --- |

@@ -84,21 +84,56 @@ All should exit zero. Run each [capability group](capabilities.m) in its own pro
   without `--offline` to submit jobs and check hardware readback. Keep stdout writable during the run
   ([P002](../../docs/issues/open/002-gpu-output-failure.md)).
 
-## Follow up on hardware
+## Reference board verification matrix
 
-Use the [pending issue list](../../docs/issues/README.md#hardware-checks) for the individual checks and expected
-results. A passing probe covers only the paths it exercised.
+Use these sessions for [Phase 22](../../docs/rust-retirement.md). The last saved Pi status showed a 4 GB Pi 5 on
+26B131. No candidate was deployed in that check. The [earlier login and SSH result](../../docs/issues/fixed/059-usb-capability-read.md)
+also predates the current ports. All rows below await evidence from a standard **8 GB Raspberry Pi 5**.
 
-| Workload | Evidence to collect |
-| --- | --- |
-| WindowServer and V3D | Try concurrent cold draws, window resizing and scaling. Trace initialization and duplicate compilation. Check allocation recovery under memory pressure. |
-| HEVC | Play, seek, switch from 8-bit to 10-bit with output queued, then close the player. If playback stalls, capture feeder and callback stacks for [P050](../../docs/issues/open/050-hevc-format-reentry.md). |
-| Timing and memory | Compare matched C and Rust builds on the same Pi, drive and clips. Repeat cold and warm runs with the same [UART settings](../../docs/uart.md#choose-how-much-to-log). Record queue wait, hardware completion, picture cost, dropped frames and resident memory during repeated probes. |
-| Peripherals and stability | Check HDMI audio through display changes, the first WPA2 join after firmware startup, Bluetooth, USB and cooling under load. Repeat cold boots and restarts. |
-| Intel apps | Use a separate [Rosetta installation](../../docs/rosetta.md) on a drive of at least 64 GB. Select Intel support during both build and preparation. |
+Share a boot where possible. Start with the USB installation above and keep Ethernet connected during radio tests.
+Use the [hardware issue list](../../docs/issues/README.md#hardware-checks) for the individual failure conditions.
+Replace **Pending** with a linked result and date. Split a row when only some operations pass, fail or remain blocked.
 
-Record the date, revision, local changes, OS build, board, RAM, drive, peripherals, workload and observed result
-in the [relevant issue](../../docs/issues/README.md#updating-the-tracker) or [hardware results](../../docs/status.md).
-Keep raw logs, captures and media out of Git. Update the [file map](../../docs/rust-migration.md#migration-order-and-file-map)
-only for components whose [verification checklist](../../docs/rust-migration.md#verification-checklist-for-each-port)
-is satisfied.
+| Session and migration phases | Run together | Evidence for the exercised operations | Result |
+| --- | --- | --- | --- |
+| Cold boot and restart · 12, 14, 15, 21 | [Capture both boots](#capture-the-first-boot). Compare the prepared layout, root, serial and fan settings with the running system. Check both USB controllers, keyboard, pointer and a second USB drive. | One board discovery per boot, two `AppleUSBXHCIPCI` instances, working input and transfers, matching root and keystore. Confirm NVRAM registration and reads, `PectinNVMode=persistent` on `PectinNVStoreEAN` and journal reload after restart. | Pending |
+| Firmware and CPU · 9, 12 | Compare [board identity](../../docs/rust-migration.md#phase-12-board-identity) with firmware and System Information. Run `instructions` from the [first five probes](#run-the-first-five-probes). | Record model, RAM, board picture, chip revision, RP1 discovery, DMA windows and mailbox replies. Save the parent verdict and evidence of interrupt delivery and exception return under load. | Pending |
+| Desktop and GPU · 5–8, 18, 20 | Run the other four probes above with the signed Metal bundle. Start concurrent cold draws, resize windows and change scaling. Repeat under memory pressure. | Record GPU identity, pixels, readback, queue mismatches, counters and buffer release. Trace WindowServer initialization and duplicate compilation. Record signal handling, watchdog and allocation recovery only when observed. | Pending |
+| Metal clients · 5–7, 20 | Run [arithmetic](arithmetic.m), [argument buffers](argument_buffer.m), [mip views](mip_views.m), [enqueue order](order.m) and [concurrent readers](readers.m). | Save compute results, mip colors, transfer counts and ordering errors. Check visible functions and reflection in a client. Record nested views, blit bounds and [layered attachments](../../docs/issues/open/083-metal-attachment-layers.md) separately. | Pending |
+| Displays and sound · 7, 14, 16, 18 | During playback, hot-plug a second display, extend the desktop, change refresh rate and audio format, move the cursor across screens and query color inversion concurrently. | Record modes, HDR where supported, cursor, flips, audio rate and channels before and after each change. Check [format refresh](../../docs/issues/open/054-hdmi-format-refresh.md). Add-on scanout needs the corresponding display hardware. | Pending |
+| HEVC · 1–4, 16 | Play and seek with the signed bundle. Switch from 8-bit to 10-bit with output queued, then close the player. Record the selected engine for each run. | Confirm live hardware submission, decoded frames, pacing, callback completion and teardown. Check software decoding separately. If stalled, capture feeder and callback stacks for [P050](../../docs/issues/open/050-hevc-format-reentry.md). | Pending |
+| Power and cooling · 11–12 | Sample login, desktop, lock screen, sustained load and cooldown with a working fan. Follow the [cooling guide](../../docs/cooling.md). Test a short power button press. | Compare firmware curve, temperature, duty, RPM, manual release back to automatic, clock residency, rails, LED activity and UART versus registry counters. Expect one key down and one up with matching hold time. | Pending |
+| Network and input · 15, 19 | Try the first WPA2 join after firmware startup, reconnect and transfer in both directions while pairing and using a Bluetooth mouse. Toggle Bluetooth and restart. Test Ethernet cable recovery separately. | Record association, concurrent transmit and retry, mouse input and retained pairing. Record Ethernet speed, duplex, MTU, bidirectional transfers and SSH recovery. | Pending |
+
+### Sessions requiring another setup
+
+| Setup and migration phases | Check and evidence | Result |
+| --- | --- | --- |
+| SD and NVMe drives · 14, 15, 17, 21 | Repeat the boot, root, USB input, restart and sustained I/O checks per medium, including USB. Run [raw reads](raw_read.c) against an unchanged range of the identified disk. Expect `PASS`. Run [NVMe SMART](nvme_smart.c) with the NVMe disk’s BSD name and retain the health report. | Pending |
+| Expansion header · 13–14 | Follow the [four header checks](../../docs/rust-migration.md#phase-13-expansion-header) in order with [header_io.c](header_io.c). Check controller isolation, GPIO17, I²C1 NACK at `0x44`, four SPI0 bytes at 1 MHz and logged-out denial. Power down before jumpering only pins 8 and 10 for the 512-byte UART0 loopback. | Pending |
+| RTC · 11 | Compare calendar and monotonic time across restart and power loss with and without a [backup cell](../../docs/runtime.md#device-trees). Record voltage, network correction and preservation of an enabled alarm. | Pending |
+| CAM0 · 16 | Exercise [camera controls](../../docs/issues/fixed/074-camera-control-buffer.md) and stream at full and half resolution under load. Check output after format changes and correlate conversion times with [DMA slot reuse](../../docs/issues/open/076-camera-frame-ownership.md). | Pending |
+| Intel support · 9 | Use a separate [Rosetta installation](../../docs/rosetta.md) on a drive of at least 64 GB. Select Intel support during build and preparation. Verify [both translator hooks](../../docs/issues/fixed/014-rosetta-history.md), launch Intel apps and record EL1 emulation results. | Pending |
+
+### Limits and recording results
+
+A successful normal run leaves unobserved failure paths open. For example, SMART and throughput cannot establish
+[which consumer completes a polled request](../../docs/issues/open/073-nvme-polled-completions.md). Trace queue head,
+phase, command ID and consumer with interrupts enabled. Journal reload cannot show whether macOS retries a
+[failed NVRAM sync](../../docs/issues/open/065-nvram-sync-status.md). Record a missing trigger, trace or fixture as
+blocked for that operation. The [memory layout comparison](../../docs/issues/open/066-boot-memory-layout.md) also
+needs a 4 GB board and runs with and without HDMI.
+
+For timing and memory comparisons, match C and Rust builds on the same Pi, drive, clips and
+[UART settings](../../docs/uart.md#choose-how-much-to-log). Repeat cold and warm runs. Record queue wait, hardware
+completion, picture cost, dropped frames and resident memory.
+
+In the [relevant issue](../../docs/issues/README.md#updating-the-tracker) or [hardware results](../../docs/status.md),
+record the date, revision and local changes, runtime manifest identifier, OS and firmware builds, board, RAM,
+drive, peripherals, command or action, expected and actual result, exit status and outstanding checks.
+Keep raw logs, captures and media out of Git. Link the result to the exercised operations in the
+[file map](../../docs/rust-migration.md#migration-order-and-file-map) and
+[driver map](../../docs/rust-migration.md#driver-and-metal-source-map). Check both consumers of shared code.
+Record host-only checks and [native adapter moves](../../docs/rust-migration.md#phase-10-native-adapters)
+separately. Apply the [port checklist](../../docs/rust-migration.md#verification-checklist-for-each-port)
+and [retirement criteria](../../docs/rust-retirement.md) before changing retirement status.
