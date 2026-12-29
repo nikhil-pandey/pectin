@@ -1,6 +1,9 @@
 /* BCM2712 VideoCore Property Mailbox implementation. */
 
 #include "vc_mailbox.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/edid_modes.hpp"
+#endif
 #include "sink_caps.hpp"
 #include "detailed_timing.hpp"
 #include "edid_extension.hpp"
@@ -785,6 +788,9 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
 }
 
 [[gnu::cold, clang::minsize]] void edid_add_timing_full(EdidMode &out, const EdidTiming &t) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    out.timing_count = pectin_display_edid_timing(out.timings, out.timing_count, &t, nullptr, 0, 0);
+#else
     if (t.width < 640u || t.width > 4096u || t.height < 480u || t.height > 2160u ||
         t.refresh_mhz < 23000u || t.refresh_mhz > 240000u) {
         return;
@@ -815,9 +821,13 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
     }
     if (out.timing_count >= kEdidMaxTimings) return;
     out.timings[out.timing_count++] = t;
+#endif
 }
 
 [[gnu::cold, clang::minsize]] void fill_cvt_rb(uint32_t w, uint32_t h, uint32_t hz, EdidTiming &t) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    pectin_display_cvt_rb(w, h, hz, &t);
+#else
     mem_zero(&t, sizeof(t));
     if (hz < 24u) hz = 60u;
     const uint32_t h_fp = 48u;
@@ -851,9 +861,13 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
     t.pclk_hz = pclk_hz;
     t.refresh_mhz = (total_px > 0ULL) ? static_cast<uint32_t>((static_cast<uint64_t>(pclk_hz) * 1000ULL) / total_px) : (hz * 1000u);
     t.flags = kEdidFlagHasDtd | kEdidFlagHPos; /* CVT-RB: +HSync, -VSync */
+#endif
 }
 
 void edid_add_timing(EdidMode &out, uint32_t w, uint32_t h, uint32_t refresh_mhz, bool preferred) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    out.timing_count = pectin_display_edid_standard(out.timings, out.timing_count, w, h, refresh_mhz, preferred);
+#else
     EdidTiming t;
     const uint32_t hz = (refresh_mhz + 500u) / 1000u;
     fill_cvt_rb(w, h, hz ? hz : 60u, t);
@@ -861,6 +875,7 @@ void edid_add_timing(EdidMode &out, uint32_t w, uint32_t h, uint32_t refresh_mhz
     t.preferred = preferred;
     if (preferred) t.flags |= kEdidFlagPreferred;
     edid_add_timing_full(out, t);
+#endif
 }
 
 bool parse_edid_dtd(const uint8_t dtd[18], EdidTiming &out, bool &interlaced,
@@ -893,6 +908,9 @@ bool parse_edid_dtd(const uint8_t dtd[18], EdidTiming &out, bool &interlaced,
 }
 
 [[gnu::cold, clang::minsize]] void edid_add_cea_vic(EdidMode &out, uint8_t vic) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    out.timing_count = pectin_display_edid_vic(out.timings, out.timing_count, vic);
+#else
     /* Exact CEA-861-G progressive video timings (sync polarity +H/+V except VIC 1..3 -H/-V). */
     static constexpr struct {
         uint8_t vic;
@@ -952,6 +970,7 @@ bool parse_edid_dtd(const uint8_t dtd[18], EdidTiming &out, bool &interlaced,
             return;
         }
     }
+#endif
 }
 
 [[gnu::cold, clang::minsize]] void edid_parse_cea_block(const uint8_t blk[128], EdidMode &out) noexcept {
@@ -1082,6 +1101,7 @@ uint8_t *g_full_edid[2];
     }
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 bool aspect_consistent(uint32_t aw, uint32_t ah, uint32_t bw, uint32_t bh) noexcept {
     if (!aw || !ah || !bw || !bh) return false;
     const uint64_t lhs = static_cast<uint64_t>(aw) * bh;
@@ -1089,6 +1109,7 @@ bool aspect_consistent(uint32_t aw, uint32_t ah, uint32_t bw, uint32_t bh) noexc
     const uint64_t diff = (lhs > rhs) ? (lhs - rhs) : (rhs - lhs);
     return diff * 100ULL <= rhs * 15ULL; /* within 15% */
 }
+#endif
 
 [[gnu::cold, clang::minsize]] bool read_ddc_edid_mask(uint32_t port_mask, uint8_t out_edid[256], uint32_t *out_len,
                         uint32_t *out_port, uint32_t *out_attempts) noexcept {
@@ -1295,8 +1316,17 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
     out.white_y = ((static_cast<uint32_t>(edid[34]) << 2) | (bw_lo & 3u)) << 6;
 
     /* Parse all 4 Block-0 18-byte descriptor slots (DTDs, monitor name 0xFC, range limits 0xFD) */
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(kEdidMaxTimings == 32 && kEdidFlagPreferred == 1 && kEdidFlagHasDtd == 2);
+    static_assert(kEdidFlagHPos == 4 && kEdidFlagVPos == 8);
+    static_assert(offsetof(EdidTiming, vic) == 25 && offsetof(EdidTiming, preferred) == 26);
+    EdidPreference preference{};
+    preference.width_cm = out.width_cm;
+    preference.height_cm = out.height_cm;
+#else
     bool have_pref = false;
     uint32_t pref_h_mm = 0u, pref_v_mm = 0u;
+#endif
     for (uint32_t slot = 0; slot < 4u; ++slot) {
         const uint8_t *d = edid + 54u + slot * 18u;
         if (d[0] == 0u && d[1] == 0u && d[2] == 0u && (d[3] == 0xFCu || d[3] == 0xFFu)) {
@@ -1325,6 +1355,9 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
         bool intl = false;
         uint32_t hmm = 0u, vmm = 0u;
         if (parse_edid_dtd(d, dt, intl, &hmm, &vmm) && !intl) {
+#ifdef PECTIN_RUST_DISPLAY
+            out.timing_count = pectin_display_edid_timing(out.timings, out.timing_count, &dt, &preference, hmm, vmm);
+#else
             if (!have_pref) {
                 out.width = dt.width;
                 out.height = dt.height;
@@ -1337,6 +1370,7 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
                 dt.flags |= kEdidFlagPreferred;
             }
             edid_add_timing_full(out, dt);
+#endif
         }
     }
 
@@ -1348,6 +1382,11 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 
     /* High-refresh CVT-RB synthesis for >60 Hz monitors (e.g. 120 Hz / 100 Hz / 75 Hz panels
      * advertising 48-120 Hz via Range Limits 0xFD + HDMI Forum VSDB within BCM2712's 600 MHz cap). */
+#ifdef PECTIN_RUST_DISPLAY
+    out.timing_count = pectin_display_high_rates(out.timings, out.timing_count, {
+        out.max_hfreq_khz, out.max_pclk_mhz, out.max_tmds_mhz, out.max_vrefresh, out.scdc_supported,
+    });
+#else
     if (out.max_vrefresh >= 75u) {
         uint32_t link_max_mhz = out.scdc_supported ? 600u : 340u;
         if (out.max_tmds_mhz && out.max_tmds_mhz < link_max_mhz) link_max_mhz = out.max_tmds_mhz;
@@ -1372,6 +1411,7 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
             }
         }
     }
+#endif
 
     /* Block-0 Standard Timing descriptors (8 entries at bytes 38..53) */
     for (uint32_t i = 0; i < 8u; ++i) {
@@ -1401,6 +1441,14 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
     if (edid[35] & 0x08u) edid_add_timing(out,  640u,  480u, 72000u, false);
     if (edid[35] & 0x20u) edid_add_timing(out,  640u,  480u, 60000u, false);
 
+#ifdef PECTIN_RUST_DISPLAY
+    const bool have_pref = pectin_display_preferred(&preference, out.timing_count ? out.timings : nullptr);
+    out.width = preference.width;
+    out.height = preference.height;
+    out.refresh_mhz = preference.refresh_mhz;
+    out.width_cm = preference.width_cm;
+    out.height_cm = preference.height_cm;
+#else
     if (!have_pref && out.timing_count > 0u) {
         out.width = out.timings[0].width;
         out.height = out.timings[0].height;
@@ -1422,6 +1470,7 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
             out.width_cm  = (30u * out.width + (out.height / 2u)) / out.height;
         }
     }
+#endif
 
     out.valid = have_pref;
     return have_pref;

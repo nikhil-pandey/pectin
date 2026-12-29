@@ -5,6 +5,7 @@
 )]
 
 use crate::hotplug::{self, Event, Identity, Monitor, Notification, State};
+use crate::modes::edid::{self, Preference, Range, Timings};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
@@ -32,6 +33,13 @@ const _: () = {
     assert!(size_of::<Timing>() == 28 && align_of::<Timing>() == 4);
     assert!(offset_of!(Timing, refresh) == 4 && offset_of!(Timing, detail) == 8);
     assert!(offset_of!(Timing, flags) == 24 && offset_of!(Timing, hdr_peak) == 27);
+    assert!(offset_of!(Timing, vic) == 25 && offset_of!(Timing, preferred) == 26);
+    assert!(size_of::<Preference>() == 28 && align_of::<Preference>() == 4);
+    assert!(offset_of!(Preference, refresh) == 8 && offset_of!(Preference, width_mm) == 12);
+    assert!(offset_of!(Preference, width_cm) == 20 && offset_of!(Preference, height_cm) == 24);
+    assert!(size_of::<Range>() == 8 && align_of::<Range>() == 2);
+    assert!(offset_of!(Range, max_pclk_mhz) == 2 && offset_of!(Range, max_tmds_mhz) == 4);
+    assert!(offset_of!(Range, max_vrefresh) == 6 && offset_of!(Range, scdc) == 7);
 };
 
 // SAFETY: Only the firmware's output ID crosses the interface.
@@ -232,6 +240,77 @@ pub extern "C" fn pectin_display_modes(
         timings.get(..count as usize).unwrap_or(timings),
     );
     table.count as u32
+}
+
+// SAFETY: The display or mailbox caller supplies one separate writable timing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_cvt_rb(
+    width: u32,
+    height: u32,
+    hz: u32,
+    out: &mut MaybeUninit<Timing>,
+) {
+    out.write(edid::cvt_rb(width, height, hz));
+}
+
+// SAFETY: parse_edid_full clears all 32 slots. The decoded timing and optional
+// preference are separate locals that live until this synchronous call returns.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_edid_timing(
+    entries: &mut [Timing; 32],
+    count: u32,
+    timing: &Timing,
+    base: Option<&mut Preference>,
+    width_mm: u32,
+    height_mm: u32,
+) -> u32 {
+    let mut list = Timings { entries, count };
+    list.add_descriptor(timing, base, width_mm, height_mm);
+    list.count
+}
+
+// SAFETY: The mailbox lends its initialized array exclusively and copies the mode.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_edid_standard(
+    entries: &mut [Timing; 32],
+    count: u32,
+    width: u32,
+    height: u32,
+    refresh: u32,
+    preferred: bool,
+) -> u32 {
+    let mut list = Timings { entries, count };
+    list.add_standard(width, height, refresh, preferred);
+    list.count
+}
+
+// SAFETY: The mailbox lends the complete initialized array and copies the VIC.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_edid_vic(entries: &mut [Timing; 32], count: u32, vic: u8) -> u32 {
+    let mut list = Timings { entries, count };
+    list.add_vic(vic);
+    list.count
+}
+
+// SAFETY: The mailbox lends its complete initialized list with copied sink limits.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_high_rates(
+    entries: &mut [Timing; 32],
+    count: u32,
+    range: Range,
+) -> u32 {
+    let mut list = Timings { entries, count };
+    list.high_rates(range);
+    list.count
+}
+
+// SAFETY: The preference is a stack local separate from the optional first timing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_preferred(
+    preference: &mut Preference,
+    first: Option<&Timing>,
+) -> bool {
+    preference.finish(first)
 }
 
 #[cfg(target_os = "none")]

@@ -1,6 +1,10 @@
 //! Boot framebuffer bounds and the timing table published by display_bcm2712.cpp.
 use crate::link;
 
+pub mod edid;
+
+const HAS_DTD: u8 = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Mode {
@@ -131,6 +135,7 @@ pub struct Detail {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Timing {
     pub width: u16,
     pub height: u16,
@@ -183,7 +188,6 @@ pub struct Table<'a> {
 
 impl Table<'_> {
     pub fn add(&mut self, mode: Mode, refresh: u32, preferred: bool, timing: Option<&Timing>) {
-        const HAS_DTD: u8 = 2;
         if !mode.fits_output() {
             return;
         }

@@ -21,6 +21,7 @@ DISPLAY_SRCS = [
     "src/link.rs",
     "src/link_ffi.rs",
     "src/modes.rs",
+    "src/modes/edid.rs",
     "src/monitor_ffi.rs",
     "src/scanout.rs",
     "src/scanout_ffi.rs",
