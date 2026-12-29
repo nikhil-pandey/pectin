@@ -126,6 +126,7 @@ impl<'a> Flush<'a> {
     }
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// The caller must provide the immutable request and callback tables from
 /// mfcs_imageblock.h, borrowing the live shader exclusively as described by

@@ -35,6 +35,7 @@ pub(super) struct Ops {
     apply: unsafe extern "C" fn(*mut c_void, Step, Option<&crate::compiler::Placement>) -> bool,
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
     analysis: &'static crate::coarsen_ffi::analysis::Ops,
+    passes: &'static crate::coarsen_ffi::passes::Ops,
 }
 
 const _: () = {
@@ -45,10 +46,11 @@ const _: () = {
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
     assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
+    assert!(offset_of!(Ops, passes) == 48);
 };
 
 impl Request {
@@ -95,13 +97,37 @@ impl Request {
             || {
                 // SAFETY: Lower succeeded, so the active clone is live.
                 let program = unsafe { (ops.describe)(context) };
+                let local = program.variant.local;
                 program.variant.prepare(|step| {
                     let mut placement = None;
                     match step.stage {
-                        Stage::Hoist => Cleanup::Hoist.run(|pass| {
-                            // SAFETY: Each synchronous pass operates only on this clone.
-                            unsafe { (ops.cleanup)(program.shader, pass) }
-                        }),
+                        Stage::Hoist => {
+                            Cleanup::Hoist.run(|pass| {
+                                // SAFETY: Each synchronous pass operates only on this clone.
+                                unsafe { (ops.cleanup)(program.shader, pass) }
+                            });
+                            // SAFETY: Cleanup left a valid graph with no
+                            // outstanding cursors. Read shared size before
+                            // emitting any mailboxes.
+                            unsafe { ops.passes.hoist(context, &local, *program.shared) };
+                            return true;
+                        }
+                        Stage::Guard => {
+                            // SAFETY: The private shader stays live until
+                            // its guarded body has been reinserted.
+                            unsafe { ops.passes.guard(context) };
+                            return true;
+                        }
+                        Stage::Coarsen => {
+                            // SAFETY: The job retains the entry point and
+                            // local dimensions through all edits.
+                            return unsafe { ops.passes.coarsen(context, &local) };
+                        }
+                        Stage::Flush => {
+                            // SAFETY: The clone has its final workgroup
+                            // shape and live slice-store operands.
+                            return unsafe { ops.passes.flush(context, key, step.physical_size()) };
+                        }
                         Stage::Place => {
                             // SAFETY: Read the current field after any mailbox
                             // created during hoisting and before placement.

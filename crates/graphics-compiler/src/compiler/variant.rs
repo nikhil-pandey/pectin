@@ -125,7 +125,7 @@ pub(crate) fn forbidden(formats: &[u8; SLOTS], exact: u32, writes: u32, raster: 
 
 #[repr(C)]
 pub(crate) struct Variant {
-    local: Dimensions,
+    pub(crate) local: Dimensions,
     whole: Dimensions,
     base: u32,
     pixel_bytes: u32,
@@ -168,6 +168,12 @@ const _: () = {
     assert!(offset_of!(Step, image_end) == 0 && offset_of!(Step, physical) == 4);
     assert!(offset_of!(Step, stage) == 10 && size_of::<Stage>() == 1);
 };
+
+impl Step {
+    pub(crate) fn physical_size(&self) -> u32 {
+        self.physical.into_iter().map(u32::from).product()
+    }
+}
 
 impl Variant {
     pub(crate) fn prepare(self, mut apply: impl FnMut(Step) -> bool) -> bool {

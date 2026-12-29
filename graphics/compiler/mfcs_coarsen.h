@@ -488,11 +488,11 @@ static const struct wg_operations wg_ops = {
 };
 #undef WG_OPERATIONS
 
-bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
-nir_def *pectin_cs_grid_guard(const struct wg_operations *, nir_builder *, nir_def *id, nir_def *limit);
 nir_def *pectin_cs_partial_id(const struct wg_operations *, nir_builder *, nir_def *local, const uint32_t whole[3],
                               bool index, uint32_t bits);
 nir_def *pectin_cs_repack(const struct wg_operations *, nir_builder *, nir_def *input, uint32_t words, bool store);
+#ifdef PECTIN_COMPILER_COMPARISON
+bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
 bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);
 
 static bool
@@ -501,5 +501,6 @@ coarsen_workgroup(nir_shader *shader, const uint32_t logical[3])
    struct wg_context ctx = {.shader = shader};
    return pectin_coarsen(&wg_ops, &ctx, logical);
 }
+#endif
 
 #endif

@@ -1017,6 +1017,7 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
    return true;
 }
 
+#if 0 /* Rust now builds the predicate between extraction and reinsertion. */
 /* dispatchThreads: threads past the requested count must not run. */
 static void
 guard_grid(nir_shader *s)
@@ -1032,6 +1033,8 @@ guard_grid(nir_shader *s)
    nir_pop_if(&b, NULL);
    nir_progress(true, impl, nir_metadata_none);
 }
+
+#endif
 
 /* ---- Parallel workgroup imageblock slice flush ----------------------------
  * Apple QuartzCore AIR calls air.write_imageblock_slice_to_texture_2d inside a
@@ -1102,6 +1105,7 @@ emit_wg_shared_barrier(nir_builder *b)
 
 #include "mfcs_hoist.h"
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static void
 hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
 {
@@ -1111,8 +1115,11 @@ hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
    NIR_PASS(_, s, nir_opt_dce);
 }
 
+#endif
+
 #include "mfcs_imageblock.h"
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static bool
 lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_size,
                          uint32_t ib_shared_base, uint32_t ib_pixel_bytes)
@@ -1176,6 +1183,8 @@ lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_s
    NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL);
    return true;
 }
+
+#endif
 
 /* Mesa carries the original shared address and alignment onto the packed access. */
 static bool
@@ -1332,8 +1341,186 @@ struct variant_context {
    uint32_t tex32;
    uint64_t lower_start;
    struct cs_scan scan;
+   nir_intrinsic_instr **flushes;
    char *err;
    size_t err_size;
+};
+
+/* A single pass borrows the job's workgroup context until all its graph
+ * edits have finished. Divergence later uses it on a separate clone. */
+static struct wg_context *
+cs_workgroup(void *storage, bool entry)
+{
+   struct variant_context *ctx = storage;
+   ctx->scan.workgroup = (struct wg_context){
+      .shader = ctx->s, .impl = entry ? nir_shader_get_entrypoint(ctx->s) : NULL,
+   };
+   return &ctx->scan.workgroup;
+}
+
+static void
+cs_finish_hoist(void *storage, uint32_t shared)
+{
+   struct variant_context *ctx = storage;
+   ctx->s->info.shared_size = shared;
+   nir_progress(true, ctx->scan.workgroup.impl, nir_metadata_none);
+   NIR_PASS(_, ctx->s, nir_opt_dce);
+}
+
+static void
+cs_coarsen_failed(void *storage)
+{
+   const struct variant_context *ctx = storage;
+   const struct variant_key *key = ctx->key;
+   snprintf(ctx->lc.err, ctx->lc.err_size, "%s: workgroup coarsening failed (local %ux%ux%u)", ctx->p->name,
+            key->local[0], key->local[1], key->local[2]);
+}
+
+struct cs_guard {
+   nir_builder *builder;
+   nir_def *id, *limit;
+};
+_Static_assert(sizeof(struct cs_guard) == 24 && _Alignof(struct cs_guard) == 8 &&
+               offsetof(struct cs_guard, builder) == 0 && offsetof(struct cs_guard, id) == 8 &&
+               offsetof(struct cs_guard, limit) == 16, "cs_guard");
+
+static void
+cs_begin_guard(void *storage, struct cs_guard *out)
+{
+   struct wg_context *wg = cs_workgroup(storage, true);
+   nir_cf_extract(&wg->extracted, nir_before_impl(wg->impl), nir_after_impl(wg->impl));
+   nir_builder *b = &wg->at;
+   *b = nir_builder_at(nir_before_impl(wg->impl));
+   nir_def *id = nir_load_global_invocation_id(b, 32);
+   nir_def *limit = param(b, PARAM_GRID, 3);
+   if (!id || !limit)
+      abort();
+   *out = (struct cs_guard){ b, id, limit };
+}
+
+static void
+cs_finish_guard(void *storage, nir_def *predicate)
+{
+   struct variant_context *ctx = storage;
+   struct wg_context *wg = &ctx->scan.workgroup;
+   nir_push_if(&wg->at, predicate);
+   nir_cf_reinsert(&wg->extracted, wg->at.cursor);
+   nir_pop_if(&wg->at, NULL);
+   nir_progress(true, wg->impl, nir_metadata_none);
+}
+
+/* Save the original stores before emitting replacement instructions. */
+static uint32_t
+cs_begin_flushes(void *storage)
+{
+   struct variant_context *ctx = storage;
+   nir_shader *s = ctx->s;
+   NIR_PASS(_, s, nir_opt_constant_folding);
+   NIR_PASS(_, s, nir_opt_algebraic);
+   nir_function_impl *impl = nir_shader_get_entrypoint(s);
+   uint32_t nfl = 0, cap = 0;
+   ctx->flushes = NULL;
+   nir_foreach_block(blk, impl) {
+      nir_foreach_instr(instr, blk) {
+         if (is_ib_flush(instr)) {
+            if (nfl == cap) {
+               cap = cap ? cap * 2 : 8;
+               ctx->flushes = realloc(ctx->flushes, cap * sizeof(*ctx->flushes));
+            }
+            ctx->flushes[nfl++] = nir_instr_as_intrinsic(instr);
+         }
+      }
+   }
+   return nfl;
+}
+
+static uint32_t
+cs_flush_slot(void *storage, uint32_t index)
+{
+   const struct variant_context *ctx = storage;
+   return nir_src_as_uint(ctx->flushes[index]->src[0]);
+}
+
+static void
+cs_flush_input(void *storage, uint32_t index, const struct fmt_desc *format, uint32_t slot,
+               uint32_t physical, struct pectin_ib_flush *out)
+{
+   struct variant_context *ctx = storage;
+   nir_intrinsic_instr *in = ctx->flushes[index];
+   nir_builder *b = &ctx->scan.workgroup.at;
+   *b = nir_builder_at(nir_before_instr(&in->instr));
+   *out = (struct pectin_ib_flush){
+      .builder = sample_builder(b, &ctx->lc, format, slot),
+      .ops = &ib_ops,
+      .dst_size = in->src[1].ssa, .member = in->src[2].ssa,
+      .origin = in->src[3].ssa, .lod = in->src[4].ssa,
+      .format = nir_intrinsic_format(in),
+      .physical = physical, .width = ctx->lc.ib_w,
+      .base = ctx->p->info.imageblock_shared_base, .pixel_bytes = ctx->p->info.imageblock_pixel_bytes,
+      .coherent = is_parallel_ib_flush(&in->instr),
+   };
+}
+
+static void
+cs_remove_flush(void *storage, uint32_t index)
+{
+   const struct variant_context *ctx = storage;
+   nir_instr_remove(&ctx->flushes[index]->instr);
+}
+
+enum { CS_FLUSH_EMPTY, CS_FLUSH_DONE, CS_FLUSH_MISSING, CS_FLUSH_UNSUPPORTED };
+
+static void
+cs_finish_flushes(void *storage, uint8_t result, uint32_t slot)
+{
+   struct variant_context *ctx = storage;
+   struct lower_ctx *lc = &ctx->lc;
+   if (result == CS_FLUSH_MISSING) {
+      snprintf(lc->err, lc->err_size, "texture %u (write): no texture bound or unsupported pixel format", slot);
+      lc->failed = true;
+   } else if (result == CS_FLUSH_UNSUPPORTED) {
+      snprintf(lc->err, lc->err_size, "imageblock flush: unsupported slice format");
+      lc->failed = true;
+   }
+   free(ctx->flushes);
+   if (result != CS_FLUSH_DONE)
+      return;
+   nir_shader *s = ctx->s;
+   nir_progress(true, nir_shader_get_entrypoint(s), nir_metadata_none);
+   NIR_PASS(_, s, nir_lower_vars_to_ssa);
+   NIR_PASS(_, s, nir_opt_dce);
+   NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL);
+}
+
+struct pectin_cs_passes {
+   const struct wg_operations *workgroup;
+   const struct ib_hoist_ops *hoisting;
+   struct wg_context *(*context)(void *, bool);
+   void (*finish_hoist)(void *, uint32_t);
+   void (*coarsen_failed)(void *);
+   void (*guard)(void *, struct cs_guard *);
+   void (*finish_guard)(void *, nir_def *);
+   uint32_t (*flushes)(void *);
+   uint32_t (*slot)(void *, uint32_t);
+   void (*input)(void *, uint32_t, const struct fmt_desc *, uint32_t, uint32_t, struct pectin_ib_flush *);
+   void (*remove)(void *, uint32_t);
+   void (*finish_flushes)(void *, uint8_t, uint32_t);
+};
+
+_Static_assert(sizeof(struct pectin_cs_passes) == 96 && _Alignof(struct pectin_cs_passes) == 8 &&
+               offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8 &&
+               offsetof(struct pectin_cs_passes, context) == 16 && offsetof(struct pectin_cs_passes, finish_hoist) == 24 &&
+               offsetof(struct pectin_cs_passes, coarsen_failed) == 32 && offsetof(struct pectin_cs_passes, guard) == 40 &&
+               offsetof(struct pectin_cs_passes, finish_guard) == 48 && offsetof(struct pectin_cs_passes, flushes) == 56 &&
+               offsetof(struct pectin_cs_passes, slot) == 64 && offsetof(struct pectin_cs_passes, input) == 72 &&
+               offsetof(struct pectin_cs_passes, remove) == 80 && offsetof(struct pectin_cs_passes, finish_flushes) == 88,
+               "pectin_cs_passes");
+
+static const struct pectin_cs_passes cs_passes = {
+   .workgroup = &wg_ops, .hoisting = &hoist_ops, .context = cs_workgroup, .finish_hoist = cs_finish_hoist,
+   .coarsen_failed = cs_coarsen_failed, .guard = cs_begin_guard, .finish_guard = cs_finish_guard,
+   .flushes = cs_begin_flushes, .slot = cs_flush_slot, .input = cs_flush_input, .remove = cs_remove_flush,
+   .finish_flushes = cs_finish_flushes,
 };
 
 static bool
@@ -1352,6 +1539,7 @@ apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_c
    case CS_IMAGE:
       s->info.shared_size = step.image_end;
       break;
+#if 0 /* Rust drives workgroup passes directly from the variant plan. */
    case CS_HOIST:
       hoist_imageblock_flushes(s, key->local);
       break;
@@ -1365,15 +1553,18 @@ apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_c
          return false;
       }
       break;
+#endif
    case CS_WORKGROUP: {
       _Static_assert(sizeof(s->info.workgroup_size) == sizeof(step.physical), "Mesa workgroup size ABI");
       memcpy(s->info.workgroup_size, step.physical, sizeof(step.physical));
       break;
    }
+#if 0 /* Rust resolves each original store before asking Mesa to unlink it. */
    case CS_FLUSH: {
       const uint32_t phys_wg = step.physical[0] * step.physical[1] * step.physical[2];
       return lower_imageblock_flushes(s, lc, phys_wg, p->info.imageblock_shared_base, p->info.imageblock_pixel_bytes);
    }
+#endif
    case CS_PLACE: {
       struct tg_place tp = { .layout = *placement };
       s->info.shared_size = tp.layout.total;
@@ -1563,7 +1754,7 @@ cs_release_step(void *context, uint8_t step, uint32_t unused)
 
 static const struct pectin_cs_cache_ops cs_cache_ops = {
    .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
-   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis,
+   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
 };
 
 static struct pectin_cs_request

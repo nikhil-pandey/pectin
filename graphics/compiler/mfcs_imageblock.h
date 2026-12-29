@@ -96,6 +96,8 @@ _Static_assert(offsetof(struct pectin_ib_flush, base) == 116, "base");
 _Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 120, "pixel_bytes");
 _Static_assert(offsetof(struct pectin_ib_flush, coherent) == 124, "coherent");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_imageblock_flush(const struct pectin_ib_flush *);
+#endif
 
 #endif

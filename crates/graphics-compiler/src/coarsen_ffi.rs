@@ -8,6 +8,7 @@
 
 pub(crate) mod analysis;
 pub(crate) mod hoist;
+pub(crate) mod passes;
 
 use crate::coarsen::{self, Edit, Item, List, Pass, Piece};
 use core::ffi::c_void;
@@ -554,13 +555,7 @@ unsafe fn transform<'a>(
 /// dimensions. Each synchronous callback must honor its Mesa signature,
 /// produce the documented tags and valid pass-local identities, retain no
 /// visitor data, and never unwind.
-// SAFETY: Sole implementation of pectin_coarsen in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_coarsen<'a>(
-    ops: &'a Ops<'a>,
-    ctx: Ctx<'a>,
-    logical: &[u32; 3],
-) -> bool {
+unsafe fn apply_coarsening<'a>(ops: &'a Ops<'a>, ctx: Ctx<'a>, logical: &[u32; 3]) -> bool {
     let Some(count) = coarsen::logical_count(*logical) else {
         return false;
     };
@@ -580,6 +575,22 @@ unsafe extern "C" fn pectin_coarsen<'a>(
     true
 }
 
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture provides the exclusive shader, live workgroup context,
+/// logical dimensions and callbacks described by apply_coarsening.
+// SAFETY: Sole comparison export for coarsen_workgroup in mfcs_coarsen.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_coarsen<'a>(
+    ops: &'a Ops<'a>,
+    ctx: Ctx<'a>,
+    logical: &[u32; 3],
+) -> bool {
+    // SAFETY: The fixture owns the clone through the final cleanup pass.
+    unsafe { apply_coarsening(ops, ctx, logical) }
+}
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply the same wg_ops table and callback guarantees as pectin_coarsen.
 /// A non-null value must be a live SSA definition in an immutable shader
@@ -605,20 +616,6 @@ unsafe extern "C" fn pectin_cs_partial_id<'a>(
     bits: u32,
 ) -> Def<'a> {
     crate::compiler::variant::partial_id(&Emit { ops, builder }, local, *whole, index, bits)
-}
-
-/// # Safety
-/// Supply wg_ops, an exclusive cursor at the start of the entry point, and
-/// two linked 32-bit triples defined before that cursor in the same shader.
-// SAFETY: Sole implementation of pectin_cs_grid_guard in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_grid_guard<'a>(
-    ops: &'a Ops<'a>,
-    builder: Builder<'a>,
-    id: Def<'a>,
-    limit: Def<'a>,
-) -> Def<'a> {
-    crate::compiler::variant::grid_guard(&Emit { ops, builder }, id, limit)
 }
 
 /// # Safety

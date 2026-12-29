@@ -1,4 +1,5 @@
 /* Compare complete compute imageblock lowering including cleanup and errors. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "imageblock_flush_reference.inc"

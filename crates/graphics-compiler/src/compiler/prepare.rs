@@ -4,6 +4,7 @@ use super::dispatch::Outcome;
 use super::variant::{Dispatch, KeyStatus};
 use super::{BUFFERS, Dimensions, MAX_GROUP, MAX_MEMORY, Memory, MemoryStatus, Plan, Usage, plan};
 use crate::pass::{Diagnostic, Texture, error};
+use crate::texture::format::{self, Format};
 use crate::texture::{INLINE, Key, SLOTS, StageKey};
 use core::mem::offset_of;
 
@@ -38,7 +39,44 @@ const _: () = {
     assert!(offset_of!(VariantKey, samplers) == 176);
 };
 
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub(crate) enum FlushResult {
+    Empty,
+    Done,
+    Missing,
+    Unsupported,
+}
+
 impl VariantKey {
+    // Iterate only the original stores. Each successful replacement may
+    // emit more instructions, including additional memory writes.
+    pub(crate) fn flushes(
+        &self,
+        count: u32,
+        mut slot: impl FnMut(u32) -> u32,
+        mut lower: impl FnMut(u32, u32, &'static Format) -> bool,
+    ) -> (FlushResult, u32) {
+        if count == 0 {
+            return (FlushResult::Empty, 0);
+        }
+        for index in 0..count {
+            let target = slot(index);
+            let Some(format) = self
+                .formats
+                .get(target as usize)
+                .copied()
+                .and_then(format::from_key)
+            else {
+                return (FlushResult::Missing, target);
+            };
+            if !lower(index, target, format) {
+                return (FlushResult::Unsupported, target);
+            }
+        }
+        (FlushResult::Done, 0)
+    }
+
     pub(crate) fn select(&mut self, plan: &Plan, index: u32) {
         let region = plan.boxes[index as usize];
         self.local = region.local;

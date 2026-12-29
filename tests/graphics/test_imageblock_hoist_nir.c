@@ -1,5 +1,6 @@
 /* Compare imageblock control flow and mailbox layout before coarsening.
  * Keep the original Mesa pass as the independent transformation oracle. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "barrier_reference.inc"

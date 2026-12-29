@@ -63,7 +63,7 @@ pub(crate) struct Descriptor<'a> {
 }
 
 #[repr(C)]
-struct HoistOps<'a> {
+pub(super) struct HoistOps<'a> {
     step: unsafe extern "C" fn(Def<'a>, u32) -> Step<Def<'a>>,
     detail: unsafe extern "C" fn(Instr<'a>) -> Detail,
     block_local: unsafe extern "C" fn(Instr<'a>) -> bool,
@@ -196,9 +196,7 @@ impl<'a> Message<'a> {
 /// tags, operand widths and lifetimes, run synchronously, retain no pointers
 /// to Rust storage, and never unwind. Every deferred store must have the five
 /// live sources emitted by pectin_nir_slice_store.
-// SAFETY: Unique definition of pectin_imageblock_hoist in mfcs_hoist.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_imageblock_hoist<'a>(
+pub(super) unsafe fn apply<'a>(
     ops: &'a Ops<'a>,
     extra: &'a HoistOps<'a>,
     ctx: Ctx<'a>,
@@ -260,4 +258,21 @@ unsafe extern "C" fn pectin_imageblock_hoist<'a>(
         }
     }
     plan.shared
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the same fresh context, callbacks, local dimensions and shared
+/// size as apply. The fixture owns the complete shader through return.
+// SAFETY: Sole comparison export for mfcs_hoist.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_imageblock_hoist<'a>(
+    ops: &'a Ops<'a>,
+    extra: &'a HoistOps<'a>,
+    ctx: Ctx<'a>,
+    local: &[u32; 3],
+    shared: u32,
+) -> u32 {
+    // SAFETY: All callbacks and shader handles stay live during the pass.
+    unsafe { apply(ops, extra, ctx, local, shared) }
 }

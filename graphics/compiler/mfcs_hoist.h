@@ -213,7 +213,9 @@ _Static_assert(sizeof(struct ib_descriptor) == 40 && _Alignof(struct ib_descript
                offsetof(struct ib_descriptor, slot) == 32 && offsetof(struct ib_descriptor, format) == 36,
                "ib_descriptor");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 uint32_t pectin_imageblock_hoist(const struct wg_operations *, const struct ib_hoist_ops *,
                                 struct wg_context *, const uint32_t local[3], uint32_t shared_size);
+#endif
 
 #endif

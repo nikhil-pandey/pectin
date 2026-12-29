@@ -160,6 +160,7 @@ struct pectin_cs_program {
    void *shader;
    const uint32_t *shared;
 };
+struct pectin_cs_passes;
 struct pectin_cs_cache_ops {
    pectin_cs_next_variant next;
    pectin_cs_cache_step perform;
@@ -167,6 +168,7 @@ struct pectin_cs_cache_ops {
    bool (*apply)(void *, struct pectin_cs_step, const struct pectin_cs_placement *);
    bool (*cleanup)(void *, uint8_t pass);
    const struct pectin_cs_analysis *analysis;
+   const struct pectin_cs_passes *passes;
 };
 _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_cs_request) == 8 &&
                offsetof(struct pectin_cs_request, context) == 0 && offsetof(struct pectin_cs_request, current) == 8 &&
@@ -176,10 +178,11 @@ _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 48 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 56 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
                offsetof(struct pectin_cs_cache_ops, next) == 0 && offsetof(struct pectin_cs_cache_ops, perform) == 8 &&
                offsetof(struct pectin_cs_cache_ops, describe) == 16 && offsetof(struct pectin_cs_cache_ops, apply) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40, "pectin_cs_cache_ops");
+               offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40 &&
+               offsetof(struct pectin_cs_cache_ops, passes) == 48, "pectin_cs_cache_ops");
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 
 bool pectin_cs_imageblock_size(uint32_t components, uint32_t bits, uint64_t offset);
