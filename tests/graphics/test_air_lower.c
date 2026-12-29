@@ -1,4 +1,5 @@
 /* Check AIR lowering before Mesa optimization can hide differences. */
+#define PECTIN_AIR_POINTER_TEST
 #include "air_lower.h"
 #include "air_math.h"
 #include "compiler/glsl_types.h"

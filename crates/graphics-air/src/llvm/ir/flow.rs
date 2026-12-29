@@ -10,7 +10,7 @@ use crate::llvm::{
     pointer::{Cache, Pointer},
     translate::pectin_air_error,
 };
-use crate::nir::{Builder, Local};
+use crate::nir::{Builder, Local, PointerStore};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -197,12 +197,14 @@ unsafe extern "C" {
     fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle) -> bool;
     fn pectin_air_bad_terminator(ctx: Handle, opcode: u32);
     fn pectin_air_phi(ctx: Handle, aggregate: bool, index: u32) -> Handle;
-    fn pectin_air_write_phi(
+    fn pectin_air_write_phi<'a>(
         ctx: Handle,
         aggregate: bool,
         index: u32,
         pred: Handle,
         value: Handle,
+        pointer: *mut PointerStore<'a>,
+        ready: &mut bool,
     ) -> bool;
 }
 
@@ -308,13 +310,32 @@ impl<'a> Emitter<'a> {
                 if phi.is_null() {
                     break;
                 }
+                let pointer = Value(phi, PhantomData).is_pointer();
                 for edge in 0..LLVMCountIncoming(phi) {
                     let pred = LLVMGetIncomingBlock(phi, edge);
                     let value = Value(LLVMGetIncomingValue(phi, edge), PhantomData);
                     if aggregate && value.undef_or_poison() {
                         continue;
                     }
-                    if !pectin_air_write_phi(self.ctx, aggregate, index, pred, value.0) {
+                    let mut store = MaybeUninit::uninit();
+                    let out = if pointer {
+                        store.as_mut_ptr()
+                    } else {
+                        null_mut()
+                    };
+                    let mut ready = false;
+                    let ok = pectin_air_write_phi(
+                        self.ctx, aggregate, index, pred, value.0, out, &mut ready,
+                    );
+                    // SAFETY: Only reachable pointer edges with a resolved
+                    // input set ready, after initializing the entire record
+                    // with addresses and locals from this shader. A lookup
+                    // may have set the first error while returning a value.
+                    if ready && let Err(message) = store.assume_init().emit(self.builder) {
+                        pectin_air_error(self.ctx, message.as_ptr());
+                        return false;
+                    }
+                    if !ok {
                         return false;
                     }
                 }

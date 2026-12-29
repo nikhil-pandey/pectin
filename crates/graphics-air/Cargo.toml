@@ -9,5 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [features]
-# Only the standalone LLVM reflection workload queries individual walks.
+# Only the standalone AIR comparisons call individual pointer walks and stores.
 pointer-test = []

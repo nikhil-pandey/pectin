@@ -65,8 +65,10 @@ const char *mf_air_compare_pointer(nir_builder *b, uint32_t pred, struct mf_air_
                                    struct mf_air_address y, nir_def **out);
 bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address x, struct mf_air_address y,
                            struct mf_air_address *out);
+#ifdef PECTIN_AIR_POINTER_TEST
 const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
                                      nir_variable *offset, nir_variable *which, nir_variable *nn);
+#endif
 
 /* Borrow the initialized inline sampler table and count exclusively.
  * Return the table index, or UINT32_MAX if no slot is available. */

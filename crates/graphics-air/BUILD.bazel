@@ -97,7 +97,7 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The standalone reflection workload compares each pointer walk with C.
+# The standalone reflection and lowering workloads check pointer walks and stores.
 rust_static_library(
     name = "pointer_test",
     testonly = True,

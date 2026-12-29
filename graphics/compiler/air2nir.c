@@ -1918,9 +1918,22 @@ pectin_air_phi(struct ctx *c, bool aggregate, unsigned index)
    return util_dynarray_element(vars, struct phi_var, index)->phi;
 }
 
+/* The Rust block walk consumes this record immediately at the current cursor. */
+struct pointer_store {
+   struct mf_air_pointer root;
+   struct mf_air_address incoming;
+   nir_variable *offset, *which, *nn;
+};
+_Static_assert(sizeof(struct pointer_store) == 112 && _Alignof(struct pointer_store) == 8 &&
+               offsetof(struct pointer_store, root) == 0 && offsetof(struct pointer_store, incoming) == 32 &&
+               offsetof(struct pointer_store, offset) == 88 && offsetof(struct pointer_store, which) == 96 &&
+               offsetof(struct pointer_store, nn) == 104, "Rust pointer phi store");
+
 bool
-pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlockRef pred, LLVMValueRef value)
+pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlockRef pred, LLVMValueRef value,
+                     struct pointer_store *pointer, bool *ready)
 {
+   *ready = false;
    struct ablock *block = ablock(c, pred);
    if (!block || !block->end_nop)
       return true; /* unreachable predecessor */
@@ -1939,14 +1952,13 @@ pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlo
       for (unsigned m = 0; m < nm; m++)
          if (ia->m[m])
             nir_store_var(b, members[m], ia->m[m], nir_component_mask(ia->m[m]->num_components));
-   } else if (LLVMGetTypeKind(LLVMTypeOf(pv->phi)) == LLVMPointerTypeKind) {
+   } else if (pointer) {
       struct aval *pa = get(c, value);
       struct aval *self = get(c, pv->phi);
       if (!pa)
          return false;
-      const char *error = mf_air_store_pointer_phi(b, address(self).root, address(pa), pv->var, pv->which, pv->nn);
-      if (error)
-         fail(c, "%s", error);
+      *pointer = (struct pointer_store){ address(self).root, address(pa), pv->var, pv->which, pv->nn };
+      *ready = true;
    } else {
       nir_def *d = getd(c, value);
       if (d)
