@@ -15,7 +15,8 @@ struct BatteryTelemetry {
 struct Sample {
     uint32_t raw;
     bool readable;
-    bool valid() const noexcept;
+    bool accepted;
+    bool valid() const noexcept { return accepted; }
     uint32_t seconds() const noexcept { return valid() ? raw : 0; }
 };
 
@@ -35,51 +36,61 @@ struct Mailbox {
 };
 
 enum class Change : uint8_t { invalid = 0, deferred = 1, stored = 2, failed = 3 };
-struct WriteLimiter;
-
-extern "C" {
-uint32_t pectin_rtc_epoch(uint64_t seconds, uint32_t ns) noexcept;
-int64_t pectin_rtc_from_calendar(uint64_t seconds, uint32_t ns, uint64_t monotonic) noexcept;
-bool pectin_rtc_to_calendar(int64_t offset, uint64_t monotonic, uint64_t *seconds, uint32_t *ns) noexcept;
-uint32_t pectin_rtc_uv_to_mv(uint32_t uv) noexcept;
-bool pectin_rtc_present(BatteryTelemetry) noexcept;
-size_t pectin_rtc_summary(BatteryTelemetry, char *buf, size_t cap) noexcept;
-Sample pectin_rtc_sample(Mailbox) noexcept;
-void pectin_rtc_inspect(Mailbox, Snapshot *) noexcept;
-bool pectin_rtc_charge(Mailbox, uint32_t uv) noexcept;
-uint32_t pectin_rtc_start(Mailbox, Sample) noexcept;
-bool pectin_rtc_save_start(Mailbox, int64_t offset) noexcept;
-Change pectin_rtc_update(Mailbox, WriteLimiter *, uint64_t seconds, uint32_t ns, uint64_t now,
-                         uint32_t *written) noexcept;
-}
-
-inline bool is_valid_epoch_u32(uint32_t time) noexcept { return pectin_rtc_epoch(time, 0) != 0; }
-inline bool Sample::valid() const noexcept { return readable && is_valid_epoch_u32(raw); }
-inline uint32_t uv_to_mv(uint32_t uv) noexcept { return pectin_rtc_uv_to_mv(uv); }
-inline bool is_battery_present(const BatteryTelemetry &b) noexcept { return pectin_rtc_present(b); }
-inline size_t format_battery_summary(const BatteryTelemetry &b, char *buf, size_t cap) noexcept {
-    return pectin_rtc_summary(b, buf, cap);
-}
-
-namespace offset {
-inline constexpr uint64_t kUsecPerSec = 1'000'000;
-inline int64_t from_calendar(uint64_t seconds, uint32_t ns, uint64_t monotonic) noexcept {
-    return pectin_rtc_from_calendar(seconds, ns, monotonic);
-}
-inline bool to_calendar(int64_t offset, uint64_t monotonic, uint64_t &seconds, uint32_t &ns) noexcept {
-    return pectin_rtc_to_calendar(offset, monotonic, &seconds, &ns);
-}
-} // namespace offset
-
 struct WriteLimiter {
     bool has_written;
     uint32_t last_epoch;
     uint64_t last_write_us;
 };
 
+struct Calendar {
+    WriteLimiter history;
+    int64_t offset;
+    uint32_t rejected;
+    bool running, unsaved;
+};
+
+struct Origin {
+    uint64_t base_usecs;
+    uint32_t start;
+};
+
+struct StoreResult {
+    uint32_t written;
+    Change change;
+    bool warn_unsaved, warn_invalid;
+};
+
+struct BatteryReport {
+    size_t length;
+    uint32_t battery_mv, charge_mv;
+    bool present;
+};
+
+struct Operations {
+    uint64_t (*monotonic)() noexcept;
+    uint64_t (*now)() noexcept;
+    void (*publish)(uint32_t seconds) noexcept;
+};
+
+namespace offset {
+inline constexpr uint64_t kUsecPerSec = 1'000'000;
+}
+
+extern "C" {
+Sample pectin_rtc_sample(Mailbox) noexcept;
+void pectin_rtc_inspect(Mailbox, Snapshot *) noexcept;
+bool pectin_rtc_charge(Mailbox, uint32_t uv) noexcept;
+BatteryReport pectin_rtc_report(BatteryTelemetry, char *buf, size_t cap) noexcept;
+// The clock lock protects the zero-initialized calendar. Callbacks must not
+// read it, reenter the clock or retain any pointer after returning.
+Origin pectin_rtc_begin(Mailbox, Calendar *, Sample, uint64_t current) noexcept;
+StoreResult pectin_rtc_store(Mailbox, Calendar *, uint64_t seconds, uint32_t ns, const int64_t *offset,
+                             Operations) noexcept;
+}
+
 template<const Mailbox &mailbox>
 class MailboxClock {
-    WriteLimiter history{};
+    Calendar calendar{};
 
 public:
     static Sample sample() noexcept { return pectin_rtc_sample(mailbox); }
@@ -89,15 +100,26 @@ public:
         return state;
     }
     static bool charge(uint32_t uv) noexcept { return pectin_rtc_charge(mailbox, uv); }
-    static uint32_t start(Sample time) noexcept { return pectin_rtc_start(mailbox, time); }
-    static bool save_start(int64_t offset) noexcept { return pectin_rtc_save_start(mailbox, offset); }
-
-    // The service holds the clock lock and initializes written before the call.
-    Change update(uint64_t seconds, uint32_t ns, uint64_t now, uint32_t &written) noexcept {
-        return pectin_rtc_update(mailbox, &history, seconds, ns, now, &written);
+    int64_t offset() const noexcept { return calendar.offset; }
+    Origin begin(Sample time, uint64_t current) noexcept {
+        return pectin_rtc_begin(mailbox, &calendar, time, current);
+    }
+    StoreResult store(uint64_t seconds, uint32_t ns, const int64_t *offset, Operations ops) noexcept {
+        return pectin_rtc_store(mailbox, &calendar, seconds, ns, offset, ops);
     }
 };
 
+static_assert(sizeof(Calendar) == 32 && alignof(Calendar) == 8);
+static_assert(offsetof(Calendar, history) == 0 && offsetof(Calendar, offset) == 16);
+static_assert(offsetof(Calendar, rejected) == 24 && offsetof(Calendar, running) == 28 && offsetof(Calendar, unsaved) == 29);
+static_assert(sizeof(Origin) == 16 && alignof(Origin) == 8 && offsetof(Origin, start) == 8);
+static_assert(sizeof(StoreResult) == 8 && alignof(StoreResult) == 4 && offsetof(StoreResult, change) == 4);
+static_assert(offsetof(StoreResult, warn_unsaved) == 5 && offsetof(StoreResult, warn_invalid) == 6);
+static_assert(sizeof(Operations) == 24 && alignof(Operations) == 8);
+static_assert(offsetof(Operations, now) == 8 && offsetof(Operations, publish) == 16);
+static_assert(sizeof(BatteryReport) == 24 && alignof(BatteryReport) == 8);
+static_assert(offsetof(BatteryReport, battery_mv) == 8 && offsetof(BatteryReport, charge_mv) == 12);
+static_assert(offsetof(BatteryReport, present) == 16 && offsetof(Sample, accepted) == 5);
 static_assert(kMboxRtcWords * sizeof(uint32_t) == 32 && alignof(uint32_t) == 4);
 static_assert(sizeof(Mailbox) == 16 && alignof(Mailbox) == 8 && offsetof(Mailbox, failure) == 8);
 static_assert(sizeof(Sample) == 8 && alignof(Sample) == 4 && offsetof(Sample, readable) == 4);

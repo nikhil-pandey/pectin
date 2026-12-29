@@ -7,7 +7,9 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::battery::{self, BatteryTelemetry};
-use crate::clock::{self, Change, Clock, Sample, Snapshot, WriteLimiter};
+use crate::clock::{
+    Adjustment, Calendar, Change, Clock, Origin, Sample, Snapshot, StoreResult, WriteLimiter,
+};
 use crate::mailbox::{Frame, Reply, Transport};
 
 // The native transport copies between this local frame and its own DMA arena.
@@ -28,6 +30,21 @@ impl Transport for Mailbox {
     }
 }
 
+#[repr(C)]
+pub struct BatteryReport {
+    length: usize,
+    battery_mv: u32,
+    charge_mv: u32,
+    present: bool,
+}
+
+#[repr(C)]
+pub struct Operations {
+    monotonic: extern "C" fn() -> u64,
+    now: extern "C" fn() -> u64,
+    publish: extern "C" fn(u32),
+}
+
 const _: () = {
     assert!(size_of::<Frame>() == 32 && align_of::<Frame>() == 4);
     assert!(
@@ -37,6 +54,20 @@ const _: () = {
     );
     assert!(
         size_of::<Sample>() == 8 && align_of::<Sample>() == 4 && offset_of!(Sample, readable) == 4
+    );
+    assert!(offset_of!(Sample, valid) == 5);
+    assert!(size_of::<BatteryReport>() == 24 && align_of::<BatteryReport>() == 8);
+    assert!(offset_of!(BatteryReport, length) == 0 && offset_of!(BatteryReport, battery_mv) == 8);
+    assert!(offset_of!(BatteryReport, charge_mv) == 12 && offset_of!(BatteryReport, present) == 16);
+    assert!(size_of::<Operations>() == 24 && align_of::<Operations>() == 8);
+    assert!(offset_of!(Operations, monotonic) == 0 && offset_of!(Operations, now) == 8);
+    assert!(offset_of!(Operations, publish) == 16);
+    assert!(size_of::<Origin>() == 16 && align_of::<Origin>() == 8);
+    assert!(offset_of!(Origin, base_usecs) == 0 && offset_of!(Origin, start) == 8);
+    assert!(size_of::<StoreResult>() == 8 && align_of::<StoreResult>() == 4);
+    assert!(offset_of!(StoreResult, written) == 0 && offset_of!(StoreResult, change) == 4);
+    assert!(
+        offset_of!(StoreResult, warn_unsaved) == 5 && offset_of!(StoreResult, warn_invalid) == 6
     );
     assert!(size_of::<BatteryTelemetry>() == 20 && align_of::<BatteryTelemetry>() == 4);
     assert!(
@@ -57,48 +88,6 @@ const _: () = {
     );
 };
 
-// SAFETY: Scalar arguments and result. Zero lies outside the valid epoch range.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_epoch(seconds: u64, ns: u32) -> u32 {
-    clock::epoch(seconds, ns).unwrap_or(0)
-}
-
-// SAFETY: The calendar and monotonic readings are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_from_calendar(seconds: u64, ns: u32, monotonic: u64) -> i64 {
-    clock::from_calendar(seconds, ns, monotonic)
-}
-
-/// # Safety
-/// Provide two disjoint, exclusively writable output slots.
-// SAFETY: The native calendar adapter supplies separate seconds and nanoseconds.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_to_calendar(
-    offset: i64,
-    monotonic: u64,
-    seconds: &mut MaybeUninit<u64>,
-    ns: &mut MaybeUninit<u32>,
-) -> bool {
-    let Some((s, n)) = clock::to_calendar(offset, monotonic) else {
-        return false;
-    };
-    seconds.write(s);
-    ns.write(n);
-    true
-}
-
-// SAFETY: Scalar microvolts in and millivolts out.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_uv_to_mv(uv: u32) -> u32 {
-    battery::uv_to_mv(uv)
-}
-
-// SAFETY: Telemetry is an initialized copy with the layout checked above.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_present(battery: BatteryTelemetry) -> bool {
-    battery::is_battery_present(&battery)
-}
-
 /// # Safety
 /// A non-null buffer must be exclusively writable for cap bytes in a single
 /// allocation throughout the returned borrow, with cap no larger than isize::MAX.
@@ -117,13 +106,18 @@ pub(crate) unsafe fn output<'a>(
 /// Supply a null buffer or exclusive storage for cap bytes as required by output.
 // SAFETY: The caller passes a telemetry copy and a separate log buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_summary(
+pub unsafe extern "C" fn pectin_rtc_report(
     battery: BatteryTelemetry,
     buf: *mut MaybeUninit<u8>,
     cap: usize,
-) -> usize {
-    // SAFETY: Borrow only for this formatting call.
-    battery::format_battery_summary(&battery, unsafe { output(buf, cap) })
+) -> BatteryReport {
+    BatteryReport {
+        // SAFETY: Borrow only for this formatting call.
+        length: battery::format_battery_summary(&battery, unsafe { output(buf, cap) }),
+        battery_mv: battery::uv_to_mv(battery.bbat_uv),
+        charge_mv: battery::uv_to_mv(battery.chg_uv),
+        present: battery::is_battery_present(&battery),
+    }
 }
 
 // SAFETY: All Mailbox arguments contain synchronous, non-throwing callbacks.
@@ -149,32 +143,45 @@ pub extern "C" fn pectin_rtc_charge(mut mailbox: Mailbox, uv: u32) -> bool {
     mailbox.charge(uv)
 }
 
-// SAFETY: Same callback contract as sample. The clock sample is an initialized copy.
+/// # Safety
+/// Lend the initialized calendar exclusively while holding the clock lock.
+/// The sample must come from the same clock. No callback may reenter it.
+// SAFETY: Called after taking the native continuous-time origin.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_start(mut mailbox: Mailbox, time: Sample) -> u32 {
-    mailbox.start(time)
-}
-
-// SAFETY: Same callback contract as sample. The offset is passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_save_start(mut mailbox: Mailbox, offset: i64) -> bool {
-    mailbox.save_start(offset)
+pub unsafe extern "C" fn pectin_rtc_begin(
+    mut mailbox: Mailbox,
+    calendar: &mut Calendar,
+    time: Sample,
+    current: u64,
+) -> Origin {
+    calendar.begin(&mut mailbox, time, current)
 }
 
 /// # Safety
-/// Supply disjoint, initialized history and output under the clock lock. Neither
-/// callback may access those slots or reenter the clock during the exchange.
-// SAFETY: The native service serializes updates and passes a separate local epoch.
+/// Exclusively lend an initialized calendar under the clock lock. If supplied,
+/// the new offset is a disjoint, readable local value. All callbacks complete
+/// synchronously, cannot throw and may neither access nor reenter the calendar.
+// SAFETY: The native service holds the lock through publication and start storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_update(
+pub unsafe extern "C" fn pectin_rtc_store(
     mut mailbox: Mailbox,
-    history: &mut WriteLimiter,
+    calendar: &mut Calendar,
     seconds: u64,
     ns: u32,
-    now: u64,
-    written: &mut u32,
-) -> Change {
-    mailbox.update(history, seconds, ns, now, written)
+    offset: Option<&i64>,
+    ops: Operations,
+) -> StoreResult {
+    let adjustment = match offset {
+        Some(value) => Adjustment::Offset(*value),
+        None => Adjustment::Time(seconds, ns),
+    };
+    calendar.store(
+        &mut mailbox,
+        adjustment,
+        || (ops.monotonic)(),
+        || (ops.now)(),
+        |written| (ops.publish)(written),
+    )
 }
 
 #[cfg(target_os = "none")]

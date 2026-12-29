@@ -34,11 +34,12 @@ inline bool parse_get_rtc_reg_response(const uint32_t *frame, uint32_t &value) n
 
 inline bool parse_set_rtc_reg_response(const uint32_t *frame) noexcept {
     // Fresh history and the original request epoch always reach the mailbox.
-    uint32_t written = 0;
+    const auto zero = []() noexcept -> uint64_t { return 0; };
     pending_reply = frame;
-    const auto result = MailboxClock<reply_mailbox>{}.update(1796842731u, 0, 0, written);
+    const auto result = MailboxClock<reply_mailbox>{}.store(
+        1796842731u, 0, nullptr, {zero, zero, [](uint32_t) noexcept {}});
     pending_reply = nullptr;
-    return result == Change::stored;
+    return result.change == Change::stored;
 }
 
 // Keep the original register bank behind the same frame boundary as the driver.
@@ -56,15 +57,29 @@ inline constexpr Mailbox simulated_mailbox{
 };
 
 template<class Firmware>
-using Clock = MailboxClock<simulated_mailbox<Firmware>>;
+struct Clock : MailboxClock<simulated_mailbox<Firmware>> {
+    static inline thread_local uint64_t monotonic_us{}, now_us{};
 
-inline bool sanitize_utc_epoch(uint64_t seconds, uint32_t ns, uint32_t &out) noexcept {
-    const auto epoch = pectin_rtc_epoch(seconds, ns);
-    if (!epoch) return false;
-    out = epoch;
-    return true;
+    Change update(uint64_t seconds, uint32_t ns, uint64_t now, uint32_t &written) noexcept {
+        now_us = now;
+        const Operations ops{[]() noexcept { return monotonic_us; }, []() noexcept { return now_us; },
+                             [](uint32_t) noexcept {}};
+        const auto result = this->store(seconds, ns, nullptr, ops);
+        if (result.change == Change::stored) written = result.written;
+        return result.change;
+    }
+};
+
+inline uint32_t uv_to_mv(uint32_t uv) noexcept {
+    BatteryTelemetry battery{};
+    battery.bbat_ok = true;
+    battery.bbat_uv = uv;
+    return pectin_rtc_report(battery, nullptr, 0).battery_mv;
 }
-inline bool sanitize_signed_epoch(int64_t seconds, uint32_t &out) noexcept {
-    return sanitize_utc_epoch(static_cast<uint64_t>(seconds), 0, out);
+inline bool is_battery_present(const BatteryTelemetry &battery) noexcept {
+    return pectin_rtc_report(battery, nullptr, 0).present;
+}
+inline size_t format_battery_summary(const BatteryTelemetry &battery, char *buf, size_t cap) noexcept {
+    return pectin_rtc_report(battery, buf, cap).length;
 }
 } // namespace pectin::rtc

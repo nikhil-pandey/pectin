@@ -79,10 +79,12 @@ impl WriteLimiter {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Default))]
 pub struct Sample {
     pub raw: u32,
     pub readable: bool,
+    pub valid: bool,
 }
 
 #[repr(C)]
@@ -123,7 +125,11 @@ pub trait Clock: Transport {
     fn sample(&mut self) -> Sample {
         let mut raw = 0;
         let readable = self.get(TIME, &mut raw);
-        Sample { raw, readable }
+        Sample {
+            raw,
+            readable,
+            valid: readable && epoch(raw.into(), 0).is_some(),
+        }
     }
 
     fn inspect(&mut self, state: &mut Snapshot) {
@@ -144,7 +150,7 @@ pub trait Clock: Transport {
     }
 
     fn start(&mut self, time: Sample) -> u32 {
-        if !time.readable || epoch(time.raw.into(), 0).is_none() || !self.alarm_free() {
+        if !time.valid || !self.alarm_free() {
             return MIN_EPOCH;
         }
         self.read(ALARM)
@@ -197,3 +203,112 @@ pub trait Clock: Transport {
 }
 
 impl<T: Transport> Clock for T {}
+
+// The clock lock protects all fields, including writes before timed takes
+// over the calendar. The monotonic epoch is immutable after registration.
+#[repr(C)]
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct Calendar {
+    history: WriteLimiter,
+    pub offset: i64,
+    rejected: u32,
+    running: bool,
+    unsaved: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Calendar>() == 32 && align_of::<Calendar>() == 8);
+    assert!(offset_of!(Calendar, history) == 0 && offset_of!(Calendar, offset) == 16);
+    assert!(offset_of!(Calendar, rejected) == 24 && offset_of!(Calendar, running) == 28);
+    assert!(offset_of!(Calendar, unsaved) == 29);
+};
+
+#[repr(C)]
+pub(crate) struct Origin {
+    pub base_usecs: u64,
+    pub start: u32,
+}
+
+#[repr(C)]
+pub(crate) struct StoreResult {
+    pub written: u32,
+    pub change: Change,
+    pub warn_unsaved: bool,
+    pub warn_invalid: bool,
+}
+
+pub(crate) enum Adjustment {
+    Time(u64, u32),
+    Offset(i64),
+}
+
+impl Calendar {
+    pub fn begin(&mut self, clock: &mut impl Clock, time: Sample, current: u64) -> Origin {
+        self.running = true;
+        if !time.valid {
+            return Origin {
+                base_usecs: current,
+                start: 0,
+            };
+        }
+        let start = clock.start(time);
+        self.offset = i64::from(start) * USEC_PER_SEC as i64;
+        Origin {
+            base_usecs: u64::from(time.raw - start) * USEC_PER_SEC,
+            start,
+        }
+    }
+
+    pub fn store(
+        &mut self,
+        clock: &mut impl Clock,
+        adjustment: Adjustment,
+        monotonic: impl FnOnce() -> u64,
+        now: impl FnOnce() -> u64,
+        publish: impl FnOnce(u32),
+    ) -> StoreResult {
+        let mut result = StoreResult {
+            written: 0,
+            change: Change::Invalid,
+            warn_unsaved: false,
+            warn_invalid: false,
+        };
+        let (seconds, ns) = match adjustment {
+            Adjustment::Offset(value) => {
+                // A sysctl write sets the offset even when the resulting
+                // calendar time is out of range. Do not count that as a
+                // rejected PMIC write if conversion itself failed.
+                self.offset = value;
+                let Some(time) = to_calendar(value, monotonic()) else {
+                    return result;
+                };
+                time
+            }
+            Adjustment::Time(seconds, ns) => {
+                if self.running {
+                    self.offset = from_calendar(seconds, ns, monotonic());
+                }
+                (seconds, ns)
+            }
+        };
+        result.change = clock.update(&mut self.history, seconds, ns, now(), &mut result.written);
+        if matches!(result.change, Change::Stored) {
+            publish(result.written);
+        }
+        // Retry every permitted start, including a debounced time write.
+        // Only the first failure is logged during this boot.
+        if self.running
+            && matches!(result.change, Change::Stored | Change::Deferred)
+            && !clock.save_start(self.offset)
+        {
+            result.warn_unsaved = !self.unsaved;
+            self.unsaved = true;
+        }
+        if matches!(result.change, Change::Invalid) && self.rejected < 8 {
+            self.rejected += 1;
+            result.warn_invalid = true;
+        }
+        result
+    }
+}

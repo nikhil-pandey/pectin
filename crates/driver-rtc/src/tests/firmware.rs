@@ -3,7 +3,7 @@
 
 use crate::battery::is_battery_present;
 use crate::clock::{
-    Change, Clock, MIN_EPOCH, Sample, Snapshot, WriteLimiter, epoch, from_calendar,
+    Adjustment, Calendar, Change, Clock, MIN_EPOCH, Sample, Snapshot, WriteLimiter, epoch,
 };
 use crate::mailbox::{
     ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, Frame, Reply, TIME, Transport, tag,
@@ -135,7 +135,7 @@ fn clock() {
 
 #[derive(Default)]
 struct Session {
-    history: WriteLimiter,
+    state: Calendar,
     base: u64,
     up: u64,
     offset: i64,
@@ -144,14 +144,13 @@ struct Session {
 impl Session {
     fn boot(clock: &mut Registers) -> Self {
         let time = clock.sample();
-        let Some(raw) = seconds(&time) else {
-            return Self::default();
-        };
-        let start = clock.start(time);
+        let mut state = Calendar::default();
+        let origin = state.begin(clock, time, 0);
         Self {
-            base: u64::from(raw - start),
-            offset: i64::from(start) * 1_000_000,
-            ..Default::default()
+            base: origin.base_usecs / 1_000_000,
+            offset: state.offset,
+            state,
+            up: 0,
         }
     }
 
@@ -169,19 +168,16 @@ impl Session {
     }
 
     fn set(&mut self, clock: &mut Registers, now: u32) {
-        self.offset = from_calendar(now.into(), 0, self.monotonic() * 1_000_000);
-        let mut written = 0;
-        assert_ne!(
-            clock.update(
-                &mut self.history,
-                now.into(),
-                0,
-                self.up * 1_000_000,
-                &mut written
-            ),
-            Change::Invalid
+        let monotonic = self.monotonic();
+        let result = self.state.store(
+            clock,
+            Adjustment::Time(now.into(), 0),
+            || monotonic * 1_000_000,
+            || self.up * 1_000_000,
+            |_| {},
         );
-        clock.save_start(self.offset);
+        assert_ne!(result.change, Change::Invalid);
+        self.offset = self.state.offset;
     }
 
     fn restart(&self, clock: &mut Registers) -> Self {

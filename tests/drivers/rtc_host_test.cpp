@@ -137,6 +137,8 @@ void test_mailbox_framing() {
     assert(!parse_set_rtc_reg_response(set_resp));
 }
 
+#ifndef PECTIN_RUST_RTC
+// The Rust epoch_filtering_and_y2038 unit covers standalone epoch conversions.
 void test_epoch_filtering_and_y2038() {
     /* Uninitialized / power-lost timestamps (1970..2023) must be rejected */
     assert(!is_valid_epoch_u32(0u));
@@ -185,6 +187,7 @@ void test_epoch_filtering_and_y2038() {
     /* Bogus nsecs >= 1e9 does not cause spurious +1 */
     assert(sanitize_utc_epoch(1796842731ULL, 1000000000u, out) && out == 1796842731u);
 }
+#endif
 
 void test_battery_telemetry_formatting() {
     /* Overflow-free microvolts -> millivolts rounding */
@@ -385,10 +388,16 @@ struct Session {
 
     Session() {
         const auto time = clock.sample();
+#ifdef PECTIN_RUST_RTC
+        const auto origin = clock.begin(time, 0);
+        base = origin.base_usecs / 1000000;
+        offset = clock.offset();
+#else
         if (!time.valid()) return;
         const auto start = clock.start(time);
         base = uint64_t{time.raw} - start;
         offset = start * int64_t{1000000};
+#endif
     }
     uint64_t monotonic() const { return base + up; }
     int64_t calendar() const { return offset / 1000000 + int64_t(monotonic()); }
@@ -398,9 +407,15 @@ struct Session {
     }
     void set(uint32_t now) {
         uint32_t written = 0;
+#ifdef PECTIN_RUST_RTC
+        clock.monotonic_us = monotonic() * 1000000;
+        assert(clock.update(now, 0, up * 1000000, written) != Change::invalid);
+        offset = clock.offset();
+#else
         offset = offset::from_calendar(now, 0, monotonic() * 1000000);
         assert(clock.update(now, 0, up * 1000000, written) != Change::invalid);
         clock.save_start(offset);
+#endif
     }
 };
 
@@ -468,6 +483,8 @@ void test_starts() {
     F::registers[kRegAlarm] = now + 200 - kMinValidEpoch;
     assert(Session().monotonic() == now + 100 - kMinValidEpoch);
 
+#ifndef PECTIN_RUST_RTC
+    // Rust checks these direct save_start operations in firmware::starts.
     // An unchanged start is not rewritten, and a register that does not keep it is reported.
     using C = Clock<F>;
     assert(C::save_start(int64_t{now} * 1000000));
@@ -477,18 +494,16 @@ void test_starts() {
     assert(!C::save_start(int64_t{now + 2} * 1000000));
     F::fail = false;
     assert(!C::save_start(0) && !C::save_start(-5000000));
+#endif
 }
 
+#ifndef PECTIN_RUST_RTC
+// Rust checks the same conversions in calendar_offset.
 // The values timed wrote on a Mac: the offset plus kern.monotonicclock_usecs is the calendar.
 void test_calendar_offset() {
     constexpr uint64_t monotonic = 24658550877227u;
     constexpr int64_t mac = 1773151932419403;
-#ifdef PECTIN_RUST_RTC
-    // The Rust calendar conversion is a runtime call across the C ABI.
-    assert(offset::from_calendar(1797810483, 296630000, monotonic) == mac);
-#else
     static_assert(offset::from_calendar(1797810483, 296630000, monotonic) == mac);
-#endif
 
     uint64_t seconds = 0;
     uint32_t ns = 1;
@@ -503,18 +518,23 @@ void test_calendar_offset() {
     assert(!offset::to_calendar(-2, 1, seconds, ns));
     assert(offset::to_calendar(-1, 1, seconds, ns) && seconds == 0 && ns == 0);
 }
+#endif
 
 }  // namespace
 
 int main() {
     test_mailbox_framing();
+#ifndef PECTIN_RUST_RTC
     test_epoch_filtering_and_y2038();
+#endif
     test_battery_telemetry_formatting();
 #ifndef PECTIN_RUST_RTC
     test_write_limiter();
 #endif
     test_clock();
+#ifndef PECTIN_RUST_RTC
     test_calendar_offset();
+#endif
     test_starts();
     printf("[RTC-TEST] PASS: all Pi 5 hardware RTC framing, epoch/Y2038, battery, and write-back tests passed!\n");
     return 0;

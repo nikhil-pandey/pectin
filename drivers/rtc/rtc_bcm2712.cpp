@@ -22,10 +22,10 @@ struct Firmware {
     static bool set(uint32_t reg, uint32_t value) noexcept { return mbox::set_rtc_reg(reg, value); }
 };
 Clock<Firmware> clock{};
+unsigned rejected{};
 #else
 MailboxClock<mbox::rtc_mailbox> clock{};
 #endif
-unsigned rejected{};
 
 // timed reads the calendar as kern.monotonicclock_usecs plus the offset in
 // kern.monotoniclock_offset_usecs. It takes a monotonic clock that went back,
@@ -37,9 +37,11 @@ struct Monotonic {
     uint64_t base_usecs{};
     uint64_t start{};
 } monotonic{};
+#ifdef PECTIN_CPP_REFERENCE
 bool has_monotonic{};
 int64_t calendar_offset{};
 bool start_unsaved{};
+#endif
 SysctlOid seconds_oid{}, usecs_oid{}, offset_oid{};
 
 uint64_t monotonic_usecs() noexcept {
@@ -54,12 +56,27 @@ void publish_time(IOService *target, Sample value) noexcept {
     kpi_IORegistryEntry_setPropBool(target, "RTCTimeValid", value.valid());
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+void publish_snapshot(IOService *target, const Snapshot &state, const BatteryReport &report) noexcept {
+#else
 void publish_snapshot(IOService *target, const Snapshot &state) noexcept {
+#endif
     const auto &battery = state.battery;
     const auto number = [target](const char *key, uint32_t value) {
         kpi_IORegistryEntry_setPropU64(target, key, value, 32);
     };
     publish_time(target, state.time);
+#ifndef PECTIN_CPP_REFERENCE
+    kpi_IORegistryEntry_setPropBool(target, "RTCBatteryPresent", report.present);
+    if (battery.bbat_ok) {
+        number("RTCBatteryMicrovolts", battery.bbat_uv);
+        number("RTCBatteryMillivolts", report.battery_mv);
+    }
+    if (battery.chg_ok) {
+        number("RTCChargeMicrovolts", battery.chg_uv);
+        number("RTCChargeMillivolts", report.charge_mv);
+    }
+#else
     kpi_IORegistryEntry_setPropBool(target, "RTCBatteryPresent", is_battery_present(battery));
     if (battery.bbat_ok) {
         number("RTCBatteryMicrovolts", battery.bbat_uv);
@@ -69,6 +86,7 @@ void publish_snapshot(IOService *target, const Snapshot &state) noexcept {
         number("RTCChargeMicrovolts", battery.chg_uv);
         number("RTCChargeMillivolts", uv_to_mv(battery.chg_uv));
     }
+#endif
     if (battery.chg_range_ok) {
         number("RTCChargeMinMicrovolts", battery.chg_min_uv);
         number("RTCChargeMaxMicrovolts", battery.chg_max_uv);
@@ -91,6 +109,21 @@ void read_utc(void *self, unsigned long *seconds, unsigned int *ns) noexcept {
 }
 
 void store(uint64_t seconds, uint32_t ns, const int64_t *new_offset = nullptr) noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+    StoreResult write;
+    {
+        platform::ScopedIoLock guard(clock_lock);
+        const Operations ops{monotonic_usecs, now_usec, [](uint32_t written) noexcept {
+            publish_time(service, {written, true, true});
+        }};
+        write = clock.store(seconds, ns, new_offset, ops);
+        if (write.warn_unsaved)
+            klog("[pectin:rtc] could not save the monotonic clock's start\n");
+    }
+    if (write.warn_invalid) klog("[pectin:rtc] time outside PMIC range\n");
+    const auto result = write.change;
+    const auto written = write.written;
+#else
     Change result;
     uint32_t written = 0;
     {
@@ -115,6 +148,7 @@ void store(uint64_t seconds, uint32_t ns, const int64_t *new_offset = nullptr) n
         }
     }
     if (result == Change::invalid) klog("[pectin:rtc] time outside PMIC range\n");
+#endif
     if (result == Change::failed) klog("[pectin:rtc] firmware write failed\n");
     if (result == Change::stored) klog("[pectin:rtc] wrote %u seconds\n", written);
 }
@@ -133,7 +167,11 @@ int offset_handler(SysctlOid *oid, void *, int, SysctlReq *req) noexcept {
     int64_t value;
     {
         platform::ScopedIoLock guard(clock_lock);
+#ifndef PECTIN_CPP_REFERENCE
+        value = clock.offset();
+#else
         value = calendar_offset;
+#endif
     }
     const int error = kpi_sysctl_handle_quad(oid, &value, 0, req);
     if (error || !req->newptr) return error;
@@ -183,6 +221,11 @@ void register_calendar() noexcept {
         platform::ScopedIoLock guard(clock_lock);
         const auto time = clock.sample();
         monotonic.start = kpi_mach_continuous_time();
+#ifndef PECTIN_CPP_REFERENCE
+        const auto origin = clock.begin(time, current);
+        monotonic.base_usecs = origin.base_usecs;
+        if (time.valid()) klog("[pectin:rtc] monotonic clock counts from %u\n", origin.start);
+#else
         if (time.valid()) {
             const uint32_t start = clock.start(time);
             monotonic.base_usecs = (time.seconds() - start) * offset::kUsecPerSec;
@@ -192,6 +235,7 @@ void register_calendar() noexcept {
             monotonic.base_usecs = current;
         }
         has_monotonic = true;
+#endif
     }
 
     kpi_sysctl_unregister_oid(&kpi_pl031_sysctl_monotonicclock);
@@ -288,14 +332,22 @@ bool register_rtc() noexcept {
     retire_previous_clocks(instance);
     kpi_IORegistryEntry_setName(instance, name, nullptr);
     kpi_IORegistryEntry_setPropStr(instance, "IOClass", name);
+#ifndef PECTIN_CPP_REFERENCE
+    char status[64]{};
+    const auto report = pectin_rtc_report(initial.battery, status, sizeof status);
+    publish_snapshot(instance, initial, report);
+#else
     publish_snapshot(instance, initial);
+#endif
     service = instance;
     kpi_IOService_start(instance, resources);
     kpi_IOService_registerService(instance, 0);
     kpi_IOService_publishResource("IORTC", reinterpret_cast<OSObject *>(instance));
 
+#ifdef PECTIN_CPP_REFERENCE
     char status[64]{};
     format_battery_summary(initial.battery, status, sizeof status);
+#endif
     klog("[pectin:rtc] DA9091 clock %u seconds, %s\n", initial.time.seconds(), status);
     register_calendar();
     if (initial.time.valid()) kpi_clock_initialize_calendar();
