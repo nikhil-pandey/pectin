@@ -4,6 +4,7 @@
 
 mod board;
 mod nvram;
+mod stage1;
 mod tree;
 mod usb;
 
@@ -25,7 +26,17 @@ fn field<'a>(input: &mut &'a [u8]) -> Result<&'a [u8]> {
         .ok_or_else(|| "Truncated tree field".into())
 }
 
-fn build() -> Result<()> {
+fn build() -> Result<ExitCode> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let identity = match args.as_slice() {
+        [] => None, // Full property index for fixed-seed comparisons.
+        [command] if command == "stage1" => None,
+        [command, dynamic, guard] if command == "stage1" => Some(stage1::Identity {
+            dynamic_ram: dynamic.parse()?,
+            panic_guard: guard.parse()?,
+        }),
+        _ => return Err("Expected stage1 with optional dynamic RAM flag and panic guard".into()),
+    };
     let mut request = Vec::new();
     io::stdin().lock().read_to_end(&mut request)?;
     let mut input = request.as_slice();
@@ -71,22 +82,39 @@ fn build() -> Result<()> {
 
     let mut output = io::stdout().lock();
     output.write_all(&u32::try_from(blob.len())?.to_le_bytes())?;
-    output.write_all(&u32::try_from(serial)?.to_le_bytes())?;
+    if args.is_empty() {
+        output.write_all(&u32::try_from(serial)?.to_le_bytes())?;
+    }
     output.write_all(&[u8::from(removed_util)])?;
     output.write_all(&blob)?;
-    for (path, (offset, size)) in index {
-        output.write_all(&u32::try_from(offset)?.to_le_bytes())?;
-        output.write_all(&u32::try_from(size)?.to_le_bytes())?;
-        output.write_all(path.as_bytes())?;
-        output.write_all(&[0])?;
+    if args.is_empty() {
+        for (path, (offset, size)) in index {
+            output.write_all(&u32::try_from(offset)?.to_le_bytes())?;
+            output.write_all(&u32::try_from(size)?.to_le_bytes())?;
+            output.write_all(path.as_bytes())?;
+            output.write_all(&[0])?;
+        }
+    } else {
+        let mut fields = Vec::new();
+        let plan = stage1::fields(&blob, &index, serial, &config, identity, &mut fields);
+        for field in fields {
+            output.write_all(&field.to_le_bytes())?;
+        }
+        if let Err(error) = plan {
+            // Only a completed validation step can authorize a diagnostic
+            // write. I/O and generation failures never return this status.
+            output.flush()?;
+            eprintln!("{error}");
+            return Ok(ExitCode::from(2));
+        }
     }
     output.flush()?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     match build() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

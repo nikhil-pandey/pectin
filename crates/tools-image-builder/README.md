@@ -49,7 +49,8 @@ Each payload supplies its name, byte length, destination address, exclusive limi
 The [generator](src/stage1.rs) places transfer instructions and [device tree patches](native/) from
 `kernel/pack.py` at `cc34ed2` in the [startup template](native/stage1.S.in) from `4bdb1a2`. The tree and
 boot argument payload destinations supply the addresses used by the patches. The boot argument limit is
-the RAM disk destination. The packer validates the property widths and offsets, supplies the following
+the RAM disk destination. The [tree builder](../tools-device-tree/README.md#stage-1) validates the property
+widths and offsets and supplies the fields after the serial slot. The packer forwards the following
 space-separated decimal values and runs the native assembler and linker.
 
 1. RP1 UART and debug UART addresses, mailbox buffer and register addresses, physical base, RAM disk

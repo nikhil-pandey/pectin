@@ -5,6 +5,7 @@ TREE_SRCS = [
     "src/board.rs",
     "src/main.rs",
     "src/nvram.rs",
+    "src/stage1.rs",
     "src/tree.rs",
     "src/usb.rs",
 ]

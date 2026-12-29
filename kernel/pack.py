@@ -100,7 +100,7 @@ def build_el2() -> bytes:
 
 
 def serial_device_offset(dt_blob: bytes, location: tuple[int, int]) -> int:
-    """Locate the property name Stage 1 shortens when the UART is silent."""
+    """Comparison helper for tests/test_tree.py and crates/tools-device-tree/reference.py."""
     # A property's 32-byte name and its size precede the value.
     serial_value, serial_len = location
     serial_device = serial_value - 36
@@ -111,8 +111,9 @@ def serial_device_offset(dt_blob: bytes, location: tuple[int, int]) -> int:
 
 
 def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, trust_size, fb_fallback_pa,
-               fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio, hcd_descriptor, wifi_descriptor):
-    """Send the existing 26B131 inputs once and receive the tree and the Stage 1 index."""
+               fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio, hcd_descriptor, wifi_descriptor,
+               panic_guard):
+    """Receive the tree and the Stage 1 patch groups in assembly order."""
     policy = struct.pack("<Q", int(args.sip_config, 0)) if args.sip_config else b""
     numbers = struct.pack(
         "<17Q", PHYS_BASE, dram_size, managed_mem, panic_pa, PANIC_SIZE, TC_PA, trust_size,
@@ -129,29 +130,44 @@ def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, tru
         request.extend(struct.pack("<I", len(field)))
         request.extend(field)
     request.extend(template)
-    result = subprocess.run([tool], input=request, capture_output=True)
-    if result.returncode:
+    command = [tool, "stage1"]
+    if args.pi5_identity:
+        command.extend([str(args.dynamic_ram).lower(), str(panic_guard)])
+    result = subprocess.run(command, input=request, capture_output=True)
+    if result.returncode not in (0, 2):
         message = result.stderr.decode().strip()
         if message == "duplicate HEVC interrupt provider":
             raise SystemExit(message)
         raise ValueError(message or "Device tree generation failed")
 
     data = result.stdout
-    length, serial, removed_util = struct.unpack_from("<II?", data)
-    blob = data[9:9 + length]
+    length, removed_util = struct.unpack_from("<I?", data)
+    blob = data[5:5 + length]
     if len(blob) != length:
         raise ValueError("Truncated device tree")
-    index = {}
-    position = 9 + length
-    while position < len(data):
-        offset, size = struct.unpack_from("<II", data, position)
-        position += 8
-        end = data.index(b"\0", position)
-        if offset % 4 or offset + size > length:
-            raise ValueError("Invalid device tree property offset")
-        index[data[position:end].decode()] = offset, size
-        position = end + 1
-    return blob, index, serial, removed_util
+
+    # Status 2 returns only whole groups preceding a rejected reservation,
+    # clock or identity field. Keep the diagnostic tree write between the
+    # first two checks. No failed response may reach the assembler.
+    widths = (4, 10, 15) if args.pi5_identity else (4, 10)
+    starts = []
+    end = 5 + length
+    for count in widths:
+        starts.append(end)
+        end += count * 8
+    if result.returncode == 2:
+        if len(data) not in starts:
+            raise ValueError("Invalid partial Stage 1 patch data")
+    elif len(data) != end:
+        raise ValueError("Invalid Stage 1 patch data")
+
+    def groups():
+        for position, count in zip(starts, widths):
+            if position == len(data):
+                raise ValueError(result.stderr.decode().strip() or "Invalid Stage 1 patch data")
+            yield struct.unpack_from(f"<{count}Q", data, position)
+
+    return blob, removed_util, groups()
 
 
 def boot_addresses(tool, command, *fields):
@@ -348,10 +364,10 @@ def main():
         tool, "kernel", BA_PA, RD_PA, rd_sz, VIRT_BASE, PHYS_BASE, KC_PA, frame)
     if kc_blob[offset:offset + 4096] != struct.pack("<3I", 0, 0, 0x83e80008).ljust(4096, b"\0"):
         raise ValueError("Missing linked Apple USB MSI frame")
-    dt_blob, dt_offs, serial_device, removed_util = build_tree(
+    dt_blob, removed_util, patches = build_tree(
         build_host_tool("tools-device-tree"), template, args, os.urandom(256), dram_size, managed_mem,
         panic_pa, len(tc_blob), fb_fallback_pa, fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio,
-        hcd_descriptor, wifi_descriptor,
+        hcd_descriptor, wifi_descriptor, panic_guard,
     )
     print("[pectin:pack] DT: /chosen/machine-timeouts debug-ack=1 s (scale 1)")
     if args.sip_config:
@@ -366,61 +382,20 @@ def main():
         print("[pectin:pack] DT: dropped /product/util (no AVP util storage on Pi 5)")
     if args.boot_uuid:
         print(f"[pectin:pack] DT: /chosen boot-uuid={args.boot_uuid}")
-    usb_ranges, usb_len = dt_offs["/device-tree/arm-io/pcie/ranges"]
-    if usb_ranges % 4 or usb_len != 28 or dt_blob[usb_ranges + 12:usb_ranges + usb_len] != bytes(16):
-        raise ValueError("Invalid USB bridge range reservation")
-    uart_reg, uart_len = dt_offs["/device-tree/arm-io/uart0/reg"]
-    if uart_reg % 4 or uart_len != 16:
-        raise ValueError("Invalid PL011 register layout")
-    if serial_device != serial_device_offset(dt_blob, dt_offs["/device-tree/defaults/serial-device"]):
-        raise ValueError("Inconsistent serial-device offset")
-    off_fdt, length = dt_offs["/device-tree/chosen/firmware-fdt"]
-    if off_fdt % 4 or dt_blob[off_fdt:off_fdt + length] != bytes(16):
-        raise ValueError("Invalid firmware device tree reservation")
+    reservations = next(patches)
+    off_fdt = reservations[-1]
     (WORK / "vma2_pi5.dt").write_bytes(dt_blob)
     print(f"[pectin:pack] DT: /chosen/firmware-fdt @+{hex(off_fdt)} (Stage-1 records the firmware FDT from x0)")
 
-    # Apple timebase (tfa-rpi5-apple-timebase.patch). Every Apple silicon Mac counts at 24 MHz and
-    # macOS depends on it: the Swift concurrency runtime turns sleep deadlines into mach ticks as
-    # nsec * 3 / 125, so on a 54 MHz counter every Task.sleep() returns at once. The EL3 armstub
-    # (armstub8-2712.bin) sets the BCM2712 counter prescaler for 24 MHz, checks the rate against
-    # the 1 MHz system timer and programs CNTFRQ_EL0 with the rate the counter really has. The DT
-    # copies CNTFRQ_EL0 here, so it matches the counter with either armstub (stock: 54 MHz).
-    tb_props = [("/device-tree/clock-frequency", 4)] + \
-        [(f"/device-tree/cpus/cpu{i}/{k}", 8) for i in range(4)
-         for k in ("timebase-frequency", "fixed-frequency")]
-    clock_offsets = []
-    for path, size in tb_props:
-        off, vlen = dt_offs[path]
-        assert vlen == size and off % 4 == 0, (path, vlen, off)
-        clock_offsets.append(off)
-    print(f"[pectin:pack] DT: counter frequency from CNTFRQ_EL0 at boot ({len(tb_props)} properties)")
+    clocks = next(patches)
+    print(f"[pectin:pack] DT: counter frequency from CNTFRQ_EL0 at boot ({len(clocks) - 1} properties)")
 
-    identity = []
+    identity = ()
     if args.pi5_identity:
-        off_sn, len_sn = dt_offs["/device-tree/serial-number"]
-        off_mlb, len_mlb = dt_offs["/device-tree/mlb-serial-number"]
-        off_ucid, len_ucid = dt_offs["/device-tree/chosen/unique-chip-id"]
-        off_die, len_die = dt_offs["/device-tree/chosen/die-id"]
-        off_chip, len_chip = dt_offs["/device-tree/chosen/chip-id"]
-        off_board, len_board = dt_offs["/device-tree/chosen/board-id"]
-        off_dram_sz, len_dram_sz = dt_offs["/device-tree/chosen/dram-size"]
-        off_mem_reg, len_mem_reg = dt_offs["/device-tree/memory/reg"]
-        off_pram_reg, len_pram_reg = dt_offs["/device-tree/pram/reg"]
-        off_fb_mm, len_fb_mm = dt_offs["/device-tree/chosen/memory-map/Framebuffer"]
-        off_rnd, len_rnd = dt_offs["/device-tree/chosen/random-seed"]
-        assert (len_sn >= 17 and len_mlb >= 18 and len_ucid == 8 and len_die == 8
-                and len_chip == 4 and len_board == 4 and len_dram_sz == 8
-                and len_mem_reg == 16 and len_pram_reg == 16 and len_fb_mm == 16
-                and len_rnd == 256 and off_rnd % 4 == 0
-                and off_dram_sz % 4 == 0 and off_mem_reg % 4 == 0
-                and off_pram_reg % 4 == 0 and off_fb_mm % 4 == 0)
-        print(f"[pectin:pack] Stage-1 OTP identity: sn@+{hex(off_sn)} mlb@+{hex(off_mlb)} ucid@+{hex(off_ucid)} die@+{hex(off_die)} chip@+{hex(off_chip)} board@+{hex(off_board)} dram-size@+{hex(off_dram_sz)} mem@+{hex(off_mem_reg)} pram@+{hex(off_pram_reg)} fb@+{hex(off_fb_mm)} rnd@+{hex(off_rnd)}")
-        identity = [
-            int(args.dynamic_ram), fb_reserve, PANIC_SIZE, panic_guard,
-            off_sn, off_mlb, off_ucid, off_die, off_chip, off_board, off_dram_sz, off_mem_reg, off_pram_reg,
-            off_fb_mm, off_rnd,
-        ]
+        identity = next(patches)
+        labels = ("sn", "mlb", "ucid", "die", "chip", "board", "dram-size", "mem", "pram", "fb", "rnd")
+        locations = " ".join(f"{name}@+{offset:#x}" for name, offset in zip(labels, identity[4:]))
+        print(f"[pectin:pack] Stage-1 OTP identity: {locations}")
 
     # Preserve the 26B131 kernel profile. The firmware's separate -v token
     # selects boot_args.Video.v_display, not another XNU command-line flag.
@@ -444,7 +419,7 @@ def main():
     splash_blob = Path(args.splash).read_bytes() if args.splash else b""
     startup = [
         RP1_UART0_PA, BCM_UART10_PA, MBOX_BUF_PA, VC_MBOX_PA, PHYS_BASE, INITRD_STAGE_PA, top_kd,
-        serial_slot, usb_ranges, uart_reg, serial_device, off_fdt, PI5_FREQ, *clock_offsets, *identity,
+        serial_slot, *reservations, *clocks, *identity,
     ]
     layout = PackedImage(
         tool, 0x6000, MBOX_BUF_PA - STAGE_ADDR, rd_sz, startup,
