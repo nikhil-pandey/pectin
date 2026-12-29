@@ -7,10 +7,13 @@ use super::{
     instruction,
     pointer::{self, NULL, PRIVATE, SHARED, TEXTURE, offset},
 };
-use crate::llvm::{Value, ir::opcode};
+use crate::llvm::{
+    Value,
+    ir::{Type, opcode},
+};
 use crate::nir::{
-    Def,
-    values::{Entry, MEMBERS, Values},
+    Def, Local,
+    values::{Destination, Entry, MEMBERS, Values},
     vector_width,
 };
 use crate::storage::{Diagnostic, Storage};
@@ -185,6 +188,107 @@ impl<'a> Values<'a> {
             return Some(self.b.undef(1, 32));
         }
         Some(def)
+    }
+
+    fn phi_variable(&mut self, v: Value<'a>, ty: Type, aggregate: bool) -> Option<Local<'a>> {
+        let local = analysis::shape(ty.scalar, self.int64)
+            .and_then(|shape| self.phi_local(ty.components, shape, aggregate));
+        if local.is_none() {
+            let mut message = self.error();
+            message.push(b"phi of type ");
+            v.describe(true, |text| clipped(&mut message, text, 80));
+            message.push(b" not supported yet");
+        }
+        local
+    }
+
+    // Publish an aggregate before its members, just like a constant struct.
+    // Scalar phis become visible only after their temporary has been loaded.
+    pub(crate) fn define_phi(&mut self, v: Value<'a>) -> bool {
+        if let Some(fields) = v.struct_types() {
+            let count = fields.len();
+            if count > MEMBERS {
+                let _ = write!(self.error(), "phi of a struct with {count} members");
+                return false;
+            }
+            let entry = self.create(v, AGGREGATE);
+            self.set_count(entry, count as u32);
+            let mut locals = [None; MEMBERS];
+            for (index, ty) in fields.enumerate() {
+                if self.failed() {
+                    break;
+                }
+                let Some(var) = self.phi_variable(v, ty, true) else {
+                    return false;
+                };
+                locals[index] = Some(var);
+                self.set_member(entry, index as u32, Some(self.b.load(var)));
+            }
+            self.record_struct_phi(v, locals, count as u32);
+        } else {
+            let Some(var) = v
+                .value_type()
+                .and_then(|ty| self.phi_variable(v, ty, false))
+            else {
+                return false;
+            };
+            self.record_scalar_phi(v, var);
+            let def = self.b.load(var);
+            let entry = self.create(v, VALUE);
+            self.set_definition(entry, def);
+        }
+        true
+    }
+
+    // The predecessor cursor is already set. A failed resolution may still
+    // produce an undef or a partial record. Keep the original store order.
+    pub(crate) fn store_phi(
+        &mut self,
+        phi: Value<'a>,
+        dest: Destination<'a>,
+        value: Value<'a>,
+    ) -> bool {
+        match dest {
+            Destination::Struct(vars) => {
+                let Some(entry) = self
+                    .get(value)
+                    .filter(|&entry| self.kind(entry) == AGGREGATE)
+                else {
+                    self.error()
+                        .push(b"struct phi with a non-struct incoming value");
+                    return false;
+                };
+                for (index, &var) in vars.iter().enumerate() {
+                    if let Some(def) = self.member(entry, index) {
+                        self.b.store(var, def);
+                    }
+                }
+            }
+            Destination::Pointer(offset, which, nonnull) => {
+                let incoming = self.get(value);
+                let target = self.get(phi);
+                let (Some(incoming), Some(target)) = (incoming, target) else {
+                    return false;
+                };
+                if let Err(message) = pointer::lower::store_phi(
+                    self.b,
+                    self.address(target).root,
+                    self.address(incoming),
+                    offset,
+                    which,
+                    nonnull,
+                ) {
+                    self.error().push(message.to_bytes());
+                    return false;
+                }
+            }
+            Destination::Scalar(var) => {
+                if let Some(def) = self.plain(value) {
+                    self.b.store(var, def);
+                }
+            }
+        }
+        !self.failed()
     }
 
     pub(crate) fn gep(&mut self, v: Value<'a>) -> Def<'a> {

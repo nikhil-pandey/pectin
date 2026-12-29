@@ -2,11 +2,13 @@
 //! owns each zero-initialized aval separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-use super::{Builder, Def, Pred};
+use super::{Builder, Def, Local, Pred, pointer::RawAddress};
 #[cfg(not(feature = "comparison"))]
-use super::{memory, pointer::RawAddress, texture::Operand};
+use super::{memory, texture::Operand};
 use crate::air2nir::{
+    analysis::Shape,
     constants::{self, Binding},
+    pointer::lower::Address,
     texture::InlineSamplers,
 };
 use crate::llvm::pointer::PrivateVariable;
@@ -52,7 +54,28 @@ pub(crate) struct Values<'a> {
     pub(crate) int64: bool,
 }
 
+// air2nir.c stores scalar and pointer destinations in one list and
+// aggregate destinations in another. Only the latter contain an array.
+#[repr(C)]
+struct Phi<'a> {
+    value: Value<'a>,
+    var: Ptr,
+    which: Local<'a>,
+    nonnull: Local<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Destination<'a> {
+    Scalar(Local<'a>),
+    Pointer(Local<'a>, Option<Local<'a>>, Option<Local<'a>>),
+    Struct(&'a [Local<'a>]),
+}
+
 const _: () = {
+    type Dest = Phi<'static>;
+    assert!(size_of::<Dest>() == 32 && align_of::<Dest>() == 8);
+    assert!(offset_of!(Dest, value) == 0 && offset_of!(Dest, var) == 8);
+    assert!(offset_of!(Dest, which) == 16 && offset_of!(Dest, nonnull) == 24);
     type Raw = Record<'static>;
     assert!(size_of::<Option<Entry<'static>>>() == 8);
     assert!(size_of::<Raw>() == 256 && align_of::<Raw>() == 8);
@@ -75,6 +98,16 @@ type Cursor = MaybeUninit<[u64; 2]>;
 // SAFETY: The air2nir.c adapters use the same shader and module throughout
 // each lookup. Only the translator owns the cache, and Mesa owns the shader.
 unsafe extern "C" {
+    fn pectin_air_phi_local<'a>(
+        b: Builder<'a>,
+        width: u32,
+        bits: u32,
+        float: bool,
+        aggregate: bool,
+    ) -> Local<'a>;
+    fn pectin_air_record_scalar_phi<'a>(ctx: Ptr, v: Value<'a>, var: Local<'a>);
+    fn pectin_air_record_struct_phi(ctx: Ptr, v: Value<'_>, vars: *const Ptr, count: u32);
+    fn pectin_air_phi<'a>(ctx: Ptr, aggregate: bool, index: u32) -> *const Phi<'a>;
     fn pectin_air_cached<'a>(ctx: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
     fn pectin_air_new<'a>(ctx: Ptr, v: Value<'a>, kind: u32) -> Entry<'a>;
     fn pectin_air_bound(ctx: Ptr, kind: u32, slot: u32, size: u32);
@@ -107,6 +140,68 @@ impl<'a> Values<'a> {
         // SAFETY: The exclusive borrow protects this context and its error
         // buffer. A previous diagnostic causes an empty buffer to be lent.
         unsafe { translate::error_buffer(self.ctx) }
+    }
+
+    pub(crate) fn phi_local(&self, width: u32, shape: Shape, aggregate: bool) -> Option<Local<'a>> {
+        if !shape.supported() || !(1..=16).contains(&width) {
+            return None;
+        }
+        // SAFETY: Keep the original GLSL width mapping. A null type
+        // cannot produce a local in this implementation.
+        unsafe { pectin_air_phi_local(self.b, width, shape.bits, shape.is_float, aggregate) }
+            .optional()
+    }
+
+    pub(crate) fn record_scalar_phi(&mut self, v: Value<'a>, var: Local<'a>) {
+        // SAFETY: Both handles stay live through the incoming edge pass.
+        unsafe { pectin_air_record_scalar_phi(self.ctx, v, var) };
+    }
+
+    pub(crate) fn record_struct_phi(
+        &mut self,
+        v: Value<'a>,
+        locals: [Option<Local<'a>>; MEMBERS],
+        count: u32,
+    ) {
+        assert!(count <= MEMBERS as u32);
+        assert_eq!(
+            v.struct_types().map(|fields| fields.len()),
+            Some(count as usize)
+        );
+        let vars = locals.map(|var| var.map_or(null_mut(), Local::as_ptr));
+        // SAFETY: The adapter copies exactly this prefix into the shader's
+        // arena synchronously. Missing locals can only follow a prior error.
+        unsafe { pectin_air_record_struct_phi(self.ctx, v, vars.as_ptr(), count) };
+    }
+
+    pub(crate) fn phi(&self, aggregate: bool, index: u32) -> Option<(Value<'a>, Destination<'a>)> {
+        // SAFETY: The checked entry is copied before any recursive lookup.
+        // Each recorded variable is shader-owned. Aggregate arrays have one
+        // slot per LLVM member, and neither list changes in the store pass.
+        unsafe {
+            let record = pectin_air_phi(self.ctx, aggregate, index).as_ref()?;
+            let value = record.value;
+            let dest = if aggregate {
+                let count = value.struct_types()?.len();
+                let members = if count == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(record.var.cast::<Local<'a>>(), count)
+                };
+                if members.iter().any(|var| var.optional().is_none()) {
+                    return None;
+                }
+                Destination::Struct(members)
+            } else {
+                let var = Local::from_ptr(record.var);
+                if value.is_pointer() {
+                    Destination::Pointer(var, record.which.optional(), record.nonnull.optional())
+                } else {
+                    Destination::Scalar(var)
+                }
+            };
+            Some((value, dest))
+        }
     }
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
@@ -150,6 +245,11 @@ impl<'a> Values<'a> {
 
     pub(crate) fn set_count(&mut self, entry: Entry<'a>, count: u32) {
         self.edit(entry).count = count;
+    }
+
+    pub(crate) fn member(&self, entry: Entry<'a>, index: usize) -> Option<Def<'a>> {
+        let def = *self.read(entry).members.get(index)?;
+        (!def.is_null()).then_some(Def(def, core::marker::PhantomData))
     }
 
     pub(crate) fn set_member(&mut self, entry: Entry<'a>, index: u32, def: Option<Def<'a>>) {
@@ -255,8 +355,18 @@ impl<'a> Values<'a> {
         value: Value<'a>,
     ) -> Option<crate::air2nir::pointer::memory::Memory<'a>> {
         let entry = self.get(value)?;
+        // SAFETY: The private array, if present, is owned by this shader's
+        // implementation and stays live through all uses of the address.
+        Some(unsafe { memory::decode(self.raw_address(entry)) })
+    }
+
+    pub(crate) fn address(&self, entry: Entry<'a>) -> Address<'a> {
+        self.raw_address(entry).decode()
+    }
+
+    fn raw_address(&self, entry: Entry<'a>) -> RawAddress<'a> {
         let record = self.read(entry);
-        let raw = RawAddress {
+        RawAddress {
             root: crate::llvm::pointer::Pointer {
                 kind: record.kind,
                 resource: record.resource,
@@ -267,10 +377,7 @@ impl<'a> Values<'a> {
             offset: record.offset,
             nn: record.nonnull,
             which: record.which,
-        };
-        // SAFETY: The private array, if present, is owned by this shader's
-        // implementation and stays live through all uses of the address.
-        Some(unsafe { memory::decode(raw) })
+        }
     }
 
     pub(crate) fn indices(

@@ -56,6 +56,23 @@ impl<'m> Value<'m> {
         }
     }
 
+    pub(crate) fn struct_types(
+        self,
+    ) -> Option<impl ExactSizeIterator<Item = super::Type> + use<'m>> {
+        if !self.present() {
+            return None;
+        }
+        // SAFETY: Only struct types expose indexed fields, all owned by
+        // this immutable module. The iterator visits the checked range.
+        unsafe {
+            let ty = LLVMTypeOf(self.0);
+            (LLVMGetTypeKind(ty) == 10).then(|| {
+                (0..LLVMCountStructElementTypes(ty))
+                    .map(move |index| super::read_type(LLVMStructGetTypeAtIndex(ty, index)))
+            })
+        }
+    }
+
     pub(crate) fn struct_members(self) -> Option<Members<'m>> {
         if !self.constant() {
             return None;

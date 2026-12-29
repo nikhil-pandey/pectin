@@ -5,9 +5,9 @@
 use crate::llvm::{
     Value,
     ir::{Instruction, PointerSource, opcode},
-    pointer::{Cache, Pointer, Walk},
+    pointer::{Pointer, Walk},
 };
-use crate::nir::{Builder, Local, LocalType};
+use crate::nir::{Local, LocalType, values::Values};
 use core::ffi::CStr;
 
 pub(crate) mod atomic;
@@ -40,11 +40,8 @@ pub(crate) struct Phi<'a> {
 
 // Keep query and allocation order from air2nir.c. A resolving lookup may
 // itself create variables or emit instructions before the phi loads.
-pub(crate) fn phi<'a, 'm>(
-    cache: &mut Cache<'m>,
-    value: Value<'m>,
-    b: Builder<'a>,
-) -> Result<Phi<'a>, &'static CStr> {
+pub(crate) fn phi<'a>(cache: &mut Values<'a>, value: Value<'a>) -> Result<Phi<'a>, &'static CStr> {
+    let b = cache.b;
     if cache.query(value, all_null) {
         return Ok(Phi {
             root: Pointer {
@@ -125,7 +122,7 @@ impl Pointer {
 // A cycle or null contributes no constraint. An unsupported operand or a
 // conflict between two roots rejects the whole walk.
 fn single_root<'m>(
-    walk: &mut Walk<'m>,
+    walk: &mut impl Walk<'m>,
     value: Value<'m>,
     depth: u32,
 ) -> Result<Option<Pointer>, ()> {
@@ -166,11 +163,11 @@ fn single_root<'m>(
     Ok(found)
 }
 
-pub(crate) fn root<'m>(walk: &mut Walk<'m>, value: Value<'m>) -> Option<Pointer> {
+pub(crate) fn root<'m>(walk: &mut impl Walk<'m>, value: Value<'m>) -> Option<Pointer> {
     single_root(walk, value, 0).ok().flatten()
 }
 
-fn candidate_mask<'m>(walk: &mut Walk<'m>, value: Value<'m>, depth: u32) -> Option<u64> {
+fn candidate_mask<'m>(walk: &mut impl Walk<'m>, value: Value<'m>, depth: u32) -> Option<u64> {
     if let Some(pointer) = walk.lookup(value, false) {
         return pointer.mask();
     }
@@ -193,7 +190,7 @@ fn candidate_mask<'m>(walk: &mut Walk<'m>, value: Value<'m>, depth: u32) -> Opti
     Some(mask)
 }
 
-pub(crate) fn candidates<'m>(walk: &mut Walk<'m>, value: Value<'m>) -> Option<Pointer> {
+pub(crate) fn candidates<'m>(walk: &mut impl Walk<'m>, value: Value<'m>) -> Option<Pointer> {
     let mask = candidate_mask(walk, value, 0)?;
     (mask != 0 && mask.count_ones() <= MAX_CANDIDATES).then(|| Pointer {
         kind: SSBO,
@@ -203,18 +200,18 @@ pub(crate) fn candidates<'m>(walk: &mut Walk<'m>, value: Value<'m>) -> Option<Po
     })
 }
 
-pub(crate) fn all_null<'m>(walk: &mut Walk<'m>, value: Value<'m>) -> bool {
+pub(crate) fn all_null<'m>(walk: &mut impl Walk<'m>, value: Value<'m>) -> bool {
     null_path(walk, value, 0, true)
 }
 
-pub(crate) fn may_be_null<'m>(walk: &mut Walk<'m>, value: Value<'m>) -> bool {
+pub(crate) fn may_be_null<'m>(walk: &mut impl Walk<'m>, value: Value<'m>) -> bool {
     null_path(walk, value, 0, false)
 }
 
 // An all-null phi needs no storage. Otherwise a single nullable path
 // requires a separate predicate phi. Do not resolve symbols in the first
 // query, which must inspect only the existing cache.
-fn null_path<'m>(walk: &mut Walk<'m>, value: Value<'m>, depth: u32, all: bool) -> bool {
+fn null_path<'m>(walk: &mut impl Walk<'m>, value: Value<'m>, depth: u32, all: bool) -> bool {
     if let Some(pointer) = walk.lookup(value, false) {
         return pointer.kind == NULL || (!all && pointer.memory() && pointer.nullable);
     }

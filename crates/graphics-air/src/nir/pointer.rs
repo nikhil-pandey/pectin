@@ -1,9 +1,11 @@
 //! Translate the pointer fields of an AIR value into shader-scoped handles.
 
-use super::{Builder, Def, Local, Pred};
+#[cfg(feature = "comparison")]
+use super::Local;
+use super::{Builder, Def, Pred};
 use crate::air2nir::pointer::lower::{self, Address};
 use crate::llvm::pointer::Pointer;
-use core::ffi::{CStr, c_char};
+use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{null, null_mut};
@@ -86,38 +88,6 @@ unsafe extern "C" fn mf_air_select_pointer<'a>(
     true
 }
 
-// air2nir.c resolves the incoming address after positioning the builder at
-// the predecessor. Emit its stores before another edge can move that cursor.
-#[repr(C)]
-pub(crate) struct PointerStore<'a> {
-    root: Pointer,
-    incoming: RawAddress<'a>,
-    offset: Local<'a>,
-    which: Local<'a>,
-    nn: Local<'a>,
-}
-
-const _: () = {
-    type Raw = PointerStore<'static>;
-    assert!(size_of::<Raw>() == 112 && align_of::<Raw>() == 8);
-    assert!(offset_of!(Raw, root) == 0 && offset_of!(Raw, incoming) == 32);
-    assert!(offset_of!(Raw, offset) == 88 && offset_of!(Raw, which) == 96);
-    assert!(offset_of!(Raw, nn) == 104);
-};
-
-impl<'a> PointerStore<'a> {
-    pub(crate) fn emit(self, b: Builder<'a>) -> Result<(), &'static CStr> {
-        lower::store_phi(
-            b,
-            self.root,
-            self.incoming.decode(),
-            self.offset,
-            self.which.optional(),
-            self.nn.optional(),
-        )
-    }
-}
-
 /// # Safety
 /// Supply the same address and builder invariants as mf_air_compare_pointer.
 /// The offset and any non-null selector and predicate variables must be the
@@ -133,14 +103,14 @@ unsafe extern "C" fn mf_air_store_pointer_phi<'a>(
     which: Local<'a>,
     nn: Local<'a>,
 ) -> *const c_char {
-    let store = PointerStore {
+    match lower::store_phi(
+        b,
         root,
-        incoming,
+        incoming.decode(),
         offset,
-        which,
-        nn,
-    };
-    match store.emit(b) {
+        which.optional(),
+        nn.optional(),
+    ) {
         Ok(()) => null(),
         Err(error) => error.as_ptr(),
     }

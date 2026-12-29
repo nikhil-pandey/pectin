@@ -14,6 +14,10 @@ fn float_width(bits: u32) -> bool {
 }
 
 impl<'a> Def<'a> {
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.0
+    }
+
     pub(crate) fn predicate(self) -> Pred<'a> {
         assert_eq!(self.bits(), 1);
         Pred(self.0, self.1)

@@ -77,6 +77,11 @@ struct phi_var {
    nir_variable *nn;  /* pointer phi that may be null: its 1-bit "not null" temporary */
 };
 
+_Static_assert(sizeof(struct phi_var) == 32 && _Alignof(struct phi_var) == 8 &&
+               offsetof(struct phi_var, phi) == 0 && offsetof(struct phi_var, var) == 8 &&
+               offsetof(struct phi_var, which) == 16 && offsetof(struct phi_var, nn) == 24,
+               "AIR phi destinations");
+
 struct ctx {
    nir_builder b;
    LLVMModuleRef mod;
@@ -156,6 +161,7 @@ glsl_for(LLVMTypeRef t)
    return glsl_vector_type(f ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, n);
 }
 
+#if 0 /* Retained for upstream comparison. Rust validates phi shapes directly. */
 /* any scalar/vector shape, for phi temporaries */
 static const struct glsl_type *
 glsl_for_any(LLVMTypeRef t)
@@ -164,6 +170,11 @@ glsl_for_any(LLVMTypeRef t)
    bool f;
    if (!type_shape(t, &n, &bits, &f) || n > 16)
       return NULL;
+#else
+nir_variable *
+pectin_air_phi_local(nir_builder *b, unsigned n, unsigned bits, bool f, bool aggregate)
+{
+#endif
    enum glsl_base_type bt;
    switch (bits) {
    case 1:  bt = GLSL_TYPE_BOOL; break;
@@ -172,7 +183,12 @@ glsl_for_any(LLVMTypeRef t)
    case 64: bt = GLSL_TYPE_UINT64; break;
    default: bt = f ? GLSL_TYPE_FLOAT : GLSL_TYPE_UINT; break;
    }
+#if 0
    return glsl_vector_type(bt, n);
+#else
+   const struct glsl_type *type = glsl_vector_type(bt, n);
+   return type ? nir_local_variable_create(b->impl, type, aggregate ? "sphi" : "phi") : NULL;
+#endif
 }
 
 /* ---- values -------------------------------------------------------------- */
@@ -1313,6 +1329,7 @@ pectin_air_constant_table(nir_builder *b, const uint8_t *bytes, uint32_t words)
    return var;
 }
 
+#if 0 /* Retain the lookup adapter. Pointer walks now share the Rust resolver. */
 /* The LLVM graph is immutable, but resolving a global or a constant
  * expression can emit NIR and populate the translator's value cache. */
 struct pointer_walk {
@@ -1336,37 +1353,29 @@ static bool
 pointer_seen(void *data, LLVMValueRef v, bool record)
 {
    struct hash_table *seen = ((struct pointer_walk *)data)->seen;
+#else
+void *
+pectin_air_pointer_table(void)
+{
+   return _mesa_pointer_hash_table_create(NULL);
+}
+
+void
+pectin_air_free_pointer_table(void *data)
+{
+   _mesa_hash_table_destroy(data, NULL);
+}
+
+bool
+pectin_air_pointer_seen(void *data, LLVMValueRef v, bool record)
+{
+   struct hash_table *seen = data;
+#endif
    if (_mesa_hash_table_search(seen, v))
       return true;
    if (record)
       _mesa_hash_table_insert(seen, v, v);
    return false;
-}
-
-/* Rust borrows one cache throughout emission, but each pointer query
- * needs its own visited set even when a previous query failed. */
-struct pointer_cache {
-   void *data;
-   mf_air_pointer_lookup lookup;
-   mf_air_pointer_seen seen;
-   void (*table)(void *data, bool begin);
-};
-
-_Static_assert(sizeof(struct pointer_cache) == 32 && _Alignof(struct pointer_cache) == 8 &&
-               offsetof(struct pointer_cache, data) == 0 && offsetof(struct pointer_cache, lookup) == 8 &&
-               offsetof(struct pointer_cache, seen) == 16 && offsetof(struct pointer_cache, table) == 24,
-               "Rust pointer cache callbacks");
-
-static void
-pointer_table(void *data, bool begin)
-{
-   struct pointer_walk *walk = data;
-   if (begin) {
-      walk->seen = _mesa_pointer_hash_table_create(NULL);
-   } else {
-      _mesa_hash_table_destroy(walk->seen, NULL);
-      walk->seen = NULL;
-   }
 }
 
 #if 0 /* Retain the original dispatch with the pointer-phi branch below for upstream comparisons. */
@@ -2088,7 +2097,7 @@ ablock(struct ctx *c, LLVMBasicBlockRef bb)
 }
 
 void mf_air_emit_blocks(struct ctx *c, struct outputs *outs, LLVMBasicBlockRef const *order,
-                        unsigned count, bool multi, nir_builder *b, struct pointer_cache cache);
+                        unsigned count, bool multi, struct mf_air_values values);
 
 static void
 emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
@@ -2125,9 +2134,7 @@ emit_cfg(struct ctx *c, LLVMValueRef fn, struct outputs *outs)
    if (multi)
       c->info->blocks = norder;
 
-   struct pointer_walk walk = { .c = c };
-   struct pointer_cache cache = { &walk, pointer_lookup, pointer_seen, pointer_table };
-   mf_air_emit_blocks(c, outs, order, norder, multi, b, cache);
+   mf_air_emit_blocks(c, outs, order, norder, multi, values(c));
    if (multi && !c->failed) {
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
@@ -2162,12 +2169,29 @@ pectin_air_record_pointer_phi(struct ctx *c, LLVMValueRef inst, struct mf_air_po
    c->info->phis++;
 }
 
+void
+pectin_air_record_scalar_phi(struct ctx *c, LLVMValueRef inst, nir_variable *var)
+{
+   util_dynarray_append(&c->phis, ((struct phi_var){ inst, var }));
+   c->info->phis++;
+}
+
+void
+pectin_air_record_struct_phi(struct ctx *c, LLVMValueRef inst, nir_variable *const *members, unsigned count)
+{
+   nir_variable **vars = ralloc_array(c->vals, nir_variable *, count);
+   if (count)
+      memcpy(vars, members, sizeof(*vars) * count);
+   util_dynarray_append(&c->aggphis, ((struct phi_var){ inst, vars }));
+   c->info->phis++;
+}
+
 bool
 pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *outs)
 {
+#if 0 /* Retain the original phi cases. Rust plans and resolves their operands. */
    nir_builder *b = &c->b;
    nir_function_impl *impl = b->impl;
-#if 0 /* Retained for upstream changes. Rust handles pointer phis in air2nir/pointer.rs. */
    if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
        LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMPointerTypeKind) {
       /* pointer phi: all incoming pointers derive from the same buffer
@@ -2202,7 +2226,6 @@ pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *ou
       c->info->phis++;
       return true;
    }
-#endif
    if (LLVMGetInstructionOpcode(inst) == LLVMPHI &&
        LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMStructTypeKind) {
       /* struct phi (e.g. a texture sample's { value, status }): one
@@ -2245,6 +2268,7 @@ pectin_air_emit_instruction(struct ctx *c, LLVMValueRef inst, struct outputs *ou
       c->info->phis++;
       return true;
    }
+#endif
    emit_inst(c, inst, outs);
    return !c->failed;
 }
@@ -2256,7 +2280,7 @@ pectin_air_end_block(struct ctx *c, LLVMBasicBlockRef bb)
 }
 
 bool
-pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, LLVMValueRef condition, LLVMBasicBlockRef no)
+pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, nir_def *cond, LLVMBasicBlockRef no)
 {
    nir_builder *b = &c->b;
    if (!yes) {
@@ -2264,10 +2288,12 @@ pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, LLVMValueRef condition, LL
       return true;
    }
    nir_block *t = ablock(c, yes)->block;
+#if 0 /* Rust resolves the predicate before handing the jump to Mesa. */
    nir_def *cond = condition ? getd(c, condition) : NULL;
+#endif
    if (c->failed)
       return false;
-   if (!condition || yes == no)
+   if (!no || yes == no)
       nir_goto(b, t);
    else
       nir_goto_if(b, t, cond, ablock(c, no)->block);
@@ -2283,15 +2309,26 @@ pectin_air_bad_terminator(struct ctx *c, unsigned op)
       fail(c, "terminator opcode %d not supported yet", (int)op);
 }
 
-LLVMValueRef
+const struct phi_var *
 pectin_air_phi(struct ctx *c, bool aggregate, unsigned index)
 {
    struct util_dynarray *vars = aggregate ? &c->aggphis : &c->phis;
    if (index >= util_dynarray_num_elements(vars, struct phi_var))
       return NULL;
-   return util_dynarray_element(vars, struct phi_var, index)->phi;
+   return util_dynarray_element(vars, struct phi_var, index);
 }
 
+bool
+pectin_air_phi_cursor(struct ctx *c, LLVMBasicBlockRef pred)
+{
+   struct ablock *block = ablock(c, pred);
+   if (!block || !block->end_nop)
+      return false;
+   c->b.cursor = nir_after_instr(block->end_nop);
+   return true;
+}
+
+#if 0 /* Retain the original predecessor stores for upstream comparisons. */
 /* The Rust block walk consumes this record immediately at the current cursor. */
 struct pointer_store {
    struct mf_air_pointer root;
@@ -2340,6 +2377,8 @@ pectin_air_write_phi(struct ctx *c, bool aggregate, unsigned index, LLVMBasicBlo
    }
    return !c->failed;
 }
+
+#endif
 
 /* ---- function constants ------------------------------------------------------ */
 

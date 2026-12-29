@@ -3,6 +3,7 @@
 use super::{Handle, Value};
 #[cfg(feature = "comparison")]
 use crate::air2nir::pointer;
+use crate::nir::values::Values;
 use core::mem::{align_of, offset_of, size_of};
 
 // NIR private arrays are distinguished only by their shader-owned identity.
@@ -27,67 +28,88 @@ const _: () = {
     assert!(offset_of!(Pointer, nullable) == 24);
 };
 
+#[cfg(feature = "comparison")]
 type Lookup<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool, *mut Pointer) -> bool;
+#[cfg(feature = "comparison")]
 type Seen<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool) -> bool;
 
-// The native translation owns both the long-lived value cache and each
-// short-lived Mesa table. A query may resolve symbols in the former.
-#[repr(C)]
-pub(crate) struct Cache<'m> {
-    data: Handle,
-    lookup: Lookup<'m>,
-    seen: Seen<'m>,
-    table: unsafe extern "C" fn(Handle, bool),
+// SAFETY: These air2nir.c adapters create, access and destroy a Mesa
+// pointer table. It records identities only, never dereferencing keys.
+unsafe extern "C" {
+    fn pectin_air_pointer_table() -> Handle;
+    fn pectin_air_pointer_seen(data: Handle, value: Value<'_>, record: bool) -> bool;
+    fn pectin_air_free_pointer_table(data: Handle);
 }
 
-const _: () = {
-    type Raw = Cache<'static>;
-    assert!(size_of::<Raw>() == 32 && align_of::<Raw>() == 8);
-    assert!(offset_of!(Raw, data) == 0 && offset_of!(Raw, lookup) == 8);
-    assert!(offset_of!(Raw, seen) == 16 && offset_of!(Raw, table) == 24);
-};
-
-impl<'m> Cache<'m> {
-    pub(crate) fn query<T>(
-        &mut self,
+impl<'m> Values<'m> {
+    pub(crate) fn query<'w, T>(
+        &'w mut self,
         value: Value<'m>,
-        inspect: fn(&mut Walk<'m>, Value<'m>) -> T,
+        inspect: fn(&mut Resolver<'w, 'm>, Value<'m>) -> T,
     ) -> T {
-        let mut walk = Walk {
-            data: self.data,
-            lookup: self.lookup,
-            seen: self.seen,
-        };
-        // SAFETY: mf_air_emit_blocks lends the cache exclusively. The
-        // callbacks access a fresh table only inside this synchronous walk.
-        unsafe { (self.table)(self.data, true) };
+        // SAFETY: Each query has its own table, even after a rejected walk.
+        let data = unsafe { pectin_air_pointer_table() };
+        let mut walk = Resolver { data, values: self };
         let result = inspect(&mut walk, value);
         // SAFETY: No walk borrow escapes inspect, including on rejection.
-        unsafe { (self.table)(self.data, false) };
+        unsafe { pectin_air_free_pointer_table(data) };
         result
     }
 }
 
-pub(crate) struct Walk<'m> {
+// Keep the standalone pointer fixture independent of Mesa and the value
+// cache. The production walk resolves operands directly in its translator.
+pub(crate) trait Walk<'m> {
+    fn lookup(&mut self, value: Value<'m>, resolve: bool) -> Option<Pointer>;
+    fn seen(&mut self, value: Value<'m>, record: bool) -> bool;
+}
+
+pub(crate) struct Resolver<'w, 'm> {
+    data: Handle,
+    values: &'w mut Values<'m>,
+}
+
+impl<'m> Walk<'m> for Resolver<'_, 'm> {
+    fn lookup(&mut self, value: Value<'m>, resolve: bool) -> Option<Pointer> {
+        if !value.present() {
+            return None;
+        }
+        let entry = if resolve {
+            self.values.get(value)
+        } else {
+            self.values.cached(value)
+        }?;
+        Some(self.values.address(entry).root)
+    }
+
+    fn seen(&mut self, value: Value<'m>, record: bool) -> bool {
+        // SAFETY: The visited set belongs to the current walk. It stores
+        // only identities of live values and cannot outlive the module.
+        value.present() && unsafe { pectin_air_pointer_seen(self.data, value, record) }
+    }
+}
+
+#[cfg(feature = "comparison")]
+struct Script<'m> {
     data: Handle,
     lookup: Lookup<'m>,
     seen: Seen<'m>,
 }
 
-impl<'m> Walk<'m> {
-    pub(crate) fn lookup(&mut self, value: Value<'m>, resolve: bool) -> Option<Pointer> {
+#[cfg(feature = "comparison")]
+impl<'m> Walk<'m> for Script<'m> {
+    fn lookup(&mut self, value: Value<'m>, resolve: bool) -> Option<Pointer> {
         if !value.present() {
             return None;
         }
         let mut pointer = Pointer::default();
-        // SAFETY: The caller supplies a synchronous lookup for live LLVM
+        // SAFETY: The fixture supplies a synchronous lookup for live LLVM
         // values. It has exclusive access to the output only for this call.
         unsafe { (self.lookup)(self.data, value, resolve, &mut pointer) }.then_some(pointer)
     }
 
-    pub(crate) fn seen(&mut self, value: Value<'m>, record: bool) -> bool {
-        // SAFETY: The visited set belongs to the current walk. It stores
-        // only identities of live values and cannot outlive the module.
+    fn seen(&mut self, value: Value<'m>, record: bool) -> bool {
+        // SAFETY: The fixture supplies a fresh set through this call.
         value.present() && unsafe { (self.seen)(self.data, value, record) }
     }
 }
@@ -109,7 +131,7 @@ unsafe extern "C" fn mf_air_query_pointer<'m>(
     seen: Seen<'m>,
     out: *mut Pointer,
 ) -> bool {
-    let mut walk = Walk { data, lookup, seen };
+    let mut walk = Script { data, lookup, seen };
     let result = match query {
         0 => return pointer::all_null(&mut walk, value),
         1 => pointer::root(&mut walk, value),

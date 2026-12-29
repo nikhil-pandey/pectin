@@ -12,6 +12,12 @@ pub(crate) const MAX_COMPONENTS: usize = 16;
 pub(crate) struct Local<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 
 impl Local<'_> {
+    /// # Safety
+    /// Supply a non-null local variable owned by this shader for its lifetime.
+    pub(super) unsafe fn from_ptr(ptr: *mut c_void) -> Self {
+        Self(ptr, PhantomData)
+    }
+
     pub(super) fn optional(self) -> Option<Self> {
         (!self.0.is_null()).then_some(self)
     }

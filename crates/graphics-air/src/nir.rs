@@ -120,8 +120,6 @@ pub(crate) mod passes;
 #[cfg(not(test))]
 mod pointer;
 #[cfg(not(test))]
-pub(crate) use pointer::PointerStore;
-#[cfg(not(test))]
 pub(crate) mod simd;
 #[cfg(not(test))]
 pub(crate) mod texture;

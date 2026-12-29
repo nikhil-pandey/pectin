@@ -5,12 +5,8 @@ use super::{
     LLVMIsAInstruction, Value, opcode,
 };
 use crate::air2nir::{flow, pointer};
-use crate::llvm::{
-    Module,
-    pointer::{Cache, Pointer},
-    translate::report,
-};
-use crate::nir::{Builder, Local, PointerStore};
+use crate::llvm::{Module, pointer::Pointer, translate::report};
+use crate::nir::{Local, values::Values};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -196,16 +192,7 @@ unsafe extern "C" {
     );
     fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle) -> bool;
     fn pectin_air_bad_terminator(ctx: Handle, opcode: u32);
-    fn pectin_air_phi(ctx: Handle, aggregate: bool, index: u32) -> Handle;
-    fn pectin_air_write_phi<'a>(
-        ctx: Handle,
-        aggregate: bool,
-        index: u32,
-        pred: Handle,
-        value: Handle,
-        pointer: *mut PointerStore<'a>,
-        ready: &mut bool,
-    ) -> bool;
+    fn pectin_air_phi_cursor(ctx: Handle, pred: Handle) -> bool;
 }
 
 struct Emitter<'a> {
@@ -213,19 +200,21 @@ struct Emitter<'a> {
     outputs: Handle,
     blocks: &'a [Block<'a>],
     multi: bool,
-    builder: Builder<'a>,
-    cache: Cache<'a>,
+    values: Values<'a>,
 }
 
 impl<'a> Emitter<'a> {
     fn emit(&mut self, inst: Instruction<'a>) -> bool {
         let value = inst.value();
-        if inst.opcode() != opcode::PHI || !value.is_pointer() {
+        if inst.opcode() != opcode::PHI {
             // SAFETY: This instruction belongs to the current block and
             // the native context owns its builder and output bindings.
             return unsafe { pectin_air_emit_instruction(self.ctx, value.0, self.outputs) };
         }
-        let phi = match pointer::phi(&mut self.cache, value, self.builder) {
+        if !value.is_pointer() {
+            return self.values.define_phi(value);
+        }
+        let phi = match pointer::phi(&mut self.values, value) {
             Ok(phi) => phi,
             Err(message) => {
                 // SAFETY: The diagnostic is static and the context is live.
@@ -282,7 +271,10 @@ impl<'a> Emitter<'a> {
                         // conditional form alone has a second and a predicate.
                         let yes = LLVMGetSuccessor(stop, 0);
                         if let Some(cond) = term.condition() {
-                            pectin_air_jump(self.ctx, yes, cond.0, LLVMGetSuccessor(stop, 1))
+                            // Resolve even when both edges have the same successor.
+                            let condition =
+                                self.values.plain(cond).map_or(null_mut(), |d| d.as_ptr());
+                            pectin_air_jump(self.ctx, yes, condition, LLVMGetSuccessor(stop, 1))
                         } else {
                             pectin_air_jump(self.ctx, yes, null_mut(), null_mut())
                         }
@@ -300,42 +292,24 @@ impl<'a> Emitter<'a> {
         true
     }
 
-    fn stores(&self, aggregate: bool) -> bool {
+    fn stores(&mut self, aggregate: bool) -> bool {
         for index in 0..u32::MAX {
-            // SAFETY: Only recorded phis have non-null entries. Each incoming
-            // pair belongs to this immutable function. The native adapter
-            // ignores unreachable predecessors without a placeholder.
+            let Some((phi, dest)) = self.values.phi(aggregate, index) else {
+                break;
+            };
+            // SAFETY: Only recorded LLVM phis reach this pass. Each pair
+            // belongs to this immutable function and the loop checks bounds.
             unsafe {
-                let phi = pectin_air_phi(self.ctx, aggregate, index);
-                if phi.is_null() {
-                    break;
-                }
-                let pointer = Value(phi, PhantomData).is_pointer();
-                for edge in 0..LLVMCountIncoming(phi) {
-                    let pred = LLVMGetIncomingBlock(phi, edge);
-                    let value = Value(LLVMGetIncomingValue(phi, edge), PhantomData);
-                    if aggregate && value.undef_or_poison() {
+                for edge in 0..LLVMCountIncoming(phi.0) {
+                    let pred = LLVMGetIncomingBlock(phi.0, edge);
+                    let value = Value(LLVMGetIncomingValue(phi.0, edge), PhantomData);
+                    // Ignore dead predecessors before resolving their inputs.
+                    if (aggregate && value.undef_or_poison())
+                        || !pectin_air_phi_cursor(self.ctx, pred)
+                    {
                         continue;
                     }
-                    let mut store = MaybeUninit::uninit();
-                    let out = if pointer {
-                        store.as_mut_ptr()
-                    } else {
-                        null_mut()
-                    };
-                    let mut ready = false;
-                    let ok = pectin_air_write_phi(
-                        self.ctx, aggregate, index, pred, value.0, out, &mut ready,
-                    );
-                    // SAFETY: Only reachable pointer edges with a resolved
-                    // input set ready, after initializing the entire record
-                    // with addresses and locals from this shader. A lookup
-                    // may have set the first error while returning a value.
-                    if ready && let Err(message) = store.assume_init().emit(self.builder) {
-                        report(self.ctx, message);
-                        return false;
-                    }
-                    if !ok {
+                    if !self.values.store_phi(phi, dest, value) {
                         return false;
                     }
                 }
@@ -349,9 +323,8 @@ impl<'a> Emitter<'a> {
 /// ctx and outputs belong to one exclusive translation. order contains
 /// count live, reachable blocks whose successors are all mapped in ctx.
 /// The array and LLVM module stay immutable throughout emission. The
-/// builder belongs to ctx. The matching cache callbacks from air2nir.c
-/// must bracket each walk with table creation and destruction, accept
-/// live values synchronously, leave LLVM untouched and retain no outputs.
+/// value cache, builder and typed phi temporaries belong to ctx and
+/// satisfy mf_air_get's lifetime and exclusivity requirements.
 // SAFETY: Sole definition of mf_air_emit_blocks in air2nir.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_emit_blocks<'a>(
@@ -360,8 +333,7 @@ unsafe extern "C" fn mf_air_emit_blocks<'a>(
     order: *const Block<'a>,
     count: u32,
     multi: bool,
-    builder: Builder<'a>,
-    cache: Cache<'a>,
+    values: Values<'a>,
 ) {
     // SAFETY: The caller lends the initialized prefix in reverse postorder.
     let blocks = unsafe { slice::from_raw_parts(order, count as usize) };
@@ -370,8 +342,7 @@ unsafe extern "C" fn mf_air_emit_blocks<'a>(
         outputs,
         blocks,
         multi,
-        builder,
-        cache,
+        values,
     };
     // Emit stores in program order, with scalar and pointer phis before
     // aggregates. Each goes just after the predecessor's end marker.
