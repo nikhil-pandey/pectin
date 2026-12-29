@@ -77,6 +77,11 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `3c7466d`, the [value resolver](../crates/graphics-air/src/air2nir/values.rs) took over constants,
+aggregate members and GEP offsets. Five call emitters now consume the same resolver. Each shader owns
+its cache entries through Mesa. Restore the builder cursor after constants and insert derived offsets
+after the base definition. Preserve a partially populated aggregate when a member fails.
+
 At `e2e2877`, [AIR globals](../crates/graphics-air/src/air2nir/constants.rs) began sharing one
 resolver for threadgroup allocation, inline sampler slots and private tables. The temporary bytes live
 through the synchronous Mesa call. C retains the builder cursor, cache insertion and shader flags.
@@ -155,6 +160,16 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `9051c75`, [draw frames](../crates/graphics-compositor/src/drawing_ffi/frame.rs) took over raster,
+parameter, coverage, blur and clear inputs. The local clear frame preserves uninitialized fields when
+copying the destination and lives through the fallback draw. Native code retains diagnostics and
+the original floating-point contraction for scale and add.
+
+At `f7bb45f`, [client field reads](../crates/graphics-compositor/src/drawing_ffi/client.rs) replaced
+six native callbacks. The draw and surface layouts are checked at 1,344 and 184 bytes. Only initialized
+fields of active inputs can be read. Preserve CPU pointer identity for reuse and the original pointer
+for upload. Only the comparison archive needs the old validation and stage interfaces.
 
 At `7dbceb6`, [session management](../crates/graphics-compositor/src/runtime_ffi.rs) preserved separate
 critical sections for the recovery recheck, hardware clear and ordinary draw. A declined selective flush

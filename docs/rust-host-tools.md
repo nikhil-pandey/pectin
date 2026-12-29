@@ -307,6 +307,18 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `dda4b69`, moving the stage and validation adapters out of the production key brought both settings
+to 1,178 inputs, including 690 crate files. All 136 exclusions held and five production edits changed
+both keys. At `b3c5a4c`, the two comparison modules had still changed the keys.
+
+At `9051c75`, all 12 edits to compositor and V3D inputs changed both keys with 1,179 inputs,
+691 crate files and 134 exclusions.
+
+At `1fe7d57`, both keys covered 1,173 inputs and 685 crate files. All nine edits changed the keys.
+At `3c7466d`, all 18 AIR edits did so among 1,175 inputs and 687 crate files. At `a10e5d7`, all nine
+edits including the four [PCIe library](../crates/platform-pcie/) files changed the keys among 1,178
+inputs and 690 crate files. All 134 exclusions held.
+
 At `a49035a`, nine individual edits changed both keys. The 1,172 inputs include 684 crate files and
 all four files of [kernel-io-pages](../crates/kernel-io-pages/). All 134 exclusions held. At `7dbceb6`,
 13 individual AIR, V3D and compositor edits changed both keys among 1,169 inputs.

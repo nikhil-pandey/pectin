@@ -248,11 +248,17 @@ The table already counts these functions.
 
 ### Storage and networking
 
+- **Block transfers.** At `1fe7d57`, [one request](../crates/driver-storage/src/block.rs) started
+  handling chunk progress, up to 128 SD physical segments and buffered attempts. Check card state on
+  every chunk. A failed direct transfer gets a buffered attempt. Count bytes only after both operations
+  succeed. The [controller](../crates/driver-storage/README.md) retains live locks, DMA and copies.
 - **NVMe.** Rust formats the [revision](../crates/driver-nvme/src/identify.rs) and splits nonempty
   [discard and unmap requests](../crates/driver-nvme/src/trim.rs) into ranges with 32-bit block counts.
-  Discard calls the [native range check](../drivers/storage/nvme/nvme_bcm2712.cpp) for each chunk. Unmap
-  validates each whole extent before adding its ranges to a 64-entry batch. A later error leaves earlier
-  submissions intact. Native `trim_batch` owns serialization, DMA publication and completion.
+  At `a10e5d7`, discard began checking each chunk against live capacity in Rust. Unmap checks each extent
+  before adding it to a 64-entry batch. Earlier submissions stand on later failure. The
+  [driver](../drivers/storage/nvme/nvme_bcm2712.cpp) reserves the slot and publishes ranges to DMA.
+  Rust shares [PCIe addresses](../crates/platform-pcie/src/lib.rs) with RP1 and forms the command.
+  Submission releases the same slot on both success and failure.
   The formatter uses [constant division](issues/fixed/089-nvme-revision.md) to avoid linking a panic handler.
   The [NVMe workload](../tests/drivers/nvme_host_test.cpp) exercises command generation.
   Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)

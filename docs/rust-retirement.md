@@ -121,6 +121,11 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [AIR globals](../crates/graphics-air/src/air2nir/constants.rs) | At `e2e2877`, four calls became one. The comparison archive retains fixed-table classification. | Compare entry order, sampler exhaustion and shared size on live workloads. |
 | [Compositor session](../crates/graphics-compositor/src/runtime_ffi.rs) | At `7dbceb6`, recovery, draw admission, clears and timed flushes retired four production definitions. | Keep native lock operations and caller capture. Exercise selective flush and recovery on device. |
 | [RP1 mapping](../crates/platform-rp1/src/msi.rs) | At `a49035a`, the [shared library](../crates/kernel-io-pages/src/lib.rs) removed three indirect page calculations. | Keep the IOKit entry point for other native mappings. Verify interrupt delivery. |
+| [Client textures](../crates/graphics-compositor/src/drawing_ffi/client.rs) | At `f7bb45f`, six projection callbacks left production. Two Rust adapters moved to the comparison module. | Keep inactive arguments unread. Check mip and two-plane uploads. |
+| [Block requests](../crates/driver-storage/src/block.rs) | At `1fe7d57`, one request replaced the per-chunk buffered entry point. | Verify direct and buffered transfers, failed DMA, ejection and partial completion. |
+| [AIR values](../crates/graphics-air/src/air2nir/values.rs) | At `3c7466d`, five call emitters and GEP indices began using the resolver directly. | C retains the Mesa cache, cursors and shader metadata. |
+| [NVMe](../crates/driver-nvme/src/trim.rs) | At `a10e5d7`, queue startup and trim began computing bus addresses directly. The standalone deallocation export retired. | Native code owns publication and completion. Verify busy slots and partial failures. |
+| [Draw frames](../crates/graphics-compositor/src/drawing_ffi/frame.rs) | At `9051c75`, Rust took over the client frame, parameters, raster and geometry inputs. Three internal calls dropped the C calling convention. | Preserve inactive fields, native scale-and-add behavior and the timing of recovery and flush operations. |
 
 ### Changes after d970067
 

@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `a10e5d7`.** All 26 driver archives have the same 501 project names
+in hosted Bazel, bare-metal Bazel and bare-metal Cargo builds.
+At `1fe7d57`, [storage requests](../crates/driver-storage/src/block.rs)
+retired `pectin_storage_buffered`. NVMe still checks top-level mapping eligibility with `pectin_storage_direct`.
+At `a10e5d7`, [NVMe trim](../crates/driver-nvme/src/trim.rs) retired `pectin_nvme_deallocate`.
+Queue startup and trim use [PCIe DMA conversion](../crates/platform-pcie/src/lib.rs) directly.
+
 **December 29, 2026 · Linux ARM64 · `a49035a`.** The 26 hosted driver archives and 26 freestanding
 archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
 replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
@@ -51,6 +58,9 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After direct register planning at `2c8fd2e` | 465 | 464 | 1 | 734 |
 | After GPU cache and counter changes at `e9f2aea` | 467 | 466 | 1 | 736 |
 | After SD inspection at `3a24ab7` | 463 | 462 | 1 | 732 |
+| After card discovery at `a9051bd` | 463 | 462 | 1 | 730 |
+| After storage requests at `1fe7d57` | 462 | 461 | 1 | 727 |
+| After direct NVMe command generation at `a10e5d7` | 461 | 460 | 1 | 723 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -128,6 +138,11 @@ At `e2e2877`, [global resolution](../crates/graphics-air/src/air2nir/constants.r
 calls with `mf_air_global`. Only comparisons need `mf_air_global_is_fixed_table`. At `7dbceb6`,
 the production and comparison archives defined 50 and 71 names respectively. The native object
 imported 31. The count includes the `mf*` and `pectin_*` families.
+
+At `3c7466d`, [operand resolution](../crates/graphics-air/src/air2nir/values.rs) replaced the separate
+global and numeric constant exports with `mf_air_get` and `mf_air_getd`. The counts stayed at 50, 71 and
+31 respectively. Texture, imageblock, arithmetic, memory and OpenCL query emission use the resolver
+directly. Only scripted comparisons use the old operand callbacks.
 
 ### Combined compositor and V3D
 
@@ -478,6 +493,30 @@ objects found the following possible paths through native code. Counts can inclu
 
 The compositor's two scoped Mesa builder callbacks still cross the native boundary. The scan does not
 resolve every function pointer. For the compiler, start with draw steps, pass completion and submission.
+
+At `a10e5d7`, the driver scan found 35 address loads and only the SD inspection route. NVMe startup
+and trim no longer need the board callback for bus addresses. Other NVMe operations still use it.
+
+At `1fe7d57`, the driver scan found two possible routes from 36 address loads. The SD inspection
+callback performs [controller I/O](../crates/driver-storage/README.md#inspecting-sd-startup-media).
+The other route reached the NVMe trim and address helpers. The scan can miss callback tables, including
+the new scatter operations. At `3c7466d`, all six AIR roots above had lost their argument callbacks.
+
+A separate check found **three same-crate calls through C calling conventions** at `3c7466d`.
+The compositor's clear operation used `pectin_hardware_clear` and `pectin_submit_draw` internally.
+Selective flush called `pectin_order_flush_for`. These calls need ordinary Rust helpers even where the
+compiler inlines them. To reproduce, set `RUSTFLAGS=--emit=mir` on a locked offline Cargo workspace check
+with `--all-targets`. Compare direct call destinations in the generated MIR with the crate's
+`extern "C" fn` declarations. Check module paths and conditional compilation before counting a match.
+Inspect function pointer conversions separately. A named callback can be required by a native library.
+
+At `9051c75`, the [frame](../crates/graphics-compositor/src/drawing_ffi/frame.rs) and
+[flush](../crates/graphics-compositor/src/order_ffi.rs) callers used ordinary Rust functions.
+Only the comparison build exports the hardware clear and selective ordering wrappers. Native draw
+callers still need `pectin_submit_draw`. In both the default and all-feature checks, 110 MIR files
+covered 52 packages. The 22 remaining matches by short name were distinct functions, including
+the provider test callbacks and the similarly named Rust provider operations. Each run also found
+45 distinct named C function pointer conversions across six crates. Those require separate tracing.
 
 ### Boundaries that still have native consumers
 

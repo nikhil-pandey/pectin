@@ -15,6 +15,13 @@ The [driver object checks](../../../kernel/interfaces/build.py) and [linked inst
 passed in the current build. The warning concerns future compiler compatibility. No reserved-register use was
 observed in those checked outputs.
 
+On December 29, 2026, the same object check rejected an intermediate storage build. Moving a 72-byte
+firmware declaration by value pulled in a compiler-provided `memcpy` with three instructions using `w18`.
+At `0d8ed9d`, [firmware collection](../../../crates/driver-storage/src/firmware.rs) began borrowing the
+declaration through finalization, then resetting it.
+The [storage build](../../rust-migration.md#storage-requests-and-shader-operands)
+passed the original check. The warning about future compiler support remains open.
+
 ## Next check
 
 Before changing the pin, verify a supported reservation mechanism against the freestanding target. Recheck
