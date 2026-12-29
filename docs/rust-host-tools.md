@@ -307,6 +307,9 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `cf01bba`, both settings covered 1,169 inputs, including 681 crate files. Eleven edits to firmware,
+HEVC identity, compute, compositor and V3D sources each changed both keys. All 134 exclusions held.
+
 At `3a24ab7`, the same 134 exclusions held for 1,168 inputs including 680 crate files. Both settings
 tracked changes to the two new storage paths, compute dispatch, draw emission, storage, pooling and V3D.
 

@@ -111,6 +111,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Emission and copies](rust-ffi.md#combined-compositor-and-v3d) | At `f6c6511` and `3a24ab7`, direct calls replaced three mapped draw helpers and four pool and copy exports. | Preserve C comparisons and check live buffer reuse, paired scanout and blur. |
 | [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | At `6878705`, Rust started running each box directly under the compiler lock. Three exports left production. | Retain the native mutex, submission callbacks and timing arithmetic. Check a failed slice and a subsequent launch. |
 | [SD inspection](../crates/driver-storage/src/gpt/card.rs) | At `647777a`, one operation replaced five. Partition tests dropped the SDHCI archive dependency. | Retain the opt-in repair rule, verified sector copy, transfer callback and read-back. Check startup selection and card removal. |
+| [Shared firmware reader](../crates/platform-firmware/src/fdt.rs) | At `f9ad0b0`, eight discovery operations dropped the indirect property lookup. HEVC no longer needs a second copy of the same pointer and length. | Preserve C++ and Stage 1 consumers. Measure code size on the full link. |
+| [Compute resources](../crates/graphics-compiler/src/tmu_ffi.rs) | At `c9dd03b`, the compiler dropped two helpers from both archives. | Retain native resource ownership. Verify mip selection, shadow reuse and failures. |
+| [Compositor startup](../crates/graphics-compositor/src/runtime_ffi.rs) | At `cf01bba`, startup stopped making five native calls to V3D and runtime helpers. | Other native callers remain. Verify the first live IOKit connection and failure reporting. |
 
 ### Changes after d970067
 

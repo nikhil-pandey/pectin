@@ -5,7 +5,7 @@
 
 ## Current interfaces
 
-**December 29, 2026 · Linux ARM64 · `3a24ab7`.** The 26 hosted driver archives and 26 freestanding
+**December 29, 2026 · Linux ARM64 · `cf01bba`.** The 26 hosted driver archives and 26 freestanding
 archives define the same 503 project names. At `647777a`, [card inspection](../crates/driver-storage/src/ffi/card.rs)
 replaced `pectin_sdhci_backup`, `pectin_sdhci_reconstruct`, `pectin_storage_table`, `pectin_storage_prefix`
 and `pectin_storage_root_entry` with `pectin_storage_inspect`. Neither former partition helper remains
@@ -91,6 +91,10 @@ sequence and box scheduler directly. Only the comparison archive exposes `pectin
 `pectin_cs_run` and `pectin_cs_finish`. The production and comparison archives define 196 and 223 names,
 respectively. Native `mfcs.o` imports 163 `pectin_*` names.
 
+At `c9dd03b`, the [compute resource projection](../crates/graphics-compiler/src/tmu_ffi.rs)
+replaced both `pectin_compute_params` and `pectin_cs_texture` in production and comparison builds.
+The archives define 194 and 221 names. The native object imports 161 `pectin_*` names.
+
 ### AIR and the GPU diagnostic at `a9ca482`
 
 The [AIR archive](../crates/graphics-air/BUILD.bazel) has 55 production symbols. Eighteen additional names
@@ -130,11 +134,12 @@ after releasing the recording. The comparison callers alone provide scripted cap
 | `26f7c84`, draw and scanout pipeline lookup | 145 | 48 |
 | `f6c6511`, mapped vertices and parameters | 142 | 45 |
 | `3a24ab7`, pooled surfaces, copies and TFU | 138 | 38 |
+| `cf01bba`, device setup and stream allocation | 138 | 33 |
 
-Both columns count `mf*` and `pectin_*` names. At `3a24ab7`, the set contains 136 functions
+Both columns count `mf*` and `pectin_*` names. At `cf01bba`, the set contains 136 functions
 and the two backend tables. It matched across Linux ARM64 and both Darwin targets.
 Direct waits, cache maintenance and counters retired six definitions. Moving the descriptor into Rust retired `mf_job_render_px`, `mf_perf_record_job`
-and `pectin_finish_batch` from production. The comparison archive still defines 280 names.
+and `pectin_finish_batch` from production. Through `3a24ab7` the comparison archive defined 280 names.
 
 At `95d3cf0`, production dropped `pectin_begin_pooled`, `pectin_raster_plan`,
 `pectin_render_draw`, `pectin_same_target`, `pectin_stages`, `pectin_validate_target` and `mf_job_call`.
@@ -153,6 +158,10 @@ At `f6c6511`, `pectin_vertices`, `pectin_write_params` and `pectin_blur_reach` l
 At `3a24ab7`, `mf_job_begin_pooled_mrt`, `mf_job_copy`, `mf_job_copy_only` and `pectin_wrap_target`
 followed. The compiler still needs the public raster, UIF and transfer entry points. The compositor
 uses [ordinary Rust calls](../crates/graphics-v3d/src/compositor.rs) and honors backend overrides.
+
+At `cf01bba`, [device setup](../crates/graphics-compositor/src/runtime_ffi.rs) replaced
+`pectin_ws_force_backend` with `pectin_ws_install_backend` in production. Both are available in the
+281-name comparison archive. The compiler still uses the public device and buffer entry points.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -419,13 +428,19 @@ For graphics, emit LLVM IR for the three mixed C files with diagnostics off, inl
 Follow callback arguments and operation tables back to symbols in the Rust archives. These checks can miss
 runtime-selected pointers and can include unused table entries. Confirm each route against its callers.
 
+At `f9ad0b0`, the [firmware reader](../crates/platform-firmware/src/fdt.rs) replaced the first row's
+eight return paths. In the synthetic ELF at `cf01bba`, the only remaining direct caller of
+`pectin_wifi_fdt_property` is the native Wi-Fi adapter. The synthetic link omits some live Wi-Fi callers.
+At `c9dd03b`, the compute row's two calls disappeared from the native object. Compute compilation, shadow
+acquisition and backend submission still need review.
+
 ### Boundaries that still have native consumers
 
 - **Hardware.** The Rust driver objects have no unresolved functions. Callbacks still carry
   [controller writes and completion waits](../crates/driver-nvme/native/nvme.hpp),
   [SDHCI recovery](../crates/driver-sdhci/native/command.hpp),
-  [storage transfers](../crates/driver-storage/native/storage.hpp),
-  [firmware lookups](../crates/platform-firmware/src/ffi.rs) and [DDC access](../crates/driver-display/src/edid_ffi.rs).
+  [storage transfers](../crates/driver-storage/native/storage.hpp) and
+  [DDC access](../crates/driver-display/src/edid_ffi.rs).
   Check buffer initialization, lock scope, callback lifetime and failure order at both ends. For example,
   moving an NVMe retry decision leaves volatile completion reads, barriers and doorbells with the controller.
 - **CPU.** At the baseline `platform.elf` retains ten [EL1 C functions](../crates/kernel-el1/native/el1_bindings.c).

@@ -111,6 +111,10 @@ Mesa directly for both half-float conversions. [Pipeline creation](../crates/gra
 selects the effective fragment state after applying the rasterization flag. Only the color step borrows the
 attachment plan, and only after allocation. The native callback copies the plan or formats a diagnostic.
 
+At `c9dd03b`, [Rust](../crates/graphics-compiler/src/tmu_ffi.rs) began filling the compute parameter
+block and selecting texture bindings after compilation. The scratch borrow ends before inline writes.
+Native code still provides buffer and shadow handles, data transfer and diagnostics.
+
 For render-pass shadow uploads, [Rust](../crates/graphics-compiler/src/shadow.rs) checks earlier readers of
 the same destination, requests their submission receipts and decides whether to queue the transfer or wait.
 A wait can retire earlier passes. The [adapter](../crates/graphics-compiler/src/shadow_ffi.rs) reads the pinned
@@ -166,6 +170,9 @@ At `f6c6511`, [draw emission](../crates/graphics-compositor/src/drawing_ffi/rend
 vertex and parameter writes. At `3a24ab7`, [pooled targets](../crates/graphics-compositor/src/pool_ffi.rs)
 and [scanout copies](../crates/graphics-compositor/src/scanout_ffi.rs) began calling V3D directly. Keep buffer
 addresses stationary through retirement. The temporary UIF descriptor need only survive draw encoding.
+At `cf01bba`, [setup](../crates/graphics-compositor/src/runtime_ffi.rs) began publishing the first attempt
+before attaching the client and allocating all three streams per slot. The user cache remains optional.
+An explicitly supplied cache must succeed. Native code owns the lock, log files and stable slot addresses.
 The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 

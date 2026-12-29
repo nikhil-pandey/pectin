@@ -13,6 +13,12 @@ GPIO events and floating-point operand selection. The [host converter and EL1](#
 now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now parses EDID blocks
 and assembles monitor timings in Rust. The native mailbox caller still controls DDC transfers.
 
+At `f9ad0b0`, [platform-firmware](../crates/platform-firmware/src/fdt.rs) took over the bounded property
+parser from Wi-Fi. A [firmware tree](../crates/platform-firmware/native/tree.hpp) lends its data pointer and
+byte length. Fan and LED discovery, both HEVC identity operations and four RP1 operations read it directly.
+The [native Wi-Fi adapter](../crates/driver-wifi/native/board.hpp) still serves C++ users. The separate
+pre-MMU console and USB shim retain their original native reader.
+
 See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa),
 [storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e),
 [the hosted fixture changes](rust-retirement.md#changes-after-062db75) and

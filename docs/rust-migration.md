@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#sd-inspection-and-graphics-dispatch)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-firmware-reader-and-graphics-setup)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`3a24ab7`](#sd-inspection-and-graphics-dispatch) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`cf01bba`](#shared-firmware-reader-and-graphics-setup) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,7 +57,7 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 50 packages and 561 Rust files, including tests |
+| Rust workspace | 50 packages and 562 Rust files, including tests |
 | Tests | [Linux ARM64 checks](#rust-addresssanitizer-on-linux-arm64) include 261 targets with Rust and native instrumentation. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [503 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 463. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -69,10 +69,10 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | --- | --- | --- |
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and qualify Rust instrumentation on macOS |
 | 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing, FIFO validation, register plans and session calls | Live provider callbacks, playback, seek and teardown on the Pi |
-| 5–8 | V3D shader traversal, timing and cache teardown, AIR entry analysis and bindings, pointer lowering, compute box scheduling, sampler and attachment plans, deferred copies, compositor draws, mapped writes, pipeline lookup, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
+| 5–8 | V3D shader traversal, timing and cache teardown, AIR entry analysis and bindings, pointer lowering, compute scheduling and bindings, sampler and attachment plans, deferred copies, compositor setup, draws, mapped writes, pipeline lookup, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
-| 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1 and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
+| 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, shared block I/O, NVMe deallocation, SD card detection, power negotiation and recovery | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
@@ -203,6 +203,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Run the [Rust AddressSanitizer build](#rust-addresssanitizer-on-linux-arm64) separately from pinned builds.
 - [x] Keep [SD inspection, compute boxes and compositor writes](#sd-inspection-and-graphics-dispatch) in Rust.
       Compare repair decisions and read-back, failure timing, pooled surfaces, scanout and blur transfers.
+- [x] Remove the [eight firmware lookup callbacks](#shared-firmware-reader-and-graphics-setup).
+      Prepare compute resources and initialize the compositor through direct Rust calls.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
@@ -310,7 +312,7 @@ flowchart TD
     C --> AirPointers["6 · AIR pointer queries and temporary selection"]
     AirPointers --> PhiStore["6 · Direct pointer phi stores"]
     PhiStore --> StageBindings["6 · AIR entry analysis, bindings and specialization"]
-    StageBindings --> PipelinePlans["6 · Inline samplers, attachment plans and compute dispatch"]
+    StageBindings --> PipelinePlans["6 · Inline samplers, attachment plans and compute bindings"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
     ShadowCopy --> Code
@@ -342,7 +344,7 @@ flowchart TD
     Power --> Samples["11 · Load, residency and rail samples"]
     Samples --> Code
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
-    Identity --> Replies["12 · Memory and version replies"]
+    Identity --> Replies["12 · Memory and version replies, shared firmware reader"]
     Replies --> Code
     Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
     Header --> UartQueue["13 · Queue cursors and software flow control"]
@@ -401,7 +403,7 @@ flowchart TD
     UploadWait --> DrawRoom["7 · Draw capacity, blur copies and crop updates"]
     DrawRoom --> CloseBatch["7 · Picture comparison and upload lengths"]
     CloseBatch --> PairClear["7 · Validate scanout pairs and plan clears in Rust"]
-    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust owns mapped writes, targets and copies"]
+    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust owns setup, mapped writes, targets and copies"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Boot reservations, transfers and Stage 1 source"]
@@ -926,7 +928,7 @@ flowchart TD
     HeaderDriver --> PinMux[Pin claims, mux and firmware declarations]
     I2c -->|Direct Rust call| BusTiming[DesignWare timing]
     Mailbox --> Property[Property frames, clock bounds and FIFO transactions]
-    CoolingTree --> TreeView[Firmware properties and cell decoding]
+    CoolingTree --> TreeView[Shared Rust property lookup and cell decoding]
     Activity --> TreeView
     Rp1Pci --> TreeView
     NvStore --> JournalPlan[Recovery, commit order and write planning]
@@ -942,6 +944,7 @@ flowchart TD
     Drivers --> HdmiAudio[Stream formats, speaker masks, buffer bounds and transport]
     HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
     Drivers --> CodecPolicy[Identity, two-pass mapping and submission checks]
+    CodecPolicy --> TreeView
     CodecPolicy --> Check
     RootLookup --> BootDisk[Boot arguments, tree traversal and partition selection]
     BootDisk --> BootProps[Boot, reset, USB, HDMI, DMA and Ethernet properties]
@@ -1149,7 +1152,7 @@ flowchart TD
     Resources --> PoolSizes[In-flight limits and command buffer sizes]
     StageBuffers --> FragmentSlot[Fragment buffer remapping]
     Resources --> Device
-    Compiler --> Usage[Compute resources and workgroup constraints]
+    Compiler --> Usage[Compute parameter writes, texture bindings and workgroup constraints]
     Usage --> Barriers[Workgroup barriers and divergent loop exits]
     Barriers --> Limits[Thread limits, input waits and variant readiness]
     Limits --> Dispatch[Locked dispatch, workgroup boxes and adaptive slicing]
@@ -1218,7 +1221,7 @@ flowchart TD
     Waits --> Runtime[GPU availability, recovery and diagnostics]
     Flight --> Order[Park, restore and replay deferred clears]
     Order --> Pool[Job slots, secondary targets and shared pass retries]
-    Pool --> BatchFinish[Startup, recovery and batch completion]
+    Pool --> BatchFinish[Device setup, stream allocation, recovery and batch completion]
     BatchFinish --> Submit[Rust command list ownership, submission and receipts]
     Submit --> V3D
     Compositor --> Pipeline[Shared pipeline keys and lookup for draws and scanout]
@@ -1376,9 +1379,9 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/interface.rs`, `air2nir/compute.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `pipeline.rs`, `pool_ffi.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `pipeline.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1411,7 +1414,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64), [original host converter retired](#continuous-retirement-and-direct-rust-calls) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
 | 11. Sensors and power | [Fan](#phase-11-fan-control-pilot), [RTC](#phase-11-real-time-clock) and [power](#phase-11-power-management) host verified | Check cooling, clock persistence, CPU scaling, rails and button events on the 8 GB Pi 5. Verify [sensor and activity LED policies](#driver-and-metal-source-map) on the same board. |
-| 12. Platform | [Board identity](#phase-12-board-identity) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Check [RP1 discovery, DMA windows and mailbox traffic](#board-header-and-kernel-checks). |
+| 12. Platform | [Board identity](#phase-12-board-identity) and [shared firmware reader](#shared-firmware-reader-and-graphics-setup) host verified | Verify the model, processor, board picture and chip revision on the 8 GB Pi 5. Check [RP1 discovery, DMA windows and mailbox traffic](#board-header-and-kernel-checks). |
 | 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth), [PHY transitions and Bluetooth startup](#storage-networking-and-graphics-after-fb64a6e) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
@@ -2989,7 +2992,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 11 | [SMC](../drivers/sensors/smc_pi5.cpp), `smc_keys.hpp` and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
 | 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · initial level, discovery and heartbeat | ✓ | ✓ | ✓ | — | — |
-| 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [platform-firmware](../crates/platform-firmware/src/) · shared by RP1, power, sensors and HEVC | ✓ | ✓ | ✓ | — | — |
+| 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [Shared FDT reader](../crates/platform-firmware/src/fdt.rs) · RP1, power, sensors, HEVC and Wi-Fi | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-rp1](../crates/platform-rp1/src/) · `pcie.rs`, `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
 | 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · transport, properties, display and clocks | ✓ | ✓ | ✓ | — | — |
 | 13 | [GPIO claims and mux](../drivers/gpio/pins.hpp) and [DesignWare timing](../drivers/i2c/designware.hpp) | [driver-gpio](../crates/driver-gpio/src/pins.rs) and [driver-i2c-timing](../crates/driver-i2c-timing/src/lib.rs), shared with the camera | ✓ | ✓ | ✓ | — | — |
@@ -3122,7 +3125,7 @@ separately from the hardware behavior they exercise.
 
 #### Which tests use FFI?
 
-The [current run](#integrated-checks-and-open-gates) covers 114 Rust test functions across 22 unit targets,
+The [Linux ARM64 run](#shared-firmware-reader-and-graphics-setup) covers 116 Rust cases across 22 unit targets,
 up from [105 across the same targets](#integrated-checks-at-229e0b4). Count the interface by following the caller.
 
 - The [eleven power cases](../crates/driver-power/src/tests.rs) call Rust directly, including the decimal
@@ -4434,6 +4437,40 @@ both release library builds passed. The synthetic link used 498,052 code bytes a
 Hosted and freestanding archives defined the same 503 names. The
 [callback audit](rust-ffi.md#tracing-indirect-calls-in-local-builds) tracks remaining indirect calls.
 The [x18 warning](issues/open/082-reserved-register.md) remains. All object checks passed.
+
+### Shared firmware reader and graphics setup
+
+**December 29, 2026 · Linux ARM64 · `cf01bba`.** The following changes reached host integration.
+
+- At `f9ad0b0`, eight discovery paths started borrowing the tree directly. Across 235 property records the
+  retained C++ implementation, previous Rust callback and new reader agreed byte for byte. Cases included
+  absent and empty properties, malformed trees, a null pointer, the 40-byte header and the 1 MiB limit.
+  Focused runs passed 42 targets per profile and 47 boot device cases. The separately linked archives
+  produced five private copies of the reader. Synthetic driver text grew from 498,052 to 506,596 bytes.
+  Recheck the 8,544-byte increase on the full link before considering changes to archive boundaries.
+- At `c9dd03b`, the compute resource port matched 19,045,248 bytes of parameter blocks, bindings, shadow
+  choices and diagnostic records across 4,096 dispatches with native ASan and UBSan. The comparison
+  included 10,631 bindings, 8,294 mip requests, 5,022 reuses and 1,764 format rejections.
+- At `cf01bba`, compositor setup retained the first-use log order, optional user cache, required explicit
+  cache and three allocations per slot. All 229 cache files and 11 GPU command dumps matched. The first
+  connection to a live IOKit device still needs the reference board.
+
+Each of the default, release, Clang ASan and UBSan, and combined nightly Rust ASan and Clang runs passed
+261 targets and skipped 28 macOS-only targets. The Rust run instrumented the 22 unit binaries (116 cases).
+Of 51 static libraries, 50 had instrumented accesses. The remaining NVRAM initializer returns a value.
+Locked offline Cargo checks and both HEVC release builds passed with one panic implementation each.
+The six simulated graphics workloads matched `34a6d31` after removing timings, with and without Rust ASan.
+Leak checking was disabled for these graphics comparisons. All 29 shader hashes and the 42,701-byte
+generated header matched. Both diagnostic settings of `device.m` compiled for ARM64 and Intel with the
+same 31 warnings. Neither set of Darwin production Rust objects imported a named C symbol defined by Rust.
+
+All 34 freestanding targets built and passed lint. Each driver archive set defined the same 503 names.
+The synthetic link selected 463 of them and contained 732 direct branches into the selected code.
+Checks for runtime dependencies, floating-point instructions and x18 passed with the existing P082 warning.
+The address-load scan found 45 argument loads and seven possible callback roots, down from 53 and 15 at
+`3a24ab7`. It can miss indirect calls. Source review confirmed the eight firmware callbacks were gone.
+The fileset and 38 notice checks passed. The synthetic link uses dummy kernel interfaces. Both signed
+kernel builds and final Pi checks remain open.
 
 ### Remaining native work and hardware gates
 
