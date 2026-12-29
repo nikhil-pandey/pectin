@@ -132,7 +132,9 @@ inline constexpr uint16_t kBmcrAnEnable  = 0x1000u;
 inline constexpr uint16_t kBmcrAnRestart = 0x0200u;
 inline constexpr uint16_t kBmcrPdown     = 0x0800u;
 inline constexpr uint16_t kBmcrIsolate   = 0x0400u;
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint16_t kBmsrLink      = 0x0004u;
+#endif
 inline constexpr uint16_t kBmsrAnDone    = 0x0020u;
 inline constexpr uint16_t kAdvAll        = 0x0DE1u; /* 10/100 HD+FD, PAUSE+ASYM, 802.3 selector */
 inline constexpr uint16_t kCtrl1000All   = 0x0300u; /* 1000BASE-T FD+HD */
@@ -321,7 +323,11 @@ void apply_mac_link_config(uint32_t speed_mbps, bool fdx, bool promisc) noexcept
 }
 
 /* An MDIO read with nobody driving MDIO (PHY absent / held in reset) returns 0xFFFF. */
+#ifdef PECTIN_CPP_REFERENCE
 inline bool mdio_val_ok(int v) noexcept { return v >= 0 && v != 0xFFFF; }
+#else
+inline bool mdio_val_ok(int v) noexcept { return gem::pectin_ethernet_mdio_valid(v); }
+#endif
 
 /* XNU kern_event_msg + net_event_data for KEV_DL_LINK_ON / KEV_DL_LINK_OFF, as IONetworkInterface
  * posts them. IPConfiguration (DHCP) waits for these when an interface starts with link down. */
@@ -361,8 +367,16 @@ bool poll_phy_link(bool log_changes) noexcept {
     /* Read BMSR twice (link-down bit is latch-low per IEEE 802.3) */
     (void)mdio_read(g_phy_addr, kMiiBmsr);
     const int bmsr = mdio_read(g_phy_addr, kMiiBmsr);
+#ifdef PECTIN_CPP_REFERENCE
     const bool phy_ok = mdio_val_ok(bmsr) && bmsr != 0;
-    if (!g_drv->phy_ok_known || phy_ok != g_drv->phy_ok) {
+    const bool phy_changed = !g_drv->phy_ok_known || phy_ok != g_drv->phy_ok;
+    /* Never trust an all-ones BMSR: its LINK bit would claim a link that does not exist. */
+    const bool up = phy_ok && ((bmsr & kBmsrLink) != 0);
+#else
+    const auto [phy_ok, phy_changed, up] =
+        gem::pectin_ethernet_phy_sample(bmsr, g_drv->phy_ok_known, g_drv->phy_ok);
+#endif
+    if (phy_changed) {
         g_drv->phy_ok_known = true;
         g_drv->phy_ok = phy_ok;
         if (!phy_ok && g_drv->link_logs < kLinkLogMax) {
@@ -371,16 +385,20 @@ bool poll_phy_link(bool log_changes) noexcept {
                  g_phy_addr, bmsr & 0xFFFF);
         }
     }
-    /* Never trust an all-ones BMSR: its LINK bit would claim a link that does not exist. */
-    const bool up = phy_ok && ((bmsr & kBmsrLink) != 0);
 
     const int aux = up ? mdio_read(g_phy_addr, kBcmAuxStatus) : -1;
+#ifdef PECTIN_CPP_REFERENCE
     const auto mode = gem::negotiated(aux, {g_drv->speed_mbps, g_drv->full_duplex});
     const auto spd = mode.mbps;
     const auto fdx = mode.full;
 
     const bool link_changed = (up != g_drv->link_up);
     const bool changed = link_changed || (spd != g_drv->speed_mbps) || (fdx != g_drv->full_duplex);
+#else
+    const auto [mode, link_changed, changed] = gem::pectin_ethernet_link_change(
+        aux, {g_drv->speed_mbps, g_drv->full_duplex}, g_drv->link_up, up);
+    const auto [spd, fdx] = mode;
+#endif
     g_drv->link_up = up;
     g_drv->speed_mbps = spd;
     g_drv->full_duplex = fdx;

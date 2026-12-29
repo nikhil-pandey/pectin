@@ -1,4 +1,4 @@
-//! RP1 GEM and BCM54213PE policy from drivers/ethernet/gem.hpp.
+//! RP1 GEM and BCM54213PE policy from drivers/ethernet/{gem.hpp,eth_rp1_macb.cpp}.
 #![forbid(unsafe_code)]
 
 /// Clause 22 command. The native driver holds the MDIO lock across both idle waits.
@@ -11,6 +11,30 @@ pub fn maintenance(operation: u32, phy: u32, reg: u32, data: u16) -> u32 {
         | u32::from(data)
 }
 
+/// A timeout returns a negative value. An undriven MDIO bus reads as all ones.
+pub fn mdio_valid(value: i32) -> bool {
+    value >= 0 && value != 0xffff
+}
+
+#[repr(C)]
+pub struct PhySample {
+    pub responding: bool,
+    pub changed: bool,
+    pub up: bool,
+}
+
+/// Use the second BMSR read, after the native caller has cleared the latch-low bit.
+pub fn phy_sample(bmsr: i32, known: bool, was_responding: bool) -> PhySample {
+    const BMSR_LINK: i32 = 0x0004;
+    let responding = mdio_valid(bmsr) && bmsr != 0;
+    PhySample {
+        responding,
+        changed: !known || responding != was_responding,
+        up: responding && bmsr & BMSR_LINK != 0,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct Mode {
     pub mbps: u32,
@@ -19,7 +43,7 @@ pub struct Mode {
 
 /// A failed MDIO read preserves the previous duplex and any known speed.
 pub fn negotiated(aux: i32, previous: Mode) -> Mode {
-    if aux < 0 || aux == 0xffff {
+    if !mdio_valid(aux) {
         return Mode {
             mbps: if previous.mbps == 0 {
                 1000
@@ -39,6 +63,24 @@ pub fn negotiated(aux: i32, previous: Mode) -> Mode {
         _ => (1000, true),
     };
     Mode { mbps, full }
+}
+
+#[repr(C)]
+pub struct LinkChange {
+    pub mode: Mode,
+    pub link_changed: bool,
+    pub changed: bool,
+}
+
+/// A speed or duplex change reconfigures the MAC. Only carrier edges post link events.
+pub fn link_change(aux: i32, previous: Mode, was_up: bool, up: bool) -> LinkChange {
+    let mode = negotiated(aux, previous);
+    let link_changed = up != was_up;
+    LinkChange {
+        mode,
+        link_changed,
+        changed: link_changed || mode != previous,
+    }
 }
 
 pub fn configuration(link: Mode, promiscuous: bool) -> u32 {

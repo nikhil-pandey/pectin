@@ -75,21 +75,37 @@ struct Received {
 
 enum class Operation : uint32_t { write = 1, read = 2 };
 
+struct PhySample {
+    bool responding, changed, up;
+};
+
 struct Mode {
     uint32_t mbps;
     bool full;
+};
+
+struct LinkChange {
+    Mode mode;
+    bool link_changed, changed;
 };
 
 struct Checksum {
     unsigned flags, sum;
 };
 
+static_assert(sizeof(PhySample) == 3 && alignof(PhySample) == 1);
+static_assert(offsetof(PhySample, responding) == 0 && offsetof(PhySample, changed) == 1 && offsetof(PhySample, up) == 2);
 static_assert(sizeof(Mode) == 8 && alignof(Mode) == 4 && offsetof(Mode, full) == 4);
+static_assert(sizeof(LinkChange) == 12 && alignof(LinkChange) == 4);
+static_assert(offsetof(LinkChange, mode) == 0 && offsetof(LinkChange, link_changed) == 8);
+static_assert(offsetof(LinkChange, changed) == 9);
 static_assert(sizeof(Checksum) == 8 && alignof(Checksum) == 4 && offsetof(Checksum, sum) == 4);
 
 extern "C" {
 uint32_t pectin_ethernet_maintenance(uint32_t op, uint32_t phy, uint32_t reg, uint16_t data) noexcept;
-Mode pectin_ethernet_negotiated(int32_t aux, Mode previous) noexcept;
+bool pectin_ethernet_mdio_valid(int32_t value) noexcept;
+PhySample pectin_ethernet_phy_sample(int32_t bmsr, bool known, bool responding) noexcept;
+LinkChange pectin_ethernet_link_change(int32_t aux, Mode previous, bool was_up, bool up) noexcept;
 uint32_t pectin_ethernet_configuration(Mode link, bool promiscuous) noexcept;
 Checksum pectin_ethernet_checksum(uint32_t status) noexcept;
 }
@@ -97,7 +113,10 @@ Checksum pectin_ethernet_checksum(uint32_t status) noexcept;
 inline uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t data) noexcept {
     return pectin_ethernet_maintenance(uint32_t(op), phy, reg, data);
 }
+#if __STDC_HOSTED__
+extern "C" Mode pectin_ethernet_negotiated(int32_t aux, Mode previous) noexcept;
 inline Mode negotiated(int aux, Mode previous) noexcept { return pectin_ethernet_negotiated(aux, previous); }
+#endif
 inline uint32_t configuration(Mode link, bool promiscuous) noexcept {
     return pectin_ethernet_configuration(link, promiscuous);
 }
