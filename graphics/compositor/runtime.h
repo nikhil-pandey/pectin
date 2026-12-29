@@ -33,9 +33,11 @@ bool pectin_ws_enabled(const struct pectin_session *);
  * alive through teardown. Synchronous callbacks never access the indices
  * or reenter setup. The optional log and directory paths are terminated. */
 enum { PECTIN_WS_DEVICE_FAILED, PECTIN_WS_BUFFERS_FAILED, PECTIN_WS_READY };
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_setup_streams {
    struct mf_bo **compact, **vertex, **params;
 };
+#endif
 struct pectin_setup {
    struct mf_device *device;
    struct mf_iokit *client;
@@ -45,7 +47,11 @@ struct pectin_setup {
    void (*backend_log)(const char *path);
    void (*cache)(bool enabled);
    void (*report)(uint32_t status);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_setup_streams (*streams)(int slot);
+#else
+   const struct pectin_stream_storage *streams;
+#endif
 };
 bool pectin_ws_install_backend(const struct pectin_setup *, const struct mf_backend_ops *,
                                void *backend, const char *log, const char *directory);
@@ -87,10 +93,12 @@ CHECK_FIELD(pectin_session, unlock, 8);
 CHECK_FIELD(pectin_session, environment, 16);
 CHECK_FIELD(pectin_session, resumed, 24);
 CHECK_FIELD(pectin_session, recovery, 32);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_setup_streams, 24, 8);
 CHECK_FIELD(pectin_setup_streams, compact, 0);
 CHECK_FIELD(pectin_setup_streams, vertex, 8);
 CHECK_FIELD(pectin_setup_streams, params, 16);
+#endif
 CHECK_LAYOUT(pectin_setup, 72, 8);
 CHECK_FIELD(pectin_setup, device, 0);
 CHECK_FIELD(pectin_setup, client, 8);

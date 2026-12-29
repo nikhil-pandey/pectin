@@ -30,12 +30,31 @@ pub(crate) struct DrawJob {
     foreign: *const u32,
     pub(crate) second_store: *const bool,
     pub(crate) copy: *const bool,
+    #[cfg(feature = "comparison")]
     pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
+    #[cfg(not(feature = "comparison"))]
+    streams: *const crate::storage_ffi::StreamStorage,
     #[cfg(feature = "comparison")]
     has_room: unsafe extern "C" fn(*const c_void, u32, u32) -> bool,
 }
 
 impl DrawJob {
+    /// # Safety
+    /// Supply the current initialized recording slot under g_lock.
+    /// Release all queue and upload-pool borrows before the query.
+    pub(crate) unsafe fn streams(&self) -> StreamBuffers {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted job lends the three handles synchronously.
+        unsafe {
+            (self.streams)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The immutable table belongs to the locked active job.
+        unsafe {
+            (*self.streams).buffers()
+        }
+    }
+
     #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock with no outstanding state loans. Lend this controller's
@@ -86,7 +105,7 @@ impl DrawJob {
         // SAFETY: Active draw and scanout jobs own initialized streams and
         // controls. Both native queries are read-only and synchronous.
         unsafe {
-            room.streams = (self.streams)();
+            room.streams = self.streams();
             room.count = *self.count;
             room.foreign = *self.foreign;
             room.second_store = *self.second_store;

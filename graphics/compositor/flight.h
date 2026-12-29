@@ -74,7 +74,11 @@ struct pectin_finish {
    uint64_t (*mix)(uint64_t, const void *, size_t);
    void (*trace_picture)(bool same);
    const struct pectin_upload_pool *uploads;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_stream_buffers (*streams)(void);
+#else
+   const struct pectin_stream_storage *streams;
+#endif
    struct mf_job *job;
    struct mf_device *device;
    const bool *job_failed;

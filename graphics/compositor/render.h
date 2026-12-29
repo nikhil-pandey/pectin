@@ -11,13 +11,15 @@
 struct draw_params;
 struct pectin_blur_ops {
    struct mf_device *device;
-   struct mf_bo **(*slot)(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   struct mf_bo **(*slot)(void);
    struct mf_bo *(*create)(struct mf_device *, uint32_t size, const char *name, bool need_map);
    void (*destroy)(struct mf_device *, struct mf_bo *);
    struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
                                  struct mf_bo *, struct draw_params **);
    bool (*submit)(void *);
+#else
+   const struct pectin_stream_storage *streams;
 #endif
 };
 
@@ -79,14 +81,15 @@ bool pectin_submit_clear(const struct pectin_draw_ops *, uint32_t conn, const st
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)
 _Static_assert(_Alignof(struct pectin_blur_ops) == 8, "blur operations");
 CHECK_OP(device, 0);
-CHECK_OP(slot, 8);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_OP(slot, 8);
 _Static_assert(sizeof(struct pectin_blur_ops) == 48, "scripted blur operations");
 CHECK_OP(create, 16);
 CHECK_OP(destroy, 24);
 CHECK_OP(prepare, 32);
 CHECK_OP(submit, 40);
 #else
+CHECK_OP(streams, 8);
 _Static_assert(sizeof(struct pectin_blur_ops) == 16, "blur operations");
 #endif
 #undef CHECK_OP

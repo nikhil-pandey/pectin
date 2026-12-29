@@ -13,10 +13,7 @@ use crate::recording::Receipt;
 use crate::runtime;
 use crate::storage::Raster;
 #[cfg(not(feature = "comparison"))]
-use crate::{
-    drawing_ffi::Source as ClientSurface,
-    storage::{Buffer, SubmissionSlot},
-};
+use crate::{drawing_ffi::Source as ClientSurface, storage::Buffer};
 #[cfg(feature = "comparison")]
 use core::ffi::c_char;
 use core::ffi::{CStr, c_void};
@@ -49,7 +46,7 @@ pub(crate) struct Operations<'a> {
     #[cfg(not(feature = "comparison"))]
     pub(crate) saved: *mut ClientSurface,
     #[cfg(not(feature = "comparison"))]
-    slots: *mut SubmissionSlot,
+    streams: &'a crate::storage_ffi::StreamStorage,
     #[cfg(not(feature = "comparison"))]
     dst: *mut Buffer,
     #[cfg(not(feature = "comparison"))]
@@ -165,7 +162,7 @@ impl Pool for Destination<'_> {
                 .write(ClientSurface::target_storage(dst).target(false));
             ops.twin.write_bytes(0, 1);
             dst.copy_to_nonoverlapping(ops.saved, 1);
-            let slot = ops.slots.add((*ops.order.queue).slots.current as usize);
+            let slot = ops.streams.current();
             (&raw mut (*slot).pool).cast()
         };
         let color = crate::v3d::raster(
@@ -366,7 +363,7 @@ const _: () = {
     #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, held) == 16 && offset_of!(Ops, saved) == 24);
-        assert!(offset_of!(Ops, slots) == 32 && offset_of!(Ops, dst) == 40);
+        assert!(offset_of!(Ops, streams) == 32 && offset_of!(Ops, dst) == 40);
         assert!(offset_of!(Ops, twin) == 48 && offset_of!(Ops, foreign_count) == 56);
         assert!(offset_of!(Ops, blur) == 64 && size_of::<Ops>() == 72);
     }

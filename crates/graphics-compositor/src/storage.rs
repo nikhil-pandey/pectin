@@ -419,7 +419,7 @@ pub fn drain_cache(miss: bool, active: bool, readers: &[bool; SLOTS as usize]) -
 #[repr(C)]
 pub(crate) struct SubmissionSlot {
     pub(crate) pool: crate::v3d::PoolStorage,
-    pub(crate) blur: *mut Buffer,
+    pub(crate) blur: Option<NonNull<Buffer>>,
     pub(crate) vertex: Handle,
     pub(crate) params: Handle,
 }
@@ -435,9 +435,9 @@ const _: () = {
 #[repr(C)]
 #[derive(Default)]
 pub struct StreamBuffers {
-    compact: Handle,
-    vertex: Handle,
-    params: Handle,
+    pub(crate) compact: Handle,
+    pub(crate) vertex: Handle,
+    pub(crate) params: Handle,
 }
 
 #[repr(C)]

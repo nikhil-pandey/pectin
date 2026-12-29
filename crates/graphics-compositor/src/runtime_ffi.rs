@@ -120,7 +120,10 @@ pub(crate) struct Setup {
     backend_log: unsafe extern "C" fn(*const c_char),
     cache: unsafe extern "C" fn(bool),
     report: unsafe extern "C" fn(Startup),
+    #[cfg(feature = "comparison")]
     streams: unsafe extern "C" fn(i32) -> Streams,
+    #[cfg(not(feature = "comparison"))]
+    streams: *const crate::storage_ffi::StreamStorage,
 }
 
 const _: () = {
@@ -142,8 +145,21 @@ impl Setup {
     /// Each pointer returned by streams must be writable, distinct and
     /// disjoint from the slot indices and device during all three allocations.
     unsafe fn allocate(&self, index: i32) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: initialize visits only the live slots under the lock.
         let slot = unsafe { (self.streams)(index) };
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Startup owns these disjoint outputs. Handle has the layout
+        // of a nullable BO pointer. The queue indices remain exclusively
+        // borrowed by initialize, so use its explicit index at startup.
+        let slot = unsafe {
+            let (slot, compact) = (*self.streams).at(index);
+            Streams {
+                compact: compact.cast(),
+                vertex: (&raw mut (*slot).vertex).cast(),
+                params: (&raw mut (*slot).params).cast(),
+            }
+        };
         let allocate = |out: *mut Buffer, bytes, name: &CStr| {
             // SAFETY: The live backend supplies a mapped BO or null. Publish
             // each result immediately into the corresponding exclusive slot.

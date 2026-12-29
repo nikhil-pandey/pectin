@@ -17,11 +17,39 @@ use crate::schedule::HeldClear;
 use crate::storage::Buffer;
 use core::ffi::{CStr, c_void};
 
+#[cfg(feature = "comparison")]
+type BatchStorage = Recording;
+
+// The parked batch is a byte copy of the open batch. Its embedded BO
+// addresses still refer to the original. Never borrow this whole record.
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct BatchStorage {
+    pub(crate) record: Recording,
+    dst: crate::drawing_ffi::Source,
+    dst_bo: Buffer,
+    twin_bo: Buffer,
+    job: crate::v3d::JobStorage,
+    foreign: crate::storage::Foreign,
+    uploads: [crate::storage::Snapshot; crate::recording::MAX_UPLOADS],
+    blur: [u8; 80],
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<BatchStorage>() == 8272 && align_of::<BatchStorage>() == 8);
+    assert!(offset_of!(BatchStorage, record) == 0 && offset_of!(BatchStorage, dst) == 192);
+    assert!(offset_of!(BatchStorage, dst_bo) == 376 && offset_of!(BatchStorage, twin_bo) == 448);
+    assert!(offset_of!(BatchStorage, job) == 520 && offset_of!(BatchStorage, foreign) == 2680);
+    assert!(offset_of!(BatchStorage, uploads) == 5888 && offset_of!(BatchStorage, blur) == 8192);
+};
+
 #[repr(C)]
 pub(crate) struct Native {
-    pub(crate) open: *mut Recording,
-    parked: *mut Recording,
-    pub(crate) queue: *mut Queue,
+    pub(crate) open: *mut BatchStorage,
+    parked: *mut BatchStorage,
+    queue: *mut Queue,
     held: *mut HeldClear,
     cache: *mut bool,
     pub(crate) load: *const u32,
@@ -34,7 +62,10 @@ pub(crate) struct Native {
     switches: *mut crate::runtime::Switches,
     #[cfg(not(feature = "comparison"))]
     read: Option<unsafe extern "C" fn(*mut u8, usize)>,
+    #[cfg(feature = "comparison")]
     copy_job: unsafe extern "C" fn(bool),
+    #[cfg(not(feature = "comparison"))]
+    trace: unsafe extern "C" fn(u32, bool, bool, bool),
     #[cfg(feature = "comparison")]
     save_clear: unsafe extern "C" fn(),
     #[cfg(feature = "comparison")]
@@ -43,8 +74,6 @@ pub(crate) struct Native {
     pool: *const crate::pool_ffi::Operations<'static>,
     #[cfg(not(feature = "comparison"))]
     pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
-    #[cfg(not(feature = "comparison"))]
-    candidate: unsafe extern "C" fn(bool) -> View,
     #[cfg(feature = "comparison")]
     finish: unsafe extern "C" fn(bool, bool),
     #[cfg(feature = "comparison")]
@@ -105,11 +134,12 @@ impl Jobs for Driver<'_> {
         // mf_job_begin and mfws_clear initialize all four clear components for
         // MF_LOAD_CLEAR (2). Never inspect an inactive job's load or color.
         unsafe {
-            let open = &mut *native.open;
+            // Both native variants start with the recording at offset zero.
+            let open = &mut *native.open.cast::<Recording>();
             let clear = (open.active && *native.load == 2).then(|| *native.color);
             State {
                 open,
-                parked: &mut *native.parked,
+                parked: &mut *native.parked.cast::<Recording>(),
                 queue: &mut *native.queue,
                 held: &mut *native.held,
                 cache: &mut *native.cache,
@@ -154,9 +184,23 @@ impl Jobs for Driver<'_> {
     }
 
     fn copy_job(&mut self, restoring: bool) {
-        // SAFETY: The active source survives the native storage copy. Its
-        // receipt ownership is transferred immediately after this callback.
-        unsafe { (self.0.copy_job)(restoring) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The fixture owns the storage copy and transfers its receipts.
+        unsafe {
+            (self.0.copy_job)(restoring)
+        }
+        #[cfg(not(feature = "comparison"))]
+        {
+            let (from, to) = if restoring {
+                (self.0.parked, self.0.open)
+            } else {
+                (self.0.open, self.0.parked)
+            };
+            // SAFETY: Both stationary batches are exclusively available and
+            // disjoint. Copy without reading inactive bytes or relocating any
+            // BO address. The scheduler transfers receipt ownership next.
+            unsafe { from.copy_to_nonoverlapping(to, 1) }
+        }
     }
 
     fn save_clear(&mut self) {
@@ -239,7 +283,7 @@ impl Jobs for Driver<'_> {
     }
 }
 
-#[repr(C)]
+#[cfg_attr(feature = "comparison", repr(C))]
 struct View {
     home: *const u8,
     batch: *const u8,
@@ -358,6 +402,34 @@ impl View {
 #[cfg(not(feature = "comparison"))]
 impl Native {
     /// # Safety
+    /// Hold g_lock without outstanding job or recording borrows. Finish
+    /// all read queries before moving either batch.
+    unsafe fn candidate(&self, parked: bool) -> View {
+        let batch = if parked { self.parked } else { self.open };
+        // SAFETY: The active BO list comes from the parked job if present.
+        // Status flags always belong to the open job. Both native batches
+        // retain these initialized fields even when no pass is recording.
+        unsafe {
+            let job = &raw const (*batch).job;
+            let state = crate::v3d::job_view(&raw const (*self.open).job, job);
+            View {
+                home: self.open.cast(),
+                batch: batch.cast(),
+                size: size_of::<BatchStorage>(),
+                buffers: state.buffers.cast(),
+                count: state.count,
+                twin: (*batch).twin_bo.handle,
+                target: (*batch).dst.reference,
+                job: job.cast(),
+                failed: state.failed,
+                second_store: state.second_store,
+                copy: state.copy,
+                trace: self.trace,
+            }
+        }
+    }
+
+    /// # Safety
     /// Hold g_lock and release any state borrows. Supply the read list and
     /// optional rectangle for this operation through the synchronous query.
     unsafe fn switch(&self, dst: Option<&Target>, pixels: u64, incoming: Incoming<'_>) {
@@ -365,7 +437,7 @@ impl Native {
         let parked = jobs.state().parked.active;
         // SAFETY: No state borrow survives the projection. Only the parked
         // job, when present, can let this work pass.
-        let view = unsafe { (self.candidate)(parked) };
+        let view = unsafe { self.candidate(parked) };
         let candidate = Batch::snapshot(&jobs.state(), view.failed, view.second_store, view.copy);
         order::switch(&mut jobs, dst, candidate, pixels, |target| {
             // SAFETY: The scheduler completes all read queries before either
@@ -614,10 +686,10 @@ const _: () = {
     assert!(offset_of!(Native, open) == 0 && offset_of!(Native, parked) == 8);
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
-    assert!(offset_of!(Native, color) == 48 && offset_of!(Native, copy_job) == 72);
+    assert!(offset_of!(Native, color) == 48);
     #[cfg(feature = "comparison")]
     {
-        assert!(offset_of!(Native, save_clear) == 80);
+        assert!(offset_of!(Native, copy_job) == 72 && offset_of!(Native, save_clear) == 80);
         assert!(offset_of!(Native, finish) == 96);
         assert!(offset_of!(Native, begin_clear) == 88);
         assert!(offset_of!(Native, asynchronous) == 56 && offset_of!(Native, off) == 64);
@@ -628,25 +700,19 @@ const _: () = {
     {
         assert!(offset_of!(Native, pool) == 80 && offset_of!(Native, finish) == 88);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
-        assert!(offset_of!(Native, candidate) == 96 && size_of::<Native>() == 104);
+        assert!(offset_of!(Native, trace) == 72 && size_of::<Native>() == 96);
     }
-    assert!(align_of::<View>() == 8);
-    assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
-    assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);
-    assert!(offset_of!(View, count) == 32 && offset_of!(View, twin) == 36);
-    assert!(offset_of!(View, target) == 40);
     #[cfg(feature = "comparison")]
     {
+        assert!(align_of::<View>() == 8);
+        assert!(offset_of!(View, home) == 0 && offset_of!(View, batch) == 8);
+        assert!(offset_of!(View, size) == 16 && offset_of!(View, buffers) == 24);
+        assert!(offset_of!(View, count) == 32 && offset_of!(View, twin) == 36);
+        assert!(offset_of!(View, target) == 40);
         assert!(offset_of!(View, dst) == 48 && offset_of!(View, reads) == 56);
         assert!(offset_of!(View, nreads) == 64 && offset_of!(View, raster) == 68);
         assert!(offset_of!(View, rect) == 96);
         assert!(offset_of!(View, touches) == 104 && offset_of!(View, tracing) == 112);
         assert!(offset_of!(View, trace) == 120 && size_of::<View>() == 128);
-    }
-    #[cfg(not(feature = "comparison"))]
-    {
-        assert!(offset_of!(View, job) == 48 && offset_of!(View, failed) == 56);
-        assert!(offset_of!(View, second_store) == 57 && offset_of!(View, copy) == 58);
-        assert!(offset_of!(View, trace) == 64 && size_of::<View>() == 72);
     }
 };

@@ -27,6 +27,40 @@ pub use crate::shader::ffi::compile_compositor as compile_pipeline;
 #[repr(transparent)]
 pub struct PoolStorage(MaybeUninit<crate::job::render::Pool>);
 
+/// Storage for the embedded mf_job. A parked byte copy still contains
+/// pointers relative to the open batch and cannot be submitted in place.
+#[repr(transparent)]
+pub struct JobStorage(MaybeUninit<Job>);
+
+pub struct JobView {
+    pub buffers: *const *const c_void,
+    pub count: u32,
+    pub failed: bool,
+    pub second_store: bool,
+    pub copy: bool,
+}
+
+/// # Safety
+/// Supply stationary open and selected job storage under the queue lock.
+/// The selected job supplies the initialized BO prefix. The open job
+/// supplies the status flags, including when the selected job is parked.
+/// Finish using the prefix before either job can move or be destroyed.
+pub unsafe fn job_view(open: *const JobStorage, selected: *const JobStorage) -> JobView {
+    let open = open.cast::<Job>();
+    let selected = selected.cast::<Job>();
+    // SAFETY: Only project the two jobs' initialized fields. The buffer
+    // list can still contain pointers into the original open batch.
+    unsafe {
+        JobView {
+            buffers: (&raw const (*selected).bos).cast(),
+            count: (*selected).bo_count,
+            failed: (*open).failed,
+            second_store: (*open).color1_store,
+            copy: (*open).has_copy,
+        }
+    }
+}
+
 /// The three vertex attributes use the same encoding for every target.
 /// The discriminants match the compositor comparison in pipeline.h.
 #[repr(u8)]

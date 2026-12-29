@@ -10,7 +10,9 @@ use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::Recording;
 use crate::recording_ffi::{self, Mixer};
-use crate::storage::{Buffer, Foreign, StreamBuffers, UploadPool};
+#[cfg(feature = "comparison")]
+use crate::storage::StreamBuffers;
+use crate::storage::{Buffer, Foreign, UploadPool};
 use crate::v3d;
 use core::ffi::{c_char, c_void};
 
@@ -242,7 +244,10 @@ pub(crate) struct Finish<'a> {
     pub(crate) mix: Mixer,
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
+    #[cfg(feature = "comparison")]
     streams: unsafe extern "C" fn() -> StreamBuffers,
+    #[cfg(not(feature = "comparison"))]
+    streams: &'a crate::storage_ffi::StreamStorage,
     pub(crate) job: *mut c_void,
     pub(crate) device: *mut c_void,
     job_failed: *const bool,
@@ -288,8 +293,12 @@ impl flight::Commands for Batch<'_> {
     fn encode(&self) -> Option<Encoded> {
         // SAFETY: The closed job remains stationary with its active slot.
         let (render_px, load) = unsafe { v3d::measure_job(self.ops.job) };
+        #[cfg(feature = "comparison")]
         // SAFETY: The callback reads the current slot before command writes.
         let streams = unsafe { (self.ops.streams)() };
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: No queue or upload-pool borrow is live at the query.
+        let streams = unsafe { self.ops.streams.buffers() };
         // SAFETY: g_lock protects the initialized pool and disjoint state.
         // No callback runs until all five buffer fields have been updated.
         let (uploads, mut jobs) = unsafe { (&*self.ops.uploads, self.order.driver()) };

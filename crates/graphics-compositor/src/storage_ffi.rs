@@ -6,6 +6,8 @@
 )]
 
 use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
+#[cfg(not(feature = "comparison"))]
+use crate::storage::{StreamBuffers, SubmissionSlot};
 #[cfg(feature = "comparison")]
 use crate::{
     batch::SyncHistory,
@@ -17,6 +19,62 @@ use crate::{
 };
 use core::ffi::{CStr, c_char};
 use core::ptr::NonNull;
+
+/// Stable native addresses. The active slot may change across a wait,
+/// replay or submission. Each consumer selects it again at the point of use.
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct StreamStorage {
+    current: *const i32,
+    slots: *mut SubmissionSlot,
+    compact: *mut Handle,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<StreamStorage>() == 24 && align_of::<StreamStorage>() == 8);
+    assert!(offset_of!(StreamStorage, current) == 0 && offset_of!(StreamStorage, slots) == 8);
+    assert!(offset_of!(StreamStorage, compact) == 16);
+};
+
+#[cfg(not(feature = "comparison"))]
+impl StreamStorage {
+    /// # Safety
+    /// Supply a live slot index under g_lock. The submission slots and
+    /// compact bank each have SLOTS elements. This does not read the queue.
+    pub(crate) unsafe fn at(&self, index: i32) -> (*mut SubmissionSlot, *mut Handle) {
+        // SAFETY: Both arrays share the same checked index range.
+        unsafe {
+            (
+                self.slots.add(index as usize),
+                self.compact.add(index as usize),
+            )
+        }
+    }
+
+    /// # Safety
+    /// Hold g_lock with initialized slot indices and no live queue borrow.
+    pub(crate) unsafe fn current(&self) -> *mut SubmissionSlot {
+        // SAFETY: The locked active index belongs to this slot array.
+        unsafe { self.at(*self.current).0 }
+    }
+
+    /// # Safety
+    /// Hold g_lock and supply a live, initialized recording slot. Release
+    /// queue and upload-pool borrows before reading its three handles.
+    pub(crate) unsafe fn buffers(&self) -> StreamBuffers {
+        // SAFETY: Copy only the handles. No queue or slot borrow escapes.
+        unsafe {
+            let (slot, compact) = self.at(*self.current);
+            StreamBuffers {
+                compact: *compact,
+                vertex: (*slot).vertex,
+                params: (*slot).params,
+            }
+        }
+    }
+}
 
 #[cfg(not(feature = "comparison"))]
 /// # Safety

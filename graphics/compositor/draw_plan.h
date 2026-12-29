@@ -30,7 +30,11 @@ struct pectin_draw_job {
    struct mf_bo *const *buffers;
    const uint32_t *count, *foreign;
    const bool *second_store, *copy;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_stream_buffers (*streams)(void);
+#else
+   const struct pectin_stream_storage *streams;
+#endif
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*has_room)(const struct mf_job *, uint32_t bcl_bytes, uint32_t indirect_bytes);
 #endif

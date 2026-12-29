@@ -68,7 +68,7 @@ impl Operations<'_> {
         unsafe {
             Output {
                 handle: (*self.twin).handle,
-                draws: (*self.order.open).progress.draws,
+                draws: (*self.order.open).record.progress.draws,
                 second: *self.second,
                 stored: *self.job.second_store,
                 copy: *self.job.copy,

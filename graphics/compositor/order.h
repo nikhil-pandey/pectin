@@ -9,9 +9,13 @@
 #include "recording.h"
 #include "schedule.h"
 
-struct pectin_job_view;
+struct batch;
 struct pectin_order {
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_recording *open, *parked;
+#else
+   struct batch *open, *parked;
+#endif
    struct pectin_flights *queue;
    struct pectin_held_clear *held;
    bool *cache;
@@ -24,8 +28,8 @@ struct pectin_order {
    struct pectin_switches *switches;
    void (*read)(uint8_t *, size_t);
 #endif
-   void (*copy_job)(bool restoring);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   void (*copy_job)(bool restoring);
    void (*save_clear)(void);
    bool (*begin_clear)(void);
    void (*finish)(bool discard, bool used_cache);
@@ -33,12 +37,13 @@ struct pectin_order {
    uint64_t (*clock)(void);
    void (*elapsed)(uint64_t ns);
 #else
+   void (*trace)(uint32_t, bool, bool, bool);
    const struct pectin_pool *pool;
    const struct pectin_finish *finish;
-   struct pectin_job_view (*candidate)(bool parked);
 #endif
 };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* Only the active candidate is queried. Home and batch coincide for an
  * open job. The buffer array is embedded in batch. Inline wrappers retain
  * addresses relative to home after a copy. External wrappers and reads
@@ -50,7 +55,6 @@ struct pectin_job_view {
    struct mf_bo *const *buffers;
    uint32_t count, twin;
    struct mfws_ref target;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    struct mfws_ref dst;
    const struct mfws_ref *reads;
    uint32_t nreads;
@@ -58,12 +62,9 @@ struct pectin_job_view {
    const void *rect;
    bool (*touches)(const void *, const void *);
    bool (*tracing)(void);
-#else
-   const struct mf_job *job;
-   bool failed, second_store, copy; /* always from the open job */
-#endif
    void (*trace)(uint32_t, bool, bool, bool);
 };
+#endif
 
 enum { PECTIN_ORDER_REJECT, PECTIN_ORDER_REPLACE, PECTIN_ORDER_BEGIN };
 #ifdef PECTIN_COMPOSITOR_COMPARISON
@@ -74,8 +75,10 @@ void pectin_submit_before(const struct pectin_order *, struct mfws_ref dst, uint
                           const struct mfws_ref *reads, uint32_t count);
 #endif
 bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_order_restore(const struct pectin_order *);
 void pectin_order_replay(const struct pectin_order *);
+#endif
 uint64_t pectin_order_nowait(const struct pectin_order *);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
@@ -109,8 +112,8 @@ CHECK_FIELD(pectin_order, held, 24);
 CHECK_FIELD(pectin_order, cache, 32);
 CHECK_FIELD(pectin_order, load, 40);
 CHECK_FIELD(pectin_order, color, 48);
-CHECK_FIELD(pectin_order, copy_job, 72);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_FIELD(pectin_order, copy_job, 72);
 CHECK_FIELD(pectin_order, save_clear, 80);
 CHECK_FIELD(pectin_order, finish, 96);
 CHECK_FIELD(pectin_order, begin_clear, 88);
@@ -125,9 +128,10 @@ CHECK_FIELD(pectin_order, pool, 80);
 CHECK_FIELD(pectin_order, finish, 88);
 CHECK_FIELD(pectin_order, switches, 56);
 CHECK_FIELD(pectin_order, read, 64);
-CHECK_FIELD(pectin_order, candidate, 96);
-CHECK_LAYOUT(pectin_order, 104, 8);
+CHECK_FIELD(pectin_order, trace, 72);
+CHECK_LAYOUT(pectin_order, 96, 8);
 #endif
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_read_raster, 24, 4);
 CHECK_FIELD(pectin_read_raster, handle, 0);
 CHECK_FIELD(pectin_read_raster, va, 4);
@@ -142,7 +146,6 @@ CHECK_FIELD(pectin_job_view, buffers, 24);
 CHECK_FIELD(pectin_job_view, count, 32);
 CHECK_FIELD(pectin_job_view, twin, 36);
 CHECK_FIELD(pectin_job_view, target, 40);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_job_view, dst, 48);
 CHECK_FIELD(pectin_job_view, reads, 56);
 CHECK_FIELD(pectin_job_view, nreads, 64);
@@ -152,13 +155,6 @@ CHECK_LAYOUT(pectin_job_view, 128, 8);
 CHECK_FIELD(pectin_job_view, touches, 104);
 CHECK_FIELD(pectin_job_view, tracing, 112);
 CHECK_FIELD(pectin_job_view, trace, 120);
-#else
-CHECK_LAYOUT(pectin_job_view, 72, 8);
-CHECK_FIELD(pectin_job_view, job, 48);
-CHECK_FIELD(pectin_job_view, failed, 56);
-CHECK_FIELD(pectin_job_view, second_store, 57);
-CHECK_FIELD(pectin_job_view, copy, 58);
-CHECK_FIELD(pectin_job_view, trace, 64);
 #endif
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD

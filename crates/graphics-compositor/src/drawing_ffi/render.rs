@@ -37,7 +37,10 @@ type Device = *mut c_void;
 #[repr(C)]
 struct Blur {
     device: Device,
+    #[cfg(feature = "comparison")]
     slot: unsafe extern "C" fn() -> *mut Option<NonNull<Buffer>>,
+    #[cfg(not(feature = "comparison"))]
+    streams: *const crate::storage_ffi::StreamStorage,
     #[cfg(feature = "comparison")]
     create: unsafe extern "C" fn(
         Device,
@@ -55,6 +58,23 @@ struct Blur {
 }
 
 impl Blur {
+    /// # Safety
+    /// Hold g_lock with the active slot available for a fresh query.
+    /// Use its BO field only until the next wait or queue operation.
+    unsafe fn slot(&self) -> *mut Option<NonNull<Buffer>> {
+        #[cfg(feature = "comparison")]
+        // SAFETY: The callback exposes the current scripted slot.
+        unsafe {
+            (self.slot)()
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The current index selects a live submission slot. Do not
+        // borrow its pool or the separate vertex and parameter buffers.
+        unsafe {
+            &raw mut (*(*self.streams).current()).blur
+        }
+    }
+
     /// # Safety
     /// Hold the device live and retain the new allocation until the last
     /// GPU use. Only the GPU writes this UIF buffer, so it needs no pre-sync.
@@ -289,7 +309,7 @@ impl Renderer for Encoder<'_> {
 
     fn streams(&self) -> StreamBuffers {
         // SAFETY: Successful binding leaves the current slot active.
-        unsafe { (self.ops.job.streams)() }
+        unsafe { self.ops.job.streams() }
     }
 
     #[cfg(feature = "comparison")]
@@ -352,7 +372,7 @@ impl Renderer for Encoder<'_> {
     fn capacity(&self) -> u32 {
         // SAFETY: The active slot owns its optional BO. Read only the size
         // and keep no reference to the slot or the buffer across a wait.
-        unsafe { (*(self.ops.blur.slot)()).map_or(0, |bo| (*bo.as_ptr()).size) }
+        unsafe { (*self.ops.blur.slot()).map_or(0, |bo| (*bo.as_ptr()).size) }
     }
 
     fn wait(&mut self, slot: i32) {
@@ -368,7 +388,7 @@ impl Renderer for Encoder<'_> {
         let params = self.emitted.as_ref().expect("nonempty blur draw").params;
         // SAFETY: Reacquire the current slot after all waits. The callbacks
         // use only the supplied BO, device and frame, never the slot itself.
-        let slot = unsafe { &mut *(ops.slot)() };
+        let slot = unsafe { &mut *ops.slot() };
         let surface = render::copy_blur(
             slot,
             copy.allocate,
@@ -652,7 +672,11 @@ const _: () = {
     use core::mem::offset_of;
     type Ops = Commands<'static>;
     assert!(align_of::<Blur>() == 8);
-    assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
+    assert!(offset_of!(Blur, device) == 0);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Blur, slot) == 8);
+    #[cfg(not(feature = "comparison"))]
+    assert!(offset_of!(Blur, streams) == 8);
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0);
     #[cfg(feature = "comparison")]

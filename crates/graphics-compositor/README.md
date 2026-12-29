@@ -10,6 +10,8 @@ the attempt before opening the native log, attaches the borrowed IOKit connectio
 cache. An unavailable user cache still allows startup. A replacement backend bypasses the environment switch
 and requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
 buffers in order, completing all three attempts in a slot before deciding whether to continue.
+The [stream adapter](src/storage_ffi.rs) uses the explicit startup index while Rust owns the queue indices.
+Drawing, blur transfers and submission read the current index again after any wait or clear replay.
 
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
@@ -36,7 +38,9 @@ keeps the second plane's pitch even when the pointer is null. A copy uses zero p
 [Target switching](src/order_ffi.rs) runs under the same lock for draws, hardware clears and independent GPU
 work. Rust checks a parked job first, resolves its inline BO addresses against the saved copy and finishes
 all dependency checks before moving a job. Independent work has no resumable target and still submits the open
-job after parking. The native adapter lends the selected job and keeps ownership of its embedded storage.
+job after parking. Rust copies the whole 8,272-byte batch between two stationary native records. The saved
+copy retains its original BO pointers. A read query uses the selected job's BO list and the open job's status
+flags. Only inline BO lookups use the saved copy's address. The job moves back before submission.
 
 Image and blur draws track the first texture's [read rectangle](src/geometry_ffi.rs) only for base-level BO
 reads. Tracking uses every vertex's UVs, including vertices outside the valid set. The blur crop uses only

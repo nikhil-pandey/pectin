@@ -76,6 +76,19 @@ bool pectin_same_upload(struct pectin_binding, struct pectin_upload_data);
 bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *);
 #endif
 
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+/* The slot and compact banks each have NSUB entries. Rust reads the
+ * active index at each use, including after replay or a resource wait. */
+struct sub_slot;
+struct pectin_stream_storage {
+   const int *current;
+   struct sub_slot *slots;
+   struct mf_bo **compact;
+};
+_Static_assert(sizeof(struct pectin_stream_storage) == 24 && _Alignof(struct pectin_stream_storage) == 8 &&
+               offsetof(struct pectin_stream_storage, current) == 0 && offsetof(struct pectin_stream_storage, slots) == 8 &&
+               offsetof(struct pectin_stream_storage, compact) == 16, "stream storage");
+#endif
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
 struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
 _Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_selected) == 8 &&

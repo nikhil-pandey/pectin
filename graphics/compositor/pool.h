@@ -10,7 +10,6 @@ struct pectin_pool_source {
    uint32_t surface;
    bool same_clear;
 };
-struct sub_slot;
 struct pectin_pool {
    const struct pectin_order *order;
    const struct pectin_displays *displays;
@@ -27,7 +26,7 @@ struct pectin_pool {
    /* These distinct native destinations retain every client byte.
     * Jobs retain the addresses of the two inline wrappers until retirement. */
    struct mfws_surface *held, *saved;
-   struct sub_slot *slots;
+   const struct pectin_stream_storage *streams;
    struct mf_bo *dst, *twin;
    uint32_t *foreign_count;
    char *blur;
@@ -66,7 +65,7 @@ CHECK_OP(attach, 64);
 _Static_assert(sizeof(struct pectin_pool) == 72 && MF_LOAD_LOAD == 1 && MF_LOAD_CLEAR == 2, "pool operations");
 CHECK_OP(held, 16);
 CHECK_OP(saved, 24);
-CHECK_OP(slots, 32);
+CHECK_OP(streams, 32);
 CHECK_OP(dst, 40);
 CHECK_OP(twin, 48);
 CHECK_OP(foreign_count, 56);

@@ -62,6 +62,14 @@ struct batch {
    struct pectin_snapshot uploads[PECTIN_UPLOAD_SNAPSHOTS];
    char blur[80];  /* perf: the batch's first MFWS_OP_BLUR draw (taps, sym, source, area, reach) */
 };
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+_Static_assert(sizeof(struct batch) == 8272 && _Alignof(struct batch) == 8 &&
+               offsetof(struct batch, record) == 0 && offsetof(struct batch, dst) == 192 &&
+               offsetof(struct batch, dst_bo) == 376 && offsetof(struct batch, twin_bo) == 448 &&
+               offsetof(struct batch, job) == 520 && offsetof(struct batch, foreign) == 2680 &&
+               offsetof(struct batch, uploads) == 5888 && offsetof(struct batch, blur) == 8192,
+               "order_ffi.rs batch storage");
+#endif
 static struct batch g_batch;
 /* The large target's batch while the desktop draws small pictures on the side: they are submitted first, and the
  * large one goes on afterwards instead of loading and storing its tiles again. Active only while it is set aside.
@@ -108,12 +116,18 @@ ring_usage(void)
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_stream_buffers
 stream_buffers(void)
 {
    const int i = g_queue.slots.current;
    return (struct pectin_stream_buffers){g_uploads.compact[i], g_slots[i].vb, g_slots[i].params};
 }
+#else
+static const struct pectin_stream_storage g_streams = {
+   .current = &g_queue.slots.current, .slots = g_slots, .compact = g_uploads.compact,
+};
+#endif
 
 static struct {
    struct pectin_snapshot snapshot;
@@ -233,11 +247,13 @@ user_cache(struct mf_device *dev, const char *directory)
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_setup_streams
 setup_streams(int i)
 {
    return (struct pectin_setup_streams){&g_uploads.compact[i], &g_slots[i].vb, &g_slots[i].params};
 }
+#endif
 
 static FILE *
 open_log(uint32_t conn)
@@ -295,7 +311,12 @@ test_cache(struct mf_device *dev, const char *directory)
 static const struct pectin_setup g_setup = {
    .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
    .open_log = open_log, .backend_log = backend_log, .cache = log_cache,
-   .report = log_setup, .streams = setup_streams,
+   .report = log_setup,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .streams = setup_streams,
+#else
+   .streams = &g_streams,
+#endif
 };
 
 /* Tests: use any libmfv3d backend instead of attaching to a connection. */
@@ -566,6 +587,7 @@ held_surface(const struct mfws_surface *dst)
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 copy_job(bool restoring)
 {
@@ -575,7 +597,6 @@ copy_job(bool restoring)
       g_parked = g_batch;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 save_clear(void)
 {
@@ -645,17 +666,6 @@ switch_target_locked(const struct mfws_surface *dst, struct mfws_ref target, uin
    }
    const struct pectin_target_key key = dst ? target_key(dst) : (struct pectin_target_key){0};
    pectin_order_switch(&g_order, dst ? &key : NULL, state, pixels, &view);
-}
-#else
-static struct pectin_job_view
-candidate_job(bool parked)
-{
-   const struct batch *b = parked ? &g_parked : &g_batch;
-   return (struct pectin_job_view){
-      .home = &g_batch, .batch = b, .size = sizeof(*b), .buffers = b->job.bos, .count = b->job.bo_count,
-      .twin = b->twin_bo.handle, .target = ref_of(&b->dst), .job = &b->job, .trace = trace_access,
-      .failed = g_batch.job.failed, .second_store = g_batch.job.color1_store, .copy = g_batch.job.has_copy,
-   };
 }
 #endif
 
@@ -783,7 +793,12 @@ trace_submission(int idx, uint64_t elapsed_us, int load, uint64_t render_px, boo
 static const struct pectin_finish g_finish = {
    .waits = &g_wait, .client = &g_dev.backend, .sources = &g_batch.foreign, .synced = &g_synced,
    .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .mix = hash_bytes,
-   .trace_picture = trace_picture, .uploads = &g_uploads, .streams = stream_buffers,
+   .trace_picture = trace_picture, .uploads = &g_uploads,
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+   .streams = stream_buffers,
+#else
+   .streams = &g_streams,
+#endif
    .job = &g_batch.job, .device = &g_dev, .job_failed = &g_batch.job.failed,
    .describe_submission = describe_submission, .trace = trace_submission,
 };
@@ -798,16 +813,17 @@ finish_batch(bool discard, bool used_cache)
 
 static const struct pectin_pool g_pool;
 static const struct pectin_order g_order = {
-   .open = &g_batch.record, .parked = &g_parked.record, .queue = &g_queue, .held = &g_pclear,
+   .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
-   .copy_job = copy_job,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
+   .open = &g_batch.record, .parked = &g_parked.record, .copy_job = copy_job,
    .save_clear = save_clear, .begin_clear = begin_held_clear,
    .asynchronous = has_async_v2, .off = mfws_off, .finish = finish_batch,
    .wait = wait_all_locked, .clock = mf_perf_now_ns,
 #else
    .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL,
-   .pool = &g_pool, .finish = &g_finish, .candidate = candidate_job,
+   .open = &g_batch, .parked = &g_parked, .trace = trace_access,
+   .pool = &g_pool, .finish = &g_finish,
 #endif
 };
 
@@ -901,7 +917,7 @@ static const struct pectin_pool g_pool = {
    .wait = wait_slot_locked, .destroy = destroy_pooled, .attach = attach_part,
    .create = create_pooled, .configure = configure_pooled,
 #else
-   .held = &g_clear_dst, .saved = &g_batch.dst, .slots = g_slots,
+   .held = &g_clear_dst, .saved = &g_batch.dst, .streams = &g_streams,
    .dst = &g_batch.dst_bo, .twin = &g_batch.twin_bo, .foreign_count = &g_batch.foreign.count, .blur = g_batch.blur,
 #endif
 };
@@ -1043,9 +1059,10 @@ log_decline(uint32_t number, const char *why, const struct mfws_draw *d)
 static const struct pectin_draw_job g_draw_job = {
    .job = &g_batch.job, .buffers = g_batch.job.bos, .count = &g_batch.job.bo_count,
    .foreign = &g_batch.foreign.count, .second_store = &g_batch.job.color1_store, .copy = &g_batch.job.has_copy,
-   .streams = stream_buffers,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .has_room = mf_job_has_room,
+   .streams = stream_buffers, .has_room = mf_job_has_room,
+#else
+   .streams = &g_streams,
 #endif
 };
 
@@ -1136,13 +1153,13 @@ copy_blur(void *context, const struct pectin_bound *bound, struct blur_region cr
 }
 #endif
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct mf_bo **
 blur_slot(void)
 {
    return &g_slots[g_queue.slots.current].blur_uif;
 }
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct mf_surface *
 prepare_blur(void *context, const struct pectin_bound *bound, struct blur_region crop, uint32_t offset,
              struct mf_bo *bo, struct draw_params **params)
@@ -1164,10 +1181,12 @@ submit_blur(void *context)
 #endif
 
 static const struct pectin_blur_ops g_blur = {
-   .device = &g_dev, .slot = blur_slot,
+   .device = &g_dev,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
+   .slot = blur_slot, .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
    .prepare = prepare_blur, .submit = submit_blur,
+#else
+   .streams = &g_streams,
 #endif
 };
 
