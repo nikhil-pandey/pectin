@@ -57,6 +57,7 @@ impl Counters {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Times {
     wall: u64,
     thread: u64,
@@ -64,8 +65,7 @@ pub(crate) struct Times {
     system: u64,
 }
 
-#[repr(C)]
-pub(crate) struct Line {
+struct Line {
     len: u32,
     trace_next: bool,
     bytes: [u8; 1536],
@@ -81,15 +81,85 @@ const _: () = {
     assert!(offset_of!(Snapshot, sync_us) == 136);
     assert!(offset_of!(Snapshot, sync_skipped) == 164);
     assert!(size_of::<Times>() == 32 && align_of::<Times>() == 8);
-    assert!(size_of::<Line>() == 1544 && offset_of!(Line, bytes) == 5);
 };
 
-pub(crate) fn poll(sequence: u32) -> bool {
-    sequence.is_multiple_of(16)
+pub(crate) trait Output {
+    fn enabled(&self) -> bool;
+    fn open(&self) -> i32;
+    fn close(&self, fd: i32);
+    fn write(&self, fd: i32, bytes: &[u8]);
+    fn sample(&self, compare_thread: bool) -> (Times, bool);
+    fn offset(&self, address: usize) -> usize;
+    fn tracing(&self) -> bool;
+    fn set_tracing(&self, enabled: bool);
+    fn drain_trace(&self, out: &mut [u8]) -> usize;
 }
 
-pub(crate) fn recording(open: bool, lines: u32) -> bool {
-    open && lines < 20_000
+pub(crate) struct Session {
+    polls: u32,
+    lines: u32,
+    fd: i32,
+    last: Times,
+    trace: [u8; 8192 + 16],
+}
+
+impl Session {
+    pub(crate) const fn new() -> Self {
+        Self {
+            polls: 0,
+            lines: 0,
+            fd: -1,
+            last: Times {
+                wall: 0,
+                thread: 0,
+                user: 0,
+                system: 0,
+            },
+            trace: [0; 8192 + 16],
+        }
+    }
+
+    pub(crate) fn record(&mut self, counters: &Counters, output: &impl Output) {
+        let poll = self.polls.is_multiple_of(16);
+        self.polls = self.polls.wrapping_add(1);
+        if poll {
+            if output.enabled() {
+                if self.fd < 0 {
+                    self.fd = output.open();
+                    self.lines = 0;
+                    self.last.wall = 0;
+                }
+            } else if self.fd >= 0 {
+                output.close(self.fd);
+                self.fd = -1;
+            }
+        }
+        let traced = output.tracing();
+        if self.fd < 0 || self.lines >= 20_000 {
+            if traced {
+                output.set_tracing(false);
+                output.drain_trace(&mut [0; 8]);
+            }
+            return;
+        }
+        let (now, same_thread) = output.sample(self.last.wall != 0);
+        let line = counters.line(now, self.last, same_thread, traced, self.lines, |address| {
+            output.offset(address)
+        });
+        if line.len != 0 {
+            output.write(self.fd, &line.bytes[..line.len as usize]);
+            self.lines += 1;
+        }
+        if traced {
+            let end = self.trace.len() - 1;
+            let len = output.drain_trace(&mut self.trace[6..end]);
+            self.trace[..6].copy_from_slice(b"trace ");
+            self.trace[6 + len] = b'\n';
+            output.write(self.fd, &self.trace[..7 + len]);
+        }
+        output.set_tracing(line.trace_next);
+        self.last = now;
+    }
 }
 
 // Like snprintf, reserve the last byte and retain even the partial field
@@ -157,7 +227,7 @@ fn delta(current: u64, previous: u64, valid: bool) -> i64 {
 }
 
 impl Counters {
-    pub(crate) fn line(
+    fn line(
         &self,
         now: Times,
         last: Times,

@@ -5826,18 +5826,20 @@ mfcs_invalidate_bo(uint32_t handle)
 struct perf_times {
    uint64_t wall, thread, user, system;
 };
-struct perf_line {
-   uint32_t len;
-   bool trace_next;
-   uint8_t bytes[1536];
-};
-
 _Static_assert(sizeof(struct mfcs_perf_frame) == 168 && _Alignof(struct mfcs_perf_frame) == 8 &&
                offsetof(struct mfcs_perf_frame, csd_top_us) == 16 && offsetof(struct mfcs_perf_frame, csd_top_name) == 24 &&
                offsetof(struct mfcs_perf_frame, shadow_tfu_us) == 88 && offsetof(struct mfcs_perf_frame, mfrp_us) == 104 &&
                offsetof(struct mfcs_perf_frame, mfws_us) == 120 && offsetof(struct mfcs_perf_frame, sync_us) == 136 &&
                offsetof(struct mfcs_perf_frame, sync_skipped) == 164, "mfcs_perf_frame");
 _Static_assert(sizeof(struct perf_times) == 32 && _Alignof(struct perf_times) == 8, "perf_times");
+
+#if 0 /* Retain the former frame logger for upstream comparison. */
+struct perf_line {
+   uint32_t len;
+   bool trace_next;
+   uint8_t bytes[1536];
+};
+
 _Static_assert(sizeof(struct perf_line) == 1544 && offsetof(struct perf_line, bytes) == 5, "perf_line");
 
 void pectin_perf_snapshot(const struct mf_perf_counters *, struct mfcs_perf_frame *);
@@ -5930,6 +5932,84 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
       perf_frames_log(&c);
    if (out)
       pectin_perf_snapshot(&c, out);
+}
+
+#endif
+
+struct perf_io {
+   bool (*enabled)(void);
+   int (*open_log)(void);
+   int (*close_log)(int);
+   void (*write_log)(int, const uint8_t *, size_t);
+   struct perf_times (*sample)(uint64_t, bool *);
+   uintptr_t (*offset)(uintptr_t);
+};
+_Static_assert(sizeof(struct perf_io) == 48 && offsetof(struct perf_io, offset) == 40, "perf_io");
+void pectin_perf_take(struct mfcs_perf_frame *, const struct perf_io *);
+
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+static bool
+perf_enabled(void)
+{
+   struct stat st;
+   return stat(PERF_FRAMES_FLAG, &st) == 0;
+}
+
+static int
+perf_open(void)
+{
+   int fd = open(PERF_FRAMES_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
+   if (fd >= 0) {
+      Dl_info di;
+      char hdr[256];
+      bool found = dladdr((void *)perf_open, &di);
+      int n = snprintf(hdr, sizeof(hdr), "# perf_frames pid=%d image=%s base=%p (us; k: n/us(gpu us))\n",
+                       (int)getpid(), found && di.dli_fname ? di.dli_fname : "?", found ? di.dli_fbase : NULL);
+      if (n > 0 && (size_t)n < sizeof(hdr))
+         (void)write(fd, hdr, (size_t)n);
+   }
+   return fd;
+}
+
+static void
+perf_write(int fd, const uint8_t *bytes, size_t len)
+{
+   (void)write(fd, bytes, len);
+}
+
+static struct perf_times
+perf_sample(uint64_t wall, bool *compare_thread)
+{
+   /* The Rust report lock serializes this identity with the corresponding times. */
+   static pthread_t previous;
+   uint64_t thread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1000u;
+   struct rusage ru;
+   getrusage(RUSAGE_SELF, &ru);
+   uint64_t user = (uint64_t)ru.ru_utime.tv_sec * 1000000u + (uint64_t)ru.ru_utime.tv_usec;
+   uint64_t system = (uint64_t)ru.ru_stime.tv_sec * 1000000u + (uint64_t)ru.ru_stime.tv_usec;
+   *compare_thread = *compare_thread && pthread_equal(previous, pthread_self());
+   previous = pthread_self();
+   return (struct perf_times){wall, thread, user, system};
+}
+
+static uintptr_t
+perf_caller_offset(uintptr_t address)
+{
+   Dl_info di;
+   return dladdr((void *)address, &di) && di.dli_fbase ? address - (uintptr_t)di.dli_fbase : address;
+}
+
+#endif
+
+void
+mfcs_perf_take(struct mfcs_perf_frame *out)
+{
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+   static const struct perf_io io = {perf_enabled, perf_open, close, perf_write, perf_sample, perf_caller_offset};
+   pectin_perf_take(out, &io);
+#else
+   pectin_perf_take(out, NULL);
+#endif
 }
 
 #if 0 /* Retain the original client buffer wrappers from 6396074 for upstream comparison. */

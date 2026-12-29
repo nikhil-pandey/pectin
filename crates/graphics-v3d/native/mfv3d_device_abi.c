@@ -12,6 +12,7 @@
 pthread_mutex_t pectin_v3d_probe_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t pectin_v3d_bo_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t pectin_v3d_perf_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t pectin_v3d_report_lock = PTHREAD_MUTEX_INITIALIZER;
 const unsigned long pectin_v3d_get_param = DRM_IOCTL_V3D_GET_PARAM;
 const size_t pectin_v3d_info_size = sizeof(struct v3d_device_info);
 

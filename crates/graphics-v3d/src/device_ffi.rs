@@ -40,6 +40,7 @@ unsafe extern "C" {
     static mut pectin_v3d_probe_lock: c_void;
     static mut pectin_v3d_bo_lock: c_void;
     static mut pectin_v3d_perf_lock: c_void;
+    static mut pectin_v3d_report_lock: c_void;
     static pectin_v3d_get_param: c_ulong;
     static pectin_v3d_info_size: usize;
     safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
@@ -74,6 +75,7 @@ enum Lock {
     Probe,
     Buffers,
     Performance,
+    Report,
 }
 
 impl Lock {
@@ -82,6 +84,7 @@ impl Lock {
             Self::Probe => &raw mut pectin_v3d_probe_lock,
             Self::Buffers => &raw mut pectin_v3d_bo_lock,
             Self::Performance => &raw mut pectin_v3d_perf_lock,
+            Self::Report => &raw mut pectin_v3d_report_lock,
         };
         // SAFETY: These process-lifetime mutexes are initialized by C. Never
         // enter a critical section without exclusive access to its state.
@@ -542,6 +545,10 @@ pub fn tracing() -> bool {
 // SAFETY: The argument is a C bool, with no other state published by this call.
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_set_tracing(on: bool) {
+    set_tracing(on);
+}
+
+fn set_tracing(on: bool) {
     TRACING.store(on, Ordering::Relaxed);
 }
 
@@ -579,6 +586,14 @@ unsafe extern "C" fn mf_perf_trace_take(out: *mut u8, cap: usize) -> usize {
 // SAFETY: mfv3d.h permits uninitialized output and transfers no ownership.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
+    // SAFETY: Forward the native caller's optional output unchanged.
+    unsafe { take_counters(out) }
+}
+
+/// # Safety
+/// Supply null or a disjoint writable record. Preserve padding in native
+/// snapshots because device_parity compares the full counter representation.
+unsafe fn take_counters(out: *mut Counters) {
     with_frame(|frame| {
         // SAFETY: All counters accept zero bits. Copy from the locked frame
         // into disjoint output before resetting, leaving the trace untouched.
@@ -591,44 +606,91 @@ unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
     })
 }
 
+#[repr(C)]
+struct FrameIo {
+    enabled: extern "C" fn() -> bool,
+    open: extern "C" fn() -> c_int,
+    close: extern "C" fn(c_int) -> c_int,
+    write: unsafe extern "C" fn(c_int, *const u8, usize),
+    sample: unsafe extern "C" fn(u64, *mut bool) -> report::Times,
+    offset: extern "C" fn(usize) -> usize,
+}
+
+const _: () = assert!(size_of::<FrameIo>() == 48 && offset_of!(FrameIo, offset) == 40);
+
+impl report::Output for FrameIo {
+    fn enabled(&self) -> bool {
+        (self.enabled)()
+    }
+
+    fn open(&self) -> i32 {
+        (self.open)()
+    }
+
+    fn close(&self, fd: i32) {
+        (self.close)(fd);
+    }
+
+    fn write(&self, fd: i32, bytes: &[u8]) {
+        // SAFETY: perf_write borrows only this initialized slice until write returns.
+        unsafe { (self.write)(fd, bytes.as_ptr(), bytes.len()) }
+    }
+
+    fn sample(&self, mut compare_thread: bool) -> (report::Times, bool) {
+        // SAFETY: Lock::Report protects the native pthread identity and the
+        // callback updates only this initialized, exclusive comparison flag.
+        let times = unsafe { (self.sample)(now_ns() / 1000, &mut compare_thread) };
+        (times, compare_thread)
+    }
+
+    fn offset(&self, address: usize) -> usize {
+        (self.offset)(address)
+    }
+
+    fn tracing(&self) -> bool {
+        tracing()
+    }
+
+    fn set_tracing(&self, enabled: bool) {
+        set_tracing(enabled);
+    }
+
+    fn drain_trace(&self, out: &mut [u8]) -> usize {
+        with_frame(|frame| {
+            let bytes = frame.trace.take(out.len());
+            out[..bytes.len()].copy_from_slice(bytes);
+            bytes.len()
+        })
+    }
+}
+
 /// # Safety
-/// Lend immutable counters and an exclusive, aligned mfcs_perf_frame slot.
-/// The slot may be uninitialized and must be disjoint from the counters.
-// SAFETY: mfcs.c passes the local counters after mf_perf_take_reset.
+/// Supply optional exclusive storage for one mfcs_perf_frame and optionally
+/// lend the immutable synchronous diagnostics table defined in mfcs.c.
+// SAFETY: mfcs_perf_take forwards its optional result and static table.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_perf_snapshot(counters: &Counters, out: *mut report::Snapshot) {
-    // SAFETY: The caller has checked for null and supplied a full output slot.
-    unsafe { out.write(counters.snapshot()) }
-}
-
-// SAFETY: mfcs.c passes the unsigned frame sequence before incrementing it.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_perf_poll(sequence: u32) -> bool {
-    report::poll(sequence)
-}
-
-// SAFETY: The descriptor stays native. Only its open status and the count cross.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_perf_recording(open: bool, lines: u32) -> bool {
-    report::recording(open, lines)
-}
-
-/// # Safety
-/// Lend immutable counters and a synchronous offset resolver accepting any
-/// nonzero uintptr_t. Neither the counters nor the resolver are retained.
-// SAFETY: mfcs.c supplies a local snapshot and the native dladdr wrapper.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_perf_line(
-    counters: &Counters,
-    now: report::Times,
-    last: report::Times,
-    same_thread: bool,
-    traced: bool,
-    lines: u32,
-    offset: unsafe extern "C" fn(usize) -> usize,
-) -> report::Line {
-    counters.line(now, last, same_thread, traced, lines, |address| {
-        // SAFETY: The resolver only looks up nonzero opaque return addresses.
-        unsafe { offset(address) }
-    })
+unsafe extern "C" fn pectin_perf_take(out: *mut report::Snapshot, io: Option<&FrameIo>) {
+    let mut counters = core::mem::MaybeUninit::uninit();
+    // SAFETY: The local slot is exclusive and take_counters always initializes
+    // every field when its output is non-null.
+    let counters = unsafe {
+        take_counters(counters.as_mut_ptr());
+        counters.assume_init()
+    };
+    if let Some(io) = io {
+        // Keep the file session separate from the short counter/trace lock.
+        // Producers remain free to record while the OS samples clocks or writes.
+        Lock::Report.with(|| {
+            static mut SESSION: report::Session = report::Session::new();
+            let session = &raw mut SESSION;
+            // SAFETY: Only this critical section accesses SESSION. No borrow
+            // survives record and no callback re-enters the report consumer.
+            let session = unsafe { &mut *session };
+            session.record(&counters, io);
+        });
+    }
+    if !out.is_null() {
+        // SAFETY: The caller supplies one complete slot, possibly uninitialized.
+        unsafe { out.write(counters.snapshot()) }
+    }
 }
