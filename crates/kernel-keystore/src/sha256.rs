@@ -107,3 +107,34 @@ impl Sha256 {
         erase::state(self);
     }
 }
+
+#[test]
+fn known_answers() {
+    // FIPS 180-4 vectors from tests/drivers/keystore_identity_test.cpp.
+    fn check(message: &str, expected: &str) {
+        use core::fmt::Write;
+
+        let mut state = Sha256::new();
+        state.update(message.as_bytes());
+        let mut digest = [0; 32];
+        state.finish(&mut digest);
+        let mut hex = std::string::String::with_capacity(64);
+        for byte in digest {
+            write!(hex, "{byte:02x}").unwrap();
+        }
+        assert_eq!(hex, expected, "message {message:?}");
+    }
+
+    check(
+        "",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    check(
+        "abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    check(
+        "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    );
+}

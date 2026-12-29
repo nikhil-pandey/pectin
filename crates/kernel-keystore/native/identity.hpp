@@ -26,35 +26,4 @@ inline bool derive_keys(const HardwareInputs &in, BoardKeys &out) noexcept {
     return pectin_keystore_derive_keys(&in, &out);
 }
 
-#if __STDC_HOSTED__
-// Preserve the streaming interface used by the existing host SHA-256 vectors.
-struct Sha256 {
-    uint32_t h[8];
-    uint8_t buf[64];
-    uint64_t total;
-    uint32_t fill;
-};
-static_assert(sizeof(Sha256) == 112 && alignof(Sha256) == 8);
-static_assert(offsetof(Sha256, h) == 0 && offsetof(Sha256, buf) == 32);
-static_assert(offsetof(Sha256, total) == 96 && offsetof(Sha256, fill) == 104);
-
-extern "C" {
-void pectin_keystore_sha256_init(Sha256 *state) noexcept;
-void pectin_keystore_sha256_update(Sha256 *state, const void *data, size_t len) noexcept;
-void pectin_keystore_sha256_final(Sha256 *state, uint8_t *out) noexcept;
-}
-
-inline void sha256_init(Sha256 &state) noexcept {
-    pectin_keystore_sha256_init(&state);
-}
-
-inline void sha256_update(Sha256 &state, const void *data, size_t len) noexcept {
-    pectin_keystore_sha256_update(&state, data, len);
-}
-
-inline void sha256_final(Sha256 &state, uint8_t out[32]) noexcept {
-    pectin_keystore_sha256_final(&state, out);
-}
-#endif
-
 } // namespace pectin::keystore
