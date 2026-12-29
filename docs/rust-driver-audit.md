@@ -13,6 +13,11 @@ GPIO events and floating-point operand selection. The [host converter and EL1](#
 now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now assembles monitor
 timings in Rust. The native mailbox caller still reads and traverses EDID blocks.
 
+See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) for the revisions and
+checks behind the latest changes below. The source counts remain those of `78de17a`. All hardware workloads
+in this audit belong to the [final Pi pass](rust-migration.md#final-pi-verification) after the complete code
+migration and host integration.
+
 This is a source audit. The [migration record](rust-migration.md#scope-and-status) tracks integration, host evidence,
 Pi verification and [dependency retirement](rust-retirement.md) separately. The counts include inline helpers,
 templates, compile-time checks and wrappers of Rust calls. A selected definition can disappear during compilation
@@ -130,12 +135,18 @@ The table already counts these functions.
   [Rust cases](../crates/driver-display/src/scanout/tests.rs) exercise channel blending and cursor clipping
   directly. The [native fixture](../tests/drivers/scanout_host_test.cpp) keeps the C++ comparisons and exercises
   the Rust redraw path through `Displays::give`.
-- **Notifications and scanout.** In [display_hotplug.hpp](../drivers/display/display_hotplug.hpp), separate
-  `NotifyTable::find`, `find_or_add`, `register_port` and `remove` from Mach port ownership. In
-  [display_bcm2712.cpp](../drivers/display/display_bcm2712.cpp), isolate the eligibility and state changes in
-  `scanout_latched_locked`, `scanout_arm_locked`, `direct_settle_locked` and `may_draw_again_locked`. Leave
-  `send_vsync`, surface retention, the swaps lock, interrupt handling and plane publication native. Recheck
-  [scanout](../tests/drivers/scanout_host_test.cpp), missed flips, cursor movement and hot-plug on two displays.
+- **Notifications.** [Rust](../crates/driver-display/src/hotplug.rs) selects a notification client
+  slot and decides which registrations to reject, rights to release and callbacks to disarm.
+  [`NotifyTable`](../drivers/display/display_hotplug.hpp) still owns the 16 records, applies changes under the
+  lock and builds async references. [The driver](../drivers/display/display_bcm2712.cpp) releases replaced
+  or removed Mach rights after unlocking.
+- **Scanout.** [Rust](../crates/driver-display/src/scanout.rs) classifies the HVS latch result, computes plane
+  pointer words, checks that the same job owns the slot across a GPU wait and checks redraw eligibility.
+  [The driver](../drivers/display/display_bcm2712.cpp) still owns register access, barriers, plane publication,
+  locks, waits, surface retention and interrupts. Only [host builds](../crates/driver-display/src/scanout_ffi.rs)
+  export `pectin_scanout_pointer_word` and `pectin_scanout_stale` for the
+  [scanout fixture](../tests/drivers/scanout_host_test.cpp). Check missed flips, cursor movement and hot-plug
+  on two displays in the final Pi pass.
 - **Register sequences.** The plans in [`Setup::apply_checked`](../drivers/display/descriptor_setup.hpp),
   [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](../drivers/display/static_program.hpp)
   and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
@@ -144,10 +155,11 @@ The table already counts these functions.
   and the shared clock lock native. [`make_plan`](../drivers/display/board_clock.hpp) already calls Rust at
   runtime while retaining C++ constant evaluation. The four
   [included entry points](../drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
-- **Audio.** Move the runtime parts of [`nearest_cts` and `valid_n`](../drivers/display/hdmi_packets.hpp),
-  [`mai_running`, `channel_mask`, `channel_map` and `recovery_request`](../drivers/audio/hdmi_audio_bcm2712.cpp)
-  together into `driver-audio`. Preserve nearest-integer rounding and the
-  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). Extract field comparisons and ring
+- **Audio.** [Rust stream setup](../crates/driver-audio/src/format.rs) validates the clock recovery parameters,
+  rounds CTS and computes the MAI control, channel mask and map, packet and recovery words.
+  [The native caller](../drivers/audio/hdmi_audio_bcm2712.cpp) retains register programming, the original
+  [clock calculations](../drivers/display/hdmi_packets.hpp) for comparison and
+  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). Next, isolate field comparisons and ring
   bounds in [`matches` and `valid_buffer`](../drivers/audio/hdmi_audio_iokit.cpp) only after checking stream
   identity. Keep the device clock, register waits, DMA ownership and engine callbacks native. Run the
   [formats](../tests/drivers/hdmi_formats_test.cpp) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
@@ -155,7 +167,11 @@ The table already counts these functions.
 
 ### Capture, decode and GPU
 
-- **Camera.** [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
+- **Camera.** At `8c2e527`, [three direct Rust cases](../crates/driver-camera/src/tests.rs) took over IMX219
+  exposure and gain, D-PHY rate lookup and UVC string checks. Six hosted exports retired. The
+  [native fixture](../tests/drivers/cam_rp1_host_test.cpp) still checks the device interface and uses the
+  [original BT.601 calculation](../drivers/camera/cam_rp1_regs.hpp) for comparison.
+  [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
   and copy a compile-time base descriptor even on the Rust control path. Preserve the exact bytes, per-port
   identity and initialization order if moving this to `driver-camera`. Split the frame selection and timing
   decisions in [`produce_next_yuy2_frame` and `uvc_stream_pump_thread`](../drivers/camera/cam_uvc_bridge.cpp)
@@ -172,11 +188,13 @@ The table already counts these functions.
   `isolate`](../drivers/video/hevc_engine.cpp) synchronize hardware and interrupts. The
   [identity test](../tests/drivers/hevc_identity_test.cpp) cannot establish live mapping and decode parity.
   Check seek, failure and session teardown on the Pi.
-- **GPU.** Move the counter deltas, elapsed-time ratios and clamping in
-  [`update_perf_stats`](../drivers/gpu/v3d_service.cpp) to `driver-gpu`. Preserve the first sample, counter
-  rollback and overlapping renderer and tiler time. In [v3d71_hw.cpp](../drivers/gpu/v3d71_hw.cpp), isolate
-  `is_pure_tile_scratch` and the ordered, bounded handle deduplication in `include_endpoint`. Leave buffer
-  lookup, pinning, cache maintenance, `run_pair` and interrupt completion with the lock owner. The
+- **GPU.** [Rust address resolution](../crates/driver-gpu/src/memory.rs) checks the indexed buffer and byte
+  range. [Submission](../crates/driver-gpu/src/submission.rs) validates command, transfer and compute endpoints
+  for direct and queued jobs. It keeps every explicit handle in order and appends each missing implicit handle
+  once. [Native code](../drivers/gpu/v3d71_hw.cpp) supplies buffer bounds, authorizes access under the lock and
+  retains pinning, cache maintenance, `run_pair` and interrupt completion. Review `is_pure_tile_scratch` and the
+  counter deltas, elapsed-time ratios and clamping in [`update_perf_stats`](../drivers/gpu/v3d_service.cpp).
+  Preserve the first sample, counter rollback and overlapping renderer and tiler time. The
   [GPU workload](../tests/drivers/gpu_host_test.cpp) exercises [diagnostic helpers](../drivers/gpu/diagnostics.hpp)
   too. Confirm a production caller before scheduling a separate port of those benchmark functions.
 
@@ -188,7 +206,12 @@ The table already counts these functions.
   owns serialization, DMA publication and completion. The [NVMe workload](../tests/drivers/nvme_host_test.cpp)
   exercises command generation. Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)
   separately before changing queue ownership.
-- **SDHCI.** In [sdhci_bcm2712.cpp](../drivers/storage/sdhci/sdhci_bcm2712.cpp),
+- **SDHCI.** At `8c2e527`, [direct Rust tests](../crates/driver-sdhci/src/tests.rs) replaced two hosted
+  exports for the 256 current-limit inputs and the CRC-32 vector. The
+  [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
+  Test media and repaired headers still use the
+  [original checksum](../drivers/storage/sdhci/card_layout.hpp) for comparison.
+  In [sdhci_bcm2712.cpp](../drivers/storage/sdhci/sdhci_bcm2712.cpp),
   `transfer_attempts`, `step_down_locked`, `detect_card` and `init_card_pass`
   still choose transfer attempts, retuning, card presence and voltage transitions. Pass observations into
   `driver-sdhci`. Preserve the existing ADMA and PIO sequence and card-removal exits. Keep rail transitions,
@@ -229,10 +252,16 @@ The table already counts these functions.
   translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
   handles ownership. [Scalar](../crates/kernel-el1/src/float.rs) and [complex](../crates/kernel-el1/src/complex.rs)
   operations select operands and fold results in Rust. [The two native assembly calls](../crates/kernel-el1/src/instructions.rs)
-  perform arithmetic while preserving live state. The [nine EL1 bindings](../crates/kernel-el1/native/el1_bindings.c)
-  retain [kept slots](../kernel/translation/kept_sites.h),
-  [volatile flag scan](../kernel/translation/flag_sites.h), [faultable scalar access](../kernel/translation/scalar.h),
-  [lane operations](../kernel/translation/lanes.h) and [GIC register access](../kernel/translation/gic.h).
+  perform arithmetic while preserving live state. At `f99f352`, [EL1](../crates/kernel-el1/src/memory.rs)
+  switched to Rust for [FlagM slot indexing](../crates/kernel-el1/src/kept_sites.rs) and
+  [scalar transfers](../crates/kernel-el1/src/scalar.rs). A split transfer resolves both 4 KiB spans before
+  touching either. Address translation and direct-map accesses still use assembly.
+  [Root search](../kernel/runtime/root_search.cpp) and the table-size assertion retain
+  [`kept_sites.h`](../kernel/translation/kept_sites.h). The [fast path](../kernel/translation/fast_path.S) computes
+  the same index. [`scalar.h`](../kernel/translation/scalar.h) remains a comparison. The
+  [seven EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
+  [volatile flag scan](../kernel/translation/flag_sites.h), [lane operations](../kernel/translation/lanes.h)
+  and [GIC register access](../kernel/translation/gic.h).
   Keep the [x86](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h)
   references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/src/main.rs)
   and [EL1](../crates/kernel-el1/src/shim.rs) call the [shared Rust classifier](../crates/kernel-a76/src/lib.rs)

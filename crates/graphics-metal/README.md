@@ -2,8 +2,8 @@
 
 ## Device source map
 
-The [Metal plug-in](../../graphics/metal/device.m) at `78de17a` serves WindowServer and application clients.
-The first four rows run in Rust. The remaining rows identify candidates for later ports.
+The [Metal plug-in](../../graphics/metal/device.m) serves WindowServer and application clients.
+The linked operations run in Rust. The remaining rows identify candidates for later ports.
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
@@ -11,7 +11,9 @@ The first four rows run in Rust. The remaining rows identify candidates for late
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
-| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Draw classification, sampling, late store actions and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
+| `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs) | Read names and active image records, compile AIR, check pass readiness and keep barriers in order |
+| `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
+| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Sampling and binding decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder`, command buffers and queues | Deferred argument sizes, scheduling and presentation decisions | Own invocations, callbacks, locks, events and IOSurfaces |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
@@ -90,13 +92,41 @@ unsigned layer-count comparison.
 Rust chooses which samples and resolve images to store initially. An unknown action reserves backing for
 a later store. Depth and stencil textures must match the color sample count. Their sizes constrain the
 render area only after both pass validation. Objective-C retains the textures, manages buffer mirrors,
-checks the resolve format and size, and applies subsequent store changes.
+checks the resolve format and size, and applies the planner's decisions.
 
 Both branches passed all 34 [Metal host checks](../../tests/metal.sh). Temporary traces matched 366 records
 across ten workloads, including [layered passes](../../tests/metal/lay_host_test.m) and
 [multisampling](../../tests/metal/ms_host_test.m). They covered 293 attachment slots (38 populated),
 39 image selections and 34 pass descriptors. The host stops at the unavailable V3D backend. Verify actual
 stores, resolves and layered output on the 8 GB Pi 5.
+
+### Draw classification and late stores
+
+The same `PECTIN_RUST_METAL_RENDER` switch selects the encoder decisions translated from
+[device.m](../../graphics/metal/device.m) at `3d268fa`. The [draw adapter](src/draw_ffi.rs) borrows shader names
+for one call. The [classifier](src/draw.rs) reads QuartzCore stage tokens and maps the
+[image names](../../graphics/compositor/image_inputs.h) and [blend tokens](../../graphics/compositor/fragment_blend.h)
+to the codes used by the built-in renderer. Application pipelines use the same grammar to identify generic fragments.
+
+WindowServer offers eligible draws to AIR first. If AIR declines, the encoder ends the pass before following the
+planned built-in, skip or legacy path. A solid fill or procedural rim can join a pass on the same target while it
+has fewer than 16 draws. Objective-C reads the current AIR mode, checks compilation and calls `mfrp_can_join`.
+The [draw interface](native/draw.h) passes no Metal objects to Rust.
+
+The [late store planner](src/attachment.rs) distinguishes an unknown action in the descriptor from one set after
+the pass starts. A late unknown color action keeps the samples and clears the resolve. An unknown depth or
+stencil action leaves the current choice intact. A shader resolve stores the samples and disables the tile
+resolve. The encoder updates color state before calling the pass. It updates depth or stencil only after the
+pass accepts the change.
+
+Both signed bundles passed all 34 [Metal host checks](../../tests/metal.sh). Temporary comparisons used the
+[102 WindowServer records](../../tests/graphics/mfcs/qcrp_pi_constants.txt) with and without a vertex descriptor.
+All 1,632 classifications across eight environment settings and 2,506,752 draw routes matched. Another 400
+classifications matched across eight SkyLight vertex and 25 fragment names. The
+[image](../../tests/graphics/test_image_inputs.c) and [blend](../../tests/graphics/test_blend.c) workloads also
+passed with name lookup routed through Rust. Simulated pass calls matched 10,240 color, 256 depth and 256 stencil
+changes, including errors and state before and after each call. A relocatable Intel link resolved all 23 Metal
+imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 5 remain open.
 
 ### Fixed-function render lists
 

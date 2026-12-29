@@ -24,6 +24,13 @@ The [Rust Cortex-A76 instruction rules](crates/kernel-a76/src/lib.rs) translate
 [`a76.h`](kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
 Cam396's [Project Malum credit and license](third_party/licenses/cam396.txt).
 
+The [FlagM table index](crates/kernel-el1/src/kept_sites.rs) and
+[scalar memory accesses](crates/kernel-el1/src/scalar.rs) translate
+[`kept_sites.h`](kernel/translation/kept_sites.h) and [`scalar.h`](kernel/translation/scalar.h) at `3d268fa`.
+They retain the EL1 port’s Project Malum credit. The index uses the same shifts and mask as the
+[assembly handler](kernel/translation/fast_path.S). Scalar transfers that cross a page boundary resolve
+both sides before accessing memory.
+
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit). The same credit applies to the
@@ -35,6 +42,13 @@ translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. Th
 model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt). The
 [Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
 [BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp).
+
+The [Rust HDMI audio planner](crates/driver-audio/src/format.rs) translates stream setup from
+[`hdmi_audio_bcm2712.cpp`](drivers/audio/hdmi_audio_bcm2712.cpp) and clock recovery from
+[`hdmi_packets.hpp`](drivers/display/hdmi_packets.hpp) at `3d268fa`. It retains the
+[format header’s](drivers/audio/hdmi_audio_format.hpp) references to
+[Cam396’s Project Malum](https://github.com/Cam396/ProjectMalum/commit/bf11e5c) and the
+[Raspberry Pi Linux HDMI driver](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 
 Thank you to the ravynOS community and the developers of the open-source projects below.
 

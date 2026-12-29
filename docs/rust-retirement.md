@@ -1,6 +1,6 @@
 # Phase 22 · Retiring native dependencies
 
-[Changes](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
+[Changes](#changes-after-3d268fa) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
 [Graphics](#graphics-and-diagnostics) · [CPU](#cpu-and-rosetta) ·
 [Drivers](#drivers-and-platform) · [Metal](#metal) · [Sign-off](#verification-and-sign-off)
 
@@ -20,9 +20,9 @@ contain active code, a required adapter and a comparison after one of its operat
    and parity harness. Trace the separate driver and VideoToolbox uses of HEVC layout. Check the Stage 1
    consumer of a driver header before changing its default branch. Finish each group through the relevant
    tests, build tools and packaged artifact before starting unrelated work.
-3. **Split the remaining mixed units by operation.** Start with a decision that has observable outputs, such as
-   the full EDID mode list or a late Metal store action. Compare the complete result, including the first error
-   and side-effect order. Leave device access, callbacks and ownership with their verified native caller.
+3. **Split the remaining mixed units by operation.** Use the EDID mode list and late Metal store actions as
+   examples. Compare the complete result, including the first error and side-effect order. Leave device access,
+   callbacks and ownership with their verified native caller.
 4. **Defer all Pi checks until the entire code migration and host checks are complete.** During each port,
    record the pending workload and continue with the next port. In the final hardware pass on the 8 GB Pi 5,
    begin with root selection, both USB controllers, login and restart.
@@ -58,16 +58,40 @@ The [graphics suite](../tests/graphics.sh) separately compares the two launchers
 The simulator’s Pi check is **N/A**. The [live diagnostic](../crates/tools-gpu-test/native/gpu_test_abi.c)
 uses IOKit. Verify hardware submission, completion and readback separately.
 
-These changes follow `9c4c52b`. See the [integrated checks](rust-migration.md#continuous-retirement-and-direct-rust-calls)
+### Changes after 3d268fa
+
+See [host integration](rust-migration.md#host-integration-after-3d268fa) for the revisions tested together.
+The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
+after the entire code migration and host integration.
+
+| Operation | Rust owner and changed dependency | Remaining consumer or check |
+| --- | --- | --- |
+| [EL1 table indexing](../crates/kernel-el1/src/kept_sites.rs) and [scalar access](../crates/kernel-el1/src/scalar.rs) | [Rust memory handling](../crates/kernel-el1/src/memory.rs) retired `el1_kept_slot`, `el1_scalar_access` and the C resolver callback. Seven native bindings remain. The [host comparison](../tests/cpu/platform.c) uses `pectin_scalar_access` for 96 store/load pairs and 11 split failures in each direction. All four QEMU workloads passed. | [Root search](../kernel/runtime/root_search.cpp) and [the binding size check](../crates/kernel-el1/native/el1_bindings.c) retain `kept_sites.h`. [Assembly](../kernel/translation/fast_path.S) keeps the same index. C comparisons retain `scalar.h`. Verify table startup, user faults, return and translated execution on the Pi. |
+| [Camera](../crates/driver-camera/src/tests.rs) and [SDHCI](../crates/driver-sdhci/src/tests.rs) fixtures | Five direct Rust tests cover exposure and gain, D-PHY rates, USB strings, current limits and the checksum vector. Removed six camera and two SDHCI test exports used at 25 and seven sites respectively. All 12 targets passed in each host profile. | Native fixtures still check [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](../drivers/storage/sdhci/card_layout.hpp) independently. Keep the 15 calls to `pectin_camera_i2c_transfer`, `pectin_camera_standby` and `pectin_camera_nv12` for invalid inputs, interrupted writes and geometry. Camera and card checks stay open. |
+| [NVMe](../crates/driver-nvme/src/tests.rs), [Wi-Fi](../crates/driver-wifi/src/tests.rs) and [mailbox](../tests/drivers/mailbox_host_test.cpp) fixtures | Removed six hosted exports used at 22 direct sites. Rust checks queue creation, status decoding, CMD53 fields and channel width directly. The mailbox fixture exercises MHz saturation through `Policy::update`. All 26 targets passed per profile. | Keep native comparisons for startup, retries, CIS callbacks, transfers, channel records and the original clock assertion. No hardware dependency for test wiring. Live storage, radio and firmware checks remain open. |
+| [HDMI stream setup](../crates/driver-audio/src/format.rs) | `pectin_audio_stream_words` selects the channel layout, MAI control, packet and clock recovery words. The ARM64 object checks covered all 25 imports. [The slot workload](../tests/drivers/hdmi_audio_slot_test.cpp) matched all 835,240 simulated write attempts. | The [audio format](../drivers/audio/hdmi_audio_format.hpp) and [packet](../drivers/display/hdmi_packets.hpp) headers retain compile-time checks and comparisons. The [driver](../drivers/audio/hdmi_audio_bcm2712.cpp) owns clocks, waits and register writes. Verify playback through link and rate changes and teardown. |
+| [Display notifications](../crates/driver-display/src/hotplug.rs) and [scanout](../crates/driver-display/src/scanout.rs) | Rust plans registrations, releases, HVS latching, address words, job matching and redraws. Five new kernel interfaces and two hosted restrictions leave 107 freestanding exports after [P088](issues/fixed/088-display-client.md). | [The fixture](../tests/drivers/scanout_host_test.cpp) still needs `pectin_scanout_pointer_word` and `pectin_scanout_stale`. Native code retains [port rights](../drivers/display/display_hotplug.hpp), [locking, GPU waits and register access](../drivers/display/display_bcm2712.cpp). Verify live hot-plug, vblank and redraws. |
+| [GPU address lookup](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | `pectin_gpu_endpoints` replaces `pectin_gpu_command_spans`, `pectin_gpu_lookup` and `pectin_gpu_contains` for direct and queued CL, TFU and CSD requests. The freestanding archive defines 20 GPU exports. A host comparison matched 6,069 direct and 35,836 queued decisions through cache synchronization with simulated hardware. | [Indexed lookup tests](../tests/drivers/gpu_host_test.cpp) still need hosted `pectin_gpu_resolve`. [Native code](../drivers/gpu/v3d71_hw.cpp) retains bounds reads, ownership checks, locking, pinning, rollback and cache handling. Verify live submissions and recovery. |
+| [AIR pointer phi nodes](../crates/graphics-air/src/llvm/ir/flow.rs) | [Rust](../crates/graphics-air/src/air2nir/pointer.rs) orders pointer queries and selects offset, selector and Boolean locals. Only the [reflection fixture](../tests/graphics/reflect/fixtures.c) imports `mf_air_query_pointer` through [the test archive](../crates/graphics-air/BUILD.bazel). | [`air2nir.c`](../graphics/compiler/air2nir.c) retains the original sequence, Mesa tables and graph storage. `pectin_air_record_pointer_phi` updates the native cache and emits loads. Verify translated shaders in live scenes. |
+| [Texture shadow copies](../crates/graphics-compiler/src/shadow.rs) | Direct Rust queue and [receipt](../crates/graphics-compiler/src/resources/retirement.rs) calls replace the `rp_copy_step` dispatch. [Rust](../crates/graphics-compiler/src/shadow_ffi.rs) publishes only after successful fills. The [pass fixture](../tests/graphics/pass/parity.c) uses `pectin_retire_pass`. Removing `pectin_pass_receipt` reduced compiler `pectin_*` imports from 174 to 173. | [`mfcs.c`](../graphics/compiler/mfcs.c) needs `pectin_shadow_finish` for synchronous failures and `pectin_pass_queues` for scheduling. Native code owns the lock, acquire loads, storage waits, submission and TFU transfer. Verify live reuse and retirement. |
+| [Compositor upload allocation](../crates/graphics-compositor/src/drawing.rs) | Rust snapshots the slot after admission and replay. The [pool](../crates/graphics-compositor/src/storage_ffi.rs) calls [the wait routine](../crates/graphics-compositor/src/flight_ffi.rs) directly. Removed `upload_buffer` and `pectin_allocate_upload`. The 13 ARM64 native objects now import 74 Rust names, down from 75. All 27 targets passed in each profile. | [`mfws.c`](../graphics/compositor/mfws.c) still owns the lock, buffer creation and release. Pooled job setup and blur need `wait_slot_locked` and `pectin_wait_slot`. Verify rotation and completion under WindowServer on the Pi. Intel execution remains open. |
+| [Metal draw classification](../crates/graphics-metal/src/draw.rs) and [late stores](../crates/graphics-metal/src/attachment.rs) | `PECTIN_RUST_METAL_RENDER` selects Rust for WindowServer routing, fragment recognition, AIR eligibility and late color, depth and stencil decisions. With stub callbacks, both branches matched 10,752 late stores, 1,632 classifications and 2,506,752 routes across [102 rows](../tests/graphics/mfcs/qcrp_pi_constants.txt). | [`device.m`](../graphics/metal/device.m) retains the comparison, pass ownership, callbacks, stores and errors. [Image input](../graphics/compositor/image_inputs.h) and [blend](../graphics/compositor/fragment_blend.h) codes remain shared. All 34 Metal checks passed per signed bundle. Verify rendering, resolve and store behavior on the Pi. |
+| [Installer write planning](../crates/tools-installer/src/plan.rs) | [Source installs](../tools/prepare/layout.py) use Rust to coalesce sparse APFS extents and order `writes.json`, including on runtime cache hits. Both implementations matched on 222 sparse cases and 42 write entries across six file-backed assemblies. | [Python](../tools/prepare/apfs.py) still discovers allocated ranges. The explicit `--runtime` path needs `prebuilt_write_plan` and `apfs.extents`. Keep [Swift](../tools/prepare/Sources/PectinSetup/) consent, range checks and transfers. Physical installation, readback, eject and Pi boot remain open. |
+| [Installer source key](../tools/prepare/prepare.py) | With Intel support on and off, 26B131 excludes 116 exact paths. These cover 83 native inputs including `scalar.h`, 30 Rust test files, both EL1 and EL2 `host.rs` modules and the [GPU diagnostic](../crates/graphics-v3d/src/diagnostic.rs). | The key still includes mixed files with inline tests, both new EL1 modules, `kept_sites.h`, camera and SDHCI production headers and the Wi-Fi generator. Restore any excluded path when a production caller returns. |
+
+### Changes from 9c4c52b through 53dfe21
+
+See the [integrated checks](rust-migration.md#continuous-retirement-and-direct-rust-calls)
 for the revisions tested together. Compare the [baseline imports](rust-ffi.md#driver-imports) and
 [test consumers](rust-ffi.md#test-dependencies) with the rows below before acting on the older inventory.
 
-**Kernel driver exports.** The last 15 [comparison helpers](rust-ffi.md#hosted-helpers) outside both driver
-selections now build only for hosts. They cover nine camera operations, two SDHCI operations, two Wi-Fi operations,
-one audio check and one mailbox conversion. Seven test executables still call these helpers at 66 direct branch
-sites. The 27 freestanding archives now define exactly the 493 names selected across the
-[full and synthetic drivers](rust-migration.md#current-driver-interfaces). Hosted archives retain 520 names,
-including all 27 used only by host workloads. This change leaves the C and C++ sources and Pi checks intact.
+**Kernel driver exports at `53dfe21`.** This change restricted the last 15
+[comparison helpers](rust-ffi.md#hosted-helpers) outside both driver selections to host builds. They covered
+nine camera operations, two SDHCI operations, two Wi-Fi operations, one audio check and one mailbox conversion.
+Seven test executables called these helpers at 66 direct branch sites. The 27 freestanding archives defined
+exactly the 493 names selected across the
+[full and synthetic drivers](rust-migration.md#freestanding-driver-exports-and-uvc-payloads). Hosted archives
+retained 520 names, including 27 used only by host workloads.
 
 | Operation | Dependency removed or restricted | Remaining consumer or check |
 | --- | --- | --- |

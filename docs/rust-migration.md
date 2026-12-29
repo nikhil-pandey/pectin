@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#freestanding-driver-exports-and-uvc-payloads)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#host-integration-after-3d268fa)
 
 ## Non-negotiable rules
 
@@ -44,20 +44,20 @@
 ### What's migrated
 
 The production build uses Rust across the original C map, driver policies, part of the Metal device and the
-boot image builder. Source builds use Rust for GPT and BOOT generation. **C and C++ still ship.** The maps
+boot image builder. Source builds use Rust for GPT, BOOT generation and write planning. **C and C++ still ship.** The maps
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 28, 2026 · [`53dfe21`](#freestanding-driver-exports-and-uvc-payloads) · macOS 27.2.1 (26B131)**
+**December 28, 2026 · [`6201eaf`](#host-integration-after-3d268fa) · macOS 27.2.1 (26B131)**
 
 | Measure | Current evidence |
 | --- | --- |
 | Original C map | 38/38 wired and host verified. [2/38 retired](#host-comparisons-and-retired-dependencies) with Pi N/A for the host translator and V3D simulator. 0/36 verified on the reference Pi. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 45 packages and 522 Rust files, including tests |
-| Tests | [274/274 targets in each of three profiles](#integrated-checks-and-open-gates), including 21 unit targets with 98 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
-| Driver interfaces | [All 493 freestanding names selected](#current-driver-interfaces). The full driver requests 492, the synthetic driver 457. All 27 additional names in the 520 hosted exports have test callers. |
+| Rust workspace | 45 packages and 529 Rust files, including tests |
+| Tests | [275/275 targets in each of three profiles](#integrated-checks-and-open-gates), including 22 unit targets with 105 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
+| Driver interfaces | [The full driver requests 494 names and the synthetic driver 459](#current-driver-interfaces). The 47 test executables use all 16 hosted helpers outside the combined selection of 495. |
 | Hardware | Earlier 4 GB Pi 5 login and SSH. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) remain open. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -67,18 +67,18 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | --- | --- | --- |
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and close the Rust instrumentation gap |
 | 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing and session calls | Live provider callbacks, playback, seek and teardown on the Pi |
-| 5–8 | V3D including cache teardown, AIR/NIR, compositor surface damage and GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
-| 9 | Host and EL1 A76 instruction selection, EL1 and EL2, flags, rounding, load extension, floating-point operands, IRQ ownership and Rosetta hook | Kept slots, live exception paths and translated applications |
+| 5–8 | V3D cache teardown, AIR pointer lowering, deferred texture copies, compositor damage and upload waits, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
+| 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
 | 11–12 | Fan polling, sensors, clock, load and rail sampling, LED, identity, RP1 and firmware reply parsing | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses including direct I²C timing, target discovery, serial policy, NVRAM, journal edits, kernel runtime, USB, Ethernet and Bluetooth | Device loopbacks, persistence, USB boot and pairing |
-| 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI audio and hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
+| 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI stream setup and clock recovery, hardware HEVC decisions | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT, shared block I/O, NVMe and SDHCI policies | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
-| 18 | EDID mode lists, scanout, GPU memory, jobs and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
+| 18 | EDID modes, notification clients, scanout latching and redraws, GPU buffer lookup, job validation and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO, scan, join, network records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptor checks, views, transfers and initial render attachments | [Draw decisions and command encoding](../crates/graphics-metal/README.md#device-source-map) |
-| 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT and per-drive settings for source builds | [Write planning, publication and packaging](rust-host-tools.md#next-independent-steps) |
-| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. All [27 test helpers](#current-driver-interfaces) are hosted only. | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
+| 20 | Fixed shader recipes, arm64e packaging, texture layout, allocation, descriptors, views, transfers, attachments, draw classification and late stores | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
+| 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings and ordered writes for source builds | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
+| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Tracked [16 remaining hosted helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
 
@@ -90,9 +90,9 @@ and 1,653 in [graphics, media, tools and crate adapters](rust-native-audit.md). 
 helpers and templates. The audits identify another 554 and 558 comparison sites respectively. Treat them as a
 dated inventory. Update the relevant group when a caller moves and record deltas in the [integration record](#integration-and-test-record).
 
-| Sources at [`53dfe21`](#freestanding-driver-exports-and-uvc-payloads) | Outside `tests/` | Under `tests/` | Long-term ownership |
+| Sources at [`6201eaf`](#host-integration-after-3d268fa) | Outside `tests/` | Under `tests/` | Long-term ownership |
 | --- | ---: | ---: | --- |
-| Rust | 522 | 0 | Portable implementations and crate-local tests |
+| Rust | 529 | 0 | Portable implementations and crate-local tests |
 | C / C++ | 52 / 64 | 144 / 52 | Framework, compiler and IOKit adapters, native ABI checks and retained upstream sources |
 | Objective-C | 1 | 72 | Metal selectors, object lifetimes, blocks and client integration |
 | Assembly | 8 | 3 | [Exception entry, register contracts, exact instruction layout and independent probes](rust-native-audit.md#assembly) |
@@ -149,18 +149,27 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Preserve scripted session callbacks, native device records and independent command decoding.
 - [x] Restrict the [last 15 test helpers](#freestanding-driver-exports-and-uvc-payloads) in freestanding driver
       archives to hosted builds. Verify the UVC payload copies and inspect both complete driver links.
+- [x] Move [EL1 kept slots and scalar access](#host-integration-after-3d268fa) to Rust. Keep the table size
+      assertion and compare split accesses, including failures before the first write.
+- [x] Run camera and SDHCI calculations directly in Rust. Retain native argument, layout and callback checks
+      and independent C++ calculations for the image and partition workloads.
+- [x] Call the upload pool and slot waits directly from the compositor. Preserve the owner during replay.
+- [x] Group AIR pointer queries and move deferred copy receipts and cache updates into Rust.
+- [x] Compare HDMI stream setup and GPU job validation. Keep buffer authorization and hardware access native.
+- [x] Plan display notifications and scanout latching in Rust. Keep send rights and register access native.
+- [x] Retire redundant NVMe, Wi-Fi and mailbox test calls. Keep controller and firmware comparisons.
+- [x] Compare Metal draw classification and late store actions against the native renderer.
+- [x] Compare sparse extents and ordered writes for source and prebuilt installations using regular files.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
-      owners. Compare GPU endpoint checks and compositor storage waits before changing lock or callback boundaries.
-- [ ] Move repeated camera and SDHCI calculations into direct Rust workloads where the
-      [hosted callers](rust-ffi.md#hosted-helpers) allow it. Keep native layout and error checks.
+      owners. Check RTC mailbox writes and V3D shader traversal before changing lock or callback boundaries.
 - [ ] Recheck both GPU launchers with UBSan on the [Mesa decoder](issues/open/086-mesa-packet-shift.md)
       after the upstream shift is corrected. Compare the logs and command dumps.
-- [ ] Compare [write-plan extents and ordering](rust-host-tools.md#next-independent-steps). Keep the independent
-      Swift bounds checks. Move publication with the parent callers.
-- [ ] Compare [draw classification and late store actions](../crates/graphics-metal/README.md#device-source-map).
-      Investigate [P083](issues/open/083-metal-attachment-layers.md) separately.
+- [ ] Move [output publication](rust-host-tools.md#next-independent-steps) with its callers. Keep the Swift
+      bounds checks independent and preserve the cancellation and permission checks.
+- [ ] Trace [render command encoding](../crates/graphics-metal/README.md#device-source-map). Investigate
+      [P083](issues/open/083-metal-attachment-layers.md) separately.
 - [ ] Verify the hosted ARM64 synthetic link on the tested revision. Qualify Rust sanitizer support before
       changing the stable compiler pin. Keep native sanitizer coverage in the meantime.
 
@@ -242,11 +251,16 @@ flowchart TD
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Cache["5 · Direct shader cache teardown"]
     Cache --> Code
+    C --> AirPointers["6 · AIR pointer queries and temporary selection"]
+    AirPointers --> Code
+    C --> ShadowCopy["6 · Deferred texture copies and receipts"]
+    ShadowCopy --> Code
     C --> Diagnostic["5 and 8 · Shared V3D buffers, surfaces and transfers"]
     Diagnostic --> Code
     C --> CpuOps["9 · Flags, rounding, load extension and IRQ ownership"]
     CpuOps --> FloatOperands["9 · Scalar and complex operands"]
-    FloatOperands --> Code
+    FloatOperands --> Access["9 · Kept slots and scalar memory access"]
+    Access --> Code
     C --> A76["9 · Shared A76 instruction selection"]
     A76 --> Code
     A76 --> HostOnly["9 · Original host.c retired<br/>Pi check inapplicable"]
@@ -286,10 +300,15 @@ flowchart TD
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
     Media --> UvcPayload["16 · UVC control and bulk payload copies"]
     UvcPayload --> Code
+    Media --> AudioWords["16 · HDMI stream and clock recovery words"]
+    AudioWords --> Code
     Media --> Disks["17 · Boot selection, NVMe and SDHCI"]
     Disks --> Drivers["18 · Display and GPU policies"]
     Drivers --> EdidModes["18 · EDID mode lists and preferred timing"]
-    EdidModes --> Code
+    EdidModes --> Notify["18 · Notification clients, latching and redraws"]
+    Notify --> Code
+    Drivers --> GpuEndpoints["18 · GPU endpoints and implicit handles"]
+    GpuEndpoints --> Code
     Drivers --> Radio["19 · Wi-Fi, SDIO and macOS network records"]
     Radio --> RadioBoot["15 and 19 · Radio boot data and firmware checks"]
     RadioBoot --> Code
@@ -300,9 +319,11 @@ flowchart TD
     MetalTexture --> Views["20 · Descriptor checks and texture views"]
     Views --> Blits["20 · Transfer plans and mip selection"]
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
-    AttachmentPlan --> Metal["20 · Draw decisions and command encoders"]
+    AttachmentPlan --> Draws["20 · Draw classification and late stores"]
+    Draws --> Metal["20 · Remaining command encoder work"]
     C --> Damage["7 · Compositor surface damage"]
-    Damage --> Code
+    Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
+    UploadWait --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Image layout and payload transfers"]
     ImageLayout --> DeviceTree["21 · Apple device tree and Stage 1 index"]
@@ -310,13 +331,15 @@ flowchart TD
     Bank --> Code
     Resources --> Settings["21 · Per-drive boot settings for source builds"]
     Settings --> DriveMap["21 · Primary and backup GPT for source builds"]
-    DriveMap --> Host["21 · Write planning and remaining host tools"]
+    DriveMap --> WriteOrder["21 · Sparse extents and ordered writes"]
+    WriteOrder --> Host["21 · Publication and remaining host tools"]
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · All 493 freestanding names selected<br/>27 additional helpers hosted only"]
-    DriverExports --> Coverage["Remaining workloads and FFI review"]
-    Cleanup --> SourceKey["21–22 · Exclude obsolete installer inputs<br/>Track the Wi-Fi generator"]
+    Fixtures --> DriverExports["22 · 495 distinct names across both driver links"]
+    DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
+    DirectCases --> Coverage["Remaining workloads and FFI review"]
+    Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
     Metal --> Code
@@ -353,6 +376,8 @@ flowchart TD
     class Deprecate,Inventory,Cleanup ongoing
     class Sizing,Sessions,Cache,Diagnostic,A76,HostOnly,Simulator,I2cTiming,EdidModes integrated
     class Fixtures,DriverExports,UvcPayload integrated
+    class Access,Draws,UploadWait,WriteOrder integrated
+    class AirPointers,ShadowCopy,AudioWords,GpuEndpoints,Notify,DirectCases integrated
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
@@ -680,7 +705,7 @@ applicable target checks and retirement.
 ```mermaid
 flowchart TD
     Installer[Installer or manual build] --> Translate["Host instruction translation<br/>Original host.c retired · Pi N/A"]
-    Installer --> Fingerprint[Runtime source key including Wi-Fi generator]
+    Installer --> Fingerprint[Runtime source key excluding comparison and test files]
     Translate -.-> HostStdio[Stream I/O and error status]
     Translate --> A76[Shared Cortex-A76 instruction selection]
     EL1 --> A76
@@ -690,7 +715,11 @@ flowchart TD
     Installer --> AppleTree[Apple device tree and property index]
     Installer --> DriveSettings[Per-drive root, logging, UART and fan settings]
     Installer --> DriveGpt[Protective MBR, GPT headers and partition arrays]
-    DriveGpt --> WritePlan[Ordered drive writes]
+    DriveGpt --> WritePlan[Ordered source installation writes]
+    SparseRanges[APFS data and hole offsets] --> Extents[Coalesce sparse extents]
+    Extents --> WritePlan
+    WritePlan --> SwiftWriter[Swift checks, consent and disk I/O]
+    Prebuilt[Prebuilt runtime and Python write plan] --> SwiftWriter
     BootFiles --> WritePlan
     DriveSettings --> BootFiles[Staged BOOT files]
     Boot --> BootFiles
@@ -701,6 +730,9 @@ flowchart TD
     Boot --> EL2[Resident EL2 services]
     EL2 --> EL1[EL1 controller and shim]
     EL1 --> CpuMath[FlagM, rounding and scalar extension]
+    EL1 --> KeptSlot[FlagM table index]
+    EL1 --> ScalarAccess[Resolve and transfer scalar spans]
+    ScalarTest[Native scalar fixture] --> ScalarAccess
     EL1 --> FloatInputs[Scalar and complex floating-point operands]
     FloatInputs --> FloatAsm[Native arithmetic and live register state]
     EL1 --> IrqOwner[Interrupt ownership]
@@ -808,6 +840,7 @@ flowchart TD
     CameraPolicy -->|Native camera setup| BusTiming
     CameraPolicy --> UvcPayload[Bounded UVC control and bulk payload copies]
     Drivers --> HdmiAudio[Audio formats, transport, volume and packet loans]
+    HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
     Drivers --> CodecPolicy[Decoder identity, address and submission checks]
     CodecPolicy --> Check
     RootLookup --> BootDisk[Boot arguments, tree traversal and partition selection]
@@ -818,12 +851,18 @@ flowchart TD
     BlockIo --> NvmePolicy[NVMe commands, queues, PRPs and reports]
     BlockIo --> SdPolicy[SDHCI commands, card layout and bus negotiation]
     Display --> MonitorPolicy[Hot-plug, EDID, HDR and modes]
+    MonitorPolicy --> Notify[Plan notification slots and port releases]
+    Notify --> PortOwner[Native Mach send rights and callbacks]
     Mailbox --> EdidBlocks[Read and walk EDID blocks]
     EdidBlocks --> EdidModes[Merge timings, select preference and add high rates]
     EdidModes --> MonitorPolicy
     MonitorPolicy --> HdmiLink[Timing, clocks, planes and HDMI packets]
     Display --> FramePolicy[Scanout, cursor, colors and swaps]
+    FramePolicy --> Latch[HVS latch, address words and redraw eligibility]
+    Latch --> JobMatch[Direct job match before and after waiting]
     Drivers --> GpuPolicy[V3D memory, submission, completion and recovery]
+    GpuPolicy --> GpuEndpoints[Validate CL, TFU and CSD endpoints]
+    GpuEndpoints --> GpuOwner[Native authorization, pinning and rollback]
     GpuPolicy --> Display
     Drivers --> Sdio[SDIO, firmware and control frames]
     Sdio --> TreeView
@@ -838,13 +877,17 @@ flowchart TD
     TxRings --> WifiInspection[Freestanding Wi-Fi ABI inspection]
     TxRings --> PacketsNative[Native endpoint lock, packet storage and completion]
     Drivers -.-> DriverAbi[Native device and kernel adapters]
-    DriverCases[Native driver workloads] --> HostHelpers[15 more helpers restricted to hosted builds]
+    DriverCases[Native driver workloads] --> HostHelpers[16 hosted helpers outside both driver links]
     HostHelpers --> CameraPolicy
     HostHelpers --> HdmiAudio
-    HostHelpers --> SdPolicy
-    HostHelpers --> Sdio
-    HostHelpers --> AppleWifi
-    HostHelpers --> Property
+    HostHelpers --> FramePolicy
+    HostHelpers --> GpuEndpoints
+    DirectCases[Direct Rust workloads] --> CameraPolicy
+    DirectCases --> SdPolicy
+    DirectCases --> NvmePolicy
+    DirectCases --> Sdio
+    DirectCases --> AppleWifi
+    DriverCases --> Property
     Installer --> Metal[Metal plug-in]
     Metal --> FixedShaders[Fixed V3D shader recipes]
     Metal --> Slice[Arm64e slice preparation]
@@ -853,6 +896,8 @@ flowchart TD
     MipChain --> Views[Descriptor checks and texture view offsets]
     Views --> BlitPlan[CPU transfer layout, mip runs and blit ranges]
     Views --> RenderAttachments[Image, store, resolve, samples and pass extent]
+    RenderAttachments --> LateStores[Late color, depth and stencil stores]
+    Metal --> DrawClass[Shader name parsing and draw classification]
     FixedShaders -.-> FixedNative[Mesa compiler and NIR builders]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
@@ -867,6 +912,8 @@ flowchart TD
     Flow --> Unroll[Private array loop unrolling]
     Flow --> WideInt[64-bit arithmetic pass order and convergence]
     AIR --> Pointers[Pointer roots and nullability]
+    Flow --> PhiPlan[Pointer queries and phi temporary selection]
+    PhiPlan --> Pointers
     AIR --> Analysis[LLVM type and use analysis]
     AIR --> AirTextures[Texture operations and size queries]
     AirTextures --> InlineSlots[Deduplicate inline samplers]
@@ -966,6 +1013,8 @@ flowchart TD
     AcquireTexture --> ShadowOrder[Acquire, fill and release texture copies]
     Shadow --> Transfers[Mip copy order and synchronization]
     Transfers --> CopyShadows[Deferred copies, earlier readers and cache publication]
+    CopyShadows --> CopyReceipt[Direct queue and receipt decisions]
+    CopyReceipt --> CachePublish[Refresh pinned entries after storage waits and fill]
     Shadow --> JobViews[In-job texture copy reuse and capacity]
     Shadow --> Resources[Job pools and buffer conflicts]
     Resources --> PoolSizes[In-flight limits and command buffer sizes]
@@ -1051,6 +1100,9 @@ flowchart TD
     Params --> Upload[Surface layout and upload]
     Upload --> UploadSync[Plane copies, upload pools and synchronization]
     UploadSync --> Storage[Buffer selection and snapshot reuse]
+    Drawing --> UploadOwner[Upload owner after admission and replay]
+    UploadOwner --> Storage
+    Storage -->|Direct Rust call| Slots
     Storage --> V3D
     Device --> Queue[IOKit GPU queue]
     Device --> FrameReport[Metal frame counters and diagnostic sampling]
@@ -1093,7 +1145,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,PaceReference,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,HostHelpers comparison
+    class DriverCases,HostHelpers,DirectCases,ScalarTest comparison
     classDef moved fill:#1f6feb,color:#fff
     class HostStdio moved
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -1101,6 +1153,8 @@ flowchart TD
     class UsbAbi,EthernetAbi,H4Abi,DriverAbi,FixedNative moved
     classDef integrated fill:#238636,color:#fff
     class A76,EdidModes,Sizing,CacheFree,CheckIes,GpuBuffers,UvcPayload integrated
+    class KeptSlot,ScalarAccess,DrawClass,LateStores,UploadOwner,WritePlan,Extents integrated
+    class AudioWords,GpuEndpoints,PhiPlan,CopyReceipt,CachePublish,Notify,Latch,JobMatch integrated
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
     class DriveGpt,FloatInputs,PollSample,ClockGuard,GpioEvents,RenderAttachments integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
@@ -1175,15 +1229,15 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `llvm/` and `nir/` | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/pointer.rs`, `llvm/` and `nir/` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `shadow.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `drawing.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `drawing.rs`, `storage.rs`, `flight.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
-| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
+| 9 | `kernel/translation/el1_shim.c` | `kernel-el1/src/shim.rs`, `kept_sites.rs`, `scalar.rs`, `memory.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/float_path.c` | `kernel-el1/src/entry.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/unaligned.c` | `kernel-el1/src/unaligned.rs`, `user_access.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/shim/el2.c` | `kernel-el2/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1217,9 +1271,9 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth) and [follow-up work](#integration-and-test-record) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
-| 20. Metal | [Build tools](#metal-build-tools) and [texture and blit plans](#installer-firmware-cpu-and-metal-transfers) host verified | Continue render and command encoder work. Check the signed plug-in with WindowServer and apps. |
-| 21. Host tools | [Boot image and source installer settings](#installer-firmware-cpu-and-metal-transfers) and [partition layout](#partition-maps-render-attachments-and-driver-events) host verified | Compare write ordering and qualify installation and serial output on the Pi. |
-| 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [freestanding export checks](#freestanding-driver-exports-and-uvc-payloads) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
+| 20. Metal | [Build tools](#metal-build-tools), [texture and blit plans](#installer-firmware-cpu-and-metal-transfers), [draw and store decisions](#host-integration-after-3d268fa) host verified | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
+| 21. Host tools | [Source settings](#installer-firmware-cpu-and-metal-transfers), [partition layout](#partition-maps-render-attachments-and-driver-events) and [write order](#host-integration-after-3d268fa) host verified | Review publication and packaging. Qualify installation and serial output in the final Pi pass. |
+| 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [integrated host checks](#host-integration-after-3d268fa) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
 ### Apple silicon host verification
 
@@ -2800,20 +2854,21 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp` and transmit decisions in `eth_rp1_macb.cpp` | [driver-ethernet](../crates/driver-ethernet/src/ring.rs) | ✓ | ✓ | ✓ | — | — |
 | 15 | [BlueTool command assembly, replies and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [driver-bluetooth](../crates/driver-bluetooth/src/h4.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image and UVC | ✓ | ✓ | ✓ | — | — |
-| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp` and DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format, transport, volume and loan | ✓ | ✓ | ✓ | — | — |
+| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format, transport, stream words, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
 | 16 | [HEVC probe](../drivers/video/hevc_probe.hpp), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, address and submission | ✓ | ✓ | ✓ | — | — |
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, `block_io.hpp`, `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments, tree walk, GPT and block I/O | ✓ | ✓ | ✓ | — | — |
 | 17 | [NVMe](../drivers/storage/nvme/) · controller, queue, host memory, physical pages, identification, SMART and retry policy | [driver-nvme](../crates/driver-nvme/src/) · corresponding modules and native queue adapter | ✓ | ✓ | ✓ | — | — |
 | 17 | [SDHCI](../drivers/storage/sdhci/) · bus negotiation, command order, transfer layout, card layout and identity reporting | [driver-sdhci](../crates/driver-sdhci/src/) · bus, command, transfer, card layout and identity | ✓ | ✓ | ✓ | — | — |
-| 18 | [Monitor and mode table](../drivers/display/display_bcm2712.cpp), `display_hotplug.hpp`, `display_firmware_scanout.hpp`, `monitor_controller.hpp`, fixed DDC requests, detailed timings, EDID extensions, sink capabilities and HDR | [driver-display](../crates/driver-display/src/) · hotplug, modes, DDC, EDID and HDR | ✓ | ✓ | ✓ | — | — |
+| 18 | [Monitor and mode table](../drivers/display/display_bcm2712.cpp), [notification clients](../drivers/display/display_hotplug.hpp), `display_firmware_scanout.hpp`, `monitor_controller.hpp`, fixed DDC requests, detailed timings, EDID extensions, sink capabilities and HDR | [driver-display](../crates/driver-display/src/) · hotplug, port release plans, modes, DDC, EDID and HDR | ✓ | ✓ | ✓ | — | — |
 | 18 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp) · EDID timing lists, preferences, reduced blanking and high rates | [driver-display mode assembly](../crates/driver-display/src/modes/edid.rs) and [native interface](../crates/driver-display/native/edid_modes.hpp) | ✓ | ✓ | ✓ | — | — |
 | 18 | [HDMI session](../drivers/display/display_session.hpp) · board clocks, timing, plane geometry, HVS channel, output signal, TMDS link, AVI and storage checks | [driver-display link](../crates/driver-display/src/link.rs) | ✓ | ✓ | ✓ | — | — |
-| 18 | [Scanout](../drivers/display/scanout.hpp), software frames, cursor, HVS planes and sample grids, swaps, overscan, text console, tint and transfer policy | [driver-display scanout](../crates/driver-display/src/scanout.rs) | ✓ | ✓ | ✓ | — | — |
-| 18 | [GPU](../drivers/gpu/) · page arena and tables, address index, buffer use, job queue, completion, recovery, conversion, display mapping and submission | [driver-gpu](../crates/driver-gpu/src/) · memory, queue, recovery and submission | ✓ | ✓ | ✓ | — | — |
+| 18 | [Scanout](../drivers/display/scanout.hpp), software frames, cursor, HVS planes, latch and redraw checks, job matching, sample grids, swaps, overscan, text console, tint and transfer policy | [driver-display scanout](../crates/driver-display/src/scanout.rs) | ✓ | ✓ | ✓ | — | — |
+| 18 | [GPU](../drivers/gpu/) · page arena and tables, address index, buffer use, job queue, completion, recovery, conversion, display mapping and submission | [driver-gpu](../crates/driver-gpu/src/) · memory, queue, recovery, endpoint checks and implicit handles | ✓ | ✓ | ✓ | — | — |
 | 19 | [SDIO](../drivers/wifi/sdio_protocol.hpp), `sdio_bcm2712.cpp`, backplane, firmware, board FDT, NVRAM, SDPCM, BCDC and link credit | [driver-wifi](../crates/driver-wifi/src/) · SDIO, firmware and control | ✓ | ✓ | ✓ | — | — |
 | 19 | [Scan](../drivers/wifi/cyw43455_scan.hpp), `cyw43455_station.hpp`, `wifi_io80211_26b131.hpp`, native channels, WCL scan and join, scan events and Skywalk bounds | [driver-wifi](../crates/driver-wifi/src/) · station, reports and Apple interfaces | ✓ | ✓ | ✓ | — | — |
 | 20 | [Fixed program compiler](../graphics/metal/shaders/compile.cpp) and `recipes.hpp` | [graphics-metal](../crates/graphics-metal/src/) · pipeline list, recipes, NIR requests and record encoding | ✓ | ✓ | ✓ | — | — |
 | 20 | [Slice command](../graphics/metal/packaging/slice.cpp) and `slice.hpp` | [graphics-metal](../crates/graphics-metal/src/slice.rs) · Mach-O conversion and [command](../crates/graphics-metal/src/main.rs) | ✓ | ✓ | ✓ | — | — |
+| 20 | [Device](../graphics/metal/device.m) · draw classification, AIR eligibility and late store actions | [graphics-metal draw routing](../crates/graphics-metal/src/draw.rs) and [attachment plans](../crates/graphics-metal/src/attachment.rs) | ✓ | ✓ | ✓ | — | — |
 
 ### Driver and Metal verification
 
@@ -2896,8 +2951,8 @@ The [Mesa adapters](../crates/graphics-metal/native/) own private compiler repre
 
 ### Integration and test record
 
-See [freestanding driver exports and UVC payloads](#freestanding-driver-exports-and-uvc-payloads) for the current
-totals and [continuous retirement and direct Rust calls](#continuous-retirement-and-direct-rust-calls)
+See [host integration after `3d268fa`](#host-integration-after-3d268fa) for the current
+totals and [freestanding driver exports and UVC payloads](#freestanding-driver-exports-and-uvc-payloads)
 for the previous run. Historical counts describe the named revision. Source links open the current files.
 
 **December 28, 2026, through `47e1dc1`.** The source audits use `78de17a`. The integration run includes the
@@ -2919,12 +2974,15 @@ separately from the hardware behavior they exercise.
 
 #### Which tests use FFI?
 
-The [current run](#integrated-checks-and-open-gates) covers 98 Rust test functions across 21 unit targets,
-up from [95 across 19](#validation-at-f9007ad). Count the interface by following the caller.
+The [current run](#integrated-checks-and-open-gates) covers 105 Rust test functions across 22 unit targets,
+up from [98 across 21](#integrated-checks-at-53dfe21). Count the interface by following the caller.
 
 - The [eleven power cases](../crates/driver-power/src/tests.rs) call Rust directly, including the decimal
   formatter. The [slice](../crates/graphics-metal/src/slice/tests.rs) and
   [HEVC layout](../crates/hevc-commands/src/layout/tests.rs) cases also call Rust directly.
+- The seven additional [camera](../crates/driver-camera/src/tests.rs), [SDHCI](../crates/driver-sdhci/src/tests.rs)
+  and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases exercise Rust directly. Native comparisons still
+  cover the surrounding operations, including bad arguments and callbacks.
 - The [RTC null checks](../crates/driver-rtc/src/tests.rs) deliberately call C ABI functions implemented in Rust.
   The [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) supplies Rust callbacks with C linkage.
 - The paired scalar and complex [CPU workloads](../tests/cpu/BUILD.bazel) call Rust through hosted C symbols
@@ -3281,7 +3339,7 @@ uses each interface. A retired test bridge does not sign off the driver or devic
 | 5 · `39e83ec` | [Device teardown](../graphics/v3d/mfv3d_device.c) | [Rust device](../crates/graphics-v3d/src/device_ffi.rs) frees the [shader cache](../crates/graphics-v3d/src/shader/sys.rs) before compiler destruction. Only [device parity](../tests/graphics/device_mesa.c) needs the native stub. | Pending |
 | 5, 8 · `ee0ab1a` | [GPU diagnostic](../tools/graphics/gpu_test/gpu_test.c) buffers and transfers | [Rust device harness](../crates/tools-gpu-test/src/ffi/device.rs) uses [V3D directly](../crates/graphics-v3d/src/diagnostic.rs). Signal recovery, Mesa records and command decoding remain native. | Pending |
 | 9 · `af8a591` | [Host conversion](../kernel/translation/host.c) | [Converter](../crates/tools-cpu-translate/src/main.rs) and [kernel-a76](../crates/kernel-a76/src/lib.rs) use kernel image rules. [Four stdio helpers](../crates/tools-cpu-translate/native/host_abi.c) retain stream semantics. | N/A |
-| 9 · `af8a591` | [Application instruction selection](../kernel/translation/a76.h) | [EL1](../crates/kernel-el1/src/shim.rs) calls the same Rust library with application rules. [Nine native bindings](../crates/kernel-el1/native/el1_bindings.c) retain GIC, vector, kept-slot, flag-site and scalar access. | Pending |
+| 9 · `af8a591` | [Application instruction selection](../kernel/translation/a76.h) | [EL1](../crates/kernel-el1/src/shim.rs) calls the same Rust library with application rules. [Nine native bindings](../crates/kernel-el1/native/el1_bindings.c) supplied GIC, vector, kept-slot, flag-site and scalar access at this revision. | Pending |
 | 13 · `fb9ba98` | [DesignWare timing](../drivers/i2c/designware.hpp) | [Header transactions](../crates/driver-i2c/src/transaction.rs) compute timing directly under the existing lock. [Camera setup](../crates/driver-camera/native/rp1.hpp) retains the timing import. | Pending |
 | 18 · `85db49b` | [Mailbox mode assembly](../platform/bcm2712/vc_mailbox.cpp) | [Rust timing list](../crates/driver-display/src/modes/edid.rs) owns ordering, preference, duplicate handling and rate synthesis. The native caller retains raw block traversal, storage and I/O. | Pending |
 
@@ -3421,7 +3479,7 @@ in place. The [baseline inventory](rust-ffi.md#hosted-helpers) lists the exact n
 | 17 | [Card checksum](../crates/driver-sdhci/src/ffi.rs) and [current limit](../crates/driver-sdhci/src/ffi/bus.rs) | [Partitions](../tests/drivers/partition_host_test.cpp) and [SDHCI](../tests/drivers/sdhci_host_test.cpp) | 2 | 7 |
 | 19 | [CMD53](../crates/driver-wifi/src/ffi.rs) and [channel width](../crates/driver-wifi/src/apple_ffi.rs) | [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) | 2 | 16 |
 
-The camera also limits [`nv12`](../crates/driver-camera/src/image.rs) and
+The camera also limited [`nv12`](../crates/driver-camera/src/image.rs) and
 [`register_gain`](../crates/driver-camera/src/sensor.rs) to hosted builds. Changing the export set exposed
 [P087](issues/fixed/087-camera-copy.md) during the full driver build. The compiler emitted two calls to a
 freestanding `memcpy` that used XNU's reserved x18. At `746b260`, a bounded
@@ -3430,11 +3488,11 @@ and bulk payloads within the packet after its 12-byte header. Both camera object
 48-byte copy routine with no `memcpy` or x18 use. Keep the object check while
 [P082](issues/open/082-reserved-register.md) remains open.
 
-#### Current driver interfaces
+#### Driver interfaces at 53dfe21
 
-The [27 freestanding archives](rust-ffi.md#reproduce-the-inventory) now define **exactly the 493 names**
-requested across the two driver builds. The 520 hosted names include another 27 test helpers. The 47
-release executables still branch directly to 427 names, reaching all 27 hosted helpers at 106 sites.
+The [27 freestanding archives](rust-ffi.md#reproduce-the-inventory) defined **exactly the 493 names**
+requested across the two driver builds. The 520 hosted names included another 27 test helpers. The 47
+release executables branched directly to 427 names, reaching all 27 hosted helpers at 106 sites.
 The native objects, selected names and direct branch counts matched [`ee0ab1a`](#driver-interfaces-at-ee0ab1a).
 Only the camera and Wi-Fi Rust code changed in the linked objects.
 
@@ -3443,10 +3501,10 @@ Only the camera and Wi-Fi Rust code changed in the linked objects.
 | Full 26B131 with native Wi-Fi | 492 | 489 | 1 | 801 | 527,976 |
 | Local synthetic driver | 457 | 456 | 1 | 728 | 496,100 |
 
-The full driver still drops `pectin_wifi_pack_sae_tx` and `pectin_wifi_wcl_channel` during final linking.
-Only the synthetic build requests `pectin_wifi_dhcp_frame`. Check both selections before removing an interface.
+The full driver dropped `pectin_wifi_pack_sae_tx` and `pectin_wifi_wcl_channel` during final linking.
+Only the synthetic build requested `pectin_wifi_dhcp_frame`. Check both selections before removing an interface.
 
-#### Integrated checks and open gates
+#### Integrated checks at 53dfe21
 
 All **274 targets passed in each of the default, release and native sanitizer profiles** without test result
 reuse. The [test mix](#integrated-checks-at-ee0ab1a) still includes 98 Rust tests across 21 unit targets.
@@ -3468,10 +3526,142 @@ and live device checks remain open. On the 8 GB Pi 5, check UVC streaming and
 [DMA slot reuse](issues/open/076-camera-frame-ownership.md) separately. No original C path advanced its
 hardware or retirement status in this step.
 
+### Host integration after 3d268fa
+
+**December 28, 2026 · `6201eaf` · macOS 27.3 (26C62) on Apple silicon · 27.2.1 (26B131) target.**
+The [Phase 22 ledger](rust-retirement.md#changes-after-3d268fa) tracks the consumers of each interface.
+These changes leave all original C and C++ paths in place. No hardware check ran or advanced a retirement.
+Complete migration, host validation and production integration before the [final Pi pass](#final-pi-verification).
+
+#### File map and native responsibilities
+
+| Phase and revision | Source operation | Rust implementation | Remaining native responsibility |
+| --- | --- | --- | --- |
+| 6 · `f476de9` | [AIR pointer phi nodes](../graphics/compiler/air2nir.c) | [LLVM control flow](../crates/graphics-air/src/llvm/ir/flow.rs) and [pointer lowering](../crates/graphics-air/src/air2nir/pointer.rs) | Fresh Mesa visited sets, lazy value lookup, registration and loads |
+| 6 · `7c8c501` | [Deferred texture copies](../graphics/compiler/mfcs.c) | [Copy order](../crates/graphics-compiler/src/shadow.rs), [receipts](../crates/graphics-compiler/src/resources/retirement.rs) and [cache publication](../crates/graphics-compiler/src/shadow/cache.rs) | Lock, acquire loads, queue mutation, storage waits and timed TFU fills |
+| 7 · `8858e67` | [Compositor uploads](../graphics/compositor/mfws.c) | [Draw admission](../crates/graphics-compositor/src/drawing.rs), [upload pool](../crates/graphics-compositor/src/storage_ffi.rs) and [slot waits](../crates/graphics-compositor/src/flight_ffi.rs) | Lock, buffer creation and destruction, queue failure recovery and wait callbacks for other pools and blur |
+| 9 · `f99f352` | [Kept slots](../kernel/translation/kept_sites.h) and [scalar access](../kernel/translation/scalar.h) | [Slot index](../crates/kernel-el1/src/kept_sites.rs) and [scalar transfers](../crates/kernel-el1/src/scalar.rs) in [EL1 memory handling](../crates/kernel-el1/src/memory.rs) | [Table allocation](../kernel/runtime/root_search.cpp), [assembly lookup](../kernel/translation/fast_path.S), size assertion and faultable access |
+| 12, 17, 19 · `9ab2ad9` | [Mailbox](../tests/drivers/mailbox_host_test.cpp), [NVMe](../tests/drivers/nvme_host_test.cpp), [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
+| 16 · `1c42bd4` | [HDMI packet calculations](../drivers/display/hdmi_packets.hpp) and [stream setup](../drivers/audio/hdmi_audio_bcm2712.cpp) | [Audio format and clock recovery](../crates/driver-audio/src/format.rs) | PCM records, clock reads, stream ownership, register order, waits and DMA |
+| 16, 17 · `8c2e527` | [Camera](../tests/drivers/cam_rp1_host_test.cpp), [SDHCI](../tests/drivers/sdhci_host_test.cpp) and [partition](../tests/drivers/partition_host_test.cpp) workloads | [Three camera](../crates/driver-camera/src/tests.rs) and [two SDHCI](../crates/driver-sdhci/src/tests.rs) cases | [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](../drivers/storage/sdhci/card_layout.hpp) comparisons, record layout, invalid inputs and callback failures |
+| 18 · `35e6f56` | [GPU address lookup](../drivers/gpu/address_index.hpp) and [job validation](../drivers/gpu/v3d71_hw.cpp) | [Memory ranges](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | Bounds reads, ownership checks, locks, pinning, rollback and cache synchronization |
+| 18 · `6201eaf` | [Notification clients](../drivers/display/display_hotplug.hpp) and [scanout](../drivers/display/display_bcm2712.cpp) | [Client actions and release masks](../crates/driver-display/src/hotplug.rs), [latches, job matching and redraws](../crates/driver-display/src/scanout.rs) | Send rights, asynchronous callbacks, locks, GPU waits, register access, barriers and plane publication |
+| 20 · `32c19ce` | [Metal draw routing and late stores](../graphics/metal/device.m) | [Draw classification](../crates/graphics-metal/src/draw.rs) and [attachment actions](../crates/graphics-metal/src/attachment.rs) | Read descriptors and configuration, retain resources, compile AIR, check pass joins and report errors |
+| 21 · `d64f361` | [Sparse ranges](../tools/prepare/apfs.py) and [write order](../tools/prepare/layout.py) | [Write plan](../crates/tools-installer/src/plan.rs) on source installations, including runtime cache hits | Python discovers allocated ranges, publishes files and plans explicit `--runtime` installations. [Swift](../tools/prepare/Sources/PectinSetup/) validates bounds, obtains consent and writes. |
+
+#### Comparisons against 3d268fa
+
+- **AIR.** Rust groups pointer queries for nulls, a single root and candidate roots, then chooses offset,
+  predicate and selector temporaries. The instrumented builds matched 70 NIR graphs totaling 100,080 bytes
+  after lowering jumps and before conversion to SSA. Both modes compiled 33 SkyLight functions each.
+  The linked pair and command dump matched. The separate [pointer workload](../crates/graphics-air/BUILD.bazel)
+  retained `mf_air_query_pointer` for 9,252 walks over 16 modules. All 19,780 lowering cases passed.
+- **Deferred texture copies.** Rust reads 16 bytes of state per slot and calls the queue and receipt code
+  directly. The [adapter](../crates/graphics-compiler/src/shadow_ffi.rs) borrows pinned entries after storage
+  waits and again after fill. It publishes each result before advancing the cursor on success. The
+  [pass fixture](../tests/graphics/pass/parity.c) now checks the receipt returned by `pectin_retire_pass`.
+  The nine targets passed in each profile, including 256 retirement traces, 2,048 waits and idle queries,
+  202,752 texture lookups and 2,520 mip stores.
+- **Compositor.** Rust records the upload slot after admission and replay. Removing the `upload_buffer`
+  callback and `pectin_allocate_upload` reduced the native imports from the compositor from 75 to 74.
+  [Drawing parity](../tests/graphics/drawing_parity.c) used the real allocator. All 27 targets passed per
+  profile. The host checks covered 12,288 sequences, 131 shared jobs and 2,723 NIR comparisons. The offline
+  workload rotated eight buffers over 24 large draws and reused all 115 shaders from disk. Live asynchronous
+  waits remain open.
+- **EL1.** Rust resolves every required 4 KiB span before transferring a scalar. Removing `el1_kept_slot`,
+  `el1_scalar_access` and the C resolver callback left [seven native bindings](../crates/kernel-el1/native/el1_bindings.c).
+  The [platform fixture](../tests/cpu/platform.c) calls the twelfth hosted export, `pectin_scalar_access`.
+  It checked 96 store and load pairs and 11 split failures in each direction. Equivalent C and Rust index
+  calculations generated the same four instructions. All four QEMU workloads passed.
+- **Camera and storage.** The five direct tests checked exposure, gain and reverse conversion, all 1,421
+  D-PHY rates from 80 through 1,500 and both out-of-range neighbors, the USB string descriptor, all 256
+  CMD6 current values and the CRC-32 of `123456789`. Six camera exports and two SDHCI exports accounted
+  for 32 removed branch sites. Camera tests retain 15 calls to `i2c_transfer`, `standby` and `nv12` through
+  the [native ABI](../crates/driver-camera/src/ffi.rs). All 12 targets passed per profile.
+- **NVMe, Wi-Fi and mailbox.** Direct NVMe cases already covered queue setup and all 65,536 statuses.
+  Two Wi-Fi cases cover 11 CMD53 examples, 8,192 writes and three channel widths. The mailbox fixture
+  reaches MHz saturation through the production clock request. These changes removed six hosted exports
+  and 22 direct call sites. All 26 targets passed per profile.
+- **HDMI audio.** All six words returned by `pectin_audio_stream_words` matched across 20,665,008
+  combinations of seven rates, three layouts, 12 clocks and 82,004 values of N. This included 9,582 ties
+  rounded upward. The [slot workload](../tests/drivers/hdmi_audio_slot_test.cpp) matched 835,240 simulated
+  register write attempts, including 28,430 MAI starts and 27,758 clock recovery starts.
+- **GPU.** `pectin_gpu_endpoints` replaces the command span, index lookup and containment calls. The
+  [hosted lookup fixture](../tests/drivers/gpu_host_test.cpp) retains `pectin_gpu_resolve`. With hardware
+  and locks simulated, native ASan and UBSan runs matched 6,069 direct and 35,836 queued CL, TFU and CSD
+  decisions. All 34,662 rejected queue requests preserved pin counts, including 1,023 rollbacks. All 378
+  cache synchronization traces followed unlock.
+- **Display.** The [hot-plug workload](../tests/drivers/hotplug_host_test.cpp) matched 180 checks for
+  monitor identity, registration, replacement and slot reuse. Six paired workloads matched, including
+  five scanout and five KMS groups. The first complete ARM64 link caught a bounds panic path in registration
+  and a ten-byte EDID copy that used x18. Checked port lookup and inlining the identity reader fixed
+  [P088](issues/fixed/088-display-client.md). Both display objects retained 107 exports with no panic
+  handler, `memcpy` or x18 use. The [compiler warning](issues/open/082-reserved-register.md) remains open.
+  A separate comparison of the locked paths matched 125,577,600 bytes of state, returns and ordered callbacks
+  across 384,000 cases. These covered 196,608 latch decisions, 20,736 arm requests, 768 checks of direct
+  jobs around waits and 165,888 redraw decisions. The harness simulated register access, clocks and barriers.
+- **Metal.** [Classification and late store](../crates/graphics-metal/README.md#draw-classification-and-late-stores)
+  comparisons matched 1,632 classifications from the [102 application records](../tests/graphics/mfcs/qcrp_pi_constants.txt),
+  400 SkyLight combinations, 10,752 late store records and 2,506,752 WindowServer draw routes. Stub callbacks
+  recorded compile, join and pass-end order. Both signed builds passed the 34 Metal host workloads. A relocatable
+  Intel link resolved all 23 Metal imports. Intel execution remains open.
+- **Write planning.** The [installer comparison](../crates/tools-installer/README.md) matched 222 sparse
+  cases, including the 1 MiB gap limit. Six file-backed assemblies produced 42 identical entries per path
+  after normalizing temporary names. Both paths kept iBoot and system data ahead of FAT, the backup GPT
+  and the final primary write with the cleared store. A forced planning failure left `writes.json` absent
+  and stopped preparation.
+- **Runtime key.** At `c0dc4da`, both Intel settings excluded [116 exact paths](rust-host-tools.md#runtime-source-key).
+  These comprise 83 native files, 30 Rust test sources, the two hosted CPU modules and the GPU diagnostic.
+  The key retains both Rust EL1 modules and `kept_sites.h` because native code checks the table size.
+  The original scalar header now serves comparisons only.
+
+#### Current driver interfaces
+
+Compare [`53dfe21`](#driver-interfaces-at-53dfe21) and `6201eaf` with the [same filters](rust-ffi.md#reproduce-the-inventory).
+Both driver builds gained one audio and five display imports and replaced three GPU names with one.
+Two scanout exports moved to hosted builds. The combined selection rose from 493 to **495 distinct names**,
+exactly matching the definitions in the 27 freestanding archives.
+
+| AArch64 build | Selected names | Linked functions | Linked data | Direct branch sites | Code bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full 26B131 with native Wi-Fi | 494 | 491 | 1 | 801 | 529,096 |
+| Local synthetic driver | 459 | 458 | 1 | 728 | 497,252 |
+
+The full driver still drops `pectin_wifi_pack_sae_tx` and `pectin_wifi_wcl_channel` at final link.
+The 27 hosted archives define 511 names, down from 520. The 47 release test executables branch to 414
+names, including all 16 outside the two driver selections at 92 sites. The table groups these 16 by caller.
+
+| Hosted operation | Names | Direct sites |
+| --- | ---: | ---: |
+| HDMI speaker layout | 1 | 2 |
+| Camera transfer, standby and NV12 | 3 | 15 |
+| Monitor identity, HDR and SDR pointers, scanout and frame checks | 8 | 42 |
+| Indexed GPU lookup | 1 | 30 |
+| Keystore SHA-256 streaming | 3 | 3 |
+
+#### Integrated checks and open gates
+
+All **275 targets passed in each of the default, release and native sanitizer profiles** with test result
+reuse disabled. Each profile ran 45 Clippy, 45 rustfmt, 22 unit targets with 105 Rust tests and 163 external
+targets. All 32 freestanding targets built. The [supplemental Mesa failure](issues/open/086-mesa-packet-shift.md),
+Rust sanitizer coverage and hosted ARM64 CI verification remain open.
+
+Across 13 native ARM64 objects and six Rust archives, the [Metal bundle](rust-ffi.md#metal-bundle)
+resolved **416 native imports from Rust** and **371 Rust imports from native code**, up from 413 and 370.
+Native code requested one fewer name from each of AIR, compiler and compositor, and six more from Metal.
+AIR now calls `pectin_air_record_pointer_phi` in the native builder. These counts describe static references.
+
+Two builds matched the [26B131 translation digest](../kernel/interfaces/26B131.json) and produced identical
+EL1, dispatch, driver ELF and kernelcache bytes. EL1 used 15,552 bytes plus 380 for coherency, leaving 452
+bytes free. Dispatch used 40 bytes separately. Both builds verified two Metal slices and 18,897 signature
+records. Both 16 KiB NVRAM properties matched. The device tree and index matched across 48 variants with
+39,120 locations. Only the random seed differed in the 82,917,184-byte boot images. The installer passed
+11 Swift and 25 Python checks. One Python check required the unavailable Rosetta package.
+
 ### Remaining native work and hardware gates
 
-These results cover the mapped decisions. They do not establish parity for every function in a mixed driver.
-Track [Phase 22 dependency changes](rust-retirement.md) separately from the corresponding 8 GB Pi 5 checks.
+These results cover individual decisions in mixed drivers. Track [Phase 22 dependency changes](rust-retirement.md)
+throughout migration. Start the 8 GB Pi 5 checks only after all code migration and host integration are complete.
 Record the 26B131 boot drive, firmware, RAM, peripherals and workload each time.
 
 | Area | Native responsibility or further review | Reference board check |

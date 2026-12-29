@@ -12,13 +12,16 @@ Rust grid calculation. Metal uses Rust for texture allocation, descriptor checks
 The [transfer planner](../crates/graphics-metal/README.md#texture-transfers)
 checks blit regions, strides and mip selection. [Render-pass setup](../crates/graphics-metal/README.md#application-render-pass-attachments)
 now selects images and initial store and resolve actions, checks sample counts and bounds the render area.
-Check [layer-count arithmetic](issues/open/083-metal-attachment-layers.md) separately. Next compare draw
-classification and late store actions in the [Metal device](../crates/graphics-metal/README.md#device-source-map).
-The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has nine functions after the arithmetic,
-interrupt, floating-point and A76 ports. Four [host bindings](../crates/tools-cpu-translate/native/host_abi.c)
-remain for standard I/O. See [current comparison consumers](#current-comparison-consumers) for graphics and HEVC.
-Keep [Pi verification and retirement](rust-migration.md#verification-checklist-for-each-port) separate.
-The tables below describe source and build selection at `78de17a` for macOS 27.2.1 (26B131).
+The [Metal device](#metal-headers) also calls Rust for late stores and WindowServer draw decisions.
+The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has seven functions after the
+[kept-slot and scalar ports](rust-driver-audit.md#early-boot-and-cpu-support). Four
+[host bindings](../crates/tools-cpu-translate/native/host_abi.c) remain for standard I/O.
+
+The tables retain the counts at `78de17a` for macOS 27.2.1 (26B131). See the
+[current comparison consumers](#current-comparison-consumers) and
+[host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) for later changes.
+Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
+are complete. Keep hardware-dependent retirement open.
 
 ## Scope and counts
 
@@ -71,6 +74,20 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+The [Rust block emitter](../crates/graphics-air/src/llvm/ir/flow.rs) handles pointer PHIs through
+[pointer analysis](../crates/graphics-air/src/air2nir/pointer.rs). It selects a common root or candidate set,
+handles all-null inputs and requests offset, candidate and non-null locals as needed.
+[`air2nir.c`](../graphics/compiler/air2nir.c) owns the value cache, creates a fresh visited set per query,
+records the PHI and emits the loads at the current NIR cursor. The standalone `mf_air_query_pointer` export
+belongs to the [pointer comparison](../crates/graphics-air/BUILD.bazel). Review non-pointer emission separately.
+
+For render-pass shadow uploads, [Rust](../crates/graphics-compiler/src/shadow.rs) checks earlier readers of
+the same destination, requests their submission receipts and decides whether to queue the transfer or wait.
+A wait can retire earlier passes. The [adapter](../crates/graphics-compiler/src/shadow_ffi.rs) reads the pinned
+entry's dirty levels after that wait and updates them only after a successful fill.
+[`mfcs.c`](../graphics/compiler/mfcs.c) owns the lock, storage pins, atomic receipt reads, storage waits and
+TFU submissions. The separate `shadow_acquire_step` callback still needs review.
+
 The following ranges identify consecutive groups of definitions in source order at the baseline. They include
 both the remaining decisions and the native code that applies decisions already made by Rust.
 
@@ -93,6 +110,12 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 
 ## V3D and the compositor
 
+At `8858e67`, [draw preparation](../crates/graphics-compositor/src/drawing.rs) began taking a snapshot of the
+upload slot after admission and clear replay. [The allocator](../crates/graphics-compositor/src/storage_ffi.rs)
+now calls [the slot wait](../crates/graphics-compositor/src/flight_ffi.rs) directly in Rust. A wait can change
+the recording, so queue and recording borrows end before it starts. [`mfws.c`](../graphics/compositor/mfws.c)
+retains the lock, buffer creation and destruction, and the native wait entry for pooled jobs and blur.
+
 | Source and owner | Definitions | Work and existing checks |
 | --- | ---: | --- |
 | [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../graphics/metal/renderer/pass.h) uses the same calculation through `pectin_grid` with 256. Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
@@ -103,9 +126,18 @@ Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving an
 
 ## Metal headers
 
-The [plug-in](../graphics/metal/device.m) sees 227 header and fragment definitions. The 168 below belong to
-`graphics-metal`. The other 59 are the grid, eight BC helpers and 50 compositor definitions, including seven
-from `mfws.h`. Count these at their source paths only.
+At the baseline, the [plug-in](../graphics/metal/device.m) saw 227 header and fragment definitions.
+The 168 below belong to `graphics-metal`. The other 59 are the grid, eight BC helpers and 50 compositor
+definitions, including seven from `mfws.h`. Count these at their source paths only.
+
+- **Late store actions.** [Rust](../crates/graphics-metal/src/attachment.rs) decides whether to ignore, reject
+  or apply color, depth and stencil actions. It distinguishes shader and tile-buffer resolves. Objective-C
+  retains the attachment objects, applies the changes to the live pass and reports errors. Check
+  [layer-count arithmetic](issues/open/083-metal-attachment-layers.md) independently.
+- **WindowServer draws.** [Rust](../crates/graphics-metal/src/draw.rs) classifies shader names, interprets
+  QuartzCore fragment names and decides which draws may use AIR, join a pass or use a built-in path.
+  [The encoder](../graphics/metal/device.m) still owns pipeline creation, the final readiness check, resource
+  bindings and submission. Review command encoding and application render passes separately.
 
 | Headers under [graphics/metal](../graphics/metal/) | Definitions | Portable operation and native constraint |
 | --- | ---: | --- |
@@ -121,7 +153,7 @@ does not exercise cache visibility, WindowServer timing, hot-plug or the rendere
 ## Native code inside crates
 
 Moving an adapter changes its owner. Its contents still need review. The 14 C files under `crates/*/native/`
-include these distinct interfaces.
+at the baseline included these distinct interfaces.
 
 | Owner | Definitions | Keep at the interface and inspect separately |
 | --- | ---: | --- |
@@ -135,8 +167,8 @@ include these distinct interfaces.
 
 ### C++ headers in crates
 
-The driver configurations select 316 definitions under `driver-*`, 21 under `platform-*` and three under
-`kernel-*`. Of these 340, 297 contain a `pectin_*` call, counting matches to `\bpectin_\w+\s*\(` inside
+At the baseline, the driver configurations selected 316 definitions under `driver-*`, 21 under `platform-*` and
+three under `kernel-*`. Of these 340, 297 contained a `pectin_*` call, counting matches to `\bpectin_\w+\s*\(` inside
 the function body. Many wrappers still perform work around that call. Review those operations with the crate owner.
 
 | Starting points | Remaining decision or constraint |
@@ -150,6 +182,11 @@ At `78de17a`, the seven extra definitions included `default_params`, `cap_index`
 [native fixture](../tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
 stopped needing these four wrappers. The other three
 [hosted streaming wrappers](../crates/kernel-keystore/native/identity.hpp) still serve the identity workload.
+
+At `8c2e527`, [camera](../crates/driver-camera/src/tests.rs) and [SDHCI](../crates/driver-sdhci/src/tests.rs)
+cases moved to five direct Rust tests. The [native driver audit](rust-driver-audit.md#capture-decode-and-gpu)
+tracks the remaining camera and GPU boundaries. See [storage](rust-driver-audit.md#storage-and-networking)
+for the independent card checks.
 
 ## Retained comparisons
 
