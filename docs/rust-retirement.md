@@ -143,6 +143,10 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Surface and copy planning](../crates/graphics-metal/README.md#windowserver-surface-bindings) | At `d11b3e3` and `00a5ce1`, Rust took over backing selection, clipping and vertex generation. | Check live imports, view aliases, damage and presentation. |
 | [Compiler storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs) | At `a723d2e`, two production exports replaced six. Three survive only in comparisons. | Check eviction, final unpin and backend changes with active queues. |
 | [AIR signatures and flow](../crates/graphics-air/src/air2nir/interface/bindings.rs) | At `bed5201` and `e0c0164`, Rust took over binding, diagnostics, fast math and phi publication. | Keep the native LLVM and Mesa adapters. Check application shader behavior. |
+| [Pipeline references](../crates/graphics-compiler/src/render_ffi/lifetime.rs) | At `70203b4`, eight operations left production and two entries replaced them. | Verify worker takeover, cancellation and deferred destruction under load. |
+| [SD bus negotiation](../crates/driver-sdhci/src/bus.rs) | At `4c656cf`, the host control export retired and negotiation uses the clock helper directly. | Verify 400 kHz startup, UHS selection, tuning and retries. |
+| [Display color programs](../crates/graphics-compositor/src/color/display.rs) | At `82e4070`, Rust took over scanout tint decoding, tone, matrix and YCC conversion. | Verify SDR, HDR, contrast and inversion on both displays. |
+| [NVMe startup](../crates/driver-nvme/src/controller.rs) | At `48fbc1f`, readiness and cursor initialization became direct Rust calls. | Verify reset, queue creation and failure recovery. |
 
 ### Changes after d970067
 

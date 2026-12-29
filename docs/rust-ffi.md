@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `48fbc1f`.** The 26 driver archives agree on 499 project names
+across hosted Bazel, freestanding Bazel and freestanding Cargo. At `4c656cf`, SD negotiation stopped
+calling `pectin_sdhci_host_control`. At `48fbc1f`, NVMe startup stopped calling `pectin_nvme_settled`.
+Neither name appears in the hosted or freestanding sets. See [driver callback tables](#driver-callback-tables).
+
 **December 29, 2026 · Linux ARM64 · `a10e5d7`.** All 26 driver archives have the same 501 project names
 in hosted Bazel, bare-metal Bazel and bare-metal Cargo builds.
 At `1fe7d57`, [storage requests](../crates/driver-storage/src/block.rs)
@@ -37,7 +42,7 @@ At `21171d7`, both sets defined 508 distinct project names.
 `pectin_hevc_window` with `pectin_hevc_next`. Four new [audio operations](../crates/driver-audio/src/ffi.rs)
 serve the native stream interface, covering format, changes, buffer bounds and speaker channels.
 
-The [Metal device](../crates/graphics-metal/README.md) imports all 36 production Metal symbols on both
+At `21171d7`, the [Metal device](../crates/graphics-metal/README.md) imported all 36 Metal symbols on both
 Darwin targets. Only the [transfer comparison](../crates/graphics-metal/src/transfer_ffi/comparison.rs)
 adds `pectin_metal_block_range`. The AIR, compiler, combined compositor, Metal and ARM64 provider
 archives showed no C imports satisfied by another Rust archive. This check cannot resolve indirect calls.
@@ -61,11 +66,13 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After card discovery at `a9051bd` | 463 | 462 | 1 | 730 |
 | After storage requests at `1fe7d57` | 462 | 461 | 1 | 727 |
 | After direct NVMe command generation at `a10e5d7` | 461 | 460 | 1 | 723 |
+| After SD bus control at `4c656cf`, checked at `82e4070` | 460 | 459 | 1 | 722 |
+| After NVMe startup at `48fbc1f` | 459 | 458 | 1 | 719 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
 
-The [compositor](../crates/graphics-compositor/README.md) release archive went from 182 to 71 project symbols.
+At `2aa1434`, the [compositor](../crates/graphics-compositor/README.md) archive went from 182 to 71 project names.
 Two internal C entry points, `pectin_wait_dependencies` and `pectin_publish_recording`, became ordinary
 Rust calls. `pectin_attach_scanout` validates before reading the full layouts. The comparison archive alone
 supplies 97 intermediate operations for the parity fixtures and 13 for the color shader workload.
@@ -122,6 +129,13 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `70203b4`, [pipeline lifetimes](../crates/graphics-compiler/src/render_ffi/lifetime.rs) moved
+behind `pectin_pipeline_ready` and `pectin_pipeline_release` and existing creation and cancellation
+entries. Eight exports left production, including reference counting, worker assignment, queue push
+and drain. The compiler defines 152 production and 219 comparison names. The native object imports
+120 `pectin_*` functions with diagnostics off and 123 with them on. The mixed scan found 30 callback
+roots with 251 pairs, of which 88 end in `pectin_*` functions. The others include V3D operations.
 
 At `a723d2e`, [buffer reuse and pass release](../crates/graphics-compiler/src/shadow_ffi/storage.rs)
 removed six production exports. Only the comparison archive exposes `pectin_bo_take`, `pectin_bo_give`
@@ -295,6 +309,10 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `82e4070`, the [color adapter](../crates/graphics-compositor/src/color_ffi.rs) added `pectin_ws_tint`,
+`pectin_ws_display_colors` and `mfws_ycc_matrix`. Both Metal architectures import all three in both
+diagnostic modes. The combined compositor defines 132 production and 284 comparison names.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -669,6 +687,13 @@ record containing unrelated disk operations. Both builds identify these four oth
 | `pectin_sdhci_negotiate` | 18 | [Host control and clock selection](../drivers/storage/sdhci/sdhci_bcm2712.cpp) |
 | `pectin_storage_inspect` | 17 | [Synchronous card reads and recovery](../crates/driver-storage/README.md#inspecting-sd-startup-media) |
 | `pectin_storage_issue` | 32 | [SD and NVMe transfers](../crates/driver-storage/native/storage.hpp) |
+
+At `48fbc1f`, the same table scan found 71 possible pairs across those four routes. The controller's
+startup path now has five, all through command submission. SD negotiation has 17. The clock calculation
+is direct during negotiation. The controller still calls `pectin_sdhci_internal_clock` when recovery
+initializes the card at 400 kHz. The two storage routes still have 17 and 32 pairs. Trace the candidate
+through its actual owner before changing a controller. Both LLVM direct call scans again found zero
+pairs in 110 units across 52 Rust packages.
 
 ### Boundaries that still have native consumers
 

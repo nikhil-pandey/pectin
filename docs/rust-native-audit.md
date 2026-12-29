@@ -77,6 +77,11 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `70203b4`, [pipeline ownership](../crates/graphics-compiler/src/render_ffi/lifetime.rs) began
+retaining a job before publishing it and detaching cancelled jobs before inspecting their pipelines.
+The registry lock covers unlinking. Drop that lock before the final release takes the device lock.
+Drain pending work before destroying the first live variant.
+
 At `bed5201`, Rust began publishing [shader bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs)
 in metadata order. Preserve holes, partially completed signatures and earlier resource masks on failure.
 At `e0c0164`, Rust took over pointer phi publication, instruction counts, fast math and terminator errors.
@@ -229,6 +234,12 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `82e4070`, [display color programs](../crates/graphics-compositor/src/color/display.rs)
+began consuming ten initialized words per scanout tint. The
+[target arithmetic](../crates/graphics-compositor/src/color_ffi.rs)
+uses fused offsets on ARM64 with NEON and separate operations on Intel. Match the original rounding
+of all three YCC rows and the tone offset before changing these operations.
 
 At `d11b3e3`, [surface validation](../crates/graphics-metal/src/surface.rs) began checking extra
 planes, aliases, mapping alignment and view bounds. An import can change the texture handle. Read
