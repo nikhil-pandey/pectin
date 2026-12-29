@@ -30,6 +30,7 @@ NON_RUNTIME_SOURCES = {
     "crates/driver-camera/src": {"tests.rs"},
     "crates/driver-display/src": {"tests.rs"},
     "crates/driver-display/src/scanout": {"tests.rs"},
+    "crates/driver-display/src/scanout/tests": {"hdr.rs"},
     "crates/driver-gpu/src": {"tests.rs"},
     "crates/driver-nvme/src": {"tests.rs"},
     "crates/driver-power/src": {"tests.rs"},

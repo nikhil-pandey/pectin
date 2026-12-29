@@ -193,12 +193,13 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 `config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
-[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 83 native files, 30 Rust test sources, the hosted
+[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 83 native files, 31 Rust test sources, the hosted
 [EL1](../crates/kernel-el1/src/host.rs) and [EL2](../crates/kernel-el2/src/host.rs) comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
-`tests.rs` modules, the [RTC fixture](../crates/driver-rtc/src/tests/firmware.rs) and the
-[CABAC comparison](../crates/hevc-decoder/src/contexts.rs). Files with inline tests, the shared
+`tests.rs` modules, the [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) and
+[RTC](../crates/driver-rtc/src/tests/firmware.rs) fixtures and the [CABAC comparison](../crates/hevc-decoder/src/contexts.rs).
+The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline tests, the shared
 [decoder](../crates/hevc-decoder/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
 
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
