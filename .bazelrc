@@ -29,6 +29,8 @@ build:release --compilation_mode=opt
 # Instrument the native C and C++ workloads, comparison adapter and reference implementation.
 build:sanitize --copt=-O1
 build:sanitize --copt=-g
+# Retain source locations in sanitizer reports under fastbuild.
+build:sanitize --strip=never
 build:sanitize --copt=-fno-omit-frame-pointer
 build:sanitize --copt=-fsanitize=address,undefined
 build:sanitize --copt=-fno-sanitize-recover=all
