@@ -85,11 +85,17 @@ struct QueuePair {
         depth = 0;
     }
 
-    void reset() noexcept {
+    void reset(protocol::Cursor initial) noexcept {
         mem_zero(sq_dma.as<void>(), sq_dma.size_bytes);
         mem_zero(cq_dma.as<void>(), cq_dma.size_bytes);
-        cursor.reset();
+        cursor = initial;
         platform::dsb_sy();
+    }
+
+    void reset() noexcept {
+        protocol::Cursor initial;
+        initial.reset();
+        reset(initial);
     }
 
     bool allocate(uint16_t id) noexcept {
@@ -105,14 +111,17 @@ struct QueuePair {
         return true;
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     protocol::QueueAddresses prepare() noexcept {
         reset();
-#ifdef PECTIN_CPP_REFERENCE
         return {platform::phys_to_bcm2712_dma(sq_dma.phys), platform::phys_to_bcm2712_dma(cq_dma.phys)};
-#else
-        return {sq_dma.phys, cq_dma.phys};
-#endif
     }
+#else
+    protocol::QueueAddresses prepare(protocol::Cursor initial) noexcept {
+        reset(initial);
+        return {sq_dma.phys, cq_dma.phys};
+    }
+#endif
 };
 
 // Host memory buffer chunks stay allocated for the life of the driver.
@@ -538,6 +547,7 @@ bool setup_msix(NvmeDriver &d) noexcept {
 }
 
 bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     const auto wait = [&](bool enabled) {
         return platform::wait_us_until(uint64_t(driver.timeout_ms) * 1000, 100, [&] {
             return protocol::settled(driver.bar0.rd32(protocol::status), enabled);
@@ -546,6 +556,19 @@ bool enable_controller_and_create_ioq(NvmeDriver &driver) noexcept {
     const auto prepare = [&](unsigned id) {
         return (id ? driver.io_q : driver.admin_q).prepare();
     };
+#else
+    struct Wait {
+        NvmeDriver &driver;
+        uint32_t timeout_ms() const { return driver.timeout_ms; }
+        uint64_t now_us() const { return now_usec(); }
+        uint32_t status() const { return driver.bar0.rd32(protocol::status); }
+        void delay_us(uint32_t us) const { kpi_IODelay(us); }
+    };
+    const Wait wait{driver};
+    const auto prepare = [&](unsigned id, protocol::Cursor initial) {
+        return (id ? driver.io_q : driver.admin_q).prepare(initial);
+    };
+#endif
     const auto submit = [&](const protocol::Command &cmd) {
         return admin_command(driver, cmd, 1000000);
     };

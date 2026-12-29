@@ -305,8 +305,11 @@ static void startup() {
         const auto cap = Timing::decode((value << 24) | 0xffffff, value >> 8);
         assert(cap.stride == (4u << (value >> 8)));
         assert(cap.timeout_ms == ((value & 255) ? (value & 255) * 500 : 5000));
+#ifdef PECTIN_CPP_REFERENCE
+        // The Rust controller checks these same words in src/tests.rs.
         assert(settled(value, false) == !(value & 1));
         assert(settled(value, true) == ((value & 1) && !(value & 2)));
+#endif
         assert(fatal(value) == bool(value & 2));
     }
 
@@ -349,7 +352,27 @@ static void startup() {
             }
             return ++steps != fail;
         };
+#ifdef PECTIN_CPP_REFERENCE
         assert(start(regs, wait, prepare, barrier, submit) == !fail);
+#else
+        // A zero budget allows one status observation for each original wait.
+        struct Wait {
+            const Registers &regs;
+            decltype(wait) &check;
+            uint32_t timeout_ms() const { return 0; }
+            uint64_t now_us() const { return 0; }
+            uint32_t status() const {
+                const bool enabled = regs.count == 7;
+                return check(enabled) ? enabled : !enabled;
+            }
+            void delay_us(uint32_t) const { assert(false); }
+        };
+        auto reset = [&](unsigned id, Cursor initial) {
+            assert(!initial.tail && !initial.head && initial.next == 1 && initial.phase);
+            return prepare(id);
+        };
+        assert(start(regs, Wait{regs, wait}, reset, barrier, submit) == !fail);
+#endif
         assert(steps == (fail ? fail : 5));
         assert(allocations == (fail == 1 ? 0u : fail == 2 || fail == 3 ? 1u : 2u));
     }

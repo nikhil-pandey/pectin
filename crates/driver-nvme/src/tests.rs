@@ -1,4 +1,5 @@
 //! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp.
+use crate::controller::settled;
 use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
 use crate::queue::{Command, Outcome, decode_status, doorbell};
 
@@ -63,7 +64,12 @@ fn commands() {
 }
 
 #[test]
-fn completion_status() {
+fn controller_and_completion_status() {
+    for value in 0..4096 {
+        assert_eq!(settled(value, false), value & 1 == 0);
+        assert_eq!(settled(value, true), value & 1 != 0 && value & 2 == 0);
+    }
+
     for status in 0..=u16::MAX {
         let code = (status >> 1) & 255;
         let kind = (status >> 9) & 7;

@@ -19,8 +19,11 @@ use crate::trim::{self, Extent, Range};
 pub struct Startup {
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
-    wait: unsafe extern "C" fn(*mut c_void, bool) -> bool,
-    prepare: unsafe extern "C" fn(*mut c_void, u32) -> QueueAddresses,
+    timeout_ms: unsafe extern "C" fn(*mut c_void) -> u32,
+    now_us: unsafe extern "C" fn(*mut c_void) -> u64,
+    status: unsafe extern "C" fn(*mut c_void) -> u32,
+    delay_us: unsafe extern "C" fn(*mut c_void, u32),
+    prepare: unsafe extern "C" fn(*mut c_void, u32, Cursor) -> QueueAddresses,
     publish: unsafe extern "C" fn(*mut c_void),
     submit: unsafe extern "C" fn(*mut c_void, &Command) -> bool,
 }
@@ -40,10 +43,12 @@ const _: () = {
     );
     assert!(size_of::<QueueAddresses>() == 16 && align_of::<QueueAddresses>() == 8);
     assert!(offset_of!(QueueAddresses, completion) == 8);
-    assert!(size_of::<Startup>() == 48 && align_of::<Startup>() == 8);
+    assert!(size_of::<Startup>() == 72 && align_of::<Startup>() == 8);
     assert!(offset_of!(Startup, context) == 0 && offset_of!(Startup, write) == 8);
-    assert!(offset_of!(Startup, wait) == 16 && offset_of!(Startup, prepare) == 24);
-    assert!(offset_of!(Startup, publish) == 32 && offset_of!(Startup, submit) == 40);
+    assert!(offset_of!(Startup, timeout_ms) == 16 && offset_of!(Startup, now_us) == 24);
+    assert!(offset_of!(Startup, status) == 32 && offset_of!(Startup, delay_us) == 40);
+    assert!(offset_of!(Startup, prepare) == 48 && offset_of!(Startup, publish) == 56);
+    assert!(offset_of!(Startup, submit) == 64);
     assert!(size_of::<Trim>() == 24 && align_of::<Trim>() == 8);
     assert!(offset_of!(Trim, context) == 0 && offset_of!(Trim, publish) == 8);
     assert!(offset_of!(Trim, submit) == 16);
@@ -126,12 +131,6 @@ pub extern "C" fn pectin_nvme_fatal(status: u32) -> bool {
     controller::fatal(status)
 }
 
-// SAFETY: No mapping or register pointer crosses the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_settled(status: u32, enabled: bool) -> bool {
-    controller::settled(status, enabled)
-}
-
 // SAFETY: The configuration word is copied by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_shutdown(config: u32) -> u32 {
@@ -150,6 +149,49 @@ pub extern "C" fn pectin_nvme_shutdown_ms(rtd3e_us: u32) -> u32 {
     controller::shutdown_ms(rtd3e_us)
 }
 
+impl controller::Startup for Startup {
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: Startup writes only aligned configuration and admin queue registers.
+        unsafe { (self.write)(self.context, offset, value) }
+    }
+
+    fn timeout_ms(&self) -> u32 {
+        // SAFETY: Each wait reads the live controller's timeout by value.
+        unsafe { (self.timeout_ms)(self.context) }
+    }
+
+    fn now_us(&self) -> u64 {
+        // SAFETY: The paired native clock returns microseconds synchronously.
+        unsafe { (self.now_us)(self.context) }
+    }
+
+    fn status(&self) -> u32 {
+        // SAFETY: The controller's BAR stays mapped for each CSTS read.
+        unsafe { (self.status)(self.context) }
+    }
+
+    fn delay_us(&self, us: u32) {
+        // SAFETY: The paired delay consumes the interval by value.
+        unsafe { (self.delay_us)(self.context, us) }
+    }
+
+    fn prepare(&self, id: u32, initial: Cursor) -> QueueAddresses {
+        // SAFETY: Native code owns the offline pair, zeroes both rings,
+        // installs the fresh cursor by value and issues the DMA barrier.
+        unsafe { (self.prepare)(self.context, id, initial) }
+    }
+
+    fn publish(&self) {
+        // SAFETY: The native barrier runs before enabling the controller.
+        unsafe { (self.publish)(self.context) }
+    }
+
+    fn submit(&self, command: &Command) -> bool {
+        // SAFETY: The submitter copies the command before returning.
+        unsafe { (self.submit)(self.context, command) }
+    }
+}
+
 /// # Safety
 /// Supply a live immutable startup table with a paired context and non-throwing
 /// callbacks. They must own the mapped BAR and both queue pairs, consume each
@@ -157,28 +199,7 @@ pub extern "C" fn pectin_nvme_shutdown_ms(rtd3e_us: u32) -> u32 {
 // SAFETY: enable_controller_and_create_ioq takes the I/O queue offline first.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_nvme_start(io: &Startup) -> bool {
-    controller::start(
-        |offset, value| {
-            // SAFETY: Only aligned configuration and admin queue registers are used.
-            unsafe { (io.write)(io.context, offset, value) }
-        },
-        |enabled| {
-            // SAFETY: The status reader stays live for both bounded waits.
-            unsafe { (io.wait)(io.context, enabled) }
-        },
-        |id| {
-            // SAFETY: The native adapter owns admin pair 0 and I/O pair 1.
-            unsafe { (io.prepare)(io.context, id) }
-        },
-        || {
-            // SAFETY: The native barrier runs before enabling the controller.
-            unsafe { (io.publish)(io.context) }
-        },
-        |command| {
-            // SAFETY: The submitter copies the command before returning.
-            unsafe { (io.submit)(io.context, command) }
-        },
-    )
+    controller::start(io)
 }
 
 // SAFETY: Bus addresses are opaque words, never dereferenced by the encoder.

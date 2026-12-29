@@ -62,11 +62,15 @@ struct QueueAddresses {
     uint64_t submission, completion;
 };
 
+struct Cursor;
 struct Startup {
     void *context;
     void (*write)(void *, uint32_t, uint32_t) noexcept;
-    bool (*wait)(void *, bool) noexcept;
-    QueueAddresses (*prepare)(void *, uint32_t) noexcept;
+    uint32_t (*timeout_ms)(void *) noexcept;
+    uint64_t (*now_us)(void *) noexcept;
+    uint32_t (*status)(void *) noexcept;
+    void (*delay_us)(void *, uint32_t) noexcept;
+    QueueAddresses (*prepare)(void *, uint32_t, Cursor) noexcept;
     void (*publish)(void *) noexcept;
     bool (*submit)(void *, const Command *) noexcept;
 };
@@ -98,10 +102,12 @@ static_assert(offsetof(HostMemoryPlan, largest) == 16 && offsetof(HostMemoryPlan
 static_assert(offsetof(HostMemoryPlan, entries) == 32);
 static_assert(sizeof(Timing) == 8 && alignof(Timing) == 4 && offsetof(Timing, timeout_ms) == 4);
 static_assert(sizeof(QueueAddresses) == 16 && alignof(QueueAddresses) == 8 && offsetof(QueueAddresses, completion) == 8);
-static_assert(sizeof(Startup) == 48 && alignof(Startup) == 8);
+static_assert(sizeof(Startup) == 72 && alignof(Startup) == 8);
 static_assert(offsetof(Startup, context) == 0 && offsetof(Startup, write) == 8);
-static_assert(offsetof(Startup, wait) == 16 && offsetof(Startup, prepare) == 24);
-static_assert(offsetof(Startup, publish) == 32 && offsetof(Startup, submit) == 40);
+static_assert(offsetof(Startup, timeout_ms) == 16 && offsetof(Startup, now_us) == 24);
+static_assert(offsetof(Startup, status) == 32 && offsetof(Startup, delay_us) == 40);
+static_assert(offsetof(Startup, prepare) == 48 && offsetof(Startup, publish) == 56);
+static_assert(offsetof(Startup, submit) == 64);
 static_assert(sizeof(Trim) == 24 && alignof(Trim) == 8);
 static_assert(offsetof(Trim, context) == 0 && offsetof(Trim, publish) == 8 && offsetof(Trim, submit) == 16);
 static_assert(sizeof(Appended) == 16 && alignof(Appended) == 8 && offsetof(Appended, first) == 0);
@@ -110,7 +116,6 @@ static_assert(offsetof(Appended, count) == 8 && offsetof(Appended, valid) == 12)
 extern "C" {
 Timing pectin_nvme_timing(uint32_t, uint32_t) noexcept;
 bool pectin_nvme_fatal(uint32_t) noexcept;
-bool pectin_nvme_settled(uint32_t, bool) noexcept;
 uint32_t pectin_nvme_shutdown(uint32_t) noexcept;
 bool pectin_nvme_shut_down(uint32_t) noexcept;
 uint32_t pectin_nvme_shutdown_ms(uint32_t) noexcept;
@@ -137,31 +142,9 @@ uint64_t pectin_nvme_second(uint32_t, uint64_t, const volatile uint64_t *) noexc
 
 inline Timing Timing::decode(uint32_t low, uint32_t high) noexcept { return pectin_nvme_timing(low, high); }
 inline bool fatal(uint32_t value) noexcept { return pectin_nvme_fatal(value); }
-inline bool settled(uint32_t value, bool enabled) noexcept { return pectin_nvme_settled(value, enabled); }
 inline uint32_t shutdown(uint32_t value) noexcept { return pectin_nvme_shutdown(value); }
 inline bool shut_down(uint32_t value) noexcept { return pectin_nvme_shut_down(value); }
 inline uint32_t shutdown_ms(uint32_t us) noexcept { return pectin_nvme_shutdown_ms(us); }
-
-template<class IO, class Wait, class Prepare, class Publish, class Submit>
-bool start(IO &io, Wait wait, Prepare prepare, Publish publish, Submit submit) {
-    // These callbacks and the objects they borrow live only for this synchronous startup.
-    struct Context {
-        IO &io;
-        Wait &wait;
-        Prepare &prepare;
-        Publish &publish;
-        Submit &submit;
-    } context{io, wait, prepare, publish, submit};
-    const Startup callbacks{
-        &context,
-        [](void *p, uint32_t offset, uint32_t value) noexcept { static_cast<Context *>(p)->io.wr32(offset, value); },
-        [](void *p, bool enabled) noexcept { return static_cast<Context *>(p)->wait(enabled); },
-        [](void *p, uint32_t id) noexcept { return static_cast<Context *>(p)->prepare(id); },
-        [](void *p) noexcept { static_cast<Context *>(p)->publish(); },
-        [](void *p, const Command *cmd) noexcept { return static_cast<Context *>(p)->submit(*cmd); },
-    };
-    return pectin_nvme_start(&callbacks);
-}
 
 inline Command identify(Identify target, uint64_t address) noexcept {
     return pectin_nvme_identify(target == Identify::first_namespace, address);
@@ -271,6 +254,32 @@ static_assert(offsetof(Cursor, tail) == 0 && offsetof(Cursor, head) == 2);
 static_assert(offsetof(Cursor, next) == 4 && offsetof(Cursor, phase) == 6);
 extern "C" Cursor pectin_nvme_reset() noexcept;
 inline void Cursor::reset() noexcept { *this = pectin_nvme_reset(); }
+
+template<class IO, class Wait, class Prepare, class Publish, class Submit>
+bool start(IO &io, Wait wait, Prepare prepare, Publish publish, Submit submit) {
+    // These callbacks and the objects they borrow live only for this synchronous startup.
+    struct Context {
+        IO &io;
+        Wait &wait;
+        Prepare &prepare;
+        Publish &publish;
+        Submit &submit;
+    } context{io, wait, prepare, publish, submit};
+    const Startup callbacks{
+        &context,
+        [](void *p, uint32_t offset, uint32_t value) noexcept { static_cast<Context *>(p)->io.wr32(offset, value); },
+        [](void *p) noexcept { return static_cast<Context *>(p)->wait.timeout_ms(); },
+        [](void *p) noexcept { return static_cast<Context *>(p)->wait.now_us(); },
+        [](void *p) noexcept { return static_cast<Context *>(p)->wait.status(); },
+        [](void *p, uint32_t us) noexcept { static_cast<Context *>(p)->wait.delay_us(us); },
+        [](void *p, uint32_t id, Cursor initial) noexcept {
+            return static_cast<Context *>(p)->prepare(id, initial);
+        },
+        [](void *p) noexcept { static_cast<Context *>(p)->publish(); },
+        [](void *p, const Command *cmd) noexcept { return static_cast<Context *>(p)->submit(*cmd); },
+    };
+    return pectin_nvme_start(&callbacks);
+}
 
 inline bool supports_pages(uint32_t high) noexcept { return pectin_nvme_supports_pages(high); }
 

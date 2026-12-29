@@ -1,7 +1,7 @@
 //! PCIe controller startup and shutdown from drivers/storage/nvme/controller.hpp.
 #![forbid(unsafe_code)]
 
-use crate::queue::Command;
+use crate::queue::{Command, Cursor};
 
 #[repr(C)]
 pub struct Timing {
@@ -57,13 +57,31 @@ impl QueueAddresses {
     }
 }
 
-pub fn start(
-    mut write: impl FnMut(u32, u32),
-    mut wait: impl FnMut(bool) -> bool,
-    mut prepare: impl FnMut(u32) -> QueueAddresses,
-    publish: impl FnOnce(),
-    mut submit: impl FnMut(&Command) -> bool,
-) -> bool {
+pub trait Startup {
+    fn write(&self, offset: u32, value: u32);
+    fn timeout_ms(&self) -> u32;
+    fn now_us(&self) -> u64;
+    fn status(&self) -> u32;
+    fn delay_us(&self, us: u32);
+    fn prepare(&self, id: u32, initial: Cursor) -> QueueAddresses;
+    fn publish(&self);
+    fn submit(&self, command: &Command) -> bool;
+}
+
+// Match platform::wait_us_until. A ready status wins even at the deadline.
+fn wait(io: &impl Startup, enabled: bool) -> bool {
+    let budget = u64::from(io.timeout_ms()) * 1000;
+    let began = io.now_us();
+    while !settled(io.status(), enabled) {
+        if io.now_us().wrapping_sub(began) >= budget {
+            return false;
+        }
+        io.delay_us(100);
+    }
+    true
+}
+
+pub fn start(io: &impl Startup) -> bool {
     const CONFIG: u32 = 0x14;
     const QUEUE_SIZES: u32 = 0x24;
     const SUBMISSIONS: u32 = 0x28;
@@ -73,24 +91,24 @@ pub fn start(
     const ENTRY_SIZES: u32 = (6 << 16) | (4 << 20);
 
     // INTMS and INTMC must remain untouched with MSI-X enabled.
-    write(CONFIG, 0);
-    if !wait(false) {
+    io.write(CONFIG, 0);
+    if !wait(io, false) {
         return false;
     }
-    let admin = prepare(0).dma();
-    write(QUEUE_SIZES, (ADMIN_DEPTH - 1) * 0x10001);
-    write(SUBMISSIONS, admin.submission as u32);
-    write(SUBMISSIONS + 4, (admin.submission >> 32) as u32);
-    write(COMPLETIONS, admin.completion as u32);
-    write(COMPLETIONS + 4, (admin.completion >> 32) as u32);
-    publish();
-    write(CONFIG, ENTRY_SIZES | 1);
-    if !wait(true) || !submit(&Command::request_pair()) {
+    let admin = io.prepare(0, Cursor::reset()).dma();
+    io.write(QUEUE_SIZES, (ADMIN_DEPTH - 1) * 0x10001);
+    io.write(SUBMISSIONS, admin.submission as u32);
+    io.write(SUBMISSIONS + 4, (admin.submission >> 32) as u32);
+    io.write(COMPLETIONS, admin.completion as u32);
+    io.write(COMPLETIONS + 4, (admin.completion >> 32) as u32);
+    io.publish();
+    io.write(CONFIG, ENTRY_SIZES | 1);
+    if !wait(io, true) || !io.submit(&Command::request_pair()) {
         return false;
     }
 
     // Reset the I/O pair only after Set Features has succeeded.
-    let data = prepare(1).dma();
-    submit(&Command::create(false, IO_DEPTH, data.completion))
-        && submit(&Command::create(true, IO_DEPTH, data.submission))
+    let data = io.prepare(1, Cursor::reset()).dma();
+    io.submit(&Command::create(false, IO_DEPTH, data.completion))
+        && io.submit(&Command::create(true, IO_DEPTH, data.submission))
 }
