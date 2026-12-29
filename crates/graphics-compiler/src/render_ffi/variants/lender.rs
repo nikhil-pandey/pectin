@@ -15,7 +15,7 @@ pub(super) struct Lenders {
     pub(super) lookup: &'static Lookup,
     key: unsafe extern "C" fn(Entry) -> *const VariantKey,
     probe: unsafe extern "C" fn(Entry, Entry, Inputs, compile::Probe) -> bool,
-    predict: unsafe extern "C" fn(Scratch, compile::Prediction) -> bool,
+    predict: unsafe extern "C" fn(Scratch, Inputs, compile::Prediction) -> bool,
 }
 
 const _: () = {
@@ -99,31 +99,49 @@ impl Context<'_> {
     }
 }
 
-/// # Safety
-/// The native fragment callback supplies its current compiling variant,
-/// live input slots and a private prediction job. A started worker receives
-/// its own input copy and shader clone and is joined before the job expires.
-// SAFETY: Sole implementation of the V3D input event in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_start_vertex(
-    ops: &Lenders,
+#[repr(C)]
+struct VertexEvent {
+    lenders: &'static Lenders,
     pipeline: Pipeline,
     entry: Entry,
-    inputs: Inputs,
-    enabled: bool,
-    valid: bool,
-    prediction: Scratch,
-) -> bool {
+    job: Scratch,
+    started: *mut bool,
+}
+
+const _: () = {
+    assert!(size_of::<VertexEvent>() == 40 && align_of::<VertexEvent>() == 8);
+    assert!(offset_of!(VertexEvent, lenders) == 0 && offset_of!(VertexEvent, pipeline) == 8);
+    assert!(offset_of!(VertexEvent, entry) == 16 && offset_of!(VertexEvent, job) == 24);
+    assert!(offset_of!(VertexEvent, started) == 32);
+};
+
+/// # Safety
+/// V3D lends the immutable mf_fs_inputs and invokes this callback at most
+/// once, synchronously on the fragment compiler thread. The event belongs
+/// to its caller and points to a private vertex job. The started flag is
+/// disjoint from all fields touched by the worker. Join any started worker
+/// before releasing the job, including if the fragment compilation fails.
+// SAFETY: Implements the mf_fs_inputs_cb callback in mfv3d.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_start_vertex(event: &VertexEvent, inputs: Inputs) {
+    let ops = event.lenders;
     let context = Context {
         lookup: ops.lookup,
-        pipeline,
+        pipeline: event.pipeline,
         error: ptr::null_mut(),
         size: 0,
     };
-    compile::start_vertex(enabled, valid, |step| match step {
-        compile::Prediction::FindLender => !context.lender(ops, entry, inputs).is_null(),
+    // SAFETY: Check the native environment on the fragment thread at
+    // notification time. V3D initializes the leading bool even on failure.
+    let enabled = unsafe { (ops.predict)(event.job, inputs, compile::Prediction::Enabled) };
+    // SAFETY: mfcs_render.h checks that valid is the first byte of mf_fs_inputs.
+    let valid = unsafe { *inputs.cast::<bool>() };
+    let started = compile::start_vertex(enabled, valid, |step| match step {
+        compile::Prediction::FindLender => !context.lender(ops, event.entry, inputs).is_null(),
         // SAFETY: Only Start copies the input slots and clones the shader.
         // Only a failed thread start can release that unpublished clone.
-        _ => unsafe { (ops.predict)(prediction, step) },
-    })
+        _ => unsafe { (ops.predict)(event.job, inputs, step) },
+    });
+    // SAFETY: The caller owns this flag until it decides whether to join.
+    unsafe { event.started.write(started) };
 }

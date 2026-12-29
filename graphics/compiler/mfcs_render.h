@@ -47,7 +47,7 @@ struct pectin_compile_queue {
 };
 
 enum { RP_PROBE_COMPATIBLE = 0, RP_PROBE_PROGRAM = 1, RP_PROBE_BORROWED = 2, RP_PROBE_INPUTS = 3 };
-enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
+enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2, RP_PREDICT_ENABLED = 3 };
 
 struct pectin_compile_options {
    uint8_t layer, points;
@@ -676,14 +676,26 @@ struct pectin_lender_ops {
    const struct pectin_variant_lookup *lookup;
    const struct rp_key *(*key)(const struct rp_variant *);
    bool (*probe)(const struct rp_variant *, const struct rp_variant *, const struct mf_fs_inputs *, uint8_t);
-   bool (*predict)(void *, uint8_t);
+   bool (*predict)(void *, const struct mf_fs_inputs *, uint8_t);
 };
 _Static_assert(sizeof(struct pectin_lender_ops) == 32 && _Alignof(struct pectin_lender_ops) == 8 &&
                offsetof(struct pectin_lender_ops, lookup) == 0 && offsetof(struct pectin_lender_ops, key) == 8 &&
                offsetof(struct pectin_lender_ops, probe) == 16 && offsetof(struct pectin_lender_ops, predict) == 24,
                "pectin_lender_ops");
-bool pectin_start_vertex(const struct pectin_lender_ops *, struct mfrp_pipeline *, const struct rp_variant *,
-                          const struct mf_fs_inputs *, bool enabled, bool valid, void *prediction);
+struct pectin_vertex_event {
+   const struct pectin_lender_ops *lenders;
+   struct mfrp_pipeline *pipeline;
+   const struct rp_variant *entry;
+   void *job;
+   bool *started;
+};
+_Static_assert(sizeof(struct pectin_vertex_event) == 40 && _Alignof(struct pectin_vertex_event) == 8 &&
+               offsetof(struct pectin_vertex_event, lenders) == 0 && offsetof(struct pectin_vertex_event, pipeline) == 8 &&
+               offsetof(struct pectin_vertex_event, entry) == 16 && offsetof(struct pectin_vertex_event, job) == 24 &&
+               offsetof(struct pectin_vertex_event, started) == 32, "pectin_vertex_event");
+_Static_assert(offsetof(struct mf_fs_inputs, valid) == 0 && sizeof(((struct mf_fs_inputs *)0)->valid) == 1,
+               "fragment input validity");
+void pectin_start_vertex(void *event, const struct mf_fs_inputs *);
 
 struct pectin_attribute_ops;
 struct pectin_fragment_ops;

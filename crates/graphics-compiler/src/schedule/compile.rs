@@ -48,6 +48,7 @@ pub(crate) enum Prediction {
     FindLender = 0,
     Start = 1,
     FreeClone = 2,
+    Enabled = 3,
 }
 
 pub(crate) fn start_vertex(

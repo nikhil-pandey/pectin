@@ -3521,6 +3521,7 @@ rp_lender_shader(const struct rp_variant *candidate, const struct rp_variant *re
    }
 }
 
+#if 0 /* V3D now calls the Rust input callback directly. */
 struct rp_prediction {
    struct rp_vs_job *job;
    const struct mf_fs_inputs *inputs;
@@ -3554,6 +3555,29 @@ rp_fs_inputs_known(void *ctx, const struct mf_fs_inputs *in)
    j->started = pectin_start_vertex(&rp_lenders, j->p, j->v, in,
                                      !alongside || atoi(alongside) != 0, in->valid, &prediction);
 }
+
+#else
+static bool
+rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
+{
+   struct rp_vs_job *j = storage;
+   switch (step) {
+   case RP_PREDICT_ENABLED: {
+      const char *alongside = getenv("MFRP_VS_ALONGSIDE");
+      return !alongside || atoi(alongside) != 0;
+   }
+   case RP_PREDICT_START:
+      j->in = *in;
+      j->clone = nir_shader_clone(NULL, j->vs);
+      return rp_thread_start(&j->t, rp_vs_thread, j, false);
+   case RP_PREDICT_FREE:
+      ralloc_free(j->clone);
+      j->clone = NULL;
+      return true;
+   default: return false;
+   }
+}
+#endif
 
 /* 8 MiB: the compiler recurses over the shader's control flow (as
  * v3d_compile's own strategy threads) */
@@ -3947,8 +3971,14 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
          comps[i] = p->attr_comps[i];
       job->vertex = (struct rp_vs_job){ .p = p, .v = v, .vs = job->vs };
       const uint64_t tf = rp_now_us();
+#if 0 /* The callback only borrows V3D's input slots until it returns. */
       const bool ok = mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, comps, p->rt_fmt, p->nrt,
                                                         v->tex32, &job->ms, rp_fs_inputs_known, &job->vertex, &v->rp, g_log);
+#else
+      struct pectin_vertex_event event = { &rp_lenders, p, v, &job->vertex, &job->vertex.started };
+      const bool ok = mf_pipeline_compile_fs_targets_cb(&g_dev, job->fs, p->nattrs, comps, p->rt_fmt, p->nrt,
+                                                        v->tex32, &job->ms, pectin_start_vertex, &event, &v->rp, g_log);
+#endif
       job->fs_us = rp_now_us() - tf;
       return ok;
    }
