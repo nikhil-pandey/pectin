@@ -7,8 +7,7 @@ use crate::llvm::{
     ir::{Instruction, PointerSource, opcode},
     pointer::{Pointer, Walk},
 };
-use crate::nir::{Local, LocalType, values::Values};
-use core::ffi::CStr;
+use crate::nir::{LocalType, values::Values};
 
 pub(crate) mod atomic;
 pub(crate) mod builtins;
@@ -31,44 +30,41 @@ pub(super) fn memory_kind(kind: u32) -> bool {
     matches!(kind, UBO | SSBO | SHARED | PRIVATE | GLOBAL)
 }
 
-pub(crate) struct Phi<'a> {
-    pub root: Pointer,
-    pub offset: Option<Local<'a>>,
-    pub which: Option<Local<'a>>,
-    pub nonnull: Option<Local<'a>>,
-}
-
 // Keep query and allocation order from air2nir.c. A resolving lookup may
 // itself create variables or emit instructions before the phi loads.
-pub(crate) fn phi<'a>(cache: &mut Values<'a>, value: Value<'a>) -> Result<Phi<'a>, &'static CStr> {
+pub(super) fn define_phi<'a>(cache: &mut Values<'a>, value: Value<'a>) -> bool {
     let b = cache.b;
     if cache.query(value, all_null) {
-        return Ok(Phi {
-            root: Pointer {
-                kind: NULL,
-                resource: u32::MAX,
-                ..Pointer::default()
-            },
-            offset: None,
-            which: None,
-            nonnull: None,
-        });
+        // No temporary or incoming edge stores for an all-null phi.
+        let entry = cache.create(value, NULL);
+        cache.set_resource(entry, u32::MAX);
+        return true;
     }
-    let root = cache
+    let Some(root) = cache
         .query(value, root)
         .or_else(|| cache.query(value, candidates))
-        .ok_or(c"phi of pointers into different (or unknown) buffers")?;
+    else {
+        cache
+            .error()
+            .push(b"phi of pointers into different (or unknown) buffers");
+        return false;
+    };
     let offset = b.local(LocalType::Uint, 1, c"pphi");
     // A global pointer uses address zero for null.
     let nonnull = (root.kind != GLOBAL && cache.query(value, may_be_null))
         .then(|| b.local(LocalType::Bool, 1, c"pphi_nn"));
     let which = (root.candidates != 0).then(|| b.local(LocalType::Uint, 1, c"pphi_which"));
-    Ok(Phi {
-        root,
-        offset: Some(offset),
-        which,
-        nonnull,
-    })
+    cache.record_phi(value, offset, which, nonnull);
+    let entry = cache.create_address(value, root);
+    cache.set_offset(entry, b.load(offset));
+    if let Some(which) = which {
+        cache.set_which(entry, b.load(which));
+    }
+    if let Some(nonnull) = nonnull {
+        cache.set_nonnull(entry, b.load(nonnull).predicate());
+    }
+    cache.count_phi();
+    true
 }
 
 fn inputs<'m>(inst: Instruction<'m>) -> Option<impl Iterator<Item = Value<'m>>> {

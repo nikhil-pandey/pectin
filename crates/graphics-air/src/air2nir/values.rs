@@ -211,15 +211,23 @@ impl<'a> Values<'a> {
         local
     }
 
-    // Publish an aggregate before its members, just like a constant struct.
+    pub(super) fn count_phi(&mut self) {
+        let info = self.info();
+        info.phis = info.phis.wrapping_add(1);
+    }
+
     // Scalar phis become visible only after their temporary has been loaded.
-    pub(crate) fn define_phi(&mut self, v: Value<'a>) -> bool {
+    pub(super) fn define_phi(&mut self, v: Value<'a>) -> bool {
+        if v.is_pointer() {
+            return pointer::define_phi(self, v);
+        }
         if let Some(fields) = v.struct_types() {
             let count = fields.len();
             if count > MEMBERS {
                 let _ = write!(self.error(), "phi of a struct with {count} members");
                 return false;
             }
+            // Publish an aggregate before its members, just like a constant struct.
             let entry = self.create(v, AGGREGATE);
             self.set_count(entry, count as u32);
             let mut locals = [None; MEMBERS];
@@ -234,6 +242,7 @@ impl<'a> Values<'a> {
                 self.set_member(entry, index as u32, Some(self.b.load(var)));
             }
             self.record_struct_phi(v, locals, count as u32);
+            self.count_phi();
         } else {
             let Some(var) = v
                 .value_type()
@@ -241,7 +250,8 @@ impl<'a> Values<'a> {
             else {
                 return false;
             };
-            self.record_scalar_phi(v, var);
+            self.record_phi(v, var, None, None);
+            self.count_phi();
             let def = self.b.load(var);
             let entry = self.create(v, VALUE);
             self.set_definition(entry, def);

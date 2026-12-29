@@ -141,12 +141,19 @@ unsafe extern "C" fn mf_air_intrinsic<'a>(
     intrinsic::emit(b, name, args, call).map_or(null_mut(), |v| v.0)
 }
 
-// SAFETY: air_math_abi.c saves the builder's FP controls as a uint32_t.
+// SAFETY: air2nir.c updates the two requested builder flags and
+// air_math_abi.c saves the builder's FP controls as a uint32_t.
 unsafe extern "C" {
+    fn pectin_air_preserve(b: Builder<'_>, nan: bool, inf: bool);
     fn pectin_nir_exact(b: Builder<'_>) -> u32;
 }
 
 impl Builder<'_> {
+    pub(crate) fn preserve(self, nan: bool, inf: bool) {
+        // SAFETY: Only the current shader's live builder is updated.
+        unsafe { pectin_air_preserve(self, nan, inf) };
+    }
+
     pub(crate) fn exact<T>(self, emit: impl FnOnce() -> T) -> T {
         // SAFETY: This builder owns its FP controls. Comparisons set only
         // nir_fp_exact and inherit the enclosing NaN and infinity flags.

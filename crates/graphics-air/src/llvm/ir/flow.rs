@@ -4,14 +4,9 @@ use super::{
     Handle, Instruction, LLVMGetFirstBasicBlock, LLVMIsAArgument, LLVMIsAFunction,
     LLVMIsAInstruction, Value, opcode,
 };
-use crate::air2nir::interface::Outputs;
-use crate::air2nir::{flow, pointer};
-use crate::llvm::{
-    Module,
-    pointer::{Pointer, Table},
-    translate::report,
-};
-use crate::nir::{Builder, Local, calls::Calls, values::Values};
+use crate::air2nir::{flow, interface::Outputs};
+use crate::llvm::{Module, pointer::Table};
+use crate::nir::{Builder, calls::Calls, values::Values};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -206,17 +201,7 @@ unsafe extern "C" {
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
     fn pectin_air_begin_block(ctx: Handle, block: Handle);
     fn pectin_air_end_block(ctx: Handle, block: Handle);
-    fn pectin_air_begin_instruction(ctx: Handle, inst: Handle);
-    fn pectin_air_record_pointer_phi(
-        ctx: Handle,
-        inst: Handle,
-        root: Pointer,
-        offset: Handle,
-        which: Handle,
-        nonnull: Handle,
-    );
-    fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle) -> bool;
-    fn pectin_air_bad_terminator(ctx: Handle, opcode: u32);
+    fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle);
     fn pectin_air_phi_cursor(ctx: Handle, pred: Handle) -> bool;
 }
 
@@ -229,46 +214,7 @@ struct Emitter<'a, 's> {
     values: &'s mut Values<'a>,
 }
 
-impl<'a> Emitter<'a, '_> {
-    fn emit(&mut self, inst: Instruction<'a>) -> bool {
-        let value = inst.value();
-        if inst.opcode() != opcode::PHI {
-            // SAFETY: Count the current instruction and install its LLVM
-            // fast-math flags on the builder before looking up any operands.
-            unsafe { pectin_air_begin_instruction(self.ctx, value.0) };
-            if inst.opcode() == opcode::CALL {
-                self.values.emit_call(inst, self.calls);
-            } else {
-                self.values.emit_instruction(inst, self.outputs);
-            }
-            return !self.values.failed();
-        }
-        if !value.is_pointer() {
-            return self.values.define_phi(value);
-        }
-        let phi = match pointer::phi(self.values, value) {
-            Ok(phi) => phi,
-            Err(message) => {
-                // SAFETY: The diagnostic is static and the context is live.
-                unsafe { report(self.ctx, message) };
-                return false;
-            }
-        };
-        // SAFETY: Each present local belongs to this function. The native
-        // adapter records the phi and loads its temporaries at this cursor.
-        unsafe {
-            pectin_air_record_pointer_phi(
-                self.ctx,
-                value.0,
-                phi.root,
-                phi.offset.map_or(null_mut(), Local::as_ptr),
-                phi.which.map_or(null_mut(), Local::as_ptr),
-                phi.nonnull.map_or(null_mut(), Local::as_ptr),
-            );
-        }
-        true
-    }
-
+impl Emitter<'_, '_> {
     fn blocks(&mut self) -> bool {
         for &block in self.blocks {
             let term = block.terminator();
@@ -280,7 +226,11 @@ impl<'a> Emitter<'a, '_> {
                 let stop = term.map_or(null_mut(), |t| t.0.value().0);
                 while !inst.is_null() && inst != stop {
                     let value = Value(inst, PhantomData);
-                    if !self.emit(Instruction { value }) {
+                    if !self.values.emit_instruction(
+                        Instruction { value },
+                        self.outputs,
+                        self.calls,
+                    ) {
                         return false;
                     }
                     inst = super::LLVMGetNextInstruction(inst);
@@ -290,30 +240,38 @@ impl<'a> Emitter<'a, '_> {
                     pectin_air_end_block(self.ctx, block.0);
                 }
                 let op = term.0.opcode();
-                let emitted = match flow::exit(op, self.multi) {
+                let emitted = match flow::exit(op, self.multi, self.values) {
                     flow::Exit::Return | flow::Exit::Unreachable => {
-                        let ok = op != opcode::RETURN || self.emit(term.0);
-                        let jumped = !self.multi
-                            || pectin_air_jump(self.ctx, null_mut(), null_mut(), null_mut());
-                        ok && jumped
+                        let ok = op != opcode::RETURN
+                            || self
+                                .values
+                                .emit_instruction(term.0, self.outputs, self.calls);
+                        if self.multi {
+                            // Close the block even after a failed return store.
+                            pectin_air_jump(self.ctx, null_mut(), null_mut(), null_mut());
+                        }
+                        ok
                     }
                     flow::Exit::Jump => {
                         // Both branch forms have a first successor. The
                         // conditional form alone has a second and a predicate.
                         let yes = LLVMGetSuccessor(stop, 0);
-                        if let Some(cond) = term.condition() {
+                        let (condition, no) = if let Some(cond) = term.condition() {
                             // Resolve even when both edges have the same successor.
                             let condition =
                                 self.values.plain(cond).map_or(null_mut(), |d| d.as_ptr());
-                            pectin_air_jump(self.ctx, yes, condition, LLVMGetSuccessor(stop, 1))
+                            (condition, LLVMGetSuccessor(stop, 1))
                         } else {
-                            pectin_air_jump(self.ctx, yes, null_mut(), null_mut())
+                            (null_mut(), null_mut())
+                        };
+                        if self.values.failed() {
+                            return false;
                         }
+                        let no = if yes == no { null_mut() } else { no };
+                        pectin_air_jump(self.ctx, yes, condition, no);
+                        true
                     }
-                    flow::Exit::Unsupported => {
-                        pectin_air_bad_terminator(self.ctx, op);
-                        false
-                    }
+                    flow::Exit::Unsupported => false,
                 };
                 if !emitted {
                     return false;
@@ -382,6 +340,9 @@ pub(super) unsafe fn emit<'a>(
     let blocks = unsafe { slice::from_raw_parts(storage.cast::<Block<'a>>(), count as usize) };
     // SAFETY: Both the map and the call state live through emission.
     let mut calls = unsafe { pectin_air_map_blocks(ctx, blocks.as_ptr(), count, multi) };
+    if multi {
+        values.info().blocks = count;
+    }
     let mut emitter = Emitter {
         ctx,
         outputs,

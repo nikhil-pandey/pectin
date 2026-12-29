@@ -30,6 +30,8 @@ _Static_assert(sizeof(LLVMOpcode) == 4 && LLVMRet == 1 && LLVMSwitch == 3 && LLV
                LLVMInsertElement == 51 && LLVMShuffleVector == 52 && LLVMExtractValue == 53 &&
                LLVMInsertValue == 54 && LLVMAddrSpaceCast == 60 && LLVMFNeg == 66 && LLVMFreeze == 68,
                "LLVM instruction opcodes");
+_Static_assert(sizeof(LLVMFastMathFlags) == 4 && LLVMFastMathNoNaNs == 2 && LLVMFastMathNoInfs == 4,
+               "LLVM fast math flags");
 _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkOnceODRLinkage == 3 &&
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
                "LLVM global linkage");

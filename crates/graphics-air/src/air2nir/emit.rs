@@ -16,8 +16,12 @@ use crate::llvm::{
     Value,
     ir::{Instruction, opcode::*},
 };
-use crate::nir::{Def, MAX_COMPONENTS, values::Values, vector_width};
+use crate::nir::{Def, MAX_COMPONENTS, calls::Calls, values::Values, vector_width};
 use core::fmt::Write;
+
+// LLVMFastMathFlags checked in air_analysis.h.
+const NO_NANS: u32 = 1 << 1;
+const NO_INFS: u32 = 1 << 2;
 
 fn kind_name(kind: u32) -> &'static str {
     match kind {
@@ -202,14 +206,34 @@ impl<'a> Values<'a> {
         }
     }
 
-    pub(crate) fn emit_instruction(&mut self, inst: Instruction<'a>, outputs: &Outputs<'a>) {
-        if self.dispatch(inst, outputs).is_none() {
+    pub(crate) fn emit_instruction(
+        &mut self,
+        inst: Instruction<'a>,
+        outputs: &Outputs<'a>,
+        calls: &mut Calls<'a>,
+    ) -> bool {
+        let op = inst.opcode();
+        if op == PHI {
+            return self.define_phi(inst.value());
+        }
+        let info = self.info();
+        info.instructions = info.instructions.wrapping_add(1);
+        // Clear both controls on instructions without flags. For floating
+        // point operations preserve each exception unless LLVM excludes it.
+        let flags = inst.fast_math();
+        self.b.preserve(
+            flags.is_some_and(|f| f & NO_NANS == 0),
+            flags.is_some_and(|f| f & NO_INFS == 0),
+        );
+        if op == CALL {
+            self.emit_call(inst, calls);
+        } else if self.dispatch(inst, outputs).is_none() {
             let _ = write!(
                 self.error(),
-                "LLVM instruction opcode {} not supported yet",
-                inst.opcode()
+                "LLVM instruction opcode {op} not supported yet"
             );
         }
+        !self.failed()
     }
 
     fn dispatch(&mut self, inst: Instruction<'a>, outputs: &Outputs<'a>) -> Option<()> {

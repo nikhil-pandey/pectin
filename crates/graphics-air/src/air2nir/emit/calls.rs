@@ -12,7 +12,7 @@ use crate::nir::{calls::Calls, memory_call, simd::Barrier, texture as tex, value
 use core::{ffi::CStr, fmt::Write};
 
 impl<'a> Values<'a> {
-    pub(crate) fn emit_call(&mut self, inst: Instruction<'a>, calls: &mut Calls<'a>) {
+    pub(super) fn emit_call(&mut self, inst: Instruction<'a>, calls: &mut Calls<'a>) {
         let count = inst.argument_count();
         let name = inst.callee_name();
         if self.texture_call(inst, count, calls) {

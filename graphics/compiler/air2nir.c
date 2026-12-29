@@ -6,7 +6,6 @@
 #include "air_lower.h"
 #include "air_math.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -113,6 +112,8 @@ struct ablock {
    nir_instr *end_nop;
 };
 
+#if 0 /* Rust writes the first diagnostic directly to the caller's buffer. */
+#include <stdarg.h>
 static void
 fail(struct ctx *c, const char *fmt, ...)
 {
@@ -124,6 +125,7 @@ fail(struct ctx *c, const char *fmt, ...)
    vsnprintf(c->err, c->err_size, fmt, ap);
    va_end(ap);
 }
+#endif
 
 /* ---- metadata helpers ---------------------------------------------------- */
 
@@ -1836,6 +1838,7 @@ load_resource(struct ctx *c, LLVMValueRef inst, const struct aval *p, bool sampl
 }
 #endif
 
+#if 0 /* Rust counts non-phi instructions and interprets LLVM fast math. */
 void
 pectin_air_begin_instruction(struct ctx *c, LLVMValueRef inst)
 {
@@ -1849,6 +1852,14 @@ pectin_air_begin_instruction(struct ctx *c, LLVMValueRef inst)
                          (flags & LLVMFastMathNoInfs ? 0 : nir_fp_preserve_inf);
    }
 }
+#else
+void
+pectin_air_preserve(nir_builder *b, bool nan, bool inf)
+{
+   b->fp_math_ctrl &= ~(nir_fp_preserve_nan | nir_fp_preserve_inf);
+   b->fp_math_ctrl |= (nan ? nir_fp_preserve_nan : 0) | (inf ? nir_fp_preserve_inf : 0);
+}
+#endif
 
 #if 0 /* Retain the original dispatch. Rust now emits every non-call instruction. */
 static void
@@ -2299,8 +2310,10 @@ pectin_air_map_blocks(struct ctx *c, LLVMBasicBlockRef const *order, unsigned no
       }
       _mesa_hash_table_insert(c->blocks, order[i], ab);
    }
+#if 0 /* Rust publishes the reachable count after mapping. */
    if (multi)
       c->info->blocks = norder;
+#endif
 
    struct mf_air_calls calls = {
       .size = c->ib_size_def, .base = c->ib_base_const ? &c->ib_base_const->def : NULL,
@@ -2338,30 +2351,9 @@ pectin_air_begin_block(struct ctx *c, LLVMBasicBlockRef bb)
 }
 
 void
-pectin_air_record_pointer_phi(struct ctx *c, LLVMValueRef inst, struct mf_air_pointer root,
-                              nir_variable *offset, nir_variable *which, nir_variable *nn)
+pectin_air_record_phi(struct ctx *c, LLVMValueRef inst, nir_variable *var, nir_variable *which, nir_variable *nn)
 {
-   if (offset)
-      util_dynarray_append(&c->phis, ((struct phi_var){ inst, offset, which, nn }));
-   struct aval *a = new_val(c, inst, root.kind);
-   a->res = root.res;
-   a->priv = root.priv;
-   if (!offset)
-      return; /* All incoming values were null. */
-   a->offset = nir_load_var(&c->b, offset);
-   a->cand = root.cand;
-   if (which)
-      a->which = nir_load_var(&c->b, which);
-   if (nn)
-      a->nn = nir_load_var(&c->b, nn);
-   c->info->phis++;
-}
-
-void
-pectin_air_record_scalar_phi(struct ctx *c, LLVMValueRef inst, nir_variable *var)
-{
-   util_dynarray_append(&c->phis, ((struct phi_var){ inst, var }));
-   c->info->phis++;
+   util_dynarray_append(&c->phis, ((struct phi_var){ inst, var, which, nn }));
 }
 
 void
@@ -2371,7 +2363,6 @@ pectin_air_record_struct_phi(struct ctx *c, LLVMValueRef inst, nir_variable *con
    if (count)
       memcpy(vars, members, sizeof(*vars) * count);
    util_dynarray_append(&c->aggphis, ((struct phi_var){ inst, vars }));
-   c->info->phis++;
 }
 
 #if 0 /* Retain the original phi cases. Rust plans and resolves their operands. */
@@ -2467,6 +2458,7 @@ pectin_air_end_block(struct ctx *c, LLVMBasicBlockRef bb)
    ablock(c, bb)->end_nop = &nir_nop(&c->b)->instr;
 }
 
+#if 0 /* Rust resolves branch conditions and reports unsupported terminators. */
 bool
 pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, nir_def *cond, LLVMBasicBlockRef no)
 {
@@ -2496,6 +2488,18 @@ pectin_air_bad_terminator(struct ctx *c, unsigned op)
    else
       fail(c, "terminator opcode %d not supported yet", (int)op);
 }
+#else
+void
+pectin_air_jump(struct ctx *c, LLVMBasicBlockRef yes, nir_def *cond, LLVMBasicBlockRef no)
+{
+   nir_builder *b = &c->b;
+   nir_block *target = yes ? ablock(c, yes)->block : b->impl->end_block;
+   if (no)
+      nir_goto_if(b, target, cond, ablock(c, no)->block);
+   else
+      nir_goto(b, target);
+}
+#endif
 
 const struct phi_var *
 pectin_air_phi(struct ctx *c, bool aggregate, unsigned index)

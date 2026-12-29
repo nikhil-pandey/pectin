@@ -4,7 +4,9 @@ use crate::llvm::{
     Value,
     ir::{Scalar, flow::Block, opcode},
 };
+use crate::nir::values::Values;
 use crate::storage::{Allocation, Storage};
+use core::fmt::Write;
 use core::mem::MaybeUninit;
 
 #[derive(Clone, Copy)]
@@ -223,11 +225,24 @@ pub(crate) enum Exit {
 }
 
 // A branch in a single-block function has no unstructured Mesa CFG.
-pub(crate) fn exit(op: u32, multi: bool) -> Exit {
+pub(crate) fn exit(op: u32, multi: bool, values: &mut Values<'_>) -> Exit {
     match op {
         opcode::RETURN => Exit::Return,
         opcode::UNREACHABLE => Exit::Unreachable,
         opcode::UNCOND_BR | opcode::COND_BR if multi => Exit::Jump,
-        _ => Exit::Unsupported,
+        opcode::UNCOND_BR | opcode::COND_BR => {
+            values
+                .error()
+                .push(b"internal: branch in a single-block function");
+            Exit::Unsupported
+        }
+        _ => {
+            let _ = write!(
+                values.error(),
+                "terminator opcode {} not supported yet",
+                op as i32
+            );
+            Exit::Unsupported
+        }
     }
 }

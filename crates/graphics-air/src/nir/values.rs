@@ -12,7 +12,7 @@ use crate::air2nir::{
         offset::{self, ResourceError},
     },
 };
-use crate::llvm::pointer::PrivateVariable;
+use crate::llvm::pointer::{Pointer, PrivateVariable};
 use crate::llvm::{
     Value,
     ir::{Instruction, constants::Global, gep, opcode},
@@ -107,7 +107,7 @@ unsafe extern "C" {
         float: bool,
         aggregate: bool,
     ) -> Local<'a>;
-    fn pectin_air_record_scalar_phi<'a>(ctx: Ptr, v: Value<'a>, var: Local<'a>);
+    fn pectin_air_record_phi<'a>(ctx: Ptr, v: Value<'a>, var: Local<'a>, which: Ptr, nonnull: Ptr);
     fn pectin_air_record_struct_phi(ctx: Ptr, v: Value<'_>, vars: *const Ptr, count: u32);
     fn pectin_air_phi<'a>(ctx: Ptr, aggregate: bool, index: u32) -> *const Phi<'a>;
     fn pectin_air_cached<'a>(ctx: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
@@ -156,9 +156,18 @@ impl<'a> Values<'a> {
             .optional()
     }
 
-    pub(crate) fn record_scalar_phi(&mut self, v: Value<'a>, var: Local<'a>) {
-        // SAFETY: Both handles stay live through the incoming edge pass.
-        unsafe { pectin_air_record_scalar_phi(self.ctx, v, var) };
+    pub(crate) fn record_phi(
+        &mut self,
+        v: Value<'a>,
+        var: Local<'a>,
+        which: Option<Local<'a>>,
+        nonnull: Option<Local<'a>>,
+    ) {
+        let which = which.map_or(null_mut(), Local::as_ptr);
+        let nonnull = nonnull.map_or(null_mut(), Local::as_ptr);
+        // SAFETY: Every present local belongs to this shader and stays
+        // live through the incoming edge pass. Missing locals are null.
+        unsafe { pectin_air_record_phi(self.ctx, v, var, which, nonnull) };
     }
 
     pub(crate) fn record_struct_phi(
@@ -283,13 +292,19 @@ impl<'a> Values<'a> {
         *self.edit(entry) = record;
     }
 
+    pub(crate) fn create_address(&mut self, v: Value<'a>, root: Pointer) -> Entry<'a> {
+        let entry = self.create(v, root.kind);
+        let record = self.edit(entry);
+        record.resource = root.resource;
+        record.private = root.private;
+        record.candidates = root.candidates;
+        entry
+    }
+
     pub(crate) fn publish_address(&mut self, v: Value<'a>, address: Address<'a>) {
         let raw = RawAddress::encode(address);
-        let entry = self.create(v, raw.root.kind);
+        let entry = self.create_address(v, raw.root);
         let record = self.edit(entry);
-        record.resource = raw.root.resource;
-        record.private = raw.root.private;
-        record.candidates = raw.root.candidates;
         record.which = raw.which;
         record.offset = raw.offset;
         record.nonnull = raw.nn;
@@ -314,6 +329,10 @@ impl<'a> Values<'a> {
 
     pub(crate) fn set_offset(&mut self, entry: Entry<'a>, offset: Def<'a>) {
         self.edit(entry).offset = offset;
+    }
+
+    pub(crate) fn set_which(&mut self, entry: Entry<'a>, which: Def<'a>) {
+        self.edit(entry).which = which;
     }
 
     pub(crate) fn info(&mut self) -> &mut Info {

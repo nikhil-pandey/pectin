@@ -34,6 +34,8 @@ unsafe extern "C" {
     fn LLVMGetFirstInstruction(block: Handle) -> Handle;
     fn LLVMGetNextInstruction(inst: Handle) -> Handle;
     fn LLVMGetInstructionOpcode(inst: Handle) -> u32;
+    fn LLVMCanValueUseFastMathFlags(inst: Handle) -> c_int;
+    fn LLVMGetFastMathFlags(inst: Handle) -> u32;
     fn LLVMGetNumOperands(inst: Handle) -> c_int;
     fn LLVMGetICmpPredicate(inst: Handle) -> u32;
     fn LLVMGetFCmpPredicate(inst: Handle) -> u32;
@@ -323,6 +325,14 @@ impl<'m> Instruction<'m> {
     pub(crate) fn opcode(self) -> u32 {
         // SAFETY: Instruction is constructed only for verified LLVM instructions.
         unsafe { LLVMGetInstructionOpcode(self.value.0) }
+    }
+
+    pub(crate) fn fast_math(self) -> Option<u32> {
+        // SAFETY: Only instructions accepted by LLVM's query have flags.
+        unsafe {
+            (LLVMCanValueUseFastMathFlags(self.value.0) != 0)
+                .then(|| LLVMGetFastMathFlags(self.value.0))
+        }
     }
 
     pub(crate) fn comparison(self) -> Option<u32> {
