@@ -85,14 +85,9 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
                 "$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o)
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
-    compiler="$out/lib/libpectin_graphics_compiler.a"
+    compiler="$compiler_comparison"
     v3d=("$out/lib/libmfv3d.a")
     if [[ $name == mip_cache ]]; then v3d=("${v3d_comparison[@]}"); fi
-    if [[ $name == mip_cache || $name == depth_stencil || $name == open_passes ||
-          $name == attributes_nir || $name == variant_nir || $name == coarsen_nir ||
-          $name == imageblock_hoist_nir || $name == imageblock_flush_nir ]]; then
-        compiler="$compiler_comparison"
-    fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
         "$compiler" "${v3d[@]}" libdiagnostics.a \

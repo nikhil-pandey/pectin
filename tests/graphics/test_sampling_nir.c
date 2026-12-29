@@ -1,4 +1,5 @@
 /* Compare raw-memory samples, gathers and LOD queries before NIR optimization. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "texel_reference.inc"

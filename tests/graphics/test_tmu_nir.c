@@ -1,5 +1,6 @@
 /* Compare TMU selection, emitted instructions, and the cache masks derived
  * from the unmodified shader against the previous native implementation. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "tmu_reference.inc"
