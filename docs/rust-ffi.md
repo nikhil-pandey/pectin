@@ -5,6 +5,30 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `2e7bbfa`.** The 27 hosted and freestanding driver archives now
+define the same **504** distinct `pectin_*` and `hfe_*` names. The [camera](../crates/driver-camera/README.md)
+defines 22 and [header I²C](../crates/driver-i2c/src/ffi.rs) defines one. The
+[two fixture-only exports](rust-retirement.md#remaining-hosted-driver-helpers) and the production timing
+export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) call Rust directly.
+
+| Local synthetic build | Selected names | Linked functions | Linked data | Direct branch sites |
+| --- | ---: | ---: | ---: | ---: |
+| Before shared timing | 465 | 464 | 1 | 733 |
+| After shared timing | 464 | 463 | 1 | 731 |
+
+Only `pectin_i2c_timing` left the selection. Both former calls came from `cam_rp1_csi.o`. The full driver
+needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
+
+The [compositor](../crates/graphics-compositor/README.md) release archive went from 182 to 71 project symbols.
+Two internal C entry points, `pectin_wait_dependencies` and `pectin_publish_recording`, became ordinary
+Rust calls. `pectin_attach_scanout` validates before reading the full layouts. The comparison archive alone
+supplies 97 intermediate operations for the parity fixtures and 13 for the color shader workload.
+In the Linux ARM64 native object, `mfws.o` imports 52 `pectin_*` names, down from 54.
+These are archive definitions and object imports. The [previous bundle](#arm64-metal-bundle) counts
+resolved links across the entire plug-in.
+
+## Previous Apple silicon build
+
 **December 28, 2026 · `991e124` · macOS 27.2.1 (26B131) target.**
 
 The [integration record](rust-migration.md#graphics-layout-and-display-inputs) and
@@ -29,9 +53,9 @@ branch directly to **395**. The EDID, HDR and scanout fixtures call `pectin_disp
 at 5, 6 and 11 sites respectively. The [Rust test](../crates/driver-display/src/tests.rs) checks
 the raw DisplayID timing fields that the final monitor record omits.
 
-The [remaining hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) have 13 direct
-branch sites in the camera fixture. Eleven exercise native I²C callbacks and recovery. Two compare NV12
-buffers with independent C++ calculations. Retain both until the workloads can preserve those checks.
+The two [hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) had 13 direct
+branch sites in the camera fixture. Eleven exercised native I²C callbacks and recovery. Two compared NV12
+buffers with independent C++ calculations.
 
 ### ARM64 Metal bundle
 
@@ -235,7 +259,8 @@ decisions that can move together from native side effects the current caller mus
 
 The I²C row shows the baseline. The [updated header transaction](../crates/driver-i2c/src/transaction.rs)
 computes timing directly. The header object now requests only `pectin_i2c_transfer` from that crate.
-The camera still requests `pectin_i2c_timing`, so the driver-wide symbol count alone misses the change.
+At `2dd6628`, the [camera master](../crates/driver-camera/src/i2c.rs) also started calling the
+[shared library](../crates/driver-i2c-timing/src/lib.rs) directly, removing the final two timing calls in C++.
 
 ### Boundaries that still have native consumers
 

@@ -223,7 +223,7 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 `config.txt`. The [per-drive tool](../crates/tools-installer/README.md) and `cmdline.txt` stay outside the
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
-[`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 native files, 31 Rust test sources, the hosted
+At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 native files, 37 Rust test sources, the hosted
 [EL1](../crates/kernel-el1/src/host.rs) and [EL2](../crates/kernel-el2/src/host.rs) comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
@@ -247,7 +247,13 @@ that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites
 Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).
 
-For 26B131, both Intel settings hashed 1,138 distinct files. Clang traced 333 repository inputs across
+At `2e7bbfa`, both Intel settings hashed 1,138 distinct files. The six files in the
+[compositor comparison module](../crates/graphics-compositor/README.md#comparison-sources) stay out of both the
+installer key and the Metal source freshness check. The [shared timing library](../crates/driver-i2c-timing/)
+is a production input. Changing all 124 exclusions left both keys unchanged. Eleven individual changes to
+production inputs changed both keys, including the timing implementation and both driver callers.
+
+In the earlier [26B131 check](rust-migration.md#prebuilt-arm-inputs), Clang traced 333 repository inputs across
 47 synthetic and 56 native Wi-Fi driver units with EL2 diagnostics on and off. Every input was covered.
 In a temporary copy, changing all 118 excluded files left both keys unchanged. Editing 33 covered files
 one at a time, including the block parser and all four files in the [layout crate](../crates/graphics-layout/),

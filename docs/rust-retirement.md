@@ -1,6 +1,6 @@
 # Phase 22 · Retiring native dependencies
 
-[Changes](#changes-after-d970067) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
+[Changes](#changes-after-34a6d31) · [Retirements](#dependency-changes) · [Work order](#work-order) · [HEVC](#hevc) ·
 [Graphics](#graphics-and-diagnostics) · [CPU](#cpu-and-rosetta) ·
 [Drivers](#drivers-and-platform) · [Metal](#metal) · [Sign-off](#verification-and-sign-off)
 
@@ -12,6 +12,22 @@ Use the [four native roles](rust-migration.md#phase-22--continuous-deprecation) 
 contain active code, a required adapter and a comparison after one of its operations has moved to Rust.
 
 ## Work order
+
+Close an operation through its last caller. Keep the original C and C++ sources at their upstream paths.
+The [file map](rust-migration.md#migration-order-and-file-map) tracks the 38 original C paths. Use the
+following order inside the larger driver, graphics and host-tool maps.
+
+| Priority | Work to close together | Evidence for moving on |
+| --- | --- | --- |
+| 1 | Driver fixture exports, graphics comparison archives and their installer inputs | Run the original workloads against Rust. Check production and comparison symbol sets separately and test the runtime key with Intel apps on and off. |
+| 2 | Rust calls to Rust through an exported C function, a native callback or a second archive | Trace the registered target. Move shared decisions behind ordinary Rust functions or a library dependency. Retain the C entry point only for a named native consumer. |
+| 3 | Remaining translation, compilation and composition in [the three mixed C files](rust-native-audit.md) and [Metal command encoding](../crates/graphics-metal/README.md#device-source-map) | Compare complete records, first failures and callback order. Recheck the signed slices before counting a file out of production. |
+| 4 | [Driver cores](rust-driver-audit.md) through their platform adapters, then [packaging and installer operations](rust-host-tools.md) | Inspect both driver links, the boot images and the verified prebuilt path. Keep device access and platform ownership with the verified caller. |
+| 5 | [Reference board verification](rust-migration.md#final-pi-verification) | Start after all ports and host builds pass. Record each hardware result against the exact image used. |
+
+Review code and evidence independently before closing a row. A comparison archive can remove exports from
+production while leaving a test dependency open. Count those outcomes separately. A source move alone closes
+neither one.
 
 1. **Finish work already wired into Rust.** Check the [FFI inventory](rust-ffi.md) against actual imports. Start
    with hosted test exports, unused production inputs and build flags whose only remaining purpose is comparison.
@@ -61,6 +77,17 @@ uses IOKit. Verify hardware submission, completion and readback separately.
 The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
 after the entire code migration and host integration.
 
+### Changes after 34a6d31
+
+See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons) and
+[current interface counts](rust-ffi.md#current-interfaces). The hardware work remains open.
+
+| Operation | Dependency retired | Remaining consumer or check |
+| --- | --- | --- |
+| [Camera fixture](../crates/driver-camera/README.md) | Direct Rust cases replaced [both hosted exports](#remaining-hosted-driver-helpers) at `ccd8cfe`. | The C++ bus still exercises production probes. Verify CAM0 controls and streaming. |
+| [DesignWare timing](../crates/driver-i2c-timing/README.md) | Camera setup was the final consumer of `pectin_i2c_timing`. At `2dd6628`, header and camera drivers share a safe library. | The controller callbacks retain register access and waits. Verify CAM0 and I²C1 timing on the Pi. |
+| [Compositor](../crates/graphics-compositor/README.md) | At `2e7bbfa`, direct Rust calls replaced two internal exports. A separate archive isolates 110 comparison exports. | Keep the C parity and shader callers. Verify both display paths, clears and recovery under WindowServer. |
+
 ### Changes after d970067
 
 See [graphics layout and display inputs](rust-migration.md#graphics-layout-and-display-inputs) for host checks
@@ -98,15 +125,16 @@ GPU diagnostic. Shared test and production files still affect the key.
 
 #### Remaining hosted driver helpers
 
-Of the 18 hosted helpers outside both driver selections at `062db75`, 16 lost their last callers.
-The other two serve [`camera_host_rust`](../tests/drivers/BUILD.bazel) through the
-[RP1 camera adapter](../crates/driver-camera/native/rp1.hpp). Keep both while the
-[native camera workload](../tests/drivers/cam_rp1_host_test.cpp) depends on these interfaces.
+**All 18 hosted helpers identified at `062db75` have lost their last callers.** At `ccd8cfe`, the
+[camera tests](../crates/driver-camera/src/tests.rs) took over the last two. The original
+[native camera workload](../tests/drivers/cam_rp1_host_test.cpp) still runs in the C++ reference build.
+The Rust-linked fixture calls the [production probe](../crates/driver-camera/native/rp1.hpp) for a failed
+transfer followed by a successful IMX219 identification. Its YUY2 checks still use the C++ color calculation.
 
-| Hosted export | Direct branch sites | Coverage to preserve |
+| Retired export | Former branch sites | Direct Rust coverage |
 | --- | ---: | --- |
-| `pectin_camera_i2c_transfer` | 11 | `test_dw_i2c_framing` checks register framing, repeated starts, byte order, abort recovery and invalid inputs through the simulated controller callbacks. |
-| `pectin_camera_nv12` | 2 | `test_bayer_debayer` checks luma and chroma against [independent C++ BT.601 values](../drivers/camera/cam_rp1_regs.hpp) and rejects an odd frame height. |
+| `pectin_camera_i2c_transfer` | 11 | Register addresses, commands, repeated starts, byte order, abort recovery and invalid inputs through a simulated controller. |
+| `pectin_camera_nv12` | 2 | All luma and chroma bytes for six 16 × 8 patches against values from the [C++ BT.601 calculation](../drivers/camera/cam_rp1_regs.hpp), plus odd-height rejection. |
 
 Count [direct branches](rust-ffi.md#reproduce-the-inventory) in release builds separately from runtime
 executions. Neither helper ships in the freestanding camera object. The driver still needs the final Pi checks

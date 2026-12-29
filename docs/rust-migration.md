@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#graphics-layout-and-display-inputs)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#camera-timing-and-compositor-comparisons)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 28, 2026 · [`991e124`](#graphics-layout-and-display-inputs) · macOS 27.2.1 (26B131)**
+**December 29, 2026 · [`2e7bbfa`](#camera-timing-and-compositor-comparisons) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,9 +57,9 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 46 packages and 538 Rust files, including tests |
-| Tests | [281 targets in each of three profiles](#integrated-checks-and-open-gates), including 22 unit targets with 114 Rust tests. [Which tests use FFI?](#which-tests-use-ffi) |
-| Driver interfaces | [The full driver requests 504 names and the synthetic driver 465](#current-driver-interfaces). The two additional [hosted helpers](rust-retirement.md#remaining-hosted-driver-helpers) serve camera tests. |
+| Rust workspace | 47 packages and 539 Rust files, including tests |
+| Tests | [Camera, scanout and compositor checks](#camera-timing-and-compositor-comparisons) on Linux ARM64. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
+| Driver interfaces | [504 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 464. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 Update this snapshot, both diagrams and the [integration record](#integration-and-test-record) for each change.
@@ -80,13 +80,13 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 19 | Wi-Fi, SDIO, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shaders, arm64e packaging, texture layout and transfers, shared stencil pitch, attachments, draw routing, argument records and sampler IDs | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
-| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [16 of 18 hosted helpers](#driver-interfaces-at-f1d9b0f) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
+| 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
 
 At `78de17a`, 41 packages contained 452 tracked Rust files. At `9c4c52b`, 44 packages contained 516.
 The [shared A76 library](../crates/kernel-a76/) brought the workspace to 45 packages.
-[Graphics layout](../crates/graphics-layout/) brings it to 46.
+[Graphics layout](../crates/graphics-layout/) brought it to 46. [Shared I²C timing](../crates/driver-i2c-timing/) brought it to 47.
 The two native audits cover **540 files**, including headers and fragments. They identified 2,346 selected
 definition sites in [drivers, platform and kernel](rust-driver-audit.md)
 and 1,653 in [graphics, media, tools and crate adapters](rust-native-audit.md). These include wrappers, inline
@@ -184,8 +184,10 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       closes a batch. Preserve failure reporting, receipts and recording cleanup.
 - [x] Plan [AIR inputs and outputs](#air-inputs-and-outputs) in signature order and share
       [stencil layout](#metal-stencil-pitch) across Metal, render passes and V3D.
-- [ ] Check the [two remaining camera helpers](rust-retirement.md#remaining-hosted-driver-helpers) as their
-      native callers move. Preserve I²C callback failures, recovery and independent pixel comparisons.
+- [x] Retire the [last two camera helpers](rust-retirement.md#remaining-hosted-driver-helpers). Preserve I²C
+      callback failures, recovery and independent pixel comparisons. Share timing with the header driver.
+- [x] Move scanout pairing and clear planning into the compositor operations. Isolate the
+      [comparison archive](../crates/graphics-compositor/README.md#comparison-sources) from the plug-in.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
@@ -332,7 +334,7 @@ flowchart TD
     Edges --> Code
     UartQueue --> Code
     Header --> Targets["13 and 17 · I²C and SPI target discovery"]
-    Header --> I2cTiming["13 · Direct I²C timing under the bus lock"]
+    Header --> I2cTiming["13 and 16 · Shared Rust timing for both I²C controllers"]
     I2cTiming --> Code
     Targets --> Code
     Header --> KernelPolicy["14 · NVRAM, keystore metadata,<br/>I/O page ranges and startup"]
@@ -345,6 +347,7 @@ flowchart TD
     HciBoot --> Code
     Connectivity --> Board["11–15 · Sensors, LED, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
+    Media --> I2cTiming
     Media --> UvcPayload["16 · UVC control and bulk payload copies"]
     UvcPayload --> Code
     Media --> AudioWords["16 · HDMI stream and clock recovery words"]
@@ -381,7 +384,8 @@ flowchart TD
     Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
     UploadWait --> DrawRoom["7 · Draw capacity, blur copies and crop updates"]
     DrawRoom --> CloseBatch["7 · Picture comparison and upload lengths"]
-    CloseBatch --> Code
+    CloseBatch --> PairClear["7 · Validate scanout pairs and plan clears in Rust"]
+    PairClear --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Image layout and payload transfers"]
     ImageLayout --> DeviceTree["21 · Apple device tree and Stage 1 index"]
@@ -397,10 +401,11 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · 505 distinct names across both driver links"]
+    Fixtures --> DriverExports["22 · 504 hosted and freestanding driver names"]
     DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
-    DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>2 hosted camera helpers remain"]
-    HostCases --> Coverage["Remaining workloads and FFI review"]
+    DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>No extra hosted driver exports"]
+    HostCases --> Comparisons["22 · Isolate 110 compositor comparison exports"]
+    Comparisons --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -441,7 +446,7 @@ flowchart TD
     class Access,Draws,UploadWait,WriteOrder integrated
     class AirPointers,PhiStore,StageBindings,ShadowCopy,AudioWords,GpuEndpoints,Notify,DirectCases integrated
     class ClockWrites,PhyEvents,HciBoot,Deallocate,CardRecovery integrated
-    class StationReports,EncoderPlan,DrawRoom,CloseBatch integrated
+    class StationReports,EncoderPlan,DrawRoom,CloseBatch,PairClear,Comparisons integrated
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
@@ -911,7 +916,7 @@ flowchart TD
     Ethernet --> RingsGem[Descriptor rings and queue restart]
     Bluetooth --> BlueTool[Probe replies and chip publication]
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
-    CameraPolicy -->|Native camera setup| BusTiming
+    CameraPolicy -->|Direct Rust call| BusTiming
     CameraPolicy --> UvcPayload[Bounded UVC control and bulk payload copies]
     Drivers --> HdmiAudio[Audio formats, transport, volume and packet loans]
     HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
@@ -959,13 +964,12 @@ flowchart TD
     TxRings --> WifiInspection[Freestanding Wi-Fi ABI inspection]
     TxRings --> PacketsNative[Native endpoint lock, packet storage and completion]
     Drivers -.-> DriverAbi[Native device and kernel adapters]
-    DriverCases[Native driver workloads] --> HostHelpers[Hosted camera I²C and NV12 helpers]
-    HostHelpers --> CameraPolicy
+    DriverCases[Native driver workloads] -->|Probe and recovery| CameraPolicy
     DriverCases --> GpuEndpoints
     DriverCases --> HdmiAudio
     DriverCases --> Gem
     DriverCases --> RtcFrames
-    DirectCases[Direct Rust workloads] --> CameraPolicy
+    DirectCases[Direct Rust workloads] -->|I²C framing and NV12 planes| CameraPolicy
     DirectCases --> SdPolicy
     DirectCases --> NvmePolicy
     DirectCases --> Sdio
@@ -1169,7 +1173,7 @@ flowchart TD
     Metal --> Stream[Command stream]
     Stream --> Compositor[Compositor]
     Compositor --> Damage[Surface damage, clipping and reset]
-    Compositor --> Scanout[Display pairing and scanout conversion]
+    Compositor --> Scanout[Validate and attach display pairs before scanout conversion]
     Scanout --> DisplayJobs[Standalone copies and in-job scanout]
     DisplayJobs --> Present[Display copies and clears]
     Present --> Record[Recording ownership and shared receipts]
@@ -1178,7 +1182,7 @@ flowchart TD
     Scanout --> DrawRoom
     Drawing --> BlurCopy[Blur allocation and TFU copy order]
     BlurCopy --> BlurCrop[Update crop after successful fill]
-    Drawing --> EncodeDraw[Draw encoding and clear sequencing]
+    Drawing --> EncodeDraw[Draw encoding, clear planning and execution order]
     EncodeDraw --> Batch[Batch order and texture sync]
     Batch --> Schedule[Held clears, target switches and flushes]
     Schedule --> Picture[Repeated picture detection]
@@ -1257,7 +1261,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,PaceReference,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,HostHelpers,DirectCases,ScalarTest,PhiFixture,IdentityVectors comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors comparison
     classDef moved fill:#1f6feb,color:#fff
     class HostStdio moved
     class El1Native,AirNative,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -1349,7 +1353,7 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `pass.rs`, `shadow.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `draw_plan.rs`, `drawing/render.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `storage.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
@@ -2706,9 +2710,10 @@ The [I²C](../crates/driver-i2c/native/transaction.hpp) and [SPI](../crates/driv
 adapters lend Rust separate request and reply buffers for one transaction under the bus lock. Rust sequences
 the transfer. Synchronous C++ callbacks access registers, wait for interrupts and drive the SPI chip select.
 The clock callback adds timeout offsets at the caller's clock width. Rust then adds the SPI transfer
-duration in 64 bits. The [header transaction](../crates/driver-i2c/src/transaction.rs) now calls the
-[Rust timing calculation](../crates/driver-i2c/src/timing.rs) directly. [Camera setup](../crates/driver-camera/native/rp1.hpp)
-retains the [DesignWare interface](../drivers/i2c/designware.hpp).
+duration in 64 bits. The [header transaction](../crates/driver-i2c/src/transaction.rs) and
+[camera setup](../crates/driver-camera/src/i2c.rs) call the
+[Rust timing calculation](../crates/driver-i2c-timing/src/lib.rs) directly. The
+[DesignWare reference](../drivers/i2c/designware.hpp) supplies expected values to the host comparison.
 
 **Host verification.** On Apple silicon, both implementations passed the [header](../tests/drivers/header_test.cpp)
 and [RP1](../tests/drivers/rp1_test.cpp) workloads through [Bazel](../tests/drivers/BUILD.bazel). The eight
@@ -2962,7 +2967,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [platform-firmware](../crates/platform-firmware/src/) · shared by RP1, power, sensors and HEVC | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-rp1](../crates/platform-rp1/src/) · `pcie.rs`, `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
 | 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · transport, properties, display and clocks | ✓ | ✓ | ✓ | — | — |
-| 13 | [GPIO claims and mux](../drivers/gpio/pins.hpp) and [DesignWare timing](../drivers/i2c/designware.hpp) | [driver-gpio](../crates/driver-gpio/src/pins.rs) and [driver-i2c](../crates/driver-i2c/src/timing.rs) | ✓ | ✓ | ✓ | — | — |
+| 13 | [GPIO claims and mux](../drivers/gpio/pins.hpp) and [DesignWare timing](../drivers/i2c/designware.hpp) | [driver-gpio](../crates/driver-gpio/src/pins.rs) and [driver-i2c-timing](../crates/driver-i2c-timing/src/lib.rs), shared with the camera | ✓ | ✓ | ✓ | — | — |
 | 14 | [Native process matching](../kernel/runtime/vmm_identity.hpp) | [kernel-runtime](../crates/kernel-runtime/src/vmm_identity.rs) | ✓ | ✓ | ✓ | — | — |
 | 14 | [Board identity](../kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
 | 15 | [PCI function and configuration access](../drivers/usb/apple_usb_bridge.hpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) · byte assembly and masks | ✓ | ✓ | ✓ | — | — |
@@ -4145,6 +4150,30 @@ the 82,917,184-byte boot images. The installer passed 11 Swift and 25 Python cas
 required the unavailable Rosetta package. Intel archive checks did not exercise Intel applications.
 Rust instrumentation, hosted ARM64 CI and the [supplemental Mesa check](issues/open/086-mesa-packet-shift.md)
 remain open. All hardware checks follow code migration and host verification.
+
+### Camera timing and compositor comparisons
+
+**December 29, 2026 · Linux ARM64 · `34a6d31` through `2e7bbfa`.** These checks cover host workloads and a
+synthetic driver. The previous [Apple silicon results](#integrated-checks-and-open-gates) apply to the earlier build.
+
+- At `ccd8cfe`, [two direct cases](../crates/driver-camera/src/tests.rs) replaced the hosted transfer and NV12
+  exports. [The fixture](../tests/drivers/cam_rp1_host_test.cpp) retains the original C++ calculations.
+  All five camera targets passed in each profile, including six Rust cases. [P093](issues/fixed/093-scanout-pixel-readback.md)
+  separately corrected an optimized C++ readback failure at `ed26652`. Both scanout targets passed in all profiles.
+- At `2dd6628`, [the shared timing library](../crates/driver-i2c-timing/README.md) replaced two native calls per
+  camera master. The 48-byte master carries the clock in Hz in place of two timing records. Across 4,112 clocks
+  in both modes, the C++ reference and both Rust versions produced identical 1,336,320-byte traces, including
+  a missing device, recovery and a disable timeout. The 11 timing, camera and header targets passed in each profile.
+- At `2e7bbfa`, [Rust](../crates/graphics-compositor/src/display.rs) checks display eligibility before asking
+  [the native caller](../graphics/compositor/display.h) for the full layout under the lock.
+  [Clear planning](../crates/graphics-compositor/src/drawing/render.rs) now runs with the hardware and draw
+  sequence. The [comparison archive](../crates/graphics-compositor/README.md#comparison-sources) supplies
+  intermediate results to 20 native parity workloads and the color shader comparison. All 27 compositor targets
+  passed in each profile. Native ASan and UBSan runs covered 2,723 color comparisons, 115 shaders with cold and
+  warm caches, and submission failure and recovery.
+
+The [driver inventory](rust-ffi.md#current-interfaces) records the local symbol counts. Verify CAM0, I²C1,
+repeated frames, display conversion and recovery in the final Pi pass. The original C retirement count stays at 2/38.
 
 ### Remaining native work and hardware gates
 

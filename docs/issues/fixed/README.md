@@ -111,7 +111,7 @@ reference when evaluating the effect of the rewrite.
 
 | ID | Change | Area | Fix | Host evidence | Pi 5 |
 | --- | --- | --- | --- | --- | --- |
-| P093 | [Read scanout pixels from aligned byte storage](093-scanout-pixel-readback.md) | Test | After `34a6d31` | Confirmed | Host only |
+| P093 | [Read scanout pixels from aligned byte storage](093-scanout-pixel-readback.md) | Test | `ed26652` | Confirmed | Host only |
 
 ## macOS host verification
 

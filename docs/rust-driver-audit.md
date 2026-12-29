@@ -106,7 +106,8 @@ The table already counts these functions.
   wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback.
   [I²C header transfers](../crates/driver-i2c/src/transaction.rs) call `timing::compute` directly in Rust.
   The [callback record](../crates/driver-i2c/native/transaction.hpp) shrank from 48 to 40 bytes. The
-  [camera](../crates/driver-camera/native/rp1.hpp) still uses [the timing export](../drivers/i2c/designware.hpp).
+  [camera](../crates/driver-camera/native/rp1.hpp) now receives the controller clock and calls
+  [the same Rust library](../crates/driver-i2c-timing/README.md) during initialization and recovery.
   Both optimized and native sanitizer runs matched 4,786 transfers and 3,332,165 ordered events. The legacy
   [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
@@ -198,8 +199,8 @@ The table already counts these functions.
   [native fixture](../tests/drivers/cam_rp1_host_test.cpp) still checks the device interface and uses the
   [original BT.601 calculation](../drivers/camera/cam_rp1_regs.hpp) for comparison.
   At `cf7bfa2`, the standby test moved to Rust, checking address `0x10` and failure at each sensor write.
-  Keep the [I²C and NV12 comparisons](rust-retirement.md#remaining-hosted-driver-helpers) for bus callbacks,
-  conversion against native color values and invalid inputs.
+  At `ccd8cfe`, [I²C and NV12](rust-retirement.md#remaining-hosted-driver-helpers) moved to direct Rust cases.
+  The Rust-linked C++ fixture still exercises recovery through the production probe on the same simulated bus.
   [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
   and copy a compile-time base descriptor even on the Rust control path. Preserve the exact bytes, per-port
   identity and initialization order if moving this to `driver-camera`. Split the frame selection and timing
