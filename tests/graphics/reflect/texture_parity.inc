@@ -75,7 +75,7 @@ static bool rust_texture_call(struct texture_context *c, LLVMValueRef inst) {
     struct mf_air_texture_result result;
     if (!mf_air_texture_call(&c->b, inst, LLVMGetNumArgOperands(inst),
                              c->b.shader->info.stage == MESA_SHADER_FRAGMENT, t_int64,
-                             c, lookup_texture, &result))
+                             (mf_air_texture_lookup){ c, lookup_texture }, &result))
         return false;
     if (result.slot < ARRAY_SIZE(c->info->texture_dim))
         c->info->texture_dim[result.slot] = result.dimension;

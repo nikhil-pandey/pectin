@@ -1,24 +1,42 @@
 //! Operand resolution for memory builtins and arithmetic calls.
 
-use super::{Builder, Def, memory, pointer::RawAddress};
+use super::{Builder, Def};
+#[cfg(feature = "comparison")]
+use super::{memory, pointer::RawAddress};
 use crate::air2nir::pointer::{
     builtins::{self, Effects, Error},
     memory::Memory,
 };
 use crate::llvm::{Value, ir::Instruction};
 use core::ffi::{c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+#[cfg(feature = "comparison")]
+use core::mem::MaybeUninit;
+use core::mem::offset_of;
 use core::ptr::{null, null_mut};
 
-pub(super) type Lookup<'a> =
-    unsafe extern "C" fn(*mut c_void, Value<'a>, *mut RawAddress<'a>, *mut *mut c_void) -> bool;
+#[cfg(not(feature = "comparison"))]
+pub(super) type Lookup<'a> = super::values::Values<'a>;
+
+#[cfg(feature = "comparison")]
+#[repr(C)]
+pub(super) struct Lookup<'a> {
+    data: *mut c_void,
+    read:
+        unsafe extern "C" fn(*mut c_void, Value<'a>, *mut RawAddress<'a>, *mut *mut c_void) -> bool,
+}
+
+#[cfg(feature = "comparison")]
+const _: () = {
+    type Reader = Lookup<'static>;
+    assert!(size_of::<Reader>() == 16 && align_of::<Reader>() == 8);
+    assert!(offset_of!(Reader, data) == 0 && offset_of!(Reader, read) == 8);
+};
 
 pub(crate) struct Call<'a> {
     pub inst: Instruction<'a>,
     pub count: u32,
     pub returns_void: bool,
     pub int64: bool,
-    pub(super) data: *mut c_void,
     pub(super) lookup: Lookup<'a>,
 }
 
@@ -34,15 +52,26 @@ impl<'a> Call<'a> {
         let Some(value) = self.operand(index) else {
             return Ok(None);
         };
-        let mut raw = MaybeUninit::uninit();
-        // SAFETY: The synchronous lookup receives a live operand and one
-        // writable address slot. No definition slot is needed in this mode.
-        if !unsafe { (self.lookup)(self.data, value, raw.as_mut_ptr(), null_mut()) } {
-            return Err(Error::Lookup);
+        #[cfg(not(feature = "comparison"))]
+        {
+            let memory = self.lookup.memory(value);
+            (!self.lookup.failed())
+                .then_some(memory)
+                .ok_or(Error::Lookup)
         }
-        // SAFETY: A successful callback initializes the full address. Any
-        // private identity is a live local uint array in this shader.
-        Ok(Some(unsafe { memory::decode(raw.assume_init()) }))
+        #[cfg(feature = "comparison")]
+        {
+            let mut raw = MaybeUninit::uninit();
+            // SAFETY: The synchronous lookup receives a live operand and one
+            // writable address slot. No definition slot is needed in this mode.
+            if !unsafe { (self.lookup.read)(self.lookup.data, value, raw.as_mut_ptr(), null_mut()) }
+            {
+                return Err(Error::Lookup);
+            }
+            // SAFETY: A successful callback initializes the full address. Any
+            // private identity is a live local uint array in this shader.
+            Ok(Some(unsafe { memory::decode(raw.assume_init()) }))
+        }
     }
 
     pub(crate) fn value(&mut self, index: u32) -> Result<Option<Def<'a>>, Error> {
@@ -53,13 +82,21 @@ impl<'a> Call<'a> {
     }
 
     pub(crate) fn resolve(&mut self, value: Value<'a>) -> Result<Option<Def<'a>>, Error> {
-        let mut def = null_mut();
-        // SAFETY: The callback writes a shader-owned definition or null and
-        // retains neither the output slot nor the borrowed LLVM operand.
-        if !unsafe { (self.lookup)(self.data, value, null_mut(), &mut def) } {
-            return Err(Error::Lookup);
+        #[cfg(not(feature = "comparison"))]
+        {
+            let def = self.lookup.plain(value);
+            (!self.lookup.failed()).then_some(def).ok_or(Error::Lookup)
         }
-        Ok((!def.is_null()).then_some(Def(def, core::marker::PhantomData)))
+        #[cfg(feature = "comparison")]
+        {
+            let mut def = null_mut();
+            // SAFETY: The callback writes a shader-owned definition or null and
+            // retains neither the output slot nor the borrowed LLVM operand.
+            if !unsafe { (self.lookup.read)(self.lookup.data, value, null_mut(), &mut def) } {
+                return Err(Error::Lookup);
+            }
+            Ok((!def.is_null()).then_some(Def(def, core::marker::PhantomData)))
+        }
     }
 }
 
@@ -81,9 +118,9 @@ const _: () = {
 
 /// # Safety
 /// Supply the current exclusive builder, an immutable LLVM call with its
-/// argument count and a synchronous translator lookup. The callback must
-/// initialize the requested slot on success, following the address and
-/// definition lifetime requirements of mf_air_load and mf_air_store.
+/// argument count and a value cache as for mf_air_get. The comparison
+/// lookup initializes its requested slot synchronously on success. Addresses
+/// and definitions obey mf_air_load and mf_air_store throughout the call.
 // SAFETY: Sole definition of mf_air_memory_call in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_memory_call<'a>(
@@ -92,7 +129,6 @@ unsafe extern "C" fn mf_air_memory_call<'a>(
     count: u32,
     returns_void: bool,
     int64: bool,
-    data: *mut c_void,
     lookup: Lookup<'a>,
 ) -> ResultSlot {
     let mut effects = Effects::default();
@@ -102,7 +138,6 @@ unsafe extern "C" fn mf_air_memory_call<'a>(
             count,
             returns_void,
             int64,
-            data,
             lookup,
         };
         builtins::emit(b, &mut call, &mut effects)

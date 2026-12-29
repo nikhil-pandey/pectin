@@ -47,6 +47,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/air2nir/specialize.rs",
     "src/air2nir/texture.rs",
     "src/air2nir/unroll.rs",
+    "src/air2nir/values.rs",
     "src/bc.rs",
     "src/lib.rs",
     "src/llvm/ir.rs",
@@ -78,6 +79,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/nir/pointer.rs",
     "src/nir/simd.rs",
     "src/nir/texture.rs",
+    "src/nir/values.rs",
 ]
 
 AIR_FLAGS = select({

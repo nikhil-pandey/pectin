@@ -102,6 +102,8 @@ mod imageblock;
 #[cfg(not(test))]
 mod instruction;
 #[cfg(not(test))]
+pub(crate) use instruction::vector_width;
+#[cfg(not(test))]
 mod math;
 #[cfg(not(test))]
 mod memory;
@@ -123,6 +125,8 @@ pub(crate) use pointer::PointerStore;
 pub(crate) mod simd;
 #[cfg(not(test))]
 pub(crate) mod texture;
+#[cfg(not(test))]
+pub(crate) mod values;
 #[cfg(not(test))]
 pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 

@@ -69,7 +69,7 @@ pub(crate) fn query<'a>(
     }
     let dimension = call
         .arg(0)
-        .and_then(|arg| call.resolve(arg))
+        .and_then(|arg| call.resolve_or_undef(arg))
         .ok_or(Error::MissingDimension)?;
     // Dimensions past Z return one for sizes and counts, zero for IDs and offsets.
     Ok(Some(b.opencl_component(vector, dimension, size)))

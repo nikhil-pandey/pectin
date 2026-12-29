@@ -10,10 +10,10 @@ use core::ptr::{null, null_mut};
 
 #[repr(C)]
 pub(super) struct RawAddress<'a> {
-    root: Pointer,
-    offset: Def<'a>,
-    nn: Pred<'a>,
-    which: Def<'a>,
+    pub(super) root: Pointer,
+    pub(super) offset: Def<'a>,
+    pub(super) nn: Pred<'a>,
+    pub(super) which: Def<'a>,
 }
 
 const _: () = {

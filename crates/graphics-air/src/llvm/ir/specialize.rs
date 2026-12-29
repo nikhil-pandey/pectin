@@ -138,7 +138,7 @@ impl Shader<'_> {
 }
 
 impl Value<'_> {
-    fn is_global(self) -> bool {
+    pub(crate) fn is_global(self) -> bool {
         // SAFETY: The class inquiry accepts every non-null live value.
         self.present() && !unsafe { LLVMIsAGlobalVariable(self.0) }.is_null()
     }

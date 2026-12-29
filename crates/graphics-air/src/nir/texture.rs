@@ -141,9 +141,9 @@ impl<'a> Builder<'a> {
 
 #[repr(C)]
 pub(super) struct Operand<'a> {
-    def: Def<'a>,
-    kind: u32,
-    slot: u32,
+    pub(super) def: Def<'a>,
+    pub(super) kind: u32,
+    pub(super) slot: u32,
 }
 
 #[repr(C)]
@@ -166,10 +166,24 @@ const _: () = {
     assert!(offset_of!(ResultSlot, dimension) == 24 && offset_of!(ResultSlot, gradients) == 25);
 };
 
-pub(super) type Lookup<'a> = unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>;
+#[cfg(not(feature = "comparison"))]
+pub(super) type Lookup<'a> = super::values::Values<'a>;
+
+#[cfg(feature = "comparison")]
+#[repr(C)]
+pub(super) struct Lookup<'a> {
+    data: *mut c_void,
+    read: unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>,
+}
+
+#[cfg(feature = "comparison")]
+const _: () = {
+    type Reader = Lookup<'static>;
+    assert!(size_of::<Reader>() == 16 && align_of::<Reader>() == 8);
+    assert!(offset_of!(Reader, data) == 0 && offset_of!(Reader, read) == 8);
+};
 
 pub(crate) struct Call<'a> {
-    pub(super) data: *mut c_void,
     pub(super) lookup: Lookup<'a>,
     pub inst: Instruction<'a>,
     pub count: u32,
@@ -191,21 +205,44 @@ impl<'a> Call<'a> {
         self.operand(index)
     }
 
-    pub(crate) fn resolve(&mut self, value: Value<'a>) -> Option<Def<'a>> {
+    // OpenCL dimensions retain the undef produced on lookup failure. Other
+    // APIs diagnose the failure and stop before emitting the operation.
+    pub(crate) fn resolve_or_undef(&mut self, value: Value<'a>) -> Option<Def<'a>> {
         if !value.present() {
             return None;
         }
-        // SAFETY: The synchronous callback resolves an operand of this live
-        // module. Only a non-null shader-owned definition escapes.
-        let def = unsafe { (self.lookup)(self.data, value, true) }.def;
-        (!def.0.is_null()).then_some(def)
+        #[cfg(not(feature = "comparison"))]
+        {
+            self.lookup.plain(value)
+        }
+        #[cfg(feature = "comparison")]
+        {
+            // SAFETY: The live scripted operand supplies a shader-owned definition.
+            let def = unsafe { (self.lookup.read)(self.lookup.data, value, true) }.def;
+            (!def.0.is_null()).then_some(def)
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, value: Value<'a>) -> Option<Def<'a>> {
+        let def = self.resolve_or_undef(value)?;
+        #[cfg(not(feature = "comparison"))]
+        if self.lookup.failed() {
+            return None;
+        }
+        Some(def)
     }
 
     fn binding(&mut self, index: u32) -> Option<Operand<'a>> {
         let value = self.operand(index)?;
-        // SAFETY: The operand belongs to this immutable module. A resource
-        // lookup returns its slot and an optional shader-owned definition.
-        Some(unsafe { (self.lookup)(self.data, value, false) })
+        #[cfg(not(feature = "comparison"))]
+        {
+            Some(self.lookup.resource(value))
+        }
+        #[cfg(feature = "comparison")]
+        {
+            // SAFETY: The scripted operand supplies its slot and optional definition.
+            Some(unsafe { (self.lookup.read)(self.lookup.data, value, false) })
+        }
     }
 
     pub(crate) fn shared_offset(&mut self, index: u32) -> Option<Def<'a>> {
@@ -226,10 +263,10 @@ impl<'a> Call<'a> {
 
 /// # Safety
 /// Supply a live call instruction and its argument count, an exclusive
-/// builder, a synchronous lookup bound to that builder and a writable output.
-/// LLVM values must stay alive and immutable. Resolving a plain operand must
-/// return a definition from this shader or NULL on failure. Resource lookups
-/// supply an optional texture predicate or shared pointer offset in def.
+/// builder, a value cache as for mf_air_get and a writable output. The
+/// comparison supplies a synchronous lookup bound to the builder returning
+/// a definition from this shader or null, and an optional texture predicate
+/// or shared pointer offset for a resource.
 // SAFETY: Sole definition of mf_air_texture_call in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_texture_call<'a>(
@@ -238,7 +275,6 @@ unsafe extern "C" fn mf_air_texture_call<'a>(
     count: u32,
     fragment: bool,
     int64: bool,
-    data: *mut c_void,
     lookup: Lookup<'a>,
     out: *mut ResultSlot,
 ) -> bool {
@@ -246,7 +282,6 @@ unsafe extern "C" fn mf_air_texture_call<'a>(
         return false;
     };
     let mut call = Call {
-        data,
         lookup,
         inst,
         count,

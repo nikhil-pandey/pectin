@@ -74,7 +74,7 @@ static struct blob call_graph(LLVMValueRef inst, unsigned mode, bool rust) {
     if (rust) {
         struct mf_air_arithmetic_result result =
             mf_air_arithmetic_call(&c.b, inst, LLVMGetNumArgOperands(inst), c.opencl, t_int64,
-                                   &c, lookup_call, c.simd32 ? &c.tile : NULL,
+                                   (mf_air_memory_lookup){ &c, lookup_call }, c.simd32 ? &c.tile : NULL,
                                    c.blocks, simd_same_block);
         c.result = result.value;
         c.has_subgroups = result.has_subgroups;

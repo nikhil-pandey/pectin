@@ -190,62 +190,85 @@ static nir_def *getd(struct ctx *c, LLVMValueRef v);
 static bool starts(const char *s, const char *p);
 static nir_def *gep_offset(struct ctx *c, LLVMValueRef inst);
 
-struct mf_air_global {
-   enum aval_kind kind;
-   uint32_t slot;
-   nir_def *offset;
-   nir_variable *table;
-   uint64_t size;
-   const char *error;
+_Static_assert(sizeof(struct aval) == 256 && _Alignof(struct aval) == 8 &&
+               offsetof(struct aval, kind) == 0 && offsetof(struct aval, def) == 8 &&
+               offsetof(struct aval, m) == 16 && offsetof(struct aval, nm) == 208 &&
+               offsetof(struct aval, res) == 212 && offsetof(struct aval, offset) == 216 &&
+               offsetof(struct aval, nn) == 224 && offsetof(struct aval, priv) == 232 &&
+               offsetof(struct aval, cand) == 240 && offsetof(struct aval, which) == 248,
+               "shader-owned AIR cache entries");
+
+struct mf_air_values {
+   struct ctx *ctx;
+   nir_builder *builder;
+   LLVMTargetDataRef layout;
+   uint64_t (*slots)[8];
+   uint32_t *count;
+   const bool *failed;
+   bool int64;
 };
 
-_Static_assert(sizeof(struct mf_air_global) == 40 && _Alignof(struct mf_air_global) == 8 &&
-               offsetof(struct mf_air_global, slot) == 4 && offsetof(struct mf_air_global, offset) == 8 &&
-               offsetof(struct mf_air_global, table) == 16 && offsetof(struct mf_air_global, size) == 24 &&
-               offsetof(struct mf_air_global, error) == 32 &&
+_Static_assert(sizeof(struct mf_air_values) == 56 && _Alignof(struct mf_air_values) == 8 &&
+               offsetof(struct mf_air_values, ctx) == 0 && offsetof(struct mf_air_values, builder) == 8 &&
+               offsetof(struct mf_air_values, layout) == 16 && offsetof(struct mf_air_values, slots) == 24 &&
+               offsetof(struct mf_air_values, count) == 32 && offsetof(struct mf_air_values, failed) == 40 &&
+               offsetof(struct mf_air_values, int64) == 48 &&
                MF_AIR_INLINE_SAMPLER_BASE == 16 && MF_AIR_MAX_INLINE_SAMPLERS == 8,
-               "Rust AIR global binding");
-struct mf_air_global mf_air_global(nir_builder *b, LLVMTargetDataRef layout, LLVMValueRef global,
-                                   uint32_t shared_size, uint64_t (*slots)[8], uint32_t *count);
+               "Rust AIR value lookup");
 
-static struct aval *
-bind_global(struct ctx *c, LLVMValueRef v)
+static struct mf_air_values
+values(struct ctx *c)
 {
-   nir_builder *b = &c->b;
-   nir_cursor saved = b->cursor;
-   b->cursor = nir_before_impl(b->impl);
-   struct mf_air_global plan = mf_air_global(b, c->td, v, b->shader->info.shared_size,
-                                             &c->info->inline_sampler_bits, &c->info->inline_sampler_count);
-   b->cursor = saved;
-   if (plan.error) {
-      size_t len;
-      fail(c, plan.error, LLVMGetValueName2(v, &len), (unsigned long long)plan.size);
-      return NULL;
-   }
-   struct aval *a = new_val(c, v, plan.kind);
-   a->priv = plan.table;
-   a->offset = plan.offset;
-   a->res = plan.slot;
-   if (a->kind == AV_PTR_SHARED) {
-      b->shader->info.shared_memory_explicit_layout = true;
-      b->shader->info.shared_size = (uint32_t)plan.size;
-   } else if (a->kind == AV_SAMPLER) {
-      c->info->sampler_mask |= 1u << a->res;
+   return (struct mf_air_values){ c, &c->b, c->td, &c->info->inline_sampler_bits,
+                                  &c->info->inline_sampler_count, &c->failed, t_int64 };
+}
+
+struct aval *mf_air_get(struct mf_air_values values, LLVMValueRef v);
+nir_def *mf_air_getd(struct mf_air_values values, LLVMValueRef v);
+nir_def *mf_air_gep_offset(struct mf_air_values values, LLVMValueRef gep);
+
+/* ralloc owns each entry through shader emission, including across insertions. */
+struct aval *
+pectin_air_cached(struct ctx *c, LLVMValueRef v)
+{
+   struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
+   return he ? he->data : NULL;
+}
+
+struct aval *
+pectin_air_new(struct ctx *c, LLVMValueRef v, enum aval_kind kind)
+{
+   return new_val(c, v, kind);
+}
+
+void
+pectin_air_bound(struct ctx *c, enum aval_kind kind, uint32_t slot, uint32_t size)
+{
+   if (kind == AV_PTR_SHARED) {
+      c->b.shader->info.shared_memory_explicit_layout = true;
+      c->b.shader->info.shared_size = size;
+   } else if (kind == AV_SAMPLER) {
+      c->info->sampler_mask |= 1u << slot;
    } else {
       c->has_priv = true;
    }
-   return a;
 }
 
+_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
+void
+pectin_air_constant_cursor(nir_builder *b, nir_def *after, nir_cursor *saved)
+{
+   *saved = b->cursor;
+   b->cursor = after ? nir_after_instr(nir_def_instr(after)) : nir_before_impl(b->impl);
+}
+
+#if 0 /* Retained for upstream comparison. Rust resolves all uncached operands in air2nir/values.rs. */
 static struct aval *
 get(struct ctx *c, LLVMValueRef v)
 {
    struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
    if (he)
       return he->data;
-   if (LLVMIsAGlobalVariable(v))
-      return bind_global(c, v);
-#if 0 /* Retained for upstream comparison. Rust plans globals in air2nir/constants.rs. */
    if (LLVMIsAGlobalVariable(v)) {
       size_t len;
       const char *gname = LLVMGetValueName2(v, &len);
@@ -288,7 +311,6 @@ get(struct ctx *c, LLVMValueRef v)
       c->info->sampler_mask |= 1u << a->res;
       return a;
    }
-#endif
    if (!LLVMIsAConstant(v)) {
       char *s = LLVMPrintValueToString(v);
       fail(c, "value used before definition: %.120s", s);
@@ -385,6 +407,14 @@ get(struct ctx *c, LLVMValueRef v)
    return a;
 }
 
+#else
+static struct aval *
+get(struct ctx *c, LLVMValueRef v)
+{
+   return mf_air_get(values(c), v);
+}
+#endif
+
 static const char *
 aval_kind_name(const struct aval *a)
 {
@@ -393,6 +423,7 @@ aval_kind_name(const struct aval *a)
    return a && (unsigned)a->kind < sizeof(names) / sizeof(names[0]) ? names[a->kind] : "?";
 }
 
+#if 0 /* Rust validates plain operands and preserves the first diagnostic. */
 static nir_def *
 getd(struct ctx *c, LLVMValueRef v)
 {
@@ -414,6 +445,14 @@ getd(struct ctx *c, LLVMValueRef v)
    }
    return a->def;
 }
+
+#else
+static nir_def *
+getd(struct ctx *c, LLVMValueRef v)
+{
+   return mf_air_getd(values(c), v);
+}
+#endif
 
 static void
 set_def(struct ctx *c, LLVMValueRef inst, nir_def *d)
@@ -1345,6 +1384,7 @@ pointer_query(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_query query, st
 
 /* The GEP may also be a constant expression. Dynamic indices resolve
  * through the same value cache as the rest of the instruction stream. */
+#if 0 /* Retained for upstream comparison. Rust resolves index operands directly. */
 bool mf_air_gep_offset(nir_builder *b, LLVMValueRef gep, LLVMTargetDataRef layout, void *data,
                        nir_def *(*lookup)(void *, LLVMValueRef, bool *), nir_def **offset);
 
@@ -1368,6 +1408,14 @@ gep_offset(struct ctx *c, LLVMValueRef inst)
    return offset;
 }
 
+#else
+static nir_def *
+gep_offset(struct ctx *c, LLVMValueRef inst)
+{
+   return mf_air_gep_offset(values(c), inst);
+}
+#endif
+
 /* Dimension IDs in crates/graphics-air/src/air2nir/texture.rs, also
  * recorded in mf_air_info.texture_dim for the driver. */
 _Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY == 2 &&
@@ -1376,6 +1424,7 @@ _Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY =
                MF_AIR_TEX_CUBE_DEPTH == 9 && MF_AIR_TEX_2D_MS == 10 && MF_AIR_TEX_2D_MS_DEPTH == 11 &&
                MF_AIR_TEX_CUBE_ARRAY_DEPTH == 12, "AIR texture dimension IDs");
 
+#if 0 /* Retained for upstream comparison. Rust reads the value cache directly. */
 static struct mf_air_texture_operand
 texture_operand(void *data, LLVMValueRef value, bool plain)
 {
@@ -1389,6 +1438,7 @@ texture_operand(void *data, LLVMValueRef value, bool plain)
       return (struct mf_air_texture_operand){0};
    return (struct mf_air_texture_operand){ a->kind == AV_PTR_SHARED ? a->offset : a->nn, a->kind, a->res };
 }
+#endif
 
 static bool
 starts(const char *s, const char *p)
@@ -1415,7 +1465,7 @@ emit_imageblock_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigne
       .offsets = c->io.offsets, .targets = c->io.targets, .members = c->io.members,
       .pixel_bytes = c->info->imageblock_pixel_bytes, .texture_mask = c->info->texture_mask,
    };
-   struct mf_air_imageblock_result r = mf_air_imageblock_call(&c->b, inst, nargs, t_int64, &block, c, texture_operand);
+   struct mf_air_imageblock_result r = mf_air_imageblock_call(&c->b, inst, nargs, t_int64, &block, values(c));
    if (r.slot < ARRAY_SIZE(c->info->texture_dim))
       c->info->texture_dim[r.slot] = MF_AIR_TEX_2D;
    if (r.min_w > c->info->imageblock_min_w)
@@ -1460,6 +1510,7 @@ same_block(void *blocks, LLVMBasicBlockRef block, nir_def *value)
 _Static_assert(MF_AIR_CL_RANGE == 0 && MF_AIR_CL_IMAGES == 2 &&
                MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_GRID_PARAM_OFF == 0, "AIR buffers in opencl.rs and compute.rs");
 
+#if 0 /* Retained for upstream comparison. Rust reads the value cache directly. */
 static struct mf_air_texture_operand
 opencl_operand(void *data, LLVMValueRef value, bool plain)
 {
@@ -1468,6 +1519,7 @@ opencl_operand(void *data, LLVMValueRef value, bool plain)
       return (struct mf_air_texture_operand){ .def = getd(data, value) };
    return texture_operand(data, value, false);
 }
+#endif
 
 static bool
 emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
@@ -1475,7 +1527,7 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    nir_builder *b = &c->b;
    if (!c->opencl)
       return false;
-   struct mf_air_opencl_result query = mf_air_opencl_query(b, inst, nargs, c, opencl_operand);
+   struct mf_air_opencl_result query = mf_air_opencl_query(b, inst, nargs, values(c));
    if (query.handled) {
       c->info->buffer_mask |= query.buffer_mask;
       if (query.invalid_texture)
@@ -1504,6 +1556,7 @@ emit_opencl_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
    return false;
 }
 
+#if 0 /* Retained for upstream comparison. Rust reads the value cache directly. */
 static bool
 memory_operand(void *data, LLVMValueRef operand, struct mf_air_address *ptr, nir_def **value)
 {
@@ -1516,6 +1569,7 @@ memory_operand(void *data, LLVMValueRef operand, struct mf_air_address *ptr, nir
    }
    return !c->failed;
 }
+#endif
 
 static bool
 emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned nargs)
@@ -1524,7 +1578,7 @@ emit_memory_call(struct ctx *c, LLVMValueRef inst, const char *name, unsigned na
        !(c->opencl && (starts(name, "air.vload") || starts(name, "air.vstore") || starts(name, "air.async_wg_"))))
       return false;
    const bool returns_void = LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMVoidTypeKind;
-   struct mf_air_memory_result r = mf_air_memory_call(&c->b, inst, nargs, returns_void, t_int64, c, memory_operand);
+   struct mf_air_memory_result r = mf_air_memory_call(&c->b, inst, nargs, returns_void, t_int64, values(c));
    c->b.shader->info.writes_memory |= r.writes_memory;
    c->info->writes_addresses |= r.writes_addresses;
    if (r.error)
@@ -1553,7 +1607,7 @@ emit_call(struct ctx *c, LLVMValueRef inst)
    const unsigned nargs = LLVMGetNumArgOperands(inst);
    struct mf_air_texture_result texture;
    if (mf_air_texture_call(b, inst, nargs, b->shader->info.stage == MESA_SHADER_FRAGMENT,
-                           t_int64, c, texture_operand, &texture)) {
+                           t_int64, values(c), &texture)) {
       if (texture.slot < ARRAY_SIZE(c->info->texture_dim))
          c->info->texture_dim[texture.slot] = texture.dimension;
       c->has_gradients |= texture.gradients;
@@ -1603,7 +1657,7 @@ emit_call(struct ctx *c, LLVMValueRef inst)
    if (emit_memory_call(c, inst, name, nargs))
       return;
    struct mf_air_arithmetic_result r =
-      mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, c, memory_operand,
+      mf_air_arithmetic_call(b, inst, nargs, c->opencl, t_int64, values(c),
                              c->io.simd32 ? &c->tile : NULL, c->blocks, same_block);
    c->has_subgroups |= r.has_subgroups;
    c->info->writes_addresses |= r.writes_addresses;

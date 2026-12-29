@@ -63,7 +63,7 @@ unsafe extern "C" {
 /// # Safety
 /// Lend a live native context and its error buffer exclusively for the
 /// returned borrow. An earlier failure must retain the first diagnostic.
-unsafe fn error_buffer<'a>(ctx: Handle) -> Diagnostic<'a> {
+pub(crate) unsafe fn error_buffer<'a>(ctx: Handle) -> Diagnostic<'a> {
     let mut size = 0;
     // SAFETY: The context lends its output once, or null on a repeat failure.
     let buffer = unsafe { pectin_air_error_buffer(ctx, &mut size) };

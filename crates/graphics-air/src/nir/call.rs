@@ -49,7 +49,6 @@ unsafe extern "C" fn mf_air_arithmetic_call<'a>(
     count: u32,
     opencl: bool,
     int64: bool,
-    data: *mut c_void,
     lookup: Lookup<'a>,
     tile: *mut State,
     blocks: *mut c_void,
@@ -69,7 +68,6 @@ unsafe extern "C" fn mf_air_arithmetic_call<'a>(
         return out;
     };
     let mut call = Call {
-        data,
         lookup,
         inst,
         count,

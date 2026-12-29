@@ -1,42 +1,9 @@
-//! Bridge the translator's synchronous value lookup and Mesa's inline
-//! scalar queries to the safe offset and slot calculations.
+//! Mesa inline queries for argument-buffer resource slots.
 
-use super::{Builder, Def, pointer::RawAddress};
+use super::{Def, pointer::RawAddress};
 use crate::air2nir::pointer::offset::{self, Resource};
-use crate::llvm::{Value, ir::gep};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::ptr::null;
-
-type Lookup<'a> = unsafe extern "C" fn(*mut c_void, Value<'a>, &mut bool) -> Def<'a>;
-
-/// # Safety
-/// Supply an exclusive builder, a live GEP instruction or constant expression
-/// with fixed-size source type, its target layout, and a separate output slot.
-/// The synchronous lookup must leave LLVM immutable and return a definition
-/// from this shader or null. It may emit instructions and update the cache.
-// SAFETY: Sole provider of the declaration in air2nir.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_gep_offset<'a>(
-    b: Builder<'a>,
-    inst: Value<'a>,
-    layout: *mut c_void,
-    data: *mut c_void,
-    lookup: Lookup<'a>,
-    out: *mut Def<'a>,
-) -> bool {
-    // SAFETY: The caller lends the GEP and its target data for this walk.
-    let indices = unsafe { gep::indices(inst, layout) };
-    let (value, supported) = offset::gep(b, indices, |index| {
-        let mut failed = false;
-        // SAFETY: Each index belongs to the live module and the status
-        // borrow ends when the callback returns.
-        let def = unsafe { lookup(data, index, &mut failed) };
-        (!def.0.is_null()).then_some((def, failed))
-    });
-    // SAFETY: The caller lends a disjoint writable nir_def * slot.
-    unsafe { out.write(value) };
-    supported
-}
 
 #[derive(Clone, Copy)]
 #[repr(C)]

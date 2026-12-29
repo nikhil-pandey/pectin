@@ -39,7 +39,7 @@ const _: () = {
 
 /// # Safety
 /// Supply an exclusive builder, a live immutable LLVM call with its argument
-/// count and a synchronous mf_air_texture_lookup bound to this shader. A plain
+/// count and a value cache as for mf_air_texture_call. A plain
 /// dimension lookup returns a shader-owned definition or null. Resource
 /// lookups supply the argument kind and slot.
 // SAFETY: Sole definition of mf_air_opencl_query in air_lower.h.
@@ -48,7 +48,6 @@ unsafe extern "C" fn mf_air_opencl_query<'a>(
     b: Builder<'a>,
     value: Value<'a>,
     count: u32,
-    data: *mut c_void,
     lookup: Lookup<'a>,
 ) -> ResultSlot {
     let mut out = ResultSlot::default();
@@ -56,7 +55,6 @@ unsafe extern "C" fn mf_air_opencl_query<'a>(
         return out;
     };
     let mut call = Call {
-        data,
         lookup,
         inst,
         count,

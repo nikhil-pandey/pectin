@@ -1,9 +1,11 @@
-//! Read-only access to a global's initializer and its module's target layout.
+//! LLVM constants, aggregate members, global initializers and target layout.
 
 use super::{
-    Handle, LLVMGetAggregateElement, LLVMGetElementType, LLVMGetIntTypeWidth, LLVMGetTypeKind,
-    LLVMGetVectorSize, LLVMIsAConstantPointerNull, LLVMTypeOf, Value,
+    Handle, LLVMGetAggregateElement, LLVMGetElementType, LLVMGetIntTypeWidth, LLVMGetOperand,
+    LLVMGetTypeKind, LLVMGetVectorSize, LLVMIsAConstantExpr, LLVMIsAConstantPointerNull,
+    LLVMTypeOf, Value, opcode,
 };
+use core::ffi::{CStr, c_char};
 
 // SAFETY: llvm-c/Core.h and llvm-c/Target.h use opaque borrowed handles,
 // 64-bit sizes and unsigned field indices. The Mesa adapter is a pure
@@ -17,11 +19,100 @@ unsafe extern "C" {
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;
     fn LLVMGlobalGetValueType(global: Handle) -> Handle;
     fn LLVMGetAlignment(global: Handle) -> u32;
+    fn LLVMGetConstOpcode(value: Handle) -> u32;
+    fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
+    fn LLVMConstNull(ty: Handle) -> Handle;
+    fn LLVMGetUndef(ty: Handle) -> Handle;
+    fn LLVMPrintTypeToString(ty: Handle) -> *mut c_char;
+    fn LLVMPrintValueToString(value: Handle) -> *mut c_char;
+    fn LLVMDisposeMessage(message: *mut c_char);
     safe fn pectin_air_half_bits(value: f32) -> u16;
 }
 
 pub(crate) fn half_bits(value: f32) -> u16 {
     pectin_air_half_bits(value)
+}
+
+pub(crate) struct Members<'m> {
+    value: Value<'m>,
+    count: u32,
+}
+
+impl<'m> Value<'m> {
+    pub(crate) fn pointer_expression(self) -> Option<(Self, u32)> {
+        // SAFETY: Only a constant-expression pointer has its opcode read.
+        // Each accepted expression has a live base in operand zero.
+        unsafe {
+            if !self.is_pointer() || LLVMIsAConstantExpr(self.0).is_null() {
+                return None;
+            }
+            let op = LLVMGetConstOpcode(self.0);
+            match op {
+                opcode::GET_ELEMENT_PTR | opcode::BITCAST | opcode::ADDR_SPACE_CAST => {
+                    Some((Self(LLVMGetOperand(self.0, 0), self.1), op))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    pub(crate) fn struct_members(self) -> Option<Members<'m>> {
+        if !self.constant() {
+            return None;
+        }
+        // SAFETY: Only a constant struct has its element count queried.
+        unsafe {
+            let ty = LLVMTypeOf(self.0);
+            (LLVMGetTypeKind(ty) == 10).then(|| Members {
+                value: self,
+                count: LLVMCountStructElementTypes(ty),
+            })
+        }
+    }
+
+    pub(crate) fn describe(self, ty: bool, output: impl FnOnce(&[u8])) {
+        if !self.present() {
+            return;
+        }
+        // SAFETY: LLVM formats this live value or its type into a new
+        // terminated message. Its contents cannot escape the callback.
+        unsafe {
+            let text = if ty {
+                LLVMPrintTypeToString(LLVMTypeOf(self.0))
+            } else {
+                LLVMPrintValueToString(self.0)
+            };
+            if !text.is_null() {
+                output(CStr::from_ptr(text).to_bytes());
+                LLVMDisposeMessage(text);
+            }
+        }
+    }
+}
+
+impl<'m> Members<'m> {
+    pub(crate) fn count(&self) -> u32 {
+        self.count
+    }
+
+    pub(crate) fn get(&self, index: u32) -> Value<'m> {
+        assert!(index < self.count);
+        let value = self.value;
+        // SAFETY: The caller selected a field of this live constant struct.
+        // LLVM owns the projected element or the replacement of its exact type.
+        unsafe {
+            let mut member = LLVMGetAggregateElement(value.0, index);
+            if member.is_null() {
+                let ty = LLVMStructGetTypeAtIndex(LLVMTypeOf(value.0), index);
+                member = if value.aggregate_zero() {
+                    LLVMConstNull(ty)
+                } else {
+                    LLVMGetUndef(ty)
+                };
+            }
+            Value(member, value.1)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

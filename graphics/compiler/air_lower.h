@@ -33,9 +33,6 @@ nir_def *mf_air_fcmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y)
 nir_def *mf_air_icmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
 nir_def *mf_air_convert(nir_builder *b, nir_def *x, char from, char to, uint32_t bits);
 
-/* Scalar or fixed vector constant, using the lowered AIR shape. */
-nir_def *mf_air_numeric_constant(nir_builder *b, LLVMValueRef value, uint32_t width, uint32_t bits);
-
 /* Plain LLVM instructions. The bitcast checks both the original LLVM
  * sizes and the possibly narrowed NIR shapes before repacking lanes. */
 nir_def *mf_air_binary(nir_builder *b, LLVMOpcode op, nir_def *x, nir_def *y);
@@ -85,9 +82,29 @@ const char *mf_air_store(nir_builder *b, struct mf_air_address dst, nir_def *val
 const char *mf_air_transfer(nir_builder *b, struct mf_air_address dst, struct mf_air_address src,
                             nir_def *byte, bool moving, uint32_t len, uint32_t align, bool *writes_addresses);
 
-/* Resolve only the operands used by the memory operation. Exactly one output is
- * non-null. False means the translator has already diagnosed the lookup failure. */
-typedef bool (*mf_air_memory_lookup)(void *data, LLVMValueRef operand, struct mf_air_address *address, nir_def **value);
+/* Production calls borrow the shader's value cache. Only the comparison
+ * archive accepts scripted operand reads. Exactly one memory output is
+ * non-null. False means the script diagnosed a failed lookup. */
+#ifdef PECTIN_AIR_POINTER_TEST
+struct mf_air_texture_operand;
+typedef struct {
+   void *data;
+   bool (*read)(void *, LLVMValueRef, struct mf_air_address *, nir_def **);
+} mf_air_memory_lookup;
+typedef struct {
+   void *data;
+   struct mf_air_texture_operand (*read)(void *, LLVMValueRef, bool);
+} mf_air_texture_lookup;
+_Static_assert(sizeof(mf_air_memory_lookup) == 16 && _Alignof(mf_air_memory_lookup) == 8 &&
+               offsetof(mf_air_memory_lookup, data) == 0 && offsetof(mf_air_memory_lookup, read) == 8 &&
+               sizeof(mf_air_texture_lookup) == 16 && _Alignof(mf_air_texture_lookup) == 8 &&
+               offsetof(mf_air_texture_lookup, data) == 0 && offsetof(mf_air_texture_lookup, read) == 8,
+               "AIR comparison readers");
+#else
+typedef struct mf_air_values mf_air_memory_lookup;
+typedef struct mf_air_values mf_air_texture_lookup;
+#endif
+
 struct mf_air_memory_result {
    nir_def *value;
    const char *error;
@@ -98,7 +115,7 @@ _Static_assert(sizeof(struct mf_air_memory_result) == 24 && _Alignof(struct mf_a
                offsetof(struct mf_air_memory_result, writes_memory) == 17 &&
                offsetof(struct mf_air_memory_result, writes_addresses) == 18, "AIR memory result");
 struct mf_air_memory_result mf_air_memory_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool returns_void,
-                                              bool int64, void *data, mf_air_memory_lookup lookup);
+                                              bool int64, mf_air_memory_lookup lookup);
 
 /* The texture translator resolves operands lazily. A plain lookup yields
  * a shader-owned definition. A resource lookup supplies its kind, slot and
@@ -126,11 +143,10 @@ _Static_assert(sizeof(struct mf_air_texture_result) == 32 && offsetof(struct mf_
                offsetof(struct mf_air_texture_result, dimension) == 24 &&
                offsetof(struct mf_air_texture_result, gradients) == 25, "AIR texture result");
 
-typedef struct mf_air_texture_operand (*mf_air_texture_lookup)(void *data, LLVMValueRef value, bool plain);
 /* False leaves other intrinsics untouched. On success, AV_AGG denotes a
  * sample plus status. An empty AV_VALUE is an image write. */
 bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
-                         void *data, mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
+                         mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
 
 /* Work-item and channel queries. A recognized call with a missing dimension
  * still contributes any buffer mask bits from loading the grid vector. */
@@ -145,7 +161,7 @@ _Static_assert(sizeof(struct mf_air_opencl_result) == 16 && _Alignof(struct mf_a
                offsetof(struct mf_air_opencl_result, invalid_texture) == 13, "AIR OpenCL query result");
 
 struct mf_air_opencl_result mf_air_opencl_query(nir_builder *b, LLVMValueRef inst, uint32_t nargs,
-                                                void *data, mf_air_texture_lookup lookup);
+                                                mf_air_texture_lookup lookup);
 
 /* The second input is NULL for a single-vector shuffle. The mask sets the result width.
  * Returns NULL if the two inputs have different element widths. */
@@ -203,7 +219,7 @@ _Static_assert(sizeof(struct mf_air_imageblock_result) == 32 && _Alignof(struct 
                offsetof(struct mf_air_imageblock_result, min_h) == 24, "AIR imageblock result");
 
 struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValueRef inst, uint32_t count, bool int64,
-                                                       const struct mf_air_imageblock *block, void *data,
+                                                       const struct mf_air_imageblock *block,
                                                        mf_air_texture_lookup lookup);
 
 /* Tile functions share published lane values across calls in one shader.
@@ -270,8 +286,7 @@ _Static_assert(sizeof(struct mf_air_arithmetic_result) == 128 && _Alignof(struct
                offsetof(struct mf_air_arithmetic_result, store_error) == 120, "AIR arithmetic result");
 
 struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValueRef inst, uint32_t count,
-                                                       bool opencl, bool int64, void *data,
-                                                       mf_air_memory_lookup lookup,
+                                                       bool opencl, bool int64, mf_air_memory_lookup lookup,
                                                        struct mf_air_tile_state *tile, void *blocks,
                                                        mf_air_same_block same_block);
 

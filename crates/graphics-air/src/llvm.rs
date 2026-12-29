@@ -264,7 +264,7 @@ impl<'m> Value<'m> {
         Self(value, PhantomData).name()
     }
 
-    fn name(self) -> Option<&'m [u8]> {
+    pub(crate) fn name(self) -> Option<&'m [u8]> {
         if !self.present() {
             return None;
         }

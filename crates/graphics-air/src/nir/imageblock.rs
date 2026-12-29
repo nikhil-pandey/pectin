@@ -127,8 +127,8 @@ extern "C" fn mf_air_allocate_imageblock(
 /// The metadata describes the same shader. It has two non-null arrays of
 /// at least members entries, immutable throughout the call. The optional
 /// size is a two-component definition and the optional base is scalar.
-/// The synchronous lookup resolves live LLVM operands to shader-owned
-/// definitions as specified for mf_air_texture_lookup in air_lower.h.
+/// Resolve operands from the live cache or the synchronous comparison
+/// reader as specified for mf_air_texture_call.
 // SAFETY: Sole definition of mf_air_imageblock_call in air_lower.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_imageblock_call<'a>(
@@ -137,7 +137,6 @@ unsafe extern "C" fn mf_air_imageblock_call<'a>(
     count: u32,
     int64: bool,
     block: &Metadata<'a>,
-    data: *mut c_void,
     lookup: Lookup<'a>,
 ) -> ResultSlot {
     let mut out = ResultSlot {
@@ -152,7 +151,6 @@ unsafe extern "C" fn mf_air_imageblock_call<'a>(
         return out;
     };
     let mut call = Call {
-        data,
         lookup,
         inst,
         count,

@@ -21,6 +21,7 @@ pub(crate) mod simd;
 pub(crate) mod specialize;
 pub(crate) mod texture;
 pub(crate) mod unroll;
+mod values;
 
 // The V3D compiler silently takes the low half of a 64-bit value. Split
 // all such values and reject the shader if any remain after lowering.

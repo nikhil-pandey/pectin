@@ -103,7 +103,7 @@ static struct blob imageblock_graph(LLVMValueRef inst, const char *name, unsigne
             .pixel_bytes = info.imageblock_pixel_bytes, .texture_mask = info.texture_mask,
         };
         struct mf_air_imageblock_result result = mf_air_imageblock_call(&c.b, inst, count, t_int64, &block,
-                                                                        &c, lookup_imageblock);
+                                                                        (mf_air_texture_lookup){ &c, lookup_imageblock });
         c.status = result.status;
         c.detail = result.detail;
         c.value = result.value;
