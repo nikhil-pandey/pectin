@@ -124,7 +124,7 @@ impl Bindings {
 pub(crate) struct VariantKey {
     layer_prim: u8,
     points: u8,
-    stencil_step: u8,
+    pub(crate) stencil_step: u8,
     reserved: u8,
     raster_mask: u32,
     vertex: Bindings,

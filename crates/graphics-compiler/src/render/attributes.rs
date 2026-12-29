@@ -2,18 +2,11 @@
 #![forbid(unsafe_code)]
 
 use crate::sampling_nir::{Alu, Def, Pred};
-use core::mem::offset_of;
 
-#[repr(C)]
 pub(crate) struct PointSize<'a> {
-    size: Def<'a>,
-    hidden: Pred<'a>,
+    pub(crate) size: Def<'a>,
+    pub(crate) hidden: Pred<'a>,
 }
-
-const _: () = {
-    assert!(size_of::<PointSize>() == 16 && align_of::<PointSize>() == 8);
-    assert!(offset_of!(PointSize, size) == 0 && offset_of!(PointSize, hidden) == 8);
-};
 
 impl<'a> Alu<'a> {
     pub(crate) fn base_vertex(self) -> Def<'a> {
@@ -65,7 +58,13 @@ pub(crate) enum Output {
     ClearWritten,
 }
 
-pub(crate) fn stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
+// Indexed by whether the output is the stencil variable, then by whether
+// its location is the sample mask. Mesa walks the variable list once.
+pub(crate) fn stencil_outputs(step: u32) -> [[Output; 2]; 2] {
+    [false, true].map(|stencil| [false, true].map(|mask| stencil_output(step, stencil, mask)))
+}
+
+fn stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
     if step == 0 && !stencil {
         Output::Keep
     } else if sample_mask {

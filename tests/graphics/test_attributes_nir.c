@@ -1,4 +1,5 @@
 /* Compare render system values and output metadata before V3D optimization. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
 #include "mfv3d_offline.h"
 #include "attributes_reference.inc"
@@ -74,7 +75,8 @@ vertex(unsigned variant, unsigned sample, float size)
    NIR_PASS(_, original, nir_shader_intrinsics_pass, reference_rp_lower_base_vertex, nir_metadata_control_flow, NULL);
    NIR_PASS(_, port, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
    reference_rp_lower_point_size(original);
-   rp_lower_point_size(port);
+   struct rp_compile_job job = { .vs = port };
+   pectin_test_attributes(&rp_attribute_ops, &job, false, 0);
    compare(original, port, variant, sample);
 }
 
@@ -106,7 +108,8 @@ fragment(unsigned variant, unsigned step)
    nir_shader *original = b.shader;
    nir_shader *port = nir_shader_clone(NULL, original);
    reference_rp_lower_stencil(original, step);
-   rp_lower_stencil(port, step);
+   struct rp_compile_job job = { .fs = port };
+   pectin_test_attributes(&rp_attribute_ops, &job, true, step);
    NIR_PASS(_, original, nir_shader_intrinsics_pass, reference_rp_flip_point_coord, nir_metadata_control_flow, NULL);
    NIR_PASS(_, port, nir_shader_intrinsics_pass, rp_flip_point_coord, nir_metadata_control_flow, NULL);
    compare(original, port, variant, step);

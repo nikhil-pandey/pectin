@@ -1829,22 +1829,11 @@ _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the pa
 
 /* Mesa owns graph traversal, cursor lifetimes, variable types and metadata.
  * Rust supplies the render expressions and stencil output policy. */
-struct pectin_point_size {
-   nir_def *size, *hidden;
-};
-
 _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
-_Static_assert(sizeof(struct pectin_point_size) == 16 && _Alignof(struct pectin_point_size) == 8 &&
-               offsetof(struct pectin_point_size, size) == 0 && offsetof(struct pectin_point_size, hidden) == 8,
-               "pectin_point_size");
 
 enum { RP_KEEP_OUTPUT, RP_TEMP_OUTPUT, RP_CLEAR_WRITTEN };
 nir_def *pectin_render_base_vertex(struct pectin_nir_alu);
-struct pectin_point_size pectin_render_point_size(struct pectin_nir_alu, nir_def *size);
-nir_def *pectin_render_point_position(struct pectin_nir_alu, nir_def *position, nir_def *hidden);
 nir_def *pectin_render_point_coord(struct pectin_nir_alu, nir_def *coord);
-nir_def *pectin_render_stencil_discard(struct pectin_nir_alu, nir_def *value, uint32_t step);
-uint8_t pectin_render_stencil_output(uint32_t step, bool stencil, bool sample_mask);
 
 static bool
 rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
@@ -1857,6 +1846,7 @@ rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
    return true;
 }
 
+#if 0 /* Rust now drives these passes on the compiler job's NIR cursor. */
 static void
 rp_lower_point_size(nir_shader *vs)
 {
@@ -1911,6 +1901,8 @@ rp_lower_stencil(nir_shader *fs, unsigned step)
    NIR_PASS(_, fs, nir_lower_global_vars_to_local);
    NIR_PASS(_, fs, nir_lower_vars_to_ssa);
 }
+
+#endif
 
 static bool
 rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
@@ -3231,6 +3223,121 @@ struct rp_compile_job {
    struct rp_vs_job vertex;
    uint64_t start, fs_us, vs_us, t0;
    struct rp_fragment fragment;
+   nir_builder attributes;
+   nir_variable *point_size, *position, *stencil;
+   unsigned point_bits;
+};
+
+struct rp_attribute_input {
+   struct pectin_nir_alu alu;
+   nir_def *value;
+};
+
+_Static_assert(sizeof(struct rp_attribute_input) == 24 && _Alignof(struct rp_attribute_input) == 8 &&
+               offsetof(struct rp_attribute_input, alu) == 0 && offsetof(struct rp_attribute_input, value) == 16,
+               "rp_attribute_input");
+
+static bool
+rp_begin_point(void *storage, struct rp_attribute_input *input)
+{
+   struct rp_compile_job *job = storage;
+   nir_variable *ps = nir_find_variable_with_location(job->vs, nir_var_shader_out, VARYING_SLOT_PSIZ);
+   nir_variable *pos = nir_find_variable_with_location(job->vs, nir_var_shader_out, VARYING_SLOT_POS);
+   if (!ps || !pos || !glsl_type_is_scalar(ps->type) || glsl_get_vector_elements(pos->type) != 4 ||
+       glsl_get_bit_size(pos->type) != 32)
+      return false;
+   job->point_size = ps;
+   job->position = pos;
+   job->attributes = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(job->vs)));
+   nir_builder *b = &job->attributes;
+   nir_def *size = nir_load_var(b, ps);
+   if (!size)
+      abort();
+   job->point_bits = size->bit_size;
+   if (job->point_bits != 32)
+      size = nir_f2f32(b, size);
+   if (!size)
+      abort();
+   *input = (struct rp_attribute_input){ nir_alu_builder(b), size };
+   return true;
+}
+
+static nir_def *
+rp_store_point_size(void *storage, nir_def *size)
+{
+   struct rp_compile_job *job = storage;
+   nir_builder *b = &job->attributes;
+   const unsigned bits = job->point_bits;
+   nir_store_var(b, job->point_size, bits != 32 ? nir_f2fN(b, size, bits) : size, 0x1);
+   nir_def *position = nir_load_var(b, job->position);
+   if (!position)
+      abort();
+   return position;
+}
+
+static void
+rp_store_position(void *storage, nir_def *position)
+{
+   struct rp_compile_job *job = storage;
+   nir_store_var(&job->attributes, job->position, position, 0xf);
+   nir_progress(true, job->attributes.impl, nir_metadata_control_flow);
+}
+
+static bool
+rp_begin_stencil(void *storage, bool discard, struct rp_attribute_input *input)
+{
+   struct rp_compile_job *job = storage;
+   job->stencil = nir_find_variable_with_location(job->fs, nir_var_shader_out, FRAG_RESULT_STENCIL);
+   if (!discard || !job->stencil)
+      return false;
+   job->attributes = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(job->fs)));
+   nir_builder *b = &job->attributes;
+   nir_def *value = nir_load_var(b, job->stencil);
+   if (!value)
+      abort();
+   *input = (struct rp_attribute_input){ nir_alu_builder(b), value };
+   return true;
+}
+
+static void
+rp_finish_stencil(void *storage, nir_def *discard, const uint8_t actions[2][2])
+{
+   struct rp_compile_job *job = storage;
+   nir_shader *fs = job->fs;
+   if (discard) {
+      nir_demote_if(&job->attributes, discard);
+      fs->info.fs.uses_discard = true;
+   }
+   nir_foreach_shader_out_variable_safe(out, fs) {
+      const uint8_t action = actions[out == job->stencil][out->data.location == FRAG_RESULT_SAMPLE_MASK];
+      if (action == RP_KEEP_OUTPUT)
+         continue;
+      out->data.mode = nir_var_shader_temp;
+      if (action == RP_CLEAR_WRITTEN)
+         fs->info.outputs_written &= ~BITFIELD64_BIT(out->data.location);
+   }
+   nir_progress(true, nir_shader_get_entrypoint(fs), nir_metadata_control_flow);
+   nir_fixup_deref_modes(fs);
+   NIR_PASS(_, fs, nir_lower_global_vars_to_local);
+   NIR_PASS(_, fs, nir_lower_vars_to_ssa);
+}
+
+struct pectin_attribute_ops {
+   bool (*point)(void *, struct rp_attribute_input *);
+   nir_def *(*size)(void *, nir_def *);
+   void (*position)(void *, nir_def *);
+   bool (*stencil)(void *, bool, struct rp_attribute_input *);
+   void (*finish)(void *, nir_def *, const uint8_t [2][2]);
+};
+
+_Static_assert(sizeof(struct pectin_attribute_ops) == 40 && _Alignof(struct pectin_attribute_ops) == 8 &&
+               offsetof(struct pectin_attribute_ops, point) == 0 && offsetof(struct pectin_attribute_ops, size) == 8 &&
+               offsetof(struct pectin_attribute_ops, position) == 16 && offsetof(struct pectin_attribute_ops, stencil) == 24 &&
+               offsetof(struct pectin_attribute_ops, finish) == 32, "pectin_attribute_ops");
+
+static const struct pectin_attribute_ops rp_attribute_ops = {
+   .point = rp_begin_point, .size = rp_store_point_size, .position = rp_store_position,
+   .stencil = rp_begin_stencil, .finish = rp_finish_stencil,
 };
 
 struct rp_fragment_source {
@@ -3387,7 +3494,9 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       job->fs->info.num_images = 0;
       nir_validate_shader(job->fs, "mfrp fs");
       break;
+#if 0 /* Rust drives the attribute passes directly. */
    case RP_LOWER_STENCIL: rp_lower_stencil(job->fs, key->stencil_step); break;
+#endif
    case RP_FLIP_POINTS:
       NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_flip_point_coord, nir_metadata_control_flow, NULL);
       break;
@@ -3396,7 +3505,9 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       NIR_PASS(_, job->vs, nir_lower_returns);
       NIR_PASS(_, job->vs, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
       break;
+#if 0 /* Rust drives the attribute passes directly. */
    case RP_LOWER_POINT_SIZE: rp_lower_point_size(job->vs); break;
+#endif
    case RP_LOWER_VS: {
       struct lower_ctx lv = {
          .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler,
@@ -4452,7 +4563,7 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_step, .publish = rp_publish_compile,
    .advance = rp_advance_translation, .source = rp_worker_source,
    .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
-   .fragments = &rp_fragment_ops,
+   .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON

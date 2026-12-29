@@ -63,18 +63,26 @@ impl Context<'_> {
         let result = compile::run(
             options,
             |step, layer| {
-                if matches!(step, compile::Step::CloneFragment) {
-                    // SAFETY: The claimed variant's key is immutable and
-                    // the private job has not started either worker.
-                    unsafe {
-                        let key = &*(ops.lenders.key)(entry);
-                        ops.fragments.compile(job, self.pipeline, entry, key);
+                use compile::Step::*;
+                // SAFETY: The claimed variant's key is immutable. All
+                // specializations run on private graphs before either
+                // worker starts. Later steps retain the job through both
+                // joins, including on compile failure.
+                unsafe {
+                    match step {
+                        CloneFragment => {
+                            let key = &*(ops.lenders.key)(entry);
+                            ops.fragments.compile(job, self.pipeline, entry, key);
+                        }
+                        LowerStencil => {
+                            let key = &*(ops.lenders.key)(entry);
+                            ops.attributes.stencil(job, u32::from(key.stencil_step));
+                        }
+                        LowerPointSize => ops.attributes.point(job),
+                        _ => return (ops.compile)(job, step, layer),
                     }
-                    return true;
                 }
-                // SAFETY: The owner retains the job and variant even if a
-                // shader fails after another worker starts.
-                unsafe { (ops.compile)(job, step, layer) }
+                true
             },
             |step| {
                 if matches!(step, VertexStep::FindLender) {

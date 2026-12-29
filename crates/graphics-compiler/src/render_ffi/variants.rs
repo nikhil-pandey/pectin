@@ -3,6 +3,7 @@
 //! soon as that lock is dropped. Native compile storage stays on the caller's
 //! stack through publication and any worker joins.
 
+mod attributes;
 mod fragment;
 mod lender;
 
@@ -301,10 +302,11 @@ pub(crate) struct Ops {
     failure: unsafe extern "C" fn(Pipeline, *mut c_char, usize),
     templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
+    attributes: &'static attributes::Ops,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
@@ -320,6 +322,7 @@ const _: () = {
     assert!(offset_of!(Ops, failure) == 96);
     assert!(offset_of!(Ops, templates) == 104);
     assert!(offset_of!(Ops, fragments) == 112);
+    assert!(offset_of!(Ops, attributes) == 120);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error

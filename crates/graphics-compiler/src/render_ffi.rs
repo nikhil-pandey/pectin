@@ -565,8 +565,7 @@ const _: () = {
     assert!(offset_of!(Descriptor, state) == 72);
 };
 
-use crate::render::attributes::{self, Output, PointSize};
-use crate::sampling_nir::{Alu, Def, Pred};
+use crate::sampling_nir::{Alu, Def};
 
 /// # Safety
 /// mfcs.c must provide a live, exclusive NIR cursor and the
@@ -580,52 +579,11 @@ unsafe extern "C" fn pectin_render_base_vertex(b: Alu<'_>) -> Def<'_> {
 
 /// # Safety
 /// Supply the cursor described by pectin_render_base_vertex and a live
-/// scalar widened to 32 bits in that shader.
-// SAFETY: Sole implementation of pectin_render_point_size.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_point_size<'a>(b: Alu<'a>, size: Def<'a>) -> PointSize<'a> {
-    b.point_size(size)
-}
-
-/// # Safety
-/// Supply the same exclusive cursor and predicate from pectin_render_point_size
-/// and a live four-component 32-bit position in that shader.
-// SAFETY: Sole implementation of pectin_render_point_position.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_point_position<'a>(
-    b: Alu<'a>,
-    position: Def<'a>,
-    hidden: Pred<'a>,
-) -> Def<'a> {
-    b.point_position(position, hidden)
-}
-
-/// # Safety
-/// Supply the cursor described by pectin_render_base_vertex and a live
 /// two-component floating-point input in that shader.
 // SAFETY: Sole implementation of pectin_render_point_coord.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_point_coord<'a>(b: Alu<'a>, coord: Def<'a>) -> Def<'a> {
     b.point_coord(coord)
-}
-
-/// # Safety
-/// Supply the cursor described by pectin_render_base_vertex and a live
-/// integer stencil value from that shader. mfrp_draw uses steps 1 through 8.
-// SAFETY: Sole implementation of pectin_render_stencil_discard.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_stencil_discard<'a>(
-    b: Alu<'a>,
-    value: Def<'a>,
-    step: u32,
-) -> Pred<'a> {
-    b.stencil_discard(value, step)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_stencil_output.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
-    attributes::stencil_output(step, stencil, sample_mask)
 }
 
 /// # Safety

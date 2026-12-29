@@ -685,6 +685,7 @@ _Static_assert(sizeof(struct pectin_lender_ops) == 32 && _Alignof(struct pectin_
 bool pectin_start_vertex(const struct pectin_lender_ops *, struct mfrp_pipeline *, const struct rp_variant *,
                           const struct mf_fs_inputs *, bool enabled, bool valid, void *prediction);
 
+struct pectin_attribute_ops;
 struct pectin_fragment_ops;
 struct pectin_variant_ops {
    const struct pectin_lender_ops *lenders;
@@ -702,8 +703,9 @@ struct pectin_variant_ops {
    void (*failure)(const struct mfrp_pipeline *, char *, size_t);
    const struct pectin_template_ops *templates;
    const struct pectin_fragment_ops *fragments;
+   const struct pectin_attribute_ops *attributes;
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 120 && _Alignof(struct pectin_variant_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_variant_ops) == 128 && _Alignof(struct pectin_variant_ops) == 8 &&
                offsetof(struct pectin_variant_ops, lenders) == 0 &&
                offsetof(struct pectin_variant_ops, prediction) == 8 &&
                offsetof(struct pectin_variant_ops, free_prediction) == 16 &&
@@ -718,7 +720,8 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 120 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, translate) == 88 &&
                offsetof(struct pectin_variant_ops, failure) == 96 &&
                offsetof(struct pectin_variant_ops, templates) == 104 &&
-               offsetof(struct pectin_variant_ops, fragments) == 112, "pectin_variant_ops");
+               offsetof(struct pectin_variant_ops, fragments) == 112 &&
+               offsetof(struct pectin_variant_ops, attributes) == 120, "pectin_variant_ops");
 
 bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);
 void pectin_pipeline_work(const struct pectin_variant_ops *, const struct pectin_lifetime_ops *,
@@ -726,6 +729,7 @@ void pectin_pipeline_work(const struct pectin_variant_ops *, const struct pectin
 int pectin_pipeline_ready(const struct pectin_variant_lookup *, struct mfrp_pipeline *, uint8_t translation,
                           const struct mfrp_draw_state *, char *, size_t);
 #ifdef PECTIN_COMPILER_COMPARISON
+void pectin_test_attributes(const struct pectin_attribute_ops *, void *job, bool stencil, uint32_t step);
 struct rp_variant *pectin_test_variant(const struct pectin_variant_ops *, struct mfrp_pipeline *, const struct rp_key *,
                                         char *, size_t, void *job);
 bool pectin_test_prediction(const struct pectin_variant_ops *, struct mfrp_pipeline *, struct rp_key *);
