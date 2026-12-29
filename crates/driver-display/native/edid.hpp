@@ -4,24 +4,11 @@
 #include <stdint.h>
 
 namespace edid {
-struct NativeSize;
-struct ExtensionTiming;
-struct DetailedTiming;
-using Visit = void (*)(void *, NativeSize, const ExtensionTiming *) noexcept;
 extern "C" uint32_t pectin_display_block_count(uint8_t, const uint8_t *) noexcept;
-extern "C" void pectin_display_display_id(const uint8_t *, void *, Visit) noexcept;
-extern "C" bool pectin_display_detailed_timing(const uint8_t *, DetailedTiming *) noexcept;
-}
-
-namespace pectin::sink_caps {
-struct vendor_block;
-extern "C" void pectin_display_inspect_vendor(const uint8_t *, size_t, vendor_block *) noexcept;
 }
 
 namespace pectin::display::hdr {
-struct Sink;
 extern "C" {
-void pectin_display_hdr_sink(Sink *, const uint8_t *) noexcept;
 uint32_t pectin_display_hdr_nits(uint8_t) noexcept;
 void pectin_display_hdr_infoframe(uint8_t, uint32_t *) noexcept;
 }

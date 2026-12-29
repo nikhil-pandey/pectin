@@ -3,6 +3,9 @@
 
 use super::{Detail, HAS_DTD, Timing};
 
+mod blocks;
+pub use blocks::{EdidMode, valid};
+
 const PREFERRED: u8 = 1;
 const H_POS: u8 = 4;
 const V_POS: u8 = 8;
@@ -71,8 +74,7 @@ impl Preference {
     }
 }
 
-#[repr(C)]
-pub struct Range {
+struct Range {
     pub max_hfreq_khz: u16,
     pub max_pclk_mhz: u16,
     pub max_tmds_mhz: u16,
@@ -80,9 +82,10 @@ pub struct Range {
     pub scdc: bool,
 }
 
-pub struct Timings<'a> {
-    pub entries: &'a mut [Timing; 32],
+#[repr(C)]
+pub struct Timings {
     pub count: u32,
+    pub entries: [Timing; 32],
 }
 
 impl Timing {
@@ -100,24 +103,7 @@ impl Timing {
     }
 }
 
-impl Timings<'_> {
-    pub fn add_descriptor(
-        &mut self,
-        timing: &Timing,
-        base: Option<&mut Preference>,
-        width_mm: u32,
-        height_mm: u32,
-    ) {
-        if let Some(preference) = base {
-            let mut descriptor = Timing::default();
-            descriptor.update(timing);
-            preference.base(&mut descriptor, width_mm, height_mm);
-            self.add(&descriptor);
-        } else {
-            self.add(timing);
-        }
-    }
-
+impl Timings {
     fn add(&mut self, timing: &Timing) {
         if !timing.mode().fits_output()
             || !(23_000..=240_000).contains(&timing.refresh)
@@ -160,23 +146,19 @@ impl Timings<'_> {
         }
     }
 
-    pub fn add_standard(&mut self, width: u32, height: u32, refresh: u32, preferred: bool) {
+    fn add_standard(&mut self, width: u32, height: u32, refresh: u32) {
         let mut timing = cvt_rb(width, height, refresh.wrapping_add(500) / 1000);
         timing.refresh = refresh;
-        timing.preferred = preferred;
-        if preferred {
-            timing.flags |= PREFERRED;
-        }
         self.add(&timing);
     }
 
-    pub fn add_vic(&mut self, code: u8) {
+    fn add_vic(&mut self, code: u8) {
         if let Some(timing) = CEA.iter().find(|timing| timing.vic == code) {
             self.add(timing);
         }
     }
 
-    pub fn high_rates(&mut self, range: Range) {
+    fn high_rates(&mut self, range: Range) {
         if range.max_vrefresh < 75 {
             return;
         }

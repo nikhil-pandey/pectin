@@ -1,11 +1,8 @@
 //! The native mailbox and KMS adapters own device mappings and perform all I/O.
-#![allow(
-    unsafe_code,
-    reason = "C linkage, EDID payload slices and synchronous native callbacks"
-)]
+#![allow(unsafe_code, reason = "C linkage and synchronous native DDC callbacks")]
 
 use crate::ddc::{self, Bus};
-use crate::edid::{self, Axis, Descriptor, DetailedTiming, ExtensionTiming, Size, VendorBlock};
+use crate::edid;
 use crate::hdr::{self, Sink};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -23,23 +20,6 @@ const _: () = {
     assert!(size_of::<Callbacks>() == 40 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, read) == 8 && offset_of!(Callbacks, write) == 16);
     assert!(offset_of!(Callbacks, now) == 24 && offset_of!(Callbacks, delay) == 32);
-    assert!(size_of::<Axis>() == 10 && offset_of!(Axis, border) == 8);
-    assert!(size_of::<DetailedTiming>() == 28 && align_of::<DetailedTiming>() == 2);
-    assert!(
-        offset_of!(DetailedTiming, horizontal) == 2 && offset_of!(DetailedTiming, vertical) == 12
-    );
-    assert!(offset_of!(DetailedTiming, width) == 22 && offset_of!(DetailedTiming, flags) == 26);
-    assert!(size_of::<Size>() == 4 && offset_of!(Size, height) == 2);
-    assert!(size_of::<ExtensionTiming>() == 24 && align_of::<ExtensionTiming>() == 4);
-    assert!(offset_of!(ExtensionTiming, width) == 4 && offset_of!(ExtensionTiming, height) == 12);
-    assert!(
-        offset_of!(ExtensionTiming, h_positive) == 20
-            && offset_of!(ExtensionTiming, preferred) == 22
-    );
-    assert!(size_of::<VendorBlock>() == 20 && align_of::<VendorBlock>() == 1);
-    assert!(offset_of!(VendorBlock, identifier) == 2 && offset_of!(VendorBlock, address) == 8);
-    assert!(offset_of!(VendorBlock, clock) == 12 && offset_of!(VendorBlock, version) == 14);
-    assert!(offset_of!(VendorBlock, rate) == 16 && offset_of!(VendorBlock, flags) == 18);
     assert!(size_of::<Sink>() == 7 && align_of::<Sink>() == 1);
     assert!(offset_of!(Sink, peak) == 4 && offset_of!(Sink, darkest) == 6);
 };
@@ -110,73 +90,6 @@ pub unsafe extern "C" fn pectin_display_write_scdc(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_block_count(count: u8, extension: Option<&[u8; 7]>) -> u32 {
     edid::block_count(count, extension)
-}
-
-/// # Safety
-/// The context must support synchronous non-throwing updates to the native size
-/// or timing list. The callback must copy the timing before it returns, and
-/// may not mutate the caller's EDID block.
-// SAFETY: edid_extension.hpp keeps the visitor and EDID live through all descriptors.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_display_id(
-    block: &[u8; 128],
-    context: *mut c_void,
-    visit: unsafe extern "C" fn(*mut c_void, Size, Option<&ExtensionTiming>),
-) {
-    edid::display_id(block, |item| {
-        let (size, timing) = match &item {
-            Descriptor::Native(size) => (
-                Size {
-                    width: size.width,
-                    height: size.height,
-                },
-                None,
-            ),
-            Descriptor::Timing(timing) => (
-                Size {
-                    width: 0,
-                    height: 0,
-                },
-                Some(timing),
-            ),
-        };
-        // SAFETY: The borrowed timing is live until the synchronous visitor returns.
-        unsafe { visit(context, size, timing) }
-    });
-}
-
-// SAFETY: The native guard checks for 18 readable bytes and a separate output.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_detailed_timing(
-    bytes: &[u8; 18],
-    out: &mut MaybeUninit<DetailedTiming>,
-) -> bool {
-    let Some(timing) = edid::detailed(bytes) else {
-        return false;
-    };
-    out.write(timing);
-    true
-}
-
-/// # Safety
-/// The caller must lend a non-null payload valid for len bytes (at most 31),
-/// separate from the writable result.
-// SAFETY: sink_caps.hpp checks both the payload pointer and the CTA length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_inspect_vendor(
-    payload: *const u8,
-    len: usize,
-    out: &mut MaybeUninit<VendorBlock>,
-) {
-    // SAFETY: The caller verified that this payload is wholly within the block.
-    let bytes = unsafe { core::slice::from_raw_parts(payload, len) };
-    out.write(edid::inspect_vendor(bytes));
-}
-
-// SAFETY: The caller lends the whole CTA block separately from its accumulator.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_hdr_sink(sink: &mut Sink, cta: &[u8; 128]) {
-    sink.read(cta)
 }
 
 // SAFETY: The brightness code and nit count are integers.

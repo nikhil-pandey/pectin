@@ -5,6 +5,9 @@
 #include <string.h>
 #include "cursor.hpp"
 #include "hdr.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "edid_rust.hpp"
+#endif
 
 using namespace pectin::display;
 
@@ -167,22 +170,28 @@ int main() {
     // A 1440p HDR monitor: HDMI block with 30 and 36 bits, HDR metadata, BT.2020.
     uint8_t cta[128] = {2, 3, 0, 0x70, 0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x38, 0x44,
                         0xe3, 0x05, 0xc0, 0x00, 0xe6, 0x06, 0x05, 0x01, 0x62, 0x62, 0x00};
+    const auto read_hdr = [&] {
+#ifdef PECTIN_RUST_DISPLAY
+        return read_extension(cta, true).hdr;
+#else
+        hdr::Sink sink{};
+        sink.read(cta);
+        return sink;
+#endif
+    };
     cta[2] = 23;
-    hdr::Sink sink{};
-    sink.read(cta);
+    const auto sink = read_hdr();
     assert(sink.ready() && sink.peak == 0x62 && sink.average == 0x62 && sink.darkest == 0);
     for (unsigned end = 0; end < 23; ++end) {   // blocks cut off by the end of the list do not count
         cta[2] = static_cast<uint8_t>(end);
-        hdr::Sink cut{};
-        cut.read(cta);
+        const auto cut = read_hdr();
         assert(!cut.ready());
     }
     cta[2] = 23;
     for (unsigned at : {10u, 14u, 18u, 19u}) {   // ten bits, BT.2020, PQ and the metadata are all needed
         const uint8_t kept = cta[at];
         cta[at] = 0;
-        hdr::Sink less{};
-        less.read(cta);
+        const auto less = read_hdr();
         assert(!less.ready());
         cta[at] = kept;
     }

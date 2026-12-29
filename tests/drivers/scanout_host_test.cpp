@@ -5,6 +5,9 @@
 #include "overscan.hpp"
 #include "display_bcm2712.hpp"
 #include "text_console.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "edid_rust.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -127,24 +130,31 @@ static void underscan() {
 
     static_assert(overscan::plain.timing(true, 16) == Scan::underscan);
     uint8_t cta[128] = {2, 3, 4, 0};
-    assert(overscan::read(cta).timing(true, 16) == Scan::overscan);
-    assert(overscan::read(cta).timing(false, 0) == Scan::overscan);
+    const auto scan = [&] {
+#ifdef PECTIN_RUST_DISPLAY
+        return read_extension(cta, true).scan;
+#else
+        return overscan::read(cta);
+#endif
+    };
+    assert(scan().timing(true, 16) == Scan::overscan);
+    assert(scan().timing(false, 0) == Scan::overscan);
     cta[3] = 0x80;   // computer formats are underscanned
-    assert(overscan::read(cta).timing(false, 16) == Scan::overscan);
-    assert(overscan::read(cta).timing(false, 0) == Scan::underscan && overscan::read(cta).timing(false, 1) == Scan::underscan);
+    assert(scan().timing(false, 16) == Scan::overscan);
+    assert(scan().timing(false, 0) == Scan::underscan && scan().timing(false, 1) == Scan::underscan);
     // A video block, then capabilities: preferred none, computer selectable, television underscanned.
     const uint8_t blocks[] = {0x41, 16, 0xe2, 0, 0x0e};
     for (unsigned i = 0; i < sizeof blocks; ++i) cta[4 + i] = blocks[i];
     cta[2] = 4 + sizeof blocks;
     cta[3] = 0;
-    assert(overscan::read(cta).timing(true, 16) == Scan::underscan);
-    assert(overscan::read(cta).timing(true, 0) == Scan::selectable);
+    assert(scan().timing(true, 16) == Scan::underscan);
+    assert(scan().timing(true, 0) == Scan::selectable);
     cta[8] |= 0x10;   // the preferred timing has a rule of its own
-    assert(overscan::read(cta).timing(true, 16) == Scan::overscan && overscan::read(cta).timing(false, 16) == Scan::underscan);
+    assert(scan().timing(true, 16) == Scan::overscan && scan().timing(false, 16) == Scan::underscan);
     cta[2] = 8;       // the block no longer fits
-    assert(overscan::read(cta).timing(false, 16) == Scan::overscan);
+    assert(scan().timing(false, 16) == Scan::overscan);
     cta[2] = 255;
-    assert(overscan::read(cta).timing(false, 16) == Scan::overscan);
+    assert(scan().timing(false, 16) == Scan::overscan);
 }
 
 static void cursor_scaling() {

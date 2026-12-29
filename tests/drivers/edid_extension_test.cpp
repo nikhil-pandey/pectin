@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "edid_extension.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "edid_rust.hpp"
+#endif
 
 #include <cassert>
 #include <cstring>
@@ -49,10 +52,16 @@ Result read(const std::vector<uint8_t>& bytes) {
     std::vector<uint8_t> block(edid::block_size);
     std::memcpy(block.data(), bytes.data(), bytes.size());
     Result out;
+#ifdef PECTIN_RUST_DISPLAY
+    const auto mode = read_extension(block.data(), false);
+    out.native = {mode.native_w, mode.native_h};
+#else
     edid::read_display_id(block.data(), out.native, [&](const auto& t) { out.timings.push_back(t); });
+#endif
     return out;
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 // 3440x1440 at 59.97 Hz: 319.75 MHz, 160 and 41 blanking.
 std::vector<uint8_t> timing(uint32_t clock, uint8_t options) {
     const uint32_t c = clock - 1;
@@ -60,6 +69,7 @@ std::vector<uint8_t> timing(uint32_t clock, uint8_t options) {
             0x6f, 0x0d, 0x9f, 0x00, 0x2f, 0x80, 0x1f, 0x00,
             0x9f, 0x05, 0x28, 0x00, 0x02, 0x00, 0x09, 0x00};
 }
+#endif
 
 std::vector<uint8_t> section(uint8_t version, std::vector<std::vector<uint8_t>> blocks) {
     std::vector<uint8_t> out{0x70, version, 0, 0, 0};
@@ -75,6 +85,9 @@ std::vector<uint8_t> with_header(uint8_t tag, std::vector<uint8_t> data) {
 
 const std::vector<uint8_t> size{0x4a, 0x24, 0x50, 0x0f, 0x00, 0x14, 0x70, 0x08, 0, 0, 0, 0};
 
+#ifndef PECTIN_RUST_DISPLAY
+// Rust checks these raw descriptors in driver-display/src/tests.rs. The
+// mailbox consumes their preferred bit before publishing the timing list.
 void display_id() {
     for (const bool second : {false, true}) {
         const uint8_t version = second ? 0x20 : 0x13;
@@ -100,6 +113,7 @@ void display_id() {
     const auto out = read(section(0x13, {with_header(0x03, two)}));
     assert(out.timings.size() == 1 && !out.timings[0].preferred && out.native.width == 0);
 }
+#endif
 
 void damaged() {
     auto other = section(0x13, {with_header(0x01, size)});
@@ -131,6 +145,8 @@ void damaged() {
 
 int main() {
     counts();
+#ifndef PECTIN_RUST_DISPLAY
     display_id();
+#endif
     damaged();
 }

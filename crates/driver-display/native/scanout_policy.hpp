@@ -100,7 +100,6 @@ bool pectin_scanout_waiting(const AwaitedSwaps *swaps, uint32_t ticket) noexcept
 bool pectin_scanout_close(AwaitedSwaps *swaps, uint32_t ticket, uint32_t *displays) noexcept;
 void pectin_scanout_swapped(SurfaceDisplays *known, uint32_t surface, uint32_t display) noexcept;
 uint32_t pectin_scanout_find(const SurfaceDisplays *known, uint32_t surface) noexcept;
-void pectin_scanout_overscan(const uint8_t *cta, overscan::Sink *out) noexcept;
 uint8_t pectin_scanout_timing(overscan::Sink sink, bool preferred, uint8_t vic) noexcept;
 void pectin_scanout_console(ConsoleMove *out) noexcept;
 uint32_t pectin_scanout_matrix(uint64_t location, const tint::Matrix *matrix) noexcept;

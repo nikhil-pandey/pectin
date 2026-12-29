@@ -21,11 +21,6 @@ struct Sink {
 
     // The caller verifies the tag and checksum of the 128-byte CTA extension.
     void read(const uint8_t *cta) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        static_assert(sizeof(Sink) == 7 && alignof(Sink) == 1);
-        static_assert(offsetof(Sink, peak) == 4 && offsetof(Sink, darkest) == 6);
-        pectin_display_hdr_sink(this, cta);
-#else
         const unsigned end = cta[1] >= 3 && cta[2] <= 127 ? cta[2] : 0;
         for (unsigned at = 4; at < end;) {
             const unsigned size = cta[at] & 31, tag = cta[at] >> 5;
@@ -44,7 +39,6 @@ struct Sink {
                 darkest = size >= 6 ? data[5] : 0;
             }
         }
-#endif
     }
 };
 

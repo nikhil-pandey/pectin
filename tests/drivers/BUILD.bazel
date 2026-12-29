@@ -1047,6 +1047,13 @@ _DISPLAY_CURSOR_HEADERS = _DISPLAY_COLOR_HEADERS + [
 _DISPLAY_EDID = "//crates/driver-display:native/edid.hpp"
 _DISPLAY_LINK = "//crates/driver-display:native/link_policy.hpp"
 _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
+_DISPLAY_EXTENSION = [
+    "edid_rust.hpp",
+    "//:platform/bcm2712/vc_mailbox.hpp",
+    "//crates/driver-display:native/edid_modes.hpp",
+    _DISPLAY_EDID,
+    _DISPLAY_SCANOUT,
+]
 
 [
     cc_test(
@@ -1065,7 +1072,11 @@ _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
     )
     for implementation in ["cpp", "rust"]
     for suite, headers, adapters in [
-        ("edid_extension", ["//:drivers/display/edid_extension.hpp"], [_DISPLAY_EDID]),
+        (
+            "edid_extension",
+            ["//:drivers/display/edid_extension.hpp"],
+            _DISPLAY_EXTENSION + _DISPLAY_COLOR_HEADERS + ["//:drivers/display/overscan.hpp"],
+        ),
         (
             "monitor_controller",
             [
@@ -1075,7 +1086,7 @@ _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
             ],
             [_DISPLAY_EDID, _DISPLAY_LINK],
         ),
-        ("hdr", _DISPLAY_CURSOR_HEADERS, [_DISPLAY_EDID, _DISPLAY_SCANOUT]),
+        ("hdr", _DISPLAY_CURSOR_HEADERS, _DISPLAY_EXTENSION + ["//:drivers/display/overscan.hpp"]),
         (
             "hotplug_host",
             _DISPLAY_COLOR_HEADERS + _DISPLAY_FRAME_HEADERS + [
@@ -1095,7 +1106,7 @@ _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
                 "//:drivers/display/swap.hpp",
                 "//:drivers/display/text_console.hpp",
             ],
-            [_DISPLAY_EDID, _DISPLAY_SCANOUT],
+            _DISPLAY_EXTENSION,
         ),
     ]
 ]

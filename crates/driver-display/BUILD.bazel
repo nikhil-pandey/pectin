@@ -4,6 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 exports_files(
     [
         "native/edid.hpp",
+        "native/edid_modes.hpp",
         "native/link_policy.hpp",
         "native/monitor.hpp",
         "native/scanout_policy.hpp",
@@ -22,6 +23,7 @@ DISPLAY_SRCS = [
     "src/link_ffi.rs",
     "src/modes.rs",
     "src/modes/edid.rs",
+    "src/modes/edid/blocks.rs",
     "src/monitor_ffi.rs",
     "src/scanout.rs",
     "src/scanout_ffi.rs",

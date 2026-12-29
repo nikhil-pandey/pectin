@@ -491,14 +491,6 @@ pub unsafe extern "C" fn pectin_scanout_find(known: &SurfaceDisplays, surface: u
     known.find(surface)
 }
 
-/// # Safety
-/// Supply 128 initialized CTA bytes and a disjoint exclusive sink.
-// SAFETY: The caller passes a verified CTA extension and a local result.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_overscan(cta: &[u8; 128], out: &mut MaybeUninit<Overscan>) {
-    out.write(Overscan::read(cta));
-}
-
 // SAFETY: CTA scan codes are passed as three bytes.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_timing(sink: Overscan, preferred: bool, vic: u8) -> u8 {

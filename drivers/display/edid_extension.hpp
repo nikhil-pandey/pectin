@@ -41,27 +41,9 @@ struct NativeSize {
     uint16_t width, height;
 };
 
-#ifdef PECTIN_RUST_DISPLAY
-static_assert(sizeof(NativeSize) == 4 && offsetof(NativeSize, height) == 2);
-static_assert(sizeof(ExtensionTiming) == 24 && alignof(ExtensionTiming) == 4);
-static_assert(offsetof(ExtensionTiming, width) == 4 && offsetof(ExtensionTiming, height) == 12);
-static_assert(offsetof(ExtensionTiming, h_positive) == 20 && offsetof(ExtensionTiming, preferred) == 22);
-#endif
-
 // Reads a DisplayID extension: the native size of the panel, if it is given, and
 // every progressive detailed timing. The caller has verified the checksum.
 constexpr void read_display_id(const uint8_t* block, NativeSize& native, auto&& timing) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    struct Visitor {
-        NativeSize &size;
-        decltype(timing) &emit;
-    } visitor{native, timing};
-    pectin_display_display_id(block, &visitor, [](void *ctx, NativeSize size, const ExtensionTiming *value) noexcept {
-        auto &target = *static_cast<Visitor *>(ctx);
-        if (value) target.emit(*value);
-        else target.size = size;
-    });
-#else
     if (block[0] != 0x70)
         return;
     const auto pair = [](const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); };
@@ -95,7 +77,6 @@ constexpr void read_display_id(const uint8_t* block, NativeSize& native, auto&& 
                                    (p[9] & 0x80) != 0, (p[17] & 0x80) != 0, (p[3] & 0x80) != 0});
         }
     }
-#endif
 }
 
 } // namespace edid

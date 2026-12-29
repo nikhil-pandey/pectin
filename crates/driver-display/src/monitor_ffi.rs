@@ -7,7 +7,7 @@
 use crate::hotplug::{
     self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
 };
-use crate::modes::edid::{self, Preference, Range, Timings};
+use crate::modes::edid::{self, EdidMode, Preference, Timings};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -59,9 +59,24 @@ const _: () = {
     assert!(size_of::<Preference>() == 28 && align_of::<Preference>() == 4);
     assert!(offset_of!(Preference, refresh) == 8 && offset_of!(Preference, width_mm) == 12);
     assert!(offset_of!(Preference, width_cm) == 20 && offset_of!(Preference, height_cm) == 24);
-    assert!(size_of::<Range>() == 8 && align_of::<Range>() == 2);
-    assert!(offset_of!(Range, max_pclk_mhz) == 2 && offset_of!(Range, max_tmds_mhz) == 4);
-    assert!(offset_of!(Range, max_vrefresh) == 6 && offset_of!(Range, scdc) == 7);
+    assert!(size_of::<EdidMode>() == 1028 && align_of::<EdidMode>() == 4);
+    assert!(offset_of!(EdidMode, manufacturer) == 1 && offset_of!(EdidMode, monitor_name) == 5);
+    assert!(offset_of!(EdidMode, serial_text) == 19 && offset_of!(EdidMode, blocks) == 33);
+    assert!(offset_of!(EdidMode, features) == 34 && offset_of!(EdidMode, native_w) == 36);
+    assert!(offset_of!(EdidMode, product_id) == 40 && offset_of!(EdidMode, serial_number) == 44);
+    assert!(
+        offset_of!(EdidMode, week_of_manufacture) == 48
+            && offset_of!(EdidMode, year_of_manufacture) == 50
+    );
+    assert!(offset_of!(EdidMode, width) == 52 && offset_of!(EdidMode, refresh_mhz) == 60);
+    assert!(offset_of!(EdidMode, width_cm) == 64 && offset_of!(EdidMode, interlaced) == 72);
+    assert!(offset_of!(EdidMode, min_vrefresh) == 73 && offset_of!(EdidMode, max_hfreq_khz) == 76);
+    assert!(offset_of!(EdidMode, max_pclk_mhz) == 78 && offset_of!(EdidMode, max_tmds_mhz) == 80);
+    assert!(offset_of!(EdidMode, is_hdmi) == 82 && offset_of!(EdidMode, scdc_supported) == 83);
+    assert!(offset_of!(EdidMode, scan) == 84 && offset_of!(EdidMode, hdr) == 87);
+    assert!(offset_of!(EdidMode, red_x) == 96 && offset_of!(EdidMode, white_y) == 124);
+    assert!(offset_of!(EdidMode, timings) == 128);
+    assert!(offset_of!(Timings, count) == 0 && offset_of!(Timings, entries) == 4);
 };
 
 // SAFETY: Only the firmware's output ID crosses the interface.
@@ -282,64 +297,43 @@ pub extern "C" fn pectin_display_cvt_rb(
     out.write(edid::cvt_rb(width, height, hz));
 }
 
-// SAFETY: parse_edid_full clears all 32 slots. The decoded timing and optional
-// preference are separate locals that live until this synchronous call returns.
+// SAFETY: The mailbox checks the available length or completes the full DDC read first.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_timing(
-    entries: &mut [Timing; 32],
-    count: u32,
-    timing: &Timing,
-    base: Option<&mut Preference>,
-    width_mm: u32,
-    height_mm: u32,
-) -> u32 {
-    let mut list = Timings { entries, count };
-    list.add_descriptor(timing, base, width_mm, height_mm);
-    list.count
+pub extern "C" fn pectin_display_edid_valid(block: &[u8; 128], base: bool) -> bool {
+    edid::valid(block, base)
 }
 
-// SAFETY: The mailbox lends its initialized array exclusively and copies the mode.
+// SAFETY: parse_edid_full lends separate, cleared mode and preference records
+// and keeps the validated base block live throughout the call.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_standard(
-    entries: &mut [Timing; 32],
-    count: u32,
-    width: u32,
-    height: u32,
-    refresh: u32,
-    preferred: bool,
-) -> u32 {
-    let mut list = Timings { entries, count };
-    list.add_standard(width, height, refresh, preferred);
-    list.count
-}
-
-// SAFETY: The mailbox lends the complete initialized array and copies the VIC.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_vic(entries: &mut [Timing; 32], count: u32, vic: u8) -> u32 {
-    let mut list = Timings { entries, count };
-    list.add_vic(vic);
-    list.count
-}
-
-// SAFETY: The mailbox lends its complete initialized list with copied sink limits.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_high_rates(
-    entries: &mut [Timing; 32],
-    count: u32,
-    range: Range,
-) -> u32 {
-    let mut list = Timings { entries, count };
-    list.high_rates(range);
-    list.count
-}
-
-// SAFETY: The preference is a stack local separate from the optional first timing.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_preferred(
+pub extern "C" fn pectin_display_edid_base(
+    block: &[u8; 128],
+    mode: &mut EdidMode,
     preference: &mut Preference,
-    first: Option<&Timing>,
+) {
+    mode.base(block, preference)
+}
+
+// SAFETY: Each complete extension is borrowed separately from the initialized
+// mode. The borrow ends before the mailbox reads another block.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_edid_extension(
+    block: &[u8; 128],
+    mode: &mut EdidMode,
+    first: bool,
+) {
+    mode.extension(block, first)
+}
+
+// SAFETY: The original base block remains live and disjoint from both exclusive
+// output records until the caller finishes parsing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_edid_finish(
+    base: &[u8; 128],
+    mode: &mut EdidMode,
+    preference: &mut Preference,
 ) -> bool {
-    preference.finish(first)
+    mode.finish(base, preference)
 }
 
 #[cfg(target_os = "none")]

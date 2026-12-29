@@ -29,13 +29,6 @@ inline constexpr Sink plain{Scan::none, Scan::underscan, Scan::underscan};
 
 // The caller verifies the tag and checksum of the 128-byte CTA extension.
 constexpr Sink read(const uint8_t *cta) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) {
-        Sink sink{};
-        pectin_scanout_overscan(cta, &sink);
-        return sink;
-    }
-#endif
     Sink sink{Scan::none, Scan::overscan, Scan::overscan};
     if (cta[1] < 2) return sink;
     const unsigned end = cta[2] <= 127 ? cta[2] : 0;
