@@ -80,6 +80,8 @@ def source_key(build, intel):
     # tools-installer renders cmdline.txt and applies optional settings separately
     # for each drive, even on a cache hit. Only the base config ships in the runtime.
     h.update((ROOT / "config/config.txt").read_bytes())
+    # The native Wi-Fi verifier generates wifi_native_wcl_addrs.ld for the driver link.
+    h.update((ROOT / "tests/wifi/verify_wifi_native_wcl.py").read_bytes())
     for name in [".bazelversion", "MODULE.bazel", "MODULE.bazel.lock", "BUILD.bazel", "REPO.bazel",
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/freestanding.py"]:
         h.update((ROOT / name).read_bytes())
