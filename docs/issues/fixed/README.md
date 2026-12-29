@@ -118,3 +118,4 @@ reference when evaluating the effect of the rewrite.
 | P084 | [Include the native Wi-Fi linker script generator in the installer cache key](084-wifi-generator-key.md) | Build | `2eb1cd0` | Confirmed | Host only |
 | P085 | [Keep the HDMI AVI packet builder from using x18](085-display-copy.md) | Build | `2d23b15` | Confirmed | Host only |
 | P087 | [Keep camera UVC copies from using x18](087-camera-copy.md) | Build | `746b260` | Confirmed | Host only |
+| P088 | [Keep panic calls and x18 out of the display hotplug driver](088-display-client.md) | Build | `6201eaf` | Confirmed | Host only |

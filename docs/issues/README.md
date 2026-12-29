@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 26 | 17 |
-| [Fixed and improved](fixed/README.md) | 61 | 27 |
+| [Fixed and improved](fixed/README.md) | 62 | 27 |
 
 ## Apple silicon findings
 
@@ -36,6 +36,8 @@ On December 28, 2026, [P084](fixed/084-wifi-generator-key.md) confirmed that cha
 script generator alone left the installer cache key unchanged. The fix covers both Intel app settings.
 The kernel build caught uses of XNU's reserved x18 register in the [HDMI AVI packet builder](fixed/085-display-copy.md)
 and [camera UVC copies](fixed/087-camera-copy.md). Both driver configurations passed after the fixes.
+During the [display hotplug port](fixed/088-display-client.md), the driver check caught an unnecessary
+panic handler. Inspection also found a copy of the monitor identity that used x18.
 An extra UBSan run found a [signed shift in Mesa’s command decoder](open/086-mesa-packet-shift.md)
 when both GPU launchers validated the first clear pass. The normal offline comparisons still matched.
 
