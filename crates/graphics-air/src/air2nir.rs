@@ -287,7 +287,7 @@ pub(crate) fn finish(
 ) -> bool {
     if private_arrays {
         if compute {
-            shader.unroll();
+            unroll::run(shader);
         }
         shader.optimize(Pass::Fold);
         shader.optimize(Pass::IndirectDerefs);

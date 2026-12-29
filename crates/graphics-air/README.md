@@ -33,6 +33,10 @@ the LLVM layout. On success, return the validated shader to the caller. The orig
 4. [Call state](src/nir/calls.rs) belongs to one translation. Read live masks and optional tile state only
    when a call needs them. End field borrows before the next cache lookup. Keep LLVM and Mesa pointer handling
    in their adapters. The [lowering rules](src/air2nir.rs) forbid unsafe code.
+5. [Private array unrolling](src/air2nir/unroll.rs) runs the cleanup and unroll passes with a 64-iteration
+   limit. The [Mesa adapter](native/air_math_abi.c) copies the compiler options on its stack for each pass and
+   restores the original pointer before returning. These passes read option values synchronously. Recheck that
+   contract if the pass list or Mesa version changes.
 
 ## Linked function lifetimes
 

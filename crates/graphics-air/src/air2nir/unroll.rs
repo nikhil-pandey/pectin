@@ -53,20 +53,22 @@ fn visit(list: List<'_>, mode: Mode) -> Facts {
     facts
 }
 
-pub(crate) fn needed(shader: &Shader) -> bool {
+pub(crate) fn run(shader: &mut Shader) {
+    use Pass::*;
+    const LIMIT: u32 = 64;
+
     // The initial cleanup can remove inner loops. Check the two facts
     // independently here and decide eligibility after cleanup.
     let facts = visit(shader.body(), Mode::Inspect);
-    facts.loops && facts.indexed
-}
-
-pub(crate) fn run(shader: &mut Shader) {
-    use Pass::*;
+    if !facts.loops || !facts.indexed {
+        return;
+    }
     for _ in 0..8 {
         for pass in [Ssa, Scalar, Copy, Fold, Algebraic, Fold, Cse, Dce] {
-            shader.optimize(pass);
+            shader.optimize_for_unroll(pass, LIMIT);
         }
-        if !visit(shader.body(), Mode::Mark).eligible || !shader.optimize(Unroll) {
+        if !visit(shader.body(), Mode::Mark).eligible || !shader.optimize_for_unroll(Unroll, LIMIT)
+        {
             break;
         }
     }

@@ -4,14 +4,14 @@ use super::{PhantomData, c_void};
 type Raw = *mut c_void;
 
 // SAFETY: air_math_abi.c uses opaque Mesa pointers and fixed-width pass
-// identifiers. The adapter invokes the callback once, synchronously.
+// identifiers. Each optimization is synchronous and borrows its options.
 unsafe extern "C" {
     fn pectin_air_entry(shader: Raw) -> Raw;
     fn pectin_air_next(node: Raw) -> Raw;
     fn pectin_air_children(node: Raw, first: &mut Raw, second: &mut Raw) -> u8;
     fn pectin_air_loop_control(node: Raw, allow: bool);
-    fn pectin_air_unroll_passes(shader: Raw, limit: u32, run: unsafe extern "C" fn(Raw));
     fn pectin_air_optimize(shader: Raw, pass: Pass) -> bool;
+    fn pectin_air_optimize_for_unroll(shader: Raw, pass: Pass, limit: u32) -> bool;
     fn pectin_air_zero_undef64(shader: Raw);
     fn pectin_air_has_64bit_defs(shader: Raw) -> bool;
 }
@@ -55,6 +55,12 @@ impl Shader {
     pub(crate) fn optimize(&mut self, pass: Pass) -> bool {
         // SAFETY: No node handles survive this exclusive borrow.
         unsafe { pectin_air_optimize(self.0, pass) }
+    }
+
+    pub(crate) fn optimize_for_unroll(&mut self, pass: Pass, limit: u32) -> bool {
+        // SAFETY: No node handles survive this exclusive borrow. The
+        // adapter restores the shader's original options before returning.
+        unsafe { pectin_air_optimize_for_unroll(self.0, pass, limit) }
     }
 
     pub(crate) fn zero_undef64(&mut self) {
@@ -104,30 +110,13 @@ impl Loop<'_> {
 }
 
 /// # Safety
-/// Called synchronously by pectin_air_unroll_passes with an exclusive
-/// shader and temporary options valid until the callback returns.
-unsafe extern "C" fn run(shader: Raw) {
-    crate::air2nir::unroll::run(&mut Shader(shader));
-}
-
-/// # Safety
 /// Lend a valid, exclusive NIR shader with entry point and compiler
 /// options for the duration of the optimization sequence.
 // SAFETY: Sole implementation of mf_air_unroll in air_lower.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_unroll(shader: Raw) {
-    Shader(shader).unroll();
-}
-
-impl Shader {
-    pub(crate) fn unroll(&mut self) {
-        if crate::air2nir::unroll::needed(self) {
-            // SAFETY: The initial scan is complete. The adapter restores the
-            // shader's original options before its stack frame goes away.
-            unsafe { pectin_air_unroll_passes(self.0, 64, run) }
-        }
-    }
+    crate::air2nir::unroll::run(&mut Shader(shader));
 }
 
 /// # Safety

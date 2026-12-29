@@ -442,17 +442,6 @@ pectin_air_loop_control(nir_cf_node *node, bool allow)
    nir_cf_node_as_loop(node)->control = allow ? nir_loop_control_none : nir_loop_control_dont_unroll;
 }
 
-void
-pectin_air_unroll_passes(nir_shader *s, uint32_t limit, void (*run)(void *))
-{
-   const nir_shader_compiler_options *own = s->options;
-   nir_shader_compiler_options more = *own;
-   more.max_unroll_iterations = limit;
-   s->options = &more;
-   run(s);
-   s->options = own;
-}
-
 /* Pass numbers match Pass in nir/passes.rs. */
 bool
 pectin_air_optimize(nir_shader *s, uint8_t pass)
@@ -487,6 +476,20 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
    case 13: NIR_PASS(progress, s, nir_lower_tex, &(nir_lower_tex_options){ .lower_txd = true }); break;
    default: abort();
    }
+   return progress;
+}
+
+/* The cleanup and loop passes only inspect option values. Restore the
+ * shader's borrowed options before this stack copy goes out of scope. */
+bool
+pectin_air_optimize_for_unroll(nir_shader *s, uint8_t pass, uint32_t limit)
+{
+   const nir_shader_compiler_options *own = s->options;
+   nir_shader_compiler_options more = *own;
+   more.max_unroll_iterations = limit;
+   s->options = &more;
+   const bool progress = pectin_air_optimize(s, pass);
+   s->options = own;
    return progress;
 }
 
