@@ -37,3 +37,51 @@ pub fn response(write: bool, frame: &Frame) -> Option<u32> {
     (frame[0] >= BYTES && frame[1] == SUCCESS && frame[2] == tag(write) && frame[4] & RESPONSE != 0)
         .then_some(frame[6])
 }
+
+#[repr(u8)]
+pub enum Reply {
+    Unavailable = 0,
+    Failed = 1,
+    Received = 2,
+}
+
+// The native transport copies between this local frame and its own DMA arena.
+// Both callbacks borrow the frame synchronously and never retain it.
+#[repr(C)]
+pub struct Mailbox {
+    pub send: extern "C" fn(&mut Frame) -> Reply,
+    pub failure: extern "C" fn(bool, u32, u32, bool, &Frame),
+}
+
+impl Mailbox {
+    fn exchange(&self, write: bool, reg: u32, value: u32) -> Option<u32> {
+        if !valid_register(reg) {
+            return None;
+        }
+        let mut frame = request(write, reg, value);
+        let received = match (self.send)(&mut frame) {
+            Reply::Unavailable => return None,
+            Reply::Failed => false,
+            Reply::Received => true,
+        };
+        if received && let Some(result) = response(write, &frame) {
+            return Some(result);
+        }
+        // A failed call can still leave a partial response. Keep both the
+        // original request arguments and those words for the native log.
+        (self.failure)(write, reg, value, received, &frame);
+        None
+    }
+
+    pub fn get(&self, reg: u32, out: &mut u32) -> bool {
+        let Some(value) = self.exchange(false, reg, 0) else {
+            return false;
+        };
+        *out = value;
+        true
+    }
+
+    pub fn set(&self, reg: u32, value: u32) -> bool {
+        self.exchange(true, reg, value).is_some()
+    }
+}

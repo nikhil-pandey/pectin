@@ -1,5 +1,9 @@
 // IORTC adapter for the Pi 5 / CM5 DA9091 clock.
+#ifdef PECTIN_CPP_REFERENCE
+#include "pmic_clock.hpp"
+#else
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
+#endif
 #include "platform.hpp"
 #include "vc_mailbox.hpp"
 #include "boot_device.hpp"
@@ -7,17 +11,20 @@
 namespace pectin::rtc {
 namespace {
 
-struct Firmware {
-    static bool get(uint32_t reg, uint32_t &out) noexcept { return mbox::get_rtc_reg(reg, &out); }
-    static bool set(uint32_t reg, uint32_t value) noexcept { return mbox::set_rtc_reg(reg, value); }
-};
-
 constexpr char name[] = "PectinRTC";
 constexpr uint32_t object_bytes = 512;
 CustomMetaClass metadata{};
 IOService *service{};
 IOLock *clock_lock{};
+#ifdef PECTIN_CPP_REFERENCE
+struct Firmware {
+    static bool get(uint32_t reg, uint32_t &out) noexcept { return mbox::get_rtc_reg(reg, &out); }
+    static bool set(uint32_t reg, uint32_t value) noexcept { return mbox::set_rtc_reg(reg, value); }
+};
 Clock<Firmware> clock{};
+#else
+MailboxClock<mbox::rtc_mailbox> clock{};
+#endif
 unsigned rejected{};
 
 // timed reads the calendar as kern.monotonicclock_usecs plus the offset in

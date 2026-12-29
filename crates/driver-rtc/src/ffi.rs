@@ -1,4 +1,4 @@
-//! C linkage for native/rtc_policy.hpp. No native address survives a call.
+//! C linkage for native/rtc_policy.hpp and the host response fixture. No native address survives a call.
 #![allow(
     unsafe_code,
     reason = "C linkage, native output buffers and the kernel panic trap"
@@ -7,15 +7,17 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::battery::{self, BatteryTelemetry};
-use crate::clock::{self, Firmware, Sample, Snapshot, WriteDecision, WriteLimiter};
-use crate::mailbox::{self, Frame};
+use crate::clock::{self, Change, Sample, Snapshot, WriteLimiter};
+#[cfg(not(target_os = "none"))]
+use crate::mailbox;
+use crate::mailbox::{Frame, Mailbox, Reply};
 
 const _: () = {
     assert!(size_of::<Frame>() == 32 && align_of::<Frame>() == 4);
     assert!(
-        size_of::<Firmware>() == 16
-            && align_of::<Firmware>() == 8
-            && offset_of!(Firmware, set) == 8
+        size_of::<Mailbox>() == 16
+            && align_of::<Mailbox>() == 8
+            && offset_of!(Mailbox, failure) == 8
     );
     assert!(
         size_of::<Sample>() == 8 && align_of::<Sample>() == 4 && offset_of!(Sample, readable) == 4
@@ -32,32 +34,18 @@ const _: () = {
     assert!(
         offset_of!(WriteLimiter, last_epoch) == 4 && offset_of!(WriteLimiter, last_write_us) == 8
     );
-    assert!(size_of::<WriteDecision>() == 1);
+    assert!(size_of::<Change>() == 1);
+    assert!(size_of::<Reply>() == 1);
+    assert!(
+        Reply::Unavailable as u8 == 0 && Reply::Failed as u8 == 1 && Reply::Received as u8 == 2
+    );
 };
-
-// SAFETY: Unique RTC symbol taking a register number by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_valid_reg(reg: u32) -> bool {
-    mailbox::valid_register(reg)
-}
-
-/// # Safety
-/// Supply exclusive, aligned space for eight words, initially uninitialized if desired.
-// SAFETY: Both native request builders pass a complete local frame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_request(
-    write: bool,
-    reg: u32,
-    value: u32,
-    out: &mut MaybeUninit<Frame>,
-) {
-    out.write(mailbox::request(write, reg, value));
-}
 
 /// # Safety
 /// A non-null frame must contain eight initialized words. A non-null result
 /// must be exclusively writable and disjoint from the frame.
 // SAFETY: The native parsers supply a response and a separate optional result.
+#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rtc_response(
     write: bool,
@@ -77,24 +65,6 @@ pub unsafe extern "C" fn pectin_rtc_response(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_rtc_epoch(seconds: u64, ns: u32) -> u32 {
     clock::epoch(seconds, ns).unwrap_or(0)
-}
-
-/// # Safety
-/// The output must be writable exclusively for this call.
-// SAFETY: The caller supplies a local result and a copy of the last successful write.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_evaluate(
-    history: WriteLimiter,
-    seconds: u64,
-    ns: u32,
-    now: u64,
-    out: &mut MaybeUninit<u32>,
-) -> WriteDecision {
-    let (decision, target) = history.evaluate_utc(seconds, ns, now);
-    if !matches!(decision, WriteDecision::RejectInvalid) {
-        out.write(target);
-    }
-    decision
 }
 
 // SAFETY: The calendar and monotonic readings are passed by value.
@@ -157,11 +127,12 @@ pub unsafe extern "C" fn pectin_rtc_summary(
     battery::format_battery_summary(&battery, unsafe { output(buf, cap) })
 }
 
-// SAFETY: All Firmware arguments contain synchronous, non-throwing callbacks.
-// The read callback writes only its supplied word and retains no reference.
+// SAFETY: All Mailbox arguments contain synchronous, non-throwing callbacks.
+// The sender borrows exactly eight words. The failure logger receives only
+// an immutable view after send returns. Neither callback retains the frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_sample(firmware: Firmware) -> Sample {
-    firmware.sample()
+pub extern "C" fn pectin_rtc_sample(mailbox: Mailbox) -> Sample {
+    mailbox.sample()
 }
 
 /// # Safety
@@ -169,26 +140,42 @@ pub extern "C" fn pectin_rtc_sample(firmware: Firmware) -> Sample {
 // SAFETY: The native adapter supplies a fresh local record. Filling it in place avoids
 // the freestanding memcpy implementation, which uses XNU's reserved x18 register.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_inspect(firmware: Firmware, state: &mut Snapshot) {
-    firmware.inspect(state)
+pub unsafe extern "C" fn pectin_rtc_inspect(mailbox: Mailbox, state: &mut Snapshot) {
+    mailbox.inspect(state)
 }
 
 // SAFETY: Same callback contract as sample. Voltage is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_charge(firmware: Firmware, uv: u32) -> bool {
-    firmware.charge(uv)
+pub extern "C" fn pectin_rtc_charge(mailbox: Mailbox, uv: u32) -> bool {
+    mailbox.charge(uv)
 }
 
 // SAFETY: Same callback contract as sample. The clock sample is an initialized copy.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_start(firmware: Firmware, time: Sample) -> u32 {
-    firmware.start(time)
+pub extern "C" fn pectin_rtc_start(mailbox: Mailbox, time: Sample) -> u32 {
+    mailbox.start(time)
 }
 
 // SAFETY: Same callback contract as sample. The offset is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_save_start(firmware: Firmware, offset: i64) -> bool {
-    firmware.save_start(offset)
+pub extern "C" fn pectin_rtc_save_start(mailbox: Mailbox, offset: i64) -> bool {
+    mailbox.save_start(offset)
+}
+
+/// # Safety
+/// Supply disjoint, initialized history and output under the clock lock. Neither
+/// callback may access those slots or reenter the clock during the exchange.
+// SAFETY: The native service serializes updates and passes a separate local epoch.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_rtc_update(
+    mailbox: Mailbox,
+    history: &mut WriteLimiter,
+    seconds: u64,
+    ns: u32,
+    now: u64,
+    written: &mut u32,
+) -> Change {
+    mailbox.update(history, seconds, ns, now, written)
 }
 
 #[cfg(target_os = "none")]

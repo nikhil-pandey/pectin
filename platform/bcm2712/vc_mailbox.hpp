@@ -6,6 +6,8 @@
 #include "hdr.hpp"
 #include "overscan.hpp"
 
+namespace pectin::rtc { struct Mailbox; }
+
 namespace pectin::mbox {
 
 /* Clock IDs defined by Raspberry Pi firmware Property Mailbox protocol */
@@ -163,8 +165,12 @@ bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_max_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
+#ifdef PECTIN_CPP_REFERENCE
 bool get_rtc_reg(uint32_t reg_id, uint32_t *out_val) noexcept;
 bool set_rtc_reg(uint32_t reg_id, uint32_t val) noexcept;
+#else
+extern const rtc::Mailbox rtc_mailbox;
+#endif
 bool get_board_mac(uint8_t out_mac[6]) noexcept;
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
 bool get_board_rev(uint32_t *out_rev) noexcept;

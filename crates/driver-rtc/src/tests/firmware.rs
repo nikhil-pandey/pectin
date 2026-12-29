@@ -2,10 +2,10 @@
 #![forbid(unsafe_code)]
 
 use crate::battery::is_battery_present;
-use crate::clock::{
-    Firmware, MIN_EPOCH, Sample, Snapshot, WriteDecision, WriteLimiter, epoch, from_calendar,
+use crate::clock::{Change, MIN_EPOCH, Sample, Snapshot, WriteLimiter, epoch, from_calendar};
+use crate::mailbox::{
+    ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, Frame, Mailbox, Reply, TIME, tag,
 };
-use crate::mailbox::{ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, TIME};
 use core::cell::RefCell;
 
 #[derive(Default)]
@@ -22,7 +22,7 @@ std::thread_local! {
     static REGISTERS: RefCell<Registers> = RefCell::default();
 }
 
-extern "C" fn get(reg: u32, out: &mut u32) -> bool {
+fn get(reg: u32, out: &mut u32) -> bool {
     assert!(reg < 8);
     REGISTERS.with_borrow_mut(|bank| {
         bank.reads += 1;
@@ -34,7 +34,7 @@ extern "C" fn get(reg: u32, out: &mut u32) -> bool {
     })
 }
 
-extern "C" fn set(reg: u32, value: u32) -> bool {
+fn set(reg: u32, value: u32) -> bool {
     assert!(matches!(reg, TIME | ALARM | CHARGE));
     REGISTERS.with_borrow_mut(|bank| {
         bank.writes += 1;
@@ -46,7 +46,23 @@ extern "C" fn set(reg: u32, value: u32) -> bool {
     })
 }
 
-const CLOCK: Firmware = Firmware { get, set };
+extern "C" fn send(frame: &mut Frame) -> Reply {
+    let ok = if frame[2] == tag(true) {
+        set(frame[5], frame[6])
+    } else {
+        get(frame[5], &mut frame[6])
+    };
+    if !ok {
+        return Reply::Failed;
+    }
+    frame[1] = 0x8000_0000;
+    frame[4] = 0x8000_0008;
+    Reply::Received
+}
+
+extern "C" fn failure(_: bool, _: u32, _: u32, _: bool, _: &Frame) {}
+
+const CLOCK: Mailbox = Mailbox { send, failure };
 
 fn register(reg: u32) -> u32 {
     REGISTERS.with_borrow(|bank| bank.values[reg as usize])
@@ -74,37 +90,6 @@ fn seconds(time: &Sample) -> Option<u32> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Change {
-    Invalid,
-    Deferred,
-    Stored,
-    Failed,
-}
-
-// Mirror the native owner's commit point in native/rtc_policy.hpp.
-fn update(
-    history: &mut WriteLimiter,
-    seconds: u64,
-    ns: u32,
-    now: u64,
-    written: &mut u32,
-) -> Change {
-    let (decision, target) = history.evaluate_utc(seconds, ns, now);
-    match decision {
-        WriteDecision::RejectInvalid => Change::Invalid,
-        WriteDecision::Debounced => Change::Deferred,
-        WriteDecision::Write => {
-            if !set(TIME, target) {
-                return Change::Failed;
-            }
-            history.record_write(target, now);
-            *written = target;
-            Change::Stored
-        }
-    }
-}
-
 #[test]
 fn clock() {
     REGISTERS.replace(Registers {
@@ -127,25 +112,25 @@ fn clock() {
     let mut written = 1;
     let future = 2_500_000_000;
     assert_eq!(
-        update(&mut history, u64::MAX, 0, 0, &mut written),
+        CLOCK.update(&mut history, u64::MAX, 0, 0, &mut written),
         Change::Invalid
     );
     assert_eq!(writes(), 0);
     REGISTERS.with_borrow_mut(|bank| bank.fail = true);
     assert_eq!(
-        update(&mut history, future, 500_000_000, 10, &mut written),
+        CLOCK.update(&mut history, future, 500_000_000, 10, &mut written),
         Change::Failed
     );
     assert_eq!((written, writes()), (1, 1));
     REGISTERS.with_borrow_mut(|bank| bank.fail = false);
     assert_eq!(
-        update(&mut history, future, 500_000_000, 11, &mut written),
+        CLOCK.update(&mut history, future, 500_000_000, 11, &mut written),
         Change::Stored
     );
     assert_eq!(written, future as u32 + 1);
     assert_eq!(seconds(&CLOCK.sample()), Some(written));
     assert_eq!(
-        update(&mut history, future, 0, 12, &mut written),
+        CLOCK.update(&mut history, future, 0, 12, &mut written),
         Change::Deferred
     );
     assert_eq!(writes(), 2);
@@ -212,7 +197,7 @@ impl Session {
         self.offset = from_calendar(now.into(), 0, self.monotonic() * 1_000_000);
         let mut written = 0;
         assert_ne!(
-            update(
+            CLOCK.update(
                 &mut self.history,
                 now.into(),
                 0,

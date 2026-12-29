@@ -18,10 +18,11 @@
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #ifdef PECTIN_CPP_REFERENCE
 #include "../../drivers/power/pmic.hpp"
+#include "../../drivers/rtc/rtc_bcm2712.hpp"
 #else
 #include "../../crates/driver-power/native/pmic_policy.hpp"
-#endif
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
+#endif
 #include "vma2_kpi.hpp"
 
 namespace pectin::mbox {
@@ -1480,13 +1481,9 @@ bool parse_edid_preferred_mode(const uint8_t edid[128], EdidMode &out) noexcept 
     return parse_edid_full(edid, 128u, out);
 }
 
-bool get_rtc_reg(uint32_t reg_id, uint32_t *out_val) noexcept {
-    if (!g.ready || !out_val || !rtc::is_valid_reg_id(reg_id)) return false;
-    uint32_t req[rtc::kMboxRtcWords];
-    rtc::build_get_rtc_reg_request(reg_id, req);
-    const bool call_ok = call_property(req, rtc::kMboxRtcWords);
-    const bool ok = call_ok && rtc::parse_get_rtc_reg_response(req, *out_val);
-    if (!ok) {
+static void log_rtc_failure(bool write, uint32_t reg_id, uint32_t val, bool call_ok,
+                            const uint32_t *req) noexcept {
+    if (!write) {
         static uint32_t s_rtc_get_fail_logs = 0u;
         if (s_rtc_get_fail_logs < 8u) {
             ++s_rtc_get_fail_logs;
@@ -1494,7 +1491,25 @@ bool get_rtc_reg(uint32_t reg_id, uint32_t *out_val) noexcept {
                  "resp=0x%08x val0=0x%08x val1=0x%08x\n",
                  reg_id, call_ok ? 1u : 0u, req[1], req[2], req[4], req[5], req[6]);
         }
+    } else {
+        static uint32_t s_rtc_set_fail_logs = 0u;
+        if (s_rtc_set_fail_logs < 8u) {
+            ++s_rtc_set_fail_logs;
+            klog("[pectin:rtc] set_rtc_reg(reg=%u, val=%u) failed: call_ok=%u status=0x%08x "
+                 "tag=0x%08x resp=0x%08x val0=0x%08x val1=0x%08x\n",
+                 reg_id, val, call_ok ? 1u : 0u, req[1], req[2], req[4], req[5], req[6]);
+        }
     }
+}
+
+#ifdef PECTIN_CPP_REFERENCE
+bool get_rtc_reg(uint32_t reg_id, uint32_t *out_val) noexcept {
+    if (!g.ready || !out_val || !rtc::is_valid_reg_id(reg_id)) return false;
+    uint32_t req[rtc::kMboxRtcWords];
+    rtc::build_get_rtc_reg_request(reg_id, req);
+    const bool call_ok = call_property(req, rtc::kMboxRtcWords);
+    const bool ok = call_ok && rtc::parse_get_rtc_reg_response(req, *out_val);
+    if (!ok) log_rtc_failure(false, reg_id, 0, call_ok, req);
     return ok;
 }
 
@@ -1504,17 +1519,18 @@ bool set_rtc_reg(uint32_t reg_id, uint32_t val) noexcept {
     rtc::build_set_rtc_reg_request(reg_id, val, req);
     const bool call_ok = call_property(req, rtc::kMboxRtcWords);
     const bool ok = call_ok && rtc::parse_set_rtc_reg_response(req);
-    if (!ok) {
-        static uint32_t s_rtc_set_fail_logs = 0u;
-        if (s_rtc_set_fail_logs < 8u) {
-            ++s_rtc_set_fail_logs;
-            klog("[pectin:rtc] set_rtc_reg(reg=%u, val=%u) failed: call_ok=%u status=0x%08x "
-                 "tag=0x%08x resp=0x%08x val0=0x%08x val1=0x%08x\n",
-                 reg_id, val, call_ok ? 1u : 0u, req[1], req[2], req[4], req[5], req[6]);
-        }
-    }
+    if (!ok) log_rtc_failure(true, reg_id, val, call_ok, req);
     return ok;
 }
+#else
+const rtc::Mailbox rtc_mailbox{
+    [](uint32_t *frame) noexcept {
+        if (!g.ready) return rtc::Reply::unavailable;
+        return call_property(frame, rtc::kMboxRtcWords) ? rtc::Reply::received : rtc::Reply::failed;
+    },
+    log_rtc_failure,
+};
+#endif
 
 bool get_board_mac(uint8_t out_mac[6]) noexcept {
     return get_board_mac(out_mac, nullptr);

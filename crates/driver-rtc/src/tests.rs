@@ -74,7 +74,7 @@ fn mailbox_framing() {
 #[test]
 #[allow(
     unsafe_code,
-    reason = "Only the rtc_policy.hpp boundary accepts null frames and buffers"
+    reason = "Only the native response and summary interfaces accept null frames and buffers"
 )]
 fn null_native_arguments() {
     let mut value = MaybeUninit::new(0x9000_0000);
@@ -214,16 +214,6 @@ fn battery_telemetry_formatting() {
     assert_eq!(len, 0);
     assert_eq!(one[0], 0);
     assert_eq!(format_battery_summary(&present, &mut []), 0);
-}
-
-impl WriteLimiter {
-    fn record_write(&mut self, epoch: u32, now: u64) {
-        *self = Self {
-            has_written: true,
-            last_epoch: epoch,
-            last_write_us: now,
-        };
-    }
 }
 
 #[test]

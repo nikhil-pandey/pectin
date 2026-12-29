@@ -8,7 +8,32 @@ namespace pectin::rtc {
 inline constexpr uint32_t kRegTime = 0, kRegAlarm = 1, kRegAlarmEnable = 3;
 inline constexpr uint32_t kRegBbatChgVolts = 4, kRegBbatChgVoltsMax = 6, kRegBbatVolts = 7;
 inline constexpr uint32_t kMinValidEpoch = 1704067200;
-inline constexpr uint64_t kWriteDebounceUs = 5'000'000;
+
+// The host fixture also passes null frames, which cannot reach the transport.
+extern "C" bool pectin_rtc_response(bool write, const uint32_t *frame, uint32_t *out) noexcept;
+inline bool parse_get_rtc_reg_response(const uint32_t *frame, uint32_t &value) noexcept {
+    return pectin_rtc_response(false, frame, &value);
+}
+inline bool parse_set_rtc_reg_response(const uint32_t *frame) noexcept {
+    return pectin_rtc_response(true, frame, nullptr);
+}
+
+// Keep the original register bank behind the same frame boundary as the driver.
+template<class Firmware>
+inline constexpr Mailbox simulated_mailbox{
+    [](uint32_t *frame) noexcept {
+        const bool ok = frame[2] == 0x00038087u ? Firmware::set(frame[5], frame[6])
+                                                : Firmware::get(frame[5], frame[6]);
+        if (!ok) return Reply::failed;
+        frame[1] = 0x80000000u;
+        frame[4] = 0x80000008u;
+        return Reply::received;
+    },
+    [](bool, uint32_t, uint32_t, bool, const uint32_t *) noexcept {},
+};
+
+template<class Firmware>
+using Clock = MailboxClock<simulated_mailbox<Firmware>>;
 
 inline bool sanitize_utc_epoch(uint64_t seconds, uint32_t ns, uint32_t &out) noexcept {
     const auto epoch = pectin_rtc_epoch(seconds, ns);

@@ -20,7 +20,7 @@ namespace {
 
 void test_mailbox_framing() {
 #ifndef PECTIN_RUST_RTC
-    // Rust checks these private constants directly in mailbox_framing.
+    // Rust checks the constants, register range and both request layouts in mailbox_framing.
     /* Verify register indices match raspberrypi/linux drivers/rtc/rtc-rpi.c */
     assert(kMboxTagGetRtcReg == 0x00030087u);
     assert(kMboxTagSetRtcReg == 0x00038087u);
@@ -32,7 +32,6 @@ void test_mailbox_framing() {
     assert(kRegBbatChgVoltsMin == 5u);
     assert(kRegBbatChgVoltsMax == 6u);
     assert(kRegBbatVolts == 7u);
-#endif
 
     for (uint32_t r = 0u; r <= 7u; ++r) {
         assert(is_valid_reg_id(r));
@@ -51,6 +50,7 @@ void test_mailbox_framing() {
     assert(req[5] == kRegTime);
     assert(req[6] == 0u);
     assert(req[7] == 0u);
+#endif
 
     /* Valid GET response (epoch = 1796842731 from live Pi 5 boot14), testing 8-byte,
      * 4-byte (0x80000004, real Pi 5 firmware), and 0-byte BIT(31)-only response words. */
@@ -103,6 +103,7 @@ void test_mailbox_framing() {
     bad[0] = 28u; /* short packet */
     assert(!parse_get_rtc_reg_response(bad, val));
 
+#ifndef PECTIN_RUST_RTC
     /* SET_RTC_REG request layout & response parsing */
     build_set_rtc_reg_request(kRegTime, 1796842731u, req);
     assert(req[0] == 32u);
@@ -113,6 +114,7 @@ void test_mailbox_framing() {
     assert(req[5] == kRegTime);
     assert(req[6] == 1796842731u);
     assert(req[7] == 0u);
+#endif
 
     uint32_t set_resp[kMboxRtcWords] = {
         32u, 0x80000000u, 0x00038087u, 8u, 0x80000008u, kRegTime, 1796842731u, 0u,
@@ -255,6 +257,8 @@ void test_battery_telemetry_formatting() {
     assert(format_battery_summary(present, one, 0u) == 0u);
 }
 
+#ifndef PECTIN_RUST_RTC
+// Rust runs these decisions directly in write_limiter. Both clocks exercise the full update below.
 void test_write_limiter() {
     WriteLimiter lim{};
     uint32_t out = 0u;
@@ -310,6 +314,7 @@ void test_write_limiter() {
     /* Bogus write after valid write is still rejected */
     assert(lim.evaluate_utc(11ULL, 0u, t1 + 10'000'000ULL, out) == WriteDecision::kRejectInvalid);
 }
+#endif
 
 struct TestFirmware {
     static inline uint32_t registers[8]{};
@@ -505,7 +510,9 @@ int main() {
     test_mailbox_framing();
     test_epoch_filtering_and_y2038();
     test_battery_telemetry_formatting();
+#ifndef PECTIN_RUST_RTC
     test_write_limiter();
+#endif
     test_clock();
     test_calendar_offset();
     test_starts();

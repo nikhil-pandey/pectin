@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::battery::BatteryTelemetry;
-use crate::mailbox::{ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, CHARGE_MIN, TIME};
+use crate::mailbox::{ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, CHARGE_MIN, Mailbox, TIME};
 
 // Reject an uninitialised clock before 2024 and the all-ones bus fault.
 pub const MIN_EPOCH: u32 = 1_704_067_200;
@@ -38,15 +38,22 @@ pub struct WriteLimiter {
     pub last_write_us: u64,
 }
 
-#[repr(u8)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum WriteDecision {
-    Write = 0,
-    RejectInvalid = 1,
-    Debounced = 2,
+    Write,
+    RejectInvalid,
+    Debounced,
 }
 
 impl WriteLimiter {
+    pub(crate) fn record_write(&mut self, epoch: u32, now: u64) {
+        *self = Self {
+            has_written: true,
+            last_epoch: epoch,
+            last_write_us: now,
+        };
+    }
+
     // Debounced writes still report the rounded epoch. Zero is outside the valid epoch range.
     pub fn evaluate_utc(&self, seconds: u64, ns: u32, now: u64) -> (WriteDecision, u32) {
         let Some(target) = epoch(seconds, ns) else {
@@ -85,11 +92,13 @@ pub struct Snapshot {
     pub alarm: u32,
 }
 
-// The driver and host fixture supply the same synchronous register interface.
-#[repr(C)]
-pub struct Firmware {
-    pub get: extern "C" fn(u32, &mut u32) -> bool,
-    pub set: extern "C" fn(u32, u32) -> bool,
+#[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub enum Change {
+    Invalid = 0,
+    Deferred = 1,
+    Stored = 2,
+    Failed = 3,
 }
 
 // The unused alarm stores a wrapping distance from 2024, including
@@ -98,10 +107,10 @@ fn is_alarm_time(value: u32) -> bool {
     (MIN_EPOCH..MIN_EPOCH.wrapping_neg()).contains(&value)
 }
 
-impl Firmware {
+impl Mailbox {
     fn read(&self, reg: u32) -> Option<u32> {
         let mut value = 0;
-        (self.get)(reg, &mut value).then_some(value)
+        self.get(reg, &mut value).then_some(value)
     }
 
     fn alarm_free(&self) -> bool {
@@ -111,7 +120,7 @@ impl Firmware {
 
     pub fn sample(&self) -> Sample {
         let mut raw = 0;
-        let readable = (self.get)(TIME, &mut raw);
+        let readable = self.get(TIME, &mut raw);
         Sample { raw, readable }
     }
 
@@ -119,17 +128,17 @@ impl Firmware {
         state.time = self.sample();
         if state.time.readable {
             let b = &mut state.battery;
-            b.bbat_ok = (self.get)(BATTERY, &mut b.bbat_uv);
-            b.chg_ok = (self.get)(CHARGE, &mut b.chg_uv);
-            let low = (self.get)(CHARGE_MIN, &mut b.chg_min_uv);
-            let high = (self.get)(CHARGE_MAX, &mut b.chg_max_uv);
+            b.bbat_ok = self.get(BATTERY, &mut b.bbat_uv);
+            b.chg_ok = self.get(CHARGE, &mut b.chg_uv);
+            let low = self.get(CHARGE_MIN, &mut b.chg_min_uv);
+            let high = self.get(CHARGE_MAX, &mut b.chg_max_uv);
             b.chg_range_ok = low && high;
-            state.alarm_known = (self.get)(ALARM_ENABLE, &mut state.alarm);
+            state.alarm_known = self.get(ALARM_ENABLE, &mut state.alarm);
         }
     }
 
     pub fn charge(&self, microvolts: u32) -> bool {
-        self.read(CHARGE) == Some(microvolts) || (self.set)(CHARGE, microvolts)
+        self.read(CHARGE) == Some(microvolts) || self.set(CHARGE, microvolts)
     }
 
     pub fn start(&self, time: Sample) -> u32 {
@@ -156,6 +165,31 @@ impl Firmware {
             return false;
         }
         self.read(ALARM) == Some(distance)
-            || ((self.set)(ALARM, distance) && self.read(ALARM) == Some(distance))
+            || (self.set(ALARM, distance) && self.read(ALARM) == Some(distance))
+    }
+
+    // The service holds the clock lock throughout the exchange. A failed
+    // request or malformed acknowledgement must allow an immediate retry.
+    pub fn update(
+        &self,
+        history: &mut WriteLimiter,
+        seconds: u64,
+        ns: u32,
+        now: u64,
+        written: &mut u32,
+    ) -> Change {
+        let (decision, target) = history.evaluate_utc(seconds, ns, now);
+        match decision {
+            WriteDecision::RejectInvalid => Change::Invalid,
+            WriteDecision::Debounced => Change::Deferred,
+            WriteDecision::Write => {
+                if !self.set(TIME, target) {
+                    return Change::Failed;
+                }
+                history.record_write(target, now);
+                *written = target;
+                Change::Stored
+            }
+        }
     }
 }
