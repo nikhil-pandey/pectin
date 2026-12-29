@@ -20,6 +20,12 @@ current slot after replay. The native adapter installs the surface wrappers and 
 Rust attaches AIR passes through [V3D](../graphics-v3d/src/compositor.rs) and retains a receipt only after
 the job accepts the pass. The V3D job parity and compositor comparison archives still expose `mf_job_call`.
 
+For ordinary draws and scanout conversions, [V3D](../graphics-v3d/src/compositor.rs) clears the entire
+`mf_draw` and lends its 1,008-byte 2D prefix to the [record writer](src/draw_plan_ffi.rs). Ordinary draws
+update the picture hash before encoding. The native byte mixer can read mapped rows that include unwritten
+padding. After a successful encode, Rust records [tile coverage](src/geometry_ffi.rs) or stores the converted
+scanout. If encoding fails, Rust returns pending AIR receipts before destroying the recording.
+
 The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
 checks matching BOs for CPU sync and waits for their sequences as needed. A failed wait can return shared passes
 to their owners, so submission stops when recovery changes the recording. Successful submissions publish receipts
@@ -29,7 +35,8 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 `testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
-native and Rust layouts. The damage and end-to-end compositor workloads continue to link the production archive.
+native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
+consumes them. The damage and end-to-end compositor workloads continue to link the production archive.
 
 ## Comparison sources
 

@@ -253,6 +253,19 @@ unsafe extern "C" fn mf_job_cover(
     full: *const Rect,
     nfull: u32,
 ) {
+    // SAFETY: The native caller retains the initialized rectangle lists.
+    unsafe { cover(job, touch, ntouch, full, nfull) }
+}
+
+/// # Safety
+/// Lend an exclusive job and separate rectangle lists as for mf_job_cover.
+pub(crate) unsafe fn cover(
+    job: *mut Job,
+    touch: *const Rect,
+    ntouch: u32,
+    full: *const Rect,
+    nfull: u32,
+) {
     // SAFETY: The caller mutates this job only through the encoder.
     let job = unsafe { &mut *job };
     if job.tile_cover {

@@ -8,6 +8,7 @@
 
 use crate::abi::{Device, SubmitCl};
 use crate::iokit::Client;
+use crate::job::draw::Draw;
 use crate::job::render::Job;
 use crate::{device_ffi, job_ffi};
 use core::ffi::{CStr, c_void};
@@ -99,6 +100,45 @@ pub unsafe fn has_room(job: *const c_void, bcl: u32, indirect: u32) -> bool {
 pub unsafe fn job_touches(job: *const c_void, rect: *const c_void) -> bool {
     // SAFETY: The caller retains the job and any required rectangle.
     unsafe { job_ffi::render::touches(&*job.cast(), rect.cast()) }
+}
+
+/// # Safety
+/// The caller owns a stationary recording and its command mappings. Fill
+/// only the checked 2D prefix of the zeroed mf_draw, retaining no pointer
+/// to it. All referenced BOs and shaders must survive GPU completion.
+pub unsafe fn encode_draw(job: *mut c_void, fill: impl FnOnce(*mut c_void)) -> bool {
+    let mut draw = MaybeUninit::<Draw>::uninit();
+    // SAFETY: Initialize in place, including padding within unused samplers.
+    // Zero is valid for the native pointer, numeric and boolean fields.
+    unsafe { draw.as_mut_ptr().write_bytes(0, 1) };
+    fill(draw.as_mut_ptr().cast());
+    // SAFETY: The prefix now describes a complete 2D draw. The 3D tail
+    // remains zero and the exclusive job is disjoint from this local record.
+    unsafe { job_ffi::draw::encode(&mut *job.cast(), draw.assume_init_ref()) }
+}
+
+/// # Safety
+/// Lend the exclusive recording and disjoint mf_rect arrays of the given
+/// lengths. Empty lists may be null.
+pub unsafe fn cover_job(
+    job: *mut c_void,
+    touch: *const c_void,
+    touched: u32,
+    full: *const c_void,
+    covered: u32,
+) {
+    // SAFETY: Only the provided rectangle prefixes are borrowed during coverage.
+    unsafe { job_ffi::render::cover(job.cast(), touch.cast(), touched, full.cast(), covered) }
+}
+
+/// # Safety
+/// Supply a successfully encoded conversion and a separate damage list of
+/// count initialized mf_rect records. Retain the second target until completion.
+pub unsafe fn store_scanout(job: *mut c_void, damage: *const c_void, count: u32) {
+    // SAFETY: The conversion has additional touched tiles and no full overwrites.
+    unsafe { cover_job(job, damage, count, core::ptr::null(), 0) };
+    // SAFETY: The caller still has exclusive access to the conversion job.
+    unsafe { (*job.cast::<Job>()).color1_store = true };
 }
 
 /// The queue owns the encoded descriptor after it releases the recording.

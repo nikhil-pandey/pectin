@@ -371,11 +371,11 @@ cc_test(
             "-Igraphics/compositor",
             "-UNDEBUG",
         ],
-        local_defines = [] if component == "geometry" else ["PECTIN_COMPOSITOR_COMPARISON"],
+        local_defines = ["PECTIN_COMPOSITOR_COMPARISON"],
         linkopts = ["-lm"],
         visibility = ["//crates/graphics-compositor:__pkg__"],
         deps = [
-            "//crates/graphics-compositor" if component == "geometry" else "//crates/graphics-compositor:comparison",
+            "//crates/graphics-compositor:comparison",
             "//tests/graphics/stream:stream_abi",
         ] + (["//crates/graphics-v3d:device_abi"] if component in ["drawing", "order", "pool", "scanout"] else []) + (
             ["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout", "storage"] else []

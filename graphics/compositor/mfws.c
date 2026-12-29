@@ -282,11 +282,13 @@ report_failure(const char *why, struct pectin_ws_failure failure)
          (unsigned long long)failure.seconds);
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 go_dead(const char *why)
 {
    report_failure(why, pectin_ws_failed_job(&g_order, g_drawn, &g_recovery));
 }
+#endif
 
 /* ---- shaders ---------------------------------------------------------------- */
 
@@ -1023,6 +1025,20 @@ static const struct pectin_blur_ops g_blur = {
    .prepare = prepare_blur, .submit = submit_blur,
 };
 
+static struct pectin_pixels
+draw_pixels(void *context, const struct pectin_bound *bound)
+{
+   const struct draw_frame *frame = context;
+   struct pectin_pixels pixels = {
+      .vertices = frame->vertices, .params = frame->params, .sources = {bound->samples[0], bound->samples[1]},
+   };
+   for (int t = 0; t < frame->stages.ntex; ++t)
+      if (bound->buffers[t] && !bound->samples[t].handle)
+         pixels.packed[t] = (const uint8_t *)bound->buffers[t]->map + bound->offsets[t];
+   return pixels;
+}
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pectin_raster *bl,
             const struct pectin_bound *bound, const struct pectin_draw_bindings *bindings)
@@ -1031,12 +1047,7 @@ encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pec
    struct mf_draw md;
    draw_record(&md, *bindings, bl);
    if (g_batch.record.hash) {
-      struct pectin_pixels pixels = {
-         .vertices = frame->vertices, .params = frame->params, .sources = {bound->samples[0], bound->samples[1]},
-      };
-      for (int t = 0; t < frame->stages.ntex; ++t)
-         if (bound->buffers[t] && !bound->samples[t].handle)
-            pixels.packed[t] = (const uint8_t *)bound->buffers[t]->map + bound->offsets[t];
+      const struct pectin_pixels pixels = draw_pixels(context, bound);
       g_batch.record.hash = pectin_hash_draw(g_batch.record.hash, plan, &md, bl, &pixels, hash_bytes);
    }
    if (!mf_job_draw(&g_batch.job, &md)) {
@@ -1047,6 +1058,7 @@ encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pec
    cover_locked(frame->draw, bl->ntri, plan->opaque, clip.x0, clip.y0, clip.x1, clip.y1);
    return true;
 }
+#endif
 
 static void
 trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool tiled)
@@ -1064,11 +1076,11 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .select_target = select_target, .settings = pipeline_settings,
    .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
-   .emit = emit_draw, .blur = &g_blur, .encode = encode_draw,
+   .emit = emit_draw, .blur = &g_blur,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .raster = raster_plan, .destroy = destroy_recording,
+   .raster = raster_plan, .encode = encode_draw, .destroy = destroy_recording,
 #else
-   .raster = raster_fields,
+   .raster = raster_fields, .pixels = draw_pixels, .coverage = coverage_inputs,
 #endif
    .trace = trace_blur,
 };
@@ -1160,10 +1172,17 @@ copy_scanout(const struct pectin_scanout *display, const struct mf_rect *touch, 
    return mf_job_copy(&g_batch.job, &copy, touch, n);
 }
 
+static void
+write_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
+{
+   memcpy((uint8_t *)bindings->vertex->map + bindings->vertex_offset, quad->vertices, sizeof(quad->vertices));
+}
+
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static bool
 encode_scanout(const struct pectin_draw_bindings *bindings, const struct pectin_quad *quad)
 {
-   memcpy((uint8_t *)bindings->vertex->map + bindings->vertex_offset, quad->vertices, sizeof(quad->vertices));
+   write_scanout(bindings, quad);
    struct mf_draw md;
    draw_record(&md, *bindings, NULL);
    if (mf_job_draw(&g_batch.job, &md))
@@ -1186,15 +1205,17 @@ destroy_scanout(bool reset_twin)
       memset(&g_batch.twin_bo, 0, sizeof(g_batch.twin_bo));
    mf_job_destroy(&g_batch.job);
 }
+#endif
 
 static const struct pectin_scanout_ops g_scanout = {
    .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
    .target = target_key, .scanout = scanout_storage, .copy = copy_scanout,
+   .job = &g_draw_job, .pipeline = get_pipe,
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-   .begin = begin_scanout,
+   .begin = begin_scanout, .encode = encode_scanout, .store = store_scanout, .destroy = destroy_scanout,
+#else
+   .vertices = write_scanout, .twin = &g_batch.twin_bo,
 #endif
-   .job = &g_draw_job, .pipeline = get_pipe, .encode = encode_scanout, .store = store_scanout,
-   .destroy = destroy_scanout,
 };
 
 void

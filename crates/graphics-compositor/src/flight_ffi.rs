@@ -239,7 +239,7 @@ pub(crate) struct Finish<'a> {
     synced: *mut crate::batch::SyncHistory,
     target: *const Buffer,
     twin: *const u32,
-    mix: Mixer,
+    pub(crate) mix: Mixer,
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
     streams: unsafe extern "C" fn() -> StreamBuffers,

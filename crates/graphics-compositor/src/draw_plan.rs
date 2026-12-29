@@ -76,7 +76,7 @@ pub struct Plan {
     pub(crate) vertex_bytes: u32,
     pub(crate) param_bytes: u32,
     pub(crate) tiled: bool,
-    opaque: bool,
+    pub(crate) opaque: bool,
 }
 
 #[repr(C)]

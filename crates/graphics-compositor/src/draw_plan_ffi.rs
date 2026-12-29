@@ -36,6 +36,41 @@ pub(crate) struct DrawJob {
 }
 
 impl DrawJob {
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
+    /// Hold g_lock with no outstanding state loans. Lend this controller's
+    /// exclusive recording and admitted bindings, retaining all shader and
+    /// BO storage through completion. The observer may hash the filled prefix
+    /// but cannot alter the job or retain the temporary record.
+    pub(crate) unsafe fn encode(
+        &self,
+        order: &crate::order_ffi::Native,
+        bindings: &Bindings,
+        raster: Option<&Raster>,
+        observe: impl FnOnce(&Record),
+    ) -> bool {
+        let fill = |out: *mut c_void| {
+            // SAFETY: V3D lends a completely zeroed mf_draw. Both crates
+            // check its 1,008-byte prefix ending at write_disable.
+            let record = unsafe { &mut *out.cast::<Record>() };
+            record.write(bindings, raster);
+            observe(record);
+        };
+        // SAFETY: The active recording owns both lists. The writer only
+        // touches the 2D prefix and retains no reference to the temporary.
+        if unsafe { crate::v3d::encode_draw(self.job, fill) } {
+            return true;
+        }
+        // SAFETY: The failed draw has released the job. Return pending AIR
+        // receipts before the caller closes and destroys the recording.
+        unsafe {
+            (*order.finish)
+                .waits
+                .recover(c"draw encoding failed".as_ptr())
+        };
+        false
+    }
+
     /// # Safety
     /// Hold g_lock and supply a snapshot of this recording. When active,
     /// the pointers name initialized fields of the same job. Its BO prefix
@@ -155,6 +190,7 @@ unsafe extern "C" fn pectin_draw_action(
     plan.action(inputs, batch, readers, buffers)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend the zeroed mf_draw exclusively and supply disjoint initialized
 /// bindings. A null raster selects the full-screen presentation copy. Keep
@@ -201,7 +237,7 @@ unsafe extern "C" fn pectin_blur_reach(
 }
 
 #[repr(C)]
-struct NativePixels {
+pub(crate) struct NativePixels {
     vertices: *const MaybeUninit<u8>,
     params: *const MaybeUninit<u8>,
     packed: [*const MaybeUninit<u8>; 2],
@@ -215,15 +251,9 @@ const _: () = {
     assert!(offset_of!(NativePixels, packed) == 16 && offset_of!(NativePixels, sources) == 32);
 };
 
-type Mix = unsafe extern "C" fn(u64, *const c_void, usize) -> u64;
-
+#[cfg(feature = "comparison")]
 /// # Safety
-/// Lend a completed record, its plans and the corresponding stable mapped
-/// bytes under g_lock. Each non-null packed range has pitch * height bytes,
-/// including row padding. Each active row fits its pitch. Vertex and parameter
-/// ranges cover the emitted vertices and the entire reserved parameter block.
-/// The native byte mixer must accept unwritten data, never unwind, and neither
-/// modify nor retain any pointer. The GPU may only read these allocations.
+/// Supply the same stable mapped ranges and synchronous mixer as hash_draw.
 // SAFETY: Unique definition matching draw_plan.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_hash_draw(
@@ -232,7 +262,26 @@ unsafe extern "C" fn pectin_hash_draw(
     record: &Record,
     raster: &Raster,
     source: &NativePixels,
-    mix: Mix,
+    mix: crate::recording_ffi::Mixer,
+) -> u64 {
+    // SAFETY: The comparison lends the completed draw and mapped rows.
+    unsafe { hash_draw(initial, plan, record, raster, source, mix) }
+}
+
+/// # Safety
+/// Lend a completed record, its plans and the corresponding stable mapped
+/// bytes under g_lock. Each non-null packed range has pitch * height bytes,
+/// including row padding. Each active row fits its pitch. Vertex and parameter
+/// ranges cover the emitted vertices and the entire reserved parameter block.
+/// The native byte mixer must accept unwritten data, never unwind, and neither
+/// modify nor retain any pointer. The GPU may only read these allocations.
+pub(crate) unsafe fn hash_draw(
+    initial: u64,
+    plan: &Plan,
+    record: &Record,
+    raster: &Raster,
+    source: &NativePixels,
+    mix: crate::recording_ffi::Mixer,
 ) -> u64 {
     let packed = core::array::from_fn(|slot| {
         let start = source.packed[slot];

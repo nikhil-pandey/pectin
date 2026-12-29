@@ -35,9 +35,11 @@ uint32_t pectin_ws_probe(uint8_t (*environment)(void));
 bool pectin_ws_resume(struct pectin_recovery *);
 #endif
 struct pectin_ws_failure pectin_ws_failure(struct pectin_recovery *, struct pectin_held_clear *, uint64_t now);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_order;
 struct drawn;
 struct pectin_ws_failure pectin_ws_failed_job(const struct pectin_order *, struct drawn *, struct pectin_recovery *);
+#endif
 bool pectin_ws_off(struct pectin_switches *, uint64_t now, const char *word, void (*read)(uint8_t *, size_t));
 
 void pectin_ws_drawn(uint32_t vertices, bool clear);

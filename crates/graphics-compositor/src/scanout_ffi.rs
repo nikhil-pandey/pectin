@@ -31,9 +31,16 @@ struct Operations<'a> {
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
     job: &'a DrawJob,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
+    #[cfg(feature = "comparison")]
     encode: unsafe extern "C" fn(&Bindings, &Quad) -> bool,
+    #[cfg(feature = "comparison")]
     store: unsafe extern "C" fn(*const Rect, u32),
+    #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(bool),
+    #[cfg(not(feature = "comparison"))]
+    vertices: unsafe extern "C" fn(&Bindings, &Quad),
+    #[cfg(not(feature = "comparison"))]
+    twin: *mut crate::storage::Buffer,
 }
 
 // Constructed only by the two entry points below, for one locked call.
@@ -102,20 +109,54 @@ impl Request for Call<'_> {
     }
 
     fn encode(&self, bindings: &Bindings, quad: &Quad) -> bool {
+        #[cfg(feature = "comparison")]
         // SAFETY: The bindings name admitted streams and a compiled pipeline.
         // The native encoder copies all six vertices and retains no Rust data.
-        unsafe { (self.ops.encode)(bindings, quad) }
+        unsafe {
+            (self.ops.encode)(bindings, quad)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: Admission reserved six vertices in this slot. The mapped
+        // write ends before V3D consumes the full-screen conversion record.
+        unsafe {
+            (self.ops.vertices)(bindings, quad);
+            self.ops.job.encode(self.ops.order, bindings, None, |_| {})
+        }
     }
 
     fn store(&self, damage: &[Rect]) {
-        // SAFETY: The job now contains a conversion draw. Native tile
-        // coverage consumes the bounded list before returning.
-        unsafe { (self.ops.store)(damage.as_ptr(), damage.len() as u32) }
+        #[cfg(feature = "comparison")]
+        // SAFETY: The scripted store consumes the bounded list synchronously.
+        unsafe {
+            (self.ops.store)(damage.as_ptr(), damage.len() as u32)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: The exclusive conversion job owns its second target.
+        // display.h verifies the borrowed damage list's mf_rect layout.
+        unsafe {
+            crate::v3d::store_scanout(
+                self.ops.job.job,
+                damage.as_ptr().cast(),
+                damage.len() as u32,
+            )
+        }
     }
 
     fn destroy(&self, reset_twin: bool) {
+        #[cfg(feature = "comparison")]
         // SAFETY: Only a failed, inactive native job is destroyed.
-        unsafe { (self.ops.destroy)(reset_twin) }
+        unsafe {
+            (self.ops.destroy)(reset_twin)
+        }
+        #[cfg(not(feature = "comparison"))]
+        // SAFETY: No recording borrow survives. Only a failed standalone
+        // copy clears its exclusive inline wrapper, including its padding.
+        unsafe {
+            if reset_twin {
+                self.ops.twin.write_bytes(0, 1);
+            }
+            crate::v3d::destroy_job(self.ops.job.job);
+        }
     }
 }
 
@@ -213,8 +254,7 @@ const _: () = {
     #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, copy) == 48 && offset_of!(Ops, job) == 56);
-        assert!(offset_of!(Ops, pipeline) == 64 && offset_of!(Ops, encode) == 72);
-        assert!(offset_of!(Ops, store) == 80 && offset_of!(Ops, destroy) == 88);
-        assert!(size_of::<Ops>() == 96);
+        assert!(offset_of!(Ops, pipeline) == 64 && offset_of!(Ops, vertices) == 72);
+        assert!(offset_of!(Ops, twin) == 80 && size_of::<Ops>() == 88);
     }
 };

@@ -25,7 +25,7 @@ pub struct Recording {
     pub(crate) small: u32,
     pub(crate) large: u32,
     pub(crate) uploads: u32,
-    hash: u64,
+    pub(crate) hash: u64,
     pub(crate) before: u64,
     after: u64,
     receipts: [Option<Receipt>; MAX_PARTS],

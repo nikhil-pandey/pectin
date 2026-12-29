@@ -24,9 +24,11 @@ bool pectin_tracks_read(uint32_t handle, const float *next_mix, const uint32_t *
 bool pectin_footprint(const struct mfws_vertex *verts, const uint8_t *valid, uint32_t count,
                       const float *offsets, uint32_t taps, uint32_t width, uint32_t height, bool normalized,
                       float (*pad)(float, float, float), struct mf_rect *rect);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_coverage pectin_cover(const struct mfws_vertex *verts, const uint8_t *valid, bool strip,
                                      uint32_t ntri, bool opaque, struct mf_rect clip,
                                      struct mf_rect touch[512], struct mf_rect full[256]);
+#endif
 
 static void
 read_area(const struct mfws_draw *d, bool blur, struct read_area *a)
@@ -104,6 +106,7 @@ blur_region(const struct mfws_draw *d, struct blur_region *r)
    return pectin_measure_blur(r, rect, blur_size);
 }
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int y0, int x1, int y1)
 {
@@ -115,4 +118,12 @@ cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int 
    else
       mf_job_cover(&g_batch.job, touch, counts.touched, full, counts.full);
 }
+#else
+static struct pectin_coverage_inputs
+coverage_inputs(const struct mfws_draw *d)
+{
+   static struct mf_rect touch[512], full[256]; /* under g_lock */
+   return (struct pectin_coverage_inputs){d->verts, d->vok, touch, full, d->strip};
+}
+#endif
 #endif

@@ -9,6 +9,8 @@ use crate::draw_plan_ffi::DrawJob;
 use crate::drawing::render::{self, Renderer};
 use crate::drawing::{BlurCopy, Bound, Failure, Stages};
 use crate::geometry::{Crop, Rect};
+#[cfg(not(feature = "comparison"))]
+use crate::order::Jobs;
 use crate::params::Params;
 use crate::pipeline::Pipeline;
 use crate::schedule::Pending;
@@ -90,9 +92,14 @@ pub(super) struct Commands<'a> {
     job: &'a DrawJob,
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
     blur: &'a Blur,
+    #[cfg(feature = "comparison")]
     encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
     #[cfg(feature = "comparison")]
     destroy: unsafe extern "C" fn(Frame),
+    #[cfg(not(feature = "comparison"))]
+    pixels: unsafe extern "C" fn(Frame, &Bound) -> crate::draw_plan_ffi::NativePixels,
+    #[cfg(not(feature = "comparison"))]
+    coverage: unsafe extern "C" fn(Draw) -> crate::geometry_ffi::CoverageInputs,
     trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
 }
 
@@ -223,10 +230,48 @@ impl Renderer for Encoder<'_> {
         Ok(surface)
     }
 
+    #[cfg(feature = "comparison")]
     fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool {
         // SAFETY: The current job owns the admitted streams. The encoder
         // hashes native bytes and consumes the bindings before returning.
         unsafe { (self.ops.encode)(self.frame, plan, raster, bound, bindings) }
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool {
+        let order = self.ops.textures.order;
+        let hash = |record: &crate::draw_plan::Record| {
+            // SAFETY: The recording stays in its slot under g_lock. Copy
+            // the hash before projecting any mapped client data.
+            let mut jobs = unsafe { order.driver() };
+            let initial = jobs.state().open.hash;
+            if initial != 0 {
+                // SAFETY: The frame and bound textures own the emitted
+                // ranges. The byte mixer accepts uninitialized row padding.
+                let hash = unsafe {
+                    let pixels = (self.ops.pixels)(self.frame, bound);
+                    let mix = (*order.finish).mix;
+                    crate::draw_plan_ffi::hash_draw(initial, plan, record, raster, &pixels, mix)
+                };
+                jobs.state().open.hash = hash;
+            }
+        };
+        // SAFETY: The current slot owns the admitted streams. Hashing
+        // finishes before the encoder borrows the job or reports a failure.
+        if !unsafe { self.ops.job.encode(order, bindings, Some(raster), hash) } {
+            return false;
+        }
+        // SAFETY: Only a successful draw can update coverage. The client
+        // vertices and locked scratch rectangles stay live through the call.
+        unsafe {
+            (self.ops.coverage)(self.draw).record(
+                self.ops.job.job,
+                raster.triangles,
+                plan.opaque,
+                bindings.clip,
+            );
+        }
+        true
     }
 
     fn destroy(&mut self) {
@@ -357,19 +402,18 @@ const _: () = {
     assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
     assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
     assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
-    assert!(offset_of!(Ops, encode) == 80);
+    assert!(offset_of!(Ops, trace) == 96 && size_of::<Ops>() == 104);
     #[cfg(feature = "comparison")]
     {
         assert!(size_of::<Blur>() == 48);
         assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
         assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
-        assert!(offset_of!(Ops, destroy) == 88 && offset_of!(Ops, trace) == 96);
-        assert!(size_of::<Ops>() == 104);
+        assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, destroy) == 88);
     }
     #[cfg(not(feature = "comparison"))]
     {
         assert!(size_of::<Blur>() == 32);
         assert!(offset_of!(Blur, prepare) == 16 && offset_of!(Blur, submit) == 24);
-        assert!(offset_of!(Ops, trace) == 88 && size_of::<Ops>() == 96);
+        assert!(offset_of!(Ops, pixels) == 80 && offset_of!(Ops, coverage) == 88);
     }
 };

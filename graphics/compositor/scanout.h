@@ -18,9 +18,14 @@ struct pectin_scanout_ops {
    bool (*copy)(const struct pectin_scanout *, const struct mf_rect *, uint32_t count, bool standalone);
    const struct pectin_draw_job *job;
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*encode)(const struct pectin_draw_bindings *, const struct pectin_quad *);
    void (*store)(const struct mf_rect *, uint32_t count);
    void (*destroy)(bool reset_twin);
+#else
+   void (*vertices)(const struct pectin_draw_bindings *, const struct pectin_quad *);
+   struct mf_bo *twin;
+#endif
 };
 
 /* Supply active surface fields and count initialized {x0, y0, x1, y1}
@@ -50,13 +55,12 @@ CHECK_OP(encode, 80);
 CHECK_OP(store, 88);
 CHECK_OP(destroy, 96);
 #else
-_Static_assert(sizeof(struct pectin_scanout_ops) == 96, "scanout ops");
+_Static_assert(sizeof(struct pectin_scanout_ops) == 88, "scanout ops");
 CHECK_OP(copy, 48);
 CHECK_OP(job, 56);
 CHECK_OP(pipeline, 64);
-CHECK_OP(encode, 72);
-CHECK_OP(store, 80);
-CHECK_OP(destroy, 88);
+CHECK_OP(vertices, 72);
+CHECK_OP(twin, 80);
 #endif
 #undef CHECK_OP
 #endif

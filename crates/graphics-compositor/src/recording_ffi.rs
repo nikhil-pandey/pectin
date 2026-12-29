@@ -137,6 +137,7 @@ unsafe extern "C" fn pectin_lose_recordings(
     });
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Hold g_lock, lend the order.h state, recovery and history disjointly,
 /// and retain all pending AIR receipts until their final release stores.

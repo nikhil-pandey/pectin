@@ -106,6 +106,24 @@ const WHOLE_DRAW: Coverage = Coverage {
     full: 0,
 };
 
+#[repr(C)]
+pub(crate) struct CoverageInputs {
+    vertices: *const Vertex,
+    valid: *const u8,
+    touch: *mut [Rect; MAX_TRIANGLES],
+    full: *mut [Rect; MAX_TRIANGLES / 2],
+    strip: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<CoverageInputs>() == 40 && align_of::<CoverageInputs>() == 8);
+    assert!(offset_of!(CoverageInputs, vertices) == 0 && offset_of!(CoverageInputs, valid) == 8);
+    assert!(offset_of!(CoverageInputs, touch) == 16 && offset_of!(CoverageInputs, full) == 24);
+    assert!(offset_of!(CoverageInputs, strip) == 32 && MAX_TRIANGLES == 512);
+};
+
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Supply enough stable vertices and optional validity bytes for the strip
 /// or list. All referenced positions must be initialized for valid triangles.
@@ -122,28 +140,81 @@ unsafe extern "C" fn pectin_cover(
     touch: *mut [Rect; MAX_TRIANGLES],
     full: *mut [Rect; MAX_TRIANGLES / 2],
 ) -> Coverage {
-    if count as usize > MAX_TRIANGLES {
-        return WHOLE_DRAW;
+    let inputs = CoverageInputs {
+        vertices,
+        valid,
+        touch,
+        full,
+        strip,
+    };
+    // SAFETY: The comparison supplies exclusive arrays for this draw.
+    unsafe { inputs.measure(count, opaque, clip) }
+}
+
+impl CoverageInputs {
+    #[cfg(not(feature = "comparison"))]
+    /// # Safety
+    /// Supply the exclusive job immediately after encoding these triangles.
+    /// Hold g_lock across measurement and the V3D coverage update, retaining
+    /// the source vertices, validity flags and disjoint scratch rectangles.
+    pub(crate) unsafe fn record(
+        self,
+        job: *mut core::ffi::c_void,
+        count: u32,
+        opaque: bool,
+        clip: Rect,
+    ) {
+        // SAFETY: render.h projects the admitted geometry and scratch arrays.
+        let coverage = unsafe { self.measure(count, opaque, clip) };
+        let (touch, touched, full) = if coverage.touched < 0 {
+            (core::ptr::from_ref(&clip).cast(), 1, core::ptr::null())
+        } else {
+            (
+                self.touch.cast_const().cast(),
+                coverage.touched as u32,
+                self.full.cast_const().cast(),
+            )
+        };
+        // SAFETY: The initialized prefixes or the single clip live until
+        // V3D returns. The whole-draw case always has zero full rectangles.
+        unsafe { crate::v3d::cover_job(job, touch, touched, full, coverage.full as u32) }
     }
-    let triangles = (0..count as usize).map(|t| {
-        let start = if strip { t } else { 3 * t };
-        // SAFETY: draw_locked derives triangle count from the supplied vertex count.
-        if !valid.is_null() && (start..start + 3).any(|i| unsafe { valid.add(i).read() } == 0) {
-            return None;
+
+    /// # Safety
+    /// Supply stable vertices and optional validity bytes for count triangles.
+    /// Only valid positions are read. Both scratch arrays must be initialized,
+    /// disjoint from the inputs and exclusively writable.
+    unsafe fn measure(&self, count: u32, opaque: bool, clip: Rect) -> Coverage {
+        let Self {
+            vertices,
+            valid,
+            touch,
+            full,
+            strip,
+        } = *self;
+        if count as usize > MAX_TRIANGLES {
+            return WHOLE_DRAW;
         }
-        Some(core::array::from_fn(|i| {
-            // SAFETY: The validity check above precedes every position read.
-            unsafe { (&raw const (*vertices.add(start + i)).xy).read() }
-        }))
-    });
-    // SAFETY: The caller holds g_lock and supplies separate static scratch arrays.
-    let (touch, full) = unsafe { (&mut *touch, &mut *full) };
-    match geometry::cover(triangles, opaque, clip, touch, full) {
-        Some((nt, nf)) => Coverage {
-            touched: nt as i32,
-            full: nf as i32,
-        },
-        None => WHOLE_DRAW,
+        let triangles = (0..count as usize).map(|t| {
+            let start = if strip { t } else { 3 * t };
+            // SAFETY: draw_locked derives triangle count from the supplied vertex count.
+            if !valid.is_null() && (start..start + 3).any(|i| unsafe { valid.add(i).read() } == 0) {
+                return None;
+            }
+            Some(core::array::from_fn(|i| {
+                // SAFETY: The validity check above precedes every position read.
+                unsafe { (&raw const (*vertices.add(start + i)).xy).read() }
+            }))
+        });
+        // SAFETY: The caller holds g_lock and supplies separate static scratch arrays.
+        let (touch, full) = unsafe { (&mut *touch, &mut *full) };
+        match geometry::cover(triangles, opaque, clip, touch, full) {
+            Some((nt, nf)) => Coverage {
+                touched: nt as i32,
+                full: nf as i32,
+            },
+            None => WHOLE_DRAW,
+        }
     }
 }
 

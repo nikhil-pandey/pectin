@@ -22,6 +22,26 @@ struct pectin_blur_ops {
    bool (*submit)(void *);
 };
 
+#ifndef PECTIN_COMPOSITOR_COMPARISON
+/* Borrow the original client vertices and exclusive scratch rectangles
+ * only after encoding succeeds. The arrays hold 512 and 256 rectangles. */
+struct pectin_coverage_inputs {
+   const struct mfws_vertex *vertices;
+   const uint8_t *valid;
+   struct mf_rect *touch, *full;
+   bool strip;
+};
+_Static_assert(sizeof(struct pectin_coverage_inputs) == 40 && _Alignof(struct pectin_coverage_inputs) == 8,
+               "coverage inputs");
+#define CHECK_COVER(field, offset) _Static_assert(offsetof(struct pectin_coverage_inputs, field) == offset, #field)
+CHECK_COVER(vertices, 0);
+CHECK_COVER(valid, 8);
+CHECK_COVER(touch, 16);
+CHECK_COVER(full, 24);
+CHECK_COVER(strip, 32);
+#undef CHECK_COVER
+#endif
+
 struct pectin_render_ops {
    const struct pectin_texture_ops *textures;
    void (*select_target)(void *, bool track, bool blur, struct mfws_ref reads[2]);
@@ -38,10 +58,13 @@ struct pectin_render_ops {
    uint32_t (*emit)(void *, const struct pectin_raster *, const struct pectin_bound *,
                     const struct pectin_selected *, uint32_t bytes, uint64_t key, struct mf_rect *clip);
    const struct pectin_blur_ops *blur;
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    bool (*encode)(void *, const struct pectin_draw_plan *, const struct pectin_raster *, const struct pectin_bound *,
                   const struct pectin_draw_bindings *);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*destroy)(void *);
+#else
+   struct pectin_pixels (*pixels)(void *, const struct pectin_bound *);
+   struct pectin_coverage_inputs (*coverage)(const struct mfws_draw *);
 #endif
    void (*trace)(void *, struct mf_rect clip, struct blur_region, bool tiled);
 };
@@ -98,14 +121,14 @@ CHECK_OP(pipeline, 48);
 CHECK_OP(job, 56);
 CHECK_OP(emit, 64);
 CHECK_OP(blur, 72);
-CHECK_OP(encode, 80);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-_Static_assert(sizeof(struct pectin_render_ops) == 104, "scripted render operations");
-CHECK_OP(destroy, 88);
+_Static_assert(sizeof(struct pectin_render_ops) == 104, "render operations");
 CHECK_OP(trace, 96);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
+CHECK_OP(encode, 80);
+CHECK_OP(destroy, 88);
 #else
-_Static_assert(sizeof(struct pectin_render_ops) == 96, "render operations");
-CHECK_OP(trace, 88);
+CHECK_OP(pixels, 80);
+CHECK_OP(coverage, 88);
 #endif
 #undef CHECK_OP
 #endif
