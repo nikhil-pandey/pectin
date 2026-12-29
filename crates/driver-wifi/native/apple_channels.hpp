@@ -18,7 +18,6 @@ static_assert(kSupportedChannelBytes == 0x12d8 && kChannelIncludeFlagsOffset == 
 extern "C" {
 unsigned pectin_wifi_wcl_primary_channel(uint16_t) noexcept;
 uint16_t pectin_wifi_primary_scan_chanspec(uint32_t, uint32_t) noexcept;
-uint16_t pectin_wifi_wide_channel_flag(uint32_t) noexcept;
 bool pectin_wifi_parse_firmware_scan_channels(ByteView, FirmwareScanChannels *) noexcept;
 uint16_t pectin_wifi_firmware_scan_flags(uint16_t, uint32_t) noexcept;
 bool pectin_wifi_read_firmware_country(ByteView, char *) noexcept;
@@ -32,10 +31,6 @@ inline unsigned wcl_primary_channel(uint16_t chanspec) noexcept {
 
 inline uint16_t primary_scan_chanspec(uint32_t number, uint32_t flags) noexcept {
     return pectin_wifi_primary_scan_chanspec(number, flags);
-}
-
-inline uint16_t wide_channel_flag(uint32_t chanspec) noexcept {
-    return pectin_wifi_wide_channel_flag(chanspec);
 }
 
 inline bool parse_firmware_scan_channels(ByteView wire, FirmwareScanChannels &channels) noexcept {

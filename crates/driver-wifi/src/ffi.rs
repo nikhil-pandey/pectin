@@ -90,29 +90,6 @@ pub unsafe extern "C" fn pectin_wifi_direct(
 }
 
 /// # Safety
-/// Lend an aligned, exclusively writable argument word for the call.
-// SAFETY: The CMD53 adapter lends its local argument by reference.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_extended(
-    write: bool,
-    function: u32,
-    address: u32,
-    increment: bool,
-    blocks: bool,
-    count: u32,
-    block_size: u32,
-    out: &mut MaybeUninit<u32>,
-) -> bool {
-    publish(
-        out,
-        sdio::extended(
-            write, function, address, increment, blocks, count, block_size,
-        ),
-    )
-}
-
-/// # Safety
 /// Lend an aligned, exclusively writable Transfer for the call.
 // SAFETY: Bcm2712Host::transfer retains the data buffer, DMA descriptors and MMIO.
 #[unsafe(no_mangle)]

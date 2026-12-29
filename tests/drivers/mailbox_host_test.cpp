@@ -139,7 +139,13 @@ static void test_clock_policy() {
     Policy missing{};
     missing.start({});
     assert(!missing.requested.arm && !missing.requested.v3d);
+#ifdef PECTIN_RUST_BOARD
+    // A nonzero request exercises MHz conversion with no firmware ceiling.
+    missing.update({0, UINT32_MAX});
+    assert(missing.requested.v3d == UINT32_MAX);
+#else
     assert(missing.v3d.from_mhz(UINT32_MAX) == UINT32_MAX);
+#endif
 }
 
 int main() {

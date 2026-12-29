@@ -58,8 +58,11 @@ void test_firmware_channel_inventory() {
     CHECK(load_le32(reply + 8) == 1 && load_le32(reply + 12) == 11);
     CHECK(load_le32(reply + 24) == 104 && load_le32(reply + 28) == 0x112);
     CHECK(load_le32(reply + 36) == 104 && load_le32(reply + 40) == 0x510);
+#ifndef PECTIN_RUST_WIFI
+    // The Rust width checks run directly alongside the SDIO field cases.
     CHECK(wide_channel_flag(0xd826) == kChannelExtensionAbove && wide_channel_flag(0xd926) == kChannel40Mhz &&
           !wide_channel_flag(0xd068));
+#endif
     CHECK(reply[kSupportedChannelBytes] == 0x5a);
     store_le32(reply + kChannelIncludeFlagsOffset, kChannel5Ghz);
     CHECK(write_supported_channels(channels, reply) == 2 && load_le32(reply + 12) == 104);

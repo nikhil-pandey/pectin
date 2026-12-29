@@ -93,11 +93,14 @@ static void commands() {
     assert(!memcmp(&read, expected, sizeof read));
     const auto write = transfer(true, 7, 1, page, 0);
     assert(write.word[0] == 1 && write.word[1] == 1 && write.word[12] == 0);
+#ifdef PECTIN_CPP_REFERENCE
+    // driver-nvme/src/tests.rs checks these commands directly. Startup still checks submitted words.
     const auto cq = create(Queue::completion, 64, page);
     const auto sq = create(Queue::submission, 64, list);
     assert(cq.word[0] == 5 && cq.word[10] == 0x3f0001 && cq.word[11] == 3);   // IEN on vector 0
     assert(sq.word[0] == 1 && sq.word[10] == cq.word[10] && sq.word[11] == 0x10001);
     assert(request_pair().word[10] == 7 && !request_pair().word[11]);
+#endif
     assert(doorbell(0, Queue::submission, 4) == 0x1000);
     assert(doorbell(0, Queue::completion, 4) == 0x1004);
     assert(doorbell(1, Queue::submission, 16) == 0x1020);
@@ -329,6 +332,8 @@ static void startup() {
 }
 
 static void completion_policy() {
+#ifdef PECTIN_CPP_REFERENCE
+    // The Rust status sweep calls queue::decode_status directly.
     for (unsigned status = 0; status < 65536; ++status) {
         const auto code = (status >> 1) & 255;
         const auto type = (status >> 9) & 7;
@@ -336,6 +341,7 @@ static void completion_policy() {
         if (code || type) expected = (status >> 15) ? Outcome::no_retry : Outcome::device_error;
         assert(decode_status(status) == expected);
     }
+#endif
     const Command commands[] = {transfer(false, 0, 1, 4096, 0), transfer(true, 0, 1, 4096, 0),
                                 deallocate(4096), flush()};
     const Outcome results[] = {Outcome::success, Outcome::no_retry, Outcome::timeout,

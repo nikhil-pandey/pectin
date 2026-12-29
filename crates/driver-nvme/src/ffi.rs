@@ -165,20 +165,6 @@ pub unsafe extern "C" fn pectin_nvme_start(io: &Startup) -> bool {
     )
 }
 
-// SAFETY: The host workload receives a complete command by value.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_request_pair() -> Command {
-    Command::request_pair()
-}
-
-// SAFETY: The host workload supplies scalars and receives a complete command.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_create(submission: bool, depth: u32, address: u64) -> Command {
-    Command::create(submission, depth, address)
-}
-
 // SAFETY: Bus addresses are opaque words, never dereferenced by the encoder.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_identify(namespace: bool, address: u64) -> Command {
@@ -254,13 +240,6 @@ pub extern "C" fn pectin_nvme_plan(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_nvme_usable(bytes: u64, minimum: u64) -> bool {
     host_memory::usable(bytes, minimum)
-}
-
-// SAFETY: The workload passes a single completion field.
-#[cfg(not(target_os = "none"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvme_decode_status(status: u16) -> Outcome {
-    queue::decode_status(status)
 }
 
 // SAFETY: nvme.hpp passes the checked native Outcome enum.

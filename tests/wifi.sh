@@ -7,7 +7,8 @@ mkdir -p "$out"
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --symlink_prefix=build/tests/wifi/bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --cxxopt=-fno-sanitize-recover=all \
-    --features=asan --features=ubsan //tests/wifi:all
+    --features=asan --features=ubsan //tests/wifi:all //crates/driver-wifi:unit
+"$out/bazel-bin/crates/driver-wifi/unit"
 binaries="$out/bazel-bin/tests/wifi"
 for suite in native_wcl native_skywalk native_wpa2 link sdio_link; do
     "$binaries/${suite}_cpp"

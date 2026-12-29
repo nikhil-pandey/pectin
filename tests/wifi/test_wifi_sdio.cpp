@@ -329,6 +329,8 @@ void command_fields() {
     CHECK(!direct_arg(Direction::Read, 8, 0, 0, false, arg));
     CHECK(!direct_arg(Direction::Write, 1, 0x20000, 0, false, arg));
 
+#ifndef PECTIN_RUST_WIFI
+    // The Rust CMD53 vectors and field sweep live in driver-wifi/src/tests.rs.
     CHECK(extended_arg(Direction::Read, 1, 0x8000, AddressMode::Increment,
                        TransferMode::Bytes, 4, 0, arg));
     CHECK(arg == 0x15000004);
@@ -362,6 +364,7 @@ void command_fields() {
             }
         }
     }
+#endif
 }
 
 template <size_t Size>

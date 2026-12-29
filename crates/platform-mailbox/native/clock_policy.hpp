@@ -10,7 +10,6 @@ struct Rates {
 
 struct Range {
     uint32_t low, high;
-    uint32_t from_mhz(uint32_t mhz) const noexcept;
 };
 
 static_assert(sizeof(Range) == 8 && alignof(Range) == 4);
@@ -19,14 +18,9 @@ static_assert(sizeof(Rates) == 8 && alignof(Rates) == 4);
 static_assert(offsetof(Rates, arm) == 0 && offsetof(Rates, v3d) == 4);
 
 extern "C" {
-uint32_t pectin_mailbox_mhz(Range, uint32_t mhz) noexcept;
 Rates pectin_mailbox_requested(Range arm, Range v3d, Rates current, Rates mhz, bool boot) noexcept;
 Rates pectin_mailbox_rates(Rates requested, bool hot, bool governed, bool arm, bool v3d) noexcept;
 bool pectin_mailbox_throttled(bool hot, uint32_t milli_c) noexcept;
-}
-
-inline uint32_t Range::from_mhz(uint32_t mhz) const noexcept {
-    return pectin_mailbox_mhz(*this, mhz);
 }
 
 struct Policy {

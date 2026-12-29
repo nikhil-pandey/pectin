@@ -1,7 +1,65 @@
-//! Radio firmware and Skywalk queue workloads from tests/wifi.
+//! SDIO, radio firmware, channel and Skywalk queue workloads from tests/wifi.
+use crate::apple::wide_channel_flag;
 use crate::radio::{copy_bytes, firmware_crc32};
+use crate::sdio::extended;
 use crate::skywalk::{CATEGORIES, Cursor, SLOTS, select};
 use core::mem::MaybeUninit;
+
+// CMD53 cases from test_wifi_sdio.cpp. Decode fields independently of the encoder.
+#[test]
+fn extended_command_fields() {
+    const READ: bool = false;
+    const WRITE: bool = true;
+    const FIXED: bool = false;
+    const INCREMENT: bool = true;
+    const BYTES: bool = false;
+    const BLOCKS: bool = true;
+    const MAX_ADDRESS: u32 = 0x1ffff;
+
+    assert_eq!(
+        extended(READ, 1, 0x8000, INCREMENT, BYTES, 4, 0),
+        Some(0x1500_0004)
+    );
+    assert_eq!(
+        extended(WRITE, 2, 0x8000, FIXED, BLOCKS, 2, 512),
+        Some(0xa900_0002)
+    );
+    assert_eq!(
+        extended(READ, 2, 0, FIXED, BYTES, 512, 0),
+        Some(0x2000_0000)
+    );
+    assert!(extended(READ, 1, MAX_ADDRESS, INCREMENT, BYTES, 1, 0).is_some());
+    assert!(extended(READ, 1, MAX_ADDRESS, INCREMENT, BYTES, 2, 0).is_none());
+    assert!(extended(READ, 1, MAX_ADDRESS, FIXED, BLOCKS, 511, 512).is_some());
+    assert!(extended(READ, 1, 0, FIXED, BLOCKS, 512, 512).is_none());
+    assert!(extended(READ, 1, 0, FIXED, BYTES, 0, 0).is_none());
+    assert!(extended(READ, 1, 0, FIXED, BLOCKS, 1, 0).is_none());
+    assert!(extended(READ, 1, 0, FIXED, BLOCKS, 1, 2049).is_none());
+    assert!(extended(READ, 9, 0, FIXED, BYTES, 2, 0).is_none());
+
+    for function in 0..=7 {
+        for count in 1..=512 {
+            for increment in [FIXED, INCREMENT] {
+                let address = (function << 10) | count;
+                let arg = extended(WRITE, function, address, increment, BYTES, count, 0).unwrap();
+                assert_eq!(arg >> 31, 1);
+                assert_eq!((arg >> 28) & 7, function);
+                assert_eq!((arg >> 27) & 1, 0);
+                assert_eq!((arg >> 26) & 1, u32::from(increment));
+                assert_eq!((arg >> 9) & MAX_ADDRESS, address);
+                assert_eq!(arg & 511, count % 512);
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_channel_flags() {
+    // kChannelExtensionAbove and kChannel40Mhz from wifi_native_channels.hpp.
+    assert_eq!(wide_channel_flag(0xd826), 0x200);
+    assert_eq!(wide_channel_flag(0xd926), 0x04);
+    assert_eq!(wide_channel_flag(0xd068), 0);
+}
 
 fn load_le32(bytes: &[u8], offset: u32) -> u32 {
     u32::from_le_bytes(*bytes[offset as usize..].first_chunk().unwrap())

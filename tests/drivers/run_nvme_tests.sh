@@ -6,8 +6,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (
     cd "$here/../.."
-    bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-        --symlink_prefix="$work/bazel-" -c opt //crates/driver-nvme
+    bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+        --symlink_prefix="$work/bazel-" -c opt //crates/driver-nvme //crates/driver-nvme:unit
 )
 check_nvme() {
     xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \

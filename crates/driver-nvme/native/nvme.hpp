@@ -98,8 +98,6 @@ uint32_t pectin_nvme_shutdown(uint32_t) noexcept;
 bool pectin_nvme_shut_down(uint32_t) noexcept;
 uint32_t pectin_nvme_shutdown_ms(uint32_t) noexcept;
 bool pectin_nvme_start(const Startup *) noexcept;
-Command pectin_nvme_request_pair() noexcept;
-Command pectin_nvme_create(bool, uint32_t, uint64_t) noexcept;
 Command pectin_nvme_identify(bool, uint64_t) noexcept;
 Command pectin_nvme_health(uint64_t) noexcept;
 Command pectin_nvme_transfer(bool, uint64_t, uint32_t, uint64_t, uint64_t) noexcept;
@@ -110,7 +108,6 @@ Command pectin_nvme_deallocate(uint64_t, uint32_t) noexcept;
 Command pectin_nvme_host_memory(uint32_t, uint32_t, uint64_t, uint32_t) noexcept;
 HostMemoryPlan pectin_nvme_plan(uint32_t, uint32_t, uint32_t, uint16_t, uint64_t) noexcept;
 bool pectin_nvme_usable(uint64_t, uint64_t) noexcept;
-Outcome pectin_nvme_decode_status(uint16_t) noexcept;
 bool pectin_nvme_lost_queue(Outcome) noexcept;
 bool pectin_nvme_retry(uint32_t, Outcome, bool) noexcept;
 uint32_t pectin_nvme_doorbell(uint16_t, bool, uint32_t) noexcept;
@@ -148,10 +145,6 @@ bool start(IO &io, Wait wait, Prepare prepare, Publish publish, Submit submit) {
     return pectin_nvme_start(&callbacks);
 }
 
-inline Command request_pair() noexcept { return pectin_nvme_request_pair(); }
-inline Command create(Queue kind, uint32_t depth, uint64_t address) noexcept {
-    return pectin_nvme_create(kind == Queue::submission, depth, address);
-}
 inline Command identify(Identify target, uint64_t address) noexcept {
     return pectin_nvme_identify(target == Identify::first_namespace, address);
 }
@@ -173,7 +166,6 @@ inline HostMemoryPlan plan_host_memory(uint32_t preferred, uint32_t minimum, uin
 inline bool host_memory_usable(uint64_t bytes, const HostMemoryPlan &plan) noexcept {
     return pectin_nvme_usable(bytes, plan.minimum);
 }
-inline Outcome decode_status(uint16_t status) noexcept { return pectin_nvme_decode_status(status); }
 inline bool lost_queue(Outcome result) noexcept { return pectin_nvme_lost_queue(result); }
 inline bool retry(const Command &cmd, Outcome result, bool repeated) noexcept {
     return pectin_nvme_retry(cmd.word[0], result, repeated);
