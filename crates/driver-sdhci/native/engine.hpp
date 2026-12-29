@@ -65,6 +65,4 @@ static_assert(offsetof(EngineOps, scatter) == 64 && offsetof(EngineOps, clean_ta
 static_assert(offsetof(EngineOps, clean_data) == 80 && offsetof(EngineOps, error) == 88);
 static_assert(offsetof(EngineOps, timeout) == 96);
 
-extern "C" bool pectin_sdhci_adma(const EngineOps *, const RetryRequest *, EngineRequest) noexcept;
-
 } // namespace pectin::sdhci

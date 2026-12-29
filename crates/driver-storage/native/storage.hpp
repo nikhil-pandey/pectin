@@ -2,10 +2,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::sdhci {
-struct Segment;
-}
-
 namespace pectin::storage {
 
 struct Chunk {
@@ -25,20 +21,11 @@ struct Measurement {
 };
 
 enum class Query : uint8_t { Capacity, Sector, LastBlock };
-enum class Path : uint8_t { Offline, Buffered, Direct };
-
-struct Scatter {
-    void *context;
-    Path (*path)(void *) noexcept;
-    uint64_t (*segment)(void *, uint64_t, uint64_t *) noexcept;
-    bool (*submit)(void *, Chunk, const sdhci::Segment *, uint32_t) noexcept;
-};
 
 struct Request {
     void *context;
     bool (*transfer)(void *, Chunk) noexcept;
     bool (*copy)(void *, uint64_t, uint64_t) noexcept;
-    const Scatter *scatter;
 };
 
 static_assert(sizeof(Chunk) == 32 && alignof(Chunk) == 8);
@@ -48,12 +35,9 @@ static_assert(sizeof(Progress) == 16 && alignof(Progress) == 8);
 static_assert(offsetof(Progress, bytes) == 0 && offsetof(Progress, complete) == 8);
 static_assert(sizeof(Measurement) == 16 && alignof(Measurement) == 8);
 static_assert(offsetof(Measurement, value) == 0 && offsetof(Measurement, valid) == 8);
-static_assert(sizeof(Scatter) == 32 && alignof(Scatter) == 8);
-static_assert(offsetof(Scatter, context) == 0 && offsetof(Scatter, path) == 8);
-static_assert(offsetof(Scatter, segment) == 16 && offsetof(Scatter, submit) == 24);
-static_assert(sizeof(Request) == 32 && alignof(Request) == 8);
+static_assert(sizeof(Request) == 24 && alignof(Request) == 8);
 static_assert(offsetof(Request, context) == 0 && offsetof(Request, transfer) == 8);
-static_assert(offsetof(Request, copy) == 16 && offsetof(Request, scatter) == 24);
+static_assert(offsetof(Request, copy) == 16);
 
 extern "C" {
 Progress pectin_storage_issue(uint64_t first, uint64_t count, uint32_t sector, uint32_t maximum,
@@ -70,13 +54,13 @@ template<class Transfer>
 Progress issue(uint64_t first, uint64_t count, uint32_t sector, uint32_t maximum, Transfer transfer) {
     const Request request{&transfer, [](void *ctx, Chunk chunk) noexcept {
         return (*static_cast<Transfer *>(ctx))(chunk);
-    }, nullptr, nullptr};
+    }, nullptr};
     return pectin_storage_issue(first, count, sector, maximum, false, &request);
 }
 
 template<class Copy, class Device>
 Progress buffered(uint64_t first, uint64_t count, uint32_t sector, uint32_t maximum,
-                  bool write, Copy copy, Device device, const Scatter *scatter = nullptr) {
+                  bool write, Copy copy, Device device) {
     struct Context {
         Copy &copy;
         Device &device;
@@ -87,8 +71,7 @@ Progress buffered(uint64_t first, uint64_t count, uint32_t sector, uint32_t maxi
         },
         [](void *ctx, uint64_t offset, uint64_t bytes) noexcept {
             return static_cast<Context *>(ctx)->copy(offset, bytes);
-        },
-        scatter};
+        }};
     return pectin_storage_issue(first, count, sector, maximum, write, &request);
 }
 

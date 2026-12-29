@@ -48,7 +48,6 @@ pub fn issue(
     progress
 }
 
-#[repr(u8)]
 pub enum Path {
     Offline,
     Buffered,
@@ -100,17 +99,25 @@ fn scatter(io: &impl Scatter, chunk: Chunk, write: bool) -> bool {
 pub fn transfer(
     chunk: Chunk,
     write: bool,
-    adma: Option<&impl Scatter>,
+    io: &impl Scatter,
     copy: impl FnOnce(u64, u64) -> bool,
     device: impl FnOnce(Chunk) -> bool,
 ) -> bool {
-    if let Some(io) = adma {
-        match io.path() {
-            Path::Offline => return false,
-            Path::Direct if scatter(io, chunk, write) => return true,
-            Path::Buffered | Path::Direct => {}
-        }
+    match io.path() {
+        Path::Offline => return false,
+        Path::Direct if scatter(io, chunk, write) => return true,
+        Path::Buffered | Path::Direct => {}
     }
+    buffered(chunk, write, copy, device)
+}
+
+/// Keep native copy and device effects in the request's direction order.
+pub fn buffered(
+    chunk: Chunk,
+    write: bool,
+    copy: impl FnOnce(u64, u64) -> bool,
+    device: impl FnOnce(Chunk) -> bool,
+) -> bool {
     if write {
         return copy(chunk.offset, chunk.bytes) && device(chunk);
     }

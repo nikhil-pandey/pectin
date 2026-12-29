@@ -7,6 +7,8 @@ use crate::bus::{self, Health};
 use crate::card::CardKey;
 use crate::engine::Request;
 use crate::retry::{self, Port, Settings};
+use crate::transfer::Segment;
+use core::ffi::c_void;
 
 #[repr(C)]
 pub struct Ops<'a> {
@@ -68,6 +70,19 @@ impl<'a> Transfer<'a> {
                 cache: core::ptr::null_mut(),
             },
         }
+    }
+
+    // The block walker lends its immutable runs only for this attempt.
+    // The native mapping and descriptor table stay with the locked slot.
+    pub(super) fn direct(mut self, segments: &[Segment], cache: *mut c_void) -> bool {
+        self.request.segments = segments.as_ptr();
+        self.request.segment_count = segments.len() as u32;
+        self.request.cache = cache;
+        self.request().adma(&self.engine())
+    }
+
+    pub(super) fn run(self) -> bool {
+        retry::run(&self, self.request.count)
     }
 }
 
@@ -181,5 +196,5 @@ pub unsafe extern "C" fn pectin_sdhci_retry(
     read: bool,
     buffer: *mut u8,
 ) -> bool {
-    retry::run(&Transfer::new(card, lba, blocks, read, buffer), blocks)
+    Transfer::new(card, lba, blocks, read, buffer).run()
 }

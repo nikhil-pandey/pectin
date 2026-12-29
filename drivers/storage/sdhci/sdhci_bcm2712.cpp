@@ -17,6 +17,7 @@
 #include "command.hpp"
 #include "card_layout.hpp"
 #ifndef PECTIN_CPP_REFERENCE
+#include "../../../crates/driver-sdhci/native/io.hpp"
 #include "../../../crates/driver-sdhci/native/retry.hpp"
 #include "../../../crates/driver-sdhci/native/start.hpp"
 #include "../../../crates/driver-sdhci/native/identity.hpp"
@@ -870,14 +871,6 @@ constexpr EngineOps kEngineOps{
     },
 };
 
-// Direct I/O lends mapped segments for one attempt. The storage caller
-// still owns the mapping and decides whether to retry through the bounce buffer.
-bool transfer_adma2_once(uint64_t lba, uint32_t count, bool is_read,
-                         const Segment *segs, uint32_t seg_count, void *cache_va) noexcept {
-    RetryRequest request{lba, count, is_read, nullptr, segs, seg_count, cache_va};
-    return pectin_sdhci_adma(&kEngineOps, &request, engine_request(&request));
-}
-
 constexpr RetryOps kRetryOps{
     [](const RetryRequest *request) noexcept -> RetrySettings {
         return {g_ctl.active_mhz, g_ctl.use_adma2 && request->buffer == g_ctl.bounce, g_ctl.uhs_1v8, g_ctl.recovering};
@@ -1660,10 +1653,10 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
             : kpi_IOMemoryDescriptor_writeBytes(buffer, offset, g_ctl.bounce, bytes);
         return copied == bytes;
     };
+#ifdef PECTIN_CPP_REFERENCE
     auto card = [&](uint64_t sector, uint32_t sectors) {
         return transfer(sector, sectors, !write, g_ctl.bounce);
     };
-#ifdef PECTIN_CPP_REFERENCE
     const auto result = storage::issue(block, count, kBlockSize, g_ctl.capacity.blocks(), [&](storage::Chunk chunk) {
         if (!is_active_instance(self) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) ||
             __atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE)) return false;
@@ -1695,26 +1688,23 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
     struct Mapping {
         void *instance;
         IOMemoryDescriptor *buffer;
-        uintptr_t address;
-        bool read;
-    } mapping{self, buffer, buf_va, !write};
-    const storage::Scatter scatter{&mapping,
+        decltype(copy) &copy_bytes;
+    } mapping{self, buffer, copy};
+    const Io io{
+        &mapping, reinterpret_cast<void *>(buf_va),
         [](void *ctx) noexcept {
             const auto &m = *static_cast<Mapping *>(ctx);
-            if (!is_active_instance(m.instance) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) ||
-                __atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE)) return storage::Path::Offline;
-            return g_ctl.use_adma2 && m.address ? storage::Path::Direct : storage::Path::Buffered;
+            return is_active_instance(m.instance) && __atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) &&
+                   !__atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE);
         },
         [](void *ctx, uint64_t offset, uint64_t *length) noexcept {
             return storage::segment(static_cast<Mapping *>(ctx)->buffer, offset, length);
         },
-        [](void *ctx, storage::Chunk chunk, const Segment *segments, uint32_t n) noexcept {
-            const auto &m = *static_cast<Mapping *>(ctx);
-            return transfer_adma2_once(chunk.lba, chunk.blocks, m.read, segments, n,
-                                       reinterpret_cast<void *>(m.address + static_cast<uintptr_t>(chunk.offset)));
-        }};
-    const auto result = storage::buffered(block, count, kBlockSize, g_ctl.capacity.blocks(), write,
-                                          copy, card, &scatter);
+        [](void *ctx, uint64_t offset, uint64_t bytes) noexcept {
+            return static_cast<Mapping *>(ctx)->copy_bytes(offset, bytes);
+        },
+    };
+    const auto result = pectin_sdhci_issue(&kCard, block, count, g_ctl.capacity.blocks(), write, &io);
 #endif
     if (buf_map) kpi_OSObject_release(reinterpret_cast<const OSObject *>(buf_map));
     kpi_IOLockUnlock(g_ctl.lock);
@@ -2452,6 +2442,7 @@ static bool raw_io(const RawDiskRef &ref, uint64_t lba, uint32_t n,
     platform::ScopedIoLock guard(g_ctl.lock);
     if (!live_card(ref.attach_gen) || lba >= g_ctl.block_count || n > g_ctl.block_count - lba) return false;
     // A full keystore slot can exceed the programmed-I/O buffer.
+#ifdef PECTIN_CPP_REFERENCE
     return storage::issue(lba, n, kBlockSize, g_ctl.capacity.blocks(), [&](storage::Chunk chunk) {
         if (!live_card(ref.attach_gen)) return false;
         if (input) mem_copy(g_ctl.bounce, static_cast<const uint8_t *>(input) + chunk.offset, chunk.bytes);
@@ -2459,6 +2450,25 @@ static bool raw_io(const RawDiskRef &ref, uint64_t lba, uint32_t n,
         if (output) mem_copy(static_cast<uint8_t *>(output) + chunk.offset, g_ctl.bounce, chunk.bytes);
         return true;
     }).complete;
+#else
+    struct Raw {
+        uint32_t generation;
+        void *output;
+        const void *input;
+    } raw{ref.attach_gen, output, input};
+    const Io io{
+        &raw, nullptr,
+        [](void *ctx) noexcept { return live_card(static_cast<Raw *>(ctx)->generation); },
+        nullptr,
+        [](void *ctx, uint64_t offset, uint64_t bytes) noexcept {
+            const auto &r = *static_cast<Raw *>(ctx);
+            if (r.input) mem_copy(g_ctl.bounce, static_cast<const uint8_t *>(r.input) + offset, bytes);
+            else mem_copy(static_cast<uint8_t *>(r.output) + offset, g_ctl.bounce, bytes);
+            return true;
+        },
+    };
+    return pectin_sdhci_issue(&kCard, lba, n, g_ctl.capacity.blocks(), input != nullptr, &io).complete;
+#endif
 }
 
 bool raw_read(const RawDiskRef &ref, uint64_t lba, uint32_t n, void *data) noexcept {

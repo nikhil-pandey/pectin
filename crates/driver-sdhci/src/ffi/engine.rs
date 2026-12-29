@@ -158,18 +158,3 @@ impl Port for Device<'_> {
         unsafe { (self.ops.timeout)(self.context, status) }
     }
 }
-
-/// # Safety
-/// Keep the controller locked, mapping and request live and callbacks
-/// synchronous. Supply the initialized segments and a separate aligned,
-/// writable descriptor table. Exclude all DMA during table construction
-/// and retain mapping ownership until the controller releases it.
-// SAFETY: The direct scatter caller retains its borrowed mapping and segments.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_sdhci_adma(
-    ops: &EngineOps,
-    context: &Buffer,
-    request: Request,
-) -> bool {
-    request.adma(&Device { ops, context })
-}

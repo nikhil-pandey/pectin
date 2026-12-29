@@ -92,6 +92,13 @@ impl bus::Tuner for Tuner<'_> {
     }
 }
 
+impl Card<'_> {
+    pub(super) fn bounce(&self) -> *mut u8 {
+        // SAFETY: The serialized slot owns the mapped transfer buffer.
+        unsafe { (self.bounce)(self.context) }
+    }
+}
+
 impl Port for Card<'_> {
     fn tuner(&self) -> &impl bus::Tuner {
         self.tuner
@@ -133,11 +140,8 @@ impl Port for Card<'_> {
     }
 
     fn reader(&self, blocks: u32) -> impl crate::retry::Port + '_ {
-        // SAFETY: The locked slot retains its buffer mapping. Each transfer
-        // has its own request, including during nested speed verification.
-        Transfer::new(self, 0, blocks, true, unsafe {
-            (self.bounce)(self.context)
-        })
+        // Each verification read owns its request, including during recovery.
+        Transfer::new(self, 0, blocks, true, self.bounce())
     }
 
     type Snapshot = *const u8;

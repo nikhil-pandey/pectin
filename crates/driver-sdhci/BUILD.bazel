@@ -25,6 +25,7 @@ SDHCI_SRCS = [
     "src/ffi/card.rs",
     "src/ffi/command.rs",
     "src/ffi/engine.rs",
+    "src/ffi/io.rs",
     "src/ffi/retry.rs",
     "src/ffi/start.rs",
     "src/identity.rs",
